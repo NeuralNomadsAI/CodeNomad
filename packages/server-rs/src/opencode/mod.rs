@@ -9,6 +9,7 @@ pub mod launch;
 pub(crate) mod login_start;
 mod logs;
 mod prompt;
+pub(crate) mod proof_read;
 pub mod proxy;
 pub(crate) mod proxy_body;
 mod proxy_write;
@@ -38,6 +39,7 @@ use tokio::time::Instant;
 use crate::{App, Error, Shared, bench, error};
 pub use admission::Refusal;
 pub use daemon::Endpoint;
+use proof_read::{ProofReadBudget, ReadFailure};
 
 /// A working connection is rediscovered after this interval; only a different daemon replaces it.
 const RECHECK: Duration = Duration::from_secs(30);
@@ -703,31 +705,12 @@ pub fn pre_dispatch_unavailable() -> Error {
     error(Status::BAD_GATEWAY, "opencode_unavailable_before_send")
 }
 
-pub(crate) async fn read_bytes(mut response: reqwest::Response, max: usize) -> Result<Vec<u8>, ()> {
-    let mut body = Vec::new();
-    while let Some(chunk) = response.chunk().await.map_err(|_| ())? {
-        let Some(need) = body.len().checked_add(chunk.len()) else {
-            return Err(());
-        };
-        if need > max {
-            return Err(());
-        }
-        if need > body.capacity() {
-            let target = (body.capacity().max(8192).saturating_mul(2)).max(need).min(max);
-            body.reserve_exact(target - body.len());
-        }
-        body.extend_from_slice(&chunk);
-    }
-    Ok(body)
+pub(crate) async fn read_bytes(response: reqwest::Response, max: usize) -> Result<Vec<u8>, ()> {
+    proof_read::read_bytes(response, max).await.map_err(|_| ())
 }
 
 pub async fn read_json(response: reqwest::Response, max: usize) -> Result<Value, ()> {
-    let bytes = read_bytes(response, max).await?;
-    if bytes.len() > 32 * 1024 {
-        tokio::task::spawn_blocking(move || serde_json::from_slice(&bytes).map_err(|_| ())).await.map_err(|_| ())?
-    } else {
-        serde_json::from_slice(&bytes).map_err(|_| ())
-    }
+    proof_read::read_json(response, max).await.map_err(|_| ())
 }
 
 pub fn native_rpc_absent(body: &Value, status: Status) -> bool {
@@ -744,7 +727,7 @@ pub async fn session_record(app: &App, id: &str) -> Result<Value, Error> {
 }
 
 pub async fn session_record_at(app: &App, endpoint: &Endpoint, id: &str) -> Result<Value, Error> {
-    session_record_with_timeout_at(app, endpoint, id, Duration::from_secs(4)).await
+    session_record_before(app, endpoint, id, &ProofReadBudget::new()).await
 }
 
 pub async fn session_record_with_timeout_at(
@@ -753,10 +736,19 @@ pub async fn session_record_with_timeout_at(
     id: &str,
     timeout: Duration,
 ) -> Result<Value, Error> {
+    session_record_before(app, endpoint, id, &ProofReadBudget::single(timeout)).await
+}
+
+pub(crate) async fn session_record_before(
+    app: &App,
+    endpoint: &Endpoint,
+    id: &str,
+    budget: &ProofReadBudget,
+) -> Result<Value, Error> {
     if !valid_id(id) {
         return Err(error(Status::BAD_REQUEST, "Invalid session ID"));
     }
-    session_record_segment_at(&app.native, endpoint, id, timeout, true, 2 * 1024 * 1024, false).await
+    session_record_segment_at(&app.native, endpoint, id, budget, true, 2 * 1024 * 1024, false).await
 }
 
 /// Desktop discovery treats an absent, replaced or temporarily unreachable daemon as a miss.
@@ -766,11 +758,12 @@ pub(crate) async fn probe_session_record(native: &Native, id: &str) -> Option<Va
         return None;
     }
     let endpoint = native.endpoint()?;
+    let budget = ProofReadBudget::single(Duration::from_secs(4));
     let record = crate::automation::diagnostics::suppress(session_record_segment_at(
         native,
         &endpoint,
         id,
-        Duration::from_secs(4),
+        &budget,
         true,
         2 * 1024 * 1024,
         false,
@@ -804,8 +797,8 @@ async fn a_failed_session_record_read_is_reported_where_it_failed() {
             assert!(probe_session_record(&native, "ses_broken").await.is_none());
             assert_eq!(capture.take(), Vec::<String>::new(), "a desktop probe records nothing");
 
-            let read =
-                session_record_segment_at(&native, &endpoint, "ses_broken", Duration::from_secs(4), true, 4096, false);
+            let budget = ProofReadBudget::new();
+            let read = session_record_segment_at(&native, &endpoint, "ses_broken", &budget, true, 4096, false);
             assert_eq!(read.await.unwrap_err().0, Status::BAD_GATEWAY);
             let failed = capture.take();
             // What a call through a function pointer reports: the definition, not the failure.
@@ -870,7 +863,8 @@ pub async fn session_record_opaque_at(
     {
         return Err(error(Status::BAD_REQUEST, "Invalid session ID"));
     }
-    session_record_segment_at(&app.native, endpoint, id, timeout, strict_id, max_bytes, true).await
+    session_record_segment_at(&app.native, endpoint, id, &ProofReadBudget::single(timeout), strict_id, max_bytes, true)
+        .await
 }
 
 /// Variant for `GET /api/session/:id/message` admission checks: accepts opaque session IDs with
@@ -895,30 +889,53 @@ async fn session_record_segment_at(
     native: &Native,
     endpoint: &Endpoint,
     id: &str,
-    timeout: Duration,
+    budget: &ProofReadBudget,
     strict_id: bool,
     max_bytes: usize,
     compact: bool,
 ) -> Result<Value, Error> {
     let mut url = endpoint.url.clone();
     url.path_segments_mut().map_err(|_| upstream_error())?.clear().extend(["api", "session", id]);
-    let response =
-        native.client.get(url).basic_auth("opencode", Some(&endpoint.password)).timeout(timeout).send().await.map_err(
-            |e| {
-                bench::route_trace(format_args!(
-                    "session-record send-failed timeout={} connect={} chain={:?}",
-                    e.is_timeout(),
-                    e.is_connect(),
-                    std::error::Error::source(&e)
-                ));
-                upstream_error()
-            },
-        )?;
-    if !response.status().is_success() {
-        bench::route_trace(format_args!("session-record native-status {}", response.status().as_u16()));
-    }
-    if response.status() == Status::NOT_FOUND {
-        let declared = read_json(response, 4096).await.ok();
+    static SESSION_PARSE_SLOTS: std::sync::LazyLock<Arc<tokio::sync::Semaphore>> =
+        std::sync::LazyLock::new(|| Arc::new(tokio::sync::Semaphore::new(4)));
+    let (status, raw, parse_permit) = budget
+        .get(native, endpoint, url, |response| async move {
+            let status = response.status();
+            if !status.is_success() {
+                bench::route_trace(format_args!("session-record native-status {}", status.as_u16()));
+            }
+            match status {
+                Status::NOT_FOUND => return Ok((status, proof_read::read_bytes(response, 4096).await?, None)),
+                Status::BAD_REQUEST => return Ok((status, Vec::new(), None)),
+                Status::OK => {}
+                _ => return Err(ReadFailure::Invalid),
+            }
+            if compact {
+                let is_json =
+                    response.headers().get(axum::http::header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).is_some_and(
+                        |ct| {
+                            let essence = ct.split(';').next().unwrap_or("").trim().to_ascii_lowercase();
+                            essence == "application/json" || essence.ends_with("+json")
+                        },
+                    );
+                if !is_json {
+                    return Err(ReadFailure::Invalid);
+                }
+            }
+            let permit = if max_bytes > 2 * 1024 * 1024 {
+                Some(SESSION_PARSE_SLOTS.clone().acquire_owned().await.map_err(|_| ReadFailure::Invalid)?)
+            } else {
+                None
+            };
+            Ok((status, proof_read::read_bytes(response, max_bytes).await?, permit))
+        })
+        .await
+        .map_err(|failure| {
+            bench::route_trace(format_args!("session-record read failed: {failure:?}"));
+            upstream_error()
+        })?;
+    if status == Status::NOT_FOUND {
+        let declared = serde_json::from_slice::<Value>(&raw).ok();
         declared
             .filter(|d| d["_tag"] == "SessionNotFoundError" && d["sessionID"] == id)
             .ok_or_else(|| upstream_error())?;
@@ -927,32 +944,9 @@ async fn session_record_segment_at(
             Json(json!({"_tag":"SessionNotFoundError","sessionID":id,"message":"Session not found"})),
         ));
     }
-    if response.status() == Status::BAD_REQUEST {
+    if status == Status::BAD_REQUEST {
         return Err(error(Status::BAD_REQUEST, "Invalid session ID"));
     }
-    if response.status() != Status::OK {
-        return Err(upstream_error());
-    }
-    if compact {
-        let is_json =
-            response.headers().get(axum::http::header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).is_some_and(|ct| {
-                let essence = ct.split(';').next().unwrap_or("").trim().to_ascii_lowercase();
-                essence == "application/json" || essence.ends_with("+json")
-            });
-        if !is_json {
-            return Err(upstream_error());
-        }
-    }
-    static SESSION_PARSE_SLOTS: std::sync::LazyLock<std::sync::Arc<tokio::sync::Semaphore>> =
-        std::sync::LazyLock::new(|| std::sync::Arc::new(tokio::sync::Semaphore::new(4)));
-    let parse_permit = if max_bytes > 2 * 1024 * 1024 {
-        Some(SESSION_PARSE_SLOTS.clone().acquire_owned().await.map_err(|_| upstream_error())?)
-    } else {
-        None
-    };
-    let raw = read_bytes(response.error_for_status().map_err(|_| upstream_error())?, max_bytes)
-        .await
-        .map_err(|_| upstream_error())?;
     let parse = move |bytes: Vec<u8>, id: &str, strict_id: bool| -> Result<Value, ()> {
         if compact {
             return crate::sessions::media_stream::extract_session_record(&bytes, id, strict_id);
@@ -971,11 +965,15 @@ async fn session_record_segment_at(
         let expected = id.to_owned();
         // Move `parse_permit` into `spawn_blocking` so cancelling the request never releases the
         // slot while the worker still holds the raw JSON buffer or parsed tree.
-        tokio::task::spawn_blocking(move || {
-            let _permit = parse_permit;
-            parse(raw, &expected, strict_id)
-        })
+        tokio::time::timeout_at(
+            budget.deadline,
+            tokio::task::spawn_blocking(move || {
+                let _permit = parse_permit;
+                parse(raw, &expected, strict_id)
+            }),
+        )
         .await
+        .map_err(|_| upstream_error())?
         .map_err(|_| upstream_error())?
         .map_err(|_| upstream_error())
     } else {
@@ -987,7 +985,16 @@ async fn session_record_segment_at(
 /// `workspaceID`, `Ok(None)` when the session carries a native `workspaceID` selector (foreign
 /// workspace), and `Err` when the native record cannot be read.
 pub async fn session_location_at(app: &App, endpoint: &Arc<Endpoint>, id: &str) -> Result<Option<String>, Error> {
-    let record = session_record_at(app, endpoint, id).await?;
+    session_location_before(app, endpoint, id, &ProofReadBudget::single(Duration::from_secs(4))).await
+}
+
+pub(crate) async fn session_location_before(
+    app: &App,
+    endpoint: &Endpoint,
+    id: &str,
+    budget: &ProofReadBudget,
+) -> Result<Option<String>, Error> {
+    let record = session_record_before(app, endpoint, id, budget).await?;
     if record["location"].get("workspaceID").is_some() {
         return Ok(None);
     }

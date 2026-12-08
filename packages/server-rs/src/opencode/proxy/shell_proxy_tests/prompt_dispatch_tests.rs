@@ -114,12 +114,15 @@ async fn connect_error_after_prompt_dispatch_gate_is_unmarked() {
 }
 
 #[tokio::test]
-async fn forwarded_prompt_errors_cannot_claim_pre_dispatch() {
+async fn transient_preflight_reads_retry_but_forwarded_prompts_do_not() {
     let _git = crate::git::test_git_serial().await;
     let h = Harness::new("prompt-native-error").await;
     let path = "/api/session/ses_shell_owned/prompt";
-    for status in [Status::BAD_REQUEST, Status::from_u16(499).unwrap(), Status::BAD_GATEWAY] {
+    for status in
+        [Status::BAD_REQUEST, Status::from_u16(499).unwrap(), Status::BAD_GATEWAY, Status::SERVICE_UNAVAILABLE]
+    {
         h.clear_calls();
+        h.native.fail_next_session_read.store(true, std::sync::atomic::Ordering::Relaxed);
         *h.native.upstream_error.lock().unwrap() = Some((status, json!({"error":"opencode_unavailable_before_send"})));
         let response = proxy::relay(
             State(h.app.clone()),

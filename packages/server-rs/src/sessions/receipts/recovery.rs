@@ -139,7 +139,7 @@ impl Scan {
         if !app.native.current(endpoint) {
             return Err(upstream_error());
         }
-        let scope = super::scope(app, endpoint).await?;
+        let scope = super::scope(app, endpoint, &super::ProofReadBudget::new()).await?;
         let locations = get(app, endpoint, "/api/debug/location", None, 256 * 1024).await?;
         let mut distinct = HashSet::new();
         let locations = locations

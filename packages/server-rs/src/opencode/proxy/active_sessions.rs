@@ -20,7 +20,9 @@ use notify::{EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 use serde_json::{Value, json};
 use tokio::sync::Notify;
 
-use crate::opencode::{Endpoint, read_json, session_location_at, upstream_error};
+use crate::opencode::{
+    Endpoint, proof_read::ProofReadBudget, read_json, session_location_at, session_location_before, upstream_error,
+};
 use crate::{App, Error, Shared, Workspace, error, not_found};
 
 const MAX_PROXY_JSON_BYTES: usize = 8 * 1024 * 1024;
@@ -370,6 +372,7 @@ pub(super) async fn handle_active_sessions(
     let total_deadline = deadlines.total;
     let filter_deadline = deadlines.filter;
     let placement_deadline = deadlines.placement;
+    let proof_budget = ProofReadBudget::ending_at(total_deadline);
 
     let ws_closed = || workspace_closed_guard(app.clone(), id.clone(), workspace.id, workspace.path.clone());
 
@@ -428,8 +431,9 @@ pub(super) async fn handle_active_sessions(
             let app = &app;
             let workspace = &workspace;
             let endpoint = &endpoint;
+            let proof_budget = &proof_budget;
             async move {
-                let outcome = match session_location_at(app, endpoint, &sid).await {
+                let outcome = match session_location_before(app, endpoint, &sid, proof_budget).await {
                     Ok(Some(dir)) => match crate::worktrees::owns_proof(app, workspace, &dir).await {
                         Ok(Some(proof)) => ActiveOutcome::Owned(proof),
                         Ok(None) => ActiveOutcome::Foreign,
@@ -515,8 +519,9 @@ pub(super) async fn handle_active_sessions(
                     let app = &app;
                     let workspace = &workspace;
                     let endpoint = &endpoint;
+                    let proof_budget = &proof_budget;
                     async move {
-                        let outcome = match session_location_at(app, endpoint, &sid).await {
+                        let outcome = match session_location_before(app, endpoint, &sid, proof_budget).await {
                             Ok(Some(dir)) => match crate::worktrees::owns_proof(app, workspace, &dir).await {
                                 Ok(Some(proof)) => ActiveOutcome::Owned(proof),
                                 Ok(None) => ActiveOutcome::Foreign,
@@ -661,8 +666,9 @@ pub(super) async fn handle_active_sessions(
                     let app = &app;
                     let workspace = &workspace;
                     let endpoint = &endpoint;
+                    let proof_budget = &proof_budget;
                     async move {
-                        let status = match session_location_at(app, endpoint, &sid).await {
+                        let status = match session_location_before(app, endpoint, &sid, proof_budget).await {
                             Ok(Some(dir)) if dir == expected_dir => PlacementRecheck::Same,
                             Ok(Some(new_dir)) => match crate::worktrees::owns_proof(app, workspace, &new_dir).await {
                                 Ok(Some(proof)) => PlacementRecheck::MovedWithin(proof),
@@ -845,10 +851,11 @@ pub(super) async fn handle_active_sessions(
                         let verify_batch = |batch: Vec<(String, String)>| {
                             let app = &app;
                             let endpoint = &endpoint;
+                            let proof_budget = &proof_budget;
                             async move {
                                 let mut checks = stream::iter(batch.into_iter().map(|(sid, expected_dir)| async move {
                                     matches!(
-                                        session_location_at(app, endpoint, &sid).await,
+                                        session_location_before(app, endpoint, &sid, proof_budget).await,
                                         Ok(Some(ref dir)) if dir == &expected_dir
                                     )
                                 }))

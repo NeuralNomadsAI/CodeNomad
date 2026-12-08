@@ -8,7 +8,7 @@ use axum::{
 use serde_json::{Value, json};
 
 use super::admission::{self, AdmittedSession, input_proof_error};
-use super::guards::{directory_identity, foreign, same_directory, verify_mutation_at};
+use super::guards::{directory_identity, foreign, same_directory, verify_ordinary_session_before};
 use super::request::{self, IntakeOutcome, ParsedRequest, invalid_path};
 #[cfg(test)]
 pub(super) use super::session_list::allow_global_directory_session_list;
@@ -26,14 +26,22 @@ pub(super) async fn prepare_relay(
     request: Request,
     send_input_hint: bool,
 ) -> Result<PreparedRelay, Error> {
-    let mut req = match Box::pin(request::parse_and_acquire(&app, request, send_input_hint)).await? {
-        IntakeOutcome::Ready(req) => req,
+    let (mut req, proof_budget) = match Box::pin(request::parse_and_acquire(&app, request, send_input_hint)).await? {
+        IntakeOutcome::Ready(req, budget) => (req, budget),
         IntakeOutcome::Early(response) => return Ok(PreparedRelay::Response(response)),
     };
     let session_list = req.route == "/api/session" && req.head.method == Method::GET;
     let cursor = if session_list { session_list::prepare_intake(&app, &mut req).await? } else { None };
     let has_cursor = cursor.is_some();
-    let admitted = Box::pin(admission::admit_location_and_session(&app, &mut req)).await?;
+    let enforce_proof_budget = req.session.is_some() && !req.message_list;
+    let admission = Box::pin(admission::admit_location_and_session(&app, &mut req, &proof_budget));
+    let admitted = if enforce_proof_budget {
+        tokio::time::timeout_at(proof_budget.deadline, admission)
+            .await
+            .map_err(|_| if send_input_hint { pre_dispatch_unavailable() } else { upstream_error() })??
+    } else {
+        admission.await?
+    };
     let ParsedRequest {
         head,
         principal,
@@ -140,7 +148,12 @@ pub(super) async fn prepare_relay(
                     return Err(error(Status::BAD_REQUEST, "Conflicting location context"));
                 }
             } else {
-                let (context, live, observed) = Box::pin(prompt::observe_directory(&app, &workspace, raw)).await?;
+                let (context, live, observed) = tokio::time::timeout_at(
+                    proof_budget.deadline,
+                    Box::pin(prompt::observe_directory(&app, &workspace, raw)),
+                )
+                .await
+                .map_err(|_| pre_dispatch_unavailable())??;
                 if prompt_locations.iter().any(|(_, location, _)| location != &context) {
                     return Err(error(Status::BAD_REQUEST, "Conflicting location context"));
                 }
@@ -297,7 +310,9 @@ pub(super) async fn prepare_relay(
                     return Err(if send_input { pre_dispatch_unavailable() } else { upstream_error() });
                 }
                 _ = wait_workspace_closed(&app, &id, &workspace) => return Err(not_found()),
-                result = crate::worktrees::exact_root_supported(&app, &workspace) => result?,
+                result = tokio::time::timeout_at(proof_budget.deadline, crate::worktrees::exact_root_supported(&app, &workspace)) => {
+                    result.map_err(|_| if send_input { pre_dispatch_unavailable() } else { upstream_error() })??
+                },
             };
             if !exact_root {
                 return Ok(PreparedRelay::Response(unavailable()));
@@ -316,7 +331,7 @@ pub(super) async fn prepare_relay(
                     return Err(if send_input { pre_dispatch_unavailable() } else { upstream_error() });
                 }
                 _ = wait_workspace_closed(&app, &id, &workspace) => return Err(not_found()),
-                result = verify_mutation_at(&app, &endpoint, session_id, &directory, record) => result.map_err(|e| {
+                result = verify_ordinary_session_before(&app, &endpoint, session_id, &directory, None, record, &proof_budget) => result.map_err(|e| {
                     if send_input && e.0 == Status::BAD_GATEWAY { pre_dispatch_unavailable() } else { e }
                 })?,
             }
@@ -347,6 +362,7 @@ pub(super) async fn prepare_relay(
         actual: &actual,
         initial_identity: &initial_identity,
         input_checkout: &input_checkout,
+        proof_budget: &proof_budget,
     };
     let control = controls::classify(&route, &head.method);
     let mutation::PreparedMutation {
@@ -468,5 +484,6 @@ pub(super) async fn prepare_relay(
         active_after,
         active_paginated,
         active_deadline,
+        proof_budget,
     })))
 }

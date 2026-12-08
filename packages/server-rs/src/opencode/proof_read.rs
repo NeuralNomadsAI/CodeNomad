@@ -1,0 +1,231 @@
+use std::{
+    error::Error as _,
+    future::Future,
+    io,
+    sync::atomic::{AtomicBool, Ordering::Relaxed},
+    time::Duration,
+};
+
+use reqwest::{Response, StatusCode as Status, Url};
+use tokio::time::{Instant, timeout_at};
+
+use super::{Endpoint, Native};
+
+const FIRST_ATTEMPT: Duration = Duration::from_secs(10);
+const READ_BUDGET: Duration = Duration::from_secs(20);
+
+/// One deadline and one retry allowance for the fresh GETs that prove an action's ownership.
+pub(crate) struct ProofReadBudget {
+    pub(crate) deadline: Instant,
+    first_attempt: Option<Duration>,
+    retry_available: AtomicBool,
+}
+
+impl ProofReadBudget {
+    pub(crate) fn new() -> Self {
+        Self::ending_at(Instant::now() + READ_BUDGET)
+    }
+
+    pub(crate) fn ending_at(deadline: Instant) -> Self {
+        Self { deadline, first_attempt: Some(FIRST_ATTEMPT), retry_available: AtomicBool::new(true) }
+    }
+
+    pub(super) fn single(timeout: Duration) -> Self {
+        Self { deadline: Instant::now() + timeout, first_attempt: None, retry_available: AtomicBool::new(false) }
+    }
+
+    pub(crate) async fn get<T, F: Future<Output = Result<T, ReadFailure>>>(
+        &self,
+        native: &Native,
+        endpoint: &Endpoint,
+        url: Url,
+        consume: impl Fn(Response) -> F,
+    ) -> Result<T, ReadFailure> {
+        let start = Instant::now();
+        let deadline =
+            if self.first_attempt.is_some() { self.deadline.min(start + READ_BUDGET) } else { self.deadline };
+        let first = self
+            .first_attempt
+            .filter(|_| self.retry_available.load(Relaxed))
+            .map_or(deadline, |limit| deadline.min(start + limit));
+        let attempt = |until| {
+            let (url, consume) = (&url, &consume);
+            async move {
+                if Instant::now() >= until {
+                    return Err(ReadFailure::Timeout);
+                }
+                timeout_at(until, async {
+                    let response =
+                        native.client.get(url.clone()).basic_auth("opencode", Some(&endpoint.password)).send().await?;
+                    if matches!(response.status(), Status::BAD_GATEWAY | Status::SERVICE_UNAVAILABLE) {
+                        response.error_for_status_ref()?;
+                    }
+                    consume(response).await
+                })
+                .await
+                .unwrap_or(Err(ReadFailure::Timeout))
+            }
+        };
+        let result = attempt(first).await;
+        if result.as_ref().is_err_and(ReadFailure::transient)
+            && Instant::now() < deadline
+            && self.retry_available.swap(false, Relaxed)
+        {
+            attempt(deadline).await
+        } else {
+            result
+        }
+    }
+}
+
+#[derive(Debug)]
+pub(crate) enum ReadFailure {
+    Timeout,
+    Transport(reqwest::Error),
+    Invalid,
+}
+
+impl From<reqwest::Error> for ReadFailure {
+    fn from(error: reqwest::Error) -> Self {
+        Self::Transport(error)
+    }
+}
+
+impl ReadFailure {
+    fn transient(&self) -> bool {
+        let error = match self {
+            Self::Timeout => return true,
+            Self::Transport(error) => error,
+            Self::Invalid => return false,
+        };
+        if error.is_timeout() || matches!(error.status(), Some(Status::BAD_GATEWAY | Status::SERVICE_UNAVAILABLE)) {
+            return true;
+        }
+        let mut cause = error.source();
+        while let Some(error) = cause {
+            if error.downcast_ref::<io::Error>().is_some_and(|err| err.kind() == io::ErrorKind::ConnectionReset) {
+                return true;
+            }
+            cause = error.source();
+        }
+        false
+    }
+}
+
+pub(super) async fn read_bytes(mut response: Response, max: usize) -> Result<Vec<u8>, ReadFailure> {
+    let mut body = Vec::new();
+    while let Some(chunk) = response.chunk().await? {
+        let need = body.len().checked_add(chunk.len()).filter(|&need| need <= max).ok_or(ReadFailure::Invalid)?;
+        if need > body.capacity() {
+            let target = (body.capacity().max(8192).saturating_mul(2)).max(need).min(max);
+            body.reserve_exact(target - body.len());
+        }
+        body.extend_from_slice(&chunk);
+    }
+    Ok(body)
+}
+
+pub(crate) async fn read_json(response: Response, max: usize) -> Result<serde_json::Value, ReadFailure> {
+    let bytes = read_bytes(response, max).await?;
+    if bytes.len() > 32 * 1024 {
+        tokio::task::spawn_blocking(move || serde_json::from_slice(&bytes)).await.map_err(|_| ReadFailure::Invalid)?
+    } else {
+        serde_json::from_slice(&bytes)
+    }
+    .map_err(|_| ReadFailure::Invalid)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::{Router, routing::get};
+    use std::sync::{Arc, atomic::AtomicUsize};
+
+    async fn serve(routes: Router) -> (Native, tokio::task::JoinHandle<()>) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let native = Native::test_connection(listener.local_addr().unwrap());
+        (native, tokio::spawn(async move { axum::serve(listener, routes).await.unwrap() }))
+    }
+
+    async fn checked(response: Response) -> Result<(), ReadFailure> {
+        response.error_for_status()?;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn transient_status_uses_one_retry_across_the_action() {
+        let hits = Arc::new(AtomicUsize::new(0));
+        let count = hits.clone();
+        let (native, server) = serve(Router::new().route(
+            "/",
+            get(move || {
+                let hit = count.fetch_add(1, Relaxed);
+                async move { if hit == 1 { Status::OK } else { Status::SERVICE_UNAVAILABLE } }
+            }),
+        ))
+        .await;
+        let endpoint = native.endpoint().unwrap();
+        let budget = ProofReadBudget::new();
+        budget.get(&native, &endpoint, endpoint.url.clone(), checked).await.unwrap();
+        assert!(budget.get(&native, &endpoint, endpoint.url.clone(), checked).await.is_err());
+        assert_eq!(hits.load(Relaxed), 3);
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn a_timed_out_get_retries_inside_the_original_deadline() {
+        let hits = Arc::new(AtomicUsize::new(0));
+        let count = hits.clone();
+        let (native, server) = serve(Router::new().route(
+            "/",
+            get(move || {
+                count.fetch_add(1, Relaxed);
+                std::future::pending::<Status>()
+            }),
+        ))
+        .await;
+        let endpoint = native.endpoint().unwrap();
+        let mut budget = ProofReadBudget::ending_at(Instant::now() + Duration::from_millis(600));
+        budget.first_attempt = Some(Duration::from_millis(300));
+        let read = budget.get(&native, &endpoint, endpoint.url.clone(), checked);
+        let result = timeout_at(budget.deadline + Duration::from_millis(150), read).await.unwrap();
+        assert!(matches!(result, Err(ReadFailure::Timeout)));
+        assert_eq!(hits.load(Relaxed), 2);
+        assert!(budget.get(&native, &endpoint, endpoint.url.clone(), checked).await.is_err());
+        assert_eq!(hits.load(Relaxed), 2, "a later proof must not dispatch after the deadline");
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn dropping_the_read_cancels_the_in_flight_get() {
+        let entered = Arc::new(tokio::sync::Notify::new());
+        let exited = tokio_util::sync::CancellationToken::new();
+        let (native, server) = serve(Router::new().route(
+            "/",
+            get({
+                let entered = entered.clone();
+                let exited = exited.clone();
+                move || {
+                    let entered = entered.clone();
+                    let guard = exited.clone().drop_guard();
+                    async move {
+                        let _guard = guard;
+                        entered.notify_one();
+                        std::future::pending::<Status>().await
+                    }
+                }
+            }),
+        ))
+        .await;
+        let endpoint = native.endpoint().unwrap();
+        let budget = ProofReadBudget::new();
+        let mut read = Box::pin(budget.get(&native, &endpoint, endpoint.url.clone(), checked));
+        tokio::select! {
+            _ = entered.notified() => {}
+            _ = &mut read => panic!("read completed while upstream was stalled"),
+        }
+        drop(read);
+        tokio::time::timeout(Duration::from_secs(2), exited.cancelled()).await.unwrap();
+        server.abort();
+    }
+}

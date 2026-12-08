@@ -2,7 +2,8 @@ use super::{Target, current, directory, mode, mode_locked, session_lock};
 use crate::{
     App, Error, Shared, Workspace,
     auth::Principal,
-    error, files, opencode,
+    error, files,
+    opencode::{self, proof_read::ProofReadBudget},
     worktrees::{fence, ownership},
 };
 use axum::{
@@ -59,7 +60,12 @@ async fn run(app: &Shared, wid: &str, id: &str, p: &Principal, request: Request)
     };
     let workspace = app.workspace(wid)?;
     let endpoint = app.native.endpoint().ok_or_else(super::unavailable)?;
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let budget = if write.is_some() {
+        ProofReadBudget::ending_at(Instant::now() + Duration::from_secs(10))
+    } else {
+        ProofReadBudget::new()
+    };
+    let deadline = budget.deadline;
     p.live()?;
     let foreign = || error(Status::FORBIDDEN, "Conversation does not belong to workspace");
     let family = || error(Status::CONFLICT, "Conversation family unavailable");
@@ -73,9 +79,8 @@ async fn run(app: &Shared, wid: &str, id: &str, p: &Principal, request: Request)
         if !ordinary(&session_id) || visited.len() >= 64 || !visited.insert(session_id.clone()) {
             return Err(family());
         }
-        let session = timeout_at(deadline, opencode::session_record_at(app, &endpoint, &session_id))
+        let session = opencode::session_record_before(app, &endpoint, &session_id, &budget)
             .await
-            .map_err(|_| super::unavailable())?
             .map_err(|e| if session_id != id && e.0 == Status::NOT_FOUND { family() } else { e })?;
         let dir = directory(&session).ok_or_else(foreign)?;
         let owner = session["projectID"].as_str().filter(|s| !s.is_empty()).ok_or_else(foreign)?;
@@ -119,9 +124,7 @@ async fn run(app: &Shared, wid: &str, id: &str, p: &Principal, request: Request)
         .map_err(|_| super::unavailable())??;
         for session in &chain {
             let id = session["id"].as_str().ok_or_else(family)?;
-            let fresh = timeout_at(deadline, opencode::session_record_at(app, &endpoint, id))
-                .await
-                .map_err(|_| super::unavailable())??;
+            let fresh = opencode::session_record_before(app, &endpoint, id, &budget).await?;
             if !["projectID", "location", "parentID", "fork"].iter().all(|k| fresh[k] == session[k])
                 || fresh["time"]["created"] != session["time"]["created"]
             {
@@ -150,8 +153,13 @@ async fn run(app: &Shared, wid: &str, id: &str, p: &Principal, request: Request)
                     && workspace_current(&app_task, &workspace)
                     && paths.iter().all(|(path, identity)| files::host_identity(path).as_ref().ok() == Some(identity))
             };
-            let target =
-                Target { app: &app_task, endpoint: &endpoint_task, session: &root_owned, authority: &authority };
+            let target = Target {
+                app: &app_task,
+                endpoint: &endpoint_task,
+                session: &root_owned,
+                authority: &authority,
+                budget: &budget,
+            };
             let _ = tx.send(mode_locked(&target, Some(write)).await);
         });
         tokio::select! {
@@ -167,8 +175,8 @@ async fn run(app: &Shared, wid: &str, id: &str, p: &Principal, request: Request)
                 && workspace_current(app, &workspace)
                 && paths.iter().all(|(path, identity)| files::host_identity(path).as_ref().ok() == Some(identity))
         };
-        let target = Target { app, endpoint: &endpoint, session: root, authority: &authority };
-        mode(&target, None).await?
+        let target = Target { app, endpoint: &endpoint, session: root, authority: &authority, budget: &budget };
+        timeout_at(deadline, mode(&target, None)).await.map_err(|_| super::unavailable())??
     };
     Ok(Json(if id == session_id { json!({"mode":mode}) } else { json!({"mode":mode,"rootSessionID":session_id}) }))
 }

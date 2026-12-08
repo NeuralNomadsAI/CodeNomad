@@ -48,6 +48,7 @@ struct FakeNative {
     worktree_refreshes: std::sync::atomic::AtomicUsize,
     linked_registered: std::sync::atomic::AtomicBool,
     upstream_error: Mutex<Option<(Status, Value)>>,
+    fail_next_session_read: std::sync::atomic::AtomicBool,
     stall_route: Mutex<Option<(String, Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>)>>,
 }
 
@@ -94,6 +95,9 @@ async fn fake_native(State(f): State<Arc<FakeNative>>, request: Request) -> Resp
             Status::NO_CONTENT.into_response()
         }
         (Method::GET, p) if p.starts_with("/api/session/") => {
+            if f.fail_next_session_read.swap(false, std::sync::atomic::Ordering::Relaxed) {
+                return Status::SERVICE_UNAVAILABLE.into_response();
+            }
             let id = p.trim_start_matches("/api/session/");
             let session = |dir: &Path, extra_meta: Option<Value>, title: &str| {
                 let mut data = json!({
@@ -257,6 +261,7 @@ impl Harness {
             worktree_refreshes: std::sync::atomic::AtomicUsize::new(0),
             linked_registered: std::sync::atomic::AtomicBool::new(true),
             upstream_error: Mutex::new(None),
+            fail_next_session_read: std::sync::atomic::AtomicBool::new(false),
             stall_route: Mutex::new(None),
         });
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();

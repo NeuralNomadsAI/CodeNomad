@@ -11,7 +11,9 @@ use serde_json::{Value, json};
 
 use super::guards::{foreign, is_transport_json_content_type, relayed};
 use super::mutation::InputRecheck;
-use crate::opencode::{Endpoint, NativeBody, pre_dispatch_unavailable, read_json, upstream_error};
+use crate::opencode::{
+    Endpoint, NativeBody, pre_dispatch_unavailable, proof_read::ProofReadBudget, read_json, upstream_error,
+};
 use crate::{Error, Shared, Workspace, error, not_found};
 
 pub(super) struct DispatchContext {
@@ -48,6 +50,7 @@ pub(super) struct DispatchContext {
     pub active_after: Option<String>,
     pub active_paginated: bool,
     pub active_deadline: Option<super::active_sessions::ActiveDeadline>,
+    pub proof_budget: ProofReadBudget,
 }
 
 pub(super) async fn dispatch_upstream(ctx: DispatchContext) -> Result<Response, Error> {
@@ -85,6 +88,7 @@ pub(super) async fn dispatch_upstream(ctx: DispatchContext) -> Result<Response, 
         active_after,
         active_paginated,
         active_deadline,
+        proof_budget,
     } = ctx;
     let dispatched_mutation = mutation.is_some();
     let observer = principal.0.clone();
@@ -144,8 +148,17 @@ pub(super) async fn dispatch_upstream(ctx: DispatchContext) -> Result<Response, 
                     actual: &actual,
                     initial_identity: &initial_identity,
                     input_checkout: &input_checkout,
+                    proof_budget: &proof_budget,
                 };
-                let proof = match Box::pin(recheck.verify()).await {
+                let result = tokio::select! {
+                    biased;
+                    _ = detached.cancelled() => return Ok(super::before_dispatch_error(pre_dispatch_unavailable())),
+                    _ = principal.0.cancelled() => return Ok(crate::auth::unauthorized_before_dispatch()),
+                    _ = app.native.wait_retired(&endpoint) => return Ok(super::before_dispatch_error(pre_dispatch_unavailable())),
+                    _ = super::wait_workspace_closed(&app, &id, &workspace) => return Ok(super::before_dispatch_error(not_found())),
+                    result = Box::pin(recheck.verify()) => result,
+                };
+                let proof = match result {
                     Ok((_, proof)) => proof,
                     Err(e) if e.0 == Status::UNAUTHORIZED => return Ok(crate::auth::unauthorized_before_dispatch()),
                     Err(e) => return Ok(super::before_dispatch_error(e)),
@@ -254,6 +267,7 @@ pub(super) async fn dispatch_upstream(ctx: DispatchContext) -> Result<Response, 
                     actual: &actual,
                     initial_identity: &initial_identity,
                     input_checkout: &input_checkout,
+                    proof_budget: &proof_budget,
                 };
                 Box::pin(placement.verify()).await?;
                 return Ok(summary);

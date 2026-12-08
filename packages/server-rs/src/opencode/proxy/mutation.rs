@@ -13,7 +13,7 @@ use super::guards::{
     is_mcp_toggle, is_workspace_location_mutation, marker, one_location, same_directory, same_target, schedule_input,
 };
 use crate::missions::human_answer;
-use crate::opencode::{Endpoint, controls, upstream_error};
+use crate::opencode::{Endpoint, controls, proof_read::ProofReadBudget, upstream_error};
 use crate::worktrees::ownership::DirectoryAuthority;
 use crate::{Error, Shared, Workspace, error, not_found, unavailable};
 
@@ -48,6 +48,7 @@ pub(super) struct InputRecheck<'a> {
     pub actual: &'a Option<Value>,
     pub initial_identity: &'a Option<(PathBuf, PathBuf, String)>,
     pub input_checkout: &'a Option<crate::worktrees::ownership::DirectoryProof>,
+    pub proof_budget: &'a ProofReadBudget,
 }
 
 impl InputRecheck<'_> {
@@ -64,16 +65,20 @@ impl InputRecheck<'_> {
     pub(super) async fn verify(&self) -> Result<(Value, crate::worktrees::ownership::DirectoryProof), Error> {
         let (_, physical, _) = self.initial_identity.as_ref().ok_or_else(foreign)?;
         let admitted = self.input_checkout.as_ref().ok_or_else(foreign)?;
-        let current =
-            crate::worktrees::ownership::capture_directory_with_refresh(self.app, self.workspace, physical, false)
-                .await
-                .map_err(|err| if err.0.is_server_error() { crate::opencode::pre_dispatch_unavailable() } else { err })?
-                .filter(|current| admitted.same_checkout(current))
-                .ok_or_else(foreign)?;
-        let fresh = crate::opencode::session_record_at(
+        let current = tokio::time::timeout_at(
+            self.proof_budget.deadline,
+            crate::worktrees::ownership::capture_directory_with_refresh(self.app, self.workspace, physical, false),
+        )
+        .await
+        .map_err(|_| crate::opencode::pre_dispatch_unavailable())?
+        .map_err(|err| if err.0.is_server_error() { crate::opencode::pre_dispatch_unavailable() } else { err })?
+        .filter(|current| admitted.same_checkout(current))
+        .ok_or_else(foreign)?;
+        let fresh = crate::opencode::session_record_before(
             self.app,
             self.endpoint,
             self.session.ok_or_else(|| crate::opencode::pre_dispatch_unavailable())?,
+            self.proof_budget,
         )
         .await
         .map_err(|e| if e.0 == Status::BAD_GATEWAY { crate::opencode::pre_dispatch_unavailable() } else { e })?;
@@ -557,12 +562,18 @@ pub(super) async fn prepare_mutation(ctx: MutationContext<'_>) -> Result<Mutatio
         };
         #[cfg(test)]
         crate::worktrees::fence_test_trace::record("permission rules", "waiting for send refresh");
-        match crate::sessions::permission_mode::refresh_before_send(app, endpoint, &fresh, || {
-            principal.live().is_ok()
-                && app.native.current(endpoint)
-                && recheck.location_live()
-                && permission_proof.current(app)
-        })
+        match crate::sessions::permission_mode::refresh_before_send_with_budget(
+            app,
+            endpoint,
+            &fresh,
+            recheck.proof_budget,
+            || {
+                principal.live().is_ok()
+                    && app.native.current(endpoint)
+                    && recheck.location_live()
+                    && permission_proof.current(app)
+            },
+        )
         .await
         {
             Ok(()) => {}
