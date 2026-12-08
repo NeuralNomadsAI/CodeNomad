@@ -166,5 +166,5 @@ The relay tunnel ends when either side closes, the caller's principal is cancell
 
 ## Agent conventions
 
-- Keep Remote Control first in Remote Access. Direct listening, password and addresses live in the separate **Direct access** disclosure; direct HTTPS pairing stays in the Remote Control card. The disclosure defaults to open in listening mode All and collapsed in Local. A manual toggle overrides that default (`packages/rune-app/src/settings/remote/direct.rs`).
+- Keep Remote Control first in Remote Access. The direct HTTPS picker lists the recommended reachable address first when available and shares the pairing link and QR card with the tunnel. Listening mode, the loopback password and reachable addresses with expandable QR codes live in **Direct access**. The disclosure defaults to open in listening mode All and collapsed in Local; a manual toggle overrides that default (`packages/rune-app/src/settings/remote.rs`, `packages/rune-app/src/settings/remote/direct.rs`).
 - Keep ingress membership authoritative. Never grant local authority from a forwarding header or substitute direct access for a stopped tunnel.

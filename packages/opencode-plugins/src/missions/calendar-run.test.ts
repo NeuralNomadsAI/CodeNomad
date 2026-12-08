@@ -11,6 +11,10 @@ function fixture() {
   const missions = new Map<string, Fake>(), values = new Map<string, MissionJsonValue>(), calls: string[] = [], unusable = new Set<string>()
   // How a start is refused: saved but not admitted over the RPC or in process, or refused for good.
   let failStart: false | "rpc" | "local" | "damaged" = false, failDelete = false, failCreate = false, conversations = 0, clock = 1_000
+  let failReadAfterCreate: string | undefined, reopenAfterCreate: string | undefined, reopenOnDelete: string | undefined
+  const hungRetirements = new Set<string>()
+  const releaseHungReads: (() => void)[] = []
+  const retirementChecks: { id: string; signal: AbortSignal }[] = []
   const control = {
     create: async (input: { requestID: string; prepared?: boolean; coordinatorSessionID?: string }) => {
       calls.push(`create ${input.requestID} ${input.coordinatorSessionID ?? "new"}`)
@@ -19,6 +23,10 @@ function fixture() {
       const id = `msn_${input.requestID}`
       if (!missions.has(id)) missions.set(id, { id, status: "active", runState: "prepared", revision: 1,
         coordinatorSessionId: input.coordinatorSessionID ?? `ses_${++conversations}` })
+      if (reopenAfterCreate) {
+        missions.get(reopenAfterCreate)!.status = "active"
+        reopenAfterCreate = undefined
+      }
       return { mission: missions.get(id)!, acknowledgement: "fresh" }
     },
     lifecycle: async (input: { missionID: string; requestID: string; expectedRevision: number }) => {
@@ -36,10 +44,27 @@ function fixture() {
       mission.runState = "running"; mission.revision = 3; delete mission.control
       return { mission }
     },
-    mission: async (id: string) => ({ mission: missions.get(id) }),
+    mission: async (id: string, signal?: AbortSignal) => {
+      if (signal && hungRetirements.has(id)) {
+        retirementChecks.push({ id, signal })
+        await new Promise<void>(resolve => { releaseHungReads.push(resolve) })
+      }
+      if (id === failReadAfterCreate && missions.size > 1) {
+        failReadAfterCreate = undefined
+        throw new Error("Previous Mission read failed")
+      }
+      return { mission: missions.get(id) }
+    },
     delete: async (input: { missionID: string; expectedRevision: number; deleteManagedSessions?: boolean }) => {
       calls.push(`delete ${input.missionID}`)
       assert.deepEqual([input.expectedRevision, input.deleteManagedSessions], [missions.get(input.missionID)!.revision, false])
+      if (input.missionID === reopenOnDelete) {
+        const previous = missions.get(input.missionID)!
+        previous.status = "active"
+        previous.revision++
+        reopenOnDelete = undefined
+        throw new MissionControlError("Mission revision changed", "revision-conflict")
+      }
       if (failDelete) throw new Error("Delete refused")
       missions.delete(input.missionID)
       return { deleted: true }
@@ -50,6 +75,12 @@ function fixture() {
     runMissionCalendar(control, storage, "key", { automationID, run: number }, { objective: "Review", template: "custom", ...mission }, { news, prepared, now: () => clock += 1_000 })
   const prepare = (id: string, coordinatorSessionId = "ses_prepared") => { missions.set(id, { id, status: "active", runState: "prepared", revision: 1, coordinatorSessionId }) }
   return { missions, calls, run, unusable, prepare, failStarts: (value: typeof failStart) => { failStart = value }, failDeletes: (value: boolean) => { failDelete = value }, failCreates: (value: boolean) => { failCreate = value },
+    failRetirementRead: (id: string) => { failReadAfterCreate = id },
+    hangRetirementRead: (id: string) => { hungRetirements.add(id) },
+    releaseRetirementReads: () => { releaseHungReads.forEach(release => release()) },
+    retirementChecks,
+    reopenAfterCreate: (id: string) => { reopenAfterCreate = id },
+    reopenOnDelete: (id: string) => { reopenOnDelete = id },
     end: (id: string, status: Fake["status"] = "completed") => { missions.get(id)!.status = status } }
 }
 const launched = (missionID: string, history: unknown[] = [], coordinatorSessionID = "ses_1") => ({ outcome: "launched", missionID, status: "active", coordinatorSessionID, history, launches: history.length + 1 })
@@ -242,4 +273,86 @@ test("a prepared Mission a person started, removed or replaced by an edit is fol
   assert.equal((await edited.run(2, quiet, "aut_b", {}, "msn_second")).missionID, "msn_second")
   assert.equal((await edited.run(3, undefined, "aut_b", {}, "msn_second")).missionID, "msn_second")
   assert.deepEqual(edited.calls, ["start msn_second calendar-start 1"])
+})
+
+test("a failed retirement read leaves cleanup for the next launch without delaying Play", async () => {
+  const f = fixture()
+  await f.run(1)
+  f.end("msn_calendar_aut_a_1")
+  f.failRetirementRead("msn_calendar_aut_a_1")
+  assert.equal((await f.run(2)).outcome, "launched")
+  assert.equal(f.missions.get("msn_calendar_aut_a_2")!.runState, "running")
+  assert.equal(f.missions.has("msn_calendar_aut_a_1"), true)
+  f.end("msn_calendar_aut_a_2")
+  await f.run(3)
+  assert.deepEqual([...f.missions.keys()], ["msn_calendar_aut_a_3"])
+})
+
+test("hung retirement reads get five seconds each within a ten-second Play budget", { timeout: 5_000 }, async t => {
+  const f = fixture()
+  t.after(f.releaseRetirementReads)
+  f.failDeletes(true)
+  const predecessors = [1, 2, 3].map(run => `msn_calendar_aut_a_${run}`)
+  for (const [index, id] of predecessors.entries()) {
+    await f.run(index + 1)
+    f.end(id)
+  }
+  predecessors.forEach(f.hangRetirementRead)
+
+  let elapsed = 0
+  t.mock.method(performance, "now", () => elapsed)
+  t.mock.timers.enable({ apis: ["setTimeout"] })
+  const tick = async (ms: number) => {
+    elapsed += ms
+    t.mock.timers.tick(ms)
+    await new Promise<void>(resolve => setImmediate(resolve))
+  }
+  const launch = f.run(4)
+  await tick(0)
+  await tick(4_999)
+  assert.deepEqual(f.retirementChecks.map(({ id, signal }) => [id, signal.aborted]), [[predecessors[2], false]])
+  await tick(1)
+  assert.deepEqual(f.retirementChecks.map(({ id, signal }) => [id, signal.aborted]), [
+    [predecessors[2], true], [predecessors[1], false],
+  ])
+  await tick(5_000)
+  assert.equal((await launch).outcome, "launched")
+  assert.deepEqual(f.retirementChecks.map(({ id, signal }) => [id, signal.aborted]), [
+    [predecessors[2], true], [predecessors[1], true],
+  ])
+  assert.equal(f.missions.get("msn_calendar_aut_a_4")!.runState, "running")
+  assert.ok(predecessors.every(id => f.missions.has(id)))
+})
+
+test("a previous launch reopened during creation holds Play across repeated and later occurrences", async () => {
+  const f = fixture()
+  const first = "msn_calendar_aut_a_1", next = "msn_calendar_aut_a_2"
+  await f.run(1)
+  f.end(first, "failed")
+  f.reopenAfterCreate(first)
+  assert.equal((await f.run(2)).outcome, "waiting")
+  assert.equal((await f.run(2)).outcome, "waiting")
+  assert.equal((await f.run(3)).outcome, "waiting")
+  assert.equal(f.missions.get(next)!.runState, "prepared")
+  f.end(first)
+  const released = await f.run(4)
+  assert.equal(released.missionID, next)
+  assert.deepEqual(released.history, [{ at: 2_000, outcome: "completed" }])
+  assert.equal(f.missions.get(next)!.runState, "running")
+  assert.equal(f.missions.has(first), false)
+})
+
+test("a previous launch reopened at deletion holds the already prepared replacement", async () => {
+  const f = fixture()
+  const first = "msn_calendar_aut_a_1", next = "msn_calendar_aut_a_2"
+  await f.run(1)
+  f.end(first, "failed")
+  f.reopenOnDelete(first)
+  assert.equal((await f.run(2)).outcome, "waiting")
+  assert.equal(f.missions.get(next)!.runState, "prepared")
+  f.end(first)
+  const released = await f.run(3)
+  assert.equal(released.missionID, next)
+  assert.deepEqual(released.history, [{ at: 2_000, outcome: "completed" }])
+  assert.equal(f.missions.get(next)!.runState, "running")
 })

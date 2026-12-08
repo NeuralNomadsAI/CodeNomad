@@ -660,7 +660,12 @@ pub async fn dispatch(State(app): State<Shared>, request: axum::extract::Request
         return Err(bad());
     }
     let result = match command.kind.as_str() {
-        "profile-defaults" => super::prepare::defaults(&app, command.input),
+        "profile-defaults" => {
+            if crate::bench::isolated_opencode() {
+                crate::bench::route_trace(format_args!("mission-profile-defaults read {}", req.session_id));
+            }
+            super::prepare::defaults(&app, command.input)
+        }
         "configurations" => super::agent_settings::configurations(&app, command.input),
         "settings" => super::agent_settings::settings(&app, scope, co, command.input).await,
         "prepare" => {

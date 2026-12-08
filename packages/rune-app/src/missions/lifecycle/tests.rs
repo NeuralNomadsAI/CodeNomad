@@ -369,6 +369,60 @@ fn revision_conflict_at_the_same_expected_revision_releases_to_the_durable_winne
 }
 
 #[test]
+fn acknowledged_automatic_plays_release_capacity_without_opening_those_missions() {
+    let mut owner = Lifecycle::default();
+    for n in 0..CAPACITY {
+        let mut source = source("automatic");
+        source.mission.id = format!("automatic-{n}");
+        source.target.mission.clone_from(&source.mission.id);
+        let (send, flight) = bounded(1);
+        send.try_send((Step::Mission, None, LifecycleOutcome::Acknowledged(8)))
+            .unwrap();
+        let mut intent = Intent::new(&source, action(LifecycleAction::Start, 7), None);
+        intent.flight = Some(flight);
+        assert!(
+            owner
+                .updates_out
+                .try_send(LifecycleUpdate::AutomaticPlay(source, intent))
+                .is_ok()
+        );
+    }
+
+    assert_eq!(owner.poll().len(), CAPACITY);
+    assert!(owner.idle(&source("manual"), &header(7, None)));
+}
+
+#[test]
+fn rejected_automatic_plays_keep_feedback_for_each_mission() {
+    let mut owner = Lifecycle::default();
+    let a = source("tab-a");
+    let mut b = source("tab-b");
+    b.mission.id = "mission-b".into();
+    b.target.mission.clone_from(&b.mission.id);
+    for source in [&a, &b] {
+        let (send, flight) = bounded(1);
+        send.try_send((Step::Mission, None, LifecycleOutcome::Rejected))
+            .unwrap();
+        let mut intent = Intent::new(source, action(LifecycleAction::Start, 7), None);
+        intent.flight = Some(flight);
+        assert!(
+            owner
+                .updates_out
+                .try_send(LifecycleUpdate::AutomaticPlay(source.clone(), intent))
+                .is_ok()
+        );
+    }
+
+    assert_eq!(owner.poll().len(), 2);
+    for source in [&a, &b] {
+        assert_eq!(
+            owner.feedback(source),
+            Some("missions.control.run.rejected.start")
+        );
+    }
+}
+
+#[test]
 fn a_delayed_post_excludes_duplicates_and_can_settle_in_another_tab() {
     crate::platform::block_on(async {
         let http = Http::new().await;
