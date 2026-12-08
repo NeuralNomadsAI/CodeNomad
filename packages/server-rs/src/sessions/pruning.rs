@@ -577,27 +577,25 @@ pub(crate) async fn panel_method(
     limit: usize,
     timeout: Duration,
 ) -> Result<Value, ()> {
-    let (directory, target) = panel_target(app, workspace, endpoint, session_id, timeout).await?;
+    let (directory, _) = panel_target(app, workspace, endpoint, session_id, timeout).await?;
     let mut payload = input.clone();
-    let mut supervised = None;
+    let mut root_permissions = None;
     if method == "imagesConversation" && matches!(payload.get("mode").and_then(Value::as_str), Some("open" | "new")) {
-        let root_permissions =
+        root_permissions =
             crate::sessions::permission_mode::new_root(app, endpoint, &directory, true).await.map_err(|_| ())?;
-        if let Some(block) = root_permissions {
-            let project =
-                panel_location_project(app, workspace, endpoint, &directory, target.as_ref(), timeout).await?;
-            if let Some(obj) = payload.as_object_mut() {
-                obj.insert("permissions".into(), block.clone());
-            }
-            supervised = Some((block, project));
+        if let Some(block) = &root_permissions
+            && let Some(obj) = payload.as_object_mut()
+        {
+            obj.insert("permissions".into(), block.clone());
         }
     }
-    let response = send_panel_rpc(app, endpoint, &directory, method, &payload, timeout).await?;
-    let output = panel_output(response, limit).await?;
-    if let Some((block, project)) = supervised
+    let output =
+        panel_output(send_panel_rpc(app, endpoint, &directory, method, &payload, timeout).await?, limit).await?;
+    if let Some(block) = root_permissions
         && output["created"] == true
     {
         let created_id = output["sessionID"].as_str().filter(|id| opencode::valid_id(id)).ok_or(())?;
+        let project = panel_location_project(app, endpoint, &directory, timeout).await?;
         crate::sessions::permission_mode::confirm_root(
             app,
             endpoint,
@@ -606,12 +604,7 @@ pub(crate) async fn panel_method(
             created_id,
             &block,
             false,
-            || {
-                super::permission_mode::workspace_current(app, workspace)
-                    && target.as_ref().is_none_or(|t| {
-                        crate::files::directory_identity(&t.anchor).ok().as_deref() == Some(&t.anchor_id)
-                    })
-            },
+            || super::permission_mode::workspace_current(app, workspace),
         )
         .await
         .map_err(|_| ())?;
@@ -619,12 +612,12 @@ pub(crate) async fn panel_method(
     Ok(output)
 }
 
-async fn read_location_project(
+async fn panel_location_project(
     app: &App,
     endpoint: &Endpoint,
     directory: &str,
     timeout: Duration,
-) -> Result<(String, String), ()> {
+) -> Result<String, ()> {
     let url = endpoint.url.join("/api/location").map_err(|_| ())?;
     let response = app
         .native
@@ -640,50 +633,10 @@ async fn read_location_project(
         return Err(());
     }
     let body: Value = serde_json::from_slice(&opencode::read_bytes(response, 128 * 1024).await?).map_err(|_| ())?;
-    if body.get("workspaceID").is_some() || body["directory"].as_str() != Some(directory) {
+    if body["directory"].as_str() != Some(directory) {
         return Err(());
     }
-    let project = body["project"]["id"].as_str().filter(|s| !s.is_empty()).ok_or(())?;
-    let canonical = body["project"]["canonical"].as_str().filter(|s| !s.is_empty()).ok_or(())?;
-    Ok((project.to_owned(), canonical.to_owned()))
-}
-
-async fn panel_location_project(
-    app: &App,
-    workspace: &Workspace,
-    endpoint: &Arc<Endpoint>,
-    directory: &str,
-    target: Option<&OwnedTarget>,
-    timeout: Duration,
-) -> Result<String, ()> {
-    if !app.native.current(endpoint) || !super::permission_mode::workspace_current(app, workspace) {
-        return Err(());
-    }
-    let (project, canonical) = read_location_project(app, endpoint, directory, timeout).await?;
-    let ws_dir = workspace.location["directory"]
-        .as_str()
-        .map_or_else(|| workspace.path.to_string_lossy().into_owned(), str::to_owned);
-    if directory == ws_dir {
-        let same_root = (project == "global" && canonical == "/")
-            || crate::files::paths::under(Path::new(&canonical), &workspace.path);
-        if !same_root {
-            return Err(());
-        }
-    } else {
-        let expected = target.ok_or(())?;
-        let fresh = prove_ownership(app, workspace, endpoint, directory).await?.ok_or(())?;
-        if !expected.same_placement(&fresh) {
-            return Err(());
-        }
-        let (ws_project, ws_canonical) = read_location_project(app, endpoint, &ws_dir, timeout).await?;
-        if project != ws_project || fence::normalize(&canonical) != fence::normalize(&ws_canonical) {
-            return Err(());
-        }
-    }
-    if !app.native.current(endpoint) || !super::permission_mode::workspace_current(app, workspace) {
-        return Err(());
-    }
-    Ok(project)
+    body["project"]["id"].as_str().filter(|s| !s.is_empty()).map(str::to_owned).ok_or(())
 }
 
 /// A cold Location can lack the RPC registration on the first, ordinary dispatch.
