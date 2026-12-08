@@ -906,6 +906,11 @@ fn interrupt_inner(s: &mut State, client_initiated: bool) {
     }
 }
 
+#[cfg(test)]
+pub(crate) fn last_reply_tool_for_test(s: &mut State) -> String {
+    execute_tool(s, LiveVoiceTool::GetLastReply).0
+}
+
 fn execute_tool(s: &mut State, tool: LiveVoiceTool) -> (String, Option<String>) {
     match tool {
         LiveVoiceTool::GetSessionStatus => (

@@ -1157,3 +1157,82 @@ fn split_assistant_content_renders_headers_on_every_segment_and_hidden_controls_
         "read_b must be absorbed into the merged group"
     );
 }
+
+#[test]
+fn idle_boundary_shell_is_unpainted_not_bookmarked_and_ignored_by_get_last_reply() {
+    let real_reply: crate::history::Row = crate::history::decode_message(&json!({
+        "id": "m-reply",
+        "type": "assistant",
+        "time": {"created": 100, "completed": 110},
+        "content": [{"type": "text", "text": "Actual assistant answer"}]
+    }))
+    .unwrap()
+    .into();
+    let boundary: crate::history::Row = crate::history::decode_message(&json!({
+        "id": "m-boundary",
+        "type": "idle",
+        "time": {"created": 120}
+    }))
+    .unwrap()
+    .into();
+
+    let mut s = crate::init();
+    s.phase = crate::Phase::Ready;
+    // 1. Hidden control row is not painted, has no visible content, and emits no rail markers.
+    assert!(!super::paints_message(&s, &boundary));
+    assert!(!super::row_has_visible_content(&s, &boundary));
+    assert!(crate::chat::anchors::blocks(&boundary, 0, false).is_empty());
+
+    // 2. Oldest / Before page installation skips the idle boundary row when choosing a bookmark.
+    let (reader, _lane) = crate::chat::reader::Reader::open();
+    s.reader = Some(reader);
+    s.messages = vec![boundary.clone(), real_reply.clone()];
+    let oldest_page = crate::history::Page {
+        rows: vec![boundary.clone(), real_reply.clone()],
+        older: None,
+        newer: Some(json!({"kind": "after", "messageID": "m-reply"})),
+        running: false,
+        user_file_references: false,
+    };
+    crate::chat::reader::install_page(
+        &mut s,
+        oldest_page,
+        Some(codenomad_client::transport::HistoryEdge::Oldest),
+    );
+    assert_eq!(
+        s.reader.as_ref().unwrap().bookmark(),
+        &crate::chat::reading::Bookmark::Message {
+            id: "m-reply".into(),
+            offset: 0.0,
+        },
+        "Oldest page bookmark must skip the idle boundary shell"
+    );
+
+    let before_page = crate::history::Page {
+        rows: vec![boundary.clone(), real_reply.clone()],
+        older: Some(json!({"kind": "before", "messageID": "m-boundary"})),
+        newer: Some(json!({"kind": "after", "messageID": "m-reply"})),
+        running: false,
+        user_file_references: false,
+    };
+    crate::chat::reader::install_page(
+        &mut s,
+        before_page,
+        Some(codenomad_client::transport::HistoryEdge::Before),
+    );
+    assert_eq!(
+        s.reader.as_ref().unwrap().bookmark(),
+        &crate::chat::reading::Bookmark::Message {
+            id: "m-reply".into(),
+            offset: 0.0,
+        },
+        "Before page bookmark must skip the idle boundary shell"
+    );
+
+    // 3. GetLastReply ignores a trailing idle boundary shell and returns the real assistant reply.
+    s.messages = vec![real_reply, boundary];
+    let payload: serde_json::Value =
+        serde_json::from_str(&crate::composer::live_voice::last_reply_tool_for_test(&mut s))
+            .unwrap();
+    assert_eq!(payload["text"], "Actual assistant answer");
+}
