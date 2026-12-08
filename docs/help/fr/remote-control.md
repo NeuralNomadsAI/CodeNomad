@@ -25,7 +25,7 @@ Pour refaire l’appairage, collez le nouveau lien dans le formulaire de connexi
 
 ## Appairer en HTTPS direct {#direct-https}
 
-Lorsque le tunnel est bloqué mais que le backend est joignable en HTTPS de confiance, par exemple derrière un proxy inverse doté d’un vrai certificat, les appareils peuvent s’appairer sur cette adresse. Les adresses admises sont les adresses HTTPS propres à ce backend et les origines HTTPS de `CODENOMAD_ALLOWED_ORIGINS` (voir [Origines autorisées](remote-access.md#upgrading)) ; les noms de boucle locale et le HTTP simple ne s’appairent jamais. Le Contrôle à distance n’a pas besoin d’être démarré.
+Si le tunnel est bloqué, utilisez une adresse indiquée sous **Appairage HTTPS direct**. Un proxy inverse doit accéder au port HTTPS du serveur et transmettre les en-têtes publics `Host` et `Origin` correspondant à l’une de ces adresses. La boucle locale et le HTTP sans chiffrement sont exclus. Le Contrôle à distance n’a pas besoin d’être démarré.
 
 1. Sur l’hôte, ouvrez **Paramètres → Accès distant → Contrôle à distance**.
 2. Sous **Appairage HTTPS direct**, choisissez l’**Adresse HTTPS** si plusieurs sont proposées, puis **Créer un lien d’appairage HTTPS**.

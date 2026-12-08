@@ -25,7 +25,7 @@ Fügen Sie zum erneuten Koppeln den neuen Link in das Anmeldeformular des Server
 
 ## Über direktes HTTPS koppeln {#direct-https}
 
-Wenn der Tunnel blockiert ist, das Backend aber über vertrauenswürdiges HTTPS erreichbar ist, etwa über einen Reverse-Proxy mit echtem Zertifikat, können Geräte stattdessen über diese Adresse koppeln. Zulässig sind die eigenen HTTPS-Adressen dieses Backends und die HTTPS-Origins in `CODENOMAD_ALLOWED_ORIGINS` (siehe [Erlaubte Ursprünge](remote-access.md#upgrading)); Loopback-Namen und einfaches HTTP koppeln nie. Die Fernsteuerung muss nicht gestartet sein.
+Wenn der Tunnel blockiert ist, koppeln Sie über eine Adresse unter **Direkte HTTPS-Kopplung**. Ein Reverse-Proxy muss den HTTPS-Listener des Backends erreichen und öffentliche `Host`- und `Origin`-Header weiterleiten, die zu einer dieser Adressen passen. Loopback-Adressen und unverschlüsseltes HTTP sind ausgeschlossen. Die Fernsteuerung muss nicht gestartet sein.
 
 1. Öffnen Sie auf dem Host **Einstellungen → Remote-Zugriff → Fernsteuerung**.
 2. Wählen Sie unter **Direkte HTTPS-Kopplung** bei mehreren Einträgen die **HTTPS-Adresse** und dann **HTTPS-Kopplungslink erstellen**.

@@ -187,7 +187,7 @@ fn response_headers(mut headers: HeaderMap, url: &Url, base: &str, ws: bool, opa
 }
 fn target(preview: &Preview, path: &str, query: Option<&str>) -> Url {
     let mut url = preview.target.clone();
-    url.set_path(&format!("/{}", path.trim_start_matches(['/', '\\'])));
+    url.set_path(path);
     url.set_query(query);
     url.set_fragment(None);
     url

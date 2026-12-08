@@ -25,7 +25,7 @@ Yeniden eşleştirmek için yeni bağlantıyı sunucunun veya projenin bağlant�
 
 ## Doğrudan HTTPS ile eşleştirin {#direct-https}
 
-Tünel engellendiğinde ama arka uca güvenilir HTTPS ile ulaşılabildiğinde, örneğin gerçek sertifikalı bir ters proxy üzerinden, cihazlar bu adreste eşleştirilebilir. Uygun adresler bu arka ucun kendi HTTPS adresleri ve `CODENOMAD_ALLOWED_ORIGINS` içindeki HTTPS origin adresleridir (bkz. [İzin verilen kaynaklar](remote-access.md#upgrading)); geri döngü adları ve düz HTTP asla eşleştirmez. Uzaktan Kontrolün başlatılması gerekmez.
+Tünel engellendiyse **Doğrudan HTTPS eşleştirmesi** altında listelenen bir adresi kullanın. Ters proxy, arka ucun HTTPS dinleyicisine bağlanmalı ve bu adreslerden biriyle eşleşen herkese açık `Host` ve `Origin` başlıklarını iletmelidir. Geri döngü adresleri ve düz HTTP kullanılamaz. Uzaktan Kontrolün başlatılması gerekmez.
 
 1. Ana bilgisayarda **Ayarlar → Uzak Erişim → Uzaktan Kontrol** öğesini açın.
 2. **Doğrudan HTTPS eşleştirme** altında, birden fazlaysa **HTTPS adresi** seçin, ardından **HTTPS eşleştirme bağlantısı oluştur** öğesini seçin.

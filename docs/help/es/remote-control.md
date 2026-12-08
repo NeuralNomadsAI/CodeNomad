@@ -25,7 +25,7 @@ Para volver a emparejarlo, pega el nuevo enlace en el formulario de conexión de
 
 ## Emparejar por HTTPS directo {#direct-https}
 
-Cuando el túnel está bloqueado pero el backend es accesible por HTTPS de confianza, por ejemplo tras un proxy inverso con un certificado real, los dispositivos pueden emparejarse en esa dirección. Se admiten las direcciones HTTPS propias de este backend y los orígenes HTTPS de `CODENOMAD_ALLOWED_ORIGINS` (consulta [Orígenes permitidos](remote-access.md#upgrading)); los nombres de bucle local y HTTP sin cifrar nunca emparejan. No hace falta iniciar el control remoto.
+Si el túnel está bloqueado, empareja mediante una dirección de **Emparejamiento HTTPS directo**. Un proxy inverso debe conectarse al puerto HTTPS del servidor y reenviar los encabezados públicos `Host` y `Origin` que correspondan a una de esas direcciones. Las direcciones de bucle local y HTTP sin cifrar quedan excluidos. No hace falta iniciar Control remoto.
 
 1. En el equipo anfitrión, abre **Configuración → Acceso remoto → Control remoto**.
 2. En **Emparejamiento HTTPS directo**, elige la **Dirección HTTPS** si hay varias y luego **Crear enlace de emparejamiento HTTPS**.

@@ -108,48 +108,94 @@ pub(super) fn poll(
     changed
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
-    use codenomad_client::sidecars::SideCarStatus;
+    use crate::{
+        files::test_http::{Http, wait},
+        launcher::saved_server::Selection,
+    };
+    use codenomad_client::settings::servers::{RemoteServerProfile, admit_profile};
+    use serde_json::json;
+    use std::sync::Arc;
 
     #[test]
-    fn stopped_sidecar_can_run_on_the_same_browse_connection() {
-        let mut list = RemoteSideCars {
-            generation: Some(12),
-            ..Default::default()
-        };
-        let mut docs = SideCar {
-            id: "docs".into(),
-            name: "Docs".into(),
-            port: 8765,
-            insecure: true,
-            prefix_mode: Default::default(),
-            status: SideCarStatus::Stopped,
-            created_at: String::new(),
-            updated_at: String::new(),
-        };
-        let start = Instant::now();
-        let publish = |list: &mut RemoteSideCars, now, result| {
-            assert!(list.due(now));
-            let (out, rx) = bounded(1);
-            list.flight = Some(rx);
-            assert!(!list.due(now));
-            out.try_send(result).unwrap();
-            list.finish(now)
-        };
-        assert!(publish(&mut list, start, Ok(vec![docs.clone()])));
-        assert!(!list.items[0].status.is_running());
-        assert!(!list.due(start));
-        assert!(!publish(
-            &mut list,
-            start + REFRESH,
-            Err("temporary failure".into())
-        ));
-        assert_eq!(list.items, [docs.clone()]);
-        docs.status = SideCarStatus::Running;
-        assert!(publish(&mut list, start + REFRESH * 2, Ok(vec![docs])));
-        assert!(list.items[0].status.is_running());
-        assert_eq!(list.generation, Some(12));
+    fn browse_wakes_to_refresh_sidecars_without_reselecting_the_server() {
+        crate::platform::block_on(async {
+            let http = Http::new().await;
+            let profile = RemoteServerProfile {
+                id: "saved-docs".into(),
+                name: "Docs server".into(),
+                base_url: "http://127.0.0.1:8000".into(),
+                skip_tls_verify: false,
+                ssh: None,
+                extra: Default::default(),
+            };
+            let host = http.backend.clone();
+            let admission = tokio::spawn(async move {
+                let request = http.accept().await;
+                let body =
+                    br#"{"apiContract":1,"serverId":"remote-docs","capabilities":["sidecars"]}"#;
+                let headers = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nX-CodeNomad-Backend-Authority: {}\r\nConnection: close\r\n\r\n",
+                    body.len(),
+                    "a".repeat(43)
+                );
+                request.send(&headers, body).await;
+                http
+            });
+            let backend = admit_profile(&host, &profile).await.unwrap();
+            let http = admission.await.unwrap();
+            let client_id = backend.client_id.clone();
+            let (wake_out, woke) = bounded(1);
+            let mut launcher = Launcher::fixture();
+            launcher.wake = Arc::new(move || {
+                let _ = wake_out.try_send(());
+            });
+            launcher.saved_server = Some(Selection::fixture_connected(
+                profile,
+                backend.clone(),
+                "remote-docs".into(),
+            ));
+            launcher.connection = Some(backend);
+            let generation = launcher.connection_generation;
+            let mut rt = rune::Runtime::new(
+                launcher,
+                |_, _| rune::col(),
+                (100.0, 100.0),
+                rune::Env::default(),
+            );
+            rt.poll = Some(|l, _, tx| {
+                let wake = l.wake.clone();
+                poll(l, true, &wake, tx)
+            });
+
+            rt.frame(0.0);
+            for status in ["stopped", "running"] {
+                let request = http.accept().await;
+                assert!(
+                    request
+                        .header
+                        .starts_with("GET /api/backends/saved-docs/api/sidecars ")
+                );
+                request.reply(200, json!({"sidecars": [{
+                    "id":"docs", "kind":"port", "name":"Docs", "port":8765, "insecure":true, "prefixMode":"strip", "status":status
+                }]})).await;
+                wait(woke.recv()).await.unwrap();
+                rt.frame(0.02);
+                assert_eq!(items(&rt.state)[0].status.as_str(), status);
+                assert_eq!(rt.state.connection_generation, generation);
+                assert_eq!(rt.state.connection.as_ref().unwrap().client_id, client_id);
+                if status == "stopped" {
+                    let due = rt
+                        .wake_deadline()
+                        .expect("Browse must schedule its next SideCar refresh");
+                    let delay = due - rt.clock;
+                    assert!((4.9..5.2).contains(&delay), "wake delay {delay}");
+                    tokio::time::sleep(REFRESH).await;
+                    rt.frame(delay + 0.01);
+                }
+            }
+        });
     }
 }

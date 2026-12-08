@@ -34,6 +34,7 @@ pub fn clear_cookie() -> String {
     format!("{COOKIE}=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0")
 }
 const INVALID: &str = "This pairing link is invalid, already used or expired";
+const TOUCH_INTERVAL: Duration = Duration::from_secs(600);
 type Fail = Box<dyn std::error::Error>;
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -95,8 +96,17 @@ impl Document {
     fn add_device(&mut self, device: Device) -> Option<Uuid> {
         self.devices.retain(Device::live);
         let evicted = if self.devices.len() >= 32 {
-            self.devices.sort_by_key(Device::last_seen);
-            Some(self.devices.remove(0).id)
+            let cutoff = Utc::now() - TOUCH_INTERVAL;
+            // A sibling backend can still have an unflushed touch for any recent device.
+            let index = self
+                .devices
+                .iter()
+                .map(Device::last_seen)
+                .enumerate()
+                .filter(|(_, seen)| seen.is_some_and(|seen| seen < cutoff))
+                .min_by_key(|(_, seen)| *seen)
+                .map_or(0, |(index, _)| index);
+            Some(self.devices.remove(index).id)
         } else {
             None
         };
@@ -433,7 +443,7 @@ impl Devices {
         let id = d.id;
         let is_tunnel = d.origin.is_none();
         d.last_seen_at = crate::now();
-        let needs_persist = self.written.get(&id).is_none_or(|t| t.elapsed() >= Duration::from_secs(600));
+        let needs_persist = self.written.get(&id).is_none_or(|t| t.elapsed() >= TOUCH_INTERVAL);
         Some((id, is_tunnel, needs_persist))
     }
     fn principal_token(&mut self, id: Uuid, is_tunnel: bool) -> CancellationToken {
@@ -700,14 +710,14 @@ pub async fn authenticate_async(
     tokio::spawn(async move {
         let gate = devices.lock().unwrap().persist_gate.clone();
         let io = gate.lock_owned().await;
-        // Re-check `written` under `persist_gate` to collapse concurrent 600 s touch bursts into one write.
+        // Re-check `written` under `persist_gate` to collapse concurrent touches into one write.
         let (file, fallback, pending_ids) = {
             let mut d = devices.lock().unwrap();
             if d.disabled_by_admin || d.revocation_locked || !d.doc.devices.iter().any(|x| x.id == id && x.live()) {
                 d.drop_principal(id);
                 return None;
             }
-            if d.written.get(&id).is_some_and(|t| t.elapsed() < Duration::from_secs(600)) {
+            if d.written.get(&id).is_some_and(|t| t.elapsed() < TOUCH_INTERVAL) {
                 return Some((id, d.principal_token(id, is_tunnel)));
             }
             (d.file.clone(), d.doc.clone(), d.pending_revocations.keys().copied().collect::<HashSet<_>>())
@@ -1016,6 +1026,32 @@ mod tests {
     use super::*;
     use std::sync::Arc;
     #[test]
+    fn pairing_prefers_cold_devices_and_keeps_registry_order_when_all_are_recent() {
+        let make_device = |seconds_ago| {
+            let timestamp = (Utc::now() - chrono::Duration::seconds(seconds_ago)).to_rfc3339();
+            Device {
+                id: Uuid::new_v4(),
+                name: "Fixture".into(),
+                token_hash: String::new(),
+                created_at: timestamp.clone(),
+                last_seen_at: timestamp,
+                origin: None,
+                push_epoch: None,
+                server: false,
+            }
+        };
+        let mut doc = Document { devices: (1..=32).map(make_device).collect(), ..Default::default() };
+        let cold = make_device((TOUCH_INTERVAL.as_secs() + 60) as i64);
+        let cold_id = cold.id;
+        doc.devices[3] = cold;
+        let first = doc.devices[0].id;
+        let second = doc.devices[1].id;
+        assert_eq!(doc.add_device(make_device(0)), Some(cold_id));
+        assert_eq!(doc.add_device(make_device(0)), Some(first));
+        assert_eq!(doc.devices[0].id, second);
+    }
+
+    #[test]
     fn expired_and_wrong_channel_codes_never_persist() {
         let doc = Document { version: 1, route: "test".into(), ..Default::default() };
         let mut devices = Devices::new(
@@ -1163,7 +1199,7 @@ mod tests {
         let recently_seen_token = "a".repeat(43);
         {
             let mut d = app.devices.as_ref().unwrap().lock().unwrap();
-            let base = Utc::now() - chrono::Duration::seconds(60);
+            let base = Utc::now() - TOUCH_INTERVAL - chrono::Duration::seconds(60);
             d.mutate_persisted(|doc| {
                 doc.devices.clear();
                 for i in 0..32usize {

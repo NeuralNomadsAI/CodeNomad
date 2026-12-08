@@ -351,8 +351,11 @@ async fn content_with_preview(app: &Shared, request: Request, override_preview: 
     let Some(token) = path_token(request.uri().path()) else { return not_found() };
     let Some(preview) = override_preview.or_else(|| lookup(app, token)) else { return not_found() };
     let original = request.uri().path();
-    let tail = original.strip_prefix("/previews/").and_then(|p| p.split_once('/')).map_or("", |(_, t)| t);
-    let path = tail.to_owned();
+    let path = original
+        .strip_prefix("/previews/")
+        .and_then(|tail| tail.find('/').map(|slash| &tail[slash..]))
+        .unwrap_or("/")
+        .to_owned();
     proxy::relay(app, request, preview, &path, &base(token)).await
 }
 

@@ -25,7 +25,7 @@ To pair again, paste the new link into the connection form on the server or proj
 
 ## Pair over direct HTTPS {#direct-https}
 
-Where the tunnel is blocked but the backend is reachable over trusted HTTPS, for example through a reverse proxy with a real certificate, devices can pair on that address instead. Eligible addresses are this backend's own HTTPS addresses and the HTTPS origins in `CODENOMAD_ALLOWED_ORIGINS` (see [Allowed origins](remote-access.md#upgrading)); loopback names and plain HTTP never pair. Remote Control need not be started.
+If the tunnel is blocked, pair using an address listed under **Direct HTTPS pairing**. A reverse proxy must reach the backend's HTTPS listener and forward a public `Host` and `Origin` matching one of those addresses. Loopback and plain HTTP are ineligible. Remote Control need not be started.
 
 1. On the host, open **Settings → Remote Access → Remote Control**.
 2. Under **Direct HTTPS pairing**, pick the **HTTPS address** when several are listed, then choose **Create HTTPS pairing link**.

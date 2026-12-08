@@ -62,7 +62,7 @@ async fn direct_https_preview_content_admits_its_token_while_previews_are_on() {
     let target = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let target_port = target.local_addr().unwrap().port();
     let page = axum::Router::new().fallback(|OriginalUri(uri): OriginalUri| async move {
-        if uri.path_and_query().is_some_and(|p| p.as_str() == "/docs/chapter%231%3F%25.html?mode=read") {
+        if uri.path_and_query().is_some_and(|p| p.as_str() == "//docs/chapter%231%3F%25.html?mode=read") {
             (Status::OK, "preview page")
         } else {
             (Status::NOT_FOUND, "unexpected preview target")
@@ -74,7 +74,7 @@ async fn direct_https_preview_content_admits_its_token_while_previews_are_on() {
         .uri("/api/previews")
         .header(header::CONTENT_TYPE, "application/json")
         .body(axum::body::Body::from(format!(
-            r#"{{"sessionId":"ses_direct","url":"http://127.0.0.1:{target_port}/docs/chapter%231%3F%25.html?mode=read"}}"#
+            r#"{{"sessionId":"ses_direct","url":"http://127.0.0.1:{target_port}//docs/chapter%231%3F%25.html?mode=read"}}"#
         )))
         .unwrap();
     let created = crate::previews::create(State(app.clone()), local).await.unwrap().0;
