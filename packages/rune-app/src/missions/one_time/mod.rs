@@ -12,7 +12,7 @@ pub(super) use self::wire::{
     default_task_mode, read_brief_field, to_settings_task_mode, to_settings_template,
     to_wire_profiles,
 };
-use super::{detail::CancelToken, lifecycle::AutomaticPlay};
+use super::{detail::CancelToken, lifecycle::LifecycleUpdates};
 use crate::platform::{self, reads::Reads};
 use codenomad_client::{
     Receiver, Sender, Wake,
@@ -71,7 +71,7 @@ pub(super) struct OneTimeController {
     pub(super) busy: bool,
     pub(super) error: Option<&'static str>,
     pub(super) status_note: Option<&'static str>,
-    pub(super) automatic_play: Option<AutomaticPlay>,
+    pub(super) lifecycle: Option<LifecycleUpdates>,
     pub(super) catalog: Option<MissionCatalog>,
     pub(super) catalog_loading: bool,
     pub(super) catalog_failed: bool,
@@ -98,7 +98,7 @@ impl Default for OneTimeController {
             busy: false,
             error: None,
             status_note: None,
-            automatic_play: None,
+            lifecycle: None,
             catalog: None,
             catalog_loading: false,
             catalog_failed: false,

@@ -34,10 +34,7 @@ impl OneTimeController {
                         return;
                     }
                 };
-                let automatic_play = self
-                    .automatic_play
-                    .clone()
-                    .filter(|_| draft.start_on_creation);
+                let automatic_play = self.lifecycle.clone().filter(|_| draft.start_on_creation);
                 let req_id = request.request_id.clone();
                 self.serial = self.serial.wrapping_add(1);
                 let serial = self.serial;
@@ -115,6 +112,7 @@ impl OneTimeController {
                 let backend = backend.clone();
                 let out = self.out.clone();
                 let wake = wake.clone();
+                let lifecycle = self.lifecycle.clone();
                 platform::spawn(async move {
                     // A new request reads `missionDeleteSessions` right before it (nothing is
                     // sent without it); a retry of the same request resends its value.
@@ -146,6 +144,11 @@ impl OneTimeController {
                         }
                         Err(outcome) => (outcome, None),
                     };
+                    if let Some(lifecycle) = lifecycle {
+                        lifecycle
+                            .deleted(&backend, &wake, &mission_id, &outcome)
+                            .await;
+                    }
                     let _ = out
                         .send(Event::DeleteDone {
                             serial,
@@ -265,11 +268,17 @@ impl OneTimeController {
         let backend = backend.clone();
         let out = self.out.clone();
         let wake = wake.clone();
+        let lifecycle = self.lifecycle.clone();
         platform::spawn(async move {
             let outcome = backend
                 .delete_mission(&mission_id, &request)
                 .await
                 .unwrap_or(DeleteMissionOutcome::Unconfirmed);
+            if let Some(lifecycle) = lifecycle {
+                lifecycle
+                    .deleted(&backend, &wake, &mission_id, &outcome)
+                    .await;
+            }
             let _ = out.send(Event::CleanupRetryDone { serial, outcome }).await;
             wake();
         });

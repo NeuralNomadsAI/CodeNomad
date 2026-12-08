@@ -7,8 +7,8 @@ use codenomad_client::{
     backend::Backend,
     bounded,
     missions::{
-        CalendarAction, ControlReceipt, CreatedMission, LifecycleAction, LifecycleOutcome,
-        LifecycleRequest, LifecycleTarget, MapHeader, RunState, Status,
+        CalendarAction, ControlReceipt, CreatedMission, DeleteMissionOutcome, LifecycleAction,
+        LifecycleOutcome, LifecycleRequest, LifecycleTarget, MapHeader, RunState, Status,
     },
 };
 use programming::{Programming, Step};
@@ -30,6 +30,15 @@ pub(crate) struct MissionKey {
     id: String,
 }
 
+impl MissionKey {
+    fn for_backend(backend: &Backend, mission: &str) -> Option<Self> {
+        Some(Self {
+            server: backend.client.server_identity()?.into(),
+            id: mission.into(),
+        })
+    }
+}
+
 impl Source {
     pub(super) fn mission_key(&self) -> &MissionKey {
         &self.mission
@@ -43,10 +52,7 @@ impl Source {
         Some(Self {
             occurrence: occurrence.into(),
             workspace: backend.workspace.clone(),
-            mission: MissionKey {
-                server: backend.client.server_identity()?.into(),
-                id: target.mission.clone(),
-            },
+            mission: MissionKey::for_backend(backend, &target.mission)?,
             target,
         })
     }
@@ -63,10 +69,10 @@ pub(crate) enum Gesture {
 }
 
 impl Panel {
-    pub(crate) fn with_automatic_play(mut self, owner: &Lifecycle, occurrence: &str) -> Self {
-        self.one_time.automatic_play = Some(AutomaticPlay {
+    pub(crate) fn with_lifecycle(mut self, owner: &Lifecycle, occurrence: &str) -> Self {
+        self.one_time.lifecycle = Some(LifecycleUpdates {
             occurrence: occurrence.into(),
-            out: owner.automatic_out.clone(),
+            out: owner.updates_out.clone(),
         });
         self
     }
@@ -232,31 +238,38 @@ pub(crate) struct Lifecycle {
     current: Option<Source>,
     pub confirmation: Option<(Source, u64)>,
     feedback: VecDeque<(MissionKey, LifecycleTarget, &'static str)>,
-    automatic_out: Sender<(Source, Intent)>,
-    automatic_in: Receiver<(Source, Intent)>,
+    updates_out: Sender<LifecycleUpdate>,
+    updates_in: Receiver<LifecycleUpdate>,
+    deletion_settled: bool,
 }
 
 impl Default for Lifecycle {
     fn default() -> Self {
-        let (automatic_out, automatic_in) = bounded(CAPACITY);
+        let (updates_out, updates_in) = bounded(CAPACITY);
         Self {
             intents: HashMap::new(),
             current: None,
             confirmation: None,
             feedback: VecDeque::new(),
-            automatic_out,
-            automatic_in,
+            updates_out,
+            updates_in,
+            deletion_settled: false,
         }
     }
 }
 
-#[derive(Clone)]
-pub(super) struct AutomaticPlay {
-    occurrence: String,
-    out: Sender<(Source, Intent)>,
+enum LifecycleUpdate {
+    AutomaticPlay(Source, Intent),
+    Deleted(MissionKey),
 }
 
-impl AutomaticPlay {
+#[derive(Clone)]
+pub(super) struct LifecycleUpdates {
+    occurrence: String,
+    out: Sender<LifecycleUpdate>,
+}
+
+impl LifecycleUpdates {
     pub(super) async fn start(&self, backend: &Backend, wake: &Wake, created: &CreatedMission) {
         let Some(source) = created
             .lifecycle_target
@@ -274,7 +287,31 @@ impl AutomaticPlay {
         intent.launch(backend.clone(), wake.clone());
         // The creation task owns the send. The window receives its flight even
         // when the submitting panel has been suspended or dropped.
-        if self.out.send((source, intent)).await.is_ok() {
+        if self
+            .out
+            .send(LifecycleUpdate::AutomaticPlay(source, intent))
+            .await
+            .is_ok()
+        {
+            wake();
+        }
+    }
+
+    pub(super) async fn deleted(
+        &self,
+        backend: &Backend,
+        wake: &Wake,
+        id: &str,
+        outcome: &DeleteMissionOutcome,
+    ) {
+        if matches!(
+            outcome,
+            DeleteMissionOutcome::Deleted
+                | DeleteMissionOutcome::PendingCleanup
+                | DeleteMissionOutcome::Missing
+        ) && let Some(key) = MissionKey::for_backend(backend, id)
+            && self.out.send(LifecycleUpdate::Deleted(key)).await.is_ok()
+        {
             wake();
         }
     }
@@ -621,9 +658,32 @@ impl Lifecycle {
     }
 
     pub fn poll(&mut self) -> Vec<(MissionKey, LifecycleTarget, LifecycleOutcome)> {
-        while let Ok((source, mut intent)) = self.automatic_in.try_recv() {
-            intent.automatic_play = true;
-            self.intents.entry(source.mission).or_insert(intent);
+        while let Ok(update) = self.updates_in.try_recv() {
+            match update {
+                LifecycleUpdate::AutomaticPlay(source, mut intent) => {
+                    intent.automatic_play = true;
+                    self.intents.entry(source.mission).or_insert(intent);
+                }
+                LifecycleUpdate::Deleted(key) => {
+                    self.intents.remove(&key);
+                    self.feedback.retain(|(mission, _, _)| mission != &key);
+                    if self
+                        .current
+                        .as_ref()
+                        .is_some_and(|source| source.mission == key)
+                    {
+                        self.current = None;
+                    }
+                    if self
+                        .confirmation
+                        .as_ref()
+                        .is_some_and(|(source, _)| source.mission == key)
+                    {
+                        self.confirmation = None;
+                    }
+                    self.deletion_settled = true;
+                }
+            }
         }
         let mut finished = Vec::new();
         self.intents.retain(|source, intent| {
@@ -655,6 +715,10 @@ impl Lifecycle {
             outcome != LifecycleOutcome::Rejected
         });
         finished
+    }
+
+    pub(crate) fn take_deletion_settled(&mut self) -> bool {
+        std::mem::take(&mut self.deletion_settled)
     }
 }
 

@@ -86,7 +86,7 @@ fn automatic_first_play_selects_the_created_mission_and_preserves_its_control_ou
                 LifecycleOutcome::Rejected,
             ),
         ] {
-            check_automatic_first_play(status, reply, expected, false).await;
+            check_automatic_first_play(status, |_| reply, expected, false).await;
         }
     });
 }
@@ -95,15 +95,40 @@ fn automatic_first_play_selects_the_created_mission_and_preserves_its_control_ou
 fn automatic_first_play_survives_the_submitting_panel_closing() {
     crate::platform::block_on(check_automatic_first_play(
         503,
-        json!({}),
+        |_| json!({}),
         LifecycleOutcome::Unconfirmed,
         true,
     ));
 }
 
+#[test]
+fn automatic_first_play_accepts_the_exact_http_acknowledgement() {
+    crate::platform::block_on(check_automatic_first_play(
+        200,
+        |request| {
+            json!({
+                "mission": {
+                    "id":"msn_created_1","revision":2,"projectID":"project","projectCanonical":"/repo",
+                    "coordinatorSessionId":"ses_new","actors":[automatic_play_coordinator()],
+                    "control":{
+                        "missionID":"msn_created_1","requestID":request["requestId"],"action":"start",
+                        "expectedRevision":1,"completedRevision":2,"pending":[],"receipts":[]
+                    }
+                }
+            })
+        },
+        LifecycleOutcome::Acknowledged(2),
+        false,
+    ));
+}
+
+fn automatic_play_coordinator() -> serde_json::Value {
+    json!({"sessionId":"ses_new","kind":"coordinator","location":{"directory":"/repo"}})
+}
+
 async fn check_automatic_first_play(
     status: u16,
-    reply: serde_json::Value,
+    reply: impl FnOnce(&serde_json::Value) -> serde_json::Value,
     expected: LifecycleOutcome,
     close_panel: bool,
 ) {
@@ -116,7 +141,7 @@ async fn check_automatic_first_play(
         .await;
     assert_eq!(attest.await.unwrap().unwrap(), "server");
     let mut lifecycle = Lifecycle::default();
-    let mut panel = make_panel(&http).with_automatic_play(&lifecycle, "tab");
+    let mut panel = make_panel(&http).with_lifecycle(&lifecycle, "tab");
     let backend = panel.backend.clone();
 
     panel.open_create_mission();
@@ -146,7 +171,7 @@ async fn check_automatic_first_play(
     create.reply(201, json!({
         "acknowledgement":"fresh",
         "mission":{"id":"msn_created_1","revision":1,"projectID":"project","projectCanonical":"/repo",
-            "coordinatorSessionId":"ses_new","actors":[]}
+            "coordinatorSessionId":"ses_new","actors":[automatic_play_coordinator()]}
     })).await;
 
     let play = http.accept().await;
@@ -161,7 +186,8 @@ async fn check_automatic_first_play(
         poll_until(panel, |p| !p.one_time.is_open()).await;
         assert_eq!(panel.selected.as_deref(), Some("msn_created_1"));
     }
-    play.reply(status, reply).await;
+    let response = reply(&play.body);
+    play.reply(status, response).await;
 
     let header: MapHeader = serde_json::from_value(json!({
         "root":{"version":1,"id":"msn_created_1","projectID":"project","projectCanonical":"/repo",
@@ -169,6 +195,7 @@ async fn check_automatic_first_play(
             "revision":1,"createdAt":1,"updatedAt":1,"historyTruncated":false,"bodies":{}},
         "collections":{},"tasks":{"page":{"order":"","offset":0,"end":0,"total":0,"counts":{},"reports":0},
             "pins":[],"reportPins":[],"version":""},
+        "coordinator":automatic_play_coordinator(),
     })).unwrap();
     let source = Source::new("tab", &backend, &header).unwrap();
     let result = crate::files::test_http::wait(async {
@@ -195,11 +222,36 @@ async fn check_automatic_first_play(
                 .request_id,
             request_id
         );
-    } else {
+        if let Some(mut panel) = panel {
+            panel.summaries = vec![summary("msn_created_1", "One-time editor", 1)];
+            panel.confirm_delete = false;
+            panel.open_delete_mission("msn_created_1");
+            answer_prefs(&http, &mut panel, false).await;
+            let delete = http.accept().await;
+            assert!(
+                delete
+                    .header
+                    .starts_with("DELETE /api/workspaces/fixture/missions/msn_created_1 ")
+            );
+            // Deletion completion belongs to the window even if this panel closes.
+            drop(panel);
+            delete.reply(200, json!({"deleted":true})).await;
+            crate::files::test_http::wait(async {
+                while lifecycle.unresolved(&source, &header) {
+                    lifecycle.poll();
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await;
+            assert!(lifecycle.idle(&source, &header));
+        }
+    } else if expected == LifecycleOutcome::Rejected {
         assert_eq!(
             lifecycle.feedback(&source),
             Some("missions.control.run.rejected.start")
         );
+    } else {
+        assert!(lifecycle.idle(&source, &header));
     }
     http.quiet().await;
 }

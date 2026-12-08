@@ -28,7 +28,9 @@ export const MISSION_CALENDAR_CARRIER = "codenomad.mission-calendar"
 
 /** Past launches a programmed Mission remembers: when, and how each ended. */
 export const MISSION_CALENDAR_HISTORY = 20
+const RETIREMENT_READ_MS = 750
 const launchSchema = z.object({ at: z.number().int().nonnegative(), outcome: z.string().min(1).max(40) }).strict()
+const historySchema = launchSchema.extend({ missionID: z.string().min(1).max(100).optional() })
 const slotSchema = z.object({ version: z.literal(1),
   // `outcome`: seen no longer active, so later runs need not ask Missions again.
   launched: z.object({ automationID: z.string().min(1).max(100), run: z.number().int().positive(), missionID: z.string().min(1).max(100),
@@ -37,7 +39,7 @@ const slotSchema = z.object({ version: z.literal(1),
     placeholder: z.literal(true).optional() }).strict().optional(),
   /** The conversation every launch coordinates in, once the first launch created it. */
   coordinatorSessionID: z.string().min(1).max(240).optional(),
-  history: z.array(launchSchema).max(MISSION_CALENDAR_HISTORY).optional(),
+  history: z.array(historySchema).max(MISSION_CALENDAR_HISTORY).optional(),
   /** Launches so far, the remembered ones and the older. */
   launches: z.number().int().nonnegative().optional(),
   /** Replaced Missions whose removal did not finish. */
@@ -76,10 +78,26 @@ export const missionCalendarNews = (events: readonly MissionCalendarEvent[], roo
 export type MissionCalendarResult = { outcome: "launched" | "waiting" | "idle" | "unread"; missionID?: string; status?: string
   coordinatorSessionID?: string; history: Array<z.infer<typeof launchSchema>>; launches: number }
 /** What a run needs of Missions: `MissionControl` itself, or its registered RPC. */
-export type MissionCalendarControl = Pick<MissionControl, "create" | "lifecycle" | "mission" | "delete">
+export type MissionCalendarControl = Pick<MissionControl, "create" | "lifecycle" | "delete"> & {
+  mission(missionID: string, signal?: AbortSignal): ReturnType<MissionControl["mission"]>
+}
 type Storage = { get(key: string): Promise<MissionJsonValue | undefined>; set(key: string, value: MissionJsonValue): Promise<void> }
 type Occurrence = { automationID: string; run: number }
 type Launch = Omit<MissionCreateInput, "requestID" | "prepared">
+
+async function readRetirement(control: MissionCalendarControl, missionID: string) {
+  const controller = new AbortController()
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const unreadable = new Promise<undefined>(resolve => {
+    timer = setTimeout(() => {
+      controller.abort()
+      resolve(undefined)
+    }, RETIREMENT_READ_MS)
+  })
+  try { return await Promise.race([control.mission(missionID, controller.signal), unreadable]) }
+  catch { return undefined }
+  finally { clearTimeout(timer) }
+}
 
 /** One occurrence of a programmed Mission. To its user it is one Mission launched again:
  * each launch is a new one-time Mission that replaces the previous one, in the same
@@ -125,7 +143,14 @@ async function runOccurrence(control: MissionCalendarControl, storage: Storage, 
   const save = () => storage.set(key, JSON.parse(JSON.stringify({ version: 1, launched, coordinatorSessionID, checkpoints,
     ...(history.length ? { history } : {}), ...(launches ? { launches } : {}), ...(retiring.length ? { retiring } : {}) })) as MissionJsonValue)
   const answer = (outcome: MissionCalendarResult["outcome"], status = launched?.outcome): MissionCalendarResult => ({ outcome,
-    ...(launched ? { missionID: launched.missionID } : {}), ...(status ? { status } : {}), ...(coordinatorSessionID ? { coordinatorSessionID } : {}), history, launches })
+    ...(launched ? { missionID: launched.missionID } : {}), ...(status ? { status } : {}), ...(coordinatorSessionID ? { coordinatorSessionID } : {}),
+    history: history.map(({ at, outcome }) => ({ at, outcome })), launches })
+  const updateHistory = (retired: MissionPanelMap | MissionMap) => {
+    const archived = history.find(entry => entry.missionID === retired.id)
+    if (!archived || archived.outcome === retired.status) return false
+    archived.outcome = retired.status
+    return true
+  }
   const finishLaunch = async (map: MissionPanelMap | MissionMap, outcome: "launched" | "waiting") => {
     if (map.runState !== "prepared" && !(map.control?.action === "start" && map.control.pending.length))
       return answer(outcome, map.status)
@@ -133,7 +158,7 @@ async function runOccurrence(control: MissionCalendarControl, storage: Storage, 
     for (const missionID of retiring.filter(id => id !== map.id)) {
       // Positive activity blocks Play. A failed cleanup read leaves the
       // retirement queued and cannot establish current activity.
-      const observed = await control.mission(missionID).catch(() => undefined)
+      const observed = await readRetirement(control, missionID)
       if (!observed) continue
       const retired = observed.mission
       if (retired?.status === "active") {
@@ -141,13 +166,15 @@ async function runOccurrence(control: MissionCalendarControl, storage: Storage, 
         continue
       }
       if (retired) {
+        if (updateHistory(retired)) await save()
         try {
           await control.delete({ missionID, expectedRevision: retired.revision, requestID: `calendar_replace_${occurrence.automationID}_${occurrence.run}`,
             deleteManagedSessions: false })
         } catch {
           // A stale deletion revision can mean the previous launch reopened.
-          const latest = await control.mission(missionID).catch(() => undefined)
-          if (latest?.mission?.status === "active") active = true
+          const latest = (await readRetirement(control, missionID))?.mission
+          if (latest?.status === "active") active = true
+          else if (latest) updateHistory(latest)
           continue
         }
       }
@@ -209,7 +236,7 @@ async function runOccurrence(control: MissionCalendarControl, storage: Storage, 
   }
   // The new launch replaces the previous one: its date and outcome stay, its Mission goes.
   if (launched) {
-    history = [...history, { at: launched.at, outcome: launched.outcome ?? "removed" }].slice(-MISSION_CALENDAR_HISTORY)
+    history = [...history, { at: launched.at, outcome: launched.outcome ?? "removed", missionID: launched.missionID }].slice(-MISSION_CALENDAR_HISTORY)
     retiring = [...retiring, launched.missionID].slice(-8)
   }
   coordinatorSessionID = created!.coordinatorSessionId

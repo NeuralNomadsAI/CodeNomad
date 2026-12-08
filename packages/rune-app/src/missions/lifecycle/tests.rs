@@ -380,7 +380,12 @@ fn acknowledged_automatic_plays_release_capacity_without_opening_those_missions(
             .unwrap();
         let mut intent = Intent::new(&source, action(LifecycleAction::Start, 7), None);
         intent.flight = Some(flight);
-        assert!(owner.automatic_out.try_send((source, intent)).is_ok());
+        assert!(
+            owner
+                .updates_out
+                .try_send(LifecycleUpdate::AutomaticPlay(source, intent))
+                .is_ok()
+        );
     }
 
     assert_eq!(owner.poll().len(), CAPACITY);
@@ -402,8 +407,8 @@ fn rejected_automatic_plays_keep_feedback_for_each_mission() {
         intent.flight = Some(flight);
         assert!(
             owner
-                .automatic_out
-                .try_send((source.clone(), intent))
+                .updates_out
+                .try_send(LifecycleUpdate::AutomaticPlay(source.clone(), intent))
                 .is_ok()
         );
     }

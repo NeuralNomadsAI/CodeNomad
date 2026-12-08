@@ -12,6 +12,9 @@ function fixture() {
   // How a start is refused: saved but not admitted over the RPC or in process, or refused for good.
   let failStart: false | "rpc" | "local" | "damaged" = false, failDelete = false, failCreate = false, conversations = 0, clock = 1_000
   let failReadAfterCreate: string | undefined, reopenAfterCreate: string | undefined, reopenOnDelete: string | undefined
+  let hungRetirement: string | undefined
+  let releaseHungRead: (() => void) | undefined
+  const retirementSignals: AbortSignal[] = []
   const control = {
     create: async (input: { requestID: string; prepared?: boolean; coordinatorSessionID?: string }) => {
       calls.push(`create ${input.requestID} ${input.coordinatorSessionID ?? "new"}`)
@@ -41,7 +44,11 @@ function fixture() {
       mission.runState = "running"; mission.revision = 3; delete mission.control
       return { mission }
     },
-    mission: async (id: string) => {
+    mission: async (id: string, signal?: AbortSignal) => {
+      if (id === hungRetirement && missions.size > 1) {
+        if (signal) retirementSignals.push(signal)
+        await new Promise<void>(resolve => { releaseHungRead = resolve })
+      }
       if (id === failReadAfterCreate && missions.size > 1) {
         failReadAfterCreate = undefined
         throw new Error("Previous Mission read failed")
@@ -69,6 +76,9 @@ function fixture() {
   const prepare = (id: string, coordinatorSessionId = "ses_prepared") => { missions.set(id, { id, status: "active", runState: "prepared", revision: 1, coordinatorSessionId }) }
   return { missions, calls, run, unusable, prepare, failStarts: (value: typeof failStart) => { failStart = value }, failDeletes: (value: boolean) => { failDelete = value }, failCreates: (value: boolean) => { failCreate = value },
     failRetirementRead: (id: string) => { failReadAfterCreate = id },
+    hangRetirementRead: (id: string) => { hungRetirement = id },
+    releaseRetirementRead: () => { releaseHungRead?.() },
+    retirementSignals,
     reopenAfterCreate: (id: string) => { reopenAfterCreate = id },
     reopenOnDelete: (id: string) => { reopenOnDelete = id },
     end: (id: string, status: Fake["status"] = "completed") => { missions.get(id)!.status = status } }
@@ -278,6 +288,18 @@ test("a failed retirement read leaves cleanup for the next launch without delayi
   assert.deepEqual([...f.missions.keys()], ["msn_calendar_aut_a_3"])
 })
 
+test("a hung retirement read times out without holding Play", { timeout: 5_000 }, async t => {
+  const f = fixture()
+  t.after(f.releaseRetirementRead)
+  await f.run(1)
+  f.end("msn_calendar_aut_a_1")
+  f.hangRetirementRead("msn_calendar_aut_a_1")
+  assert.equal((await f.run(2)).outcome, "launched")
+  assert.equal(f.missions.get("msn_calendar_aut_a_2")!.runState, "running")
+  assert.equal(f.missions.has("msn_calendar_aut_a_1"), true)
+  assert.deepEqual(f.retirementSignals.map(signal => signal.aborted), [true])
+})
+
 test("a previous launch reopened during creation holds Play across repeated and later occurrences", async () => {
   const f = fixture()
   const first = "msn_calendar_aut_a_1", next = "msn_calendar_aut_a_2"
@@ -289,7 +311,9 @@ test("a previous launch reopened during creation holds Play across repeated and 
   assert.equal((await f.run(3)).outcome, "waiting")
   assert.equal(f.missions.get(next)!.runState, "prepared")
   f.end(first)
-  assert.equal((await f.run(4)).missionID, next)
+  const released = await f.run(4)
+  assert.equal(released.missionID, next)
+  assert.deepEqual(released.history, [{ at: 2_000, outcome: "completed" }])
   assert.equal(f.missions.get(next)!.runState, "running")
   assert.equal(f.missions.has(first), false)
 })
@@ -303,6 +327,8 @@ test("a previous launch reopened at deletion holds the already prepared replacem
   assert.equal((await f.run(2)).outcome, "waiting")
   assert.equal(f.missions.get(next)!.runState, "prepared")
   f.end(first)
-  assert.equal((await f.run(3)).missionID, next)
+  const released = await f.run(3)
+  assert.equal(released.missionID, next)
+  assert.deepEqual(released.history, [{ at: 2_000, outcome: "completed" }])
   assert.equal(f.missions.get(next)!.runState, "running")
 })
