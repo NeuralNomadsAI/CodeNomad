@@ -3,16 +3,15 @@
 Most native product fixtures (`scripts/test-*-native.mjs`) run an isolated OpenCode daemon through
 `withProductRuntime` in `scripts/native-product-fixture.mjs`; others, such as `test-session-pruning-native.mjs`,
 start their own service with `fixtureEnvironment`. `withProductRuntime` provides a private home, profile, temp, XDG and npm tree,
-an allowlisted environment (`fixtureEnvironment`) that every fixture-owned child also receives, and a loopback
-synthetic provider.
+an allowlisted environment (`fixtureEnvironment`) that every fixture-owned child also receives, and enables only
+its loopback synthetic model provider.
 
 Plugin-dependent native checks establish the named plugin's readiness in each newly
 admitted Location (its active state, or its own status RPC) before their first RPC.
 
 - Daemon package installs default to offline mode with a loopback registry on port 0. Package fixtures pass a
   loopback URL as the `registry` option (`npm_config_registry`). `scripts/fixtures/fake-npm-registry.mjs` serves
-  packages published by a fixture and answers 404 for other names. `scripts/test-plugin-packages-native.mjs`
-  serves its own versioned packages.
+  packages published by a fixture and answers 404 for other names.
 
 ## Rust server fixtures
 
@@ -67,10 +66,25 @@ discarding the profile and exiting.
   and requires it for update checks. Use `plugins: true` for the default bundled set,
   or pass a comma-separated selection (also accepted via `CNRS_PROVISION_PLUGINS`).
   Build those assets first with `npm run build --workspace @codenomad/opencode-plugins`.
+  `fixturePluginAssets` selects assets prepared under the private fixture root.
+- `catalog` selects a loopback integration release server for positional fixtures.
+  Supply a deterministic server, such as `startCatalog` in `scripts/fixtures/fake-integration/product.mjs`.
+  Without a loopback release server, the Rust release monitor stays offline and
+  integration reads use the private catalog cache.
+- `deferBackend: true` lets a test sample the daemon before Rust starts. `startBackend()` adds an
+  authenticated Rust backend with an independent identity, data directory and daemon relay;
+  `stop()` closes that backend's relay and process. `distinctBackendConfig: true` tests
+  discovery against an already-running daemon with different configuration paths.
+- `onNativeRequest(method, url, request)` can observe or hold an attested Rust request before
+  forwarding it to the private daemon. Keep each hold bounded and release it in teardown. `fetchNative` uses the
+  same owned, location-bounded transport as the SDK. Native event streams follow the subscriber's
+  abort signal; ordinary requests use a total deadline. `registerService()` publishes the attested
+  daemon in the fixture's private service-registration directory for host discovery.
+- `afterShutdown({ root })` inspects final logs after the owned processes stop and their complete
+  stdout and stderr captures are flushed to private `.log` files. `outputFiles()` lists the
+  harness-owned capture files during the run, before the private profile is removed.
 - `beforeServer({ client, root, signal })` establishes native baseline observations before
-  the Rust backend starts. `onNativeRequest(method, url)` can observe or hold an attested
-  Rust request before forwarding it to the private daemon. Keep each hold bounded and release
-  it in teardown. `fixture.git(directory, ...args)` runs Git with the private fixture environment.
+  the Rust backend starts. `fixture.git(directory, ...args)` runs Git with the private fixture environment.
   `fixture.stopServer()` joins Rust shutdown while the independent native client stays live.
   `fixture.serverOutput()` reads the redacted Rust output for failure diagnostics.
 
@@ -109,6 +123,29 @@ execution and keep co-located tools available. A private PATH entry takes preced
 OpenCode names found beside the system or developer tools. These executables live under the
 fixture's temporary directory, which must allow execution and which the Rune live launcher
 discards after each run. PATH entries must be free of the platform's PATH delimiter.
+
+### Plugins, integrations and settings
+
+Run the cases serially: `npm run test:native:<case> -- <absolute-path-to-private-opencode-binary>`.
+Build plugin assets for `plugin-packages` and `automation`. Set
+`CODENOMAD_NATIVE_FIXTURE_PARENT` to an ancestor without project config outside your home
+for `opencode-settings`, `subagent-nesting`, `automation` and `memory-tool`.
+
+| Case | Coverage |
+|---|---|
+| `plugin-packages` | Registry check/update, source install/failure/removal, Git manifest version and full commit |
+| `plugin-removal` | Exact source revision, active host binding, preserved metadata/files and call/log audit |
+| `opencode-settings` | Web search, image generation and media storage, watcher reload and Global layering |
+| `subagent-nesting` | Depth settings and project inheritance, real General families and completion delivery |
+| `integrations-recognition` | Mixed inventory, catalog installation, raw RPC and Python discovery/host lifecycle |
+| `integrations-host-install` | Real integration-kit install and WSL policy, RPC/request/event audit and private writes |
+| `automation` | Provisioning against an existing daemon, model-visible tools, heartbeat and independent leases |
+| `memory-tool` | Model CRUD, ten timed first-child context calls, bridge faults, committed response loss and leases |
+
+`integrations-recognition` uses Python 3. On Windows, set `CODENOMAD_FIXTURE_PYTHON`
+to its absolute executable path before running the fixture. On other platforms it defaults
+to `/usr/bin/python3`. `integrations-host-install` takes a second absolute argument: the read-only checkout
+containing the built `packages/integration-kit` package.
 
 ### OpenCode runtime
 
