@@ -57,7 +57,6 @@ File size is a refactoring signal, never by itself a reason to refactor. When a 
 
 ## Desktop Runtime Launch
 - Native automation instrumentation starts automatically. Do not configure a fixed CDP port or a manual WebView2 profile.
-- Never stop the shared OpenCode daemon.
 
 ## Pull Requests
 - A PR that changes user-visible behavior (labels, controls, steps, defaults, limitations) updates the affected help pages in the same PR: English first, then the nine translations using each locale's UI labels (`dev-docs/USER_HELP.md`). Help publishes from `main`. Before merging, resolve any non-blocking comment from `.github/workflows/help-update-reminder.yml` by updating the affected pages or confirming that no documented behavior changed.

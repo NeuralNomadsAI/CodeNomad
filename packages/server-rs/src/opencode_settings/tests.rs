@@ -56,6 +56,8 @@ struct NativeMock {
     model_status: Status,
     model_reads: usize,
     config_reads: usize,
+    plugin_reads: usize,
+    plugin_unavailable: bool,
     /// Optional hook triggered when `/api/model` is called (e.g. close workspace to simulate stale connection).
     on_model: Option<Box<dyn FnMut() + Send>>,
     /// Optional hook triggered on the N-th `/api/config` call (1-based).
@@ -171,7 +173,12 @@ async fn fake_native(State(mock): State<Arc<Mutex<NativeMock>>>, req: Request) -
     }
 
     if path == "/api/plugin" {
-        return Json(json!({ "data": [] })).into_response();
+        g.plugin_reads += 1;
+        return if g.plugin_unavailable {
+            Status::SERVICE_UNAVAILABLE.into_response()
+        } else {
+            Json(json!({ "data": [] })).into_response()
+        };
     }
 
     if path == "/openapi.json" {
@@ -261,6 +268,8 @@ impl Harness {
             model_status: Status::OK,
             model_reads: 0,
             config_reads: 0,
+            plugin_reads: 0,
+            plugin_unavailable: false,
             on_model: None,
             on_config: None,
             panel: None,
@@ -659,9 +668,11 @@ async fn websearch_settings_preserves_jsonc_enforces_scopes_fences_and_fastify_p
     let project = h.project_str();
     let get_url = format!("{}?directory={}", h.url("/websearch-settings"), encode_q(&project));
 
-    // 1. Read reflects effective (false from project) and per-scope selections.
+    // Effective and per-scope selections are available without the plugin inventory.
+    h.mock.lock().unwrap().plugin_unavailable = true;
     let resp = h.client.get(&get_url).send().await.unwrap();
     assert_eq!(resp.status(), Status::OK);
+    assert_eq!(h.mock.lock().unwrap().plugin_reads, 0);
     let snap: Value = resp.json().await.unwrap();
     assert_eq!(snap["effective"], json!(false));
     assert_eq!(snap["scopes"].as_array().unwrap().len(), 2);

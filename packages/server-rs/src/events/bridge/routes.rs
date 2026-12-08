@@ -162,10 +162,30 @@ pub(super) struct Routes {
     pub(super) held: Lock<Held>,
     pub(super) locations: Lock<(u64, LocationCaches)>,
     resyncs: Lock<(u64, HashMap<Uuid, ResyncState>)>,
+    #[cfg(test)]
+    resync_admission_probe: Option<fn(&App)>,
 }
 
 impl Routes {
-    /// Clears cached session directories for a new SSE subscription while preserving `held`
+    pub(super) fn prune_closed_workspaces(&self, app: &App) {
+        let store = app.inner.lock().unwrap();
+        let live: HashSet<_> = store.workspaces.iter().map(|w| w.id).collect();
+        self.resyncs.lock().unwrap().1.retain(|id, state| {
+            let keep = live.contains(id);
+            if !keep && let Some(timer) = state.timer.take() {
+                timer.abort();
+            }
+            keep
+        });
+        let Held { order, sessions } = &mut *self.held.lock().unwrap();
+        sessions.retain(|_, recipients| {
+            recipients.retain(|id| live.contains(id));
+            !recipients.is_empty()
+        });
+        order.retain(|session| sessions.contains_key(session));
+    }
+
+    /// Clears cached locations for a new SSE subscription while preserving `held`
     /// recipients (so `session.moved` after reconnect still notifies the old workspace, TS
     /// `instance-events.ts:143-147, 282-309`) and bumps the generation so late workers from an
     /// earlier subscription cannot repopulate stale locations.
@@ -200,15 +220,20 @@ impl Routes {
     /// Pulses one workspace's status (`error`, then `connected`) so its clients run reconnect
     /// reconciliation for an event that could not be routed (TS `instance-events.ts:448-468`).
     pub(super) fn request_routing_resync(self: &Arc<Self>, app: &Shared, workspace_id: Uuid, app_generation: u64) {
-        {
-            let store = app.inner.lock().unwrap();
-            if store.status != "connected" || store.generation != app_generation {
-                return;
-            }
-        }
         let now = Instant::now();
         let immediate = {
+            let store = app.inner.lock().unwrap();
+            if store.status != "connected"
+                || store.generation != app_generation
+                || !store.workspaces.iter().any(|w| w.id == workspace_id)
+            {
+                return;
+            }
             let mut resyncs = self.resyncs.lock().unwrap();
+            #[cfg(test)]
+            if let Some(probe) = self.resync_admission_probe {
+                probe(app);
+            }
             let resync_gen = resyncs.0;
             match resyncs.1.get_mut(&workspace_id) {
                 Some(state) if state.timer.is_some() => return,
@@ -224,14 +249,12 @@ impl Routes {
                             if guard.0 != resync_gen {
                                 return;
                             }
-                            guard.1.insert(
-                                workspace_id,
-                                ResyncState {
-                                    next: Instant::now() + next_interval,
-                                    interval: next_interval,
-                                    timer: None,
-                                },
-                            );
+                            let Some(state) = guard.1.get_mut(&workspace_id) else { return };
+                            *state = ResyncState {
+                                next: Instant::now() + next_interval,
+                                interval: next_interval,
+                                timer: None,
+                            };
                         }
                         Self::pulse_routing_resync(&app, workspace_id, app_generation);
                     }));
@@ -379,4 +402,38 @@ pub(super) fn lane(event: &Value) -> String {
         .or_else(|| shell_id(kind, data).map(|id| format!("shell:{id}")))
         .or_else(|| form_id(kind, data).map(|id| format!("form:{id}")))
         .unwrap_or_else(|| format!("location:{}\0{}", event["location"]["directory"], event["location"]["workspaceID"]))
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn closing_a_workspace_drops_its_pending_resync_and_session_recipients() {
+    let dir = crate::shared::test_dir("bridge-closed-resync");
+    let (app, workspace) = super::tests::build_bridge_test_app(&dir, &dir, "127.0.0.1:1".parse().unwrap());
+    let routes = Arc::new(Routes {
+        resync_admission_probe: Some(|app| {
+            assert!(app.inner.is_locked(), "workspace membership must stay locked through resync admission");
+        }),
+        ..Default::default()
+    });
+    routes.request_routing_resync(&app, workspace.id, 1);
+    routes.request_routing_resync(&app, workspace.id, 1);
+    assert!(routes.resyncs.lock().unwrap().1[&workspace.id].timer.is_some());
+    let remaining = crate::Workspace { id: Uuid::new_v4(), ..workspace.clone() };
+    {
+        let mut held = routes.held.lock().unwrap();
+        held.remember("ses_shared", remaining.id);
+        held.remember("ses_shared", workspace.id);
+        held.remember("ses_closed", workspace.id);
+    }
+    app.inner.lock().unwrap().workspaces = vec![remaining.clone()];
+    routes.prune_closed_workspaces(&app);
+    routes.request_routing_resync(&app, workspace.id, 1);
+    assert!(routes.resyncs.lock().unwrap().1.is_empty());
+    {
+        let held = routes.held.lock().unwrap();
+        assert_eq!(held.sessions["ses_shared"], HashSet::from([remaining.id]));
+        assert!(!held.sessions.contains_key("ses_closed"));
+        assert_eq!(held.order, ["ses_shared"]);
+    }
+    let _ = std::fs::remove_dir_all(&dir);
 }

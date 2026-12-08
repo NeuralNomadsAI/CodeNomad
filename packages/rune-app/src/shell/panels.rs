@@ -821,7 +821,7 @@ fn header_status_pill(s: &State) -> Option<El> {
     } else if s.phase.reconnecting() {
         (
             SessionBadgeKind::Retrying,
-            std::borrow::Cow::Borrowed(strings::t("sessionList.status.retrying")),
+            std::borrow::Cow::Borrowed(strings::t("rune.reconnecting")),
             None,
         )
     } else if matches!(

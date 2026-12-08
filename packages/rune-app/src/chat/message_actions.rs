@@ -508,10 +508,9 @@ fn settled(s: &State) -> bool {
 
 pub(crate) fn has_authoritative_history(s: &State) -> bool {
     crate::launcher::pending_selection(s).is_none()
-        && !s
-            .reader
+        && s.reader
             .as_ref()
-            .is_some_and(crate::chat::reader::Reader::provisional)
+            .is_none_or(|reader| !reader.provisional() && !reader.reconnect_sync_pending())
 }
 
 pub(crate) fn refresh_after_session_prune(s: &mut State) {

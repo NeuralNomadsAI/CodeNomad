@@ -397,6 +397,20 @@ fn drain_chat(
                 if let Some(reader) = &mut s.reader {
                     reader.stream_reconnected();
                 }
+                if let Phase::StreamDisconnected { running } = s.phase
+                    && s.reader
+                        .as_ref()
+                        .is_some_and(chat::reader::Reader::has_visible_window)
+                {
+                    // The live conversation remains bound during an event gap. Reconciliation
+                    // still fences history-dependent actions via the reader's own state.
+                    s.stream_offline = false;
+                    s.phase = if running {
+                        Phase::Streaming
+                    } else {
+                        Phase::Ready
+                    };
+                }
                 Step::Applied
             }
             Event::AgentControl(lane) => {

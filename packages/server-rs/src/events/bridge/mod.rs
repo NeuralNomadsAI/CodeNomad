@@ -216,6 +216,8 @@ pub async fn bridge(app: Shared, shutdown: CancellationToken) {
             let permissions = Arc::new(crate::sessions::permission_mode::RefreshQueue::default());
             let mut connected = false;
             let mut browser_source = None;
+            let mut workspace_closed = std::pin::pin!(app.workspace_closed.notified());
+            routes.prune_closed_workspaces(&app);
             loop {
                 let next = tokio::select! {
                     biased;
@@ -225,6 +227,11 @@ pub async fn bridge(app: Shared, shutdown: CancellationToken) {
                         break;
                     }
                     _ = app.native.wait_retired(&endpoint) => break,
+                    _ = workspace_closed.as_mut() => {
+                        workspace_closed.set(app.workspace_closed.notified());
+                        routes.prune_closed_workspaces(&app);
+                        continue;
+                    }
                     _ = app.opened.notified(), if connected => {
                         lanes.receipts.schedule();
                         continue;
