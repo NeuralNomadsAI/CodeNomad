@@ -214,6 +214,8 @@ pub struct InventoryCache {
     test_joins: usize,
     #[cfg(test)]
     test_wait_previous: usize,
+    #[cfg(test)]
+    test_sse_publication: Option<(Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>)>,
 }
 
 impl InventoryCache {

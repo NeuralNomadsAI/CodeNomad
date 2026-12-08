@@ -200,13 +200,9 @@ async fn catalogue_in_at(
             )
             .await?;
         }
-        // Each cache lane coalesces its own callers. Only one lane reads the
-        // native registrations at a time; filesystem qualification can overlap.
-        let listing = if read == CatalogueRead::Listed {
-            None
-        } else {
-            Some(cache::native_list_slot(app, w.id).acquire_owned().await.map_err(|_| native_error())?)
-        };
+        // Cached and direct reads take turns observing native registrations.
+        // Filesystem qualification can overlap.
+        let listing = cache::native_list_slot(app, w.id).acquire_owned().await.map_err(|_| native_error())?;
         let remaining = remaining_budget()?;
         let observation = cache::next_observation();
         let entries = catalogue_native(
