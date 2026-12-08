@@ -184,6 +184,10 @@ struct HttpAuthority {
 }
 
 pub(super) fn native_list_gate(app: &App, workspace_id: Uuid) -> Arc<tokio::sync::Mutex<()>> {
+    let workspaces = app.inner.lock().unwrap();
+    if !workspaces.workspaces.iter().any(|item| item.id == workspace_id) {
+        return Arc::new(tokio::sync::Mutex::new(()));
+    }
     app.linked_events.lock().unwrap().http_authority.entry(workspace_id).or_default().list_gate.clone()
 }
 

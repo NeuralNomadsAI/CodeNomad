@@ -231,6 +231,7 @@ fn finish_http_scan(
     let mut cache = app.linked_events.lock().unwrap();
     if !alive {
         cache.http_entries.remove(&key);
+        cache.http_authority.remove(&w.id);
         return Some(Err((from_error(error(Status::NOT_FOUND, "Workspace not found"), true), None)));
     }
     let owns_flight = cache.http_entries.get(&key).and_then(|e| e.loading.as_ref()).is_some_and(|f| f.id == flight_id);
