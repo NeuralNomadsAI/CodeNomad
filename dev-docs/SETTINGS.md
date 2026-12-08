@@ -1,5 +1,10 @@
 # Settings and Preferences
 
+`npm run test:native:opencode-settings -- <absolute-cli>` exercises Web search
+and Images through the Rust routes and the native configuration watcher. Run
+`npm run test:native:subagent-nesting -- <absolute-cli>` for depth and inheritance.
+See [native fixture setup](NATIVE_FIXTURES.md#plugins-integrations-and-settings).
+
 ## Agent conventions
 
 Rune opens Preferences in a secondary native desktop window (`packages/rune-app/src/settings/window.rs`) and inline on web and mobile (`settings/web.rs`). `settings/responsive.rs` defines the section order. `settings/host_support.rs` and project-scoped sections use the attached backend's metadata ([route families](architecture.md#server-metadata-contract)). Preferences falls back to General when the selected section becomes unavailable. Config Files stays selected while its draft is dirty.
