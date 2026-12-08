@@ -40,7 +40,7 @@ Seul un appareil appairé sur la même connexion peut approuver la demande : uti
 
 ## Appairer en HTTPS direct {#direct-https}
 
-Lorsque le tunnel est bloqué mais que le backend est joignable en HTTPS de confiance, par exemple derrière un proxy inverse doté d’un vrai certificat, les appareils peuvent s’appairer sur cette adresse. Les adresses admises sont les adresses HTTPS propres à ce backend et les origines HTTPS de `CODENOMAD_ALLOWED_ORIGINS` (voir [Origines autorisées](remote-access.md#upgrading)) ; les noms de boucle locale et le HTTP simple ne s’appairent jamais. Le Contrôle à distance n’a pas besoin d’être démarré.
+Si le tunnel est bloqué, utilisez une adresse indiquée sous **Appairage HTTPS direct**. Un proxy inverse doit accéder au port HTTPS du serveur et transmettre les en-têtes publics `Host` et `Origin` correspondant à l’une de ces adresses. La boucle locale et le HTTP sans chiffrement sont exclus. Le Contrôle à distance n’a pas besoin d’être démarré.
 
 1. Sur l’hôte, ouvrez **Paramètres → Accès distant → Contrôle à distance**.
 2. Sous **Appairage HTTPS direct**, choisissez l’**Adresse HTTPS** si plusieurs sont proposées, puis **Créer un lien d’appairage HTTPS**.
@@ -48,7 +48,7 @@ Lorsque le tunnel est bloqué mais que le backend est joignable en HTTPS de conf
 
 Le lien suit les mêmes règles de cinq minutes et d’usage unique, et remplace tout lien inutilisé ; les codes erronés répétés sont limités. Un proxy inverse doit terminer un TLS de confiance, transmettre les en-têtes `Host` et `Origin` d’origine et joindre le backend par la boucle locale ou un réseau protégé.
 
-Un tel appareil se connecte uniquement par son adresse HTTPS, jamais par le tunnel, et **Appareils appairés** affiche cette adresse sous son nom. Arrêter le Contrôle à distance n’annule pas le lien et ne déconnecte pas ces appareils ; **Révoquer**, 30 jours sans utilisation, la limite de 32 appareils ou le retrait de l’adresse de la configuration mettent fin à leur accès. Un navigateur présentant un identifiant d’appareil révoqué ou expiré sur cette adresse ne peut pas revenir au mot de passe du serveur : appairez-le à nouveau, ou effacez les données du site pour vous connecter avec le mot de passe.
+Un tel appareil se connecte uniquement par son adresse HTTPS, jamais par le tunnel, et **Appareils appairés** affiche cette adresse sous son nom. Arrêter le Contrôle à distance n’annule pas le lien et ne déconnecte pas ces appareils ; **Révoquer**, 30 jours sans utilisation, la limite de 32 appareils ou le retrait de l’adresse de la configuration mettent fin à leur accès. Le HTTPS direct exige un appareil appairé. Si son identifiant expire, est révoqué ou est effacé avec les données du site, appairez-le à nouveau avec un nouveau lien.
 
 Voir les [fonctions disponibles](#remote-surface), dont l’exception HTTPS directe pour le contenu SideCar. L’appairage ne donne aucun privilège de boucle locale, même via un proxy sur l’hôte.
 

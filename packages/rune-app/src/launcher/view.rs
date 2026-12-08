@@ -164,6 +164,11 @@ fn connect_form(s: &State, l: &launcher::Launcher, busy: bool) -> El {
                 ));
             }
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        let (approval_active, approval_cancellable) =
+            (l.access_request.active(), l.access_request.cancellable());
+        #[cfg(target_arch = "wasm32")]
+        let (approval_active, approval_cancellable) = (false, false);
         return theme::section_padding(
             content.child(
                 layout::action_row()
@@ -177,8 +182,13 @@ fn connect_form(s: &State, l: &launcher::Launcher, busy: bool) -> El {
                     }))
                     .child(button_tx(
                         "saved-server-back",
-                        t("remoteBrowse.back"),
-                        busy && !l.saved_server_connecting,
+                        t(if approval_cancellable {
+                            "alertDialog.actions.cancel"
+                        } else {
+                            "remoteBrowse.back"
+                        }),
+                        busy && (!l.saved_server_connecting
+                            || (approval_active && !approval_cancellable)),
                         screen::action_tx(&scope, launcher::saved_server::back),
                     ))
                     .child(button_tx(

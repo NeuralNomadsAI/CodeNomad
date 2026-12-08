@@ -39,6 +39,7 @@ pub fn clear_cookie() -> String {
     format!("{COOKIE}=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0")
 }
 const INVALID: &str = "This pairing link is invalid, already used or expired";
+const TOUCH_INTERVAL: Duration = Duration::from_secs(600);
 const INVITATION_FULL: &str = "Device limit reached; revoke a paired device before using this invitation";
 const PAIRING_RATE_LIMITED: &str = "Pairing rate limited";
 const INVITATION_LOOKUP_LIMIT: usize = 2;
@@ -79,8 +80,11 @@ impl Device {
         r
     }
     fn live(&self) -> bool {
-        DateTime::parse_from_rfc3339(&self.last_seen_at)
-            .is_ok_and(|t| t.timestamp_millis() + 30 * 86400000 > Utc::now().timestamp_millis())
+        self.last_seen().is_some_and(|t| t.timestamp_millis() + 30 * 86400000 > Utc::now().timestamp_millis())
+    }
+
+    fn last_seen(&self) -> Option<DateTime<chrono::FixedOffset>> {
+        DateTime::parse_from_rfc3339(&self.last_seen_at).ok()
     }
 }
 #[derive(Clone, Default, Serialize, Deserialize)]
@@ -97,6 +101,35 @@ struct Document {
     previews: Option<bool>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     invitations: Vec<Invitation>,
+}
+impl Document {
+    /// Disk owns membership. Newer touches only update credentials still present on disk.
+    fn merge_activity(&mut self, live: &Self) {
+        for device in &mut self.devices {
+            if let Some(current) = live.devices.iter().find(|current| {
+                current.id == device.id && current.token_hash == device.token_hash && current.origin == device.origin
+            }) && current.last_seen() > device.last_seen()
+            {
+                device.last_seen_at.clone_from(&current.last_seen_at);
+            }
+        }
+    }
+
+    fn add_device(&mut self, device: Device) -> Option<Uuid> {
+        let evicted = if self.devices.len() >= MAX_DEVICES {
+            // Choose among the existing devices before publishing the new pairing.
+            self.devices
+                .iter()
+                .enumerate()
+                .min_by_key(|(_, paired)| paired.last_seen())
+                .map(|(index, _)| index)
+                .map(|index| self.devices.remove(index).id)
+        } else {
+            None
+        };
+        self.devices.push(device);
+        evicted
+    }
 }
 struct Pairing {
     hash: [u8; 32],
@@ -353,6 +386,8 @@ impl Devices {
         }
     }
     fn apply_persisted_doc(&mut self, mut doc: Document, flushed_revocations: &HashSet<Uuid>, mark_persisted: bool) {
+        // A request can touch the live registry while a previous snapshot is being written.
+        doc.merge_activity(&self.doc);
         if mark_persisted {
             self.persisted = true;
             if !flushed_revocations.is_empty() {
@@ -380,6 +415,7 @@ impl Devices {
             Some(disk) => disk,
             None => self.doc.clone(),
         };
+        doc.merge_activity(&self.doc);
         if !self.pending_revocations.is_empty() {
             doc.devices.retain(|d| !self.pending_revocations.contains_key(&d.id));
         }
@@ -417,12 +453,7 @@ impl Devices {
             self.drop_principal(id);
         }
     }
-    fn match_token(
-        &mut self,
-        token: &str,
-        origin: Option<&str>,
-        tunnel_active: bool,
-    ) -> Option<(Uuid, bool, String, bool)> {
+    fn match_token(&mut self, token: &str, origin: Option<&str>, tunnel_active: bool) -> Option<(Uuid, bool, bool)> {
         if self.disabled_by_admin || self.revocation_locked || token.len() != 43 {
             return None;
         }
@@ -437,10 +468,9 @@ impl Devices {
         })?;
         let id = d.id;
         let is_tunnel = d.origin.is_none();
-        let now = crate::now();
-        d.last_seen_at = now.clone();
-        let needs_persist = self.written.get(&id).is_none_or(|t| t.elapsed() >= Duration::from_secs(600));
-        Some((id, is_tunnel, now, needs_persist))
+        d.last_seen_at = crate::now();
+        let needs_persist = self.written.get(&id).is_none_or(|t| t.elapsed() >= TOUCH_INTERVAL);
+        Some((id, is_tunnel, needs_persist))
     }
     fn principal_token(&mut self, id: Uuid, is_tunnel: bool) -> CancellationToken {
         let entry = self.tokens.entry(id).or_insert_with(|| (is_tunnel, CancellationToken::new()));
@@ -456,18 +486,9 @@ impl Devices {
         origin: Option<&str>,
         tunnel_active: bool,
     ) -> Option<(Uuid, CancellationToken)> {
-        let (id, is_tunnel, now, needs_persist) = self.match_token(token, origin, tunnel_active)?;
+        let (id, is_tunnel, needs_persist) = self.match_token(token, origin, tunnel_active)?;
         if needs_persist {
-            let still_present = self
-                .mutate_persisted(|doc| {
-                    if let Some(entry) = doc.devices.iter_mut().find(|x| x.id == id && x.live()) {
-                        entry.last_seen_at = now;
-                        true
-                    } else {
-                        false
-                    }
-                })
-                .ok()?;
+            let still_present = self.mutate_persisted(|doc| doc.devices.iter().any(|d| d.id == id && d.live())).ok()?;
             if !still_present {
                 self.drop_principal(id);
                 return None;
@@ -591,14 +612,8 @@ fn register_device(doc: &mut Document, prepared: PreparedDevice) -> Result<(Valu
         }
         device.invitation = Some(invite.consume());
     }
-    let evicted = if doc.devices.len() >= MAX_DEVICES {
-        doc.devices.sort_by(|a, b| a.last_seen_at.cmp(&b.last_seen_at));
-        Some(doc.devices.remove(0).id)
-    } else {
-        None
-    };
     let public = device.public();
-    doc.devices.push(device);
+    let evicted = doc.add_device(device);
     Ok((public, evicted))
 }
 
@@ -677,6 +692,7 @@ where
             (d.file.clone(), d.doc.clone(), d.pending_revocations.keys().copied().collect::<HashSet<_>>())
         };
         let pending_for_task = pending_ids.clone();
+        let live = devices.clone();
         let (io, outcome) = tokio::task::spawn_blocking(move || {
             let res = (|| -> Result<Result<(Option<Document>, R), E>, String> {
                 let _lock = lock_registry_file(&file).map_err(|e| e.to_string())?;
@@ -685,6 +701,7 @@ where
                     None if allow_missing => fallback,
                     None => return Err("Missing device registry".into()),
                 };
+                doc.merge_activity(&live.lock().unwrap().doc);
                 if !pending_for_task.is_empty() {
                     doc.devices.retain(|d| !pending_for_task.contains(&d.id));
                 }
@@ -780,31 +797,32 @@ pub async fn authenticate_async(
     origin: Option<&str>,
     tunnel_active: bool,
 ) -> Option<(Uuid, CancellationToken)> {
-    let (id, is_tunnel, now) = {
+    let (id, is_tunnel) = {
         let mut d = devices.lock().unwrap();
-        let (id, is_tunnel, now, needs_persist) = d.match_token(token, origin, tunnel_active)?;
+        let (id, is_tunnel, needs_persist) = d.match_token(token, origin, tunnel_active)?;
         if !needs_persist {
             return Some((id, d.principal_token(id, is_tunnel)));
         }
-        (id, is_tunnel, now)
+        (id, is_tunnel)
     };
     let devices = devices.clone();
     tokio::spawn(async move {
         let gate = devices.lock().unwrap().persist_gate.clone();
         let io = gate.lock_owned().await;
-        // Re-check `written` under `persist_gate` to collapse concurrent 600 s touch bursts into one write.
+        // Re-check `written` under `persist_gate` to collapse concurrent touches into one write.
         let (file, fallback, pending_ids) = {
             let mut d = devices.lock().unwrap();
             if d.disabled_by_admin || d.revocation_locked || !d.doc.devices.iter().any(|x| x.id == id && x.live()) {
                 d.drop_principal(id);
                 return None;
             }
-            if d.written.get(&id).is_some_and(|t| t.elapsed() < Duration::from_secs(600)) {
+            if d.written.get(&id).is_some_and(|t| t.elapsed() < TOUCH_INTERVAL) {
                 return Some((id, d.principal_token(id, is_tunnel)));
             }
             (d.file.clone(), d.doc.clone(), d.pending_revocations.keys().copied().collect::<HashSet<_>>())
         };
         let pending_for_task = pending_ids.clone();
+        let live = devices.clone();
         let (io, outcome) = tokio::task::spawn_blocking(move || {
             let res = (|| -> Result<(Document, bool), String> {
                 let _lock = lock_registry_file(&file).map_err(|e| e.to_string())?;
@@ -812,15 +830,11 @@ pub async fn authenticate_async(
                     Some(disk) => disk,
                     None => fallback,
                 };
+                doc.merge_activity(&live.lock().unwrap().doc);
                 if !pending_for_task.is_empty() {
                     doc.devices.retain(|d| !pending_for_task.contains(&d.id));
                 }
-                let still_present = if let Some(entry) = doc.devices.iter_mut().find(|x| x.id == id && x.live()) {
-                    entry.last_seen_at = now;
-                    true
-                } else {
-                    false
-                };
+                let still_present = doc.devices.iter().any(|d| d.id == id && d.live());
                 persist_doc(&file, &doc).map_err(|e| e.to_string())?;
                 Ok((doc, still_present))
             })();
@@ -1155,6 +1169,33 @@ mod tests {
     use super::*;
     use std::sync::Arc;
     #[test]
+    fn pairing_evicts_the_oldest_existing_device_even_when_all_are_recent() {
+        let make_device = |seconds_ago| {
+            let timestamp = (Utc::now() - chrono::Duration::seconds(seconds_ago)).to_rfc3339();
+            Device {
+                id: Uuid::new_v4(),
+                name: "Fixture".into(),
+                token_hash: String::new(),
+                created_at: timestamp.clone(),
+                last_seen_at: timestamp,
+                origin: None,
+                push_epoch: None,
+                server: false,
+                approved_by: None,
+                invitation: None,
+            }
+        };
+        let mut doc = Document { devices: (1..=32).map(make_device).collect(), ..Default::default() };
+        let newest = doc.devices[0].id;
+        let oldest = doc.devices.last().unwrap().id;
+        let pairing = make_device(60);
+        let pairing_id = pairing.id;
+        assert_eq!(doc.add_device(pairing), Some(oldest));
+        assert_eq!(doc.devices[0].id, newest);
+        assert_eq!(doc.devices.last().unwrap().id, pairing_id);
+    }
+
+    #[test]
     fn expired_and_wrong_channel_codes_never_persist() {
         let doc = Document { version: 1, route: "test".into(), ..Default::default() };
         let mut devices = Devices::new(
@@ -1353,8 +1394,10 @@ mod tests {
         assert_eq!(resp.status(), Status::NO_CONTENT);
         assert_eq!(app.previews.logout_epoch(revoked_id), 1);
 
-        // 2. Evicting the oldest device at the 32-device cap revokes its previews outside the lock.
-        let oldest_id = Uuid::new_v4();
+        // 2. At the 32-device cap, an in-memory touch keeps the oldest on disk paired.
+        let recently_seen_id = Uuid::new_v4();
+        let least_recent_id = Uuid::new_v4();
+        let recently_seen_token = "a".repeat(43);
         {
             let mut d = app.devices.as_ref().unwrap().lock().unwrap();
             let base = Utc::now() - chrono::Duration::seconds(60);
@@ -1364,9 +1407,17 @@ mod tests {
                     let ts = (base + chrono::Duration::seconds(i as i64))
                         .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
                     doc.devices.push(Device {
-                        id: if i == 0 { oldest_id } else { Uuid::new_v4() },
+                        id: match i {
+                            0 => recently_seen_id,
+                            1 => least_recent_id,
+                            _ => Uuid::new_v4(),
+                        },
                         name: format!("Device {i}"),
-                        token_hash: hex(&hash(&format!("tok-{i}"))),
+                        token_hash: if i == 0 {
+                            hex(&hash(&recently_seen_token))
+                        } else {
+                            hex(&hash(&format!("tok-{i}")))
+                        },
                         created_at: ts.clone(),
                         last_seen_at: ts,
                         origin: Some(origin.clone()),
@@ -1378,6 +1429,7 @@ mod tests {
                 }
             })
             .unwrap();
+            d.written.insert(recently_seen_id, Instant::now());
             d.pairing = Some(Pairing {
                 hash: hash("evict-code"),
                 until: Instant::now() + Duration::from_secs(60),
@@ -1385,10 +1437,13 @@ mod tests {
                 id: None,
             });
         }
-        assert_eq!(app.previews.logout_epoch(oldest_id), 0);
+        let registry = app.devices.as_ref().unwrap();
+        let (id, principal) = authenticate_async(registry, &recently_seen_token, Some(&origin), false).await.unwrap();
+        assert_eq!(id, recently_seen_id);
+        assert_eq!(app.previews.logout_epoch(least_recent_id), 0);
         let channel = Channel {
             origin: origin.clone(),
-            origins: Arc::from(vec![origin]),
+            origins: Arc::from(vec![origin.clone()]),
             ingress: false,
             socket: CancellationToken::new(),
             principal: Arc::new(std::sync::Mutex::new(None)),
@@ -1401,7 +1456,10 @@ mod tests {
             .unwrap();
         let exchanged = exchange(State(app.clone()), Extension(channel), req).await;
         assert_eq!(exchanged.status(), Status::OK);
-        assert_eq!(app.previews.logout_epoch(oldest_id), 1);
+        assert_eq!(app.previews.logout_epoch(least_recent_id), 1);
+        assert_eq!(app.previews.logout_epoch(recently_seen_id), 0);
+        assert!(!principal.is_cancelled());
+        assert!(registry.lock().unwrap().is_paired(recently_seen_id, Some(&origin)));
 
         let _ = fs::remove_dir_all(&dir);
     }

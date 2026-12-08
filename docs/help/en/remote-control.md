@@ -40,7 +40,7 @@ Only a device paired on the same connection can approve: use the same tunnel or 
 
 ## Pair over direct HTTPS {#direct-https}
 
-Where the tunnel is blocked but the backend is reachable over trusted HTTPS, for example through a reverse proxy with a real certificate, devices can pair on that address instead. Eligible addresses are this backend's own HTTPS addresses and the HTTPS origins in `CODENOMAD_ALLOWED_ORIGINS` (see [Allowed origins](remote-access.md#upgrading)); loopback names and plain HTTP never pair. Remote Control need not be started.
+If the tunnel is blocked, pair using an address listed under **Direct HTTPS pairing**. A reverse proxy must reach the backend's HTTPS listener and forward a public `Host` and `Origin` matching one of those addresses. Loopback and plain HTTP are ineligible. Remote Control need not be started.
 
 1. On the host, open **Settings → Remote Access → Remote Control**.
 2. Under **Direct HTTPS pairing**, pick the **HTTPS address** when several are listed, then choose **Create HTTPS pairing link**.
@@ -48,7 +48,7 @@ Where the tunnel is blocked but the backend is reachable over trusted HTTPS, for
 
 The link follows the same five-minute, one-use rules and replaces any unused link; repeated wrong codes are rate-limited. A reverse proxy must terminate trusted TLS, pass the original `Host` and `Origin` headers, and reach the backend over loopback or a protected network.
 
-Such a device connects only through its HTTPS address, never through the tunnel, and **Paired devices** shows that address under its name. Stopping Remote Control neither cancels the link nor disconnects these devices; **Revoke**, 30 days without use, the 32-device limit or removing the address from the configuration ends their access. A browser presenting a revoked or expired device credential on that address cannot fall back to the server password: pair again, or clear the site's data to sign in with the password.
+Such a device connects only through its HTTPS address, never through the tunnel, and **Paired devices** shows that address under its name. Stopping Remote Control neither cancels the link nor disconnects these devices; **Revoke**, 30 days without use, the 32-device limit or removing the address from the configuration ends their access. Direct HTTPS requires a paired device. If its credential expires, is revoked, or is cleared with the site's data, pair again with a new link.
 
 See [available surfaces](#remote-surface), including the direct HTTPS exception for SideCar content. Pairing grants no loopback privileges, even through a proxy on the host.
 

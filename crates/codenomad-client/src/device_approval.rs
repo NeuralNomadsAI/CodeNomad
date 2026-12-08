@@ -231,8 +231,11 @@ impl Request {
         checked(response).await.map(drop)
     }
 
-    pub async fn wait(self) -> Result<crate::pairing::PairedConnection, Error> {
-        let Approved::Device(token) = self.poll().await? else {
+    pub async fn wait(
+        self,
+        capacity: impl Fn(bool),
+    ) -> Result<crate::pairing::PairedConnection, Error> {
+        let Approved::Device(token) = self.poll(capacity).await? else {
             return Err(Error::Unavailable);
         };
         let backend = Backend::connect_with_device_cookie(&self.origin, &token)
@@ -245,14 +248,14 @@ impl Request {
     }
 
     /// The home server redeems this link using its usual saved-server pairing exchange.
-    pub async fn wait_saved(self) -> Result<String, Error> {
-        let Approved::SavedServer = self.poll().await? else {
+    pub async fn wait_saved(self, capacity: impl Fn(bool)) -> Result<String, Error> {
+        let Approved::SavedServer = self.poll(capacity).await? else {
             return Err(Error::Unavailable);
         };
         Ok(format!("{}/remote-pair#{}", self.origin, self.ticket.proof))
     }
 
-    async fn poll(&self) -> Result<Approved, Error> {
+    async fn poll(&self, capacity: impl Fn(bool)) -> Result<Approved, Error> {
         use std::time::{Duration, Instant};
         let until = Instant::now() + Duration::from_secs(self.ticket.expires_in);
         let mut last_error = None;
@@ -274,12 +277,14 @@ impl Request {
                 let response = match checked(response).await {
                     Ok(response) => response,
                     Err(error) if retry_unavailable || error == Error::Full => {
+                        capacity(error == Error::Full);
                         last_error = Some(error);
                         crate::runtime::sleep(Duration::from_secs(2)).await;
                         continue;
                     }
                     Err(error) => return Err(error),
                 };
+                capacity(false);
                 last_error = None;
                 let token = crate::pairing::extract_device_cookie(response.headers());
                 match decode::<Value>(response).await?["state"].as_str() {

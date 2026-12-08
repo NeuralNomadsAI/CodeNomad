@@ -202,6 +202,10 @@ pub(crate) fn back(s: &mut State, tx: &mut Tx) {
         && l.saved_server.is_some()
         && l.project.is_none()
     {
+        #[cfg(not(target_arch = "wasm32"))]
+        if l.access_request.active() && !l.access_request.cancel_wait() {
+            return;
+        }
         cancel_browse_connection(l, &intent);
         if l.pending || saving_recents(l) {
             return;

@@ -316,6 +316,7 @@ fn device_approval_action_requires_a_plain_https_server_address() {
     launcher.address = TextEdit::new("http://server.example");
     s.screen = crate::Screen::Launcher(Box::new(launcher));
     let mut rt = Runtime::new(s, crate::view, (412.0, 915.0), Env::new(false, 1.0));
+    rt.poll = Some(|s, _, _| super::access_request::poll(s.screen.launcher_mut().unwrap()));
     rt.frame(0.0);
     assert!(rt.find("request-device-access").is_none());
     rt.update(|s, _| {
@@ -323,9 +324,19 @@ fn device_approval_action_requires_a_plain_https_server_address() {
     });
     rt.frame(0.02);
     assert!(rt.find("request-device-access").is_some());
+    let mut updates = None;
     rt.update(|s, _| {
-        s.screen.launcher_mut().unwrap().address =
-            TextEdit::new("https://server.example/remote-pair#once");
+        updates = Some(s.screen.launcher_mut().unwrap().access_request.begin());
+    });
+    rt.frame(0.02);
+    assert!(rt.find("cancel-device-access").is_some());
+    drop(updates.take());
+    rt.frame(0.02);
+    assert!(rt.find("cancel-device-access").is_none());
+    rt.update(|s, _| {
+        let l = s.screen.launcher_mut().unwrap();
+        l.access_request = Default::default();
+        l.address = TextEdit::new("https://server.example/remote-pair#once");
     });
     rt.frame(0.02);
     assert!(rt.find("request-device-access").is_none());
@@ -354,16 +365,11 @@ fn saved_device_approval_browse_saves_only_the_address_and_connects_with_the_gra
                 serde_json::from_str::<serde_json::Value>(&request.body).unwrap()["proof"],
                 ticket
             );
-            let state = if decision.load(Ordering::Acquire) {
-                "approvedForServer"
+            if decision.load(Ordering::Acquire) {
+                ("200 OK", vec![], r#"{"state":"approvedForServer"}"#.into())
             } else {
-                "pending"
-            };
-            (
-                "200 OK",
-                vec![],
-                serde_json::json!({"state":state}).to_string(),
-            )
+                ("409 Conflict", vec![], r#"{"code":"approval_full"}"#.into())
+            }
         }
         "/api/remote-control/device-requests/cancel" => {
             assert_eq!(request.method, "POST");
@@ -376,6 +382,8 @@ fn saved_device_approval_browse_saves_only_the_address_and_connects_with_the_gra
         }
         _ => ("404 Not Found", vec![], "{}".into()),
     });
+    let existing = serde_json::json!({"id":"srv-existing","name":"Existing","baseUrl":origin});
+    let persisted = existing.clone();
     let home =
         MockServer::start(
             move |request| match (request.method.as_str(), request.path.as_str()) {
@@ -384,7 +392,11 @@ fn saved_device_approval_browse_saves_only_the_address_and_connects_with_the_gra
                     vec![],
                     serde_json::json!({"ok":true,"normalizedUrl":origin}).to_string(),
                 ),
-                ("GET", "/api/storage/state/ui?authoritative=1") => ("200 OK", vec![], "{}".into()),
+                ("GET", "/api/storage/state/ui?authoritative=1") => (
+                    "200 OK",
+                    vec![],
+                    serde_json::json!({"remoteServers":[persisted]}).to_string(),
+                ),
                 ("PATCH", "/api/storage/state/ui") => ("200 OK", vec![], request.body.clone()),
                 ("POST", path)
                     if path.starts_with("/api/remote-servers/") && path.ends_with("/connect") =>
@@ -420,8 +432,12 @@ fn saved_device_approval_browse_saves_only_the_address_and_connects_with_the_gra
             .launcher()
             .unwrap()
             .server_add
-            .shows_request_code_for_test()
+            .shows_device_limit_for_test()
     });
+    assert!(
+        rt.a11y_json()
+            .contains(crate::strings::t("remoteControl.approval.full"))
+    );
     assert!(rt.a11y_json().contains("H6P3WD"));
     assert!(!rt.a11y_json().contains(&proof));
     click_key(&mut rt, "browse-cancel-device-access");
@@ -450,7 +466,9 @@ fn saved_device_approval_browse_saves_only_the_address_and_connects_with_the_gra
     let patch = requests.iter().find(|r| r.method == "PATCH").unwrap();
     assert!(!patch.body.contains(&proof));
     let patched: serde_json::Value = serde_json::from_str(&patch.body).unwrap();
-    let profile = &patched["remoteServers"][0];
+    assert_eq!(patched["remoteServers"][0]["id"], existing["id"]);
+    assert_eq!(patched["remoteServers"][0]["name"], existing["name"]);
+    let profile = &patched["remoteServers"][1];
     assert_eq!(profile["baseUrl"], origin);
     assert!(!profile["skipTlsVerify"].as_bool().unwrap_or(false));
     let path = format!(

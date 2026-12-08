@@ -7,18 +7,35 @@ use rune_theme_codenomad::{
     layout::{self, Layout},
     settings::info_tip,
 };
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
 
 #[derive(Default)]
 pub(super) struct AccessRequest {
     incoming: Option<Receiver<String>>,
     code: Option<String>,
     info: bool,
+    capacity: Arc<AtomicBool>,
+    full: bool,
+    settled: bool,
+}
+
+pub(super) struct Updates {
+    code: Sender<String>,
+    capacity: Arc<AtomicBool>,
 }
 
 impl AccessRequest {
     #[cfg(all(test, feature = "test-support"))]
     pub(super) fn has_code_for_test(&self) -> bool {
         self.code.is_some()
+    }
+
+    #[cfg(all(test, feature = "test-support"))]
+    pub(super) fn is_full_for_test(&self) -> bool {
+        self.full
     }
 
     pub(super) fn active(&self) -> bool {
@@ -37,21 +54,32 @@ impl AccessRequest {
         true
     }
 
-    pub(super) fn begin(&mut self) -> Sender<String> {
+    pub(super) fn begin(&mut self) -> Updates {
         let (out, incoming) = bounded(1);
         *self = Self {
             incoming: Some(incoming),
             ..Default::default()
         };
-        out
+        Updates {
+            code: out,
+            capacity: self.capacity.clone(),
+        }
     }
 
     pub(super) fn poll(&mut self) -> bool {
-        let Some(code) = self.incoming.as_ref().and_then(|rx| rx.try_recv().ok()) else {
+        let Some(rx) = &self.incoming else {
             return false;
         };
-        self.code = Some(code);
-        true
+        let settled = rx.is_closed();
+        let full = self.capacity.load(Ordering::Relaxed);
+        let mut changed = self.settled != settled || self.full != full;
+        self.settled = settled;
+        self.full = full;
+        if let Ok(code) = rx.try_recv() {
+            self.code = Some(code);
+            changed = true;
+        }
+        changed
     }
 
     pub(super) fn toggle_info(&mut self) {
@@ -62,7 +90,7 @@ impl AccessRequest {
         if !self.active() {
             return None;
         }
-        let Some(code) = &self.code else {
+        let Some(code) = self.code.as_ref().filter(|_| self.cancellable()) else {
             return Some(theme::status_text(t("rune.loading")));
         };
         let label = t("remoteControl.approval.code");
@@ -77,7 +105,11 @@ impl AccessRequest {
                 )
                 .child(
                     layout::action_row()
-                        .child(theme::status_text(t("remoteControl.approval.waiting")))
+                        .child(theme::status_text(t(if self.full {
+                            "remoteControl.approval.full"
+                        } else {
+                            "remoteControl.approval.waiting"
+                        })))
                         .child(info_tip(
                             t("remoteControl.approval.waiting"),
                             t("remoteControl.approval.help"),
@@ -91,7 +123,7 @@ impl AccessRequest {
 
 pub(super) async fn saved_link(
     origin: &str,
-    code: Sender<String>,
+    updates: Updates,
     wake: &rune::Waker,
     #[cfg(all(test, feature = "test-support"))] loopback: Option<&str>,
 ) -> Result<String, device_approval::Error> {
@@ -99,7 +131,7 @@ pub(super) async fn saved_link(
     #[cfg(all(test, feature = "test-support"))]
     let loopback = loopback.map(str::to_owned);
     wait_for_access(
-        code,
+        updates,
         wake.clone(),
         async move {
             #[cfg(all(test, feature = "test-support"))]
@@ -117,16 +149,17 @@ async fn wait_for_access<
     T: Send + 'static,
     F: Future<Output = Result<T, device_approval::Error>> + Send,
 >(
-    code: Sender<String>,
+    updates: Updates,
     wake: rune::Waker,
     create: impl Future<Output = Result<device_approval::Request, device_approval::Error>>
     + Send
     + 'static,
-    wait: impl FnOnce(device_approval::Request) -> F + Send + 'static,
+    wait: impl FnOnce(device_approval::Request, Box<dyn Fn(bool) + Send>) -> F + Send + 'static,
 ) -> Result<T, device_approval::Error> {
     let (out, result) = bounded(1);
     // Keep creation alive long enough to cancel by proof if the screen closes before the reply.
     crate::platform::spawn(async move {
+        let Updates { code, capacity } = updates;
         if code.is_closed() {
             return;
         }
@@ -134,7 +167,16 @@ async fn wait_for_access<
             Ok(request) => {
                 let approved = if code.send(request.code().to_owned()).await.is_ok() {
                     wake();
-                    codenomad_client::runtime::until_closed(&code, wait(request.clone())).await
+                    let notify = {
+                        let wake = wake.clone();
+                        Box::new(move |full| {
+                            if capacity.swap(full, Ordering::Relaxed) != full {
+                                wake();
+                            }
+                        })
+                    };
+                    codenomad_client::runtime::until_closed(&code, wait(request.clone(), notify))
+                        .await
                 } else {
                     None
                 };
@@ -210,14 +252,11 @@ fn request(s: &mut State, _: &mut Tx) {
 }
 
 fn cancel(s: &mut State, _: &mut Tx) {
-    if let Some(l) = s
-        .screen
-        .launcher_mut()
-        .filter(|l| l.access_request.incoming.is_some())
+    if let Some(l) = s.screen.launcher_mut()
+        && l.access_request.cancel_wait()
     {
         l.result = None;
         l.pending = false;
-        l.access_request = AccessRequest::default();
     }
 }
 
@@ -245,11 +284,13 @@ pub(super) fn view(s: &State, l: &Launcher, busy: bool) -> Option<El> {
                     l.access_request.toggle_info();
                 }
             }))
-            .child(button_tx(
-                "cancel-device-access",
-                t("alertDialog.actions.cancel"),
-                false,
-                screen::action_tx(scope, cancel),
-            )),
+            .children(l.access_request.cancellable().then(|| {
+                button_tx(
+                    "cancel-device-access",
+                    t("alertDialog.actions.cancel"),
+                    false,
+                    screen::action_tx(scope, cancel),
+                )
+            })),
     )
 }

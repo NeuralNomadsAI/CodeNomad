@@ -1,7 +1,7 @@
 //! Saved remote CodeNomad server profiles (`Owner::State.remoteServers`) and relay operations.
 use crate::{
     backend::{Backend, read_json, read_json_limited},
-    settings::{Owner, PatchOutcome},
+    settings::Owner,
 };
 use reqwest::Url;
 use serde::{Deserialize, Serialize};
@@ -47,6 +47,7 @@ pub enum ServerError {
     PairingFull,
     InUse,
     Save,
+    Conflict,
     Unreachable,
     SshUnavailable,
     SshHostKey,
@@ -69,6 +70,7 @@ impl ServerError {
             Self::PairingFull => "remoteControl.approval.full",
             Self::InUse => "remoteRestore.inUse",
             Self::Save => "settings.preferenceSaveFailed",
+            Self::Conflict => "settings.servers.saveConflict",
             Self::Unreachable => "remoteBrowse.unreachable",
             Self::SshUnavailable => "rune.servers.sshUnavailable",
             Self::SshHostKey => "rune.servers.sshHostKey",
@@ -597,19 +599,20 @@ pub async fn probe(
         .to_owned())
 }
 
-pub async fn save_profiles(
-    backend: &Backend,
-    profiles: &[RemoteServerProfile],
-) -> std::result::Result<Value, ServerError> {
-    let patch = json!({ "remoteServers": profiles });
-    match Owner::State.patch(backend, &patch, false).await {
-        PatchOutcome::Applied(value) => Ok(value),
-        PatchOutcome::Rejected | PatchOutcome::Uncertain => Err(ServerError::Save),
+/// Add a new profile without replacing an existing identity.
+pub fn append_profile(
+    profiles: &mut Vec<RemoteServerProfile>,
+    profile: RemoteServerProfile,
+) -> std::result::Result<(), ServerError> {
+    if profiles.iter().any(|saved| saved.id == profile.id) {
+        return Err(ServerError::Conflict);
     }
+    profiles.push(profile);
+    Ok(())
 }
 
 /// Read the latest `Owner::State` document, apply `mutate` to `remoteServers`, and persist it.
-/// Reading immediately before patching preserves concurrent edits made from other windows.
+/// A revision returned by the host makes the write conditional on that exact list.
 pub async fn mutate_profiles<F>(
     backend: &Backend,
     mutate: F,
@@ -617,13 +620,33 @@ pub async fn mutate_profiles<F>(
 where
     F: FnOnce(&mut Vec<RemoteServerProfile>) -> std::result::Result<(), ServerError>,
 {
-    let current = Owner::State
-        .read(backend)
+    const REVISION: &str = "x-codenomad-server-profiles-revision";
+    let owner = Owner::State;
+    let response = owner
+        .read_response(backend)
         .await
+        .map_err(|_| ServerError::Save)?;
+    let revision = response.headers().get(REVISION).cloned();
+    let current = owner
+        .validate(read_json(response).await.map_err(|_| ServerError::Save)?)
         .map_err(|_| ServerError::Save)?;
     let mut profiles = parse_profiles(&current);
     mutate(&mut profiles)?;
-    save_profiles(backend, &profiles).await
+    let mut request = backend
+        .client
+        .patch(owner.url(backend))
+        .json(&json!({ "remoteServers": profiles }));
+    if let Some(revision) = revision {
+        request = request.header(REVISION, revision);
+    }
+    let response = request.send().await.map_err(|_| ServerError::Save)?;
+    if response.status() == reqwest::StatusCode::CONFLICT {
+        return Err(ServerError::Conflict);
+    }
+    let response = response.error_for_status().map_err(|_| ServerError::Save)?;
+    owner
+        .validate(read_json(response).await.map_err(|_| ServerError::Save)?)
+        .map_err(|_| ServerError::Save)
 }
 
 pub async fn connect(
