@@ -89,8 +89,6 @@ impl Lanes {
         generation: u64,
         app_generation: u64,
     ) -> bool {
-        app.observe_session_location(&endpoint, &event);
-        app.active_inventory.observe(&endpoint, &event);
         let placement_revision = app.session_placement_snapshot();
         if self.bytes.fetch_add(bytes, Relaxed) + bytes > ROUTING_BYTES {
             self.bytes.fetch_sub(bytes, Relaxed);

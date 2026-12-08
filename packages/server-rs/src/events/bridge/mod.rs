@@ -268,6 +268,8 @@ pub async fn bridge(app: Shared, shutdown: CancellationToken) {
                     tokio::spawn(lanes.receipts.clone().run(app.clone(), endpoint.clone(), lanes.failed.clone()));
                 }
                 crate::missions::activity::cache::observe_event(&endpoint, &kind);
+                app.observe_session_location(&endpoint, &event);
+                app.active_inventory.observe(&endpoint, &event);
                 if kind == crate::native_browser::CONTROL_EVENT {
                     app.native_browser.control(&endpoint, &event["data"]);
                     continue;

@@ -725,6 +725,7 @@ async fn session_moved_behind_blocked_routing_job_revokes_active_publication_imm
         "location": {"directory": root_str},
         "data": {"sessionID": "ses_move", "location": {"directory": foreign_str}}
     });
+    app.observe_session_location(&endpoint, &moved);
     assert!(lanes.enqueue_root(
         &app,
         &routes,
