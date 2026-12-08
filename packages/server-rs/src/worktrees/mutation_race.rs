@@ -1,8 +1,8 @@
 use super::{
     catalogue,
-    placement::owner,
+    placement::{Move, owner, place_owned},
     remove::{evacuation_paths, remove_owned},
-    repo_common, topology,
+    repo_common,
 };
 use crate::{
     App, Error, Shared, Workspace,
@@ -585,7 +585,7 @@ async fn subfolder_sessions_and_nested_workspace_sources_are_resolved() {
     assert!(crate::worktrees::fence::is_deleting_root(&crate::worktrees::fence::identity(&nested_sub)));
     assert!(!crate::worktrees::fence::is_deleting_root(&crate::worktrees::fence::identity(&h.root)));
 
-    // `topology()` preserves non-Git status codes (`409` for move, `400` for remove).
+    // Both routes preserve their non-Git responses.
     // `TEMP` may lie inside the checkout (`validate-receipt.ps1`), so pick a temp base outside any `.git`.
     let has_git_ancestor = |path: &Path| path.ancestors().any(|a| a.join(".git").exists());
     let plain_base = [
@@ -613,11 +613,20 @@ async fn subfolder_sessions_and_nested_workspace_sources_are_resolved() {
     plain_ws.path = plain.clone();
     plain_ws.location = json!({"directory":plain});
     h.app.inner.lock().unwrap().workspaces.push(plain_ws);
-    assert_eq!(topology(&h.app, &plain_id.to_string(), Status::CONFLICT).await.err().unwrap().0, Status::CONFLICT);
-    assert_eq!(
-        topology(&h.app, &plain_id.to_string(), Status::BAD_REQUEST).await.err().unwrap().0,
-        Status::BAD_REQUEST
-    );
+    let principal = Principal(CancellationToken::new());
+    let move_result = place_owned(
+        h.app.clone(),
+        plain_id.to_string(),
+        "ses_non_git".into(),
+        Move { worktree_slug: "root".into() },
+        principal.clone(),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(move_result.unwrap_err().0, Status::CONFLICT);
+    let remove_result = remove_owned(h.app.clone(), plain_id.to_string(), "root".into(), false, principal).await;
+    assert_eq!(remove_result.unwrap_err().0, Status::BAD_REQUEST);
 }
 
 #[tokio::test]
