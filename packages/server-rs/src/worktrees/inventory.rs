@@ -135,7 +135,6 @@ async fn root_at(
 pub(crate) async fn root_supported_with(app: &App, w: &Workspace, local: Physical) -> bool {
     crate::automation::diagnostics::suppress(root_at(app, w, true, None, SCAN_TIMEOUT, Some(local))).await.is_ok()
 }
-
 pub(crate) enum ScopeRoot {
     Git(String),
     NonGit,
@@ -180,6 +179,11 @@ pub(crate) async fn scope_root(
         RootCheckout::MissingGit => Ok(ScopeRoot::MissingGit),
         RootCheckout::Git(Err(_)) => Err(()),
     }
+}
+
+#[cfg(test)]
+pub(in crate::worktrees) fn root_verifier_uses_filesystem(config: &str) -> bool {
+    matches!(scan::root_verifier(config), scan::RootVerifier::Filesystem)
 }
 pub async fn catalogue(app: &App, w: &Workspace, refresh: bool) -> Result<Catalogue, Error> {
     catalogue_in(app, w, refresh, true, None).await

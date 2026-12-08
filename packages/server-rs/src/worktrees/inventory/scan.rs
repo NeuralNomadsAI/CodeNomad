@@ -25,6 +25,8 @@ pub(super) async fn effective_config(root: &Path) -> Result<String, Error> {
 }
 
 pub(super) fn root_verifier(config: &str) -> RootVerifier {
+    // GIT_CEILING_DIRECTORIES only stops upward traversal; sibling_checkout inspects
+    // exact worktree roots that directly contain their own `.git` entry.
     const OVERRIDES: &[&str] = &[
         "GIT_DIR",
         "GIT_WORK_TREE",
@@ -32,7 +34,6 @@ pub(super) fn root_verifier(config: &str) -> RootVerifier {
         "GIT_INDEX_FILE",
         "GIT_OBJECT_DIRECTORY",
         "GIT_ALTERNATE_OBJECT_DIRECTORIES",
-        "GIT_CEILING_DIRECTORIES",
     ];
     let mut verifier = RootVerifier::Filesystem;
     for entry in config.split('\0') {
