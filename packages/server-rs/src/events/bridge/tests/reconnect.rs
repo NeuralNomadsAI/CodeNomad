@@ -121,3 +121,220 @@ async fn lane_refusal_discards_buffered_frames_before_resubscribing() {
     http.abort();
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[tokio::test]
+async fn worktree_updated_rescans_already_seen_workspace_for_pending_receipts() {
+    use axum::routing::post;
+    use std::sync::atomic::AtomicBool;
+
+    let base = dunce::canonicalize(crate::shared::test_dir("bridge-worktree-receipt-recovery")).unwrap();
+    let repo = base.join("repo");
+    let wt = base.join("wt");
+    std::fs::create_dir_all(&repo).unwrap();
+    assert_eq!(crate::git::run(&repo, &["init", "--quiet"], 4096).await.unwrap().code, 0);
+    assert_eq!(crate::git::run(&repo, &["config", "user.email", "test@example.com"], 4096).await.unwrap().code, 0);
+    assert_eq!(crate::git::run(&repo, &["config", "user.name", "Test"], 4096).await.unwrap().code, 0);
+    assert_eq!(crate::git::run(&repo, &["commit", "--allow-empty", "-m", "init"], 4096).await.unwrap().code, 0);
+    assert_eq!(
+        crate::git::run(&repo, &["worktree", "add", "--quiet", wt.to_str().unwrap(), "-b", "wt-receipts"], 4096)
+            .await
+            .unwrap()
+            .code,
+        0
+    );
+    let repo = dunce::canonicalize(&repo).unwrap();
+    let wt = dunce::canonicalize(&wt).unwrap();
+    let repo_str = repo.to_string_lossy().into_owned();
+    let wt_str = wt.to_string_lossy().into_owned();
+    let cfg_dir = base.join("cfg");
+    std::fs::create_dir_all(&cfg_dir).unwrap();
+    let cfg_str = cfg_dir.to_string_lossy().into_owned();
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let (app, _workspace) = build_bridge_test_app(&base, &repo, listener.local_addr().unwrap());
+    let (send, receive) = mpsc::unbounded_channel::<Value>();
+    let receive = Arc::new(Mutex::new(Some(receive)));
+    let wt_ready = Arc::new(AtomicBool::new(false));
+    let initial_scanned = Arc::new(Notify::new());
+    let wt_scanned = Arc::new(Notify::new());
+
+    let native = Router::new()
+        .route(
+            "/api/event",
+            get(move || async move {
+                let mut rx = receive.lock().unwrap().take();
+                Sse::new(async_stream::stream! {
+                    let connected = json!({"type":"server.connected","data":{}});
+                    yield Ok::<_, Infallible>(Event::default().data(connected.to_string()));
+                    if let Some(rx) = rx.as_mut() {
+                        while let Some(event) = rx.recv().await {
+                            yield Ok(Event::default().data(event.to_string()));
+                        }
+                    }
+                    std::future::pending::<()>().await;
+                })
+            }),
+        )
+        .route(
+            "/api/config",
+            get({
+                let cfg_str = cfg_str.clone();
+                move || {
+                    let cfg_str = cfg_str.clone();
+                    async move { Json(json!([{"type": "directory", "path": cfg_str}])) }
+                }
+            }),
+        )
+        .route(
+            "/api/debug/location",
+            get({
+                let (repo_str, wt_str, wt_ready) = (repo_str.clone(), wt_str.clone(), wt_ready.clone());
+                move || {
+                    let (repo_str, wt_str, wt_ready) = (repo_str.clone(), wt_str.clone(), wt_ready.clone());
+                    async move {
+                        if wt_ready.load(Relaxed) {
+                            Json(json!([{"directory": repo_str}, {"directory": wt_str}]))
+                        } else {
+                            Json(json!([{"directory": repo_str}]))
+                        }
+                    }
+                }
+            }),
+        )
+        .route(
+            "/api/location",
+            get({
+                let repo_str = repo_str.clone();
+                move |axum::extract::Query(q): axum::extract::Query<std::collections::HashMap<String, String>>| {
+                    let repo_str = repo_str.clone();
+                    let requested = q.get("location[directory]").cloned().unwrap_or_else(|| repo_str.clone());
+                    async move {
+                        Json(json!({
+                            "directory": requested,
+                            "project": { "id": "proj_wt", "directory": repo_str, "canonical": repo_str }
+                        }))
+                    }
+                }
+            }),
+        )
+        .route(
+            "/api/worktree",
+            get({
+                let (repo_str, wt_str, wt_ready) = (repo_str.clone(), wt_str.clone(), wt_ready.clone());
+                move || {
+                    let (repo_str, wt_str, wt_ready) = (repo_str.clone(), wt_str.clone(), wt_ready.clone());
+                    async move {
+                        if wt_ready.load(Relaxed) {
+                            Json(json!([{"directory": repo_str}, {"directory": wt_str}]))
+                        } else {
+                            Json(json!([{"directory": repo_str}]))
+                        }
+                    }
+                }
+            }),
+        )
+        .route("/api/worktree/refresh", post(|| async { axum::http::StatusCode::NO_CONTENT }))
+        .route(
+            "/api/permission/request",
+            get({
+                let (repo_str, wt_str, initial_scanned, wt_scanned) =
+                    (repo_str.clone(), wt_str.clone(), initial_scanned.clone(), wt_scanned.clone());
+                move |axum::extract::Query(q): axum::extract::Query<std::collections::HashMap<String, String>>| {
+                    let (repo_str, wt_str, initial_scanned, wt_scanned) =
+                        (repo_str.clone(), wt_str.clone(), initial_scanned.clone(), wt_scanned.clone());
+                    let dir = q.get("location[directory]").cloned().unwrap_or_default();
+                    async move {
+                        if dir == wt_str {
+                            wt_scanned.notify_one();
+                            Json(json!({
+                                "location": { "directory": wt_str },
+                                "data": [{
+                                    "id": "perm_wt_1",
+                                    "sessionID": "ses_wt_1",
+                                    "action": "edit",
+                                    "resources": ["a.rs"],
+                                    "message": "Edit file",
+                                    "source": { "type": "tool", "messageID": "msg_wt_1", "id": "call_wt_1" }
+                                }]
+                            }))
+                        } else {
+                            initial_scanned.notify_one();
+                            Json(json!({
+                                "location": { "directory": repo_str },
+                                "data": []
+                            }))
+                        }
+                    }
+                }
+            }),
+        )
+        .route(
+            "/api/session/ses_wt_1",
+            get({
+                let wt_str = wt_str.clone();
+                move || {
+                    let wt_str = wt_str.clone();
+                    async move {
+                        Json(json!({
+                            "data": {
+                                "id": "ses_wt_1",
+                                "projectID": "proj_wt",
+                                "location": { "directory": wt_str }
+                            }
+                        }))
+                    }
+                }
+            }),
+        );
+
+    let http = tokio::spawn(async move { axum::serve(listener, native).await.unwrap() });
+    let shutdown = CancellationToken::new();
+    let bridge = tokio::spawn(crate::events::bridge(app.clone(), shutdown.clone()));
+
+    // Wait for initial server.connected scan to complete and mark the workspace as seen.
+    timeout(Duration::from_secs(10), initial_scanned.notified())
+        .await
+        .expect("initial recovery scan must query the workspace root");
+    tokio::time::sleep(Duration::from_millis(100)).await;
+
+    // Attach the linked worktree and emit worktree.updated on the same SSE connection.
+    wt_ready.store(true, Relaxed);
+    send.send(json!({"type": "worktree.updated", "data": {}})).unwrap();
+
+    timeout(Duration::from_secs(5), wt_scanned.notified())
+        .await
+        .expect("worktree.updated must rescan an already-seen workspace for linked worktree permissions");
+
+    // Verify the recovered receipt snapshot was persisted on disk.
+    let receipts_root = base.join("permission-receipts");
+    let persisted = timeout(Duration::from_secs(5), async {
+        loop {
+            if let Ok(scopes) = std::fs::read_dir(&receipts_root) {
+                for scope_entry in scopes.flatten() {
+                    if let Ok(sessions) = std::fs::read_dir(scope_entry.path()) {
+                        for sess_entry in sessions.flatten() {
+                            if let Ok(files) = std::fs::read_dir(sess_entry.path()) {
+                                for file in files.flatten() {
+                                    if let Ok(text) = std::fs::read_to_string(file.path())
+                                        && text.contains("perm_wt_1")
+                                    {
+                                        return true;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    })
+    .await
+    .unwrap_or(false);
+    assert!(persisted, "recovered pending permission snapshot from linked worktree must be persisted");
+
+    shutdown.cancel();
+    bridge.await.unwrap();
+    http.abort();
+    let _ = std::fs::remove_dir_all(&base);
+}

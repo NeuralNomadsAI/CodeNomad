@@ -456,7 +456,16 @@ pub(super) async fn deliver(
         let sid = session_id.as_deref().or(event["data"]["session"]["id"].as_str()).or(event["data"]["id"].as_str());
         let (took, sid) = (routed.elapsed().as_millis(), sid.unwrap_or("-"));
         crate::bench::route_trace(format_args!("event {kind} {took}ms to 1 at {received} sid {sid}"));
-        if crate::sessions::receipts::observe(app, &endpoint, &event, std::slice::from_ref(&workspace)).await.is_err() {
+        if crate::sessions::receipts::observe(
+            app,
+            &endpoint,
+            &event,
+            std::slice::from_ref(&workspace),
+            directory.as_deref(),
+        )
+        .await
+        .is_err()
+        {
             eprintln!("Permission receipt persistence unavailable");
         }
     }
