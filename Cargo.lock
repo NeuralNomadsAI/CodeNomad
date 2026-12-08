@@ -62,8 +62,7 @@ dependencies = [
 [[package]]
 name = "accesskit_unix"
 version = "0.24.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "30d5192871228c54f1b0fb4a85cef000e11a3804f25d2165f14afa0daa67f3f6"
+source = "git+https://github.com/NeuralNomadsAI/rune?rev=f8b9d7c3dd7d421cbd09b62a1a51c6a814dcf330#f8b9d7c3dd7d421cbd09b62a1a51c6a814dcf330"
 dependencies = [
  "accesskit",
  "accesskit_atspi_common",

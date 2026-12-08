@@ -460,8 +460,6 @@ pub fn view<S: 'static>(
     get_mut: impl Fn(&mut S) -> &mut DiffState + 'static,
     comment: Option<LineAction<S>>,
 ) -> El {
-    use crate::layout::Layout;
-    const KIT_FILE_HEADER_H: f32 = 44.0;
     let single_file = get(state).files().len() == 1;
     let k = kit(dark());
     let locale = crate::catalogue::render_locale(|| "en");
@@ -476,24 +474,13 @@ pub fn view<S: 'static>(
         .syntax_theme(diff_syntax_theme(&k))
         .labels(diff_labels(locale));
     if single_file {
-        view = view.file_header(|_, _, _| rune::el());
+        view = view.header_height(0.0);
     }
     let view = match comment {
         Some(comment) => view.on_comment(move |s, lines, tx| comment(s, lines, tx)),
         None => view,
     };
-    let built = view.build(state, &k);
-    if single_file {
-        // rune-kit DiffView always emits a 44 pt Row::File header; clip it above the viewport
-        // when the outer diff_frame already supplies the single-file header bar.
-        rune::col()
-            .full_width()
-            .remaining()
-            .clip_rounded(0.0)
-            .child(built.pin(Some(0.0), Some(-KIT_FILE_HEADER_H), Some(0.0), Some(0.0)))
-    } else {
-        built
-    }
+    view.build(state, &k)
 }
 
 #[cfg(test)]
@@ -890,6 +877,83 @@ mod tests {
             "trailing end of measured unwrapped line must be reachable: text={:?}, pane={:?}",
             end_text.rect,
             end_pane.rect
+        );
+    }
+
+    #[test]
+    fn single_file_view_omits_header_and_multi_file_view_keeps_headers() {
+        fn count_headings(node: &serde_json::Value) -> usize {
+            let own = usize::from(node.get("role").and_then(|v| v.as_str()) == Some("heading"));
+            let kids = node
+                .get("children")
+                .and_then(|v| v.as_array())
+                .map_or(0, |a| a.iter().map(count_headings).sum());
+            own + kids
+        }
+
+        let single = DiffState::new(vec![FileDiff::from_texts(
+            "src/a.rs",
+            "let a = 1;\n",
+            "let a = 2;\n",
+        )]);
+        let mut single_rt = rune::Runtime::new(
+            single,
+            |s, cx| {
+                crate::layout::render_with_dark(cx, true, |_| {
+                    rune::col().w_full().h_full().child(view(
+                        s,
+                        "single-file-diff".into(),
+                        |s: &DiffState| s,
+                        |s: &mut DiffState| s,
+                        None,
+                    ))
+                })
+            },
+            (480.0, 200.0),
+            rune::Env::new(true, 1.0),
+        );
+        single_rt.frame(0.0);
+        assert_eq!(
+            count_headings(&single_rt.accessibility_json()),
+            0,
+            "single-file diff view must not emit a hidden heading"
+        );
+        let first_row = single_rt
+            .elements()
+            .into_iter()
+            .find(|el| el.key.as_deref().is_some_and(|k| k.starts_with("df0.")))
+            .expect("first single-file diff row");
+        assert!(
+            first_row.rect[1].abs() < 0.5,
+            "first single-file diff row must start at y=0: {:?}",
+            first_row.rect
+        );
+
+        let multi = DiffState::new(vec![
+            FileDiff::from_texts("src/a.rs", "let a = 1;\n", "let a = 2;\n"),
+            FileDiff::from_texts("src/b.rs", "let b = 1;\n", "let b = 2;\n"),
+        ]);
+        let mut multi_rt = rune::Runtime::new(
+            multi,
+            |s, cx| {
+                crate::layout::render_with_dark(cx, true, |_| {
+                    rune::col().w_full().h_full().child(view(
+                        s,
+                        "multi-file-diff".into(),
+                        |s: &DiffState| s,
+                        |s: &mut DiffState| s,
+                        None,
+                    ))
+                })
+            },
+            (480.0, 320.0),
+            rune::Env::new(true, 1.0),
+        );
+        multi_rt.frame(0.0);
+        assert_eq!(
+            count_headings(&multi_rt.accessibility_json()),
+            2,
+            "multi-file diff view must keep file headings"
         );
     }
 }
