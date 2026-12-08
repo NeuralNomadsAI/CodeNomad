@@ -28,13 +28,13 @@ Workspace'teki `.html` ve `.htm` dosyaları işlenmiş bir önizleme olarak aç�
 1. Çalışma Alanındaki bir metin dosyasını göz simgesiyle açın.
 2. Markdown için düzenleme yapmak üzere **Kaynağı göster**, işlenmiş görünümü okumak üzere **Markdown'ı önizle** eylemini seçin.
 3. Düzenleyin ve **Kaydet** öğesini seçin veya düzenleyici odaklanmışken **Ctrl/Cmd+S** tuşuna basın. **Dosyayı kaydet** atamasını [Klavye kısayolları](shortcuts.md) bölümünde değiştirin veya kaldırın.
+4. Dosya harici olarak değiştiyse üzerine yazma onayını inceleyin; taslağınızı bu değişikliğin üzerine yazmadan saklamak için **İptal** öğesini seçin.
 
 Masaüstü uygulaması bir taslak kurtarma penceresi açarsa pencereyi kapatmadan önce listedeki değişiklikleri **Kopyala** ile saklayın.
-4. Dosya harici olarak değiştiyse üzerine yazma onayını inceleyin; taslağınızı bu değişikliğin üzerine yazmadan saklamak için **İptal** öğesini seçin.
 
 Kaydetme, bağlantılı çalışma ağacı dahil göz atılan çalışma kopyasındaki gerçek dosyaya yazar; istem göndermez veya düzenlemeyi stage/commit etmez. Çakışma penceresi **Dosya agent tarafından değiştirildi. Agent'ın değişikliklerinin üzerine yazılsın mı?** der; diğer harici yazıcıların değişikliklerine de aynı özeni gösterin. Kaydetme, dosyayı değiştirmeden önce sürümünü denetler; kaydetme sırasında bir değişiklik algılanırsa kaydetme reddedilir ve taslağınız korunur; böylece **Yenile** veya yeniden **Kaydet** seçebilirsiniz.
 
-**Önceki durumu geri yükle** açıksa, masaüstü uygulamasını yeniden başlattıktan sonra aynı projede ve çalışma ağacında aynı dosyayı açarak taslağınızı geri yükleyin. Dosya diskte değişmişse CodeNomad taslağı korur ve çakışmayı gösterir. Özgün dosya yalnızca açıkça kaydettiğinizde değişir. Her masaüstü profili toplam 256 KiB içinde en çok 32 taslak tutar. Taslak saklanamadığı için pencere açık kalırsa taslağı atmadan önce değişiklikleri kaydedin veya kopyalayın. **Yenile**, taslağı atmadan önce onay ister.
+**Önceki durumu geri yükle** açıksa, masaüstü uygulamasını yeniden başlattıktan sonra aynı projede ve çalışma ağacında aynı dosyayı açarak taslağınızı geri yükleyin. Dosya diskte değişmişse CodeNomad taslağı korur ve çakışmayı gösterir. Özgün dosya yalnızca açıkça kaydettiğinizde değişir. Her masaüstü penceresi toplam 256 KiB içinde en çok 32 dosya taslağı tutar. Taslak saklanamadığı için pencere açık kalırsa taslağı atmadan önce değişiklikleri kaydedin veya kopyalayın. **Yenile**, taslağı atmadan önce onay ister.
 
 Okuyucunun sonundaki kapatma düğmesi konuşmaya döner; ileti düzenleyicisi okuyucunun altında kullanılabilir kalır. Paneli **Sağ panel** ile gizlemek ya da panel için fazla dar bir pencere, okuyucuyu açılan genişlikle açık bırakır; paneli yeniden göstermek onu olduğu gibi korur. Oturumu/çalışma ağacını değiştirmek seçili okuyucuyu temizler, taslağı kaydetme garantisi vermez. Tarayıcı önizlemesi okuyucunun yerini alır; dosya açmak bu görünümü sohbet moduna döndürür.
 
@@ -85,7 +85,7 @@ Her çalışma ağacı kendi commit mesajı taslağını saklar. Hazırlanmış 
 2. Yüklenen seti filtrelemek için **Yüklenen commitleri filtrele…** öğesini veya başka bir sayfa getirmek için **Eski commitleri yükle** öğesini kullanın.
 3. Değişen dosyayı göz simgesiyle açın.
 
-Metin geçmişi commiti ilk üst commitiyle (kök committe boş bir tabanla) karşılaştırır. HEAD'i değiştirmez veya oturumları taşımaz. Yüklenen commitleri filtrelemek sunucu genelinde Git günlüğü araması değildir. Yeni commitlerden sonra güncel geçmişten başlamak için yenileyin; mevcut sayfalama başlangıçtaki geçmiş anlık görüntüsünü korur.
+Metin geçmişi commit’i ilk üst commit ile, kök commit’i ise boş tabanla karşılaştırır. HEAD ve oturumun konumu korunur. Filtre yüklenmiş commit’lerde arar. Yeni commit’lerden sonra güncel geçmişten başlamak için yenileyin; mevcut sayfalama ilk geçmiş anlık görüntüsünü kullanır.
 
 ## Boşluk ve satır sonları {#whitespace-line-endings}
 
@@ -95,9 +95,9 @@ Metin geçmişi commiti ilk üst commitiyle (kök committe boş bir tabanla) kar
 
 Ayar varsayılan olarak açıktır. Ana etkisi, uygun stage edilmemiş, izlenen metin değişikliklerini Değişiklikler listesinden, sayılardan, seçimden, toplu stage ve sürükleme işlemlerinden gizlemektir. Gizlenen dosyalar stage edilmeden kalır. Stage edilmiş dosyalar ile izlenmeyen, eklenen/silinen/yeniden adlandırılan ve ikili dosyalar görünür kalır.
 
-Git'in liste algılaması iç boşlukları, yalnızca CRLF değişikliklerini ve eklenen/kaldırılan son yeni satırları göz ardı edebilir. Fark okuyucunun boşluk karşılaştırması daha dardır: girinti ve sondaki boşluklar/sekmeler, iç boşlukların tamamı değil. Stage ve Commit, görüntüleme tercihinden bağımsız olarak her zaman tam içerik üzerinde hareket eder.
+Git’in liste algılaması satır içi boşlukları, yalnızca CRLF değişikliklerini ve eklenen veya kaldırılan son satır sonlarını yok sayabilir. **Yalnızca boşluk değişikliklerini gizle** açıkken fark görüntüleyici girintiyi ve satır sonundaki boşlukları ya da sekmeleri yok sayar. Kapalıyken Rune satırları kırpmadan karşılaştırır: sondaki bir boşluğu sekmeyle değiştirmek satırı değişmiş olarak işaretler. Hazırlama ve commit işlemleri, görüntüleme tercihinden bağımsız olarak gerçek içeriği kullanır.
 
-Satır sonu ve bayt sırası işareti farklılıkları, vurgulanan satırlar yerine gerçeklere dayalı bir not üretebilir. Ayarın kapatılması, düzenleyicinin her satır sonu/BOM değişikliğini veya her aynı uzunluktaki sondaki boşluk değişimini çizmesini sağlayamaz. Görsel olarak boş bir fark, aynı baytların kanıtı değildir.
+Fark görüntüleyici, boşluk ayarından bağımsız olarak satırları karşılaştırmadan önce satır sonlarını normalleştirir ve baştaki bayt sırası işaretini kaldırır. Yalnızca bu baytlar değiştiyse Rune satırları vurgulamak yerine bir not gösterir. Kesin farklar önemliyse dosya baytlarını inceleyin.
 
 ## Git'i başlat {#initialize-git}
 

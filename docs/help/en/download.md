@@ -1,55 +1,56 @@
 # Download CodeNomad
 
-Free and open-source (MIT) native app for Windows, macOS, Linux and Android. Desktop builds bundle the `codenomad-rs` backend and connect to your OpenCode service; check the [requirements](install.md#requirements) first.
+Free and open-source (MIT). Desktop builds bundle the `codenomad-rs` backend and connect to your OpenCode service; check the [requirements](install.md#requirements) first.
 
-## Desktop and Android apps {#desktop}
+## Desktop and mobile apps {#desktop}
+
+This guide covers CodeNomad 2.0. Find the newest 2.0 preview on the [releases page](https://github.com/NeuralNomadsAI/CodeNomad/releases) and choose the asset shown in the preview column. In the filenames below, `<version>` is the selected release tag without its leading `v`. On desktop, the automatic button and the stable column point to the latest stable release. On phones and tablets, the automatic button opens the [mobile access guide](mobile.md).
 
 {{release}}
 
 {{download-button}}
 
-| Platform | Download | Notes |
-| --- | --- | --- |
-| Windows 10 or later | [Installer, x64](release:rune-windows-x64) | Per-user installer (`setup.exe`); embedded previews use WebView2. |
-| macOS 14 or later (per-profile previews) | [Archive, Apple Silicon](release:rune-macos-arm64) · [Archive, Intel](release:rune-macos-x64) | Extracts `CodeNomad Rune.app`; embedded previews use WKWebView. |
-| Linux (glibc 2.35+ x64 / 2.39+ arm64) | [AppImage, x64](release:rune-linux-x64) · [AppImage, arm64](release:rune-linux-arm64) | Requires Vulkan/OpenGL drivers and WebKitGTK 4.1 for embedded previews. |
-| Android 8.0 (API 26) or later | [Signed APK, arm64](release:rune-android-arm64) | Remote client for a running CodeNomad host; see [Mobile and PWA](mobile.md#android-app). |
+| Platform | 2.0 preview asset | Stable | Notes |
+| --- | --- | --- | --- |
+| Windows 10 or later | `CodeNomad-Rune-windows-x64-<version>-setup.exe` | [Installer, x64](release:rune-windows-x64) | Per-user installer (`setup.exe`); embedded previews use WebView2. |
+| macOS 14 or later (per-profile previews) | `CodeNomad-Rune-macos-<arch>-<version>.app.tar.gz` (`arm64` or `x64`) | [Archive, Apple Silicon](release:rune-macos-arm64) · [Archive, Intel](release:rune-macos-x64) | Extracts `CodeNomad Rune.app`; embedded previews use WKWebView. |
+| Linux (glibc 2.35+ x64 / 2.39+ arm64) | `CodeNomad-Rune-linux-<arch>-<version>.AppImage` (`x64` or `arm64`) | [AppImage, x64](release:rune-linux-x64) · [AppImage, arm64](release:rune-linux-arm64) | Requires Vulkan/OpenGL drivers and WebKitGTK 4.1 for embedded previews. |
+| Android 8.0 (API 26) or later | `CodeNomad-Rune-android-arm64-<version>.apk` | [Signed APK, arm64](release:rune-android-arm64) | Remote client for a running CodeNomad host; see [Android app](mobile.md#android-app). |
+| iPhone and iPad | `CodeNomad-Rune-ios-<version>-unsigned.ipa` | [Stable release](https://github.com/NeuralNomadsAI/CodeNomad/releases/latest) | See [iPhone and iPad installation](mobile.md#ios-app). |
 
-Desktop releases bundle the native app, the `codenomad-rs` backend and the WebAssembly browser bundle, with in-app updates and no Node.js or npm requirement. Native agent browser automation is supported on Windows, macOS and Linux; macOS and Linux use WebKit previews with engine-specific density and input limits. [Platform details](install.md#desktop-downloads).
+Desktop releases bundle the native app, the `codenomad-rs` backend and the WebAssembly browser bundle, with in-app updates and no Node.js or npm requirement. Native agent browser automation is supported on Windows, macOS and Linux; macOS and Linux use WebKit previews with engine-specific density and input limits. On Linux, embedded previews require an X11 window; native Wayland windows are unsupported. [Platform details](install.md#desktop-downloads).
 
 ## Standalone Rust server {#standalone-server}
 
-Run CodeNomad headless without Node.js using the native `codenomad-rs` archive (bundled with the web interface and plugins):
+For a headless CodeNomad 2.0 installation, find the newest 2.0 preview on the [releases page](https://github.com/NeuralNomadsAI/CodeNomad/releases) and select the matching archive. Each archive contains `codenomad-rs`, its web interface and plugins.
 
-| Platform | Standalone Rust server (`codenomad-rs`) |
-| --- | --- |
-| Windows 10 or later | [ZIP, x64](release:server-windows-x64) |
-| macOS 14+ | [Archive, Apple Silicon](release:server-macos-arm64) · [Archive, Intel](release:server-macos-x64) |
-| Linux | [Archive, x64](release:server-linux-x64) · [Archive, arm64](release:server-linux-arm64) |
+| Platform | 2.0 preview asset | Stable |
+| --- | --- | --- |
+| Windows 10 or later | `CodeNomad-Server-windows-x64-<version>.zip` | [ZIP, x64](release:server-windows-x64) |
+| macOS 14+ | `CodeNomad-Server-macos-<arch>-<version>.tar.gz` (`arm64` or `x64`) | [Archive, Apple Silicon](release:server-macos-arm64) · [Archive, Intel](release:server-macos-x64) |
+| Linux | `CodeNomad-Server-linux-<arch>-<version>.tar.gz` (`x64` or `arm64`) | [Archive, x64](release:server-linux-x64) · [Archive, arm64](release:server-linux-arm64) |
 
-Install with one command (verifies SHA-256 against `latest-rune.json`) and update in place later with `codenomad-rs --upgrade`:
+For a one-command install, select the preview channel explicitly. It tracks the newest eligible release; for a specific version, use its release archive instead. On macOS and Linux, have `python3`, `curl` and `tar` on your `PATH`. The installer checks the archive against the SHA-256 digest when `latest-rune.json` includes one:
 
 ```sh
 # Linux / macOS
-curl -fsSL https://raw.githubusercontent.com/NeuralNomadsAI/CodeNomad/main/scripts/install-server.sh | sh
+curl -fsSL https://raw.githubusercontent.com/NeuralNomadsAI/CodeNomad/main/scripts/install-server.sh | sh -s -- --channel preview
 
 # Windows (PowerShell)
-irm https://raw.githubusercontent.com/NeuralNomadsAI/CodeNomad/main/scripts/install-server.ps1 | iex
+& ([scriptblock]::Create((irm 'https://raw.githubusercontent.com/NeuralNomadsAI/CodeNomad/main/scripts/install-server.ps1'))) -Channel preview
 ```
 
 ## Package managers and standalone server {#package-managers}
 
-On Windows, winget installs the Windows desktop app:
-
-```sh
-winget install NeuralNomadsAI.CodeNomadRune
-```
+WinGet offers CodeNomad 1.x as `NeuralNomadsAI.CodeNomad`. To install CodeNomad 2.0 on Windows, use the [preview installer](#desktop) above.
 
 To run CodeNomad as a standalone server and use it in a browser, start `codenomad-rs` on the host with its `public/` WebAssembly UI bundle:
 
 ```sh
 codenomad-rs serve --generate-token
 ```
+
+After the one-command install on Windows, reopen your terminal to pick up the user `PATH`. If needed, use `& "$env:LOCALAPPDATA\Programs\CodeNomad Server\codenomad-rs.exe"` in PowerShell in place of `codenomad-rs`. On macOS and Linux, the installer leaves `PATH` unchanged. Use the default symlink `~/.local/bin/codenomad-rs` if `~/.local/bin` is outside your `PATH`.
 
 The [standalone server](server.md#run) page covers first sign-in, UI bundle placement, addresses and authentication; the [requirements](install.md#requirements) list Git and OpenCode (no Node.js runtime is needed on the server host).
 
@@ -60,7 +61,7 @@ Download only from this page or the [official releases](https://github.com/Neura
 - **Linux**: make the AppImage executable (or run with `--appimage-extract-and-run` if FUSE is unavailable); see [Install on Linux](install.md#linux-install).
 - **macOS**: extract `CodeNomad Rune.app`; if macOS blocks the first launch, see [macOS quarantine](troubleshooting.md#macos-quarantine).
 - **Android**: install the signed APK and pair with your host; see [Android app](mobile.md#android-app).
-- **Every platform**: install Git and a compatible OpenCode CLI as listed in the [requirements](install.md#requirements), then [select OpenCode on first launch](install.md#first-launch). Other launch problems are covered in [troubleshooting](troubleshooting.md#desktop-launch).
+- **Backend host**: install Git and a compatible OpenCode CLI as listed in the [requirements](install.md#requirements). Desktop users can [select OpenCode on first launch](install.md#first-launch).
 
 ## Support development {#support-development}
 

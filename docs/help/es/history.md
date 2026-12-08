@@ -52,7 +52,7 @@ En **Grupos de herramientas**, desactiva el ojo para mostrar cada llamada por se
 2. Ejecuta **Compactar sesión** desde la paleta de comandos.
 3. Espera el resultado nativo de compactación o inspecciona **La compactación falló** antes de decidir si reintentar.
 
-La compactación cambia el contexto que OpenCode usa para continuar la sesión. No promete borrar los mensajes anteriores almacenados: la búsqueda en todo el historial y la limpieza técnica siguen pudiendo alcanzar el contenido anterior a la compactación. No compactes como sustituto de eliminar historial sensible almacenado.
+La compactación cambia el contexto que usa OpenCode para continuar la sesión. Los mensajes anteriores guardados siguen accesibles mediante la búsqueda en todo el historial y la limpieza técnica.
 
 ## Eliminar herramientas y razonamiento {#technical-cleanup}
 

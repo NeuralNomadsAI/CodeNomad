@@ -8,7 +8,7 @@
 2. 选择**报告错误**打开 GitHub 问题表单。
 3. 检查预填版本/客户端信息。添加最小复现、预期行为和实际结果，然后通过 GitHub 提交。
 
-该操作会预填 CodeNomad 和 OpenCode 版本（包括与已安装版本不同时的运行中 OpenCode 服务版本）、你的操作系统、客户端类型（在网页浏览器中还包括浏览器的用户代理）以及服务器的操作系统。不会预填监听地址、工作区路径、凭据或对话文本。打开表单不等于提交问题。
+该操作会预填 CodeNomad 和 OpenCode 版本（包括与已安装版本不同的运行中服务版本）、客户端操作系统和运行时、窗口上下文、界面来源、服务器操作系统和架构。在浏览器中也包括用户代理。请在 GitHub 上提交前检查草稿。
 
 如需更多诊断，**复制到剪贴板**或**下载 .txt**会生成单独报告。该完整报告可能包含本地路径和网络地址：附件前请检查并脱敏。即使自动诊断报告排除了认证秘密，截图或日志片段仍可能包含秘密。
 
@@ -29,16 +29,17 @@
 
 ## 从源码构建 {#build-from-source}
 
-使用 Rust `1.99.1`（`rustup`）、Git、兼容的 OpenCode CLI 以及 `.node-version` 固定的 Node.js 版本（用于打包和帮助脚本）。在 x86_64 桌面主机和 Linux 上需安装用于 AVIF 汇编的 `nasm`；Linux 还需要 Vulkan、Wayland/X11、`libxkbcommon`、GTK 3、WebKitGTK 4.1 和 `pkg-config` 开发头文件。在开发检出目录运行：
+在 Windows 上，请安装 Visual Studio Build Tools 和 MSVC C++ 工具链。在 macOS 上，请安装 Xcode 命令行工具（`xcode-select --install`）。使用 Rust `1.99.1`（`rustup`）、Git、兼容的 OpenCode CLI 以及 `.node-version` 固定的 Node.js 版本（用于打包和帮助脚本）。在 x86_64 桌面主机和 Linux 上需安装用于 AVIF 汇编的 `nasm`；Linux 还需要 Vulkan、Wayland/X11、`libxkbcommon`、GTK 3、WebKitGTK 4.1 和 `pkg-config` 开发头文件。在开发检出目录运行：
 
 ```sh
 git clone --branch dev https://github.com/NeuralNomadsAI/CodeNomad.git
 cd CodeNomad
+npm ci --ignore-scripts
 cargo build --locked -p codenomad-rune-app --bin codenomad-rune
 cargo build --locked --manifest-path packages/server-rs/Cargo.toml
 ```
 
-如需构建浏览器 WebAssembly 包，请添加 `wasm32-unknown-unknown` 目标（`rustup target add --toolchain 1.99.1 wasm32-unknown-unknown`），安装 `Cargo.lock` 中固定的 `wasm-bindgen-cli` 版本，使用 `--profile wasm-dist` 构建，再通过 `node scripts/rune/bundle-web.mjs` 打包。如需构建 Android 版，请添加 `aarch64-linux-android`，配置 Android SDK/NDK，使用 `--features android` 构建 `android` 库示例，再通过 `node scripts/rune/bundle-android.mjs` 打包 APK。
+打包请参阅 BUILD.md 的 [WebAssembly 包](../../../BUILD.md#web--webassembly-bundle)或 [Android APK](../../../BUILD.md#android-apk-arm64)完整命令。`CARGO_TARGET_DIR` 必须为绝对路径；网页打包需要 `--wasm`，Android 打包需要 `--lib` 和 `--abi`。
 
 原生打包需要相应目标工具；优先在目标操作系统构建。
 
@@ -64,7 +65,7 @@ cargo build --locked --manifest-path packages/server-rs/Cargo.toml
 
 | 软件包 / crate | 职责 |
 | --- | --- |
-| `packages/rune-app`（`codenomad-rune-app`） | 原生桌面、WebAssembly 与 Android 客户端工作区、控件和平台适配器。 |
+| `packages/rune-app` (`codenomad-rune-app`) | 桌面、WebAssembly、Android 和 iOS 客户端、控件与适配器。 |
 | `packages/server-rs`（`codenomad-rs`） | Rust 服务器：工作区/API/Git 控件、OpenCode 连接、认证、远程控制、事件和语音。 |
 | `crates/rune-theme-codenomad` | 主题令牌、共享界面组件、Markdown/数学公式渲染和十语种文案目录。 |
 | `crates/codenomad-*` | 客户端协议（`codenomad-client`）、PsychoScript 面板脚本运行时（`codenomad-panel-script`）、桌面 WebView、宿主进程、更新器、安装程序与通知。 |

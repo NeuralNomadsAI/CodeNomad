@@ -1,6 +1,6 @@
 # CodeNomad
 
-La cabina de mando de programación con IA para OpenCode: un espacio de trabajo nativo de escritorio, navegador WebAssembly y Android respaldado por `codenomad-rs` para desarrolladores que ejecutan muchos agentes en varios proyectos, conversaciones largas y worktrees de Git.
+Un espacio de trabajo OpenCode para escritorio, navegador y móvil, con `codenomad-rs`, pensado para gestionar muchos agentes, proyectos, conversaciones largas y worktrees de Git.
 
 [Descargar CodeNomad](download.md)
 
@@ -8,11 +8,11 @@ La cabina de mando de programación con IA para OpenCode: un espacio de trabajo 
 
 ## Delega el trabajo largo a las Misiones {#missions}
 
-Describe el trabajo una sola vez. El coordinador de la misión lo planifica como un árbol de tareas, delega tareas acotadas a conversaciones nativas de OpenCode e informa de los resultados con sus pruebas. Ejecuta una vez, en horarios o intervalos elegidos, o tras un cambio verificado del proyecto; crear guarda una Misión en pausa para que la inicies explícitamente. Los guiones cubren la depuración, la entrega de producto y la comparación de dos modelos con un juez a ciegas. Consulta [Misiones](missions.md).
+Describe el resultado. El coordinador planifica tareas, las delega en conversaciones de OpenCode y presenta sus resultados. Elige un inicio único, programado o por evento. Por defecto nace en pausa; activa **Iniciar automáticamente** para iniciarla tras crearla. Consulta [Misiones](missions.md). Consulta [Guiones](playbooks.md).
 
 ## Sigue trabajando desde tu teléfono {#phone-access}
 
-Control remoto empareja un teléfono, una tableta u otro ordenador con tu backend de CodeNomad en ejecución mediante un enlace de un solo uso o un código QR, sin abrir un puerto de red entrante. Desde el teléfono puedes seguir las conversaciones y responder preguntas y permisos; los proyectos, las credenciales y la ejecución de los agentes permanecen en el equipo anfitrión. Consulta [Control remoto](remote-control.md) y [Móvil y PWA](mobile.md).
+Control remoto empareja un teléfono, una tableta u otro ordenador con tu backend de CodeNomad en ejecución mediante un enlace de un solo uso o un código QR, sin abrir un puerto de red entrante. Desde el teléfono puedes seguir las conversaciones y responder preguntas y permisos; los proyectos, las credenciales y la ejecución de los agentes permanecen en el equipo anfitrión. Consulta [Control remoto](remote-control.md) y [Acceso móvil](mobile.md).
 
 ## Oriéntate en historiales largos {#large-histories}
 
@@ -28,7 +28,7 @@ CodeNomad conecta tu espacio de trabajo a un servicio compartido de OpenCode en 
 
 El sitio público de ayuda funciona sin CodeNomad, sin su backend y sin iniciar sesión. **Ayuda → Ayuda de CodeNomad** en escritorio y **Abrir ayuda** en la paleta de comandos lo abren por separado en el idioma actual de la interfaz. Los cambios de idioma no traducen las conversaciones almacenadas.
 
-**Configuración** abre la ventana nativa de **Preferencias** en un cliente de escritorio local; los clientes de navegador y remotos usan la configuración integrada. Las rutas como **Configuración → Proveedores** identifican la misma sección de configuración en ambas superficies.
+La aplicación de escritorio abre una ventana nativa de **Configuración**, incluso desde un proyecto remoto guardado. En el navegador y las aplicaciones móviles, los ajustes aparecen en la vista principal. Rutas como **Configuración → Proveedores** señalan la misma sección en ambas vistas.
 
 Para un espacio de trabajo de navegador independiente en un equipo preparado, la [guía del servidor](server.md) explica cómo ejecutar `codenomad-rs` y sus requisitos de autenticación y TLS:
 
@@ -41,13 +41,13 @@ codenomad-rs serve --generate-token
 | Función | Escritorio local | Navegador directo (WASM) | Aplicación Android y Control remoto |
 | --- | --- | --- | --- |
 | Proyectos, conversaciones, archivos e historial | Carpetas del backend y sesiones nativas | Carpetas y sesiones del servidor conectado | Superficies autorizadas del espacio de trabajo anfitrión (Android usa el selector de archivos del sistema para adjuntos y archivos guardados) |
-| Preferencias y ventanas de escritorio | Preferencias nativas y varias ventanas de escritorio | Configuración integrada en el navegador | Configuración integrada; los controles exclusivos del escritorio anfitrión no están disponibles |
+| Ajustes y ventanas | Ajustes nativos y varias ventanas de escritorio | Ajustes integrados | Ajustes integrados en móvil y web; ventana nativa en escritorio |
 | Vista previa de navegador de la sesión | WebView nativo (WebView2, WKWebView, WebKitGTK) en Windows, macOS y Linux | Iframe donde esté disponible | WebView de Android en la aplicación Android; iframe en un navegador mientras el anfitrión permita las vistas previas web |
 | Automatización nativa de escritorio/navegador | Ventanas y vistas previas locales propias | No sustituye la automatización nativa de escritorio | Los endpoints de automatización exclusivos del anfitrión no están disponibles |
 | Autenticación | Inicialización local o sesión con contraseña | Contraseña en el bucle local del anfitrión; [vinculación por HTTPS directo](remote-control.md#direct-https) desde otro dispositivo | [Vinculación por enlace o QR](mobile.md#connect) mediante Control remoto o HTTPS directo |
-| Instalación y actualizaciones | Aplicación nativa con actualizaciones firmadas desde la aplicación | Servida por `codenomad-rs`; PWA de navegador opcional sobre HTTPS de confianza | APK `arm64` de Android firmado con actualizaciones desde la aplicación mediante **Instalar y reiniciar**, o navegador móvil/PWA |
+| Instalación y actualizaciones | App nativa con actualizaciones firmadas | Aplicación web servida por `codenomad-rs` | APK Android `arm64` con actualización integrada, app iPhone/iPad instalada manualmente o navegador móvil |
 
-Para conocer los límites exactos, consulta [vistas previas de navegador y SideCars](browser-sidecars.md), [Control remoto](remote-control.md) y [móvil/PWA](mobile.md). Conectarte desde otro dispositivo no convierte el sistema de archivos de ese dispositivo en el espacio de trabajo del servidor.
+Consulta las limitaciones en [Vistas previas y SideCars](browser-sidecars.md), [Control remoto](remote-control.md) y [Acceso móvil](mobile.md). Las rutas de los proyectos se resuelven en el anfitrión conectado.
 
 ## Comprende quién conserva cada estado {#state-and-scope}
 

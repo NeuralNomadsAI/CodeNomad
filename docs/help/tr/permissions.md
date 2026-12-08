@@ -33,7 +33,7 @@ Tamamlanan OpenCode soru araçları geçmişte soruyu, seçili yanıtı, seçene
 
 1. İstenen işlemi, kaynakları ve **İstenen diff** öğesini okuyun. Hangi görüşmenin kararı alacağını kontrol edin.
 2. İsteğe bağlı olarak bir reddi veya daha güvenli bir alternatifi açıklayan geri bildirimi girin.
-3. **Bir Kez İzin Ver**, **Her Zaman İzin Ver** veya **Reddet** öğesini seçin.
+3. **Bir Kez İzin Ver** veya **Reddet** seçeneğini kullanın. İstek onayın kaydedilmesine izin veriyorsa **Her Zaman İzin Ver** gösterilir.
 
 | Seçim | Yerel etki | Güvenlik sınırı |
 | --- | --- | --- |
@@ -41,17 +41,17 @@ Tamamlanan OpenCode soru araçları geçmişte soruyu, seçili yanıtı, seçene
 | Her Zaman İzin Ver | Geçerli oturum bağlamında eşleşen istekler için OpenCode kalıcı onay seçimini gönderir | CodeNomad veya işletim sistemi genelinde güven anahtarı değildir; yetkilendirilen kaynağı/deseni inceleyin |
 | Reddet | İsteğe bağlı geri bildirimle isteği reddeder | Bu istekten önce gerçekleştirilen işi geri almaz |
 
-İzin onayı araç yürütmesini hemen serbest bırakabilir. Bu bir deneme çalıştırması değildir. Fark/okuma sınırları ve kaynak kimliği kontrolleri, istenen içerik doğrulanamadığında onayı engelleyebilir; başka işlemi varsayımla onaylamak yerine gerçek isteği yenileyip inceleyin.
+İzin onayı aracın hemen çalışmasını sağlayabilir. İstenen içerik doğrulanamadığında fark ve okuma sınırları ya da kaynak kimliği denetimleri onayı engelleyebilir. Onaylamadan önce yenileyip asıl isteği inceleyin.
 
-Başka istemci isteği sonuçlandırırsa burada kaybolabilir. Zaman aşımı veya başarısız yanıt, OpenCode hizmetinin kararı kabul edip etmediğini kanıtlamaz: yeniden bilinçli seçim yapmadan önce bekleyen istek uzlaştırmasının paneli güncellemesini bekleyin.
+Başka bir istemci isteği sonuçlandırırsa istek buradan kaybolabilir. Zaman aşımından veya başarısız bir yanıttan sonra tekrar yanıt vermeye karar vermeden önce kesinti panelinin bekleyen isteği güncellemesini bekleyin.
 
 ## İzin makbuzlarını okuma {#permission-receipts}
 
 1. Yerel araç kartları gizlenmiş olsa bile, ilgili konuşma dökümü içeriğinin yanında **İzin kararları** öğesini arayın.
 2. Kaynak mesajı olmayan kararlar için **Oturum izin kararları** öğesini açın.
-3. Bir sayfa hiç makbuz eklemese bile düğme göründüğü sürece **Daha fazla karar yükle** öğesini kullanın. Okuma hatasından sonra **Yeniden dene** öğesini kullanın.
+3. Bir sayfa hiç makbuz eklemese bile düğme göründüğü sürece **Daha fazla karar yükle** seçeneğini kullanmaya devam edin. Okuma hatasından sonra **Yeniden dene** seçeneğini kullanın.
 
-Karar kayıtları bilinen istekleri/kaynakları, doğrulanmış kararı ve mevcut gerekçe/kaynak bilgisini kaydeder. **CodeNomad'da verilen karar**, **Otomatik karar** ve **Yerel karar** gözlemlenen kaynakları ayırır; OpenCode'da sonuçlandırılmış olması bu pencerede kullanıcının tıkladığının kanıtı değildir.
+Makbuzlar bilinen istekleri ve kaynakları, doğrulanmış kararı ve varsa gerekçeyi ve kararın kaynağını kaydeder. **CodeNomad'da verilen karar** ve **Otomatik karar** bu kaynaklara atfedilen yanıtları belirtir. **Yerel karar** OpenCode’da gözlemlenen bir izin yanıtını kaydeder.
 
 Karar kayıtları OpenCode mesajı veya izin kuralı düzenleyicisi değil, salt okunur CodeNomad açıklamalarıdır. OpenCode tam geçmiş araması, mesaj kopyalama ve dışa aktarmaya dahil edilmezler. CodeNomad çevrimdışıyken kaçırılan kararları yeniden kuramazlar; başarılı araç sonucu eksik kaydın yerine geçmez. Oturumun silinmesi karar kayıtlarını da kaldırır.
 
@@ -64,7 +64,7 @@ Bir konuşma seçin, **Durum → İzinler** bölümünü açın ve bir moda tık
 
 Her iki mod da OpenCode’un oturum kurallarını kullanır. Aynı hizmette aynı konuşmayı açtığınızda bu kurallar OpenCode’un terminal arayüzünde de geçerlidir. **Özerk** moda dönmek yalnızca denetim için eklenen kuralları kaldırır. OpenCode yapılandırma dosyaları değişmez. CodeNomad hiçbir modda istekleri otomatik olarak onaylamaz.
 
-Denetimli mod bir yalıtım ortamı değildir. Okuma, proje dışına erişim ve MCP araçları kendi kurallarına tabi kalır. Açık istekler ilk kurallarını korur.
+**Denetimli** modunda okumalar, proje dışına erişim ve MCP araçları kendi kurallarına uyar. Açık isteklerde, oluşturuldukları sıradaki kurallar geçerli kalır.
 
 Bir alt ajanda **İzinler**, kök konuşmanın modunu gösterir ve değiştirir. Mod değişince mevcut alt ajanlar kurallarını korur. Bir alt ajan başka bir alt ajan başlattığında, yeni ajan doğrudan üst ajanının kurallarını kopyalar.
 

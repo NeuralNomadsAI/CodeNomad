@@ -1,6 +1,6 @@
 # התקנת CodeNomad
 
-התקינו את יישום שולחן העבודה המקורי (`codenomad-rune` עם שרת הקצה המצורף `codenomad-rs`), את יישום השליטה מרחוק המקורי ל־Android, או הריצו את [השרת העצמאי](server.md) (`codenomad-rs`). בכל מקרה, השירות המקורי המשותף וההיסטוריה שייכים ל־OpenCode.
+התקינו את יישום שולחן העבודה עם `codenomad-rs`, השתמשו ב[לקוח נייד](mobile.md) עם מארח פעיל, או הפעילו את [השרת העצמאי](server.md). השירות המשותף וההיסטוריה מנוהלים ב־OpenCode.
 
 ## הורדות לשולחן העבודה {#desktop-downloads}
 
@@ -13,10 +13,10 @@
 | Windows | מתקין (`CodeNomad-Rune-windows-x64-<version>-setup.exe`) | x64 | Windows 10 ואילך; תצוגות מקדימות מוטמעות משתמשות ב־WebView2. |
 | macOS | ארכיון (`CodeNomad-Rune-macos-<arch>-<version>.app.tar.gz`) | Apple Silicon (`arm64`),‏ Intel (`x64`) | מחלץ את `CodeNomad Rune.app`; תצוגות מקדימות מוטמעות משתמשות ב־WKWebView (מאגרים לכל פרופיל ב־macOS 14 ואילך). |
 | Linux | AppImage (`CodeNomad-Rune-linux-<arch>-<version>.AppImage`) | x64,‏ arm64 | נבנה ב־Ubuntu 22.04 (`x64`,‏ glibc 2.35+) וב־Ubuntu 24.04 (`arm64`,‏ glibc 2.39+); דורש מנהלי התקן Vulkan/OpenGL ו־WebKitGTK 4.1 לתצוגות מקדימות מוטמעות. |
-| Android | APK חתום (`CodeNomad-Rune-android-arm64-<version>.apk`) | arm64 | Android 8.0 (API 26) ואילך; לקוח מרוחק המתחבר למארח CodeNomad פועל (ראו [נייד ו־PWA](mobile.md)). |
-| iPhone, iPad | אפליקציה לא חתומה (`CodeNomad-Rune-ios-<version>-unsigned.ipa`) | arm64 | iOS 16 ומעלה; מותקנת בעזרת כלי חיצוני שחותם עליה בחשבון Apple שלכם; לקוח מרוחק (ראו [נייד ו־PWA](mobile.md#ios-app)). |
+| Android | APK חתום (`CodeNomad-Rune-android-arm64-<version>.apk`) | arm64 | Android 8.0 (API 26) ואילך; לקוח מרוחק המתחבר למארח CodeNomad פועל (ראו [גישה מנייד](mobile.md#android-app)). |
+| iPhone, iPad | אפליקציה לא חתומה (`CodeNomad-Rune-ios-<version>-unsigned.ipa`) | arm64 | iOS 16 ומעלה; מותקנת בעזרת כלי חיצוני שחותם עליה בחשבון Apple שלכם; לקוח מרוחק (ראו [גישה מנייד](mobile.md#ios-app)). |
 
-גרסאות שולחן העבודה כוללות את יישום שולחן העבודה המקורי, את שרת הקצה המקורי `codenomad-rs` ואת חבילת הדפדפן ב־WebAssembly, כך שאין צורך בהתקנת Node.js או npm כדי להריץ אותן. Git אינו כלול. אוטומציית דפדפן מקורית באמצעות סוכנים נתמכת בשולחן העבודה ב־Windows, ב־macOS וב־Linux;‏ macOS ו־Linux משתמשים בתצוגות מקדימות של WebKit עם מגבלות צפיפות וקלט התלויות במנוע; ראו [תצוגות דפדפן](browser-sidecars.md#signins-automation).
+גרסאות שולחן העבודה כוללות את יישום שולחן העבודה המקורי, את שרת הקצה המקורי `codenomad-rs` ואת חבילת הדפדפן ב־WebAssembly, כך שאין צורך בהתקנת Node.js או npm כדי להריץ אותן. Git אינו כלול. אוטומציית דפדפן מקורית באמצעות סוכנים נתמכת בשולחן העבודה ב־Windows, ב־macOS וב־Linux;‏ macOS ו־Linux משתמשים בתצוגות מקדימות של WebKit עם מגבלות צפיפות וקלט התלויות במנוע. ב־Linux, תצוגות מקדימות מוטמעות דורשות חלון X11; חלונות Wayland מקוריים אינם נתמכים. ראו [תצוגות דפדפן](browser-sidecars.md#signins-automation).
 
 אם הורדה מאומתת נחסמת בהפעלה, ראו [פתרון בעיות לפי פלטפורמה](troubleshooting.md#desktop-launch). לעולם אל תריצו ארכיון שאינו מהימן רק כדי לעקוף אזהרה.
 
@@ -56,12 +56,12 @@ chmod +x CodeNomad-Rune-linux-x64-<version>.AppImage
 
 1. בהגדרה הראשונית, בחרו קובץ הרצה קיים ותואם או השתמשו בפעולת התקנת OpenCode המוצעת.
 2. אמתו את מצב סביבת הריצה לפני פתיחת פרויקט.
-3. חזרו אל **העדפות → OpenCode** כדי לנהל בנפרד את קובץ ההרצה, ההתקנה והשירות המשותף.
+3. חזרו ל־**הגדרות → OpenCode** לניהול נפרד של קובץ ההרצה, ההתקנה והשירות המשותף.
 
 CodeNomad מעדיף קובצי הרצה תואמים ב־`PATH` ותומך בקובץ הרצה שנבחר במפורש. אם `PATH` מפעיל OpenCode ישן יותר, ההגדרה מציעה להחליף לאחר אישור OpenCode 1.x שהותקן באמצעות npm, או להתקין OpenCode 2 עבור CodeNomad לצד התקנה שבוצעה בדרך אחרת, שאותה היא לעולם אינה משנה; ראו [הגדרת OpenCode](opencode.md#select-cli). התקנה/עדכון של CLI אינם מפעילים מחדש בשקט שירות משותף שכבר פועל. ראו [הגדרת OpenCode](opencode.md) להשלכות הפעלה מחדש/טעינה מחדש, WSL וסביבת סשן.
 
 ## שימוש בדפדפן במקום זאת {#browser-install}
 
-התקינו Git ו־OpenCode במארח השרת, הכינו את קובץ ההרצה של שרת `codenomad-rs` ואת תיקיית `public/` של חבילת הממשק ב־WebAssembly, ופעלו לפי [נוהלי הפעלת השרת](server.md). התחברו בכתובת המודפסת, עם האימות המוגדר ותעודה מהימנה. דפדפן/PWA או יישום Android זקוקים לשרת קצה פעיל; הם אינם עותק לא מקוון של הפרויקטים.
+התקינו Git ו־OpenCode במארח ופעלו לפי [מדריך הפעלת השרת](server.md) עבור קובץ ההרצה `codenomad-rs` וחבילת ה־WebAssembly שלו ב־`public/`. במארח השתמשו בכתובת HTTP המקומית המוצגת; ממכשיר אחר השתמשו בקישור צימוד של מנהרה או HTTPS ישיר. השאירו את השרת פועל במהלך השימוש.
 
 ליציאות, האזנה ו־TLS ראו [גישה ישירה](remote-access.md). לצימוד מכשיר בלי לפתוח יציאות נכנסות, השתמשו ב־[שליטה מרחוק](remote-control.md). לפקודות פיתוח ואריזה ראו [בנייה מקוד מקור](support.md#build-from-source).

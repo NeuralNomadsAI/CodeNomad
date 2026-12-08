@@ -1,11 +1,11 @@
-# Mobil ve PWA
+# Mobil uygulamalar ve tarayıcı erişimi
 
-Yerel Android uygulamasını ya da mobil tarayıcı / yüklü PWA'yı kullanarak bir telefon veya tabletten CodeNomad arka uç ana bilgisayarınızdaki çalışmayı sürdürün. Her iki istemci de ana bilgisayarınıza bağlanır; projeler, kimlik bilgileri ve ajan yürütmesi ana bilgisayarda kalır.
+Android veya iPhone/iPad uygulamasıyla ya da mobil tarayıcıyla devam edin. Projeler ve ajanlar bağlı ana makinede kalır.
 
 ## Android uygulaması {#android-app}
 
 1. CodeNomad sürümlerinden imzalı Android `arm64` APK dosyasını indirip yükleyin.
-2. **Sunucu adresi veya bağlantısı** yanındaki tarayıcıyla eşleştirme QR kodunu tarayın veya bir eşleştirme bağlantısı yapıştırın.
+2. Eşleştirmek için ana makinenin bağlantısını **Sunucu adresi veya bağlantısı** alanına yapıştırın veya yanındaki düğmeyle QR kodunu tarayın. QR düğmesi yeniden eşleştirirken de çalışır.
 3. Güncellemek için **Ayarlar → Bilgi → Güncellemeler** bölümünü açın (veya uygulama içi güncelleme bildirimini kullanın) ve daha yeni bir imzalı sürüm olduğunda **Yükle ve yeniden başlat** öğesini seçin. İlk seferde, Android sorduğunda CodeNomad'in uygulama yüklemesine izin verin; Android 12 ve sonrasında sonraki güncellemeler genellikle onay olmadan yüklenir. HyperOS'lu Xiaomi gibi bazı telefonlarda bunun yerine Android yükleyicisi açılır ve her güncellemeyi onaylamanızı ister. Güncelleme yüklendiğinde uygulama kapanır; yeniden açın.
 
 İstemlere dosya eklemek ve indirmeleri veya tanılama raporlarını kaydetmek için Android'in yerel sistem dosya seçicisi (Storage Access Framework) kullanılır. Yerleşik web önizlemeleri Android WebView içinde açılır. Android uygulamasında ses özellikleri (dikte, oynatma ve canlı sesli sohbet) ve sistem bildirimleri kullanılamıyor; uygulama içi bildirimler ve bildirim geçmişi kullanılabilir durumda kalır.
@@ -14,9 +14,9 @@ Yerel Android uygulamasını ya da mobil tarayıcı / yüklü PWA'yı kullanarak
 
 1. Bir CodeNomad Rune sürümünden imzasız `CodeNomad-Rune-ios-<version>-unsigned.ipa` dosyasını indirin.
 2. Uygulamayı, Apple hesabınızla imzalayan Sideloadly gibi bir yan yükleme aracıyla yükleyin. Ücretsiz bir hesapla her 7 günde bir yeniden imzalayıp yükleyin; daha yeni sürümleri de aynı şekilde yükleyin. iOS 16 ve sonrasında, ilk kez açmadan önce [Geliştirici Modu](https://developer.apple.com/documentation/xcode/enabling-developer-mode-on-a-device)'nu açın.
-3. Bir eşleştirme bağlantısını **Sunucu adresi veya bağlantısı** alanına yapıştırın.
+3. Eşleştirmek için ana makinenin bağlantısını **Sunucu adresi veya bağlantısı** alanına yapıştırın.
 
-Cihazdan dosya eklemek veya bir indirmeyi ya da raporu kaydetmek sistemin dosya seçicisini açar. iPhone uygulaması gömülü önizlemeleri göstermez, QR kodu taramaz ve kendini güncellemez; ses özellikleri ve sistem bildirimleri kullanılamaz.
+Dosya eklerken veya bir indirme ya da rapor kaydederken sistem dosya seçicisi açılır. Eşleştirme bağlantılarını **Sunucu adresi veya bağlantısı** alanına yapıştırın, güncellemek için yeni IPA’yı yükleyin ve bildirimleri uygulamada okuyun. Web önizlemeleri veya ses özellikleri için desteklenen bir tarayıcı kullanın.
 
 ## Bir telefon veya tabletten bağlanın {#connect}
 
@@ -25,23 +25,23 @@ Kayıtlı sunucular boş sekmedeki **Gözat** ve **Ayarlar → Sunucular** üzer
 1. Ana bilgisayarda **Ayarlar** → **Uzak Erişim** → **Uzaktan Kontrol** bölümünü açın. **Uzaktan Kontrolü başlat** seçeneğini kullanın veya [doğrudan erişimi etkinleştirin](remote-access.md#enable-direct-access), **Doğrudan HTTPS eşleştirme** altında erişilebilir bir **HTTPS adresi** seçin ve **HTTPS eşleştirme bağlantısı oluştur** düğmesine basın.
 2. Android uygulamasında **Sunucu adresi veya bağlantısı** yanındaki tarayıcıyı kullanın. Android ve iOS’ta bağlantıyı bu alana da yapıştırabilirsiniz. Tarayıcı için QR kodunu kamerayla tarayın veya bağlantıyı kullanmaya devam edeceğiniz tarayıcıda açın.
 
-Doğrudan erişim için seçilen adrese ağ erişimi ve güvenilir HTTPS gerekir. Site verilerini temizler veya tarayıcı profilini değiştirirseniz [yeniden eşleştirin](remote-control.md#re-pair).
+Doğrudan erişim için seçilen adrese yönlendirme ve HTTPS gerekir. LAN veya Tailscale adresinde oluşturulan sertifikayı Rune, eşleştirme bağlantısı veya QR koduyla doğrular. Tarayıcıda önce sertifikaya güveni yapılandırın. Site verilerini temizlerseniz veya tarayıcı profilini değiştirirseniz [yeniden eşleştirin](remote-control.md#re-pair).
 
 Yeni bir cihaz eklemek için [eşleştirilmiş bir cihazdan erişim isteyin](remote-control.md#add-device-from-paired-one).
 
-## PWA kurun {#install-pwa}
+## CodeNomad’ı ana ekrana ekleyin {#install-pwa}
 
-1. Kurulumu destekleyen bir tarayıcıda güvenilir HTTPS üzerinden çalışan CodeNomad URL'sini açın.
-2. Chrome/Edge ve benzeri tarayıcılarda, adres çubuğu yükleme işlemini veya sunulduğunda tarayıcının **Install CodeNomad** işlemini kullanın. iPhone/iPad Safari'de **Share → Add to Home Screen** öğesini kullanın; tam ifade işletim sistemine/tarayıcıya bağlıdır.
-3. Yeni uygulamayı açın ve tarayıcı depolaması ayrıysa eşleştirin.
+1. Mobil tarayıcıda çalışan CodeNomad adresini güvenilir HTTPS üzerinden açın.
+2. Tarayıcınız bu seçeneği sunuyorsa ana ekrana bir kısayol ekleyin. iPhone veya iPad’de Safari’de **Paylaş → Ana Ekrana Ekle** seçeneğini kullanın.
+3. Kısayolu açın ve ayrı depolama kullanıyorsa orada eşleştirin.
 
-Kurulum cihaz/tarayıcı ve origin bazındadır. Telefona Node, Git veya OpenCode kurmaz, arka uç başlatmaz veya native masaüstü entegrasyonu sağlamaz. Başlatıcıyı kaldırmak ana bilgisayardaki konuşmaları silmez; erişimi kaldırırken eşleştirilmiş cihazı ayrıca iptal edin.
+Kısayol siteyi tarayıcıda açar ve bağlı sunucuyu kullanmaya devam eder. Cihazın erişimini kaldırmak için [ana makinede iptal edin](remote-control.md#paired-devices).
 
 ### Güvenli içerik ve sertifikalar {#secure-context}
 
-Uzaktan PWA kurulumu ve mikrofon erişimi tarayıcının tanıdığı güvenli bağlam gerektirir. Kullanılan ana bilgisayar adı/IP ile tam eşleşen güvenilir HTTPS sertifikası kullanın. Oluşturulan yerel sertifikaya istemci cihazı/tarayıcı açıkça güvenmelidir; uyarı sayfasını aşmak güvenilir kurulum değildir. Tarayıcının localhost istisnası başka bilgisayarın HTTP LAN adresine değil, o cihaza uygulanır.
+Uzak erişimde tam adresle eşleşen güvenilir HTTPS kullanın. Mikrofon güvenli bağlam gerektirir. [Oluşturulan yerel CA](remote-access.md#generated-certificates) ile CA sertifikasını istemcinin güven deposuna ekleyin.
 
-Kurulumu düzeltmek için kimlik doğrulamayı veya TLS doğrulamayı kapatmayın.
+Kimlik doğrulamayı ve TLS doğrulamasını etkin tutun.
 
 ## Dokunmatik yerleşimlerle çalışın {#touch-layout}
 
@@ -51,15 +51,15 @@ Gezinmeyi ve araçları açmak için **Sol panel** ve **Sağ panel** kontrolleri
 
 ## Yetenek ve bağlantı sınırları {#limits}
 
-| Yetenek | Android uygulaması | Mobil tarayıcı / PWA |
+| Yetenek | Android uygulaması | Mobil tarayıcı |
 | --- | --- | --- |
 | Projeler, konuşmalar, dosyalar ve izinler | Bağlı arka uç ana bilgisayarda çalışır. Dosya ekleme ve indirme/tanılama kaydetme Android'in yerel sistem dosya seçicisini (Storage Access Framework) kullanır; proje referansları ana bilgisayarda çözümlenir. | Erişim kontrollerine bağlı olarak bağlı arka uç ana bilgisayarda çalışır. Cihaz ekleri telefondan yüklenir; proje referansları ana bilgisayarda çözümlenir. |
 | Eşleştirme ve güncellemeler | **Sunucu adresi veya bağlantısı** yanında yerleşik QR tarayıcı; **Ayarlar → Bilgi → Güncellemeler → Yükle ve yeniden başlat** üzerinden imzalı APK güncellemeleri. | Sistem kamerası/bağlantı ile eşleştirme; arayüz güncellemeleri bağlı ana bilgisayardan sunulur. |
 | Tarayıcı önizlemesi | Gömülü Android WebView önizlemesi (masaüstü tarayıcı otomasyonu veya viewport ön ayarları yoktur). | Tarayıcı iframe geri dönüşü (yalnızca boyutlar; yerel konuk tarayıcı yetenekleri yoktur). |
 | SideCar içeriği ve WebSockets | Yalnızca ana bilgisayarın geri döngüsünde. | Ana bilgisayarın geri döngüsünde veya [ana bilgisayarda izin verildiyse](browser-sidecars.md#register-sidecar) doğrudan HTTPS üzerinden. |
-| Ses ve sistem bildirimleri | Ses özellikleri ve sistem bildirimleri kullanılamıyor; uygulama içi bildirimler ve geçmiş çalışmaya devam eder. | Mikrofon, pano, bildirimler ve yükleme istemi tarayıcı/işletim sistemi desteğine, güvenli bağlama ve kullanıcı izinlerine bağlıdır. |
-| Yerel masaüstü pencereleri ve çevrimdışı çalışma | Yerel arka uç, masaüstü pencereleri veya çevrimdışı çalışma alanı yoktur; projeler, kimlik bilgileri ve ajan yürütmesi ana bilgisayarda kalır. | PWA kurulduğunda sağlanmaz. Statik arayüz varlıkları önbelleğe alınabilir ancak belgeler ve API yanıtları çevrimdışı bir çalışma alanı değildir. |
+| Ses ve sistem bildirimleri | Ses özellikleri ve sistem bildirimleri kullanılamıyor; uygulama içi bildirimler ve geçmiş çalışmaya devam eder. | Mikrofon, pano ve bildirimler tarayıcı ve işletim sistemi desteğine, güvenli bağlama ve kullanıcı izinlerine bağlıdır. |
+| Yerel masaüstü pencereleri ve çevrimdışı çalışma | Yerel arka uç, masaüstü pencereleri veya çevrimdışı çalışma alanı yoktur; projeler, kimlik bilgileri ve ajan yürütmesi ana bilgisayarda kalır. | Ana ekran kısayolu aynı siteyi tarayıcıda açar. Çalışma alanları ve ajanların çalışması için ana makineyle bağlantı gerekir. |
 
-Arka ucu erişilebilir tutun. Yeniden denemeden önce işlemin tamamlanıp tamamlanmadığını kontrol edin. PWA kapatmak bağımsız arka ucu durdurmaz; ana bilgisayardaki masaüstü uygulamasından ve arka uçtan çıkmak Uzaktan Kontrolü sonraki başlatmaya kadar kullanılamaz yapar.
+Sunucuyu erişilebilir tutun ve bir işlemi yinelemeden önce sonucunu kontrol edin. Tarayıcı kapanınca bağımsız sunucu çalışır. Ana makinedeki masaüstü uygulaması ve sunucusu kapandığında Uzaktan Denetim bir sonraki açılışa kadar çevrimdışı kalır.
 
-Yüklü PWA dahil her tarayıcı sekmesi, açık projelerini, seçili konuşmalarını, gönderilmemiş taslaklarını ve kaydırma konumlarını o sekme için saklar: sayfa yeniden yüklendiğinde veya mobil işletim sistemi onu uygulama değişikliği ya da ekran kilidinden sonra yeniden yüklediğinde geri gelirler. Yeni bir sekme veya işletim sisteminin tamamen kapattığı bir PWA boş sekmeyle açılır. Bunu sekme için **Ayarlar → Genel → Önceki durumu geri yükle** ile kapatın.
+Her tarayıcı sekmesi yeniden yüklenince projeleri, konuşmaları, taslakları ve kaydırma konumlarını geri yükler. Yeni tarayıcı sekmesi boş bir proje sekmesi açar. Geri yüklemeyi kapatmak için **Ayarlar → Genel → Önceki durumu geri yükle** yolunu kullanın.

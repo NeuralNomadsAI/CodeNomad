@@ -33,7 +33,7 @@ Completed native question tools show the question, selected answer, option descr
 
 1. Read the requested operation, resources and any **Requested diff**. Check which conversation will receive the decision.
 2. Optionally enter feedback explaining a denial or a safer alternative.
-3. Choose **Allow Once**, **Always Allow** or **Deny**.
+3. Choose **Allow Once** or **Deny**. **Always Allow** is shown when the request allows a saved approval.
 
 | Choice | Native effect | Safety boundary |
 | --- | --- | --- |
@@ -41,17 +41,17 @@ Completed native question tools show the question, selected answer, option descr
 | Always Allow | Sends the native persistent-approval choice for matching requests in its applicable session context | Not a CodeNomad-wide or OS-wide trust switch; review the resource/pattern being authorized |
 | Deny | Rejects the request, with optional feedback | Does not undo work performed before this request |
 
-Permission approval can release tool execution immediately. It is not a dry run. Diff/read bounds and source identity checks may prevent approval when the requested content cannot be validated; refresh and review the actual request instead of approving a different operation by assumption.
+Permission approval can release tool execution immediately. Diff/read bounds and source identity checks may prevent approval when the requested content cannot be validated. Refresh and review the actual request before approving.
 
-If another client settles a request, it may disappear here. A timeout or failed reply does not prove whether the native service accepted the decision: let pending-request reconciliation update the dock before making another deliberate choice.
+If another client settles a request, it may disappear here. After a timeout or failed reply, wait for the dock to refresh the pending request before deciding whether to answer again.
 
 ## Read permission receipts {#permission-receipts}
 
 1. Look for **Permission decisions** beside the associated transcript content, even when native tool cards are hidden.
 2. For decisions without a source message, open **Session permission decisions**.
-3. Use **Load more decisions** while the button is shown, even if a page adds no receipts. Use **Retry** after a read failure.
+3. Keep choosing **Load more decisions** while the button is shown, even if a page adds no receipts. Use **Retry** after a read failure.
 
-Receipts record known requests/resources, the confirmed decision and available reason/provenance. **Decision in CodeNomad**, **Automatic decision** and **Native decision** distinguish observed origins; a native settlement is not proof of a user click in this window.
+Receipts record known requests and resources, the confirmed decision, and any available reason and origin. **Decision in CodeNomad** and **Automatic decision** identify replies attributed to those sources. **Native decision** records a permission reply observed in OpenCode.
 
 Receipts are read-only CodeNomad annotations, not native messages or permission-rule editors. They are excluded from native full-history search, message copy and export. They cannot reconstruct decisions missed while CodeNomad was offline, and a successful tool result is not substituted for a missing receipt. Session deletion removes its receipts.
 
@@ -64,7 +64,7 @@ Select a conversation, open **Status → Permissions**, and click a mode. The co
 
 Both modes use OpenCode’s session rules, including in its terminal UI when connected to the same service and conversation. Switching to **Autonomous** removes only the rules added for supervision. OpenCode’s configuration files stay unchanged. CodeNomad does not auto-approve requests in either mode.
 
-Supervised is not a sandbox. Reads, access outside the project and MCP tools keep their own rules. Open requests keep their original rules.
+In **Supervised** mode, reads, access outside the project and MCP tools keep their own rules. Open requests keep the rules they were created with.
 
 In a subagent, **Permissions** shows and changes the root conversation’s mode. Existing subagents keep their rules when the mode changes; when a subagent starts another, the new one copies its immediate parent’s rules.
 

@@ -8,7 +8,7 @@
 2. בחרו **דווח על באג** לפתיחת טופס דיווח התקלה ב־GitHub.
 3. בדקו את פרטי הגרסה/הלקוח שמולאו מראש. הוסיפו שחזור מינימלי, התנהגות צפויה ותוצאה בפועל, ואז שלחו דרך GitHub.
 
-הפעולה ממלאת מראש את גרסאות CodeNomad ו־OpenCode (לרבות שירות OpenCode הפועל כשהוא שונה מהגרסה המותקנת), את מערכת ההפעלה שלכם, את סוג הלקוח (עם ה־user agent של הדפדפן בדפדפן אינטרנט) ואת מערכת ההפעלה של השרת. היא אינה ממלאת מראש כתובות מאזינים, נתיבי סביבת עבודה, פרטי התחברות או טקסט שיחה. פתיחת הטופס אינה שליחת דיווח.
+הפעולה ממלאת את גרסאות CodeNomad ו־OpenCode (לרבות השירות הפעיל אם הוא שונה מהגרסה המותקנת), מערכת ההפעלה וסביבת ההרצה של הלקוח, הקשר החלון, מקור הממשק ומערכת ההפעלה והארכיטקטורה של השרת. בדפדפן מצורף גם סוכן המשתמש. בדקו את הטיוטה לפני שליחה ב־GitHub.
 
 אם דרוש אבחון נוסף, **העתק ללוח** או **הורד .txt** מפיקים דוח נפרד. דוח מפורט זה יכול להכיל נתיבים מקומיים וכתובות רשת: בדקו והשחירו אותו לפני צירופו. צילום מסך או קטע יומן עדיין יכולים להכיל סודות גם כשדוח האבחון האוטומטי אינו כולל סודות אימות.
 
@@ -29,16 +29,17 @@
 
 ## בנייה מקוד מקור {#build-from-source}
 
-השתמשו ב־Rust `1.99.1` (`rustup`), ב־Git, ב־OpenCode CLI תואם ובגרסת Node.js המקובעת ב־`.node-version` (לסקריפטים של אריזה ועזרה). במחשבי שולחן עבודה x86_64 וב־Linux יש להתקין `nasm` עבור אסמבלי של AVIF; ב־Linux נדרשות גם כותרות פיתוח עבור Vulkan, Wayland/X11, `libxkbcommon`, GTK 3, WebKitGTK 4.1 ו־`pkg-config`. הריצו את הפקודות מעותק פיתוח:
+ב־Windows התקינו Visual Studio Build Tools עם ערכת MSVC C++. ב־macOS התקינו את כלי שורת הפקודה של Xcode‏ (`xcode-select --install`). השתמשו ב־Rust `1.99.1` (`rustup`), ב־Git, ב־OpenCode CLI תואם ובגרסת Node.js המקובעת ב־`.node-version` (לסקריפטים של אריזה ועזרה). במחשבי שולחן עבודה x86_64 וב־Linux יש להתקין `nasm` עבור אסמבלי של AVIF; ב־Linux נדרשות גם כותרות פיתוח עבור Vulkan, Wayland/X11, `libxkbcommon`, GTK 3, WebKitGTK 4.1 ו־`pkg-config`. הריצו את הפקודות מעותק פיתוח:
 
 ```sh
 git clone --branch dev https://github.com/NeuralNomadsAI/CodeNomad.git
 cd CodeNomad
+npm ci --ignore-scripts
 cargo build --locked -p codenomad-rune-app --bin codenomad-rune
 cargo build --locked --manifest-path packages/server-rs/Cargo.toml
 ```
 
-עבור חבילת ה־WebAssembly לדפדפן, הוסיפו את היעד `wasm32-unknown-unknown` (`rustup target add --toolchain 1.99.1 wasm32-unknown-unknown`), התקינו את גרסת `wasm-bindgen-cli` המקובעת ב־`Cargo.lock`, בנו עם `--profile wasm-dist` וארזו באמצעות `node scripts/rune/bundle-web.mjs`. עבור Android, הוסיפו את `aarch64-linux-android`, הגדירו את Android SDK/NDK, בנו את דוגמת הספרייה `android` עם `--features android` וארזו את קובץ ה־APK באמצעות `node scripts/rune/bundle-android.mjs`.
+לאריזה, פעלו לפי הפקודות ב־BUILD.md עבור [חבילת WebAssembly](../../../BUILD.md#web--webassembly-bundle) או [APK ל־Android](../../../BUILD.md#android-apk-arm64). השתמשו בנתיב מוחלט ב־`CARGO_TARGET_DIR`. לאריזת ווב דרוש `--wasm`, ול־Android דרושים `--lib` ו־`--abi`.
 
 אריזה מקורית דורשת את כלי היעד המתאימים; העדיפו בנייה במערכת ההפעלה של היעד.
 
@@ -64,7 +65,7 @@ cargo build --locked --manifest-path packages/server-rs/Cargo.toml
 
 | חבילה / crate | אחריות |
 | --- | --- |
-| `packages/rune-app` (`codenomad-rune-app`) | לקוח מקורי לשולחן עבודה, WebAssembly ו־Android: סביבת עבודה, פקדים ומתאמי פלטפורמה. |
+| `packages/rune-app` (`codenomad-rune-app`) | לקוחות שולחן עבודה, WebAssembly, Android ו־iOS, פקדים ומתאמים. |
 | `packages/server-rs` (`codenomad-rs`) | שרת Rust: פקדי סביבת עבודה/API/Git, חיבור OpenCode, אימות, שליטה מרחוק, אירועים וקול. |
 | `crates/rune-theme-codenomad` | אסימוני ערכת עיצוב, רכיבי ממשק משותפים, עיבוד Markdown/מתמטיקה וקטלוגי שפה בעשר שפות. |
 | `crates/codenomad-*` | פרוטוקול לקוח (`codenomad-client`), סביבת סקריפטים PsychoScript (`codenomad-panel-script`), תצוגות רשת בשולחן עבודה, תהליך מארח, מעדכן, מתקינים והתראות. |
