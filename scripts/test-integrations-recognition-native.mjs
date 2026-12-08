@@ -160,8 +160,19 @@ try {
     assert.equal(attached.host.state, "ok")
     assert.deepEqual(attached.connection, { state: "attached", offers: 1, attachedSessions: 1 })
     assert.deepEqual(await attachment("detach", { sessionID }), { outcome: "detached" })
+
+    // Give the raw RPC checks their own live lease; Rust can drop fields before the HTTP response.
+    const { outcome } = await rpc("fixture", "advertise", host.advertiseInput())
+    assert(outcome === "accepted" || outcome === "renewed", "the raw RPC checks have a live offer")
+    const { offers: rawOffers } = await rpc("fixture", "hosts")
+    assert.equal(rawOffers.length, 1)
+    assert.deepEqual(Object.keys(rawOffers[0]).sort(), ["label", "offerID", "protocol"])
+    assert.deepEqual(await rpc("fixture", "attachHost", { offerID: rawOffers[0].offerID, sessionID }), { outcome: "attached" })
+    assert.deepEqual(await rpc("fixture", "detachHost", { sessionID }), { outcome: "detached" })
+
     assert.deepEqual(await runPython(fixture, "withdraw", service), [{ service: "service.json", outcome: "withdrawn" }])
     assert.deepEqual(await attachment("hosts"), { offers: [] })
+    assert.deepEqual(await rpc("fixture", "hosts"), { offers: [] })
     console.log("PASS Python discovery isolation, native integration host lifecycle, and RPC secret scans")
   })
 } finally {
