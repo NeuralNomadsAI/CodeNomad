@@ -8,89 +8,112 @@ use crate::{
 use rune::{Env, Runtime, edit::TextEdit};
 
 #[test]
-fn keeping_an_unconfirmed_draft_requires_current_idle_proof_and_rolls_back_optimism() {
-    let (sender, receiver) = codenomad_client::bounded(1);
-    let (out, incoming) = codenomad_client::bounded(4);
-    let mut s = crate::init();
-    s.phase = Phase::Ready;
-    s.commands = Some(sender);
-    s.incoming = Some(incoming);
-    s.draft = TextEdit::new("keep this");
-    let mut rt = Runtime::new(s, crate::view, (800.0, 600.0), Env::new(false, 1.0));
-    rt.update(|s, tx| send(s, tx, false));
-    let Command::Prompt(prompt) = receiver.try_recv().unwrap() else {
-        panic!("expected prompt");
-    };
-    let id = prompt.id.unwrap();
-    acknowledge(&mut rt.state, &id, PromptOutcome::Unconfirmed);
-    assert!(rt.state.phase == Phase::Streaming);
-    rt.frame(0.0);
-    assert!(rt.find("composer-keep-unconfirmed-draft").is_none());
-    out.try_send(crate::transport::Event::ObservedRunning {
-        running: true,
-        version: 1,
-    })
-    .unwrap();
-    rt.update(|s, _| {
-        crate::chat::events::poll_chat(s, 8);
-    });
-    rt.frame(0.02);
-    assert!(rt.find("composer-keep-unconfirmed-draft").is_none());
+fn keep_as_draft_checks_once_per_click_and_releases_only_exact_idle_absence() {
+    use crate::files::test_http::{Http, wait};
+    use serde_json::json;
+    crate::platform::block_on(async {
+        let http = Http::new().await;
+        let (sender, receiver) = codenomad_client::bounded(1);
+        let mut s = crate::init();
+        s.phase = Phase::Ready;
+        s.commands = Some(sender);
+        s.composer.picker.bind(http.backend.clone());
+        s.draft = TextEdit::new("keep this");
+        let mut rt = Runtime::new(s, crate::view, (800.0, 600.0), Env::new(false, 1.0));
+        rt.update(|s, tx| send(s, tx, false));
+        let Command::Prompt(prompt) = receiver.try_recv().unwrap() else {
+            panic!("expected prompt");
+        };
+        let id = prompt.id.unwrap();
+        assert!(!recover_draft::enabled(&rt.state, &id));
+        acknowledge(&mut rt.state, &id, PromptOutcome::Unconfirmed);
+        assert!(!can_send(&rt.state));
+        http.quiet().await;
 
-    let backend = crate::backend::Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
-    let (proof, obsolete) = codenomad_client::recovery::IdlePromptProof::fixture_idle(&backend);
-    obsolete.close();
-    out.try_send(crate::transport::Event::PromptIdle {
-        id: id.clone(),
-        proof: Some(proof),
-    })
-    .unwrap();
-    rt.update(|s, _| {
-        crate::chat::events::poll_chat(s, 8);
-    });
-    rt.frame(0.02);
-    assert!(rt.find("composer-keep-unconfirmed-draft").is_none());
-
-    // A fresh idle read unlocks the draft even when the displayed phase is still optimistic.
-    rt.state.composer.optimistic_running = Some(id.clone());
-    let (proof, _current) = codenomad_client::recovery::IdlePromptProof::fixture_idle(&backend);
-    assert!(proof.is_current());
-    out.try_send(crate::transport::Event::PromptIdle {
-        id,
-        proof: Some(proof),
-    })
-    .unwrap();
-    rt.update(|s, _| {
-        crate::chat::events::poll_chat(s, 8);
-    });
-    rt.frame(0.02);
-    let keep_draft = |rt: &mut Runtime<crate::State>| {
-        for key in ["composer-keep-unconfirmed-draft", "file-decision-confirm"] {
-            let (x, y) = rt.find(key).expect(key);
+        let missing = json!({
+            "_tag": "MessageNotFoundError",
+            "sessionID": http.backend.session,
+            "messageID": id
+        });
+        for (index, (status, message, activity, expected)) in [
+            (
+                404,
+                missing.clone(),
+                Some(json!({"busy": 3, "idle": 2})),
+                Some("promptInput.send.keepDraftRunning"),
+            ),
+            (
+                200,
+                json!({"data": {"type": "user", "id": id}}),
+                None,
+                Some("promptInput.send.keepDraftFound"),
+            ),
+            (
+                404,
+                json!({"_tag": "MessageNotFoundError", "sessionID": "session", "messageID": "other"}),
+                None,
+                Some("promptInput.send.keepDraftFailed"),
+            ),
+            (404, missing, Some(json!({"busy": 3, "idle": 4})), None),
+        ].into_iter().enumerate() {
+            rt.frame(0.02);
+            let (x, y) = rt.find("composer-keep-unconfirmed-draft").unwrap();
             rt.pointer_down(x, y);
             rt.pointer_up(x, y);
             rt.frame(0.02);
+            rt.frame(0.02);
+            assert_eq!(
+                recover_draft::status(&rt.state, &id),
+                Some("promptInput.send.keepDraftChecking"),
+                "click {index} did not start the request"
+            );
+            let request = http.accept().await;
+            assert!(
+                request.header.starts_with(&format!(
+                    "GET /workspaces/owned/instance/api/session/session/message/{id} "
+                )),
+                "{}",
+                request.header
+            );
+            request.reply(status, message).await;
+            if let Some(time) = activity {
+                let request = http.accept().await;
+                assert!(
+                    request
+                        .header
+                        .starts_with("GET /workspaces/owned/instance/api/session/session "),
+                    "{}",
+                    request.header
+                );
+                request
+                    .reply(200, json!({"data": {"id": "session", "time": time}}))
+                    .await;
+            }
+            wait(async {
+                loop {
+                    let mut done = false;
+                    rt.update(|s, tx| done = recover_draft::poll(s, tx));
+                    if done {
+                        break;
+                    }
+                    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+                }
+            })
+            .await;
+            assert_eq!(recover_draft::status(&rt.state, &id), expected);
+            assert_eq!(
+                rt.state.composer.unconfirmed_id().is_some(),
+                expected.is_some()
+            );
+            assert_eq!(rt.state.draft.text, "keep this");
+            assert!(receiver.try_recv().is_err());
+            http.quiet().await;
         }
-    };
-    rt.state
-        .commands
-        .as_ref()
-        .unwrap()
-        .try_send(Command::Latest)
-        .unwrap();
-    keep_draft(&mut rt);
-    assert!(
-        rt.state.composer.unconfirmed_id().is_some(),
-        "a full pipe must keep the receipt"
-    );
-    assert!(matches!(receiver.try_recv(), Ok(Command::Latest)));
-    keep_draft(&mut rt);
-    assert!(rt.state.phase == Phase::Ready);
-    assert!(rt.state.composer.unconfirmed_id().is_none());
-    assert_eq!(rt.state.draft.text, "keep this");
-    assert!(can_send(&rt.state));
-    assert!(matches!(receiver.try_recv(), Ok(Command::ForgetPrompt(_))));
-    assert!(receiver.try_recv().is_err());
+        assert!(can_send(&rt.state));
+        assert!(matches!(rt.state.phase, Phase::Ready));
+        assert!(rt.state.messages.iter().all(|row| row.id != id));
+        assert!(!rt.state.composer.send_error);
+    });
 }
 
 #[test]

@@ -81,27 +81,6 @@ pruning release both per-session maps; instance removal releases the whole scope
 Restoration revalidates recovery separately against native
 activity/outcome while preserving the acknowledged boundary.
 
-## Composer prompt receipts
-
-An unconfirmed Rune prompt keeps its draft and exact attempt ID in the window snapshot
-(`pendingPrompts` on the workspace tab). A live ambiguous send or a restored conversation
-checks the owned native inbox and exact message independently of the transcript reader.
-A matching user input or a definitive dispatch acknowledgement settles the receipt.
-Missing input stays uncertain: a write may be delayed or its rows may have been reverted.
-Rune checks unresolved receipts over HTTP with backoff, including during an event-stream
-outage, and checks immediately on reconnect. An authoritative empty match in the inbox,
-an exact message-not-found response and a fresh idle session read enable **Keep as draft**
-after the source Rune transport can no longer issue the send. It preserves draft text and
-attachments and performs no native write. Only a new Send submits the draft. An exact native
-session-not-found response also retires archived receipts, including when the owning
-project tab closes before the response arrives.
-
-Archived receipts stay outside the send limit for other conversations. Startup uses the
-authenticated backend's exact `GET /api/session-absence/{session}` probe for saved archives
-on that backend, including when no project is open. The route returns only deletion evidence
-or an empty response for a surviving session. Exact input confirmation settles the archived
-receipt by session and attempt ID across projects on the same backend.
-
 ## Limits
 
 - `failed` is a distinct native outcome; a missing outcome is unknown.

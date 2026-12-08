@@ -93,7 +93,7 @@ impl Cache {
         self.composer.pending()
     }
 
-    pub(super) fn may_post(&self, id: &str) -> bool {
+    pub(super) fn may_post_prompt(&self, id: &str) -> bool {
         self.composer.outgoing_attempt() == Some((id, "user"))
     }
 
@@ -121,7 +121,6 @@ impl Cache {
 
     pub(super) fn clear_unconfirmed_matching(&mut self, attempt_id: &str) -> bool {
         self.composer.mark_prompt_received(attempt_id);
-        self.forget_prompt_probe(attempt_id);
         self.composer
             .confirm_unconfirmed_matching(&mut self.draft, attempt_id)
     }
@@ -137,30 +136,8 @@ impl Cache {
         self.composer.reject_restored_command(&self.draft, id);
     }
 
-    pub(super) fn reject_unconfirmed(&mut self, attempt_id: &str, failed: bool) {
-        self.forget_prompt_probe(attempt_id);
-        self.composer
-            .rollback_optimistic_running(&mut self.phase, attempt_id);
-        self.composer.reject_unconfirmed(attempt_id, failed);
-        self.composer.remove_unconfirmed_row(
-            &mut self.messages,
-            &mut self.transcript_display,
-            self.reader.as_mut(),
-            &mut self.revision,
-            attempt_id,
-        );
-    }
-
-    fn forget_prompt_probe(&mut self, attempt_id: &str) {
-        if self.composer.unconfirmed_id() == Some(attempt_id)
-            || self.composer.idle_prompt_proofs.contains_key(attempt_id)
-        {
-            self.composer.forget_prompt_probe(
-                self.commands.as_ref(),
-                self.conversation_client_id.is_some(),
-                attempt_id,
-            );
-        }
+    pub(super) fn finish_unconfirmed(&mut self, attempt_id: &str, failed: bool) {
+        self.composer.finish_unconfirmed(attempt_id, failed);
     }
 
     pub(super) fn add_unique_inline_usage(
@@ -720,42 +697,6 @@ impl Cache {
         s.status_usage = self.status_usage;
         s.panel_scripts = self.panel_scripts;
     }
-}
-
-#[cfg(test)]
-#[test]
-fn released_receipt_removes_cached_optimistic_row_and_bookmark() {
-    use crate::{chat::reading::Bookmark, transport::PromptOutcome};
-    use rune::{Env, Runtime};
-
-    let (sender, commands) = codenomad_client::bounded(1);
-    let mut state = crate::init();
-    state.phase = Phase::Ready;
-    state.commands = Some(sender);
-    state.draft = TextEdit::new("waiting on the receipt");
-    let mut rt = Runtime::new(state, crate::view, (800.0, 600.0), Env::new(false, 1.0));
-    rt.update(|s, tx| crate::composer::send(s, tx, false));
-    let Command::Prompt(prompt) = commands.try_recv().unwrap() else {
-        panic!("expected prompt")
-    };
-    let id = prompt.id.unwrap();
-    crate::composer::acknowledge(&mut rt.state, &id, PromptOutcome::Unconfirmed);
-    let (mut reader, _lane) = crate::chat::reader::Reader::open();
-    reader.anchor_in_place(Bookmark::Message {
-        id: id.clone(),
-        offset: 0.0,
-    });
-    rt.state.reader = Some(reader);
-    let mut cache = Cache::park(&mut rt.state);
-    cache.reject_unconfirmed(&id, false);
-    cache.apply(&mut rt.state);
-
-    assert_eq!(rt.state.draft.text, "waiting on the receipt");
-    assert!(!rt.state.messages.iter().any(|row| row.id == id));
-    assert!(matches!(
-        rt.state.reader.as_ref().unwrap().bookmark(),
-        Bookmark::Latest
-    ));
 }
 pub(super) fn status(
     phase: &Phase,

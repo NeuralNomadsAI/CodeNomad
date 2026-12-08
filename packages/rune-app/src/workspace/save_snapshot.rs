@@ -11,6 +11,11 @@ pub(super) fn encode_for_save(snapshot: &Snapshot) -> Result<(Vec<u8>, bool), Er
         return Ok((bytes, false));
     }
     let mut valid = snapshot.clone();
+    if trim_receipts(&mut valid)
+        && let Ok(bytes) = encode(&valid)
+    {
+        return Ok((bytes, false));
+    }
     discard_unfittable_pastes(&mut valid);
     for tab in &mut valid.tabs {
         let Tab::Workspace(saved) = tab else { continue };
@@ -94,6 +99,62 @@ pub(super) fn encode_for_save(snapshot: &Snapshot) -> Result<(Vec<u8>, bool), Er
     }
     fit_text(&mut valid)?;
     fit_parts(&mut valid).map(|bytes| (bytes, true))
+}
+
+fn trim_receipts(snapshot: &mut Snapshot) -> bool {
+    let open = |owner: &Workspace, session: &str, current_only: bool| {
+        snapshot.tabs.iter().enumerate().any(|(index, tab)| {
+            (!current_only || snapshot.active == Some(index))
+                && matches!(tab, Tab::Workspace(w)
+                    if !w.view.archived_for_prompt_receipts
+                        && w.active_session_id.as_deref() == Some(session)
+                        && super::state::same_backend(w, owner))
+        })
+    };
+    let mut receipts = Vec::new();
+    for (index, tab) in snapshot.tabs.iter().enumerate() {
+        let Tab::Workspace(w) = tab else { continue };
+        let priority = |session| {
+            if open(w, session, true) {
+                2
+            } else {
+                u8::from(open(w, session, false))
+            }
+        };
+        receipts.extend(
+            w.view
+                .pending_prompts
+                .iter()
+                .map(|(session, prompt)| (priority(session), &prompt.id, index, session, false)),
+        );
+        receipts.extend(
+            w.view
+                .pending_commands
+                .iter()
+                .map(|(id, command)| (priority(&command.session), id, index, id, true)),
+        );
+    }
+    let excess = receipts.len().saturating_sub(MAX_DRAFTS);
+    if excess == 0 {
+        return false;
+    }
+    // Both kinds use ascending OpenCode message IDs. Trim the oldest archives first.
+    receipts.sort_unstable();
+    let expired: Vec<_> = receipts
+        .into_iter()
+        .take(excess)
+        .map(|(_, _, index, key, command)| (index, key.clone(), command))
+        .collect();
+    for (index, key, command) in expired {
+        if let Tab::Workspace(w) = &mut snapshot.tabs[index] {
+            if command {
+                w.view.pending_commands.remove(&key);
+            } else {
+                w.view.pending_prompts.remove(&key);
+            }
+        }
+    }
+    true
 }
 
 fn discard_unfittable_pastes(snapshot: &mut Snapshot) {

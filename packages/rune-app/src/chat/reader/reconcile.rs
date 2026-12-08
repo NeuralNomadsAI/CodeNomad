@@ -205,22 +205,10 @@ pub(crate) fn renderer_ready(s: &mut State, tx: &mut Tx) -> bool {
 }
 
 pub(crate) fn settle_bookmark(s: &mut State, attempted: &str, confirmed: Option<&str>) {
-    settle_bookmarks(
-        &mut s.transcript_display,
-        s.reader.as_mut(),
-        attempted,
-        confirmed,
-    );
-}
-
-pub(crate) fn settle_bookmarks(
-    display: &mut crate::transcript_state::Display,
-    reader: Option<&mut Reader>,
-    attempted: &str,
-    confirmed: Option<&str>,
-) {
-    display.reading_mut().settle(attempted, confirmed);
-    let Some(reader) = reader else { return };
+    s.transcript_display
+        .reading_mut()
+        .settle(attempted, confirmed);
+    let Some(reader) = &mut s.reader else { return };
     let Bookmark::Message { id, offset } = &reader.bookmark else {
         return;
     };

@@ -1,157 +1,6 @@
 use super::*;
 
 #[test]
-fn startup_checks_archived_receipt_without_opening_a_project() {
-    crate::platform::block_on(async {
-        for project_tab_closed in [true, false] {
-            let http = crate::files::test_http::Http::new().await;
-            let mut state = draft_state();
-            state
-                .screen
-                .launcher_mut()
-                .unwrap()
-                .connection
-                .as_mut()
-                .unwrap()
-                .base = http.backend.base.clone();
-            let mut archived = closed("ses_voice_deleted", "");
-            archived.active_session_id = None;
-            archived.drafts.clear();
-            archived.view.archived_for_prompt_receipts = project_tab_closed;
-            let id = "ses_voice_deleted";
-            archived.view.pending_prompts.insert(
-                id.into(),
-                crate::workspace::SavedPrompt {
-                    id: "msg_voice".into(),
-                    draft_fingerprint: None,
-                },
-            );
-            let mut ui = Ui::new();
-            ui.hydrate(crate::workspace::Snapshot {
-                revision: 1,
-                saved_at: 1,
-                panel_widths: [None; 2],
-                file_wrap: None,
-                tabs: vec![Tab::Blank, Tab::Workspace(archived)],
-                active: Some(0),
-            });
-            ui.fixture_ready();
-            state.workspace = Some(ui);
-
-            crate::workspace::poll(&mut state, 0.0, &mut rune::Tx::default());
-            let probe = crate::files::test_http::wait(async {
-                loop {
-                    let request = http.accept().await;
-                    if request
-                        .header
-                        .starts_with("GET /api/session-absence/ses_voice_deleted ")
-                    {
-                        break request;
-                    }
-                    // The saved-project placeholder can request its own background binding.
-                    request.reply(503, serde_json::json!({})).await;
-                }
-            })
-            .await;
-            probe
-                .reply(
-                    404,
-                    serde_json::json!({"_tag":"SessionNotFoundError","sessionID":id}),
-                )
-                .await;
-            crate::files::test_http::wait(async {
-                loop {
-                    crate::workspace::poll(&mut state, 0.0, &mut rune::Tx::default());
-                    let ui = state.workspace.as_ref().unwrap();
-                    let saved = if project_tab_closed {
-                        &ui.closed[0]
-                    } else {
-                        let Tab::Workspace(saved) = &ui.entries[1].saved else {
-                            panic!("expected unbound project");
-                        };
-                        assert!(ui.entries[1].binding.is_none());
-                        saved
-                    };
-                    if saved.view.pending_prompts.is_empty() {
-                        break;
-                    }
-                    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
-                }
-            })
-            .await;
-            assert!(
-                state
-                    .workspace
-                    .as_ref()
-                    .unwrap()
-                    .startup_archived_probes
-                    .is_empty()
-            );
-            if project_tab_closed {
-                http.quiet().await;
-            }
-        }
-    });
-}
-
-#[test]
-fn exact_deletion_retires_archived_receipt_after_last_project_tab_closes() {
-    let mut state = draft_state();
-    let launcher = state.screen.launcher().unwrap();
-    let connection_generation = launcher.connection_generation;
-    let backend_base = launcher.connection.as_ref().unwrap().base.clone();
-    let mut archived = closed("ses_voice_deleted", "");
-    archived.active_session_id = None;
-    archived.drafts.clear();
-    archived.view.archived_for_prompt_receipts = true;
-    let id = "ses_voice_deleted";
-    for session in std::iter::once(id.to_owned()).chain(
-        (1..crate::workspace::state::MAX_UNCONFIRMED_LOCKS).map(|i| format!("ses_voice_{i}")),
-    ) {
-        archived.view.pending_prompts.insert(
-            session.clone(),
-            crate::workspace::SavedPrompt {
-                id: format!("msg_{session}"),
-                draft_fingerprint: None,
-            },
-        );
-    }
-    let scope = crate::workspace::state::ProjectScope::from_workspace(&archived);
-    let mut ui = Ui::new();
-    ui.hydrate(crate::workspace::Snapshot {
-        revision: 1,
-        saved_at: 1,
-        panel_widths: [None; 2],
-        file_wrap: None,
-        tabs: vec![Tab::Blank, Tab::Workspace(archived)],
-        active: Some(0),
-    });
-    ui.restored_draft_in_flight
-        .push((scope.clone(), id.into(), connection_generation));
-    ui.restored_draft_checks
-        .0
-        .try_send(crate::workspace::state::drafts::RestoredProbeResult {
-            scope,
-            id: id.into(),
-            connection_generation,
-            backend_base,
-            started_epoch: 0,
-            absence: Some(Some(codenomad_client::catalog::SessionAbsence::NotFound)),
-        })
-        .unwrap();
-    state.workspace = Some(ui);
-
-    assert!(!crate::workspace::prompt_receipts_full(&state));
-    assert!(crate::workspace::state::drafts::poll_restored_draft_checks(
-        &mut state
-    ));
-    assert!(!crate::workspace::prompt_receipts_full(&state));
-    let archived = &state.workspace.as_ref().unwrap().closed[0];
-    assert!(!archived.view.pending_prompts.contains_key(id));
-    assert!(archived.view.pending_prompts.contains_key("ses_voice_1"));
-}
-
-#[test]
 fn startup_restored_draft_probes_end_to_end_http_and_cache_dedup() {
     let mut tx = rune::Tx::default();
 
@@ -253,12 +102,6 @@ fn startup_restored_draft_probes_end_to_end_http_and_cache_dedup() {
                             404,
                             r#"{"_tag":"SessionNotFoundError","sessionID":"ses_probe_404"}"#.into(),
                         )
-                    } else if line.contains("/session-absence/ses_voice_deleted ") || line.contains("/instance/api/session/ses_voice_deleted ") {
-                        probed_srv.lock().unwrap().push("ses_voice_deleted".into());
-                        (404, r#"{"_tag":"SessionNotFoundError","sessionID":"ses_voice_deleted"}"#.into())
-                    } else if line.contains("/session-absence/ses_voice_unverified ") || line.contains("/instance/api/session/ses_voice_unverified ") {
-                        probed_srv.lock().unwrap().push("ses_voice_unverified".into());
-                        (404, r#"{"_tag":"SessionNotFoundError","sessionID":"different_session"}"#.into())
                     } else if line.contains("/instance/api/session/ses_probe_403 ") {
                         probed_srv.lock().unwrap().push("ses_probe_403".into());
                         (403, r#"{"reason":"session_located_elsewhere"}"#.into())
@@ -325,32 +168,13 @@ fn startup_restored_draft_probes_end_to_end_http_and_cache_dedup() {
         t2.drafts
             .insert("ses_probe_inflight".into(), "controlled inflight".into());
         let scope_http = crate::workspace::state::ProjectScope::from_workspace(&t0);
-        let mut archived = closed("ses_voice_deleted", "");
-        archived.occurrence = 3;
-        archived.drafts.clear();
-        archived.active_session_id = None;
-        archived.view.archived_for_prompt_receipts = true;
-        for id in ["ses_voice_deleted", "ses_voice_unverified"] {
-            archived.view.pending_prompts.insert(
-                id.into(),
-                crate::workspace::SavedPrompt {
-                    id: format!("msg_{id}"),
-                    draft_fingerprint: None,
-                },
-            );
-        }
         let mut ui = Ui::new();
         ui.hydrate(crate::workspace::Snapshot {
             revision: 1,
             saved_at: 1,
             panel_widths: [None; 2],
             file_wrap: None,
-            tabs: vec![
-                Tab::Workspace(t0),
-                Tab::Workspace(t1),
-                Tab::Workspace(t2),
-                Tab::Workspace(archived),
-            ],
+            tabs: vec![Tab::Workspace(t0), Tab::Workspace(t1), Tab::Workspace(t2)],
             active: Some(0),
         });
         ui.ready = true;
@@ -382,7 +206,7 @@ fn startup_restored_draft_probes_end_to_end_http_and_cache_dedup() {
                     opened_once = true;
                 }
                 let others_done = opened_once
-                    && probed.lock().unwrap().len() >= 5
+                    && probed.lock().unwrap().len() >= 3
                     && r17_http
                         .workspace
                         .as_ref()
@@ -481,13 +305,7 @@ fn startup_restored_draft_probes_end_to_end_http_and_cache_dedup() {
         seen_probes.sort();
         assert_eq!(
             seen_probes,
-            vec![
-                "ses_probe_200",
-                "ses_probe_403",
-                "ses_probe_404",
-                "ses_voice_deleted",
-                "ses_voice_unverified"
-            ],
+            vec!["ses_probe_200", "ses_probe_403", "ses_probe_404"],
             "paginated Reply::Opened must probe each unlisted restored key once without starvation, cancellation, or duplicating in-flight probes"
         );
         let Tab::Workspace(after_t2) = &r17_http.workspace.as_ref().unwrap().entries[2].saved
@@ -518,15 +336,6 @@ fn startup_restored_draft_probes_end_to_end_http_and_cache_dedup() {
             Some("keep 200"),
             "200 OK session must remain intact"
         );
-        let pending: Vec<_> = r17_http
-            .workspace
-            .as_ref()
-            .unwrap()
-            .closed
-            .iter()
-            .flat_map(|saved| saved.view.pending_prompts.keys().map(String::as_str))
-            .collect();
-        assert_eq!(pending, vec!["ses_voice_unverified"]);
     }
 }
 

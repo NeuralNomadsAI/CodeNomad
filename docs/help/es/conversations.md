@@ -103,7 +103,7 @@ El modo shell ejecuta una solicitud shell nativa de la sesión, no una petición
 
 En reposo, un envío normal usa la ruta inmediata habitual independientemente de ese interruptor, y la alternativa de **Más acciones** no está disponible. Editar restaura un mensaje pendiente y sus adjuntos removibles en el editor; **Cancelar edición** sale del proceso de edición. Un mensaje ya consumido por OpenCode deja de ser una entrada pendiente editable. Eliminar una entrada no deshace el trabajo ya realizado.
 
-Si un envío sigue sin confirmarse, **Conservar como borrador** estará disponible cuando CodeNomad termine el intento de envío y una nueva comprobación confirme que la sesión está inactiva y que no hay ningún mensaje con ese ID en la conversación ni en la cola. El mensaje original aún podría llegar o haberse procesado; revisa ambos lugares antes de enviarlo de nuevo.
+Si el envío sigue sin confirmarse después del intento, elige **Conservar como borrador**. CodeNomad comprueba una vez si la sesión está inactiva y OpenCode indica que no encontró el mensaje con ese ID exacto. Si se cumplen ambas condiciones, puedes volver a enviar el borrador. Si la sesión sigue activa, se encuentra el mensaje o falla la comprobación, CodeNomad indica por qué el envío sigue bloqueado. No se envía nada automáticamente. El mensaje original aún podría llegar o haberse procesado; revisa la conversación y la cola de mensajes antes de enviarlo de nuevo.
 
 ## Hacer una pregunta aparte con /btw {#side-question}
 
@@ -143,4 +143,4 @@ La bifurcación copia el contexto de la conversación hasta el punto seleccionad
 
 Un estado **Reintentando** con cuenta atrás significa que OpenCode está reintentando por sí mismo tras un error del proveedor; espera o detén la sesión en lugar de volver a enviar. Una ejecución fallida puede haber ejecutado ya herramientas: inspecciona [Archivos](files.md), las [solicitudes](permissions.md) pendientes y la actividad nativa antes de reintentar. **Detener sesión** interrumpe la ejecución, no revierte los cambios en archivos o servicios externos.
 
-Mientras el servidor esté accesible, los envíos y las comprobaciones continúan aunque se desconecte el flujo de eventos. Un envío rechazado conserva el borrador y muestra un error. CodeNomad confirma el mensaje cuando lo encuentra en la conversación o en la cola. Si no lo encuentra y la sesión está inactiva, puedes elegir **Conservar como borrador**. Un comando de barra sin confirmar espera su confirmación. Al reconectar no se reenvía nada automáticamente.
+Si se desconecta el flujo de eventos, puedes seguir enviando mensajes en la conversación abierta. Un envío rechazado conserva el borrador y muestra un error. Si un mensaje sigue sin confirmarse, compruébalo con **Conservar como borrador**. Un comando de barra sin confirmar espera su confirmación. Al reconectar no se reenvía nada automáticamente.

@@ -81,33 +81,6 @@ impl Backend {
         )
         .await
     }
-
-    pub async fn probe_archived_session_absence(&self, id: &str) -> Option<Option<SessionAbsence>> {
-        if !valid_id(id) {
-            return None;
-        }
-        crate::runtime::timeout(std::time::Duration::from_secs(6), async {
-            let response = self
-                .client
-                .get(format!("{}api/session-absence/{id}", self.base))
-                .send()
-                .await
-                .ok()?;
-            match response.status().as_u16() {
-                204 => Some(None),
-                404 => {
-                    let body = crate::backend::read_json_limited(response, 4096)
-                        .await
-                        .ok()?;
-                    (body["_tag"] == "SessionNotFoundError" && body["sessionID"] == id)
-                        .then_some(Some(SessionAbsence::NotFound))
-                }
-                _ => None,
-            }
-        })
-        .await
-        .flatten()
-    }
     pub async fn bind_session(
         &self,
         project: &Project,

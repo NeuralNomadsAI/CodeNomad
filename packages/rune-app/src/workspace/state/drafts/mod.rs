@@ -14,10 +14,11 @@ pub use budget::{
 };
 pub(crate) use capture::sync_no_session_draft;
 pub(super) use capture::{
-    OutgoingPrompt, capture_draft, poll_outgoing_prompts, reject_unconfirmed_for,
-    settle_outgoing_prompt,
+    OutgoingPrompt, capture_draft, poll_outgoing_prompts, settle_outgoing_prompt,
 };
-pub use capture::{capture, draft_changed, unconfirmed_drafts_full};
+pub use capture::{
+    capture, draft_changed, prompt_post_pending, release_prompt, unconfirmed_drafts_full,
+};
 #[cfg(test)]
 pub(super) use closed::peek_closed_state_for_scope;
 pub(super) use closed::{
@@ -37,7 +38,7 @@ pub use delivery::bound_with_adopt;
 pub(super) use delivery::sync_pending_closed_projections;
 pub(super) use probes::{
     RestoredProbeOutcome, RestoredProbeResult, RestoredProbeTarget,
-    note_sessions_present_in_scope_epochs, poll_restored_draft_checks, probe_startup_archives,
+    note_sessions_present_in_scope_epochs, poll_restored_draft_checks,
 };
 pub use probes::{
     check_restored_draft_sessions, note_restored_draft_sessions_present,
@@ -45,8 +46,7 @@ pub use probes::{
 };
 pub use receipts::{
     confirm_unconfirmed, finish_saved_command, has_unconfirmed, matches_saved_command,
-    note_unconfirmed, pending_prompt_ids, prompt_post_pending, prompt_receipts_full,
-    reconcile_saved_shells, reject_unconfirmed,
+    note_unconfirmed, pending_prompt_ids, prompt_receipts_full, reconcile_saved_shells,
 };
 pub(super) use receipts::{
     confirm_unconfirmed_for, finish_saved_command_for, note_unconfirmed_for,

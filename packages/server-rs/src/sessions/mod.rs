@@ -1,6 +1,5 @@
 //! Session-scoped reads beside the relay: pending requests, permission receipts,
-//! favorites and history navigation, checked against workspace locations where applicable.
-mod absence;
+//! favorites and history navigation, each checked against the workspace's locations.
 pub mod automations;
 pub mod cleanup;
 pub mod contracts;
@@ -33,7 +32,6 @@ async fn api_not_found() -> Response {
 
 pub fn routes(shutdown: CancellationToken) -> Router<Shared> {
     Router::new()
-        .route("/api/session-absence/{session}", get(absence::probe))
         .route("/api/workspaces/{id}/pending-requests", get(pending::snapshot).layer(Extension(shutdown)))
         .route("/api/workspaces/{id}/session-favorites", get(favorites::list))
         .route("/api/workspaces/{id}/session-favorites/{session}", put(favorites::update))

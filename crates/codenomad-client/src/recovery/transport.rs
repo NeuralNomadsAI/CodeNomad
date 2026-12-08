@@ -1,6 +1,6 @@
 //! Serialized command and SSE transport, epoch ownership and reconnect scheduling.
 use super::{
-    Input, ReadingLane, prompt_observation,
+    Input, ReadingLane,
     reader::{InboxReply, Lane, Reader, Turn, can_restart, reader_event, reader_inbox_delta},
     receipts,
 };
@@ -360,7 +360,6 @@ pub(crate) async fn run_with_reading_fenced(
     let mut shell_checks = std::collections::BTreeSet::new();
     let mut shell_check_running = false;
     let mut shell_check_owed = false;
-    let mut prompt_checks = prompt_observation::Checks::default();
     loop {
         reader.demand(reading);
         if shell_check_owed && !shell_check_running {
@@ -596,7 +595,6 @@ pub(crate) async fn run_with_reading_fenced(
                 reader.stream_opened(!ever_opened && backend.client.supports("history-prefetch"));
                 ever_opened = true;
                 publish(&out, &wake, Event::AgentHint(true)).await;
-                prompt_checks.restart(&backend, &wire, &out, &wake);
             }
             Some(Input::Closed(e)) if e == epoch => {
                 reader.initial_window = None;
@@ -691,9 +689,6 @@ pub(crate) async fn run_with_reading_fenced(
                     reader.stream_opened(false);
                 }
                 wire.inbox.advance_applied(mark);
-                if recovered_upstream {
-                    prompt_checks.restart(&backend, &wire, &out, &wake);
-                }
             }
             Some(Input::Hint(e, v, mark)) if e == epoch => {
                 reader.schedule_inbox_sync(Duration::from_millis(100));
@@ -720,7 +715,6 @@ pub(crate) async fn run_with_reading_fenced(
                 if connection_closed {
                     retry = Some(Instant::now());
                 }
-                prompt_checks.restart(&backend, &wire, &out, &wake);
                 publish(&out, &wake, Event::Reconnecting).await;
             }
             Some(Input::Command(
@@ -994,11 +988,6 @@ pub(crate) async fn run_with_reading_fenced(
                     publish(&out, &wake, Event::ShellObserved { id }).await;
                 }
             }
-            Some(Input::Command(Command::ObservePrompts(ids))) => {
-                prompt_checks.add(ids);
-                prompt_checks.restart(&backend, &wire, &out, &wake);
-            }
-            Some(Input::Command(Command::ForgetPrompt(id))) => prompt_checks.forget(&id),
             Some(Input::Command(Command::Prompt(prompt))) => {
                 let Some(id) = &prompt.id else { continue };
                 // The compose gesture owns one attempt even if its tab suspends before dispatch.
@@ -1069,8 +1058,7 @@ pub(crate) async fn run_with_reading_fenced(
                     reader.repairs = 0;
                     reader.settlement_reads = 0;
                 }
-                let unconfirmed = matches!(outcome, PromptOutcome::Unconfirmed);
-                if unconfirmed {
+                if matches!(outcome, PromptOutcome::Unconfirmed) {
                     reader.dirty = true;
                     reader.quiet = Instant::now();
                 }
@@ -1083,10 +1071,6 @@ pub(crate) async fn run_with_reading_fenced(
                     },
                 )
                 .await;
-                if unconfirmed {
-                    prompt_checks.add([id.clone()]);
-                    prompt_checks.restart(&backend, &wire, &out, &wake);
-                }
             }
             Some(Input::Native(e, v, mark, native)) if e == epoch => {
                 struct AdvanceApplied<'a>(&'a crate::inbox::InboxWire, u64);

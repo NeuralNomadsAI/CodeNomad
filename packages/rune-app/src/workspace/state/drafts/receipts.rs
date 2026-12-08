@@ -181,45 +181,45 @@ pub fn pending_prompt_ids(s: &State) -> Vec<String> {
         .collect()
 }
 
-pub fn prompt_post_pending(s: &State, id: &str) -> bool {
-    s.composer.outgoing_attempt() == Some((id, "user"))
-        || s.workspace.as_ref().is_some_and(|ui| {
-            ui.outgoing_prompts.iter().any(|prompt| prompt.may_post(id))
-                || ui
-                    .entries
-                    .iter()
-                    .any(|entry| entry.cache.as_ref().is_some_and(|cache| cache.may_post(id)))
-        })
-        || s.temporary.stashed_for_snapshot().is_some_and(|stashed| {
-            stashed
-                .entry
-                .cache
-                .as_ref()
-                .is_some_and(|cache| cache.may_post(id))
-        })
-}
-
 pub fn prompt_receipts_full(s: &State) -> bool {
     let Some(ui) = s.workspace.as_ref() else {
         return false;
     };
-    ui.entries
-        .iter()
-        .filter_map(|entry| match &entry.saved {
+    let open = || {
+        ui.entries.iter().filter_map(|entry| match &entry.saved {
             Tab::Workspace(workspace) => Some(workspace),
             Tab::Blank | Tab::SideCar(_) => None,
         })
-        .filter_map(|workspace| {
-            let session = workspace.active_session_id.as_deref()?;
-            Some(
-                usize::from(workspace.view.pending_prompts.contains_key(session))
-                    + workspace
-                        .view
-                        .pending_commands
-                        .values()
-                        .filter(|receipt| receipt.session == session)
-                        .count(),
-            )
+    };
+    open()
+        .chain(ui.closed.iter())
+        .chain(
+            s.temporary
+                .stashed_for_snapshot()
+                .and_then(|stashed| match &stashed.entry.saved {
+                    Tab::Workspace(workspace) => Some(workspace),
+                    Tab::Blank | Tab::SideCar(_) => None,
+                }),
+        )
+        .map(|workspace| {
+            let visible = |session: &str| {
+                open().any(|tab| {
+                    same_backend(tab, workspace)
+                        && tab.active_session_id.as_deref() == Some(session)
+                })
+            };
+            workspace
+                .view
+                .pending_prompts
+                .keys()
+                .filter(|id| visible(id))
+                .count()
+                + workspace
+                    .view
+                    .pending_commands
+                    .values()
+                    .filter(|cmd| visible(&cmd.session))
+                    .count()
         })
         .sum::<usize>()
         >= crate::workspace::state::MAX_UNCONFIRMED_LOCKS
@@ -535,9 +535,8 @@ pub(in crate::workspace::state) fn confirm_unconfirmed_for(
             }
         }
     }
-    let mut archived_scopes = Vec::new();
     for (closed_idx, closed) in ui.closed.iter_mut().enumerate() {
-        if same_backend(closed, saved) {
+        if same_project(closed, saved) {
             let saved_confirmation = settle_saved_prompt(closed, key, attempt_id);
             persisted_changed |= saved_confirmation.is_some();
             let owns_attempt = ui
@@ -569,26 +568,16 @@ pub(in crate::workspace::state) fn confirm_unconfirmed_for(
                 }
                 persisted_changed |= removed_closed;
             }
-            if saved_confirmation.is_some() || owns_attempt {
-                archived_scopes.push(crate::workspace::state::ProjectScope::from_workspace(
-                    closed,
-                ));
-            }
         }
     }
     if persisted_changed {
         let scope = crate::workspace::state::ProjectScope::from_workspace(saved);
         sync_pending_closed_projections(ui, &scope, key);
-        for archived in archived_scopes {
-            if !scope.same_scope(&archived) {
-                sync_pending_closed_projections(ui, &archived, key);
-            }
-        }
         ui.changed();
     }
 }
 
-fn settle_active_prompt(s: &mut State, attempt_id: &str, rejection: Option<bool>) {
+pub fn confirm_unconfirmed(s: &mut State, attempt_id: &str) {
     let Some(mut ui) = s.workspace.take() else {
         return;
     };
@@ -601,19 +590,7 @@ fn settle_active_prompt(s: &mut State, attempt_id: &str, rejection: Option<bool>
         owns.then(|| (saved.clone(), key.to_owned()))
     });
     if let Some((saved, key)) = target {
-        if let Some(failed) = rejection {
-            super::capture::reject_unconfirmed_for(s, &mut ui, &saved, &key, attempt_id, failed);
-        } else {
-            confirm_unconfirmed_for(s, &mut ui, &saved, &key, attempt_id);
-        }
+        confirm_unconfirmed_for(s, &mut ui, &saved, &key, attempt_id);
     }
     s.workspace = Some(ui);
-}
-
-pub fn confirm_unconfirmed(s: &mut State, attempt_id: &str) {
-    settle_active_prompt(s, attempt_id, None);
-}
-
-pub fn reject_unconfirmed(s: &mut State, attempt_id: &str, failed: bool) {
-    settle_active_prompt(s, attempt_id, Some(failed));
 }

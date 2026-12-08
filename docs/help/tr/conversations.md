@@ -103,7 +103,7 @@ Shell modu, modelin bir komut önerme isteğini değil, yerel bir oturum kabuğu
 
 Oturum boşta ise normal gönderme, bu anahtardan bağımsız olarak standart hemen gönderme yolunu kullanır ve **Diğer eylemler** alternatifi kullanılamaz. Düzenleme bekleyen istemi ve kaldırılabilir eklerini ileti düzenleyicisine getirir; **Düzenlemeyi iptal et** düzenleme akışından çıkar. OpenCode tarafından işlenmiş istem artık düzenlenebilir bekleyen kayıt değildir. Kaydı kaldırmak yapılmış işi geri almaz.
 
-Gönderim doğrulanmadan kalırsa CodeNomad gönderme girişimini tamamlayıp yeni bir kontrolde oturumun boşta olduğunu ve bu kimlikteki mesajın konuşmada ya da kuyrukta bulunmadığını doğruladığında **Taslak olarak sakla** seçeneği kullanılabilir. İlk mesaj hâlâ ulaşabilir veya zaten işlenmiş olabilir; yeniden göndermeden önce iki yeri de kontrol edin.
+Gönderme girişimi bittiği hâlde gönderim doğrulanmadıysa **Taslak olarak sakla** seçeneğini seçin. CodeNomad bir kez kontrol eder: Oturum boştaysa ve OpenCode tam olarak bu kimliğe sahip mesajın bulunamadığını bildirirse taslağı yeniden gönderebilirsiniz. Oturum hâlâ çalışıyorsa, mesaj bulunduysa veya kontrol başarısız olursa CodeNomad gönderimin neden engellendiğini gösterir. Hiçbir şey otomatik olarak gönderilmez. İlk mesaj hâlâ ulaşabilir veya zaten işlenmiş olabilir; yeniden göndermeden önce konuşmayı ve mesaj kuyruğunu kontrol edin.
 
 ## /btw ile yan soru sorun {#side-question}
 
@@ -143,4 +143,4 @@ Geri alma, yazma alanındaki taslağın yerine özgün metni koyar ve önce deva
 
 Geri sayım içeren bir **Yeniden deneniyor** durumu, OpenCode'un bir sağlayıcı hatasını kendiliğinden yeniden denediği anlamına gelir; tekrar göndermek yerine bekleyin veya oturumu durdurun. Başarısız çalıştırma araçları zaten yürütmüş olabilir: yeniden denemeden önce [Dosyalar](files.md), bekleyen [istekler](permissions.md) ve OpenCode etkinliğini inceleyin. **Session'ı durdur** yürütmeyi keser, dosya veya dış hizmet değişikliklerini geri almaz.
 
-Sunucuya erişilebildiği sürece olay akışı kesilse de gönderim ve doğrulama kontrolleri devam eder. Gönderim reddedilirse taslak korunur ve hata gösterilir. CodeNomad, istemi konuşmada veya kuyrukta bulduğunda gönderimi doğrular. İstem bulunamazsa ve oturum boşta ise **Taslak olarak sakla** seçeneğini kullanabilirsiniz. Doğrulanmamış bir eğik çizgi komutu alındısını bekler. Yeniden bağlanınca hiçbir şey otomatik olarak tekrar gönderilmez.
+Olay akışı kesilse de açık konuşmada mesaj gönderebilirsiniz. Gönderim reddedilirse taslak korunur ve hata gösterilir. Gönderim doğrulanmadıysa **Taslak olarak sakla** ile kontrol edin. Doğrulanmamış bir eğik çizgi komutu alındısını bekler. Yeniden bağlanınca hiçbir şey otomatik olarak tekrar gönderilmez.

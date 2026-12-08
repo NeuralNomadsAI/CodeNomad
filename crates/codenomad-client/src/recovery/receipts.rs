@@ -243,12 +243,6 @@ pub(super) async fn prompt_encoded(
             }
         };
     }
-    if out.is_closed()
-        || wire.placement_closed()
-        || wire.auth_expired.load(std::sync::atomic::Ordering::SeqCst)
-    {
-        return PromptReceipt::Outcome(PromptOutcome::Rejected);
-    }
     let outcome = match backend.send_encoded_prompt(Some(id), body).await {
         Ok(ack) if ack.id == id => PromptOutcome::Confirmed(ack.id),
         Ok(_) => PromptOutcome::Unconfirmed,

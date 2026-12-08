@@ -129,8 +129,6 @@ pub enum WorkspaceEvent {
 #[derive(Debug)]
 pub enum Command {
     Prompt(crate::prompt::Prompt),
-    ObservePrompts(Vec<String>),
-    ForgetPrompt(String),
     Slash {
         attempt: String,
         name: String,
@@ -182,13 +180,6 @@ pub enum AgentLane {
 }
 #[derive(Debug)]
 pub enum Event {
-    PromptObserved {
-        id: String,
-    },
-    PromptIdle {
-        id: String,
-        proof: Option<crate::recovery::IdlePromptProof>,
-    },
     Connected(crate::backend::Backend),
     ProviderUsageWatch(crate::provider_usage::Watch),
     Workspace(WorkspaceEvent),

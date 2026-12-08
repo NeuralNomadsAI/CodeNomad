@@ -101,7 +101,6 @@ pub(super) fn handle_agent_hint(s: &mut State, catalog: bool) {
 }
 
 pub(super) fn handle_observed_running(s: &mut State, running: bool, version: u64) {
-    s.composer.observe_prompt_activity();
     if let Some(reader) = &mut s.reader {
         reader.observed_running(running, version, s.phase.running());
     }
@@ -275,7 +274,6 @@ pub(super) fn handle_content_failed(s: &mut State) {
         && agent.known
     {
         let running = s.reader.as_ref().and_then(chat::reader::Reader::running);
-        s.composer.observe_prompt_activity();
         s.stream_offline = false;
         s.loading_from_connected_workspace = false;
         s.phase = if running.unwrap_or(agent.running) {

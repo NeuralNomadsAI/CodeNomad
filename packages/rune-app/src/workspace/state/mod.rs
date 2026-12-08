@@ -63,7 +63,7 @@ pub(crate) use drafts::{
     has_unconfirmed, matches_saved_command, note_restored_draft_sessions_present,
     note_session_deleted, note_unconfirmed, pasted_draft_admissible, pending_prompt_ids,
     prompt_post_pending, prompt_receipts_full, reconcile_saved_shells,
-    recover_missing_session_draft, reject_unconfirmed, resume_restored_draft_checks,
+    recover_missing_session_draft, release_prompt, resume_restored_draft_checks,
     session_deleted_hook, sync_no_session_draft, unconfirmed_drafts_full,
     window_inline_usage_without_history,
 };
@@ -279,7 +279,6 @@ pub struct Ui {
     // erasing independent closed drafts that happen to have identical text.
     closed_unconfirmed_attempts: Vec<std::collections::BTreeMap<String, String>>,
     closed_pending_deleted: Vec<(ProjectScope, String)>,
-    startup_archived_probes: Vec<(ProjectScope, String)>,
     outgoing_prompts: Vec<drafts::OutgoingPrompt>,
     deleted_sessions: (
         codenomad_client::Sender<(ProjectScope, String)>,
@@ -562,7 +561,6 @@ impl Ui {
             closed_derived_from: Vec::new(),
             closed_unconfirmed_attempts: Vec::new(),
             closed_pending_deleted: Vec::new(),
-            startup_archived_probes: Vec::new(),
             outgoing_prompts: Vec::new(),
             deleted_sessions: codenomad_client::bounded(256),
             restored_draft_presence_epoch: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(
@@ -601,7 +599,7 @@ impl Drop for Ui {
     }
 }
 
-fn same_backend(a: &Workspace, b: &Workspace) -> bool {
+pub(super) fn same_backend(a: &Workspace, b: &Workspace) -> bool {
     a.backend_id == b.backend_id && (a.backend_id.is_none() || a.server_id == b.server_id)
 }
 

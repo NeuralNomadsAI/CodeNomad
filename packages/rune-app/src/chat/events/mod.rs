@@ -20,7 +20,6 @@ pub(crate) fn confirms_prompt(event: &Event, id: &str, role: &str) -> bool {
     use codenomad_client::inbox::InboxDelta;
     let matches_row = |row: &crate::Message| row.id == id && row.role == role;
     match event {
-        Event::PromptObserved { id: observed } => role == "user" && observed == id,
         Event::ShellObserved { id: observed } => role == "shell" && observed == id,
         Event::Message(row) => matches_row(row),
         Event::History(rows) => rows.iter().any(|row| matches_row(row)),
@@ -48,8 +47,7 @@ pub(super) fn defer_prompt_receipt(
     attempted: &str,
     outcome: &transport::PromptOutcome,
 ) -> bool {
-    (s.composer.pending_prompt_id() == Some(attempted)
-        || s.composer.unconfirmed_id() == Some(attempted))
+    s.composer.pending_prompt_id() == Some(attempted)
         && match outcome {
             transport::PromptOutcome::Rejected => true,
             transport::PromptOutcome::Confirmed(id) => id != attempted,
@@ -182,9 +180,6 @@ pub(crate) fn drain_outgoing_incoming_deleted(s: &mut State) -> bool {
                     composer::acknowledge(s, &attempted, outcome);
                 }
             }
-            Event::PromptObserved { id } => {
-                composer::confirm_unconfirmed_id(s, &id);
-            }
             Event::Message(m) => {
                 if m.role == "user" {
                     composer::confirm_unconfirmed_id(s, &m.id);
@@ -303,7 +298,6 @@ fn drain_chat(
         && s.phase != Phase::Failed
     {
         let running = s.reader.as_ref().and_then(chat::reader::Reader::running);
-        s.composer.observe_prompt_activity();
         s.phase = if running.unwrap_or(agent.running) {
             Phase::Streaming
         } else {
@@ -551,20 +545,6 @@ fn drain_chat(
                 content::handle_prompt_acknowledged(s, attempted, outcome);
                 Step::Applied
             }
-            Event::PromptIdle { id, proof } => {
-                if let Some(proof) = proof {
-                    s.composer.idle_prompt_proofs.insert(id, proof);
-                } else {
-                    s.composer.idle_prompt_proofs.remove(&id);
-                }
-                Step::Applied
-            }
-            Event::PromptObserved { id } => {
-                if !composer::confirm_unconfirmed_id(s, &id) && !visible {
-                    s.composer.observed_prompts.push(id);
-                }
-                Step::Applied
-            }
             Event::ShellObserved { id } => {
                 composer::observe_shell(s, &id);
                 Step::Applied
@@ -574,7 +554,6 @@ fn drain_chat(
             Event::StepUsage(id, usage) => content::handle_step_usage(s, id, usage),
             Event::Tool(id, tool) => content::handle_tool(s, id, tool, visible),
             Event::Done => {
-                s.composer.observe_prompt_activity();
                 s.phase = Phase::Ready;
                 if visible {
                     super::session_cache::remember(s);

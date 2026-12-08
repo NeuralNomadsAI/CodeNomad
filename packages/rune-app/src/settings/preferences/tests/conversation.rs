@@ -801,26 +801,12 @@ fn assert_direct_recovery(prompt_reply: Option<u16>) {
         );
         assert!(runtime.find("direct-recovery-dialog").is_none());
         assert_eq!(runtime.state.draft.text, "refused prompt");
-        let next_reader_request = || async {
-            loop {
-                let req = request(&listener).await;
-                let headers = req.headers.to_ascii_lowercase();
-                if req.first.contains("/session/session/inbox ")
-                    || req.first.contains("/session/session/message/")
-                {
-                    assert!(headers.contains("\r\ncookie: fixture=renewed\r\n"));
-                    req.reply(503, json!({})).await;
-                } else {
-                    return req;
-                }
-            }
-        };
-        let resumed_meta = next_reader_request().await;
+        let resumed_meta = request(&listener).await;
         assert_eq!(resumed_meta.first, "GET /api/meta HTTP/1.1");
         resumed_meta
             .reply(200, json!({"apiContract":1,"serverId":"fixture-profile"}))
             .await;
-        let mut resumed = next_reader_request().await;
+        let mut resumed = request(&listener).await;
         assert!(resumed.first.starts_with("GET /api/events?"));
         assert!(
             resumed
@@ -833,13 +819,13 @@ fn assert_direct_recovery(prompt_reply: Option<u16>) {
             .write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n")
             .await
             .unwrap();
-        let history = next_reader_request().await;
+        let history = request(&listener).await;
         assert_eq!(
             history.body,
             json!({"sessionID":"session","target":{"kind":"latest"}})
         );
         history.reply(200, window(&["recent"], false)).await;
-        let status = next_reader_request().await;
+        let status = request(&listener).await;
         assert_eq!(
             status.first,
             "GET /workspaces/project/instance/api/session/session HTTP/1.1"

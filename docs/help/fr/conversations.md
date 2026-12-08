@@ -103,7 +103,7 @@ Le mode shell exécute une demande shell native de session, et ne demande pas au
 
 Au repos, un envoi ordinaire utilise le chemin immédiat normal quel que soit ce réglage, et l’alternative de **Plus d'actions** n’est pas disponible. La modification restaure un prompt en attente et ses pièces jointes retirables dans la zone de saisie ; **Annuler la modification** quitte ce mode. Un prompt déjà consommé par OpenCode n’est plus une entrée en attente modifiable. Retirer une entrée n’annule pas le travail déjà effectué.
 
-Si un envoi reste non confirmé, **Garder en brouillon** devient disponible lorsque CodeNomad a terminé la tentative d’envoi et qu’une nouvelle vérification confirme que la session est inactive et qu’aucun message ne porte cet identifiant dans la conversation ou la file. Le message d’origine peut encore arriver ou avoir déjà été traité ; vérifiez ces deux endroits avant de le renvoyer.
+Si l’envoi reste non confirmé après la tentative, choisissez **Garder en brouillon**. CodeNomad effectue une vérification : si la session est inactive et qu’OpenCode indique que le message portant cet identifiant exact est introuvable, vous pouvez renvoyer le brouillon. Si la session est toujours active, que le message est retrouvé ou que la vérification échoue, CodeNomad indique pourquoi l’envoi reste bloqué. Rien n’est envoyé automatiquement. Le message d’origine peut encore arriver ou avoir déjà été traité ; vérifiez la conversation et la file de messages avant de le renvoyer.
 
 ## Poser une question annexe avec /btw {#side-question}
 
@@ -143,4 +143,4 @@ La bifurcation copie le contexte de conversation jusqu’au point sélectionné 
 
 Un statut **Nouvelle tentative** avec un compte à rebours signifie qu’OpenCode réessaie de lui-même après une erreur du fournisseur ; attendez ou arrêtez la session plutôt que d’envoyer à nouveau. Une exécution échouée peut déjà avoir exécuté des outils : vérifiez [Fichiers](files.md), les [demandes](permissions.md) en attente et l’activité native avant de réessayer. **Arrêter la session** interrompt l’exécution, sans annuler les changements aux fichiers ou aux services externes.
 
-Tant que le serveur est joignable, les envois et les vérifications continuent si le flux d’événements se coupe. Un envoi refusé conserve le brouillon et affiche une erreur. CodeNomad confirme un message lorsqu’il le retrouve dans la conversation ou la file de prompts. Si le message est introuvable et la session inactive, vous pouvez choisir **Garder en brouillon**. Une commande slash non confirmée attend son accusé. La reconnexion ne renvoie rien automatiquement.
+La coupure du flux d’événements laisse l’envoi disponible dans la conversation ouverte. Un envoi refusé conserve le brouillon et affiche une erreur. Si un message reste non confirmé, vérifiez-le avec **Garder en brouillon**. Une commande slash non confirmée attend son accusé de réception. La reconnexion ne renvoie rien automatiquement.
