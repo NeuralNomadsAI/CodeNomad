@@ -579,16 +579,63 @@ pub(crate) async fn panel_method(
 ) -> Result<Value, ()> {
     let (directory, _) = panel_target(app, workspace, endpoint, session_id, timeout).await?;
     let mut payload = input.clone();
+    let mut root_permissions = None;
     if method == "imagesConversation" && matches!(payload.get("mode").and_then(Value::as_str), Some("open" | "new")) {
-        let root_permissions =
+        root_permissions =
             crate::sessions::permission_mode::new_root(app, endpoint, &directory, true).await.map_err(|_| ())?;
-        if let Some(block) = root_permissions
+        if let Some(block) = &root_permissions
             && let Some(obj) = payload.as_object_mut()
         {
-            obj.insert("permissions".into(), block);
+            obj.insert("permissions".into(), block.clone());
         }
     }
-    panel_output(send_panel_rpc(app, endpoint, &directory, method, &payload, timeout).await?, limit).await
+    let output = panel_output(send_panel_rpc(app, endpoint, &directory, method, &payload, timeout).await?, limit).await?;
+    if let Some(block) = root_permissions
+        && output["created"] == true
+    {
+        let created_id = output["sessionID"].as_str().filter(|id| opencode::valid_id(id)).ok_or(())?;
+        let project = panel_location_project(app, endpoint, &directory, timeout).await?;
+        crate::sessions::permission_mode::confirm_root(
+            app,
+            endpoint,
+            &directory,
+            &project,
+            created_id,
+            &block,
+            false,
+            || super::permission_mode::workspace_current(app, workspace),
+        )
+        .await
+        .map_err(|_| ())?;
+    }
+    Ok(output)
+}
+
+async fn panel_location_project(
+    app: &App,
+    endpoint: &Endpoint,
+    directory: &str,
+    timeout: Duration,
+) -> Result<String, ()> {
+    let url = endpoint.url.join("/api/location").map_err(|_| ())?;
+    let response = app
+        .native
+        .client
+        .get(url)
+        .basic_auth("opencode", Some(&endpoint.password))
+        .query(&[("location[directory]", directory)])
+        .timeout(timeout)
+        .send()
+        .await
+        .map_err(|_| ())?;
+    if response.status() != Status::OK || !is_json_content_type(response.headers()) {
+        return Err(());
+    }
+    let body: Value = serde_json::from_slice(&opencode::read_bytes(response, 128 * 1024).await?).map_err(|_| ())?;
+    if body["directory"].as_str() != Some(directory) {
+        return Err(());
+    }
+    body["project"]["id"].as_str().filter(|s| !s.is_empty()).map(str::to_owned).ok_or(())
 }
 
 /// A cold Location can lack the RPC registration on the first, ordinary dispatch.

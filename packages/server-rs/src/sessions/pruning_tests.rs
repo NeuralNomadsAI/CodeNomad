@@ -60,6 +60,8 @@ struct NativeMock {
     session_metadata: Value,
     session_model: Value,
     session_title: String,
+    session_permissions: Value,
+    session_created: u64,
     last_session_path: Option<String>,
     /// When set, switches `session_dir` on the N-th `GET /api/session/:id` call (1-based).
     move_on_get: Option<(usize, String)>,
@@ -93,6 +95,8 @@ impl NativeMock {
             session_metadata: json!({}),
             session_model: json!({ "providerID": "openai", "id": "gpt" }),
             session_title: "Ordinary".into(),
+            session_permissions: json!([]),
+            session_created: 1_720_000_000_000,
             last_session_path: None,
             move_on_get: None,
             on_session_get: None,
@@ -136,6 +140,9 @@ async fn fake_native(State(mock): State<Arc<Mutex<NativeMock>>>, req: Request) -
         .and_then(|u| u.query_pairs().find(|(k, _)| k == "location[directory]").map(|(_, v)| v.into_owned()))
         .unwrap_or_default();
 
+    if method == Method::GET && path == "/api/config" {
+        return Json(json!([])).into_response();
+    }
     if method == Method::GET && path == "/api/location" {
         let root = mock.lock().unwrap().workspace_root.clone();
         let dir = if dir_param.is_empty() { root.clone() } else { dir_param };
@@ -204,7 +211,11 @@ async fn fake_native(State(mock): State<Arc<Mutex<NativeMock>>>, req: Request) -
                 "data": {
                     "id": sid,
                     "projectID": "prj_1",
+                    "parentID": Value::Null,
+                    "fork": Value::Null,
+                    "time": { "created": g.session_created },
                     "location": loc,
+                    "permissions": g.session_permissions,
                     "metadata": g.session_metadata,
                     "model": g.session_model,
                     "title": g.session_title,
@@ -225,6 +236,12 @@ async fn fake_native(State(mock): State<Arc<Mutex<NativeMock>>>, req: Request) -
                 && g.cold_images_acks.as_ref().is_some_and(|acks| {
                     acks.load(Relaxed) == 0 || g.last_plugin_directory.as_deref() != Some(dir_param.as_str())
                 });
+            if rpc_method == "imagesConversation"
+                && g.rpc_output.as_ref().is_some_and(|o| o["created"] == true)
+                && parsed["input"]["permissions"].is_array()
+            {
+                g.session_permissions = parsed["input"]["permissions"].clone();
+            }
             g.calls.push(RpcCall {
                 method: rpc_method.to_owned(),
                 directory: dir_param,
@@ -1615,4 +1632,80 @@ async fn remote_control_origin_csrf_method_and_local_auth_guards() {
     assert_eq!(r.status(), Status::UNAUTHORIZED);
 
     remote_task.abort();
+}
+
+#[tokio::test]
+async fn images_conversation_open_and_new_confirm_supervised_root_ownership() {
+    let h = Harness::new(true).await;
+    fs::write(
+        &h.app.settings.location.config,
+        "ui:\n  settings:\n    newConversationPermissions: supervised\n",
+    )
+    .unwrap();
+    let ws = h.app.workspace(&h.workspace_id).unwrap();
+    let ep = h.app.native.endpoint().unwrap();
+
+    // 1. Creating a new Images conversation under Supervised default records private ownership
+    //    so GET /permission-mode reports Supervised instead of Autonomous.
+    h.mock.lock().unwrap().rpc_output =
+        Some(json!({ "status": "found", "sessionID": "ses_design_new", "created": true }));
+    let created = super::panel_method(
+        &h.app,
+        &ws,
+        &ep,
+        None,
+        "imagesConversation",
+        &json!({ "mode": "new", "title": "Design" }),
+        64 * 1024,
+        Duration::from_secs(5),
+    )
+    .await
+    .unwrap();
+    assert_eq!(created["created"], true);
+    assert_eq!(created["sessionID"], "ses_design_new");
+    {
+        let g = h.mock.lock().unwrap();
+        assert_eq!(g.calls.len(), 1);
+        assert!(g.calls[0].input["permissions"].is_array());
+    }
+    let blocks = h.app.settings.private_state_owner("sessionPermissionBlocks").unwrap();
+    assert_eq!(blocks.len(), 1, "created Supervised Images root must record ownership");
+    let (_, stored) = blocks.iter().next().unwrap();
+    assert_eq!(stored["target"]["id"], "ses_design_new");
+
+    let mode_res = h
+        .client
+        .get(h.url("/sessions/ses_design_new/permission-mode"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(mode_res.status(), Status::OK);
+    assert_eq!(mode_res.json::<Value>().await.unwrap(), json!({ "mode": "supervised" }));
+
+    // 2. Reopening an existing Images conversation (created: false) does not call confirm_root
+    //    or fail when the existing session has Autonomous permissions.
+    {
+        let mut g = h.mock.lock().unwrap();
+        g.session_permissions = json!([]);
+        g.rpc_output = Some(json!({ "status": "found", "sessionID": "ses_design_existing", "created": false }));
+    }
+    let opened = super::panel_method(
+        &h.app,
+        &ws,
+        &ep,
+        None,
+        "imagesConversation",
+        &json!({ "mode": "open", "title": "Design" }),
+        64 * 1024,
+        Duration::from_secs(5),
+    )
+    .await
+    .unwrap();
+    assert_eq!(opened["created"], false);
+    assert_eq!(opened["sessionID"], "ses_design_existing");
+    assert_eq!(
+        h.app.settings.private_state_owner("sessionPermissionBlocks").unwrap().len(),
+        1,
+        "reopening an existing conversation must not add a new ownership record"
+    );
 }
