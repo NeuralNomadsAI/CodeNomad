@@ -153,9 +153,12 @@ decisions and manages only its own rule block.
 including on a child. A mode change writes only that root. The buttons and
 folded icon share the confirmed value. The panel reads on visible demand,
 native `session.permissions` and reconnect, and coalesces invalidations.
-Writes retain the last confirmed value while
-settling and use authoritative readback. A failed read or disconnect revokes
-edit authority until recovery (`packages/rune-app/src/shell/status_permissions.rs`).
+Writes retain the last confirmed value while settling and use authoritative
+readback. A failed read or disconnect revokes edit authority until recovery.
+**Retry** schedules a permission-mode GET. If readback fails after an
+unconfirmed write, ordinary sends remain blocked while it is unsettled
+(`packages/rune-app/src/shell/status_permissions.rs`,
+`packages/rune-app/src/composer/actions/send.rs`).
 
 Supervised appends `ask` for `edit *` and `shell *`, then projects matching
 configuration rules in native order, followed by the session's own matching

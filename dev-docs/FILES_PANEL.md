@@ -105,6 +105,12 @@ Source selections and scroll positions have a separate five-entry in-memory cach
 `packages/rune-app/src/files/document/store.rs`,
 `packages/rune-app/src/workspace/persistence.rs`).
 
+On native window close, Rune opens a recovery window with copyable text for
+dirty file drafts it cannot retain. If a file-draft checkpoint fails with
+no draft text to copy, the window still opens to report the save error
+(`packages/rune-app/src/workspace/persistence.rs`,
+`packages/rune-app/src/files/document/recovery.rs`).
+
 ### Hide whitespace-only changes
 
 The Advanced setting `hideDiffWhitespaceChanges` is on by default and

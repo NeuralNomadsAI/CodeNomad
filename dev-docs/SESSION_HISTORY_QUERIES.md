@@ -132,7 +132,7 @@ shows one bounded list with best-result progress and compact cap/exclusion notes
 **Search further back** replaces it with the next older window's best 40 results.
 Each location examines at most 16,384 more owned messages, retaining the first
 request's newest rowid horizon. Windows have independent IDF weights and rank;
-the UI displays only the current window rather than comparing scores across windows.
+the UI displays only the current window.
 The note names the most recent examined count on the first window and examined
 message ordinals on later windows. Across locations these ordinals count the sum
 of owned messages examined so far, with newest-first traversal within each location.

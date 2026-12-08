@@ -117,10 +117,14 @@ restart, reconciling pending copies across matching open and stashed tabs
 returns undelivered bundles, and a delivered bundle follows the receiving
 occurrence.
 
-An unconfirmed send preserves its draft and blocks another send in that
-conversation, including after reopening. Never replay an unconfirmed attempt.
-A matching confirmation clears only the draft that still matches the
-attempt (`packages/rune-app/src/composer/actions/send.rs`,
+An unconfirmed prompt blocks further ordinary sends in that conversation,
+including after reopening. Unconfirmed slash and shell receipts block
+matching commands in the same conversation. Rune restores the attempted
+draft only when the composer can accept it without displacing newer edits.
+Never replay an unconfirmed attempt. A matching confirmation clears only
+the draft that still matches the attempt
+(`packages/rune-app/src/composer/command_receipts.rs`,
+`packages/rune-app/src/composer/actions/reconcile.rs`,
 `packages/rune-app/src/workspace/state/drafts/receipts.rs`).
 
 Clearing a draft derived from a restored copy retires matching copies and

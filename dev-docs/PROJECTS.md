@@ -21,8 +21,7 @@ occurrence, then read the saved conversation and its fallback ancestry.
 `packages/rune-app/src/workspace/opening.rs` tracks pending creation by
 request ID and revokes an obsolete opening against the original backend.
 An unattached record is released; transferred ownership goes to the tab.
-Uncertain creation is kept for reconciliation through its original request
-rather than repeated.
+Uncertain creation is reconciled through its original request.
 
 ### Browse and recent tabs
 
@@ -66,7 +65,11 @@ A typed destination is passed to the backend (`packages/rune-app/src/launcher/cl
   (`packages/rune-app/src/workspace/state/tabs.rs`,
   `packages/rune-app/src/shell/tab_rename/mod.rs`).
 - Ordinary close detaches the tab and asks its backend to release the logical
-  workspace. On native exit, cleanup of unattached openings can proceed
+  workspace. Rune keeps the tab open if it has dirty file drafts, pending or
+  uncertain file operations, oversized unsaved drafts, or insufficient room
+  to retain its unconfirmed prompt holds
+  (`packages/rune-app/src/workspace/state/tabs.rs`).
+- On native exit, cleanup of unattached openings can proceed
   independently. Rune releases attached records only if the snapshot and
   file-draft flushes succeed and no oversized unsaved drafts remain.
   Release has a separate one-second budget. Native sessions continue after a
