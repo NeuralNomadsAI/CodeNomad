@@ -142,8 +142,9 @@ for the receiving RPC's lifetime using the private
 `@opencode/example/LocationServiceMap.contextEffect(ref)` contract. The reader
 matches directory, workspace ID, project ID and canonical project identity.
 It finds the entry by directory and workspace ID in an open `rcMap.state`
-and checks that the same entry stays loaded. `Session` and `Database` stay in
-the receiving graph.
+and checks that the same entry stays loaded. An unavailable source graph
+service, mismatched placement, or missing or replaced entry blocks the proof.
+`Session` and `Database` stay in the receiving graph.
 
 [`native-passage-observation.ts`](../packages/opencode-plugins/src/opencode/missions/native-passage-observation.ts)
 qualifies `Session.active`, family ancestry and native requests alongside

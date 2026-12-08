@@ -654,7 +654,12 @@ and purge ordering intact so reads never mix pre- and post-purge pages.
 ### Explicit execution controls
 
 [`run.rs`](../packages/server-rs/src/missions/run.rs) admits public
-create/update/delete/control/recover operations. Play/Resume uses native Start.
+create/update/delete/control/recover operations.
+`POST /api/workspaces/{id}/missions/{mission}/control` takes `requestId`,
+`expectedRevision` and `action` (`start`, `pause` or `stop`). The optional
+`graceful` field accepts only `true` and only for `pause`; omit it for immediate
+Pause. The agent tool uses `requestID`, maps `play` and `resume` to Start,
+and uses `pause` for graceful Pause and `interrupt` for immediate Pause.
 The plugin accepts a new Pause from `running` or `prepared`. From `paused`,
 it accepts only an immediate Pause following a recorded graceful Pause.
 The control layer requires running state for new task declarations, dispatch,
@@ -718,9 +723,15 @@ pending; retrying the original lifecycle request acts only on targets still
 missing a receipt. Rune shows **Some sub-agents may still be running.** for
 partial descendant coverage when no higher-priority lifecycle status applies.
 
-Targeted recovery (`POST .../{mission}/recover`) nudges the coordinator or asks
-one admitted actor for its missing report. For an active Mission, Rune offers
-coordinator recovery only with `IdleWithoutReport` and no observed work.
+`POST /api/workspaces/{id}/missions/{mission}/recover` takes
+`{ expectedRevision, target: "coordinator" | "report", taskKey? }` to nudge the
+coordinator or ask an admitted actor for its missing report. The agent tool uses
+`requestID` with `recover-coordinator` or `recover-report`. For an active
+Mission, Rune offers coordinator recovery only with `IdleWithoutReport` and
+no observed work.
+A pending specialist-report notification suppresses the coordinator's
+final-report obligation in activity evidence, so an otherwise idle
+coordinator does not qualify for **Recover coordinator**.
 For a failed Mission, Rune can also offer it with unknown or absent activity.
 Ordinary recovery requires a running Mission at the exact revision with no
 pending lifecycle control. Failed-coordinator
@@ -793,7 +804,9 @@ conversation and the ordinary composer for other steering.
 The [fixed prompt](../crates/codenomad-client/src/missions/briefing.rs) asks for
 an assessment of existing evidence across all requested workstreams. It directs
 the coordinator to avoid new tests, launching or replaying tasks, and changes
-to the plan or priorities.
+to the plan or priorities. If `mission.briefing` is unavailable, the prompt
+tells the coordinator to explain the limitation in the conversation without
+creating a substitute task or claiming that the Missions panel was updated.
 
 [`briefing.ts`](../packages/opencode-plugins/src/missions/briefing.ts) binds the
 coordinator's narrative to an assessed revision and exact live task sources.
