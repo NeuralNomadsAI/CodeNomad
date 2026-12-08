@@ -2073,6 +2073,7 @@
   "remoteControl.devices.revoke": "Widerrufen",
   "remoteControl.devices.title": "Gekoppelte Geräte",
   "remoteControl.devices.tunnel": "Fernsteuerung",
+  "remoteControl.devices.viaInvitation": "über Einladung {name}",
   "remoteControl.direct.newLink": "HTTPS-Kopplungslink erstellen",
   "remoteControl.direct.origin": "HTTPS-Adresse",
   "remoteControl.direct.title": "Direkte HTTPS-Kopplung",

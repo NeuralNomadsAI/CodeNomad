@@ -1,6 +1,6 @@
-/** Optional memory preparation, publication and cleanup share one admission budget. */
+/** Optional memory preparation, publication and cleanup share one admission budget. Returns whether it expired. */
 export async function withMemoryContextBudget(update: (signal: AbortSignal) => Promise<void>,
-  disconnected?: AbortSignal, checkpoint?: () => void): Promise<void> {
+  disconnected?: AbortSignal, checkpoint?: () => void): Promise<boolean> {
   const deadline = new AbortController()
   const signal = disconnected ? AbortSignal.any([disconnected, deadline.signal]) : deadline.signal
   const current = () => { disconnected?.throwIfAborted(); checkpoint?.() }
@@ -22,4 +22,5 @@ export async function withMemoryContextBudget(update: (signal: AbortSignal) => P
     // An advisory timeout never overrides a mandatory caller/connection fence.
     current()
   }
+  return deadline.signal.aborted
 }

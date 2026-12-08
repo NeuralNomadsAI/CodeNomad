@@ -73,6 +73,9 @@ HTTPS מעדיף את יציאה **9898** ו־HTTP את **9899**. ללא דרי�
 | `--generate-token` | `CODENOMAD_GENERATE_TOKEN` | `false`; מדפיס אסימון אתחול מקומי לשימוש יחיד, ל־60 שניות. |
 | `--remote-control` | `CLI_REMOTE_CONTROL` | `false`; מפעיל שליטה מרחוק ללא צורך בסיסמה. מציג קישור צימוד חד־פעמי וקוד QR כאשר הפלט הסטנדרטי מחובר למסוף. |
 | `pair [--config <path>]` | `CLI_CONFIG` | מציג קישור צימוד חדש לשליטה מרחוק וקוד QR. הריצו את הפקודה במסוף במארח שבו השרת פועל, באותו חשבון משתמש ועם אותה תצורה כמו `serve`. |
+| `pair --invite --name <label> [--days N]` | `CLI_CONFIG` | מציג במסוף קישור להזמנה חד־פעמית וקוד QR. ברירת מחדל: 7 ימים; טווח: 1–30. |
+| `pair --invites` | `CLI_CONFIG` | מציג את שמות ההזמנות, תאריכי היצירה והתפוגה, מצב השימוש והשימוש האחרון. |
+| `pair --revoke-invite <name> [--with-devices]` | `CLI_CONFIG` | מבטל הזמנה. הוסיפו `--with-devices` כדי לבטל גם את הגישה של המכשיר שצומד באמצעותה. |
 | `--dangerously-skip-auth` | `CODENOMAD_SKIP_AUTH` | `false`; משבית אימות במאזין הישיר. מסוכן: ראו [אבטחה](security.md). שליטה מרחוק עדיין דורשת צימוד מכשיר. |
 | `--ui-dir <path>` | `CLI_UI_DIR` | `public/` לצד קובץ ההרצה (או `Contents/Resources/public` בחבילת `.app` ב־macOS); דריסה מפורשת מגישה את חבילת הממשק הזו ב־WebAssembly. |
 | `--ui-dev-server <url>` | `CLI_UI_DEV_SERVER` | לא מוגדר; מתווך ממשק דרך מאזין ה־HTTP המקומי. לפיתוח, השתמשו ב־`--https=false --http=true`; מאזין HTTPS אינו מתווך את ממשק הפיתוח. |
