@@ -69,6 +69,8 @@ Preview reads are bounded; large/unsupported content may be unavailable rather t
 2. Use **Stage file** / **Unstage file**, select several rows for the corresponding selected-files action, or drag rows between the sections.
 3. Enter a message at the top of **Staged Changes**, then choose **Commit**.
 
+Use **Replace** to amend the commit and branch shown next to it. **Replace** skips Git commit hooks and is unavailable on a detached HEAD. If HEAD changes, CodeNomad refreshes the checkout and keeps your commit-message draft. Review the refreshed target before choosing **Replace** again.
+
 If staged changes lie outside the opened folder, **Commit** is refused. Open the checkout root to review and commit them.
 
 Collapsed section headers remain drop targets. Collapsing sections or changing modes preserves their state and the commit-message draft. A long section shows its first 200 files, then a line such as **480 files not shown** with **Show 200 more** to reveal the next ones in place; section counts remain full totals, and the current, previewed and selected files stay shown. Shift-click ranges cover shown rows only, so a bulk action never includes a file you cannot see. Staging/unstaging changes the index in the browsed worktree; committing records staged content only. Unstaging does not discard the worktree edit.
