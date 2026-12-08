@@ -73,7 +73,7 @@ Bayraklar karşılık gelen ortam değişkenlerini geçersiz kılar. Değer alan
 | `--generate-token` | `CODENOMAD_GENERATE_TOKEN` | `false`; tek kullanımlık, 60 saniyelik bir yerel önyükleme belirteci yazdırın. |
 | `--remote-control` | `CLI_REMOTE_CONTROL` | `false`; parola gerektirmeden Uzaktan Kontrolü başlatır. Standart çıkış bir terminale bağlıysa tek kullanımlık bir eşleştirme bağlantısı ve QR kodu yazdırır. |
 | `pair [--config <path>]` | `CLI_CONFIG` | Uzaktan Kontrol için yeni bir eşleştirme bağlantısı ve QR kodu yazdırır. Komutu sunucunun çalıştığı ana bilgisayarda, bir terminalde, `serve` ile aynı kullanıcı hesabıyla ve aynı yapılandırmayla çalıştırın. |
-| `--dangerously-skip-auth` | `CODENOMAD_SKIP_AUTH` | `false`; doğrudan dinleyici kimlik doğrulamasını devre dışı bırakır. Tehlikeli: bkz. [Güvenlik](security.md). Uzaktan Kontrol hâlâ cihaz eşleştirmeyi gerektirir. |
+| `--dangerously-skip-auth` | `CODENOMAD_SKIP_AUTH` | `false`; Yerel dinleyicide parola doğrulamasını devre dışı bırakır. HTTPS dinleyicisi ve Uzaktan Kontrol hâlâ cihaz eşleştirmeyi gerektirir. |
 | `--ui-dir <path>` | `CLI_UI_DIR` | İkili dosyanın yanındaki `public/` (veya macOS `.app` paketinde `Contents/Resources/public`); açık bir geçersiz kılma o WebAssembly arayüz paketini sunar. |
 | `--ui-dev-server <url>` | `CLI_UI_DEV_SERVER` | Ayarlanmadı; arayüzü yerel HTTP dinleyicisi üzerinden proxy'ler. Geliştirme için `--https=false --http=true` kullanın; HTTPS dinleyicisi geliştirici arayüzünü proxy'lemez. |
 | `--ui-no-update`, `--ui-auto-update <enabled>`, `--ui-manifest-url <url>` | `CLI_UI_NO_UPDATE`, `CLI_UI_AUTO_UPDATE`, `CLI_UI_MANIFEST_URL` | CLI uyumluluğu için kabul edilir; `codenomad-rs` yerleşik veya `--ui-dir` ile belirtilen arayüzü doğrudan sunar. |
@@ -88,6 +88,7 @@ Bayraklar karşılık gelen ortam değişkenlerini geçersiz kılar. Değer alan
 | `CODENOMAD_REMOTE_CONTROL_API` | Ayarlanmadı: barındırılan OpenTunnel API. Kendi barındırdığınız bir aktarım dağıtımı için bir `http`/`https` kaynağı ayarlayın. |
 | `CODENOMAD_REMOTE_CONTROL` | Ayarlanmamış: kullanıcılar Uzaktan Kontrol'ü başlatabilir. `disabled`: bir yönetici tarafından kapatıldı ([ilke](remote-control.md#administrator-policy)); ayarlanmamış veya boş: ilke yok, başka herhangi bir değer (boşluklar dahil) başlatmayı engeller. |
 | `CODENOMAD_LOCKED_HOST` | Ayarlanmamış veya boş: `--host` geçerlidir; yalnızca boşluk başlatmayı engeller. Bir IP adresi: sunucu `--host`, `CLI_HOST` veya dinleme anahtarından bağımsız olarak orada dinler ([ilke](remote-access.md#administrator-policy)). |
+| `CODENOMAD_ALLOWED_ORIGINS` | Virgülle ayrılmış tam HTTP(S) origin’leri; geçersiz girdiler sunucunun başlamasını engeller. HTTPS girdileri doğrudan HTTPS ana bilgisayarları ve eşleştirmeye uygun origin’ler ekler. HTTP girdileri Rust sunucusuna erişim vermez. Bkz. [İzin verilen kaynaklar](remote-access.md#upgrading). |
 | `CODENOMAD_SESSION_IDLE_SECONDS`, `CODENOMAD_SESSION_ABSOLUTE_SECONDS` | Doğrudan oturumun süresi dolması için saniye cinsinden pozitif tam sayılar (varsayılanlar: `86400` boşta, `604800` mutlak). |
 | `NODE_EXTRA_CA_CERTS` | SideCar giden HTTPS doğrulaması için yüklenen ve eksik bir OpenCode daemon'ı başlatılırken iletilen isteğe bağlı ek PEM CA dosyası. Çalışan bir daemon'ı değiştirmez. |
 

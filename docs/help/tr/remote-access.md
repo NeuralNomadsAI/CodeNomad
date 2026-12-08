@@ -1,6 +1,6 @@
 # Doğrudan uzaktan erişim
 
-Doğrudan erişim, sunucu şifresini kullanarak CodeNomad'in HTTP/HTTPS dinleyicilerine bağlanır. [Uzaktan Kontrol](remote-control.md)'den farklıdır: eşleştirme için LAN bağlantısı veya gelen bağlantı noktası gerekmez ve her iki yol da sessizce diğerine geri dönmez.
+CodeNomad, loopback üzerindeki HTTP bağlantılarının kimliğini sunucu parolasıyla doğrular. Doğrudan HTTPS ile uzaktan erişmek için cihazı o adreste eşleştirin. [Uzaktan Kontrol](remote-control.md), gelen bağlantı noktası açmadan cihazları tünel üzerinden eşleştirir.
 
 ## Bir erişim yolu seçin {#access-paths}
 
@@ -9,7 +9,7 @@ Doğrudan erişim, sunucu şifresini kullanarak CodeNomad'in HTTP/HTTPS dinleyic
 | Aynı makine tarayıcısı | Geridöngü bağlamayı koruyun; yazdırılan yerel URL'yi kullanın. |
 | LAN veya VPN | Erişilebilir bir arayüz bağlayın, güvenlik duvarını amaçlanan istemcilerle sınırlandırın ve güvenilir HTTPS'yi kullanın. VPN, CodeNomad dinleyicisini sizin için yapılandırmaz. |
 | SSH yönlendirme | Arka uç geridöngüsünü bağlı tutun; gerçek yazdırılan bağlantı noktasını iletin. Tünel aktarımı korur ancak CodeNomad kimlik doğrulamasının yerini almaz. |
-| Ters proxy | Arka ucu özel/geri döngü arayüzünde tutun; güvenilir TLS'yi proxy'de sonlandırın, yukarı akış atlama noktasını koruyun ve uzun ömürlü SSE'yi ve doğrudan erişim araçlarınızın ihtiyaç duyduğu tüm WebSockets'yi destekleyin. |
+| Ters proxy | Güvenilir TLS’yi proxy’de sonlandırın ve orijinal `Host` değerini koruyarak arka uca HTTPS üzerinden iletin. Bkz. [İzin verilen kaynaklar](#upgrading). |
 | Uzaktan Kontrol | Cihazı ana bilgisayardan eşleştirin; Daha dar yüzeyi ve kullanım ömrü için [Uzaktan Kontrol](remote-control.md)'ye bakın. |
 
 Bağlama, güvenlik duvarı kuralları, bağlantı noktası yönlendirme, DNS veya VPN oluşturmaz. Kimliği doğrulanmamış bir HTTP dinleyicisini İnternette yayınlamayın. Çalışma alanı kökü bir güvenlik korumalı alanı değildir; sunucuyu açığa çıkarmadan önce [Güvenlik](security.md) bölümünü okuyun.
@@ -19,7 +19,7 @@ Bağlama, güvenlik duvarı kuralları, bağlantı noktası yönlendirme, DNS ve
 1. Ana bilgisayarda **Ayarlar → Uzak Erişim** öğesini açın ve **Doğrudan erişim (yerel ağ, gelişmiş)** öğesini genişletin.
 2. **Sunucu şifresi** altında **Şifre belirle** veya **Şifreyi değiştir** eylemini seçin; **Yeni şifre** ve **Şifreyi onayla** alanlarını doldurup **Şifreyi kaydet** eylemini seçin. Çalışma zamanından sağlanan parola burada değiştirilemez; bkz. [Güvenlik](security.md).
 3. **Dinleme modu** altında **Diğer IP'lerden bağlantılara izin ver** öğesini açın, **Onayla**'yı seçin, ardından o profilin tüm pencerelerini kapatıp CodeNomad'i yeniden açın.
-4. Yeniden açtıktan sonra **Yenile** öğesini kullanın ve **Erişilebilir adresler** öğesini kontrol edin. Ulaşılabilir HTTPS adresini diğer cihazda açıp (veya ana bilgisayarda **QR göster** öğesini seçip tarayarak) oturum açın ya da tünel kapalı olsa bile doğrudan HTTPS üzerinden eşleştirmek için **Uzaktan Kontrol** bölümünde **HTTPS eşleştirme bağlantısı oluştur**'u seçin (`CODENOMAD_REMOTE_CONTROL=disabled` eşleştirmeyi devre dışı bırakır).
+4. Yeniden açtıktan sonra **Yenile** öğesini kullanın ve **Erişilebilir adresler** öğesini kontrol edin. **Uzaktan Kontrol** bölümünde HTTPS adresini seçip **HTTPS eşleştirme bağlantısı oluştur**’u seçin. Bağlantıyı diğer cihazda açın. Tünel kapalı kalabilir (`CODENOMAD_REMOTE_CONTROL=disabled` eşleştirmeyi devre dışı bırakır).
 
 Bu, tek projeyi veya Uzaktan Kontrolü değil, ana bilgisayarın doğrudan dinleme modunu değiştirir. Sunucu localhost dışını dinlerken bölüm kendiliğinden açılır. Otomatik yeniden başlatma yoksa CodeNomad'i elle yeniden başlatın; bağımsız kurulumlarda başlangıç `--host` ayarı tutarlı olmalıdır. Dış erişimi kaldırmak için anahtarı kapatıp yeniden başlatın veya CLI'yi loopback bağlamasıyla başlatın. Bu, eşleştirilmiş Uzaktan Kontrol cihazlarını iptal etmez.
 
@@ -30,7 +30,7 @@ Bu, tek projeyi veya Uzaktan Kontrolü değil, ana bilgisayarın doğrudan dinle
 | Başlatma/mod | HTTP şuraya bağlanır: | HTTPS bağlanır |
 | --- | --- | --- |
 | Bağımsız, yalnızca HTTPS (varsayılan) | Yalnızca özel geri döngü dinleyicisi | `--host` |
-| Bağımsız, yalnızca HTTP | **`--host`**, LAN/joker karakter adresi dahil | Etkin değil |
+| Bağımsız, yalnızca HTTP | `127.0.0.1` (`--host 127.0.0.1`) | Etkin değil |
 | Bağımsız, her iki dinleyici | `127.0.0.1`, `--host`'den bağımsız olarak | `--host` |
 | Yerel masaüstü arka ucu | HTTP dinleyicisi, ana bilgisayar dahili dinleyicisi de dahil olmak üzere `127.0.0.1`'de kalır | HTTPS etkinleştirildiğinde `--host` |
 
@@ -42,7 +42,7 @@ Bağımsız bir HTTPS dağıtımı için, [önyükleme prosedürü](security.md)
 codenomad-rs serve --host 0.0.0.0 --https=true --http=false
 ```
 
-Yalnızca geri döngü HTTP için, örneğin yerel güvenilir bir proxy'nin arkasında:
+HTTPS dinleyicisi olmadan yerel HTTP kullanmak için:
 
 ```sh
 codenomad-rs serve --host 127.0.0.1 --https=false --http=true
@@ -56,13 +56,19 @@ Bir yönetici dinleme adresini sabitleyebilir: `CODENOMAD_LOCKED_HOST` değişke
 
 ## İzin verilen kaynaklar {#upgrading}
 
-Ana bilgisayar adı takma adı, ters proxy veya ayrı barındırılan arayüz için arka uçta `CODENOMAD_ALLOWED_ORIGINS` değerini arayüzün güvenilir origin adreslerine (şema, ana bilgisayar adı ve port) ayarlayın. Yerel LAN istemcileri, değişiklik isteklerinde izin verilen bir `Origin` başlığı göndermelidir. HTTPS origin adresleri, ana bilgisayarın cihazları tünel olmadan eşleştirmesine de olanak tanır; bkz. [Doğrudan HTTPS ile eşleştirin](remote-control.md#direct-https).
+DNS takma adı veya ters proxy için `CODENOMAD_ALLOWED_ORIGINS` değerini virgülle ayrılmış tam HTTPS origin’leriyle (şema, ana bilgisayar adı ve varsayılan değilse port) ayarlayın; örneğin `https://code.example.test,https://vpn.example.test:8443`. Yol, kimlik bilgisi ve joker karakter eklemeyin. HTTPS dinleyicisi, kendi adreslerinin yanı sıra bu ana bilgisayarları da kabul eder. Cihazları kullanacakları adreste eşleştirin; bkz. [Doğrudan HTTPS ile eşleştirin](remote-control.md#direct-https).
 
-Arayüz ayrı barındırılıyorsa, sunucuyu güncellemeden önce arayüzü dağıtın ve açık sekme ve pencereleri yeniden yükleyin. Arayüzü sunucu sunuyorsa, bunları güncellemeden sonra yeniden yükleyin.
+Örneğin `https://internal.vpn.example.com` için arka ucu başlatın:
 
-Ana bilgisayara özel işlemler için loopback bağlantısı kullanın: SideCar içeriği (`/sidecars/`) ve WebSocket'ler, Uzaktan Kontrol yönetimi (`/api/remote-control/`), eklenti köprüsü (`/api/opencode-plugin/`), uzak proxy'ler (`/api/remote-proxy/`), parola değişikliği ve belirteçle ilk kurulum. Doğrudan LAN erişimiyle oturum açıldığında da bu işlemler loopback gerektirir. Tek istisna SideCars'tır: ana bilgisayardaki **SideCars'ı HTTPS üzerinden aç** ayarı, içeriklerini ve WebSocket'lerini güvenilir bir HTTPS origin üzerinden oturum açmış tarayıcılara açar ([SideCars](browser-sidecars.md#register-sidecar)). Etkin önizleme içeriği (`/previews/`), geçerli bir yetenek belirteciyle doğrudan LAN erişiminde kullanılabilir.
+```sh
+CODENOMAD_ALLOWED_ORIGINS=https://internal.vpn.example.com codenomad-rs serve --host 0.0.0.0
+```
 
-`/api/sidecars` kayıt API'leri, kimliği doğrulanmış doğrudan LAN istemcileri ve eşleştirilmiş cihazlar için kullanılabilir kalır. Uzaktan Kontrol web önizlemeleri, ana bilgisayarda etkin oldukları sürece yetenek belirteçleriyle kullanılabilir. Sunucu yönetimi ve güvenli kimlik bilgisi girişi için bkz. [Uzak sunucuyu kaydedin](remote-access.md#saved-servers).
+Traefik veya nginx’i, orijinal `Host` başlığını koruyarak `https://<host>:9898` adresine iletecek şekilde ayarlayın (başlangıçta gösterilen HTTPS portunu kullanın). Proxy’nin arka ucun sertifika yetkilisine güvenmesini ve sertifikanın arka ucun adını veya IP adresini kapsamasını sağlayın. Arka uca giden bağlantıyı özel ağda veya loopback üzerinde tutun.
+
+Parola değişiklikleri, belirteçle ilk kurulum, Uzaktan Kontrol yönetimi, SideCar içeriği ve WebSocket’leri ile özel eklenti ve masaüstü proxy araçları için yerel HTTP dinleyicisini kullanın.
+
+Eşleştirilmiş cihazlar `/api/sidecars` kayıt API’lerini kullanabilir. Web önizleme içeriği (`/previews/`) için geçerli bir erişim belirteci ve ana bilgisayardaki **Web önizlemeleri** ayarı gerekir. Bağlantıları yönetmek için bkz. [Uzak sunucuyu kaydedin](#saved-servers).
 
 ## Güvenilir TLS'yi yapılandırın {#tls}
 

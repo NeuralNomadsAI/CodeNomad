@@ -1,6 +1,6 @@
 # प्रत्यक्ष रिमोट पहुँच
 
-प्रत्यक्ष पहुँचले server password प्रयोग गरी CodeNomad को HTTP/HTTPS listener मा जोड्छ। यो [Remote Control](remote-control.md) भन्दा अलग हो: pairing लाई LAN binding वा inbound port चाहिँदैन, र कुनै मार्ग चुपचाप अर्कोमा फर्कँदैन।
+CodeNomad ले loopback मा HTTP जडानहरू सर्भरको पासवर्डले प्रमाणित गर्छ। प्रत्यक्ष HTTPS बाट टाढाबाट पहुँच गर्न सोही ठेगानामा उपकरण जोडी बनाउनुहोस्। [Remote Control](remote-control.md) ले inbound port नखोली टनेलमार्फत उपकरण जोडी बनाउँछ।
 
 ## पहुँच मार्ग रोज्नुहोस् {#access-paths}
 
@@ -9,7 +9,7 @@
 | उही मेसिनको browser | loopback binding राख्नुहोस्; छापिएको local URL प्रयोग गर्नुहोस्। |
 | LAN वा VPN | पहुँचयोग्य interface मा bind, अभिप्रेत client मा firewall सीमित र trusted HTTPS प्रयोग गर्नुहोस्। VPN ले CodeNomad listener कन्फिगर गर्दैन। |
 | SSH forwarding | backend loopback-bound राखी वास्तविक छापिएको port forward गर्नुहोस्। tunnel ले transport जोगाउँछ तर CodeNomad authentication प्रतिस्थापन गर्दैन। |
-| Reverse proxy | backend private/loopback interface मा राख्नुहोस्; proxy मा trusted TLS terminate, upstream hop सुरक्षित र direct-access tool लाई चाहिने दीर्घकालीन SSE तथा WebSocket समर्थन गर्नुहोस्। |
+| रिभर्स प्रोक्सी | प्रोक्सीमा विश्वसनीय TLS टर्मिनेट गरी मूल `Host` जस्ताको तस्तै राखेर HTTPS मार्फत ब्याकएन्डमा पठाउनुहोस्। [अनुमति प्राप्त ओरिजिनहरू](#upgrading) हेर्नुहोस्। |
 | Remote Control | host बाट device pair गर्नुहोस्; सीमित सतह र आयुका लागि [Remote Control](remote-control.md) हेर्नुहोस्। |
 
 binding ले firewall नियम, port forwarding, DNS वा VPN बनाउँदैन। प्रमाणीकरणविहीन HTTP listener Internet मा सार्वजनिक नगर्नुहोस्। workspace root security sandbox होइन; server सार्वजनिक गर्नुअघि [सुरक्षा](security.md) पढ्नुहोस्।
@@ -19,7 +19,7 @@ binding ले firewall नियम, port forwarding, DNS वा VPN बना�
 1. host मा **सेटिङहरू → रिमोट पहुँच** खोली **प्रत्यक्ष पहुँच (स्थानीय नेटवर्क, उन्नत)** विस्तार गर्नुहोस्।
 2. **सर्भर पासवर्ड** मा **पासवर्ड सेट गर्नुहोस्** वा **पासवर्ड परिवर्तन गर्नुहोस्** रोजी **नयाँ पासवर्ड** र **पासवर्ड पुष्टि गर्नुहोस्** भरेर **पासवर्ड बचत गर्नुहोस्**। runtime-supplied password यहाँ बदल्न मिल्दैन; [सुरक्षा](security.md) हेर्नुहोस्।
 3. **अन्य IP हरूबाट जडान अनुमति दिनुहोस्** लाई **लिस्निङ मोड (Listening mode)** अन्तर्गत चालू गरेर **पुष्टि गर्नुहोस्** रोज्नुहोस्, त्यसपछि उक्त प्रोफाइलका सबै विन्डो बन्द गरेर CodeNomad फेरि खोल्नुहोस्।
-4. फेरि खोलेपछि **रिफ्रेस** गरी **पहुँचयोग्य ठेगानाहरू** जाँच्नुहोस्। अर्को device मा पहुँचयोग्य HTTPS ठेगाना खोल्नुहोस् (वा host मा **QR देखाउनुहोस्** रोजेर scan गर्नुहोस्) र sign in गर्नुहोस्, वा टनेल बन्द हुँदा पनि प्रत्यक्ष HTTPS मा जोडी बनाउन **रिमोट कन्ट्रोल** मा **HTTPS जोडी लिंक बनाउनुहोस्** रोज्नुहोस् (`CODENOMAD_REMOTE_CONTROL=disabled` ले जोडी बनाउने सुविधा बन्द गर्छ)।
+4. फेरि खोलेपछि **रिफ्रेस** गरी **पहुँचयोग्य ठेगानाहरू** जाँच्नुहोस्। **रिमोट कन्ट्रोल** मा HTTPS ठेगाना छानेर **HTTPS जोडी लिंक बनाउनुहोस्** रोज्नुहोस्। अर्को उपकरणमा लिंक खोल्नुहोस्। टनेल बन्द नै राख्न सकिन्छ (`CODENOMAD_REMOTE_CONTROL=disabled` ले जोडी बनाउने सुविधा बन्द गर्छ)।
 
 यसले host को direct listening mode बदल्छ, एउटै project वा Remote Control होइन। localhost बाहिर server सुन्दा disclosure स्वतः खुल्छ। automatic restart उपलब्ध नभए CodeNomad हातैले restart गर्नुहोस्; standalone deployment ले launch-time `--host` मिलाउनुपर्छ। exposure हटाउन switch बन्द गरी restart, वा loopback binding मा CLI पुनःसुरु गर्नुहोस्। यसले paired Remote Control device revoke गर्दैन।
 
@@ -30,7 +30,7 @@ binding ले firewall नियम, port forwarding, DNS वा VPN बना�
 | Launch/mode | HTTP bind | HTTPS bind |
 | --- | --- | --- |
 | Standalone, HTTPS मात्र (default) | निजी loopback listener मात्र | `--host` |
-| Standalone, HTTP मात्र | LAN/wildcard ठेगानासमेत **`--host`** | सक्षम छैन |
+| Standalone, HTTP मात्र | `127.0.0.1` (`--host 127.0.0.1`) | सक्षम छैन |
 | Standalone, दुवै listener | `127.0.0.1`, `--host` जे भए पनि | `--host` |
 | नेटिभ desktop backend | host-internal listener समेत HTTP `127.0.0.1` मै रहन्छ | HTTPS enabled हुँदा `--host` |
 
@@ -42,7 +42,7 @@ standalone HTTPS deployment मा [bootstrap प्रक्रिया](secur
 codenomad-rs serve --host 0.0.0.0 --https=true --http=false
 ```
 
-loopback-मात्र HTTP का लागि, जस्तै local trusted proxy पछाडि:
+HTTPS listener बिना स्थानीय HTTP का लागि:
 
 ```sh
 codenomad-rs serve --host 127.0.0.1 --https=false --http=true
@@ -56,13 +56,19 @@ codenomad-rs serve --host 127.0.0.1 --https=false --http=true
 
 ## अनुमति प्राप्त ओरिजिनहरू {#upgrading}
 
-होस्टनामको उपनाम, रिभर्स प्रोक्सी वा छुट्टै होस्टमा रहेको UI का लागि ब्याकएन्डमा `CODENOMAD_ALLOWED_ORIGINS` मा विश्वास गरिएका UI ओरिजिनहरू (स्किम, होस्टनाम र पोर्ट) राख्नुहोस्। नेटिभ LAN क्लाइन्टले परिवर्तन गर्ने अनुरोधमा अनुमति प्राप्त `Origin` हेडर पठाउनुपर्छ। यी HTTPS ओरिजिनबाट टनेलबिना उपकरण जोडी बनाउन पनि सकिन्छ; [प्रत्यक्ष HTTPS बाट जोडी बनाउनुहोस्](remote-control.md#direct-https)।
+DNS उपनाम वा रिभर्स प्रोक्सीका लागि `CODENOMAD_ALLOWED_ORIGINS` मा अल्पविरामले छुट्याइएका ठ्याक्कै HTTPS ओरिजिनहरू (स्किम, होस्टनाम र पूर्वनिर्धारितभन्दा फरक पोर्ट) राख्नुहोस्, जस्तै `https://code.example.test,https://vpn.example.test:8443`। पथ, लगइन विवरण र wildcard नराख्नुहोस्। HTTPS listener ले आफ्ना ठेगानासँगै यी होस्टहरू स्वीकार गर्छ। उपकरणले प्रयोग गर्ने ठेगानामै जोडी बनाउनुहोस्; [प्रत्यक्ष HTTPS बाट जोडी बनाउनुहोस्](remote-control.md#direct-https) हेर्नुहोस्।
 
-UI छुट्टै होस्टमा भए सर्भर अद्यावधिक गर्नुअघि UI तैनाथ गर्नुहोस् र खुला ट्याब तथा विन्डो पुनः लोड गर्नुहोस्। सर्भरले UI उपलब्ध गराउँछ भने अद्यावधिकपछि पुनः लोड गर्नुहोस्।
+उदाहरणका लागि, `https://internal.vpn.example.com` का लागि ब्याकएन्ड सुरु गर्नुहोस्:
 
-होस्टमा सीमित कार्यका लागि loopback जडान प्रयोग गर्नुहोस्: SideCar सामग्री (`/sidecars/`) र WebSocket, Remote Control व्यवस्थापन (`/api/remote-control/`), प्लगइन ब्रिज (`/api/opencode-plugin/`), रिमोट प्रोक्सी (`/api/remote-proxy/`), पासवर्ड परिवर्तन र टोकनबाट प्रारम्भिक सेटअप। प्रत्यक्ष LAN पहुँचबाट साइन इन गरे पनि यी कार्यलाई loopback चाहिन्छ। SideCars मा मात्र अपवाद छ: होस्टको **HTTPS मार्फत SideCars खोल्नुहोस्** सेटिङले विश्वसनीय HTTPS origin बाट साइन इन गरिएका ब्राउजरका लागि तिनको सामग्री र WebSocket खोल्छ ([SideCars](browser-sidecars.md#register-sidecar))। सक्रिय पूर्वावलोकन सामग्री (`/previews/`) वैध क्षमता टोकनसहित प्रत्यक्ष LAN पहुँचमा उपलब्ध छ।
+```sh
+CODENOMAD_ALLOWED_ORIGINS=https://internal.vpn.example.com codenomad-rs serve --host 0.0.0.0
+```
 
-`/api/sidecars` दर्ता API प्रमाणीकृत प्रत्यक्ष LAN क्लाइन्ट र जोडी बनाइएका उपकरणलाई उपलब्ध रहन्छन्। होस्टमा सक्षम रहँदा Remote Control का वेब पूर्वावलोकन आफ्नो क्षमता टोकनसहित उपलब्ध रहन्छन्। सर्भर व्यवस्थापन र लगइन विवरण सुरक्षित रूपमा हाल्ने तरिकाका लागि हेर्नुहोस् [remote server बचत](remote-access.md#saved-servers).
+मूल `Host` हेडर जस्ताको तस्तै राखेर `https://<host>:9898` मा पठाउन Traefik वा nginx कन्फिगर गर्नुहोस् (सुरु हुँदा देखाइएको HTTPS पोर्ट प्रयोग गर्नुहोस्)। प्रोक्सीले ब्याकएन्डको CA लाई विश्वास गर्ने गरी राख्नुहोस् र प्रमाणपत्रमा ब्याकएन्डको नाम वा IP ठेगाना समेटिएको सुनिश्चित गर्नुहोस्। ब्याकएन्डको जडान निजी नेटवर्क वा loopback मा राख्नुहोस्।
+
+पासवर्ड परिवर्तन, टोकनबाट सुरुवाती सेटअप, रिमोट कन्ट्रोल व्यवस्थापन, SideCar सामग्री र WebSocket तथा निजी प्लगइन र डेस्कटप प्रोक्सीका उपकरणका लागि स्थानीय HTTP listener प्रयोग गर्नुहोस्।
+
+जोडी बनाइएका उपकरणले `/api/sidecars` का दर्ता API प्रयोग गर्न सक्छन्। वेब पूर्वावलोकनको सामग्री (`/previews/`) का लागि मान्य पहुँच टोकन र होस्टको **वेब पूर्वावलोकन** सेटिङ चाहिन्छ। जडान व्यवस्थापन गर्न [remote server बचत](#saved-servers) हेर्नुहोस्।
 
 ## Trusted TLS कन्फिगर {#tls}
 

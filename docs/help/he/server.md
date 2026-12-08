@@ -73,7 +73,7 @@ HTTPS מעדיף את יציאה **9898** ו־HTTP את **9899**. ללא דרי�
 | `--generate-token` | `CODENOMAD_GENERATE_TOKEN` | `false`; מדפיס אסימון אתחול מקומי לשימוש יחיד, ל־60 שניות. |
 | `--remote-control` | `CLI_REMOTE_CONTROL` | `false`; מפעיל שליטה מרחוק ללא צורך בסיסמה. מציג קישור צימוד חד־פעמי וקוד QR כאשר הפלט הסטנדרטי מחובר למסוף. |
 | `pair [--config <path>]` | `CLI_CONFIG` | מציג קישור צימוד חדש לשליטה מרחוק וקוד QR. הריצו את הפקודה במסוף במארח שבו השרת פועל, באותו חשבון משתמש ועם אותה תצורה כמו `serve`. |
-| `--dangerously-skip-auth` | `CODENOMAD_SKIP_AUTH` | `false`; משבית אימות במאזין הישיר. מסוכן: ראו [אבטחה](security.md). שליטה מרחוק עדיין דורשת צימוד מכשיר. |
+| `--dangerously-skip-auth` | `CODENOMAD_SKIP_AUTH` | `false`; משבית אימות סיסמה במאזין המקומי. מאזין ה־HTTPS ושליטה מרחוק עדיין דורשים צימוד מכשיר. |
 | `--ui-dir <path>` | `CLI_UI_DIR` | `public/` לצד קובץ ההרצה (או `Contents/Resources/public` בחבילת `.app` ב־macOS); דריסה מפורשת מגישה את חבילת הממשק הזו ב־WebAssembly. |
 | `--ui-dev-server <url>` | `CLI_UI_DEV_SERVER` | לא מוגדר; מתווך ממשק דרך מאזין ה־HTTP המקומי. לפיתוח, השתמשו ב־`--https=false --http=true`; מאזין HTTPS אינו מתווך את ממשק הפיתוח. |
 | `--ui-no-update`, `--ui-auto-update <enabled>`, `--ui-manifest-url <url>` | `CLI_UI_NO_UPDATE`, `CLI_UI_AUTO_UPDATE`, `CLI_UI_MANIFEST_URL` | מתקבלים לצורך תאימות CLI; `codenomad-rs` מגיש ישירות את הממשק המצורף שלו או את `--ui-dir`. |
@@ -88,6 +88,7 @@ HTTPS מעדיף את יציאה **9898** ו־HTTP את **9899**. ללא דרי�
 | `CODENOMAD_REMOTE_CONTROL_API` | לא מוגדר: API של OpenTunnel המתארח בשירות. הגדירו מקור `http`/`https` לפריסת ממסר באירוח עצמי. |
 | `CODENOMAD_REMOTE_CONTROL` | לא מוגדר: משתמשים יכולים להפעיל שליטה מרחוק. `disabled`: כובתה על ידי מנהל מערכת ([מדיניות](remote-control.md#administrator-policy)); ללא הגדרה או ריק: אין מדיניות, כל ערך אחר (כולל רווחים) מונע הפעלה. |
 | `CODENOMAD_LOCKED_HOST` | לא מוגדר או ריק: `--host` חל; רווחים בלבד מונעים הפעלה. כתובת IP: השרת מאזין בה, ללא קשר ל־`--host`, ל־`CLI_HOST` או למתג ההאזנה ([מדיניות](remote-access.md#administrator-policy)). |
+| `CODENOMAD_ALLOWED_ORIGINS` | מקורות HTTP(S) מדויקים המופרדים בפסיקים; ערכים שגויים מונעים הפעלה. ערכי HTTPS מוסיפים מארחים לגישה דרך HTTPS ישיר ומקורות זכאים לצימוד. ערכי HTTP אינם מקנים גישה בשרת Rust. ראו [מקורות מורשים](remote-access.md#upgrading). |
 | `CODENOMAD_SESSION_IDLE_SECONDS`, `CODENOMAD_SESSION_ABSOLUTE_SECONDS` | מספרים שלמים חיוביים בשניות לתפוגת סשן ישיר (ברירת מחדל: `86400` בחוסר פעילות, `604800` מוחלט). |
 | `NODE_EXTRA_CA_CERTS` | קובץ CA נוסף אופציונלי ב־PEM הנטען לאימות HTTPS מול שרתי יעד של SideCar ומועבר כשמפעילים דמון OpenCode חסר. אינו משנה דמון שכבר פועל. |
 

@@ -73,7 +73,7 @@ HTTPS は **9898**、HTTP は **9899** を優先します。ポート指定が�
 | `--generate-token` | `CODENOMAD_GENERATE_TOKEN` | `false`。使い捨てで 60 秒有効のローカル初期設定トークンを表示。 |
 | `--remote-control` | `CLI_REMOTE_CONTROL` | `false`。パスワードなしでリモートコントロールを開始。標準出力がターミナルに接続されている場合は、使い捨てのペアリングリンクと QR コードを表示。 |
 | `pair [--config <path>]` | `CLI_CONFIG` | リモートコントロールの新しいペアリングリンクと QR コードを表示。サーバーが稼働しているホストのターミナルで、`serve` と同じユーザーおよび設定で実行してください。 |
-| `--dangerously-skip-auth` | `CODENOMAD_SKIP_AUTH` | `false`。直接リスナーの認証を無効化。危険：[セキュリティ](security.md)を参照。リモートコントロールには引き続き端末のペアリングが必要。 |
+| `--dangerously-skip-auth` | `CODENOMAD_SKIP_AUTH` | `false`。ローカルリスナーのパスワード認証を無効にします。HTTPS リスナーとリモートコントロールには引き続き端末のペアリングが必要です。 |
 | `--ui-dir <path>` | `CLI_UI_DIR` | バイナリ隣の `public/`（macOS `.app` バンドルでは `Contents/Resources/public`）。明示指定するとその WebAssembly UI バンドルを配信。 |
 | `--ui-dev-server <url>` | `CLI_UI_DEV_SERVER` | 未設定。ローカル HTTP リスナー経由で UI をプロキシ。開発には `--https=false --http=true` を使用。HTTPS リスナーは開発 UI をプロキシしません。 |
 | `--ui-no-update`, `--ui-auto-update <enabled>`, `--ui-manifest-url <url>` | `CLI_UI_NO_UPDATE`, `CLI_UI_AUTO_UPDATE`, `CLI_UI_MANIFEST_URL` | CLI 互換性のために受け付け。`codenomad-rs` は同梱の UI または `--ui-dir` を直接配信します。 |
@@ -88,6 +88,7 @@ HTTPS は **9898**、HTTP は **9899** を優先します。ポート指定が�
 | `CODENOMAD_REMOTE_CONTROL_API` | 未設定ならホスト型 OpenTunnel API。セルフホストのリレー配備には `http`/`https` オリジンを指定。 |
 | `CODENOMAD_REMOTE_CONTROL` | 未設定: ユーザーはリモートコントロールを開始できます。`disabled`: 管理者により無効 ([ポリシー](remote-control.md#administrator-policy))。未設定または空はポリシーなし、それ以外の値 (空白を含む) では起動しません。 |
 | `CODENOMAD_LOCKED_HOST` | 未設定または空: `--host` が適用されます。空白のみでは起動しません。IP アドレス: `--host`、`CLI_HOST`、待ち受けスイッチにかかわらず、サーバーはそこで待ち受けます ([ポリシー](remote-access.md#administrator-policy))。 |
+| `CODENOMAD_ALLOWED_ORIGINS` | 正確な HTTP(S) オリジンのカンマ区切り一覧。不正な項目があると起動しません。HTTPS の項目は直接 HTTPS のホストとペアリング可能なオリジンを追加します。HTTP の項目は Rust サーバーへのアクセスを許可しません。[許可するオリジン](remote-access.md#upgrading)を参照してください。 |
 | `CODENOMAD_SESSION_IDLE_SECONDS`, `CODENOMAD_SESSION_ABSOLUTE_SECONDS` | 直接セッションの有効期限（秒単位の正の整数。既定値：アイドル `86400`、絶対 `604800`）。 |
 | `NODE_EXTRA_CA_CERTS` | SideCar のアップストリーム HTTPS 検証用に読み込み、不足している OpenCode デーモンを起動するときにも渡される任意の追加 PEM CA ファイル。既に稼働中のデーモンは変更しません。 |
 

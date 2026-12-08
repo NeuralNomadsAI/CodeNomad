@@ -1,6 +1,6 @@
 # 直接远程访问
 
-直接访问使用服务器密码连接 CodeNomad 的 HTTP/HTTPS 监听器。它与[远程控制](remote-control.md)分开：配对不需要局域网绑定或入站端口，两条路径都不会静默回退到另一条。
+CodeNomad 使用服务器密码验证回环 HTTP 连接。若要通过 HTTPS 直接远程访问，请在该地址配对设备。[远程控制](remote-control.md)通过隧道配对设备，无需开放入站端口。
 
 ## 选择访问路径 {#access-paths}
 
@@ -9,7 +9,7 @@
 | 同机浏览器 | 保持回环绑定；使用打印的本地 URL。 |
 | 局域网或 VPN | 绑定可达接口，将防火墙限制到目标客户端，并使用可信 HTTPS。VPN 不会替你配置 CodeNomad 监听器。 |
 | SSH 转发 | 保持后端回环绑定；转发其实际打印端口。隧道保护传输，但不替代 CodeNomad 认证。 |
-| 反向代理 | 保持后端位于私有/回环接口；在代理终止可信 TLS，保护上游链路，并支持长期 SSE 及直接访问工具所需的 WebSocket。 |
+| 反向代理 | 在代理终止可信 TLS，保留原始 `Host`，并通过 HTTPS 转发到后端。参阅[允许的来源](#upgrading)。 |
 | 远程控制 | 从主机配对设备；其较窄界面和生命周期参阅[远程控制](remote-control.md)。 |
 
 绑定不会创建防火墙规则、端口转发、DNS 或 VPN。不要向互联网发布未认证 HTTP 监听器。工作区根目录不是安全沙箱；公开服务器前阅读[安全](security.md)。
@@ -19,7 +19,7 @@
 1. 在主机打开**设置 → 远程访问**，展开**直接访问（局域网，高级）**。
 2. 在**服务器密码**下选择**设置密码**或**修改密码**，输入**新密码**和**确认密码**，然后选择**保存密码**。运行时提供的密码不能在此更改；参阅[安全](security.md)。
 3. 在**监听模式**下开启**允许其他 IP 连接**并选择**确认**，然后关闭该配置的所有窗口，再重新打开 CodeNomad。
-4. 重新打开后使用**刷新**，检查**可访问地址**。在另一设备打开可达 HTTPS 地址（或在主机选择**显示二维码**并扫描）后登录，或在**远程控制**下选择**创建 HTTPS 配对链接**以在隧道停止时通过直接 HTTPS 配对（`CODENOMAD_REMOTE_CONTROL=disabled` 会禁用配对）。
+4. 重新打开后使用**刷新**，检查**可访问地址**。在**远程控制**下选择 HTTPS 地址，然后选择**创建 HTTPS 配对链接**。在另一台设备上打开链接。隧道可以保持停止（`CODENOMAD_REMOTE_CONTROL=disabled` 会禁用配对）。
 
 这更改主机直接监听模式，而非单个项目，也不影响远程控制。服务器监听范围超出 localhost 时，折叠区域自动打开。不能自动重启时，请手动重启 CodeNomad；独立部署必须一致地设置启动时 `--host`。移除暴露时，关闭开关并重启，或用回环绑定重启 CLI。这不会撤销已配对远程控制设备。
 
@@ -30,7 +30,7 @@
 | 启动/模式 | HTTP 绑定到 | HTTPS 绑定到 |
 | --- | --- | --- |
 | 独立，仅 HTTPS（默认） | 仅私有回环监听器 | `--host` |
-| 独立，仅 HTTP | **`--host`**，包括局域网/通配地址 | 未启用 |
+| 独立，仅 HTTP | `127.0.0.1` (`--host 127.0.0.1`) | 未启用 |
 | 独立，双监听器 | `127.0.0.1`，不受 `--host` 影响 | `--host` |
 | 原生桌面后端 | HTTP 监听器始终在 `127.0.0.1`，包括宿主内部监听器 | 启用 HTTPS 时为 `--host` |
 
@@ -42,7 +42,7 @@
 codenomad-rs serve --host 0.0.0.0 --https=true --http=false
 ```
 
-仅回环 HTTP，例如位于本地可信代理之后：
+仅使用本地 HTTP，不启用 HTTPS 监听器：
 
 ```sh
 codenomad-rs serve --host 127.0.0.1 --https=false --http=true
@@ -56,13 +56,19 @@ codenomad-rs serve --host 127.0.0.1 --https=false --http=true
 
 ## 允许的来源 {#upgrading}
 
-使用主机名别名、反向代理或单独托管的界面时，请在后端设置 `CODENOMAD_ALLOWED_ORIGINS`，列出可信的界面来源（协议、主机名和端口）。 局域网原生客户端必须在修改请求中提供允许的 `Origin` 请求头。 其 HTTPS 来源还允许主机在没有隧道的情况下配对设备；参阅[通过直接 HTTPS 配对](remote-control.md#direct-https)。
+若使用 DNS 别名或反向代理，请将 `CODENOMAD_ALLOWED_ORIGINS` 设为逗号分隔的精确 HTTPS 来源（协议、主机名及非默认端口），例如 `https://code.example.test,https://vpn.example.test:8443`。请省略路径、凭据和通配符。HTTPS 监听器除了接受自身地址，还接受这些主机。请在设备实际使用的地址配对；参阅[通过直接 HTTPS 配对](remote-control.md#direct-https)。
 
-如果界面单独托管，请先部署界面并重新加载已打开的标签页和窗口，再更新服务器。如果界面由服务器提供，请在更新后重新加载。
+例如，为 `https://internal.vpn.example.com` 启动后端：
 
-仅限主机的操作需要回环连接：SideCar 内容（`/sidecars/`）及 WebSocket、远程控制管理（`/api/remote-control/`）、插件桥接（`/api/opencode-plugin/`）、远程代理（`/api/remote-proxy/`）、密码更改和令牌初始化。即使通过局域网直接访问并已登录，这些操作也要求回环连接。只有 SideCars 例外：主机的**通过 HTTPS 打开 SideCars**设置会向通过可信 HTTPS 来源登录的浏览器开放其内容和 WebSocket（[SideCars](browser-sidecars.md#register-sidecar)）。持有有效能力令牌时，活动预览内容（`/previews/`）可通过局域网直接访问。
+```sh
+CODENOMAD_ALLOWED_ORIGINS=https://internal.vpn.example.com codenomad-rs serve --host 0.0.0.0
+```
 
-`/api/sidecars` 注册 API 仍可供已认证的局域网直连客户端和已配对设备使用。远程控制网页预览在主机启用时，仍可通过其能力令牌访问。 有关管理服务器和安全输入凭据，请参阅 [保存远程服务器](remote-access.md#saved-servers).
+配置 Traefik 或 nginx 转发到 `https://<host>:9898`（使用启动时显示的 HTTPS 端口），并保留原始 `Host` 请求头。让代理信任后端的 CA，并确保证书涵盖后端名称或 IP 地址。将后端连接限制在私有网络或回环链路。
+
+密码更改、令牌初始化、远程控制管理、SideCar 内容和 WebSocket，以及私有插件和桌面代理工具，请使用本地 HTTP 监听器。
+
+已配对设备可以使用 `/api/sidecars` 注册 API。网页预览内容（`/previews/`）需要有效的访问令牌，并且主机已启用**网页预览**。管理连接请参阅[保存远程服务器](#saved-servers)。
 
 ## 配置可信 TLS {#tls}
 

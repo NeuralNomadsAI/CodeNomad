@@ -73,7 +73,7 @@ HTTPS 首选端口 **9898**，HTTP 首选 **9899**。没有端口覆盖时，首
 | `--generate-token` | `CODENOMAD_GENERATE_TOKEN` | `false`；打印一次性、有效 60 秒的本地初始化令牌。 |
 | `--remote-control` | `CLI_REMOTE_CONTROL` | `false`；启动远程控制，无需密码。标准输出连接到终端时，会打印一次性配对链接和二维码。 |
 | `pair [--config <path>]` | `CLI_CONFIG` | 打印新的远程控制配对链接和二维码。请在运行服务器的主机终端中执行此命令，使用与 `serve` 相同的用户账户和配置。 |
-| `--dangerously-skip-auth` | `CODENOMAD_SKIP_AUTH` | `false`；禁用直接监听器认证。危险：参阅[安全](security.md)。远程控制仍要求设备配对。 |
+| `--dangerously-skip-auth` | `CODENOMAD_SKIP_AUTH` | `false`。禁用本地监听器的密码认证。HTTPS 监听器和远程控制仍要求设备配对。 |
 | `--ui-dir <path>` | `CLI_UI_DIR` | 二进制文件旁的 `public/`（或 macOS `.app` 应用包中的 `Contents/Resources/public`）；显式覆盖时提供该 WebAssembly 界面包。 |
 | `--ui-dev-server <url>` | `CLI_UI_DEV_SERVER` | 未设置；通过本地 HTTP 监听器代理界面。开发时使用 `--https=false --http=true`；HTTPS 监听器不代理开发界面。 |
 | `--ui-no-update`, `--ui-auto-update <enabled>`, `--ui-manifest-url <url>` | `CLI_UI_NO_UPDATE`, `CLI_UI_AUTO_UPDATE`, `CLI_UI_MANIFEST_URL` | 为 CLI 兼容性而接受；`codenomad-rs` 直接提供其捆绑的或 `--ui-dir` 指定的界面。 |
@@ -88,6 +88,7 @@ HTTPS 首选端口 **9898**，HTTP 首选 **9899**。没有端口覆盖时，首
 | `CODENOMAD_REMOTE_CONTROL_API` | 未设置：托管 OpenTunnel API。自托管中继部署时设置 `http`/`https` 来源。 |
 | `CODENOMAD_REMOTE_CONTROL` | 未设置：用户可以启动远程控制。`disabled`：已被管理员关闭（[策略](remote-control.md#administrator-policy)）；未设置或为空表示无策略，任何其他值（包括空格）都会阻止启动。 |
 | `CODENOMAD_LOCKED_HOST` | 未设置或为空：使用 `--host`；仅含空格会阻止启动。一个 IP 地址：无论 `--host`、`CLI_HOST` 或监听开关如何设置，服务器都在该地址监听（[策略](remote-access.md#administrator-policy)）。 |
+| `CODENOMAD_ALLOWED_ORIGINS` | 逗号分隔的精确 HTTP(S) 来源；无效条目会阻止启动。HTTPS 条目添加直接 HTTPS 主机和可配对的来源。HTTP 条目不授予 Rust 服务器访问权限。参阅[允许的来源](remote-access.md#upgrading)。 |
 | `CODENOMAD_SESSION_IDLE_SECONDS`, `CODENOMAD_SESSION_ABSOLUTE_SECONDS` | 直接会话过期的正整数秒数（默认：空闲 `86400`，绝对 `604800`）。 |
 | `NODE_EXTRA_CA_CERTS` | 可选的额外 PEM CA 文件，用于 SideCar 上游 HTTPS 验证，并在启动缺失的 OpenCode 守护进程时传递。不改变已运行守护进程。 |
 

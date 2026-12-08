@@ -21,7 +21,7 @@ Prefer a protected environment/service secret over embedding a password in comma
 2. On the backend machine, open `/auth/token` at the printed **Local Connection URL**, and submit the value printed after `CODENOMAD_BOOTSTRAP_TOKEN:`. Do not share that output.
 3. Open **Settings → Remote Access → Direct access (local network, advanced) → Server password**.
 4. Choose **Set password**, fill **New password** and **Confirm password** with at least eight characters, then choose **Save password**.
-5. On the next launch, omit `--generate-token` and use the saved password for direct connections. Before enabling remote access, configure [trusted HTTPS](remote-access.md); the loopback HTTP setup command is not a remote deployment command.
+5. On the next launch, omit `--generate-token` and use the saved password on loopback. For remote access, configure [trusted HTTPS](remote-access.md) and pair the device.
 
 Bootstrap is accepted only from the host's own loopback listener, not from a LAN client or Remote Control ingress. Keep the default loopback binding for setup. An expired or consumed token requires a fresh bootstrap start. If a persistent password already exists, the bootstrap session lets you choose **Change password** instead.
 
@@ -31,11 +31,11 @@ Bootstrap is accepted only from the host's own loopback listener, not from a LAN
 
 When the desktop app launched the local server without a password, the app renews an expired session in place. Drafts stay open and failed actions are not replayed. Signing out or revoking the session prevents renewal.
 
-Direct sign-in creates an opaque in-memory backend session and a `codenomad_session` cookie (or the configured cookie name). Cookies are `HttpOnly`, `SameSite=Lax`, scoped to `/`, and marked `Secure` when issued over HTTPS. The cookie lasts seven days across browser restarts; backend restart invalidates the in-memory sessions. Reauthenticate in place when asked rather than resending failed mutations.
+Password sign-in creates an opaque in-memory backend session and a `codenomad_session` cookie (or the configured cookie name). Cookies are `HttpOnly`, `SameSite=Lax` and scoped to `/`. The cookie lasts seven days across browser restarts; backend restart invalidates the in-memory sessions. Reauthenticate in place when asked rather than resending failed mutations.
 
 Logout revokes the current direct session. A successful password change on the host revokes all that user's direct sessions, including the caller; sign in again. Sessions expire after 24 hours without authenticated requests or seven days from creation. Set `CODENOMAD_SESSION_IDLE_SECONDS` and `CODENOMAD_SESSION_ABSOLUTE_SECONDS` to positive integer seconds before starting the backend to adjust these limits. Remote Control devices are revoked separately.
 
-LAN clients can sign in, sign out and use projects. Password changes, Remote Control management, desktop-window proxy tools and SideCars are managed on the loopback host. The host's **Open SideCars over HTTPS** setting opens SideCars to browsers signed in through a trusted HTTPS origin; turn it on only if every user of those addresses may use your SideCar services. Browser mutations require an allowed Origin, or Referer when Origin is absent. The server's advertised origins are allowed; for DNS aliases, reverse proxies or a separately hosted UI, set `CODENOMAD_ALLOWED_ORIGINS` to comma-separated exact HTTP(S) origins, such as `https://code.example.test,https://ui.example.test:8443`, and restart. Use no paths or wildcards. This grants browser access, not host privileges. Native clients making LAN mutations must also supply an allowed Origin. A trusted proxy connected over loopback has host privileges and needs its own access controls. When the server listens on loopback or on all interfaces, the UI opened on the host as `localhost`, with the same scheme and port, also works. For authenticated server management and secure credential entry, see [Save a remote server](remote-access.md#saved-servers).
+The HTTPS listener requires a paired device. Browser mutations require an `Origin` matching the requested HTTPS host and port; any supplied `Referer` on a mutation must also match. [Allowed origins](remote-access.md#upgrading) adds HTTPS hostnames for reverse proxies and DNS aliases. The same device authentication and host-only restrictions apply on each of them. Forwarding headers confer no authority.
 
 For suspected compromise:
 
@@ -48,11 +48,11 @@ See [Remote Control](remote-control.md) for its distinct 30-day inactivity expir
 
 ## Protect transport and listener exposure {#transport}
 
-Use trusted HTTPS for direct remote access. Plain HTTP exposes passwords, session cookies and working content to anyone able to observe that network hop. If TLS terminates at a reverse proxy, keep the backend hop on loopback or another protected network; proxy TLS does not encrypt an exposed upstream HTTP connection.
+Use trusted HTTPS for direct remote access. The Rust server binds HTTP to `127.0.0.1`. If TLS terminates at a reverse proxy, [use HTTPS for the upstream hop too](remote-access.md#upgrading).
 
-`--dangerously-skip-auth` / `CODENOMAD_SKIP_AUTH` disables CodeNomad's direct-listener login and treats requests as authenticated. It does **not** make the server safe to expose. A listener reachable without an enforcing perimeter grants access to whoever can reach it; a VPN connection alone does not distinguish trusted from untrusted VPN users. Keep authentication enabled unless you have independently engineered and verified every access path. Remote Control still requires a paired device, even with this flag.
+`--dangerously-skip-auth` / `CODENOMAD_SKIP_AUTH` disables password authentication on the local listener. The HTTPS listener and Remote Control still require a paired device. Any proxy to the local listener also exposes that access to its clients.
 
-Check the [binding matrix and TLS procedures](remote-access.md), especially standalone HTTP-only mode: it honors `--host` and can expose cleartext beyond loopback. Never solve certificate errors by disabling verification.
+See the [TLS procedures](remote-access.md#tls). If verification fails, check the certificate name, expiry and CA trust.
 
 **`CODENOMAD_SKIP_AUTH=false` keeps authentication enabled unless `--dangerously-skip-auth` is passed.** `1`, `true`, `yes` or `on` enable the auth bypass, ignoring case and surrounding whitespace; `0`, `false`, `no`, `off`, empty/whitespace-only values or an unset variable leave it off. Any other value prevents server startup, even with the CLI flag. The flag overrides a valid off value; see the [CLI reference](server.md#cli-reference).
 

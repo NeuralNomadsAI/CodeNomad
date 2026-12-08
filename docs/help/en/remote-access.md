@@ -1,6 +1,6 @@
 # Direct remote access
 
-Direct access connects to CodeNomad's HTTP/HTTPS listeners using its server password. It is separate from [Remote Control](remote-control.md): pairing needs no LAN binding or inbound port, and neither path silently falls back to the other.
+CodeNomad authenticates HTTP connections on loopback with a server password. For direct remote access over HTTPS, pair the device on that address. [Remote Control](remote-control.md) pairs devices through a tunnel without an inbound port.
 
 ## Choose an access path {#access-paths}
 
@@ -9,7 +9,7 @@ Direct access connects to CodeNomad's HTTP/HTTPS listeners using its server pass
 | Same-machine browser | Keep loopback binding; use the printed local URL. |
 | LAN or VPN | Bind a reachable interface, restrict the firewall to intended clients, and use trusted HTTPS. A VPN does not configure the CodeNomad listener for you. |
 | SSH forwarding | Keep the backend loopback-bound; forward its actual printed port. The tunnel protects transport but does not replace CodeNomad authentication. |
-| Reverse proxy | Keep the backend on a private/loopback interface; terminate trusted TLS at the proxy, protect the upstream hop, and support long-lived SSE and any WebSockets needed by your direct-access tools. |
+| Reverse proxy | Terminate trusted TLS at the proxy and forward to the backend over HTTPS, preserving the original `Host`. See [Allowed origins](#upgrading). |
 | Remote Control | Pair the device from the host; see [Remote Control](remote-control.md) for its narrower surface and lifetime. |
 
 Binding does not create firewall rules, port forwarding, DNS or a VPN. Do not publish an unauthenticated HTTP listener to the Internet. A workspace root is not a security sandbox; read [Security](security.md) before exposing the server.
@@ -19,7 +19,7 @@ Binding does not create firewall rules, port forwarding, DNS or a VPN. Do not pu
 1. On the host, open **Settings → Remote Access** and expand **Direct access (local network, advanced)**.
 2. Under **Server password**, choose **Set password** or **Change password**, enter **New password** and **Confirm password**, then **Save password**. Runtime-supplied passwords cannot be changed here; see [Security](security.md).
 3. Turn on **Allow connections from other IPs** under **Listening mode**, choose **Confirm**, then quit all windows of that profile and reopen CodeNomad.
-4. After reopening, use **Refresh** and check **Reachable addresses**. Open the reachable HTTPS address on the other device (or choose **Show QR** on the host and scan it) and sign in, or use **Create HTTPS pairing link** in **Remote Control** to pair over direct HTTPS even with the tunnel stopped (`CODENOMAD_REMOTE_CONTROL=disabled` disables pairing).
+4. After reopening, use **Refresh** and check **Reachable addresses**. Under **Remote Control**, select the HTTPS address and choose **Create HTTPS pairing link**. Open the link on the other device. The tunnel can stay stopped (`CODENOMAD_REMOTE_CONTROL=disabled` disables pairing).
 
 This changes the host's direct listening mode, not one project and not Remote Control. The disclosure opens automatically while the server listens beyond localhost. If automatic restart is unavailable, restart CodeNomad manually; standalone deployments must set their launch-time `--host` consistently. To remove exposure, turn the switch off and restart, or relaunch the CLI with loopback binding. This does not revoke paired Remote Control devices.
 
@@ -30,7 +30,7 @@ This changes the host's direct listening mode, not one project and not Remote Co
 | Launch/mode | HTTP binds to | HTTPS binds to |
 | --- | --- | --- |
 | Standalone, HTTPS only (default) | Private loopback listener only | `--host` |
-| Standalone, HTTP only | **`--host`**, including a LAN/wildcard address | Not enabled |
+| Standalone, HTTP only | `127.0.0.1` (`--host 127.0.0.1`) | Not enabled |
 | Standalone, both listeners | `127.0.0.1` regardless of `--host` | `--host` |
 | Native desktop backend | Its HTTP listener stays on `127.0.0.1`, including its host-internal listener | `--host` when HTTPS is enabled |
 
@@ -42,7 +42,7 @@ For a standalone HTTPS deployment, set a password through the [bootstrap procedu
 codenomad-rs serve --host 0.0.0.0 --https=true --http=false
 ```
 
-For loopback-only HTTP, for example behind a local trusted proxy:
+For local HTTP without an HTTPS listener:
 
 ```sh
 codenomad-rs serve --host 127.0.0.1 --https=false --http=true
@@ -56,13 +56,19 @@ An administrator can fix the listening address: set `CODENOMAD_LOCKED_HOST` mach
 
 ## Allowed origins {#upgrading}
 
-For a hostname alias, reverse proxy or separately hosted UI, set `CODENOMAD_ALLOWED_ORIGINS` on the backend to the trusted UI origins (scheme, hostname and port). Native LAN clients must supply an allowed `Origin` header for mutations. Its HTTPS origins also let the host pair devices without the tunnel; see [Pair over direct HTTPS](remote-control.md#direct-https).
+For a DNS alias or reverse proxy, set `CODENOMAD_ALLOWED_ORIGINS` to a comma-separated list of exact HTTPS origins (scheme, hostname and non-default port), for example `https://code.example.test,https://vpn.example.test:8443`. Leave out paths, credentials and wildcards. The HTTPS listener accepts these hosts in addition to its own addresses. Pair devices on the address they will use; see [Pair over direct HTTPS](remote-control.md#direct-https).
 
-When updating a separately hosted UI, deploy the UI and reload open tabs and windows before updating the server. If the server serves the UI, reload open tabs and windows after the update.
+For example, start the backend for `https://internal.vpn.example.com`:
 
-Use a loopback connection for host-only operations: SideCar content (`/sidecars/`) and WebSockets, Remote Control management (`/api/remote-control/`), the plugin bridge (`/api/opencode-plugin/`), remote proxies (`/api/remote-proxy/`), password changes and token bootstrap. These require loopback even when signed in through direct LAN access. Only SideCars have an exception: the host's **Open SideCars over HTTPS** setting opens their content and WebSockets to browsers signed in through a trusted HTTPS origin ([SideCars](browser-sidecars.md#register-sidecar)). Live preview content (`/previews/`) is available over direct LAN access with a valid capability token.
+```sh
+CODENOMAD_ALLOWED_ORIGINS=https://internal.vpn.example.com codenomad-rs serve --host 0.0.0.0
+```
 
-The `/api/sidecars` registration APIs remain available to authenticated direct LAN clients and paired devices. Remote Control web previews remain available with their capability token while enabled on the host. For authenticated server management and secure credential entry, see [Save a remote server](remote-access.md#saved-servers).
+Configure Traefik or nginx to forward to `https://<host>:9898` (use the actual HTTPS port printed at startup), keeping the original `Host` header. Trust the backend's CA at the proxy and make sure the certificate covers the upstream name or IP. Keep the upstream on a private network or loopback.
+
+Use the local HTTP listener for password changes, token bootstrap, Remote Control management, SideCar content and WebSockets, and the private plugin and desktop proxy tools.
+
+Paired devices can use the `/api/sidecars` registration APIs. Web preview content (`/previews/`) requires a valid capability token and the host's **Web previews** setting. See [Save a remote server](#saved-servers) for managing server connections.
 
 ## Configure trusted TLS {#tls}
 

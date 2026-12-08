@@ -239,7 +239,7 @@ fn pkcs1_pem(key: &KeyPair) -> Result<String, Failure> {
 }
 
 impl Listener {
-    pub async fn open(settings: Settings) -> Result<Self, Failure> {
+    pub async fn open(settings: Settings, allowed_origins: &[String]) -> Result<Self, Failure> {
         let ip = settings.bind.ip;
         if !match ip {
             IpAddr::V4(ip) => ip.is_loopback() || ip.is_private() || ip.is_unspecified(),
@@ -259,14 +259,14 @@ impl Listener {
         if url.origin().ascii_serialization() != base || url.host_str() != Some(&host) {
             return Err("Invalid HTTPS listener name".into());
         }
-        let (origin, origins, direct_origins, addresses) = if ip.is_unspecified() {
+        let (origin, mut origins, mut direct_origins, addresses) = if ip.is_unspecified() {
             let resolved = crate::host::addresses::resolve_remote(
                 ip,
                 port,
                 dual_stack,
                 &crate::host::addresses::host_interface_ips(),
             );
-            (resolved.primary_url, Arc::from(resolved.listener_origins), resolved.direct_origins, resolved.addresses)
+            (resolved.primary_url, resolved.listener_origins, resolved.direct_origins, resolved.addresses)
         } else {
             let origin = if port == 443 { base } else { format!("{base}:{port}") };
             let resolved = crate::host::addresses::resolve_remote(ip, port, false, &[]);
@@ -276,8 +276,18 @@ impl Listener {
                     listener_origins.push(extra);
                 }
             }
-            (origin.clone(), Arc::from(listener_origins), vec![origin], resolved.addresses)
+            (origin.clone(), listener_origins, vec![origin], resolved.addresses)
         };
+        if !ingress {
+            for alias in allowed_origins.iter().filter(|origin| origin.starts_with("https://")) {
+                if !origins.contains(alias) {
+                    origins.push(alias.clone());
+                }
+                if super::devices::direct_origin(alias) && !direct_origins.contains(alias) {
+                    direct_origins.push(alias.clone());
+                }
+            }
+        }
         let (key, cert) = material(&settings)?;
         let certs = rustls_pemfile::certs(&mut cert.as_bytes()).collect::<Result<Vec<_>, _>>()?;
         let fingerprint = format!("{:x}", Sha256::digest(certs.first().ok_or("TLS chain empty")?.as_ref()));
@@ -287,7 +297,7 @@ impl Listener {
             socket: listener,
             acceptor: tokio_rustls::TlsAcceptor::from(Arc::new(config)),
             origin,
-            origins,
+            origins: Arc::from(origins),
             direct_origins,
             addresses,
             fingerprint,
@@ -431,7 +441,7 @@ mod tests {
             files: Default::default(),
             sans: String::new(),
         };
-        let listener = Listener::open(settings).await.unwrap();
+        let listener = Listener::open(settings, &[]).await.unwrap();
         assert_eq!(listener.socket.local_addr().unwrap().ip(), IpAddr::from([0, 0, 0, 0]));
         assert!(listener.origin.starts_with("https://") && !listener.origin.contains("0.0.0.0"), "{}", listener.origin);
         assert!(listener.origins.iter().any(|o| o.starts_with("https://127.0.0.1:")));

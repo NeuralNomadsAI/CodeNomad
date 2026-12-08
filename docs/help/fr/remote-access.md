@@ -1,6 +1,6 @@
 # Accès distant direct
 
-L’accès direct se connecte aux écoutes HTTP/HTTPS de CodeNomad avec son mot de passe serveur. Il est distinct du [Contrôle à distance](remote-control.md) : l’appairage ne nécessite ni écoute LAN ni port entrant, et aucun chemin ne bascule silencieusement vers l’autre.
+CodeNomad authentifie les connexions HTTP en boucle locale avec le mot de passe serveur. Pour un accès distant en HTTPS direct, appairez l’appareil sur cette adresse. Le [Contrôle à distance](remote-control.md) appaire les appareils via un tunnel sans port entrant.
 
 ## Choisir un chemin d’accès {#access-paths}
 
@@ -9,7 +9,7 @@ L’accès direct se connecte aux écoutes HTTP/HTTPS de CodeNomad avec son mot 
 | Navigateur sur la même machine | Gardez l’écoute en boucle locale ; utilisez l’URL locale affichée. |
 | LAN ou VPN | Écoutez sur une interface accessible, limitez le pare-feu aux clients voulus et utilisez un HTTPS de confiance. Un VPN ne configure pas l’écoute CodeNomad à votre place. |
 | Transfert SSH | Gardez le backend en boucle locale ; transférez son port réellement affiché. Le tunnel protège le transport mais ne remplace pas l’authentification CodeNomad. |
-| Proxy inverse | Gardez le backend sur une interface privée/de boucle locale ; terminez le TLS de confiance au proxy, protégez le saut amont et prenez en charge les SSE de longue durée ainsi que les WebSockets nécessaires aux outils d’accès direct. |
+| Proxy inverse | Terminez le TLS de confiance au proxy et transférez les requêtes au backend en HTTPS en conservant le `Host` d’origine. Voir [Origines autorisées](#upgrading). |
 | Contrôle à distance | Appairez l’appareil depuis l’hôte ; voir [Contrôle à distance](remote-control.md) pour sa surface plus restreinte et sa durée de vie. |
 
 L’adresse d’écoute ne crée pas de règles de pare-feu, transfert de ports, DNS ou VPN. Ne publiez pas une écoute HTTP non authentifiée sur Internet. Une racine d’espace de travail n’est pas un bac à sable de sécurité ; lisez [Sécurité](security.md) avant d’exposer le serveur.
@@ -19,7 +19,7 @@ L’adresse d’écoute ne crée pas de règles de pare-feu, transfert de ports,
 1. Sur l’hôte, ouvrez **Paramètres → Accès distant** et développez **Accès direct (réseau local, avancé)**.
 2. Sous **Mot de passe du serveur**, choisissez **Définir le mot de passe** ou **Changer le mot de passe**, saisissez **Nouveau mot de passe** et **Confirmer le mot de passe**, puis **Enregistrer le mot de passe**. Les mots de passe fournis à l’exécution ne se changent pas ici ; voir [Sécurité](security.md).
 3. Activez **Autoriser les connexions depuis d'autres IP** sous **Mode d'écoute**, choisissez **Confirmer**, puis fermez toutes les fenêtres de ce profil et relancez CodeNomad.
-4. Après réouverture, utilisez **Rafraîchir** et vérifiez **Adresses accessibles**. Ouvrez l’adresse HTTPS accessible sur l’autre appareil (ou choisissez **Afficher le QR** sur l’hôte et scannez-le) puis connectez-vous, ou utilisez **Créer un lien d’appairage HTTPS** dans **Contrôle à distance** pour appairer en HTTPS direct même lorsque le tunnel est arrêté (`CODENOMAD_REMOTE_CONTROL=disabled` désactive l’appairage).
+4. Après réouverture, utilisez **Rafraîchir** et vérifiez **Adresses accessibles**. Dans **Contrôle à distance**, sélectionnez l’adresse HTTPS et choisissez **Créer un lien d’appairage HTTPS**. Ouvrez le lien sur l’autre appareil. Le tunnel peut rester arrêté (`CODENOMAD_REMOTE_CONTROL=disabled` désactive l’appairage).
 
 Cela change le mode d’écoute directe de l’hôte, pas un projet ni le Contrôle à distance. La section s’ouvre automatiquement tant que le serveur écoute au-delà de localhost. Si le redémarrage automatique est indisponible, redémarrez CodeNomad manuellement ; les déploiements autonomes doivent régler leur `--host` de lancement de manière cohérente. Pour retirer l’exposition, désactivez le commutateur et redémarrez, ou relancez la CLI en boucle locale. Cela ne révoque pas les appareils appairés au Contrôle à distance.
 
@@ -30,7 +30,7 @@ Cela change le mode d’écoute directe de l’hôte, pas un projet ni le Contr�
 | Lancement/mode | HTTP écoute sur | HTTPS écoute sur |
 | --- | --- | --- |
 | Autonome, HTTPS seul (défaut) | Écoute privée en boucle locale uniquement | `--host` |
-| Autonome, HTTP seul | **`--host`**, y compris une adresse LAN/générique | Non activé |
+| Autonome, HTTP seul | `127.0.0.1` (`--host 127.0.0.1`) | Non activé |
 | Autonome, les deux écoutes | `127.0.0.1` quel que soit `--host` | `--host` |
 | Backend de bureau natif | Son écoute HTTP reste sur `127.0.0.1`, y compris son écoute interne à l’hôte | `--host` quand HTTPS est activé |
 
@@ -42,7 +42,7 @@ Pour un déploiement HTTPS autonome, définissez un mot de passe par la [procéd
 codenomad-rs serve --host 0.0.0.0 --https=true --http=false
 ```
 
-Pour du HTTP en boucle locale uniquement, par exemple derrière un proxy local de confiance :
+Pour utiliser le HTTP local sans écoute HTTPS :
 
 ```sh
 codenomad-rs serve --host 127.0.0.1 --https=false --http=true
@@ -56,13 +56,19 @@ Un administrateur peut fixer l’adresse d’écoute : définissez `CODENOMAD_LO
 
 ## Origines autorisées {#upgrading}
 
-Pour un alias de nom d’hôte, un proxy inverse ou une interface hébergée séparément, définissez `CODENOMAD_ALLOWED_ORIGINS` sur le backend avec les origines de confiance de l’interface (protocole, nom d’hôte et port). Les clients natifs du LAN doivent fournir un en-tête `Origin` autorisé pour les requêtes de modification. Ses origines HTTPS permettent aussi à l’hôte d’appairer des appareils sans le tunnel ; voir [Appairer en HTTPS direct](remote-control.md#direct-https).
+Pour un alias DNS ou un proxy inverse, définissez `CODENOMAD_ALLOWED_ORIGINS` avec une liste d’origines HTTPS exactes séparées par des virgules (protocole, nom d’hôte et port s’il diffère du port par défaut), par exemple `https://code.example.test,https://vpn.example.test:8443`. Omettez les chemins, les identifiants et les jokers. L’écoute HTTPS accepte ces hôtes en plus de ses propres adresses. Appairez les appareils sur l’adresse qu’ils utiliseront ; voir [Appairer en HTTPS direct](remote-control.md#direct-https).
 
-Si l’interface est hébergée séparément, déployez-la et rechargez les onglets et fenêtres ouverts avant de mettre à jour le serveur. Si le serveur fournit l’interface, rechargez-les après la mise à jour.
+Par exemple, démarrez le backend pour `https://internal.vpn.example.com` :
 
-Utilisez une connexion en boucle locale pour les opérations réservées à l’hôte : contenu SideCar (`/sidecars/`) et WebSockets, gestion du Contrôle à distance (`/api/remote-control/`), pont des plugins (`/api/opencode-plugin/`), proxys distants (`/api/remote-proxy/`), changement de mot de passe et initialisation par jeton. Ces opérations exigent la boucle locale, même avec une connexion authentifiée directe depuis le LAN. Seuls les SideCars font exception : le réglage **Ouvrir les SideCars en HTTPS** de l’hôte ouvre leur contenu et leurs WebSockets aux navigateurs connectés via une origine HTTPS de confiance ([SideCars](browser-sidecars.md#register-sidecar)). Le contenu des aperçus actifs (`/previews/`) est accessible directement depuis le LAN avec un jeton de capacité valide.
+```sh
+CODENOMAD_ALLOWED_ORIGINS=https://internal.vpn.example.com codenomad-rs serve --host 0.0.0.0
+```
 
-Les API d’enregistrement `/api/sidecars` restent accessibles aux clients LAN directs authentifiés et aux appareils appairés. Les aperçus web du Contrôle à distance restent accessibles avec leur jeton de capacité lorsqu’ils sont activés sur l’hôte. Pour gérer les serveurs et saisir des identifiants en toute sécurité, voir [Enregistrer un serveur distant](remote-access.md#saved-servers).
+Configurez Traefik ou nginx pour transférer les requêtes vers `https://<host>:9898` (utilisez le port HTTPS affiché au démarrage) en conservant l’en-tête `Host` d’origine. Faites approuver l’autorité de certification du backend par le proxy et assurez-vous que le certificat couvre le nom ou l’adresse IP du backend. Gardez cette connexion sur un réseau privé ou en boucle locale.
+
+Utilisez l’écoute HTTP locale pour changer le mot de passe, initialiser l’accès par jeton, gérer le Contrôle à distance, accéder au contenu et aux WebSockets des SideCars, et utiliser les outils privés de plugins et de proxy de bureau.
+
+Les appareils appairés peuvent utiliser les API d’enregistrement `/api/sidecars`. Le contenu des aperçus web (`/previews/`) nécessite un jeton de capacité valide et le réglage **Aperçus web** sur l’hôte. Voir [Enregistrer un serveur distant](#saved-servers) pour gérer les connexions.
 
 ## Configurer un TLS de confiance {#tls}
 
