@@ -204,6 +204,14 @@ pub(super) fn resolve(prefs: &Preferences, id: &str) -> Vec<Chord> {
 }
 
 pub(in crate::settings) fn rows(prefs: &Preferences, filter: &str) -> Vec<Row> {
+    rows_with_availability(prefs, filter, active)
+}
+
+fn rows_with_availability(
+    prefs: &Preferences,
+    filter: &str,
+    available: impl Fn(&str) -> bool,
+) -> Vec<Row> {
     let locale = crate::strings::locale();
     let platform = KeyPlatform::current();
     let index = default_index(prefs, platform);
@@ -228,7 +236,7 @@ pub(in crate::settings) fn rows(prefs: &Preferences, filter: &str) -> Vec<Row> {
                 id,
                 label,
                 binding: format_chords(&chords),
-                active: active(id),
+                active: available(id),
                 overridden: overrides.is_some(),
                 conflicts: Vec::new(),
                 chords,
@@ -244,7 +252,7 @@ pub(in crate::settings) fn rows(prefs: &Preferences, filter: &str) -> Vec<Row> {
     };
     for i in 0..rows.len() {
         let row = &rows[i];
-        if matches(row) {
+        if row.active && matches(row) {
             rows[i].conflicts = row
                 .chords
                 .iter()
@@ -253,7 +261,8 @@ pub(in crate::settings) fn rows(prefs: &Preferences, filter: &str) -> Vec<Row> {
                     let others = rows
                         .iter()
                         .filter(|other| {
-                            scopes_overlap(row, other)
+                            other.active
+                                && scopes_overlap(row, other)
                                 && bindings_conflict(binding, &other.chords, platform)
                         })
                         .map(|other| other.label.as_str())
@@ -266,6 +275,51 @@ pub(in crate::settings) fn rows(prefs: &Preferences, filter: &str) -> Vec<Row> {
     }
     rows.retain(matches);
     rows
+}
+
+#[test]
+fn inactive_shortcuts_do_not_report_conflicts() {
+    let mut prefs = Preferences::default();
+    prefs.fixture_shortcuts(serde_json::json!({
+        "open-workspace-folder": [{"key":"k", "mod":true, "shift":true}],
+        "open-help": [{"key":"k", "mod":true, "shift":true}]
+    }));
+    let shared_chord = |desktop_available| {
+        rows_with_availability(&prefs, "", |id| {
+            id != "open-workspace-folder" || desktop_available
+        })
+        .into_iter()
+        .filter(|row| matches!(row.id, "open-workspace-folder" | "open-help"))
+        .collect::<Vec<_>>()
+    };
+    let desktop = shared_chord(true);
+    let web = shared_chord(false);
+    for (row, peer) in desktop.iter().zip(desktop.iter().rev()) {
+        assert!(
+            row.conflicts
+                .iter()
+                .any(|(_, names)| names.contains(&peer.label))
+        );
+    }
+    let folder = &desktop
+        .iter()
+        .find(|row| row.id == "open-workspace-folder")
+        .unwrap()
+        .label;
+    let web_help = web.iter().find(|row| row.id == "open-help").unwrap();
+    assert!(
+        !web_help
+            .conflicts
+            .iter()
+            .any(|(_, names)| names.contains(folder))
+    );
+    assert!(
+        web.iter()
+            .find(|row| row.id == "open-workspace-folder")
+            .unwrap()
+            .conflicts
+            .is_empty()
+    );
 }
 
 fn scopes_overlap(first: &Row, second: &Row) -> bool {

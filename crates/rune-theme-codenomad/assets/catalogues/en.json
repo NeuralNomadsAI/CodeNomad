@@ -2507,6 +2507,7 @@
   "settings.configFiles.empty": "No config file selected.",
   "settings.configFiles.errors.loadContent": "Failed to load config file.",
   "settings.configFiles.errors.loadList": "Failed to load config files.",
+  "settings.configFiles.errors.partialWrite": "Save failed. The configuration file may be partially written.",
   "settings.configFiles.errors.save": "Failed to save config file.",
   "settings.configFiles.selector.label": "File",
   "settings.configFiles.selector.placeholder": "Select config file",

@@ -59,7 +59,7 @@ struct NativeMock {
     /// Optional hook triggered when `/api/model` is called (e.g. close workspace to simulate stale connection).
     on_model: Option<Box<dyn FnMut() + Send>>,
     /// Optional hook triggered on the N-th `/api/config` call (1-based).
-    on_config: Option<(usize, Box<dyn FnMut() + Send>)>,
+    on_config: Option<(usize, Box<dyn FnMut(&mut NativeMock) + Send>)>,
     panel: Option<PanelLocations>,
 }
 
@@ -111,6 +111,12 @@ async fn fake_native(State(mock): State<Arc<Mutex<NativeMock>>>, req: Request) -
             }),
             "/api/worktree" => json!([{"directory":panel.root},{"directory":panel.linked}]),
             "/api/worktree/refresh" => return Status::NO_CONTENT.into_response(),
+            "/api/rpc/neuralnomads.fixture/viewportState" if in_linked => {
+                json!({"output":{"status":"ready"}})
+            }
+            "/api/rpc/neuralnomads.fixture/viewportFrame" if in_linked => {
+                json!({"output":{"status":"ready","width":1,"height":1,"data_base64":"AQID"}})
+            }
             "/api/agent" => {
                 panel.agent_reads += 1;
                 if let Some(location) = panel.move_on_agent.take() {
@@ -136,7 +142,7 @@ async fn fake_native(State(mock): State<Arc<Mutex<NativeMock>>>, req: Request) -
             && *target_no == read_no
             && let Some((_, mut hook)) = g.on_config.take()
         {
-            hook();
+            hook(&mut g);
         }
         let mut entries = vec![json!({ "type": "directory", "path": g.global_dir.to_string_lossy() })];
         if g.include_lower
@@ -322,6 +328,7 @@ impl Harness {
         } else {
             super::routes()
                 .merge(crate::extensions::scripts::routes())
+                .merge(settings::routes())
                 .layer(Extension(auth::Principal(CancellationToken::new())))
                 .with_state(app.clone())
         };
@@ -360,6 +367,67 @@ impl Harness {
     fn project_str(&self) -> String {
         self.project_dir.to_string_lossy().into_owned()
     }
+}
+
+#[tokio::test]
+async fn config_files_use_the_connected_daemons_global_directory() {
+    let h = Harness::new(false).await;
+    fs::write(&h.lower_file, b"{\"username\":\"xdg\xff\"}").unwrap();
+    let list: Value = h
+        .client
+        .get(format!("{}/api/config-files", h.base))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(list[0]["path"], json!(h.lower_file));
+    let url = format!("{}/api/config-files/opencode-global-config/content", h.base);
+    let read: Value = h.client.get(&url).send().await.unwrap().error_for_status().unwrap().json().await.unwrap();
+    assert_eq!(read["contents"], r#"{"username":"xdg�"}"#);
+    assert_eq!(read["path"], json!(h.lower_file));
+    assert_eq!(
+        read["contentHash"],
+        format!("{:x}", <sha2::Sha256 as sha2::Digest>::digest(b"{\"username\":\"xdg\xff\"}"))
+    );
+    let updated = r#"{"username":"saved"}"#;
+    let response =
+        h.client.put(&url).json(&json!({"contents":updated,"expectedVersion":read["version"]})).send().await.unwrap();
+    assert_eq!(response.status(), Status::NO_CONTENT);
+    assert_eq!(fs::read_to_string(&h.lower_file).unwrap(), updated);
+    let response = h.client.put(url).json(&json!({"contents":"{}"})).send().await.unwrap();
+    assert_eq!(response.status(), Status::NO_CONTENT);
+    assert_eq!(fs::read_to_string(&h.lower_file).unwrap(), "{}");
+}
+
+#[tokio::test]
+async fn raw_config_save_rechecks_the_daemon_directory_before_writing() {
+    let h = Harness::new(false).await;
+    let original = r#"{"kept":true}"#;
+    fs::write(&h.lower_file, original).unwrap();
+    let url = format!("{}/api/config-files/opencode-global-config/content", h.base);
+    let read: Value = h.client.get(&url).send().await.unwrap().error_for_status().unwrap().json().await.unwrap();
+    let replacement = h._dir.0.join("new-global");
+    fs::create_dir(&replacement).unwrap();
+    {
+        let mut mock = h.mock.lock().unwrap();
+        let target = mock.config_reads + 2;
+        let next = replacement.clone();
+        mock.on_config = Some((
+            target,
+            Box::new(move |mock| {
+                mock.global_dir = next.clone();
+            }),
+        ));
+    }
+    let response =
+        h.client.put(url).json(&json!({"contents":"{}","expectedVersion":read["version"]})).send().await.unwrap();
+    assert_eq!(response.status(), Status::CONFLICT);
+    assert_eq!(fs::read_to_string(&h.lower_file).unwrap(), original);
+    assert!(!replacement.join("opencode.json").exists());
 }
 
 #[tokio::test]
@@ -402,7 +470,7 @@ async fn panel_images_status_uses_owned_session_worktree_and_fences_moves() {
             "manifest":{
                 "id":"fixture.images","name":"Images","version":"1.0.0","apiVersion":1,
                 "author":"Fixture","license":"MIT","repository":"https://github.com/fixture/images",
-                "permissions":["session.context","session.images.read"]
+                "permissions":["session.context","session.images.read","integration.viewport"]
             },
             "files":{"init.js":"module.exports = {};"},"digest":digest,"enabled":true
         }]}),
@@ -428,6 +496,29 @@ async fn panel_images_status_uses_owned_session_worktree_and_fences_moves() {
     assert_eq!(status["imageModels"], true);
     assert_eq!(status["designAgent"], "present");
     assert_eq!(status["contentVersion"], 4);
+    let viewport = json!({
+        "instanceId":h.workspace_id, "digest":digest, "sessionID":"ses_images",
+        "input":{"integration":"fixture"}
+    });
+    let url = format!("{}/api/panel-scripts/fixture.images", h.base);
+    let mut state = viewport.clone();
+    state["method"] = json!("viewport.state");
+    let state: Value = h
+        .client
+        .post(format!("{url}/call"))
+        .json(&state)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(state["status"], "ready");
+    let frame = h.client.post(format!("{url}/viewport-frame")).json(&viewport).send().await.unwrap();
+    assert_eq!(frame.status(), Status::OK);
+    assert_eq!(frame.bytes().await.unwrap().as_ref(), [1_u8, 2, 3]);
 
     let before = {
         let mut mock = h.mock.lock().unwrap();
@@ -450,7 +541,7 @@ async fn panel_images_status_uses_owned_session_worktree_and_fences_moves() {
         let config_read = mock.config_reads + 1;
         mock.on_config = Some((
             config_read,
-            Box::new(move || {
+            Box::new(move |_| {
                 fs::rename(&linked, linked.with_file_name("removed")).unwrap();
             }),
         ));
@@ -972,7 +1063,7 @@ async fn image_settings_edits_jsonc_handles_overrides_masking_retarget_and_catal
         // 1st config read = context(), 2nd = Global edit, 3rd = Project edit.
         g.on_config = Some((
             3,
-            Box::new(move || {
+            Box::new(move |_| {
                 fs::write(&project_file_clone, "{}").unwrap();
             }),
         ));
@@ -1038,7 +1129,7 @@ async fn image_settings_edits_jsonc_handles_overrides_masking_retarget_and_catal
         let global_file_clone = h.global_file.clone();
         g.on_config = Some((
             2,
-            Box::new(move || {
+            Box::new(move |_| {
                 fs::write(&global_file_clone, "{}").unwrap();
             }),
         ));
@@ -1098,7 +1189,7 @@ async fn image_settings_edits_jsonc_handles_overrides_masking_retarget_and_catal
         // 1st config read = context(), 2nd = Global edit, 3rd = Project edit.
         g.on_config = Some((
             3,
-            Box::new(move || {
+            Box::new(move |_| {
                 fs::write(&project_jsonc, "{ \"experimental\": {}, \"experimental\": {} }").unwrap();
             }),
         ));
