@@ -21,8 +21,11 @@ export async function readOutlinePreviews(db: DatabaseSync, scope: HistoryScope,
     if (typeof row.data !== "string") return { status: "blocked", reason: "unsupported_storage" }
     const data = JSON.parse(row.data)
     let text = "", tools = ""
-    const append = (current: string, value: unknown) => typeof value === "string" && current.length < 4096
-      ? (current + (current ? "\n\n" : "") + value.slice(0, 4096 - current.length)).slice(0, 4096) : current
+    const append = (current: string, value: unknown) => {
+      if (typeof value !== "string" || current.length >= 4096) return current
+      const next = (current + (current ? "\n\n" : "") + value.slice(0, 4096 - current.length)).slice(0, 4096)
+      return /[\uD800-\uDBFF]$/.test(next) ? next.slice(0, -1) : next
+    }
     for (const key of ["text", "summary", "command"]) text = append(text, data[key])
     for (const part of Array.isArray(data.content) ? data.content : []) {
       if (part.type === "text" && !part.synthetic && !part.ignored) text = append(text, part.text)
