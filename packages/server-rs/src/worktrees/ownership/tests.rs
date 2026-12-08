@@ -1,5 +1,6 @@
 use super::git_discovery::{
-    read_common_directory, shares_common_directory, shares_common_directory_strict, strict_common_directory,
+    parse_ceiling_directories, read_common_directory, shares_common_directory, shares_common_directory_strict,
+    strict_common_directory,
 };
 use super::*;
 
@@ -293,6 +294,131 @@ async fn git_ceiling_fast_path_stops_at_ceiling_and_keeps_direct_roots() {
     assert!(git_common_dir(&deep).await.is_none());
     assert_eq!(shares_common_directory_strict(&repo, &linked).await, Ok(true));
     assert_eq!(shares_common_directory_strict(&repo, &nested).await, Ok(false));
+}
+
+async fn assert_ceiling_falls_back_to_git(dir: &Path, tag: &'static str) {
+    assert_eq!(strict_common_directory(dir).await, Err(()), "expected fallback for {}", dir.display());
+    let expected = git_common_dir(dir).await;
+    let trace = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    let actual = crate::worktrees::fence_test_trace::REQUEST
+        .scope((tag, trace.clone()), read_common_directory(dir))
+        .await
+        .unwrap();
+    assert_eq!(actual, expected, "fallback answer must match git rev-parse for {}", dir.display());
+    assert!(
+        trace.lock().unwrap().iter().any(|entry| entry.contains("git command rev-parse")),
+        "expected git rev-parse fallback for {}",
+        dir.display()
+    );
+}
+
+#[tokio::test]
+async fn git_ceiling_fallback_empty_entry_uses_git_rev_parse() {
+    let Some(root) = std::env::var_os(FALLBACK_ROOT).map(PathBuf::from) else {
+        let sep = if cfg!(windows) { ';' } else { ':' };
+        run_fallback_child("git_ceiling_fallback_empty_entry_uses_git_rev_parse", "GIT_CEILING_DIRECTORIES", |root| {
+            PathBuf::from(format!("{sep}{}", root.join("repo").display()))
+        })
+        .await;
+        return;
+    };
+    let nested = root.join("repo").join("nested");
+    assert_ceiling_falls_back_to_git(&nested, "ceiling-empty").await;
+}
+
+#[tokio::test]
+async fn git_ceiling_fallback_rooted_or_relative_entry_uses_git_rev_parse() {
+    let Some(root) = std::env::var_os(FALLBACK_ROOT).map(PathBuf::from) else {
+        run_fallback_child(
+            "git_ceiling_fallback_rooted_or_relative_entry_uses_git_rev_parse",
+            "GIT_CEILING_DIRECTORIES",
+            |root| {
+                let repo = root.join("repo");
+                #[cfg(windows)]
+                {
+                    let s = repo.to_string_lossy();
+                    let rooted =
+                        s.strip_prefix(|c: char| c.is_ascii_alphabetic()).and_then(|rest| rest.strip_prefix(':'));
+                    PathBuf::from(rooted.expect("drive-prefixed test root"))
+                }
+                #[cfg(not(windows))]
+                {
+                    let _ = repo;
+                    PathBuf::from("repo")
+                }
+            },
+        )
+        .await;
+        return;
+    };
+    let nested = root.join("repo").join("nested");
+    assert_ceiling_falls_back_to_git(&nested, "ceiling-rooted").await;
+}
+
+#[cfg(windows)]
+#[tokio::test]
+async fn git_ceiling_fallback_drive_relative_entry_uses_git_rev_parse() {
+    let Some(root) = std::env::var_os(FALLBACK_ROOT).map(PathBuf::from) else {
+        run_fallback_child(
+            "git_ceiling_fallback_drive_relative_entry_uses_git_rev_parse",
+            "GIT_CEILING_DIRECTORIES",
+            |root| {
+                let drive = root.to_string_lossy().chars().next().expect("drive letter");
+                PathBuf::from(format!("{drive}:repo"))
+            },
+        )
+        .await;
+        return;
+    };
+    let nested = root.join("repo").join("nested");
+    assert_ceiling_falls_back_to_git(&nested, "ceiling-drive-rel").await;
+}
+
+#[tokio::test]
+async fn git_ceiling_fallback_canonicalization_failure_uses_git_rev_parse() {
+    let Some(root) = std::env::var_os(FALLBACK_ROOT).map(PathBuf::from) else {
+        run_fallback_child(
+            "git_ceiling_fallback_canonicalization_failure_uses_git_rev_parse",
+            "GIT_CEILING_DIRECTORIES",
+            |root| root.join("missing-ceiling"),
+        )
+        .await;
+        return;
+    };
+    let nested = root.join("repo").join("nested");
+    assert_ceiling_falls_back_to_git(&nested, "ceiling-missing").await;
+}
+
+#[cfg(windows)]
+#[tokio::test]
+async fn git_ceiling_fallback_verbatim_target_uses_git_rev_parse() {
+    let Some(root) = std::env::var_os(FALLBACK_ROOT).map(PathBuf::from) else {
+        run_fallback_child(
+            "git_ceiling_fallback_verbatim_target_uses_git_rev_parse",
+            "GIT_CEILING_DIRECTORIES",
+            |root| root.join("repo"),
+        )
+        .await;
+        return;
+    };
+    assert_eq!(parse_ceiling_directories(Path::new(r"\\?\C:\repo\nested")), Err(()));
+    let mut long_dir = PathBuf::from(format!(r"\\?\{}", root.join("repo").join("nested").display()));
+    for segment in ["a".repeat(60), "b".repeat(60), "c".repeat(60), "d".repeat(60)] {
+        long_dir.push(segment);
+    }
+    std::fs::create_dir_all(&long_dir).unwrap();
+    let canonical = dunce::canonicalize(&long_dir).unwrap();
+    assert!(canonical.to_string_lossy().starts_with(r"\\?\"), "expected verbatim canonical path: {canonical:?}");
+    assert_eq!(strict_common_directory(&canonical).await, Err(()));
+    let trace = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    let _ = crate::worktrees::fence_test_trace::REQUEST
+        .scope(("ceiling-verbatim", trace.clone()), read_common_directory(&canonical))
+        .await;
+    assert!(
+        trace.lock().unwrap().iter().any(|entry| entry.contains("git command rev-parse")),
+        "expected git rev-parse fallback for verbatim target"
+    );
+    let _ = std::fs::remove_dir_all(PathBuf::from(format!(r"\\?\{}", root.join("repo").join("nested").display())));
 }
 
 #[tokio::test]

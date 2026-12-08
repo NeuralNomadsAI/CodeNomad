@@ -183,39 +183,70 @@ fn same_lexical_path(entry: &Path, canonical: &Path) -> bool {
     }
 }
 
-fn parse_ceiling_directories() -> Result<Vec<PathBuf>, ()> {
-    use std::io::ErrorKind;
+fn is_plain_absolute(entry: &str, path: &Path) -> bool {
+    if !path.is_absolute() || reject_network_path(entry, path).is_err() {
+        return false;
+    }
+    #[cfg(windows)]
+    {
+        use std::path::{Component, Prefix};
+        matches!(
+            path.components().next(),
+            Some(Component::Prefix(prefix)) if matches!(prefix.kind(), Prefix::Disk(_))
+        )
+    }
+    #[cfg(not(windows))]
+    {
+        true
+    }
+}
+
+fn is_verbatim_path(path: &Path) -> bool {
+    #[cfg(windows)]
+    {
+        use std::path::{Component, Prefix};
+        matches!(
+            path.components().next(),
+            Some(Component::Prefix(prefix))
+                if matches!(
+                    prefix.kind(),
+                    Prefix::Verbatim(_) | Prefix::VerbatimDisk(_) | Prefix::VerbatimUNC(..)
+                )
+        )
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = path;
+        false
+    }
+}
+
+pub(super) fn parse_ceiling_directories(target: &Path) -> Result<Vec<PathBuf>, ()> {
     let Some(raw) = std::env::var_os("GIT_CEILING_DIRECTORIES") else {
         return Ok(Vec::new());
     };
+    if is_verbatim_path(target) {
+        return Err(());
+    }
     let text = raw.to_str().ok_or(())?;
     let sep = if cfg!(windows) { ';' } else { ':' };
     let mut ceilings = Vec::new();
     for entry in text.split(sep) {
         if entry.is_empty() {
-            // Git stops reading GIT_CEILING_DIRECTORIES at the first empty entry.
-            break;
-        }
-        let path = Path::new(entry);
-        if !path.is_absolute() {
-            continue;
-        }
-        reject_network_path(entry, path)?;
-        if path.components().any(|c| matches!(c, std::path::Component::ParentDir | std::path::Component::CurDir)) {
             return Err(());
         }
-        match dunce::canonicalize(path) {
-            Ok(canonical) => {
-                // Git matches ceilings lexically against getcwd(), so a symlinked or
-                // non-canonical ceiling component may not match its target; fall back to Git.
-                if !same_lexical_path(path, &canonical) {
-                    return Err(());
-                }
-                ceilings.push(canonical);
-            }
-            Err(error) if matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {}
-            Err(_) => return Err(()),
+        let path = Path::new(entry);
+        if !is_plain_absolute(entry, path) {
+            return Err(());
         }
+        if path.components().any(|c| matches!(c, std::path::Component::ParentDir)) {
+            return Err(());
+        }
+        let canonical = dunce::canonicalize(path).map_err(|_| ())?;
+        if is_verbatim_path(&canonical) || !same_lexical_path(path, &canonical) {
+            return Err(());
+        }
+        ceilings.push(canonical);
     }
     Ok(ceilings)
 }
@@ -271,7 +302,7 @@ fn strict_discover_common_directory(dir: &Path) -> Result<Option<PathBuf>, ()> {
         // GIT_CEILING_DIRECTORIES only stops upward traversal into a strict ancestor.
         let active_ceilings = match ceilings.as_ref() {
             Some(list) => list,
-            None => ceilings.insert(parse_ceiling_directories()?),
+            None => ceilings.insert(parse_ceiling_directories(&current)?),
         };
         if active_ceilings.iter().any(|ceiling| ceiling == parent) {
             return Ok(None);
