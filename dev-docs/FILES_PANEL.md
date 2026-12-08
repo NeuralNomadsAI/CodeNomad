@@ -23,6 +23,9 @@ selection, reads no status and leaves the header a staging drop target; mode
 switches and refreshes keep both disclosure states.
 Each browsed checkout keeps its own commit-message draft in the project tab.
 Commit from the checkout root when staged changes lie outside the opened subfolder.
+For a subfolder commit, the server checks one index tree against HEAD with
+submodule changes included, then publishes that exact tree with an expected-old
+ref update. Worktree changes after the snapshot stay out of the commit.
 
 A commit waits for the user's Git hooks and signing. If they fail, the staged
 changes remain available for another attempt.

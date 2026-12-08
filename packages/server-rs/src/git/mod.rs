@@ -8,6 +8,7 @@ mod history;
 #[cfg(test)]
 mod p95_tests;
 mod repository_source;
+mod scoped_commit;
 mod status_read;
 mod user_command;
 pub(crate) mod work_items;
@@ -44,6 +45,9 @@ use std::{io, path::Path, process::Stdio, sync::LazyLock, time::Duration};
 use tokio::{process::Command, sync::Semaphore};
 
 const TWO_MIB: usize = 2 * 1024 * 1024;
+fn path_text(bytes: Vec<u8>) -> Result<String, Error> {
+    String::from_utf8(bytes).map_err(|_| bad("Git returned a filename that cannot be represented as UTF-8"))
+}
 static SLOTS: LazyLock<Semaphore> = LazyLock::new(|| Semaphore::new(4));
 #[cfg(test)]
 pub(crate) async fn test_git_serial() -> tokio::sync::MutexGuard<'static, ()> {
@@ -608,46 +612,24 @@ async fn commit_inner(
         {
             return Err(conflict("Worktree changed"));
         }
-        if w.path != tree.registered() {
+        let published = if w.path != tree.registered() {
             let prefix = w.path.strip_prefix(tree.registered()).map_err(|_| conflict("Worktree changed"))?;
-            let staged = run(
-                &w.path,
-                &[
-                    "diff",
-                    "--cached",
-                    "--no-relative",
-                    "--no-renames",
-                    "--name-only",
-                    "-z",
-                    "--no-ext-diff",
-                    "--no-textconv",
-                ],
-                TWO_MIB,
-            )
-            .await?
-            .ok()?;
-            if staged
-                .bytes
-                .split(|byte| *byte == 0)
-                .filter(|path| !path.is_empty())
-                .any(|path| std::str::from_utf8(path).ok().is_none_or(|path| !Path::new(path).starts_with(prefix)))
-            {
-                return Err(conflict(
-                    "Staged changes are outside the opened folder. Open the checkout root to review and commit them.",
-                ));
-            }
-        }
-        if amend {
+            Some(scoped_commit::commit(&w.path, prefix, &app.data, &message, amend, None).await?)
+        } else if amend {
             if !head_exists(&w.path).await? {
                 return Err(bad("Cannot amend without an existing commit"));
             }
             user_command::run(&w.path, &["commit", "--amend", "-m", &message]).await?.mutation()?;
+            None
         } else {
             user_command::run(&w.path, &["commit", "-m", &message]).await?.mutation()?;
-        }
+            None
+        };
         notify(&app, &w);
         let mut ack = json!({"ok":true});
-        if let Ok(head) = user_command::run(&w.path, &["rev-parse", "HEAD"]).await
+        if let Some(head) = published {
+            ack["commitSha"] = json!(head);
+        } else if let Ok(head) = user_command::run(&w.path, &["rev-parse", "HEAD"]).await
             && head.code == 0
             && sha(head.text().trim())
         {

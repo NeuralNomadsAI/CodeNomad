@@ -260,6 +260,9 @@ impl Ui {
                 Some((false, git_message(&error, ErrorContext::Init)))
             }
             (Mutation::Commit { .. }, Err(error)) => {
+                if head_conflict(&error) {
+                    self.dirty(&[Lane::Worktrees]);
+                }
                 Some((false, git_message(&error, ErrorContext::Commit)))
             }
             (Mutation::CommitAmend { .. }, Err(error)) => {
@@ -314,7 +317,17 @@ enum ErrorContext {
     Init,
 }
 
+fn head_conflict(error: &Error) -> bool {
+    error
+        .downcast_ref::<Refusal>()
+        .and_then(|refusal| refusal.code.as_deref())
+        == Some("git_head_changed")
+}
+
 fn git_message(error: &Error, context: ErrorContext) -> GitMessage {
+    if head_conflict(error) {
+        return GitMessage::Key("gitPanel.error.worktreeChanged");
+    }
     let fallback = match context {
         ErrorContext::Commit | ErrorContext::Amend => "instanceShell.gitChanges.commit.error",
         ErrorContext::Read
