@@ -174,6 +174,15 @@ impl Changes {
         self.count
     }
 
+    pub fn unstaged_paths(&self) -> HashSet<&str> {
+        self.inventory
+            .iter()
+            .flatten()
+            .filter(|entry| entry.unstaged.is_some())
+            .map(|entry| entry.path.as_str())
+            .collect()
+    }
+
     pub fn section(&self, section: Section) -> impl Iterator<Item = &Row> {
         self.rows
             .iter()

@@ -846,13 +846,30 @@ pub fn view(
                 || crate::workspace::prompt_receipts_full(s)
                 || super::actions::command_held(s))
             .then(|| {
-                theme_composer::notice_slot(
-                    "composer-unconfirmed-notice-slot",
-                    form_controls::field_error(
-                        "composer-unconfirmed-notice",
-                        t("missionsPanel.action.requestUpdateUncertain"),
-                    ),
-                )
+                use super::actions::recover_draft;
+                let key = "composer-unconfirmed-notice-slot";
+                let receipt = recover_draft::receipt(s);
+                let status = receipt
+                    .as_deref()
+                    .and_then(|id| recover_draft::status(s, id));
+                let alert = form_controls::field_error(
+                    "composer-unconfirmed-notice",
+                    t(status.unwrap_or("missionsPanel.action.requestUpdateUncertain")),
+                );
+                if let Some(id) = receipt {
+                    let warning = t("promptInput.send.keepDraftWarning");
+                    let action = layout::button_tx(
+                        t("promptInput.send.keepDraft"),
+                        !recover_draft::enabled(s, &id),
+                        screen::action_tx(&scope, move |s, tx| recover_draft::start(s, &id, tx)),
+                    )
+                    .key("composer-keep-unconfirmed-draft")
+                    .description(warning)
+                    .help(warning);
+                    theme_composer::notice_action_slot(key, alert, action)
+                } else {
+                    theme_composer::notice_slot(key, alert)
+                }
             }),
         )
         .child(super::selectors::resize_handle(s));

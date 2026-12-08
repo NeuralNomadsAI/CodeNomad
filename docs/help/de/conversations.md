@@ -103,6 +103,8 @@ Der Shell-Modus führt eine native Sitzungs-Shell-Anfrage aus, statt das Modell 
 
 Im Ruhezustand verwendet normales Senden unabhängig von diesem Schalter den unmittelbaren Standardweg, und die Alternative in **Weitere Aktionen** ist nicht verfügbar. Bearbeiten stellt einen wartenden Prompt samt entfernbaren Anhängen im Eingabefeld wieder her; **Bearbeitung abbrechen** verlässt die Bearbeitung. Ein bereits von OpenCode verarbeiteter Prompt ist kein bearbeitbarer wartender Eintrag mehr. Das Entfernen eines Eintrags macht bereits ausgeführte Arbeit nicht rückgängig.
 
+Bleibt die Sendung nach dem Sendeversuch unbestätigt, wähle **Als Entwurf behalten**. CodeNomad prüft einmalig: Ist die Sitzung inaktiv und meldet OpenCode, dass die Nachricht mit genau dieser ID fehlt, kannst du den Entwurf erneut senden. Läuft die Sitzung noch, wurde die Nachricht gefunden oder schlägt die Prüfung fehl, nennt CodeNomad den Grund für die Sperre. Nichts wird automatisch gesendet. Die ursprüngliche Nachricht kann noch ankommen oder bereits verarbeitet worden sein. Prüfe vor dem erneuten Senden die Unterhaltung und die Prompt-Warteschlange.
+
 ## Nebenfrage mit /btw stellen {#side-question}
 
 1. Senden Sie `/btw your question` in einer vorhandenen Unterhaltung oder `/btw`, um das Nebenfragefenster zu öffnen.
@@ -141,4 +143,6 @@ Abzweigen kopiert den Unterhaltungskontext bis zum ausgewählten Punkt; es erzeu
 
 Ein Status **Wiederholung** mit Countdown bedeutet, dass OpenCode einen Anbieterfehler selbstständig erneut versucht; warten Sie darauf oder stoppen Sie die Sitzung, statt erneut zu senden. Ein fehlgeschlagener Lauf kann bereits Werkzeuge ausgeführt haben: Prüfen Sie vor dem Wiederholen [Dateien](files.md), offene [Anfragen](permissions.md) und native Aktivität. **Sitzung stoppen** unterbricht die Ausführung, macht aber keine Datei- oder externen Dienständerungen rückgängig.
 
-Das Senden bleibt in der geöffneten Unterhaltung auch bei einer Trennung des Ereignisstreams verfügbar. Ein abgelehnter Versand behält den Entwurf samt Fehlermeldung; ein unbestätigter Prompt bleibt gesperrt, bis die Quittung eintrifft oder der Verlauf abgeglichen ist, ein unbestätigter Slash-Befehl bleibt bis zur Quittung gesperrt, und eine Wiederverbindung sendet keinen von beiden erneut.
+Auch bei einer Unterbrechung des Ereignisstreams kannst du in der offenen Unterhaltung weiter senden. Wird ein Versand abgelehnt, bleibt der Entwurf erhalten und eine Fehlermeldung erscheint. Bleibt ein Prompt unbestätigt, prüfe ihn mit **Als Entwurf behalten**. Ein unbestätigter Slash-Befehl wartet auf seine Bestätigung. Beim Wiederverbinden wird nichts automatisch erneut gesendet.
+
+Beim automatischen Speichern können die ältesten ausstehenden Bestätigungen für Prompts oder Befehle in geschlossenen Unterhaltungen entfallen. Sie blockieren das Senden nach einem Neustart dann nicht mehr.

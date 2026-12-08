@@ -63,6 +63,9 @@ impl From<Error> for OpError {
         Self::Server(value)
     }
 }
+fn discard_registry_error((status, Json(body)): Error) -> TempError {
+    TempError::new("temporary_not_found", body["error"].as_str().unwrap_or("Workspace not found"), status)
+}
 impl IntoResponse for OpError {
     fn into_response(self) -> Response {
         match self {
@@ -496,7 +499,7 @@ async fn discard_owned(app: Shared, id: String, only_if_empty: bool) -> Result<S
                     app_clone.remove(&mut store, index, false);
                 }
             }
-            reg.delete_and_emit(&app_clone, &folder, || {})?;
+            reg.delete_and_emit(&app_clone, &folder, || {}).map_err(discard_registry_error)?;
             Ok(())
         })
         .await
@@ -535,13 +538,6 @@ async fn discard_owned(app: Shared, id: String, only_if_empty: bool) -> Result<S
         }
     }
 
-    {
-        let mut store = app.inner.lock().unwrap();
-        if let Some(index) = store.workspaces.iter().position(|w| w.id == workspace.id) {
-            app.remove(&mut store, index, false);
-        }
-    }
-
     let app_clone = app.clone();
     tokio::task::spawn_blocking(move || -> Result<(), OpError> {
         let _folder_guard = folder_guard;
@@ -550,7 +546,13 @@ async fn discard_owned(app: Shared, id: String, only_if_empty: bool) -> Result<S
         let reg = require_registry(&app_clone)?;
         reg.verify_root()?;
         remove_dir_all_anchored_with_retries(reg, &name, reg.identity_of(&folder))?;
-        reg.delete_and_emit(&app_clone, &folder, || {})?;
+        {
+            let mut store = app_clone.inner.lock().unwrap();
+            if let Some(index) = store.workspaces.iter().position(|w| w.id == workspace.id) {
+                app_clone.remove(&mut store, index, false);
+            }
+        }
+        reg.delete_and_emit(&app_clone, &folder, || {}).map_err(discard_registry_error)?;
         Ok(())
     })
     .await

@@ -40,7 +40,9 @@ Solo puede aprobar un dispositivo emparejado en la misma conexión: usa el mismo
 
 ## Emparejar por HTTPS directo {#direct-https}
 
-Los dispositivos pueden vincularse directamente en una dirección HTTPS anunciada fuera del bucle local, con el túnel detenido. Antes de vincularlos, [configura TLS de confianza](remote-access.md#tls) para esa dirección en el anfitrión y el cliente.
+Los dispositivos pueden vincularse directamente en una dirección HTTPS anunciada fuera del bucle local, incluidos [los alias DNS y proxies inversos configurados](remote-access.md#upgrading), con el túnel detenido. Antes de vincularlos, [configura TLS de confianza](remote-access.md#tls) para la dirección que usarán.
+
+Para mantener varios emparejamientos en el mismo perfil del navegador, usa nombres de host distintos. Las cookies se comparten entre los puertos de un mismo nombre de host, así que emparejar en otro puerto sustituye la cookie de emparejamiento anterior de ese navegador.
 
 1. En el equipo anfitrión, abre **Configuración → Acceso remoto → Control remoto**.
 2. En **Emparejamiento HTTPS directo**, selecciona la dirección cubierta por el certificado en **Dirección HTTPS**. La recomendada aparece primero si está disponible. Elige **Crear enlace de emparejamiento HTTPS**.
