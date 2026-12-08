@@ -162,9 +162,7 @@ pub fn row(dark: bool, rtl: bool, row: Row<'_>) -> El {
         e = e.expanded(open);
     }
     let lane = match row.expanded {
-        Some(open) => {
-            crate::disclosure::glyph(&icons::CHEVRON_RIGHT, open, m("chevron"), false).color(muted)
-        }
+        Some(open) => crate::disclosure::chevron(open, m("chevron")).color(muted),
         None => rune::el().w(m("chevron")),
     };
     e = e

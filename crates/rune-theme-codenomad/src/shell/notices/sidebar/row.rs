@@ -28,33 +28,66 @@ pub fn header_center(status: Option<El>, heading: El) -> El {
         .child(heading)
 }
 
-/// Collapsible parent chevron matching Solid `SessionExpander`.
+pub struct MarkTreeRead<S> {
+    pub label: &'static str,
+    pub action: Option<crate::primitives::TxAction<S>>,
+}
+
+/// Session and Mission tree disclosure with descendant status and a mark-read menu.
 pub fn row_expander<S: 'static>(
     key: &str,
     expanded: bool,
     activity: Option<SessionBadgeKind>,
     label: &str,
     title: &str,
+    mark_read: Option<MarkTreeRead<S>>,
     toggle: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
     let t = tokens(layout::dark());
-    let mut btn = crate::icon_button::IconButton::toggle(
-        &crate::workspace_tree::icons::CHEVRON_RIGHT,
-        label,
-        expanded,
-    )
-    .custom_glyph(crate::disclosure::chevron(expanded, EXPANDER_GLYPH))
-    .toggle_aria(crate::icon_button::ToggleAria::Expanded)
-    .key(key)
-    .help(title)
-    .size(EXPANDER_SIZE)
-    .focus_ring_role("accent-primary")
-    .activate_on_space(false)
-    .on_press_tx(toggle);
+    let mut btn = crate::disclosure::button(label, expanded, EXPANDER_GLYPH)
+        .key(key)
+        .help(title)
+        .size(EXPANDER_SIZE)
+        .focus_ring_role("accent-primary")
+        .activate_on_space(false)
+        .on_press_tx(toggle);
     if let Some(kind) = activity {
-        btn = btn.rest_ink(kind.colors(t).0);
+        btn = btn.fixed_ink(kind.colors(t).0);
     }
-    btn.build()
+    let btn = btn.build();
+    let Some(MarkTreeRead { label, action }) = mark_read else {
+        return btn;
+    };
+    let menu = rune::PopupMenu::new()
+        .style(layout::popup_menu_look().into_style())
+        .item(rune::PopupItem::new("mark-read", label).enabled(action.is_some()));
+    let key = key.to_owned();
+    let open = Rc::new(move |tx: &mut Tx| {
+        let action = action.clone();
+        tx.popup_menu(menu.clone(), key.as_str(), move |s: &mut S, picked, tx| {
+            if picked == Some("mark-read")
+                && let Some(action) = &action
+            {
+                action(s, tx);
+            }
+        });
+    });
+    let secondary = open.clone();
+    btn.on_secondary_press(move |_: &mut S, _, tx| secondary(tx))
+        .on_key_preview(move |_: &mut S, event, tx| {
+            let context = (event.key == rune::Key::ContextMenu
+                && event.mods == rune::Mods::default())
+                || (event.key == rune::Key::Function(10)
+                    && event.mods
+                        == (rune::Mods {
+                            shift: true,
+                            ..rune::Mods::default()
+                        }));
+            if context && !tx.key_repeat() {
+                open(tx);
+            }
+            context
+        })
 }
 
 /// Empty alignment spacer for rows without children, matching `.session-item-expander--spacer`.
@@ -62,19 +95,14 @@ pub fn row_expander_spacer() -> El {
     rune::el().size(EXPANDER_SIZE, EXPANDER_SIZE).a11y_hidden()
 }
 
-/// Always-visible blue favorite star shown on favorite rows even outside hover (SH5).
+/// Favorite star shown on the row outside hover.
 pub fn favorite_indicator(key: &str) -> El {
-    let t = tokens(layout::dark());
     row()
         .key(key)
         .size(INLINE_ACTION_TARGET, INLINE_ACTION_TARGET)
         .center()
         .a11y_hidden()
-        .child(
-            rune::icon(&icons::STAR_FILLED, INLINE_ACTION_GLYPH)
-                .color(t.color("accent-primary"))
-                .a11y_hidden(),
-        )
+        .child(crate::favorite_star::mark(true, INLINE_ACTION_GLYPH))
 }
 
 /// Muted uppercase small-caps section heading matching `.session-sidebar-title`.
@@ -101,12 +129,23 @@ pub fn menu_icon(icon: &'static Icon) -> El {
         .a11y_hidden()
 }
 
-/// Accent-tinted icon rendered inside `action_menu::Item` (e.g. active favorite star).
-pub fn menu_icon_accent(icon: &'static Icon) -> El {
-    let t = tokens(layout::dark());
-    rune::icon(icon, MENU_ITEM_GLYPH)
-        .color(t.color("accent-primary"))
-        .a11y_hidden()
+pub fn menu_favorite(favorite: bool) -> El {
+    crate::favorite_star::mark(favorite, MENU_ITEM_GLYPH)
+}
+
+pub fn row_favorite<S: 'static>(
+    key: &str,
+    label: &str,
+    disabled: bool,
+    favorite: bool,
+    activate: impl Fn(&mut S, &mut Tx) + 'static,
+) -> El {
+    inline_action(
+        crate::favorite_star::toggle(label, favorite),
+        key,
+        disabled,
+        activate,
+    )
 }
 
 /// Inline action button shown on docked desktop rows (active / hovered).
@@ -120,10 +159,23 @@ pub fn row_action<S: 'static>(
 ) -> El {
     let template = match tone {
         RowActionTone::Default => crate::icon_button::IconButtonTemplate::Action,
-        RowActionTone::Toggle(active) => crate::icon_button::IconButtonTemplate::Toggle(active),
         RowActionTone::Danger => crate::icon_button::IconButtonTemplate::Danger,
     };
-    crate::icon_button::IconButton::with_template(icon, label, template)
+    inline_action(
+        crate::icon_button::IconButton::with_template(icon, label, template),
+        key,
+        disabled,
+        activate,
+    )
+}
+
+fn inline_action<S: 'static>(
+    button: crate::icon_button::IconButton<S>,
+    key: &str,
+    disabled: bool,
+    activate: impl Fn(&mut S, &mut Tx) + 'static,
+) -> El {
+    button
         .key(key)
         .size(INLINE_ACTION_TARGET)
         .icon_size(INLINE_ACTION_GLYPH)

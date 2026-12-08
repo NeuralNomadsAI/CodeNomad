@@ -36,22 +36,13 @@ pub fn fold_gutter<S: 'static>(
             let help = label(line + 1, closed);
             let press = press.clone();
             controls.push(
-                crate::icon_button::IconButton::toggle(
-                    &crate::workspace_tree::icons::CHEVRON_RIGHT,
-                    help,
-                    !closed,
-                )
-                .custom_glyph(crate::disclosure::chevron(
-                    !closed,
-                    t.length(Length::Icon).px(),
-                ))
-                .toggle_aria(crate::icon_button::ToggleAria::Expanded)
-                .key(format!("file-fold-{line}"))
-                .size(side)
-                .activate_on_space(false)
-                .on_press_tx(move |s, tx| press(s, line, tx))
-                .build_for(dark)
-                .pin(Some(width - t.space(Space::Sm).px()), Some(y), None, None),
+                crate::disclosure::button(&help, !closed, t.length(Length::Icon).px())
+                    .key(format!("file-fold-{line}"))
+                    .size(side)
+                    .activate_on_space(false)
+                    .on_press_tx(move |s, tx| press(s, line, tx))
+                    .build_for(dark)
+                    .pin(Some(width - t.space(Space::Sm).px()), Some(y), None, None),
             );
         }
         y += rows as f32 * side;

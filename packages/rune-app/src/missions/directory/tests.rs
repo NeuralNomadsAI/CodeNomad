@@ -221,10 +221,11 @@ fn completed_mission_chevron_follows_its_children_independent_of_selection_and_f
         ("blocked", Form, Some(SessionBadgeKind::Permission)),
         ("ready", Background, Some(Working)),
         ("ready", Running, Some(Working)),
-        ("blocked", Running, Some(Idle)),
-        ("queued", Queued, Some(Idle)),
+        ("blocked", Running, Some(Working)),
+        ("queued", Queued, Some(Working)),
         ("needs-input", IdleWithoutReport, Some(Idle)),
-        ("completed", Running, Some(Idle)),
+        ("completed", Permission, Some(SessionBadgeKind::Permission)),
+        ("completed", Running, Some(Working)),
     ] {
         state.row_activities.insert(
             row.id.clone(),
@@ -237,6 +238,7 @@ fn completed_mission_chevron_follows_its_children_independent_of_selection_and_f
                         ("ses_worker".into(), worker),
                         ("ses_fixture".into(), Permission),
                     ])),
+                    activity_attempted: true,
                     ..RowObservation::default()
                 },
             ),
@@ -259,7 +261,31 @@ fn completed_mission_chevron_follows_its_children_independent_of_selection_and_f
     }
 
     let through = state.unseen_children_through(&row).unwrap();
+    state.selected = None;
+    state.expanded_missions.clear();
+    state.visible = true;
     state.mark_children_read("m", through);
+    state.sync_row_activities();
+    assert_eq!(state.unseen_children_through(&row), None);
+    assert_eq!(state.child_activity(&row), Some(Working));
+
+    let (_, _, observation) = state.row_activities.get_mut("m").unwrap();
+    let actors = observation.actors.as_mut().unwrap();
+    actors.insert("ses_worker".into(), Form);
+    assert_eq!(
+        state.child_activity(&row),
+        Some(SessionBadgeKind::Permission)
+    );
+    state
+        .row_activities
+        .get_mut("m")
+        .unwrap()
+        .2
+        .actors
+        .as_mut()
+        .unwrap()
+        .insert("ses_worker".into(), IdleWithoutReport);
+    state.sync_row_activities();
     assert_eq!(state.child_activity(&row), None);
     row.revision += 1;
     assert_eq!(state.child_activity(&row), None);

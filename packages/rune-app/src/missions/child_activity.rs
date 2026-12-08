@@ -1,7 +1,4 @@
-use super::{
-    detail::{CancelSignal, read_window},
-    graph::{GraphNodeState, classify_task_status},
-};
+use super::detail::{CancelSignal, read_window};
 use crate::platform::reads::Reads;
 use codenomad_client::{
     backend::Backend,
@@ -82,6 +79,12 @@ pub(super) struct Marks {
 }
 
 impl Marks {
+    pub(super) fn needs_actors(&self) -> bool {
+        self.tasks
+            .iter()
+            .any(|task| task.live() || task.actor_session_id.is_some())
+    }
+
     pub(super) fn needs_more(&self, seen: &super::TaskSeen, mission: &str) -> bool {
         self.tail_covered_at.is_some_and(|at| {
             seen.through(mission)
@@ -186,7 +189,6 @@ pub(super) struct TaskFact<'a> {
     pub status: TaskStatus,
     pub updated_at: f64,
     actor: Option<&'a str>,
-    replaced: bool,
 }
 
 impl<'a> From<&'a TaskMark> for TaskFact<'a> {
@@ -197,7 +199,6 @@ impl<'a> From<&'a TaskMark> for TaskFact<'a> {
             status: task.status,
             updated_at: task.updated_at,
             actor: task.actor_session_id.as_deref(),
-            replaced: task.replaced_by_task_key.is_some(),
         }
     }
 }
@@ -212,7 +213,6 @@ impl<'a> From<&'a Task> for TaskFact<'a> {
             actor: task
                 .actor_session_id()
                 .or_else(|| task.report().map(|report| report.session_id.as_str())),
-            replaced: task.replaced_by_task_key().is_some(),
         }
     }
 }
@@ -250,12 +250,16 @@ pub(super) fn activity<'a>(
         } else {
             native.and_then(|native| native.get(task.key).copied())
         };
-        match classify_task_status(task.status, task.replaced, state) {
-            GraphNodeState::Input => return Some(SessionBadgeKind::Permission),
-            GraphNodeState::Active => working = true,
-            GraphNodeState::Done => unseen |= !seen(task),
+        match state {
+            Some(ActorState::Permission | ActorState::Form) => {
+                return Some(SessionBadgeKind::Permission);
+            }
+            Some(ActorState::Running | ActorState::Queued | ActorState::Background) => {
+                working = true;
+            }
             _ => {}
         }
+        unseen |= task.status == TaskStatus::Completed && !seen(task);
     }
     if partial {
         let cached = actors

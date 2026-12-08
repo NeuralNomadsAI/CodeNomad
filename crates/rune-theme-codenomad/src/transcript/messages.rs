@@ -1,8 +1,6 @@
 use super::{
     icons::ARROW_DOWN,
-    typography::{
-        HEADER_BAR_MIN_HEIGHT, TIMESTAMP_FONT_SIZE, chevron, focus_outline, hover_actions,
-    },
+    typography::{HEADER_BAR_MIN_HEIGHT, TIMESTAMP_FONT_SIZE, focus_outline, hover_actions},
 };
 use crate::{
     Length, Space, TextRole,
@@ -202,7 +200,7 @@ pub fn system_card<S: 'static>(
         .focus_ring(outline, -outline, t.color("focus-ring-color"))
         .on_press_tx(move |s, tx| on_press(s, tx))
         .on_key(layout::enter_action(action))
-        .child(chevron(expanded))
+        .child(crate::disclosure::transcript_chevron(expanded))
         .child(
             icon(&timeline_icons::INFO, SPEAKER_ICON_SIZE)
                 .color(fg)

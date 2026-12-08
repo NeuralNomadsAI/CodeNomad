@@ -1,8 +1,8 @@
 use super::{
     Offer, TRASH_2, compact_ghost_button, compact_ghost_danger_button,
     customize::{
-        DISCLOSURE_CLOSED, FILE_ARCHIVE, customize_action, customize_check, customize_font,
-        customize_paragraph, customize_text,
+        FILE_ARCHIVE, customize_action, customize_check, customize_font, customize_paragraph,
+        customize_text,
     },
 };
 use crate::{
@@ -177,8 +177,8 @@ pub fn extension_review<S: 'static>(
     let trust_press = trust.clone();
     let details_toggle = Rc::new(on_details);
     let details_press = details_toggle.clone();
-    let marker = crate::disclosure::glyph(&DISCLOSURE_CLOSED, details.is_some(), 10.0, true)
-        .color(t.color("text-muted"));
+    let marker =
+        crate::disclosure::chevron_rtl(details.is_some(), 14.0).color(t.color("text-muted"));
     let bullets = permissions.iter().enumerate().map(|(index, permission)| {
         row()
             .key(format!("permission-{index}"))

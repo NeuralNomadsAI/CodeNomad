@@ -9,7 +9,6 @@ use rune::{Color, El, ScrollSpec, Span, TextStyle, Tx, col, rich, row, text};
 use rune_kit::{ControlSize, syntax};
 use std::rc::Rc;
 
-const CHEVRON_SIZE: f32 = 12.0;
 const HEADER_BAR_MIN_HEIGHT: f32 = 26.0;
 const OUTPUT_RAIL_WIDTH: f32 = 26.0;
 const OUTPUT_RAIL_BOTTOM_PAD: f32 = 2.0;
@@ -60,11 +59,6 @@ fn tool_lines(lines: usize) -> f32 {
     lines as f32 * 1.4 * tokens(dark()).number("font-size-xs").px()
 }
 
-fn chevron(expanded: bool) -> El {
-    let t = tokens(dark());
-    crate::disclosure::chevron_rtl(expanded, CHEVRON_SIZE).color(t.color("text-secondary"))
-}
-
 /// Tool call header matching Solid `.tool-call-header`: chevron, tool name, detail, status/duration,
 /// optional pinned actions (e.g. background while running), and right-side actions revealed on hover
 /// or keyboard focus on desktop (always visible on touch).
@@ -100,7 +94,7 @@ pub fn tool_header<S: 'static>(
         .focus_ring(outline, -outline, t.color("focus-ring-color"))
         .on_press_tx(move |s, tx| on_press(s, tx))
         .on_key(layout::enter_action(action))
-        .child(chevron(expanded))
+        .child(crate::disclosure::transcript_chevron(expanded))
         .child(transcript::part_header_text(tool_type, detail))
         .child(status);
     let mut header = row()
@@ -232,7 +226,7 @@ pub fn io_section_header<S: 'static>(
         .focus_ring(outline, -outline, t.color("focus-ring-color"))
         .on_press_tx(move |s, tx| on_press(s, tx))
         .on_key(layout::enter_action(action))
-        .child(chevron(expanded))
+        .child(crate::disclosure::transcript_chevron(expanded))
         .child(
             text(title)
                 .font(header_title_font())

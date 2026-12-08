@@ -1,5 +1,5 @@
 //! Icons for the CodeNomad New tab / Home launcher view.
-pub use crate::icons::{FOLDER, GIT_BRANCH, PLUS, STAR, TRASH_2 as TRASH};
+pub use crate::icons::{FOLDER, GIT_BRANCH, PLUS, TRASH_2 as TRASH};
 use rune::Icon;
 
 pub static BRAND_LOGO_BACKING: Icon = Icon {

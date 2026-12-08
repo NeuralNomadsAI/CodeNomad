@@ -2,7 +2,7 @@ use super::{
     Kind, Panel,
     row_activity::{
         MAX_CONCURRENT_ROW_ACTIVITY_PROBES, ROW_ACTIVITY_INTERVAL, RowObservation,
-        flag_probe_wanted, row_probe_targets, task_marks_wanted,
+        flag_probe_wanted,
     },
 };
 use crate::{
@@ -13,7 +13,7 @@ use crate::{
     },
     platform,
 };
-use codenomad_client::{missions::TaskMark, runtime::timeout};
+use codenomad_client::runtime::timeout;
 use std::{
     collections::{HashMap, HashSet},
     sync::Arc,
@@ -174,9 +174,7 @@ impl Panel {
         let current_ids: HashSet<&str> = self
             .summaries
             .iter()
-            .filter(|row| {
-                flag_probe_wanted(row) || task_marks_wanted(row, self.task_seen.through(&row.id))
-            })
+            .filter(|row| flag_probe_wanted(row) || self.wants_child_observation(row))
             .map(|row| row.id.as_str())
             .collect();
         self.row_activities
@@ -192,18 +190,18 @@ impl Panel {
             self.row_activity_due.get_or_insert(self.now + 0.25);
             return;
         }
-        let mut active: Vec<_> =
-            row_probe_targets(&self.summaries, self.selected.as_deref(), &self.task_seen)
-                .map(|(row, flag, marks)| {
-                    (
-                        row.id.clone(),
-                        row.revision,
-                        row.coordinator_session_id.clone(),
-                        marks,
-                        flag,
-                    )
-                })
-                .collect();
+        let mut active: Vec<_> = self
+            .row_probe_targets()
+            .map(|(row, flag, marks)| {
+                (
+                    row.id.clone(),
+                    row.revision,
+                    row.coordinator_session_id.clone(),
+                    marks,
+                    flag,
+                )
+            })
+            .collect();
         active.sort_by_key(|(_, _, _, _, flag)| !flag);
         let probe_ids: HashSet<&str> = active.iter().map(|(id, ..)| id.as_str()).collect();
         self.row_activity_dirty
@@ -268,9 +266,10 @@ impl Panel {
                                 && *cached_epoch == epoch
                                 && (!wants_flag || observation.flag_attempted)
                                 && (!wants_flag
-                                    && observation.marks.as_ref().is_some_and(|marks| {
-                                        !marks.tasks.iter().any(TaskMark::live)
-                                    })
+                                    && observation
+                                        .marks
+                                        .as_ref()
+                                        .is_some_and(|marks| !marks.needs_actors())
                                     || observation.activity_attempted)
                         },
                     )
@@ -420,7 +419,7 @@ impl Panel {
                         let needs_actors = observation
                             .marks
                             .as_ref()
-                            .is_none_or(|marks| marks.tasks.iter().any(TaskMark::live));
+                            .is_none_or(|marks| marks.needs_actors());
                         observation.activity_attempted =
                             first.is_some() || wants_marks && needs_actors;
                         if observation.activity_attempted {
