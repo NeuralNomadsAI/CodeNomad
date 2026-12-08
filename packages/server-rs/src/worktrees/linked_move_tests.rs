@@ -79,9 +79,12 @@ struct CascadeHarness {
     sessions: Arc<Mutex<Vec<Value>>>,
     project_scans: std::sync::atomic::AtomicUsize,
     hold_move: Mutex<Option<NativeHold>>,
+    hold_move_at: std::sync::atomic::AtomicUsize,
     hold_children: Mutex<Option<NativeHold>>,
     feature_registered: std::sync::atomic::AtomicBool,
     reject_refresh: std::sync::atomic::AtomicBool,
+    register_feature_on_refresh: std::sync::atomic::AtomicBool,
+    additional_checkout: Mutex<Option<PathBuf>>,
     move_calls: Arc<Mutex<Vec<String>>>,
     fail_move: Arc<Mutex<Option<(String, usize)>>>,
 }
@@ -112,6 +115,20 @@ impl CascadeHarness {
 async fn run_git(dir: &Path, args: &[&str]) {
     let out = crate::git::command(dir, args).output().await.unwrap();
     assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+}
+
+fn place_session(
+    app: &Arc<App>,
+    workspace: Uuid,
+    session: &str,
+    slug: String,
+) -> impl Future<Output = Result<Json<Value>, crate::Error>> + use<> {
+    place(
+        State(app.clone()),
+        Route((workspace.to_string(), session.to_owned())),
+        Extension(crate::auth::Principal(tokio_util::sync::CancellationToken::new())),
+        Json(Move { worktree_slug: slug }),
+    )
 }
 
 async fn setup_cascade_fixture(
@@ -149,9 +166,12 @@ async fn setup_cascade_fixture(
         sessions: Arc::new(Mutex::new(initial)),
         project_scans: std::sync::atomic::AtomicUsize::new(0),
         hold_move: Mutex::new(None),
+        hold_move_at: std::sync::atomic::AtomicUsize::new(1),
         hold_children: Mutex::new(None),
         feature_registered: std::sync::atomic::AtomicBool::new(true),
         reject_refresh: std::sync::atomic::AtomicBool::new(false),
+        register_feature_on_refresh: std::sync::atomic::AtomicBool::new(false),
+        additional_checkout: Mutex::new(None),
         move_calls: Arc::new(Mutex::new(Vec::new())),
         fail_move: Arc::new(Mutex::new(fail_move.map(|(id, n)| (id.to_owned(), n)))),
     });
@@ -185,6 +205,9 @@ async fn setup_cascade_fixture(
                         if h.reject_refresh.load(std::sync::atomic::Ordering::Relaxed) {
                             Status::SERVICE_UNAVAILABLE.into_response()
                         } else {
+                            if h.register_feature_on_refresh.load(std::sync::atomic::Ordering::Relaxed) {
+                                h.feature_registered.store(true, std::sync::atomic::Ordering::Relaxed);
+                            }
                             Status::NO_CONTENT.into_response()
                         }
                     }
@@ -192,6 +215,9 @@ async fn setup_cascade_fixture(
                         let mut rows = vec![json!({"directory": h.root}), json!({"directory": h.other})];
                         if h.feature_registered.load(std::sync::atomic::Ordering::Relaxed) {
                             rows.push(json!({"directory": h.feature}));
+                        }
+                        if let Some(extra) = h.additional_checkout.lock().unwrap().as_ref() {
+                            rows.push(json!({"directory": extra}));
                         }
                         Json(rows).into_response()
                     }
@@ -232,7 +258,9 @@ async fn setup_cascade_fixture(
                             calls.push(id.clone());
                             calls.len()
                         };
-                        hold_once(&h.hold_move).await;
+                        if h.hold_move_at.load(std::sync::atomic::Ordering::Relaxed) == call_num {
+                            hold_once(&h.hold_move).await;
+                        }
                         if h.fail_move.lock().unwrap().as_ref().is_some_and(|(fid, n)| fid == &id && *n == call_num) {
                             return Status::INTERNAL_SERVER_ERROR.into_response();
                         }
@@ -391,29 +419,26 @@ async fn concurrent_family_moves(shared_destination: bool) {
     let _serial = crate::git::test_git_serial().await;
     let (dir, app, ws, harness, http) = setup_cascade_fixture(
         "concurrent-family-moves",
-        |main, _, _| vec![session_row("ses_first", None, main), session_row("ses_second", None, main)],
+        |main, _, other| vec![session_row("ses_first", None, main), session_row("ses_second", None, other)],
         None,
     )
     .await;
+    let extra = dir.join("fourth");
+    if !shared_destination {
+        run_git(&harness.root, &["worktree", "add", "-b", "fourth", extra.to_str().unwrap()]).await;
+        *harness.additional_checkout.lock().unwrap() = Some(dunce::canonicalize(&extra).unwrap());
+    }
     let id = ws.to_string();
     let inventory = catalogue(&app, &app.workspace(&id).unwrap(), false).await.unwrap();
     let slug_for = |path: &Path| inventory.trees.iter().find(|t| t.registered() == path).unwrap().slug.clone();
     let first = slug_for(&harness.feature);
-    let second = if shared_destination { first.clone() } else { slug_for(&harness.other) };
+    let second = if shared_destination { first.clone() } else { slug_for(&dunce::canonicalize(extra).unwrap()) };
     let entered = Arc::new(tokio::sync::Notify::new());
     let release = Arc::new(tokio::sync::Notify::new());
     *harness.hold_move.lock().unwrap() = Some((entered.clone(), release.clone()));
-    let move_session = |session: &str, slug| {
-        place(
-            State(app.clone()),
-            Route((id.clone(), session.to_owned())),
-            Extension(crate::auth::Principal(tokio_util::sync::CancellationToken::new())),
-            Json(Move { worktree_slug: slug }),
-        )
-    };
-    let first = tokio::spawn(move_session("ses_first", first));
+    let first = tokio::spawn(place_session(&app, ws, "ses_first", first));
     tokio::time::timeout(Duration::from_secs(30), entered.notified()).await.unwrap();
-    let second = tokio::time::timeout(Duration::from_secs(30), move_session("ses_second", second)).await;
+    let second = tokio::time::timeout(Duration::from_secs(30), place_session(&app, ws, "ses_second", second)).await;
     release.notify_one();
     let second = second.expect("a second admission must not wait on a repository-wide lock");
     if shared_destination {
@@ -423,6 +448,65 @@ async fn concurrent_family_moves(shared_destination: bool) {
         assert_eq!(second.unwrap().0["sessionIds"], json!(["ses_second"]));
     }
     assert_eq!(first.await.unwrap().unwrap().0["sessionIds"], json!(["ses_first"]));
+    http.abort();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn partial_move_reserves_its_rollback_checkout_against_another_family() {
+    let _serial = crate::git::test_git_serial().await;
+    let (dir, app, ws, harness, http) = setup_cascade_fixture(
+        "concurrent-rollback",
+        |a, _, c| {
+            vec![
+                session_row("ses_root", None, a),
+                session_row("ses_child", Some("ses_root"), c),
+                session_row("ses_other", None, c),
+            ]
+        },
+        Some(("ses_child", 2)),
+    )
+    .await;
+    let catalogue = catalogue(&app, &app.workspace(&ws.to_string()).unwrap(), false).await.unwrap();
+    let target = catalogue.trees.iter().find(|t| t.registered() == harness.feature).unwrap().slug.clone();
+    let entered = Arc::new(tokio::sync::Notify::new());
+    let release = Arc::new(tokio::sync::Notify::new());
+    harness.hold_move_at.store(2, std::sync::atomic::Ordering::Relaxed);
+    *harness.hold_move.lock().unwrap() = Some((entered.clone(), release.clone()));
+    let first = tokio::spawn(place_session(&app, ws, "ses_root", target));
+    tokio::time::timeout(Duration::from_secs(30), entered.notified()).await.unwrap();
+    assert_eq!(harness.dir_of("ses_root"), harness.feature.to_string_lossy());
+    let other =
+        tokio::time::timeout(Duration::from_secs(30), place_session(&app, ws, "ses_other", "root".into())).await;
+    release.notify_one();
+    assert_eq!(other.unwrap().unwrap_err().0, Status::CONFLICT);
+    assert_eq!(first.await.unwrap().unwrap_err().0, Status::BAD_GATEWAY);
+    assert_eq!(harness.dir_of("ses_root"), harness.root.to_string_lossy());
+    assert_eq!(harness.dir_of("ses_other"), harness.other.to_string_lossy());
+    assert_eq!(
+        place_session(&app, ws, "ses_other", "root".into()).await.unwrap().0["sessionIds"],
+        json!(["ses_other"])
+    );
+    http.abort();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn move_refreshes_a_missing_source_even_when_the_destination_is_registered() {
+    let _serial = crate::git::test_git_serial().await;
+    let (dir, app, ws, harness, http) = setup_cascade_fixture(
+        "move-with-discovered-source",
+        |_, feature, _| vec![session_row("ses_root", None, feature)],
+        None,
+    )
+    .await;
+    use std::sync::atomic::Ordering::Relaxed;
+    harness.feature_registered.store(false, Relaxed);
+    harness.register_feature_on_refresh.store(true, Relaxed);
+    let Json(result) = place_session(&app, ws, "ses_root", "root".into()).await.unwrap();
+    assert_eq!(result["sessionIds"], json!(["ses_root"]));
+    assert_eq!(harness.project_scans.load(Relaxed), 1);
+    assert_eq!(harness.dir_of("ses_root"), harness.root.to_string_lossy());
     http.abort();
     let _ = std::fs::remove_dir_all(&dir);
 }

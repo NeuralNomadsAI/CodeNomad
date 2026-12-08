@@ -173,13 +173,13 @@ async fn catalogue_in_at(
     prechecked_local: Option<Physical>,
 ) -> Result<Catalogue, Error> {
     let deadline = tokio::time::Instant::now() + timeout;
-    tokio::time::timeout_at(deadline, async {
+    let scan = || async {
         let remaining_budget = || {
             let left = deadline.saturating_duration_since(tokio::time::Instant::now());
             if left.is_zero() { Err(native_error()) } else { Ok(left) }
         };
         let Root { project, local, main } =
-            root_at(app, w, scoped, endpoint, remaining_budget()?, prechecked_local).await?;
+            root_at(app, w, scoped, endpoint, remaining_budget()?, prechecked_local.clone()).await?;
         let config = scan::effective_config(&local.root).await?;
         let verifier = scan::root_verifier(&config);
         let native_dir = w.location["directory"].as_str().ok_or_else(|| native_error())?;
@@ -219,43 +219,42 @@ async fn catalogue_in_at(
         .await;
         drop(listing);
         let entries = entries?;
-    let entries = entries.as_array().ok_or_else(|| native_error())?;
-    let service_roots: Vec<String> = entries
-        .iter()
-        .map(|entry| entry["directory"].as_str().map(str::to_owned).ok_or_else(|| native_error()))
-        .collect::<Result<Vec<_>, _>>()?;
-    let annotations =
-        crate::git::run(&main.root, &["worktree", "list", "--porcelain", "-z"], 4 << 20).await?.ok()?.text();
-    let scope_for_resolve = app.scope.clone();
-    let local_root = local.root.clone();
-    let (candidates, root_registered) = inventory_read(move || {
-        let snapshot: HashMap<PathBuf, String> = annotations
-            .split("\0\0")
-            .filter_map(|s| Some((physical(s.split('\0').next()?.strip_prefix("worktree ")?)?, s.to_owned())))
-            .collect();
-        let mut seen = HashSet::new();
-        let mut resolved = Vec::new();
-        let mut root_registered = false;
-        for service_root in service_roots {
-            let Some(root) = physical(&service_root) else { continue };
-            root_registered |= root == local_root;
-            if scoped && !root.starts_with(&scope_for_resolve) || !seen.insert(root.clone()) {
-                continue;
+        let entries = entries.as_array().ok_or_else(|| native_error())?;
+        let service_roots: Vec<String> = entries
+            .iter()
+            .map(|entry| entry["directory"].as_str().map(str::to_owned).ok_or_else(|| native_error()))
+            .collect::<Result<Vec<_>, _>>()?;
+        let annotations =
+            crate::git::run(&main.root, &["worktree", "list", "--porcelain", "-z"], 4 << 20).await?.ok()?.text();
+        let scope_for_resolve = app.scope.clone();
+        let local_root = local.root.clone();
+        let (candidates, root_registered) = inventory_read(move || {
+            let snapshot: HashMap<PathBuf, String> = annotations
+                .split("\0\0")
+                .filter_map(|s| Some((physical(s.split('\0').next()?.strip_prefix("worktree ")?)?, s.to_owned())))
+                .collect();
+            let mut seen = HashSet::new();
+            let mut resolved = Vec::new();
+            let mut root_registered = false;
+            for service_root in service_roots {
+                let Some(root) = physical(&service_root) else { continue };
+                root_registered |= root == local_root;
+                if scoped && !root.starts_with(&scope_for_resolve) || !seen.insert(root.clone()) {
+                    continue;
+                }
+                let Some(meta) = snapshot.get(&root).cloned() else { continue };
+                resolved.push((service_root, root, meta));
             }
-            let Some(meta) = snapshot.get(&root).cloned() else { continue };
-            resolved.push((service_root, root, meta));
+            (resolved, root_registered)
+        })
+        .await
+        .map_err(|_| native_error())?;
+        if read == CatalogueRead::Registered && !root_registered {
+            let (status, mut body) = silent_native_error();
+            body["reason"] = json!(ROOT_REGISTRATION_MISSING);
+            return Err((status, body));
         }
-        (resolved, root_registered)
-    })
-    .await
-    .map_err(|_| native_error())?;
-    if read == CatalogueRead::Registered && !root_registered {
-        let (status, mut body) = silent_native_error();
-        body["reason"] = json!(ROOT_REGISTRATION_MISSING);
-        return Err((status, body));
-    }
-    let verified_roots: Vec<_> =
-        scan::bounded(candidates, |(service_root, root, meta)| {
+        let verified_roots: Vec<_> = scan::bounded(candidates, |(service_root, root, meta)| {
             let (local, main) = (&local, &main);
             async move {
                 let check = if root == local.root {
@@ -276,9 +275,9 @@ async fn catalogue_in_at(
         .into_iter()
         .flatten()
         .collect();
-    let repo_layouts: Arc<Vec<Physical>> =
-        Arc::new(verified_roots.iter().map(|(_, _, _, check)| check.clone()).collect());
-    let mut checked: Vec<_> = scan::bounded(verified_roots, |(service_root, root, meta, check)| {
+        let repo_layouts: Arc<Vec<Physical>> =
+            Arc::new(verified_roots.iter().map(|(_, _, _, check)| check.clone()).collect());
+        let mut checked: Vec<_> = scan::bounded(verified_roots, |(service_root, root, meta, check)| {
         let (repo_layouts, opened) = (repo_layouts.clone(), root == local.root);
         async move {
         let service_root = service_root.as_str();
@@ -380,30 +379,47 @@ async fn catalogue_in_at(
     .into_iter()
     .flatten()
     .collect();
-    app.workspace(&w.id.to_string())?;
-    if !checked.iter().any(|t| t.slug == "root" && !t.nested_missing) {
-        return Err(native_error());
-    }
-    // The filesystem path still depends on shared, global and included Git
-    // configuration. Recheck it and the individual layout stamps before publication.
-    if scan::effective_config(&local.root).await? != config {
-        return Err(config_changed_error());
-    }
-    let layouts: Vec<Physical> = std::iter::once(local)
-        .chain(std::iter::once(main.clone()))
-        .chain(checked.iter().map(|t| t.layout.clone()))
-        .collect();
-    scan::bounded(layouts, |layout| async move {
-        if inventory_read(move || layout.live()).await.map_err(|_| native_error())? {
-            Ok(())
-        } else {
-            Err(config_changed_error())
+        app.workspace(&w.id.to_string())?;
+        if !checked.iter().any(|t| t.slug == "root" && !t.nested_missing) {
+            return Err(native_error());
         }
-    })
-    .await?;
-    checked.sort_by_key(|t| (t.slug != "root", t.branch.clone(), t.slug.clone()));
-    Ok(Catalogue::new(project.into(), checked, main.root.join(".codenomad/worktrees"), main.root, observation))
-    })
-    .await
-    .map_err(|_| native_error())?
+        // The filesystem path still depends on shared, global and included Git
+        // configuration. Recheck it and the individual layout stamps before publication.
+        if scan::effective_config(&local.root).await? != config {
+            return Err(config_changed_error());
+        }
+        let layouts: Vec<Physical> = std::iter::once(local)
+            .chain(std::iter::once(main.clone()))
+            .chain(checked.iter().map(|t| t.layout.clone()))
+            .collect();
+        scan::bounded(layouts, |layout| async move {
+            if inventory_read(move || layout.live()).await.map_err(|_| native_error())? {
+                Ok(())
+            } else {
+                Err(config_changed_error())
+            }
+        })
+        .await?;
+        checked.sort_by_key(|t| (t.slug != "root", t.branch.clone(), t.slug.clone()));
+        Ok(Catalogue::new(project.into(), checked, main.root.join(".codenomad/worktrees"), main.root, observation))
+    };
+    for _ in 0..3 {
+        let epoch = cache::revision(app);
+        let catalogue = tokio::time::timeout_at(deadline, scan()).await.map_err(|_| native_error())??;
+        if read != CatalogueRead::Listed {
+            return Ok(catalogue);
+        }
+        #[cfg(test)]
+        if let Ok(Some((entered, release))) = cache::AFTER_LISTED_SCAN.try_with(|hold| hold.borrow_mut().take()) {
+            entered.notify_one();
+            release.notified().await;
+        }
+        if endpoint.is_some_and(|endpoint| !app.native.current(endpoint)) {
+            return Err(native_error());
+        }
+        if cache::listed_current(app, w.id, epoch, &catalogue) {
+            return Ok(catalogue);
+        }
+    }
+    Err(native_error())
 }

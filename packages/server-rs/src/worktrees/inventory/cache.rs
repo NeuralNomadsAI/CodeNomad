@@ -192,6 +192,21 @@ pub(super) fn native_list_slot(app: &App, workspace: Uuid) -> Arc<tokio::sync::S
     )
 }
 
+pub(super) fn listed_current(app: &App, workspace: Uuid, epoch: u64, catalogue: &Catalogue) -> bool {
+    let cache = app.linked_events.lock().unwrap();
+    cache.valid(epoch, Some(&catalogue.project))
+        && cache
+            .http_authority
+            .get(&workspace)
+            .and_then(|authority| authority.latest.as_ref())
+            .is_none_or(|latest| latest.observation <= catalogue.observation)
+}
+
+#[cfg(test)]
+tokio::task_local! {
+    pub(super) static AFTER_LISTED_SCAN: std::cell::RefCell<Option<(Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>)>>;
+}
+
 pub(super) fn next_observation() -> u64 {
     use std::sync::atomic::{AtomicU64, Ordering};
     static OBSERVATIONS: AtomicU64 = AtomicU64::new(1);

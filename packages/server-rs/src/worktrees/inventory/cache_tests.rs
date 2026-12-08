@@ -479,6 +479,25 @@ async fn native_registration_reads_follow_the_in_flight_list() {
 }
 
 #[tokio::test]
+async fn listed_result_retries_when_newer_http_inventory_removes_a_checkout() {
+    let _git = crate::git::test_git_serial().await;
+    let h = Harness::new("listed-overtaken").await;
+    h.add_linked("sibling").await;
+    let entered = Arc::new(Notify::new());
+    let release = Arc::new(Notify::new());
+    let (a, w, gate) = (h.app.clone(), h.ws.clone(), std::cell::RefCell::new(Some((entered.clone(), release.clone()))));
+    let listed =
+        tokio::spawn(AFTER_LISTED_SCAN.scope(gate, async move { super::super::catalogue(&a, &w, false).await }));
+    tokio::time::timeout(Duration::from_secs(10), entered.notified()).await.unwrap();
+    h.native.extra.lock().unwrap().clear();
+    let newer = http_read(&h.app, &h.ws, ReadMode::Fresh).await.unwrap();
+    assert_eq!(newer.snapshot.catalogue().unwrap().trees.len(), 1);
+    release.notify_one();
+    assert_eq!(listed.await.unwrap().unwrap().trees.len(), 1);
+    assert_eq!(h.gets(), 3);
+}
+
+#[tokio::test]
 async fn evicting_a_catalogue_does_not_revoke_an_unchanged_authority() {
     let _git = crate::git::test_git_serial().await;
     let h = Harness::new("authority-after-eviction").await;

@@ -183,6 +183,10 @@ pub(super) enum MoveOutcome {
     Retry,
 }
 
+fn destination_key(tree: &Tree) -> String {
+    format!("move-destination\n{}", fence::identity(tree.registered()))
+}
+
 /// Recheck the known family's exact edges, including previously childless members.
 /// A point read alone cannot detect an extra descendant that a native move would cascade.
 async fn family_matches(app: &App, project: &str, members: &[Value], target: Option<&str>) -> Result<bool, Error> {
@@ -254,18 +258,22 @@ pub(super) async fn move_members(
     principal: &crate::auth::Principal,
     dispatch: &mut Option<oneshot::Sender<()>>,
 ) -> Result<MoveOutcome, Error> {
-    let mut keys = members.iter().map(|row| row_id(row).map(fence::session)).collect::<Result<Vec<_>, _>>()?;
-    // The destination lock is separate from the shared checkout deletion permit.
-    keys.push(format!("move-destination\n{}", fence::identity(target.registered())));
-    let _placing = fence::try_block(&keys).ok_or_else(|| conflict("A session or destination move is in progress"))?;
+    // Reserve all possible rollback destinations alongside the forward destination.
+    // Acquire the sorted set atomically so concurrent families cannot deadlock.
+    let mut keys = vec![destination_key(target)];
     let verified_root = row_id(&members[0])?;
     for member in members {
-        let from = directory(member)?;
-        if member_owner(cat, evacuating, from).is_none() {
-            return Err(conflict("Session worktree is not owned"));
-        }
-        if evacuating.is_some() {
-            proxy::verify_mutation(app, row_id(member)?, from, member).await?;
+        let original = member_owner(cat, evacuating, directory(member)?)
+            .ok_or_else(|| conflict("Session worktree is not owned"))?;
+        keys.push(fence::session(row_id(member)?));
+        keys.push(destination_key(original));
+    }
+    keys.sort_unstable();
+    keys.dedup();
+    let _placing = fence::try_block(&keys).ok_or_else(|| conflict("A session or destination move is in progress"))?;
+    if evacuating.is_some() {
+        for member in members {
+            proxy::verify_mutation(app, row_id(member)?, directory(member)?, member).await?;
         }
     }
     if evacuating.is_none() && !family_matches(app, &cat.project, members, None).await? {
@@ -416,17 +424,14 @@ pub(super) async fn place_owned(
     let slug = input.worktree_slug.trim();
     // A selected checkout usually has a native registration already. Discovery
     // is useful when it is missing, but need not delay admission for a known slug.
-    let mut read = super::http_read(&app, &w, super::ReadMode::Registered).await?;
-    if read.registered_only && matches!(&read.snapshot, super::HttpSnapshot::Git(c) if c.get(slug).is_err()) {
-        read = super::http_read(&app, &w, super::ReadMode::Fresh).await?;
+    let read = super::http_read(&app, &w, super::ReadMode::Registered).await?;
+    let mut may_discover = read.registered_only;
+    let mut cat = read.snapshot.catalogue().ok_or_else(|| conflict("Workspace is not a Git repository"))?;
+    if may_discover && cat.get(slug).is_err() {
+        cat = discover_move_checkouts(&app, &w).await?;
+        may_discover = false;
     }
-    let cat = read.snapshot.catalogue().ok_or_else(|| conflict("Workspace is not a Git repository"))?;
-    let target = cat.get(slug)?;
-    if let Some((branch, revision, _)) = &expected
-        && (target.branch.as_ref() != Some(branch) || target.head.as_ref() != Some(revision))
-    {
-        return Err(conflict("The work item checkout changed"));
-    }
+    cat.get(slug)?;
     for _ in 0..3 {
         let (_, members) = family(&sessions(&app, &cat.project).await?, &session)?;
         if let Some((_, _, from)) = &expected
@@ -434,11 +439,31 @@ pub(super) async fn place_owned(
         {
             return Err(conflict("The displayed conversation moved"));
         }
-        let mut paths = vec![fence::identity(target.registered())];
-        for member in &members {
-            let tree = owner(&cat, directory(member)?).ok_or_else(|| conflict("Session worktree is not owned"))?;
-            paths.push(fence::identity(tree.registered()));
+        let directories = members.iter().map(directory).collect::<Result<Vec<_>, _>>()?;
+        let source_paths = |cat: &Catalogue| {
+            directories
+                .iter()
+                .map(|dir| owner(cat, dir).map(|tree| fence::identity(tree.registered())))
+                .collect::<Option<Vec<_>>>()
+        };
+        let mut sources = source_paths(&cat);
+        if may_discover && sources.is_none() {
+            let fresh = discover_move_checkouts(&app, &w).await?;
+            if fresh.project != cat.project {
+                return Err(conflict("Workspace changed"));
+            }
+            cat = fresh;
+            sources = source_paths(&cat);
+            may_discover = false;
         }
+        let mut paths = sources.ok_or_else(|| conflict("Session worktree is not owned"))?;
+        let target = cat.get(slug)?;
+        if let Some((branch, revision, _)) = &expected
+            && (target.branch.as_ref() != Some(branch) || target.head.as_ref() != Some(revision))
+        {
+            return Err(conflict("The work item checkout changed"));
+        }
+        paths.push(fence::identity(target.registered()));
         let _admitted = fence::enter(&paths).ok_or_else(|| conflict("A session worktree is being removed"))?;
         if let MoveOutcome::Moved(root, moved_members) =
             move_members(&app, &w, &cat, None, &members, target, &principal, &mut dispatch).await?
@@ -450,6 +475,14 @@ pub(super) async fn place_owned(
         }
     }
     Err(conflict("Session family changed before the session move"))
+}
+
+async fn discover_move_checkouts(app: &App, w: &Workspace) -> Result<std::sync::Arc<Catalogue>, Error> {
+    super::http_read(app, w, super::ReadMode::Fresh)
+        .await?
+        .snapshot
+        .catalogue()
+        .ok_or_else(|| conflict("Workspace is not a Git repository"))
 }
 
 pub(super) fn within(target: &Tree, candidate: &str) -> bool {
