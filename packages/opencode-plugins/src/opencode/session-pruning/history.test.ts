@@ -259,7 +259,10 @@ test("literal excerpts map expanding Unicode case folds and avoid splitting surr
   const db = fixture(0)
   try {
     db.prepare("INSERT INTO session_message VALUES ('m_dotted', 's', 'user', 1, ?)").run(JSON.stringify({ text: `${"İ".repeat(350)}needle_target_here` }))
-    db.prepare("INSERT INTO session_message VALUES ('m_emoji', 's', 'user', 2, ?)").run(JSON.stringify({ text: `x${"😀".repeat(120)}needle_emoji${"😀".repeat(160)}` }))
+    db.prepare("INSERT INTO session_message VALUES ('m_emoji', 's', 'user', 2, ?)").run(JSON.stringify({ text: `${"😀".repeat(120)}xneedle_emoji${"😀".repeat(160)}` }))
+    db.prepare("INSERT INTO session_message VALUES ('m_astral', 's', 'user', 3, ?)").run(JSON.stringify({ text: `${"😀İ".repeat(200)}needle_astral` }))
+    db.prepare("INSERT INTO session_message VALUES ('m_mid', 's', 'user', 4, ?)").run(JSON.stringify({ text: `${"a".repeat(120)}İ${"b".repeat(120)}` }))
+
     const dottedHits = (await all(db, scope, { purpose: "search", query: "needle_target_here" })).flatMap(p => p.hits)
     assert.equal(dottedHits.length, 1)
     assert(dottedHits[0].excerpt.includes("needle_target_here"), `expected match in excerpt, got: ${JSON.stringify(dottedHits[0].excerpt)}`)
@@ -269,6 +272,17 @@ test("literal excerpts map expanding Unicode case folds and avoid splitting surr
     assert.equal(emojiHits.length, 1)
     assert(emojiHits[0].excerpt.includes("needle_emoji"))
     assert.equal(Buffer.from(emojiHits[0].excerpt, "utf8").toString("utf8"), emojiHits[0].excerpt, "excerpt must not contain lone UTF-16 surrogates")
-    assert(emojiHits[0].excerpt.length <= 320)
+    assert.equal(emojiHits[0].excerpt.length, 319, "both start and end surrogate guards trim one split code unit")
+
+    const astralHits = (await all(db, scope, { purpose: "search", query: "needle_astral" })).flatMap(p => p.hits)
+    assert.equal(astralHits.length, 1)
+    assert(astralHits[0].excerpt.includes("needle_astral"))
+    assert.equal(Buffer.from(astralHits[0].excerpt, "utf8").toString("utf8"), astralHits[0].excerpt)
+    assert(astralHits[0].excerpt.length <= 320)
+
+    const midHits = (await all(db, scope, { purpose: "search", query: "\u0307" })).flatMap(p => p.hits)
+    const midHit = midHits.find(hit => hit.messageID === "m_mid")
+    assert(midHit, "expected mid-expansion hit on m_mid")
+    assert(midHit.excerpt.includes("İ"), `mid-expansion match must include source character, got: ${JSON.stringify(midHit.excerpt)}`)
   } finally { db.close() }
 })
