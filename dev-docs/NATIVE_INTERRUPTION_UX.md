@@ -105,8 +105,10 @@ and parts, separate from the annotations
 (`packages/rune-app/src/chat/reading/anchor.rs`,
 `packages/rune-app/src/chat/receipts/tests.rs`). Receipt-change events dirty the
 affected scopes and reconnect dirties all receipt scopes. A completion
-overtaken by invalidation is discarded. Automatic refresh starts each
-mounted scope at its first page, using the shared background lane.
+overtaken by invalidation is discarded. Automatic refresh starts at the
+first page in the shared background lane for scopes in view. An off-screen
+message scope can stay dirty until its row is shown
+(`packages/rune-app/src/chat/receipts.rs`).
 **Load more decisions** follows the server cursor one bounded,
 ownership-checked page at a time, including through empty pages.
 Other Forms are presented through the request dock.

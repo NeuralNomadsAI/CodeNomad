@@ -152,7 +152,9 @@ use `git commit`
 Staged discard confirmation and validation use the unfiltered inventory so
 the warning includes affected unstaged edits hidden by the preference.
 The request supplies the confirmed unstaged paths. The server verifies both
-index and worktree scope before restoring and refuses an obstructing parent
+index and worktree scope before restoring. It refuses to restore through an
+obstructing parent or to undo a staged deletion if a worktree entry occupies
+that path
 (`packages/rune-app/src/git/actions.rs`, `packages/server-rs/src/git/discard.rs`).
 
 ## Backend boundaries

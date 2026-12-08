@@ -116,7 +116,12 @@ standalone closed occurrence only if it has pending prompts or commands,
 or if it is marked for prompt receipts and has a saved draft
 (`packages/rune-app/src/workspace/mod.rs`,
 `packages/rune-app/src/workspace/state/snapshot.rs`). Ordinary closed drafts
-can enter the snapshot through an eligible matching tab.
+can enter the snapshot through an eligible matching tab. Snapshot persistence
+caps prompt and command receipts at 24 combined, preferring the active
+conversation, then other open conversations, and trimming older receipts
+first within each priority. Trimming a receipt can leave its draft text in
+the snapshot without the corresponding send or command hold
+(`packages/rune-app/src/workspace/save_snapshot.rs`).
 
 Opening in the same project can claim eligible bundles after loading its
 own snapshot. An exact saved workspace ID establishes precedence for that
@@ -128,10 +133,12 @@ restart, reconciling pending copies across matching open and stashed tabs
 returns undelivered bundles, and a delivered bundle follows the receiving
 occurrence.
 
-An unconfirmed prompt blocks further ordinary sends in that conversation,
-including after reopening. Unconfirmed slash and shell receipts block
-matching commands in the same conversation. Rune restores the attempted
-draft only when the composer can accept it without displacing newer edits.
+An unconfirmed prompt blocks further ordinary sends in that conversation.
+Unconfirmed slash and shell receipts block matching commands in the same
+conversation. These holds survive reopening in the same window; after
+restart, only receipts retained in the snapshot restore their holds. Rune
+restores the attempted draft only when the composer can accept it without
+displacing newer edits.
 Never replay an unconfirmed attempt. A late confirmation clears only an
 unchanged draft owned by that attempt. On reopening, an independent draft
 from another tab inherits only the send hold, so the draft survives
@@ -140,6 +147,14 @@ confirmation even if its text is identical
 `packages/rune-app/src/composer/actions/reconcile.rs`,
 `packages/rune-app/src/workspace/state/drafts/delivery.rs`,
 `packages/rune-app/src/workspace/state/drafts/receipts.rs`).
+
+**Keep as draft** is enabled once the local prompt POST settles and no check
+is pending. It releases the hold without sending only when the message
+lookup returns `MessageNotFoundError` for the exact conversation and message
+and a fresh activity read finds the conversation idle. A found message, a
+running conversation or a failed check leaves the hold in place
+(`packages/rune-app/src/composer/actions/recover_draft.rs`,
+`crates/codenomad-client/src/prompt_recovery.rs`).
 
 Clearing a draft derived from a restored copy retires matching copies and
 preserves independent sibling edits. The snapshot keeps a clear marker or
