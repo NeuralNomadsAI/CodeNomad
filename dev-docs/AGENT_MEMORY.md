@@ -112,3 +112,4 @@ The cleanup prompt restricts edits to the selected scope, requires fresh revisio
 - `npm run build:memory --workspace @codenomad/opencode-plugins` builds the memory payload.
 - `node --import tsx --test packages/opencode-plugins/src/opencode/memory/desktop-plugin.test.ts` exercises tool registration, native prompt hooks and stale-key cleanup.
 - `node --import tsx scripts/test-memory-instructions-native.mjs <absolute-opencode-cli>` uses an isolated daemon, a loopback provider and a stand-in memory hook to verify native instruction delivery on a child's first and resumed prompts. The synthetic-turn check covers the browser guide.
+- `npm run test:native:memory-tool -- <absolute-opencode-cli>` exercises the shipped tool and hook through the [isolated Rust fixture](NATIVE_FIXTURES.md#plugins-integrations-and-settings), including ten timed first-child context calls and bridge failures.
