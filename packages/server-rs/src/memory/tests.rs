@@ -32,6 +32,25 @@ fn temp(name: &str) -> PathBuf {
     crate::shared::test_dir(&format!("memory-{name}"))
 }
 
+#[tokio::test]
+async fn cleanup_stays_writable_with_a_packed_main_ref() {
+    let _git = crate::git::test_git_serial().await;
+    let dir = temp("packed-ref-cleanup");
+    let store = Store::new(&dir);
+    let namespace = Namespace::Global;
+    store
+        .mutate(&namespace, None, |_| async { Ok(Mutation::Save(entry("example", "Example", "Test memory."), ())) })
+        .await
+        .unwrap();
+    assert!(store.cleanup_writable(&namespace, None).await);
+    let repository = dir.join("memory");
+    let git = super::git::MemoryGit { directory: repository.clone() };
+    git.run(&["pack-refs", "--all"], None).await.unwrap();
+    assert!(!repository.join(".git/refs/heads/main").exists());
+    assert!(store.cleanup_writable(&namespace, None).await);
+    fs::remove_dir_all(dir).unwrap();
+}
+
 #[test]
 fn encoding_matches_the_reference_yaml_output() {
     let e = entry("build-command", "Build command", "Run npm\r\n run build.  \n");

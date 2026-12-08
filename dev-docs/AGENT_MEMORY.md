@@ -155,6 +155,8 @@ fsmonitor and content filters are bypassed. Per-transaction indexes and Git
 plumbing write exact bytes, commit and compare-and-swap the local branch;
 the ordinary index is published after the commit. Unrecoverable Git metadata
 or filesystem errors leave memory unavailable until the storage is repaired.
+The Tidy up capability checks the branch through Git and probes directory
+writability, covering loose and packed references.
 
 ## Duplicate, capacity and safety rules
 

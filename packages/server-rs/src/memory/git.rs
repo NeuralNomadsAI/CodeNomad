@@ -163,7 +163,7 @@ impl MemoryGit {
         Ok(())
     }
 
-    async fn head(&self) -> Result<Option<String>> {
+    pub(super) async fn head(&self) -> Result<Option<String>> {
         match self.run(&["rev-parse", "--verify", "--quiet", BRANCH], None).await {
             Ok(v) => Ok(Some(v.trim().to_owned())),
             Err(GitError::Exit(1, _)) => Ok(None),
