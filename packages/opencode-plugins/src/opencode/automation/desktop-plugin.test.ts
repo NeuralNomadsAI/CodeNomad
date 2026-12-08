@@ -31,14 +31,15 @@ test("all unified tools follow independent backend leases, expiry, and unload", 
       return { dispose: async () => { callbacks.delete(callback); await reload() } }
     } }
   }
-  const request = { sessionID: "ses_fixture", system: [], messages: [], options: { claudeCodeInstructions: "Existing instructions" } }
+  const request = { sessionID: "ses_fixture", system: [] as { type: "text", text: string }[], messages: [], options: { claudeCodeInstructions: "Existing instructions" } }
+  const changes: string[] = []
   const hooks: { context?: (event: typeof request) => Promise<void> } = {}
   const ctx = { tool: registry(tools), skill: registry(skills), session: {
     hook: async (_name: string, callback: NonNullable<typeof hooks.context>) => {
       hooks.context = callback
       return { dispose() { delete hooks.context } }
     },
-    instructions: { entry: { put: async () => {} } },
+    instructions: { entry: { put: async ({ value }: { value: string }) => { changes.push(value) } } },
   } } as unknown as Plugin.Context
   let first: (() => Promise<void>) | undefined
   let second: (() => Promise<void>) | undefined
@@ -57,6 +58,23 @@ test("all unified tools follow independent backend leases, expiry, and unload", 
     assert(hooks.context)
     await hooks.context(request)
     assert.match(request.options.claudeCodeInstructions, /^Existing instructions\n\n<context key="codenomad\.browser">/)
+    const current = request.system[0].text
+    const previous = current.replace(/^Each desktop window.*\ntabs\.list\/open.*$/m,
+      `A session exposes at most one visible preview. tabs.focus only returns that tab; it cannot reveal a hidden preview or switch conversations.
+tabs.list/open and navigate/back/forward/reload are supported; open and navigate accept credential-free HTTP(S) URLs. Opening a preview in the background (focus: false) is unavailable.`)
+    request.system[0].text = previous
+    await hooks.context(request)
+    assert.equal(request.system[0].text, current)
+    assert.equal(changes.length, 2)
+    request.system[0].text = current.replace(/^Each desktop window.*$/m,
+      "A session exposes at most one owned preview, including while its conversation is in the background. tabs.focus only returns that tab; it does not switch conversations.")
+    await hooks.context(request)
+    assert.equal(request.system[0].text, current)
+    assert.equal(changes.length, 3)
+    request.system[0].text = previous.replace("visible preview.", "custom preview.")
+    await hooks.context(request)
+    assert.match(request.system[0].text, /custom preview/)
+    assert.equal(changes.length, 3)
     const source = await readFile(path.join(paths.config, "plugins", "codenomad-automation.ts"), "utf8")
     assert(!source.includes("node_modules"))
     second = await installDesktopPluginPresence("automation", bundle, paths)

@@ -220,11 +220,17 @@ async function runProductRuntime(root, cli, run, { service = false, respond, quo
       requests.push(request)
       res.setHeader("Content-Type", "text/event-stream")
       const scripted = await respond?.(request)
-      const firstDelta = scripted ?? { role: "assistant", content: "FIXTURE_ANSWER" }
-      for (const [delta, finish_reason] of [[firstDelta, null], [{}, firstDelta.tool_calls ? "tool_calls" : "stop"]]) {
+      const deltas = scripted?.[Symbol.asyncIterator] ? scripted : [scripted ?? { role: "assistant", content: "FIXTURE_ANSWER" }]
+      const write = (delta, finish_reason) => {
         res.write(`data: ${JSON.stringify({ id: "fixture", object: "chat.completion.chunk", model: "fixture",
           choices: [{ index: 0, delta, finish_reason }], usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 } })}\n\n`)
       }
+      let tools = false
+      for await (const delta of deltas) {
+        tools ||= !!delta.tool_calls
+        write(delta, null)
+      }
+      write({}, tools ? "tool_calls" : "stop")
       res.end("data: [DONE]\n\n")
     } catch (error) { providerError = error; res.destroy(error) }
   })
@@ -299,9 +305,13 @@ async function runProductRuntime(root, cli, run, { service = false, respond, quo
     const port = Number(new URL(endpoint.url).port)
     await verifyLoopbackListenerOwner(port, pid)
     attestedFetch = createAttestedFetch(new URL(endpoint.url).origin, port, pid)
-    const boundedFetch = fixtureOpenCodeFetch(root, request => attestedFetch(request, {
-      signal: AbortSignal.any([request.signal, AbortSignal.timeout(30_000)]),
-    }))
+    const boundedFetch = fixtureOpenCodeFetch(root, request => {
+      // Event subscribers are cancelled by their consumer or fixture teardown.
+      if (request.method === "GET" && new URL(request.url).pathname === "/api/event") {
+        return attestedFetch(request)
+      }
+      return attestedFetch(request, { signal: AbortSignal.any([request.signal, AbortSignal.timeout(30_000)]) })
+    })
     const headers = Service.headers(endpoint)
     const client = OpenCode.make({ baseUrl: endpoint.url, headers, fetch: boundedFetch })
     assert.equal((await client.server.info()).pid, pid)

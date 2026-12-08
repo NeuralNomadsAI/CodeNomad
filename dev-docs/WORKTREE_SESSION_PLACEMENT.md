@@ -142,6 +142,9 @@ Implementation:
   worktree creation, inventory and relay isolation (`test:native:worktree-management`)
   and child-initiated placement with rollback after an evacuation
   (`test:native:worktree-families`).
+- `npm run test:native:opencode-location -- <absolute-private-cli>` covers native
+  project identity, worktree families, evacuation rollback, selected HEAD,
+  checkout identities, nested workspaces, create/remove and held discovery.
 
 References: [Git worktree](https://git-scm.com/docs/git-worktree) and
 [OpenCode V2 worktree configuration](https://opencode.ai/v2/docs/config/#worktrees).

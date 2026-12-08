@@ -6,6 +6,11 @@ Status calls `experimental.job.list({ kind: "shell", status: "running" })` throu
 
 ## Qualification policy
 
+Run `npm run test:native:event-relay -- <absolute-private-cli>` for per-recipient
+FIFO with a held registered-worktree lookup. It also checks that a separate
+native subscriber and daemon survive CodeNomad server shutdown. See
+[Native fixtures](NATIVE_FIXTURES.md#opencode-runtime) for the private CLI and build.
+
 Server, UI and the source pruning package use Zod 4 for application validation.
 Keep strict fields, collection bounds and native JSON Schema parity intact.
 Parsed input defaults use `prefault`; partial enum-keyed maps use `partialRecord`.

@@ -11,6 +11,28 @@ fn test_state() -> State {
 }
 
 #[test]
+#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+fn catalogue_delete_cleans_only_the_owning_tabs_parked_preview() {
+    let mut s = test_state();
+    let source = Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
+    let session = "ses_background";
+    s.preview
+        .owners
+        .request(session, MAIN_WINDOW_ID, "owner", None);
+    s.preview.sessions.insert(
+        session.into(),
+        SessionPreview::new(DEFAULT_PREVIEW_URL.into(), false),
+    );
+    s.preview.parked.entry(session.into()).or_default();
+    on_catalogue_session_deleted(&mut s, session, "other-tab", &source);
+    assert!(s.preview.parked.contains_key(session));
+    on_catalogue_session_deleted(&mut s, session, "owner", &source);
+    assert!(!s.preview.parked.contains_key(session));
+    assert!(!s.preview.sessions.contains_key(session));
+    assert!(s.preview.owners.get(session).is_none());
+}
+
+#[test]
 fn single_owner_conflict_and_revision_transfer_render_and_switch() {
     let mut s = test_state();
     // Tab A claims session "ses-1"
@@ -293,6 +315,7 @@ fn another_sessions_native_failure_does_not_hide_the_current_address() {
         DEFAULT_PREVIEW_URL,
         false,
         None,
+        Default::default(),
         s.wake.clone(),
     );
     s.preview.sessions.insert(
@@ -639,9 +662,10 @@ fn closing_tab_evicts_released_unowned_sessions_from_preview_cache() {
 
 #[test]
 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
-fn detached_preview_closes_on_project_switch_or_launcher_return_and_localizes_errors() {
+fn detached_preview_follows_project_lifetime_and_localizes_errors() {
     let mut s = test_state();
     let mut l = crate::launcher::Launcher::fixture();
+    l.connection = Some(Backend::unauthenticated("http://127.0.0.1:9/").unwrap());
     l.project = Some(crate::catalog::Project {
         id: "ws-1".into(),
         path: "/repo-1".into(),
@@ -692,14 +716,14 @@ fn detached_preview_closes_on_project_switch_or_launcher_return_and_localizes_er
         path: "/repo-2".into(),
         temporary: false,
     });
-    detached::sync_hold(&mut rt.state);
+    detached::sync_authority(&mut rt.state);
     assert!(
         !detached::is_detached(&rt.state, "direct-session"),
         "switching project on the owning tab must close its detached preview"
     );
     assert!(rt.state.preview.owners.get("direct-session").is_none());
 
-    // Returning the owning tab to the launcher also closes the detached preview cleanly.
+    // The empty conversation in the same project keeps the detached preview.
     rt.state.screen.launcher_mut().unwrap().project = Some(crate::catalog::Project {
         id: "ws-1".into(),
         path: "/repo-1".into(),
@@ -713,9 +737,14 @@ fn detached_preview_closes_on_project_switch_or_launcher_return_and_localizes_er
     {
         rt.state.screen = crate::Screen::Launcher(l);
     }
-    detached::sync_hold(&mut rt.state);
+    detached::sync_authority(&mut rt.state);
+    assert!(detached::is_detached(&rt.state, "direct-session"));
+    assert!(rt.state.preview.owners.get("direct-session").is_some());
+
+    rt.state.screen.launcher_mut().unwrap().project = None;
+    detached::sync_authority(&mut rt.state);
     assert!(
         !detached::is_detached(&rt.state, "direct-session"),
-        "returning to launcher must close the detached preview"
+        "leaving the owning project must close the detached preview"
     );
 }
