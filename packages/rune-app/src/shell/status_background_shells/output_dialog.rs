@@ -30,6 +30,8 @@ pub(crate) struct OutputDialogState {
     pub(crate) error: bool,
     position: output_window::Position,
     dirty: bool,
+    /// The shell ended and its remaining output is still being read.
+    draining: bool,
     consecutive_errors: u32,
     next_poll_at: Option<f64>,
     read: Option<OutputReadFlight>,
@@ -48,6 +50,7 @@ impl OutputDialogState {
             error: false,
             position: output_window::Position::default(),
             dirty: true,
+            draining: false,
             consecutive_errors: 0,
             next_poll_at: None,
             read: None,
@@ -68,6 +71,7 @@ impl OutputDialogState {
         self.shell = fresh;
         if was_running && !self.is_running() {
             self.dirty = true;
+            self.draining = true;
             self.next_poll_at = None;
         }
     }
@@ -133,6 +137,8 @@ impl OutputDialogState {
                     if !self.is_running() && chunk.cursor > self.cursor && chunk.cursor < chunk.size
                     {
                         self.dirty = true;
+                    } else if chunk.cursor >= chunk.size {
+                        self.draining = false;
                     }
                     self.cursor = chunk.cursor;
                     if !chunk.output.is_empty() {
@@ -147,10 +153,12 @@ impl OutputDialogState {
                 }
                 Err(()) => {
                     self.error = true;
-                    if self.is_running() {
+                    // An ended shell's remaining output is retried too, a bounded number of times.
+                    if self.is_running() || (self.draining && self.consecutive_errors < 5) {
                         self.consecutive_errors = self.consecutive_errors.saturating_add(1);
                         self.next_poll_at = Some(now + self.error_backoff_secs());
                     } else {
+                        self.draining = false;
                         self.next_poll_at = None;
                     }
                 }
@@ -158,7 +166,7 @@ impl OutputDialogState {
             changed = true;
         }
 
-        if !self.is_running() {
+        if !self.is_running() && !self.draining {
             self.next_poll_at = None;
         }
 

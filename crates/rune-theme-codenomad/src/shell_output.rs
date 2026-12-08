@@ -298,7 +298,9 @@ pub fn shell_output_dialog<S: 'static>(
                 .wrap()
                 .key("shell-output-error"),
         );
-    } else if loading_notice.is_none() {
+    }
+    // A read error keeps the output read so far, and with it the reading position.
+    if loading_notice.is_none() && (error_notice.is_none() || !output_text.is_empty()) {
         let code_body = ansi::code(output_text, true);
         body = body.child(
             col()

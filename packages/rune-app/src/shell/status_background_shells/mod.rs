@@ -23,6 +23,8 @@ use rune_theme_codenomad::{
 const BG_SHELLS_INFO_KEY: &str = "background-processes";
 /// Re-list cadence while a shell runs, so its exit shows and releases the wake lock.
 const RUNNING_REFRESH_SECS: f64 = 10.0;
+/// Consecutive failed inventory reads after which the panel stops vouching for running shells.
+const MAX_WATCH_FAILURES: u8 = 3;
 
 type ReadFlight = (Sender<()>, Receiver<BackgroundShellsListOutcome>);
 
@@ -40,6 +42,7 @@ pub(crate) struct BackgroundShellsPanel {
     /// A conversation just went idle: list shells once even with the panel hidden.
     watch_idle: bool,
     next_refresh_at: Option<f64>,
+    failures: u8,
     read: Option<ReadFlight>,
     removing: Vec<(String, Receiver<Result<(), ()>>)>,
     workspace_items: Vec<ShellInfo>,
@@ -64,6 +67,7 @@ impl Default for BackgroundShellsPanel {
             was_running: false,
             watch_idle: false,
             next_refresh_at: None,
+            failures: 0,
             read: None,
             removing: Vec::new(),
             workspace_items: Vec::new(),
@@ -192,12 +196,19 @@ impl BackgroundShellsPanel {
 
     /// Whether a background shell of this workspace still runs: work that keeps the computer awake.
     pub(crate) fn has_running(&self) -> bool {
-        // Offline rows are a display cache: they cannot confirm a shell still runs.
+        // Offline rows, or rows no read could confirm lately, are only a display cache.
         self.online
+            && self.failures < MAX_WATCH_FAILURES
             && self
                 .workspace_items
                 .iter()
                 .any(|shell| shell.status == "running")
+    }
+
+    /// Wake-lock work: a running shell, or the pending check after a conversation went idle,
+    /// so the lock passes from the conversation to its shell without a gap.
+    pub(crate) fn keeps_awake(&self) -> bool {
+        self.has_running() || (self.online && self.watch_idle)
     }
 
     pub(crate) fn show(&mut self, visible: bool) {
@@ -348,6 +359,7 @@ impl BackgroundShellsPanel {
                 BackgroundShellsListOutcome::Ok { directory, shells } => {
                     self.directory = Some(directory);
                     self.workspace_items = shells;
+                    self.failures = 0;
                     // An idle check queued after this read started still needs its own read.
                     if !self.dirty {
                         self.watch_idle = false;
@@ -383,8 +395,12 @@ impl BackgroundShellsPanel {
                 }
                 BackgroundShellsListOutcome::Failed => {
                     self.failed = true;
-                    // Keep checking a shell known to run, so its exit still releases the lock.
-                    if self.has_running() || self.watch_idle {
+                    // Keep checking a shell known to run, or the pending idle check, a few
+                    // times; past that neither holds the wake lock.
+                    self.failures = self.failures.saturating_add(1);
+                    if self.failures >= MAX_WATCH_FAILURES {
+                        self.watch_idle = false;
+                    } else if self.has_running() || self.watch_idle {
                         self.next_refresh_at = Some(now + RUNNING_REFRESH_SECS);
                     }
                 }

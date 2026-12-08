@@ -130,7 +130,7 @@ pub(crate) fn sync(s: &mut State) {
         let keep = crate::settings::keep_computer_awake(s);
         // A conversation waiting on a background shell is still working.
         let work = crate::workspace::has_wake_lock_eligible_work(s)
-            || s.status_services.background_shells.has_running();
+            || s.status_services.background_shells.keeps_awake();
         let local = is_local_window(s);
         let desired = should_hold(keep, work, local);
         s.wake_lock.apply(desired);
