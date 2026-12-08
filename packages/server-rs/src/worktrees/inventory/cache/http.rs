@@ -1,6 +1,6 @@
 use super::super::{
-    Catalogue, CatalogueRead, Physical, ROOT_REGISTRATION_MISSING, RootCheckout, SCAN_TIMEOUT, catalogue_in_at_timed,
-    inventory_read, probe_root_checkout,
+    Catalogue, CatalogueRead, Physical, ROOT_REGISTRATION_MISSING, RootCheckout, SCAN_TIMEOUT, ScanContext,
+    catalogue_in_at_timed, inventory_read, probe_root_checkout,
     timing::{Phase, SLOW_SCAN_WARN, ScanPhases},
 };
 use super::{
@@ -55,8 +55,17 @@ impl Drop for HttpFlightGuard<'_> {
     }
 }
 
+/// Aborts a spawned scan task if its caller is cancelled before completion.
+struct AbortOnDrop<T>(tokio::task::JoinHandle<T>);
+
+impl<T> Drop for AbortOnDrop<T> {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
 async fn run_http_scan(
-    app: &App,
+    ctx: &ScanContext,
     w: &Workspace,
     pinned_endpoint: Option<&Arc<crate::opencode::Endpoint>>,
     lane: HttpLane,
@@ -89,10 +98,10 @@ async fn run_http_scan(
             }
             let (probed, pre_acquired) = if let Some(res) = prechecked {
                 (Ok(res), None)
-            } else if pinned_endpoint.is_none() && app.native.endpoint().is_some_and(|ep| app.native.current(&ep)) {
+            } else if pinned_endpoint.is_none() && ctx.native().endpoint().is_some_and(|ep| ctx.native().current(&ep)) {
                 phases.enter(Phase::ProbeRoot);
                 let mut probe_fut = Box::pin(tokio::time::timeout_at(deadline, probe_root_checkout(w)));
-                let mut acquire_fut = Box::pin(app.native.acquire(deadline));
+                let mut acquire_fut = Box::pin(ctx.native().acquire(deadline));
                 let mut acquired = None;
                 let probed = loop {
                     tokio::select! {
@@ -143,7 +152,7 @@ async fn run_http_scan(
                 Ok(RootCheckout::Git(Ok(local))) => {
                     let endpoint = match pinned_endpoint {
                         Some(ep) => {
-                            if !app.native.current(ep) {
+                            if !ctx.native().current(ep) {
                                 return Err((crate::opencode::upstream_error(), Some(Arc::clone(ep))));
                             }
                             Arc::clone(ep)
@@ -153,7 +162,7 @@ async fn run_http_scan(
                                 Some(res) => res,
                                 None => {
                                     phases.enter(Phase::Acquire);
-                                    let res = app.native.acquire(deadline).await;
+                                    let res = ctx.native().acquire(deadline).await;
                                     phases.leave();
                                     res
                                 }
@@ -170,7 +179,7 @@ async fn run_http_scan(
                         return Err((crate::opencode::upstream_error(), Some(endpoint)));
                     }
                     match Box::pin(catalogue_in_at_timed(
-                        app,
+                        ctx,
                         w,
                         read,
                         true,
@@ -229,8 +238,11 @@ fn finish_http_scan(
         Ok((snapshot, endpoint, observation, fingerprint)) => {
             let endpoint_current = endpoint.as_ref().is_none_or(|ep| app.native.current(ep));
             let latest = cache.http_authority.get(&w.id).and_then(|authority| authority.latest.as_ref());
-            let overtaken = latest.is_some_and(|latest| latest.observation > observation);
-            if !owns_flight || overtaken || !endpoint_current || !cache.valid(epoch, snapshot.project()) {
+            let overtaken_with_change =
+                latest.is_some_and(|latest| latest.observation > observation && latest.fingerprint != fingerprint);
+            let older_same_authority =
+                latest.is_some_and(|latest| latest.observation > observation && latest.fingerprint == fingerprint);
+            if !owns_flight || overtaken_with_change || !endpoint_current || !cache.valid(epoch, snapshot.project()) {
                 if owns_flight && let Some(entry) = cache.http_entries.get_mut(&key) {
                     entry.loading = None;
                     entry.pending_refreshed_on_miss = false;
@@ -258,8 +270,10 @@ fn finish_http_scan(
                 cache.next_generation = cache.next_generation.wrapping_add(1).max(1);
                 let generation = cache.next_generation;
                 let revision = if authority_changed { generation } else { revision };
-                cache.http_authority.entry(w.id).or_default().latest =
-                    Some(AuthorityObservation { observation, fingerprint, revision });
+                if !older_same_authority {
+                    cache.http_authority.entry(w.id).or_default().latest =
+                        Some(AuthorityObservation { observation, fingerprint, revision });
+                }
                 let mut refreshed_on_miss = false;
                 if let Some(entry) = cache.http_entries.get_mut(&key) {
                     refreshed_on_miss = entry.pending_refreshed_on_miss;
@@ -357,7 +371,8 @@ pub(in crate::worktrees) async fn http_list(
                         let capture = crate::automation::diagnostics::test_capture_current();
                         let task = crate::automation::diagnostics::suppress(async move {
                             let mut guard = HttpFlightGuard { app: &shared, key, flight_id, committed: false };
-                            let outcome = run_http_scan(&shared, &w_owned, None, key.1, None).await;
+                            let ctx = ScanContext::from_app(&shared, w_owned.id);
+                            let outcome = run_http_scan(&ctx, &w_owned, None, key.1, None).await;
                             guard.committed = true;
                             let res = finish_http_scan(&shared, &w_owned, key, flight_id, epoch, outcome);
                             let retry = res.is_none();
@@ -742,7 +757,38 @@ async fn http_read_core(
             }
             Step::RunInline { flight_id, epoch, done } => {
                 let mut guard = HttpFlightGuard { app, key, flight_id, committed: false };
-                let outcome = Box::pin(run_http_scan(app, w, pinned_endpoint, key.1, prechecked_local)).await;
+                let ctx = ScanContext::from_app(app, w.id);
+                let w_owned = w.clone();
+                let endpoint_owned = pinned_endpoint.cloned();
+                let prechecked_owned = prechecked_local.cloned();
+                let suppressed = crate::automation::diagnostics::is_suppressed();
+                #[cfg(test)]
+                let capture = crate::automation::diagnostics::test_capture_current();
+                #[cfg(test)]
+                let after_native_list = super::take_after_native_list();
+                #[cfg(test)]
+                let request_trace = crate::worktrees::fence_test_trace::REQUEST.try_with(Clone::clone).ok();
+                let scan = async move {
+                    let fut = run_http_scan(&ctx, &w_owned, endpoint_owned.as_ref(), key.1, prechecked_owned.as_ref());
+                    if suppressed { crate::automation::diagnostics::suppress(fut).await } else { fut.await }
+                };
+                #[cfg(test)]
+                let scan = async move {
+                    let scan = crate::automation::diagnostics::with_test_capture(capture, scan);
+                    let scan = super::with_after_native_list(after_native_list, scan);
+                    if let Some(trace) = request_trace {
+                        crate::worktrees::fence_test_trace::REQUEST.scope(trace, scan).await
+                    } else {
+                        scan.await
+                    }
+                };
+                // Run the scan on a spawned task so its async state does not sit beneath deep
+                // Axum/Tower/Proxy call frames on the 1 MiB current-thread runtime stack.
+                let mut task = AbortOnDrop(tokio::spawn(scan));
+                let outcome = match (&mut task.0).await {
+                    Ok(outcome) => outcome,
+                    Err(_) => Err((crate::opencode::upstream_error(), pinned_endpoint.cloned())),
+                };
                 guard.committed = true;
                 let res = finish_http_scan(app, w, key, flight_id, epoch, outcome);
                 let _ = done.send(res.clone());

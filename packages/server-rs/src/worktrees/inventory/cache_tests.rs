@@ -102,6 +102,7 @@ async fn wait_for(label: &str, mut cond: impl FnMut() -> bool) {
 struct FakeNative {
     root: PathBuf,
     extra: Mutex<Vec<PathBuf>>,
+    discover_on_refresh: Mutex<Vec<PathBuf>>,
     root_unregistered: AtomicBool,
     fail_worktree: AtomicBool,
     worktree_gets: AtomicUsize,
@@ -132,6 +133,10 @@ async fn fake_native(State(f): State<Arc<FakeNative>>, request: Request) -> Resp
                 return Status::INTERNAL_SERVER_ERROR.into_response();
             }
             f.root_unregistered.store(false, Ordering::SeqCst);
+            let mut pending = f.discover_on_refresh.lock().unwrap();
+            if !pending.is_empty() {
+                f.extra.lock().unwrap().append(&mut pending);
+            }
             Status::NO_CONTENT.into_response()
         }
         (Method::GET, "/api/worktree") => {
@@ -208,6 +213,7 @@ impl Harness {
         let native_state = Arc::new(FakeNative {
             root: root.clone(),
             extra: Mutex::new(Vec::new()),
+            discover_on_refresh: Mutex::new(Vec::new()),
             root_unregistered: AtomicBool::new(false),
             fail_worktree: AtomicBool::new(false),
             worktree_gets: AtomicUsize::new(0),
@@ -1055,4 +1061,101 @@ async fn sse_backoff_clears_on_http_recovery_with_unchanged_snapshot() {
         .expect("HTTP recovery with matching snapshot must still clear SSE backoff");
     assert_eq!(recovered_sse.trees.len(), 2);
     assert_eq!(h.gets(), gets_after_http + 1);
+}
+
+#[tokio::test]
+async fn pre_dispatch_recheck_falls_back_to_validated_without_refresh_on_miss() {
+    let _git = crate::git::test_git_serial().await;
+    let h = Harness::new("recheck-validated-fallback").await;
+    let sibling = h._dir.0.join("discovered-only");
+    git_ok(&h.root, &["worktree", "add", "--quiet", "--detach", sibling.to_str().unwrap()]).await;
+    let sibling = dunce::canonicalize(&sibling).unwrap();
+    // Native only knows `sibling` after discovery (`POST /api/worktree/refresh`), so the
+    // initial `ReadMode::Registered` pass misses while `ReadMode::Validated` succeeds.
+    h.native.discover_on_refresh.lock().unwrap().push(sibling.clone());
+
+    let proof = capture_directory_with_refresh(&h.app, &h.ws, &sibling, false)
+        .await
+        .unwrap()
+        .expect("pre-dispatch recheck must fall back to ReadMode::Validated on Registered miss");
+    assert!(proof.live(&sibling) && proof.current(&h.app));
+    assert_eq!(h.refreshes(), 1);
+    // GET 1: cold Registered miss ([root]); GET 2: Validated discovery ([root, sibling])
+    // bumps authority revision; GET 3: Registered re-read binds proof to the new authority.
+    assert_eq!(h.gets(), 3);
+
+    // When both Registered and a warm Validated snapshot with a live root miss,
+    // `refresh_on_miss = false` must NOT trigger a RefreshOnMiss scan.
+    let missing = h._dir.0.join("unregistered");
+    git_ok(&h.root, &["worktree", "add", "--quiet", "--detach", missing.to_str().unwrap()]).await;
+    let missing = dunce::canonicalize(&missing).unwrap();
+    let refreshes_before = h.refreshes();
+    assert!(capture_directory_with_refresh(&h.app, &h.ws, &missing, false).await.unwrap().is_none());
+    assert_eq!(h.refreshes(), refreshes_before, "refresh_on_miss = false must not refresh a live Validated cache");
+}
+
+#[tokio::test]
+async fn cross_lane_same_fingerprint_observation_does_not_restart_scan() {
+    let _git = crate::git::test_git_serial().await;
+    let h = Harness::new("same-fingerprint-overtake").await;
+    h.add_linked("sibling").await;
+    let entered = Arc::new(Notify::new());
+    let release = Arc::new(Notify::new());
+    let barrier = std::cell::RefCell::new(Some((entered.clone(), release.clone())));
+    let (a, w) = (h.app.clone(), h.ws.clone());
+    let discovery = tokio::spawn(async move {
+        AFTER_NATIVE_LIST.scope(barrier, async { http_read(&a, &w, ReadMode::Fresh).await }).await
+    });
+    tokio::time::timeout(Duration::from_secs(12), entered.notified()).await.unwrap();
+
+    // Registered completes with a higher observation and the exact same authority fingerprint.
+    let reg = http_read(&h.app, &h.ws, ReadMode::Registered).await.unwrap();
+    assert_eq!(reg.snapshot.catalogue().unwrap().trees.len(), 2);
+    let gets_before_release = h.gets();
+    let refreshes_before_release = h.refreshes();
+    let latest_obs_before =
+        h.app.linked_events.lock().unwrap().http_authority.get(&h.id).unwrap().latest.as_ref().unwrap().observation;
+
+    release.notify_one();
+    let settled = discovery.await.unwrap().unwrap();
+    assert_eq!(settled.snapshot.catalogue().unwrap().trees.len(), 2);
+    assert_eq!(h.gets(), gets_before_release, "same-fingerprint overtaking must not restart the discovery scan");
+    assert_eq!(
+        h.refreshes(),
+        refreshes_before_release,
+        "same-fingerprint overtaking must not repeat native worktree refresh"
+    );
+    let latest_obs_after =
+        h.app.linked_events.lock().unwrap().http_authority.get(&h.id).unwrap().latest.as_ref().unwrap().observation;
+    assert_eq!(
+        latest_obs_after, latest_obs_before,
+        "older same-fingerprint publication must not regress latest observation"
+    );
+}
+
+#[tokio::test]
+async fn sse_join_retries_when_invalidated_during_in_flight_scan() {
+    let _git = crate::git::test_git_serial().await;
+    let h = Harness::new("sse-join-invalidate-retry").await;
+    h.add_linked("sibling").await;
+    let endpoint = h.app.native.endpoint().unwrap();
+
+    h.native.post_get_gate.arm_once();
+    let (a1, w1, ep1) = (h.app.clone(), h.ws.clone(), endpoint.clone());
+    let first = tokio::spawn(async move { event_catalogue_at(&a1, &w1, &ep1).await });
+    h.native.post_get_gate.wait_entered().await;
+
+    let (a2, w2, ep2) = (h.app.clone(), h.ws.clone(), endpoint.clone());
+    let second = tokio::spawn(async move { event_catalogue_at(&a2, &w2, &ep2).await });
+    tokio::task::yield_now().await;
+
+    // Invalidate while the first SSE flight is paused after GET /api/worktree.
+    invalidate(&h.app);
+    h.native.post_get_gate.open();
+
+    let (r1, r2) = tokio::join!(first, second);
+    let cat1 = r1.unwrap().expect("SSE flight overtaken by invalidate must retry instead of returning None");
+    let cat2 = r2.unwrap().expect("SSE joiner overtaken by invalidate must retry instead of returning None");
+    assert_eq!(cat1.trees.len(), 2);
+    assert_eq!(cat2.trees.len(), 2);
 }

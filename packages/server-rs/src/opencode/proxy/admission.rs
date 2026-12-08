@@ -126,11 +126,12 @@ pub(super) async fn admit_location_and_session(
                 if resolved != physical {
                     return Err(foreign());
                 }
-                let proof =
-                    crate::worktrees::ownership::capture_directory_with_refresh(app, workspace, &physical, true)
-                        .await
-                        .map_err(|err| input_proof_error(send_input, err))?
-                        .ok_or_else(foreign)?;
+                let proof = Box::pin(crate::worktrees::ownership::capture_directory_with_refresh(
+                    app, workspace, &physical, true,
+                ))
+                .await
+                .map_err(|err| input_proof_error(send_input, err))?
+                .ok_or_else(foreign)?;
                 if inbox_or_background {
                     extra_mutation_dirs.push((req_dir.clone(), physical, dir_id, proof));
                 } else if requested_checkout.is_none() {
@@ -327,7 +328,9 @@ pub(super) async fn admit_location_and_session(
             _ = principal.0.cancelled() => return Err(crate::auth::unauthorized()),
             _ = app.native.wait_retired(endpoint) => return Err(upstream_error()),
             _ = wait_workspace_closed(app, id, workspace) => return Err(not_found()),
-            proof = crate::worktrees::ownership::capture_directory_with_refresh(app, workspace, physical, true) => {
+            proof = Box::pin(crate::worktrees::ownership::capture_directory_with_refresh(
+                app, workspace, physical, true,
+            )) => {
                 proof.map_err(|err| input_proof_error(send_input, err))?
             }
         }

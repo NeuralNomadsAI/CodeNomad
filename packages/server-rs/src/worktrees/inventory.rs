@@ -5,7 +5,7 @@ mod scan;
 mod timing;
 mod tree;
 
-use super::linked::{conflict, native, native_error, physical, silent_native_error};
+use super::linked::{conflict, native_error, physical, silent_native_error};
 use crate::{App, Error, Workspace};
 use axum::http::Method;
 pub use cache::{EventCache, blocking_invalidation, event_catalogue_at, forget, invalidate, invalidate_blocking};
@@ -54,13 +54,40 @@ impl CatalogueRead {
     }
 }
 
+#[derive(Clone)]
+pub(super) struct ScanContext {
+    scope: PathBuf,
+    native: crate::opencode::Native,
+    workspaces: Arc<crate::shared::panic_guard::Lock<crate::app::Inventory>>,
+    list_gate: Arc<tokio::sync::Mutex<()>>,
+}
+
+impl ScanContext {
+    pub(super) fn from_app(app: &App, workspace_id: uuid::Uuid) -> Self {
+        Self {
+            scope: app.scope.clone(),
+            native: app.native.clone(),
+            workspaces: Arc::clone(&app.inner),
+            list_gate: cache::native_list_gate(app, workspace_id),
+        }
+    }
+
+    pub(super) fn native(&self) -> &crate::opencode::Native {
+        &self.native
+    }
+
+    fn workspace_alive(&self, id: uuid::Uuid) -> bool {
+        self.workspaces.lock().unwrap().workspaces.iter().any(|item| item.id == id)
+    }
+}
+
 struct Root {
     project: String,
     local: Physical,
     main: Physical,
 }
 async fn catalogue_native(
-    app: &App,
+    ctx: &ScanContext,
     w: &Workspace,
     endpoint: Option<&Arc<crate::opencode::Endpoint>>,
     method: Method,
@@ -70,20 +97,26 @@ async fn catalogue_native(
     max: usize,
     timeout: std::time::Duration,
 ) -> Result<Value, Error> {
-    let Some(endpoint) = endpoint else { return native(app, method, path, query, body, max).await };
-    let current = || app.native.current(endpoint) && app.workspace(&w.id.to_string()).is_ok();
+    let Some(endpoint) = endpoint else {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+        let endpoint = ctx.native.acquire(deadline).await.map_err(|_| native_error())?;
+        let url = endpoint.url.join(path).map_err(|_| native_error())?;
+        let request = ctx.native.client.request(method, url).basic_auth("opencode", Some(&endpoint.password));
+        return Box::pin(super::linked::send(request, query, body, max)).await;
+    };
+    let current = || ctx.native.current(endpoint) && ctx.workspace_alive(w.id);
     if !current() {
         return Err(native_error());
     }
     let url = endpoint.url.join(path).map_err(|_| native_error())?;
-    let request = app.native.client.request(method, url).basic_auth("opencode", Some(&endpoint.password));
+    let request = ctx.native.client.request(method, url).basic_auth("opencode", Some(&endpoint.password));
     // Keep the HTTP transport future off the caller's stack in debug builds.
     let result = Box::pin(super::linked::send_with_timeout(request, query, body, max, timeout)).await?;
     current().then_some(result).ok_or_else(|| native_error())
 }
 
 async fn root_at(
-    app: &App,
+    ctx: &ScanContext,
     w: &Workspace,
     scoped: bool,
     endpoint: Option<&Arc<crate::opencode::Endpoint>>,
@@ -98,7 +131,7 @@ async fn root_at(
                 p.enter(Phase::Location);
             }
             let here = catalogue_native(
-                app,
+                ctx,
                 w,
                 endpoint,
                 Method::GET,
@@ -121,7 +154,7 @@ async fn root_at(
             let location_fut = async {
                 let started = std::time::Instant::now();
                 let res = catalogue_native(
-                    app,
+                    ctx,
                     w,
                     endpoint,
                     Method::GET,
@@ -176,7 +209,7 @@ async fn root_at(
         || main.admin != main.common
         || main.common != local.common
         || main.common_id != local.common_id
-        || scoped && (!main_path.starts_with(&app.scope) || !local.root.starts_with(&app.scope))
+        || scoped && (!main_path.starts_with(&ctx.scope) || !local.root.starts_with(&ctx.scope))
     {
         return Err(conflict("Workspace and native project do not share a checkout"));
     }
@@ -194,7 +227,10 @@ async fn root_at(
 }
 /// Root-only session mutations need the opened checkout's proof, independent of sibling inventory size.
 pub(crate) async fn root_supported_with(app: &App, w: &Workspace, local: Physical) -> bool {
-    crate::automation::diagnostics::suppress(root_at(app, w, true, None, SCAN_TIMEOUT, Some(local), None)).await.is_ok()
+    let ctx = ScanContext::from_app(app, w.id);
+    crate::automation::diagnostics::suppress(root_at(&ctx, w, true, None, SCAN_TIMEOUT, Some(local), None))
+        .await
+        .is_ok()
 }
 pub(crate) enum ScopeRoot {
     Git(String, Arc<Physical>),
@@ -220,10 +256,11 @@ pub(crate) async fn scope_root(
             if remaining.is_zero() {
                 return Err(());
             }
+            let ctx = ScanContext::from_app(app, w.id);
             let root = tokio::time::timeout_at(
                 deadline,
                 crate::automation::diagnostics::suppress(root_at(
-                    app,
+                    &ctx,
                     w,
                     true,
                     Some(endpoint),
@@ -259,17 +296,18 @@ async fn catalogue_in(
     prechecked_local: Option<Physical>,
 ) -> Result<Catalogue, Error> {
     let read = CatalogueRead::discovery(refresh);
+    let ctx = ScanContext::from_app(app, w.id);
     let mut phases = ScanPhases::new("catalogue", read.label(), w.id);
     let result = crate::git::with_timing(phases.git.clone(), async {
         let deadline = tokio::time::Instant::now() + SCAN_TIMEOUT;
         phases.enter(Phase::Acquire);
-        let endpoint = app.native.acquire(deadline).await.map_err(|_| native_error())?;
+        let endpoint = ctx.native.acquire(deadline).await.map_err(|_| native_error())?;
         let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
         if remaining.is_zero() {
             phases.timed_out = true;
             return Err(native_error());
         }
-        catalogue_in_at_timed(app, w, read, scoped, Some(&endpoint), remaining, prechecked_local, &mut phases).await
+        catalogue_in_at_timed(&ctx, w, read, scoped, Some(&endpoint), remaining, prechecked_local, &mut phases).await
     })
     .await;
     phases.finish(if result.is_ok() {
@@ -290,10 +328,11 @@ pub(crate) async fn catalogue_at(
     timeout: std::time::Duration,
 ) -> Result<Catalogue, Error> {
     let read = CatalogueRead::discovery(refresh);
+    let ctx = ScanContext::from_app(app, w.id);
     let mut phases = ScanPhases::new("catalogue-at", read.label(), w.id);
     let result = crate::git::with_timing(
         phases.git.clone(),
-        catalogue_in_at_timed(app, w, read, true, endpoint, timeout, None, &mut phases),
+        catalogue_in_at_timed(&ctx, w, read, true, endpoint, timeout, None, &mut phases),
     )
     .await;
     phases.finish(if result.is_ok() {
@@ -316,12 +355,422 @@ async fn catalogue_in_at(
     timeout: std::time::Duration,
     prechecked_local: Option<Physical>,
 ) -> Result<Catalogue, Error> {
+    let ctx = ScanContext::from_app(app, w.id);
     let mut phases = ScanPhases::new("test", read.label(), w.id);
-    catalogue_in_at_timed(app, w, read, scoped, endpoint, timeout, prechecked_local, &mut phases).await
+    catalogue_in_at_timed(&ctx, w, read, scoped, endpoint, timeout, prechecked_local, &mut phases).await
+}
+
+fn remaining_budget(deadline: tokio::time::Instant) -> Result<Duration, Error> {
+    let left = deadline.saturating_duration_since(tokio::time::Instant::now());
+    if left.is_zero() { Err(native_error()) } else { Ok(left) }
+}
+
+async fn refresh_native_worktrees(
+    ctx: &ScanContext,
+    w: &Workspace,
+    endpoint: Option<&Arc<crate::opencode::Endpoint>>,
+    project: &str,
+    deadline: tokio::time::Instant,
+    phases: &mut ScanPhases,
+) -> Result<Value, Error> {
+    phases.enter(Phase::NativeRefresh);
+    let refresh_budget = remaining_budget(deadline)?.min(REFRESH_TIMEOUT);
+    let res = catalogue_native(
+        ctx,
+        w,
+        endpoint,
+        Method::POST,
+        "/api/worktree/refresh",
+        &[],
+        Some(json!({"projectID": project})),
+        16384,
+        refresh_budget,
+    )
+    .await;
+    phases.leave();
+    res
+}
+
+async fn resolve_root_and_config(
+    ctx: &ScanContext,
+    w: &Workspace,
+    read: CatalogueRead,
+    scoped: bool,
+    endpoint: Option<&Arc<crate::opencode::Endpoint>>,
+    deadline: tokio::time::Instant,
+    prechecked_local: Option<Physical>,
+    phases: &mut ScanPhases,
+) -> Result<(Root, String), Error> {
+    match prechecked_local {
+        Some(pre_local)
+            if !scoped
+                || (pre_local.root.starts_with(&ctx.scope)
+                    && pre_local.admin.starts_with(&ctx.scope)
+                    && pre_local.common.starts_with(&ctx.scope)) =>
+        {
+            let cfg_root = pre_local.root.clone();
+            let mut root_fut = Box::pin(root_at(
+                ctx,
+                w,
+                scoped,
+                endpoint,
+                remaining_budget(deadline)?,
+                Some(pre_local),
+                Some(&mut *phases),
+            ));
+            let mut config_fut = Box::pin(async {
+                let started = std::time::Instant::now();
+                let cfg = scan::effective_config(&cfg_root).await?;
+                Ok::<_, Error>((cfg, started.elapsed()))
+            });
+            enum First {
+                Root(Result<Root, Error>),
+                Config(Result<(String, Duration), Error>),
+            }
+            let first = tokio::select! {
+                biased;
+                res = &mut root_fut => First::Root(res),
+                res = &mut config_fut => First::Config(res),
+            };
+            match first {
+                First::Root(root_res) => {
+                    drop(root_fut);
+                    let root = root_res?;
+                    phases.leave();
+                    if read == CatalogueRead::Refresh {
+                        let refresh_fut = refresh_native_worktrees(ctx, w, endpoint, &root.project, deadline, phases);
+                        let (_, (cfg, cfg_elapsed)) = tokio::try_join!(Box::pin(refresh_fut), &mut config_fut)?;
+                        phases.record(Phase::ConfigBefore, cfg_elapsed);
+                        Ok((root, cfg))
+                    } else {
+                        phases.enter(Phase::ConfigBefore);
+                        match config_fut.await {
+                            Ok((cfg, cfg_elapsed)) => {
+                                phases.clear_active();
+                                phases.record(Phase::ConfigBefore, cfg_elapsed);
+                                Ok((root, cfg))
+                            }
+                            Err(err) => {
+                                phases.leave();
+                                Err(err)
+                            }
+                        }
+                    }
+                }
+                First::Config(cfg_res) => {
+                    let (cfg, cfg_elapsed) = cfg_res?;
+                    let root = root_fut.await?;
+                    phases.leave();
+                    phases.record(Phase::ConfigBefore, cfg_elapsed);
+                    if read == CatalogueRead::Refresh {
+                        refresh_native_worktrees(ctx, w, endpoint, &root.project, deadline, phases).await?;
+                    }
+                    Ok((root, cfg))
+                }
+            }
+        }
+        prechecked => {
+            let root =
+                root_at(ctx, w, scoped, endpoint, remaining_budget(deadline)?, prechecked, Some(&mut *phases)).await?;
+            phases.leave();
+            let config = if read == CatalogueRead::Refresh {
+                let refresh_fut = refresh_native_worktrees(ctx, w, endpoint, &root.project, deadline, phases);
+                let config_fut = async {
+                    let started = std::time::Instant::now();
+                    let cfg = scan::effective_config(&root.local.root).await?;
+                    Ok::<_, Error>((cfg, started.elapsed()))
+                };
+                let (_, (cfg, cfg_elapsed)) = tokio::try_join!(Box::pin(refresh_fut), Box::pin(config_fut))?;
+                phases.record(Phase::ConfigBefore, cfg_elapsed);
+                cfg
+            } else {
+                phases.enter(Phase::ConfigBefore);
+                let cfg = scan::effective_config(&root.local.root).await?;
+                phases.leave();
+                cfg
+            };
+            Ok((root, config))
+        }
+    }
+}
+
+async fn fetch_worktree_candidates(
+    ctx: &ScanContext,
+    w: &Workspace,
+    read: CatalogueRead,
+    scoped: bool,
+    endpoint: Option<&Arc<crate::opencode::Endpoint>>,
+    deadline: tokio::time::Instant,
+    project: &str,
+    local_root: &Path,
+    main_root: &Path,
+    phases: &mut ScanPhases,
+) -> Result<(u64, Vec<(String, PathBuf, String)>), Error> {
+    // The reference lists every registration; only the response sizes are bounded.
+    let listing = if read != CatalogueRead::Listed {
+        phases.enter(Phase::ListLock);
+        Some(tokio::time::timeout_at(deadline, ctx.list_gate.clone().lock_owned()).await.map_err(|_| native_error())?)
+    } else {
+        None
+    };
+    let remaining = remaining_budget(deadline)?;
+    let observation = cache::next_observation();
+    phases.enter(Phase::NativeList);
+    let entries = catalogue_native(
+        ctx,
+        w,
+        endpoint,
+        Method::GET,
+        "/api/worktree",
+        &[("projectID", project)],
+        None,
+        4 << 20,
+        remaining,
+    )
+    .await;
+    drop(listing);
+    let entries = entries?;
+    #[cfg(test)]
+    cache::after_native_list().await;
+    let entries = entries.as_array().ok_or_else(|| native_error())?;
+    phases.entries = entries.len();
+    let service_roots: Vec<String> = entries
+        .iter()
+        .map(|entry| entry["directory"].as_str().map(str::to_owned).ok_or_else(|| native_error()))
+        .collect::<Result<Vec<_>, _>>()?;
+    phases.enter(Phase::GitWorktreeList);
+    let annotations =
+        crate::git::run_probe(main_root, &["worktree", "list", "--porcelain", "-z"], 4 << 20).await?.ok()?.text();
+    phases.enter(Phase::Resolve);
+    let scope_for_resolve = ctx.scope.clone();
+    let local_root = local_root.to_path_buf();
+    let (candidates, root_registered) = inventory_read(move || {
+        let snapshot: HashMap<PathBuf, String> = annotations
+            .split("\0\0")
+            .filter_map(|s| Some((physical(s.split('\0').next()?.strip_prefix("worktree ")?)?, s.to_owned())))
+            .collect();
+        let mut seen = HashSet::new();
+        let mut resolved = Vec::new();
+        let mut root_registered = false;
+        for service_root in service_roots {
+            let Some(root) = physical(&service_root) else { continue };
+            root_registered |= root == local_root;
+            if scoped && !root.starts_with(&scope_for_resolve) || !seen.insert(root.clone()) {
+                continue;
+            }
+            let Some(meta) = snapshot.get(&root).cloned() else { continue };
+            resolved.push((service_root, root, meta));
+        }
+        (resolved, root_registered)
+    })
+    .await
+    .map_err(|_| native_error())?;
+    if read == CatalogueRead::Registered && !root_registered {
+        let (status, mut body) = silent_native_error();
+        body["reason"] = json!(ROOT_REGISTRATION_MISSING);
+        return Err((status, body));
+    }
+    Ok((observation, candidates))
+}
+
+async fn verify_sibling_checkouts(
+    scope: &Path,
+    local: &Physical,
+    main: &Physical,
+    verifier: scan::RootVerifier,
+    candidates: Vec<(String, PathBuf, String)>,
+    phases: &mut ScanPhases,
+) -> Result<Vec<(String, PathBuf, String, Physical)>, Error> {
+    phases.enter(Phase::Siblings);
+    let fallback_timing = phases.fallback.clone();
+    Ok(scan::bounded(candidates, |(service_root, root, meta)| {
+        let fallback_timing = fallback_timing.clone();
+        async move {
+            let check = if root == local.root {
+                local.clone()
+            } else if root == main.root {
+                main.clone()
+            } else {
+                let Some(check) =
+                    scan::sibling_checkout(&root, scope, verifier, Some(fallback_timing.as_ref())).await?
+                else {
+                    return Ok(None);
+                };
+                check
+            };
+            Ok((check.root == root && check.common == local.common && check.common_id == local.common_id).then_some((
+                service_root,
+                root,
+                meta,
+                check,
+            )))
+        }
+    })
+    .await?
+    .into_iter()
+    .flatten()
+    .collect())
+}
+
+async fn project_trees(
+    scope: &Path,
+    local_root: &Path,
+    native_dir: &str,
+    tail: &Path,
+    verified_roots: Vec<(String, PathBuf, String, Physical)>,
+    phases: &mut ScanPhases,
+) -> Result<Vec<Tree>, Error> {
+    phases.enter(Phase::Project);
+    let repo_layouts: Arc<Vec<Physical>> =
+        Arc::new(verified_roots.iter().map(|(_, _, _, check)| check.clone()).collect());
+    Ok(scan::bounded(verified_roots, |(service_root, root, meta, check)| {
+        let (repo_layouts, opened) = (repo_layouts.clone(), root == local_root);
+        async move {
+            let service_root = service_root.as_str();
+            let meta = meta.as_str();
+            let projected = if tail.as_os_str().is_empty() { root.clone() } else { root.join(tail) };
+            let (check, tree_path, id, projected_link, nested_missing) = {
+                let root = root.clone();
+                let projected = projected.clone();
+                let scope = scope.to_path_buf();
+                match inventory_read(move || {
+                    if !check.live() {
+                        // A layout that vanished mid-scan is omitted; a config change rejects the
+                        // whole scan rather than publishing a partial inventory (TS `git-worktrees.ts:128-135`).
+                        return if git_layout_gone(&root) { Ok(None) } else { Err(config_changed_error()) };
+                    }
+                    let (tree_path, id, projected_link, nested_missing) = match dunce::canonicalize(&projected) {
+                        Ok(real) if real == projected && real.is_dir() => {
+                            match crate::files::directory_identity(&projected) {
+                                Ok(value) => (projected, Some(value), None, false),
+                                Err(_) if !opened && !root.starts_with(&scope) => (projected, None, None, true),
+                                Err(_) => return Err(native_error()),
+                            }
+                        }
+                        // TS resolves a sibling worktree's symlinked projected subfolder and admits it
+                        // for media/history ownership when its target stays inside a verified worktree
+                        // of the same repo (`manager.ts:582-605`, `worktree-directory.ts:248-278`).
+                        // When its target lies outside verified checkouts or outside `scope`, TS still
+                        // keeps the sibling checkout descriptor in `/worktrees` with
+                        // `nestedFolderMissing: false` (`native-worktrees.ts:159-181`) while ownership
+                        // refuses the foreign target.
+                        Ok(real) if !opened && real.is_dir() => {
+                            if real.starts_with(&scope)
+                                && let Some(target_layout) = repo_layouts
+                                    .iter()
+                                    .filter(|layout| real.starts_with(&layout.root))
+                                    .max_by_key(|layout| layout.root.as_os_str().len())
+                            {
+                                match crate::files::directory_identity(&real) {
+                                    Ok(value) => (
+                                        projected.clone(),
+                                        None,
+                                        Some(Box::new((projected, real, target_layout.clone(), value))),
+                                        false,
+                                    ),
+                                    Err(_) => return Ok(None),
+                                }
+                            } else {
+                                (projected, None, None, false)
+                            }
+                        }
+                        Ok(real) if !opened && (real.is_file() || !root.starts_with(&scope)) => {
+                            (projected, None, None, true)
+                        }
+                        Ok(_) if !opened => return Ok(None),
+                        Ok(_) => return Err(conflict("Projected worktree directory is not physically owned")),
+                        Err(_) => (projected, None, None, true),
+                    };
+                    Ok(Some((check, tree_path, id, projected_link, nested_missing)))
+                })
+                .await
+                .map_err(|_| native_error())??
+                {
+                    Some(tuple) => tuple,
+                    None => return Ok(None),
+                }
+            };
+            let service = if opened {
+                native_dir.to_string()
+            } else if tail.as_os_str().is_empty() {
+                service_root.to_string()
+            } else {
+                Path::new(service_root).join(tail).to_str().ok_or_else(|| native_error())?.into()
+            };
+            let digest = format!("{:x}", Sha256::digest(super::linked::host(&root)?.as_bytes()));
+            let slug = if opened { "root".into() } else { format!("worktree-{}", &digest[..20]) };
+            let field = |prefix: &str| meta.split('\0').find_map(|s| s.strip_prefix(prefix)).map(str::to_owned);
+            Ok(Some(Tree {
+                path: tree_path,
+                service,
+                slug,
+                identity: id.clone(),
+                nested_missing,
+                service_root: service_root.into(),
+                removable: !opened && check.admin != check.common,
+                layout: check,
+                projected_link,
+                branch: field("branch refs/heads/"),
+                head: field("HEAD ").filter(|s| s.bytes().any(|b| b != b'0')),
+                locked: meta.split('\0').any(|s| s == "locked" || s.starts_with("locked ")),
+            }))
+        }
+    })
+    .await?
+    .into_iter()
+    .flatten()
+    .collect())
+}
+
+async fn verify_catalogue_stable(
+    local: &Physical,
+    main: &Physical,
+    checked: &[Tree],
+    config: &str,
+    phases: &mut ScanPhases,
+) -> Result<(), Error> {
+    // The filesystem path still depends on shared, global and included Git
+    // configuration. Recheck it and the individual layout stamps before publication.
+    phases.enter(Phase::ConfigAfter);
+    let layouts: Vec<Physical> = std::iter::once(local.clone())
+        .chain(std::iter::once(main.clone()))
+        .chain(checked.iter().map(|t| t.layout.clone()))
+        .collect();
+    let config_after_fut = async {
+        let started = std::time::Instant::now();
+        if scan::effective_config(&local.root).await? != config {
+            return Err(config_changed_error());
+        }
+        Ok::<_, Error>(started.elapsed())
+    };
+    let final_live_fut = async {
+        let started = std::time::Instant::now();
+        scan::bounded(layouts, |layout| async move {
+            if inventory_read(move || layout.live()).await.map_err(|_| native_error())? {
+                Ok(())
+            } else {
+                Err(config_changed_error())
+            }
+        })
+        .await?;
+        Ok::<_, Error>(started.elapsed())
+    };
+    match tokio::try_join!(Box::pin(config_after_fut), Box::pin(final_live_fut)) {
+        Ok((cfg_elapsed, live_elapsed)) => {
+            phases.clear_active();
+            phases.record(Phase::ConfigAfter, cfg_elapsed);
+            phases.record(Phase::FinalLive, live_elapsed);
+            Ok(())
+        }
+        Err(err) => {
+            phases.leave();
+            Err(err)
+        }
+    }
 }
 
 async fn catalogue_in_at_timed(
-    app: &App,
+    ctx: &ScanContext,
     w: &Workspace,
     read: CatalogueRead,
     scoped: bool,
@@ -334,394 +783,40 @@ async fn catalogue_in_at_timed(
     let outcome = tokio::time::timeout_at(
         deadline,
         Box::pin(async {
-            let remaining_budget = || {
-                let left = deadline.saturating_duration_since(tokio::time::Instant::now());
-                if left.is_zero() { Err(native_error()) } else { Ok(left) }
-            };
-            let (Root { project, local, main }, config) = match prechecked_local {
-                Some(pre_local)
-                    if !scoped
-                        || (pre_local.root.starts_with(&app.scope)
-                            && pre_local.admin.starts_with(&app.scope)
-                            && pre_local.common.starts_with(&app.scope)) =>
-                {
-                    let cfg_root = pre_local.root.clone();
-                    let mut root_fut = Box::pin(root_at(
-                        app,
-                        w,
-                        scoped,
-                        endpoint,
-                        remaining_budget()?,
-                        Some(pre_local),
-                        Some(&mut *phases),
-                    ));
-                    let mut config_fut = Box::pin(async {
-                        let started = std::time::Instant::now();
-                        let cfg = scan::effective_config(&cfg_root).await?;
-                        Ok::<_, Error>((cfg, started.elapsed()))
-                    });
-                    enum First {
-                        Root(Result<Root, Error>),
-                        Config(Result<(String, Duration), Error>),
-                    }
-                    let first = tokio::select! {
-                        biased;
-                        res = &mut root_fut => First::Root(res),
-                        res = &mut config_fut => First::Config(res),
-                    };
-                    match first {
-                        First::Root(root_res) => {
-                            drop(root_fut);
-                            let root = root_res?;
-                            phases.leave();
-                            if read == CatalogueRead::Refresh {
-                                let refresh_fut = async {
-                                    phases.enter(Phase::NativeRefresh);
-                                    let refresh_budget = remaining_budget()?.min(REFRESH_TIMEOUT);
-                                    let res = catalogue_native(
-                                        app,
-                                        w,
-                                        endpoint,
-                                        Method::POST,
-                                        "/api/worktree/refresh",
-                                        &[],
-                                        Some(json!({"projectID": root.project.as_str()})),
-                                        16384,
-                                        refresh_budget,
-                                    )
-                                    .await;
-                                    phases.leave();
-                                    res
-                                };
-                                let (_, (cfg, cfg_elapsed)) = tokio::try_join!(Box::pin(refresh_fut), &mut config_fut)?;
-                                phases.record(Phase::ConfigBefore, cfg_elapsed);
-                                (root, cfg)
-                            } else {
-                                phases.enter(Phase::ConfigBefore);
-                                match config_fut.await {
-                                    Ok((cfg, cfg_elapsed)) => {
-                                        phases.clear_active();
-                                        phases.record(Phase::ConfigBefore, cfg_elapsed);
-                                        (root, cfg)
-                                    }
-                                    Err(err) => {
-                                        phases.leave();
-                                        return Err(err);
-                                    }
-                                }
-                            }
-                        }
-                        First::Config(cfg_res) => {
-                            let (cfg, cfg_elapsed) = cfg_res?;
-                            let root = root_fut.await?;
-                            phases.leave();
-                            phases.record(Phase::ConfigBefore, cfg_elapsed);
-                            if read == CatalogueRead::Refresh {
-                                phases.enter(Phase::NativeRefresh);
-                                let refresh_budget = remaining_budget()?.min(REFRESH_TIMEOUT);
-                                catalogue_native(
-                                    app,
-                                    w,
-                                    endpoint,
-                                    Method::POST,
-                                    "/api/worktree/refresh",
-                                    &[],
-                                    Some(json!({"projectID": root.project.as_str()})),
-                                    16384,
-                                    refresh_budget,
-                                )
-                                .await?;
-                                phases.leave();
-                            }
-                            (root, cfg)
-                        }
-                    }
-                }
-                prechecked => {
-                    let root =
-                        root_at(app, w, scoped, endpoint, remaining_budget()?, prechecked, Some(&mut *phases)).await?;
-                    phases.leave();
-                    let config = if read == CatalogueRead::Refresh {
-                        let refresh_fut = async {
-                            phases.enter(Phase::NativeRefresh);
-                            let refresh_budget = remaining_budget()?.min(REFRESH_TIMEOUT);
-                            let res = catalogue_native(
-                                app,
-                                w,
-                                endpoint,
-                                Method::POST,
-                                "/api/worktree/refresh",
-                                &[],
-                                Some(json!({"projectID": root.project.as_str()})),
-                                16384,
-                                refresh_budget,
-                            )
-                            .await;
-                            phases.leave();
-                            res
-                        };
-                        let config_fut = async {
-                            let started = std::time::Instant::now();
-                            let cfg = scan::effective_config(&root.local.root).await?;
-                            Ok::<_, Error>((cfg, started.elapsed()))
-                        };
-                        let (_, (cfg, cfg_elapsed)) = tokio::try_join!(Box::pin(refresh_fut), Box::pin(config_fut))?;
-                        phases.record(Phase::ConfigBefore, cfg_elapsed);
-                        cfg
-                    } else {
-                        phases.enter(Phase::ConfigBefore);
-                        let cfg = scan::effective_config(&root.local.root).await?;
-                        phases.leave();
-                        cfg
-                    };
-                    (root, config)
-                }
-            };
+            let (Root { project, local, main }, config) =
+                Box::pin(resolve_root_and_config(ctx, w, read, scoped, endpoint, deadline, prechecked_local, phases))
+                    .await?;
             let verifier = scan::root_verifier(&config);
             phases.verifier = verifier.label();
             let native_dir = w.location["directory"].as_str().ok_or_else(|| native_error())?;
-            let project = project.as_str();
             let tail = w.path.strip_prefix(&local.root).map_err(|_| native_error())?;
-            // The reference lists every registration; only the response sizes are bounded.
-            let listing = if read != CatalogueRead::Listed {
-                phases.enter(Phase::ListLock);
-                Some(
-                    tokio::time::timeout_at(deadline, cache::native_list_gate(app, w.id).lock_owned())
-                        .await
-                        .map_err(|_| native_error())?,
-                )
-            } else {
-                None
-            };
-            let remaining = remaining_budget()?;
-            let observation = cache::next_observation();
-            phases.enter(Phase::NativeList);
-            let entries = catalogue_native(
-                app,
+            let (observation, candidates) = Box::pin(fetch_worktree_candidates(
+                ctx,
                 w,
+                read,
+                scoped,
                 endpoint,
-                Method::GET,
-                "/api/worktree",
-                &[("projectID", project)],
-                None,
-                4 << 20,
-                remaining,
-            )
-            .await;
-            drop(listing);
-            let entries = entries?;
-            #[cfg(test)]
-            cache::after_native_list().await;
-            let entries = entries.as_array().ok_or_else(|| native_error())?;
-            phases.entries = entries.len();
-            let service_roots: Vec<String> = entries
-                .iter()
-                .map(|entry| entry["directory"].as_str().map(str::to_owned).ok_or_else(|| native_error()))
-                .collect::<Result<Vec<_>, _>>()?;
-            phases.enter(Phase::GitWorktreeList);
-            let annotations = crate::git::run_probe(&main.root, &["worktree", "list", "--porcelain", "-z"], 4 << 20)
-                .await?
-                .ok()?
-                .text();
-            phases.enter(Phase::Resolve);
-            let scope_for_resolve = app.scope.clone();
-            let local_root = local.root.clone();
-            let (candidates, root_registered) = inventory_read(move || {
-                let snapshot: HashMap<PathBuf, String> = annotations
-                    .split("\0\0")
-                    .filter_map(|s| Some((physical(s.split('\0').next()?.strip_prefix("worktree ")?)?, s.to_owned())))
-                    .collect();
-                let mut seen = HashSet::new();
-                let mut resolved = Vec::new();
-                let mut root_registered = false;
-                for service_root in service_roots {
-                    let Some(root) = physical(&service_root) else { continue };
-                    root_registered |= root == local_root;
-                    if scoped && !root.starts_with(&scope_for_resolve) || !seen.insert(root.clone()) {
-                        continue;
-                    }
-                    let Some(meta) = snapshot.get(&root).cloned() else { continue };
-                    resolved.push((service_root, root, meta));
-                }
-                (resolved, root_registered)
-            })
-            .await
-            .map_err(|_| native_error())?;
-            if read == CatalogueRead::Registered && !root_registered {
-                let (status, mut body) = silent_native_error();
-                body["reason"] = json!(ROOT_REGISTRATION_MISSING);
-                return Err((status, body));
-            }
-            phases.enter(Phase::Siblings);
-            let fallback_timing = phases.fallback.clone();
-            let verified_roots: Vec<_> = scan::bounded(candidates, |(service_root, root, meta)| {
-                let (local, main, fallback_timing) = (&local, &main, fallback_timing.clone());
-                async move {
-                    let check = if root == local.root {
-                        local.clone()
-                    } else if root == main.root {
-                        main.clone()
-                    } else {
-                        let Some(check) =
-                            scan::sibling_checkout(&root, &app.scope, verifier, Some(fallback_timing.as_ref())).await?
-                        else {
-                            return Ok(None);
-                        };
-                        check
-                    };
-                    Ok((check.root == root && check.common == local.common && check.common_id == local.common_id)
-                        .then_some((service_root, root, meta, check)))
-                }
-            })
-            .await?
-            .into_iter()
-            .flatten()
-            .collect();
-            phases.enter(Phase::Project);
-            let repo_layouts: Arc<Vec<Physical>> =
-                Arc::new(verified_roots.iter().map(|(_, _, _, check)| check.clone()).collect());
-            let mut checked: Vec<_> = scan::bounded(verified_roots, |(service_root, root, meta, check)| {
-                let (repo_layouts, opened) = (repo_layouts.clone(), root == local.root);
-                async move {
-                    let service_root = service_root.as_str();
-                    let meta = meta.as_str();
-                    let projected = if tail.as_os_str().is_empty() { root.clone() } else { root.join(tail) };
-                    let (check, tree_path, id, projected_link, nested_missing) = {
-                        let root = root.clone();
-                        let projected = projected.clone();
-                        let scope = app.scope.clone();
-                        match inventory_read(move || {
-                            if !check.live() {
-                                // A layout that vanished mid-scan is omitted; a config change rejects the
-                                // whole scan rather than publishing a partial inventory (TS `git-worktrees.ts:128-135`).
-                                return if git_layout_gone(&root) { Ok(None) } else { Err(config_changed_error()) };
-                            }
-                            let (tree_path, id, projected_link, nested_missing) = match dunce::canonicalize(&projected)
-                            {
-                                Ok(real) if real == projected && real.is_dir() => {
-                                    match crate::files::directory_identity(&projected) {
-                                        Ok(value) => (projected, Some(value), None, false),
-                                        Err(_) if !opened && !root.starts_with(&scope) => (projected, None, None, true),
-                                        Err(_) => return Err(native_error()),
-                                    }
-                                }
-                                // TS resolves a sibling worktree's symlinked projected subfolder and admits it
-                                // for media/history ownership when its target stays inside a verified worktree
-                                // of the same repo (`manager.ts:582-605`, `worktree-directory.ts:248-278`).
-                                // When its target lies outside verified checkouts or outside `scope`, TS still
-                                // keeps the sibling checkout descriptor in `/worktrees` with
-                                // `nestedFolderMissing: false` (`native-worktrees.ts:159-181`) while ownership
-                                // refuses the foreign target.
-                                Ok(real) if !opened && real.is_dir() => {
-                                    if real.starts_with(&scope)
-                                        && let Some(target_layout) = repo_layouts
-                                            .iter()
-                                            .filter(|layout| real.starts_with(&layout.root))
-                                            .max_by_key(|layout| layout.root.as_os_str().len())
-                                    {
-                                        match crate::files::directory_identity(&real) {
-                                            Ok(value) => (
-                                                projected.clone(),
-                                                None,
-                                                Some(Box::new((projected, real, target_layout.clone(), value))),
-                                                false,
-                                            ),
-                                            Err(_) => return Ok(None),
-                                        }
-                                    } else {
-                                        (projected, None, None, false)
-                                    }
-                                }
-                                Ok(real) if !opened && (real.is_file() || !root.starts_with(&scope)) => {
-                                    (projected, None, None, true)
-                                }
-                                Ok(_) if !opened => return Ok(None),
-                                Ok(_) => return Err(conflict("Projected worktree directory is not physically owned")),
-                                Err(_) => (projected, None, None, true),
-                            };
-                            Ok(Some((check, tree_path, id, projected_link, nested_missing)))
-                        })
-                        .await
-                        .map_err(|_| native_error())??
-                        {
-                            Some(tuple) => tuple,
-                            None => return Ok(None),
-                        }
-                    };
-                    let service = if opened {
-                        native_dir.to_string()
-                    } else if tail.as_os_str().is_empty() {
-                        service_root.to_string()
-                    } else {
-                        Path::new(service_root).join(tail).to_str().ok_or_else(|| native_error())?.into()
-                    };
-                    let digest = format!("{:x}", Sha256::digest(super::linked::host(&root)?.as_bytes()));
-                    let slug = if opened { "root".into() } else { format!("worktree-{}", &digest[..20]) };
-                    let field = |prefix: &str| meta.split('\0').find_map(|s| s.strip_prefix(prefix)).map(str::to_owned);
-                    Ok(Some(Tree {
-                        path: tree_path,
-                        service,
-                        slug,
-                        identity: id.clone(),
-                        nested_missing,
-                        service_root: service_root.into(),
-                        removable: !opened && check.admin != check.common,
-                        layout: check,
-                        projected_link,
-                        branch: field("branch refs/heads/"),
-                        head: field("HEAD ").filter(|s| s.bytes().any(|b| b != b'0')),
-                        locked: meta.split('\0').any(|s| s == "locked" || s.starts_with("locked ")),
-                    }))
-                }
-            })
-            .await?
-            .into_iter()
-            .flatten()
-            .collect();
+                deadline,
+                &project,
+                &local.root,
+                &main.root,
+                phases,
+            ))
+            .await?;
+            let verified_roots =
+                Box::pin(verify_sibling_checkouts(&ctx.scope, &local, &main, verifier, candidates, phases)).await?;
+            let mut checked =
+                Box::pin(project_trees(&ctx.scope, &local.root, native_dir, tail, verified_roots, phases)).await?;
             phases.trees = checked.len();
-            app.workspace(&w.id.to_string())?;
+            if !ctx.workspace_alive(w.id) {
+                return Err(crate::not_found());
+            }
             if !checked.iter().any(|t| t.slug == "root" && !t.nested_missing) {
                 return Err(native_error());
             }
-            // The filesystem path still depends on shared, global and included Git
-            // configuration. Recheck it and the individual layout stamps before publication.
-            phases.enter(Phase::ConfigAfter);
-            let layouts: Vec<Physical> = std::iter::once(local.clone())
-                .chain(std::iter::once(main.clone()))
-                .chain(checked.iter().map(|t| t.layout.clone()))
-                .collect();
-            let config_after_fut = async {
-                let started = std::time::Instant::now();
-                if scan::effective_config(&local.root).await? != config {
-                    return Err(config_changed_error());
-                }
-                Ok::<_, Error>(started.elapsed())
-            };
-            let final_live_fut = async {
-                let started = std::time::Instant::now();
-                scan::bounded(layouts, |layout| async move {
-                    if inventory_read(move || layout.live()).await.map_err(|_| native_error())? {
-                        Ok(())
-                    } else {
-                        Err(config_changed_error())
-                    }
-                })
-                .await?;
-                Ok::<_, Error>(started.elapsed())
-            };
-            match tokio::try_join!(Box::pin(config_after_fut), Box::pin(final_live_fut)) {
-                Ok((cfg_elapsed, live_elapsed)) => {
-                    phases.clear_active();
-                    phases.record(Phase::ConfigAfter, cfg_elapsed);
-                    phases.record(Phase::FinalLive, live_elapsed);
-                }
-                Err(err) => {
-                    phases.leave();
-                    return Err(err);
-                }
-            }
+            Box::pin(verify_catalogue_stable(&local, &main, &checked, &config, phases)).await?;
             checked.sort_by_key(|t| (t.slug != "root", t.branch.clone(), t.slug.clone()));
-            Ok(Catalogue::new(project.into(), checked, main.root.join(".codenomad/worktrees"), main.root, observation))
+            Ok(Catalogue::new(project, checked, main.root.join(".codenomad/worktrees"), main.root, observation))
         }),
     )
     .await;
