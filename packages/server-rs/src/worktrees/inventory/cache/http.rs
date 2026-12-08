@@ -516,8 +516,7 @@ async fn http_read_core(
                         generation: entry.generation,
                         registered_only,
                     };
-                    if mode == ReadMode::Cached || !matches!(hit.snapshot, HttpSnapshot::Git(_) | HttpSnapshot::NonGit)
-                    {
+                    if mode == ReadMode::Cached || !matches!(hit.snapshot, HttpSnapshot::Git(_)) {
                         return Ok(hit);
                     }
                     verified_hit = Some(hit);
@@ -579,16 +578,12 @@ async fn http_read_core(
         };
         match step {
             Step::VerifyRoot(candidate) => {
-                let root_live = match &candidate.snapshot {
-                    HttpSnapshot::Git(cat) => {
-                        let cat = Arc::clone(cat);
-                        let opened = w.path.clone();
-                        inventory_read(move || cat.root_live_for(&opened)).await.unwrap_or(false)
-                    }
-                    HttpSnapshot::NonGit => {
-                        matches!(crate::worktrees::ownership::strict_common_directory(&w.path).await, Ok(None))
-                    }
-                    HttpSnapshot::MissingGit => true,
+                let root_live = if let HttpSnapshot::Git(cat) = &candidate.snapshot {
+                    let cat = Arc::clone(cat);
+                    let opened = w.path.clone();
+                    inventory_read(move || cat.root_live_for(&opened)).await.unwrap_or(false)
+                } else {
+                    true
                 };
                 // Re-acquire locks in canonical order (`app.inner` -> `app.linked_events`) after
                 // the disk check so a concurrent forget, invalidation, newer publication or

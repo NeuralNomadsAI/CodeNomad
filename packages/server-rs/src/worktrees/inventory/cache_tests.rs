@@ -1056,25 +1056,3 @@ async fn sse_backoff_clears_on_http_recovery_with_unchanged_snapshot() {
     assert_eq!(recovered_sse.trees.len(), 2);
     assert_eq!(h.gets(), gets_after_http + 1);
 }
-
-#[tokio::test]
-async fn external_git_init_invalidates_warm_cached_non_git_snapshot_immediately() {
-    let _git = crate::git::test_git_serial().await;
-    let h = Harness::new("nongit-verify-root").await;
-    // Remove `.git` and warm the cache as `NonGit`.
-    std::fs::remove_dir_all(h.ws.path.join(".git")).unwrap();
-    invalidate_blocking(&h.app);
-    let non_git = http_read(&h.app, &h.ws, ReadMode::Validated).await.unwrap();
-    assert!(matches!(non_git.snapshot, HttpSnapshot::NonGit), "expected NonGit snapshot");
-    let cached = http_read(&h.app, &h.ws, ReadMode::Validated).await.unwrap();
-    assert!(cached.from_cache && matches!(cached.snapshot, HttpSnapshot::NonGit));
-
-    // Initialize Git externally without calling `invalidate()` — Validated read must detect
-    // the new `.git` immediately via `Step::VerifyRoot` instead of serving stale NonGit for 10s.
-    git_ok(&h.ws.path, &["init", "--quiet"]).await;
-    let after_init = http_read(&h.app, &h.ws, ReadMode::Validated).await.unwrap();
-    assert!(
-        !after_init.from_cache && matches!(after_init.snapshot, HttpSnapshot::Git(_)),
-        "Validated read must immediately transition from cached NonGit to Git after external git init"
-    );
-}
