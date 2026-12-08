@@ -61,7 +61,7 @@ Arayüz kısayollarını değiştirseniz veya devre dışı bıraksanız da yere
 | Yeni pencere | `Ctrl+Shift+N` | `Ctrl+Alt+N` | `Cmd+Option+N` |
 | Pencereyi kapat | Menü / pencere kapat | `Ctrl+Alt+W` | `Cmd+Option+W` |
 | Simge durumuna küçült | Pencere denetimi | Pencere denetimi | `Cmd+M` |
-| Yeniden yükle / Zorla yeniden yükle | `Ctrl+R` / `Ctrl+Shift+R` | `Ctrl+R` / `Ctrl+Shift+R` | `Cmd+R` / `Cmd+Shift+R` |
+| **Yenile** / **Yenilemeye zorla** (Windows); **Yeniden yükle** / **Zorla yeniden yükle** (Linux, macOS) | `Ctrl+R` / `Ctrl+Shift+R` | `Ctrl+R` / `Ctrl+Shift+R` | `Cmd+R` / `Cmd+Shift+R` |
 | Gerçek boyut / Yakınlaştırma | `Ctrl+0` / `Ctrl++` / `Ctrl+-` | `Ctrl+0` / `Ctrl++` / `Ctrl+-` | `Cmd+0` / `Cmd++` / `Cmd+-` |
 | Tam ekran | `F11` | `F11` | `Ctrl+Cmd+F` |
 | Geliştirici araçları | `Ctrl+Alt+I` | — | — |

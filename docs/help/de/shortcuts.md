@@ -61,7 +61,7 @@ Native Tasten sind fest und bleiben auch nach dem Ändern oder Deaktivieren der 
 | Neues Fenster | `Ctrl+Shift+N` | `Ctrl+Alt+N` | `Cmd+Option+N` |
 | Fenster schließen | Menü / Fenster schließen | `Ctrl+Alt+W` | `Cmd+Option+W` |
 | Minimieren | Fenstersteuerung | Fenstersteuerung | `Cmd+M` |
-| Neu laden / Neu laden erzwingen | `Ctrl+R` / `Ctrl+Shift+R` | `Ctrl+R` / `Ctrl+Shift+R` | `Cmd+R` / `Cmd+Shift+R` |
+| **Aktualisieren** / **Aktualisierung erzwingen** (Windows); **Neu laden** / **Neu laden erzwingen** (Linux, macOS) | `Ctrl+R` / `Ctrl+Shift+R` | `Ctrl+R` / `Ctrl+Shift+R` | `Cmd+R` / `Cmd+Shift+R` |
 | Originalgröße / Zoom | `Ctrl+0` / `Ctrl++` / `Ctrl+-` | `Ctrl+0` / `Ctrl++` / `Ctrl+-` | `Cmd+0` / `Cmd++` / `Cmd+-` |
 | Vollbild | `F11` | `F11` | `Ctrl+Cmd+F` |
 | Entwicklerwerkzeuge | `Ctrl+Alt+I` | — | — |

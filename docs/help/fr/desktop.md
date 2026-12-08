@@ -40,9 +40,9 @@ Pour les profils desktop et la configuration, définissez `CODENOMAD_PROFILE` et
 
 1. Ouvrez **Paramètres** depuis la fenêtre de bureau à configurer. La fenêtre native utilise l’emplacement du projet actif, y compris pour un projet distant enregistré.
 2. Dans **Général**, activez ou désactivez **Restaurer l’état précédent**.
-3. Pour oublier la disposition enregistrée de cette fenêtre, utilisez **Effacer l’état de démarrage enregistré**. L’action s’applique immédiatement, sans confirmation.
+3. Utilisez **Effacer l’état de démarrage enregistré** pour effacer les données de restauration de cette fenêtre, réinitialiser la liste des fenêtres du profil et effacer les positions enregistrées de ses autres fenêtres. L’action s’applique immédiatement, sans confirmation.
 
-La restauration peut rouvrir onglets d’espace de travail/SideCar et sessions actives, texte non envoyé, positions de défilement, panneaux, placement et zoom de fenêtre. C’est un état client par fenêtre, pas une copie de la base de conversations natives. L’effacer retire onglets, brouillons et disposition enregistrés ; cela ne supprime ni configuration CodeNomad ni conversations OpenCode. Enregistrez d’abord ailleurs tout brouillon non envoyé important.
+La restauration peut rouvrir les onglets d’espaces de travail ou de SideCars et les sessions actives, et rétablir les textes non envoyés, le défilement, les panneaux, la position des fenêtres et le zoom. Les onglets, brouillons et dispositions sont enregistrés par fenêtre. Effacer l’état de démarrage retire ces éléments enregistrés pour cette fenêtre et conserve la configuration de CodeNomad et les conversations OpenCode. Enregistrez d’abord ailleurs tout brouillon important.
 
 Chaque onglet de projet retrouve sa propre sélection du panneau droit, son mode Fichiers ainsi que son lecteur et sa sélection de Mission, y compris lorsque plusieurs onglets affichent la même conversation. Les URL et l’historique du navigateur enregistrés se rouvrent à la demande ; voir [Aperçus navigateur et SideCars](browser-sidecars.md#session-browser).
 
@@ -84,7 +84,7 @@ Sur macOS 14 et versions ultérieures, les aperçus WebKit intégrés et les Sid
 
 La suppression retire les onglets, brouillons, la disposition et les données web dans les dossiers du profil, même si le profil listé relève d’une autre configuration. Le profil ouvert, les conversations OpenCode et les fichiers de projet sont préservés. Un profil ouvert ou dans un état inconnu ne peut pas être supprimé ; fermez les fenêtres CodeNomad concernées, actualisez la liste et réessayez. Le contenu non reconnu est conservé et signalé.
 
-Sur macOS, supprimer un profil laisse intacts son stockage WebKit géré par le système et ses données de sites web. Utilisez **Effacer l’état de démarrage enregistré** pour réinitialiser seulement la fenêtre actuelle.
+Sur macOS, supprimer un profil laisse intacts son stockage WebKit géré par le système et ses données de sites web. Pour réinitialiser les données de démarrage du profil ouvert, voir [**Effacer l’état de démarrage enregistré**](#preferences-startup).
 
 ## Zoom et géométrie des panneaux {#zoom-panels}
 

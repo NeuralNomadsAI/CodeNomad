@@ -25,7 +25,7 @@ Les serveurs enregistrés sont accessibles dans **Parcourir** depuis un onglet v
 1. Sur l’hôte, ouvrez **Paramètres** → **Accès distant** → **Contrôle à distance**. Choisissez **Démarrer le contrôle à distance** ou [activez l’accès direct](remote-access.md#enable-direct-access), sélectionnez une **Adresse HTTPS** accessible sous **Appairage HTTPS direct** et choisissez **Créer un lien d’appairage HTTPS**.
 2. Dans l’appli Android, utilisez le lecteur à côté de **Adresse ou lien du serveur**. Sur Android ou iOS, vous pouvez aussi y coller le lien. Pour utiliser le navigateur, scannez le QR avec l’appareil photo ou ouvrez le lien dans le navigateur que vous souhaitez conserver.
 
-L’accès direct nécessite un routage vers l’adresse choisie et un accès HTTPS de confiance. Sur un LAN privé avec l’autorité locale générée, utilisez un navigateur qui lui fait confiance et appairez les applications natives par le tunnel. Si vous effacez les données du site ou changez de profil de navigateur, [appairez de nouveau](remote-control.md#re-pair).
+L’accès direct nécessite un routage vers l’adresse choisie et HTTPS sur cette adresse. Pour un certificat généré sur une adresse LAN ou Tailscale, Rune le vérifie à partir du lien d’appairage ou du code QR. Dans un navigateur, établissez d’abord la confiance dans le certificat. Si vous effacez les données du site ou changez de profil de navigateur, [appairez de nouveau](remote-control.md#re-pair).
 
 Pour ajouter un autre appareil, vous pouvez [demander l’accès depuis un appareil appairé](remote-control.md#add-device-from-paired-one).
 

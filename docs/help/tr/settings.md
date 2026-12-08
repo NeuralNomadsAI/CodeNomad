@@ -4,7 +4,7 @@ Masaüstündeki **Ayarlar** penceresi, proje ayarları, sağlayıcılar, istatis
 
 ## Ayarları açın ve kapsamını belirleyin {#open-settings}
 
-1. Sekme çubuğundaki **Ayarlar** dişlisini kullanın. Masaüstü uygulaması kayıtlı bir uzak projeden de yerel pencere açar. Tarayıcı ve mobil uygulama ayarları ana görünümde gösterir.
+1. Sekme çubuğundaki **Ayarları aç** dişlisini kullanın. Masaüstü uygulaması kayıtlı bir uzak projeden de yerel pencere açar. Tarayıcı ve mobil uygulama ayarları ana görünümde gösterir.
 2. Bir bölüm seçin. Model seçicideki **Provider'ları yönet** ve görev paneli veya bildirim geçmişindeki dişli, ilgili bölümü doğrudan açar.
 3. Ayrılmadan önce ayarın kapsamını ve herhangi bir **Kaydet** eylemini kontrol edin.
 
@@ -46,7 +46,7 @@ Yerel masaüstü uygulamasında **Ayarlar → Genel → CodeNomad çalışırken
 
 ## Kalıcı ajan belleği {#agent-memory}
 
-Proje belleğini yerel istemcide veya ana makine uzaktan erişimi açtığında eşleştirilmiş tarayıcıda inceleyip düzenleyin (`ui.settings.multiBackend: true`).
+Seçili projenin belleğini yerel istemcide inceleyip düzenleyin. Doğrudan HTTPS ile kayıtlı sunucuyla eşleştirilmiş masaüstü uygulaması, tarayıcı için gereken izin açılmadan da belleğe erişebilir. Eşleştirilmiş tarayıcı için ana makinenin `ui.settings.multiBackend: true` ayarını açması gerekir; tünel masaüstü istisnasını sağlamaz.
 
 **Ayarlar → Genel** bölümünde **Bellek** öğesini açın. Bellek varsayılan olarak kapalıdır. Ajanın konuşmalar arasında yararlı bilgileri ve tercihleri saklaması için açın. Seçim bağlı CodeNomad yapılandırmasına uygulanır; kapatıldığında kayıtlar ve geçmiş korunur. Bellek kapalıyken ajanlar bellek aracını kullanamaz. Değişiklik yeniden başlatmadan birkaç saniyede uygulanır. Sonraki istemde CodeNomad, konuşmaya önceden eklenmiş bellek talimatlarını kaldırmayı dener. Temizlik başarısız olursa bu talimatlar konuşmaya bağlı kalabilir.
 

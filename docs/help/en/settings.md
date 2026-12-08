@@ -4,7 +4,7 @@ The desktop **Settings** window uses the selected project's server for project s
 
 ## Open settings and identify the scope {#open-settings}
 
-1. Use the **Settings** gear in the tab bar. The desktop app opens a native window, including from saved remote projects. Browser and mobile apps show settings inside the main view.
+1. Use the **Open settings** gear in the tab bar. The desktop app opens a native window, including from saved remote projects. Browser and mobile apps show settings inside the main view.
 2. Select a section. Shortcuts such as **Manage Providers** in the model selector and the gear in the Missions panel or notification history open the matching section directly.
 3. Check the setting's scope and any **Save** action before leaving.
 
@@ -46,7 +46,7 @@ In **Settings → General**, **Autonomous permissions for new conversations** is
 
 ## Persistent agent memory {#agent-memory}
 
-Use the local client to review and edit memory for the selected project, or a paired browser when the host enables remote memory access (`ui.settings.multiBackend: true`).
+Use the local client to review and edit memory for the selected project. A desktop app paired to a saved server over direct HTTPS can also access memory without the browser opt-in. A paired browser requires the host to enable `ui.settings.multiBackend: true`; the tunnel does not grant the desktop exception.
 
 In **Settings → General**, find **Memory**. Memory is off by default. Enable it to let the agent keep useful facts and preferences across conversations. The switch applies to the connected CodeNomad configuration; disabling it retains saved entries and their history. While it is off, agents cannot use the memory tool. Changes take effect within a few seconds without restarting. On the next prompt, CodeNomad attempts to remove memory instructions already attached to the conversation. If cleanup fails, those instructions can remain attached.
 

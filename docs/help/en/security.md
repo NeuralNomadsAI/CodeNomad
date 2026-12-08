@@ -31,7 +31,7 @@ Bootstrap is accepted only from the host's own loopback listener, not from a LAN
 
 When the desktop app launched the local server without a password, it can renew an expired managed session in place. Drafts stay open. Check the outcome of an action before retrying it.
 
-Local sign-in creates an opaque in-memory backend session and a `codenomad_session` cookie (or the configured cookie name). Cookies are `HttpOnly`, `SameSite=Lax` and scoped to `/`. The cookie lasts seven days across browser restarts; restarting the backend invalidates the in-memory sessions. Reauthenticate in place when asked rather than resending failed mutations.
+Local sign-in creates an opaque in-memory backend session and a `codenomad_session` cookie (or the configured cookie name) with `HttpOnly`, `SameSite=Lax` and `Path=/`. The separate paired-device cookie also has `Secure`. The local cookie lasts seven days across browser restarts; restarting the backend invalidates the in-memory sessions. Reauthenticate in place when asked rather than resending failed mutations.
 
 Deliberately signing out revokes the current local session. For a managed desktop session, it also revokes the app's right to renew it automatically. A successful password change on the host revokes all that user's local sessions, including the caller; sign in again. Sessions expire after 24 hours without authenticated requests or seven days from creation. Set `CODENOMAD_SESSION_IDLE_SECONDS` and `CODENOMAD_SESSION_ABSOLUTE_SECONDS` to positive integer seconds before starting the backend to adjust these limits. Paired devices are revoked separately.
 

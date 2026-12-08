@@ -40,9 +40,9 @@ Masaüstü profilleri ve yapılandırması için başlatmadan önce `CODENOMAD_P
 
 1. Yapılandırmak istediğiniz masaüstü penceresinden **Ayarlar** öğesini açın. Yerel pencere kayıtlı bir uzak proje de dahil olmak üzere etkin projenin konumunu kullanır.
 2. **Genel** bölümünde **Önceki durumu geri yükle** öğesini açın veya kapatın.
-3. Bu pencerenin kayıtlı düzenini unutmak için **Kaydedilen başlangıç durumunu temizle** öğesini kullanın. Onay istemeden hemen uygulanır.
+3. Bu pencerenin kayıtlı geri yükleme verilerini temizlemek, profilin kayıtlı pencere listesini sıfırlamak ve diğer pencerelerin kayıtlı konumlarını temizlemek için **Kaydedilen başlangıç durumunu temizle** seçeneğini kullanın. İşlem onay istemeden hemen uygulanır.
 
-Geri yükleme, çalışma alanı/SideCar sekmelerini ve etkin oturumları, gönderilmemiş metni, kaydırma konumlarını, panelleri, pencere yerleşimini ve yakınlaştırmayı yeniden açabilir. Bu, yerel konuşma veritabanının bir kopyası değil, pencere başına istemci durumudur. Temizlendiğinde kayıtlı sekmeler, taslaklar ve düzen kaldırılır; CodeNomad yapılandırmasını veya OpenCode konuşmalarını silmez. Gönderilmemiş önemli taslakları önce başka bir yere kaydedin.
+Geri yükleme; çalışma alanı ve SideCar sekmelerini, etkin oturumları, gönderilmemiş metni, kaydırma konumlarını, panelleri, pencere konumunu ve yakınlaştırmayı geri getirebilir. Sekmeler, taslaklar ve düzen pencere başına kaydedilir. Başlangıç durumunu temizlemek bu pencerenin kayıtlı öğelerini kaldırır; CodeNomad yapılandırması ve OpenCode konuşmaları korunur. Önemli gönderilmemiş taslakları önce başka bir yere kaydedin.
 
 Her proje sekmesi, aynı konuşma için açılan birden fazla sekme dahil, kendi sağ panel seçimini, Dosyalar modunu ve Görev okuyucusunu/seçimini geri yükler. Kaydedilen tarayıcı URL'leri ve geçmişi istek üzerine yeniden açılır; bkz. [Tarayıcı önizlemeleri ve SideCars](browser-sidecars.md#session-browser).
 
@@ -84,7 +84,7 @@ macOS 14 ve sonraki sürümlerde gömülü WebKit önizlemeleri ve SideCar’lar
 
 Silme işlemi, başka bir yapılandırmadan listelenenler dahil, profilin kayıtlı sekmelerini, taslaklarını, düzenini ve profil klasörlerindeki web verilerini kaldırır. Açık profil, OpenCode konuşmaları ve proje dosyaları korunur. Açık veya durumu bilinmeyen bir profili silmek için ilgili CodeNomad pencerelerini kapatın, listeyi yenileyin ve tekrar deneyin. Tanınmayan içerik saklanır ve raporlanır.
 
-macOS’ta bir profili silmek, sistemin yönettiği WebKit deposunu ve site verilerini olduğu gibi bırakır. Yalnızca geçerli pencereyi sıfırlamak için **Kaydedilen başlangıç durumunu temizle** seçeneğini kullanın.
+macOS’ta bir profili silmek, sistemin yönettiği WebKit deposunu ve site verilerini olduğu gibi bırakır. Açık profilin başlangıç verilerini sıfırlamak için [**Kaydedilen başlangıç durumunu temizle**](#preferences-startup) bölümüne bakın.
 
 ## Yakınlaştırma ve panel geometrisi {#zoom-panels}
 

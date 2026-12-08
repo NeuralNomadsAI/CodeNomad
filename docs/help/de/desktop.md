@@ -40,9 +40,9 @@ Desktop-Profil und Konfiguration wählen Sie vor dem Start mit `CODENOMAD_PROFIL
 
 1. Öffnen Sie **Einstellungen** aus dem Desktop-Fenster, das Sie konfigurieren möchten. Das native Fenster verwendet den Standort des aktiven Projekts, auch bei einem gespeicherten entfernten Projekt.
 2. Schalten Sie unter **Allgemein** die Option **Vorherigen Zustand wiederherstellen** ein oder aus.
-3. Verwenden Sie zum Vergessen des gespeicherten Fensterlayouts **Gespeicherten Startzustand löschen**. Dies wirkt sofort, ohne Bestätigung.
+3. Verwenden Sie **Gespeicherten Startzustand löschen**, um die Wiederherstellungsdaten dieses Fensters zu löschen, die gespeicherte Fensterliste des Profils zurückzusetzen und die gespeicherten Positionen seiner anderen Fenster zu löschen. Die Aktion wirkt sofort und ohne Bestätigung.
 
-Wiederherstellung kann Arbeitsbereichs-/SideCar-Tabs und aktive Sitzungen, ungesendeten Text, Scrollpositionen, Panels, Fensterposition und Zoom erneut öffnen. Es handelt sich um fensterbezogenen Client-Zustand, keine Kopie der nativen Unterhaltungsdatenbank. Löschen entfernt gespeicherte Tabs, Entwürfe und Layout; es löscht weder CodeNomad-Konfiguration noch OpenCode-Unterhaltungen. Sichern Sie wichtige ungesendete Entwürfe vorher anderswo.
+Die Wiederherstellung kann Arbeitsbereichs- und SideCar-Tabs, aktive Sitzungen, ungesendeten Text, Scrollpositionen, Panels, Fensterposition und Zoom wiederherstellen. Tabs, Entwürfe und Layout werden pro Fenster gespeichert. Das Löschen des Startzustands entfernt diese gespeicherten Elemente für dieses Fenster und erhält die CodeNomad-Konfiguration und OpenCode-Unterhaltungen. Sichern Sie wichtige ungesendete Entwürfe zuerst an anderer Stelle.
 
 Jeder Projekt-Tab stellt seine eigene Auswahl im rechten Panel, seinen Dateien-Modus und seine Missionsleseansicht und -auswahl wieder her, auch bei mehreren Tabs derselben Unterhaltung. Gespeicherte Browser-URLs und der Verlauf öffnen sich auf Anforderung erneut; siehe [Browser-Vorschauen und SideCars](browser-sidecars.md#session-browser).
 
@@ -84,7 +84,7 @@ Unter macOS 14 und neuer verwenden eingebettete WebKit-Vorschauen und SideCars p
 
 Die Löschung entfernt gespeicherte Tabs, Entwürfe, Layout und Webdaten in den Ordnern des Profils, auch bei einem aufgelisteten Profil einer anderen Konfiguration. Das geöffnete Profil, OpenCode-Unterhaltungen und Projektdateien bleiben erhalten. Ein geöffnetes Profil oder eines mit unbekanntem Zustand kann nicht gelöscht werden; schließen Sie die betreffenden CodeNomad-Fenster, aktualisieren Sie die Liste und versuchen Sie es erneut. Unbekannte Inhalte bleiben erhalten und werden gemeldet.
 
-Unter macOS bleiben beim Löschen eines Profils dessen systemverwalteter WebKit-Speicher und Websitedaten erhalten. Verwenden Sie **Gespeicherten Startzustand löschen**, wenn Sie nur das aktuelle Fenster zurücksetzen möchten.
+Unter macOS bleiben beim Löschen eines Profils dessen systemverwalteter WebKit-Speicher und Websitedaten erhalten. Zum Zurücksetzen der Startdaten des geöffneten Profils siehe [**Gespeicherten Startzustand löschen**](#preferences-startup).
 
 ## Zoom und Panel-Geometrie {#zoom-panels}
 

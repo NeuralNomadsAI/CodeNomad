@@ -34,7 +34,7 @@ Yeniden başlatma iptal edilirse `codenomad.inspect` ile `targets: true` kullana
 
 Yerel önizlemeler aynı masaüstü motoru ve profil/yapılandırma kapsamındaki projeler/oturumlar arasında çerezleri, oturum açma bilgilerini ve site depolamasını paylaşır; bunlar güvenilir CodeNomad arayüzünden ayrıdır. Önizlemede siteden çıkış yapmak aynı depoyu kullanan diğer önizlemeleri etkiler. Belgeler, formlar, oturum depolaması, gezinme geçmişi ve otomasyon bağlantıları her oturuma aittir.
 
-Her masaüstü penceresinde oturum başına en fazla bir yerel önizleme olabilir. Yinelenen bir sekme **Önizleme başka bir sekmede açık** gösterirse, önizlemeyi bulmak için **Sekmeye git**, canlı sayfayı yeniden yüklemeden yerleşik önizlemeyi bu sekmeye taşımak için **Burada aç** seçeneğini kullanın. Önceki sekmede aynı ileti görünür. Önizlemenin bulunduğu sekmeyi kapatmak canlı sayfayı sonlandırır ve başka bir sekmenin önizlemeyi açmasına olanak verir.
+Her masaüstü penceresinde oturum başına en fazla bir yerel önizleme olabilir. Yinelenen bir sekme **Önizleme başka bir sekmede açık** gösterirse, önizlemeyi bulmak için **Sekmeye git**, bu sekmeye taşımak için **Burada aç** seçeneğini kullanın. Yerleşik önizleme, açık sayfayı yeniden yüklemeden korur. Yüzen önizlemede eski görünüm kapanır ve kayıtlı adreste yeni bir yerleşik önizleme açılır. Önceki sekmede aynı ileti görünür. Önizlemenin bulunduğu sekmeyi kapatmak canlı sayfayı sonlandırır ve başka bir sekmenin önizlemeyi açmasına olanak verir.
 
 Aynı oturumun önizlemesi birden çok pencerede açıksa otomasyon önce erişilebilir bir sayfayı, sonra etkin bir önizlemeyi, son olarak da en son kullandığı pencereyi tercih eder.
 

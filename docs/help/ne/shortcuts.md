@@ -61,7 +61,7 @@ Enter-to-submit अक्षम कन्फिगरेसनमा **इनप
 | नयाँ विन्डो | `Ctrl+Shift+N` | `Ctrl+Alt+N` | `Cmd+Option+N` |
 | विन्डो बन्द गर्नुहोस् | मेनु / विन्डो बन्द | `Ctrl+Alt+W` | `Cmd+Option+W` |
 | सानो बनाउनुहोस् | विन्डो नियन्त्रण | विन्डो नियन्त्रण | `Cmd+M` |
-| पुनः लोड / जबरजस्ती पुनः लोड | `Ctrl+R` / `Ctrl+Shift+R` | `Ctrl+R` / `Ctrl+Shift+R` | `Cmd+R` / `Cmd+Shift+R` |
+| **ताजा गर्नुहोस्** / **जबरजस्ती ताजा गर्नुहोस्** (Windows); **पुनः लोड गर्नुहोस्** / **जबरजस्ती पुनः लोड गर्नुहोस्** (Linux, macOS) | `Ctrl+R` / `Ctrl+Shift+R` | `Ctrl+R` / `Ctrl+Shift+R` | `Cmd+R` / `Cmd+Shift+R` |
 | वास्तविक आकार / जुम | `Ctrl+0` / `Ctrl++` / `Ctrl+-` | `Ctrl+0` / `Ctrl++` / `Ctrl+-` | `Cmd+0` / `Cmd++` / `Cmd+-` |
 | पूर्ण स्क्रिन | `F11` | `F11` | `Ctrl+Cmd+F` |
 | विकासकर्ता उपकरणहरू | `Ctrl+Alt+I` | — | — |

@@ -33,7 +33,7 @@ Tamamlanan OpenCode soru araçları geçmişte soruyu, seçili yanıtı, seçene
 
 1. İstenen işlemi, kaynakları ve **İstenen diff** öğesini okuyun. Hangi görüşmenin kararı alacağını kontrol edin.
 2. İsteğe bağlı olarak bir reddi veya daha güvenli bir alternatifi açıklayan geri bildirimi girin.
-3. **Bir Kez İzin Ver**, **Her Zaman İzin Ver** veya **Reddet** öğesini seçin.
+3. **Bir Kez İzin Ver** veya **Reddet** seçeneğini kullanın. İstek onayın kaydedilmesine izin veriyorsa **Her Zaman İzin Ver** gösterilir.
 
 | Seçim | Yerel etki | Güvenlik sınırı |
 | --- | --- | --- |

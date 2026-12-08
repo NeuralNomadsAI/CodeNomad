@@ -61,7 +61,7 @@ Prüfen Sie für WSL-Programmdateien vorgesehene Distribution und Windows-Localh
 | --- | --- |
 | **Erneut bei CodeNomad anmelden** | Geben Sie unter Loopback-HTTP die Anmeldedaten ein und wählen Sie **Anmelden**. [Koppeln Sie erneut](remote-control.md#re-pair), wenn die Verbindung gekoppelt war. Die offene Seite behält Entwürfe. |
 | Server nicht erreichbar | Backend-Lauf prüfen und ausgegebene Adresse/tatsächlichen Port verwenden. |
-| Zertifikatsnamen-/Vertrauensfehler | Prüfen Sie für die Kopplung im privaten LAN, dass die angezeigte IP in den SANs des Zertifikats steht, und vertrauen Sie der lokalen CA im Browser. Koppeln Sie native Apps über den Fernsteuerungstunnel. Siehe [erzeugte lokale CA](remote-access.md#generated-certificates). |
+| Zertifikatsnamen-/Vertrauensfehler | Prüfen Sie im Browser IP oder Hostnamen gegen die SANs des Zertifikats und vertrauen Sie der ausstellenden CA. Ändert sich in Rune ein angeheftetes generiertes Zertifikat, koppeln Sie erneut mit einem neuen Link. Siehe [Generierte lokale CA](remote-access.md#generated-certificates). |
 | Direktverbindung verweigert | Effektive HTTP-/HTTPS-Bindung, Firewall und Routing prüfen. |
 
 Laufzeitpasswörter müssen bei jedem Backend-Start angegeben werden; über Einstellungen gespeicherte Passwörter bleiben erhalten. Siehe [Sicherheit](security.md), [TLS-/Bindungsregeln](remote-access.md) und [Server-Referenz](server.md).

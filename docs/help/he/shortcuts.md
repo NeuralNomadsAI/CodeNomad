@@ -61,7 +61,7 @@
 | חלון חדש | `Ctrl+Shift+N` | `Ctrl+Alt+N` | `Cmd+Option+N` |
 | סגירת חלון | תפריט / סגירת חלון | `Ctrl+Alt+W` | `Cmd+Option+W` |
 | מזעור | פקד חלון | פקד חלון | `Cmd+M` |
-| טעינה מחדש / טעינה מחדש בכפייה | `Ctrl+R` / `Ctrl+Shift+R` | `Ctrl+R` / `Ctrl+Shift+R` | `Cmd+R` / `Cmd+Shift+R` |
+| **רענן** / **רענון כפוי** (Windows); **טעינה מחדש** / **טעינה מחדש בכפייה** (Linux, macOS) | `Ctrl+R` / `Ctrl+Shift+R` | `Ctrl+R` / `Ctrl+Shift+R` | `Cmd+R` / `Cmd+Shift+R` |
 | גודל אמיתי / הגדלה והקטנה | `Ctrl+0` / `Ctrl++` / `Ctrl+-` | `Ctrl+0` / `Ctrl++` / `Ctrl+-` | `Cmd+0` / `Cmd++` / `Cmd+-` |
 | מסך מלא | `F11` | `F11` | `Ctrl+Cmd+F` |
 | כלי מפתחים | `Ctrl+Alt+I` | — | — |

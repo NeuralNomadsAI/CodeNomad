@@ -61,7 +61,7 @@ Enter で送信しない設定の場合、**入力を送信** の既定は `Mod+
 | 新規ウィンドウ | `Ctrl+Shift+N` | `Ctrl+Alt+N` | `Cmd+Option+N` |
 | ウィンドウを閉じる | メニュー／ウィンドウを閉じる | `Ctrl+Alt+W` | `Cmd+Option+W` |
 | しまう | ウィンドウ操作 | ウィンドウ操作 | `Cmd+M` |
-| 再読み込み / 強制再読み込み | `Ctrl+R` / `Ctrl+Shift+R` | `Ctrl+R` / `Ctrl+Shift+R` | `Cmd+R` / `Cmd+Shift+R` |
+| **更新** / **強制更新** (Windows); **再読み込み** / **強制再読み込み** (Linux, macOS) | `Ctrl+R` / `Ctrl+Shift+R` | `Ctrl+R` / `Ctrl+Shift+R` | `Cmd+R` / `Cmd+Shift+R` |
 | 実際のサイズ / 拡大・縮小 | `Ctrl+0` / `Ctrl++` / `Ctrl+-` | `Ctrl+0` / `Ctrl++` / `Ctrl+-` | `Cmd+0` / `Cmd++` / `Cmd+-` |
 | フルスクリーン | `F11` | `F11` | `Ctrl+Cmd+F` |
 | 開発者ツール | `Ctrl+Alt+I` | — | — |

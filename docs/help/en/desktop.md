@@ -40,9 +40,9 @@ For desktop profiles and configuration, set `CODENOMAD_PROFILE` and `CLI_CONFIG`
 
 1. Open **Settings** from the desktop window you want to configure. The native window uses the active project's Location, including for a saved remote project.
 2. In **General**, turn **Restore previous state** on or off.
-3. To forget that window's saved layout, use **Clear saved startup state**. It applies immediately, without a confirmation.
+3. Use **Clear saved startup state** to clear this window’s saved restore data, reset the profile’s saved window list, and clear saved placements for its other windows. It applies immediately, without a confirmation.
 
-Restore can reopen workspace/SideCar tabs and active sessions, unsent text, scroll positions, panels, window placement and zoom. It is per-window client state, not a copy of the native conversation database. Clearing it removes saved tabs, drafts and layout; it does not delete CodeNomad configuration or OpenCode conversations. Save any important unsent draft elsewhere first.
+Restore can reopen workspace/SideCar tabs and active sessions, unsent text, scroll positions, panels, window placement and zoom. Tabs, drafts and layout are saved per window. Clearing startup state removes those saved items from this window and preserves CodeNomad configuration and OpenCode conversations. Save any important unsent draft elsewhere first.
 
 Each project tab restores its own right-panel selection, Files mode and Mission reader/selection, including duplicate tabs for the same conversation. Saved browser URLs/history reopen on demand; see [Browser previews and SideCars](browser-sidecars.md#session-browser).
 
@@ -84,7 +84,7 @@ On macOS 14 and later, embedded WebKit previews and SideCars use per-profile `WK
 
 Deletion removes that profile’s saved tabs, drafts, layout and web data in its profile folders, including for a listed profile from another configuration. It preserves the open profile, OpenCode conversations and project files. A profile that is open or in an unknown state cannot be deleted; close the relevant CodeNomad windows, refresh the list and retry. Unrecognized content is retained and reported.
 
-On macOS, deleting a profile leaves its system-managed WebKit store and website data intact. Use **Clear saved startup state** to reset just the current window.
+On macOS, deleting a profile leaves its system-managed WebKit store and website data intact. To reset startup data for the open profile, see [**Clear saved startup state**](#preferences-startup).
 
 ## Zoom and panel geometry {#zoom-panels}
 

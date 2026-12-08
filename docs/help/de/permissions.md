@@ -33,7 +33,7 @@ Abgeschlossene native Fragewerkzeuge zeigen Frage, ausgewählte Antwort, Options
 
 1. Lesen Sie den angeforderten Vorgang, die Ressourcen und gegebenenfalls **Angefordertes Diff**. Prüfen Sie, welche Unterhaltung die Entscheidung erhält.
 2. Geben Sie optional eine Begründung für die Ablehnung oder eine sicherere Alternative ein.
-3. Wählen Sie **Einmalig erlauben**, **Immer erlauben** oder **Ablehnen**.
+3. Wählen Sie **Einmalig erlauben** oder **Ablehnen**. **Immer erlauben** erscheint, wenn die Anfrage das Speichern einer Genehmigung zulässt.
 
 | Auswahl | Native Wirkung | Sicherheitsgrenze |
 | --- | --- | --- |

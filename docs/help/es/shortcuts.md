@@ -61,7 +61,7 @@ Las teclas nativas son fijas y siguen activas aunque cambies o desactives los at
 | Nueva ventana | `Ctrl+Shift+N` | `Ctrl+Alt+N` | `Cmd+Option+N` |
 | Cerrar ventana | Menú / cierre de ventana | `Ctrl+Alt+W` | `Cmd+Option+W` |
 | Minimizar | Control de ventana | Control de ventana | `Cmd+M` |
-| Recargar / Forzar recarga | `Ctrl+R` / `Ctrl+Shift+R` | `Ctrl+R` / `Ctrl+Shift+R` | `Cmd+R` / `Cmd+Shift+R` |
+| **Actualizar** / **Forzar actualización** (Windows); **Recargar** / **Forzar recarga** (Linux, macOS) | `Ctrl+R` / `Ctrl+Shift+R` | `Ctrl+R` / `Ctrl+Shift+R` | `Cmd+R` / `Cmd+Shift+R` |
 | Tamaño real / Zoom | `Ctrl+0` / `Ctrl++` / `Ctrl+-` | `Ctrl+0` / `Ctrl++` / `Ctrl+-` | `Cmd+0` / `Cmd++` / `Cmd+-` |
 | Pantalla completa | `F11` | `F11` | `Ctrl+Cmd+F` |
 | Herramientas de desarrollo | `Ctrl+Alt+I` | — | — |

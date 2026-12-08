@@ -57,7 +57,7 @@ Yönetici `CODENOMAD_LOCKED_HOST` değişkenini cihaz genelinde ayarlayıp CodeN
 
 ## Kabul edilen HTTPS adresleri {#upgrading}
 
-DNS takma adları, `dev` dalındaki `ee9e8fd9` veya daha sonraki bir commit’ten oluşturulmuş 2.0 sunucu önizlemesini gerektirir. DNS takma adı veya ters vekil için `CODENOMAD_ALLOWED_ORIGINS` değişkenine virgülle ayrılmış tam kaynaklar yazın; örneğin `https://code.example.test,https://vpn.example.test:8443`. Şemayı, ana makineyi ve varsa varsayılan dışı bağlantı noktasını belirtin; yol, kimlik bilgisi ve joker karakter kullanmayın. Sunucu kenarlardaki boşlukları temizler, boş girdileri atlar ve geçersiz bir girdi varsa başlamaz. Yalnızca HTTPS girdileri doğrudan dinleyicinin kabul ettiği kaynakları genişletir; geri döngü ve belirtilmemiş adresler dışındakiler eşleştirme adresi de olabilir. Yeniden başlattıktan sonra cihazın kullanacağı kaynağı **HTTPS adresi** alanında seçip [doğrudan HTTPS ile eşleştirin](remote-control.md#direct-https).
+DNS takma adı veya ters vekil için `CODENOMAD_ALLOWED_ORIGINS` değişkenine virgülle ayrılmış tam kaynaklar yazın; örneğin `https://code.example.test,https://vpn.example.test:8443`. Şemayı, ana makineyi ve varsa varsayılan dışı bağlantı noktasını belirtin; yol, kimlik bilgisi ve joker karakter kullanmayın. Sunucu kenarlardaki boşlukları temizler, boş girdileri atlar ve geçersiz bir girdi varsa başlamaz. Yalnızca HTTPS girdileri doğrudan dinleyicinin kabul ettiği kaynakları genişletir; geri döngü ve belirtilmemiş adresler dışındakiler eşleştirme adresi de olabilir. Yeniden başlattıktan sonra cihazın kullanacağı kaynağı **HTTPS adresi** alanında seçip [doğrudan HTTPS ile eşleştirin](remote-control.md#direct-https).
 
 Aynı ana bilgisayarda çalışan bir proxy için bu örneği uygulamadan önce sunucuda parola ayarlandığından emin olun. Yeni bir profil kullanıyorsanız önce [ana bilgisayardaki ilk kurulum](security.md#bootstrap) adımlarını tamamlayın.
 
@@ -98,7 +98,7 @@ HTTPS etkinken ve anahtar/sertifika çifti sağlanmadığında, CodeNomad, yapı
 2. Sertifikayı oluşturmak/yeniden kontrol etmek için arka ucu yeniden başlatın.
 3. Ana makineyi/CA'yı güvenilir bir kanal aracılığıyla doğrulayın ve ardından **yalnızca CA sertifikasını** amaçlanan her istemci/tarayıcı güven deposuna aktarın. Alternatif olarak genel olarak güvenilen bir sertifika kullanın.
 
-Oluşturulan CA ile tarayıcıyı eşleştirmek için duyurulan IP’yi veya yapılandırılan HTTPS takma adını kullanın; tarayıcının bu adresin sertifikasına güvendiğinden emin olun. Yerel uygulamalar yerleşik WebPKI köklerini kullanır, cihazdaki CA’ları dikkate almaz. Ana makine yerel CA’yı kullanıyorsa yerel uygulamaları [Uzaktan Kontrol tüneli](remote-control.md#start-and-pair) üzerinden eşleştirin.
+Tarayıcıyı eşleştirmek için duyurulan IP’yi veya yapılandırılan HTTPS takma adını kullanın; tarayıcının aldığı sertifikaya güvendiğinden emin olun. Doğrudan LAN veya Tailscale adresinde oluşturulan sertifika için [Rune’u bağlantı ya da QR koduyla eşleştirin](remote-control.md#direct-https); Rune sertifikayı bağlantıdaki parmak iziyle doğrular. Yapılandırılmış takma adlar ve sağlanan sertifikalar standart TLS güven denetimini kullanır.
 
 Oluşturulan sunucu sertifikası 30 gün geçerlidir. Sona ermesine üç gün kalmışsa, SAN veya anahtar eksikse ya da denetim başarısızsa açılışta yenilenir. CA 365 gün geçerlidir; süresi dolarsa, denetim başarısızsa veya anahtarı yoksa açılışta değiştirilir ve sunucu sertifikası yeniden çıkarılır. Tarayıcıların yeni CA’ya güvenmesi gerekir. Süre dolmadan yeniden başlatmayı planlayın.
 

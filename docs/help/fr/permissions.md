@@ -33,7 +33,7 @@ Les outils de question natifs terminés montrent dans l’historique la question
 
 1. Lisez l’opération, les ressources et l’éventuel **Diff demandé**. Vérifiez quelle conversation recevra la décision.
 2. Saisissez éventuellement un commentaire expliquant un refus ou une solution plus sûre.
-3. Choisissez **Autoriser une fois**, **Toujours autoriser** ou **Refuser**.
+3. Choisissez **Autoriser une fois** ou **Refuser**. **Toujours autoriser** s’affiche lorsque la demande permet d’enregistrer l’approbation.
 
 | Choix | Effet natif | Limite de sécurité |
 | --- | --- | --- |

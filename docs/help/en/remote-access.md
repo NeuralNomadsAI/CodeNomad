@@ -57,7 +57,7 @@ An administrator can fix the listening address: set `CODENOMAD_LOCKED_HOST` mach
 
 ## Accepted HTTPS addresses {#upgrading}
 
-DNS aliases require a 2.0 server preview built from `dev` commit `ee9e8fd9` or later. Set `CODENOMAD_ALLOWED_ORIGINS` to exact origins separated by commas, for example `https://code.example.test,https://vpn.example.test:8443`. Use the scheme, host and any non-default port; omit paths, credentials and wildcards. The backend trims whitespace, skips empty entries and refuses startup on an invalid entry. Only HTTPS entries extend the direct listener’s accepted origins; non-loopback, non-unspecified HTTPS entries can also be pairing addresses. After restarting, select the device-facing origin in **HTTPS address** and [pair over direct HTTPS](remote-control.md#direct-https).
+For a DNS alias or reverse proxy, set `CODENOMAD_ALLOWED_ORIGINS` to exact origins separated by commas, for example `https://code.example.test,https://vpn.example.test:8443`. Use the scheme, host and any non-default port; omit paths, credentials and wildcards. The backend trims whitespace, skips empty entries and refuses startup on an invalid entry. Only HTTPS entries extend the direct listener’s accepted origins; non-loopback, non-unspecified HTTPS entries can also be pairing addresses. After restarting, select the device-facing origin in **HTTPS address** and [pair over direct HTTPS](remote-control.md#direct-https).
 
 Before running this example with a proxy on the same host, make sure the server has a password. For a fresh profile, complete [first-launch setup on the host](security.md#bootstrap) first.
 
@@ -98,7 +98,7 @@ With HTTPS enabled and no supplied key/certificate pair, CodeNomad creates a loc
 2. Restart the backend to generate/recheck the certificate.
 3. Verify the host/CA through a trusted channel, then import **only the CA certificate** into each intended client/browser trust store. Alternatively, supply a publicly trusted certificate.
 
-For browser pairing with the generated CA, use the advertised IP or configured HTTPS alias and make sure the browser trusts the certificate for it. Native apps use bundled WebPKI roots and ignore device CAs. For a host using the local CA, pair native apps through the [Remote Control tunnel](remote-control.md#start-and-pair).
+For browser pairing, use the advertised IP or configured HTTPS alias and make sure the browser trusts the certificate it receives. For a generated certificate on a direct LAN or Tailscale address, [pair Rune using the link or QR code](remote-control.md#direct-https); Rune verifies the certificate using the fingerprint in the link. Configured aliases and supplied certificates use standard TLS trust.
 
 The generated server certificate lasts 30 days. Startup renews it within three days of expiry, when required SANs are missing, when the certificate fails its checks, or when its private-key file is missing. The generated CA lasts 365 days and is replaced when expired, when its certificate fails its checks, or when its private-key file is missing; replacing it also reissues the server certificate. Browsers must trust the replacement CA. Schedule a restart before expiry on long-running deployments.
 

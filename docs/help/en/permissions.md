@@ -33,7 +33,7 @@ Completed native question tools show the question, selected answer, option descr
 
 1. Read the requested operation, resources and any **Requested diff**. Check which conversation will receive the decision.
 2. Optionally enter feedback explaining a denial or a safer alternative.
-3. Choose **Allow Once**, **Always Allow** or **Deny**.
+3. Choose **Allow Once** or **Deny**. **Always Allow** is shown when the request allows a saved approval.
 
 | Choice | Native effect | Safety boundary |
 | --- | --- | --- |

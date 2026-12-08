@@ -31,7 +31,7 @@ Komut bağımsız değişkenlerine veya kabuk geçmişine parola eklemek yerine 
 
 Masaüstü uygulaması yerel sunucuyu parolasız başlattıysa, süresi dolan yönetilen oturumu bulunduğu yerde yenileyebilir. Taslaklar açık kalır. Yeniden denemeden önce işlemin sonucunu kontrol edin.
 
-Yerel parolayla giriş bellekte bir oturum ve `codenomad_session` çerezi (veya yapılandırılmış ad) oluşturur. Sunucuyu yeniden başlatmak bu oturumları geçersiz kılar. İstendiğinde yerinde yeniden oturum açın. Çerez yedi gün geçerlidir ve tarayıcı yeniden başlatıldığında korunur.
+Yerel oturum açma, sunucu belleğinde opak bir oturum ve `HttpOnly`, `SameSite=Lax` ve `Path=/` içeren bir `codenomad_session` çerezi (veya yapılandırılmış ad) oluşturur. Ayrı eşleştirilmiş cihaz çerezi ayrıca `Secure` içerir. Yerel çerez, tarayıcı yeniden başlatılsa da yedi gün geçerlidir; sunucuyu yeniden başlatmak bellekteki oturumları geçersiz kılar. İstendiğinde başarısız değişiklikleri yeniden göndermek yerine aynı yerde yeniden oturum açın.
 
 Bilinçli olarak oturumu kapatmak mevcut yerel oturumu iptal eder. Masaüstü uygulamasının yönettiği bir oturumda, uygulamanın otomatik yenileme hakkı da iptal edilir. Ana makinede parola başarıyla değiştirilirse geçerli oturum dahil kullanıcının tüm yerel oturumları iptal edilir; yeniden oturum açın. Oturumların süresi, kimliği doğrulanmış istek olmadan 24 saat sonra veya oluşturulduklarından yedi gün sonra dolar. Bu sınırları ayarlamak için sunucuyu başlatmadan önce `CODENOMAD_SESSION_IDLE_SECONDS` ve `CODENOMAD_SESSION_ABSOLUTE_SECONDS` değerlerini pozitif tam sayı saniye olarak belirtin. Eşleştirilmiş cihazların erişimi ayrı olarak iptal edilir.
 

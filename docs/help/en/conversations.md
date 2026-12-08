@@ -103,7 +103,7 @@ Shell mode runs a native session shell request, not a request for the model to s
 
 At rest, an ordinary send uses the normal immediate route regardless of that switch, and the **More actions** alternative is unavailable. Editing restores a pending prompt and its removable attachments into the composer; **Cancel editing** leaves the edit flow. A prompt already consumed by OpenCode is no longer an editable pending entry. Removing an entry does not undo work already performed.
 
-If a prompt stays unconfirmed after the send attempt ends, choose **Keep as draft** (requires a 2.0 client preview built from `dev` commit `287d812f` or later). CodeNomad checks once: if the session is idle and OpenCode reports the exact message ID missing, you can send the draft again. If the session is still running, the message is found, or the check fails, CodeNomad shows why sending remains blocked. Nothing is sent automatically. The original message may still arrive or may have run; check the conversation and prompt queue before sending again.
+If a prompt stays unconfirmed after the send attempt ends, choose **Keep as draft**. CodeNomad checks once: if the session is idle and OpenCode reports the exact message ID missing, you can send the draft again. If the session is still running, the message is found, or the check fails, CodeNomad shows why sending remains blocked. Nothing is sent automatically. The original message may still arrive or may have run; check the conversation and prompt queue before sending again.
 
 ## Ask a side question with /btw {#side-question}
 

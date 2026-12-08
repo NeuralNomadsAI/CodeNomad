@@ -61,7 +61,7 @@ Pour un exécutable WSL, confirmez la distribution voulue et le transfert localh
 | --- | --- |
 | **Se reconnecter à CodeNomad** | Sur HTTP de bouclage, entrez vos identifiants et choisissez **Se connecter**. Sur une connexion appairée, [appairez de nouveau](remote-control.md#re-pair). Gardez la page ouverte pour conserver les brouillons. |
 | Serveur inaccessible | Vérifiez que le backend tourne et utilisez l’adresse affichée/le port réel. |
-| Erreur de nom/confiance du certificat | Pour l’appairage en réseau privé, vérifiez que l’IP annoncée figure dans les SAN du certificat et établissez la confiance envers l’autorité locale dans le navigateur. Appairez les applications natives via le tunnel. Voir l’[autorité locale générée](remote-access.md#generated-certificates). |
+| Erreur de nom/confiance du certificat | Dans un navigateur, vérifiez que les SAN du certificat correspondent à l’IP ou au nom d’hôte, et faites confiance à l’autorité émettrice. Dans Rune, si un certificat généré épinglé change, appairez de nouveau avec un lien neuf. Voir [Autorité locale générée](remote-access.md#generated-certificates). |
 | Connexion directe refusée | Vérifiez les écoutes HTTP/HTTPS effectives, le pare-feu et le routage. |
 
 Les mots de passe d’exécution doivent être fournis à chaque démarrage backend ; un mot de passe enregistré par les paramètres persiste. Voir [Sécurité](security.md), [Règles TLS/d’écoute](remote-access.md) et [Référence serveur](server.md).

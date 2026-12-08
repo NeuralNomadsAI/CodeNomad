@@ -40,9 +40,9 @@ Para perfiles y configuración, define `CODENOMAD_PROFILE` y `CLI_CONFIG` antes 
 
 1. Abre **Configuración** desde la ventana de escritorio que quieras configurar. La ventana nativa usa la ubicación del proyecto activo, incluidos los proyectos remotos guardados.
 2. En **General**, activa o desactiva **Restaurar el estado anterior**.
-3. Para olvidar la disposición guardada de esa ventana, usa **Borrar el estado de inicio guardado**. Se aplica de inmediato, sin confirmación.
+3. Usa **Borrar el estado de inicio guardado** para borrar los datos de restauración de esta ventana, restablecer la lista de ventanas guardada del perfil y borrar las posiciones guardadas de sus otras ventanas. Se aplica al instante, sin confirmación.
 
-La restauración puede reabrir pestañas de espacios de trabajo/SideCar y sesiones activas, texto sin enviar, posiciones de desplazamiento, paneles, posición de ventanas y zoom. Es estado del cliente por ventana, no una copia de la base de datos nativa de conversaciones. Borrarlo elimina pestañas guardadas, borradores y disposición; no elimina la configuración de CodeNomad ni conversaciones OpenCode. Guarda primero cualquier borrador importante sin enviar en otro lugar.
+La restauración puede recuperar pestañas de espacios de trabajo o SideCars, sesiones activas, texto sin enviar, posiciones de desplazamiento, paneles, posición de ventanas y zoom. Las pestañas, los borradores y la disposición se guardan por ventana. Borrar el estado de inicio elimina esos datos guardados de esta ventana y conserva la configuración de CodeNomad y las conversaciones de OpenCode. Guarda antes en otro lugar los borradores importantes sin enviar.
 
 Cada pestaña de proyecto restaura su propia selección del panel derecho, modo de Archivos y lector y selección de Misión, incluidas las pestañas duplicadas de la misma conversación. Las URL y el historial guardados del navegador se reabren a petición; consulta [Vistas previas del navegador y SideCars](browser-sidecars.md#session-browser).
 
@@ -84,7 +84,7 @@ En macOS 14 y posteriores, las vistas previas WebKit integradas y los SideCars u
 
 La eliminación borra las pestañas, borradores, disposición y datos web de las carpetas del perfil, incluso si es un perfil de otra configuración que aparece en la lista. Conserva el perfil abierto, las conversaciones de OpenCode y los archivos del proyecto. Si el perfil está abierto o su estado se desconoce, cierra las ventanas de CodeNomad correspondientes, actualiza la lista y vuelve a intentarlo. El contenido no reconocido se conserva y se notifica.
 
-En macOS, borrar un perfil deja intactos su almacén WebKit gestionado por el sistema y los datos de sitios web. Usa **Borrar el estado de inicio guardado** para restablecer solo la ventana actual.
+En macOS, borrar un perfil deja intactos su almacén WebKit gestionado por el sistema y los datos de sitios web. Para restablecer los datos de inicio del perfil abierto, consulta [**Borrar el estado de inicio guardado**](#preferences-startup).
 
 ## Zoom y geometría de paneles {#zoom-panels}
 

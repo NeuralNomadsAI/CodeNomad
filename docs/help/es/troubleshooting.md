@@ -61,7 +61,7 @@ Para un ejecutable WSL, confirma la distribución prevista y el reenvío de loca
 | --- | --- |
 | **Volver a iniciar sesión en CodeNomad** | En HTTP de bucle local, introduce tus credenciales y elige **Iniciar sesión**. En una conexión emparejada, [empareja de nuevo](remote-control.md#re-pair). Deja abierta la página para conservar borradores. |
 | Servidor inaccesible | Verifica que el backend esté en ejecución y usa su dirección indicada/puerto real. |
-| Error de nombre/confianza del certificado | Para emparejar en una red privada, comprueba que la IP anunciada esté en los SAN y confía en la CA local en el navegador. Empareja las aplicaciones nativas mediante el túnel. Consulta la [CA local generada](remote-access.md#generated-certificates). |
+| Error de nombre/confianza del certificado | En un navegador, comprueba la IP o el nombre del host contra los SAN del certificado y confía en la CA emisora. En Rune, si cambia el certificado generado fijado, empareja de nuevo con un enlace nuevo. Consulta [CA local generada](remote-access.md#generated-certificates). |
 | Conexión directa rechazada | Comprueba las direcciones efectivas de escucha HTTP/HTTPS, el cortafuegos y el enrutamiento. |
 
 Las contraseñas de ejecución deben proporcionarse en cada inicio del backend; una contraseña guardada en configuración persiste. Consulta [seguridad](security.md), [reglas TLS/de escucha](remote-access.md) y [referencia del servidor](server.md).

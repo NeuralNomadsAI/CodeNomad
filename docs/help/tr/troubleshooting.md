@@ -61,7 +61,7 @@ WSL yürütülebilir dosyasında amaçlanan dağıtımı ve Windows localhost y�
 | --- | --- |
 | **CodeNomad’a yeniden giriş yapın** | Döngüsel HTTP’de kimlik bilgilerinizi girip **Giriş yap** seçeneğini kullanın. Eşleştirilmiş bağlantıda [yeniden eşleştirin](remote-control.md#re-pair). Taslakları korumak için sayfayı açık tutun. |
 | Sunucuya ulaşılamıyor | Arka ucun çalıştığını doğrulayın ve yazdırılan adresini/gerçek bağlantı noktasını kullanın. |
-| Sertifika adı/güven hatası | Özel LAN eşleştirmesi için duyurulan IP’nin sertifikanın SAN alanında olduğunu denetleyip tarayıcıda yerel CA’ya güvenin. Yerel uygulamaları Uzaktan Denetim tüneli üzerinden eşleştirin. Bkz. [oluşturulan yerel CA](remote-access.md#generated-certificates). |
+| Sertifika adı/güven hatası | Tarayıcıda IP’yi veya ana makine adını sertifikanın SAN alanıyla karşılaştırın ve sertifikayı veren CA’ya güvenin. Rune’da sabitlenmiş, oluşturulan bir sertifika değişirse yeni bağlantıyla yeniden eşleştirin. Bkz. [Oluşturulan yerel CA](remote-access.md#generated-certificates). |
 | Doğrudan bağlantı reddedildi | Etkili HTTP/HTTPS bağlamayı, güvenlik duvarını ve yönlendirmeyi kontrol edin. |
 
 Çalışma zamanı parolaları her arka uç başlangıcında sağlanmalıdır; ayarlar aracılığıyla kaydedilen şifre kalır. Bkz. [güvenlik](security.md), [TLS/bağlama kuralları](remote-access.md) ve [sunucu referansı](server.md).

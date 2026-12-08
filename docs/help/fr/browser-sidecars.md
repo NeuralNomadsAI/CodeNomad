@@ -34,7 +34,7 @@ Si le redémarrage est annulé, listez les fenêtres ouvertes avec `codenomad.in
 
 Les aperçus natifs partagent cookies, connexions et stockage de site entre projets/sessions dans le même moteur de bureau et périmètre profil/configuration, séparément du moteur de rendu de confiance CodeNomad. Se déconnecter d’un site dans un aperçu affecte les autres qui utilisent ce stockage. Documents, formulaires, stockage de session, historiques de navigation et rattachements d’automatisation appartiennent à chaque session.
 
-Chaque fenêtre de bureau accepte au plus un aperçu natif par session. Si un onglet en double affiche **Aperçu ouvert dans un autre onglet**, choisissez **Y aller** pour le retrouver, ou **L’ouvrir ici** pour déplacer l’aperçu ancré vers cet onglet sans recharger la page en cours. L’ancien onglet affiche alors le même message. Fermer l’onglet propriétaire met fin à la page en cours et libère l’aperçu pour un autre onglet.
+Chaque fenêtre de bureau accepte au plus un aperçu natif par session. Si un onglet en double affiche **Aperçu ouvert dans un autre onglet**, choisissez **Y aller** pour retrouver l’aperçu ou **L’ouvrir ici** pour le déplacer vers cet onglet. Un aperçu ancré conserve la page en cours sans la recharger. Pour un aperçu flottant, l’ancienne vue se ferme et un nouvel aperçu ancré s’ouvre à l’adresse enregistrée. L’ancien onglet affiche alors le même message. Fermer l’onglet propriétaire met fin à la page en cours et libère l’aperçu pour un autre onglet.
 
 Si plusieurs fenêtres ont un aperçu de la même session, l’automatisation privilégie d’abord une page disponible, puis un aperçu actif, puis la fenêtre qu’elle a utilisée en dernier.
 

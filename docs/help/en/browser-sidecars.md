@@ -34,7 +34,7 @@ If the restart is cancelled, use `codenomad.inspect` with `targets: true` to lis
 
 Native previews share cookies, sign-ins and site storage across projects/sessions within the same desktop engine and profile/configuration scope, separately from the trusted CodeNomad renderer. Logging out of a site in one preview affects other previews using that store. Documents, forms, session storage, navigation histories and automation attachments belong to each session.
 
-Each desktop window can have at most one native preview per session. If a duplicate tab shows **Preview open in another tab**, choose **Go to tab** to find it, or **Open here** to move the docked preview to this tab without reloading the live page. The previous tab then shows the same message. Closing the owning tab ends the live page and frees the preview for another tab.
+Each desktop window can have at most one native preview per session. If a duplicate tab shows **Preview open in another tab**, choose **Go to tab** to find it, or **Open here** to move it to this tab. A docked preview keeps the live page without reloading. A floating preview closes its old view and opens a fresh docked preview at the saved address. The previous tab then shows the same message. Closing the owning tab ends the live page and frees the preview for another tab.
 
 When several windows have a preview for the same session, automation prefers an available page, then an active preview, then the window it used most recently.
 

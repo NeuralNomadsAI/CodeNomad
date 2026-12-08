@@ -61,7 +61,7 @@ Native keys are fixed and remain active even after you change or disable rendere
 | New Window | `Ctrl+Shift+N` | `Ctrl+Alt+N` | `Cmd+Option+N` |
 | Close Window | Menu / window close | `Ctrl+Alt+W` | `Cmd+Option+W` |
 | Minimize | Window control | Window control | `Cmd+M` |
-| Reload / Force Reload | `Ctrl+R` / `Ctrl+Shift+R` | `Ctrl+R` / `Ctrl+Shift+R` | `Cmd+R` / `Cmd+Shift+R` |
+| **Refresh** / **Force refresh** (Windows); **Reload** / **Force Reload** (Linux, macOS) | `Ctrl+R` / `Ctrl+Shift+R` | `Ctrl+R` / `Ctrl+Shift+R` | `Cmd+R` / `Cmd+Shift+R` |
 | Actual Size / Zoom | `Ctrl+0` / `Ctrl++` / `Ctrl+-` | `Ctrl+0` / `Ctrl++` / `Ctrl+-` | `Cmd+0` / `Cmd++` / `Cmd+-` |
 | Full Screen | `F11` | `F11` | `Ctrl+Cmd+F` |
 | Developer Tools | `Ctrl+Alt+I` | — | — |

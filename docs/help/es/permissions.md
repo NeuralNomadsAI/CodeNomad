@@ -33,7 +33,7 @@ Las herramientas nativas de preguntas completadas muestran en el historial la pr
 
 1. Lee la operación solicitada, los recursos y cualquier **Diff solicitado**. Comprueba qué conversación recibirá la decisión.
 2. Opcionalmente, introduce comentarios explicando una denegación o una alternativa más segura.
-3. Elige **Permitir una vez**, **Permitir siempre** o **Denegar**.
+3. Elige **Permitir una vez** o **Denegar**. **Permitir siempre** aparece si la solicitud permite guardar la aprobación.
 
 | Opción | Efecto nativo | Límite de seguridad |
 | --- | --- | --- |

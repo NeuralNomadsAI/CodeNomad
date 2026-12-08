@@ -61,7 +61,7 @@ Les touches natives sont fixes et restent actives après modification ou désact
 | Nouvelle fenêtre | `Ctrl+Shift+N` | `Ctrl+Alt+N` | `Cmd+Option+N` |
 | Fermer la fenêtre | Menu / fermeture de fenêtre | `Ctrl+Alt+W` | `Cmd+Option+W` |
 | Réduire | Contrôle de fenêtre | Contrôle de fenêtre | `Cmd+M` |
-| Recharger / Forcer le rechargement | `Ctrl+R` / `Ctrl+Shift+R` | `Ctrl+R` / `Ctrl+Shift+R` | `Cmd+R` / `Cmd+Shift+R` |
+| **Actualiser** / **Forcer l’actualisation** (Windows); **Recharger** / **Forcer le rechargement** (Linux, macOS) | `Ctrl+R` / `Ctrl+Shift+R` | `Ctrl+R` / `Ctrl+Shift+R` | `Cmd+R` / `Cmd+Shift+R` |
 | Taille réelle / Zoom | `Ctrl+0` / `Ctrl++` / `Ctrl+-` | `Ctrl+0` / `Ctrl++` / `Ctrl+-` | `Cmd+0` / `Cmd++` / `Cmd+-` |
 | Plein écran | `F11` | `F11` | `Ctrl+Cmd+F` |
 | Outils de développement | `Ctrl+Alt+I` | — | — |

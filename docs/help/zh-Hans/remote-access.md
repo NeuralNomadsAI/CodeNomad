@@ -57,7 +57,7 @@ codenomad-rs serve --host 127.0.0.1 --https=false --http=true
 
 ## 接受的 HTTPS 地址 {#upgrading}
 
-使用 DNS 别名需要从 `dev` 的提交 `ee9e8fd9` 或后续提交构建的 2.0 服务器预览版。如需使用 DNS 别名或反向代理，请在 `CODENOMAD_ALLOWED_ORIGINS` 中填入以逗号分隔的精确来源，例如 `https://code.example.test,https://vpn.example.test:8443`。请填写协议、主机和非默认端口，省略路径、凭据和通配符。后端会去掉首尾空白、忽略空条目，并在条目无效时拒绝启动。只有 HTTPS 条目能扩展直连监听器接受的来源，其中非回环且非未指定的地址也可用作配对地址。重启后，在 **HTTPS 地址** 中选择设备将使用的来源，然后[通过直连 HTTPS 配对](remote-control.md#direct-https)。
+如需使用 DNS 别名或反向代理，请在 `CODENOMAD_ALLOWED_ORIGINS` 中填入以逗号分隔的精确来源，例如 `https://code.example.test,https://vpn.example.test:8443`。请填写协议、主机和非默认端口，省略路径、凭据和通配符。后端会去掉首尾空白、忽略空条目，并在条目无效时拒绝启动。只有 HTTPS 条目能扩展直连监听器接受的来源，其中非回环且非未指定的地址也可用作配对地址。重启后，在 **HTTPS 地址** 中选择设备将使用的来源，然后[通过直连 HTTPS 配对](remote-control.md#direct-https)。
 
 以下示例适用于反向代理与服务器在同一主机上的情况。运行前请确认已设置服务器密码；如果使用新配置文件，请先[在主机上完成首次启动设置](security.md#bootstrap)。
 
@@ -98,7 +98,7 @@ CODENOMAD_ALLOWED_ORIGINS=https://code.example.test codenomad-rs serve --host 12
 2. 重启后端以生成/重新检查证书。
 3. 通过可信渠道验证主机/CA，然后向每个目标客户端/浏览器信任库导入**仅 CA 证书**。也可使用公开受信任的证书。
 
-使用生成的 CA 配对浏览器时，请使用公布的 IP 或已配置的 HTTPS 别名，并确保浏览器信任该地址的证书。原生应用使用内置的 WebPKI 根证书，忽略设备的 CA。若主机使用本地 CA，请通过[远程控制隧道](remote-control.md#start-and-pair)配对原生应用。
+配对浏览器时，请使用公布的 IP 或已配置的 HTTPS 别名，并确保浏览器信任收到的证书。对于使用生成证书的直连局域网或 Tailscale 地址，请[通过链接或二维码配对 Rune](remote-control.md#direct-https)；Rune 会使用链接中的指纹验证证书。已配置的别名和自行提供的证书使用标准 TLS 信任验证。
 
 生成的服务器证书有效期为 30 天。启动时若距离到期不足三天、缺少所需 SAN、验证失败或私钥缺失，则会续订证书。CA 有效期为 365 天；若过期、验证失败或缺少私钥，启动时会替换 CA 并重新签发服务器证书。浏览器必须信任替换后的 CA。请安排在到期前重启。
 

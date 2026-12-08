@@ -61,7 +61,7 @@ For a WSL executable, confirm the intended distribution and Windows localhost fo
 | --- | --- |
 | **Sign in to CodeNomad again** | On the loopback HTTP listener, enter the server username/password and choose **Sign in**. On a paired connection, [pair again](remote-control.md#re-pair). Leave the page open to keep drafts. |
 | Server unreachable | Verify the backend is running and use its printed address/actual port. |
-| Certificate name/trust error | For private LAN pairing, check that the advertised IP is in the certificate's SANs and trust the local CA in the browser. Pair native apps through the Remote Control tunnel. See [Generated local CA](remote-access.md#generated-certificates). |
+| Certificate name/trust error | In a browser, check the IP or hostname against the certificate’s SANs and trust the issuing CA. In Rune, if a pinned generated certificate changes, pair again with a fresh link. See [Generated local CA](remote-access.md#generated-certificates). |
 | Direct connection refused | Check effective HTTP/HTTPS binding, firewall and routing. |
 
 Runtime passwords must be supplied on every backend start; a password saved through settings persists. See [security](security.md), [TLS/binding rules](remote-access.md) and [server reference](server.md).

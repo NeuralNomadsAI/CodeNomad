@@ -61,7 +61,7 @@
 | 新建窗口 | `Ctrl+Shift+N` | `Ctrl+Alt+N` | `Cmd+Option+N` |
 | 关闭窗口 | 菜单 / 关闭窗口 | `Ctrl+Alt+W` | `Cmd+Option+W` |
 | 最小化 | 窗口控件 | 窗口控件 | `Cmd+M` |
-| 重新加载 / 强制重新加载 | `Ctrl+R` / `Ctrl+Shift+R` | `Ctrl+R` / `Ctrl+Shift+R` | `Cmd+R` / `Cmd+Shift+R` |
+| **刷新** / **强制刷新** (Windows); **重新加载** / **强制重新加载** (Linux, macOS) | `Ctrl+R` / `Ctrl+Shift+R` | `Ctrl+R` / `Ctrl+Shift+R` | `Cmd+R` / `Cmd+Shift+R` |
 | 实际大小 / 缩放 | `Ctrl+0` / `Ctrl++` / `Ctrl+-` | `Ctrl+0` / `Ctrl++` / `Ctrl+-` | `Cmd+0` / `Cmd++` / `Cmd+-` |
 | 全屏 | `F11` | `F11` | `Ctrl+Cmd+F` |
 | 开发者工具 | `Ctrl+Alt+I` | — | — |

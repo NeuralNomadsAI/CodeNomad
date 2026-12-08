@@ -31,7 +31,7 @@ Ersteinrichtung wird nur vom eigenen Loopback-Listener des Hosts angenommen, nic
 
 Wenn die Desktop-App den lokalen Server ohne Passwort gestartet hat, kann sie eine abgelaufene verwaltete Sitzung direkt erneuern. Entwürfe bleiben geöffnet. Prüfen Sie vor einem erneuten Versuch, ob die Aktion ausgeführt wurde.
 
-Die lokale Kennwortanmeldung erstellt eine Sitzung im Arbeitsspeicher und ein Cookie `codenomad_session` (oder den konfigurierten Namen). Ein Serverneustart macht diese Sitzungen ungültig. Melden Sie sich bei Aufforderung an Ort und Stelle neu an. Das Cookie gilt sieben Tage lang und bleibt bei einem Browserneustart erhalten.
+Die lokale Anmeldung erstellt eine undurchsichtige Backend-Sitzung im Speicher und ein Cookie `codenomad_session` (oder den konfigurierten Namen) mit `HttpOnly`, `SameSite=Lax` und `Path=/`. Das separate Cookie für gekoppelte Geräte hat zusätzlich `Secure`. Das lokale Cookie gilt über Browser-Neustarts hinweg sieben Tage; ein Backend-Neustart macht die Sitzungen im Speicher ungültig. Authentifizieren Sie sich bei Aufforderung an Ort und Stelle erneut, statt fehlgeschlagene Änderungen erneut zu senden.
 
 Eine bewusste Abmeldung widerruft die aktuelle lokale Sitzung. Bei einer verwalteten Desktop-Sitzung entzieht sie der App auch das Recht, sie automatisch zu erneuern. Eine erfolgreiche Passwortänderung auf dem Host widerruft alle lokalen Sitzungen dieses Benutzers, auch die eigene; melden Sie sich erneut an. Sitzungen laufen nach 24 Stunden ohne authentifizierte Anfragen oder sieben Tagen ab Erstellung ab. Setzen Sie vor dem Start des Backends `CODENOMAD_SESSION_IDLE_SECONDS` und `CODENOMAD_SESSION_ABSOLUTE_SECONDS` auf positive ganze Sekunden, um dies anzupassen. Gekoppelte Geräte werden separat widerrufen.
 

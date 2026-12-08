@@ -61,7 +61,7 @@
 | Новое окно | `Ctrl+Shift+N` | `Ctrl+Alt+N` | `Cmd+Option+N` |
 | Закрыть окно | Меню / закрытие окна | `Ctrl+Alt+W` | `Cmd+Option+W` |
 | Свернуть | Управление окном | Управление окном | `Cmd+M` |
-| Перезагрузить / Принудительно перезагрузить | `Ctrl+R` / `Ctrl+Shift+R` | `Ctrl+R` / `Ctrl+Shift+R` | `Cmd+R` / `Cmd+Shift+R` |
+| **Обновить** / **Обновить принудительно** (Windows); **Перезагрузить** / **Принудительно перезагрузить** (Linux, macOS) | `Ctrl+R` / `Ctrl+Shift+R` | `Ctrl+R` / `Ctrl+Shift+R` | `Cmd+R` / `Cmd+Shift+R` |
 | Фактический размер / Масштаб | `Ctrl+0` / `Ctrl++` / `Ctrl+-` | `Ctrl+0` / `Ctrl++` / `Ctrl+-` | `Cmd+0` / `Cmd++` / `Cmd+-` |
 | Полноэкранный режим | `F11` | `F11` | `Ctrl+Cmd+F` |
 | Инструменты разработчика | `Ctrl+Alt+I` | — | — |
