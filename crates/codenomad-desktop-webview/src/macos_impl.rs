@@ -125,7 +125,7 @@ define_class!(
                                 || uri.eq_ignore_ascii_case("about:srcdoc")
                         } else {
                             site_url_allowed(&uri, g.current_origin.as_deref())
-                                || (uri.len() >= 5 && uri[..5].eq_ignore_ascii_case("data:"))
+                                || crate::policy::is_data_url(&uri)
                         }
                     })
                     .unwrap_or(false);

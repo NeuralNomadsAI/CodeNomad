@@ -31,6 +31,20 @@ pub fn site_url_allowed(raw: &str, origin: Option<&str>) -> bool {
     false
 }
 
+fn strip_ascii_prefix<'a>(s: &'a str, prefix: &str) -> Option<&'a str> {
+    let head = s.as_bytes().get(..prefix.len())?;
+    if head.eq_ignore_ascii_case(prefix.as_bytes()) {
+        Some(&s[prefix.len()..])
+    } else {
+        None
+    }
+}
+
+/// True when `raw` begins with the ASCII `data:` scheme (safe on arbitrary UTF-8 input).
+pub(crate) fn is_data_url(raw: &str) -> bool {
+    strip_ascii_prefix(raw, "data:").is_some()
+}
+
 /// Download URL policy matching Tauri's `embedded_view/browser.rs::download`: credential-free
 /// HTTP(S), same-origin `blob:`, and `data:` URLs only.
 pub fn download_url_allowed(raw: &str, origin: Option<&str>) -> bool {
@@ -41,12 +55,10 @@ pub fn download_url_allowed(raw: &str, origin: Option<&str>) -> bool {
     if is_allowed_navigation_url(trimmed) {
         return true;
     }
-    if trimmed.len() >= 5 && trimmed[..5].eq_ignore_ascii_case("data:") {
+    if is_data_url(trimmed) {
         return true;
     }
-    if let Some(inner) = trimmed
-        .strip_prefix("blob:")
-        .or_else(|| trimmed.strip_prefix("BLOB:"))
+    if let Some(inner) = strip_ascii_prefix(trimmed, "blob:")
         && is_allowed_navigation_url(inner)
         && let Some(expected) = origin
     {
@@ -268,6 +280,14 @@ mod tests {
             Some("https://example.com")
         ));
         assert!(!download_url_allowed("file:///C:/secret.txt", None));
+        assert!(!download_url_allowed("ééé", Some("https://example.com")));
+        assert!(!download_url_allowed("日本語:payload", None));
+        assert!(!is_data_url("ééé"));
+        assert!(download_url_allowed("DATA:text/plain,ok", None));
+        assert!(download_url_allowed(
+            "Blob:https://example.com/123",
+            Some("https://example.com")
+        ));
         assert!(is_private_preview_url(
             "https://host.example/previews/tok-123/index.html"
         ));
