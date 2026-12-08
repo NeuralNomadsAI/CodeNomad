@@ -12,7 +12,7 @@ The [native event-relay fixture](NATIVE_FIXTURES.md#opencode-runtime) checks per
 
 ## Background shell inventory
 
-`GET /api/workspaces/:id/background-shells?directory=…` intersects native `GET /api/experimental/job?kind=shell&status=running` shell IDs with the selected Location's `shell.list`, then verifies shell/session ownership. Each inventory read has a ten-second timeout. The authenticated requests are connection-fenced; missing or invalid inventory is a load failure. Output and removal use the native Shell proxy. See `packages/server-rs/src/opencode/proxy/shells.rs` and `packages/rune-app/src/shell/status_background_shells/`.
+`GET /api/workspaces/:id/background-shells?directory=…` checks directory ownership first, then gives connection acquisition ten seconds. It runs native `GET /api/experimental/job?kind=shell&status=running` and the selected Location's `shell.list` concurrently, with a separate ten-second timeout for each upstream request. The broker intersects shell IDs and verifies shell/session ownership. The authenticated requests are connection-fenced; missing or invalid inventory is a load failure. Output and removal use the native Shell proxy. See `packages/server-rs/src/opencode/proxy/shells.rs` and `packages/rune-app/src/shell/status_background_shells/`.
 
 ### Side questions (`/btw`)
 
