@@ -27,6 +27,8 @@
 
 直接访问要求所选地址可以通过网络到达并使用受信任的 HTTPS。如果清除了网站数据或切换了浏览器配置文件，请[重新配对](remote-control.md#re-pair)。
 
+添加其他设备时，可以[通过已配对设备请求访问](remote-control.md#add-device-from-paired-one)。
+
 ## 安装 PWA {#install-pwa}
 
 1. 在支持安装的浏览器中，通过受信任 HTTPS 打开可正常使用的 CodeNomad URL。

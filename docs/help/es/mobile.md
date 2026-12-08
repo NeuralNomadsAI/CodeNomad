@@ -27,6 +27,8 @@ Los servidores guardados están disponibles en **Explorar** en una pestaña vac�
 
 El acceso directo requiere acceso de red y HTTPS de confianza en la dirección elegida. Si borras los datos del sitio o cambias de perfil del navegador, [vuelve a vincular el dispositivo](remote-control.md#re-pair).
 
+Para añadir otro dispositivo, puedes [solicitar acceso desde uno emparejado](remote-control.md#add-device-from-paired-one).
+
 ## Instalar la PWA {#install-pwa}
 
 1. Abre la URL operativa de CodeNomad por HTTPS de confianza en un navegador que admita instalación.

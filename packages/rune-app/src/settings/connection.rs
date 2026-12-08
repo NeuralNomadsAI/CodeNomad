@@ -200,6 +200,9 @@ pub(crate) fn connection_event(
 ) {
     use codenomad_client::transport::{Event, WorkspaceEvent};
     match event {
+        Event::Workspace(WorkspaceEvent::DeviceRequestsChanged) if affects_preferences => {
+            s.settings.shared.borrow_mut().device_approval.invalidate();
+        }
         Event::Workspace(WorkspaceEvent::StatsChanged {
             workspace_id,
             urgent,
@@ -347,6 +350,7 @@ pub(crate) fn connection_event(
         Event::AgentHint(true) => {
             if affects_preferences {
                 let mut prefs = s.settings.shared.borrow_mut();
+                prefs.device_approval.invalidate();
                 prefs.revalidate_transport();
                 prefs.clear_native_stream_state();
                 prefs.memory.transport(true);

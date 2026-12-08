@@ -91,6 +91,7 @@ HTTPS はポート **9898** を優先します。非公開の HTTP リスナー�
 | `CODENOMAD_REMOTE_CONTROL_API` | 未設定ならホスト型 OpenTunnel API。セルフホストのリレー配備には `http`/`https` オリジンを指定。 |
 | `CODENOMAD_REMOTE_CONTROL` | 未設定または空なら管理者ポリシーなし。`disabled` はリモートコントロールを無効にします（[ポリシー](remote-control.md#administrator-policy)）。大文字・小文字の違いと前後の空白は無視されます。空白のみの値を含め、それ以外の値では起動しません。 |
 | `CODENOMAD_LOCKED_HOST` | 未設定または空の場合、アドレスは固定されません。空白のみでは起動しません。固定アドレスは `--host`、`CLI_HOST`、待ち受け設定より優先されます（[ポリシー](remote-access.md#administrator-policy)）。HTTP は `127.0.0.1` のままです。`0.0.0.0` などループバック以外のアドレスを固定すると、HTTP 専用のスタンドアロンサーバーは起動しません。 |
+| `CODENOMAD_ALLOWED_ORIGINS` | 正確な HTTP(S) オリジンのカンマ区切り一覧。不正な項目があると起動しません。条件を満たす HTTPS オリジンだけがペアリング先に追加されます。[許可するオリジン](remote-access.md#upgrading)を参照してください。 |
 | `CODENOMAD_SESSION_IDLE_SECONDS`, `CODENOMAD_SESSION_ABSOLUTE_SECONDS` | 直接セッションの有効期限（秒単位の正の整数。既定値：アイドル `86400`、絶対 `604800`）。 |
 | `NODE_EXTRA_CA_CERTS` | SideCar のアップストリーム HTTPS 検証用に読み込み、不足している OpenCode デーモンを起動するときにも渡される任意の追加 PEM CA ファイル。既に稼働中のデーモンは変更しません。 |
 

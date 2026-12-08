@@ -4,7 +4,43 @@ use super::super::*;
 use crate::workspace::state::{Backend, Tab};
 
 #[test]
-fn full_receipt_budget_keeps_other_drafts_and_refuses_new_prompts() {
+fn releasing_a_restored_receipt_saves_the_draft_without_the_hold() {
+    let mut snapshot = store_snapshot_with_pending_prompt();
+    snapshot.tabs.swap_remove(0);
+    let Tab::Workspace(saved) = &mut snapshot.tabs[0] else {
+        panic!("expected saved conversation");
+    };
+    saved.view.archived_for_prompt_receipts = false;
+    saved.active_session_id = Some("ses_pending".into());
+    let mut ui = Ui::new();
+    ui.hydrate(snapshot);
+    ui.fixture_ready();
+    let mut s = crate::init();
+    s.screen = crate::Screen::Launcher(Box::new(crate::launcher::Launcher::fixture()));
+    s.workspace = Some(ui);
+    let mut backend = Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
+    backend.workspace = "ws".into();
+    backend.session = "ses_pending".into();
+    s.draft = rune::edit::TextEdit::new(bound(&mut s, &backend));
+    assert_eq!(s.composer.unconfirmed_id(), Some("msg_pending"));
+    assert_eq!(s.draft.text, "submitted");
+
+    release_prompt(&mut s, "msg_pending");
+    capture(&mut s);
+
+    let snapshot = s.workspace.as_ref().unwrap().snapshot();
+    let saved = crate::workspace::decode(&crate::workspace::encode(&snapshot).unwrap()).unwrap();
+    let Tab::Workspace(open) = &saved.tabs[0] else {
+        panic!("expected restored conversation");
+    };
+    assert!(s.composer.unconfirmed_id().is_none());
+    assert!(pending_prompt_ids(&s).is_empty());
+    assert!(open.view.pending_prompts.is_empty());
+    assert_eq!(open.drafts["ses_pending"], "submitted");
+}
+
+#[test]
+fn archived_receipt_overflow_keeps_the_current_receipt_and_saves_every_draft() {
     let mut ui = Ui::new();
     let mut saved = crate::workspace::state::Workspace {
         backend_id: None,
@@ -23,13 +59,14 @@ fn full_receipt_budget_keeps_other_drafts_and_refuses_new_prompts() {
     saved.drafts.insert("ses_next".into(), "fresh draft".into());
     for index in 0..crate::workspace::state::MAX_UNCONFIRMED_LOCKS {
         saved.view.pending_prompts.insert(
-            format!("ses_{index}"),
+            format!("ses_{index:02}"),
             crate::workspace::SavedPrompt {
-                id: format!("msg_{index}"),
+                id: format!("msg_{index:012x}aaaaaaaaaaaaaa"),
                 draft_fingerprint: None,
             },
         );
     }
+    saved.drafts.insert("ses_00".into(), "old draft".into());
     ui.entries[0].saved = Tab::Workspace(saved);
     ui.fixture_ready();
     let mut state = crate::init();
@@ -38,28 +75,110 @@ fn full_receipt_budget_keeps_other_drafts_and_refuses_new_prompts() {
     state.draft = rune::edit::TextEdit::new("fresh draft");
     let (sender, commands) = codenomad_client::bounded(1);
     state.commands = Some(sender);
-    assert!(prompt_receipts_full(&state));
-    assert!(!crate::composer::can_send(&state));
+    assert!(!prompt_receipts_full(&state));
+    assert!(crate::composer::can_send(&state));
     assert!(commands.is_empty());
-    let mut rt = rune::Runtime::new(
-        state,
-        crate::view,
-        (800.0, 600.0),
-        rune::Env::new(false, 1.0),
+    let mut snapshot = state.workspace.as_ref().unwrap().snapshot();
+    let Tab::Workspace(saved) = &mut snapshot.tabs[0] else {
+        panic!("workspace removed")
+    };
+    saved.view.pending_prompts.insert(
+        "ses_next".into(),
+        crate::workspace::SavedPrompt {
+            id: "msg_00000000000000000000000000".into(),
+            draft_fingerprint: None,
+        },
     );
-    rt.frame(0.0);
-    assert!(rt.find("composer-unconfirmed-notice").is_some());
-    let state = rt.state;
-    let snapshot = state.workspace.as_ref().unwrap().snapshot();
-    let bytes = crate::workspace::encode(&snapshot).unwrap();
+    assert!(crate::workspace::encode(&snapshot).is_err());
+    let (bytes, partial) = crate::workspace::encode_for_save(&snapshot).unwrap();
+    assert!(!partial);
     let restored = crate::workspace::decode(&bytes).unwrap();
     let Tab::Workspace(saved) = &restored.tabs[0] else {
         panic!("workspace removed");
     };
     assert_eq!(saved.drafts["ses_next"], "fresh draft");
+    assert_eq!(saved.drafts["ses_00"], "old draft");
+    assert!(!saved.view.pending_prompts.contains_key("ses_00"));
+    assert!(saved.view.pending_prompts.contains_key("ses_01"));
+    assert!(saved.view.pending_prompts.contains_key("ses_next"));
     assert_eq!(
         saved.view.pending_prompts.len(),
         crate::workspace::state::MAX_UNCONFIRMED_LOCKS
+    );
+}
+
+#[test]
+fn closed_command_receipts_cannot_overflow_autosave_or_block_an_attachment() {
+    let mut snapshot = store_snapshot_with_pending_prompt();
+    let Tab::Workspace(mut archive) = snapshot.tabs.pop().unwrap() else {
+        panic!("expected archive");
+    };
+    let mut open = archive.clone();
+    open.view.archived_for_prompt_receipts = false;
+    open.active_session_id = Some("ses_pending".into());
+    snapshot.tabs[0] = Tab::Workspace(open);
+    archive.view.pending_prompts.clear();
+    archive.drafts.clear();
+    for index in 0..=crate::workspace::MAX_SAVED_ARCHIVES {
+        archive.folder = format!("/archive-{index}");
+        archive.view.pending_commands.clear();
+        archive.view.pending_commands.insert(
+            format!("msg_{index:012x}aaaaaaaaaaaaaa"),
+            crate::workspace::SavedCommand {
+                session: "ses_command".into(),
+                fingerprint: "a".repeat(64),
+                draft_fingerprint: None,
+                shell: true,
+            },
+        );
+        snapshot.tabs.push(Tab::Workspace(archive.clone()));
+    }
+
+    assert!(crate::workspace::encode(&snapshot).is_err());
+    let (bytes, partial) = crate::workspace::encode_for_save(&snapshot).unwrap();
+    assert!(!partial);
+    let restored = crate::workspace::decode(&bytes).unwrap();
+    assert_eq!(restored.tabs.len(), crate::workspace::MAX_DRAFTS);
+    let Tab::Workspace(saved) = &restored.tabs[0] else {
+        panic!("open conversation omitted");
+    };
+    assert_eq!(saved.drafts["ses_pending"], "submitted");
+    assert_eq!(saved.view.pending_prompts["ses_pending"].id, "msg_pending");
+    let Tab::Workspace(newest) = restored.tabs.last().unwrap() else {
+        panic!("newest archive omitted");
+    };
+    assert_eq!(newest.folder, archive.folder);
+    assert_eq!(newest.view.pending_commands.len(), 1);
+
+    let mut ui = Ui::new();
+    ui.hydrate(snapshot.clone());
+    ui.fixture_ready();
+    let mut s = crate::init();
+    s.workspace = Some(ui);
+    s.composer
+        .draft
+        .attachments
+        .push(crate::composer::draft::Attachment::Path(
+            "./file.txt".into(),
+        ));
+    assert!(attachment_draft_admissible(&s));
+
+    for tab in &mut snapshot.tabs[1..] {
+        if let Tab::Workspace(w) = tab {
+            w.drafts
+                .insert("ses_command".into(), "saved command".into());
+        }
+    }
+    let (bytes, partial) = crate::workspace::encode_for_save(&snapshot).unwrap();
+    assert!(partial);
+    let restored = crate::workspace::decode(&bytes).unwrap();
+    assert_eq!(
+        restored.tabs.len(),
+        1 + crate::workspace::MAX_SAVED_ARCHIVES
+    );
+    assert!(matches!(&restored.tabs[1], Tab::Workspace(w) if w.folder == "/archive-1"));
+    assert!(
+        matches!(&restored.tabs[0], Tab::Workspace(w) if w.drafts["ses_pending"] == "submitted")
     );
 }
 
@@ -222,8 +341,9 @@ fn same_session_rebind_keeps_the_old_receipt_channel() {
     rt.state.draft = rune::edit::TextEdit::new(draft);
     assert!(!rt.state.composer.pending());
     assert_eq!(rt.state.composer.unconfirmed_id(), Some(id.as_str()));
+    assert!(prompt_post_pending(&rt.state, &id));
     out.try_send(Event::PromptAcknowledged {
-        attempted: id,
+        attempted: id.clone(),
         outcome: PromptOutcome::Rejected,
     })
     .unwrap();
@@ -231,6 +351,7 @@ fn same_session_rebind_keeps_the_old_receipt_channel() {
         crate::workspace::poll(s, 0.0, tx);
     });
     assert!(rt.state.composer.unconfirmed_id().is_none());
+    assert!(!prompt_post_pending(&rt.state, &id));
     assert_eq!(rt.state.draft.text, "waiting on receipt");
     assert!(rt.state.composer.send_error);
 }
@@ -269,6 +390,7 @@ fn sibling_confirmation_survives_the_original_tabs_lost_receipt() {
     rt.state.screen.launcher_mut().unwrap().project = Some(project.clone());
     crate::workspace::opened(&mut rt.state, &project);
     bound(&mut rt.state, &backend);
+    assert!(prompt_post_pending(&rt.state, &id));
     confirm_unconfirmed(&mut rt.state, &id);
     rt.update(|s, tx| crate::workspace::select(s, &first, tx));
     crate::composer::acknowledge(&mut rt.state, &id, PromptOutcome::Unconfirmed);

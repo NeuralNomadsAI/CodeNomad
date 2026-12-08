@@ -8,7 +8,7 @@ Uzaktan Kontrol, eşleştirilmiş bir tarayıcının veya masaüstü istemcisini
 ./codenomad-rs serve --remote-control
 ```
 
-Yazdırılan bağlantıyı bir cihazda açın. Diğer her cihaz için `./codenomad-rs pair` komutunu çalıştırıp yeni bağlantıyı o cihazda açın.
+Yazdırılan bağlantıyı bir cihazda açın. Başka bir tek kullanımlık bağlantı için `./codenomad-rs pair` komutunu çalıştırın.
 
 Adlandırılmış bir davet oluşturmak için terminalde `./codenomad-rs pair --invite --name Ada` komutunu çalıştırın.
 
@@ -31,9 +31,18 @@ Başka bir masaüstü CodeNomad uygulamasında eşleştirme bağlantısını şu
 
 Yeniden eşleştirmek için yeni bağlantıyı sunucunun veya projenin bağlantı formuna yapıştırın.
 
+## Eşleştirilmiş bir cihazdan yeni cihaz ekleyin {#add-device-from-paired-one}
+
+1. Yeni cihazda Uzaktan Kontrol adresini veya [doğrulanmış doğrudan HTTPS adresini](#direct-https) tarayıcıda açın ya da Rune’da **Gözat → Sunucu adresi veya bağlantısı** alanına girin. **Erişim iste** seçeneğini kullanın. Rune’un ilk bağlantı ekranında **Sunucu adresi veya bağlantısı** alanını kullanın.
+2. Bir isteği onaylamak veya reddetmek için aynı adrese bağlı eşleştirilmiş cihazda Rune uygulamasını ya da Rune web istemcisini kullanın. **Ayarlar → Uzak Erişim → Eşleştirilmiş cihazlar** bölümünü açın. **Cihaz erişim isteği** altında yeni cihazdaki **Onay kodu**nu yazıp **Onayla**’yı seçin. Onay vermemek için **Reddet**’i seçin. Kayıtlı sunucuyu ayarları açmadan önce **Gözat** bölümünden seçin.
+
+İsteği yalnızca aynı bağlantıda eşleştirilmiş bir cihaz onaylayabilir. Her iki cihazda aynı tüneli veya aynı doğrudan HTTPS adresini kullanın. İsteklerin süresi üç dakikada dolar. Bekleyen isteği geri çekmek için eşleştirme sayfasında veya Rune’da **İptal**’i seçin. Uygulama içi bildirimi görmek için eşleştirilmiş cihazda CodeNomad’u açık tutun.
+
 ## Doğrudan HTTPS ile eşleştirin {#direct-https}
 
-Tünel kapalıyken cihazları sunucunun duyurduğu geri döngü dışındaki HTTPS adreslerinden biriyle doğrudan eşleştirebilirsiniz. Önce bu adres için ana bilgisayarda ve istemcide [güvenilir TLS ayarlayın](remote-access.md#tls).
+Tünel kapalıyken cihazları sunucunun duyurduğu geri döngü dışındaki HTTPS adreslerinden biriyle doğrudan eşleştirebilirsiniz. [Yapılandırılmış DNS takma adları ve ters proxy’ler](remote-access.md#upgrading) de buna dahildir. Önce cihazın kullanacağı adres için [güvenilir TLS ayarlayın](remote-access.md#tls).
+
+Aynı tarayıcı profilinde birden fazla eşleştirmeyi korumak için farklı ana makine adları kullanın. Aynı ana makine adının tüm bağlantı noktaları çerezleri paylaşır; başka bir bağlantı noktasında eşleştirme yapmak tarayıcının önceki eşleştirme çerezini değiştirir.
 
 1. Ana bilgisayarda **Ayarlar → Uzak Erişim → Uzaktan Kontrol** öğesini açın.
 2. **Doğrudan HTTPS eşleştirme** altında, sertifikanın kapsadığı adresi **HTTPS adresi** alanında seçin. Varsa önerilen ağ adresi ilk sıradadır. **HTTPS eşleştirme bağlantısı oluştur** düğmesine basın.
@@ -51,7 +60,7 @@ SideCar içeriğinin doğrudan HTTPS istisnası için [kullanılabilir özellikl
 2. **Eşleştirilmiş cihazlar** ve **Son görülme** zamanlarını inceleyin. Her cihaz, onu eşleştiren platform ve tarayıcıya göre adlandırılır; örneğin `iPhone · Safari`.
 3. Artık bağlanmaması gereken cihaz için **İptal et** eylemini seçin. **İptal beklemede** görünüyorsa ana makineyi yeniden başlatmadan önce tekrar **İptal et** seçeneğini kullanın.
 
-İptal, cihazın mevcut HTTP/SSE bağlantılarını ve gelecekteki erişimini sonlandırır. Yeniden erişim için yeni bağlantıyla eşleştirin. Cihazın süresi **30 gün kullanılmadığında** dolar. **32 cihaz sınırında**, standart eşleştirme bağlantısı en uzun süredir görülmeyen cihazın yerini alır ve bağlantılarını kapatır. Bir cihazın erişimini iptal edene kadar sunucu davetleri reddeder.
+İptal, cihazın mevcut HTTP/SSE bağlantılarını ve gelecekteki erişimini sonlandırır. Yeniden erişim için yeni bağlantıyla eşleştirin. Cihazın süresi **30 gün kullanılmadığında** dolar. **32 cihaz sınırında**, standart eşleştirme bağlantısı en uzun süredir görülmeyen cihazın yerini alır ve bağlantılarını kapatır. Davet kullanmadan veya yeni bir cihazı onaylamadan önce bir cihazın erişimini iptal edin.
 
 Site verilerini temizlemek, tarayıcı profillerini değiştirmek veya özel taramayı kullanmak yeniden eşleştirme gerektirebilir.
 
@@ -84,9 +93,9 @@ Eşleştirilen cihazlar sıradan proje/konuşma API'lerini kullanabilir, istemle
 | Yüzey | Uzaktan Kontrol üzerinden |
 | --- | --- |
 | Normal kimlik doğrulamalı kullanıcı arayüzü, çalışma alanları, konuşmalar ve SSE | Eşleştirilmiş bir cihazda kullanılabilir. |
-| Parolayla giriş/çıkış, parola değişiklikleri, yerel belirteç önyüklemesi | Yalnızca ana makinenin geri döngüsünde. Cihazlar eşleştirilerek kimlik doğrular. |
-| Uzaktan Kontrol durumu | Eşleştirilmiş bir cihaz tarafından okunabilir; yönetim mevcut değildir. Başlat/Durdur, eşleştirme oluşturma, cihaz listesi ve iptal etme, ana bilgisayar erişim yolunda kalır. |
-| Kayıtlı sunucular ve arka uç aktarımı | Eşleştirilmiş istemciler kayıtlı sunucuları kullanabilir ve yönetebilir. Ağ üzerinden başka bir CodeNomad sunucusuna bağlanmak için o sunucunun HTTPS eşleştirme bağlantısını kullanın. |
+| Parolayla giriş, parola değişiklikleri, yerel belirteçle ilk kurulum | Yalnızca ana bilgisayarın geri döngü bağlantısı üzerinden. Cihazlar eşleştirme ile kimlik doğrular. |
+| Uzaktan Kontrol durumu | Eşleştirilmiş cihazlar kendi tünellerinin veya doğrudan HTTPS adreslerinin durumunu, cihaz listesini ve bekleyen erişim isteklerini görebilir. Uzaktan Kontrolü başlatmak veya durdurmak, eşleştirme bağlantısı oluşturmak ve cihaz erişimini iptal etmek için ana bilgisayara erişim gerekir. |
+| Kayıtlı sunucular ve arka uç aktarımı | Özellik ve ana bilgisayarın yetenekleri izin verdiğinde eşleştirilmiş istemciler ana bilgisayarda kayıtlı sunucuları kullanabilir ve yönetebilir. [Kayıtlı sunuculara](remote-access.md#saved-servers) bakın. |
 | Masaüstü uzak pencereleri ve pencere proxy'si | Yalnızca ana bilgisayarda (`/api/remote-proxy/`). |
 | SideCar içeriği ve WebSocket'leri (`/sidecars/`) | Tünel üzerinden kullanılamaz. Loopback kullanın veya ana bilgisayarda [SideCar için doğrudan HTTPS erişimini](browser-sidecars.md#register-sidecar) etkinleştirin. |
 | SideCar kaydı (`/api/sidecars`) | Eşleştirilmiş cihazlar ve yerel istemciler kullanabilir. |

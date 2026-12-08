@@ -27,6 +27,8 @@ Kayıtlı sunucular boş sekmedeki **Gözat** ve **Ayarlar → Sunucular** üzer
 
 Doğrudan erişim için seçilen adrese ağ erişimi ve güvenilir HTTPS gerekir. Site verilerini temizler veya tarayıcı profilini değiştirirseniz [yeniden eşleştirin](remote-control.md#re-pair).
 
+Yeni bir cihaz eklemek için [eşleştirilmiş bir cihazdan erişim isteyin](remote-control.md#add-device-from-paired-one).
+
 ## PWA kurun {#install-pwa}
 
 1. Kurulumu destekleyen bir tarayıcıda güvenilir HTTPS üzerinden çalışan CodeNomad URL'sini açın.

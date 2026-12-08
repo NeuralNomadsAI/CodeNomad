@@ -214,6 +214,12 @@ pub(super) fn poll_catalogue_stream(s: &mut State, tx: &mut Tx) -> bool {
             .screen
             .launcher()
             .is_some_and(|l| l.saved_server.is_some());
+        if (generation % 2 == 1 && (generation != previous || overflow)
+            || other.contains(&codenomad_client::transport::WorkspaceEvent::DeviceRequestsChanged))
+            && let Some(backend) = s.screen.launcher().and_then(|l| l.connection.as_ref())
+        {
+            crate::settings::invalidate_device_requests(s, backend);
+        }
         if let Some(folders) = temporary_folders
             && !relayed_server
         {

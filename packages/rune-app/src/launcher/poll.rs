@@ -132,6 +132,10 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
         return relayed | browser_changed;
     };
     let mut changed = relayed | browser_changed | checked.changed;
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        changed |= super::access_request::poll(l);
+    }
     let boot_changed = connection::poll_boot(l);
     changed |= boot_changed;
     if boot_changed {
@@ -176,6 +180,10 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
         return changed;
     };
     l.result = None;
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        l.access_request = Default::default();
+    }
     l.pending = false;
     l.listing = false;
     l.saved_server_connecting = false;

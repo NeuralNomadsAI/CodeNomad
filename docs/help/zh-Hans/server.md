@@ -91,6 +91,7 @@ HTTPS 首选端口 **9898**。专用 HTTP 监听器默认使用操作系统分�
 | `CODENOMAD_REMOTE_CONTROL_API` | 未设置：托管 OpenTunnel API。自托管中继部署时设置 `http`/`https` 来源。 |
 | `CODENOMAD_REMOTE_CONTROL` | 未设置或值为空时不启用管理员策略。`disabled` 会关闭远程控制（[策略](remote-control.md#administrator-policy)），忽略大小写和首尾空白字符。其他值（包括仅含空白字符的值）会阻止启动。 |
 | `CODENOMAD_LOCKED_HOST` | 未设置或为空时不锁定地址；仅含空白字符会阻止启动。锁定的地址优先于 `--host`、`CLI_HOST` 和监听开关（[策略](remote-access.md#administrator-policy)）。HTTP 始终使用 `127.0.0.1`；锁定到 `0.0.0.0` 等非回环地址会阻止独立服务器以仅 HTTP 模式启动。 |
+| `CODENOMAD_ALLOWED_ORIGINS` | 逗号分隔的精确 HTTP(S) 来源；无效条目会阻止启动。只有符合条件的 HTTPS 条目才会添加配对地址。参阅[允许的来源](remote-access.md#upgrading)。 |
 | `CODENOMAD_SESSION_IDLE_SECONDS`, `CODENOMAD_SESSION_ABSOLUTE_SECONDS` | 直接会话过期的正整数秒数（默认：空闲 `86400`，绝对 `604800`）。 |
 | `NODE_EXTRA_CA_CERTS` | 可选的额外 PEM CA 文件，用于 SideCar 上游 HTTPS 验证，并在启动缺失的 OpenCode 守护进程时传递。不改变已运行守护进程。 |
 

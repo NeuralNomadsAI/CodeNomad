@@ -214,6 +214,9 @@ impl Preferences {
             if stream.take_memory_changed() {
                 self.memory.invalidate();
             }
+            if stream.take_device_requests_changed() {
+                self.device_approval.invalidate();
+            }
             let (sidecars_reconnect, sidecar_events) = stream.take_sidecars();
             let mut sidecars_changed = false;
             let owner = self.backend.as_ref().map(|b| b.client_id.clone());
