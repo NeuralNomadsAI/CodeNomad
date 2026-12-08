@@ -50,7 +50,7 @@ Rune client ─HTTP + SSE─▶ codenomad-rs ──HTTP, basic auth, loopback─
 | `src/auth/` | Local password session (`auth.json`, bootstrap token, `/login`); paired devices, HTTPS admission, TLS |
 | `src/remote_control/` | Tunnel ownership and launch resume, paired-device management, and the local `pair` command |
 | `src/opencode/` | Shared daemon connection, `/instance` relay, executable validation and update status, OpenCode installation and updates without Node or npm (`install/`) |
-| `src/events/` | Per-session daemon event routing and per-subscriber SSE queues (4 MiB each, 32 MiB shared). Backlogs fold superseding events; overflow triggers workspace resynchronization. |
+| `src/events/` | Per-session daemon event routing and SSE backlog thresholds (4 MiB per subscriber, 32 MiB shared). The per-subscriber threshold excludes the largest queued frame. Backlogs fold superseding events; overflow triggers workspace resynchronization. |
 | `src/files/`, `search/`, `git/` | Project files and links, folder browser (any local folder with `--unrestricted-root`), file search, Git status/diff/history/mutations |
 | `src/worktrees/` | Owned checkouts, linked worktrees, location ownership, deletion fence |
 | `src/sessions/` | Pending requests, permission receipts, permission modes, favorites, history navigation |

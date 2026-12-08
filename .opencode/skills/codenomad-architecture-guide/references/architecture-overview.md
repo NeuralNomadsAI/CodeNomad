@@ -4,7 +4,7 @@
 
 Rune (`packages/rune-app`) uses `crates/codenomad-client` to call the Rust server. `packages/server-rs/src/main.rs` registers CodeNomad's `/api/*` and the guarded native proxy, which talks to one externally owned OpenCode service. `packages/server-rs/src/events/bridge/` maps the daemon stream into the multiplexed client `/api/events` feed.
 
-`packages/server-rs/src/workspaces.rs` validates the native location before creating a logical project occurrence. A tab close releases its occurrence; the native conversation continues. Desktop profile identity and process coordination are in `packages/rune-app/src/platform/{data_profiles/,launch.rs}`. Each profile/config scope owns its managed backend, and each window has its own restored projects, drafts and layout.
+`packages/server-rs/src/workspaces.rs` validates the native location before creating a logical project occurrence. Closing a tab detaches it immediately and makes a best-effort background request to delete its server record. Native conversations continue. Desktop profile identity and process coordination are in `packages/rune-app/src/platform/{data_profiles/,launch.rs}`. Each profile/config scope owns its managed backend, and each window has its own restored projects, drafts and layout.
 
 ## Boundaries
 
@@ -15,7 +15,7 @@ Rune (`packages/rune-app`) uses `crates/codenomad-client` to call the Rust serve
 | Rune | App state, rendering and user interaction; platform adapters for windows, files, notifications and previews |
 | Bundled OpenCode plugins | Session pruning and history contracts, Missions, memory and automation |
 
-Native background Shells are independent of session Shell and interactive PTY. Use native Forms as the sole pending question queue. Application-host preview paths use an opaque sandbox. A saved-server SideCar on a per-token `*.preview.localhost` host retains its isolated origin with `allow-same-origin`. Native browser guests share a profile separate from application state. Local SideCars are trusted tools. See `dev-docs/architecture.md` for the preview and SideCar boundaries.
+Native background Shells are independent of session Shell and interactive PTY. Use native Forms as the sole pending question queue. Application-host preview paths use an opaque sandbox. A saved-server SideCar on a per-token `*.preview.localhost` host retains its isolated origin with `allow-same-origin`. Native Web Previews and SideCars use separate webview stores, each scoped to the data profile and normalized config identity (`crates/codenomad-desktop-webview/src/storage.rs`). Local SideCars are trusted tools. See `dev-docs/architecture.md` for the preview and SideCar boundaries.
 
 ## Persistence
 
