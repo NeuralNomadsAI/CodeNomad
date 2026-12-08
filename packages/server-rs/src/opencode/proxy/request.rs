@@ -379,9 +379,14 @@ pub(super) async fn parse_and_acquire(
             || (head.method == Method::POST && route.ends_with("/background")));
     let permission_source = head.method == Method::GET && route.contains("/permission/");
     let instruction_entry = is_instruction_entry(&route, &head.method);
+    let compact_or_wait = session.is_some()
+        && head.method == Method::POST
+        && ((route.starts_with("/api/session/") && route.ends_with("/compact"))
+            || (route.starts_with("/api/experimental/session/") && route.ends_with("/wait")));
     let allow_subfolder = send_input
         || message_list
         || inbox_or_background
+        || compact_or_wait
         || permission_summary
         || permission_source
         || instruction_entry;

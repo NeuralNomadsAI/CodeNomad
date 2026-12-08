@@ -306,7 +306,9 @@ pub(super) async fn prepare_mutation(ctx: MutationContext<'_>) -> Result<Mutatio
                 &["before"]
             } else if revert_stage {
                 &["messageID", "partID"]
-            } else if background || compact || wait || head.method == Method::DELETE {
+            } else if compact {
+                &["id", "delivery"]
+            } else if background || wait || head.method == Method::DELETE {
                 &[]
             } else if session_patch {
                 &["permissions", "title", "archived"]
@@ -341,6 +343,18 @@ pub(super) async fn prepare_mutation(ctx: MutationContext<'_>) -> Result<Mutatio
                     return Err(error(Status::BAD_REQUEST, "Invalid session archived flag"));
                 }
             }
+            if compact {
+                if let Some(id) = data.get("id")
+                    && !id.as_str().is_some_and(|s| !s.trim().is_empty())
+                {
+                    return Err(error(Status::BAD_REQUEST, "Invalid compact id"));
+                }
+                if let Some(delivery) = data.get("delivery")
+                    && !matches!(delivery.as_str(), Some("steer" | "queue"))
+                {
+                    return Err(error(Status::BAD_REQUEST, "Invalid compact delivery"));
+                }
+            }
             if inbox_patch
                 && let Some(delivery) = data.get("delivery")
                 && !matches!(delivery.as_str(), Some("steer" | "queue"))
@@ -361,7 +375,7 @@ pub(super) async fn prepare_mutation(ctx: MutationContext<'_>) -> Result<Mutatio
                     data.insert("permissions".into(), block.clone());
                 }
             }
-            if head.method != Method::DELETE && !((background || compact || wait || inbox_patch) && body_empty) {
+            if head.method != Method::DELETE && !((background || wait || inbox_patch) && body_empty) {
                 input = Some(Value::Object(data));
             }
         }
