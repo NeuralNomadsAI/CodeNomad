@@ -18,7 +18,7 @@ L’adresse d’écoute ne crée pas de règles de pare-feu, transfert de ports,
 
 1. Sur l’hôte, ouvrez **Paramètres → Accès distant** et développez **Accès direct (réseau local, avancé)**.
 2. Activez **Autoriser les connexions depuis d'autres IP** sous **Mode d'écoute**, choisissez **Confirmer**, puis fermez toutes les fenêtres de ce profil et relancez CodeNomad.
-3. Dans **Adresses accessibles**, repérez l’adresse HTTPS qu’utilisera l’autre appareil. Avant de créer le lien d’appairage, [configurez un TLS de confiance](#tls) pour cette adresse exacte. Pour un certificat généré, ajoutez l’IP ou le nom d’hôte annoncé à `CLI_TLS_SANS` sur l’hôte et redémarrez ; le client doit faire confiance à l’autorité du certificat.
+3. Dans **Adresses accessibles**, repérez l’adresse HTTPS qu’utilisera l’autre appareil, par exemple une adresse du réseau local ou de Tailscale. Rune vérifie le certificat généré à partir du lien ou du QR code d’appairage. Le navigateur affiche un avertissement tant qu’un [TLS de confiance](#tls) n’est pas configuré pour cette adresse.
 4. Dans **Contrôle à distance** → **Appairage HTTPS direct**, sélectionnez cette adresse dans **Adresse HTTPS**, puis choisissez **Créer un lien d’appairage HTTPS**. Sous **Connecter un autre appareil**, scannez le QR d’appairage ou ouvrez le lien à usage unique sur l’autre appareil. Le tunnel peut rester arrêté.
 5. Pour vous reconnecter depuis le même navigateur appairé, ouvrez son adresse HTTPS. Sous **Adresses accessibles**, **Afficher le QR** affiche l’adresse à scanner, sans code d’appairage.
 

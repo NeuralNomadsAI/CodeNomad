@@ -9,6 +9,85 @@ use crate::{
     workspace,
 };
 
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[test]
+fn relay_stream_pin_mismatch_opens_launcher_for_repair() {
+    use crate::files::test_http::{Http, wait};
+    use codenomad_client::settings::servers::{RemoteServerProfile, admit_profile};
+    use serde_json::json;
+    use std::sync::Arc;
+
+    crate::platform::block_on(async {
+        let http = Http::new().await;
+        let profile: RemoteServerProfile = serde_json::from_value(json!({
+            "id": "pinned", "name": "LAN", "baseUrl": "https://lan.example", "tlsPin": "ab".repeat(32),
+        })).unwrap();
+        let meta = json!({"apiContract":1,"serverId":"remote"});
+        let host = http.backend.clone();
+        let saved = profile.clone();
+        let admit = tokio::spawn(async move { admit_profile(&host, &saved).await });
+        let req = http.accept().await;
+        assert!(req.header.starts_with("GET /api/backends/pinned/api/meta "));
+        let body = meta.to_string();
+        let headers = format!(
+            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nX-CodeNomad-Backend-Authority: {}\r\nConnection: close\r\n\r\n",
+            body.len(),
+            "a".repeat(43)
+        );
+        req.send(&headers, body.as_bytes()).await;
+        let backend = wait(admit).await.unwrap().unwrap();
+        let (out, events) = codenomad_client::bounded(16);
+        let (_commands, input) = codenomad_client::bounded(4);
+        let run = tokio::spawn(transport::run_backend(
+            backend.clone(),
+            out,
+            input,
+            Arc::new(|| {}),
+        ));
+        let attest = http.accept().await;
+        assert!(
+            attest
+                .header
+                .starts_with("GET /api/backends/pinned/api/meta ")
+        );
+        attest.reply(200, meta).await;
+        let sse = http.accept().await;
+        assert!(
+            sse.header
+                .starts_with("GET /api/backends/pinned/api/events?")
+        );
+        sse.reply(502, json!({"error":"tls_pin_mismatch"})).await;
+
+        assert!(matches!(
+            wait(events.recv()).await.unwrap(),
+            Event::Connected(_)
+        ));
+        let event = wait(events.recv()).await.unwrap();
+        assert!(matches!(&event, Event::AuthenticationRequired(_)));
+        let mut s = crate::init();
+        let mut launcher = crate::launcher::Launcher::new(s.wake.clone());
+        launcher.connection = Some(backend.clone());
+        launcher.saved_server = Some(crate::launcher::saved_server::Selection::fixture_connected(
+            profile,
+            backend,
+            "remote".into(),
+        ));
+        s.screen = crate::Screen::Chat {
+            launcher: Some(Box::new(launcher)),
+        };
+        assert!(matches!(
+            handle_auth_or_failed(&mut s, event),
+            Step::Applied
+        ));
+        assert!(s.screen.is_launcher());
+        let launcher = s.screen.launcher().unwrap();
+        assert_eq!(launcher.error, Some("remoteBrowse.tlsPinMismatch"));
+        assert!(launcher.password_required);
+        wait(run).await.unwrap().unwrap();
+        http.quiet().await;
+    });
+}
+
 pub(super) fn handle_connected(s: &mut State, backend: Backend, affects_preferences: bool) {
     s.renew_scope();
     s.conversation_client_id = Some(backend.client_id.clone());

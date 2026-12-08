@@ -1,7 +1,8 @@
 //! Private local persistence for a native Remote Control paired device credential.
 //!
-//! Stores only the normalized HTTPS server origin and the opaque device cookie value with private
+//! Stores the HTTPS server origin, optional TLS pin and opaque device cookie value with private
 //! file permissions so Android and desktop clients reconnect without repeating pairing on launch.
+use codenomad_client::pairing::TlsPin;
 use std::{
     fmt,
     fs::{self, File, OpenOptions},
@@ -17,17 +18,23 @@ static WRITE_SEQ: AtomicU64 = AtomicU64::new(0);
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct SavedPairing {
     pub server_origin: String,
+    pub tls_pin: Option<TlsPin>,
     credential: String,
 }
 
 impl SavedPairing {
-    pub(crate) fn new(server_origin: String, credential: String) -> Option<Self> {
+    pub(crate) fn new(
+        server_origin: String,
+        credential: String,
+        tls_pin: Option<TlsPin>,
+    ) -> Option<Self> {
         let server_origin = normalize_https_origin(&server_origin)?;
         if !codenomad_client::pairing::is_valid_device_credential(&credential) {
             return None;
         }
         Some(Self {
             server_origin,
+            tls_pin,
             credential,
         })
     }
@@ -229,13 +236,14 @@ pub(crate) fn load_in(dir: &Path) -> Option<SavedPairing> {
     if bytes.len() > MAX_BYTES {
         return None;
     }
-    let value: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
+    let mut value: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
     if value["version"].as_u64() != Some(1) {
         return None;
     }
     let origin = value["origin"].as_str()?.to_owned();
     let credential = value["credential"].as_str()?.to_owned();
-    SavedPairing::new(origin, credential)
+    let tls_pin = serde_json::from_value(value["tlsPin"].take()).ok()?;
+    SavedPairing::new(origin, credential, tls_pin)
 }
 
 pub(crate) fn save_in(dir: &Path, saved: &SavedPairing) -> io::Result<()> {
@@ -259,6 +267,12 @@ pub(crate) fn save_in(dir: &Path, saved: &SavedPairing) -> io::Result<()> {
         "credential".into(),
         serde_json::Value::String(saved.credential().to_owned()),
     );
+    if let Some(pin) = &saved.tls_pin {
+        map.insert(
+            "tlsPin".into(),
+            serde_json::Value::String(pin.as_str().to_owned()),
+        );
+    }
     let payload = serde_json::to_vec(&serde_json::Value::Object(map)).map_err(io::Error::other)?;
     let mut opts = OpenOptions::new();
     opts.write(true).create_new(true);
@@ -413,6 +427,7 @@ mod tests {
         let saved = SavedPairing::new(
             "https://codenomad-test.opentunnel.xyz/".into(),
             "secretDeviceToken_0123456789_abcdef".into(),
+            Some("a".repeat(64).try_into().unwrap()),
         )
         .expect("valid pairing");
         assert_eq!(saved.server_origin, "https://codenomad-test.opentunnel.xyz");
@@ -440,11 +455,14 @@ mod tests {
 
     #[test]
     fn rejects_non_https_and_bad_tokens_and_parses_android_proc_metadata() {
-        assert!(SavedPairing::new("http://127.0.0.1:9898".into(), "valid_token".into()).is_none());
+        assert!(
+            SavedPairing::new("http://127.0.0.1:9898".into(), "valid_token".into(), None).is_none()
+        );
         assert!(
             SavedPairing::new(
                 "https://codenomad-test.opentunnel.xyz".into(),
-                "bad;token".into()
+                "bad;token".into(),
+                None,
             )
             .is_none()
         );
