@@ -183,7 +183,15 @@ pub(super) fn observe_bound_tab(
             now,
             keep_unseen,
         );
-    } else if !working && previous == Some(true) {
+    } else if !working
+        && previous == Some(true)
+        && entry
+            .idle_markers
+            .sessions
+            .get(session_id)
+            .is_none_or(|marker| marker.retry.is_none())
+    {
+        // A tab can stop reporting work during a stream gap. Native activity settles a retry.
         entry
             .idle_markers
             .observe_idle(session_id, known_parent, now);

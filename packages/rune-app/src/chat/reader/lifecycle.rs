@@ -138,6 +138,7 @@ impl Reader {
         self.pending_scroll |= self.resume_pending;
         self.resume_pending = false;
         self.offline_send = false;
+        self.reconnect_sync_pending = false;
     }
 
     pub(crate) fn stream_reconnected(&mut self) {
@@ -198,6 +199,7 @@ impl Reader {
         stream_lost: bool,
     ) {
         self.activity = None;
+        self.reconnect_sync_pending = true;
         self.settling = false;
         self.last_taken = None;
         self.discard_deferred_sync();

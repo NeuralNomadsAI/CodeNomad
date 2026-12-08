@@ -5,6 +5,7 @@ import { waitNativePruningPlugin } from "./native-pruning-ready.mjs"
 
 const model = { providerID: "fixture", id: "fixture" }
 const failures = new Map()
+const retryReads = new Map()
 const events = []
 const post = body => ({ method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) })
 await withCodenomadRs({
@@ -17,11 +18,22 @@ await withCodenomadRs({
     if (mode) {
       const count = failures.get(mode) ?? 0
       failures.set(mode, count + 1)
+      if (count) {
+        // Keep the resumed attempt active while the reconnected client reads its state.
+        await new Promise(resolve => {
+          response.once("close", resolve)
+          retryReads.get(mode).promise.then(resolve)
+        })
+        if (response.destroyed) return
+      }
       if (!count || mode === "RETRY_FAIL") {
         // The helper owns normal completions; wait for this scripted HTTP response to close.
         await new Promise(resolve => {
           response.once("close", resolve)
-          response.writeHead(!count ? 503 : 400, { "content-type": "application/json" })
+          response.writeHead(!count ? 503 : 400, {
+            "content-type": "application/json",
+            ...(!count && { "retry-after": "5" }),
+          })
           response.end(JSON.stringify({ error: { message: `fixture ${mode}`, type: "fixture_error" } }))
         })
         return
@@ -32,7 +44,8 @@ await withCodenomadRs({
 }, async fixture => {
   const ws = await fixture.openWorkspace()
   const proxy = `/workspaces/${ws.id}/instance/api`
-  const off = await fixture.subscribeEvents(frame => { events.push(frame) })
+  const subscribe = () => fixture.subscribeEvents(frame => { events.push(frame) })
+  let off = await subscribe()
   const get = async (route, init) => {
     const response = await fixture.fetch(route, { ...init, signal: AbortSignal.timeout(10_000) })
     const raw = await response.text()
@@ -46,6 +59,8 @@ await withCodenomadRs({
       client: fixture.client, location, signal: fixture.signal, until: check => wait(check, "pruning plugin"),
     })
     for (const [mode, outcome] of [["RETRY_OK", "succeeded"], ["RETRY_FAIL", "failed"]]) {
+      const readsDone = Promise.withResolvers()
+      retryReads.set(mode, readsDone)
       const { id } = await fixture.client.session.create({ location, model })
       const sessionEvents = () => events
         .filter(f => f.instanceId === ws.id && f.event?.data?.sessionID === id).map(f => f.event)
@@ -54,6 +69,13 @@ await withCodenomadRs({
       const retry = await wait(() => seen("session.retry.scheduled"), `${mode} retry`)
       assert.equal(retry.data.attempt, 2)
       assert.equal(retry.data.error.status, 503)
+      await off()
+      const reconnectAt = events.length
+      off = await subscribe()
+      await wait(() => events.slice(reconnectAt).some(frame =>
+        frame.type === "instance.eventStatus" && frame.instanceId === ws.id && frame.status === "connected"),
+      `${mode} reconnected`)
+      assert.ok(Date.now() < retry.data.at, "subscriber must reconnect during the scheduled backoff")
       const [session, active, models, messages] = await Promise.all([
         get(`${proxy}/session/${id}`),
         get(`${proxy}/session/active?paginated=1`),
@@ -64,8 +86,11 @@ await withCodenomadRs({
       assert.equal(active.data[id]?.type, "running")
       assert.ok(models.data.some(row => row.providerID === model.providerID && row.id === model.id))
       assert.equal(messages.status, "window", JSON.stringify(messages))
-      assert.ok(messages.messages.some(row => row.type === "assistant" && row.retry?.attempt === 2))
+      assert.ok(messages.messages.some(row => row.type === "assistant" && row.id === retry.data.assistantMessageID))
+      readsDone.resolve()
       await wait(() => seen(`session.execution.${outcome}`), `${mode} ${outcome}`)
+      assert.ok(events.slice(reconnectAt).every(frame => frame.event?.type !== "session.retry.scheduled"),
+        "resubscription must not replay the retry")
       assert.equal((await get(`${proxy}/session/${id}`)).data.outcome, outcome)
       assert.equal((await get(`${proxy}/session/active?paginated=1`)).data[id], undefined)
       await get(`${proxy}/session/${id}/prompt`, post({ text: "Healthy follow-up" }))
@@ -74,16 +99,10 @@ await withCodenomadRs({
       `${mode} follow-up`)
       assert.equal(sessionEvents().filter(event => event.type.startsWith("session.execution.")).at(-1).type,
         "session.execution.succeeded")
-      console.log(`PASS ${outcome}: retry relayed; model, history and activity remained readable; follow-up accepted`)
+      console.log(`PASS ${outcome}: reconnected during retry; model, history and activity readable; follow-up accepted`)
     }
-    const lateEvents = []
-    const lateOff = await fixture.subscribeEvents(frame => { lateEvents.push(frame) })
-    try {
-      const { id } = await fixture.client.session.create({ location, model })
-      await get(`${proxy}/session/${id}/prompt`, post({ text: "Healthy after reconnect" }))
-      await wait(() => lateEvents.some(f =>
-        f.event?.type === "session.execution.succeeded" && f.event?.data?.sessionID === id), "new subscriber")
-      assert.ok(lateEvents.every(f => f.event?.type !== "session.retry.scheduled"), "no replay on resubscribe")
-    } finally { await lateOff() }
-  } finally { await off() }
+  } finally {
+    for (const gate of retryReads.values()) gate.resolve()
+    await off()
+  }
 })

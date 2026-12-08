@@ -422,6 +422,16 @@ fn active_streaming_session_preserves_retrying_and_wake_lock_ignores_external_in
         ),
         "observe_bound_tab must preserve active session Retrying status across polls: {status:?}"
     );
+    rt.update(|s, _| {
+        s.phase = crate::Phase::StreamDisconnected { running: true };
+        s.stream_offline = true;
+        s.agent.as_mut().unwrap().online = false;
+    });
+    rt.frame(11.0);
+    assert!(matches!(
+        crate::workspace::session_badge_state(&rt.state, "ses_root"),
+        Some(SessionRowStatus::Retrying { attempt: 2, .. })
+    ));
 }
 
 #[test]

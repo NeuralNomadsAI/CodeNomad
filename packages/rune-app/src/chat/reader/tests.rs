@@ -377,11 +377,23 @@ fn streaming_step_started_ahead_of_reader_sync_never_wedges_composer() {
 #[test]
 fn connected_live_session_recovers_before_the_transcript_refresh() {
     let mut state = init();
-    let (mut reader, _lane) = Reader::open();
+    state.show_chat();
+    let (mut reader, lane) = Reader::open();
     reader.install(false);
     state.reader = Some(reader);
     state.phase = Phase::Ready;
-    state.draft = rune::edit::TextEdit::new("Follow-up");
+    let user_row = |id| {
+        crate::history::decode_message(&serde_json::json!({
+            "id": id, "type": "user", "text": "Previous turn",
+        }))
+        .unwrap()
+        .into()
+    };
+    state.messages = vec![user_row("cached")];
+    let mut backend = crate::backend::Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
+    backend.workspace = "workspace".into();
+    backend.session = "session".into();
+    state.composer.picker.bind(backend);
     let (commands, _input) = bounded(1);
     state.commands = Some(commands);
     let (out, incoming) = bounded(4);
@@ -390,6 +402,8 @@ fn connected_live_session_recovers_before_the_transcript_refresh() {
     agent.online = true;
     agent.known = true;
     state.agent = Some(agent);
+    state.draft = rune::edit::TextEdit::new("/undo");
+    assert!(crate::composer::can_send(&state));
 
     out.try_send(Event::ConnectionLost).unwrap();
     assert!(poll_chat(&mut state, 8));
@@ -400,7 +414,64 @@ fn connected_live_session_recovers_before_the_transcript_refresh() {
     assert!(poll_chat(&mut state, 8));
     assert!(state.phase == Phase::Ready);
     assert!(!state.stream_offline);
+    assert!(
+        !crate::composer::can_send(&state),
+        "/undo needs a fresh tail"
+    );
+    state.draft = rune::edit::TextEdit::new("Follow-up");
     assert!(crate::composer::can_send(&state));
+
+    lane.events
+        .try_send((
+            0,
+            0,
+            Event::ReaderSync {
+                page: crate::history::Page {
+                    rows: vec![user_row("cached"), user_row("newer")],
+                    older: None,
+                    newer: None,
+                    running: false,
+                    user_file_references: false,
+                },
+                version: 1,
+            },
+        ))
+        .unwrap();
+    assert!(poll_chat(&mut state, 8));
+    assert_eq!(state.messages.last().unwrap().id, "newer");
+    state.draft = rune::edit::TextEdit::new("/undo");
+    assert!(crate::composer::can_send(&state));
+}
+
+#[test]
+fn failed_reconnect_refresh_uses_the_healthy_agent_idle_read() {
+    let mut state = init();
+    let (mut reader, lane) = Reader::open();
+    reader.install(false);
+    state.reader = Some(reader);
+    state.phase = Phase::Streaming;
+    let (out, incoming) = bounded(4);
+    state.incoming = Some(incoming);
+    let mut agent = crate::agent::Ui::new(crate::agent::Handle::test_for_session("session"));
+    agent.fixture_ready();
+    agent.running = true;
+    state.agent = Some(agent);
+
+    out.try_send(Event::ConnectionLost).unwrap();
+    out.try_send(Event::UpstreamReady).unwrap();
+    out.try_send(Event::AgentHint(true)).unwrap();
+    assert!(poll_chat(&mut state, 8));
+    assert!(state.phase == Phase::Streaming);
+
+    // The session point read settles before the history lane reports its failure.
+    state.agent.as_mut().unwrap().running = false;
+    lane.events.try_send((0, 0, Event::Failed)).unwrap();
+    assert!(poll_chat(&mut state, 8));
+    assert!(state.phase == Phase::Ready);
+    assert!(state.history_error);
+    assert!(!crate::chat::message_actions::has_authoritative_history(
+        &state
+    ));
 }
 
 #[test]
