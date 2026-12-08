@@ -115,13 +115,40 @@ pub struct SessionMeta {
     pub updated: u64,
 }
 
-pub(super) type ChildSessionMap =
-    std::collections::HashMap<String, std::collections::HashMap<String, Vec<ChildSession>>>;
-pub(super) type SessionMetaMap = std::collections::HashMap<(String, String), SessionMeta>;
+#[derive(Default)]
+pub(super) struct ProjectChildren {
+    by_parent: HashMap<String, Vec<ChildSession>>,
+    parent_of: HashMap<String, String>,
+}
+
+impl ProjectChildren {
+    fn len(&self) -> usize {
+        self.parent_of.len()
+    }
+
+    fn is_empty(&self) -> bool {
+        self.by_parent.is_empty()
+    }
+}
+
+pub(super) type ChildSessionMap = HashMap<String, ProjectChildren>;
+
+#[derive(Default)]
+pub(super) struct InterruptedSessions {
+    by_project: HashMap<String, HashMap<String, u64>>,
+    total: usize,
+}
+
+#[derive(Default)]
+pub(super) struct SessionMetaStore {
+    by_project: HashMap<String, HashMap<String, SessionMeta>>,
+    total: usize,
+}
 
 #[derive(Default)]
 pub(super) struct ArchivedSessions {
-    flags: HashSet<(String, String)>,
+    by_project: HashMap<String, HashSet<String>>,
+    total_flags: usize,
     version: u64,
     readers: BTreeSet<u64>,
     // Keep an observation only while an older read could overwrite it.
@@ -136,19 +163,39 @@ impl ArchivedSessions {
 
     fn update(&mut self, version: u64, project_id: &str, session_id: String, archived: bool) {
         const MAX_ARCHIVED_FLAGS: usize = 65_536;
-        let key = (project_id.to_owned(), session_id);
-        if self.observed.get(&key).is_some_and(|&seen| seen > version) {
+        if !self.observed.is_empty()
+            && self
+                .observed
+                .get(&(project_id.to_owned(), session_id.clone()))
+                .is_some_and(|&seen| seen > version)
+        {
             return;
         }
         if self.readers.first().is_some_and(|&oldest| oldest < version) {
-            self.observed.insert(key.clone(), version);
+            self.observed
+                .insert((project_id.to_owned(), session_id.clone()), version);
         }
         if archived {
-            if self.flags.len() < MAX_ARCHIVED_FLAGS {
-                self.flags.insert(key);
+            if let Some(flags) = self.by_project.get_mut(project_id) {
+                if flags.contains(&session_id) || self.total_flags >= MAX_ARCHIVED_FLAGS {
+                    return;
+                }
+                if flags.insert(session_id) {
+                    self.total_flags += 1;
+                }
+            } else if self.total_flags < MAX_ARCHIVED_FLAGS {
+                let mut flags = HashSet::new();
+                flags.insert(session_id);
+                self.by_project.insert(project_id.to_owned(), flags);
+                self.total_flags += 1;
             }
-        } else {
-            self.flags.remove(&key);
+        } else if let Some(flags) = self.by_project.get_mut(project_id)
+            && flags.remove(&session_id)
+        {
+            self.total_flags = self.total_flags.saturating_sub(1);
+            if flags.is_empty() {
+                self.by_project.remove(project_id);
+            }
         }
     }
 }
@@ -261,8 +308,9 @@ impl Http {
             .archived_sessions
             .lock()
             .unwrap()
-            .flags
-            .contains(&(project_id.to_owned(), session_id.to_owned()))
+            .by_project
+            .get(project_id)
+            .is_some_and(|flags| flags.contains(session_id))
     }
 
     pub fn set_session_archived_flag(&self, project_id: &str, session_id: &str, archived: bool) {
@@ -278,8 +326,16 @@ impl Http {
         self.6.archived_sessions_version.load(Ordering::Relaxed)
     }
 
+    pub fn interrupted_sessions_version(&self) -> u64 {
+        self.6.interrupted_sessions_version.load(Ordering::Relaxed)
+    }
+
     pub fn session_children_version(&self) -> u64 {
         self.6.session_children_version.load(Ordering::Relaxed)
+    }
+
+    pub fn session_meta_version(&self) -> u64 {
+        self.6.session_meta_version.load(Ordering::Relaxed)
     }
 
     /// Snapshot the archived-session set and parent->children map for `project_id` in one lock per
@@ -288,22 +344,47 @@ impl Http {
         &self,
         project_id: &str,
     ) -> (HashSet<String>, HashMap<String, Vec<ChildSession>>) {
-        let archived: HashSet<String> = {
-            let set = self.6.archived_sessions.lock().unwrap();
-            set.flags
-                .iter()
-                .filter_map(|(pid, sid)| (pid == project_id).then(|| sid.clone()))
-                .collect()
-        };
+        let archived = self
+            .6
+            .archived_sessions
+            .lock()
+            .unwrap()
+            .by_project
+            .get(project_id)
+            .cloned()
+            .unwrap_or_default();
         let children = self
             .6
             .session_children
             .lock()
             .unwrap()
             .get(project_id)
-            .cloned()
+            .map(|project| project.by_parent.clone())
             .unwrap_or_default();
         (archived, children)
+    }
+
+    /// Snapshot archived flags, parent->children edges, and session metadata for `project_id`
+    /// in one lock per table for sidebar search/filter projection.
+    pub fn project_session_filter_snapshot(
+        &self,
+        project_id: &str,
+    ) -> (
+        HashSet<String>,
+        HashMap<String, Vec<ChildSession>>,
+        HashMap<String, SessionMeta>,
+    ) {
+        let (archived, children) = self.project_session_tree_snapshot(project_id);
+        let meta = self
+            .6
+            .session_meta
+            .lock()
+            .unwrap()
+            .by_project
+            .get(project_id)
+            .cloned()
+            .unwrap_or_default();
+        (archived, children, meta)
     }
 
     pub fn remove_session_archived_flag(&self, project_id: &str, session_id: &str) {
@@ -319,17 +400,53 @@ impl Http {
         entries: impl IntoIterator<Item = (String, Option<u64>)>,
     ) {
         const MAX_INTERRUPTED: usize = 65_536;
-        let mut map = self.6.interrupted_sessions.lock().unwrap();
+        let mut store_guard = self.6.interrupted_sessions.lock().unwrap();
+        let store = &mut *store_guard;
+        let mut changed = false;
         for (session_id, boundary) in entries {
-            let key = (project_id.to_owned(), session_id);
             if let Some(idle_boundary) = boundary {
-                if map.len() < MAX_INTERRUPTED || map.contains_key(&key) {
-                    map.insert(key, idle_boundary);
+                let exists = store
+                    .by_project
+                    .get(project_id)
+                    .is_some_and(|map| map.contains_key(&session_id));
+                if exists || store.total < MAX_INTERRUPTED {
+                    let prev = store
+                        .by_project
+                        .entry(project_id.to_owned())
+                        .or_default()
+                        .insert(session_id, idle_boundary);
+                    if prev.is_none() {
+                        store.total += 1;
+                    }
+                    if prev != Some(idle_boundary) {
+                        changed = true;
+                    }
                 }
-            } else {
-                map.remove(&key);
+            } else if let Some(map) = store.by_project.get_mut(project_id)
+                && map.remove(&session_id).is_some()
+            {
+                store.total = store.total.saturating_sub(1);
+                if map.is_empty() {
+                    store.by_project.remove(project_id);
+                }
+                changed = true;
             }
         }
+        if changed {
+            self.6
+                .interrupted_sessions_version
+                .fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    pub fn has_interrupted_sessions(&self, project_id: &str) -> bool {
+        self.6
+            .interrupted_sessions
+            .lock()
+            .unwrap()
+            .by_project
+            .get(project_id)
+            .is_some_and(|map| !map.is_empty())
     }
 
     pub fn session_interrupted_boundary(&self, project_id: &str, session_id: &str) -> Option<u64> {
@@ -337,7 +454,9 @@ impl Http {
             .interrupted_sessions
             .lock()
             .unwrap()
-            .get(&(project_id.to_owned(), session_id.to_owned()))
+            .by_project
+            .get(project_id)
+            .and_then(|map| map.get(session_id))
             .copied()
     }
 
@@ -347,16 +466,7 @@ impl Http {
         session_id: &str,
         boundary: Option<u64>,
     ) {
-        const MAX_INTERRUPTED: usize = 65_536;
-        let mut map = self.6.interrupted_sessions.lock().unwrap();
-        let key = (project_id.to_owned(), session_id.to_owned());
-        if let Some(idle_boundary) = boundary {
-            if map.len() < MAX_INTERRUPTED || map.contains_key(&key) {
-                map.insert(key, idle_boundary);
-            }
-        } else {
-            map.remove(&key);
-        }
+        self.record_interrupted_outcomes(project_id, [(session_id.to_owned(), boundary)]);
     }
 
     /// Record child sessions (`parentID != null`) observed while decoding session pages.
@@ -366,24 +476,35 @@ impl Http {
         children: impl IntoIterator<Item = ChildSession>,
     ) {
         let mut all = self.6.session_children.lock().unwrap();
-        let mut total: usize = all
-            .values()
-            .flat_map(|by_parent| by_parent.values())
-            .map(Vec::len)
-            .sum();
-        let by_parent = all.entry(project_id.to_owned()).or_default();
+        let mut total: usize = all.values().map(ProjectChildren::len).sum();
+        let project = all.entry(project_id.to_owned()).or_default();
         let mut touched = std::collections::HashSet::new();
         for child in children {
             let parent_id = child.parent_id.clone();
-            let siblings = by_parent.entry(parent_id.clone()).or_default();
+            if let Some(old_parent) = project.parent_of.get(&child.id).cloned()
+                && old_parent != parent_id
+            {
+                if let Some(old_siblings) = project.by_parent.get_mut(&old_parent) {
+                    old_siblings.retain(|row| row.id != child.id);
+                    if old_siblings.is_empty() {
+                        project.by_parent.remove(&old_parent);
+                    }
+                }
+                project.parent_of.remove(&child.id);
+                total = total.saturating_sub(1);
+                touched.insert(old_parent);
+            }
+            let siblings = project.by_parent.entry(parent_id.clone()).or_default();
             if let Some(existing) = siblings.iter_mut().find(|row| row.id == child.id) {
                 existing.title = child.title;
                 existing.updated = existing.updated.max(child.updated);
+                project.parent_of.insert(existing.id.clone(), parent_id.clone());
                 touched.insert(parent_id);
             } else {
                 if total >= MAX_CHILD_SESSIONS {
                     continue;
                 }
+                project.parent_of.insert(child.id.clone(), parent_id.clone());
                 siblings.push(child);
                 total += 1;
                 touched.insert(parent_id);
@@ -391,11 +512,14 @@ impl Http {
         }
         let changed = !touched.is_empty();
         for parent_id in touched {
-            if let Some(siblings) = by_parent.get_mut(&parent_id) {
+            if let Some(siblings) = project.by_parent.get_mut(&parent_id) {
                 siblings.sort_by(|a, b| b.updated.cmp(&a.updated).then_with(|| b.id.cmp(&a.id)));
             }
         }
-        by_parent.retain(|_, siblings| !siblings.is_empty());
+        project.by_parent.retain(|_, siblings| !siblings.is_empty());
+        if project.is_empty() {
+            all.remove(project_id);
+        }
         if changed {
             self.6
                 .session_children_version
@@ -413,29 +537,42 @@ impl Http {
         let other_total: usize = all
             .iter()
             .filter(|(pid, _)| pid.as_str() != project_id)
-            .flat_map(|(_, by_parent)| by_parent.values())
-            .map(Vec::len)
+            .map(|(_, project)| project.len())
             .sum();
         let mut total = other_total;
-        let mut next: std::collections::HashMap<String, Vec<ChildSession>> =
-            std::collections::HashMap::new();
+        let mut next = ProjectChildren::default();
         for child in children {
-            let siblings = next.entry(child.parent_id.clone()).or_default();
+            let parent_id = child.parent_id.clone();
+            if let Some(old_parent) = next.parent_of.get(&child.id).cloned()
+                && old_parent != parent_id
+            {
+                if let Some(old_siblings) = next.by_parent.get_mut(&old_parent) {
+                    old_siblings.retain(|row| row.id != child.id);
+                    if old_siblings.is_empty() {
+                        next.by_parent.remove(&old_parent);
+                    }
+                }
+                next.parent_of.remove(&child.id);
+                total = total.saturating_sub(1);
+            }
+            let siblings = next.by_parent.entry(parent_id.clone()).or_default();
             if let Some(existing) = siblings.iter_mut().find(|row| row.id == child.id) {
                 existing.title = child.title;
                 existing.updated = existing.updated.max(child.updated);
+                next.parent_of.insert(existing.id.clone(), parent_id);
             } else {
                 if total >= MAX_CHILD_SESSIONS {
                     continue;
                 }
+                next.parent_of.insert(child.id.clone(), parent_id);
                 siblings.push(child);
                 total += 1;
             }
         }
-        for siblings in next.values_mut() {
+        for siblings in next.by_parent.values_mut() {
             siblings.sort_by(|a, b| b.updated.cmp(&a.updated).then_with(|| b.id.cmp(&a.id)));
         }
-        next.retain(|_, siblings| !siblings.is_empty());
+        next.by_parent.retain(|_, siblings| !siblings.is_empty());
         if next.is_empty() {
             all.remove(project_id);
         } else {
@@ -452,14 +589,8 @@ impl Http {
             .lock()
             .unwrap()
             .get(project_id)
-            .and_then(|by_parent| {
-                by_parent.iter().find_map(|(parent_id, siblings)| {
-                    siblings
-                        .iter()
-                        .any(|row| row.id == session_id)
-                        .then(|| parent_id.clone())
-                })
-            })
+            .and_then(|project| project.parent_of.get(session_id))
+            .cloned()
     }
 
     pub fn session_children(&self, project_id: &str, parent_id: &str) -> Vec<ChildSession> {
@@ -468,7 +599,7 @@ impl Http {
             .lock()
             .unwrap()
             .get(project_id)
-            .and_then(|by_parent| by_parent.get(parent_id))
+            .and_then(|project| project.by_parent.get(parent_id))
             .cloned()
             .unwrap_or_default()
     }
@@ -479,7 +610,7 @@ impl Http {
             .lock()
             .unwrap()
             .get(project_id)
-            .and_then(|by_parent| by_parent.get(parent_id))
+            .and_then(|project| project.by_parent.get(parent_id))
             .is_some_and(|rows| !rows.is_empty())
     }
 
@@ -489,13 +620,14 @@ impl Http {
             .lock()
             .unwrap()
             .get(project_id)
-            .and_then(|by_parent| {
-                by_parent.values().find_map(|siblings| {
-                    siblings
-                        .iter()
-                        .find(|row| row.id == session_id)
-                        .map(|row| row.title.clone())
-                })
+            .and_then(|project| {
+                let parent_id = project.parent_of.get(session_id)?;
+                project
+                    .by_parent
+                    .get(parent_id)?
+                    .iter()
+                    .find(|row| row.id == session_id)
+                    .map(|row| row.title.clone())
             })
     }
 
@@ -505,23 +637,22 @@ impl Http {
             .lock()
             .unwrap()
             .get(project_id)
-            .is_some_and(|by_parent| {
-                by_parent.contains_key(session_id)
-                    || by_parent
-                        .values()
-                        .any(|siblings| siblings.iter().any(|row| row.id == session_id))
+            .is_some_and(|project| {
+                project.by_parent.contains_key(session_id)
+                    || project.parent_of.contains_key(session_id)
             })
     }
 
     pub fn rename_session_node(&self, project_id: &str, session_id: &str, title: &str) {
         let mut changed = false;
-        if let Some(by_parent) = self.6.session_children.lock().unwrap().get_mut(project_id) {
-            for siblings in by_parent.values_mut() {
-                for row in siblings.iter_mut() {
-                    if row.id == session_id {
-                        row.title = title.to_owned();
-                        changed = true;
-                    }
+        if let Some(project) = self.6.session_children.lock().unwrap().get_mut(project_id)
+            && let Some(parent_id) = project.parent_of.get(session_id).cloned()
+            && let Some(siblings) = project.by_parent.get_mut(&parent_id)
+        {
+            for row in siblings.iter_mut() {
+                if row.id == session_id {
+                    row.title = title.to_owned();
+                    changed = true;
                 }
             }
         }
@@ -534,34 +665,79 @@ impl Http {
 
     pub fn remove_session_node(&self, project_id: &str, session_id: &str) {
         let mut removed = std::collections::HashSet::from([session_id.to_owned()]);
-        if let Some(by_parent) = self.6.session_children.lock().unwrap().get_mut(project_id) {
-            let mut queue = std::collections::VecDeque::from([session_id.to_owned()]);
-            let mut visited = std::collections::HashSet::new();
-            while let Some(id) = queue.pop_front() {
-                if !visited.insert(id.clone()) {
-                    continue;
-                }
-                if let Some(children) = by_parent.remove(&id) {
-                    for child in children {
-                        queue.push_back(child.id);
+        {
+            let mut all = self.6.session_children.lock().unwrap();
+            if let Some(project) = all.get_mut(project_id) {
+                let mut queue = std::collections::VecDeque::from([session_id.to_owned()]);
+                let mut visited = std::collections::HashSet::new();
+                while let Some(id) = queue.pop_front() {
+                    if !visited.insert(id.clone()) {
+                        continue;
+                    }
+                    if let Some(children) = project.by_parent.remove(&id) {
+                        for child in children {
+                            queue.push_back(child.id);
+                        }
                     }
                 }
+                for id in &visited {
+                    if let Some(parent_id) = project.parent_of.remove(id)
+                        && let Some(siblings) = project.by_parent.get_mut(&parent_id)
+                    {
+                        siblings.retain(|row| row.id != *id);
+                        if siblings.is_empty() {
+                            project.by_parent.remove(&parent_id);
+                        }
+                    }
+                }
+                if project.is_empty() {
+                    all.remove(project_id);
+                }
+                removed.extend(visited);
+                self.6
+                    .session_children_version
+                    .fetch_add(1, Ordering::Relaxed);
             }
-            for siblings in by_parent.values_mut() {
-                siblings.retain(|row| !visited.contains(&row.id));
-            }
-            by_parent.retain(|_, siblings| !siblings.is_empty());
-            removed.extend(visited);
-            self.6
-                .session_children_version
-                .fetch_add(1, Ordering::Relaxed);
         }
-        let mut meta = self.6.session_meta.lock().unwrap();
-        let mut interrupted = self.6.interrupted_sessions.lock().unwrap();
-        for id in removed {
-            let key = (project_id.to_owned(), id);
-            meta.remove(&key);
-            interrupted.remove(&key);
+        let mut meta_changed = false;
+        {
+            let mut meta_guard = self.6.session_meta.lock().unwrap();
+            let meta = &mut *meta_guard;
+            if let Some(project_meta) = meta.by_project.get_mut(project_id) {
+                for id in &removed {
+                    if project_meta.remove(id).is_some() {
+                        meta.total = meta.total.saturating_sub(1);
+                        meta_changed = true;
+                    }
+                }
+                if project_meta.is_empty() {
+                    meta.by_project.remove(project_id);
+                }
+            }
+        }
+        if meta_changed {
+            self.6.session_meta_version.fetch_add(1, Ordering::Relaxed);
+        }
+        let mut interrupted_changed = false;
+        {
+            let mut interrupted_guard = self.6.interrupted_sessions.lock().unwrap();
+            let interrupted = &mut *interrupted_guard;
+            if let Some(project_interrupted) = interrupted.by_project.get_mut(project_id) {
+                for id in &removed {
+                    if project_interrupted.remove(id).is_some() {
+                        interrupted.total = interrupted.total.saturating_sub(1);
+                        interrupted_changed = true;
+                    }
+                }
+                if project_interrupted.is_empty() {
+                    interrupted.by_project.remove(project_id);
+                }
+            }
+        }
+        if interrupted_changed {
+            self.6
+                .interrupted_sessions_version
+                .fetch_add(1, Ordering::Relaxed);
         }
     }
 
@@ -572,19 +748,40 @@ impl Http {
         entries: impl IntoIterator<Item = (String, String, u64)>,
     ) {
         const MAX_SESSION_META: usize = 65_536;
-        let mut map = self.6.session_meta.lock().unwrap();
+        let mut store = self.6.session_meta.lock().unwrap();
+        let mut changed = false;
         for (session_id, directory, updated) in entries {
-            let key = (project_id.to_owned(), session_id);
-            if let Some(existing) = map.get_mut(&key) {
-                if !directory.is_empty() {
-                    existing.directory = directory;
+            let exists = store
+                .by_project
+                .get(project_id)
+                .is_some_and(|map| map.contains_key(&session_id));
+            if exists {
+                if let Some(existing) = store
+                    .by_project
+                    .get_mut(project_id)
+                    .and_then(|map| map.get_mut(&session_id))
+                {
+                    if !directory.is_empty() && existing.directory != directory {
+                        existing.directory = directory;
+                        changed = true;
+                    }
+                    if updated > existing.updated {
+                        existing.updated = updated;
+                        changed = true;
+                    }
                 }
-                if updated > 0 {
-                    existing.updated = existing.updated.max(updated);
-                }
-            } else if map.len() < MAX_SESSION_META {
-                map.insert(key, SessionMeta { directory, updated });
+            } else if store.total < MAX_SESSION_META {
+                store
+                    .by_project
+                    .entry(project_id.to_owned())
+                    .or_default()
+                    .insert(session_id, SessionMeta { directory, updated });
+                store.total += 1;
+                changed = true;
             }
+        }
+        if changed {
+            self.6.session_meta_version.fetch_add(1, Ordering::Relaxed);
         }
     }
 
@@ -593,7 +790,9 @@ impl Http {
             .session_meta
             .lock()
             .unwrap()
-            .get(&(project_id.to_owned(), session_id.to_owned()))
+            .by_project
+            .get(project_id)
+            .and_then(|map| map.get(session_id))
             .filter(|m| !m.directory.is_empty())
             .map(|m| m.directory.clone())
     }
@@ -603,7 +802,9 @@ impl Http {
             .session_meta
             .lock()
             .unwrap()
-            .get(&(project_id.to_owned(), session_id.to_owned()))
+            .by_project
+            .get(project_id)
+            .and_then(|map| map.get(session_id))
             .map_or(0, |m| m.updated)
     }
 
@@ -613,25 +814,31 @@ impl Http {
     pub fn session_activity_map(&self, project_id: &str) -> std::collections::HashMap<String, u64> {
         let mut activity: std::collections::HashMap<String, u64> = {
             let meta = self.6.session_meta.lock().unwrap();
-            meta.iter()
-                .filter_map(|((pid, sid), m)| {
-                    (pid == project_id && m.updated > 0).then(|| (sid.clone(), m.updated))
+            meta.by_project
+                .get(project_id)
+                .map(|map| {
+                    map.iter()
+                        .filter_map(|(sid, m)| (m.updated > 0).then(|| (sid.clone(), m.updated)))
+                        .collect()
                 })
-                .collect()
+                .unwrap_or_default()
         };
-        let archived: std::collections::HashSet<String> = {
-            let set = self.6.archived_sessions.lock().unwrap();
-            set.flags
-                .iter()
-                .filter_map(|(pid, sid)| (pid == project_id).then(|| sid.clone()))
-                .collect()
-        };
+        let archived: std::collections::HashSet<String> = self
+            .6
+            .archived_sessions
+            .lock()
+            .unwrap()
+            .by_project
+            .get(project_id)
+            .cloned()
+            .unwrap_or_default();
         let parent_of: std::collections::HashMap<String, (String, u64)> = {
             let all = self.6.session_children.lock().unwrap();
-            let Some(by_parent) = all.get(project_id) else {
+            let Some(project) = all.get(project_id) else {
                 return activity;
             };
-            by_parent
+            project
+                .by_parent
                 .iter()
                 .flat_map(|(parent_id, siblings)| {
                     siblings

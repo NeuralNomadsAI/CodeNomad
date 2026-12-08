@@ -33,6 +33,9 @@ impl Tracker {
                 }
             }
         }
+        if cleared {
+            self.bump_status_version();
+        }
         cleared
     }
 
@@ -113,25 +116,16 @@ impl Tracker {
 
     fn descendant_ids(&self, root_id: &str) -> Vec<String> {
         let mut out = Vec::new();
-        for (id, marker) in &self.sessions {
-            if id == root_id || !marker.parent_known || marker.parent_id.is_none() {
-                continue;
-            }
-            let mut cursor = marker.parent_id.as_deref();
-            let mut visited = HashSet::new();
-            visited.insert(id.as_str());
-            while let Some(parent) = cursor {
-                if parent == root_id {
-                    out.push(id.clone());
-                    break;
+        let mut visited = HashSet::from([root_id]);
+        let mut queue = std::collections::VecDeque::from([root_id]);
+        while let Some(parent) = queue.pop_front() {
+            if let Some(children) = self.children_by_parent.get(parent) {
+                for child in children {
+                    if visited.insert(child.as_str()) {
+                        out.push(child.clone());
+                        queue.push_back(child.as_str());
+                    }
                 }
-                if !visited.insert(parent) {
-                    break;
-                }
-                cursor = self
-                    .sessions
-                    .get(parent)
-                    .and_then(|next| next.parent_id.as_deref());
             }
         }
         out
@@ -332,6 +326,7 @@ impl Tracker {
         for id in requeue {
             self.queue_parent_lookup(&id);
         }
+        self.bump_status_version();
     }
 
     pub(in crate::workspace::state) fn apply_active_snapshot(
@@ -406,6 +401,9 @@ impl Tracker {
             if !entry.parent_known {
                 self.queue_parent_lookup(id);
             }
+        }
+        if changed {
+            self.bump_status_version();
         }
         changed
     }

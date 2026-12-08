@@ -156,7 +156,6 @@ pub fn view(
         None
     };
     let (rows, hidden_match_count) = visible_rows_with_options(s, l, &worktree_options);
-    let rows = Rc::new(rows);
     let count = rows.len();
     let render_locale = locale();
     let search = l.show_search.then(|| {
@@ -184,6 +183,7 @@ pub fn view(
     // Resolve localized labels before entering `session_rows`: its deferred row builder runs
     // during layout after `strings::with_locale` restores the thread-local locale.
     let labels = Rc::new(RowLabels::resolve());
+    let any_clearable = workspace::active_has_clearable_badges(s);
     let items = session_list_items(
         rows.clone(),
         labels.clone(),
@@ -195,6 +195,7 @@ pub fn view(
         disabled,
         navigation_blocked,
         menu_viewport,
+        any_clearable,
     );
     let mut items = col().full_width().child(items);
     let filter_empty_state = searching

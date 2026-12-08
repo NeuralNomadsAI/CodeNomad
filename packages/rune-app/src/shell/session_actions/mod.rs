@@ -161,6 +161,7 @@ struct DeleteDialog {
 pub(crate) struct Host {
     scope_key: Option<(String, String, u64)>,
     favorites: HashSet<String>,
+    favorites_version: u64,
     favorites_ready: bool,
     favorites_attempted: bool,
     favorites_source: Option<String>,
@@ -187,14 +188,18 @@ pub(crate) struct Host {
     delete_confirm: Option<Box<DeleteDialog>>,
     focused_row: Option<String>,
     expanded: HashSet<String>,
+    expanded_version: u64,
     /// Each other project's expanded rows and the active session it last opened the path of,
     /// kept while another project's list shows.
     expanded_by_project: HashMap<(String, String), (HashSet<String>, Option<String>)>,
     filters: FilterBarState,
     collation: std::cell::OnceCell<Option<crate::platform::collation::Collation>>,
+    pub(in crate::shell) projection_cache:
+        std::cell::RefCell<Option<crate::shell::sidebar::ProjectionCache>>,
     selected_sessions: HashSet<String>,
     pub(super) selection_sweep: rune_theme_codenomad::toggle_sweep::Sweep<Vec<String>>,
     last_active_session: Option<String>,
+    last_expand_attempt: Option<(String, u64, usize, u64)>,
     auto_page: Option<AutoPageFlight>,
     auto_page_epoch: u64,
     auto_page_seen_cursors: HashSet<u64>,
@@ -224,6 +229,7 @@ impl Host {
             .unwrap_or_default();
         self.scope_key = next;
         self.favorites.clear();
+        self.favorites_version = self.favorites_version.wrapping_add(1);
         self.favorites_ready = false;
         self.favorites_attempted = false;
         self.favorites_source = None;
@@ -239,10 +245,13 @@ impl Host {
         self.rename = None;
         self.delete_confirm = None;
         self.expanded = restored;
+        self.expanded_version = self.expanded_version.wrapping_add(1);
         self.filters = FilterBarState::default();
+        self.projection_cache.borrow_mut().take();
         self.selected_sessions.clear();
         self.selection_sweep = Default::default();
         self.last_active_session = last_active;
+        self.last_expand_attempt = None;
         self.auto_page = None;
         self.auto_page_epoch = 0;
         self.auto_page_seen_cursors.clear();
@@ -266,8 +275,12 @@ impl Host {
         }
         self.favorites_source = Some(snap.source);
         self.favorites_revision = snap.revision;
-        let changed = self.favorites != snap.records || !self.favorites_ready;
+        let records_changed = self.favorites != snap.records;
+        let changed = records_changed || !self.favorites_ready;
         self.favorites = snap.records;
+        if records_changed {
+            self.favorites_version = self.favorites_version.wrapping_add(1);
+        }
         self.favorites_ready = true;
         changed
     }
@@ -339,12 +352,20 @@ pub(crate) fn is_favorite(s: &State, session_id: &str) -> bool {
     s.session_actions.favorites.contains(session_id)
 }
 
+pub(in crate::shell) fn favorites_version(s: &State) -> u64 {
+    s.session_actions.favorites_version
+}
+
 pub(crate) fn favorite_ids(s: &State) -> HashSet<String> {
     s.session_actions.favorites.clone()
 }
 
 pub(crate) fn is_expanded(s: &State, session_id: &str) -> bool {
     s.session_actions.expanded.contains(session_id)
+}
+
+pub(in crate::shell) fn expanded_version(s: &State) -> u64 {
+    s.session_actions.expanded_version
 }
 
 pub(crate) fn is_auto_paging(s: &State) -> bool {
@@ -367,6 +388,7 @@ pub(crate) fn measure(s: &mut State, [_, _, width, height]: [f32; 4], tx: &mut T
 #[cfg(test)]
 pub(crate) fn seed_favorites_for_test(s: &mut State, ids: &[&str]) {
     s.session_actions.favorites = ids.iter().map(|id| (*id).to_owned()).collect();
+    s.session_actions.favorites_version = s.session_actions.favorites_version.wrapping_add(1);
     s.session_actions.favorites_ready = true;
 }
 
@@ -376,6 +398,7 @@ pub(crate) fn fixture_favorites(s: &mut State, ids: &[&str]) {
         s.session_actions.scope_key = Some(scope_key(&backend, &project, generation));
     }
     s.session_actions.favorites = ids.iter().map(|id| (*id).to_owned()).collect();
+    s.session_actions.favorites_version = s.session_actions.favorites_version.wrapping_add(1);
     s.session_actions.favorites_ready = true;
     s.session_actions.favorites_attempted = true;
     s.session_actions.favorites_source = Some("fixture".into());

@@ -458,8 +458,12 @@ pub(super) fn apply_deleted_session(
     // Snapshot displayed order before mutating favorites/session state so delete fallback picks
     // the visual neighbor rather than re-sorting the deleted favorite among non-favorites.
     let visible = crate::shell::sidebar::visible_session_ids(s);
-    s.session_actions.favorites.remove(session_id);
-    s.session_actions.expanded.remove(session_id);
+    if s.session_actions.favorites.remove(session_id) {
+        s.session_actions.favorites_version = s.session_actions.favorites_version.wrapping_add(1);
+    }
+    if s.session_actions.expanded.remove(session_id) {
+        s.session_actions.expanded_version = s.session_actions.expanded_version.wrapping_add(1);
+    }
     s.session_actions.selected_sessions.remove(session_id);
     if let Some((backend, project, _)) = active_scope(s) {
         s.session_snapshots.remove_session(&project.id, session_id);

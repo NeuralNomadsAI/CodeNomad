@@ -50,6 +50,43 @@ impl Tracker {
         self.parent_version
     }
 
+    pub(in crate::workspace::state) fn status_version(&self) -> u64 {
+        self.status_version
+    }
+
+    pub(super) fn bump_status_version(&mut self) {
+        self.status_version = self.status_version.wrapping_add(1);
+    }
+
+    pub(in crate::workspace::state) fn has_any_clearable(&self) -> bool {
+        self.sessions.values().any(|marker| {
+            marker.interrupted
+                || (!marker.working && marker.retry.is_none() && marker.idle_since.is_some())
+        })
+    }
+
+    pub(in crate::workspace::state) fn collect_live_ids<'a>(
+        &'a self,
+        out: &mut std::collections::HashSet<&'a str>,
+    ) {
+        for (id, marker) in &self.sessions {
+            if marker.compacting || marker.has_live_activity() {
+                out.insert(id.as_str());
+            }
+        }
+    }
+
+    pub(in crate::workspace::state) fn collect_pending_input_ids<'a>(
+        &'a self,
+        out: &mut std::collections::HashSet<&'a str>,
+    ) {
+        for (id, marker) in &self.sessions {
+            if !marker.pending_permissions.is_empty() || !marker.pending_forms.is_empty() {
+                out.insert(id.as_str());
+            }
+        }
+    }
+
     pub(super) fn set_known_parent(&mut self, session_id: &str, parent: Option<String>) {
         let prev = self
             .sessions
@@ -168,6 +205,7 @@ impl Tracker {
         self.reconciled_own_perms_rev = 0;
         self.reconciled_own_forms_rev = 0;
         self.reconciled_external_requests_rev = 0;
+        self.bump_status_version();
     }
 
     pub(in crate::workspace::state) fn remove(&mut self, session_id: &str) {
@@ -182,6 +220,7 @@ impl Tracker {
         {
             self.parent_lookup = None;
         }
+        self.bump_status_version();
     }
 
     pub(in crate::workspace::state) fn is_working(&self, session_id: &str) -> bool {
@@ -239,6 +278,7 @@ impl Tracker {
         if !entry.parent_known {
             self.queue_parent_lookup(session_id);
         }
+        self.bump_status_version();
     }
 
     pub(in crate::workspace::state) fn observe_working(
@@ -267,6 +307,7 @@ impl Tracker {
         if !entry.parent_known {
             self.queue_parent_lookup(session_id);
         }
+        self.bump_status_version();
     }
 
     pub(in crate::workspace::state) fn observe_compacting(
@@ -295,6 +336,7 @@ impl Tracker {
         if !entry.parent_known {
             self.queue_parent_lookup(session_id);
         }
+        self.bump_status_version();
     }
 
     pub(in crate::workspace::state) fn observe_interrupted(
@@ -322,6 +364,7 @@ impl Tracker {
         if !entry.parent_known {
             self.queue_parent_lookup(session_id);
         }
+        self.bump_status_version();
     }
 
     pub(in crate::workspace::state) fn observe_retrying(
@@ -360,6 +403,7 @@ impl Tracker {
         if !entry.parent_known {
             self.queue_parent_lookup(session_id);
         }
+        self.bump_status_version();
     }
 
     pub(crate) fn observe_permission_asked(
@@ -418,6 +462,7 @@ impl Tracker {
         if !entry.parent_known {
             self.queue_parent_lookup(session_id);
         }
+        self.bump_status_version();
     }
 
     pub(in crate::workspace::state) fn observe_permission_replied(
@@ -427,8 +472,10 @@ impl Tracker {
     ) {
         self.settled_requests.record(false, request_id);
         self.request_dirs.remove(&(false, request_id.to_owned()));
-        if let Some(entry) = self.sessions.get_mut(session_id) {
-            entry.pending_permissions.remove(request_id);
+        if let Some(entry) = self.sessions.get_mut(session_id)
+            && entry.pending_permissions.remove(request_id).is_some()
+        {
+            self.bump_status_version();
         }
     }
 
@@ -457,8 +504,10 @@ impl Tracker {
     ) {
         self.settled_requests.record(true, form_id);
         self.request_dirs.remove(&(true, form_id.to_owned()));
-        if let Some(entry) = self.sessions.get_mut(session_id) {
-            entry.pending_forms.remove(form_id);
+        if let Some(entry) = self.sessions.get_mut(session_id)
+            && entry.pending_forms.remove(form_id).is_some()
+        {
+            self.bump_status_version();
         }
     }
 
@@ -499,7 +548,7 @@ impl Tracker {
         let Some(entry) = self.sessions.get_mut(session_id) else {
             return;
         };
-        entry.retry = None;
+        let had_retry = entry.retry.take().is_some();
         entry.activity_observed = obs;
         if entry.working {
             entry.working = false;
@@ -508,6 +557,9 @@ impl Tracker {
             if !entry.parent_known {
                 self.queue_parent_lookup(session_id);
             }
+            self.bump_status_version();
+        } else if had_retry {
+            self.bump_status_version();
         }
     }
 
@@ -523,6 +575,9 @@ impl Tracker {
         if !marker.working && marker.retry.is_none() && marker.idle_since.is_some() {
             marker.idle_since = None;
             changed = true;
+        }
+        if changed {
+            self.bump_status_version();
         }
         changed
     }
@@ -604,6 +659,9 @@ impl Tracker {
         }
         for id in prune {
             self.remove_session_marker(&id);
+        }
+        if changed {
+            self.bump_status_version();
         }
         (changed, earliest)
     }

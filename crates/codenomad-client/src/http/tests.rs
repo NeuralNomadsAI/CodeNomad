@@ -388,3 +388,68 @@ fn session_meta_records_directory_and_updated_and_clears_on_remove() {
     assert_eq!(http.session_updated("ws", "root"), 0);
     assert!(http.session_directory("ws", "child").is_none());
 }
+
+#[cfg(test)]
+#[test]
+fn session_parent_index_tracks_reparent_rename_remove_and_filter_snapshot() {
+    let http = Http::new().unwrap();
+    let v0 = http.session_meta_version();
+    let iv0 = http.interrupted_sessions_version();
+    http.record_session_meta(
+        "ws",
+        [
+            ("p1".to_owned(), "D:/repo".to_owned(), 10),
+            ("c1".to_owned(), "D:/repo".to_owned(), 20),
+        ],
+    );
+    assert!(http.session_meta_version() > v0);
+    http.set_session_interrupted_boundary("ws", "c1", Some(42));
+    assert!(http.interrupted_sessions_version() > iv0);
+    assert!(http.has_interrupted_sessions("ws"));
+    assert_eq!(http.session_interrupted_boundary("ws", "c1"), Some(42));
+
+    http.record_session_children(
+        "ws",
+        [ChildSession {
+            id: "c1".into(),
+            title: "Original".into(),
+            parent_id: "p1".into(),
+            updated: 20,
+        }],
+    );
+    assert_eq!(http.session_parent_id("ws", "c1").as_deref(), Some("p1"));
+    assert!(http.has_session_node("ws", "c1"));
+    assert_eq!(
+        http.session_child_title("ws", "c1").as_deref(),
+        Some("Original")
+    );
+
+    // Reparent c1 from p1 to p2 and verify both parent_of and by_parent stay in sync.
+    http.record_session_children(
+        "ws",
+        [ChildSession {
+            id: "c1".into(),
+            title: "Moved".into(),
+            parent_id: "p2".into(),
+            updated: 30,
+        }],
+    );
+    assert_eq!(http.session_parent_id("ws", "c1").as_deref(), Some("p2"));
+    assert!(http.session_children("ws", "p1").is_empty());
+    assert_eq!(http.session_children("ws", "p2").len(), 1);
+    http.rename_session_node("ws", "c1", "Renamed");
+    assert_eq!(
+        http.session_child_title("ws", "c1").as_deref(),
+        Some("Renamed")
+    );
+
+    let (archived, children, meta) = http.project_session_filter_snapshot("ws");
+    assert!(archived.is_empty());
+    assert_eq!(children.get("p2").map(Vec::len), Some(1));
+    assert_eq!(meta.get("c1").map(|m| m.updated), Some(20));
+
+    http.remove_session_node("ws", "p2");
+    assert!(http.session_parent_id("ws", "c1").is_none());
+    assert!(!http.has_session_node("ws", "c1"));
+    assert!(!http.has_interrupted_sessions("ws"));
+}

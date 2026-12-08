@@ -139,6 +139,21 @@ impl Backend {
         self.client.archived_sessions_version()
     }
 
+    /// Monotonic version bumped whenever cached interrupted-session boundaries change.
+    pub fn interrupted_sessions_version(&self) -> u64 {
+        self.client.interrupted_sessions_version()
+    }
+
+    /// Monotonic version bumped whenever cached session metadata changes.
+    pub fn session_meta_version(&self) -> u64 {
+        self.client.session_meta_version()
+    }
+
+    /// Returns true when `project` has at least one cached interrupted-session boundary.
+    pub fn has_interrupted_sessions(&self, project: &Project) -> bool {
+        self.client.has_interrupted_sessions(&project.id)
+    }
+
     /// Snapshots archived flags and child-session edges for `project` in one lock per table.
     pub fn project_session_tree_snapshot(
         &self,
@@ -148,6 +163,19 @@ impl Backend {
         std::collections::HashMap<String, Vec<crate::http::ChildSession>>,
     ) {
         self.client.project_session_tree_snapshot(&project.id)
+    }
+
+    /// Snapshots archived flags, child-session edges and session metadata for `project`
+    /// in one lock per table for sidebar search/filter projection.
+    pub fn project_session_filter_snapshot(
+        &self,
+        project: &Project,
+    ) -> (
+        std::collections::HashSet<String>,
+        std::collections::HashMap<String, Vec<crate::http::ChildSession>>,
+        std::collections::HashMap<String, crate::http::SessionMeta>,
+    ) {
+        self.client.project_session_filter_snapshot(&project.id)
     }
 
     /// Replaces the child-session map for `project` with an authoritative workspace projection.
