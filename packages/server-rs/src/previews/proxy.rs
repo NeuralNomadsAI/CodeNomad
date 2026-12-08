@@ -18,6 +18,11 @@ use tokio::time::Instant;
 use super::{Preview, rewrite, suffix};
 use crate::{Shared, error, shared::decode_component};
 
+#[cfg(test)]
+tokio::task_local! {
+    pub(super) static TEST_ROOT_CERTIFICATE: reqwest::Certificate;
+}
+
 pub(super) const SANDBOX: &str = "sandbox allow-scripts allow-forms allow-modals allow-popups allow-downloads";
 const DERIVED: &[&str] = &[
     "content-length",
@@ -287,6 +292,10 @@ pub(super) async fn client_builder(
         return client.https_only(true).use_preconfigured_tls(pin.client_config());
     }
     client = client.danger_accept_invalid_certs(skip_tls);
+    #[cfg(test)]
+    if let Ok(cert) = TEST_ROOT_CERTIFICATE.try_with(Clone::clone) {
+        client = client.add_root_certificate(cert);
+    }
     if let Some(file) = std::env::var_os("NODE_EXTRA_CA_CERTS")
         && let Ok(bytes) = tokio::fs::read(file).await
         && let Ok(certs) = reqwest::Certificate::from_pem_bundle(&bytes)

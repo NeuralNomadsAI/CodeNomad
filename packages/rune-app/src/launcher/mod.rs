@@ -407,6 +407,16 @@ impl Launcher {
             .is_some_and(|backend| backend.client.is_paired_device())
     }
     #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn paired_authentication_error(&mut self, pin_mismatch: bool) -> &'static str {
+        if pin_mismatch {
+            return "remoteBrowse.tlsPinMismatch";
+        }
+        let store_dir = self.pairing_store_dir();
+        let _ = crate::platform::paired_device::clear(store_dir.as_deref());
+        self.saved_pairing_origin = None;
+        "remoteBrowse.pairingExpired"
+    }
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn renew_managed_host(
         &self,
     ) -> Option<codenomad_client::Receiver<crate::platform::ManagedRenewal>> {

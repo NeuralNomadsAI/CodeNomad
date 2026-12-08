@@ -312,10 +312,10 @@ pub async fn open_profile(
         })
         .cloned()
         .ok_or(ServerError::Unreachable)?;
-    let tls_pin = pairing
-        .and_then(pairing::parse_pairing_link)
-        .and_then(|link| link.tls_pin)
-        .or_else(|| profile.tls_pin.clone());
+    let tls_pin = match pairing {
+        Some(entry) => pairing::parse_pairing_link(entry).and_then(|link| link.tls_pin),
+        None => profile.tls_pin.clone(),
+    };
     Ok(Backend {
         client: host.client.for_relay(base.clone(), proof, tls_pin),
         base,

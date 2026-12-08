@@ -619,7 +619,11 @@ impl Servers {
                         &backend,
                         &base_url,
                         skip_tls_verify,
-                        link_pin.as_ref().or(tls_pin.as_ref()),
+                        if pairing_entry.is_some() {
+                            link_pin.as_ref()
+                        } else {
+                            tls_pin.as_ref()
+                        },
                     )
                     .await
                     {

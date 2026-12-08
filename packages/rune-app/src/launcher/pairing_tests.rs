@@ -32,6 +32,40 @@ impl Drop for TempStoreDir {
     }
 }
 
+#[test]
+fn pin_mismatch_keeps_the_native_saved_pairing() {
+    let store = TempStoreDir::new();
+    let mut launcher = Launcher::new(std::sync::Arc::new(|| {}));
+    launcher.pairing_store_dir = Some(store.0.clone());
+    let pairing = crate::platform::paired_device::SavedPairing::new(
+        "https://lan.example".into(),
+        "saved-fixture-token".into(),
+        Some("ab".repeat(32).try_into().unwrap()),
+    )
+    .unwrap();
+    crate::platform::paired_device::save_in(&store.0, &pairing).unwrap();
+    launcher.saved_pairing_origin = Some(pairing.server_origin.clone());
+
+    assert_eq!(
+        launcher.paired_authentication_error(true),
+        "remoteBrowse.tlsPinMismatch"
+    );
+    assert_eq!(
+        crate::platform::paired_device::load_in(&store.0),
+        Some(pairing.clone())
+    );
+    assert_eq!(
+        launcher.saved_pairing_origin.as_deref(),
+        Some(pairing.server_origin.as_str())
+    );
+
+    assert_eq!(
+        launcher.paired_authentication_error(false),
+        "remoteBrowse.pairingExpired"
+    );
+    assert!(crate::platform::paired_device::load_in(&store.0).is_none());
+}
+
 #[derive(Clone, Debug)]
 struct RecordedRequest {
     method: String,

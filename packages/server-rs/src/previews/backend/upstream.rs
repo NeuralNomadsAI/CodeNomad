@@ -56,6 +56,32 @@ pub(super) async fn verified_destination(
     destination_client(app, dest, forward, decode).await
 }
 
+/// Open the pairing candidate without the saved secret or a client cached for the old TLS policy.
+pub(super) async fn pairing_destination(
+    app: &Shared,
+    dest: &Destination,
+    forward: Option<&ssh::Tunnel>,
+    expected_server: Option<&str>,
+    expected_ssh_key: Option<&str>,
+) -> Result<Client, ssh::Error> {
+    let client = if let Some(forward) = forward {
+        let client =
+            forward.attach_once(super::super::proxy::client_builder(false, true, dest.tls_pin.as_ref()).await).await?;
+        if let Some(expected) = expected_ssh_key
+            && forward.host_key().map(|key| URL_SAFE_NO_PAD.encode(key)).as_deref() != Some(expected)
+        {
+            return Err(ssh::Error::HostKey);
+        }
+        client
+    } else {
+        destination_client(app, dest, None, true).await?
+    };
+    if let Some(expected) = expected_server {
+        attest_before_credentials(&client, dest, expected).await?;
+    }
+    Ok(client)
+}
+
 fn same_forward(a: &Option<Arc<ssh::Tunnel>>, b: &Option<Arc<ssh::Tunnel>>) -> bool {
     match (a, b) {
         (Some(a), Some(b)) => Arc::ptr_eq(a, b),

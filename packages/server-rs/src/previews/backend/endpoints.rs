@@ -22,8 +22,8 @@ use super::{
     },
     deny, enabled, guard, id_ok, proof, refused, ssh,
     upstream::{
-        attest_before_credentials, auth_status, login, remote_metadata, server_id, settle_reused_connection,
-        transport_failure, verified_destination, verify_forward,
+        attest_before_credentials, auth_status, login, pairing_destination, remote_metadata, server_id,
+        settle_reused_connection, transport_failure, verified_destination, verify_forward,
     },
 };
 use crate::{Shared, auth::Principal};
@@ -462,9 +462,7 @@ pub(super) async fn connect(State(app): State<Shared>, Path(id): Path<String>, r
                 else {
                     return Some(endpoint_error(Status::CONFLICT, "pairing_expired"));
                 };
-                if pin.is_some() {
-                    candidate.tls_pin = pin;
-                }
+                candidate.tls_pin = pin;
                 (None, Some(code.to_owned()))
             }
             (Some(username), Some(password), None)
@@ -475,53 +473,38 @@ pub(super) async fn connect(State(app): State<Shared>, Path(id): Path<String>, r
             (None, None, None) => (None, None),
             _ => return Some(endpoint_error(Status::BAD_REQUEST, "invalid")),
         };
-        if body.expected_server_id.as_ref().is_some_and(|requested| {
-            saved.server_id.as_ref().is_some_and(|saved| requested != saved) || saved.unbound_ssh(&dest)
-        }) {
+        let original = &dest;
+        let dest = candidate;
+        let policy_changed = dest.tls_pin != original.tls_pin;
+        let pairing_requested = pairing.is_some();
+        let origin = &dest.origin;
+        let known = app.previews.owners.generations.lock().unwrap().get(&id).cloned();
+        let target_identity = saved
+            .server_id
+            .clone()
+            .or_else(|| {
+                known
+                    .as_ref()
+                    .filter(|known| pairing_requested && known.destination() == *original)
+                    .map(|known| known.server.clone())
+            })
+            .or_else(|| body.expected_server_id.clone());
+        if body
+            .expected_server_id
+            .as_ref()
+            .is_some_and(|requested| Some(requested) != target_identity.as_ref() || saved.unbound_ssh(original))
+        {
             return Some(ssh_failure(ssh::Error::Identity));
         }
-        if login_input.is_none() && pairing.is_none() && saved.unbound_ssh(&dest) {
+        let restore_password = login_input.is_none() && !pairing_requested;
+        if restore_password && saved.unbound_ssh(original) {
             return Some(ssh_failure(ssh::Error::Credentials));
         }
-        let forward = match app.previews.owners.forward(&id, &dest) {
+        let forward = match app.previews.owners.forward(&id, original) {
             Ok(forward) => forward,
             Err(error) => return Some(ssh_failure(error)),
         };
         let mut trial = app.previews.owners.trial(&id, &forward);
-        let original = &dest;
-        let dest = candidate;
-        let repin = dest.tls_pin != original.tls_pin;
-        let origin = &dest.origin;
-        let target_identity = saved.server_id.clone().or_else(|| body.expected_server_id.clone());
-        let mut legacy_session_valid = false;
-        let client = match if repin
-            && target_identity.is_none()
-            && let Some(forward) = forward.as_deref()
-        {
-            forward.attach_once(super::super::proxy::client_builder(false, true, dest.tls_pin.as_ref()).await).await
-        } else {
-            verified_destination(&app, &dest, forward.as_deref(), target_identity.as_deref(), &saved, true).await
-        } {
-            Ok(client) => {
-                legacy_session_valid =
-                    saved.legacy_identity && saved.server_id.is_some() && saved.ssh_key.is_some() && forward.is_some();
-                client
-            }
-            Err(ssh::Error::Credentials)
-                if saved.legacy_identity && (login_input.is_some() || pairing.is_some()) && forward.is_some() =>
-            {
-                let forward = forward.as_deref()?;
-                match forward
-                    .attach_once(super::super::proxy::client_builder(dest.skip, true, dest.tls_pin.as_ref()).await)
-                    .await
-                {
-                    Ok(client) => client,
-                    Err(error) => return Some(ssh_failure(error)),
-                }
-            }
-            Err(error) if forward.is_some() || repin => return Some(ssh_failure(error)),
-            Err(_) => return Some(endpoint_error(Status::BAD_GATEWAY, "unreachable")),
-        };
         let current = || {
             !admitted.is_cancelled()
                 && saved_origin(&app, &id).as_ref() == Some(original)
@@ -533,54 +516,72 @@ pub(super) async fn connect(State(app): State<Shared>, Path(id): Path<String>, r
         if !current() {
             return None;
         }
-        let known_recovery = match if repin { Ok(()) } else { verify_forward(&app, &id, &dest, &saved, &forward).await }
-        {
-            Ok(()) => false,
-            Err(ssh::Error::Credentials) if login_input.is_some() || pairing.is_some() => true,
-            Err(error) => return Some(ssh_failure(error)),
-        };
-        if !current() {
-            return None;
-        }
-        let restore_password = login_input.is_none() && pairing.is_none();
-        let secret = match (login_input, pairing) {
-            (None, Some(code)) => {
-                let request = client
-                    .post(origin.join("/api/remote-control/server-pair").ok()?)
-                    .header("x-codenomad-server-pairing", "1")
-                    .json(&json!({"code":code,"hostName":"CodeNomad"}))
-                    .timeout(Duration::from_secs(8));
-                let request =
-                    if let Some(server) = &target_identity { request.header(EXPECTED_SERVER, server) } else { request };
-                let response = match request.send().await {
-                    Ok(response) => response,
-                    Err(error) => return Some(ssh_failure(transport_failure(error))),
-                };
-                if !response.status().is_success() {
-                    let status = response.status();
-                    let body = if status == Status::CONFLICT {
-                        crate::opencode::read_json(response, 4096).await.ok()
-                    } else {
-                        None
-                    };
-                    let code = pairing_failure(status, body.as_ref().and_then(|body| body["code"].as_str()));
-                    return Some(endpoint_error(Status::CONFLICT, code));
-                }
-                let receipt = crate::opencode::read_json(response, 16 * 1024).await.ok()?;
-                settle_reused_connection().await;
-                let cookie = receipt["credential"].as_str().filter(|s| super::sound_proof(s))?;
-                Secret::Device { cookie: format!("{}={cookie}", crate::auth::devices::COOKIE) }
+        let (client, secret, known_recovery) = if let Some(code) = pairing {
+            let client = match pairing_destination(
+                &app,
+                &dest,
+                forward.as_deref(),
+                target_identity.as_deref(),
+                saved.ssh_key.as_deref(),
+            )
+            .await
+            {
+                Ok(client) => client,
+                Err(error) => return Some(ssh_failure(error)),
+            };
+            if !current() {
+                return None;
             }
-            (Some(_), None) if legacy_session_valid => saved.secret,
-            (Some((username, password)), None) => {
+            match redeem_pairing(&client, origin, &code, target_identity.as_deref()).await {
+                Ok(secret) => (client, secret, false),
+                Err(response) => return Some(response),
+            }
+        } else {
+            let (client, legacy_session_valid) =
+                match verified_destination(&app, &dest, forward.as_deref(), target_identity.as_deref(), &saved, true)
+                    .await
+                {
+                    Ok(client) => (
+                        client,
+                        saved.legacy_identity
+                            && saved.server_id.is_some()
+                            && saved.ssh_key.is_some()
+                            && forward.is_some(),
+                    ),
+                    Err(ssh::Error::Credentials)
+                        if saved.legacy_identity && login_input.is_some() && forward.is_some() =>
+                    {
+                        match forward
+                            .as_deref()?
+                            .attach_once(
+                                super::super::proxy::client_builder(dest.skip, true, dest.tls_pin.as_ref()).await,
+                            )
+                            .await
+                        {
+                            Ok(client) => (client, false),
+                            Err(error) => return Some(ssh_failure(error)),
+                        }
+                    }
+                    Err(error) => return Some(ssh_failure(error)),
+                };
+            let known_recovery = match verify_forward(&app, &id, &dest, &saved, &forward).await {
+                Ok(()) => false,
+                Err(ssh::Error::Credentials) if login_input.is_some() => true,
+                Err(error) => return Some(ssh_failure(error)),
+            };
+            if !current() {
+                return None;
+            }
+            let secret = if let Some((username, password)) = login_input.filter(|_| !legacy_session_valid) {
                 let cookie = match login(&client, origin, &username, &password, target_identity.as_deref()).await {
                     Ok(cookie) => cookie,
                     Err(error) => return Some(ssh_failure(error)),
                 };
                 Secret::Password { username, password, cookie: Some(cookie) }
-            }
-            (None, None) => saved.secret,
-            _ => return None,
+            } else {
+                saved.secret
+            };
+            (client, secret, known_recovery)
         };
         let mut credential = Credential {
             origin: dest.scope(),
@@ -616,7 +617,7 @@ pub(super) async fn connect(State(app): State<Shared>, Path(id): Path<String>, r
         }
         let meta = if body.expected.is_some()
             || body.expected_server_id.is_some()
-            || repin
+            || pairing_requested
             || known_recovery
             || dest.ssh.is_some() && !matches!(credential.secret, Secret::None)
         {
@@ -638,10 +639,13 @@ pub(super) async fn connect(State(app): State<Shared>, Path(id): Path<String>, r
         }
         if let Some(meta) = &meta {
             let old = app.previews.owners.generations.lock().unwrap().get(&id).cloned();
-            if let Some(old) = old.filter(|old| old.destination() == dest && server_id(meta).ok() != Some(&old.server))
+            if let Some(old) =
+                old.filter(|old| old.destination() == *original && server_id(meta).ok() != Some(&old.server))
             {
-                let _ = app.previews.owners.retire(&id);
-                let _ = erase_credential(&app, &id, Some(&old.identity));
+                if !pairing_requested {
+                    let _ = app.previews.owners.retire(&id);
+                    let _ = erase_credential(&app, &id, Some(&old.identity));
+                }
                 return Some(ssh_failure(ssh::Error::Identity));
             }
             credential.server_id = server_id(meta).ok().map(str::to_owned);
@@ -664,7 +668,7 @@ pub(super) async fn connect(State(app): State<Shared>, Path(id): Path<String>, r
             let previous = stored["servers"][&id].take();
             stored["servers"][&id] = serde_json::to_value(&credential).ok()?;
             crate::auth::tls::write_private(&file, stored.to_string().as_bytes()).ok()?;
-            if repin && !commit_pin(&app, &id, original, &dest, current) {
+            if policy_changed && !commit_pin(&app, &id, original, &dest, current) {
                 if previous.is_null() {
                     stored["servers"].as_object_mut()?.remove(&id);
                 } else {
@@ -674,7 +678,7 @@ pub(super) async fn connect(State(app): State<Shared>, Path(id): Path<String>, r
                 return Some(endpoint_error(Status::CONFLICT, "save"));
             }
         }
-        if repin {
+        if policy_changed {
             app.previews.owners.reconcile(&app);
         }
         if let Some(meta) = meta {
@@ -686,7 +690,7 @@ pub(super) async fn connect(State(app): State<Shared>, Path(id): Path<String>, r
                     &credential,
                     &meta,
                     credential.cookie(),
-                    if repin { None } else { forward.clone() },
+                    if policy_changed { None } else { forward.clone() },
                 ) {
                     Ok(owner) if body.expected.is_some() => {
                         ([(PROOF, owner.proof.clone()), ("cache-control", "no-store".into())], Json(json!({"ok":true})))
@@ -710,6 +714,33 @@ pub(super) async fn connect(State(app): State<Shared>, Path(id): Path<String>, r
     }
 }
 
+async fn redeem_pairing(
+    client: &reqwest::Client,
+    origin: &reqwest::Url,
+    code: &str,
+    expected: Option<&str>,
+) -> Result<Secret, Response> {
+    let invalid = || endpoint_error(Status::BAD_GATEWAY, "invalid_server");
+    let request = client
+        .post(origin.join("/api/remote-control/server-pair").map_err(|_| invalid())?)
+        .header("x-codenomad-server-pairing", "1")
+        .json(&json!({"code":code,"hostName":"CodeNomad"}))
+        .timeout(Duration::from_secs(8));
+    let request = if let Some(server) = expected { request.header(EXPECTED_SERVER, server) } else { request };
+    let response = request.send().await.map_err(|error| ssh_failure(transport_failure(error)))?;
+    if !response.status().is_success() {
+        let status = response.status();
+        let body =
+            if status == Status::CONFLICT { crate::opencode::read_json(response, 4096).await.ok() } else { None };
+        let code = pairing_failure(status, body.as_ref().and_then(|body| body["code"].as_str()));
+        return Err(endpoint_error(Status::CONFLICT, code));
+    }
+    let receipt = crate::opencode::read_json(response, 16 * 1024).await.map_err(|_| invalid())?;
+    settle_reused_connection().await;
+    let cookie = receipt["credential"].as_str().filter(|s| super::sound_proof(s)).ok_or_else(invalid)?;
+    Ok(Secret::Device { cookie: format!("{}={cookie}", crate::auth::devices::COOKIE) })
+}
+
 fn commit_pin(
     app: &Shared,
     id: &str,
@@ -727,7 +758,11 @@ fn commit_pin(
     let Some(row) = after.as_array_mut().and_then(|rows| rows.iter_mut().find(|row| row["id"] == id)) else {
         return false;
     };
-    row["tlsPin"] = json!(candidate.tls_pin);
+    if let Some(pin) = &candidate.tls_pin {
+        row["tlsPin"] = json!(pin);
+    } else if let Some(row) = row.as_object_mut() {
+        row.remove("tlsPin");
+    }
     app.settings
         .patch_checked_committed(
             Kind::State,

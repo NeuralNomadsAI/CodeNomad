@@ -140,6 +140,7 @@ pub(crate) fn expired_home_server(s: &mut State, expired: Backend) {
     let managed_rx = launcher.renew_managed_host();
     let has_managed = managed_rx.is_some();
     let is_paired = expired.client.is_paired_device();
+    let pin_mismatch = expired.client.tls_pin_mismatch();
     let auth_mode = if is_paired {
         HomeAuthMode::Pairing
     } else {
@@ -158,7 +159,11 @@ pub(crate) fn expired_home_server(s: &mut State, expired: Backend) {
         pending_pairing: None,
         flight: None,
         required: !has_managed,
-        error: (!has_managed && is_paired).then_some("remoteBrowse.pairingExpired"),
+        error: (!has_managed && is_paired).then_some(if pin_mismatch {
+            "remoteBrowse.tlsPinMismatch"
+        } else {
+            "remoteBrowse.pairingExpired"
+        }),
     };
     if let Some(rx) = managed_rx {
         start_managed_renewal_flight(&mut challenge, rx, Some(expected_server), &s.wake);
@@ -212,7 +217,11 @@ pub(crate) fn reopen_home_server(s: &mut State) {
     }
     challenge.dismissed = false;
     challenge.required = true;
-    challenge.error = None;
+    challenge.error = challenge
+        .backend
+        .client
+        .tls_pin_mismatch()
+        .then_some("remoteBrowse.tlsPinMismatch");
     s.direct_authentication.username = TextEdit::new("codenomad");
     s.direct_authentication.password = TextEdit::new("");
     if let Some(rx) = managed_rx {
