@@ -160,11 +160,12 @@ export async function signInFixture(origin,password,targetPid){
     const cookieValue=pair.slice(eq+1).trim()
     const cookieHeader=`${cookieName}=${cookieValue}`
     const state={cookies:[{name:cookieName,value:cookieValue,domain:'127.0.0.1',path:'/',expires:-1,httpOnly:true,secure:false,sameSite:'Lax'}],origins:[]}
-    const fetch=(pathname,init={})=>{
+    const fetch=(pathname,{authenticated=true,...init}={})=>{
       const url=fixtureTarget(pathname,origin)
       assert(url,'Expected a path on the owned CodeNomad origin')
       const headers=new Headers(init.headers)
-      headers.set('cookie',cookieHeader)
+      if(authenticated)headers.set('cookie',cookieHeader)
+      else headers.delete('cookie')
       return attested(url,{...init,headers,redirect:'error',signal:init.signal??AbortSignal.timeout(15000)})
     }
     const call=async(method,pathname,options={})=>{

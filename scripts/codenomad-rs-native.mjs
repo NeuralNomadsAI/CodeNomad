@@ -35,8 +35,8 @@ async function settleCleanup(tasks) {
 export async function withCodenomadRs({
   cli, cliInstallRoot = process.env.CODENOMAD_NATIVE_CLI_ROOT,
   prepare = async () => ({}), beforeServer, plugins = process.env.CNRS_PROVISION_PLUGINS, fixturePluginAssets,
-  deferBackend = false, distinctBackendConfig = false, genericKernel = false, catalog, onNativeRequest, beforeNativeEventChunk,
-  routeTrace, afterShutdown, ...runtimeOptions
+  deferBackend = false, distinctBackendConfig = false, genericKernel = false, catalog, afterShutdown,
+  missions = false, routeTrace, onNativeRequest, beforeNativeEventChunk, rejectNativeRequest, observeNativeRequest, ...runtimeOptions
 }, run) {
   assert(typeof cli === "string" && cli, "Pass an isolated OpenCode CLI executable path")
   const resolveCli = root => {
@@ -103,9 +103,18 @@ export async function withCodenomadRs({
       const relay = await createAttestedRelay(connection.endpoint.url, connection.pid, {
         requireClientAttestation: true,
         injectAuthorization: authorization,
+        socketAttestation: connection.socketAttestation,
         beforeEventChunk: beforeNativeEventChunk,
-        onRequest: onNativeRequest && (async (req, res, url) => {
+        onRequest: (onNativeRequest || observeNativeRequest || rejectNativeRequest) && (async (req, res, url) => {
           lifetime.signal.throwIfAborted()
+          observeNativeRequest?.(req.method, url.pathname, url.search)
+          if (rejectNativeRequest?.(req.method, url.pathname)) {
+            req.resume()
+            res.writeHead(503, { "content-type": "application/json", connection: "close" })
+            res.end('{"error":"Fixture refused this native request"}')
+            return false
+          }
+          if (!onNativeRequest) return
           const work = Promise.resolve().then(() => onNativeRequest(req, res, url))
           handlers.add(work)
           try {
@@ -161,6 +170,7 @@ export async function withCodenomadRs({
             CNRS_SERVER_PASSWORD: password,
             CNRS_FIXTURE_PROVIDERS: quotaOrigin,
             ...(routeTrace ? { CNRS_FIXTURE_ROUTE_TRACE: "1" } : {}),
+            ...(missions ? { CNRS_FIXTURE_MISSIONS_READ: "1", CNRS_FIXTURE_MISSIONS_RUN: "1" } : {}),
             ...(stoppedDeveloper ? { CODENOMAD_NATIVE_PARENT: "1" } : {}),
             ...(onNativeRequest ? { CLI_LOG_LEVEL: "trace" } : {}),
             ...(wslEnvironment ? { WSL_DISTRO_NAME: "CodeNomadFixture" } : {}),
@@ -256,6 +266,7 @@ export async function withCodenomadRs({
         }
         return Object.assign(backend, { fetch, openWorkspace, subscribeEvents, unauthenticated, pid, data,
           backendLog: host.output, backendConfig: backendEnv.OPENCODE_CONFIG_DIR,
+          countRouteTrace: label => host.stdout().split(/\r?\n/).filter(line => line === `route-trace ${label}`).length,
           stopServer: stop, serverOutput: host.output, ...(routeTrace ? { serverStdout: host.stdout } : {}),
           async restart() {
             await stop()
@@ -279,6 +290,7 @@ export async function withCodenomadRs({
         fetch: (...args) => backend.fetch(...args),
         openWorkspace: (...args) => backend.openWorkspace(...args),
         subscribeEvents: (...args) => backend.subscribeEvents(...args),
+        countRouteTrace: label => backend.countRouteTrace(label),
         stopServer: () => backend.stopServer(),
         ...(routeTrace ? { serverStdout: () => backend.serverStdout() } : {}),
         async restartServer() { backend = await backend.restart() },
