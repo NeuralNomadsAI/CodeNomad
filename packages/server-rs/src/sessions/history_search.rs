@@ -470,20 +470,32 @@ impl Scope<'_> {
         if !self.current() {
             return None;
         }
+        let mut verified = BTreeMap::<&str, Owned>::new();
+        for (dir, owned) in owners {
+            if let Some(owned) = owned {
+                #[cfg(test)]
+                FILTER_OWNED_CURRENT_CALLS.fetch_add(1, Relaxed);
+                if self.owned_current(&owned).await {
+                    verified.insert(dir, owned);
+                }
+            }
+        }
+        if !self.current() {
+            return None;
+        }
         let mut out = Vec::with_capacity(sessions.len());
         let mut kept_dirs = HashSet::new();
         for owner in sessions {
             if owner.get("workspaceID").is_none()
                 && let Some(dir) = owner["directory"].as_str()
-                && let Some(owned) = owners.get(dir).and_then(Option::as_ref)
-                && self.owned_current(owned).await
+                && verified.contains_key(dir)
             {
                 out.push(owner);
                 kept_dirs.insert(dir);
             }
         }
         let kept_fences =
-            owners.into_iter().filter_map(|(dir, owned)| kept_dirs.contains(dir).then_some(owned).flatten()).collect();
+            verified.into_iter().filter_map(|(dir, owned)| kept_dirs.contains(dir).then_some(owned)).collect();
         Some((out, kept_fences))
     }
 }
@@ -623,4 +635,90 @@ fn list(value: &Value) -> &[Value] {
 }
 fn sum(entries: &[&Value], field: &str) -> Option<u64> {
     entries.iter().try_fold(0u64, |count, entry| count.checked_add(entry[field].as_u64()?))
+}
+
+#[cfg(test)]
+static FILTER_OWNED_CURRENT_CALLS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{App, Workspace, opencode::Native};
+    use axum::{Router, routing::any};
+    use uuid::Uuid;
+
+    #[tokio::test]
+    async fn filter_dedups_owned_current_checks_per_unique_directory() {
+        let dir = crate::shared::test_dir("history-filter-dedup");
+        let root = dir.join("project");
+        std::fs::create_dir(&root).unwrap();
+        let root = dunce::canonicalize(&root).unwrap();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let native_conn = Native::test_connection(listener.local_addr().unwrap());
+        let http = tokio::spawn(async move {
+            axum::serve(listener, Router::new().fallback(any(|| async { axum::http::StatusCode::OK }))).await.unwrap()
+        });
+        let auth = crate::auth::Auth::new(crate::auth::Settings {
+            username: "fixture".into(),
+            password: None,
+            file: None,
+            cookie: "fixture".into(),
+            token: false,
+            managed_local: false,
+            skip: true,
+            idle: Duration::from_secs(60),
+            absolute: Duration::from_secs(60),
+        })
+        .unwrap();
+        let (tx, _rx) = tokio::sync::mpsc::channel(1);
+        let settings = crate::settings::Settings::new(crate::settings::document::Location::resolve(
+            dir.join("config.yaml").to_str().unwrap(),
+        ));
+        let app = Arc::new(App::new(
+            auth,
+            0,
+            dir.clone(),
+            dir.clone(),
+            false,
+            settings,
+            Value::Null,
+            native_conn,
+            PathBuf::new(),
+            None,
+            crate::files::watch::Watches::new(tx),
+        ));
+        let ws_id = Uuid::new_v4();
+        let ws = Workspace {
+            id: ws_id,
+            request_id: None,
+            path: root.clone(),
+            name: None,
+            status: "running",
+            proxy_path: format!("/workspaces/{ws_id}/instance"),
+            binary_id: PathBuf::new(),
+            binary_label: String::new(),
+            created_at: String::new(),
+            updated_at: String::new(),
+            location: json!({"directory": root}),
+            temporary: None,
+        };
+        app.inner.lock().unwrap().workspaces.push(ws.clone());
+        let deadline = Instant::now() + Duration::from_secs(15);
+        let endpoint = app.native.acquire(deadline).await.unwrap();
+        let scope =
+            Scope { app: &app, workspace: ws, endpoint, root: display(&root), deadline, inventory: Mutex::new(None) };
+        let sessions: Vec<Value> =
+            (0..50).map(|i| json!({"sessionID": format!("ses_{i}"), "directory": root})).collect();
+
+        FILTER_OWNED_CURRENT_CALLS.store(0, Relaxed);
+        let (approved, fences) = scope.filter(&sessions, None).await.expect("filter succeeded");
+        let checks = FILTER_OWNED_CURRENT_CALLS.load(Relaxed);
+
+        http.abort();
+        let _ = std::fs::remove_dir_all(&dir);
+
+        assert_eq!(approved.len(), 50);
+        assert_eq!(fences.len(), 1);
+        assert_eq!(checks, 1, "owned_current should run once per unique directory, not once per session row");
+    }
 }

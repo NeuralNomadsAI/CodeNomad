@@ -175,14 +175,12 @@ pub(super) async fn run(scope: &Scope<'_>, mut input: Value, token: Option<&str>
         }
         let ids: HashSet<_> = approved.iter().filter_map(|owner| owner["sessionID"].as_str()).collect();
         // Retain the initial deletion fence flags captured for each approved contributor's
-        // directory (TS `session-history-ranked.ts:107-109, 127-139`) so a delete+recreate
+        // own directory (TS `session-history-ranked.ts:107-109, 127-139`) so a delete+recreate
         // between first and final filtering is still caught for surviving contributors without
         // letting a contributor dropped by `worktree.updated` block the page.
-        for owned in contrib_fences {
-            for sid in &ids {
-                initial_contrib_fences.entry((*sid).to_owned()).or_default().extend(owned.fences.iter().cloned());
-            }
-        }
+        let fences_by_dir: Vec<(&str, &[Arc<AtomicBool>])> =
+            contrib_fences.iter().map(|owned| (owned.directory.as_str(), owned.fences.as_slice())).collect();
+        record_initial_contrib_fences(&mut initial_contrib_fences, &approved, &fences_by_dir);
         for (rank, hit) in found.iter().enumerate() {
             if hit["sessionID"].as_str().is_some_and(|id| ids.contains(id)) {
                 hits.push((rank, index, hit.clone()));
@@ -313,4 +311,54 @@ fn valid_counts(output: &Value, owners: &[Value], hits: &[Value]) -> bool {
         *left -= 1;
     }
     true
+}
+
+fn record_initial_contrib_fences(
+    target: &mut std::collections::HashMap<String, Vec<Arc<AtomicBool>>>,
+    approved: &[&Value],
+    contrib_fences: &[(&str, &[Arc<AtomicBool>])],
+) {
+    let by_dir: std::collections::HashMap<&str, &[Arc<AtomicBool>]> = contrib_fences.iter().copied().collect();
+    for owner in approved {
+        if let (Some(sid), Some(dir)) = (owner["sessionID"].as_str(), owner["directory"].as_str())
+            && let Some(dir_fences) = by_dir.get(dir)
+        {
+            target.entry(sid.to_owned()).or_default().extend(dir_fences.iter().cloned());
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn initial_contrib_fences_scope_each_session_to_its_own_directory() {
+        let w1_live = Arc::new(AtomicBool::new(true));
+        let w2_live = Arc::new(AtomicBool::new(true));
+        let s1 = json!({"sessionID": "ses_1", "directory": "/work/w1"});
+        let s2 = json!({"sessionID": "ses_2", "directory": "/work/w2"});
+        let approved = vec![&s1, &s2];
+        let w1_fences = [w1_live.clone()];
+        let w2_fences = [w2_live.clone()];
+        let contrib = [("/work/w1", w1_fences.as_slice()), ("/work/w2", w2_fences.as_slice())];
+
+        let mut recorded = std::collections::HashMap::new();
+        record_initial_contrib_fences(&mut recorded, &approved, &contrib);
+
+        // Tripping W2's deletion fence must not taint S1's surviving fences.
+        w2_live.store(false, Relaxed);
+        assert!(
+            recorded.get("ses_1").unwrap().iter().all(|f| f.load(Relaxed)),
+            "tripping W2 fence must not trip S1 (in W1)"
+        );
+        assert!(
+            recorded.get("ses_2").unwrap().iter().any(|f| !f.load(Relaxed)),
+            "tripping W2 fence must trip S2 (in W2)"
+        );
+
+        // Tripping W1's deletion fence must still catch S1.
+        w1_live.store(false, Relaxed);
+        assert!(recorded.get("ses_1").unwrap().iter().any(|f| !f.load(Relaxed)));
+    }
 }
