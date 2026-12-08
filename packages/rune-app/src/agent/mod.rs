@@ -48,6 +48,7 @@ pub(crate) enum Job {
 }
 enum PendingJob {
     Read(u64),
+    ReadSession(String, u64),
     ReconcileFormOwner(crate::agent_api::FormOwner, u64),
     Act(Action, u64),
     PermissionDetail(Option<String>, String, u64),
@@ -62,6 +63,7 @@ enum Result {
     Read(Snapshot, bool, u64),
     Session(Snapshot, Option<String>, bool, u64),
     Permissions(Option<Vec<Permission>>, u64),
+    ExternalSessionPermissions(String, Option<Vec<Permission>>, u64),
     PermissionDetail(String, u64, Option<Permission>),
     SessionForms(Option<Vec<Form>>, u64),
     GlobalForms(FormsSnapshot, u64),
@@ -76,7 +78,12 @@ enum Result {
     ),
     ProviderNames(std::collections::BTreeMap<String, String>, String, u64),
     Act(bool, Snapshot, Option<String>, u64),
-    ActPermission(bool, Option<String>, Option<Vec<Permission>>, u64),
+    ActPermission(
+        bool,
+        Option<(String, String)>,
+        Option<Vec<Permission>>,
+        u64,
+    ),
     #[cfg(test)]
     ActForm(
         crate::agent_api::FormReplyOutcome,
@@ -196,6 +203,8 @@ pub struct Ui {
     permission_detail_job: Option<(String, u64)>,
     permission_detail_loaded: Option<String>,
     permission_detail_failed: Option<String>,
+    reconcile_permission_session: Option<String>,
+    pending_permission_mutation_id: Option<String>,
     pub forms: Vec<Form>,
     settled_requests: Box<SettledRequests>,
     confirmed_forms_generation: u64,
@@ -450,6 +459,8 @@ impl Ui {
             permission_detail_job: None,
             permission_detail_loaded: None,
             permission_detail_failed: None,
+            reconcile_permission_session: None,
+            pending_permission_mutation_id: None,
             forms: vec![],
             settled_requests: Box::default(),
             confirmed_forms_generation: 0,

@@ -3838,3 +3838,267 @@ fn a_failed_read_shows_until_the_next_read_without_locking_or_hiding_action_erro
     ui.poll();
     assert!(ui.error, "a read does not hide a failed action");
 }
+
+#[test]
+fn external_permission_reconcile_merges_target_session_and_locks_when_owner_read_fails() {
+    use crate::agent_api::{FormsSnapshot, Permission};
+    let (jobs, _jobs_rx) = super::bounded(8);
+    let (permissions, perm_rx) = super::bounded(8);
+    let (forms, _form_rx) = super::bounded(8);
+    let (catalog, _catalog_rx) = super::bounded(8);
+    let (stop, _stop_rx) = super::bounded(1);
+    let (out, results) = super::bounded(8);
+    let mut ui = super::Ui::new(super::Handle {
+        connection: None,
+        workspace_id: None,
+        session_id: "ses_active".into(),
+        jobs,
+        permissions,
+        permission_mutations: None,
+        form_mutations: None,
+        session_forms: None,
+        forms,
+        catalog,
+        stop,
+        results,
+    });
+    ui.test_mark_ready();
+    ui.permissions_lane.reading = false;
+    ui.forms_lane.reading = false;
+    while perm_rx.try_recv().is_ok() {}
+
+    let mk_perm = |id: &str, sid: &str| Permission {
+        id: id.into(),
+        session_id: sid.into(),
+        action: "bash".into(),
+        resources: vec!["git status".into()],
+        message: String::new(),
+        supported: true,
+        can_save: true,
+        tool: None,
+        diff: None,
+    };
+    let perm_own = mk_perm("perm_own", "ses_active");
+    let perm_b1 = mk_perm("perm_b1", "ses_b");
+    let perm_b2 = mk_perm("perm_b2", "ses_b");
+    let perm_c1 = mk_perm("perm_c1", "ses_c");
+
+    ui.apply_permissions(Some(vec![perm_own.clone()]));
+    ui.apply_forms(
+        Some(FormsSnapshot {
+            forms: vec![],
+            global_complete: true,
+            scanned_global_directories: vec![],
+            scanned_unscoped_global: false,
+            scanned_other_sessions: vec![],
+            attempted_global_directories: vec![],
+            external_item_directories: vec![],
+            external_permissions: vec![perm_b1.clone(), perm_c1.clone()],
+            external_permissions_known: true,
+            external_permissions_complete: true,
+        }),
+        None,
+    );
+    while perm_rx.try_recv().is_ok() {}
+
+    assert!(ui.reply_permission("perm_b1".into(), "once"));
+    let act_gen = match perm_rx.try_recv().unwrap() {
+        super::PendingJob::Act(_, g) => g,
+        _ => panic!("expected permission act"),
+    };
+
+    // Owning-session read fails after a failed external permission reply: dock stays locked.
+    out.try_send(super::Result::ActPermission(
+        false,
+        Some(("perm_b1".into(), "ses_b".into())),
+        None,
+        act_gen,
+    ))
+    .unwrap();
+    assert!(ui.poll());
+    assert!(ui.permissions_lane.reconciling);
+    assert!(ui.permissions_locked());
+
+    // An own-session permissions read must not prematurely unlock external reconciliation.
+    out.try_send(super::Result::Permissions(Some(vec![perm_own.clone()]), act_gen))
+        .unwrap();
+    assert!(ui.poll());
+    assert!(
+        ui.permissions_lane.reconciling,
+        "own-session read must not clear pending external permission reconciliation"
+    );
+    assert!(ui.permissions_locked());
+
+    // Recovery retries with a targeted ReadSession("ses_b") and merges only ses_b.
+    let mut tx = rune::Tx::default();
+    ui.poll_recovery_reads(10.0, &mut tx);
+    ui.poll_recovery_reads(11.1, &mut tx);
+    let retry_gen = match perm_rx.try_recv().unwrap() {
+        super::PendingJob::ReadSession(sid, g) => {
+            assert_eq!(sid, "ses_b");
+            g
+        }
+        _ => panic!("expected targeted ReadSession for ses_b"),
+    };
+    out.try_send(super::Result::ExternalSessionPermissions(
+        "ses_b".into(),
+        Some(vec![perm_b2.clone()]),
+        retry_gen,
+    ))
+    .unwrap();
+    assert!(ui.poll());
+    assert!(!ui.permissions_lane.reconciling);
+    assert!(!ui.permissions_locked());
+    let ids: Vec<&str> = ui.permissions.iter().map(|p| p.id.as_str()).collect();
+    assert_eq!(ids, vec!["perm_own", "perm_c1", "perm_b2"]);
+}
+
+#[test]
+fn failed_external_permission_reply_and_refresh_controls_invalidate_stale_deferred_diff() {
+    use crate::agent_api::{FormsSnapshot, Permission, PermissionDiff};
+    let (jobs, _jobs_rx) = super::bounded(8);
+    let (permissions, perm_rx) = super::bounded(8);
+    let (forms, _form_rx) = super::bounded(8);
+    let (catalog, _catalog_rx) = super::bounded(8);
+    let (stop, _stop_rx) = super::bounded(1);
+    let (out, results) = super::bounded(8);
+    let mut ui = super::Ui::new(super::Handle {
+        connection: None,
+        workspace_id: None,
+        session_id: "ses_active".into(),
+        jobs,
+        permissions,
+        permission_mutations: None,
+        form_mutations: None,
+        session_forms: None,
+        forms,
+        catalog,
+        stop,
+        results,
+    });
+    ui.test_mark_ready();
+    ui.permissions_lane.reading = false;
+    ui.forms_lane.reading = false;
+    while perm_rx.try_recv().is_ok() {}
+
+    let deferred_perm = Permission {
+        id: "perm_ext".into(),
+        session_id: "ses_b".into(),
+        action: "edit".into(),
+        resources: vec!["src/main.rs".into()],
+        message: String::new(),
+        supported: true,
+        can_save: true,
+        tool: None,
+        diff: Some(PermissionDiff::Deferred),
+    };
+    ui.apply_forms(
+        Some(FormsSnapshot {
+            forms: vec![],
+            global_complete: true,
+            scanned_global_directories: vec![],
+            scanned_unscoped_global: false,
+            scanned_other_sessions: vec![],
+            attempted_global_directories: vec![],
+            external_item_directories: vec![],
+            external_permissions: vec![deferred_perm.clone()],
+            external_permissions_known: true,
+            external_permissions_complete: true,
+        }),
+        None,
+    );
+    ui.selected = "perm_ext".into();
+    ui.poll();
+    let detail_gen = match perm_rx.try_recv().unwrap() {
+        super::PendingJob::PermissionDetail(Some(sid), id, g) => {
+            assert_eq!(sid, "ses_b");
+            assert_eq!(id, "perm_ext");
+            g
+        }
+        _ => panic!("expected initial PermissionDetail fetch"),
+    };
+    let stale_diff = PermissionDiff::Source {
+        text: "-old\n+v1\n".into(),
+        path: Some("src/main.rs".into()),
+    };
+    out.try_send(super::Result::PermissionDetail(
+        "perm_ext".into(),
+        detail_gen,
+        Some(Permission {
+            diff: Some(stale_diff.clone()),
+            ..deferred_perm.clone()
+        }),
+    ))
+    .unwrap();
+    ui.poll();
+    assert_eq!(ui.permissions[0].diff.as_ref(), Some(&stale_diff));
+
+    // User approves with stale diff and server rejects (e.g. 409 permission_diff_changed).
+    assert!(ui.reply_permission("perm_ext".into(), "once"));
+    let act_gen = match perm_rx.try_recv().unwrap() {
+        super::PendingJob::Act(_, g) => g,
+        _ => panic!("expected permission act"),
+    };
+    out.try_send(super::Result::ActPermission(
+        false,
+        Some(("perm_ext".into(), "ses_b".into())),
+        Some(vec![deferred_perm.clone()]),
+        act_gen,
+    ))
+    .unwrap();
+    ui.poll();
+    assert_eq!(
+        ui.permissions[0].diff,
+        Some(PermissionDiff::Deferred),
+        "failed external permission reply must clear stale cached diff"
+    );
+    // Subsequent GlobalForms scan must NOT graft back the stale diff.
+    ui.apply_forms(
+        Some(FormsSnapshot {
+            forms: vec![],
+            global_complete: true,
+            scanned_global_directories: vec![],
+            scanned_unscoped_global: false,
+            scanned_other_sessions: vec![],
+            attempted_global_directories: vec![],
+            external_item_directories: vec![],
+            external_permissions: vec![deferred_perm.clone()],
+            external_permissions_known: true,
+            external_permissions_complete: true,
+        }),
+        None,
+    );
+    assert_eq!(ui.permissions[0].diff, Some(PermissionDiff::Deferred));
+    // And poll() must have queued a fresh PermissionDetail fetch for the updated diff.
+    let refetch_gen = match perm_rx.try_recv().unwrap() {
+        super::PendingJob::PermissionDetail(Some(sid), id, g) => {
+            assert_eq!(sid, "ses_b");
+            assert_eq!(id, "perm_ext");
+            g
+        }
+        _ => panic!("expected fresh PermissionDetail fetch after failed external reply"),
+    };
+    let fresh_diff = PermissionDiff::Source {
+        text: "-old\n+v2\n".into(),
+        path: Some("src/main.rs".into()),
+    };
+    out.try_send(super::Result::PermissionDetail(
+        "perm_ext".into(),
+        refetch_gen,
+        Some(Permission {
+            diff: Some(fresh_diff.clone()),
+            ..deferred_perm
+        }),
+    ))
+    .unwrap();
+    ui.poll();
+    assert_eq!(ui.permissions[0].diff.as_ref(), Some(&fresh_diff));
+
+    // Manual refresh_controls() must also clear cached external permission detail so it re-fetches.
+    ui.refresh_controls();
+    assert_eq!(
+        ui.permissions[0].diff,
+        Some(PermissionDiff::Deferred),
+        "refresh_controls must reset cached external permission diff to Deferred"
+    );
+}

@@ -82,12 +82,31 @@ impl Ui {
                 Result::Permissions(permissions, generation) => {
                     self.permissions_lane.reading = false;
                     if !self.scope_missing && generation == self.permissions_lane.generation {
-                        if permissions.is_some() {
+                        if permissions.is_some() && self.reconcile_permission_session.is_none() {
                             self.permissions_lane.reconciling = false;
                         }
                         self.permissions_lane.settle_read(permissions.is_some());
                         self.sync_error();
                         self.apply_permissions(permissions);
+                    }
+                }
+                Result::ExternalSessionPermissions(target_session, permissions, generation) => {
+                    self.permissions_lane.reading = false;
+                    if !self.scope_missing && generation == self.permissions_lane.generation {
+                        self.permissions_lane.settle_read(permissions.is_some());
+                        self.sync_error();
+                        if let Some(target_perms) = permissions {
+                            self.permissions_lane.reconciling = false;
+                            self.reconcile_permission_session = None;
+                            self.apply_external_session_permissions(
+                                &target_session,
+                                target_perms,
+                                None,
+                            );
+                            if !self.permissions_lane.known {
+                                self.permissions_lane.trailing = true;
+                            }
+                        }
                     }
                 }
                 Result::PermissionDetail(id, generation, detail) => {
@@ -269,30 +288,61 @@ impl Ui {
                         self.sync_catalog_scope(session_known, catalog_dir, false);
                     }
                 }
-                Result::ActPermission(ok, external_id, permissions, generation) => {
+                Result::ActPermission(ok, external, permissions, generation) => {
                     self.permissions_lane.busy = false;
+                    let acted_id = self.pending_permission_mutation_id.take();
                     if self.scope_missing {
                         self.permissions_lane.reconciling = false;
+                        self.reconcile_permission_session = None;
                     } else {
                         let fresh = generation == self.permissions_lane.generation;
-                        let settled_external = ok.then_some(external_id.as_deref()).flatten();
+                        if !ok {
+                            let target_id = external
+                                .as_ref()
+                                .map(|(id, _)| id.as_str())
+                                .or(acted_id.as_deref());
+                            self.invalidate_permission_detail(target_id);
+                        }
                         self.permissions_lane.error = !ok || (fresh && permissions.is_none());
                         if fresh && permissions.is_some() {
                             self.permissions_lane.settle_read(true);
                         }
                         self.sync_error();
-                        if fresh {
-                            self.permissions_lane.reconciling = permissions.is_none();
-                            self.apply_permissions_with_settled(permissions, settled_external);
-                        } else {
-                            if let Some(id) = settled_external {
-                                self.forget_pending_request(false, id);
+                        if let Some((ext_id, target_session)) = external {
+                            let settled_external = ok.then_some(ext_id.as_str());
+                            if fresh {
+                                self.permissions_lane.reconciling = permissions.is_none();
+                                if let Some(target_perms) = permissions {
+                                    self.reconcile_permission_session = None;
+                                    self.apply_external_session_permissions(
+                                        &target_session,
+                                        target_perms,
+                                        settled_external,
+                                    );
+                                } else {
+                                    if let Some(id) = settled_external {
+                                        self.forget_pending_request(false, id);
+                                    }
+                                    self.reconcile_permission_session = Some(target_session);
+                                }
+                            } else {
+                                if let Some(id) = settled_external {
+                                    self.forget_pending_request(false, id);
+                                }
+                                self.permissions_lane.reconciling = true;
+                                self.permissions_lane.trailing = true;
+                                self.reconcile_permission_session = Some(target_session);
                             }
+                            self.refresh_forms();
+                        } else if fresh {
+                            self.permissions_lane.reconciling = permissions.is_none();
+                            if permissions.is_some() {
+                                self.reconcile_permission_session = None;
+                            }
+                            self.apply_permissions_with_settled(permissions, None);
+                        } else {
                             self.permissions_lane.reconciling = true;
                             self.permissions_lane.trailing = true;
-                        }
-                        if external_id.is_some() {
-                            self.refresh_forms();
                         }
                     }
                 }

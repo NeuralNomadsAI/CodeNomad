@@ -335,6 +335,19 @@ impl Backend {
         .ok()
     }
 
+    pub async fn permissions_snapshot_for(&self, session: &str) -> Option<Vec<Permission>> {
+        if !valid_id(session) {
+            return None;
+        }
+        self.control_get_permissions_for_within(
+            session,
+            &format!("session/{session}/permission"),
+            CONTROL_READ_BUDGET,
+        )
+        .await
+        .ok()
+    }
+
     pub async fn permission_detail(&self, id: &str) -> Result<Permission> {
         self.permission_detail_for(None, id).await
     }

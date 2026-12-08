@@ -535,3 +535,49 @@ fn bounded_permission_allows_reject_and_never_blocks_valid_sibling_replies() {
     assert!(sent[0].contains("/session/ses_p/permission/perm_over/reply"));
     assert!(sent[1].contains("/session/ses_p/permission/perm_valid/reply"));
 }
+
+#[test]
+fn permissions_snapshot_for_reads_target_session_and_rejects_invalid_id() {
+    let seen = Arc::new(Mutex::new(Vec::<String>::new()));
+    let seen_srv = seen.clone();
+    let server = TestServer::spawn(move |line, _| {
+        seen_srv.lock().unwrap().push(line.clone());
+        if line.contains("/session/ses_other/permission") {
+            json!({
+                "data": [{
+                    "id": "perm_ext",
+                    "sessionID": "ses_other",
+                    "action": "edit",
+                    "resources": ["src/lib.rs"],
+                    "metadata": {"codenomadPatchDeferred": true}
+                }]
+            })
+            .to_string()
+        } else {
+            r#"{"data":[]}"#.into()
+        }
+    });
+    let backend = test_backend(server.addr, "ses_active");
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+
+    assert!(
+        rt.block_on(backend.permissions_snapshot_for("../bad"))
+            .is_none(),
+        "invalid session id must not hit the server"
+    );
+    assert!(seen.lock().unwrap().is_empty());
+
+    let perms = rt
+        .block_on(backend.permissions_snapshot_for("ses_other"))
+        .expect("target session snapshot should succeed");
+    assert_eq!(perms.len(), 1);
+    assert_eq!(perms[0].id, "perm_ext");
+    assert_eq!(perms[0].session_id, "ses_other");
+    assert_eq!(perms[0].diff, Some(PermissionDiff::Deferred));
+    let reqs = seen.lock().unwrap();
+    assert_eq!(reqs.len(), 1);
+    assert!(reqs[0].contains("/session/ses_other/permission"));
+}

@@ -26,6 +26,8 @@ impl Ui {
         self.permission_detail_job = None;
         self.permission_detail_loaded = None;
         self.permission_detail_failed = None;
+        self.reconcile_permission_session = None;
+        self.pending_permission_mutation_id = None;
         self.model_pick = false;
         self.departed_model_pick = false;
         self.scope_missing = true;
@@ -102,6 +104,8 @@ impl Ui {
         self.permission_detail_job = None;
         self.permission_detail_loaded = None;
         self.permission_detail_failed = None;
+        self.reconcile_permission_session = None;
+        self.pending_permission_mutation_id = None;
         self.handle = Box::new(handle);
         self.reused_catalog_results = None;
         self.skip_initial_catalog_refresh = false;
@@ -249,6 +253,7 @@ impl Ui {
         self.session_read_failed = false;
         self.permissions_lane.error = false;
         self.permissions_lane.settle_read(true);
+        self.invalidate_permission_detail(None);
         self.forms_lane.error = false;
         self.forms_lane.settle_read(true);
         self.catalog_error = false;

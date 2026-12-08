@@ -194,6 +194,7 @@ impl Ui {
             .get(&id)
             .map(|v| v.text.clone())
             .unwrap_or_default();
+        let acted_id = id.clone();
         let action = Action::Permission(id, decision.into(), message, diff, target_session);
         let generation = self.permissions_lane.generation.wrapping_add(1);
         let started = codenomad_client::stream::pending_observation();
@@ -208,6 +209,7 @@ impl Ui {
         {
             return false;
         }
+        self.pending_permission_mutation_id = Some(acted_id);
         self.permissions_lane.generation = generation;
         self.permissions_lane.started = started;
         self.attention.invalidate_kind(0);
