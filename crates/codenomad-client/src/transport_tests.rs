@@ -2816,3 +2816,233 @@ fn live_text_over_256k_stays_bounded_partial_without_disconnecting_sse() {
         .expect("oversized live text SSE test must complete");
     });
 }
+
+#[test]
+fn live_text_and_reasoning_crossing_resident_limit_resync_without_killing_transport() {
+    use crate::{
+        backend::Backend,
+        transport::{Command, Event},
+    };
+    use std::{
+        sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        },
+        time::Duration,
+    };
+    use tokio::{
+        io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
+        net::TcpListener,
+    };
+
+    run(async {
+        tokio::time::timeout(Duration::from_secs(10), async {
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let address = listener.local_addr().unwrap();
+            let sse_connections = Arc::new(AtomicUsize::new(0));
+            let window_reads = Arc::new(AtomicUsize::new(0));
+            let sse_count = sse_connections.clone();
+            let reads = window_reads.clone();
+            // 4 completed rows × ~2.09 MiB resident bytes each (~8.36 MiB, ~24 KiB shy of 8 MiB MAX_BYTES).
+            let filler = Arc::new("x".repeat(1_045_000));
+            let filler_srv = filler.clone();
+            let (sse_tx, sse_rx) = bounded(2);
+            let server = tokio::spawn(async move {
+                while let Ok((accepted, _)) = listener.accept().await {
+                    let sse_count = sse_count.clone();
+                    let reads = reads.clone();
+                    let sse_tx = sse_tx.clone();
+                    let filler_srv = filler_srv.clone();
+                    tokio::spawn(async move {
+                        let mut reader = BufReader::new(accepted);
+                        let mut request_line = String::new();
+                        if reader.read_line(&mut request_line).await.unwrap_or(0) == 0 {
+                            return;
+                        }
+                        loop {
+                            let mut line = String::new();
+                            if reader.read_line(&mut line).await.unwrap_or(0) == 0
+                                || line == "\r\n"
+                            {
+                                break;
+                            }
+                        }
+                        let mut socket = reader.into_inner();
+                        if request_line.contains("/api/events") {
+                            sse_count.fetch_add(1, Ordering::SeqCst);
+                            if socket
+                                .write_all(
+                                    b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n",
+                                )
+                                .await
+                                .is_ok()
+                            {
+                                let _ = sse_tx.send(socket).await;
+                            }
+                        } else if request_line.contains("/session-history/window") {
+                            let n = reads.fetch_add(1, Ordering::SeqCst);
+                            let body = if n == 0 {
+                                json!({
+                                    "status": "window",
+                                    "latest": true,
+                                    "running": true,
+                                    "older": null,
+                                    "newer": null,
+                                    "messages": [
+                                        {"id": "pad_1", "type": "assistant", "time": {"created": 1, "completed": 2}, "content": [{"type": "text", "text": filler_srv.as_str()}]},
+                                        {"id": "pad_2", "type": "assistant", "time": {"created": 3, "completed": 4}, "content": [{"type": "text", "text": filler_srv.as_str()}]},
+                                        {"id": "pad_3", "type": "assistant", "time": {"created": 5, "completed": 6}, "content": [{"type": "text", "text": filler_srv.as_str()}]},
+                                        {"id": "pad_4", "type": "assistant", "time": {"created": 7, "completed": 8}, "content": [{"type": "text", "text": filler_srv.as_str()}]},
+                                        {"id": "reply_live", "type": "assistant", "time": {"created": 9}, "content": []}
+                                    ]
+                                })
+                                .to_string()
+                            } else {
+                                json!({
+                                    "status": "window",
+                                    "latest": true,
+                                    "running": true,
+                                    "older": {"kind": "before", "messageID": "reply_live"},
+                                    "newer": null,
+                                    "messages": [
+                                        {"id": "reply_live", "type": "assistant", "time": {"created": 9}, "content": [{"type": "text", "text": "trimmed resync"}]}
+                                    ]
+                                })
+                                .to_string()
+                            };
+                            let response = format!(
+                                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                                body.len()
+                            );
+                            let _ = socket.write_all(response.as_bytes()).await;
+                        } else {
+                            let body = json!({}).to_string();
+                            let response = format!(
+                                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                                body.len()
+                            );
+                            let _ = socket.write_all(response.as_bytes()).await;
+                        }
+                    });
+                }
+            });
+
+            let mut backend = Backend::unauthenticated(&format!("http://{address}/")).unwrap();
+            backend.workspace = "workspace".into();
+            backend.session = "session".into();
+            let (out, events) = bounded(64);
+            let (cmd_tx, cmd_rx) = bounded(4);
+            let wake: crate::Wake = Arc::new(|| {});
+            let task = tokio::spawn(async move {
+                crate::recovery::run_with_reading(backend, out, cmd_rx, wake, None).await
+            });
+
+            let mut sse = sse_rx.recv().await.unwrap();
+            loop {
+                match events.recv().await.unwrap() {
+                    Event::Sync(page) if page.rows.len() == 5 => break,
+                    Event::ConnectionLost | Event::Failed => {
+                        panic!("initial load must not fail or disconnect")
+                    }
+                    _ => continue,
+                }
+            }
+
+            let sse_frame = |kind: &str, data: serde_json::Value| -> Vec<u8> {
+                format!(
+                    "data: {}\n\n",
+                    json!({
+                        "instanceId": "workspace",
+                        "type": "instance.event",
+                        "event": { "type": kind, "data": data }
+                    })
+                )
+                .into_bytes()
+            };
+
+            // Push a 32 KiB text delta that crosses MAX_BYTES (~8 MiB): transport must stay alive
+            // on the same SSE connection and resync a trimmed window instead of disconnecting.
+            let overflow = "y".repeat(32 * 1024);
+            for frame in [
+                sse_frame(
+                    "session.text.started",
+                    json!({"sessionID": "session", "assistantMessageID": "reply_live", "ordinal": 0}),
+                ),
+                sse_frame(
+                    "session.text.delta",
+                    json!({"sessionID": "session", "assistantMessageID": "reply_live", "ordinal": 0, "delta": overflow}),
+                ),
+            ] {
+                sse.write_all(&frame).await.unwrap();
+            }
+            sse.flush().await.unwrap();
+
+            let synced = loop {
+                match events.recv().await.unwrap() {
+                    Event::ConnectionLost | Event::Failed => {
+                        panic!("text delta crossing resident MAX_BYTES must resync instead of killing transport")
+                    }
+                    Event::Sync(page) if page.rows.len() == 1 && page.rows[0].id == "reply_live" => {
+                        break page.rows;
+                    }
+                    _ => continue,
+                }
+            };
+            assert_eq!(synced[0].body, "trimmed resync");
+            assert_eq!(sse_connections.load(Ordering::SeqCst), 1);
+
+            cmd_tx.send(Command::Close).await.unwrap();
+            drop(sse);
+            task.await.unwrap().unwrap();
+            server.abort();
+            let _ = server.await;
+        })
+        .await
+        .expect("resident limit resync test must complete");
+    });
+
+    // Reasoning part start crossing MAX_BYTES rolls back cleanly instead of failing history::check.
+    let big = "r".repeat(1_045_000);
+    let mut rows: Vec<crate::history::Row> = (0..4)
+        .map(|i| {
+            Arc::new(
+                crate::history::decode_message(&json!({
+                    "id": format!("pad_{i}"),
+                    "type": "assistant",
+                    "time": {"created": i, "completed": i + 1},
+                    "content": [{"type": "text", "text": big.as_str()}]
+                }))
+                .unwrap(),
+            )
+        })
+        .collect();
+    rows.push(Arc::new(
+        crate::history::decode_message(&json!({
+            "id": "live",
+            "type": "assistant",
+            "time": {"created": 10},
+            "content": []
+        }))
+        .unwrap(),
+    ));
+    // Pad the live message right up to MAX_BYTES so pushing a Reasoning part crosses MAX_BYTES.
+    let current_bytes: usize = rows
+        .iter()
+        .map(|r| crate::history::row_resident_bytes(r))
+        .sum();
+    let slack = crate::history::MAX_BYTES.saturating_sub(current_bytes);
+    if slack > 16 {
+        let pad_len = (slack - 8) / 2;
+        Arc::make_mut(rows.last_mut().unwrap()).body = "p".repeat(pad_len * 2);
+    }
+    assert!(crate::history::check(&rows).is_ok());
+    let (fit, ok) = crate::content::apply_reasoning_checked(
+        &mut rows,
+        "live",
+        &crate::content::ReasoningEvent::Start { ordinal: 0, at: 11 },
+    );
+    assert_eq!(fit, crate::content::TextFit::Applied);
+    assert!(!ok, "reasoning start crossing MAX_BYTES must roll back");
+    assert!(rows.last().unwrap().parts.is_empty());
+    assert!(crate::history::check(&rows).is_ok());
+}

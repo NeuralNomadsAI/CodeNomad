@@ -100,6 +100,171 @@ pub(crate) fn apply_tool_checked(
     }
     (fit, true)
 }
+
+pub(crate) fn apply_text_checked(
+    resident: &mut [crate::history::Row],
+    row_idx: usize,
+    event: &TextEvent,
+) -> Result<(TextFit, bool)> {
+    enum Undo {
+        Truncate(usize),
+        Delta {
+            index: usize,
+            text_len: usize,
+            provenance: TextProvenance,
+            bounded: bool,
+        },
+        Replace {
+            index: usize,
+            part: Text,
+        },
+        None,
+    }
+    let undo = {
+        let row = &resident[row_idx];
+        match event {
+            TextEvent::Start { .. } => Undo::Truncate(row.parts.len()),
+            TextEvent::Delta { ordinal, .. } | TextEvent::End { ordinal, .. } => {
+                let target = match ordinal {
+                    Some(o) => row
+                        .parts
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, p)| matches!(p, Part::Text(_)))
+                        .nth(*o)
+                        .map(|(i, _)| i),
+                    None => row.parts.iter().rposition(|p| matches!(p, Part::Text(_))),
+                };
+                match target.and_then(|i| match &row.parts[i] {
+                    Part::Text(prior) => Some((i, prior)),
+                    _ => None,
+                }) {
+                    Some((index, prior)) if matches!(event, TextEvent::Delta { .. }) => {
+                        Undo::Delta {
+                            index,
+                            text_len: prior.text.len(),
+                            provenance: prior.provenance,
+                            bounded: prior.bounded,
+                        }
+                    }
+                    Some((index, prior)) => Undo::Replace {
+                        index,
+                        part: prior.clone(),
+                    },
+                    None => Undo::None,
+                }
+            }
+        }
+    };
+    let fit = apply_text(Arc::make_mut(&mut resident[row_idx]), event)?;
+    if matches!(fit, TextFit::Applied | TextFit::Settlement)
+        && crate::history::check(resident).is_err()
+    {
+        let row = Arc::make_mut(&mut resident[row_idx]);
+        match undo {
+            Undo::Truncate(len) => row.parts.truncate(len),
+            Undo::Delta {
+                index,
+                text_len,
+                provenance,
+                bounded,
+            } => {
+                if let Some(Part::Text(part)) = row.parts.get_mut(index) {
+                    part.text.truncate(text_len);
+                    part.provenance = provenance;
+                    part.bounded = bounded;
+                }
+            }
+            Undo::Replace { index, part } => {
+                if index < row.parts.len() {
+                    row.parts[index] = Part::Text(part);
+                }
+            }
+            Undo::None => {}
+        }
+        row.body = text_body(&row.parts);
+        return Ok((fit, false));
+    }
+    Ok((fit, true))
+}
+
+pub(crate) fn apply_reasoning_checked(
+    resident: &mut [crate::history::Row],
+    id: &str,
+    event: &ReasoningEvent,
+) -> (TextFit, bool) {
+    let Some(row_idx) = resident.iter().rposition(|row| row.id == id) else {
+        return (TextFit::Repair, true);
+    };
+    enum Undo {
+        Truncate(usize),
+        Delta {
+            index: usize,
+            text_len: usize,
+            units: usize,
+            retained_units: usize,
+        },
+        Replace {
+            index: usize,
+            part: Reasoning,
+        },
+        None,
+    }
+    let undo = {
+        let row = &resident[row_idx];
+        match event {
+            ReasoningEvent::Start { .. } => Undo::Truncate(row.parts.len()),
+            ReasoningEvent::Delta { ordinal, .. } | ReasoningEvent::End { ordinal, .. } => {
+                let target = row.parts.iter().enumerate().rev().find_map(|(i, p)| match p {
+                    Part::Reasoning(part) if part.ordinal == *ordinal => Some((i, part)),
+                    _ => None,
+                });
+                match target {
+                    Some((index, part)) if matches!(event, ReasoningEvent::Delta { .. }) => {
+                        Undo::Delta {
+                            index,
+                            text_len: part.text.len(),
+                            units: part.units,
+                            retained_units: part.retained_units,
+                        }
+                    }
+                    Some((index, part)) => Undo::Replace {
+                        index,
+                        part: part.clone(),
+                    },
+                    None => Undo::None,
+                }
+            }
+        }
+    };
+    let fit = apply_reasoning(resident, id, event);
+    if fit == TextFit::Applied && crate::history::check(resident).is_err() {
+        let row = Arc::make_mut(&mut resident[row_idx]);
+        match undo {
+            Undo::Truncate(len) => row.parts.truncate(len),
+            Undo::Delta {
+                index,
+                text_len,
+                units,
+                retained_units,
+            } => {
+                if let Some(Part::Reasoning(part)) = row.parts.get_mut(index) {
+                    part.text.truncate(text_len);
+                    part.units = units;
+                    part.retained_units = retained_units;
+                }
+            }
+            Undo::Replace { index, part } => {
+                if index < row.parts.len() {
+                    row.parts[index] = Part::Reasoning(part);
+                }
+            }
+            Undo::None => {}
+        }
+        return (fit, false);
+    }
+    (fit, true)
+}
 pub use usage::{FAMILY_LIMIT, Family, FamilyChange, FamilyMember, FamilySnapshot, Usage};
 pub use user::{File, Reference, Skill};
 pub(crate) use user::{decode_payload as decode_user_payload, digest as attachment_digest};

@@ -1675,50 +1675,65 @@ pub(crate) async fn run_with_reading_fenced(
                             else {
                                 continue;
                             };
-                            let row = reader.resident.iter_mut().find(|r| r.id == id);
+                            let row_idx = reader.resident.iter().rposition(|r| r.id == id);
                             let ordinal = event.ordinal().or_else(|| {
-                                row.as_ref().and_then(|r| {
-                                    r.parts
+                                row_idx.and_then(|idx| {
+                                    reader.resident[idx]
+                                        .parts
                                         .iter()
                                         .filter(|p| matches!(p, Part::Text(_)))
                                         .count()
                                         .checked_sub(1)
                                 })
                             });
-                            let fit = match row {
-                                Some(row) => content::apply_text(Arc::make_mut(row), &event)?,
-                                None => TextFit::Repair,
-                            };
-                            if event.is_end() && fit == TextFit::Applied {
-                                if let Some(ordinal) = ordinal {
-                                    reader.owed.remove(&(id.into(), ordinal));
+                            let (fit, ok) = match row_idx {
+                                Some(idx) => {
+                                    content::apply_text_checked(&mut reader.resident, idx, &event)?
                                 }
-                            }
-                            if matches!(fit, TextFit::Repair | TextFit::Settlement) {
-                                if let Some(ordinal) = ordinal {
-                                    if reader.owed.len() >= 4096
-                                        && !reader.owed.contains(&(id.into(), ordinal))
-                                    {
-                                        return Err("text repair target limit reached".into());
-                                    }
+                                None => (TextFit::Repair, true),
+                            };
+                            if !ok {
+                                if let Some(ordinal) = ordinal
+                                    && (reader.owed.len() < 4096
+                                        || reader.owed.contains(&(id.into(), ordinal)))
+                                {
                                     reader.owed.insert((id.into(), ordinal));
                                 }
-                            }
-                            if fit == TextFit::Repair && !reader.dirty && reader.repairs < 3 {
-                                reader.repairs += 1;
-                                reader.dirty = true;
-                                reader.quiet = Instant::now() + Duration::from_millis(100);
-                            }
-                            if matches!(fit, TextFit::Applied | TextFit::Settlement) {
-                                history::check(&reader.resident)?;
-                                reader_event(
-                                    reading,
-                                    reader.generation,
-                                    &out,
-                                    &wake,
-                                    Event::Text(id.into(), event),
-                                )
-                                .await;
+                                if !reader.dirty {
+                                    reader.dirty = true;
+                                    reader.quiet = Instant::now() + Duration::from_millis(100);
+                                }
+                            } else {
+                                if event.is_end() && fit == TextFit::Applied {
+                                    if let Some(ordinal) = ordinal {
+                                        reader.owed.remove(&(id.into(), ordinal));
+                                    }
+                                }
+                                if matches!(fit, TextFit::Repair | TextFit::Settlement) {
+                                    if let Some(ordinal) = ordinal {
+                                        if reader.owed.len() >= 4096
+                                            && !reader.owed.contains(&(id.into(), ordinal))
+                                        {
+                                            return Err("text repair target limit reached".into());
+                                        }
+                                        reader.owed.insert((id.into(), ordinal));
+                                    }
+                                }
+                                if fit == TextFit::Repair && !reader.dirty && reader.repairs < 3 {
+                                    reader.repairs += 1;
+                                    reader.dirty = true;
+                                    reader.quiet = Instant::now() + Duration::from_millis(100);
+                                }
+                                if matches!(fit, TextFit::Applied | TextFit::Settlement) {
+                                    reader_event(
+                                        reading,
+                                        reader.generation,
+                                        &out,
+                                        &wake,
+                                        Event::Text(id.into(), event),
+                                    )
+                                    .await;
+                                }
                             }
                         }
                         "session.reasoning.started"
@@ -1729,9 +1744,15 @@ pub(crate) async fn run_with_reading_fenced(
                             else {
                                 continue;
                             };
-                            match content::apply_reasoning(&mut reader.resident, &id, &event) {
-                                TextFit::Applied => {
-                                    history::check(&reader.resident)?;
+                            match content::apply_reasoning_checked(&mut reader.resident, &id, &event)
+                            {
+                                (TextFit::Applied, false) => {
+                                    if !reader.dirty {
+                                        reader.dirty = true;
+                                        reader.quiet = Instant::now() + Duration::from_millis(100);
+                                    }
+                                }
+                                (TextFit::Applied, true) => {
                                     reader_event(
                                         reading,
                                         reader.generation,
@@ -1741,7 +1762,7 @@ pub(crate) async fn run_with_reading_fenced(
                                     )
                                     .await;
                                 }
-                                TextFit::Repair if !reader.dirty && reader.repairs < 3 => {
+                                (TextFit::Repair, _) if !reader.dirty && reader.repairs < 3 => {
                                     reader.repairs += 1;
                                     reader.dirty = true;
                                     reader.quiet = Instant::now() + Duration::from_millis(100);
@@ -1751,7 +1772,7 @@ pub(crate) async fn run_with_reading_fenced(
                         }
                         "session.tool.durable" => {}
                         kind if kind.starts_with("session.tool.") => {
-                            let row_idx = reader.resident.iter().position(|row| row.id == id);
+                            let row_idx = reader.resident.iter().rposition(|row| row.id == id);
                             let (fit, ok) = row_idx.map_or((content::ToolFit::Repair, true), |i| {
                                 content::apply_tool_checked(
                                     &mut reader.resident,
