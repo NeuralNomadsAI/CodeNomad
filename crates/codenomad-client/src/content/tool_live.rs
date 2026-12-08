@@ -73,11 +73,15 @@ pub(super) fn merge(live: &Arc<Tool>, fetched: &mut Arc<Tool>) {
     };
     if replace {
         let index = fetched.part_index;
+        let fetched_tool_ordinal = fetched.tool_ordinal;
         let fetched_started = fetched.started;
         let fetched_message_created = fetched.message_created;
         *fetched = live.clone();
         let merged = Arc::make_mut(fetched);
         merged.part_index = index;
+        if merged.tool_ordinal.is_none() {
+            merged.tool_ordinal = fetched_tool_ordinal;
+        }
         if merged.started.is_none() {
             merged.started = fetched_started;
         }
@@ -840,5 +844,47 @@ mod tests {
             ),
             Fit::Drop
         ));
+    }
+
+    #[test]
+    fn merge_page_preserves_fetched_tool_ordinal_when_live_sse_replaces_active_tool() {
+        let mut live =
+            crate::history::decode_message(&json!({"id":"step","type":"assistant"})).unwrap();
+        assert!(matches!(
+            apply_at(
+                &mut live,
+                "session.tool.input.started",
+                &json!({"id":"pending","name":"read"}),
+                Some(1_000)
+            ),
+            Fit::Applied(_)
+        ));
+        assert!(matches!(
+            apply_at(
+                &mut live,
+                "session.tool.called",
+                &json!({"id":"pending","input":{"filePath":"a.rs"}}),
+                Some(1_500)
+            ),
+            Fit::Applied(_)
+        ));
+        // Simulate windowFilteredV1 returning an active tool with native toolOrdinal: 2
+        // while live SSE state is newer (running vs streaming, or newer progress) with tool_ordinal: None.
+        let mut fetched = [Arc::new(
+            crate::history::decode_message(&json!({
+                "id":"step","type":"assistant","time":{"completed":2_000},"content":[
+                    {"type":"tool","id":"pending","name":"read","partIndex":3,"toolOrdinal":2,
+                     "state":{"status":"streaming","input":{}}}
+                ]
+            }))
+            .unwrap(),
+        )];
+        crate::content::merge_page(&[Arc::new(live)], &mut fetched).unwrap();
+        let Part::Tool(merged) = &fetched[0].parts[0] else {
+            panic!("tool part")
+        };
+        assert_eq!(merged.status, "running");
+        assert_eq!(merged.part_index, Some(3));
+        assert_eq!(merged.tool_ordinal, Some(2));
     }
 }

@@ -200,34 +200,73 @@ mod tests {
             &mut s,
             json!({"toolCallExpansionDefaults":{"tools":{"read":"hidden"}}}),
         );
-        // Simulate windowFilteredV1 stripping earlier completed tool calls (ordinals 0 and 1)
-        // and annotating the retained active call with its native toolOrdinal.
-        s.messages.push(
-            crate::history::decode_message(&json!({
-                "id":"step","type":"assistant","content":[
-                    {"type":"tool","id":"pending","name":"read","partIndex":3,"toolOrdinal":2,
-                     "state":{"status":"running","input":{}}}
-                ]
-            }))
-            .unwrap()
-            .into(),
-        );
-        let native = json!({"data":[{"id":"form","sessionID":"session","title":"Question",
-            "fields":[{"key":"answer","type":"string"}],
-            "source":{"type":"tool","id":"pending","messageID":"step"}}]});
-        let request = crate::agent_api::forms(&native, "session")
-            .unwrap()
-            .pop()
-            .unwrap();
-        owner(&mut s).pending.extend(request.tool);
-        let (visible, _) = project(&s, vec![marker(Tool, 0), marker(Tool, 1), marker(Tool, 2)]);
-        assert_eq!(
-            visible
-                .iter()
-                .map(|m| (m.ordinal, m.pending))
-                .collect::<Vec<_>>(),
-            [(2, true)]
-        );
+        // Simulate windowFilteredV1 stripping earlier completed tool calls (ordinals 0 and 1),
+        // annotating the first retained call with toolOrdinal: 2, and carrying ordinal 3 onto
+        // a following unannotated call (plus a mixed row with unannotated leading tool 0 and
+        // annotated tool 2, verified directly against chat::anchors::blocks).
+        let carried: crate::history::Row = crate::history::decode_message(&json!({
+            "id":"step","type":"assistant","content":[
+                {"type":"tool","id":"annotated","name":"read","partIndex":3,"toolOrdinal":2,
+                 "state":{"status":"completed","input":{}}},
+                {"type":"tool","id":"carried","name":"read",
+                 "state":{"status":"running","input":{}}}
+            ]
+        }))
+        .unwrap()
+        .into();
+        let mixed: crate::history::Row = crate::history::decode_message(&json!({
+            "id":"mixed","type":"assistant","content":[
+                {"type":"tool","id":"first","name":"read","state":{"status":"completed","input":{}}},
+                {"type":"text","text":"middle"},
+                {"type":"tool","id":"pending-mixed","name":"read","partIndex":4,"toolOrdinal":2,
+                 "state":{"status":"running","input":{}}}
+            ]
+        }))
+        .unwrap()
+        .into();
+        s.messages.push(carried.clone());
+        s.messages.push(mixed.clone());
+
+        let carried_blocks = crate::chat::anchors::blocks(&carried, 0, false);
+        let mixed_blocks = crate::chat::anchors::blocks(&mixed, 0, false);
+        let carried_ordinals: Vec<u64> = carried_blocks
+            .iter()
+            .filter(|b| b.marker.kind == Tool)
+            .map(|b| b.marker.ordinal)
+            .collect();
+        let mixed_ordinals: Vec<u64> = mixed_blocks
+            .iter()
+            .filter(|b| b.marker.kind == Tool)
+            .map(|b| b.marker.ordinal)
+            .collect();
+        assert_eq!(carried_ordinals, [2, 3]);
+        assert_eq!(mixed_ordinals, [0, 2]);
+
+        let native = json!({"data":[
+            {"id":"form-1","sessionID":"session","title":"Question 1",
+             "fields":[{"key":"answer","type":"string"}],
+             "source":{"type":"tool","id":"carried","messageID":"step"}},
+            {"id":"form-2","sessionID":"session","title":"Question 2",
+             "fields":[{"key":"answer","type":"string"}],
+             "source":{"type":"tool","id":"pending-mixed","messageID":"mixed"}}
+        ]});
+        for request in crate::agent_api::forms(&native, "session").unwrap() {
+            owner(&mut s).pending.extend(request.tool);
+        }
+        let mut input = vec![
+            marker(Tool, 0),
+            marker(Tool, 1),
+            marker(Tool, 2),
+            marker(Tool, 3),
+        ];
+        input.extend(mixed_blocks.iter().map(|b| b.marker));
+        let (visible, _) = project(&s, input);
+        let pending_tools: Vec<(&str, u64, bool)> = visible
+            .iter()
+            .filter(|m| m.kind == Tool)
+            .map(|m| (m.message.as_str(), m.ordinal, m.pending))
+            .collect();
+        assert_eq!(pending_tools, [("step", 3, true), ("mixed", 2, true)]);
     }
 
     #[test]
