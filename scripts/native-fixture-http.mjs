@@ -495,7 +495,7 @@ export function createAttestedPool(origin,port,pid,verifyOwnerOrOptions=verifyLo
   let closed=false
   const pendingSockets=new Set()
   const pool=new Pool(origin,{
-    connections:8,
+    connections:opts.connections??8,
     keepAliveTimeout:60_000,
     connect(opts,cb){
       if(closed){cb(Error('Attested pool is closed'),null);return}

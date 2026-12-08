@@ -121,6 +121,10 @@ discarding the profile and exiting.
   the Rust backend starts. `fixture.git(directory, ...args)` runs Git with the private fixture environment.
   `fixture.stopServer()` joins Rust shutdown while the independent native client stays live.
   `fixture.serverOutput()` reads the redacted Rust output for failure diagnostics.
+- `missionsRead: true` enables the positional server's Missions reads. The fixture
+  callback receives the owned Rust `pid` and its `serverClosed` promise.
+  `httpConnections` can reserve additional attested connections for parallel
+  read and heartbeat traffic.
 
 Use the checkout's Node version (`.node-version`) and Git on `PATH`.
 Run `npm ci --ignore-scripts --no-audit --no-fund`, then build the server and,
@@ -254,6 +258,45 @@ The injected daemon supports explicit in-process configuration reload through it
 connection. The upgrade fixture uses the normal CLI lifecycle with a private home and service
 port, and attests each native client against its own daemon process. It covers the live package
 swap and explicit restart from the admitted minimum and from OpenCode 2.0.15.
+
+### Conversation scale
+
+Build the bundled plugins (`npm run build --workspace @codenomad/opencode-plugins`)
+and the server in release mode (`cargo +1.99.1 build --release --locked --manifest-path
+packages/server-rs/Cargo.toml`). Set `RUNE_SERVER_EXE` to that server binary and
+leave the fixture-job launcher configured as above.
+
+```sh
+npm run --silent test:native:scale -- <cli> > scale.jsonl
+npm run --silent test:native:scale -- <cli> --counts=2
+```
+
+The default sweep starts 20, 50 and 100 root conversations in separate private
+fixtures. Each sends three prompts to the loopback provider, delegates to one
+native child and runs a short shell command; selected families move between two
+registered worktrees. HTTP samples record the number of fake-provider requests
+in flight at dispatch and group latency by endpoint and that count. History
+reads report project-root and linked-worktree locations separately. Active
+traversals have an independent sampling lane during provider activity, share a
+45-second deadline and visit at most 16 pages; an incomplete page makes the
+traversal incomplete. Session lists verify expected fixture roots across
+continuations, including when a traversal reaches its page cap. At least one
+complete active traversal must verify a still-busy root during provider
+traffic. Worktree inventory and web search reads validate their response
+shape. Every acknowledged family move is verified through native reads.
+
+The fake provider keeps idle connections open until teardown. A lost shell
+acknowledgement is reconciled against the exact command and output token in
+the native terminal event or transcript; the command is never replayed.
+
+Each CodeNomad subscriber's durable events are compared with an independent
+native stream during verified overlap for owned Locations. A known session's
+placement supplies the Location when its event omits it. Live text deltas are
+excluded. A later delivery on the same session lane proves a skipped event;
+gaps and deadline-unresolved events are reported separately. Unverified
+workload coverage is inconclusive and exits nonzero. Each JSON line includes
+status counts, failure bodies, millisecond percentiles, native retry
+observations, and sampled RSS and CPU time.
 
 ### Login-start
 
