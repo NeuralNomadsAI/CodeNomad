@@ -205,7 +205,7 @@ async fn send_json(base: &str, method: Method, uri: &str, body: Option<Value>) -
 }
 
 #[tokio::test]
-async fn config_files_use_startup_environment_after_the_daemon_is_retired() {
+async fn config_files_are_unavailable_after_the_daemon_is_retired() {
     let dir = scratch("retired-config-files");
     let daemon = spawn_daemon("2.5.0", 111, true).await;
     let cli = write_fake_cli(&dir, "opencode-config", "2.5.0");
@@ -229,10 +229,23 @@ async fn config_files_use_startup_environment_after_the_daemon_is_retired() {
     )
     .await;
     assert_eq!(saved.0, Status::OK);
-    let (status, body) = send_json(&base, Method::GET, "/api/config-files/opencode-global-config/content", None).await;
-    assert_eq!(status, Status::OK);
-    assert_eq!(body["contents"], r#"{"custom":true}"#);
-    assert_eq!(body["path"], json!(custom.join("opencode.json")));
+    let url = "/api/config-files/opencode-global-config/content";
+    assert_eq!(send_json(&base, Method::GET, "/api/config-files", None).await.0, Status::SERVICE_UNAVAILABLE);
+    assert_eq!(send_json(&base, Method::GET, url, None).await.0, Status::SERVICE_UNAVAILABLE);
+    assert_eq!(
+        send_json(
+            &base,
+            Method::PUT,
+            url,
+            Some(json!({
+                "contents": "{}", "expectedVersion": "a".repeat(64)
+            }))
+        )
+        .await
+        .0,
+        Status::SERVICE_UNAVAILABLE
+    );
+    assert_eq!(fs::read_to_string(custom.join("opencode.json")).unwrap(), r#"{"custom":true}"#);
     assert!(!dir.join("start.log").exists());
     server.abort();
     let _ = server.await;
@@ -301,8 +314,8 @@ async fn service_route_starts_restarts_reloads_validates_and_coalesces() {
     assert_eq!(body["canRestart"], true);
     assert_eq!(fs::read_to_string(dir.join("stop.log")).unwrap().lines().count(), 1);
     assert_eq!(app.native.endpoint().unwrap().pid, 202);
-    assert_eq!(level(), "DEBUG");
-    assert_eq!(fs::read_to_string(dir.join("persisted-level.txt")).unwrap().trim(), "DEBUG");
+    assert_eq!(level(), "WARN");
+    assert_eq!(fs::read_to_string(dir.join("persisted-level.txt")).unwrap(), "WARN\n");
 
     // Daemon without /api/location/reload reports canReload: false and refuses reload with 502.
     fs::write(dir.join("status.txt"), format!("{}\n", no_reload.url)).unwrap();

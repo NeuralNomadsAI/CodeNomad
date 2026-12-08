@@ -48,7 +48,7 @@ Turning it off removes only that task, LaunchAgent or service; a running OpenCod
 
 For a remote server, **Settings → OpenCode** manages its OpenCode runtime, updates, shared service and **Launch at startup**; executable selection, log level and logs stay on that host.
 
-The saved log level applies when CodeNomad starts the shared OpenCode service. If OpenCode has its own saved log-level override, restart the service from Settings to apply your choice.
+CodeNomad passes the saved log level when it starts the shared OpenCode service. A log level saved by OpenCode itself takes precedence.
 
 | Action | Scope and effect |
 | --- | --- |

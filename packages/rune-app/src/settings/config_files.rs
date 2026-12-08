@@ -21,6 +21,24 @@ enum WriteOutcome {
     Uncertain,
 }
 
+#[derive(Clone)]
+struct PendingDraft {
+    path: Option<String>,
+    contents: String,
+}
+
+impl PendingDraft {
+    fn same_file(&self, content: &api::Content) -> bool {
+        self.path
+            .as_deref()
+            .is_some_and(|path| content.path.as_deref() == Some(path))
+    }
+
+    fn confirmed_by(&self, content: &api::Content) -> bool {
+        self.same_file(content) && content.exists && content.contents == self.contents
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Editor {
     authority: Arc<AtomicU64>,
@@ -29,13 +47,14 @@ pub(super) struct Editor {
     active: Option<usize>,
     original: Option<String>,
     version: Option<String>,
+    resolved_path: Option<String>,
     draft: TextEdit,
     exists: bool,
     crlf: bool,
     syntax_line: Option<usize>,
     read: Option<(Stamp, Sender<()>, Receiver<Read>)>,
-    write: Option<(String, String, Receiver<WriteOutcome>)>,
-    unconfirmed_writes: std::collections::BTreeMap<String, String>,
+    write: Option<(String, PendingDraft, Receiver<WriteOutcome>)>,
+    unconfirmed_writes: std::collections::BTreeMap<String, PendingDraft>,
     goal: Option<usize>,
     confirm: Option<usize>,
     notice: Option<&'static str>,
@@ -92,8 +111,13 @@ impl Editor {
     ) {
         self.original = Some(original.to_owned());
         self.draft = TextEdit::new(submitted);
-        self.unconfirmed_writes
-            .insert(file_id.to_owned(), submitted.to_owned());
+        self.unconfirmed_writes.insert(
+            file_id.to_owned(),
+            PendingDraft {
+                path: None,
+                contents: submitted.to_owned(),
+            },
+        );
     }
 
     #[cfg(any(target_arch = "wasm32", mobile, test))]
@@ -311,14 +335,13 @@ impl Editor {
                                     if let Some(file) =
                                         self.files.as_ref().and_then(|files| files.get(index))
                                         && self.unconfirmed_writes.get(&file.id).is_some_and(
-                                            |submitted| {
-                                                content.exists && content.contents == *submitted
-                                            },
+                                            |submitted| submitted.confirmed_by(&content),
                                         )
                                     {
                                         self.unconfirmed_writes.remove(&file.id);
                                     }
                                     self.active = Some(index);
+                                    self.resolved_path = content.path.clone();
                                     if let Some(path) = content.path
                                         && let Some(file) = self
                                             .files
@@ -347,9 +370,7 @@ impl Editor {
                                     if let Some(file) =
                                         self.files.as_ref().and_then(|files| files.get(index))
                                         && self.unconfirmed_writes.get(&file.id).is_some_and(
-                                            |submitted| {
-                                                content.exists && content.contents == *submitted
-                                            },
+                                            |submitted| submitted.confirmed_by(&content),
                                         )
                                     {
                                         self.unconfirmed_writes.remove(&file.id);
@@ -359,6 +380,7 @@ impl Editor {
                                             && !content.contents.replace("\r\n", "").contains('\n');
                                         let disk = content.contents.replace("\r\n", "\n");
                                         let unchanged = self.version == content.version
+                                            && self.resolved_path == content.path
                                             && content.exists == self.exists
                                             && self.original.as_deref() == Some(disk.as_str());
                                         self.reverify = false;
@@ -595,6 +617,10 @@ impl Editor {
         } else {
             draft.clone()
         };
+        let payload = PendingDraft {
+            path: self.resolved_path.clone(),
+            contents: payload,
+        };
         self.write = Some((id.clone(), payload.clone(), inbox));
         self.notice = None;
         self.saved_notice = false;
@@ -638,7 +664,7 @@ impl Editor {
             let outcome = if !verified || !still_authorized() {
                 WriteOutcome::Refused
             } else {
-                match api::save(&backend, &id, &payload, &version).await {
+                match api::save(&backend, &id, &payload.contents, &version).await {
                     Ok(version) => {
                         let attested = same_server()
                             && (!backend.client.tracks_server_attestation()
@@ -666,9 +692,10 @@ impl Editor {
                                         && (!backend.client.tracks_server_attestation()
                                             || backend.attest_server().await.is_ok())
                                         && still_authorized();
-                                    if post_ok
-                                        && content.exists
-                                        && content.contents == payload
+                                    if post_ok && !payload.same_file(&content) {
+                                        WriteOutcome::Conflict
+                                    } else if post_ok
+                                        && payload.confirmed_by(&content)
                                         && let Some(version) = content.version
                                     {
                                         WriteOutcome::Saved(draft, version)
@@ -1102,13 +1129,19 @@ mod tests {
                                         "locale: foreign-b\n".to_owned()
                                     }
                                 };
+                                let resolved_path = if contents == "locale: elsewhere\n" {
+                                    "/other/config.yaml"
+                                } else {
+                                    "/tmp/config.yaml"
+                                };
                                 (
                                     "200 OK",
                                     json!({
                                          "id": "codenomad",
                                          "exists": true,
-                                         "contents": contents,
-                                         "version": VERSION,
+                                          "contents": contents,
+                                          "version": VERSION,
+                                          "path": resolved_path,
                                     })
                                     .to_string(),
                                 )
@@ -1501,6 +1534,31 @@ mod tests {
             }
             assert!(editor.can_write(&prefs));
             assert_eq!(editor.draft.text, "locale: after-drop\n");
+
+            // Matching bytes at a different directory cannot confirm an uncertain save.
+            editor.draft = TextEdit::new("locale: elsewhere\n");
+            *saved_payload.lock().unwrap() = Some(editor.draft.text.clone());
+            fail_put_once.store(true, Ordering::SeqCst);
+            editor.save(&prefs);
+            for _ in 0..100 {
+                editor.poll(&prefs, &wake, true);
+                if !editor.busy() {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            assert!(editor.conflict && editor.dirty());
+            assert_eq!(editor.draft.text, "locale: elsewhere\n");
+            *saved_payload.lock().unwrap() = Some("locale: after-drop\n".to_owned());
+            editor.reload(0);
+            for _ in 0..100 {
+                editor.poll(&prefs, &wake, true);
+                if editor.can_write(&prefs) && editor.read.is_none() {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            assert!(editor.can_write(&prefs));
 
             *saved_payload.lock().unwrap() = Some("locale: external online\n".to_owned());
             editor.draft = TextEdit::new("locale: dirty online\n");

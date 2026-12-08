@@ -275,18 +275,9 @@ impl Native {
         self.guard_current(endpoint).is_some()
     }
     pub fn guard_current(&self, endpoint: &Arc<Endpoint>) -> Option<ConnectionGuard<'_>> {
-        self.guard_config_source(Some(endpoint))
-    }
-
-    pub(crate) fn guard_config_source(&self, endpoint: Option<&Arc<Endpoint>>) -> Option<ConnectionGuard<'_>> {
         let live = self.inner.endpoint.read().unwrap();
         let validated = self.inner.validated.lock().unwrap();
-        let current = live.as_ref().filter(|_| validated.is_some());
-        if match (current, endpoint) {
-            (Some(current), Some(expected)) => Arc::ptr_eq(current, expected),
-            (None, None) => true,
-            _ => false,
-        } {
+        if live.as_ref().is_some_and(|current| Arc::ptr_eq(current, endpoint)) && validated.is_some() {
             Some(ConnectionGuard { _endpoint: live, _validated: validated })
         } else {
             None

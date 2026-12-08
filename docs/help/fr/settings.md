@@ -115,7 +115,7 @@ Si le système prend en charge les actions de notification, un clic affiche la c
 
 Cliquez ou touchez le **i** à côté d’un réglage désactivé pour connaître la raison. L’éditeur de configuration indique la ligne des erreurs JSON/JSONC et laisse l’enregistrement disponible.
 
-Si un fichier de configuration change sur le disque pendant la modification, CodeNomad conserve votre brouillon. Copiez les modifications à conserver avant de recharger le fichier.
+L’éditeur de configuration nécessite une connexion à un service OpenCode en cours d’exécution. Si un fichier de configuration change sur le disque pendant la modification, CodeNomad conserve votre brouillon. Copiez les modifications à conserver avant de recharger le fichier.
 
 1. Ouvrez **Avancé**.
 2. Cochez ou décochez seulement les options nécessaires ; chaque changement est enregistré via les préférences CodeNomad. Pour changer l’environnement d’exécution des sessions, dépliez le groupe replié **Variables d'environnement** à la fin.

@@ -130,9 +130,9 @@ const server = createServer(async (req,res) => {
       }
       if (p === configFile) {
         configReads++
-        return json({id:'opencode-global-config-jsonc',contents:configContent,exists:true,version:configVersion})
+        return json({id:'opencode-global-config-jsonc',contents:configContent,exists:true,version:configVersion,path:'~/.config/opencode/opencode.jsonc'})
       }
-      if (p === configOther) return json({id:'opencode-global-config',contents:'',exists:false,version:'0'.repeat(64)})
+      if (p === configOther) return json({id:'opencode-global-config',contents:'',exists:false,version:'0'.repeat(64),path:'~/.config/opencode/opencode.json'})
     }
     if (p === '/api/opencode/update') {
       opencodeRequests.push(`${req.method}${url.search}`)

@@ -115,7 +115,7 @@ If your system supports notification actions, clicking a notification opens the 
 
 Click or tap the **i** beside an unavailable switch to learn why it is disabled. Config Files reports JSON/JSONC syntax errors by line and still lets you save.
 
-If a config file changes on disk while you edit it, CodeNomad keeps your draft. Copy any edits you want to keep before reloading the file.
+Config Files requires a connection to a running OpenCode service. If a config file changes on disk while you edit it, CodeNomad keeps your draft. Copy any edits you want to keep before reloading the file.
 
 1. Open **Advanced**.
 2. Check or clear only the options you need; each change saves through CodeNomad preferences. To change the session execution environment, expand the folded **Environment Variables** group at the end.

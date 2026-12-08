@@ -115,23 +115,16 @@ fn daemon_environment_from_iter(
 
 /// Freezes the profile environment and log level for `service start`.
 pub fn daemon_environment_from_config(config_path: Option<&Path>) -> Result<Vec<(String, String)>, String> {
-    daemon_startup_environment(config_path).map(|(environment, _)| environment)
-}
-
-pub(super) fn daemon_startup_environment(
-    config_path: Option<&Path>,
-) -> Result<(Vec<(String, String)>, Option<&'static str>), String> {
     let doc = config_path.and_then(|path| crate::settings::document::read(path).ok());
     let server = doc.as_ref().and_then(|doc| doc.get("server"));
     let overrides = server.and_then(|server| server.get("environmentVariables")).and_then(serde_json::Value::as_object);
     let mut environment = daemon_environment_with_overrides(overrides)?;
-    let log_level = crate::settings::server_log_level(server.and_then(|server| server.get("logLevel")));
-    if let Some(level) = log_level {
+    if let Some(level) = crate::settings::server_log_level(server.and_then(|server| server.get("logLevel"))) {
         const KEY: &str = "OPENCODE_LOG_LEVEL";
         environment.retain(|(key, _)| !(key == KEY || cfg!(windows) && key.eq_ignore_ascii_case(KEY)));
         environment.push((KEY.into(), level.into()));
     }
-    Ok((environment, log_level))
+    Ok(environment)
 }
 
 /// `\\wsl$\<distro>\…` or `\\wsl.localhost\<distro>\…`: a WSL executable.

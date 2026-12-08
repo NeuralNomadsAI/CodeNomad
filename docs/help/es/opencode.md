@@ -48,7 +48,7 @@ Desactivarlo solo retira esa tarea, ese LaunchAgent o ese servicio; un OpenCode 
 
 Para un servidor remoto, **Configuración → OpenCode** gestiona su entorno OpenCode, las actualizaciones, el servicio compartido e **Iniciar al arrancar**; la selección del ejecutable, el nivel de registro y los registros permanecen en ese host.
 
-El nivel de registro guardado se aplica cuando CodeNomad inicia el servicio compartido de OpenCode. Si OpenCode tiene su propio nivel guardado, reinicia el servicio desde Configuración para aplicar tu elección.
+CodeNomad pasa el nivel de registro guardado al iniciar el servicio compartido de OpenCode. El nivel que haya guardado el propio OpenCode tiene prioridad.
 
 | Acción | Ámbito y efecto |
 | --- | --- |
