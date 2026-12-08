@@ -54,6 +54,8 @@ impl Ui {
         self.session_forms_trailing = false;
         self.forms_mutation_reading = false;
         self.pending_form_mutation_id = None;
+        self.pending_form_mutation_owner = None;
+        self.reconcile_form_owner = None;
         self.reset_forms_followup();
         self.reset_recovery_retries();
         self.pending_deferred_submission = None;
@@ -151,6 +153,8 @@ impl Ui {
         self.session_forms_started = 0;
         self.forms_mutation_reading = false;
         self.pending_form_mutation_id = None;
+        self.pending_form_mutation_owner = None;
+        self.reconcile_form_owner = None;
         self.pending_deferred_submission = None;
         self.pending_field_rejection = None;
         self.activity_during_job = false;

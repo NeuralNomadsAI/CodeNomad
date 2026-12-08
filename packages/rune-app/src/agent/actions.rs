@@ -306,9 +306,11 @@ impl Ui {
                 if self.forms_locked() {
                     return;
                 }
-                let settled_id = match &action {
-                    Action::Answer(id, _, _, _) | Action::Cancel(id, _) => Some(id.clone()),
-                    _ => None,
+                let (settled_id, owner) = match &action {
+                    Action::Answer(id, _, _, owner) | Action::Cancel(id, owner) => {
+                        (Some(id.clone()), Some(owner.clone()))
+                    }
+                    _ => (None, None),
                 };
                 let generation = self.forms_lane.bump();
                 let started = codenomad_client::stream::pending_observation();
@@ -322,6 +324,7 @@ impl Ui {
                     self.attention.invalidate_kind(1);
                     self.clear_form_editor_focus();
                     self.pending_form_mutation_id = settled_id;
+                    self.pending_form_mutation_owner = owner;
                     self.forms_lane.busy = true;
                     self.forms_lane.started = started;
                     self.forms_lane.hint_during_job = false;
@@ -329,6 +332,7 @@ impl Ui {
                     self.sync_error();
                 } else {
                     self.pending_form_mutation_id = None;
+                    self.pending_form_mutation_owner = None;
                     self.pending_deferred_submission = None;
                 }
             }

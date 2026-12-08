@@ -121,6 +121,9 @@ impl Backend {
                         }
                     }
                 }
+                if scanned_other_sessions.is_empty() {
+                    return None;
+                }
             }
             FormOwner::Global(location) => {
                 let mut reconciled = false;
@@ -178,9 +181,18 @@ impl Backend {
                     }
                     if !truncated {
                         for dir in scan.scanned_directories {
+                            if crate::same_server_path(&dir, &loc.directory) {
+                                reconciled = true;
+                            }
                             push_scanned_directory(&mut scanned_global_directories, &dir);
                         }
+                        if scan.complete {
+                            reconciled = true;
+                        }
                     }
+                }
+                if !reconciled {
+                    return None;
                 }
             }
         }

@@ -559,6 +559,32 @@ impl Ui {
         );
     }
 
+    pub(super) fn snapshot_covers_reconcile_form(&self, snapshot: &FormsSnapshot) -> bool {
+        let Some((form_id, owner)) = self.reconcile_form_owner.as_ref() else {
+            return true;
+        };
+        if snapshot.global_complete {
+            return true;
+        }
+        match owner {
+            crate::agent_api::FormOwner::Session => true,
+            crate::agent_api::FormOwner::OtherSession(sid) => {
+                snapshot.scanned_other_sessions.iter().any(|s| s == sid)
+                    || self.external_request_dirs.get(form_id).is_some_and(|dir| {
+                        snapshot
+                            .scanned_global_directories
+                            .iter()
+                            .any(|d| codenomad_client::same_server_path(d, dir))
+                    })
+            }
+            crate::agent_api::FormOwner::Global(Some(loc)) => snapshot
+                .scanned_global_directories
+                .iter()
+                .any(|d| codenomad_client::same_server_path(d, &loc.directory)),
+            crate::agent_api::FormOwner::Global(None) => snapshot.scanned_unscoped_global,
+        }
+    }
+
     pub(super) fn handle_act_form_outcome(
         &mut self,
         outcome: crate::agent_api::FormReplyOutcome,
@@ -569,10 +595,12 @@ impl Ui {
         self.clear_form_editor_focus();
         let submitted_deferred = self.pending_deferred_submission.take();
         let settled_id = self.pending_form_mutation_id.take();
+        let mutation_owner = self.pending_form_mutation_owner.take();
         let ok = matches!(outcome, crate::agent_api::FormReplyOutcome::Ok);
         if self.scope_missing {
             self.forms_lane.reconciling = false;
             self.forms_mutation_reading = false;
+            self.reconcile_form_owner = None;
             self.pending_field_rejection = None;
             return;
         }
@@ -584,6 +612,7 @@ impl Ui {
             self.forms_lane.error = false;
             self.forms_lane.reconciling = false;
             self.forms_mutation_reading = false;
+            self.reconcile_form_owner = None;
             if generation == self.forms_lane.generation {
                 self.confirmed_forms_generation = self.forms_lane.generation;
             }
@@ -644,6 +673,12 @@ impl Ui {
         self.forms_lane.error = !ok;
         self.forms_lane.reconciling = true;
         self.forms_mutation_reading = reconcile_in_background;
+        self.reconcile_form_owner = match (settled_id, mutation_owner) {
+            (Some(id), Some(owner)) if !matches!(owner, crate::agent_api::FormOwner::Session) => {
+                Some((id, owner))
+            }
+            _ => None,
+        };
         self.sync_error();
     }
 
@@ -656,6 +691,7 @@ impl Ui {
         self.forms_mutation_reading = false;
         if self.scope_missing {
             self.forms_lane.reconciling = false;
+            self.reconcile_form_owner = None;
             return;
         }
         let fresh = generation == self.forms_lane.generation;
@@ -665,7 +701,14 @@ impl Ui {
         }
         self.sync_error();
         if fresh {
-            self.forms_lane.reconciling = forms.is_none();
+            if let Some(ref snapshot) = forms
+                && self.snapshot_covers_reconcile_form(snapshot)
+            {
+                self.reconcile_form_owner = None;
+                self.forms_lane.reconciling = false;
+            } else {
+                self.forms_lane.reconciling = true;
+            }
             self.apply_forms(forms, settled_id);
         } else {
             if let Some(id) = settled_id {
