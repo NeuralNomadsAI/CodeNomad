@@ -101,6 +101,10 @@ creation receipt reserves the coordinator identity before native creation, and t
 first Play retains its original lifecycle request/message and admission count.
 Panel reads project bounded document metadata through the existing map RPCs.
 
+Run `npm run test:mission-document-native -- <absolute-isolated-cli>` to check
+prepared document storage and first Play through authenticated Rust routes.
+See [Native fixtures](NATIVE_FIXTURES.md#missions) for build and runtime setup.
+
 `documentCapabilities` qualifies new unified document creation. Journal-only
 one-time maps keep their existing execution controls, declarations, continuations
 and final reports through the journal path, with their stored representation

@@ -161,6 +161,10 @@ pub fn command(dir: &Path, args: &[&str]) -> Command {
         .env("GIT_NO_REPLACE_OBJECTS", "1")
         .env("GIT_NO_LAZY_FETCH", "1")
         .env("GIT_LITERAL_PATHSPECS", "1");
+    #[cfg(test)]
+    if std::env::var_os("CNRS_TEST_DUBIOUS_CHECKOUT_ROOT").is_some_and(|root| dir.starts_with(root)) {
+        cmd.env("GIT_TEST_ASSUME_DIFFERENT_OWNER", "1");
+    }
     #[cfg(windows)]
     cmd.creation_flags(0x0800_0000);
     cmd

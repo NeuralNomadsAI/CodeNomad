@@ -70,6 +70,14 @@ pub fn decide(
             titles: Some(entries.iter().map(|e| e.title.clone()).collect()),
         });
     }
+    if let Some(entry) = existing
+        && entry.title == content.title
+        && entry.kind == content.kind
+        && entry.text == content.text
+        && entry.session_id == session
+    {
+        return Ok(entry.clone());
+    }
     let entry = Entry {
         id: existing.map_or_else(|| uuid::Uuid::new_v4().to_string(), |e| e.id.clone()),
         title: content.title,
