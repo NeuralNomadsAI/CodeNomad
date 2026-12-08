@@ -1,6 +1,6 @@
 # प्रत्यक्ष रिमोट पहुँच
 
-प्रत्यक्ष पहुँचले server password प्रयोग गरी CodeNomad को HTTP/HTTPS listener मा जोड्छ। यो [Remote Control](remote-control.md) भन्दा अलग हो: pairing लाई LAN binding वा inbound port चाहिँदैन, र कुनै मार्ग चुपचाप अर्कोमा फर्कँदैन।
+प्रत्यक्ष HTTPS पहुँचले जोडी बनाइएको उपकरणलाई CodeNomad को HTTPS लिस्नरसँग जोड्छ। [रिमोट कन्ट्रोल](remote-control.md) ले LAN बाइन्डिङ वा आगमन पोर्टबिना टनेलमार्फत उपकरणको जोडी बनाउँछ।
 
 ## पहुँच मार्ग रोज्नुहोस् {#access-paths}
 
@@ -19,7 +19,7 @@ binding ले firewall नियम, port forwarding, DNS वा VPN बना�
 1. host मा **सेटिङहरू → रिमोट पहुँच** खोली **प्रत्यक्ष पहुँच (स्थानीय नेटवर्क, उन्नत)** विस्तार गर्नुहोस्।
 2. **सर्भर पासवर्ड** मा **पासवर्ड सेट गर्नुहोस्** वा **पासवर्ड परिवर्तन गर्नुहोस्** रोजी **नयाँ पासवर्ड** र **पासवर्ड पुष्टि गर्नुहोस्** भरेर **पासवर्ड बचत गर्नुहोस्**। runtime-supplied password यहाँ बदल्न मिल्दैन; [सुरक्षा](security.md) हेर्नुहोस्।
 3. **अन्य IP हरूबाट जडान अनुमति दिनुहोस्** लाई **लिस्निङ मोड (Listening mode)** अन्तर्गत चालू गरेर **पुष्टि गर्नुहोस्** रोज्नुहोस्, त्यसपछि उक्त प्रोफाइलका सबै विन्डो बन्द गरेर CodeNomad फेरि खोल्नुहोस्।
-4. फेरि खोलेपछि **रिफ्रेस** गरी **पहुँचयोग्य ठेगानाहरू** जाँच्नुहोस्। अर्को device मा पहुँचयोग्य HTTPS ठेगाना खोल्नुहोस् (वा host मा **QR देखाउनुहोस्** रोजेर scan गर्नुहोस्) र sign in गर्नुहोस्, वा टनेल बन्द हुँदा पनि प्रत्यक्ष HTTPS मा जोडी बनाउन **रिमोट कन्ट्रोल** मा **HTTPS जोडी लिंक बनाउनुहोस्** रोज्नुहोस् (`CODENOMAD_REMOTE_CONTROL=disabled` ले जोडी बनाउने सुविधा बन्द गर्छ)।
+4. फेरि खोलेपछि **रिफ्रेस** गरी **पहुँचयोग्य ठेगानाहरू** जाँच्नुहोस्। **रिमोट कन्ट्रोल** मा **HTTPS जोडी लिंक बनाउनुहोस्** रोजेर अर्को उपकरणमा लिंक खोल्नुहोस्। प्रत्यक्ष HTTPS का लागि जोडी बनाउनुपर्छ र टनेल बन्द हुँदा पनि यो चल्छ (`CODENOMAD_REMOTE_CONTROL=disabled` ले जोडी बनाउने सुविधा बन्द गर्छ)।
 
 यसले host को direct listening mode बदल्छ, एउटै project वा Remote Control होइन। localhost बाहिर server सुन्दा disclosure स्वतः खुल्छ। automatic restart उपलब्ध नभए CodeNomad हातैले restart गर्नुहोस्; standalone deployment ले launch-time `--host` मिलाउनुपर्छ। exposure हटाउन switch बन्द गरी restart, वा loopback binding मा CLI पुनःसुरु गर्नुहोस्। यसले paired Remote Control device revoke गर्दैन।
 
@@ -30,7 +30,7 @@ binding ले firewall नियम, port forwarding, DNS वा VPN बना�
 | Launch/mode | HTTP bind | HTTPS bind |
 | --- | --- | --- |
 | Standalone, HTTPS मात्र (default) | निजी loopback listener मात्र | `--host` |
-| Standalone, HTTP मात्र | LAN/wildcard ठेगानासमेत **`--host`** | सक्षम छैन |
+| Standalone, HTTP मात्र | `127.0.0.1` मात्र | सक्षम छैन |
 | Standalone, दुवै listener | `127.0.0.1`, `--host` जे भए पनि | `--host` |
 | नेटिभ desktop backend | host-internal listener समेत HTTP `127.0.0.1` मै रहन्छ | HTTPS enabled हुँदा `--host` |
 
@@ -56,11 +56,11 @@ codenomad-rs serve --host 127.0.0.1 --https=false --http=true
 
 ## अनुमति प्राप्त ओरिजिनहरू {#upgrading}
 
-होस्टनामको उपनाम, रिभर्स प्रोक्सी वा छुट्टै होस्टमा रहेको UI का लागि ब्याकएन्डमा `CODENOMAD_ALLOWED_ORIGINS` मा विश्वास गरिएका UI ओरिजिनहरू (स्किम, होस्टनाम र पोर्ट) राख्नुहोस्। नेटिभ LAN क्लाइन्टले परिवर्तन गर्ने अनुरोधमा अनुमति प्राप्त `Origin` हेडर पठाउनुपर्छ। यी HTTPS ओरिजिनबाट टनेलबिना उपकरण जोडी बनाउन पनि सकिन्छ; [प्रत्यक्ष HTTPS बाट जोडी बनाउनुहोस्](remote-control.md#direct-https)।
+सर्भरले देखाएको HTTPS ठेगाना प्रयोग गरेर [प्रत्यक्ष HTTPS बाट जोडी बनाउनुहोस्](remote-control.md#direct-https)। रिभर्स प्रोक्सीले HTTPS लिस्नरसँग जोडिएर देखाइएको ठेगानासँग मिल्ने `Host` र `Origin` हेडर पठाउनुपर्छ।
 
 UI छुट्टै होस्टमा भए सर्भर अद्यावधिक गर्नुअघि UI तैनाथ गर्नुहोस् र खुला ट्याब तथा विन्डो पुनः लोड गर्नुहोस्। सर्भरले UI उपलब्ध गराउँछ भने अद्यावधिकपछि पुनः लोड गर्नुहोस्।
 
-होस्टमा सीमित कार्यका लागि loopback जडान प्रयोग गर्नुहोस्: SideCar सामग्री (`/sidecars/`) र WebSocket, Remote Control व्यवस्थापन (`/api/remote-control/`), प्लगइन ब्रिज (`/api/opencode-plugin/`), रिमोट प्रोक्सी (`/api/remote-proxy/`), पासवर्ड परिवर्तन र टोकनबाट प्रारम्भिक सेटअप। प्रत्यक्ष LAN पहुँचबाट साइन इन गरे पनि यी कार्यलाई loopback चाहिन्छ। SideCars मा मात्र अपवाद छ: होस्टको **HTTPS मार्फत SideCars खोल्नुहोस्** सेटिङले विश्वसनीय HTTPS origin बाट साइन इन गरिएका ब्राउजरका लागि तिनको सामग्री र WebSocket खोल्छ ([SideCars](browser-sidecars.md#register-sidecar))। सक्रिय पूर्वावलोकन सामग्री (`/previews/`) वैध क्षमता टोकनसहित प्रत्यक्ष LAN पहुँचमा उपलब्ध छ।
+होस्टमा सीमित कार्यका लागि loopback जडान प्रयोग गर्नुहोस्: SideCar सामग्री (`/sidecars/`) र WebSocket, Remote Control व्यवस्थापन (`/api/remote-control/`), प्लगइन ब्रिज (`/api/opencode-plugin/`), रिमोट प्रोक्सी (`/api/remote-proxy/`), पासवर्ड परिवर्तन र टोकनबाट प्रारम्भिक सेटअप। होस्टको **HTTPS मार्फत SideCars खोल्नुहोस्** सेटिङले [प्रत्यक्ष HTTPS बाट जोडी बनाइएका ब्राउजर](remote-control.md#direct-https) का लागि SideCar सामग्री र WebSocket खोल्छ। सक्रिय पूर्वावलोकन सामग्री (`/previews/`) वैध क्षमता टोकनसहित प्रत्यक्ष LAN पहुँचमा उपलब्ध छ।
 
 `/api/sidecars` दर्ता API प्रमाणीकृत प्रत्यक्ष LAN क्लाइन्ट र जोडी बनाइएका उपकरणलाई उपलब्ध रहन्छन्। होस्टमा सक्षम रहँदा Remote Control का वेब पूर्वावलोकन आफ्नो क्षमता टोकनसहित उपलब्ध रहन्छन्। सर्भर व्यवस्थापन र लगइन विवरण सुरक्षित रूपमा हाल्ने तरिकाका लागि हेर्नुहोस् [remote server बचत](remote-access.md#saved-servers).
 
