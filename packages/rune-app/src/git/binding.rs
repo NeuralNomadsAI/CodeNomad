@@ -694,6 +694,15 @@ pub(crate) fn worktrees_inventory(s: &State) -> Option<&codenomad_client::git::W
     s.git.owner.as_ref()?.inventory.as_ref()
 }
 
+pub(crate) fn observe_file_write(s: &mut State, backend: &Backend) {
+    if let Some(owner) = s.git.owner.as_mut()
+        && owner.backend.workspace == backend.workspace
+        && owner.backend.client.same_connection(&backend.client)
+    {
+        owner.observe_file_write();
+    }
+}
+
 pub(crate) fn fence_older_worktree_read(s: &mut State, backend: &Backend) {
     if let Some(owner) = s.git.owner.as_mut()
         && owner.backend.workspace == backend.workspace

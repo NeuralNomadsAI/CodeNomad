@@ -79,6 +79,21 @@ impl Ui {
         }
     }
 
+    pub(super) fn observe_file_write(&mut self) {
+        if self.stopped {
+            return;
+        }
+        self.passive_due = None;
+        self.passive_started = None;
+        self.requests.slot_mut(Lane::Changes).cancel();
+        self.invalidate_index();
+        if self.has_local_preview() {
+            self.requests.slot_mut(Lane::Preview).cancel();
+            self.dirty(&[Lane::Preview]);
+        }
+        self.demand();
+    }
+
     pub(super) fn invalidate_index(&mut self) {
         self.pending_discard = None;
         self.index_revision = self.index_revision.wrapping_add(1);

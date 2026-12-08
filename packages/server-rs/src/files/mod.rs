@@ -476,6 +476,12 @@ pub async fn put(
     };
     app.workspace(&id)?;
     let tag = version(body.contents.as_bytes());
+    let emit_app = app.clone();
+    let emit_workspace_id = id.clone();
+    let emit_id = w.id;
+    let emit_dir = w.path.clone();
+    let emit_parent =
+        p.rsplit_once('/').map_or(".", |(parent, _)| if parent.is_empty() { "." } else { parent }).to_owned();
     tokio::task::spawn_blocking(move || {
         let (_write, _aliases, _admitted) = (write, aliases, admitted);
         let current = || {
@@ -495,6 +501,13 @@ pub async fn put(
     })
     .await
     .map_err(|_| unavailable())??;
+    if emit_app.workspace(&emit_workspace_id).is_ok() {
+        emit_app.emit(json!({
+            "type": "workspace.filesChanged",
+            "workspaceId": emit_id,
+            "changes": [{"directory": emit_dir, "path": emit_parent}],
+        }));
+    }
     Ok((Status::NO_CONTENT, [(axum::http::header::ETAG, tag)]).into_response())
 }
 
@@ -1061,6 +1074,87 @@ mod tests {
         .await
         .unwrap_err();
         assert_eq!(git_preview.0, Status::BAD_REQUEST);
+
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn put_emits_files_changed_for_unwatched_subdirectory() {
+        use std::sync::Arc;
+        let dir = crate::shared::test_dir("files-put-emit");
+        let root_dir = dunce::canonicalize(&dir).unwrap();
+        let ws_dir = root_dir.join("repo");
+        std::fs::create_dir_all(ws_dir.join("unwatched").join("nested")).unwrap();
+        std::fs::write(ws_dir.join("unwatched").join("nested").join("note.txt"), "v1\n").unwrap();
+
+        let (tx, _rx) = tokio::sync::mpsc::channel(1);
+        let auth = crate::auth::Auth::new(crate::auth::Settings {
+            username: "codenomad".into(),
+            password: None,
+            file: None,
+            cookie: "fixture".into(),
+            token: false,
+            managed_local: false,
+            skip: true,
+            idle: std::time::Duration::from_secs(60),
+            absolute: std::time::Duration::from_secs(60),
+        })
+        .unwrap();
+        let settings = crate::settings::Settings::new(crate::settings::document::Location::resolve(
+            dir.join("config.yaml").to_str().unwrap(),
+        ));
+        let app = Arc::new(crate::App::new(
+            auth,
+            0,
+            root_dir.clone(),
+            root_dir.clone(),
+            false,
+            settings,
+            Value::Null,
+            crate::opencode::Native::test_connection(([127, 0, 0, 1], 9).into()),
+            PathBuf::new(),
+            None,
+            watch::Watches::new(tx),
+        ));
+        let ws_id = uuid::Uuid::new_v4();
+        app.inner.lock().unwrap().workspaces.push(Workspace {
+            id: ws_id,
+            request_id: None,
+            path: ws_dir.clone(),
+            name: None,
+            status: "running",
+            proxy_path: format!("/workspaces/{ws_id}/instance"),
+            binary_id: PathBuf::new(),
+            binary_label: String::new(),
+            created_at: String::new(),
+            updated_at: String::new(),
+            location: json!({ "directory": ws_dir }),
+            temporary: None,
+        });
+
+        let sub = app.events.subscribe();
+        let resp = put(
+            State(app.clone()),
+            Route(ws_id.to_string()),
+            Query(Input { path: Some("unwatched/nested/note.txt".into()), directory: None, worktree: None }),
+            HeaderMap::new(),
+            Json(Save { contents: "v2\n".into(), expected_version: None }),
+        )
+        .await
+        .unwrap();
+        assert_eq!(resp.status(), Status::NO_CONTENT);
+
+        let mut saw_event = false;
+        while let crate::events::Next::Frame(frame) = app.events.pop(&sub) {
+            if let Ok(event) = serde_json::from_str::<Value>(&frame)
+                && event["type"] == "workspace.filesChanged"
+                && event["workspaceId"] == ws_id.to_string()
+                && event["changes"] == json!([{"directory": ws_dir, "path": "unwatched/nested"}])
+            {
+                saw_event = true;
+            }
+        }
+        assert!(saw_event, "files::put must emit workspace.filesChanged even without an active watch");
 
         let _ = std::fs::remove_dir_all(dir);
     }

@@ -2284,3 +2284,50 @@ fn changes_panel_keyboard_shift_enter_and_escape_manage_bulk_selection() {
         "Changes row must expose More actions menu trigger"
     );
 }
+
+#[test]
+fn file_write_invalidates_changes_and_local_preview_immediately() {
+    let mut ui = ui();
+    ui.mode = Mode::Workspace;
+    ui.shown = true;
+    ui.online = true;
+    let row = change("src/lib.rs", false, false, 1);
+    statuses(&mut ui, vec![row]);
+    let selected = ui
+        .changes
+        .find(ui.changes.current.as_ref().unwrap())
+        .unwrap();
+    ui.replace_preview(Preview::local(selected));
+    ui.requests.slot_mut(Lane::Changes).dirty = false;
+    ui.requests.slot_mut(Lane::Preview).dirty = false;
+
+    // Even inside the 5s passive cooldown, an explicit in-app save clears the delayed timer,
+    // bumps index_revision, dirties Changes, and immediately refreshes an open local diff.
+    ui.clock = 10.0;
+    ui.last_passive = Some(9.5);
+    ui.filesystem_hint();
+    assert!(ui.passive_due.is_some());
+    let prev_revision = ui.index_revision;
+
+    ui.observe_file_write();
+    assert!(ui.passive_due.is_none());
+    assert!(ui.passive_started.is_none());
+    assert_ne!(ui.index_revision, prev_revision);
+    assert!(ui.requests.slot(Lane::Changes).dirty);
+    assert!(ui.requests.slot(Lane::Preview).busy() || ui.requests.slot(Lane::Preview).dirty);
+
+    // Commit history previews are immutable and must not be dirtied by working-tree saves.
+    ui.online = false;
+    ui.replace_preview(Preview {
+        source: Source::Commit {
+            id: "a".repeat(40),
+            subject: "init".into(),
+        },
+        path: "src/lib.rs".into(),
+        original_path: None,
+    });
+    ui.requests.slot_mut(Lane::Preview).cancel();
+    ui.requests.slot_mut(Lane::Preview).dirty = false;
+    ui.observe_file_write();
+    assert!(!ui.requests.slot(Lane::Preview).dirty);
+}
