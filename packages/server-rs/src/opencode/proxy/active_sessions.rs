@@ -37,7 +37,6 @@ const ACTIVE_PUBLICATION_RESERVE: Duration = Duration::from_secs(5);
 const ACTIVE_FINAL_PROOF_RESERVE: Duration = Duration::from_secs(1);
 const ACTIVE_SCOPED_FALLBACK_RESERVE: Duration = Duration::from_secs(3);
 const PAGINATED_PAGE_BUDGET: Duration = Duration::from_secs(3);
-const ACTIVE_PAGE_LIMIT: usize = 64;
 const PAGINATED_PAGE_LIMIT: usize = 128;
 
 #[derive(Clone, Copy)]
@@ -461,15 +460,11 @@ pub(super) async fn handle_active_sessions(
     //    move into this workspace mid-scan cannot be silently omitted or skipped past a cursor.
     let scan_placement_rev = app.session_placement_snapshot();
     let mut foreign_rev = scan_placement_rev;
-    let (scan_deadline, filter_points) = if active_paginated {
-        (filter_deadline, proof_budget.capped(total_deadline))
-    } else {
-        let remaining = filter_deadline.saturating_duration_since(tokio::time::Instant::now());
-        let fallback_reserve = ACTIVE_SCOPED_FALLBACK_RESERVE.min(remaining / 4);
-        let scan_deadline = filter_deadline - fallback_reserve;
-        // Let buffered lookups classify a point timeout before cutting off the scan itself.
-        (scan_deadline, proof_budget.capped(scan_deadline - fallback_reserve / 8))
-    };
+    let remaining = filter_deadline.saturating_duration_since(tokio::time::Instant::now());
+    let fallback_reserve = ACTIVE_SCOPED_FALLBACK_RESERVE.min(remaining / 4);
+    let scan_deadline = filter_deadline - fallback_reserve;
+    // Let buffered lookups classify a point timeout before cutting off the scan itself.
+    let filter_points = proof_budget.capped(scan_deadline - fallback_reserve / 8);
     let placement_points = proof_budget.capped(placement_deadline);
     let mut page_deadline = scan_deadline;
     let mut page_budget_armed = false;
@@ -500,7 +495,6 @@ pub(super) async fn handle_active_sessions(
     }
     let initial_page_budget_armed = page_budget_armed;
     let initial_page_deadline = page_deadline;
-    let page_limit = if active_paginated { PAGINATED_PAGE_LIMIT } else { ACTIVE_PAGE_LIMIT };
     {
         let batch = &batch;
         let mut checks = stream::iter(ids.iter().cloned().map(|sid| {
@@ -543,6 +537,14 @@ pub(super) async fn handle_active_sessions(
                 _ = &mut ws_closed_fut => return Err(not_found()),
                 step = tokio::time::timeout_at(page_deadline, checks.next()) => match step {
                     Ok(Some((sid, outcome))) => {
+                        if active_paginated
+                            && matches!(outcome, ActiveOutcome::LookupFailed)
+                            && tokio::time::Instant::now() >= filter_points.deadline
+                            && let Some(last) = last_checked.clone()
+                        {
+                            cursor_sid = Some(last);
+                            break;
+                        }
                         checked_count += 1;
                         if active_paginated
                             && !page_budget_armed
@@ -568,7 +570,7 @@ pub(super) async fn handle_active_sessions(
                             }
                         }
                         if active_paginated
-                            && owned_proofs.len() >= page_limit
+                            && owned_proofs.len() >= PAGINATED_PAGE_LIMIT
                             && checked_count < total_ids
                         {
                             cursor_sid = Some(sid);

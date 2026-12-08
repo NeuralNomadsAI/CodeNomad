@@ -589,3 +589,90 @@ async fn active_sessions_paged_conflicting_duplicate_across_pages_falls_back_per
     assert_eq!(per_id_calls.load(Ordering::SeqCst), 4);
     server.abort();
 }
+
+#[tokio::test]
+async fn active_sessions_paged_excludes_catalogue_row_with_workspace_id() {
+    let h = Harness::new("active-paged-workspace-id", true, false).await;
+    let root = h.ws.path.clone();
+    // 0 = ses_moves_remote is local, 1 = ses_moves_remote carries location.workspaceID.
+    let moves_remote_has_ws = Arc::new(AtomicBool::new(false));
+    let flip_after_first_list = Arc::new(AtomicBool::new(false));
+    let list_calls = Arc::new(AtomicUsize::new(0));
+    let router = Router::new().fallback(any({
+        let (root, moves_remote_has_ws, flip_after_first_list, list_calls) =
+            (root.clone(), moves_remote_has_ws.clone(), flip_after_first_list.clone(), list_calls.clone());
+        move |req: Request<Body>| {
+            let (root, moves_remote_has_ws, flip_after_first_list, list_calls) =
+                (root.clone(), moves_remote_has_ws.clone(), flip_after_first_list.clone(), list_calls.clone());
+            async move {
+                match (req.method().clone(), req.uri().path()) {
+                    (Method::GET, "/api/location") => Json(json!({
+                        "directory": root,
+                        "project": {"id": "project_ws_id", "directory": root, "canonical": root}
+                    }))
+                    .into_response(),
+                    (Method::GET, "/api/session/active") => Json(json!({
+                        "data": {
+                            "ses_local": {"type": "running"},
+                            "ses_moves_remote": {"type": "running"},
+                            "ses_remote_ws": {"type": "running"}
+                        }
+                    }))
+                    .into_response(),
+                    (Method::GET, "/api/session") => {
+                        let call = list_calls.fetch_add(1, Ordering::SeqCst);
+                        if flip_after_first_list.load(Ordering::SeqCst) && call >= 1 {
+                            moves_remote_has_ws.store(true, Ordering::SeqCst);
+                        }
+                        let moves_loc = if moves_remote_has_ws.load(Ordering::SeqCst) {
+                            json!({"directory": root, "workspaceID": "ws_remote"})
+                        } else {
+                            json!({"directory": root})
+                        };
+                        Json(json!({
+                            "data": [
+                                {"id": "ses_local", "projectID": "project_ws_id", "location": {"directory": root}},
+                                {"id": "ses_moves_remote", "projectID": "project_ws_id", "location": moves_loc},
+                                {"id": "ses_remote_ws", "projectID": "project_ws_id", "location": {"directory": root, "workspaceID": "ws_remote"}}
+                            ],
+                            "cursor": {"next": null}
+                        }))
+                        .into_response()
+                    }
+                    path => panic!("unexpected route {path:?}"),
+                }
+            }
+        }
+    }));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    h.app.native.replace_test_endpoint(listener.local_addr().unwrap());
+    let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+
+    // 1. Catalogue row with location.workspaceID is classified foreign in batch_place without point reads;
+    //    a row gaining location.workspaceID before Step 4 is omitted by Step 4.
+    flip_after_first_list.store(true, Ordering::SeqCst);
+    let reply = page_result(&h).await.unwrap();
+    assert_eq!(reply["paginated"], json!(true));
+    assert!(reply.get("incomplete").is_none(), "{reply}");
+    assert!(reply["data"].get("ses_local").is_some(), "{reply}");
+    assert!(reply["data"].get("ses_remote_ws").is_none(), "workspaceID row must be excluded: {reply}");
+    assert!(
+        reply["data"].get("ses_moves_remote").is_none(),
+        "row gaining location.workspaceID before Step 4 must be omitted: {reply}"
+    );
+
+    // 2. Row gaining location.workspaceID between Step 5b and Step 5c fails closed with 502.
+    flip_after_first_list.store(false, Ordering::SeqCst);
+    moves_remote_has_ws.store(false, Ordering::SeqCst);
+    let ws_hook = moves_remote_has_ws.clone();
+    crate::opencode::proxy::active_sessions::set_test_proof_hook(
+        h.id,
+        Some(Arc::new(move |_| {
+            ws_hook.store(true, Ordering::SeqCst);
+        })),
+    );
+    let err = page_result(&h).await.unwrap_err();
+    assert_eq!(err, StatusCode::BAD_GATEWAY, "Step 5c must fail closed when row gains workspaceID");
+    crate::opencode::proxy::active_sessions::set_test_proof_hook(h.id, None);
+    server.abort();
+}

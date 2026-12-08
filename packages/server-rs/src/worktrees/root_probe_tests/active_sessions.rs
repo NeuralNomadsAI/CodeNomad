@@ -36,7 +36,9 @@ async fn active_sessions_reserves_time_to_classify_a_stalled_foreign_lookup() {
                 .into_response(),
                 "/api/session/ses_foreign" => std::future::pending().await,
                 "/api/session" => {
-                    fallback_seen.store(true, Relaxed);
+                    if req.uri().query().is_some_and(|q| q.contains("order=asc")) {
+                        fallback_seen.store(true, Relaxed);
+                    }
                     Json(json!({"data": [], "cursor": {"next": null}})).into_response()
                 }
                 _ => super::fake_native(State(fixture), req).await,
@@ -58,12 +60,27 @@ async fn active_sessions_reserves_time_to_classify_a_stalled_foreign_lookup() {
     let mut request = Request::get(format!("{}/api/session/active", h.ws.proxy_path)).body(Body::empty()).unwrap();
     request.extensions_mut().insert(Principal(CancellationToken::new()));
     let response = crate::opencode::proxy::relay(State(h.app.clone()), request).await;
-    set_test_budgets(h.ws.id, None);
     assert!(fallback.load(Relaxed), "point read expiry must leave time for the scoped list");
     let body = axum::body::to_bytes(response.unwrap().into_body(), 4096).await.unwrap();
     let body: Value = serde_json::from_slice(&body).unwrap();
     assert!(body["data"].get("ses_linked").is_some());
     assert!(body["data"].get("ses_foreign").is_none());
+
+    // Paginated reads keep the same fallback reserve and lookup cap so a stalled foreign ids[0]
+    // is classified as LookupFailed and resolved via the scoped list instead of exhausting filter_deadline.
+    fallback.store(false, Relaxed);
+    let mut paged_request =
+        Request::get(format!("{}/api/session/active?paginated=1", h.ws.proxy_path)).body(Body::empty()).unwrap();
+    paged_request.extensions_mut().insert(Principal(CancellationToken::new()));
+    let paged_response = crate::opencode::proxy::relay(State(h.app.clone()), paged_request).await;
+    set_test_budgets(h.ws.id, None);
+    assert!(fallback.load(Relaxed), "paginated point read expiry must leave time for the scoped list");
+    let paged_body = axum::body::to_bytes(paged_response.unwrap().into_body(), 4096).await.unwrap();
+    let paged_body: Value = serde_json::from_slice(&paged_body).unwrap();
+    assert_eq!(paged_body["paginated"], json!(true));
+    assert!(paged_body.get("incomplete").is_none(), "{paged_body}");
+    assert!(paged_body["data"].get("ses_linked").is_some(), "{paged_body}");
+    assert!(paged_body["data"].get("ses_foreign").is_none(), "{paged_body}");
     server.abort();
 }
 
