@@ -589,3 +589,359 @@ async fn active_sessions_paged_conflicting_duplicate_across_pages_falls_back_per
     assert_eq!(per_id_calls.load(Ordering::SeqCst), 4);
     server.abort();
 }
+
+#[tokio::test]
+async fn active_sessions_paged_excludes_catalogue_row_with_workspace_id() {
+    let h = Harness::new("active-paged-workspace-id", true, false).await;
+    let root = h.ws.path.clone();
+    // 0 = ses_moves_remote is local, 1 = ses_moves_remote carries location.workspaceID.
+    let moves_remote_has_ws = Arc::new(AtomicBool::new(false));
+    let flip_after_first_list = Arc::new(AtomicBool::new(false));
+    let list_calls = Arc::new(AtomicUsize::new(0));
+    let router = Router::new().fallback(any({
+        let (root, moves_remote_has_ws, flip_after_first_list, list_calls) =
+            (root.clone(), moves_remote_has_ws.clone(), flip_after_first_list.clone(), list_calls.clone());
+        move |req: Request<Body>| {
+            let (root, moves_remote_has_ws, flip_after_first_list, list_calls) =
+                (root.clone(), moves_remote_has_ws.clone(), flip_after_first_list.clone(), list_calls.clone());
+            async move {
+                match (req.method().clone(), req.uri().path()) {
+                    (Method::GET, "/api/location") => Json(json!({
+                        "directory": root,
+                        "project": {"id": "project_ws_id", "directory": root, "canonical": root}
+                    }))
+                    .into_response(),
+                    (Method::GET, "/api/session/active") => Json(json!({
+                        "data": {
+                            "ses_local": {"type": "running"},
+                            "ses_moves_remote": {"type": "running"},
+                            "ses_remote_ws": {"type": "running"}
+                        }
+                    }))
+                    .into_response(),
+                    (Method::GET, "/api/session") => {
+                        let call = list_calls.fetch_add(1, Ordering::SeqCst);
+                        if flip_after_first_list.load(Ordering::SeqCst) && call >= 1 {
+                            moves_remote_has_ws.store(true, Ordering::SeqCst);
+                        }
+                        let moves_loc = if moves_remote_has_ws.load(Ordering::SeqCst) {
+                            json!({"directory": root, "workspaceID": "ws_remote"})
+                        } else {
+                            json!({"directory": root})
+                        };
+                        Json(json!({
+                            "data": [
+                                {"id": "ses_local", "projectID": "project_ws_id", "location": {"directory": root}},
+                                {"id": "ses_moves_remote", "projectID": "project_ws_id", "location": moves_loc},
+                                {"id": "ses_remote_ws", "projectID": "project_ws_id", "location": {"directory": root, "workspaceID": "ws_remote"}}
+                            ],
+                            "cursor": {"next": null}
+                        }))
+                        .into_response()
+                    }
+                    path => panic!("unexpected route {path:?}"),
+                }
+            }
+        }
+    }));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    h.app.native.replace_test_endpoint(listener.local_addr().unwrap());
+    let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+
+    // 1. Catalogue row with location.workspaceID is classified foreign in batch_place without point reads;
+    //    a row gaining location.workspaceID before Step 4 is omitted by Step 4.
+    flip_after_first_list.store(true, Ordering::SeqCst);
+    let reply = page_result(&h).await.unwrap();
+    assert_eq!(reply["paginated"], json!(true));
+    assert!(reply.get("incomplete").is_none(), "{reply}");
+    assert!(reply["data"].get("ses_local").is_some(), "{reply}");
+    assert!(reply["data"].get("ses_remote_ws").is_none(), "workspaceID row must be excluded: {reply}");
+    assert!(
+        reply["data"].get("ses_moves_remote").is_none(),
+        "row gaining location.workspaceID before Step 4 must be omitted: {reply}"
+    );
+
+    // 2. Row gaining location.workspaceID between Step 5b and Step 5c fails closed with 502.
+    flip_after_first_list.store(false, Ordering::SeqCst);
+    moves_remote_has_ws.store(false, Ordering::SeqCst);
+    let ws_hook = moves_remote_has_ws.clone();
+    crate::opencode::proxy::active_sessions::set_test_proof_hook(
+        h.id,
+        Some(Arc::new(move |_| {
+            ws_hook.store(true, Ordering::SeqCst);
+        })),
+    );
+    let err = page_result(&h).await.unwrap_err();
+    assert_eq!(err, StatusCode::BAD_GATEWAY, "Step 5c must fail closed when row gains workspaceID");
+    crate::opencode::proxy::active_sessions::set_test_proof_hook(h.id, None);
+    server.abort();
+}
+
+#[tokio::test]
+async fn active_sessions_paged_unattempted_global_first_id_marks_incomplete_without_fallback() {
+    let h = Harness::new("active-paged-unattempted-global-first", true, false).await;
+    let root = h.ws.path.clone();
+    let point_calls = Arc::new(AtomicUsize::new(0));
+    let fallback_calls = Arc::new(AtomicUsize::new(0));
+    let router = Router::new().fallback(any({
+        let (root, point_calls, fallback_calls) = (root.clone(), point_calls.clone(), fallback_calls.clone());
+        move |req: Request<Body>| {
+            let (root, point_calls, fallback_calls) = (root.clone(), point_calls.clone(), fallback_calls.clone());
+            async move {
+                match (req.method().clone(), req.uri().path()) {
+                    (Method::GET, "/api/location") => Json(json!({
+                        "directory": root,
+                        "project": {"id": "project_unattempted", "directory": root, "canonical": root}
+                    }))
+                    .into_response(),
+                    (Method::GET, "/api/session/active") => Json(json!({
+                        "data": {
+                            "ses_01_global": {"type": "running"},
+                            "ses_02_repo": {"type": "running"}
+                        }
+                    }))
+                    .into_response(),
+                    (Method::GET, "/api/session") => {
+                        if req.uri().query().is_some_and(|q| q.contains("order=asc")) {
+                            fallback_calls.fetch_add(1, Ordering::SeqCst);
+                        }
+                        // Repo-scoped catalogue omits the global-project session `ses_01_global`.
+                        Json(json!({
+                            "data": [
+                                {"id": "ses_02_repo", "projectID": "project_unattempted", "location": {"directory": root}}
+                            ],
+                            "cursor": {"next": null}
+                        }))
+                        .into_response()
+                    }
+                    (Method::GET, "/api/session/ses_01_global") => {
+                        point_calls.fetch_add(1, Ordering::SeqCst);
+                        Json(json!({
+                            "data": {
+                                "id": "ses_01_global",
+                                "projectID": "global",
+                                "location": {"directory": root}
+                            }
+                        }))
+                        .into_response()
+                    }
+                    path => panic!("unexpected route {path:?}"),
+                }
+            }
+        }
+    }));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    h.app.native.replace_test_endpoint(listener.local_addr().unwrap());
+    let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+
+    crate::opencode::proxy::active_sessions::set_test_budgets(
+        h.id,
+        Some(crate::opencode::proxy::active_sessions::ActiveBudgets {
+            total: Duration::from_millis(1600),
+            publication_reserve: Duration::from_millis(400),
+            final_proof_reserve: Duration::from_millis(100),
+            page: Duration::from_millis(1000),
+        }),
+    );
+    crate::opencode::proxy::active_sessions::set_test_after_batch_past_filter_points(h.id, true);
+
+    let reply = page_result(&h).await.unwrap();
+    crate::opencode::proxy::active_sessions::set_test_after_batch_past_filter_points(h.id, false);
+    crate::opencode::proxy::active_sessions::set_test_budgets(h.id, None);
+    server.abort();
+
+    assert_eq!(reply["paginated"], json!(true));
+    assert_eq!(
+        reply["incomplete"],
+        json!(true),
+        "unattempted global ids[0] past filter_points must mark the page incomplete, never omit it cleanly: {reply}"
+    );
+    assert!(reply.get("nextCursor").is_none(), "{reply}");
+    assert_eq!(point_calls.load(Ordering::SeqCst), 0, "spent point budget must not dispatch a request");
+    assert_eq!(
+        fallback_calls.load(Ordering::SeqCst),
+        0,
+        "unattempted ids[0] must never enter failed_lookup_ids or invoke repo-scoped fallback"
+    );
+}
+
+#[tokio::test]
+async fn active_sessions_paged_batch_timeout_leaves_margin_for_unplaced_global_first_id() {
+    let h = Harness::new("active-paged-batch-timeout-margin", true, false).await;
+    let root = h.ws.path.clone();
+    let batch_list_calls = Arc::new(AtomicUsize::new(0));
+    let fallback_calls = Arc::new(AtomicUsize::new(0));
+    let router = Router::new().fallback(any({
+        let (root, batch_list_calls, fallback_calls) = (root.clone(), batch_list_calls.clone(), fallback_calls.clone());
+        move |req: Request<Body>| {
+            let (root, batch_list_calls, fallback_calls) =
+                (root.clone(), batch_list_calls.clone(), fallback_calls.clone());
+            async move {
+                match (req.method().clone(), req.uri().path()) {
+                    (Method::GET, "/api/location") => Json(json!({
+                        "directory": root,
+                        "project": {"id": "project_batch_timeout", "directory": root, "canonical": root}
+                    }))
+                    .into_response(),
+                    (Method::GET, "/api/session/active") => Json(json!({
+                        "data": {
+                            "ses_01_global": {"type": "running"},
+                            "ses_02_repo": {"type": "running"}
+                        }
+                    }))
+                    .into_response(),
+                    (Method::GET, "/api/session") => {
+                        if req.uri().query().is_some_and(|q| q.contains("order=asc")) {
+                            fallback_calls.fetch_add(1, Ordering::SeqCst);
+                            return Json(json!({"data": [], "cursor": {"next": null}})).into_response();
+                        }
+                        batch_list_calls.fetch_add(1, Ordering::SeqCst);
+                        std::future::pending::<()>().await;
+                        unreachable!()
+                    }
+                    (Method::GET, "/api/session/ses_01_global") => Json(json!({
+                        "data": {
+                            "id": "ses_01_global",
+                            "projectID": "global",
+                            "location": {"directory": root}
+                        }
+                    }))
+                    .into_response(),
+                    (Method::GET, "/api/session/ses_02_repo") => Json(json!({
+                        "data": {
+                            "id": "ses_02_repo",
+                            "projectID": "project_batch_timeout",
+                            "location": {"directory": root}
+                        }
+                    }))
+                    .into_response(),
+                    path => panic!("unexpected route {path:?}"),
+                }
+            }
+        }
+    }));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    h.app.native.replace_test_endpoint(listener.local_addr().unwrap());
+    let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+
+    crate::opencode::proxy::active_sessions::set_test_budgets(
+        h.id,
+        Some(crate::opencode::proxy::active_sessions::ActiveBudgets {
+            total: Duration::from_millis(2000),
+            publication_reserve: Duration::from_millis(400),
+            final_proof_reserve: Duration::from_millis(100),
+            page: Duration::from_millis(1200),
+        }),
+    );
+
+    let reply = page_result(&h).await.unwrap();
+    crate::opencode::proxy::active_sessions::set_test_budgets(h.id, None);
+    server.abort();
+
+    assert!(batch_list_calls.load(Ordering::SeqCst) >= 1, "batch_place must have been attempted and timed out");
+    assert_eq!(fallback_calls.load(Ordering::SeqCst), 0);
+    assert_eq!(reply["paginated"], json!(true));
+    assert!(reply.get("incomplete").is_none(), "batch timeout must still leave point-read margin: {reply}");
+    assert!(reply.get("nextCursor").is_none(), "{reply}");
+    assert!(reply["data"].get("ses_01_global").is_some(), "unplaced global ids[0] must resolve: {reply}");
+    assert!(reply["data"].get("ses_02_repo").is_some(), "{reply}");
+}
+
+#[tokio::test]
+async fn active_sessions_paged_later_id_filter_points_timeout_emits_next_cursor() {
+    let h = Harness::new("active-paged-later-timeout-cursor", true, false).await;
+    let root = h.ws.path.clone();
+    let slow_second = Arc::new(AtomicBool::new(true));
+    let fallback_calls = Arc::new(AtomicUsize::new(0));
+    let router = Router::new().fallback(any({
+        let (root, slow_second, fallback_calls) = (root.clone(), slow_second.clone(), fallback_calls.clone());
+        move |req: Request<Body>| {
+            let (root, slow_second, fallback_calls) = (root.clone(), slow_second.clone(), fallback_calls.clone());
+            async move {
+                match (req.method().clone(), req.uri().path()) {
+                    (Method::GET, "/api/location") => Json(json!({
+                        "directory": root,
+                        "project": {"id": "project_later_cursor", "directory": root, "canonical": root}
+                    }))
+                    .into_response(),
+                    (Method::GET, "/api/session/active") => Json(json!({
+                        "data": {
+                            "ses_01_fast": {"type": "running"},
+                            "ses_02_slow": {"type": "running"}
+                        }
+                    }))
+                    .into_response(),
+                    (Method::GET, "/api/session") => {
+                        if req.uri().query().is_some_and(|q| q.contains("order=asc")) {
+                            fallback_calls.fetch_add(1, Ordering::SeqCst);
+                        }
+                        Json(json!({
+                            "data": [
+                                {"id": "ses_01_fast", "projectID": "project_later_cursor", "location": {"directory": root}}
+                            ],
+                            "cursor": {"next": null}
+                        }))
+                        .into_response()
+                    }
+                    (Method::GET, "/api/session/ses_02_slow") => {
+                        if slow_second.load(Ordering::SeqCst) {
+                            std::future::pending::<()>().await;
+                            unreachable!()
+                        }
+                        Json(json!({
+                            "data": {
+                                "id": "ses_02_slow",
+                                "projectID": "global",
+                                "location": {"directory": root}
+                            }
+                        }))
+                        .into_response()
+                    }
+                    path => panic!("unexpected route {path:?}"),
+                }
+            }
+        }
+    }));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    h.app.native.replace_test_endpoint(listener.local_addr().unwrap());
+    let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+
+    // `page > scan_deadline` keeps `page_deadline == scan_deadline > filter_points.deadline`,
+    // so the stalled later ID hits `filter_points.deadline` as LookupFailed before `page_deadline`.
+    crate::opencode::proxy::active_sessions::set_test_budgets(
+        h.id,
+        Some(crate::opencode::proxy::active_sessions::ActiveBudgets {
+            total: Duration::from_millis(1600),
+            publication_reserve: Duration::from_millis(400),
+            final_proof_reserve: Duration::from_millis(100),
+            page: Duration::from_millis(2000),
+        }),
+    );
+
+    let page1 = page_result(&h).await.unwrap();
+    assert_eq!(page1["paginated"], json!(true));
+    assert!(page1.get("incomplete").is_none(), "{page1}");
+    assert!(page1["data"].get("ses_01_fast").is_some(), "{page1}");
+    assert!(page1["data"].get("ses_02_slow").is_none(), "{page1}");
+    assert_eq!(fallback_calls.load(Ordering::SeqCst), 0, "later-ID timeout should emit nextCursor without fallback");
+    let cursor = page1["nextCursor"].as_str().expect("later-ID LookupFailed at filter_points must emit nextCursor");
+
+    slow_second.store(false, Ordering::SeqCst);
+    let mut req = Request::builder()
+        .uri(format!("{}/api/session/active?paginated=1&after={cursor}", h.ws.proxy_path))
+        .body(Body::empty())
+        .unwrap();
+    req.extensions_mut().insert(Principal(CancellationToken::new()));
+    let reply = crate::opencode::proxy::relay(State(h.app.clone()), req).await.unwrap();
+    crate::opencode::proxy::active_sessions::set_test_budgets(h.id, None);
+    server.abort();
+
+    assert_eq!(reply.status(), StatusCode::OK);
+    let page2: Value =
+        serde_json::from_slice(&axum::body::to_bytes(reply.into_body(), usize::MAX).await.unwrap()).unwrap();
+    assert_eq!(page2["paginated"], json!(true));
+    assert!(page2.get("incomplete").is_none(), "{page2}");
+    assert!(page2.get("nextCursor").is_none(), "{page2}");
+    assert!(page2["data"].get("ses_01_fast").is_none(), "{page2}");
+    assert!(page2["data"].get("ses_02_slow").is_some(), "{page2}");
+}

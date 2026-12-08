@@ -59,14 +59,19 @@ impl ProofReadBudget {
         let start = Instant::now();
         let deadline =
             if self.first_attempt.is_some() { self.deadline.min(start + READ_BUDGET) } else { self.deadline };
+        if start >= deadline {
+            return Err(ReadFailure::BudgetSpent);
+        }
         let first = self
             .first_attempt
             .filter(|_| self.retry_available.load(Relaxed))
             .map_or(deadline, |limit| deadline.min(start + limit));
+        let attempted = AtomicBool::new(false);
         let attempt = || async {
             if Instant::now() >= deadline {
-                return Err(ReadFailure::Timeout);
+                return Err(if attempted.load(Relaxed) { ReadFailure::Timeout } else { ReadFailure::BudgetSpent });
             }
+            attempted.store(true, Relaxed);
             let response =
                 native.client.get(url.clone()).basic_auth("opencode", Some(&endpoint.password)).send().await?;
             if matches!(response.status(), Status::BAD_GATEWAY | Status::SERVICE_UNAVAILABLE) {
@@ -95,6 +100,7 @@ impl ProofReadBudget {
 
 #[derive(Debug)]
 pub(crate) enum ReadFailure {
+    BudgetSpent,
     Timeout,
     Transport(reqwest::Error),
     Invalid,
@@ -109,6 +115,7 @@ impl From<reqwest::Error> for ReadFailure {
 impl ReadFailure {
     fn transient(&self) -> bool {
         let error = match self {
+            Self::BudgetSpent => return false,
             Self::Timeout => return true,
             Self::Transport(error) => error,
             Self::Invalid => return false,

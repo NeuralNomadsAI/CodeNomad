@@ -115,7 +115,8 @@ deduplicated checkout proofs, and fall back to per-ID lookups
 flow for any active session not placed by the catalogue (including mid-scan
 updates, `"global"` project sessions, older history beyond the page cap, and
 `MissingGit` workspaces). The per-page budget arms only once Discovery worktree
-inventory is warm. Before selecting HTTP 200, surviving rows go through
+inventory is warm and the first active session ID (`ids[0]`) is resolved. Before
+selecting HTTP 200, surviving rows go through
 placement recheck, live watcher and physical checkout proof verification, and
 forward plus reverse placement confirmation covering every surviving target
 (batching only IDs placed by the first catalogue pass within the same page cap
