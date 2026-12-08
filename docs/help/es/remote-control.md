@@ -35,7 +35,7 @@ El enlace sigue las mismas reglas de cinco minutos y un solo uso, y reemplaza cu
 
 Ese dispositivo se conecta solo por su dirección HTTPS, nunca por el túnel, y **Dispositivos emparejados** muestra esa dirección bajo su nombre. Detener el control remoto no cancela el enlace ni desconecta estos dispositivos; **Revocar**, 30 días sin uso, el límite de 32 dispositivos o quitar la dirección de la configuración terminan su acceso. Si una credencial de dispositivo caduca o se revoca, usa un enlace de emparejamiento nuevo. La contraseña del servidor se usa en el listener HTTP local.
 
-Consulta las [funciones disponibles](#remote-surface), incluida la excepción de HTTPS directo para el contenido de SideCar. El emparejamiento no concede privilegios de bucle local, ni siquiera a través de un proxy en el anfitrión.
+Consulta las [funciones disponibles](#remote-surface). El emparejamiento no concede privilegios de bucle local, ni siquiera a través de un proxy en el anfitrión.
 
 ## Gestionar dispositivos emparejados {#paired-devices}
 
@@ -43,7 +43,7 @@ Consulta las [funciones disponibles](#remote-surface), incluida la excepción de
 2. Revisa **Dispositivos emparejados** y su hora de **Última actividad**. Cada dispositivo recibe el nombre de la plataforma y el navegador que lo emparejaron, como `iPhone · Safari`.
 3. Elige **Revocar** para un dispositivo que ya no deba conectarse. Si aparece **Revocación pendiente**, vuelve a seleccionar **Revocar** antes de reiniciar el anfitrión.
 
-La revocación finaliza las conexiones HTTP/SSE actuales del dispositivo y su acceso futuro. Vuelve a emparejarlo con un enlace nuevo para restaurar el acceso. Un dispositivo caduca tras **30 días sin uso**. Al alcanzar el **límite de 32 dispositivos**, un emparejamiento nuevo reemplaza el dispositivo con actividad más antigua y cierra sus conexiones.
+La revocación finaliza las solicitudes y transmisiones activas del dispositivo y bloquea su acceso futuro. Vuelve a emparejarlo con un enlace nuevo para restaurar el acceso. Un dispositivo caduca tras **30 días sin uso**. Al alcanzar el **límite de 32 dispositivos**, un emparejamiento nuevo reemplaza al dispositivo con la actividad más antigua.
 
 Borrar los datos del sitio, cambiar de perfil de navegador o usar navegación privada puede exigir emparejarse de nuevo.
 
@@ -80,7 +80,7 @@ Los dispositivos emparejados pueden usar las API normales de proyectos/conversac
 | Estado de Control remoto | Legible para un dispositivo emparejado; la gestión no está disponible. Iniciar/Detener, crear emparejamientos, la lista de dispositivos y la revocación permanecen en la vía de acceso del anfitrión. |
 | Servidores guardados y relé del backend | Los clientes remotos autenticados pueden usar/administrar todos los servidores guardados en el anfitrión si la función y sus capacidades lo permiten. Las nuevas contraseñas o enlaces de emparejamiento requieren Control remoto o HTTPS. Consulta [servidores guardados](remote-access.md#saved-servers). |
 | Ventanas remotas de escritorio y su proxy | Solo en el anfitrión (`/api/remote-proxy/`). |
-| Contenido y WebSockets de SideCar (`/sidecars/`) | No disponibles a través del túnel. Usa el bucle local o activa el [acceso HTTPS directo a SideCars](browser-sidecars.md#register-sidecar) en el anfitrión. |
+| Contenido y WebSockets de SideCar (`/sidecars/`) | Solo disponibles en el listener HTTP local del anfitrión. |
 | Registro de SideCar (`/api/sidecars`) | Disponible para dispositivos emparejados y clientes directos autenticados. |
 | Contenido de vistas previas web | [Abrir el navegador de una sesión](browser-sidecars.md#session-browser) |
 | Puente de automatización | No disponible (`/api/opencode-plugin/`). Las capacidades nativas de escritorio no se convierten en capacidades del navegador. |

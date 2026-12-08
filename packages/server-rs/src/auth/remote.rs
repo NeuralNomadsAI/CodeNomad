@@ -281,13 +281,19 @@ async fn admit_inner(
         .get::<tls::ProxyAliases>()
         .filter(|aliases| aliases.origins.contains(&channel.origin))
         .cloned();
+    if proxy.is_some() {
+        let headers = req.headers_mut();
+        strip_authority_headers(headers, false);
+        let forwarded: Vec<_> =
+            headers.keys().filter(|name| name.as_str().starts_with("x-forwarded-")).cloned().collect();
+        for name in forwarded {
+            headers.remove(name);
+        }
+    }
     req.extensions_mut().insert(channel.clone());
     let h = req.headers();
     let only = |name: axum::http::HeaderName| h.get_all(name).iter().count() <= 1;
     if path.starts_with("/previews/") {
-        if proxy.is_some() {
-            strip_authority_headers(req.headers_mut(), false);
-        }
         return crate::previews::admit_remote(&app, req).await;
     }
     // The live voice upgrade, directly or for a saved server's session through this host's relay.
@@ -484,7 +490,7 @@ async fn admit_inner(
     if live_voice_upgrade && (!origin_ok || (server && !paired_server)) {
         return cors(reply(Status::FORBIDDEN, "Cross-origin request rejected"), None);
     }
-    let active_request = if let Some(proxy) = proxy {
+    let active_request = if let Some(proxy) = &proxy {
         // A pooled socket carries multiple clients. Downstream sees this request's device,
         // and the per-device principal only cancels work owned by this device.
         channel.principal = std::sync::Arc::new(std::sync::Mutex::new(Some(id)));
@@ -513,7 +519,9 @@ async fn admit_inner(
         crate::previews::backend::confirm_expected_server(&mut response, challenge);
         return cors(response, supplied);
     }
-    strip_authority_headers(req.headers_mut(), preview_ui);
+    if proxy.is_none() {
+        strip_authority_headers(req.headers_mut(), preview_ui);
+    }
     let logout_epoch = app.previews.logout_epoch(id);
     req.extensions_mut().insert(Principal(principal.clone()));
     req.extensions_mut().insert(DeviceAdmission { id, logout_epoch });

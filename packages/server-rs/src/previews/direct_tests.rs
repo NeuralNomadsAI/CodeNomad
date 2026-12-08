@@ -3,10 +3,11 @@ use std::{path::PathBuf, sync::Arc, time::Duration};
 
 use axum::{
     extract::State,
-    http::{StatusCode as Status, header},
+    http::{HeaderMap, StatusCode as Status, header},
     middleware::from_fn_with_state,
+    routing::get,
 };
-use serde_json::Value;
+use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
 use crate::{
@@ -73,7 +74,13 @@ async fn direct_https_preview_content_admits_its_token_while_previews_are_on() {
     // The previewed page, and a preview of it created locally.
     let target = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let target_port = target.local_addr().unwrap().port();
-    let page = axum::Router::new().route("/app", axum::routing::get(|| async { "preview page" }));
+    let page = axum::Router::new().route(
+        "/app",
+        get(|headers: HeaderMap| async move {
+            assert!(!headers.contains_key("x-forwarded-prefix"));
+            "preview page"
+        }),
+    );
     let target_server = tokio::spawn(async move { axum::serve(target, page).await.unwrap() });
     let local = axum::http::Request::builder()
         .method(axum::http::Method::POST)
@@ -86,9 +93,18 @@ async fn direct_https_preview_content_admits_its_token_while_previews_are_on() {
     let created = crate::previews::create(State(app.clone()), local).await.unwrap().0;
     let proxy_url = created["proxyUrl"].as_str().unwrap().to_owned();
 
+    // Observe the headers handed to an admitted saved-backend relay route.
     let router = auth::routes()
         .merge(auth::remote_routes())
         .merge(crate::previews::routes())
+        .route(
+            "/api/backends/build/api/workspaces",
+            get(|headers: HeaderMap| async move {
+                assert!(auth::AUTHORITY_HEADERS.iter().all(|name| !headers.contains_key(*name)));
+                assert!(!headers.contains_key("x-forwarded-prefix"));
+                Status::NO_CONTENT
+            }),
+        )
         .layer(from_fn_with_state((app.clone(), None), remote::admit))
         .with_state(app.clone());
     let server = tokio::spawn(tls.serve(router, CancellationToken::new()));
@@ -96,13 +112,13 @@ async fn direct_https_preview_content_admits_its_token_while_previews_are_on() {
     let ca = reqwest::Certificate::from_pem(&ca).unwrap();
     let client = reqwest::Client::builder().no_proxy().add_root_certificate(ca).build().unwrap();
     let read = |host: &str| client.get(format!("{base}{proxy_url}")).header(header::HOST, host);
-    let forwarded = |host: &str| {
-        read(host)
-            .header("x-forwarded-host", "wrong.example.com")
-            .header("x-forwarded-for", "127.0.0.1")
-            .header("x-forwarded-proto", "http")
-            .header("x-codenomad-backend-authority", "untrusted")
+    let with_proxy_headers = |mut request: reqwest::RequestBuilder| {
+        for name in auth::AUTHORITY_HEADERS {
+            request = request.header(name, "untrusted");
+        }
+        request.header("X-Forwarded-Prefix", "/untrusted")
     };
+    let forwarded = |host: &str| with_proxy_headers(read(host));
 
     let alias_host = ALIAS.strip_prefix("https://").unwrap();
     for req in [read(own_host), forwarded(alias_host).header(header::ORIGIN, ALIAS)] {
@@ -115,6 +131,28 @@ async fn direct_https_preview_content_admits_its_token_while_previews_are_on() {
         forwarded(alias_host).header(header::ORIGIN, "https://wrong.example.com").send().await.unwrap().status(),
         Status::NOT_FOUND
     );
+
+    let pair = devices::issue(State(app.clone()), json!({"origin":ALIAS}).to_string().into()).await;
+    assert_eq!(pair.status(), Status::OK);
+    let offer = axum::body::to_bytes(pair.into_body(), 4096).await.unwrap();
+    let offer: Value = serde_json::from_slice(&offer).unwrap();
+    let code = offer["url"].as_str().unwrap().split_once('#').unwrap().1;
+    let paired = client
+        .post(format!("{base}/api/remote-control/pair"))
+        .header(header::HOST, alias_host)
+        .header(header::ORIGIN, ALIAS)
+        .json(&json!({"code":code}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(paired.status(), Status::OK);
+    let cookie = paired.headers()[header::SET_COOKIE].to_str().unwrap().split(';').next().unwrap();
+    let relay = client
+        .get(format!("{base}/api/backends/build/api/workspaces"))
+        .header(header::HOST, alias_host)
+        .header(header::ORIGIN, ALIAS)
+        .header(header::COOKIE, cookie);
+    assert_eq!(with_proxy_headers(relay).send().await.unwrap().status(), Status::NO_CONTENT);
 
     // With remote previews off, the direct listener refuses new content requests.
     let disabled =
