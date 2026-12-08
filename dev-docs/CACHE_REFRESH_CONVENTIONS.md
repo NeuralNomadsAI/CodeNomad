@@ -170,13 +170,15 @@ Locationless session events use the bounded two-second idle placement cache.
 Moves, deletions, ingress gaps and reconnects revoke the relevant placement.
 Delivery checks ownership for each event, including physical directory identity
 and proof checks for inbox payloads. Worktree changes fence pending delivery
-through inventory revisions. Routing budgets are 2,048 retained jobs, 32 MiB
-of payloads and 60 s per job including queue wait.
-A refusal or timeout records a gap, then sends the usual error/connected pair
-to the delivery recipient. A gap before fanout invalidates the lane's cached
-location and resynchronizes open workspaces because recipients are unresolved.
-The affected workspace rescans pending permission receipts. The shared upstream
-stream and unaffected queues keep running.
+through inventory revisions. Aggregate routing budgets are 2,048 retained jobs
+and 32 MiB of retained payloads; the per-job deadline is 60 s including queue wait.
+Aggregate pressure or a job timeout revokes the affected lane's admitted work
+and sends the usual error/connected pair. A gap before fanout also fences
+delivery of that lane, invalidates its cached location, and resynchronizes open
+workspaces because recipients are unresolved. Affected workspaces rescan pending
+permission receipts while the shared upstream stream and unaffected queues keep
+running. A single oversized frame that fails the relay's size checks disconnects
+the upstream stream before queue admission.
 
 ### UI event stream liveness
 

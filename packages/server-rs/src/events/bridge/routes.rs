@@ -177,6 +177,12 @@ impl Routes {
             }
             keep
         });
+        let Held { order, sessions } = &mut *self.held.lock().unwrap();
+        sessions.retain(|_, recipients| {
+            recipients.retain(|id| live.contains(id));
+            !recipients.is_empty()
+        });
+        order.retain(|session| sessions.contains_key(session));
     }
 
     /// Clears cached session directories for a new SSE subscription while preserving `held`
@@ -417,7 +423,7 @@ pub(super) fn lane(event: &Value) -> String {
 
 #[cfg(test)]
 #[tokio::test]
-async fn closing_a_workspace_drops_its_pending_resync() {
+async fn closing_a_workspace_drops_its_pending_resync_and_session_recipients() {
     let dir = crate::shared::test_dir("bridge-closed-resync");
     let (app, workspace) = super::tests::build_bridge_test_app(&dir, &dir, "127.0.0.1:1".parse().unwrap());
     let routes = Arc::new(Routes {
@@ -429,9 +435,22 @@ async fn closing_a_workspace_drops_its_pending_resync() {
     routes.request_routing_resync(&app, workspace.id, 1);
     routes.request_routing_resync(&app, workspace.id, 1);
     assert!(routes.resyncs.lock().unwrap().1[&workspace.id].timer.is_some());
-    app.inner.lock().unwrap().workspaces.clear();
+    let remaining = crate::Workspace { id: Uuid::new_v4(), ..workspace.clone() };
+    {
+        let mut held = routes.held.lock().unwrap();
+        held.remember("ses_shared", remaining.id);
+        held.remember("ses_shared", workspace.id);
+        held.remember("ses_closed", workspace.id);
+    }
+    app.inner.lock().unwrap().workspaces = vec![remaining.clone()];
     routes.prune_closed_workspaces(&app);
     routes.request_routing_resync(&app, workspace.id, 1);
     assert!(routes.resyncs.lock().unwrap().1.is_empty());
+    {
+        let held = routes.held.lock().unwrap();
+        assert_eq!(held.sessions["ses_shared"], HashSet::from([remaining.id]));
+        assert!(!held.sessions.contains_key("ses_closed"));
+        assert_eq!(held.order, ["ses_shared"]);
+    }
     let _ = std::fs::remove_dir_all(&dir);
 }

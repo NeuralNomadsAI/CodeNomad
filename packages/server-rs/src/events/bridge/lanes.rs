@@ -83,9 +83,20 @@ impl JobWork {
 
 #[derive(Default)]
 struct Queue {
-    jobs: VecDeque<(Option<Recovery>, Job)>,
-    /// One marker for a run of refused jobs. It stays behind already admitted events.
+    jobs: VecDeque<Job>,
     gap: Option<Recovery>,
+    epoch: Epoch,
+}
+
+/// A refusal revokes this epoch under the same lock used to commit a lookup or publication.
+#[derive(Clone, Default)]
+pub(super) struct Epoch(Arc<Lock<bool>>);
+
+impl Epoch {
+    pub(super) fn guard(&self) -> Option<impl Drop + '_> {
+        let revoked = self.0.lock().unwrap();
+        (!*revoked).then_some(revoked)
+    }
 }
 
 /// One upstream connection's lanes. `closed` is cancelled only by the upstream owner.
@@ -132,7 +143,8 @@ impl Lanes {
         if self.bytes.fetch_add(bytes, Relaxed) + bytes > ROUTING_BYTES {
             self.bytes.fetch_sub(bytes, Relaxed);
             let recovery = Recovery::Route { generation, app_generation };
-            if !self.mark_gap(&key, recovery) {
+            let deferred = self.fence_gap(&mut self.queues.lock().unwrap(), &key, recovery);
+            if !deferred {
                 self.recover(app, routes, &key, recovery);
             }
             return false;
@@ -150,36 +162,63 @@ impl Lanes {
                 app_generation,
             },
         };
-        self.enqueue_job(app, routes, key, job)
+        self.enqueue_job(app, routes, key, job, None)
     }
 
-    pub(super) fn enqueue_job(self: &Arc<Self>, app: &Shared, routes: &Arc<Routes>, key: String, job: Job) -> bool {
+    pub(super) fn enqueue_job(
+        self: &Arc<Self>,
+        app: &Shared,
+        routes: &Arc<Routes>,
+        key: String,
+        job: Job,
+        route_epoch: Option<&Epoch>,
+    ) -> bool {
         let mut queues = self.queues.lock().unwrap();
+        if route_epoch.is_some_and(|epoch| epoch.guard().is_none()) {
+            return false;
+        }
         if self.jobs.load(Relaxed) >= ROUTING_JOBS {
             let recovery = job.work.recovery();
-            if let Some(queue) = queues.get_mut(&key) {
-                queue.gap = Some(recovery);
-                return false;
+            if !self.fence_gap(&mut queues, &key, recovery) {
+                drop(queues);
+                self.recover(app, routes, &key, recovery);
             }
-            drop(queues);
-            self.recover(app, routes, &key, recovery);
             return false;
         }
         self.jobs.fetch_add(1, Relaxed);
         if let Some(queue) = queues.get_mut(&key) {
-            queue.jobs.push_back((queue.gap.take(), job));
+            queue.jobs.push_back(job);
             return true;
         }
-        queues.insert(key.clone(), Queue { jobs: VecDeque::from([(None, job)]), gap: None });
+        queues.insert(key.clone(), Queue { jobs: VecDeque::from([job]), ..Queue::default() });
         tokio::spawn(self.clone().drain(app.clone(), routes.clone(), key));
         true
     }
 
-    fn mark_gap(&self, key: &str, recovery: Recovery) -> bool {
-        let mut queues = self.queues.lock().unwrap();
+    fn fence_gap(&self, queues: &mut HashMap<String, Queue>, key: &str, recovery: Recovery) -> bool {
+        if matches!(recovery, Recovery::Route { .. }) {
+            // Revoke fanout immediately, even while the root worker is parked in a native lookup.
+            for (lane, queue) in queues.iter_mut() {
+                if lane
+                    .strip_prefix("deliver:")
+                    .and_then(|lane| lane.split_once(':'))
+                    .is_some_and(|(_, root)| root == key)
+                {
+                    self.revoke(queue);
+                }
+            }
+        }
         let Some(queue) = queues.get_mut(key) else { return false };
+        self.revoke(queue);
         queue.gap = Some(recovery);
         true
+    }
+
+    fn revoke(&self, queue: &mut Queue) {
+        *queue.epoch.0.lock().unwrap() = true;
+        queue.epoch = Epoch::default();
+        self.jobs.fetch_sub(queue.jobs.len(), Relaxed);
+        queue.jobs.clear();
     }
 
     fn recover(&self, app: &Shared, routes: &Arc<Routes>, key: &str, recovery: Recovery) {
@@ -187,15 +226,9 @@ impl Lanes {
             Recovery::Route { generation, app_generation } => {
                 routes.forget_lane(key, generation);
                 // Before workspace fanout, ownership (including move destinations) is unresolved.
-                // Place each pulse after that recipient's already routed events of this lane.
                 let recipients: Vec<_> = app.inner.lock().unwrap().workspaces.iter().map(|w| w.id).collect();
                 for workspace in recipients {
-                    if !self.mark_gap(
-                        &format!("deliver:{workspace}:{key}"),
-                        Recovery::Deliver { workspace, app_generation },
-                    ) {
-                        self.resync_workspace(app, routes, workspace, app_generation);
-                    }
+                    self.resync_workspace(app, routes, workspace, app_generation);
                 }
             }
             Recovery::Deliver { workspace, app_generation } => {
@@ -219,10 +252,10 @@ impl Lanes {
                     queues.remove(&key);
                     return;
                 }
-                if let Some((gap, job)) = queue.jobs.pop_front() {
-                    (gap, Some(job))
-                } else if let Some(gap) = queue.gap.take() {
+                if let Some(gap) = queue.gap.take() {
                     (Some(gap), None)
+                } else if let Some(job) = queue.jobs.pop_front() {
+                    (None, Some((queue.epoch.clone(), job)))
                 } else {
                     queues.remove(&key);
                     return;
@@ -231,18 +264,16 @@ impl Lanes {
             if let Some(gap) = gap {
                 self.recover(&app, &routes, &key, gap);
             }
-            let Some(job) = job else { continue };
+            let Some((epoch, job)) = job else { continue };
             let timeout = ROUTING_TIMEOUT.saturating_sub(job.received_at.elapsed());
             let recovery = job.work.recovery();
-            if timeout.is_zero() {
+            let expired = if timeout.is_zero() {
                 drop(job);
-                self.jobs.fetch_sub(1, Relaxed);
-                self.recover(&app, &routes, &key, recovery);
-                continue;
-            }
-            let done = tokio::select! {
+                true
+            } else {
+                tokio::select! {
                 biased;
-                _ = self.closed.cancelled() => None,
+                _ = self.closed.cancelled() => false,
                 done = tokio::time::timeout(timeout, async {
                     match job.work {
                         JobWork::Route { lane_key, event, endpoint, received, generation, app_generation } => {
@@ -257,6 +288,7 @@ impl Lanes {
                                 generation,
                                 app_generation,
                                 job.lease,
+                                &epoch,
                             )
                             .await;
                         }
@@ -282,16 +314,22 @@ impl Lanes {
                                 foreign_workspace,
                                 session_id,
                                 app_generation,
+                                &epoch,
                             )
                             .await;
                         }
                     }
-                }) => Some(done),
+                }) => done.is_err(),
+                }
             };
-            self.jobs.fetch_sub(1, Relaxed);
-            if matches!(done, Some(Err(_))) {
-                self.recover(&app, &routes, &key, recovery);
+            if expired {
+                let mut queues = self.queues.lock().unwrap();
+                let current = epoch.guard().is_some();
+                if current {
+                    self.fence_gap(&mut queues, &key, recovery);
+                }
             }
+            self.jobs.fetch_sub(1, Relaxed);
         }
     }
 }

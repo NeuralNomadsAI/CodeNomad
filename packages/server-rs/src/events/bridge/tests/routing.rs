@@ -7,7 +7,7 @@ use serde_json::json;
 
 use super::super::{
     delivery::{deliver, route},
-    lanes::{BytesLease, Lanes},
+    lanes::{BytesLease, Epoch, Lanes},
     routes::{Routes, lane},
     status,
 };
@@ -97,6 +97,7 @@ async fn session_location_retries_once_on_transient_error_and_resyncs_on_persist
         generation,
         app_gen,
         lease,
+        &Epoch::default(),
     )
     .await;
     tokio::time::sleep(Duration::from_millis(80)).await;
@@ -120,6 +121,7 @@ async fn session_location_retries_once_on_transient_error_and_resyncs_on_persist
         generation,
         app_gen,
         lease,
+        &Epoch::default(),
     )
     .await;
     assert_eq!(gone_calls.load(Relaxed), 1, "404 must not retry");
@@ -138,6 +140,7 @@ async fn session_location_retries_once_on_transient_error_and_resyncs_on_persist
         generation,
         app_gen,
         lease,
+        &Epoch::default(),
     )
     .await;
     assert_eq!(fail_calls.load(Relaxed), 2, "persistent 500 must retry once");
@@ -251,6 +254,7 @@ async fn delivery_retries_unavailable_inventory_and_resyncs_when_unreadable_or_p
         false,
         Some(Arc::from("ses_wt")),
         app_gen,
+        &Epoch::default(),
     )
     .await;
     assert_eq!(loc_calls.load(Relaxed), 2, "transient inventory error must retry once");
@@ -272,6 +276,7 @@ async fn delivery_retries_unavailable_inventory_and_resyncs_when_unreadable_or_p
         false,
         Some(Arc::from("ses_other")),
         app_gen,
+        &Epoch::default(),
     )
     .await;
     assert!(drain_hub(&app, &sub).is_empty(), "foreign unknown session must not pulse resync");
@@ -288,6 +293,7 @@ async fn delivery_retries_unavailable_inventory_and_resyncs_when_unreadable_or_p
         false,
         Some(Arc::from("ses_wt")),
         app_gen,
+        &Epoch::default(),
     )
     .await;
     let held_resync = drain_hub(&app, &sub);
@@ -324,6 +330,7 @@ async fn delivery_retries_unavailable_inventory_and_resyncs_when_unreadable_or_p
         false,
         Some(Arc::from("ses_unavail")),
         unavail_app_gen,
+        &Epoch::default(),
     )
     .await;
     assert_eq!(unavail_calls.load(Relaxed), 2, "persistent unavailable inventory must retry once");
@@ -355,6 +362,7 @@ async fn delivery_retries_unavailable_inventory_and_resyncs_when_unreadable_or_p
         generation,
         app_gen,
         lease1,
+        &Epoch::default(),
     )
     .await;
     let lease2 = Arc::new(BytesLease { lanes: Arc::downgrade(&lanes), bytes: 0 });
@@ -373,6 +381,7 @@ async fn delivery_retries_unavailable_inventory_and_resyncs_when_unreadable_or_p
         generation,
         app_gen,
         lease2,
+        &Epoch::default(),
     )
     .await;
     tokio::time::sleep(Duration::from_millis(80)).await;
@@ -403,6 +412,7 @@ async fn delivery_retries_unavailable_inventory_and_resyncs_when_unreadable_or_p
         false,
         Some(Arc::from("ses_disc_local")),
         app_gen,
+        &Epoch::default(),
     )
     .await;
     assert!(drain_hub(&app, &sub).is_empty(), "disconnected stream must not emit normal event");
@@ -421,6 +431,7 @@ async fn delivery_retries_unavailable_inventory_and_resyncs_when_unreadable_or_p
         false,
         Some(Arc::from("ses_disc_moved")),
         app_gen,
+        &Epoch::default(),
     )
     .await;
     assert!(drain_hub(&app, &sub).is_empty(), "disconnected stream must not emit session.moved");
@@ -445,6 +456,7 @@ async fn delivery_retries_unavailable_inventory_and_resyncs_when_unreadable_or_p
         false,
         Some(Arc::from("ses_wt")),
         app_gen, // stale SSE generation!
+        &Epoch::default(),
     )
     .await;
     assert!(drain_hub(&app, &sub).is_empty(), "stale app_generation worker must not pulse resync");
@@ -459,6 +471,7 @@ async fn delivery_retries_unavailable_inventory_and_resyncs_when_unreadable_or_p
         false,
         Some(Arc::from("ses_stale_local")),
         app_gen, // stale SSE generation!
+        &Epoch::default(),
     )
     .await;
     assert!(drain_hub(&app, &sub).is_empty(), "stale app_generation worker must not emit normal event");
@@ -477,6 +490,7 @@ async fn delivery_retries_unavailable_inventory_and_resyncs_when_unreadable_or_p
         false,
         Some(Arc::from("ses_stale_moved")),
         app_gen, // stale SSE generation!
+        &Epoch::default(),
     )
     .await;
     assert!(drain_hub(&app, &sub).is_empty(), "stale app_generation worker must not emit session.moved");
@@ -560,6 +574,7 @@ async fn pty_and_shell_locationless_events_deliver_to_owning_workspace_and_resyn
             generation,
             app_gen,
             lease,
+            &Epoch::default(),
         )
         .await;
     }
@@ -599,6 +614,7 @@ async fn pty_and_shell_locationless_events_deliver_to_owning_workspace_and_resyn
         generation,
         app_gen,
         lease,
+        &Epoch::default(),
     )
     .await;
     let resync = drain_hub(&app, &sub);

@@ -25,10 +25,244 @@ use tokio::{
 use tokio_util::sync::CancellationToken;
 
 use super::super::{
-    lanes::{BytesLease, Job, JobWork, Lanes, ROUTING_JOBS, ROUTING_TIMEOUT},
-    routes::Routes,
+    lanes::{BytesLease, Job, JobWork, Lanes, ROUTING_BYTES, ROUTING_JOBS, ROUTING_TIMEOUT},
+    routes::{Routes, lane},
 };
 use super::{build_bridge_test_app, drain_hub};
+
+fn enqueue(app: &crate::Shared, routes: &Arc<Routes>, lanes: &Arc<Lanes>, event: Value, bytes: usize) -> bool {
+    lanes.enqueue_root(
+        app,
+        routes,
+        lane(&event),
+        bytes,
+        event,
+        app.native.endpoint().unwrap(),
+        (Instant::now(), 1),
+        0,
+        1,
+    )
+}
+
+async fn next_frames(app: &crate::App, sub: &Arc<crate::events::hub::Sub>, count: usize) -> Vec<Value> {
+    timeout(Duration::from_secs(8), async {
+        let mut frames = Vec::new();
+        loop {
+            frames.extend(drain_hub(app, sub));
+            if frames.len() >= count {
+                return frames;
+            }
+            sub.ready.notified().await;
+        }
+    })
+    .await
+    .expect("expected event relay frames")
+}
+
+fn assert_resync(frames: &[Value], workspace: &crate::Workspace) {
+    let id = workspace.id.to_string();
+    assert_eq!(frames.len(), 2, "{frames:?}");
+    assert!(frames.iter().all(|f| f["instanceId"] == id));
+    assert_eq!(frames[0]["status"], "error");
+    assert_eq!(frames[0]["reason"], "event routing failed");
+    assert_eq!(frames[1]["status"], "connected");
+}
+
+#[tokio::test]
+async fn aggregate_byte_refusal_fences_a_parked_lookup_across_a_move() {
+    let _serial = crate::git::test_git_serial().await;
+    let dir = crate::shared::test_dir("bridge-byte-gap-move");
+    let source = dir.join("from");
+    let destination = dir.join("to");
+    std::fs::create_dir(&source).unwrap();
+    std::fs::create_dir(&destination).unwrap();
+    let source = dunce::canonicalize(source).unwrap();
+    let destination = dunce::canonicalize(destination).unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let (app, origin) = build_bridge_test_app(&dir, &source, listener.local_addr().unwrap());
+    let target = crate::Workspace {
+        id: uuid::Uuid::new_v4(),
+        path: destination.clone(),
+        location: json!({"directory":destination}),
+        ..origin.clone()
+    };
+    app.inner.lock().unwrap().workspaces.push(target.clone());
+    let (entered, release) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
+    let native = Router::new().route(
+        "/api/session/ses_move",
+        get({
+            let (entered, release, destination) = (entered.clone(), release.clone(), destination.clone());
+            move || async move {
+                entered.notify_one();
+                release.notified().await;
+                Json(json!({"data":{"id":"ses_move","location":{"directory":destination}}}))
+            }
+        }),
+    );
+    let http = tokio::spawn(async move { axum::serve(listener, native).await.unwrap() });
+    let routes = Arc::new(Routes::default());
+    let lanes = Arc::new(Lanes::default());
+    let sub = app.events.subscribe();
+    assert!(enqueue(
+        &app,
+        &routes,
+        &lanes,
+        json!({"type":"session.text.started","data":{"sessionID":"ses_move"}}),
+        ROUTING_BYTES - 64
+    ));
+    timeout(Duration::from_secs(5), entered.notified()).await.unwrap();
+    assert!(enqueue(
+        &app,
+        &routes,
+        &lanes,
+        json!({
+            "type":"session.text.ended","location":{"directory":source},"data":{"sessionID":"ses_move"}
+        }),
+        64
+    ));
+    assert!(
+        !enqueue(
+            &app,
+            &routes,
+            &lanes,
+            json!({
+                "type":"session.moved","location":{"directory":source},
+                "data":{"sessionID":"ses_move","location":{"directory":destination}}
+            }),
+            256
+        ),
+        "a small frame is refused because the aggregate payload budget is full"
+    );
+    release.notify_one();
+    let frames = next_frames(&app, &sub, 4).await;
+    assert_resync(&frames[..2], &origin);
+    assert_resync(&frames[2..], &target);
+
+    assert!(enqueue(
+        &app,
+        &routes,
+        &lanes,
+        json!({
+            "type":"session.text.started","location":{"directory":destination},
+            "data":{"sessionID":"ses_move","new":true}
+        }),
+        256
+    ));
+    let frames = next_frames(&app, &sub, 1).await;
+    assert_eq!(frames.len(), 1, "{frames:?}");
+    assert_eq!(frames[0]["instanceId"], target.id.to_string());
+    assert_eq!(frames[0]["event"]["data"]["new"], true);
+    assert!(!lanes.closed.is_cancelled());
+    http.abort();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn fanout_admission_refusal_resyncs_only_the_recipient_that_missed_the_event() {
+    let dir = crate::shared::test_dir("bridge-fanout-gap");
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let (app, first) = build_bridge_test_app(&dir, &dir, listener.local_addr().unwrap());
+    let second = crate::Workspace { id: uuid::Uuid::new_v4(), ..first.clone() };
+    app.inner.lock().unwrap().workspaces.push(second.clone());
+    let entered = Arc::new(Notify::new());
+    let native = Router::new().route(
+        "/api/session/ses_busy",
+        get({
+            let entered = entered.clone();
+            move || async move {
+                entered.notify_one();
+                std::future::pending::<StatusCode>().await
+            }
+        }),
+    );
+    let http = tokio::spawn(async move { axum::serve(listener, native).await.unwrap() });
+    let routes = Arc::new(Routes::default());
+    let lanes = Arc::new(Lanes::default());
+    let sub = app.events.subscribe();
+    let busy = json!({"type":"session.text.started","data":{"sessionID":"ses_busy"}});
+    assert!(enqueue(&app, &routes, &lanes, busy.clone(), 64));
+    timeout(Duration::from_secs(5), entered.notified()).await.unwrap();
+    for _ in 1..ROUTING_JOBS - 2 {
+        assert!(enqueue(&app, &routes, &lanes, busy.clone(), 64));
+    }
+
+    // The remaining slots hold this root job and the first workspace's delivery.
+    assert!(enqueue(&app, &routes, &lanes, json!({"type":"config.updated"}), 64));
+    let frames = next_frames(&app, &sub, 3).await;
+    let (resync, delivered): (Vec<_>, Vec<_>) = frames.into_iter().partition(|f| f["type"] == "instance.eventStatus");
+    assert_resync(&resync, &second);
+    assert_eq!(delivered.len(), 1);
+    assert_eq!(delivered[0]["instanceId"], first.id.to_string());
+    assert_eq!(delivered[0]["event"]["type"], "config.updated");
+    assert!(!lanes.closed.is_cancelled());
+    lanes.closed.cancel();
+    http.abort();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn in_flight_delivery_timeout_resyncs_and_releases_the_lane() {
+    let _serial = crate::git::test_git_serial().await;
+    let dir = dunce::canonicalize(crate::shared::test_dir("bridge-in-flight-delivery")).unwrap();
+    let child = dir.join("child");
+    std::fs::create_dir(&child).unwrap();
+    assert!(std::process::Command::new("git").args(["init", "-q"]).current_dir(&dir).status().unwrap().success());
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let (app, workspace) = build_bridge_test_app(&dir, &dir, listener.local_addr().unwrap());
+    let entered = Arc::new(Notify::new());
+    let native = Router::new().route(
+        "/api/location",
+        get({
+            let entered = entered.clone();
+            move || async move {
+                entered.notify_one();
+                std::future::pending::<StatusCode>().await
+            }
+        }),
+    );
+    let http = tokio::spawn(async move { axum::serve(listener, native).await.unwrap() });
+    let routes = Arc::new(Routes::default());
+    let lanes = Arc::new(Lanes::default());
+    let sub = app.events.subscribe();
+    let received_at = Instant::now() - (ROUTING_TIMEOUT - Duration::from_secs(5));
+    assert!(lanes.enqueue_job(
+        &app,
+        &routes,
+        format!("deliver:{}:session:ses_slow", workspace.id),
+        Job {
+            received_at,
+            lease: Arc::new(BytesLease { lanes: Arc::downgrade(&lanes), bytes: 0 }),
+            work: JobWork::Deliver {
+                workspace: workspace.clone(),
+                event: Arc::new(json!({"type":"session.text.started","data":{"sessionID":"ses_slow"}})),
+                endpoint: app.native.endpoint().unwrap(),
+                received: (received_at, 1),
+                directory: Some(Arc::from(child.to_str().unwrap())),
+                foreign_workspace: false,
+                session_id: Some(Arc::from("ses_slow")),
+                app_generation: 1,
+            },
+        },
+        None,
+    ));
+    timeout(Duration::from_secs(5), entered.notified()).await.expect("ownership must begin before the deadline");
+    assert_resync(&next_frames(&app, &sub, 2).await, &workspace);
+    assert!(enqueue(
+        &app,
+        &routes,
+        &lanes,
+        json!({
+            "type":"session.text.ended","location":{"directory":dir},"data":{"sessionID":"ses_slow"}
+        }),
+        128
+    ));
+    let frames = next_frames(&app, &sub, 1).await;
+    assert_eq!(frames.len(), 1);
+    assert_eq!(frames[0]["event"]["type"], "session.text.ended");
+    assert!(!lanes.closed.is_cancelled());
+    http.abort();
+    let _ = std::fs::remove_dir_all(&dir);
+}
 
 #[tokio::test]
 async fn expired_delivery_resyncs_only_its_workspace() {
@@ -60,20 +294,10 @@ async fn expired_delivery_resyncs_only_its_workspace() {
                     app_generation: 1,
                 },
             },
+            None,
         ));
     }
-    let frames = timeout(Duration::from_secs(2), async {
-        let mut frames = Vec::new();
-        loop {
-            frames.extend(drain_hub(&app, &sub));
-            if frames.len() >= 3 {
-                return frames;
-            }
-            sub.ready.notified().await;
-        }
-    })
-    .await
-    .expect("a timeout must leave the other delivery running");
+    let frames = next_frames(&app, &sub, 3).await;
     let affected_id = affected.id.to_string();
     let states: Vec<_> =
         frames.iter().filter(|f| f["instanceId"] == affected_id).map(|f| f["status"].as_str().unwrap()).collect();
@@ -203,7 +427,7 @@ async fn queue_gap_recovers_pending_receipts_in_a_covered_workspace_without_reop
         tx.send(json!({"type":"session.text.started","data":{"sessionID":"ses_overflow"}})).unwrap();
         entered.notified().await;
         let before = app.session_placement_snapshot();
-        for seq in 0..ROUTING_JOBS - 1 {
+        for seq in 0..ROUTING_JOBS - 2 {
             tx.send(json!({"type":"session.text.ended","location":{"directory":root},
                 "data":{"sessionID":"ses_overflow","seq":seq}}))
                 .unwrap();
@@ -222,21 +446,15 @@ async fn queue_gap_recovers_pending_receipts_in_a_covered_workspace_without_reop
         }
         release.notify_one();
 
-        let mut delivered = 0;
         loop {
             let frame = frames.next().await.unwrap().unwrap();
-            assert_ne!(frame["event"]["type"], "permission.asked", "the saturated lane refused the live ask");
-            if frame["event"]["type"] == "session.text.ended" {
-                assert_eq!(frame["event"]["data"]["seq"], delivered);
-                delivered += 1;
-            }
+            assert_ne!(frame["type"], "instance.event", "the gap fences the parked job and its queue: {frame}");
             if frame["status"] == "error" {
                 assert_eq!(frame["instanceId"], workspace_id);
                 assert_eq!(frame["reason"], "event routing failed");
                 break;
             }
         }
-        assert_eq!(delivered, ROUTING_JOBS - 1);
         let recovered = frames.next().await.unwrap().unwrap();
         assert_eq!(recovered["instanceId"], workspace_id);
         assert_eq!(recovered["status"], "connected");

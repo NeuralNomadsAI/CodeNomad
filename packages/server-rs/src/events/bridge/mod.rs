@@ -217,6 +217,7 @@ pub async fn bridge(app: Shared, shutdown: CancellationToken) {
             let mut connected = false;
             let mut browser_source = None;
             let mut workspace_closed = std::pin::pin!(app.workspace_closed.notified());
+            routes.prune_closed_workspaces(&app);
             loop {
                 let next = tokio::select! {
                     biased;

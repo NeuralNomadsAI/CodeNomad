@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::{
-    lanes::{BytesLease, Job, JobWork, Lanes},
+    lanes::{BytesLease, Epoch, Job, JobWork, Lanes},
     routes::{CachedLocation, Routes, form_id, pty_id, shell_id},
 };
 use crate::{App, Shared};
@@ -99,6 +99,7 @@ pub(super) async fn route(
     generation: u64,
     app_generation: u64,
     lease: Arc<BytesLease>,
+    epoch: &Epoch,
 ) {
     let kind = event["type"].as_str().unwrap_or_default();
     let session = event["data"]["sessionID"]
@@ -106,12 +107,17 @@ pub(super) async fn route(
         .or_else(|| (kind == "form.created").then(|| event["data"]["form"]["sessionID"].as_str()).flatten())
         .filter(|s| *s != "global" && crate::opencode::valid_id(s));
     let form = form_id(kind, &event["data"]);
-    let mut resolved = routes.location(generation, kind, session, &event);
+    let mut resolved = {
+        let Some(_current) = epoch.guard() else { return };
+        routes.location(generation, kind, session, &event)
+    };
     let mut unresolved_session = false;
     if resolved.is_none()
         && let Some(session) = session
     {
-        match resolve_session_location(app, &endpoint, session).await {
+        let lookup = resolve_session_location(app, &endpoint, session).await;
+        let Some(_current) = epoch.guard() else { return };
+        match lookup {
             SessionLocationLookup::Found(loc) => {
                 if kind != "session.deleted" {
                     routes.learn(generation, session, loc.clone());
@@ -186,7 +192,7 @@ pub(super) async fn route(
                 app_generation,
             },
         };
-        lanes.enqueue_job(app, routes, deliver_key, deliver_job);
+        lanes.enqueue_job(app, routes, deliver_key, deliver_job, Some(epoch));
     }
 }
 
@@ -202,7 +208,11 @@ pub(super) async fn deliver(
     foreign_workspace: bool,
     session_id: Option<Arc<str>>,
     app_generation: u64,
+    epoch: &Epoch,
 ) {
+    if epoch.guard().is_none() {
+        return;
+    }
     let kind = event["type"].as_str().unwrap_or_default();
     let inbox = kind.starts_with("session.inbox.");
     let receipt_event = matches!(kind, "permission.asked" | "permission.replied" | "session.deleted");
@@ -245,6 +255,9 @@ pub(super) async fn deliver(
                     false
                 }
             };
+            if epoch.guard().is_none() {
+                return;
+            }
             if crate::worktrees::event_inventory_revision(app, workspace.id) != rev {
                 continue;
             }
@@ -259,6 +272,7 @@ pub(super) async fn deliver(
                 {
                     break;
                 }
+                let Some(_current) = epoch.guard() else { return };
                 let send = {
                     let mut held = routes.held.lock().unwrap();
                     if owns_destination {
@@ -356,6 +370,9 @@ pub(super) async fn deliver(
             } else {
                 true
             };
+            if epoch.guard().is_none() {
+                return;
+            }
             if crate::worktrees::event_inventory_revision(app, workspace.id) != rev {
                 continue;
             }
@@ -382,6 +399,9 @@ pub(super) async fn deliver(
                 })
                 .await
                 .unwrap_or(false);
+                if epoch.guard().is_none() {
+                    return;
+                }
                 if crate::worktrees::event_inventory_revision(app, workspace.id) != rev {
                     continue;
                 }
@@ -409,6 +429,7 @@ pub(super) async fn deliver(
                 {
                     break;
                 }
+                let Some(_current) = epoch.guard() else { return };
                 if let Some(sid) = session_id.as_deref() {
                     let mut held = routes.held.lock().unwrap();
                     if kind == "session.deleted" || kind == "session.moved" {
