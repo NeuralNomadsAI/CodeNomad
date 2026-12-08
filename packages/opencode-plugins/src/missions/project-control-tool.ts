@@ -1,8 +1,10 @@
 import { z } from "zod"
+import { AUTOMATIC_BRIEFING_REQUEST } from "./briefing"
 
 const id = z.string().regex(/^[A-Za-z0-9_-]{3,100}$/)
 const request = z.string().trim().min(1).max(128)
 const revision = z.number().int().positive().safe()
+const briefingRequestID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/
 export const projectControlActions = ["read", "play", "resume", "pause", "interrupt", "stop", "recover-coordinator", "recover-report", "request-update"] as const
 const common = { missionID: id, requestID: request.optional(), expectedRevision: revision.optional(), retry: z.literal(true).optional() }
 export const projectControlInput = z.object({
@@ -13,7 +15,8 @@ export const projectControlInput = z.object({
     || v.action === "read" && v.expectedRevision !== undefined && !v.requestID
     || (v.action === "recover-report") !== (v.taskKey !== undefined)
     || v.language !== undefined && v.action !== "request-update"
-    || v.action === "request-update" && !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(v.requestID ?? "")
+    || v.action === "request-update" && (!v.requestID || !briefingRequestID.test(v.requestID)
+      || v.requestID === AUTOMATIC_BRIEFING_REQUEST || v.requestID.startsWith(`${AUTOMATIC_BRIEFING_REQUEST}:`))
     || v.retry && !["play", "resume", "pause", "interrupt", "stop"].includes(v.action))
     c.addIssue({ code: "custom", message: "Invalid Mission control fields" })
 })

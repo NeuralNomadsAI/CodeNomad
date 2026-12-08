@@ -148,7 +148,9 @@ candidate answers this exact task, and the gate still verifies it. Never infer
 candidates from free text, titles or timing.
 `mission.briefing` treats requestID `"auto"` as `auto:<revision>` and may omit
 `basedOnRevision`: the server then uses the current revision, or refuses a
-different summary when the latest automatic briefing is still the last event. One replacement task may merge several retired tasks; it names one
+different summary when the latest automatic briefing is still the last event.
+Explicit `request-update` IDs reserve `auto` and the `auto:` prefix for milestones.
+One replacement task may merge several retired tasks; it names one
 of them in `replacesTaskKey`.
 
 ## Mission profile selection and creation recovery

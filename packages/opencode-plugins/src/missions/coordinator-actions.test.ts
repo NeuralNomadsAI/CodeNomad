@@ -1,5 +1,6 @@
 import assert from "node:assert/strict"
 import test from "node:test"
+import { projectControlInput } from "./project-control-tool"
 import { MissionControl, MissionControlError } from "./control"
 import { MissionCreateNoEffectError } from "./control-error"
 import { stableToken } from "./receipt-identity"
@@ -483,6 +484,14 @@ test("active and ended independent actors prepare separate missions without chan
   assert.equal(calls, 2)
   assert.deepEqual(await f.current(), ended)
   assert.equal((await control.inspect(task.actorSessionId!, { missionID: next.id }, "read")).actor, null)
+})
+
+test("explicit briefing requests cannot use automatic publication IDs", () => {
+  const input = { missionID: "msn_1", action: "request-update", expectedRevision: 3 }
+  assert.equal(projectControlInput.safeParse({ ...input, requestID: "req_1" }).success, true)
+  for (const requestID of ["auto", "auto:3"]) {
+    assert.equal(projectControlInput.safeParse({ ...input, requestID }).success, false)
+  }
 })
 
 test("descendants keep actual author provenance, read-only access and stable replay after their source finishes", async () => {
