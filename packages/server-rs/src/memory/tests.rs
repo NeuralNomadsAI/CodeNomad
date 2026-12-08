@@ -666,6 +666,7 @@ async fn project_save_acknowledges_the_commit_and_retries_without_another_commit
     let base = temp("save-confirmation");
     let project = dunce::canonicalize(&base).unwrap().join("project");
     fs::create_dir(&project).unwrap();
+    let project_id = identity::resolve(project.to_str().unwrap()).await.unwrap();
     let head = base.join("memory").join(".git").join("refs").join("heads").join("main");
     let fail_after_commit = Arc::new(AtomicBool::new(true));
     let upstream = {
@@ -724,7 +725,16 @@ async fn project_save_acknowledges_the_commit_and_retries_without_another_commit
     assert_eq!(send(edit.clone()).await.unwrap().0, edited);
     assert_eq!(fs::read_to_string(&head).unwrap(), committed);
     edit["content"]["text"] = json!("Stale change");
+    assert_eq!(send(edit.clone()).await.unwrap_err().0, StatusCode::CONFLICT);
+
+    // The working copy alone cannot prove that the requested change was committed.
+    let path =
+        base.join("memory").join("projects").join(project_id).join(format!("{}.md", edit["id"].as_str().unwrap()));
+    let mut uncommitted = yaml::decode_entry(&fs::read_to_string(&path).unwrap()).unwrap();
+    uncommitted.text = edit["content"]["text"].as_str().unwrap().to_owned();
+    fs::write(path, yaml::encode_entry(&uncommitted).unwrap()).unwrap();
     assert_eq!(send(edit).await.unwrap_err().0, StatusCode::CONFLICT);
+    assert_eq!(fs::read_to_string(&head).unwrap(), committed);
 
     upstream.abort();
     let _ = fs::remove_dir_all(&base);

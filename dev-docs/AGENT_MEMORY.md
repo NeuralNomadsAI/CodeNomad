@@ -238,8 +238,11 @@ saves and deletes require a revision; changing or deleting an entry requires its
 current revision. Mutations revalidate session/project ownership and enablement
 under the repository lock before publication. Saves acknowledge the Git result.
 While the selected entry still has the same content and session provenance, a
-repeat save verifies the committed entry and returns its existing ID and revision
-without another commit. Reads, lists and delete acknowledgements revalidate
+repeat save verifies the committed entry and returns its current committed ID
+and revision without another commit, even if the submitted revision is stale.
+An explicit agent edit targeting a flagged entry returns `conflict` (HTTP 409)
+before Git verification, including a retry of the edit that flagged it. Reads,
+lists and delete acknowledgements revalidate
 ownership, namespace and applicable enablement after storage awaits, including
 the UI writability probe. Session title preparation also revalidates the project
 identity after its scope reads. Implicit agent saves use duplicate replacement
