@@ -533,5 +533,239 @@ fn archive_ignores_binary_pax_xattrs_and_rejects_duplicate_entries() {
     let dup_zip = make_zip(&[("codenomad-rs.exe", b"first"), ("./codenomad-rs.exe", b"second")]);
     assert!(archive::extract(&dup_zip, true, &root.join("dup-zip")).is_err());
 
+    // PAX `size=` overrides a zero octal size field in the ustar header.
+    let pax_payload = b"pax-size-bin";
+    let mut size_pax_body = Vec::new();
+    for rec in [b"path=codenomad-rs\n".as_slice(), b"size=12\n".as_slice()] {
+        let mut n = rec.len() + 2;
+        loop {
+            let candidate = format!("{n} ").len() + rec.len();
+            if candidate == n {
+                break;
+            }
+            n = candidate;
+        }
+        size_pax_body.extend_from_slice(format!("{n} ").as_bytes());
+        size_pax_body.extend_from_slice(rec);
+    }
+    let mut size_tar = Vec::new();
+    push_entry(&mut size_tar, "PaxHeader", b'x', &size_pax_body);
+    let mut zero_header = [0u8; 512];
+    zero_header[..4].copy_from_slice(b"file");
+    zero_header[100..107].copy_from_slice(b"0000755");
+    zero_header[124..135].copy_from_slice(b"00000000000");
+    zero_header[156] = b'0';
+    zero_header[257..263].copy_from_slice(b"ustar\0");
+    zero_header[263..265].copy_from_slice(b"00");
+    zero_header[148..156].fill(b' ');
+    let sum: u64 = zero_header.iter().map(|&b| b as u64).sum();
+    zero_header[148..156].copy_from_slice(format!("{sum:06o}\0 ").as_bytes());
+    size_tar.extend_from_slice(&zero_header);
+    size_tar.extend_from_slice(pax_payload);
+    size_tar.resize(size_tar.len() + (512 - pax_payload.len()), 0);
+    size_tar.resize(size_tar.len() + 1024, 0);
+    let mut gz = GzEncoder::new(Vec::new(), Compression::default());
+    gz.write_all(&size_tar).unwrap();
+    let pax_size_tar_gz = gz.finish().unwrap();
+    archive::extract(&pax_size_tar_gz, false, &root.join("pax-size")).unwrap();
+    assert_eq!(fs::read(root.join("pax-size/codenomad-rs")).unwrap(), pax_payload);
+
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[tokio::test]
+async fn upgrade_skips_tag_lookup_when_no_candidate_stops_full_page_falls_back_rune_v_to_v_and_checks_redirects() {
+    use std::sync::{
+        Arc, Mutex,
+        atomic::{AtomicUsize, Ordering},
+    };
+
+    let (kp, key_id, pub_b64) = test_keypair();
+    let root = crate::shared::test_dir("upgrade-edge-cases");
+    let exe_path = root.join(if cfg!(windows) { "codenomad-rs.exe" } else { "codenomad-rs" });
+    fs::create_dir_all(&root).unwrap();
+    fs::write(&exe_path, b"old").unwrap();
+    let target = current_server_target().unwrap_or("linux-x86_64-server");
+
+    // 1. No eligible candidate on Preview/Alpha must return UpToDate without calling /releases/tags/*.
+    let tag_hits = Arc::new(AtomicUsize::new(0));
+    let tag_hits_srv = tag_hits.clone();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base_empty = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
+    let empty_srv = tokio::spawn(async move {
+        while let Ok((mut sock, _)) = listener.accept().await {
+            let mut buf = [0u8; 4096];
+            let n = sock.read(&mut buf).await.unwrap_or(0);
+            let req = String::from_utf8_lossy(&buf[..n]);
+            let path = req.split_whitespace().nth(1).unwrap_or("");
+            let (status, body) = if path.contains("/releases/tags/") {
+                tag_hits_srv.fetch_add(1, Ordering::SeqCst);
+                ("500 Internal Server Error", "rate limited")
+            } else {
+                ("200 OK", "[]")
+            };
+            let reply =
+                format!("HTTP/1.1 {status}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len());
+            let _ = sock.write_all(reply.as_bytes()).await;
+        }
+    });
+    let empty_ctx = Context {
+        api_base: base_empty.clone(),
+        download_base: base_empty,
+        repo: "NeuralNomadsAI/CodeNomad".into(),
+        current_version: "1.2.1".into(),
+        target: target.into(),
+        pubkey_raw: pub_b64.clone(),
+        exe_path: exe_path.clone(),
+        feed: Feed::Alpha,
+        check_only: true,
+        allow_loopback_http: true,
+    };
+    assert_eq!(run(&empty_ctx).await.unwrap(), Outcome::UpToDate("1.2.1".into()));
+    assert_eq!(tag_hits.load(Ordering::SeqCst), 0, "no candidate must never query installed tag");
+    empty_srv.abort();
+
+    // 2. Full 100-item page stops pagination on Alpha once an eligible candidate is found, and
+    //    stable installed version falls back from `rune-v1.2.1` (404) to `v1.2.1` (200).
+    let alpha_ver = "1.3.0-alpha-20261205-cccccccc";
+    let alpha_sig = sign_test_bytes(&kp, key_id, b"payload", "srv.tar.gz", alpha_ver);
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base_page = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
+    let alpha_manifest = serde_json::to_vec(&json!({
+        "version": alpha_ver,
+        "platforms": { target: { "url": format!("{base_page}/a.tar.gz"), "signature": alpha_sig } }
+    }))
+    .unwrap();
+    let mut full_page = vec![json!({
+        "tag_name": format!("v{alpha_ver}"),
+        "draft": false,
+        "prerelease": true,
+        "published_at": "2026-12-05T10:00:00Z",
+        "assets": [{"name": "latest-rune.json"}]
+    })];
+    for i in 1..100 {
+        full_page.push(json!({
+            "tag_name": format!("v1.0.{i}"),
+            "draft": false,
+            "prerelease": false,
+            "published_at": "2026-10-01T00:00:00Z",
+            "assets": []
+        }));
+    }
+    let full_page_json = serde_json::to_vec(&full_page).unwrap();
+    let v_installed_json = serde_json::to_vec(&json!({
+        "tag_name": "v1.2.1",
+        "draft": false,
+        "prerelease": false,
+        "published_at": "2026-11-15T00:00:00Z",
+        "assets": []
+    }))
+    .unwrap();
+    let page2_hits = Arc::new(AtomicUsize::new(0));
+    let page2_hits_srv = page2_hits.clone();
+    let seen_tags = Arc::new(Mutex::new(Vec::<String>::new()));
+    let seen_tags_srv = seen_tags.clone();
+    let page_srv = tokio::spawn(async move {
+        while let Ok((mut sock, _)) = listener.accept().await {
+            let mut buf = [0u8; 4096];
+            let n = sock.read(&mut buf).await.unwrap_or(0);
+            let req = String::from_utf8_lossy(&buf[..n]);
+            let path = req.split_whitespace().nth(1).unwrap_or("");
+            let (status, body): (&str, &[u8]) = if path.contains("page=1") {
+                ("200 OK", &full_page_json)
+            } else if path.contains("page=2") {
+                page2_hits_srv.fetch_add(1, Ordering::SeqCst);
+                ("200 OK", b"[]")
+            } else if let Some(tag) = path.strip_prefix("/repos/NeuralNomadsAI/CodeNomad/releases/tags/") {
+                seen_tags_srv.lock().unwrap().push(tag.to_owned());
+                if tag == "v1.2.1" { ("200 OK", &v_installed_json) } else { ("404 Not Found", b"{}") }
+            } else if path.ends_with("/latest-rune.json") {
+                ("200 OK", &alpha_manifest)
+            } else {
+                ("404 Not Found", b"{}")
+            };
+            let head = format!("HTTP/1.1 {status}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n", body.len());
+            let _ = sock.write_all(head.as_bytes()).await;
+            let _ = sock.write_all(body).await;
+        }
+    });
+    let page_ctx = Context {
+        api_base: base_page.clone(),
+        download_base: base_page,
+        repo: "NeuralNomadsAI/CodeNomad".into(),
+        current_version: "1.2.1".into(),
+        target: target.into(),
+        pubkey_raw: pub_b64.clone(),
+        exe_path: exe_path.clone(),
+        feed: Feed::Alpha,
+        check_only: true,
+        allow_loopback_http: true,
+    };
+    assert_eq!(
+        run(&page_ctx).await.unwrap(),
+        Outcome::Available { current: "1.2.1".into(), next: alpha_ver.into(), tag: format!("v{alpha_ver}") }
+    );
+    assert_eq!(page2_hits.load(Ordering::SeqCst), 0, "Alpha must stop after a full page with an eligible candidate");
+    assert_eq!(*seen_tags.lock().unwrap(), vec!["rune-v1.2.1", "v1.2.1"]);
+    page_srv.abort();
+
+    // 3. Redirect policy: safe loopback redirect succeeds; non-loopback HTTP and >5-hop loop fail.
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let base_redir = format!("http://127.0.0.1:{port}");
+    let redir_srv = tokio::spawn(async move {
+        while let Ok((mut sock, _)) = listener.accept().await {
+            let mut buf = [0u8; 4096];
+            let n = sock.read(&mut buf).await.unwrap_or(0);
+            let req = String::from_utf8_lossy(&buf[..n]);
+            let path = req.split_whitespace().nth(1).unwrap_or("");
+            let reply = if path.starts_with("/repos/safe/ok/") {
+                format!(
+                    "HTTP/1.1 302 Found\r\nlocation: http://127.0.0.1:{port}/safe-target\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
+                )
+            } else if path == "/safe-target" {
+                "HTTP/1.1 200 OK\r\ncontent-length: 2\r\nconnection: close\r\n\r\n[]".to_owned()
+            } else if path.starts_with("/repos/bad/http/") {
+                "HTTP/1.1 302 Found\r\nlocation: http://example.invalid/evil\r\ncontent-length: 0\r\nconnection: close\r\n\r\n".to_owned()
+            } else {
+                format!(
+                    "HTTP/1.1 302 Found\r\nlocation: http://127.0.0.1:{port}/loop\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
+                )
+            };
+            let _ = sock.write_all(reply.as_bytes()).await;
+        }
+    });
+    let safe_ctx = Context {
+        api_base: base_redir.clone(),
+        download_base: base_redir.clone(),
+        repo: "safe/ok".into(),
+        current_version: "1.2.1".into(),
+        target: target.into(),
+        pubkey_raw: pub_b64.clone(),
+        exe_path: exe_path.clone(),
+        feed: Feed::Stable,
+        check_only: true,
+        allow_loopback_http: true,
+    };
+    assert_eq!(run(&safe_ctx).await.unwrap(), Outcome::UpToDate("1.2.1".into()));
+
+    let unsafe_http_ctx = Context {
+        api_base: base_redir.clone(),
+        download_base: base_redir.clone(),
+        repo: "bad/http".into(),
+        current_version: "1.2.1".into(),
+        target: target.into(),
+        pubkey_raw: pub_b64.clone(),
+        exe_path: exe_path.clone(),
+        feed: Feed::Stable,
+        check_only: true,
+        allow_loopback_http: true,
+    };
+    assert!(run(&unsafe_http_ctx).await.is_err(), "redirect to non-loopback HTTP must be refused");
+
+    let loop_ctx = Context { repo: "bad/loop".into(), ..unsafe_http_ctx };
+    assert!(run(&loop_ctx).await.is_err(), "redirect loop exceeding MAX_REDIRECTS must be refused");
+
+    redir_srv.abort();
     let _ = fs::remove_dir_all(&root);
 }

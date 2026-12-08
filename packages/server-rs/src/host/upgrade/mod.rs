@@ -340,8 +340,16 @@ async fn run(ctx: &Context) -> Result<Outcome, String> {
     let client = client_builder.build().map_err(|e| format!("failed to build HTTP client: {e}"))?;
 
     let releases = fetch_releases(&client, &ctx.api_base, owner, repo_name, ctx.feed, ctx.allow_loopback_http).await?;
+    let Some(newest) = newest_eligible_release(&releases, ctx.feed) else {
+        return Ok(Outcome::UpToDate(ctx.current_version.clone()));
+    };
+    if newest.version() == Some(ctx.current_version.as_str()) {
+        return Ok(Outcome::UpToDate(ctx.current_version.clone()));
+    }
     let installed_record = if matches!(ctx.feed, Feed::Preview | Feed::Alpha)
-        && !releases.iter().any(|r| r.is_listed() && r.version() == Some(ctx.current_version.as_str()))
+        && !releases
+            .iter()
+            .any(|r| r.is_listed() && r.has_asset(MANIFEST_NAME) && r.version() == Some(ctx.current_version.as_str()))
     {
         fetch_installed_release(&client, &ctx.api_base, owner, repo_name, &ctx.current_version, ctx.allow_loopback_http)
             .await?
@@ -370,9 +378,9 @@ async fn run(ctx: &Context) -> Result<Outcome, String> {
     }
 
     let entry = parse_manifest_target(&manifest_bytes, &ctx.target, &cand_version, ctx.allow_loopback_http)?;
-    if ctx.feed == Feed::Stable && entry.sha256.is_none() {
+    if requires_sig && entry.sha256.is_none() {
         return Err(format!(
-            "stable release {cand_version} manifest target '{}' is missing required sha256",
+            "signed release {cand_version} manifest target '{}' is missing required sha256",
             ctx.target
         ));
     }
@@ -457,6 +465,26 @@ fn parse_manifest_target(
     Ok(TargetEntry { version: version.to_owned(), url, signature, sha256 })
 }
 
+fn newest_eligible_release(releases: &[ReleaseRecord], feed: Feed) -> Option<&ReleaseRecord> {
+    let eligible: Vec<&ReleaseRecord> =
+        releases.iter().filter(|r| r.is_listed() && r.has_asset(MANIFEST_NAME)).collect();
+    match feed {
+        Feed::Stable => eligible
+            .into_iter()
+            .filter(|r| !r.prerelease)
+            .filter_map(|r| {
+                let v = Version::parse(r.version()?).ok()?;
+                v.pre.is_empty().then_some((v, r))
+            })
+            .max_by(|(a, ar), (b, br)| a.cmp_precedence(b).then_with(|| ar.published_utc().cmp(&br.published_utc())))
+            .map(|(_, r)| r),
+        Feed::Preview => {
+            eligible.into_iter().filter(|r| !is_alpha_label(&r.tag_name)).max_by_key(|r| r.published_utc())
+        }
+        Feed::Alpha => eligible.into_iter().max_by_key(|r| r.published_utc()),
+    }
+}
+
 #[cfg(test)]
 fn select_candidate<'a>(
     releases: &'a [ReleaseRecord],
@@ -472,24 +500,7 @@ fn select_candidate_with_installed<'a>(
     current_version: &str,
     feed: Feed,
 ) -> Result<Option<&'a ReleaseRecord>, String> {
-    let eligible: Vec<&ReleaseRecord> =
-        releases.iter().filter(|r| r.is_listed() && r.has_asset(MANIFEST_NAME)).collect();
-    let newest = match feed {
-        Feed::Stable => eligible
-            .into_iter()
-            .filter(|r| !r.prerelease)
-            .filter_map(|r| {
-                let v = Version::parse(r.version()?).ok()?;
-                v.pre.is_empty().then_some((v, r))
-            })
-            .max_by(|(a, ar), (b, br)| a.cmp_precedence(b).then_with(|| ar.published_utc().cmp(&br.published_utc())))
-            .map(|(_, r)| r),
-        Feed::Preview => {
-            eligible.into_iter().filter(|r| !is_alpha_label(&r.tag_name)).max_by_key(|r| r.published_utc())
-        }
-        Feed::Alpha => eligible.into_iter().max_by_key(|r| r.published_utc()),
-    };
-    let Some(newest) = newest else {
+    let Some(newest) = newest_eligible_release(releases, feed) else {
         return Ok(None);
     };
     let next_ver_str = newest.version().ok_or("candidate release has no version")?;
@@ -504,7 +515,7 @@ fn select_candidate_with_installed<'a>(
     if matches!(feed, Feed::Preview | Feed::Alpha) {
         let installed = releases
             .iter()
-            .find(|r| r.is_listed() && r.version() == Some(current_version))
+            .find(|r| r.is_listed() && r.has_asset(MANIFEST_NAME) && r.version() == Some(current_version))
             .or_else(|| installed_fallback.filter(|r| r.is_listed() && r.version() == Some(current_version)));
         if let Some(installed) = installed
             && let (Some(inst_at), Some(next_at)) = (installed.published_utc(), newest.published_utc())
