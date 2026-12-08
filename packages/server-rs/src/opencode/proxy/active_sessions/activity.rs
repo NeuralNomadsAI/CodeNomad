@@ -1,6 +1,6 @@
 //! Shared native activity observations. A slow daemon read does not hold a display response.
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     sync::{Arc, Weak},
     time::{Duration, Instant},
 };
@@ -16,12 +16,19 @@ use crate::{
 
 const REFRESH_INTERVAL: Duration = Duration::from_secs(1);
 // Coverage stays usable across the client's incomplete-page backoff. Native
-// transitions and stream gaps invalidate it immediately.
+// uncertainty and stream gaps invalidate it immediately.
 const SNAPSHOT_LIFETIME: Duration = Duration::from_secs(60);
 const MAX_TRANSITIONS: usize = 4096;
 
 #[derive(Default)]
 pub(crate) struct Activity(Lock<State>);
+
+#[derive(Clone, Copy)]
+enum Transition {
+    Running,
+    Idle,
+    Uncertain,
+}
 
 #[derive(Default)]
 struct State {
@@ -31,8 +38,31 @@ struct State {
     data: Map<String, Value>,
     refreshed: Option<Instant>,
     refreshing: bool,
-    changed: HashMap<String, bool>,
+    changed: HashMap<String, Transition>,
+    uncertain: HashSet<String>,
     overflowed: bool,
+}
+
+impl State {
+    fn apply(&mut self, sid: &str, change: Transition) {
+        self.uncertain.remove(sid);
+        match change {
+            Transition::Running if self.data.len() < MAX_TRANSITIONS || self.data.contains_key(sid) => {
+                self.data.insert(sid.to_owned(), json!({"type":"running"}));
+            }
+            Transition::Idle => {
+                self.data.remove(sid);
+            }
+            Transition::Uncertain | Transition::Running => {
+                self.data.remove(sid);
+                if self.uncertain.len() < MAX_TRANSITIONS {
+                    self.uncertain.insert(sid.to_owned());
+                } else {
+                    self.refreshed = None;
+                }
+            }
+        }
+    }
 }
 
 impl Activity {
@@ -49,17 +79,18 @@ impl Activity {
     }
 
     pub(crate) fn observe(&self, endpoint: &Arc<Endpoint>, event: &Value) {
-        let running = match event["type"].as_str() {
-            Some("session.execution.started" | "session.shell.started" | "session.compaction.started") => true,
+        let change = match event["type"].as_str() {
+            Some("session.execution.started" | "session.shell.started" | "session.compaction.started") => {
+                Transition::Running
+            }
+            Some("session.idle" | "session.deleted") => Transition::Idle,
             Some(
                 "session.execution.succeeded"
                 | "session.execution.failed"
                 | "session.execution.interrupted"
                 | "session.shell.ended"
-                | "session.compaction.ended"
-                | "session.idle"
-                | "session.deleted",
-            ) => false,
+                | "session.compaction.ended",
+            ) => Transition::Uncertain,
             _ => return,
         };
         let Some(sid) = event["data"]["sessionID"].as_str().filter(|id| valid_id(id)) else { return };
@@ -67,14 +98,13 @@ impl Activity {
         if !state.endpoint.ptr_eq(&Arc::downgrade(endpoint)) {
             return;
         }
-        apply(&mut state.data, sid, running);
-        state.refreshed = None;
+        state.apply(sid, change);
         if state.refreshing && !state.overflowed {
             if state.changed.len() >= MAX_TRANSITIONS && !state.changed.contains_key(sid) {
                 state.overflowed = true;
                 state.changed.clear();
             } else {
-                state.changed.insert(sid.to_owned(), running);
+                state.changed.insert(sid.to_owned(), change);
             }
         }
     }
@@ -84,7 +114,7 @@ impl Activity {
         if !state.endpoint.ptr_eq(&Arc::downgrade(endpoint)) {
             return json!({"data":{}, "incomplete":true});
         }
-        let complete = state.refreshed.is_some_and(|at| at.elapsed() < SNAPSHOT_LIFETIME);
+        let complete = state.uncertain.is_empty() && state.refreshed.is_some_and(|at| at.elapsed() < SNAPSHOT_LIFETIME);
         if state.refreshed.is_none_or(|at| at.elapsed() >= REFRESH_INTERVAL) && !state.refreshing {
             state.refreshing = true;
             let generation = state.generation;
@@ -104,27 +134,18 @@ impl Activity {
                 state.refreshing = false;
                 let changes = std::mem::take(&mut state.changed);
                 if !std::mem::take(&mut state.overflowed)
-                    && let Some(mut data) = result
+                    && let Some(data) = result
                 {
-                    for (sid, running) in &changes {
-                        apply(&mut data, sid, *running);
-                    }
                     state.data = data;
-                    state.refreshed = changes.is_empty().then(Instant::now);
+                    state.refreshed = Some(Instant::now());
+                    state.uncertain.clear();
+                    for (sid, change) in &changes {
+                        state.apply(sid, *change);
+                    }
                 }
             });
         }
         json!({"data":state.data, "incomplete":!complete})
-    }
-}
-
-fn apply(data: &mut Map<String, Value>, sid: &str, running: bool) {
-    if running {
-        if data.len() < MAX_TRANSITIONS || data.contains_key(sid) {
-            data.insert(sid.to_owned(), json!({"type":"running"}));
-        }
-    } else {
-        data.remove(sid);
     }
 }
 
