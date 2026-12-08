@@ -126,6 +126,7 @@ fn process_start_identity() -> Option<String> {
 #[cfg(target_os = "macos")]
 fn process_start_identity() -> Option<String> {
     let output = std::process::Command::new("/bin/ps")
+        .env("LC_ALL", "C")
         .args(["-p", &std::process::id().to_string(), "-o", "lstart="])
         .output()
         .ok()?;
@@ -154,5 +155,21 @@ mod tests {
         assert!(!path.exists());
         assert_eq!(crate::host::presence_in_use(&lock), Some(false));
         fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_process_start_identity_uses_c_locale() {
+        let output = std::process::Command::new("/bin/ps")
+            .env("LC_ALL", "C")
+            .args(["-p", &std::process::id().to_string(), "-o", "lstart="])
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        let expected = format!(
+            "darwin:{}",
+            std::str::from_utf8(&output.stdout).unwrap().trim()
+        );
+        assert_eq!(process_start_identity(), Some(expected));
     }
 }
