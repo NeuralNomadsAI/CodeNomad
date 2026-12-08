@@ -103,8 +103,40 @@ impl Drop for StartGuard {
     }
 }
 
+#[derive(Default)]
+struct ServiceState {
+    instance: Option<RunningInstance>,
+    active_requests: usize,
+    retire_when_idle: bool,
+}
+
+struct ActiveRequestGuard {
+    state: Arc<Mutex<ServiceState>>,
+    generation: Arc<AtomicU64>,
+}
+
+impl Drop for ActiveRequestGuard {
+    fn drop(&mut self) {
+        let dropped = {
+            let mut guard = self.state.lock().unwrap();
+            guard.active_requests = guard.active_requests.saturating_sub(1);
+            if guard.active_requests == 0 && guard.retire_when_idle {
+                guard.retire_when_idle = false;
+                let taken = guard.instance.take();
+                if taken.is_some() {
+                    self.generation.fetch_add(1, Ordering::AcqRel);
+                }
+                taken
+            } else {
+                None
+            }
+        };
+        HexService::retire_async(dropped);
+    }
+}
+
 pub(super) struct HexService {
-    instance: Arc<Mutex<Option<RunningInstance>>>,
+    state: Arc<Mutex<ServiceState>>,
     generation: Arc<AtomicU64>,
     start_tx: codenomad_client::Sender<()>,
     start_rx: codenomad_client::Receiver<()>,
@@ -115,7 +147,7 @@ impl Default for HexService {
         let (start_tx, start_rx) = codenomad_client::bounded(1);
         let _ = start_tx.try_send(());
         Self {
-            instance: Arc::new(Mutex::new(None)),
+            state: Arc::new(Mutex::new(ServiceState::default())),
             generation: Arc::new(AtomicU64::new(0)),
             start_tx,
             start_rx,
@@ -124,10 +156,46 @@ impl Default for HexService {
 }
 
 impl HexService {
+    fn enter_request(&self) -> ActiveRequestGuard {
+        self.state.lock().unwrap().active_requests += 1;
+        ActiveRequestGuard {
+            state: self.state.clone(),
+            generation: self.generation.clone(),
+        }
+    }
+
     pub(super) fn stop(&self) {
         self.generation.fetch_add(1, Ordering::AcqRel);
-        let dropped = self.instance.lock().unwrap().take();
+        let dropped = {
+            let mut guard = self.state.lock().unwrap();
+            guard.retire_when_idle = false;
+            guard.instance.take()
+        };
         drop(dropped);
+    }
+
+    /// Retires the running Hex instance immediately when idle, or defers retirement until the
+    /// last in-flight transcription or prewarm completes so active requests are never aborted.
+    pub(super) fn retire_if_idle(&self) {
+        let dropped = {
+            let mut guard = self.state.lock().unwrap();
+            if guard.active_requests > 0 {
+                guard.retire_when_idle = true;
+                None
+            } else {
+                guard.retire_when_idle = false;
+                let taken = guard.instance.take();
+                if taken.is_some() {
+                    self.generation.fetch_add(1, Ordering::AcqRel);
+                }
+                taken
+            }
+        };
+        Self::retire_async(dropped);
+    }
+
+    pub(super) fn cancel_retire(&self) {
+        self.state.lock().unwrap().retire_when_idle = false;
     }
 
     fn retire_async(stale: Option<RunningInstance>) {
@@ -153,13 +221,14 @@ impl HexService {
             return;
         }
         let dropped = {
-            let mut guard = self.instance.lock().unwrap();
+            let mut guard = self.state.lock().unwrap();
             if guard
+                .instance
                 .as_ref()
                 .is_some_and(|inst| inst.generation == expected)
             {
                 self.generation.fetch_add(1, Ordering::AcqRel);
-                guard.take()
+                guard.instance.take()
             } else {
                 None
             }
@@ -169,16 +238,17 @@ impl HexService {
 
     fn lookup_cached(&self, key: &str) -> Option<(u64, Endpoint)> {
         let (cached, stale) = {
-            let mut guard = self.instance.lock().unwrap();
+            let mut guard = self.state.lock().unwrap();
             if guard
+                .instance
                 .as_mut()
                 .is_some_and(|inst| inst.key == key && !inst.expired())
             {
-                let inst = guard.as_mut().unwrap();
+                let inst = guard.instance.as_mut().unwrap();
                 inst.idle_until = Instant::now() + IDLE_TIMEOUT;
                 (Some((inst.generation, inst.endpoint.clone())), None)
             } else {
-                let stale = guard.take();
+                let stale = guard.instance.take();
                 if stale.is_some() {
                     // Advance generation on retirement so the next spawn never reuses an old ID.
                     self.generation.fetch_add(1, Ordering::AcqRel);
@@ -200,10 +270,11 @@ impl HexService {
         if !super::super::wav::is_canonical_mono_s16le_wav(&wav) {
             return Err(HexError::Failed);
         }
+        let _active = self.enter_request();
         let snapshot =
             Snapshot::read(&installation.directories, &installation.files).map_err(|_| {
                 self.generation.fetch_add(1, Ordering::AcqRel);
-                let stale = self.instance.lock().unwrap().take();
+                let stale = self.state.lock().unwrap().instance.take();
                 Self::retire_async(stale);
                 HexError::Unavailable
             })?;
@@ -257,7 +328,7 @@ impl HexService {
             .await;
         match result {
             Ok(transcript) => {
-                if let Some(inst) = self.instance.lock().unwrap().as_mut()
+                if let Some(inst) = self.state.lock().unwrap().instance.as_mut()
                     && inst.generation == generation
                 {
                     inst.idle_until = Instant::now() + IDLE_TIMEOUT;
@@ -418,27 +489,33 @@ impl HexService {
             endpoint: endpoint.clone(),
             idle_until: Instant::now() + IDLE_TIMEOUT,
         };
-        let previous = self.instance.lock().unwrap().replace(running);
+        let previous = self.state.lock().unwrap().instance.replace(running);
         Self::retire_async(previous);
 
         // Background idle watchdog matching Tauri's 180 s idle retirement.
-        let shared = self.instance.clone();
+        let shared = self.state.clone();
         let gen_counter = self.generation.clone();
         tokio::spawn(async move {
             loop {
                 tokio::time::sleep(Duration::from_secs(5)).await;
                 let retired = {
                     let mut guard = shared.lock().unwrap();
-                    match guard.as_mut() {
-                        Some(inst) if inst.generation == generation => {
-                            if gen_counter.load(Ordering::Acquire) != generation || inst.expired() {
-                                gen_counter.fetch_add(1, Ordering::AcqRel);
-                                guard.take()
-                            } else {
-                                None
+                    if guard.active_requests > 0 {
+                        None
+                    } else {
+                        match guard.instance.as_mut() {
+                            Some(inst) if inst.generation == generation => {
+                                if gen_counter.load(Ordering::Acquire) != generation
+                                    || inst.expired()
+                                {
+                                    gen_counter.fetch_add(1, Ordering::AcqRel);
+                                    guard.instance.take()
+                                } else {
+                                    None
+                                }
                             }
+                            _ => return,
                         }
-                        _ => return,
                     }
                 };
                 if let Some(inst) = retired {
@@ -455,5 +532,90 @@ impl HexService {
 impl Drop for HexService {
     fn drop(&mut self) {
         self.stop();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn fixture_running_instance(generation: u64) -> RunningInstance {
+        let proxy = RejectProxy::start().expect("reject proxy");
+        let token = format!("hex_{}", "a".repeat(64));
+        let ready = format!(
+            r#"{{"type":"ready","apiVersion":"2","pid":1,"url":"http://127.0.0.1:12345","token":"{token}"}}"#
+        );
+        let endpoint = Endpoint::from_ready(ready.as_bytes(), 1, "parakeet_v3").expect("endpoint");
+        RunningInstance {
+            generation,
+            key: "plan-1".into(),
+            process: None,
+            log: PathBuf::from("nonexistent-hex-test.ndjson"),
+            _proxy: proxy,
+            endpoint,
+            idle_until: Instant::now() + IDLE_TIMEOUT,
+        }
+    }
+
+    #[test]
+    fn retire_if_idle_stops_immediately_when_idle_and_defers_while_active() {
+        let svc = HexService::default();
+        svc.generation.store(1, Ordering::Release);
+        svc.state.lock().unwrap().instance = Some(fixture_running_instance(1));
+
+        // While a transcription is in flight, retire_if_idle must defer without killing or bumping generation.
+        let active = svc.enter_request();
+        svc.retire_if_idle();
+        {
+            let guard = svc.state.lock().unwrap();
+            assert!(guard.instance.is_some());
+            assert!(guard.retire_when_idle);
+        }
+        assert_eq!(svc.generation.load(Ordering::Acquire), 1);
+
+        // Once the active transcription finishes, dropping its guard retires the instance immediately.
+        drop(active);
+        {
+            let guard = svc.state.lock().unwrap();
+            assert!(guard.instance.is_none());
+            assert!(!guard.retire_when_idle);
+        }
+        assert_eq!(svc.generation.load(Ordering::Acquire), 2);
+
+        // When already idle, retire_if_idle retires the instance immediately.
+        svc.state.lock().unwrap().instance = Some(fixture_running_instance(2));
+        svc.retire_if_idle();
+        assert!(svc.state.lock().unwrap().instance.is_none());
+        assert_eq!(svc.generation.load(Ordering::Acquire), 3);
+    }
+
+    #[test]
+    fn retire_if_idle_during_prewarm_defers_until_done_and_cancel_retire_keeps_service_warm() {
+        let svc = HexService::default();
+        svc.generation.store(1, Ordering::Release);
+
+        // Prewarm in flight: instance is not installed yet, but active_requests == 1.
+        let active = svc.enter_request();
+        svc.retire_if_idle();
+        assert_eq!(svc.generation.load(Ordering::Acquire), 1);
+        assert!(svc.state.lock().unwrap().retire_when_idle);
+
+        // Prewarm finishes and publishes the running instance while generation stayed valid.
+        svc.state.lock().unwrap().instance = Some(fixture_running_instance(1));
+        assert!(svc.state.lock().unwrap().instance.is_some());
+
+        // Completing the request retires the freshly prewarmed instance.
+        drop(active);
+        assert!(svc.state.lock().unwrap().instance.is_none());
+        assert_eq!(svc.generation.load(Ordering::Acquire), 2);
+
+        // Re-selecting Hex before the active request completes cancels deferred retirement.
+        svc.state.lock().unwrap().instance = Some(fixture_running_instance(2));
+        let active = svc.enter_request();
+        svc.retire_if_idle();
+        svc.cancel_retire();
+        drop(active);
+        assert!(svc.state.lock().unwrap().instance.is_some());
+        assert_eq!(svc.generation.load(Ordering::Acquire), 2);
     }
 }

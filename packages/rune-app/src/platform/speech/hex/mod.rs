@@ -37,6 +37,18 @@ pub fn stop_service() {
     }
 }
 
+pub fn retire_service_if_idle() {
+    if let Some(svc) = HEX_SERVICE.get() {
+        svc.retire_if_idle();
+    }
+}
+
+pub fn cancel_service_retire() {
+    if let Some(svc) = HEX_SERVICE.get() {
+        svc.cancel_retire();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
