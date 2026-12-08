@@ -750,7 +750,7 @@ async fn discard_enforces_only_if_empty_atomicity_guards_null_body_and_failed_re
     assert!(h.app.workspace(swapped_id).is_ok(), "tab must remain open on pre-delete identity conflict");
     assert_eq!(fs::read_to_string(Path::new(&swapped).join("precious.txt")).unwrap(), "do not delete");
 
-    // 8. Failed folder removal leaves tab closed while keeping the folder registered (PROJECTS.md).
+    // 8. A failed folder removal leaves the occurrence available for retry.
     h.mock.lock().unwrap().sessions.clear();
     let stuck = create_temp().await;
     let stuck_ws = h.open_workspace(&stuck, None).await;
@@ -758,11 +758,31 @@ async fn discard_enforces_only_if_empty_atomicity_guards_null_body_and_failed_re
     FAIL_NEXT_REMOVE.store(true, Ordering::SeqCst);
     let failed = h.client.post(format!("{}/api/workspaces/{stuck_id}/discard", h.base)).send().await.unwrap();
     assert_eq!(failed.status(), Status::INTERNAL_SERVER_ERROR);
-    assert!(h.app.workspace(stuck_id).is_err(), "tab must be closed even when folder removal fails");
+    assert!(h.app.workspace(stuck_id).is_ok(), "the restored tab needs its existing workspace ID");
     assert!(
         h.app.temporary_workspaces.as_ref().unwrap().has(Path::new(&stuck)),
         "folder must stay registered when folder removal fails"
     );
+    let retried = h.client.post(format!("{}/api/workspaces/{stuck_id}/discard", h.base)).send().await.unwrap();
+    assert_eq!(retried.status(), Status::NO_CONTENT);
+    assert!(h.app.workspace(stuck_id).is_err());
+
+    let quiet = create_temp().await;
+    let quiet_ws = h.open_workspace(&quiet, None).await;
+    let quiet_id = quiet_ws["id"].as_str().unwrap();
+    let registry = h._dir.0.join("config/temporary-workspaces.json");
+    fs::rename(&registry, registry.with_extension("saved")).unwrap();
+    fs::create_dir(&registry).unwrap();
+    let failed = h
+        .client
+        .post(format!("{}/api/workspaces/{quiet_id}/discard", h.base))
+        .json(&json!({"onlyIfEmpty": true}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(failed.status(), Status::INTERNAL_SERVER_ERROR);
+    assert_eq!(failed.json::<Value>().await.unwrap()["error"], "temporary_not_found");
+    assert!(h.app.workspace(quiet_id).is_err());
 }
 
 #[tokio::test]

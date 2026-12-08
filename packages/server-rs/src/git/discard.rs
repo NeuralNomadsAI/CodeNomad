@@ -22,6 +22,14 @@ pub struct Discard {
     pub(super) staged: bool,
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConfirmedDiscard {
+    #[serde(flatten)]
+    pub(super) discard: Discard,
+    pub(super) also_unstaged: Vec<String>,
+}
+
 fn split_nul_set(bytes: &[u8]) -> HashSet<String> {
     String::from_utf8_lossy(bytes).split('\0').filter(|s| !s.is_empty()).map(str::to_owned).collect()
 }
@@ -97,10 +105,52 @@ fn verify_canonical_parent(canon_root: &Path, root: &Path, rel: &str) -> Result<
     Ok(())
 }
 
-pub async fn discard(
+fn require_directory_parents(root: &Path, relative: &str) -> Result<(), Error> {
+    let target = root.join(relative);
+    for parent in target.ancestors().skip(1).take_while(|parent| *parent != root) {
+        match std::fs::symlink_metadata(parent) {
+            Ok(meta) if meta.is_dir() => {}
+            Err(err) if crate::files::is_missing_or_not_dir(&err) => {}
+            _ => return Err(conflict("Cannot discard: a parent path is not a directory")),
+        }
+    }
+    Ok(())
+}
+
+pub async fn legacy_discard(
     State(app): State<Shared>,
     Route((id, slug)): Route<(String, String)>,
     Json(body): Json<Discard>,
+) -> Result<Json<Value>, Error> {
+    if body.staged {
+        return Err(bad("Staged discard requires confirmation of the unstaged changes"));
+    }
+    discard_inner(app, id, slug, body, None).await
+}
+
+pub async fn confirmed_discard(
+    State(app): State<Shared>,
+    Route((id, slug)): Route<(String, String)>,
+    Json(body): Json<ConfirmedDiscard>,
+) -> Result<Json<Value>, Error> {
+    discard_inner(app, id, slug, body.discard, Some(body.also_unstaged)).await
+}
+
+#[cfg(test)]
+pub(super) async fn discard(
+    State(app): State<Shared>,
+    Route((id, slug)): Route<(String, String)>,
+    Json(body): Json<Discard>,
+) -> Result<Json<Value>, Error> {
+    discard_inner(app, id, slug, body, None).await
+}
+
+async fn discard_inner(
+    app: Shared,
+    id: String,
+    slug: String,
+    body: Discard,
+    also_unstaged: Option<Vec<String>>,
 ) -> Result<Json<Value>, Error> {
     if body.paths.is_empty() || body.paths.len() > MAX_DISCARD_PATHS {
         return Err(bad("Invalid path count"));
@@ -115,10 +165,8 @@ pub async fn discard(
         let mut seen = HashSet::with_capacity(items.len());
         let mut validated = Vec::with_capacity(items.len());
         for raw in items {
-            if raw.is_empty() || raw.trim() != raw {
-                return Err(bad("Invalid path"));
-            }
-            let p = files::relative(&raw, false)?;
+            let p = files::git_relative(&raw)?;
+            require_directory_parents(&w_check.path, &p)?;
             crate::files::links::guard(&w_check.path, &p)?;
             if seen.insert(p.clone()) {
                 let target = crate::files::links::target(&w_check.path, &p);
@@ -134,6 +182,13 @@ pub async fn discard(
     })
     .await
     .map_err(|_| bad("Selected path is unavailable"))??;
+    let also_unstaged = also_unstaged.map(|paths| paths.into_iter().collect::<HashSet<_>>());
+    let validated_set: HashSet<_> = validated.iter().cloned().collect();
+    if let Some(paths) = &also_unstaged
+        && (!body.staged && !paths.is_empty() || !paths.is_subset(&validated_set))
+    {
+        return Err(bad("Invalid confirmed discard scope"));
+    }
 
     let include_staged = body.staged;
     tokio::spawn(async move {
@@ -231,8 +286,46 @@ pub async fn discard(
             }
             Ok(())
         };
+        if include_staged && let Some(expected) = &also_unstaged {
+            let filters = super::config_guard::filter_disables(&w.path).await?;
+            let mut observed = HashSet::new();
+            let mut observed_staged = HashSet::new();
+            for chunk in validated.chunks(64) {
+                let mut args: Vec<_> = filters.iter().map(String::as_str).collect();
+                args.extend([
+                    "diff",
+                    "--relative",
+                    "--name-only",
+                    "--no-renames",
+                    "-z",
+                    "--no-ext-diff",
+                    "--no-textconv",
+                ]);
+                let separator = args.len();
+                args.push("--");
+                args.extend(chunk.iter().map(String::as_str));
+                observed.extend(split_nul_set(&run(&w.path, &args, TWO_MIB).await?.ok()?.bytes));
+                args.insert(separator, "--cached");
+                observed_staged.extend(split_nul_set(&run(&w.path, &args, TWO_MIB).await?.ok()?.bytes));
+            }
+            observed.extend(untracked.intersection(&validated_set).cloned());
+            if &observed != expected || observed_staged != validated_set {
+                return Err(conflict("Changes no longer match the discard confirmation"));
+            }
+        }
         if !restore_from_head_both.is_empty() {
             verify_live()?;
+            for path in &restore_from_head_both {
+                require_directory_parents(&w.path, path)?;
+                if !tracked_index.contains(path)
+                    && !matches!(
+                        std::fs::symlink_metadata(w.path.join(path)),
+                        Err(err) if err.kind() == io::ErrorKind::NotFound
+                    )
+                {
+                    return Err(conflict("Cannot discard a staged deletion: a worktree entry exists at that path"));
+                }
+            }
             let cmd = user_command::literal_command(
                 &w.path,
                 &[
