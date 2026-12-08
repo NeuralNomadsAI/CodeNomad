@@ -437,6 +437,10 @@ async fn owned_read(app: &App, q: &Query, requested: &str, until: Instant) -> Re
     owned.directory = tokio::time::timeout_at(until, owned.session()).await.map_err(|_| Refusal::Unavailable)??;
     let free = special::free_model(requested, q.model.as_deref());
     let provider = if free { Some(&FREE) } else { resolve(requested) };
+    if let Some(provider) = provider.filter(|provider| provider.id == "claude-code") {
+        // Claude Code owns its login; OpenCode's credential inventory cannot attest the account.
+        return Ok(public(requested, q.model.as_deref(), Some(provider), provider.name, Err(MISSING), now_ms()));
+    }
     if provider.is_none() && plugin::valid_id(requested) {
         if let Some(snapshot) = plugin::read(&owned, requested, until - Duration::from_secs(3)).await? {
             if owned.session().await? != owned.directory {
@@ -482,14 +486,6 @@ async fn owned_read(app: &App, q: &Query, requested: &str, until: Instant) -> Re
         } else {
             owned.provider(requested).await.ok()
         };
-        if p.id == "claude-code" {
-            // Only the running daemon can establish the account. Profile edits apply to a
-            // subsequent launch, and a host login can differ from the daemon's environment.
-            auth = match info.as_ref().and_then(|provider| text(&provider["integrationID"])) {
-                Some(id @ ("claude-agent" | "claude-code")) => json!({"claude-code":auth[id]}),
-                _ => json!({}),
-            };
-        }
         if p.id == "opencode-go" {
             let info = info.as_ref().filter(|p| p["id"] == "opencode-go" || p["canonical"] == "opencode-go");
             let alias = info.map(|p| p["integrationID"].as_str().unwrap_or(requested));
@@ -545,7 +541,7 @@ async fn reading(state: &State, p: &Provider, ctx: Context, auth: Value, until: 
         match p.id {
             "codex" => Err(MISSING),
             "github-copilot" => subscriptions::copilot(p, &auth, state.http()).await,
-            "claude" | "claude-code" => subscriptions::claude(state, p, &auth).await,
+            "claude" => subscriptions::claude(state, p, &auth).await,
             "google" => google::read(state, &auth).await,
             "xai" => xai::read(state.http(), &auth).await,
             "opencode-free" => special::console(&auth, state.http(), true).await,

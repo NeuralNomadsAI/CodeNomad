@@ -41,7 +41,7 @@ fn target(path: &Path, conditional: bool, read: bool) -> Result<Option<File>, Er
     })
 }
 
-pub(super) fn replace(
+pub(crate) fn replace(
     path: &Path,
     recovery: &Path,
     expected: Option<&str>,

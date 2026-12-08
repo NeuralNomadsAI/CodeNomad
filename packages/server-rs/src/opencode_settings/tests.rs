@@ -59,7 +59,7 @@ struct NativeMock {
     /// Optional hook triggered when `/api/model` is called (e.g. close workspace to simulate stale connection).
     on_model: Option<Box<dyn FnMut() + Send>>,
     /// Optional hook triggered on the N-th `/api/config` call (1-based).
-    on_config: Option<(usize, Box<dyn FnMut() + Send>)>,
+    on_config: Option<(usize, Box<dyn FnMut(&mut NativeMock) + Send>)>,
     panel: Option<PanelLocations>,
 }
 
@@ -142,7 +142,7 @@ async fn fake_native(State(mock): State<Arc<Mutex<NativeMock>>>, req: Request) -
             && *target_no == read_no
             && let Some((_, mut hook)) = g.on_config.take()
         {
-            hook();
+            hook(&mut g);
         }
         let mut entries = vec![json!({ "type": "directory", "path": g.global_dir.to_string_lossy() })];
         if g.include_lower
@@ -397,6 +397,35 @@ async fn config_files_use_the_connected_daemons_global_directory() {
 }
 
 #[tokio::test]
+async fn raw_config_save_rechecks_the_daemon_directory_under_the_file_lock() {
+    let h = Harness::new(false).await;
+    let original = r#"{"kept":true}"#;
+    fs::write(&h.lower_file, original).unwrap();
+    let url = format!("{}/api/config-files/opencode-global-config/content", h.base);
+    let read: Value = h.client.get(&url).send().await.unwrap().error_for_status().unwrap().json().await.unwrap();
+    let replacement = h._dir.0.join("new-global");
+    fs::create_dir(&replacement).unwrap();
+    let lock = PathBuf::from(format!("{}.codenomad-plugin-controls.lock", h.lower_file.display()));
+    {
+        let mut mock = h.mock.lock().unwrap();
+        let target = mock.config_reads + 2;
+        let next = replacement.clone();
+        mock.on_config = Some((
+            target,
+            Box::new(move |mock| {
+                assert!(lock.exists(), "revalidation must occur under the target write lock");
+                mock.global_dir = next.clone();
+            }),
+        ));
+    }
+    let response =
+        h.client.put(url).json(&json!({"contents":"{}","expectedVersion":read["version"]})).send().await.unwrap();
+    assert_eq!(response.status(), Status::CONFLICT);
+    assert_eq!(fs::read_to_string(&h.lower_file).unwrap(), original);
+    assert!(!replacement.join("opencode.json").exists());
+}
+
+#[tokio::test]
 async fn panel_images_status_uses_owned_session_worktree_and_fences_moves() {
     async fn git(path: &std::path::Path, args: &[&str]) {
         let out = crate::git::command(path, args).output().await.unwrap();
@@ -507,7 +536,7 @@ async fn panel_images_status_uses_owned_session_worktree_and_fences_moves() {
         let config_read = mock.config_reads + 1;
         mock.on_config = Some((
             config_read,
-            Box::new(move || {
+            Box::new(move |_| {
                 fs::rename(&linked, linked.with_file_name("removed")).unwrap();
             }),
         ));
@@ -1029,7 +1058,7 @@ async fn image_settings_edits_jsonc_handles_overrides_masking_retarget_and_catal
         // 1st config read = context(), 2nd = Global edit, 3rd = Project edit.
         g.on_config = Some((
             3,
-            Box::new(move || {
+            Box::new(move |_| {
                 fs::write(&project_file_clone, "{}").unwrap();
             }),
         ));
@@ -1095,7 +1124,7 @@ async fn image_settings_edits_jsonc_handles_overrides_masking_retarget_and_catal
         let global_file_clone = h.global_file.clone();
         g.on_config = Some((
             2,
-            Box::new(move || {
+            Box::new(move |_| {
                 fs::write(&global_file_clone, "{}").unwrap();
             }),
         ));
@@ -1155,7 +1184,7 @@ async fn image_settings_edits_jsonc_handles_overrides_masking_retarget_and_catal
         // 1st config read = context(), 2nd = Global edit, 3rd = Project edit.
         g.on_config = Some((
             3,
-            Box::new(move || {
+            Box::new(move |_| {
                 fs::write(&project_jsonc, "{ \"experimental\": {}, \"experimental\": {} }").unwrap();
             }),
         ));

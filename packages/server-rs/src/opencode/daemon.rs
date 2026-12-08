@@ -229,6 +229,26 @@ impl Lifecycle {
         single_line(&self.run(&["debug", "paths", "config"], None, deadline).await?, "config directory")
     }
 
+    pub(crate) async fn startup_config_directory(&self, deadline: Instant) -> Result<String, String> {
+        let env = launch::daemon_environment_from_config(self.config_path.as_deref())?;
+        let output = self.run_in_startup_environment(&["debug", "paths", "config"], &env, deadline).await?;
+        single_line(&output, "config directory")
+    }
+
+    async fn run_in_startup_environment(
+        &self,
+        args: &[&str],
+        environment: &[(String, String)],
+        deadline: Instant,
+    ) -> Result<String, String> {
+        let label = args.join(" ");
+        let spec = launch::spec(&self.binary, args)?;
+        execute(&spec, Some(environment), remaining(deadline, &label)?)
+            .await
+            .map(|output| output.stdout)
+            .map_err(|_| format!("Host OpenCode {label} failed"))
+    }
+
     /// Starts the daemon directly without a redundant discovery pass, using `environment`.
     pub async fn start_with_env(
         &self,
@@ -261,16 +281,39 @@ impl Lifecycle {
     /// exact environment snapshot.
     #[cfg(test)]
     pub async fn restart(&self, deadline: Instant) -> Result<Endpoint, String> {
-        let environment = launch::daemon_environment_from_config(self.config_path.as_deref())?;
-        self.restart_with_env(&environment, deadline).await
+        let (environment, log_level) = launch::daemon_startup_environment(self.config_path.as_deref())?;
+        self.restart_with_env(&environment, log_level, true, deadline).await
     }
 
     pub async fn restart_with_env(
         &self,
         environment: &[(String, String)],
+        log_level: Option<&str>,
+        was_running: bool,
         deadline: Instant,
     ) -> Result<Endpoint, String> {
-        let _ = self.run(&["service", "stop"], None, deadline).await?;
+        // The native service overlays its saved environment on its child. Setting
+        // a native value stops the service, so only an explicit Restart may do it.
+        let overridden = if let Some(level) = log_level
+            && let Ok(saved) = self
+                .run_in_startup_environment(&["service", "get", "env", "OPENCODE_LOG_LEVEL"], environment, deadline)
+                .await
+            && !saved.trim().is_empty()
+            && !saved.trim().eq_ignore_ascii_case(level)
+        {
+            self.run_in_startup_environment(
+                &["service", "set", "env", "OPENCODE_LOG_LEVEL", level],
+                environment,
+                deadline,
+            )
+            .await?;
+            true
+        } else {
+            false
+        };
+        if was_running && !overridden {
+            self.run(&["service", "stop"], None, deadline).await?;
+        }
         self.ensure_with_env(environment, deadline).await
     }
 

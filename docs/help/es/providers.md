@@ -64,7 +64,7 @@ El uso gratuito y los contadores de pago de Console son solo informativos; la se
 
 OpenAI no proporciona datos de uso para uno de los métodos de inicio de sesión de ChatGPT: Uso lo indica en lugar de mostrar periodos de cuota. Elija [Ver uso de ChatGPT](https://chatgpt.com/settings/usage) para consultar el uso de las aplicaciones y gestionar su acceso a su plan y créditos en ChatGPT.
 
-Claude mediante `anthropic`/`claude` usa el OAuth de Anthropic de OpenCode. Para **Claude Agent** (`claude-agent`) y `claude-code`, el uso está disponible cuando el servicio OpenCode en ejecución informa de la cuenta OAuth activa de la integración.
+Claude mediante `anthropic`/`claude` usa el OAuth de Anthropic de OpenCode. La cuota de **Claude Agent** (`claude-agent`) y `claude-code` no está disponible porque Claude Code gestiona su propio inicio de sesión.
 
 En OpenRouter, **Límite de la clave** muestra el importe restante en USD frente al límite de gasto de la clave; las claves sin límite no tienen esa fila. Uso emplea el `baseURL` configurado del proveedor, incluido su prefijo de ruta, o `https://openrouter.ai/api/v1` si no existe. Usa un nombre de host HTTPS público sin credenciales, puerto explícito, consulta ni fragmento; se rechazan direcciones IP y localhost. Una URL no válida o una pasarela sin `/key` deja el uso no disponible; la clave permanece en el destino configurado y se rechazan las redirecciones.
 

@@ -35,9 +35,10 @@ Play of a Mission without launch criteria follows its own admission path.
 
 ### Global log snapshots
 
-OpenCode Log Level applies through `OPENCODE_LOG_LEVEL` when CodeNomad starts
-the shared daemon, including the start step of an explicit Restart. A saved
-selection takes precedence over that variable in CodeNomad's startup environment.
+OpenCode Log Level sets `OPENCODE_LOG_LEVEL` in CodeNomad's startup environment.
+The native service overlays a persisted value when spawning its child. An explicit
+Restart synchronizes a conflicting native value through `service set env`, which
+also stops the old daemon; automatic startup and Reload keep native settings intact.
 
 `GET /api/opencode/logs` resolves the configured OpenCode executable server-side,
 runs its read-only `debug paths log` command, and reads the fixed `opencode.log`

@@ -48,6 +48,16 @@ pub struct Activation {
     coalesced: AtomicU64,
 }
 
+impl Activation {
+    pub(crate) fn guard_idle(&self) -> Result<impl Drop + '_, crate::Error> {
+        let slot = self.active.lock().unwrap();
+        if slot.is_some() {
+            return Err(crate::error(Status::CONFLICT, "OpenCode is changing its configuration source"));
+        }
+        Ok(slot)
+    }
+}
+
 #[cfg(test)]
 impl Activation {
     pub(crate) fn coalesced_count(&self) -> u64 {
@@ -172,7 +182,7 @@ async fn activate(app: &Shared, binary: &str, action: Action) -> Result<Value, S
     let lifecycle =
         app.native.lifecycle_for(binary).ok_or_else(|| "OpenCode service lifecycle unavailable".to_owned())?;
     // Match TS `setupServiceOptions`: validate and freeze profile startup environment once for the whole action.
-    let startup_env = launch::daemon_environment_from_config(lifecycle.config_path.as_deref())?;
+    let (startup_env, log_level) = launch::daemon_startup_environment(lifecycle.config_path.as_deref())?;
     let previous = lifecycle.discover(Instant::now() + daemon::TIMEOUT).await?;
     if (previous.is_none() || restart) && admission::below_minimum(&installed_version) {
         return Err(
@@ -217,8 +227,10 @@ async fn activate(app: &Shared, binary: &str, action: Action) -> Result<Value, S
         return Ok(update::status_value(app, false).await);
     }
 
-    let endpoint = if restart && previous.is_some() {
-        lifecycle.restart_with_env(&startup_env, Instant::now() + daemon::TIMEOUT).await?
+    let endpoint = if restart {
+        lifecycle
+            .restart_with_env(&startup_env, log_level, previous.is_some(), Instant::now() + daemon::TIMEOUT)
+            .await?
     } else if let Some(prev) = previous {
         prev
     } else {

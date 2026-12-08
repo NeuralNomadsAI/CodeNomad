@@ -136,8 +136,7 @@ pub struct ClaudeRead {
 }
 
 pub async fn claude(state: &State, provider: &Provider, auth: &Value) -> Quota {
-    let aliases: &[&str] = if provider.id == "claude" { &["anthropic", "claude"] } else { &["claude-code"] };
-    let entry = oauth(auth, aliases);
+    let entry = oauth(auth, &["anthropic", "claude"]);
     let access = access(entry).ok_or(MISSING)?;
     let identity = hash(&json!([access, text(&entry["refresh"])]));
     {

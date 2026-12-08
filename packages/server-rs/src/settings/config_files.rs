@@ -9,7 +9,12 @@ use axum::{
     routing::get,
 };
 use serde_json::{Value, json};
-use std::{path::PathBuf, time::Duration};
+use std::{
+    io::Write,
+    path::{Path as HostPath, PathBuf},
+    sync::Arc,
+    time::Duration,
+};
 
 use crate::opencode;
 use crate::subagent_depth::{
@@ -35,17 +40,18 @@ const FILES: [File; 2] = [
     },
 ];
 
-async fn config_directory(app: &Shared) -> Result<PathBuf, Error> {
+async fn config_directory(app: &Shared) -> Result<(PathBuf, Option<Arc<opencode::Endpoint>>), Error> {
     let unavailable = || error(Status::SERVICE_UNAVAILABLE, "OpenCode configuration directory is unavailable");
-    let started_with = app.native.endpoint();
+    let active = || app.native.endpoint().filter(|endpoint| app.native.current(endpoint));
+    let started_with = active();
     let directory = if let Some(endpoint) = &started_with {
         opencode::global_config_directory(app, endpoint).await.map_err(|_| unavailable())?
     } else {
         let binary = app.native.binary().ok_or_else(unavailable)?;
         let cli = app.native.lifecycle_for(&binary).ok_or_else(unavailable)?;
         let deadline = tokio::time::Instant::now() + Duration::from_secs(6);
-        let path = cli.config_directory(deadline).await.map_err(|_| unavailable())?;
-        if app.native.binary().as_deref() != Some(&binary) || app.native.endpoint().is_some() {
+        let path = cli.startup_config_directory(deadline).await.map_err(|_| unavailable())?;
+        if app.native.binary().as_deref() != Some(&binary) || active().is_some() {
             return Err(unavailable());
         }
         path
@@ -56,7 +62,7 @@ async fn config_directory(app: &Shared) -> Result<PathBuf, Error> {
     {
         return Err(unavailable());
     }
-    Ok(PathBuf::from(directory))
+    Ok((PathBuf::from(directory), started_with))
 }
 
 fn absolute(directory: &std::path::Path, file: &File) -> Result<PathBuf, Error> {
@@ -74,7 +80,7 @@ pub fn routes() -> Router<Shared> {
 }
 
 async fn list(State(app): State<Shared>) -> Result<Json<Value>, Error> {
-    let directory = config_directory(&app).await?;
+    let (directory, _) = config_directory(&app).await?;
     Ok(Json(json!(
         FILES
             .iter()
@@ -85,7 +91,7 @@ async fn list(State(app): State<Shared>) -> Result<Json<Value>, Error> {
 
 async fn read(State(app): State<Shared>, Path(id): Path<String>) -> Result<Json<Value>, Error> {
     let file = find(&id)?;
-    let target = absolute(&config_directory(&app).await?, file)?;
+    let target = absolute(&config_directory(&app).await?.0, file)?;
     let shown = target.to_string_lossy().into_owned();
     let document = tokio::task::spawn_blocking(move || fs::load_text(&target.to_string_lossy()))
         .await
@@ -137,12 +143,23 @@ async fn save(
         .filter(|value| value.len() == 64 && value.bytes().all(|b| b.is_ascii_hexdigit()))
         .ok_or_else(|| error(Status::PRECONDITION_REQUIRED, "A configuration file version is required"))?
         .to_owned();
-    let target = absolute(&config_directory(&app).await?, file)?;
+    let target = absolute(&config_directory(&app).await?.0, file)?;
     let contents = contents.to_owned();
-    let version = tokio::task::spawn_blocking(move || replace(&target.to_string_lossy(), &expected, &contents))
-        .await
-        .map_err(|_| error(Status::INTERNAL_SERVER_ERROR, "Unable to save OpenCode configuration"))?
-        .map_err(file_error)?;
+    let runtime = tokio::runtime::Handle::current();
+    let version = tokio::task::spawn_blocking(move || {
+        replace(&target, &expected, &contents, &app.data, || {
+            let changed = || error(Status::CONFLICT, "OpenCode configuration destination changed");
+            let latest = runtime.block_on(config_directory(&app)).map_err(|_| changed())?;
+            if absolute(&latest.0, file)? != target {
+                return Err(changed());
+            }
+            let service = app.service_activation.guard_idle()?;
+            let connection = app.native.guard_config_source(latest.1.as_ref()).ok_or_else(changed)?;
+            Ok((service, connection))
+        })
+    })
+    .await
+    .map_err(|_| error(Status::INTERNAL_SERVER_ERROR, "Unable to save OpenCode configuration"))??;
     Ok((Status::NO_CONTENT, [(ETAG, format!("\"{version}\""))]).into_response())
 }
 
@@ -154,16 +171,35 @@ fn file_error(err: DocError) -> Error {
     }
 }
 
-fn replace(target: &str, expected: &str, contents: &str) -> Result<String, DocError> {
-    let mut source = fs::load_text(target)?;
+fn replace<G>(
+    target: &HostPath,
+    expected: &str,
+    contents: &str,
+    recovery: &HostPath,
+    recheck: impl FnOnce() -> Result<G, Error>,
+) -> Result<String, Error> {
+    let mut source = fs::load_text(&target.to_string_lossy()).map_err(file_error)?;
     if document::expectation(&source) != expected {
-        return Err(DocError::Conflict("OpenCode configuration changed since it was opened"));
+        return Err(error(Status::CONFLICT, "OpenCode configuration changed since it was opened"));
     }
-    let updated = jsonc::utf16(contents);
-    fs::replace(&source, &updated)?;
-    source.exists = true;
-    if !cfg!(unix) {
-        source.mode = 0o666;
+    if source.exists {
+        let version = crate::files::version(jsonc::string(&document::full(&source)).as_bytes());
+        fs::with_write_lock(&source, file_error, |verify| {
+            let _guard = recheck()?;
+            crate::files::save::replace(
+                HostPath::new(&source.write),
+                recovery,
+                Some(&version),
+                || verify().map_err(file_error),
+                |file| file.write_all(contents.as_bytes()),
+            )
+        })?;
+    } else {
+        fs::prepare(&source, &jsonc::utf16(contents)).map_err(file_error)?.commit_checked(file_error, recheck)?;
+        source.exists = true;
+        if !cfg!(unix) {
+            source.mode = 0o666;
+        }
     }
     source.bom = contents.starts_with('\u{feff}');
     source.text = jsonc::utf16(contents.strip_prefix('\u{feff}').unwrap_or(contents));
@@ -175,17 +211,49 @@ fn raw_save_preserves_external_changes_and_can_repair_invalid_json() {
     let directory = crate::shared::test_dir("config-file-conflict");
     let path = directory.join("opencode.json");
     let target = path.to_str().unwrap();
+    let save = |expected, contents| replace(&path, expected, contents, &directory, || Ok(()));
     let missing = document::expectation(&fs::load_text(target).unwrap());
     std::fs::write(&path, "").unwrap();
-    assert!(matches!(replace(target, &missing, "stale"), Err(DocError::Conflict(_))));
+    assert!(matches!(save(&missing, "stale"), Err((Status::CONFLICT, _))));
     let opened = document::expectation(&fs::load_text(target).unwrap());
     std::fs::write(&path, "broken {").unwrap();
-    assert!(matches!(replace(target, &opened, "stale"), Err(DocError::Conflict(_))));
+    assert!(matches!(save(&opened, "stale"), Err((Status::CONFLICT, _))));
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "broken {");
 
     let reloaded = document::expectation(&fs::load_text(target).unwrap());
-    let saved = replace(target, &reloaded, "\u{feff}{\r\n}\r\n").unwrap();
+    let saved = save(&reloaded, "\u{feff}{\r\n}\r\n").unwrap();
     assert_eq!(saved, document::expectation(&fs::load_text(target).unwrap()));
-    assert!(replace(target, &saved, "{}").is_ok());
+    assert!(save(&saved, "{}").is_ok());
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn raw_save_preserves_restrictive_file_security() {
+    let directory = crate::shared::test_dir("config-file-security");
+    let path = directory.join("opencode.json");
+    std::fs::write(&path, "{}").unwrap();
+    #[cfg(windows)]
+    crate::shared::data_owner::protect_file_for_test(&path).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+    }
+    #[cfg(unix)]
+    let before = std::fs::metadata(&path).unwrap();
+    let version = document::expectation(&fs::load_text(path.to_str().unwrap()).unwrap());
+    replace(&path, &version, r#"{"updated":true}"#, &directory, || Ok(())).unwrap();
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), r#"{"updated":true}"#);
+    #[cfg(windows)]
+    {
+        assert!(crate::shared::data_owner::dacl_protected(&path).unwrap());
+        assert!(crate::shared::data_owner::owned_by_current_user(&path).unwrap());
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let after = std::fs::metadata(&path).unwrap();
+        assert_eq!((after.uid(), after.gid(), after.mode()), (before.uid(), before.gid(), before.mode()));
+    }
     std::fs::remove_dir_all(directory).unwrap();
 }

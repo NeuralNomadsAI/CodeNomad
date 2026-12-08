@@ -230,6 +230,31 @@ impl Lock {
         }
     }
 }
+impl Drop for Lock {
+    fn drop(&mut self) {
+        self.release();
+    }
+}
+
+pub(crate) fn with_write_lock<T, E>(
+    source: &Document,
+    map: impl Fn(DocError) -> E,
+    write: impl FnOnce(&dyn Fn() -> R<()>) -> Result<T, E>,
+) -> Result<T, E> {
+    let lock = acquire(&source.write).map_err(&map)?;
+    let verify = || verify_locked(source, &lock);
+    verify().map_err(map)?;
+    write(&verify)
+}
+
+fn verify_locked(source: &Document, lock: &Lock) -> R<()> {
+    assert_unchanged(source)?;
+    if !lock.verify() {
+        return Err(DocError::Conflict("OpenCode configuration is being updated by another process"));
+    }
+    Ok(())
+}
+
 fn acquire(write: &str) -> R<Lock> {
     let path = format!("{write}.codenomad-plugin-controls.lock");
     checked(&path)?;
@@ -294,9 +319,6 @@ pub(crate) struct Prepared {
 
 impl Drop for Prepared {
     fn drop(&mut self) {
-        if let Some(lock) = &mut self.lock {
-            lock.release();
-        }
         if !self.temporary.is_empty() {
             let _ = std::fs::remove_file(&self.temporary);
         }
@@ -308,11 +330,11 @@ impl Prepared {
         if self.committed {
             return Err(DocError::Conflict("OpenCode configuration preparation is closed"));
         }
-        assert_unchanged(&self.source)?;
-        if !self.lock.as_ref().is_some_and(Lock::verify) {
-            return Err(DocError::Conflict("OpenCode configuration is being updated by another process"));
-        }
-        Ok(())
+        let lock = self
+            .lock
+            .as_ref()
+            .ok_or(DocError::Conflict("OpenCode configuration is being updated by another process"))?;
+        verify_locked(&self.source, lock)
     }
 
     pub(crate) fn commit(self) -> R<()> {

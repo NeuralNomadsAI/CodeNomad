@@ -450,8 +450,9 @@ async fn claude_code_usage_does_not_read_an_unproven_profile_account() {
     }
     let (status, _, body) = read().await;
     assert_eq!(status, Status::OK);
-    assert_eq!(body["windows"]["5h"]["usedPercent"], 24.0);
-    assert_eq!(h.state.lock().unwrap().quota_calls, ["native-test-token"]);
+    assert_eq!(body["configured"], false);
+    assert_eq!(body["windows"], json!({}));
+    assert!(h.state.lock().unwrap().quota_calls.is_empty());
 }
 
 #[tokio::test]
