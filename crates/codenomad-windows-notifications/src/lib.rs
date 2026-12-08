@@ -20,6 +20,7 @@ use windows::{
     core::{HSTRING, PCWSTR, Result, w},
 };
 
+#[derive(Clone)]
 pub struct Delivery {
     notifier: ToastNotifier,
     apartment: Rc<Apartment>,

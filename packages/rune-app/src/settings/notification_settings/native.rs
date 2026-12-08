@@ -3,22 +3,47 @@ use super::Permission;
 #[derive(Default)]
 pub(in crate::settings) struct NativePermission {
     pub(in crate::settings) value: Permission,
+    #[cfg(target_os = "windows")]
+    windows: Option<WindowsProbe>,
     #[cfg(target_os = "macos")]
     query: Option<Query>,
     #[cfg(all(unix, not(target_os = "macos"), not(mobile)))]
     observer: Option<tokio::sync::watch::Receiver<Permission>>,
 }
 
+#[cfg(target_os = "windows")]
+struct WindowsProbe {
+    query: Box<dyn Fn() -> Permission>,
+    dirty: bool,
+}
+
+#[cfg(target_os = "windows")]
+impl WindowsProbe {
+    fn from_delivery(delivery: crate::platform::notifications::Delivery) -> Self {
+        Self::new(move || match delivery.enabled() {
+            Ok(true) => Permission::Granted,
+            Ok(false) => Permission::Denied,
+            Err(_) => Permission::Unsupported,
+        })
+    }
+
+    fn new(query: impl Fn() -> Permission + 'static) -> Self {
+        Self {
+            query: Box::new(query),
+            dirty: false,
+        }
+    }
+}
+
 impl NativePermission {
     pub(in crate::settings) fn new(_state: &crate::State) -> Self {
         #[cfg(target_os = "windows")]
-        if let Some(delivery) = &_state.notifications.native {
+        if let Some(delivery) = _state.notifications.native.clone() {
+            let probe = WindowsProbe::from_delivery(delivery);
+            let value = (probe.query)();
             return Self {
-                value: match delivery.enabled() {
-                    Ok(true) => Permission::Granted,
-                    Ok(false) => Permission::Denied,
-                    Err(_) => Permission::Unsupported,
-                },
+                value,
+                windows: Some(probe),
             };
         }
         #[cfg(any(target_os = "macos", all(unix, not(target_os = "macos"), not(mobile))))]
@@ -39,6 +64,18 @@ impl NativePermission {
         _visible: bool,
         _wake: Option<&rune::Waker>,
     ) -> bool {
+        #[cfg(target_os = "windows")]
+        if let Some(probe) = &mut self.windows {
+            if !_visible {
+                probe.dirty = true;
+                return false;
+            }
+            if probe.dirty {
+                probe.dirty = false;
+                let value = (probe.query)();
+                return std::mem::replace(&mut self.value, value) != value;
+            }
+        }
         #[cfg(target_os = "macos")]
         if let Some(query) = &mut self.query {
             if !_visible {
@@ -83,6 +120,10 @@ impl NativePermission {
     }
 
     pub(in crate::settings) fn invalidate(&mut self) {
+        #[cfg(target_os = "windows")]
+        if let Some(probe) = &mut self.windows {
+            probe.dirty = true;
+        }
         #[cfg(target_os = "macos")]
         if let Some(query) = &mut self.query {
             query.checked = false;
@@ -91,6 +132,52 @@ impl NativePermission {
         if self.observer.take().is_some() {
             self.value = Permission::Checking;
         }
+    }
+}
+
+#[cfg(all(test, target_os = "windows"))]
+mod tests {
+    use super::*;
+    use std::{cell::Cell, rc::Rc};
+
+    #[test]
+    fn windows_permission_refreshes_on_focus_invalidation_and_section_reentry() {
+        let current = Rc::new(Cell::new(Permission::Denied));
+        let calls = Rc::new(Cell::new(0usize));
+        let probe = WindowsProbe::new({
+            let current = current.clone();
+            let calls = calls.clone();
+            move || {
+                calls.set(calls.get() + 1);
+                current.get()
+            }
+        });
+        let value = (probe.query)();
+        let mut permission = NativePermission {
+            value,
+            windows: Some(probe),
+        };
+        assert_eq!(permission.value, Permission::Denied);
+        assert_eq!(calls.get(), 1);
+
+        // Steady visible polls do not re-query until invalidated.
+        assert!(!permission.poll(true, None));
+        assert_eq!(calls.get(), 1);
+
+        // Returning focus to Preferences invalidates and picks up the Windows setting change.
+        current.set(Permission::Granted);
+        permission.invalidate();
+        assert!(permission.poll(true, None));
+        assert_eq!(permission.value, Permission::Granted);
+        assert_eq!(calls.get(), 2);
+
+        // Leaving the Notifications section and returning re-queries once.
+        assert!(!permission.poll(false, None));
+        assert_eq!(calls.get(), 2);
+        current.set(Permission::Denied);
+        assert!(permission.poll(true, None));
+        assert_eq!(permission.value, Permission::Denied);
+        assert_eq!(calls.get(), 3);
     }
 }
 
