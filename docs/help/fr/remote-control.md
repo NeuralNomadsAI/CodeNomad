@@ -40,12 +40,12 @@ Seul un appareil appairé sur la même connexion peut approuver la demande : uti
 
 ## Appairer en HTTPS direct {#direct-https}
 
-Les appareils peuvent s’appairer directement sur une adresse HTTPS hors boucle locale annoncée par le serveur, y compris via [les alias DNS et proxys inverses configurés](remote-access.md#upgrading), même si le tunnel est arrêté. Avant l’appairage, [configurez un TLS de confiance](remote-access.md#tls) pour l’adresse qu’utilisera l’appareil.
+Les appareils peuvent s’appairer directement sur le réseau local ou via Tailscale, même si le tunnel est arrêté. Collez le lien dans Rune ou scannez le QR code dans Rune sur Android. Rune vérifie le certificat généré à partir du lien. Si le certificat change, refaites l’appairage avec un nouveau lien. Pour un serveur enregistré, sélectionnez-le dans **Parcourir** et collez le lien dans **Nouveau lien d’appairage**. Les aperçus web et les SideCars intégrés sont indisponibles avec un certificat épinglé. Le navigateur affiche un avertissement s’il ne fait pas confiance au certificat. [Les alias DNS et proxys inverses configurés](remote-access.md#upgrading) utilisent un [TLS de confiance](remote-access.md#tls).
 
 Pour conserver plusieurs appairages dans un même profil de navigateur, utilisez des noms d’hôte différents. Les cookies sont partagés entre les ports d’un même nom d’hôte : un appairage sur un autre port remplace donc le cookie d’appairage précédent de ce navigateur.
 
 1. Sur l’hôte, ouvrez **Paramètres → Accès distant → Contrôle à distance**.
-2. Sous **Appairage HTTPS direct**, sélectionnez l’adresse couverte par le certificat dans **Adresse HTTPS**. L’adresse réseau recommandée apparaît en premier si elle est disponible. Choisissez **Créer un lien d’appairage HTTPS**.
+2. Sous **Appairage HTTPS direct**, sélectionnez l’adresse dans **Adresse HTTPS**. L’adresse réseau recommandée apparaît en premier si elle est disponible. Choisissez **Créer un lien d’appairage HTTPS**.
 3. Sous **Connecter un autre appareil**, scannez le QR d’appairage ou ouvrez le lien sur l’appareil voulu.
 
 Le lien suit les mêmes règles de cinq minutes et d’usage unique, et remplace tout lien inutilisé ; les codes erronés répétés sont limités.

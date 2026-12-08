@@ -35,6 +35,16 @@ impl Drop for QuotaGuard {
 
 struct ClearOnDrop(Arc<AtomicBool>);
 
+async fn stream_response(
+    b: &Backend,
+    response: reqwest::Response,
+) -> crate::history::Result<reqwest::Response> {
+    if b.client.relayed() && response.status() == reqwest::StatusCode::BAD_GATEWAY {
+        return crate::settings::servers::check_relayed_response(b, response, true).await;
+    }
+    Ok(response.error_for_status()?)
+}
+
 impl Drop for ClearOnDrop {
     fn drop(&mut self) {
         self.0.store(false, SeqCst);
@@ -70,7 +80,7 @@ fn spawn_pong<C: Clock + Clone + Send + Sync + 'static>(
         let _guard = ClearOnDrop(in_flight);
         let pong_probe = pong_probe;
         enum PongStep {
-            Done(std::result::Result<reqwest::Response, reqwest::Error>),
+            Done(crate::history::Result<reqwest::Response>),
             Stale,
             Cancelled,
         }
@@ -89,13 +99,16 @@ fn spawn_pong<C: Clock + Clone + Send + Sync + 'static>(
                 .await
             },
             async {
-                let res = b
-                    .client
-                    .post(format!("{}api/client-connections/pong", b.base))
-                    .json(&json!({"clientId": b.client_id, "connectionId": connection}))
-                    .send()
-                    .await
-                    .and_then(|response| response.error_for_status());
+                let res = async {
+                    let response = b
+                        .client
+                        .post(format!("{}api/client-connections/pong", b.base))
+                        .json(&json!({"clientId": b.client_id, "connectionId": connection}))
+                        .send()
+                        .await?;
+                    stream_response(&b, response).await
+                }
+                .await;
                 PongStep::Done(res)
             },
         )
@@ -103,7 +116,7 @@ fn spawn_pong<C: Clock + Clone + Send + Sync + 'static>(
         match step {
             PongStep::Done(Ok(_)) => watchdog.activity(),
             PongStep::Done(Err(err)) => {
-                let expired = crate::http::authentication_expired(&err.into());
+                let expired = super::terminal_auth_failure(&b, &err);
                 let _ = abort_tx.try_send(expired);
             }
             PongStep::Stale => {
@@ -148,7 +161,7 @@ pub(super) async fn pump_shared_with<C: Clock + Clone + Send + Sync + 'static>(
 ) {
     use futures_lite::StreamExt;
     enum ConnectOutcome {
-        Response(std::result::Result<reqwest::Response, reqwest::Error>),
+        Response(crate::history::Result<reqwest::Response>),
         Stale,
         Stopped,
     }
@@ -185,10 +198,11 @@ pub(super) async fn pump_shared_with<C: Clock + Clone + Send + Sync + 'static>(
                 .await
             },
             async {
-                let res = request
-                    .send()
-                    .await
-                    .and_then(|response| response.error_for_status());
+                let res = async {
+                    let response = request.send().await?;
+                    stream_response(&b, response).await
+                }
+                .await;
                 ConnectOutcome::Response(res)
             },
         )
@@ -197,7 +211,7 @@ pub(super) async fn pump_shared_with<C: Clock + Clone + Send + Sync + 'static>(
         let response = match connected {
             ConnectOutcome::Response(Ok(response)) => response,
             ConnectOutcome::Response(Err(err)) => {
-                auth_expired = crate::http::authentication_expired(&err.into());
+                auth_expired = super::terminal_auth_failure(&b, &err);
                 shared.finish(&hub, auth_expired);
                 return;
             }
@@ -263,7 +277,7 @@ pub(super) async fn pump_shared_with<C: Clock + Clone + Send + Sync + 'static>(
             let chunk = match next {
                 NextChunk::Chunk(Some(Ok(bytes))) => bytes,
                 NextChunk::Chunk(Some(Err(err))) => {
-                    auth_expired = crate::http::authentication_expired(&err.into());
+                    auth_expired = super::terminal_auth_failure(&b, &err.into());
                     break;
                 }
                 NextChunk::Chunk(None) | NextChunk::Stale | NextChunk::Stopped => break,

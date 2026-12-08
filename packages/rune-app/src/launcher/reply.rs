@@ -70,6 +70,7 @@ pub(super) fn apply(s: &mut State, result: Result<Reply>, ctx: ReplyContext, tx:
         Ok(Reply::SavedServerConnected(backend, projects, server_id, recents)) => {
             if !stale_connection && let Some(server) = &mut l.saved_server {
                 server.recent_folders = recents;
+                server.profile.tls_pin = backend.client.relay_tls_pin().cloned();
                 apply_connected(s, backend, Some(projects), server_id, selected, tx);
             }
         }
@@ -93,6 +94,11 @@ pub(super) fn apply(s: &mut State, result: Result<Reply>, ctx: ReplyContext, tx:
             }
             l.error = Some(error);
             l.password_required = password_required;
+            #[cfg(not(target_arch = "wasm32"))]
+            if l.saved_server.is_none() && error == "remoteBrowse.tlsPinMismatch" {
+                l.pin_mismatch_origin =
+                    crate::platform::paired_device::normalize_https_origin(&l.address.text);
+            }
             #[cfg(not(target_arch = "wasm32"))]
             if clear_saved_pairing {
                 l.saved_pairing_origin = None;

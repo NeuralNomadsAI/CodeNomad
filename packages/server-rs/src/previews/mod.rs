@@ -159,7 +159,7 @@ impl Previews {
 
 #[cfg(test)]
 pub(crate) async fn test_pinned_client(app: &Shared, target: &Url) -> Result<reqwest::Client, Status> {
-    proxy::pinned_client(app, target, false, false).await
+    proxy::pinned_client(app, target, false, false, None).await
 }
 pub async fn sweep(app: Shared, stop: CancellationToken) -> bool {
     loop {

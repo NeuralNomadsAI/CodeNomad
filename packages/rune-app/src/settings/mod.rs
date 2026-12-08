@@ -890,6 +890,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
     #[cfg(not(target_arch = "wasm32"))]
     let mut home_auth_expired: Option<Backend> = None;
     if let Some(expired_backend) = expired_backend {
+        let pin_mismatch = expired_backend.client.tls_pin_mismatch();
         if let Some(launcher) = s.screen.launcher_mut() {
             if launcher
                 .connection
@@ -900,12 +901,9 @@ pub(crate) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
                 launcher.authentication_required = true;
                 #[cfg(not(target_arch = "wasm32"))]
                 if expired_backend.client.is_paired_device() {
-                    let store_dir = launcher.pairing_store_dir();
-                    let _ = crate::platform::paired_device::clear(store_dir.as_deref());
-                    launcher.saved_pairing_origin = None;
-                    launcher.error = Some("remoteBrowse.pairingExpired");
+                    launcher.error = Some(launcher.paired_authentication_error(pin_mismatch));
                 }
-                renewing = launcher.start_managed_renewal(&expired_backend);
+                renewing = !pin_mismatch && launcher.start_managed_renewal(&expired_backend);
             } else if launcher.saved_server.is_some()
                 && crate::launcher::saved_server::host(launcher)
                     .is_some_and(|h| h.client.same_connection(&expired_backend.client))
@@ -915,9 +913,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
                 #[cfg(not(target_arch = "wasm32"))]
                 {
                     if expired_backend.client.is_paired_device() {
-                        let store_dir = launcher.pairing_store_dir();
-                        let _ = crate::platform::paired_device::clear(store_dir.as_deref());
-                        launcher.saved_pairing_origin = None;
+                        launcher.paired_authentication_error(pin_mismatch);
                     }
                     home_auth_expired = Some(expired_backend);
                 }
