@@ -271,6 +271,7 @@ pub fn scroll_button<S: 'static>(
         .motion(rune::Spring::NONE)
 }
 
+/// The transcript lane mounts these after history, below conversation and window overlays.
 pub fn scroll_controls(_locale: &str, oldest: Option<El>, latest: Option<El>) -> Option<El> {
     if oldest.is_none() && latest.is_none() {
         return None;
@@ -290,8 +291,7 @@ pub fn scroll_controls(_locale: &str, oldest: Option<El>, latest: Option<El>) ->
                     .gap(t.space(Space::Xs).px())
                     .motion(rune::Spring::NONE)
                     .children(oldest)
-                    .children(latest)
-                    .raise(),
+                    .children(latest),
             ),
     )
 }
