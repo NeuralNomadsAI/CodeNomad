@@ -1,6 +1,7 @@
 use super::super::{
-    Catalogue, CatalogueRead, ROOT_REGISTRATION_MISSING, RootCheckout, SCAN_TIMEOUT, catalogue_in_at, inventory_read,
-    probe_root_checkout,
+    Catalogue, CatalogueRead, ROOT_REGISTRATION_MISSING, RootCheckout, SCAN_TIMEOUT, catalogue_in_at_timed,
+    inventory_read, probe_root_checkout,
+    timing::{Phase, SLOW_SCAN_WARN, ScanPhases},
 };
 use super::{
     AuthorityObservation, CachedError, CachedHttp, HttpEntry, HttpFlight, HttpFlightResult, HttpKey, HttpLane,
@@ -61,47 +62,125 @@ async fn run_http_scan(
     lane: HttpLane,
 ) -> HttpScanOutcome {
     let started = Instant::now();
-    let deadline = tokio::time::Instant::now() + SCAN_TIMEOUT;
-    let root_observation = next_observation();
-    let probed = match tokio::time::timeout_at(deadline, probe_root_checkout(w)).await {
-        Ok(res) => res,
-        Err(_) => return Err((crate::opencode::upstream_error(), None)),
-    };
-    let out = match probed {
-        Err(err) => Err((err, None)),
-        Ok(RootCheckout::FallbackNonGit) if lane == HttpLane::Registered => {
-            Err((crate::opencode::upstream_error(), None))
-        }
-        Ok(RootCheckout::NonGit | RootCheckout::FallbackNonGit) => Ok((HttpSnapshot::NonGit, None, root_observation)),
-        Ok(RootCheckout::MissingGit) => Ok((HttpSnapshot::MissingGit, None, root_observation)),
-        Ok(RootCheckout::Git(Err(err))) => Err((err, None)),
-        Ok(RootCheckout::Git(Ok(local))) => {
-            let endpoint = match pinned_endpoint {
-                Some(ep) => {
-                    if !app.native.current(ep) {
-                        return Err((crate::opencode::upstream_error(), Some(Arc::clone(ep))));
-                    }
-                    Arc::clone(ep)
+    let read = if lane == HttpLane::Registered { CatalogueRead::Registered } else { CatalogueRead::Refresh };
+    let source = if lane == HttpLane::Registered { "http-registered" } else { "http-discovery" };
+    let mut phases = ScanPhases::new(source, read.label(), w.id);
+    let out = crate::git::with_timing(
+        phases.git.clone(),
+        Box::pin(async {
+            let deadline = tokio::time::Instant::now() + SCAN_TIMEOUT;
+            let root_observation = next_observation();
+            let (probed, pre_acquired) =
+                if pinned_endpoint.is_none() && app.native.endpoint().is_some_and(|ep| app.native.current(&ep)) {
+                    phases.enter(Phase::ProbeRoot);
+                    let mut probe_fut = Box::pin(tokio::time::timeout_at(deadline, probe_root_checkout(w)));
+                    let mut acquire_fut = Box::pin(app.native.acquire(deadline));
+                    let mut acquired = None;
+                    let probed = loop {
+                        tokio::select! {
+                            biased;
+                            res = &mut probe_fut => break res,
+                            res = &mut acquire_fut, if acquired.is_none() => {
+                                acquired = Some(res);
+                            }
+                        }
+                    };
+                    phases.leave();
+                    let pre_acquired = match &probed {
+                        Ok(Ok(RootCheckout::Git(Ok(_)))) => match acquired {
+                            Some(res) => Some(res),
+                            None => {
+                                phases.enter(Phase::Acquire);
+                                let res = acquire_fut.await;
+                                phases.leave();
+                                Some(res)
+                            }
+                        },
+                        _ => None,
+                    };
+                    (probed, pre_acquired)
+                } else {
+                    phases.enter(Phase::ProbeRoot);
+                    let probed = tokio::time::timeout_at(deadline, probe_root_checkout(w)).await;
+                    phases.leave();
+                    (probed, None)
+                };
+            let probed = match probed {
+                Ok(res) => res,
+                Err(_) => {
+                    phases.timed_out = true;
+                    return Err((crate::opencode::upstream_error(), None));
                 }
-                None => match app.native.acquire(deadline).await {
-                    Ok(ep) => ep,
-                    Err(_) => return Err((crate::opencode::upstream_error(), None)),
-                },
             };
-            let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
-            if remaining.is_zero() {
-                return Err((crate::opencode::upstream_error(), Some(endpoint)));
-            }
-            let read = if lane == HttpLane::Registered { CatalogueRead::Registered } else { CatalogueRead::Refresh };
-            match Box::pin(catalogue_in_at(app, w, read, true, Some(&endpoint), remaining, Some(*local))).await {
-                Ok(cat) => {
-                    let observation = cat.observation;
-                    Ok((HttpSnapshot::Git(Arc::new(cat)), Some(endpoint), observation))
+            match probed {
+                Err(err) => Err((err, None)),
+                Ok(RootCheckout::FallbackNonGit) if lane == HttpLane::Registered => {
+                    Err((crate::opencode::upstream_error(), None))
                 }
-                Err(err) => Err((err, Some(endpoint))),
+                Ok(RootCheckout::NonGit | RootCheckout::FallbackNonGit) => {
+                    Ok((HttpSnapshot::NonGit, None, root_observation))
+                }
+                Ok(RootCheckout::MissingGit) => Ok((HttpSnapshot::MissingGit, None, root_observation)),
+                Ok(RootCheckout::Git(Err(err))) => Err((err, None)),
+                Ok(RootCheckout::Git(Ok(local))) => {
+                    let endpoint = match pinned_endpoint {
+                        Some(ep) => {
+                            if !app.native.current(ep) {
+                                return Err((crate::opencode::upstream_error(), Some(Arc::clone(ep))));
+                            }
+                            Arc::clone(ep)
+                        }
+                        None => {
+                            let acquired = match pre_acquired {
+                                Some(res) => res,
+                                None => {
+                                    phases.enter(Phase::Acquire);
+                                    let res = app.native.acquire(deadline).await;
+                                    phases.leave();
+                                    res
+                                }
+                            };
+                            match acquired {
+                                Ok(ep) => ep,
+                                Err(_) => return Err((crate::opencode::upstream_error(), None)),
+                            }
+                        }
+                    };
+                    let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+                    if remaining.is_zero() {
+                        phases.timed_out = true;
+                        return Err((crate::opencode::upstream_error(), Some(endpoint)));
+                    }
+                    match Box::pin(catalogue_in_at_timed(
+                        app,
+                        w,
+                        read,
+                        true,
+                        Some(&endpoint),
+                        remaining,
+                        Some(*local),
+                        &mut phases,
+                    ))
+                    .await
+                    {
+                        Ok(cat) => {
+                            let observation = cat.observation;
+                            Ok((HttpSnapshot::Git(Arc::new(cat)), Some(endpoint), observation))
+                        }
+                        Err(err) => Err((err, Some(endpoint))),
+                    }
+                }
             }
-        }
-    };
+        }),
+    )
+    .await;
+    phases.finish(if out.is_ok() {
+        "ok"
+    } else if phases.timed_out {
+        "timeout"
+    } else {
+        "err"
+    });
     crate::bench::trace_elapsed("http-worktree-inventory", started);
     out
 }
@@ -495,6 +574,7 @@ async fn http_read_core(
                 if wait_turns > max_wait_turns {
                     return Err(crate::opencode::upstream_error());
                 }
+                let wait_started = Instant::now();
                 if let Some(ep) = pinned_endpoint {
                     tokio::select! {
                         biased;
@@ -504,9 +584,30 @@ async fn http_read_core(
                 } else {
                     let _ = prev.await;
                 }
+                let waited = wait_started.elapsed();
+                if waited >= SLOW_SCAN_WARN {
+                    crate::host::log_file::warn(
+                        "worktrees",
+                        &format!(
+                            "worktree wait kind=wait_previous mode={mode:?} registered={registered_only} workspace={} wait_ms={}",
+                            w.id,
+                            waited.as_millis()
+                        ),
+                    );
+                } else if crate::host::log_file::enabled(crate::host::log_file::Level::Debug) {
+                    crate::host::log_file::debug(
+                        "worktrees",
+                        &format!(
+                            "worktree wait kind=wait_previous mode={mode:?} registered={registered_only} workspace={} wait_ms={}",
+                            w.id,
+                            waited.as_millis()
+                        ),
+                    );
+                }
                 continue;
             }
             Step::Join(epoch, loading) => {
+                let wait_started = Instant::now();
                 let outcome = if let Some(ep) = pinned_endpoint {
                     tokio::select! {
                         biased;
@@ -516,6 +617,26 @@ async fn http_read_core(
                 } else {
                     loading.await
                 };
+                let waited = wait_started.elapsed();
+                if waited >= SLOW_SCAN_WARN {
+                    crate::host::log_file::warn(
+                        "worktrees",
+                        &format!(
+                            "worktree wait kind=join mode={mode:?} registered={registered_only} workspace={} wait_ms={}",
+                            w.id,
+                            waited.as_millis()
+                        ),
+                    );
+                } else if crate::host::log_file::enabled(crate::host::log_file::Level::Debug) {
+                    crate::host::log_file::debug(
+                        "worktrees",
+                        &format!(
+                            "worktree wait kind=join mode={mode:?} registered={registered_only} workspace={} wait_ms={}",
+                            w.id,
+                            waited.as_millis()
+                        ),
+                    );
+                }
                 let workspaces = app.inner.lock().unwrap();
                 if !workspaces.workspaces.iter().any(|item| item.id == w.id) {
                     return Err(error(Status::NOT_FOUND, "Workspace not found"));

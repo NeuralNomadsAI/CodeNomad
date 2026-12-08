@@ -44,11 +44,15 @@ use axum::{
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
+    future::Future,
     io,
     path::{Path, PathBuf},
     process::Stdio,
-    sync::LazyLock,
-    time::Duration,
+    sync::{
+        Arc, LazyLock,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::{Duration, Instant},
 };
 use tokio::{process::Command, sync::Semaphore};
 
@@ -57,6 +61,91 @@ fn path_text(bytes: Vec<u8>) -> Result<String, Error> {
     String::from_utf8(bytes).map_err(|_| bad("Git returned a filename that cannot be represented as UTF-8"))
 }
 static SLOTS: LazyLock<Semaphore> = LazyLock::new(|| Semaphore::new(4));
+/// Dedicated bounded slots for lightweight read-only ownership and worktree
+/// verification probes (`rev-parse`, `config`, `worktree list`) so heavy UI or
+/// background Git commands (`status`, `diff`, `log`) cannot starve them.
+static PROBE_SLOTS: LazyLock<Semaphore> = LazyLock::new(|| Semaphore::new(4));
+
+#[derive(Default)]
+pub(crate) struct GitTiming {
+    slot_wait_ns: AtomicU64,
+    exec_ns: AtomicU64,
+    calls: AtomicU64,
+}
+
+impl GitTiming {
+    pub(crate) fn slot_wait(&self) -> Duration {
+        Duration::from_nanos(self.slot_wait_ns.load(Ordering::Relaxed))
+    }
+
+    pub(crate) fn exec(&self) -> Duration {
+        Duration::from_nanos(self.exec_ns.load(Ordering::Relaxed))
+    }
+
+    pub(crate) fn calls(&self) -> u64 {
+        self.calls.load(Ordering::Relaxed)
+    }
+}
+
+tokio::task_local! {
+    static GIT_TIMING: Arc<GitTiming>;
+}
+
+pub(crate) async fn with_timing<F: Future>(timing: Arc<GitTiming>, fut: F) -> F::Output {
+    GIT_TIMING.scope(timing, fut).await
+}
+
+struct GitPhaseTimer {
+    started: Instant,
+    target: Option<(Arc<GitTiming>, bool)>,
+}
+
+impl GitPhaseTimer {
+    fn new(timing: Option<&Arc<GitTiming>>, slot_wait: bool) -> Self {
+        Self { started: Instant::now(), target: timing.cloned().map(|t| (t, slot_wait)) }
+    }
+
+    fn record(&mut self) -> Duration {
+        let elapsed = self.started.elapsed();
+        if let Some((timing, slot_wait)) = self.target.take() {
+            let ns = elapsed.as_nanos().min(u64::MAX as u128) as u64;
+            if slot_wait {
+                timing.slot_wait_ns.fetch_add(ns, Ordering::Relaxed);
+            } else {
+                timing.exec_ns.fetch_add(ns, Ordering::Relaxed);
+            }
+        }
+        elapsed
+    }
+
+    fn finish(mut self) -> Duration {
+        self.record()
+    }
+}
+
+impl Drop for GitPhaseTimer {
+    fn drop(&mut self) {
+        self.record();
+    }
+}
+
+fn current_git_timing() -> Option<Arc<GitTiming>> {
+    GIT_TIMING.try_with(Arc::clone).ok()
+}
+
+fn log_git_debug(kind: &str, args: &[&str], slot_wait: Duration, exec: Duration, result: &str) {
+    if crate::host::log_file::enabled(crate::host::log_file::Level::Debug) {
+        let subcmd = args.first().copied().unwrap_or("");
+        crate::host::log_file::debug(
+            "git",
+            &format!(
+                "{kind} cmd={subcmd} slot_wait_ms={} exec_ms={} result={result}",
+                slot_wait.as_millis(),
+                exec.as_millis(),
+            ),
+        );
+    }
+}
 #[cfg(test)]
 pub(crate) async fn test_git_serial() -> tokio::sync::MutexGuard<'static, ()> {
     static SERIAL: LazyLock<tokio::sync::Mutex<()>> = LazyLock::new(|| tokio::sync::Mutex::new(()));
@@ -183,32 +272,79 @@ pub fn command(dir: &Path, args: &[&str]) -> Command {
     cmd
 }
 pub async fn run(dir: &Path, args: &[&str], max: usize) -> Result<Output, Error> {
-    run_after_slot(dir, args, max, || {}).await
+    run_on_slot(&SLOTS, "run", dir, args, max, || {}).await
 }
 
-async fn run_after_slot(dir: &Path, args: &[&str], max: usize, admitted: impl FnOnce()) -> Result<Output, Error> {
+pub(crate) async fn run_probe(dir: &Path, args: &[&str], max: usize) -> Result<Output, Error> {
+    run_on_slot(&PROBE_SLOTS, "run_probe", dir, args, max, || {}).await
+}
+
+async fn run_probe_after_slot(dir: &Path, args: &[&str], max: usize, admitted: impl FnOnce()) -> Result<Output, Error> {
+    run_on_slot(&PROBE_SLOTS, "run_probe", dir, args, max, admitted).await
+}
+
+async fn run_on_slot(
+    slots: &Semaphore,
+    kind: &str,
+    dir: &Path,
+    args: &[&str],
+    max: usize,
+    admitted: impl FnOnce(),
+) -> Result<Output, Error> {
+    let timing = current_git_timing();
+    if let Some(t) = &timing {
+        t.calls.fetch_add(1, Ordering::Relaxed);
+    }
     #[cfg(test)]
     crate::worktrees::fence_test_trace::record("git semaphore", "waiting");
-    let _slot = SLOTS.acquire().await.unwrap();
+    let wait_timer = GitPhaseTimer::new(timing.as_ref(), true);
+    let _slot = slots.acquire().await.unwrap();
+    let slot_wait = wait_timer.finish();
     admitted();
     #[cfg(test)]
     let _trace = crate::worktrees::fence_test_trace::held("git semaphore");
-    let mut child = crate::bench::spawn(&mut command(dir, args))
-        .map_err(|e| if e.kind() == io::ErrorKind::NotFound { missing_git() } else { bad("Git could not start") })?;
+    let exec_timer = GitPhaseTimer::new(timing.as_ref(), false);
+    let mut child = match crate::bench::spawn(&mut command(dir, args)) {
+        Ok(child) => child,
+        Err(e) => {
+            let exec = exec_timer.finish();
+            log_git_debug(kind, args, slot_wait, exec, "spawn_err");
+            return Err(if e.kind() == io::ErrorKind::NotFound { missing_git() } else { bad("Git could not start") });
+        }
+    };
     #[cfg(test)]
     checkout_probe::after_spawn().await;
     let out = child.stdout.take().unwrap();
     let err = child.stderr.take().unwrap();
-    let (bytes, err, status) = tokio::time::timeout(Duration::from_secs(15), async {
+    let outcome = tokio::time::timeout(Duration::from_secs(15), async {
         tokio::try_join!(read_capped(out, max), read_capped(err, 32 * 1024), child.wait())
     })
-    .await
-    .map_err(|_| bad("Git operation timed out"))?
-    .map_err(|_| bad("Git output unavailable or too large"))?;
-    Ok(Output { code: status.code().unwrap_or(-1), bytes, err })
+    .await;
+    let exec = exec_timer.finish();
+    let (bytes, err, status) = match outcome {
+        Ok(Ok(tuple)) => tuple,
+        Ok(Err(_)) => {
+            log_git_debug(kind, args, slot_wait, exec, "io_err");
+            return Err(bad("Git output unavailable or too large"));
+        }
+        Err(_) => {
+            log_git_debug(kind, args, slot_wait, exec, "timeout");
+            return Err(bad("Git operation timed out"));
+        }
+    };
+    let code = status.code().unwrap_or(-1);
+    log_git_debug(kind, args, slot_wait, exec, &format!("exit_{code}"));
+    Ok(Output { code, bytes, err })
 }
 pub async fn run_with_stdin(dir: &Path, args: &[&str], stdin_bytes: &[u8], max: usize) -> Result<Output, Error> {
+    let timing = current_git_timing();
+    if let Some(t) = &timing {
+        t.calls.fetch_add(1, Ordering::Relaxed);
+    }
+    let wait_timer = GitPhaseTimer::new(timing.as_ref(), true);
     let _slot = SLOTS.acquire().await.unwrap();
+    let slot_wait = wait_timer.finish();
+    let exec_timer = GitPhaseTimer::new(timing.as_ref(), false);
     let mut cmd = command(dir, args);
     cmd.stdin(Stdio::piped());
     let mut child = crate::bench::spawn(&mut cmd)
@@ -233,7 +369,10 @@ pub async fn run_with_stdin(dir: &Path, args: &[&str], stdin_bytes: &[u8], max: 
     .await
     .map_err(|_| bad("Git operation timed out"))?
     .map_err(|_| bad("Git output unavailable or too large"))?;
-    Ok(Output { code: status.code().unwrap_or(-1), bytes, err })
+    let exec = exec_timer.finish();
+    let code = status.code().unwrap_or(-1);
+    log_git_debug("run_with_stdin", args, slot_wait, exec, &format!("exit_{code}"));
+    Ok(Output { code, bytes, err })
 }
 pub struct PrefixOutput {
     pub code: i32,
@@ -245,11 +384,18 @@ pub struct PrefixOutput {
 /// `truncated` is set to `true` rather than failing the request.
 pub async fn run_prefix(dir: &Path, args: &[&str], max: usize) -> Result<PrefixOutput, Error> {
     use tokio::io::AsyncReadExt;
+    let timing = current_git_timing();
+    if let Some(t) = &timing {
+        t.calls.fetch_add(1, Ordering::Relaxed);
+    }
     #[cfg(test)]
     crate::worktrees::fence_test_trace::record("git semaphore", "waiting");
+    let wait_timer = GitPhaseTimer::new(timing.as_ref(), true);
     let _slot = SLOTS.acquire().await.unwrap();
+    let slot_wait = wait_timer.finish();
     #[cfg(test)]
     let _trace = crate::worktrees::fence_test_trace::held("git semaphore");
+    let exec_timer = GitPhaseTimer::new(timing.as_ref(), false);
     let mut child = crate::bench::spawn(&mut command(dir, args))
         .map_err(|e| if e.kind() == io::ErrorKind::NotFound { missing_git() } else { bad("Git could not start") })?;
     let mut out = child.stdout.take().unwrap();
@@ -304,6 +450,8 @@ pub async fn run_prefix(dir: &Path, args: &[&str], max: usize) -> Result<PrefixO
     .await
     .map_err(|_| bad("Git operation timed out"))?
     .map_err(|_| bad("Git output unavailable or too large"))?;
+    let exec = exec_timer.finish();
+    log_git_debug("run_prefix", args, slot_wait, exec, &format!("exit_{code}"));
     Ok(PrefixOutput { code, bytes, truncated })
 }
 pub async fn repo(app: &crate::App, id: &str, slug: &str) -> Result<Workspace, Error> {

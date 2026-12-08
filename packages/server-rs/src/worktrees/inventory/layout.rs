@@ -1,4 +1,4 @@
-use crate::worktrees::linked::{conflict, git, native_error, physical};
+use crate::worktrees::linked::{conflict, native_error, physical};
 use crate::{Error, Workspace, files};
 use std::path::{Path, PathBuf};
 
@@ -245,7 +245,7 @@ pub async fn readable_checkout(path: &Path) -> bool {
     if crate::automation::diagnostics::suppress(checkout(path)).await.is_ok() {
         return true;
     }
-    crate::git::run(path, &["rev-parse", "--git-common-dir"], 16 * 1024)
+    crate::git::run_probe(path, &["rev-parse", "--git-common-dir"], 16 * 1024)
         .await
         .ok()
         .is_some_and(|out| out.not_a_repository())
@@ -444,7 +444,7 @@ pub(super) fn physical_checkout(
     })
 }
 
-/// Single `git::run` root probe (`SLOTS` + 15 s) that simultaneously classifies
+/// Single `git::run_probe` root probe (`PROBE_SLOTS` + 15 s) that simultaneously classifies
 /// non-Git / missing-Git workspaces and captures the root `Physical` checkout so
 /// `catalogue` / `repo_target` / `worktrees::list` never spawn `rev-parse` twice.
 pub(crate) async fn probe_root_checkout(workspace: &Workspace) -> Result<RootCheckout, Error> {
@@ -461,7 +461,7 @@ pub(crate) async fn probe_root_checkout(workspace: &Workspace) -> Result<RootChe
         return Err(crate::worktrees::probe_error());
     }
     let args = ["rev-parse", "--path-format=absolute", "--show-toplevel", "--git-dir", "--git-common-dir"];
-    match crate::git::run(&workspace.path, &args, 128 * 1024).await {
+    match crate::git::run_probe(&workspace.path, &args, 128 * 1024).await {
         Ok(out) if out.code == 0 => {
             Ok(RootCheckout::Git(parse_checkout(workspace.path.clone(), out.text(), pre).await.map(Box::new)))
         }
@@ -488,8 +488,14 @@ pub(super) async fn checkout(path: &Path) -> Result<Physical, Error> {
     .await
     .ok()
     .flatten();
-    let text =
-        git(path, &["rev-parse", "--path-format=absolute", "--show-toplevel", "--git-dir", "--git-common-dir"]).await?;
+    let text = crate::git::run_probe(
+        path,
+        &["rev-parse", "--path-format=absolute", "--show-toplevel", "--git-dir", "--git-common-dir"],
+        128 * 1024,
+    )
+    .await?
+    .ok()?
+    .text();
     parse_checkout(path.to_path_buf(), text, pre).await
 }
 
@@ -568,7 +574,7 @@ mod layout_tests {
         assert!(main_layout.live());
         let layout = checkout(&tree).await.unwrap();
         assert!(layout.live());
-        let captured = sibling_checkout(&layout.root, &base, RootVerifier::Filesystem).await.unwrap().unwrap();
+        let captured = sibling_checkout(&layout.root, &base, RootVerifier::Filesystem, None).await.unwrap().unwrap();
         assert_eq!(captured, layout);
         let worktree_config = layout.admin.join("config.worktree");
         std::fs::write(&worktree_config, "[core]\n\tworktree = elsewhere\n").unwrap();
@@ -577,7 +583,7 @@ mod layout_tests {
         let backlink = layout.admin.join("gitdir");
         let original_backlink = std::fs::read(&backlink).unwrap();
         std::fs::write(&backlink, format!("{}\n", root.join(".git").display())).unwrap();
-        assert!(sibling_checkout(&layout.root, &base, RootVerifier::Filesystem).await.is_err());
+        assert!(sibling_checkout(&layout.root, &base, RootVerifier::Filesystem, None).await.is_err());
         std::fs::write(backlink, original_backlink).unwrap();
         let marker = tree.join(".git");
         let original = std::fs::read(&marker).unwrap();
@@ -585,7 +591,7 @@ mod layout_tests {
         assert!(linked_markers(&layout.root, &layout.admin, &layout.common).is_err());
         std::fs::write(&marker, original).unwrap();
         std::fs::write(layout.admin.join("commondir"), format!("{}\n", base.display())).unwrap();
-        assert!(sibling_checkout(&layout.root, &base, RootVerifier::Filesystem).await.is_err());
+        assert!(sibling_checkout(&layout.root, &base, RootVerifier::Filesystem, None).await.is_err());
         assert!(!layout.live());
         std::fs::write(main_layout.admin.join("commondir"), "../elsewhere\n").unwrap();
         assert!(!main_layout.live());

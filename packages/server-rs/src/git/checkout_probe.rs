@@ -1,5 +1,5 @@
 //! Share queued, read-only checkout discovery commands.
-use super::{Output, run_after_slot};
+use super::{Output, run_probe_after_slot};
 use crate::Error;
 use futures_util::future::{BoxFuture, FutureExt, WeakShared};
 use std::{
@@ -50,7 +50,7 @@ impl CheckoutProbe {
                         Self::CommonDirectory => &["rev-parse", "--path-format=absolute", "--git-common-dir"],
                     };
                     // A joiner must arrive before Git can observe the repository.
-                    run_after_slot(&directory, args, 16 * 1024, || drop(registration)).await
+                    run_probe_after_slot(&directory, args, 16 * 1024, || drop(registration)).await
                 }
                 .boxed()
                 .shared();
@@ -92,7 +92,7 @@ mod tests {
         let trace = Arc::new(Mutex::new(Vec::new()));
         REQUEST
             .scope(("probe", trace.clone()), async {
-                let workers = super::super::SLOTS.acquire_many(4).await.unwrap();
+                let workers = super::super::PROBE_SLOTS.acquire_many(4).await.unwrap();
                 let mut first = Box::pin(CheckoutProbe::TopLevel.read(&directory));
                 let mut second = Box::pin(CheckoutProbe::TopLevel.read(&directory));
                 assert!(matches!(futures_util::poll!(&mut first), Poll::Pending));
@@ -115,7 +115,7 @@ mod tests {
         let _serial = crate::git::test_git_serial().await;
         let directory = crate::shared::test_dir("git-checkout-abandoned");
         let key = (directory.clone(), CheckoutProbe::CommonDirectory);
-        let workers = super::super::SLOTS.acquire_many(4).await.unwrap();
+        let workers = super::super::PROBE_SLOTS.acquire_many(4).await.unwrap();
         let mut read = Box::pin(CheckoutProbe::CommonDirectory.read(&directory));
         assert!(matches!(futures_util::poll!(&mut read), Poll::Pending));
         assert!(FLIGHTS.lock().unwrap().contains_key(&key));
@@ -143,6 +143,22 @@ mod tests {
         pause.release.add_permits(1);
         first.await.unwrap().unwrap();
         assert_eq!(later.expect("late caller must not wait for the first probe").unwrap().code, 0);
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[tokio::test]
+    async fn worktree_probe_is_not_starved_when_general_git_slots_are_full() {
+        let _serial = crate::git::test_git_serial().await;
+        let directory = crate::shared::test_dir("git-probe-no-starve");
+        run(&directory, &["init", "--quiet"], 4096).await.unwrap().ok().unwrap();
+        let saturated = super::super::SLOTS.acquire_many(4).await.unwrap();
+        let probe = tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            super::super::run_probe(&directory, &["rev-parse", "--show-toplevel"], 4096),
+        )
+        .await;
+        drop(saturated);
+        assert_eq!(probe.expect("probe lane must not block behind general SLOTS").unwrap().code, 0);
         let _ = std::fs::remove_dir_all(&directory);
     }
 }

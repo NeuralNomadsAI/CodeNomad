@@ -1,12 +1,14 @@
 use super::layout::{Physical, checkout, git_layout_gone, inventory_read, physical_checkout, pre_config_stamps};
+use super::timing::FallbackTiming;
 use crate::{Error, worktrees::linked::native_error};
 use futures_util::{StreamExt, stream};
 use std::{
     path::Path,
     sync::atomic::{AtomicBool, Ordering},
+    time::Instant,
 };
 
-// Leave Git runner slots available for foreground point reads even when
+// Leave Git probe slots available for foreground point reads even when
 // several catalogue scans need Git to resolve exceptional checkouts.
 static ROOT_FALLBACK: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
 
@@ -17,8 +19,18 @@ pub(super) enum RootVerifier {
     Git,
 }
 
+impl RootVerifier {
+    pub(super) fn label(self) -> &'static str {
+        match self {
+            Self::Filesystem => "filesystem",
+            Self::WorktreeConfig => "worktree_config",
+            Self::Git => "git",
+        }
+    }
+}
+
 pub(super) async fn effective_config(root: &Path) -> Result<String, Error> {
-    let output = crate::git::run(root, &["config", "--null", "--list", "--includes"], 4 << 20)
+    let output = crate::git::run_probe(root, &["config", "--null", "--list", "--includes"], 4 << 20)
         .await
         .map_err(|_| native_error())?;
     output.ok().map(|valid| valid.text()).map_err(|_| native_error())
@@ -52,6 +64,7 @@ pub(super) async fn sibling_checkout(
     root: &Path,
     scope: &Path,
     verifier: RootVerifier,
+    fallback: Option<&FallbackTiming>,
 ) -> Result<Option<Physical>, Error> {
     let local = root.to_path_buf();
     let gone = || {
@@ -80,7 +93,11 @@ pub(super) async fn sibling_checkout(
     let (result, layout_gone) = match fast {
         Some(checked) => checked,
         None => {
+            let wait_started = Instant::now();
             let _slot = ROOT_FALLBACK.acquire().await.map_err(|_| native_error())?;
+            if let Some(timing) = fallback {
+                timing.record(wait_started.elapsed());
+            }
             let result = crate::automation::diagnostics::suppress(checkout(root)).await;
             let layout_gone = result.is_err() && gone().await.unwrap_or(false);
             (result, layout_gone)

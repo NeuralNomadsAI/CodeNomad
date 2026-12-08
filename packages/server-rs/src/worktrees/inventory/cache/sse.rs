@@ -1,4 +1,4 @@
-use super::super::{Catalogue, CatalogueRead, SCAN_TIMEOUT, catalogue_in_at};
+use super::super::{Catalogue, CatalogueRead, SCAN_TIMEOUT, catalogue_in_at_timed, timing::ScanPhases};
 use super::{MAX_AGE, MAX_ENTRIES, SseEntry, SseFlight, SseRead};
 use crate::{Shared, Workspace};
 use futures_util::future::FutureExt;
@@ -129,18 +129,35 @@ async fn sse_catalogue(
                 let capture = crate::automation::diagnostics::test_capture_current();
                 let task = async move {
                     let started = Instant::now();
-                    let mut result = crate::automation::diagnostics::suppress(catalogue_in_at(
-                        &app,
-                        &w,
-                        CatalogueRead::Listed,
-                        false,
-                        Some(&endpoint),
-                        SCAN_TIMEOUT,
-                        None,
-                    ))
-                    .await
-                    .ok()
-                    .map(Arc::new);
+                    let run_attempt = |source: &'static str, budget: Duration| {
+                        let (app, w, endpoint) = (&app, &w, &endpoint);
+                        async move {
+                            let mut phases = ScanPhases::new(source, CatalogueRead::Listed.label(), w.id);
+                            let res = crate::git::with_timing(
+                                phases.git.clone(),
+                                crate::automation::diagnostics::suppress(catalogue_in_at_timed(
+                                    app,
+                                    w,
+                                    CatalogueRead::Listed,
+                                    false,
+                                    Some(endpoint),
+                                    budget,
+                                    None,
+                                    &mut phases,
+                                )),
+                            )
+                            .await;
+                            phases.finish(if res.is_ok() {
+                                "ok"
+                            } else if phases.timed_out {
+                                "timeout"
+                            } else {
+                                "err"
+                            });
+                            res.ok().map(Arc::new)
+                        }
+                    };
+                    let mut result = run_attempt("sse", SCAN_TIMEOUT).await;
                     if result.is_none() && started.elapsed() < SCAN_TIMEOUT / 2 {
                         let retry_ok = {
                             let cache = app.linked_events.lock().unwrap();
@@ -156,18 +173,7 @@ async fn sse_catalogue(
                         if retry_ok {
                             let remaining = SCAN_TIMEOUT.saturating_sub(started.elapsed());
                             if !remaining.is_zero() {
-                                result = crate::automation::diagnostics::suppress(catalogue_in_at(
-                                    &app,
-                                    &w,
-                                    CatalogueRead::Listed,
-                                    false,
-                                    Some(&endpoint),
-                                    remaining,
-                                    None,
-                                ))
-                                .await
-                                .ok()
-                                .map(Arc::new);
+                                result = run_attempt("sse-retry", remaining).await;
                             }
                         }
                     }
