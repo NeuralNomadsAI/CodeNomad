@@ -485,8 +485,9 @@ impl Devices {
         tunnel_active: bool,
         server: bool,
     ) -> Result<Option<PreparedDevice>, Fail> {
+        // Administrator policy or a pending revocation write: pairing is unavailable, not a bad code.
         if self.disabled_by_admin || self.revocation_locked {
-            return Ok(None);
+            return Err("pairing unavailable".into());
         }
         match origin {
             None if !(tunnel_active || self.ingress) => return Ok(None),
@@ -1113,6 +1114,14 @@ mod tests {
             devices.exchange("fixture", "Device".into(), Some("https://other.invalid"), true, false).unwrap().is_none()
         );
         assert!(devices.doc.devices.is_empty());
+        assert!(devices.pairing.is_some());
+        // Administrator policy or a pending revocation fails the exchange (the handler answers
+        // 503) instead of reporting an invalid code, and keeps the pending link.
+        devices.revocation_locked = true;
+        assert!(devices.exchange("fixture", "Device".into(), None, true, false).is_err());
+        devices.revocation_locked = false;
+        devices.disabled_by_admin = true;
+        assert!(devices.exchange("fixture", "Device".into(), None, true, false).is_err());
         assert!(devices.pairing.is_some());
     }
 

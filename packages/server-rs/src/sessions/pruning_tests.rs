@@ -12,6 +12,7 @@ use std::{
 
 use axum::{
     Extension, Json, Router,
+    body::{Body, Bytes},
     extract::{Request, State},
     http::{Method, StatusCode as Status, header},
     middleware::from_fn_with_state,
@@ -62,10 +63,15 @@ struct NativeMock {
     last_session_path: Option<String>,
     /// When set, switches `session_dir` on the N-th `GET /api/session/:id` call (1-based).
     move_on_get: Option<(usize, String)>,
+    on_session_get: Option<Box<dyn FnOnce() + Send>>,
     session_gets: usize,
     plugin_status: String,
     plugin_polls: usize,
+    on_plugin_poll: Option<Box<dyn FnOnce(&mut NativeMock) + Send>>,
+    last_plugin_directory: Option<String>,
+    cold_images_acks: Option<Arc<AtomicUsize>>,
     rpc_status: Status,
+    stall_rpc_error_body: bool,
     rpc_content_type: String,
     rpc_output: Option<Value>,
     pause_rpc: bool,
@@ -89,10 +95,15 @@ impl NativeMock {
             session_title: "Ordinary".into(),
             last_session_path: None,
             move_on_get: None,
+            on_session_get: None,
             session_gets: 0,
             plugin_status: "active".into(),
             plugin_polls: 0,
+            on_plugin_poll: None,
+            last_plugin_directory: None,
+            cold_images_acks: None,
             rpc_status: Status::OK,
+            stall_rpc_error_body: false,
             rpc_content_type: "application/json".into(),
             rpc_output: None,
             pause_rpc: false,
@@ -152,6 +163,10 @@ async fn fake_native(State(mock): State<Arc<Mutex<NativeMock>>>, req: Request) -
         let status = {
             let mut g = mock.lock().unwrap();
             g.plugin_polls += 1;
+            g.last_plugin_directory = Some(dir_param.clone());
+            if let Some(action) = g.on_plugin_poll.take() {
+                action(&mut g);
+            }
             g.plugin_status.clone()
         };
         return Json(json!({
@@ -168,6 +183,9 @@ async fn fake_native(State(mock): State<Arc<Mutex<NativeMock>>>, req: Request) -
             let mut g = mock.lock().unwrap();
             g.last_session_path = Some(path.clone());
             g.session_gets += 1;
+            if let Some(action) = g.on_session_get.take() {
+                action();
+            }
             if let Some((at, next_dir)) = g.move_on_get.clone()
                 && g.session_gets >= at
             {
@@ -200,14 +218,24 @@ async fn fake_native(State(mock): State<Arc<Mutex<NativeMock>>>, req: Request) -
         && let Some(rpc_method) = path.strip_prefix("/api/rpc/codenomad.session-pruning/")
     {
         let parsed: Value = serde_json::from_slice(&body).unwrap_or_default();
-        let (status, ct, out, pause, started, release, finished) = {
+        let (cold, status, ct, out, pause, started, release, finished) = {
             let mut g = mock.lock().unwrap();
+            let cold = rpc_method == "imagesConversation"
+                && parsed["input"]["mode"] == "lookup"
+                && g.cold_images_acks.as_ref().is_some_and(|acks| {
+                    acks.load(Relaxed) == 0 || g.last_plugin_directory.as_deref() != Some(dir_param.as_str())
+                });
             g.calls.push(RpcCall {
                 method: rpc_method.to_owned(),
                 directory: dir_param,
                 input: parsed["input"].clone(),
             });
+            if g.stall_rpc_error_body {
+                let body = Body::from_stream(futures_util::stream::pending::<Result<Bytes, std::io::Error>>());
+                return (g.rpc_status, [(header::CONTENT_TYPE, "application/json")], body).into_response();
+            }
             (
+                cold,
                 g.rpc_status,
                 g.rpc_content_type.clone(),
                 g.rpc_output.clone(),
@@ -227,6 +255,17 @@ async fn fake_native(State(mock): State<Arc<Mutex<NativeMock>>>, req: Request) -
             let _finish = OnDrop(finished);
             started.notify_one();
             release.notified().await;
+        }
+        if cold {
+            return (
+                Status::BAD_REQUEST,
+                Json(json!({
+                    "_tag": "RpcError",
+                    "type": "rpc.unavailable",
+                    "message": "RPC is unavailable: codenomad.session-pruning"
+                })),
+            )
+                .into_response();
         }
         if !status.is_success() {
             return raw_response(status, &ct, json!({ "error": "rpc failure" }).to_string());
@@ -385,6 +424,7 @@ impl Harness {
 
         let router = Router::new()
             .merge(sessions::routes(CancellationToken::new()))
+            .merge(extensions::routes())
             .layer(from_fn_with_state(app.clone(), auth::admit))
             .with_state(app.clone());
         let server_task = tokio::spawn(async move {
@@ -429,6 +469,228 @@ impl Drop for Harness {
 
 fn rev(ch: char) -> String {
     std::iter::repeat_n(ch, 64).collect()
+}
+
+fn images_panel(digest: &str) -> Value {
+    json!({
+        "version": 1,
+        "records": [{
+            "manifest": {
+                "id": "fixture.images", "name": "Fixture Images", "version": "1.0.0", "apiVersion": 1,
+                "author": "Fixture", "license": "MIT", "repository": "https://github.com/fixture/images",
+                "permissions": ["session.context", "images.conversation", "composer.prefill"]
+            },
+            "files": {"init.js": "module.exports = {};"},
+            "digest": digest,
+            "enabled": true
+        }]
+    })
+}
+
+#[tokio::test]
+async fn images_lookup_dispatches_to_standalone_plugin_without_backend_lease() {
+    let mut h = Harness::new(true).await;
+    h._readiness = None;
+    let digest = rev('a');
+    fs::write(h.app.data.join("panel-scripts.json"), images_panel(&digest).to_string()).unwrap();
+    h.mock.lock().unwrap().rpc_output = Some(json!({"status":"absent"}));
+
+    let response = h
+        .client
+        .post(format!("{}/api/panel-scripts/fixture.images/call", h.base))
+        .json(&json!({"instanceId": h.workspace_id, "digest": digest, "method": "conversation.status"}))
+        .send()
+        .await
+        .unwrap();
+    let status = response.status();
+    let body: Value = response.json().await.unwrap();
+    assert_eq!(status, Status::OK, "{body}");
+    assert_eq!(body["lookup"], "absent");
+    let mock = h.mock.lock().unwrap();
+    assert_eq!(mock.plugin_polls, 0);
+    assert_eq!(mock.calls.len(), 1);
+    assert_eq!(mock.calls[0].method, "imagesConversation");
+    assert_eq!(mock.calls[0].input, json!({"mode":"lookup"}));
+}
+
+#[tokio::test]
+async fn images_lookup_succeeds_on_first_dispatch_with_a_missing_lease_file() {
+    let h = Harness::new(true).await;
+    let digest = rev('a');
+    fs::write(h.app.data.join("panel-scripts.json"), images_panel(&digest).to_string()).unwrap();
+    h.follower_enabled.store(false, Relaxed);
+    fs::remove_file(&h.lease_path).unwrap();
+    h.mock.lock().unwrap().rpc_output = Some(json!({"status":"absent"}));
+
+    let response = h
+        .client
+        .post(format!("{}/api/panel-scripts/fixture.images/call", h.base))
+        .json(&json!({"instanceId": h.workspace_id, "digest": digest, "method": "conversation.status"}))
+        .send()
+        .await
+        .unwrap();
+    let status = response.status();
+    let body: Value = response.json().await.unwrap();
+    assert_eq!(status, Status::OK, "{body}");
+    assert_eq!(body["lookup"], "absent");
+    let mock = h.mock.lock().unwrap();
+    assert_eq!(mock.plugin_polls, 0);
+    assert_eq!(mock.calls.len(), 1);
+}
+
+#[tokio::test]
+async fn only_images_lookup_retries_after_cold_location_readiness() {
+    let h = Harness::new(true).await;
+    let digest = rev('a');
+    let store = h.app.data.join("panel-scripts.json");
+    let mut panel = images_panel(&digest);
+    fs::write(&store, panel.to_string()).unwrap();
+    {
+        let mut mock = h.mock.lock().unwrap();
+        mock.rpc_output = Some(json!({"status": "absent"}));
+        mock.cold_images_acks = Some(h.readiness_acks.clone());
+    }
+
+    let call = |method, session, input| {
+        h.client.post(format!("{}/api/panel-scripts/fixture.images/call", h.base)).json(&json!({
+            "instanceId": h.workspace_id, "digest": digest, "method": method, "sessionID": session, "input": input
+        }))
+    };
+    // The fixture has a workspace record but no Location-scoped calls before lookup.
+    let response = call("conversation.status", None, Value::Null).send().await.unwrap();
+    let status = response.status();
+    let body: Value = response.json().await.unwrap();
+    assert_eq!(status, Status::OK, "{body}");
+    assert_eq!(body["lookup"], "absent");
+    {
+        let mut mock = h.mock.lock().unwrap();
+        assert_eq!(mock.plugin_polls, 1);
+        assert_eq!(h.readiness_acks.load(Relaxed), 1);
+        assert_eq!(mock.calls.len(), 2);
+        for call in &mock.calls {
+            assert_eq!(call.method, "imagesConversation");
+            assert_eq!(call.directory, h.workspace_dir.to_string_lossy());
+            assert_eq!(call.input, json!({"mode": "lookup"}));
+        }
+        mock.rpc_output = Some(json!({"status":"path", "path":"reference.png"}));
+    }
+
+    let targets = vec![json!({"messageID":"msg_image", "part":0}); 16];
+    let result: Value = call("composer.references", Some("ses_image"), json!(targets))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(result["paths"], json!(vec!["reference.png"; 16]));
+    for method in ["conversation.open", "conversation.startNew"] {
+        assert_eq!(call(method, None, Value::Null).send().await.unwrap().status(), Status::OK);
+    }
+    {
+        let mut mock = h.mock.lock().unwrap();
+        assert_eq!(mock.plugin_polls, 1);
+        assert_eq!(h.readiness_acks.load(Relaxed), 1);
+        assert_eq!(mock.calls.len(), 20);
+        mock.calls.clear();
+        mock.plugin_polls = 0;
+        mock.rpc_status = Status::BAD_REQUEST;
+        panel["records"][0]["enabled"] = json!(false);
+        mock.on_session_get = Some(Box::new(move || fs::write(store, panel.to_string()).unwrap()));
+    }
+
+    let response = call("conversation.status", Some("ses_image"), Value::Null).send().await.unwrap();
+    assert_eq!(response.status(), Status::SERVICE_UNAVAILABLE);
+    assert_eq!(response.json::<Value>().await.unwrap(), json!({"error":"panel-extension-unavailable"}));
+    let mock = h.mock.lock().unwrap();
+    assert_eq!(mock.plugin_polls, 0);
+    assert_eq!(mock.calls.len(), 1);
+}
+
+#[tokio::test]
+async fn images_lookup_retry_respects_placement_and_grant() {
+    #[derive(Debug)]
+    enum Change {
+        MoveBeforeReadiness,
+        MoveDuringReadiness,
+        RevokeGrant,
+    }
+
+    for change in [Change::MoveBeforeReadiness, Change::MoveDuringReadiness, Change::RevokeGrant] {
+        let h = Harness::new(true).await;
+        let digest = rev('a');
+        let store = h.app.data.join("panel-scripts.json");
+        let mut panel = images_panel(&digest);
+        fs::write(&store, panel.to_string()).unwrap();
+        {
+            let mut mock = h.mock.lock().unwrap();
+            mock.rpc_output = Some(json!({"status":"absent"}));
+            mock.cold_images_acks = Some(h.readiness_acks.clone());
+            let moved = h.dir.0.join("moved").to_string_lossy().into_owned();
+            match change {
+                Change::MoveBeforeReadiness => mock.move_on_get = Some((2, moved)),
+                Change::MoveDuringReadiness => {
+                    mock.on_plugin_poll = Some(Box::new(move |mock| mock.session_dir = moved))
+                }
+                Change::RevokeGrant => {
+                    panel["records"][0]["enabled"] = json!(false);
+                    mock.on_plugin_poll = Some(Box::new(move |_| fs::write(store, panel.to_string()).unwrap()));
+                }
+            }
+        }
+        let response = h
+            .client
+            .post(format!("{}/api/panel-scripts/fixture.images/call", h.base))
+            .json(&json!({
+                "instanceId": h.workspace_id, "digest": digest, "method": "conversation.status", "sessionID": "ses_image"
+            }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), Status::SERVICE_UNAVAILABLE, "{change:?}");
+        assert_eq!(response.json::<Value>().await.unwrap(), json!({"error":"panel-extension-unavailable"}));
+        let mock = h.mock.lock().unwrap();
+        let readiness = usize::from(!matches!(change, Change::MoveBeforeReadiness));
+        assert_eq!(mock.plugin_polls, readiness, "{change:?}");
+        assert_eq!(h.readiness_acks.load(Relaxed), readiness, "{change:?}");
+        assert_eq!(mock.calls.len(), 1, "{change:?}");
+    }
+}
+
+#[tokio::test]
+async fn images_lookup_skips_retry_when_error_body_stalls_or_lease_is_absent() {
+    for stall_error_body in [true, false] {
+        let mut h = Harness::new(true).await;
+        if !stall_error_body {
+            h._readiness = None;
+        }
+        let digest = rev('a');
+        fs::write(h.app.data.join("panel-scripts.json"), images_panel(&digest).to_string()).unwrap();
+        {
+            let mut mock = h.mock.lock().unwrap();
+            mock.rpc_status = Status::BAD_REQUEST;
+            mock.stall_rpc_error_body = stall_error_body;
+            mock.cold_images_acks = Some(h.readiness_acks.clone());
+        }
+        let response = h
+            .client
+            .post(format!("{}/api/panel-scripts/fixture.images/call", h.base))
+            .json(&json!({
+                "instanceId": h.workspace_id, "digest": digest, "method": "conversation.status", "sessionID": "ses_image"
+            }))
+            .timeout(Duration::from_secs(3))
+            .send()
+            .await
+            .expect("lookup must not wait for a stalled error body");
+        assert_eq!(response.status(), Status::SERVICE_UNAVAILABLE);
+        assert_eq!(response.json::<Value>().await.unwrap(), json!({"error":"panel-extension-unavailable"}));
+        let mock = h.mock.lock().unwrap();
+        assert_eq!(mock.session_gets, 1);
+        assert_eq!(mock.plugin_polls, 0);
+        assert_eq!(mock.calls.len(), 1);
+    }
 }
 
 #[tokio::test]

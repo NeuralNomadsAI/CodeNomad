@@ -253,7 +253,9 @@ impl Batch<'_> {
     /// `outsideHistory`: an absent direct child of a canonical folder outside the checkout,
     /// or an existing folder of another repository.
     async fn outside(&self, candidate: &str) -> Result<Option<String>, ()> {
-        if !crate::files::paths::local_absolute(candidate) {
+        if !crate::files::paths::local_absolute(candidate)
+            || crate::bench::checked_fixture_path(Path::new(candidate)).is_err()
+        {
             return Ok(None);
         }
         if missing(candidate) {
@@ -275,6 +277,7 @@ impl Batch<'_> {
     async fn owned_ancestor(&self, candidate: &str) -> Option<String> {
         let mut ancestor = PathBuf::from(candidate);
         for _ in 0..64 {
+            crate::bench::checked_fixture_path(&ancestor).ok()?;
             if !missing(&ancestor.to_string_lossy()) {
                 let owned =
                     ownership::resolve_registered(self.app, self.workspace, &ancestor.to_string_lossy()).await?;
@@ -293,7 +296,9 @@ impl Batch<'_> {
         None
     }
     async fn classify(&self, candidate: &str, optional: bool) -> Candidate {
-        if !crate::files::paths::local_absolute(candidate) {
+        if !crate::files::paths::local_absolute(candidate)
+            || crate::bench::checked_fixture_path(Path::new(candidate)).is_err()
+        {
             return Candidate::Error(if optional { "unverified" } else { "not-owned" });
         }
         let Some(owned) = ownership::resolve_registered(self.app, self.workspace, candidate).await else {
@@ -333,6 +338,9 @@ impl Batch<'_> {
     }
     /// `revalidateCandidates`: each admitted or excluded directory still stands as it was read.
     async fn still(&self, submitted: &str, candidate: &Candidate) -> bool {
+        if crate::bench::checked_fixture_path(Path::new(submitted)).is_err() {
+            return false;
+        }
         let owned = || ownership::resolve_registered(self.app, self.workspace, submitted);
         match candidate {
             Candidate::Owned { directory, fence, common } => {
@@ -425,6 +433,9 @@ async fn snapshot_response(app: Shared, id: String, query: Option<String>) -> Re
     }
     if optional.iter().any(|d| !submitted.contains(d)) {
         return Err(error(Status::BAD_REQUEST, "Invalid optional pending request directories"));
+    }
+    if submitted.iter().any(|directory| crate::bench::checked_fixture_path(Path::new(directory)).is_err()) {
+        return Err(error(Status::FORBIDDEN, "Pending request directory is outside the private fixture root"));
     }
     if !crate::worktrees::exact_root_supported(&app, &workspace).await? {
         return Ok(unavailable());

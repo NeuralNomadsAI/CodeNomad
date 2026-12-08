@@ -138,7 +138,7 @@ pub async fn execute(
     timeout: Duration,
 ) -> Result<Output, ExecError> {
     let empty = || Output { stdout: String::new(), stderr: String::new() };
-    let mut command = tokio::process::Command::new(&spec.command);
+    let mut command = crate::bench::command(&spec.command);
     #[cfg(windows)]
     {
         command.creation_flags(0x0800_0000);
@@ -152,14 +152,14 @@ pub async fn execute(
     }
     #[cfg(not(windows))]
     command.args(&spec.args);
-    if let Some(env) = env {
+    if let Some(env) = env.filter(|_| !crate::bench::isolated_opencode()) {
         command.env_clear().envs(env.iter().cloned());
     }
     command
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped());
-    let mut child = command.kill_on_drop(true).spawn().map_err(|e| {
+    let mut child = crate::bench::spawn(command.kill_on_drop(true)).map_err(|e| {
         let code = if e.kind() == std::io::ErrorKind::NotFound { "ENOENT".into() } else { format!("{:?}", e.kind()) };
         ExecError { code: None, detail: format!("code {code}: spawn {} {code}", spec.command), output: empty() }
     })?;
@@ -332,6 +332,7 @@ impl Lifecycle {
         let spec = launch::spec(&self.binary, args)?;
         let result = if let Some(environment) = start_env
             && native_parent::available()
+            && !crate::bench::isolated_opencode()
         {
             self.delegate(&spec, environment, timeout).await
         } else {
@@ -448,6 +449,8 @@ fn absolute(directory: &str) -> bool {
 }
 
 fn record(file: &Path) -> Result<Option<serde_json::Map<String, Value>>, String> {
+    let checked = crate::bench::checked_fixture_path(file).map_err(|err| err.to_string())?;
+    let file = checked.as_ref();
     use std::io::Read;
     let handle = match std::fs::File::open(file) {
         Ok(handle) => handle,
@@ -475,7 +478,9 @@ fn registration(state: &str, config: &str, password: &str) -> Result<Option<(Str
     }
     static NAME: std::sync::LazyLock<regex::Regex> =
         std::sync::LazyLock::new(|| regex::Regex::new(r"^service(?:-[a-zA-Z0-9._-]+)?\.json$").unwrap());
-    let names: Vec<String> = std::fs::read_dir(config)
+    let state = crate::bench::checked_fixture_path(Path::new(state)).map_err(|err| err.to_string())?;
+    let config = crate::bench::checked_fixture_path(Path::new(config)).map_err(|err| err.to_string())?;
+    let names: Vec<String> = std::fs::read_dir(&config)
         .map_err(|_| "Cannot read native service metadata".to_owned())?
         .filter_map(|e| e.ok()?.file_name().into_string().ok())
         .filter(|n| NAME.is_match(n))
@@ -485,7 +490,7 @@ fn registration(state: &str, config: &str, password: &str) -> Result<Option<(Str
     }
     let mut matches = Vec::new();
     for name in names {
-        if let Some(found) = record(&Path::new(config).join(&name))?
+        if let Some(found) = record(&config.join(&name))?
             && found.get("password").and_then(Value::as_str) == Some(password)
         {
             matches.push((name, found));
@@ -494,7 +499,7 @@ fn registration(state: &str, config: &str, password: &str) -> Result<Option<(Str
     let [(name, channel)] = &matches[..] else {
         return Err("Cannot uniquely identify the selected OpenCode service channel".into());
     };
-    let Some(found) = record(&Path::new(state).join(name))? else {
+    let Some(found) = record(&state.join(name))? else {
         let Some(port) = channel.get("port") else { return Ok(None) };
         let port = port
             .as_u64()

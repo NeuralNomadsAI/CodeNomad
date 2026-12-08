@@ -25,8 +25,8 @@ pub(crate) use idle_markers::Tracker;
 #[cfg(test)]
 pub(crate) use idle_markers::fixture_session_marker;
 pub(crate) use idle_markers::{
-    SessionRowStatus, clear_session_badge, session_badge_state, session_children_ids,
-    session_parent_id, session_parent_version,
+    SessionRowStatus, clear_session_badge, publish_icon_status, session_badge_state,
+    session_children_ids, session_parent_id, session_parent_version, viewed_session,
 };
 mod lifecycle;
 mod notification;
@@ -73,7 +73,9 @@ pub(crate) use lifecycle::profile_policy_changed;
 #[cfg(target_arch = "wasm32")]
 pub(crate) use lifecycle::revoke_cached_sessions;
 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
-pub(crate) use lifecycle::{TabHoldState, inactive_tab_hold_state};
+pub(crate) use lifecycle::{
+    TabHoldState, browser_projects, browser_sessions, inactive_tab_hold_state,
+};
 pub use lifecycle::{
     active_session, connected, conversation_stream_clients_for, has_conversation_stream_for,
     input_ready, opened, prepare_open, resume, retry, schedule_catalogue,

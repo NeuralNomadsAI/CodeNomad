@@ -199,7 +199,7 @@ impl Tunnel {
                 .map(|dir| dir.join(binary))
                 .find(|path| path.is_file());
             let Some(binary) = binary else { return Err(Error::Unavailable) };
-            let mut command = Command::new(binary);
+            let mut command = crate::bench::command(binary);
             command.args(argv);
             Ok(command)
         })
@@ -329,7 +329,7 @@ impl SshProcess {
             .stderr(Stdio::piped())
             .kill_on_drop(true);
         crate::shared::process_group::prepare(&mut command);
-        let mut child = command.spawn().map_err(|_| Error::Unavailable)?;
+        let mut child = crate::bench::spawn(&mut command).map_err(|_| Error::Unavailable)?;
         let group = crate::shared::process_group::Group::adopt(&mut child).ok_or(Error::Unavailable)?;
         let stderr = child.stderr.take().ok_or(Error::Unavailable)?;
         Ok(Self {

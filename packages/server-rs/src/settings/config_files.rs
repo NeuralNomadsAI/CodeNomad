@@ -47,8 +47,11 @@ const FILES: [File; 2] = [
     },
 ];
 
-fn absolute(file: &File) -> PathBuf {
-    home().join(".config").join("opencode").join(file.name)
+fn absolute(file: &File) -> Result<PathBuf, Error> {
+    let path = home().join(".config").join("opencode").join(file.name);
+    crate::bench::checked_fixture_path(&path)
+        .map(|path| path.into_owned())
+        .map_err(|error_file| error(Status::BAD_REQUEST, &error_file.to_string()))
 }
 fn find(id: &str) -> Result<&'static File, Error> {
     FILES.iter().find(|f| f.id == id).ok_or_else(|| error(Status::NOT_FOUND, "Config file not found"))
@@ -69,7 +72,7 @@ async fn list() -> Json<Value> {
 
 async fn read(Path(id): Path<String>) -> Result<Json<Value>, Error> {
     let file = find(&id)?;
-    match tokio::fs::read(absolute(file)).await {
+    match tokio::fs::read(absolute(file)?).await {
         Ok(bytes) => Ok(Json(
             json!({"id": file.id, "path": file.shown, "contents": String::from_utf8_lossy(&bytes), "exists": true}),
         )),
@@ -108,7 +111,7 @@ async fn save(Path(id): Path<String>, headers: HeaderMap, bytes: Bytes) -> Resul
         );
         return Err(error(Status::BAD_REQUEST, &message));
     };
-    let target = absolute(file);
+    let target = absolute(file)?;
     let failed = |e: io::Error| error(Status::BAD_REQUEST, &e.to_string());
     if let Some(parent) = target.parent() {
         tokio::fs::create_dir_all(parent).await.map_err(failed)?;

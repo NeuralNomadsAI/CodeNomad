@@ -309,7 +309,11 @@ pub async fn placement_verified(
         return Err(false);
     }
     let dir_owned = directory.to_owned();
-    let Ok(path) = tokio::task::spawn_blocking(move || dunce::canonicalize(&dir_owned)).await.map_err(|_| false)?
+    let Ok(path) = tokio::task::spawn_blocking(move || {
+        crate::bench::checked_fixture_path(std::path::Path::new(&dir_owned)).and_then(dunce::canonicalize)
+    })
+    .await
+    .map_err(|_| false)?
     else {
         return Err(false);
     };

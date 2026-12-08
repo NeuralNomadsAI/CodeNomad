@@ -7,7 +7,7 @@ import {setTimeout as delay} from 'node:timers/promises'
 import path from 'node:path'
 import {args,privateManifest,requirePrivateCli,withNative} from './live-access.mjs'
 import {createAttestedFetch,createAttestedHttpAgent,createClientPidGate,RELAY_PLACEHOLDER_PASSWORD,relayTarget} from '../../../scripts/native-fixture-http.mjs'
-import {launchFixture,rustOrigin} from './fixture-host.mjs'
+import {launchFixture,launchRustFixture,rustOrigin} from './fixture-host.mjs'
 import {requireTestSupport,clientBinary,serverBinary} from './fixture-binaries.mjs'
 requirePrivateCli();requireTestSupport()
 const manifest=await privateManifest(args[0])
@@ -21,7 +21,7 @@ const stats={nativeVersion:info.version??info.data?.version,prompts:0,cuts:0,nat
 const rustPassword=randomUUID()
 const env={...native.runtimeEnv,CNRS_FIXTURE_URL:native.relay,CNRS_FIXTURE_PASSWORD:native.relayPassword,
   CNRS_SERVER_PASSWORD:rustPassword,CNRS_FIXTURE_STDIN_STOP:'1',GIT_CEILING_DIRECTORIES:manifest.profile}
-const server=launchFixture(serverBinary,
+const server=launchRustFixture(serverBinary,
   [path.dirname(manifest.project),path.join(manifest.profile,'real-backend.json'),'0','existing-opencode'],
   {cwd:manifest.profile,env,shutdown:'shutdown\n',redact:[native.password,rustPassword]})
 native.allowRelayClient(server.pid(),server.closed)

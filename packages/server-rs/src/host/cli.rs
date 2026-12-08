@@ -149,7 +149,7 @@ fn parse_with_env(
     let flag = |name: &str| Ok::<_, String>(variable(name).map_or(Ok(false), switch)? || given.contains_key(name));
     let settings = || Location::resolve(&value("config").unwrap_or_default());
     if pair {
-        if crate::bench::native_endpoint_set() {
+        if crate::bench::fixture_requested() {
             return Err("The pair command is unavailable in a bench launch".into());
         }
         return Ok(Command::Pair(settings(), pair_operation(&given)?));
@@ -168,7 +168,7 @@ fn parse_with_env(
     }
     flag("ui-no-update")?;
 
-    let remote_control = if crate::bench::native_endpoint_set() {
+    let remote_control = if crate::bench::fixture_requested() {
         if given.contains_key("remote-control") {
             return Err("--remote-control is unavailable in a bench launch".into());
         }

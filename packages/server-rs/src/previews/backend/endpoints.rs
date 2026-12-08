@@ -41,6 +41,28 @@ pub(super) fn endpoint_error(status: Status, code: &str) -> Response {
     (status, [(header::CACHE_CONTROL, "no-store")], Json(json!({"error":code}))).into_response()
 }
 
+/// A failed `server-pair` exchange: only the registry's refusal of the code (401) reads as an
+/// invalid or expired link; other upstream failures (proxy, Host, outage) report the server.
+fn pairing_failure(status: Status) -> &'static str {
+    match status {
+        Status::UNAUTHORIZED => "pairing_expired",
+        Status::NOT_FOUND | Status::METHOD_NOT_ALLOWED | Status::SERVICE_UNAVAILABLE => "pairing_unavailable",
+        Status::TOO_MANY_REQUESTS => "pairing_rate_limited",
+        _ => "invalid_server",
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn pairing_failures_keep_invalid_link_for_a_refused_code_only() {
+    assert_eq!(pairing_failure(Status::UNAUTHORIZED), "pairing_expired");
+    assert_eq!(pairing_failure(Status::SERVICE_UNAVAILABLE), "pairing_unavailable");
+    assert_eq!(pairing_failure(Status::TOO_MANY_REQUESTS), "pairing_rate_limited");
+    for status in [Status::FORBIDDEN, Status::MISDIRECTED_REQUEST, Status::BAD_GATEWAY, Status::BAD_REQUEST] {
+        assert_eq!(pairing_failure(status), "invalid_server", "{status}");
+    }
+}
+
 pub(super) async fn metadata(State(app): State<Shared>, Path(id): Path<String>, request: Request) -> Response {
     if !guard(&app, &request) {
         return deny();
@@ -345,6 +367,9 @@ pub(super) async fn ssh_hosts(State(app): State<Shared>, request: Request) -> Re
     if !guard(&app, &request) {
         return deny();
     }
+    if crate::bench::isolated_opencode() {
+        return Json(json!({ "hosts": [] })).into_response();
+    }
     let hosts = tokio::task::spawn_blocking(ssh::hosts).await.unwrap_or_default();
     Json(json!({ "hosts": hosts })).into_response()
 }
@@ -499,12 +524,7 @@ pub(super) async fn connect(State(app): State<Shared>, Path(id): Path<String>, r
                     Err(error) => return Some(ssh_failure(transport_failure(error))),
                 };
                 if !response.status().is_success() {
-                    let code = match response.status() {
-                        Status::NOT_FOUND | Status::METHOD_NOT_ALLOWED => "pairing_unavailable",
-                        Status::TOO_MANY_REQUESTS => "pairing_rate_limited",
-                        _ => "pairing_expired",
-                    };
-                    return Some(endpoint_error(Status::CONFLICT, code));
+                    return Some(endpoint_error(Status::CONFLICT, pairing_failure(response.status())));
                 }
                 let receipt = crate::opencode::read_json(response, 16 * 1024).await.ok()?;
                 settle_reused_connection().await;
