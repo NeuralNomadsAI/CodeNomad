@@ -50,14 +50,6 @@ impl Held {
             }
         }
     }
-
-    fn forget_workspace(&mut self, workspace: Uuid) {
-        self.sessions.retain(|_, recipients| {
-            recipients.remove(&workspace);
-            !recipients.is_empty()
-        });
-        self.order.retain(|session| self.sessions.contains_key(session));
-    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -210,7 +202,6 @@ impl Routes {
             }
             keep
         });
-        self.placements.retain_workspaces(&live);
     }
 
     /// Clears cached session directories for a new SSE subscription while preserving `held`
@@ -218,7 +209,6 @@ impl Routes {
     /// `instance-events.ts:143-147, 282-309`) and bumps the generation so late workers from an
     /// earlier subscription cannot repopulate stale locations.
     pub(super) fn reset_locations(&self) -> u64 {
-        self.placements.clear();
         {
             let mut resyncs = self.resyncs.lock().unwrap();
             resyncs.0 = resyncs.0.wrapping_add(1);
@@ -234,7 +224,7 @@ impl Routes {
         guard.0
     }
 
-    pub(super) fn pulse_routing_resync(&self, app: &App, workspace_id: Uuid, app_generation: u64) {
+    pub(super) fn pulse_routing_resync(app: &App, workspace_id: Uuid, app_generation: u64) {
         let store = app.inner.lock().unwrap();
         if store.status != "connected"
             || store.generation != app_generation
@@ -242,8 +232,6 @@ impl Routes {
         {
             return;
         }
-        // The reconnect boundary replaces the subscriber's session projection.
-        self.held.lock().unwrap().forget_workspace(workspace_id);
         app.emit_status(workspace_id, "error", app_generation, Some("event routing failed"));
         app.emit_status(workspace_id, "connected", app_generation, None);
     }
@@ -287,7 +275,7 @@ impl Routes {
                                 timer: None,
                             };
                         }
-                        routes.pulse_routing_resync(&app, workspace_id, app_generation);
+                        Self::pulse_routing_resync(&app, workspace_id, app_generation);
                     }));
                     false
                 }
@@ -301,7 +289,7 @@ impl Routes {
             }
         };
         if immediate {
-            self.pulse_routing_resync(app, workspace_id, app_generation);
+            Self::pulse_routing_resync(app, workspace_id, app_generation);
         }
     }
 
@@ -344,8 +332,6 @@ impl Routes {
             return located.or_else(|| pty_info_location(kind, data)).or_else(|| shell_info_location(kind, data));
         }
         let caches = &mut guard.1;
-        // A locationless move or deletion can still use the placement from before the event.
-        let session_location = located.is_none().then(|| session.and_then(|sid| caches.sessions.get(sid))).flatten();
         if let Some(sid) = session
             && matches!(kind, "session.moved" | "session.deleted")
         {
@@ -362,7 +348,11 @@ impl Routes {
             .or_else(|| shell.and_then(|id| caches.shell.get(id)))
             .or_else(|| shell_info_location(kind, data))
             .or_else(|| form.and_then(|id| caches.form.get(id)).map(|form| form.location))
-            .or(session_location);
+            .or_else(|| {
+                session
+                    .filter(|_| !matches!(kind, "session.moved" | "session.deleted"))
+                    .and_then(|sid| caches.sessions.get(sid))
+            });
         if let Some(loc) = &resolved {
             if let Some(sid) = session
                 && !matches!(kind, "session.moved" | "session.deleted")
@@ -464,28 +454,5 @@ async fn closing_a_workspace_drops_its_pending_resync() {
     routes.prune_closed_workspaces(&app);
     routes.request_routing_resync(&app, workspace.id, 1);
     assert!(routes.resyncs.lock().unwrap().1.is_empty());
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[cfg(test)]
-#[tokio::test]
-async fn resync_forgets_stale_recipients_only_in_the_reconciled_workspace() {
-    let dir = crate::shared::test_dir("bridge-resync-held");
-    let (app, workspace) = super::tests::build_bridge_test_app(&dir, &dir, "127.0.0.1:1".parse().unwrap());
-    let routes = Arc::new(Routes::default());
-    let other = Uuid::new_v4();
-    {
-        let mut held = routes.held.lock().unwrap();
-        held.remember("ses_moved", workspace.id);
-        held.remember("ses_moved", other);
-        held.remember("ses_stale", workspace.id);
-    }
-    routes.request_routing_resync(&app, workspace.id, 0);
-    assert!(routes.held.lock().unwrap().has("ses_moved", workspace.id), "stale generations cannot reconcile");
-    routes.request_routing_resync(&app, workspace.id, 1);
-    let held = routes.held.lock().unwrap();
-    assert!(!held.has("ses_moved", workspace.id));
-    assert!(held.has("ses_moved", other));
-    assert!(!held.sessions.contains_key("ses_stale"));
     let _ = std::fs::remove_dir_all(&dir);
 }

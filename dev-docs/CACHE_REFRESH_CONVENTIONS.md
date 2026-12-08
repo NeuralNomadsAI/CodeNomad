@@ -153,18 +153,20 @@ batches of 500, even with `tools: "none"`), so large histories are slow upstream
 
 ### Event relay ordering and recovery
 
-Beyond the relay rule in [OPENCODE_COMPATIBILITY.md](OPENCODE_COMPATIBILITY.md)
-(server `workspaces/instance-events.ts`, `instance-event-queue.ts`): per-session
-order includes move/delete, unrelated sessions have no global order, other
-scoped events keep FIFO per complete native location and global notifications
-have their own lane. `server.connected` is relayed with a `daemon` field: an
+In `packages/server-rs/src/events/bridge/`, `mod.rs` reads the shared OpenCode
+feed, `lanes.rs` feeds FIFO routing and delivery queues, `routes.rs` tracks
+session placement and recipients, and `delivery.rs` applies ownership before
+publication. Per-session order includes moves and deletions. Other events
+use a PTY, Shell, Form, or location lane. `server.connected` is relayed with a `daemon` field: an
 opaque token held only for the current source by the relay, issued randomly
 per source, stable across verified same-source reconnects, rotated when the
 source is replaced (the superseded credential-bearing key is dropped with it)
 and released when the relay disposes; it is absent from an unattributed
 stream. The UI gates reconnect transcript continuity on a matching token and
-keeps a hard reset otherwise. The Rust relay shares in-flight ownership
-checks and their two-second results per recipient and full directory.
+keeps a hard reset otherwise. `ownership.rs` shares in-flight ownership
+checks per recipient and resolved directory. A flight leaves the table before
+sharing its result with existing waiters. The ownership deadline is 30 s
+and path resolution and ownership checks share a 128-permit budget.
 Locationless session events use the ordered feed's bounded placement cache;
 moves, deletion, ingress gaps and reconnects revoke that placement.
 Inbox events also check their physical directory identity and proof before delivery. Ingestion-time worktree

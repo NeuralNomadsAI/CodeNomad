@@ -125,7 +125,7 @@ async fn session_location_retries_once_on_transient_error_and_resyncs_on_persist
     assert_eq!(gone_calls.load(Relaxed), 1, "404 must not retry");
     assert!(drain_hub(&app, &sub).is_empty(), "404 must not pulse resync");
 
-    // A native deletion without a known placement reconciles scope instead of relaying the ID.
+    // A deletion without a known placement still reaches open workspace projections.
     route(
         &app,
         &routes,
@@ -139,10 +139,18 @@ async fn session_location_retries_once_on_transient_error_and_resyncs_on_persist
         Arc::new(BytesLease { lanes: Arc::downgrade(&lanes), bytes: 0 }),
     )
     .await;
-    let frames = drain_hub(&app, &sub);
-    assert_eq!(frames.len(), 2);
-    assert_eq!(frames[0]["status"], "error");
-    assert_eq!(frames[1]["status"], "connected");
+    let frame = tokio::time::timeout(Duration::from_secs(2), async {
+        loop {
+            if let Some(frame) = drain_hub(&app, &sub).into_iter().next() {
+                return frame;
+            }
+            sub.ready.notified().await;
+        }
+    })
+    .await
+    .expect("an unlocated deletion reaches the subscriber");
+    assert_eq!(frame["event"]["type"], "session.deleted");
+    assert_eq!(frame["event"]["data"]["sessionID"], "ses_gone");
     assert_eq!(gone_calls.load(Relaxed), 2);
     let generation = routes.reset_locations();
 
@@ -197,14 +205,9 @@ async fn locationless_move_reaches_the_old_workspace_after_resync() {
     let lanes = Arc::new(Lanes::default());
     let generation = routes.reset_locations();
     let sub = app.events.subscribe();
-    routes.learn(
-        generation,
-        "ses_move",
-        super::super::routes::CachedLocation::Directory(source.to_str().unwrap().into()),
-    );
     routes.held.lock().unwrap().remember("ses_move", old.id);
     routes.request_routing_resync(&app, old.id, 1);
-    assert!(!routes.held.lock().unwrap().has("ses_move", old.id));
+    assert!(routes.held.lock().unwrap().has("ses_move", old.id));
     drain_hub(&app, &sub);
 
     route(
@@ -579,7 +582,7 @@ async fn delivery_retries_unavailable_inventory_and_resyncs_when_unreadable_or_p
         app.remove(&mut store, idx, false);
     }
     let _ = drain_hub(&app, &sub);
-    routes.pulse_routing_resync(&app, ws.id, live_gen);
+    Routes::pulse_routing_resync(&app, ws.id, live_gen);
     assert!(drain_hub(&app, &sub).is_empty(), "removed workspace must never receive late resync pulse");
 
     let _ = routes.reset_locations();
@@ -875,7 +878,7 @@ async fn overflow_and_expiry_resync_only_the_affected_delivery_recipient() {
 }
 
 #[tokio::test]
-async fn root_lane_overflow_resyncs_the_http_subscriber_without_reopening_upstream() {
+async fn root_lane_gap_recovers_pending_receipts_on_a_covered_workspace_without_reopening_upstream() {
     use axum::{
         Extension, Json, Router,
         response::sse::{Event, Sse},
@@ -884,7 +887,10 @@ async fn root_lane_overflow_resyncs_the_http_subscriber_without_reopening_upstre
     use futures_util::StreamExt;
     use std::{
         convert::Infallible,
-        sync::{Mutex, atomic::AtomicUsize},
+        sync::{
+            Mutex,
+            atomic::{AtomicBool, AtomicUsize},
+        },
     };
     use tokio::{
         sync::{Notify, mpsc},
@@ -892,7 +898,8 @@ async fn root_lane_overflow_resyncs_the_http_subscriber_without_reopening_upstre
     };
     use tokio_util::sync::CancellationToken;
 
-    timeout(Duration::from_secs(10), async {
+    let _serial = crate::git::test_git_serial().await;
+    timeout(Duration::from_secs(20), async {
         let dir = crate::shared::test_dir("bridge-root-overflow");
         let root = dunce::canonicalize(&dir).unwrap();
         let native_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -900,6 +907,10 @@ async fn root_lane_overflow_resyncs_the_http_subscriber_without_reopening_upstre
         let (tx, rx) = mpsc::unbounded_channel::<serde_json::Value>();
         let upstreams = Arc::new(AtomicUsize::new(0));
         let (entered, release) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
+        let permission_reads = Arc::new(AtomicUsize::new(0));
+        let first_permission_read = Arc::new(Notify::new());
+        let pending = Arc::new(AtomicBool::new(false));
+        let permission = json!({"id":"per_gap","sessionID":"ses_overflow","action":"shell","resources":["fixture"]});
         let native = Router::new()
             .route(
                 "/api/event",
@@ -920,12 +931,49 @@ async fn root_lane_overflow_resyncs_the_http_subscriber_without_reopening_upstre
                 }),
             )
             .route(
+                "/api/config",
+                get({
+                    let root = root.clone();
+                    move || async move { Json(json!([{"type":"directory","path":root}])) }
+                }),
+            )
+            .route(
+                "/api/debug/location",
+                get({
+                    let root = root.clone();
+                    move || async move { Json(json!([{"directory":root}])) }
+                }),
+            )
+            .route(
+                "/api/permission/request",
+                get({
+                    let (root, first_read, reads, pending, permission) = (
+                        root.clone(),
+                        first_permission_read.clone(),
+                        permission_reads.clone(),
+                        pending.clone(),
+                        permission.clone(),
+                    );
+                    move || async move {
+                        let rows = if pending.load(Relaxed) { vec![permission] } else { vec![] };
+                        if reads.fetch_add(1, Relaxed) == 0 {
+                            assert!(rows.is_empty(), "the initial scan covers an empty queue");
+                            first_read.notify_one();
+                        }
+                        Json(json!({"location":{"directory":root},"data":rows}))
+                    }
+                }),
+            )
+            .route(
                 "/api/session/ses_overflow",
                 get({
                     let (entered, release, root) = (entered.clone(), release.clone(), root.clone());
+                    let first_lookup = Arc::new(AtomicBool::new(true));
                     move || async move {
-                        entered.notify_one();
-                        release.notified().await;
+                        if first_lookup.swap(false, Relaxed) {
+                            entered.notify_one();
+                            release.notified().await;
+                        }
                         Json(json!({"data":{"id":"ses_overflow","location":{"directory":root}}}))
                     }
                 }),
@@ -961,6 +1009,7 @@ async fn root_lane_overflow_resyncs_the_http_subscriber_without_reopening_upstre
                 break;
             }
         }
+        first_permission_read.notified().await;
 
         tx.send(json!({"type":"session.text.started","data":{"sessionID":"ses_overflow"}})).unwrap();
         entered.notified().await;
@@ -970,6 +1019,8 @@ async fn root_lane_overflow_resyncs_the_http_subscriber_without_reopening_upstre
                 "data":{"sessionID":"ses_overflow","seq":seq}}))
                 .unwrap();
         }
+        pending.store(true, Relaxed);
+        tx.send(json!({"type":"permission.asked","location":{"directory":root},"data":permission})).unwrap();
         tx.send(json!({"type":"session.moved","location":{"directory":root},
             "data":{"sessionID":"ses_overflow","location":{"directory":root}}}))
             .unwrap();
@@ -985,6 +1036,7 @@ async fn root_lane_overflow_resyncs_the_http_subscriber_without_reopening_upstre
         let mut delivered = 0;
         loop {
             let frame = frames.next().await.unwrap().unwrap();
+            assert_ne!(frame["event"]["type"], "permission.asked", "the saturated lane refused the live ask");
             if frame["event"]["type"] == "session.text.ended" {
                 assert_eq!(frame["event"]["data"]["seq"], delivered);
                 delivered += 1;
@@ -1001,6 +1053,28 @@ async fn root_lane_overflow_resyncs_the_http_subscriber_without_reopening_upstre
         assert_eq!(recovered["status"], "connected");
         tx.send(json!({"type":"config.updated","data":{}})).unwrap();
         assert_eq!(frames.next().await.unwrap().unwrap()["event"]["type"], "config.updated");
+
+        // A pending ask creates a durable snapshot even though it has no decision receipt yet.
+        let captured = || -> Option<serde_json::Value> {
+            let scope = std::fs::read_dir(root.join("permission-receipts")).ok()?.flatten().next()?.path();
+            let session = std::fs::read_dir(scope).ok()?.flatten().next()?.path();
+            let file = std::fs::read_dir(session)
+                .ok()?
+                .flatten()
+                .find(|f| f.path().extension().is_some_and(|ext| ext == "json"))?;
+            serde_json::from_slice(&std::fs::read(file.path()).ok()?).ok()
+        };
+        let record = loop {
+            if let Some(record) = captured() {
+                break record;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        };
+        assert_eq!(record["request"]["requestId"], "per_gap");
+        assert_eq!(record["request"]["sessionId"], "ses_overflow");
+        assert_eq!(record["request"]["action"], "shell");
+        assert!(record.get("receipt").is_none());
+        assert_eq!(permission_reads.load(Relaxed), 2);
         assert_eq!(upstreams.load(Relaxed), 1);
 
         shutdown.cancel();
@@ -1010,5 +1084,5 @@ async fn root_lane_overflow_resyncs_the_http_subscriber_without_reopening_upstre
         let _ = std::fs::remove_dir_all(&dir);
     })
     .await
-    .expect("the admitted events, resync pair and subsequent event must reach the SSE subscriber");
+    .expect("the gap must rescan the previously covered workspace and keep relaying upstream");
 }

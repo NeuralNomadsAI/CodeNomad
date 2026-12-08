@@ -134,11 +134,11 @@ pub(super) async fn route(
     let eligible = is_moved
         || (!foreign_workspace
             && event["location"].get("workspaceID").is_none()
-            && (directory.is_some() || is_global(kind)));
+            && (directory.is_some() || is_global(kind) || kind == "session.deleted"));
     let foreign_held_resync =
         !eligible && session_id.is_some() && (foreign_workspace || event["location"].get("workspaceID").is_some());
     if !eligible && !foreign_held_resync {
-        if (unresolved_session || kind == "session.deleted")
+        if unresolved_session
             && let Some(sid) = session_id.as_deref()
             && app.native.current(&endpoint)
         {
@@ -217,8 +217,8 @@ pub(super) async fn deliver(
             let source = match directory.clone() {
                 Some(dir) if !foreign_workspace && event["location"].get("workspaceID").is_none() => {
                     match routes.placements.get(app, &workspace, &endpoint, dir, false, app_generation, rev).await {
-                        Placement::Owned(_) => true,
-                        Placement::Unavailable => {
+                        Some(Placement::Owned) => true,
+                        Some(Placement::Unavailable) | None => {
                             lookup_failed = true;
                             false
                         }
@@ -232,8 +232,8 @@ pub(super) async fn deliver(
                 .get(app, &workspace, &endpoint, Arc::clone(&destination), false, app_generation, rev)
                 .await
             {
-                Placement::Owned(_) => true,
-                Placement::Unavailable => {
+                Some(Placement::Owned) => true,
+                Some(Placement::Unavailable) | None => {
                     lookup_failed = true;
                     false
                 }
@@ -280,7 +280,7 @@ pub(super) async fn deliver(
         }
     } else if !foreign_workspace
         && event["location"].get("workspaceID").is_none()
-        && (directory.is_some() || is_global(kind))
+        && (directory.is_some() || is_global(kind) || kind == "session.deleted")
     {
         loop {
             if !app.native.current(&endpoint) || app.workspace(&workspace.id.to_string()).is_err() {
@@ -291,15 +291,28 @@ pub(super) async fn deliver(
             let mut lookup_failed = false;
             let owned = if let Some(dir) = directory.clone() {
                 match routes.placements.get(app, &workspace, &endpoint, dir.clone(), inbox, app_generation, rev).await {
-                    Placement::Owned(_) => true,
-                    Placement::Inbox(proof) => {
+                    Some(Placement::Owned) => true,
+                    Some(Placement::Inbox(proof)) => {
                         inbox_proof = Some((proof, dir));
                         true
                     }
-                    placement => {
+                    Some(placement) => {
                         lookup_failed = matches!(placement, Placement::Unavailable);
-                        receipt_event
-                            && crate::worktrees::ownership::owns_loaded(app, &workspace, &endpoint, &dir).await
+                        if receipt_event {
+                            match routes.placements.owns_loaded(app, &workspace, &endpoint, &dir).await {
+                                Some(owned) => owned,
+                                None => {
+                                    lookup_failed = true;
+                                    false
+                                }
+                            }
+                        } else {
+                            false
+                        }
+                    }
+                    None => {
+                        lookup_failed = true;
+                        false
                     }
                 }
             } else {

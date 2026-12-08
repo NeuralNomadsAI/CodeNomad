@@ -251,12 +251,12 @@ fn locationless_form_replies_do_not_restore_a_stale_session_directory() {
 }
 
 #[test]
-fn locationless_deletion_uses_then_retires_known_placement() {
+fn locationless_deletion_retires_known_placement() {
     let routes = Routes::default();
     let generation = routes.reset_locations();
     let location = CachedLocation::Directory("/owned".into());
-    routes.learn(generation, "ses_deleted", location.clone());
-    assert_eq!(routes.location(generation, "session.deleted", Some("ses_deleted"), &json!({})), Some(location));
+    routes.learn(generation, "ses_deleted", location);
+    assert_eq!(routes.location(generation, "session.deleted", Some("ses_deleted"), &json!({})), None);
     assert_eq!(routes.location(generation, "session.text.delta", Some("ses_deleted"), &json!({})), None);
 }
 
