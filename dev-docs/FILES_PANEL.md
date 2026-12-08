@@ -10,14 +10,16 @@ selected Files mode and reapplies it after restart
 (`packages/rune-app/src/workspace/mod.rs`,
 `packages/rune-app/src/workspace/state/panel_state.rs`).
 
-Explicit commits use the host Git hooks and signing configuration within
+Ordinary commits use the host Git hooks and signing configuration within
 bounded Git operations (`packages/server-rs/src/git/user_command.rs`,
-`packages/server-rs/src/git/mod.rs`). A failed commit leaves its draft
-intact and triggers a Changes refresh. Rune reports the failure only if
+`packages/server-rs/src/git/mod.rs`). A failed ordinary commit leaves the
+staged changes available for retry. A failed commit or Replace keeps the
+draft and triggers a Changes refresh. Rune reports the failure only if
 the original checkout and tree epoch are still current
 (`packages/rune-app/src/git/settle.rs`).
 
-The checkout picker stays usable during a commit. Switching checkouts
+The checkout picker stays usable during a commit. Opening it revalidates the
+checkout list while keeping the current choices available. Switching checkouts
 stashes the typed commit draft with the previous checkout and loads the
 destination's draft or an empty field (`packages/rune-app/src/git/mod.rs`,
 `packages/rune-app/src/git/view/worktrees.rs`).
@@ -26,6 +28,16 @@ subfolder. A subfolder commit checks one index tree against HEAD, including
 submodule changes, then publishes that exact tree with an expected-old ref
 update. Changes after the snapshot stay out of the commit
 (`packages/server-rs/src/git/scoped_commit.rs`).
+
+**Replace** requires a checked-out branch and sends its displayed ref and
+commit hash to `git-commit-amend/:head`. It skips commit hooks, builds from the
+captured index tree and the original commit's raw parents, and updates the
+displayed branch ref using the expected old hash. The server refuses shallow
+boundary commits and unsupported headers such as merge tags or signatures.
+A HEAD conflict refreshes the checkout and keeps the draft and Replace mode
+active, even with no staged changes
+(`packages/server-rs/src/git/scoped_commit.rs`,
+`packages/rune-app/src/git/actions.rs`, `packages/rune-app/src/git/settle.rs`).
 
 ## Large inventories
 
@@ -53,6 +65,9 @@ more, then a preceding row or the section header. With no bound conversation,
 focus goes directly to that section's header
 (`packages/rune-app/src/git/binding.rs`, `packages/rune-app/src/git/changes.rs`,
 `packages/rune-app/src/git/view/changes_panel.rs`).
+
+Changes previews show a symbolic link's target as text regardless of filename
+extension (`packages/server-rs/src/git/status_read.rs`).
 
 ## Folders without a repository
 
@@ -174,6 +189,12 @@ that path
   and workspace/checkout removal retires its watches. `workspace.filesChanged`
   names the workspace and changed listing scope
   (`packages/server-rs/src/files/watch.rs`).
+- Git mutations capture the opened folder at admission and invalidate its
+  live occurrences even if the initiating tab closes during the write. They
+  also invalidate other occurrences with a cached projection of the same
+  checkout, using each occurrence's browsed directory
+  (`packages/server-rs/src/git/mod.rs`,
+  `packages/server-rs/src/worktrees/inventory/cache.rs`).
 - `/api/workspaces/:id/files/preview` works in the exact opened folder without
   Git or a worktree inventory. It reads up to 5 MiB as base64 and returns
   the quoted SHA-256 version as `version` and `ETag`. `PUT
@@ -226,7 +247,8 @@ that path
 - Changes paths are relative to the browsed folder, including subfolders.
   Commits paths are relative to the checkout root. Git paths retain literal
   backslashes on Unix. Stage and unstage use `/literal` routes for paths with
-  edge whitespace or backslashes (`crates/codenomad-client/src/git.rs`).
+  edge whitespace or backslashes to preserve those characters
+  (`crates/codenomad-client/src/git.rs`).
 
 ## Agent conventions
 

@@ -159,6 +159,12 @@ deletes retain per-session order; stream generation fences ownership checks
 
 ### Family transactions
 
+The server validates the requested session's ancestry and traverses the
+resulting root's descendants. Evacuation applies the same check to sessions
+on the removed checkout. Unrelated orphans stay outside the transaction
+(`packages/server-rs/src/worktrees/linked/placement.rs`,
+`packages/server-rs/src/worktrees/linked/remove.rs`).
+
 An ordinary family move enters deletion permits for the destination and
 every source checkout, then blocks conflicting requests for each family
 member. With those guards held, it checks inactivity and rereads the family
