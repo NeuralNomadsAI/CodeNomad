@@ -686,6 +686,7 @@ for (const count of counts) {
   try {
     await withCodenomadRs({
       cli, plugins: "session-pruning,missions", missionsRead: true, httpConnections,
+      routeTrace: process.env.CNRS_SCALE_RELAY_TRACE === "1",
       prepare: async () => ({ update: "disable", snapshots: false }),
       respond(request, _kind, response) {
         const lifetime = new AbortController()
@@ -707,6 +708,10 @@ for (const count of counts) {
       try { await runCase(fixture, report, metrics, attempts) }
       finally {
         if (report.failures.length) report.serverOutput = fixture.serverOutput().slice(-8000)
+        if (process.env.CNRS_SCALE_RELAY_TRACE === "1") {
+          report.relayTrace = fixture.serverStdout().split(/\r?\n/).filter(line =>
+            /route-trace (lane-|event |root-proof|registered-catalogue)/.test(line))
+        }
       }
     })
   } catch (error) {
