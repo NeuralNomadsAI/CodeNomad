@@ -422,6 +422,7 @@ pub(super) fn build_upstream_request(
     target: reqwest::Url,
     directory_header: Option<&str>,
     input: Option<&Value>,
+    project_instructions: bool,
 ) -> (String, reqwest::RequestBuilder) {
     let method_str = head.method.to_string();
     let mut upstream = app.native.client.request(head.method, target).basic_auth("opencode", Some(&endpoint.password));
@@ -431,6 +432,11 @@ pub(super) fn build_upstream_request(
     // whenever a JSON body is forwarded.
     for (name, value) in &head.headers {
         let lower = name.as_str();
+        // The opt-in can change in flight; request a complete, decodable list for projection.
+        if project_instructions && matches!(lower, "range" | "if-none-match" | "if-modified-since" | "accept-encoding")
+        {
+            continue;
+        }
         let blocked = matches!(
             lower,
             "authorization"

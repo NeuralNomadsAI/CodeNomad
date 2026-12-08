@@ -223,7 +223,7 @@ pub(super) async fn dispatch_upstream(ctx: DispatchContext) -> Result<Response, 
                 },
             };
             if project_instructions
-                && response.status() == Status::OK
+                && response.status().is_success()
                 && !crate::previews::backend::explicitly_enabled(&app)
             {
                 let listing = tokio::select! {

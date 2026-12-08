@@ -79,7 +79,11 @@ pub async fn settings(
     server_device(channel.as_deref(), &headers)?;
     let needs_opt_in = memory_opt_in.is_some();
     if method != Method::PUT {
-        let result = service::enabled_for_ui(&app, needs_opt_in, &principal.0).await.map(|e| json!({"enabled": e}));
+        let task_cancel = principal.0.clone();
+        let result = tokio::spawn(async move { service::enabled_for_ui(&app, needs_opt_in, &task_cancel).await })
+            .await
+            .unwrap_or_else(|_| Err(fail(Code::Unreadable, "Memory preference is unavailable")))
+            .map(|e| json!({"enabled": e}));
         return Ok(finish(remote, result, &principal));
     }
     let parsed = body(&headers, &bytes, 1024 * 1024)?;

@@ -93,16 +93,29 @@ async fn fake_native(State(state): State<Arc<NativeState>>, req: Request) -> Res
         }))
         .into_response(),
         (Method::GET, "/api/experimental/session/ses_owned/instructions/entries") => {
-            let voice = if req.uri().query().is_some_and(|query| query.contains("fixture-large=1")) {
-                "x".repeat(8 * 1024 * 1024)
+            let query = req.uri().query().unwrap_or_default();
+            let voice =
+                if query.contains("fixture-large=1") { "x".repeat(8 * 1024 * 1024) } else { "fixture voice".into() };
+            let status = if query.contains("fixture-partial=1") {
+                for name in [header::RANGE, header::IF_NONE_MATCH, header::IF_MODIFIED_SINCE] {
+                    assert!(!req.headers().contains_key(name));
+                }
+                assert_ne!(
+                    req.headers().get(header::ACCEPT_ENCODING).and_then(|v| v.to_str().ok()),
+                    Some("fixture-codec")
+                );
+                Status::PARTIAL_CONTENT
             } else {
-                "fixture voice".into()
+                Status::OK
             };
-            Json(json!({"data":[
-                {"key":"codenomad.memory","value":"fixture memory"},
-                {"key":"codenomad.voice-mode","value":voice}
-            ]}))
-            .into_response()
+            (
+                status,
+                Json(json!({"data":[
+                    {"key":"codenomad.memory","value":"fixture memory"},
+                    {"key":"codenomad.voice-mode","value":voice}
+                ]})),
+            )
+                .into_response()
         }
         (Method::PUT | Method::DELETE, p)
             if p.starts_with("/api/experimental/session/ses_owned/instructions/entries/") =>
@@ -495,6 +508,19 @@ async fn paired_browser_and_server_device_admit_session_controls_and_reject_out_
                 assert!(calls.contains(&format!("{method} {entries}/codenomad.voice-mode")));
             }
             let large_url = format!("{instructions_url}?fixture-large=1");
+            let partial = request(Method::GET, format!("{instructions_url}?fixture-partial=1"))
+                .header(header::RANGE, "bytes=0-256")
+                .header(header::IF_NONE_MATCH, "\"fixture\"")
+                .header(header::IF_MODIFIED_SINCE, "Tue, 01 Dec 2026 12:00:00 GMT")
+                .header(header::ACCEPT_ENCODING, "fixture-codec")
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(partial.status(), Status::OK);
+            assert_eq!(
+                partial.json::<Value>().await.unwrap(),
+                json!({"data":[{"key":"codenomad.voice-mode","value":"fixture voice"}]})
+            );
             let redacted = send(Method::GET, large_url.clone(), None).await.unwrap();
             assert_eq!(redacted.status(), Status::OK);
             let redacted = redacted.json::<Value>().await.unwrap();
@@ -506,7 +532,22 @@ async fn paired_browser_and_server_device_admit_session_controls_and_reject_out_
             );
             let large = send(Method::GET, large_url, None).await.unwrap();
             assert_eq!(large.status(), Status::OK);
-            assert!(large.bytes().await.unwrap().len() > 8 * 1024 * 1024);
+            let large = large.json::<Value>().await.unwrap();
+            let rows = large["data"].as_array().unwrap();
+            assert_eq!(rows[0], json!({"key":"codenomad.memory","value":"fixture memory"}));
+            assert_eq!(rows[1]["value"].as_str().unwrap().len(), 8 * 1024 * 1024);
+            assert!(
+                app.settings.patch(settings::Kind::Config, "ui", &json!({"settings":{"multiBackend":false}})).is_ok()
+            );
+        } else {
+            assert!(!crate::previews::backend::explicitly_enabled(&app));
+            for method in [Method::PUT, Method::DELETE] {
+                let body = (method == Method::PUT).then(|| json!({"value":"fixture memory"}));
+                let response =
+                    send(method.clone(), format!("{instructions_url}/codenomad.memory"), body).await.unwrap();
+                assert_eq!(response.status(), Status::NO_CONTENT);
+                assert!(native_state.calls.lock().unwrap().contains(&format!("{method} {entries}/codenomad.memory")));
+            }
         }
         for route in ["git-stage/literal", "git-unstage/literal", "git-discard/confirmed"] {
             let response = send(
@@ -974,17 +1015,21 @@ async fn remote_memory_requires_multi_backend_for_browsers_and_preserves_local_a
     );
 
     // 3. Server-device on direct HTTPS retains authenticated memory transport; ingress stays 404.
-    let direct_server_setting = |method| {
+    let direct_server_request = |method, path: &str| {
         client
-            .request(method, format!("{direct_base}/api/memory/settings"))
+            .request(method, format!("{direct_base}{path}"))
             .header(header::HOST, direct_host)
             .header(header::COOKIE, &direct_server)
             .header("x-codenomad-server-request", "1")
     };
     for method in [Method::GET, Method::HEAD] {
-        assert_eq!(direct_server_setting(method).send().await.unwrap().status(), Status::OK);
+        assert_eq!(direct_server_request(method, "/api/memory/settings").send().await.unwrap().status(), Status::OK);
     }
-    let updated = direct_server_setting(Method::PUT).json(&json!({"enabled": true})).send().await.unwrap();
+    let updated = direct_server_request(Method::PUT, "/api/memory/settings")
+        .json(&json!({"enabled": true}))
+        .send()
+        .await
+        .unwrap();
     assert_eq!(updated.status(), Status::OK);
     assert_eq!(updated.json::<Value>().await.unwrap(), json!({"enabled": true}));
 
@@ -1000,6 +1045,20 @@ async fn remote_memory_requires_multi_backend_for_browsers_and_preserves_local_a
     let config = std::fs::read_to_string(&direct_config).unwrap();
     std::fs::write(&direct_config, format!("{config}\nui:\n  settings:\n    multiBackend: false\n")).unwrap();
     let server_owner = "/api/storage/config/server";
+    let server_config = direct_server_request(Method::GET, server_owner).send().await.unwrap();
+    assert_eq!(server_config.status(), Status::OK);
+    assert_eq!(server_config.json::<Value>().await.unwrap()["memoryEnabled"], true);
+    let updated =
+        direct_server_request(Method::PATCH, server_owner).json(&json!({"memoryEnabled":false})).send().await.unwrap();
+    assert_eq!(updated.status(), Status::OK);
+    assert_eq!(updated.json::<Value>().await.unwrap()["memoryEnabled"], false);
+    let host_only = direct_server_request(Method::PATCH, "/api/storage/config/ui")
+        .json(&json!({"settings":{"multiBackend":true}}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(host_only.status(), Status::FORBIDDEN);
+    assert!(!crate::previews::backend::explicitly_enabled(&direct_app));
     for path in [server_owner, "/api/storage/config/server?authoritative=1"] {
         let response = direct_browser_request(Method::GET, path).send().await.unwrap();
         assert_eq!(response.status(), Status::OK);
