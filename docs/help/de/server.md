@@ -31,6 +31,8 @@ Standardmäßig liefert `codenomad-rs` das WebAssembly-UI-Bundle aus `public/` n
 
 `codenomad-rs` läuft im Vordergrund. Terminal-Schließen oder Ctrl+C stoppt dieses Backend und dessen Fernsteuerungsverbindung. Für unbeaufsichtigte Verfügbarkeit führen Sie denselben Befehl über Ihre OS-Prozess-/Dienstverwaltung mit expliziter Konfiguration, Arbeitsverzeichnis, Umgebung und Neustartrichtlinie aus. Schreiben Sie keine Geheimnisse in Dienstlogs oder öffentliche Unit-Dateien.
 
+Pro Konfigurationsordner kann nur ein `codenomad-rs serve`-Prozess laufen; ein weiterer Start auf demselben Ordner bricht mit einer Fehlermeldung ab, die den laufenden Prozess nennt.
+
 Beim Schließen des Browsers läuft der eigenständige Server weiter. Beim Schließen eines Projekt-Tabs wird er sofort getrennt, und CodeNomad versucht im Hintergrund, seinen Arbeitsbereichseintrag auf dem Server zu löschen. **Vorherigen Zustand wiederherstellen** öffnet Tabs anhand des gespeicherten Clientzustands. Beim Verlassen einer Browserseite kann Rune diesen Zustand speichern und im Hintergrund die Löschung alter Arbeitsbereichseinträge anfordern. OpenCode-Sitzungen laufen auch weiter, wenn das CodeNomad-Backend beendet wird. Backendabhängige Funktionen sind erst wieder verfügbar, wenn CodeNomad zurückkehrt; zur unabhängigen nativen Planung siehe [Missionen](missions.md).
 
 ## Adressen und Ports {#addresses}

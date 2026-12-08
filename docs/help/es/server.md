@@ -31,6 +31,8 @@ De forma predeterminada, `codenomad-rs` sirve el paquete de interfaz WebAssembly
 
 `codenomad-rs` se ejecuta en primer plano. Cerrar la terminal o enviar Ctrl+C detiene ese backend y su conexión de Control remoto. Para disponibilidad desatendida, ejecuta el mismo comando bajo el gestor de procesos/servicios del sistema operativo con configuración, directorio de trabajo, entorno y política de reinicio explícitos. No pongas secretos en registros de servicio ni en un archivo público de unidad.
 
+Solo puede ejecutarse un proceso `codenomad-rs serve` por carpeta de configuración; iniciar otro en la misma carpeta termina con un error que indica el proceso en ejecución.
+
 Al cerrar el navegador, el backend independiente sigue en ejecución. Al cerrar una pestaña de proyecto, se desvincula de inmediato y CodeNomad intenta eliminar en segundo plano su registro de espacio de trabajo en el servidor. **Restaurar el estado anterior** vuelve a abrir las pestañas a partir del estado guardado en el cliente. Al salir de la página del navegador, Rune puede guardar ese estado y enviar en segundo plano solicitudes para eliminar registros antiguos. Las sesiones de OpenCode continúan aunque se apague el backend de CodeNomad. Las funciones que dependen del backend no están disponibles hasta que vuelva CodeNomad; consulta [Misiones](missions.md) para conocer el ciclo de vida independiente de la programación nativa.
 
 ## Direcciones y puertos {#addresses}

@@ -2,6 +2,7 @@
 //! hosts read on stdout and the commands they write on stdin.
 pub mod addresses;
 pub mod cli;
+pub mod lock;
 pub mod log_file;
 pub mod native_parent;
 pub mod ui;

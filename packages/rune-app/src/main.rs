@@ -615,8 +615,8 @@ fn on_fast_exit() {
     platform::window_placement::save();
     #[cfg(not(mobile))]
     platform::window_restore::finish();
-    platform::data_profiles::finish_relaunch();
     platform::finish();
+    platform::data_profiles::finish_relaunch();
     platform::updater::finish_pending_install();
     #[cfg(not(mobile))]
     platform::data_profiles::presence::finish();
@@ -680,9 +680,9 @@ fn run_app() {
     );
     #[cfg(not(any(target_arch = "wasm32", mobile)))]
     platform::window_restore::finish();
+    platform::finish();
     #[cfg(not(target_arch = "wasm32"))]
     platform::data_profiles::finish_relaunch();
-    platform::finish();
 }
 
 #[cfg(test)]

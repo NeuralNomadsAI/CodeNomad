@@ -85,8 +85,20 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         bench::positional(&args)?
     };
     let serve = launch.serve;
+    let allowed_origins = config::allowed_origins()?;
+    let profile_lock = if serve {
+        match host::lock::ProfileLock::acquire(&launch.data) {
+            Ok(lock) => Some(lock),
+            Err(err) => {
+                eprintln!("error: {err}");
+                std::process::exit(1);
+            }
+        }
+    } else {
+        None
+    };
     host::log_file::init(&launch);
-    let complete = match run(launch).await {
+    let complete = match run(launch, allowed_origins, profile_lock.as_ref()).await {
         Ok(complete) => complete,
         Err(err) => {
             host::log_file::error("app", &format!("CLI server crashed err={err}"));
@@ -94,6 +106,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     };
     if serve {
+        if complete {
+            drop(profile_lock);
+        }
         host::finish(complete);
     }
     host::log_file::info("app", "Shutdown complete");
@@ -101,8 +116,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 /// Serves until a stop request; true when every listener and task stopped cleanly.
-async fn run(launch: host::Launch) -> Result<bool, Box<dyn std::error::Error>> {
-    let allowed_origins = config::allowed_origins()?;
+async fn run(
+    launch: host::Launch,
+    allowed_origins: Vec<String>,
+    profile_lock: Option<&host::lock::ProfileLock>,
+) -> Result<bool, Box<dyn std::error::Error>> {
     if launch.serve {
         config::set_serve();
     }
@@ -127,6 +145,10 @@ async fn run(launch: host::Launch) -> Result<bool, Box<dyn std::error::Error>> {
     }
     let listener = launch.http.listen().await?;
     let port = listener.local_addr()?.port();
+    let local_url = format!("http://127.0.0.1:{port}");
+    if let Some(lock) = profile_lock {
+        lock.set_local_url(&local_url);
+    }
     let (identity, data) = (launch.identity.as_deref(), launch.data);
     fs::create_dir_all(&data)?;
     data_owner::protect(&data)?;
@@ -296,7 +318,6 @@ async fn run(launch: host::Launch) -> Result<bool, Box<dyn std::error::Error>> {
     tokio::spawn(auth::Auth::sweep(state.clone()));
     tokio::spawn(events::bridge(state.clone(), shutdown.clone()));
     tokio::spawn(meta::releases::run(state.clone(), shutdown.clone()));
-    let local_url = format!("http://127.0.0.1:{port}");
     if launch.serve {
         // The remote listener is HTTPS when enabled, else the (then visible) HTTP one.
         host::announce(&local_url, Some(remote_url.unwrap_or(format!("http://localhost:{port}"))).as_deref());

@@ -899,8 +899,8 @@ pub(crate) fn relaunch(expected: &str) -> bool {
 }
 
 pub(crate) fn finish_relaunch() {
-    // The old backend can stay alive for attached Rune windows in its own scope.
-    // Start the newly selected scope after saving this window and before waiting for that backend.
+    // Start the newly selected scope after stopping this process's backend so the
+    // replacement server does not collide with the exiting one on the same configuration folder.
     if let Some(plan) = RELAUNCH.lock().ok().and_then(|mut pending| pending.take())
         && let Ok(profile) = active()
         && profile

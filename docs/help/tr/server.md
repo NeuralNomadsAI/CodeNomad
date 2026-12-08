@@ -31,6 +31,8 @@ Varsayılan olarak `codenomad-rs`, WebAssembly arayüz paketini ikili dosyanın 
 
 `codenomad-rs` ön planda çalışır. Terminalin kapatılması veya Ctrl+C gönderilmesi bu arka ucu ve Uzaktan Kontrol bağlantısını durdurur. Gözetimsiz kullanılabilirlik için aynı komutu işletim sistemi işlem/hizmet yöneticiniz altında açık yapılandırma, çalışma dizini, ortam ve yeniden başlatma politikasıyla çalıştırın. Hizmet günlüklerine veya ortak birim dosyasına sır koymayın.
 
+Her yapılandırma klasörü için yalnızca bir `codenomad-rs serve` işlemi çalışabilir; aynı klasörde ikincisini başlatmak, çalışan işlemi belirten bir hatayla sonlanır.
+
 Tarayıcı kapatıldığında bağımsız arka uç çalışmayı sürdürür. Proje sekmesi kapatıldığında bağlantısı hemen kesilir ve CodeNomad sunucudaki çalışma alanı kaydını arka planda silmeye çalışır. **Önceki durumu geri yükle**, istemcide kaydedilen durumdan sekmeleri yeniden açar. Tarayıcı sayfasından ayrılırken Rune bu durumu kaydedebilir ve eski çalışma alanı kayıtlarını silmek için arka planda istek gönderebilir. CodeNomad arka ucu kapansa bile OpenCode oturumları devam eder. CodeNomad yeniden çalışana kadar arka uca bağlı özellikler kullanılamaz; yerel zamanlamanın ayrı yaşam döngüsü için [Görevler](missions.md) sayfasına bakın.
 
 ## Adresler ve bağlantı noktaları {#addresses}

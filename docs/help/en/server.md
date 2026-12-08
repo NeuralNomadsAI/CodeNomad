@@ -31,6 +31,8 @@ By default, `codenomad-rs` serves the WebAssembly UI bundle from `public/` besid
 
 `codenomad-rs` runs in the foreground. Closing the terminal or sending Ctrl+C stops that backend and its Remote Control connection. For unattended availability, run the same command under your OS process/service manager with explicit configuration, working directory, environment and restart policy. Do not put secrets in service logs or a public unit file.
 
+Only one `codenomad-rs serve` process can run per configuration folder; starting another on the same folder exits with an error naming the running process.
+
 Closing a browser leaves a standalone backend running. Closing a project tab detaches it immediately and CodeNomad tries to delete its backend workspace record in the background. **Restore previous state** reopens tabs from saved client state. When you leave a browser page, Rune can save that state and send background requests to delete old workspace records. OpenCode sessions continue even if the CodeNomad backend shuts down. Backend-dependent features are unavailable until CodeNomad returns; see [Missions](missions.md) for the separate native scheduling lifetime.
 
 ## Addresses and ports {#addresses}

@@ -6,6 +6,8 @@ mod opencode_fixture;
 mod remote_control_cli;
 #[path = "serve/settings_layout.rs"]
 mod settings_layout;
+#[path = "serve/single_server.rs"]
+mod single_server;
 
 use std::{
     fs,

@@ -31,6 +31,8 @@ Par défaut, `codenomad-rs` sert le paquet d’interface WebAssembly depuis `pub
 
 `codenomad-rs` s’exécute au premier plan. Fermer le terminal ou envoyer Ctrl+C arrête ce backend et sa connexion de Contrôle à distance. Pour une disponibilité sans surveillance, exécutez la même commande sous le gestionnaire de processus/services de votre système, avec une configuration, un répertoire de travail, un environnement et une politique de redémarrage explicites. Ne mettez pas de secrets dans les journaux du service ou un fichier d’unité public.
 
+Un seul processus `codenomad-rs serve` peut s’exécuter par dossier de configuration ; un second lancement sur le même dossier s’arrête avec une erreur indiquant le processus en cours.
+
 Fermer le navigateur laisse le serveur autonome en fonctionnement. Fermer un onglet de projet le détache aussitôt et CodeNomad tente de supprimer en arrière-plan son enregistrement d’espace de travail sur le serveur. **Restaurer l’état précédent** rouvre les onglets à partir de l’état enregistré côté client. Quand vous quittez la page du navigateur, Rune peut enregistrer cet état et demander en arrière-plan la suppression des anciens enregistrements. Les sessions OpenCode continuent même si le serveur CodeNomad s’arrête. Les fonctions qui dépendent du serveur restent indisponibles jusqu’à son retour ; voir [Missions](missions.md) pour le cycle de vie indépendant de la planification native.
 
 ## Adresses et ports {#addresses}
