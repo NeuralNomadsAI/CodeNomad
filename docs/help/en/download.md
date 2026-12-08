@@ -63,8 +63,4 @@ Download only from this page or the [official releases](https://github.com/Neura
 - **Android**: install the signed APK and pair with your host; see [Android app](mobile.md#android-app).
 - **Backend host**: install Git and a compatible OpenCode CLI as listed in the [requirements](install.md#requirements). Desktop users can [select OpenCode on first launch](install.md#first-launch).
 
-## Support development {#support-development}
-
-The [Support CodeNomad](sponsor.md) page explains why sponsorship matters and how it is handled.
-
 {{funding}}
