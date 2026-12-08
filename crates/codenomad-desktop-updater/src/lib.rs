@@ -17,6 +17,7 @@ mod stage_cleanup;
 mod tests;
 
 use std::{
+    ffi::OsString,
     fmt,
     path::{Path, PathBuf},
     sync::atomic::{AtomicBool, Ordering},
@@ -224,6 +225,11 @@ pub struct InstallLaunchOptions {
     pub relaunch_after_install: bool,
     /// Optional installer log file path (`--log`).
     pub log_path: Option<PathBuf>,
+    /// Environment variables to preserve on the relaunched application (e.g. `CLI_CONFIG`,
+    /// `CODENOMAD_PROFILE`, `CODENOMAD_UPDATE_CHANNEL`).
+    pub relaunch_env: Vec<(OsString, OsString)>,
+    /// Environment variables to remove before relaunching (e.g. transient restore/automation handoffs).
+    pub relaunch_env_remove: Vec<OsString>,
 }
 
 impl InstallLaunchOptions {
@@ -233,6 +239,8 @@ impl InstallLaunchOptions {
             install_root: None,
             relaunch_after_install: true,
             log_path: None,
+            relaunch_env: Vec::new(),
+            relaunch_env_remove: Vec::new(),
         }
     }
 }

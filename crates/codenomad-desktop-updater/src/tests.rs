@@ -734,6 +734,93 @@ fn installer_args_match_setup_contract_and_reject_unsafe_paths() {
 }
 
 #[test]
+fn relaunch_env_propagates_to_macos_open_args_windows_command_and_rejects_bad_keys() {
+    use std::{ffi::OsString, path::Path};
+
+    let env = vec![
+        (
+            OsString::from("CLI_CONFIG"),
+            OsString::from("/opt/custom/config.yaml"),
+        ),
+        (OsString::from("CODENOMAD_PROFILE"), OsString::from("work")),
+    ];
+    let remove = vec![
+        OsString::from("RUNE_RESTORE_PROFILE"),
+        OsString::from("RUNE_AUTOMATION_PROFILE"),
+    ];
+
+    let open_args =
+        super::stage::build_macos_open_args(Path::new("/Applications/CodeNomad.app"), &env);
+    assert_eq!(
+        open_args,
+        vec![
+            OsString::from("-n"),
+            OsString::from("--env"),
+            OsString::from("CLI_CONFIG=/opt/custom/config.yaml"),
+            OsString::from("--env"),
+            OsString::from("CODENOMAD_PROFILE=work"),
+            OsString::from("/Applications/CodeNomad.app"),
+        ]
+    );
+
+    #[cfg(target_os = "windows")]
+    {
+        let cmd = super::stage::build_windows_installer_command(
+            Path::new(r"C:\Temp\stage\setup.exe"),
+            Path::new(r"C:\Temp\stage"),
+            &[OsString::from("--silent"), OsString::from("--launch")],
+            &env,
+            &remove,
+        );
+        let envs: BTreeMap<_, _> = cmd
+            .get_envs()
+            .map(|(k, v)| {
+                (
+                    k.to_string_lossy().into_owned(),
+                    v.map(|s| s.to_os_string()),
+                )
+            })
+            .collect();
+        assert_eq!(
+            envs.get("CLI_CONFIG"),
+            Some(&Some(OsString::from("/opt/custom/config.yaml")))
+        );
+        assert_eq!(
+            envs.get("CODENOMAD_PROFILE"),
+            Some(&Some(OsString::from("work")))
+        );
+        assert_eq!(envs.get("RUNE_RESTORE_PROFILE"), Some(&None));
+        assert_eq!(envs.get("RUNE_AUTOMATION_PROFILE"), Some(&None));
+        assert_eq!(envs.get("__COMPAT_LAYER"), Some(&None));
+    }
+
+    let missing = super::UpdateStageOutcome {
+        info: super::UpdateInfo {
+            version: "2.0.0".into(),
+            target: "windows-x86_64-rune".into(),
+            url: "https://example.com/setup.exe".into(),
+            signature: String::new(),
+            sha256: None,
+            notes: None,
+            pub_date: None,
+        },
+        stage_directory: std::env::temp_dir(),
+        artifact_path: std::env::temp_dir().join("does-not-exist-codenomad-setup.exe"),
+        sha256: "0".repeat(64),
+        byte_len: 0,
+        trusted_comment: String::new(),
+    };
+    let mut bad_opts = InstallLaunchOptions::silent_update("1.2.0");
+    bad_opts
+        .relaunch_env
+        .push((OsString::from("BAD=KEY"), OsString::from("1")));
+    assert!(matches!(
+        super::prepare_install(&missing, &bad_opts),
+        Err(UpdateError::InvalidInstallOption { .. })
+    ));
+}
+
+#[test]
 fn tauri_manifest_and_targets_are_rejected_by_rune_updater() {
     run_async(async {
         let key = TestKeypair::generate(*b"TAURIKEY");
