@@ -12,6 +12,7 @@ import { activePlugins } from "./fixtures/native-plugin-presence.mjs"
 import { jsonResponse, pluginSourcePost, workspaceApi } from "./fixtures/native-product-http.mjs"
 import { spawnFixtureChild, stopFixtureChild } from "./native-fixture-guards.mjs"
 import { fixtureFetch, resolveLocalExecutable } from "./native-fixture-http.mjs"
+import { fixturePath } from "./native-fixture-location.mjs"
 
 const script = fileURLToPath(new URL("./fixtures/fake-integration/python-host.py", import.meta.url))
 const pythonPath = process.env.CODENOMAD_FIXTURE_PYTHON ?? (process.platform === "win32" ? "" : "/usr/bin/python3")
@@ -52,10 +53,7 @@ async function runPython(fixture, action, service) {
     for (const access of report.accesses) {
       if (access.kind === "connect") assert.equal(access.address, `127.0.0.1:${daemonPort}`)
       else if (access.kind === "resolve") assert.equal(access.address, "127.0.0.1")
-      else {
-        const relative = path.relative(root, access.path)
-        assert(!path.isAbsolute(relative) && relative.split(path.sep)[0] !== "..", `Python ${access.kind} escapes the fixture`)
-      }
+      else fixturePath(root, access.path)
     }
     assert(report.accesses.some(access => access.kind === "list" && path.resolve(access.path) === path.join(env.XDG_STATE_HOME, "opencode")))
     assert.equal(report.candidates[0], path.join(env.XDG_CONFIG_HOME, "opencode"))

@@ -1,18 +1,23 @@
 """Drives the reference discovery client the way a headless native host does, inside a fixture.
 
 Run with `python -I -B` from the private fixture root. Reads the action, RPC input, config directory and attested
-daemon port on stdin. The audit hook limits connections and writes before they happen and reports allowed accesses
+daemon port on stdin. The audit hook limits connections and file accesses before they happen and reports allowed accesses
 with the discovery results.
 The token arrives on stdin and is never printed.
 """
 
+# Load the reference client's standard-library dependencies before fencing its file reads.
+import encodings.idna
+import hashlib
+import importlib.util
 import json
 import os
 import sys
+import urllib.request
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-VENDOR = os.path.join(HERE, "vendor")
-sys.path.insert(0, VENDOR)
+source = os.path.join(os.path.dirname(os.path.realpath(__file__)), "vendor", "opencode_service.py")
+spec = importlib.util.spec_from_file_location("opencode_service", source)
+import_files = {os.path.normcase(file) for file in (spec.origin, spec.cached)}
 
 accesses = []
 # Audit events whose string arguments are paths. Metadata reads (os.stat, os.path.exists) raise no audit event:
@@ -27,20 +32,16 @@ FORBIDDEN_PREFIXES = ("subprocess.", "os.system", "os.exec", "os.posix_spawn", "
                       "_winapi.CreateProcess", "ctypes.", "socket.bind", "socket.sendto", "socket.sendmsg", "shutil.", "winreg.")
 
 
-def strings(args):
-    return [os.fsdecode(arg) for arg in args if isinstance(arg, (str, bytes))]
-
-
-def audit_write(event, args):
-    for arg in args[:2 if event in TWO_PATH_EVENTS else 1]:
-        # The open audit event omits dir_fd, so only absolute write paths can be checked.
-        if not isinstance(arg, (str, bytes)) or not os.path.isabs(arg):
-            raise RuntimeError(f"Fixture refused write without an absolute path: {event}")
-        path = os.fsdecode(arg)
-        resolved = os.path.normcase(os.path.realpath(path))
-        if resolved != root and not resolved.startswith(root + os.sep):
-            raise RuntimeError(f"Fixture refused write outside its private root: {event}")
-        accesses.append({"kind": "write", "event": event, "path": path})
+def audit_path(event, kind, arg):
+    # The open audit event omits dir_fd, so only absolute paths can be checked.
+    if not isinstance(arg, (str, bytes)) or not os.path.isabs(arg):
+        raise RuntimeError(f"Fixture refused {kind} without an absolute path: {event}")
+    path = os.path.realpath(os.fsdecode(arg))
+    resolved = os.path.normcase(path)
+    if resolved == root or resolved.startswith(root + os.sep):
+        accesses.append({"kind": kind, "event": event, "path": path})
+    elif kind != "open" or resolved not in import_files:
+        raise RuntimeError(f"Fixture refused {kind} outside its private root: {event}")
 
 
 def audit(event, args):
@@ -50,13 +51,10 @@ def audit(event, args):
         # open() passes its mode; os.open passes None and its flags.
         writing = event == "open" and (any(flag in str(args[1]) for flag in "wax+") if args[1] is not None
                                         else bool(args[2] & (os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_APPEND | os.O_TRUNC)))
-        if writing:
-            audit_write(event, args)
-        else:
-            for path in strings(args[:1]):
-                accesses.append({"kind": PATH_EVENTS[event], "event": event, "path": path})
+        audit_path(event, "write" if writing else PATH_EVENTS[event], args[0])
     elif event in WRITE_EVENTS:
-        audit_write(event, args)
+        for arg in args[:2 if event in TWO_PATH_EVENTS else 1]:
+            audit_path(event, "write", arg)
     if event == "socket.connect":
         address = args[1]
         if address != daemon_address:
@@ -73,18 +71,8 @@ request = json.load(sys.stdin)
 root = os.path.normcase(os.path.realpath(os.getcwd()))
 daemon_address = ("127.0.0.1", request["daemon_port"])
 sys.addaudithook(audit)
-import opencode_service  # noqa: E402  imported under the hook, so its own reads are recorded too
-
-prefixes = tuple(os.path.normcase(os.path.realpath(prefix)) for prefix in {sys.base_prefix, sys.prefix, sys.exec_prefix, HERE})
-
-
-# Reads of the Python installation and of this script folder are expected; writes are reported wherever they land.
-def outside_python(access):
-    if access["kind"] not in ("open", "list"):
-        return True
-    path = os.path.normcase(os.path.realpath(access["path"]))
-    return not any(path == prefix or path.startswith(prefix + os.sep) for prefix in prefixes)
-
+opencode_service = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(opencode_service)
 
 services = [service.url for service in opencode_service.discover()]
 if request["action"] == "advertise":
@@ -96,5 +84,5 @@ print(json.dumps({
     "services": services,
     "results": results,
     "candidates": opencode_service.location_candidates(request["config_dir"]),
-    "accesses": [access for access in accesses if outside_python(access)],
+    "accesses": accesses,
 }))

@@ -72,7 +72,10 @@ export async function scanIntegrationLogs({ root }, host) {
     for (const entry of await readdir(directory, { withFileTypes: true })) {
       const file = path.join(directory, entry.name)
       if (entry.isDirectory()) await scan(file)
-      else if (entry.isFile() && entry.name.endsWith(".log")) check(await readFile(file, "utf8"), "fixture log")
+      else if (entry.isFile() && entry.name.endsWith(".log")) {
+        const log = await readFile(file, "utf8")
+        check(log.replace(/^CODENOMAD_FIXTURE_PID=\d+\r?$/gm, ""), "fixture log")
+      }
     }
   }
   await scan(root)

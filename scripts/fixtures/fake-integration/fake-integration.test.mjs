@@ -5,7 +5,7 @@ import { fixtureFetch } from "../../native-fixture-http.mjs"
 import { startFakeNpmRegistry } from "../fake-npm-registry.mjs"
 import { assertIntegrationRpcOutput } from "./contract.mjs"
 import { assertNoSentinels, createFakeIntegrationRpc, createOfferRegistry, FAKE_INTEGRATION_SENTINELS,
-  fakeIntegrationMarker, findSentinels, MAX_BINDINGS, MAX_OFFERS, OFFER_LEASE_MS, startFakeHost } from "./index.mjs"
+  fakeIntegrationMarker, findSentinels, MAX_BINDINGS, MAX_OFFERS, OFFER_LEASE_MS, sharedOfferRegistry, startFakeHost } from "./index.mjs"
 
 async function fakeHost(t, options) {
   const host = await startFakeHost(options)
@@ -203,6 +203,13 @@ test("validates attachment IDs and bounds the bindings", async t => {
   for (let index = 0; index < MAX_BINDINGS; index++) registry.attach(offer.offerID, `ses_${index}`)
   assert.deepEqual(await call("attachHost", { offerID: offer.offerID, sessionID: "ses_extra" }), { outcome: "refused" })
   assert.equal((await call("status")).connection.attachedSessions, MAX_BINDINGS)
+})
+
+test("equivalent markers share a registry and different integrations have separate registries", () => {
+  const marker = fakeIntegrationMarker("shared")
+  const registry = sharedOfferRegistry(marker)
+  assert.equal(sharedOfferRegistry(structuredClone(marker)), registry)
+  assert.notEqual(sharedOfferRegistry(fakeIntegrationMarker("other")), registry)
 })
 
 test("the secret scanner finds each sentinel and the port outside offer IDs", () => {
