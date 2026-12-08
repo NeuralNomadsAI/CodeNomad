@@ -8,6 +8,7 @@ Diğer cihazlar doğrudan veya [Uzaktan Kontrol](remote-control.md) üzerinden H
 | --- | --- |
 | Aynı makine tarayıcısı | Geridöngü bağlamayı koruyun; yazdırılan yerel URL'yi kullanın. |
 | LAN veya VPN | Erişilebilir bir arayüzde HTTPS dinleyin, güvenlik duvarı erişimini sınırlayın ve cihazı eşleştirin. |
+| Ters proxy | Genel adres için güvenilir TLS kullanın ve sunucuya [HTTPS](#upgrading) üzerinden bağlanın. Cihazı genel adreste eşleştirin. |
 | Uzaktan Kontrol | Gelen bağlantı noktası açmadan cihazı tünel üzerinden eşleştirin. |
 | Kayıtlı SSH sunucusu | Bağlantıyı hedefin geri döngü dinleyicisine yönlendirip orada oturum açın. Bkz. [Uzak sunucuyu kaydetme](#saved-servers). |
 
@@ -21,7 +22,7 @@ Bağlama, güvenlik duvarı kuralları, bağlantı noktası yönlendirme, DNS ve
 4. **Uzaktan Kontrol** → **Doğrudan HTTPS eşleştirme** altında **HTTPS adresi** alanında bu adresi ve ardından **HTTPS eşleştirme bağlantısı oluştur** düğmesini seçin. **Başka bir cihaz bağla** altında eşleştirme QR kodunu tarayın veya tek kullanımlık bağlantıyı diğer cihazda açın. Tünel kapalı kalabilir.
 5. Aynı eşleştirilmiş tarayıcıdan yeniden bağlanmak için HTTPS adresini açın. **Erişilebilir adresler** altında **QR göster** taranabilir adresi gösterir; eşleştirme kodu içermez.
 
-Sunucu `localhost` dışını dinlediğinde bölüm kendiliğinden açılır. Doğrudan erişimi tekrar ana makineyle sınırlamak için ayarı kapatıp yeniden başlatın veya sunucuyu geri döngüde dinleyecek şekilde başlatın.
+Sunucu `localhost` dışını dinlediğinde bölüm kendiliğinden açılır. Ağ arabirimlerinde dinlemeyi durdurmak için ayarı kapatıp yeniden başlatın veya sunucuyu geri döngüde dinleyecek şekilde başlatın. Ters proxy de kullanıyorsanız, proxy üzerinden erişimi durdurmak için yönlendirme kuralını kaldırın.
 
 ### Dinleyici bağlama matrisi {#binding-matrix}
 
@@ -56,13 +57,21 @@ Yönetici makine genelinde `CODENOMAD_LOCKED_HOST` ayarlayıp CodeNomad’i yeni
 
 ## İzin verilen kaynaklar {#upgrading}
 
-Sunucunun duyurduğu bir HTTPS adresini kullanıp [doğrudan HTTPS ile eşleştirin](remote-control.md#direct-https). Ters proxy, HTTPS dinleyicisine bağlanmalı ve duyurulan bir adresle eşleşen `Host` ve `Origin` başlıklarını iletmelidir.
+DNS takma adı veya ters proxy için `CODENOMAD_ALLOWED_ORIGINS` değişkenine virgülle ayrılmış tam HTTPS kaynaklarını yazın (şema, ana makine adı ve varsayılan dışında bir bağlantı noktası), örneğin `https://code.example.test,https://vpn.example.test:8443`. Yol, kimlik bilgisi veya joker karakter kullanmayın. Yeniden başlattıktan sonra cihazın kullanacağı kaynağı **HTTPS adresi** alanında seçip [doğrudan HTTPS ile eşleştirin](remote-control.md#direct-https).
+
+Aynı ana bilgisayarda çalışan bir proxy için bu örneği uygulamadan önce sunucuda parola ayarlandığından emin olun. Yeni bir profil kullanıyorsanız önce [ana bilgisayardaki ilk kurulum](security.md#bootstrap) adımlarını tamamlayın.
+
+```sh
+CODENOMAD_ALLOWED_ORIGINS=https://code.example.test codenomad-rs serve --host 127.0.0.1
+```
+
+Proxy’de `code.example.test` için istemcilerin güvendiği bir sertifika kullanın. Proxy’yi sunucunun yazdırdığı HTTPS adresine bağlanacak ve özgün `Host` başlığı ile varsa `Origin` başlığını değiştirmeden iletecek şekilde ayarlayın. Proxy, sunucunun sertifikasına güvenmeli ve sunucunun adını veya IP adresini doğrulamalıdır. Oluşturulan sertifikaya sunucunun adını veya IP adresini eklemek gerekirse `CLI_TLS_SANS` kullanın.
 
 Arayüz ayrı barındırılıyorsa, sunucuyu güncellemeden önce arayüzü dağıtın ve açık sekme ve pencereleri yeniden yükleyin. Arayüzü sunucu sunuyorsa, bunları güncellemeden sonra yeniden yükleyin.
 
-Ana bilgisayara özel işlemler için loopback bağlantısı kullanın: SideCar içeriği (`/sidecars/`) ve WebSocket'ler, Uzaktan Kontrol yönetimi (`/api/remote-control/`), eklenti köprüsü (`/api/opencode-plugin/`), uzak proxy'ler (`/api/remote-proxy/`), parola değişikliği ve belirteçle ilk kurulum. Ana bilgisayardaki **SideCars'ı HTTPS üzerinden aç** ayarı, içeriklerini ve WebSocket'lerini [doğrudan HTTPS ile eşleştirilmiş tarayıcılara](remote-control.md#direct-https) açar. Etkin önizleme içeriği (`/previews/`), geçerli bir yetenek belirteciyle doğrudan LAN erişiminde kullanılabilir.
+Ana bilgisayara özel işlemler için loopback bağlantısı kullanın: SideCar içeriği (`/sidecars/`) ve WebSocket'ler, Uzaktan Kontrol yönetimi (`/api/remote-control/`), eklenti köprüsü (`/api/opencode-plugin/`), uzak proxy'ler (`/api/remote-proxy/`), parola değişikliği ve belirteçle ilk kurulum. Ana bilgisayardaki **SideCars'ı HTTPS üzerinden aç** ayarı, içeriklerini ve WebSocket'lerini [doğrudan HTTPS ile eşleştirilmiş tarayıcılara](remote-control.md#direct-https) açar. Yapılandırılmış proxy kaynakları da buna dahildir.
 
-`/api/sidecars` kayıt API'leri, kimliği doğrulanmış doğrudan LAN istemcileri ve eşleştirilmiş cihazlar için kullanılabilir kalır. Uzaktan Kontrol web önizlemeleri, ana bilgisayarda etkin oldukları sürece yetenek belirteçleriyle kullanılabilir. Sunucu yönetimi ve güvenli kimlik bilgisi girişi için bkz. [Uzak sunucuyu kaydedin](remote-access.md#saved-servers).
+`/api/sidecars` kayıt API'leri yerel istemciler ve eşleştirilmiş cihazlar tarafından kullanılabilir. Web önizlemeleri (`/previews/`) için geçerli bir yetenek belirteci ve ana bilgisayarda **Web önizlemeleri** ayarının açık olması gerekir. Sunucu yönetimi için bkz. [Uzak sunucuyu kaydedin](#saved-servers).
 
 ## Güvenilir TLS'yi yapılandırın {#tls}
 

@@ -40,7 +40,9 @@ Nur ein auf derselben Verbindung gekoppeltes Gerät kann zustimmen: Verwenden Si
 
 ## Über direktes HTTPS koppeln {#direct-https}
 
-Geräte können auch bei gestopptem Tunnel direkt über eine angezeigte HTTPS-Adresse außerhalb von Loopback gekoppelt werden. [Richten Sie für diese Adresse auf dem Host und dem Client vertrauenswürdiges TLS ein](remote-access.md#tls), bevor Sie koppeln.
+Geräte können auch bei gestopptem Tunnel direkt über eine vom Server angezeigte HTTPS-Adresse außerhalb von Loopback gekoppelt werden, einschließlich [konfigurierter DNS-Aliasse und Reverse-Proxys](remote-access.md#upgrading). [Richten Sie für die vom Gerät verwendete Adresse vertrauenswürdiges TLS ein](remote-access.md#tls), bevor Sie koppeln.
+
+Verwenden Sie unterschiedliche Hostnamen, um mehrere Kopplungen im selben Browserprofil zu behalten. Cookies gelten für alle Ports eines Hostnamens. Eine Kopplung an einem anderen Port ersetzt daher das bisherige Kopplungs-Cookie des Browsers.
 
 1. Öffnen Sie auf dem Host **Einstellungen → Remote-Zugriff → Fernsteuerung**.
 2. Wählen Sie unter **Direkte HTTPS-Kopplung** die vom Zertifikat abgedeckte Adresse in **HTTPS-Adresse**. Die empfohlene Netzwerkadresse steht, sofern verfügbar, an erster Stelle. Wählen Sie **HTTPS-Kopplungslink erstellen**.
