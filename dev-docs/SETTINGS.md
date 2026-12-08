@@ -1,5 +1,10 @@
 # Settings and Preferences
 
+`npm run test:native:opencode-settings -- <absolute-cli>` exercises Web search
+and Images through the Rust routes and the native configuration watcher. Run
+`npm run test:native:subagent-nesting -- <absolute-cli>` for depth and inheritance.
+See [native fixture setup](NATIVE_FIXTURES.md#plugins-integrations-and-settings).
+
 ## Agent conventions
 
 - Rune Settings and Preferences live in `packages/rune-app/src/settings/` (`mod.rs`, `window.rs`, `view.rs`, `preferences.rs`, `responsive.rs`, `web.rs`, `general.rs`, `appearance.rs`, `contrast.rs`, `palettes.rs`, `behavior.rs`, `conversation.rs`, `delivery.rs`, `startup_state.rs`, `data_profiles.rs`, `shortcuts.rs`, `notification_routing.rs`, `notification_settings.rs`, `transcript_filters.rs`, `transcript_preset.rs`, `speech/`, `remote.rs`, `servers.rs`, `opencode.rs`, `providers.rs`, `missions/`, `memory.rs`, `integrations.rs`, `stats.rs`, `sidecars.rs`, `config_files.rs`, `advanced.rs`, `info.rs`). On desktop, Settings opens in a secondary native window (`settings/window.rs`, `platform/preferences_placement.rs`); on Web, Settings mounts inline (`settings/web.rs`).

@@ -2,13 +2,15 @@ import assert from "node:assert/strict"
 import { execFile } from "node:child_process"
 import { randomUUID } from "node:crypto"
 import { constants, accessSync, realpathSync } from "node:fs"
-import { access } from "node:fs/promises"
+import { access, mkdir } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
+import { createInterface } from "node:readline"
 import { promisify } from "node:util"
-import { launchRustFixture, onFixtureSignal, rustOrigin, signInFixture } from "../packages/rune-app/fixtures/fixture-host.mjs"
-import { createAttestedRelay, isLocalAbsolutePath, RELAY_PLACEHOLDER_PASSWORD, resolveLocalExecutable, stripFixtureServerSecrets } from "./native-fixture-http.mjs"
-import { withProductRuntime } from "./native-product-fixture.mjs"
+import { captureFixtureOutput, launchRustFixture, onFixtureSignal, rustOrigin, signInFixture } from "../packages/rune-app/fixtures/fixture-host.mjs"
+import { createAttestedFetch, createAttestedRelay, fixtureTarget, isLocalAbsolutePath, RELAY_PLACEHOLDER_PASSWORD, resolveLocalExecutable, stripFixtureServerSecrets } from "./native-fixture-http.mjs"
+import { assertFixtureRegistry } from "./native-fixture-environment.mjs"
+import { withProductRuntime, writeFixtureServiceRegistration } from "./native-product-fixture.mjs"
 import { fixturePath } from "./native-fixture-location.mjs"
 import { sseReader } from "./perf/lib.mjs"
 
@@ -22,10 +24,18 @@ const postJson = body => ({
   body: JSON.stringify(body),
 })
 
+async function settleCleanup(tasks) {
+  const results = await Promise.allSettled(tasks)
+  const errors = results.filter(result => result.status === "rejected").map(result => result.reason)
+  if (errors.length === 1) throw errors[0]
+  if (errors.length > 1) throw new AggregateError(errors, "Rust fixture cleanup failed")
+}
+
 /** Provisioning uses the Rust server's normal installer against the daemon's private config. */
 export async function withCodenomadRs({
   cli, cliInstallRoot = process.env.CODENOMAD_NATIVE_CLI_ROOT,
-  prepare = async () => ({}), beforeServer, plugins = process.env.CNRS_PROVISION_PLUGINS, onNativeRequest, ...runtimeOptions
+  prepare = async () => ({}), beforeServer, plugins = process.env.CNRS_PROVISION_PLUGINS, fixturePluginAssets,
+  deferBackend = false, distinctBackendConfig = false, genericKernel = false, catalog, onNativeRequest, afterShutdown, ...runtimeOptions
 }, run) {
   assert(typeof cli === "string" && cli, "Pass an isolated OpenCode CLI executable path")
   const resolveCli = root => {
@@ -61,108 +71,182 @@ export async function withCodenomadRs({
   }
   const server = resolveLocalExecutable(process.env.RUNE_SERVER_EXE ??
     path.resolve(repo, process.env.CARGO_TARGET_DIR ?? "packages/server-rs/target", "debug", executable), "codenomad-rs executable")
+  if (catalog) assertFixtureRegistry(catalog)
   const provision = plugins === true ? "1" : plugins
-  if (provision) {
+  if (provision && !fixturePluginAssets) {
     await access(bundles).catch(cause => {
       throw Error("Build plugin assets with `npm run build --workspace @codenomad/opencode-plugins`", { cause })
     })
   }
-  let callback, handlerFailure
+  let callback, handlerFailure, backendCleanup
   const handlers = new Set()
-  const result = await withProductRuntime(cli, prepare, async ({ client, connection, env, root, requests }) => {
-    if (beforeServer) {
-      callback = Promise.resolve().then(() => beforeServer({ client, root, signal: AbortSignal.timeout(30_000) }))
-      await callback
-    }
+  const backendOutputs = []
+  const result = await withProductRuntime(cli, prepare, async ({ client, connection, env, root, requests, requestKind, daemonLog, daemonOutputFiles }) => {
+    const pluginAssets = fixturePluginAssets ? fixturePath(root, path.resolve(root, fixturePluginAssets)) : bundles
+    if (provision && fixturePluginAssets) await access(pluginAssets)
     const authorization = new Headers(connection.headers).get("authorization")
     assert(authorization, "The fixture daemon must require authentication")
-    const relay = await createAttestedRelay(connection.endpoint.url, connection.pid, {
-      requireClientAttestation: true,
-      injectAuthorization: authorization,
-      onRequest: onNativeRequest && ((request, _response, url) => onNativeRequest(request.method, url)),
-    })
-    const password = randomUUID()
-    let host, http
-    const subscriptions = new Set()
     const lifetime = new AbortController()
-    const untrackSignal = onFixtureSignal(() => relay.close(), () => lifetime.abort())
-    try {
-      host = launchRustFixture(server, [root, path.join(root, "identity.json"), "0", "fixture-opencode"], {
-        cwd: root,
-        env: {
-          ...stripFixtureServerSecrets(env),
-          CODENOMAD_REMOTE_CONTROL: "disabled",
-          CNRS_FIXTURE_URL: relay.origin,
-          CNRS_FIXTURE_PASSWORD: RELAY_PLACEHOLDER_PASSWORD,
-          CNRS_FIXTURE_STDIN_STOP: "1",
-          CNRS_SERVER_PASSWORD: password,
-          ...(provision ? { CNRS_PROVISION_PLUGINS: provision, CNRS_PLUGIN_ASSETS: bundles, CNRS_PLUGIN_PROFILE_ROOT: root } : {}),
-        },
-        shutdown: "shutdown\n",
-        redact: [password],
+    const backends = new Set()
+    let backendCount = 0
+    const { promise: eventsFailed, reject: rejectEvents } = Promise.withResolvers()
+    const stopBackends = () => backendCleanup ??= settleCleanup([...backends].map(backend => backend.stop()))
+    const untrackSignal = onFixtureSignal(stopBackends, () => lifetime.abort())
+    const startBackend = async ({ selectedWsl = false, wslEnvironment = false, wslKernel = false, stoppedDeveloper = false } = {}) => {
+      lifetime.signal.throwIfAborted()
+      const relay = await createAttestedRelay(connection.endpoint.url, connection.pid, {
+        requireClientAttestation: true,
+        injectAuthorization: authorization,
+        onRequest: onNativeRequest && ((request, _response, url) => onNativeRequest(request.method, url, request)),
       })
-      relay.allowClientPid(host.pid(), host.closed)
-      const origin = await host.ready(rustOrigin)
-      http = await signInFixture(origin, password, await host.pid())
-      const fetch = (route, init = {}) => http.fetch(route, {
-        ...init, signal: AbortSignal.any([lifetime.signal, init.signal ?? AbortSignal.timeout(15_000)]),
-      })
-      const openWorkspace = async (directory = root) => {
-        const reply = await fetch("/api/workspaces", postJson({ path: fixturePath(root, directory) }))
-        const body = await reply.text()
-        assert.equal(reply.status, 201, `Workspace opening failed: ${body}`)
-        return JSON.parse(body)
-      }
-      const { promise: eventsFailed, reject: rejectEvents } = Promise.withResolvers()
-      const subscribeEvents = async onEvent => {
-        const ids = { clientId: randomUUID(), connectionId: randomUUID() }
-        const route = `/api/events?${new URLSearchParams(ids)}`
-        const subscription = new AbortController()
-        const signal = AbortSignal.any([lifetime.signal, subscription.signal])
-        const queue = []
-        let handling, queuedCharacters = 0
-        const stop = await sseReader(http.fetch, async (data, _at, event) => {
-          if (event === "codenomad.client.ping") {
-            const pong = await fetch("/api/client-connections/pong", postJson(ids))
-            assert.equal(pong.status, 204, "CodeNomad rejected the SSE pong")
-            return
-          }
-          assert(queue.length < 256 && queuedCharacters + data.length <= 4 * 1024 * 1024,
-            "Fixture SSE handler is falling behind")
-          queue.push(data)
-          queuedCharacters += data.length
-          if (handling) return
-          // Keep callbacks serial without making a slow callback delay protocol pongs.
-          const work = Promise.resolve().then(async () => {
-            try {
-              while (!signal.aborted && queue.length) {
-                const next = queue.shift()
-                queuedCharacters -= next.length
-                await onEvent(JSON.parse(next))
-              }
-            } catch (error) {
-              handlerFailure ??= { error }
-              if (!signal.aborted) {
-                subscription.abort()
-                rejectEvents(error)
-              }
-            } finally {
-              handling = undefined
-              handlers.delete(work)
+      const password = randomUUID()
+      const identity = path.join(root, backendCount++ === 0 ? "identity.json" : `${randomUUID()}.json`)
+      const data = identity.slice(0, -5) + ".data"
+      const subscriptions = new Set()
+      let host, http, raw, stopped
+      const stop = () => stopped ??= (async () => {
+        try {
+          await settleCleanup([...subscriptions].map(close => close()))
+        } finally {
+          try { await settleCleanup([http?.dispose(), raw?.close()]) } finally {
+            try { await host?.stop() } finally {
+              try { await relay.close() } finally { backends.delete(backend) }
             }
-          })
-          handling = work
-          handlers.add(work)
-        }, 20_000, { route, signal, onFailure: rejectEvents })
-        const close = async () => {
-          subscriptions.delete(close)
-          subscription.abort()
-          queue.length = 0
-          await stop()
+          }
         }
-        subscriptions.add(close)
-        return close
+      })()
+      const backend = { stop }
+      backends.add(backend)
+      try {
+        lifetime.signal.throwIfAborted()
+        const backendEnv = stripFixtureServerSecrets(env)
+        if (distinctBackendConfig) {
+          for (const key of ["OPENCODE_CONFIG_DIR", "XDG_CONFIG_HOME", "XDG_DATA_HOME"]) {
+            backendEnv[key] = path.join(root, `backend-${key}`)
+            await mkdir(backendEnv[key], { recursive: true })
+          }
+        }
+        lifetime.signal.throwIfAborted()
+        // The injected, attested daemon bypasses executable discovery and lifecycle.
+        // This positional label exercises the selected-distro policy without WSL IO.
+        const binary = selectedWsl ? "\\\\wsl.localhost\\codenomad-fixture\\opencode" : "fixture-opencode"
+        host = launchRustFixture(server, [root, identity, "0", binary], {
+          cwd: root,
+          env: {
+            ...backendEnv,
+            CODENOMAD_REMOTE_CONTROL: "disabled",
+            CNRS_FIXTURE_URL: relay.origin,
+            CNRS_FIXTURE_PASSWORD: RELAY_PLACEHOLDER_PASSWORD,
+            CNRS_FIXTURE_STDIN_STOP: "1",
+            CNRS_SERVER_PASSWORD: password,
+            ...(stoppedDeveloper ? { CODENOMAD_NATIVE_PARENT: "1" } : {}),
+            ...(onNativeRequest ? { CLI_LOG_LEVEL: "trace" } : {}),
+            ...(wslEnvironment ? { WSL_DISTRO_NAME: "CodeNomadFixture" } : {}),
+            ...(wslKernel || genericKernel ? { CNRS_FIXTURE_WSL_KERNEL: wslKernel ? "1" : "generic" } : {}),
+            ...(catalog ? { CNRS_FIXTURE_RELEASES: catalog } : {}),
+            ...(provision ? { CNRS_PROVISION_PLUGINS: provision, CNRS_PLUGIN_ASSETS: pluginAssets, CNRS_PLUGIN_PROFILE_ROOT: root } : {}),
+          },
+          shutdown: stoppedDeveloper ? "codenomad:shutdown\n" : "shutdown\n",
+          redact: [password],
+        })
+        if (stoppedDeveloper) createInterface({ input: host.child.stdout, crlfDelay: Infinity }).on("line", line => {
+          const prefix = "CODENOMAD_NATIVE_REQUEST:"
+          if (!line.startsWith(prefix)) return
+          const { id, method } = JSON.parse(line.slice(prefix.length))
+          if (method === "developer.status") host.child.stdin.write(`CODENOMAD_NATIVE_RESPONSE:${JSON.stringify({
+            v: 1, id, ok: true, result: { status: { state: "stopped" } },
+          })}\n`)
+        })
+        if (afterShutdown) backendOutputs.push(captureFixtureOutput(host.child, root, `fixture-rust-${path.basename(identity, ".json")}`))
+        relay.allowClientPid(host.pid(), host.closed)
+        const origin = await host.ready(rustOrigin)
+        const pid = await host.pid()
+        const signedIn = await signInFixture(origin, password, pid)
+        if (lifetime.signal.aborted) await signedIn.dispose()
+        else http = signedIn
+        lifetime.signal.throwIfAborted()
+        const fetch = (route, init = {}) => http.fetch(route, {
+          ...init, signal: AbortSignal.any([lifetime.signal, init.signal ?? AbortSignal.timeout(15_000)]),
+        })
+        const openWorkspace = async (directory = root) => {
+          // Admission can await daemon acquisition, provisioning, and a separate native location request.
+          const reply = await fetch("/api/workspaces", {
+            ...postJson({ path: fixturePath(root, directory) }), signal: AbortSignal.timeout(90_000),
+          })
+          const body = await reply.text()
+          assert.equal(reply.status, 201, `Workspace opening failed: ${body}`)
+          return JSON.parse(body)
+        }
+        const subscribeEvents = async onEvent => {
+          const ids = { clientId: randomUUID(), connectionId: randomUUID() }
+          const route = `/api/events?${new URLSearchParams(ids)}`
+          const subscription = new AbortController()
+          const signal = AbortSignal.any([lifetime.signal, subscription.signal])
+          const queue = []
+          let handling, queuedCharacters = 0
+          const stop = await sseReader(http.fetch, async (data, _at, event) => {
+            if (event === "codenomad.client.ping") {
+              const pong = await fetch("/api/client-connections/pong", postJson(ids))
+              assert.equal(pong.status, 204, "CodeNomad rejected the SSE pong")
+              return
+            }
+            assert(queue.length < 256 && queuedCharacters + data.length <= 4 * 1024 * 1024,
+              "Fixture SSE handler is falling behind")
+            queue.push(data)
+            queuedCharacters += data.length
+            if (handling) return
+            // Keep callbacks serial without making a slow callback delay protocol pongs.
+            const work = Promise.resolve().then(async () => {
+              try {
+                while (!signal.aborted && queue.length) {
+                  const next = queue.shift()
+                  queuedCharacters -= next.length
+                  await onEvent(JSON.parse(next))
+                }
+              } catch (error) {
+                handlerFailure ??= { error }
+                if (!signal.aborted) {
+                  subscription.abort()
+                  rejectEvents(error)
+                }
+              } finally {
+                handling = undefined
+                handlers.delete(work)
+              }
+            })
+            handling = work
+            handlers.add(work)
+          }, 20_000, { route, signal, onFailure: rejectEvents })
+          const close = async () => {
+            subscriptions.delete(close)
+            subscription.abort()
+            queue.length = 0
+            await stop()
+          }
+          subscriptions.add(close)
+          return close
+        }
+        const unauthenticated = (route, init = {}) => {
+          const target = fixtureTarget(route, origin)
+          assert(target, "Expected a path on the owned CodeNomad origin")
+          raw ??= createAttestedFetch(origin, Number(new URL(origin).port), pid)
+          return raw(target, { ...init, signal: AbortSignal.any([lifetime.signal, init.signal ?? AbortSignal.timeout(15_000)]) })
+        }
+        return Object.assign(backend, { fetch, openWorkspace, subscribeEvents, unauthenticated, pid, data,
+          backendLog: host.output, backendConfig: backendEnv.OPENCODE_CONFIG_DIR,
+          stopServer: stop, serverOutput: host.output })
+      } catch (error) {
+        await stop()
+        throw error
       }
+    }
+    try {
+      if (beforeServer) {
+        const signal = AbortSignal.any([lifetime.signal, AbortSignal.timeout(30_000)])
+        callback = Promise.resolve().then(() => beforeServer({ client, root, signal }))
+        await callback
+      }
+      const backend = deferBackend ? {} : await startBackend()
       const git = async (directory, ...args) => {
         const { stdout } = await execFileAsync("git", ["-c", "core.hooksPath=", ...args], {
           cwd: fixturePath(root, directory), env, windowsHide: true, timeout: 15_000, signal: lifetime.signal,
@@ -170,27 +254,37 @@ export async function withCodenomadRs({
         return stdout.trim()
       }
       callback = Promise.resolve().then(() => run({
-        root, fetch, openWorkspace, subscribeEvents, client, requests, git, signal: lifetime.signal,
-        stopServer: () => host.stop(), serverOutput: () => host.output(),
+        ...backend, root, fetchNative(route, init = {}) {
+          const target = fixtureTarget(route, connection.endpoint.url)
+          assert(target, "Expected a path on the owned OpenCode origin")
+          const headers = new Headers(connection.headers)
+          for (const [name, value] of new Headers(init.headers)) headers.set(name, value)
+          return connection.fetch(target, {
+            ...init, headers, signal: AbortSignal.any([lifetime.signal, init.signal ?? AbortSignal.timeout(30_000)]),
+          })
+        }, async registerService() {
+          const { pid, version } = await client.server.info()
+          const { url, auth: { password } } = connection.endpoint
+          await writeFixtureServiceRegistration(env, { url, pid, version, password })
+          return { url, password }
+        }, env, daemonLog, client, requests, requestKind, startBackend, git, signal: lifetime.signal,
+        outputFiles: () => [...daemonOutputFiles, ...backendOutputs.flatMap(output => output.files)],
       }))
       return await Promise.race([eventsFailed, callback])
     } finally {
       lifetime.abort()
-      try {
-        await Promise.all([...subscriptions].map(close => close()))
-      } finally {
-        try {
-          await http?.dispose()
-        } finally {
-          try { await host?.stop() } finally {
-            try { await relay.close() } finally { untrackSignal() }
-          }
-        }
-      }
+      try { await stopBackends() } finally { untrackSignal() }
     }
   }, {
     ...runtimeOptions, cleanup: true, resolveCli,
-    profileWork: () => callback || handlers.size ? Promise.allSettled([callback, ...handlers]) : undefined,
+    afterShutdown: afterShutdown && (async logs => {
+      await backendCleanup
+      await settleCleanup(backendOutputs.map(output => output.done))
+      await afterShutdown(logs)
+    }),
+    profileWork: () => callback || handlers.size || backendCleanup
+      ? Promise.allSettled([callback, ...handlers, backendCleanup])
+      : undefined,
   })
   if (handlerFailure) throw handlerFailure.error
   assert.equal(handlers.size, 0, "Fixture SSE handler did not settle during teardown")
