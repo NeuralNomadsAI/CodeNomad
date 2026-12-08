@@ -35,6 +35,7 @@ const ACTIVE_FINAL_PROOF_RESERVE: Duration = Duration::from_secs(3);
 const PAGINATED_PAGE_BUDGET: Duration = Duration::from_secs(10);
 const ACTIVE_PAGE_LIMIT: usize = 64;
 const ACTIVE_BATCH_MIN: usize = 16;
+const ACTIVE_MOVE_RECHECK_BUDGET: Duration = Duration::from_secs(2);
 
 #[derive(Clone, Copy)]
 pub(crate) struct ActiveBudgets {
@@ -546,7 +547,14 @@ pub(super) async fn handle_active_sessions(
         } else {
             HashMap::new()
         };
-        let mut checks = stream::iter(ids.iter().cloned().enumerate().map(|(index, sid)| {
+        let mut check_order: Vec<_> = (0..ids.len()).collect();
+        if !placements.is_empty() {
+            // Spend the first slots on usable bulk evidence. The checked prefix
+            // below stays in cursor order, even when point reads start later.
+            check_order.sort_by_key(|&index| !placements.contains_key(&ids[index]));
+        }
+        let mut checks = stream::iter(check_order.into_iter().map(|index| {
+            let sid = ids[index].clone();
             let app = &app;
             let workspace = &workspace;
             let endpoint = &endpoint;
@@ -636,6 +644,11 @@ pub(super) async fn handle_active_sessions(
     //     scan so a move INTO this workspace never produces a false-complete omission or advances
     //     a paginated cursor past an unresolved ID.
     let mut earliest_unresolved_foreign: Option<String> = None;
+    let movement_deadline = if active_paginated {
+        placement_deadline.min(tokio::time::Instant::now() + ACTIVE_MOVE_RECHECK_BUDGET)
+    } else {
+        placement_deadline
+    };
     if !foreign_ids.is_empty() && app.session_placement_changed_since(foreign_rev, &foreign_ids) {
         for pass in 0..2 {
             let pass_rev = app.session_placement_snapshot();
@@ -665,7 +678,7 @@ pub(super) async fn handle_active_sessions(
                         (sid, outcome)
                     }
                 }))
-                .buffered(8);
+                .buffer_unordered(8);
                 let mut resolved_ids: HashSet<String> = HashSet::with_capacity(changed.len());
                 let mut ws_closed_fut = Box::pin(ws_closed());
                 loop {
@@ -674,7 +687,7 @@ pub(super) async fn handle_active_sessions(
                         _ = principal.0.cancelled() => return Err(crate::auth::unauthorized()),
                         _ = app.native.wait_retired(&endpoint) => return Err(upstream_error()),
                         _ = &mut ws_closed_fut => return Err(not_found()),
-                        step = tokio::time::timeout_at(placement_deadline, rechecks.next()) => match step {
+                        step = tokio::time::timeout_at(movement_deadline, rechecks.next()) => match step {
                             Ok(Some((sid, outcome))) => {
                                 resolved_ids.insert(sid.clone());
                                 match outcome {
@@ -821,7 +834,7 @@ pub(super) async fn handle_active_sessions(
                         (sid, status)
                     }
                 }))
-                .buffered(8);
+                .buffer_unordered(8);
                 let mut ws_closed_fut = Box::pin(ws_closed());
                 loop {
                     tokio::select! {
@@ -829,7 +842,7 @@ pub(super) async fn handle_active_sessions(
                         _ = principal.0.cancelled() => return Err(crate::auth::unauthorized()),
                         _ = app.native.wait_retired(&endpoint) => return Err(upstream_error()),
                         _ = &mut ws_closed_fut => return Err(not_found()),
-                        step = tokio::time::timeout_at(placement_deadline, rechecks.next()) => match step {
+                        step = tokio::time::timeout_at(movement_deadline, rechecks.next()) => match step {
                             Ok(Some((_, PlacementRecheck::Same))) => {}
                             Ok(Some((sid, PlacementRecheck::MovedWithin(new_proof)))) => {
                                 owned_proofs.insert(sid, new_proof);
@@ -1046,6 +1059,9 @@ pub(super) async fn handle_active_sessions(
     published_sids.retain(|sid| owned_proofs.contains_key(sid));
     if published_sids.is_empty() {
         publication_guard = None;
+        if app.session_placement_changed_since(final_placement_rev, &[]) {
+            had_unresolved = true;
+        }
     }
     if let Some((ref after_sid, prefix_rev)) = prefix_cursor_guard
         && app.session_placement_changed_at_or_before(prefix_rev, after_sid)
@@ -1124,6 +1140,7 @@ pub(super) async fn handle_active_sessions(
 
     let payload = Bytes::from(serde_json::to_vec(&native).map_err(|_| upstream_error())?);
     let content_length = axum::http::HeaderValue::from(payload.len());
+    let fence_empty_snapshot = !active_paginated || !had_unresolved;
 
     let guard_revoked = publication_guard.as_ref().map(|g| Arc::clone(&g.revoked));
     let guard_fences = publication_guard.as_ref().map(|g| g.fences.clone()).unwrap_or_default();
@@ -1150,7 +1167,8 @@ pub(super) async fn handle_active_sessions(
                 || body_revoked.as_ref().is_some_and(|flag| flag.load(Ordering::Acquire))
                 || body_fences.iter().any(|f| !f.load(Ordering::Acquire))
                 || body_authorities.iter().any(|authority| !authority.current(&body_app))
-                || (!body_sids.is_empty() && body_app.session_placement_changed_since(final_placement_rev, &body_sids));
+                || ((fence_empty_snapshot || !body_sids.is_empty())
+                    && body_app.session_placement_changed_since(final_placement_rev, &body_sids));
             if revoked_fast {
                 yield Err(std::io::Error::new(
                     std::io::ErrorKind::ConnectionAborted,
