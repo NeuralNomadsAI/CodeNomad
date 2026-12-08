@@ -126,49 +126,192 @@ async fn setup_repo(label: &str) -> RepoFixture {
 }
 
 #[tokio::test]
+async fn git_actions_preserve_a_filename_with_leading_space() {
+    let _serial = test_git_serial().await;
+    let f = setup_repo("git-spaced-paths").await;
+    let primary = f.root.join(" file.txt");
+    let other = f.root.join("file.txt");
+    std::fs::write(&primary, "spaced\n").unwrap();
+    std::fs::write(&other, "plain\n").unwrap();
+    let route = || Route((f.id.clone(), "root".into()));
+    let diff = status_read::diff(
+        State(f.app.clone()),
+        route(),
+        axum::extract::Query(serde_json::from_value(json!({"path": " file.txt", "scope": "unstaged"})).unwrap()),
+    )
+    .await
+    .unwrap()
+    .0;
+    assert_eq!(diff["after"], "spaced\n");
+    let _ = stage(State(f.app.clone()), route(), Json(Paths { paths: vec![" file.txt".into()] })).await.unwrap();
+    assert_eq!(raw_git(&f.root, &["show", ": file.txt"]), "spaced");
+    let _ = discard(State(f.app.clone()), route(), Json(Discard { paths: vec![" file.txt".into()], staged: true }))
+        .await
+        .unwrap();
+    assert!(!primary.exists());
+    assert_eq!(std::fs::read_to_string(other).unwrap(), "plain\n");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn type_change_preview_reads_the_link_that_git_stages() {
+    let _serial = test_git_serial().await;
+    let f = setup_repo("git-preview-link").await;
+    let item = f.root.join("item.txt");
+    std::fs::write(&item, "tracked file\n").unwrap();
+    std::fs::write(f.root.join("target.txt"), "target contents\n").unwrap();
+    raw_git(&f.root, &["add", "."]);
+    raw_git(&f.root, &["commit", "-qm", "regular file"]);
+    std::fs::remove_file(&item).unwrap();
+    std::os::unix::fs::symlink("target.txt", &item).unwrap();
+    let diff = status_read::diff(
+        State(f.app.clone()),
+        Route((f.id.clone(), "root".into())),
+        axum::extract::Query(serde_json::from_value(json!({"path":"item.txt","scope":"unstaged"})).unwrap()),
+    )
+    .await
+    .unwrap()
+    .0;
+    assert_eq!(diff["before"], "tracked file\n");
+    assert_eq!(diff["after"], "target.txt");
+    raw_git(&f.root, &["add", "item.txt"]);
+    assert_eq!(raw_git(&f.root, &["show", ":item.txt"]), "target.txt");
+}
+
+#[tokio::test]
 async fn commit_amend_updates_head_and_rejects_unborn_repo() {
     let _serial = test_git_serial().await;
     let f = setup_repo("p95-git-amend").await;
+    let branch = raw_git(&f.root, &["symbolic-ref", "HEAD"]);
+    let replace = |head: String, reference: &str, message: &str| {
+        commit_amend(
+            State(f.app.clone()),
+            Route((f.id.clone(), "root".into(), head)),
+            Json(Amend { message: message.into(), reference: reference.into() }),
+        )
+    };
 
-    // Amending with no commits yet must fail with 400.
     std::fs::write(f.root.join("a.txt"), "one\n").unwrap();
     let _ =
         stage(State(f.app.clone()), Route((f.id.clone(), "root".into())), Json(Paths { paths: vec!["a.txt".into()] }))
             .await
             .unwrap();
-    let err = commit_amend(
-        State(f.app.clone()),
-        Route((f.id.clone(), "root".into())),
-        Json(Commit { message: "amended".into() }),
-    )
-    .await
-    .unwrap_err();
-    assert_eq!(err.0, Status::BAD_REQUEST);
-
-    // Create initial commit, then amend it with additional staged change.
-    let first =
-        commit(State(f.app.clone()), Route((f.id.clone(), "root".into())), Json(Commit { message: "initial".into() }))
-            .await
-            .unwrap();
-    let first_sha = first.0["commitSha"].as_str().unwrap().to_owned();
+    raw_git(&f.root, &["commit", "-qm", "initial", "--date=@0 +0000"]);
+    let first_sha = raw_git(&f.root, &["rev-parse", "HEAD"]);
 
     std::fs::write(f.root.join("a.txt"), "two\n").unwrap();
     let _ =
         stage(State(f.app.clone()), Route((f.id.clone(), "root".into())), Json(Paths { paths: vec!["a.txt".into()] }))
             .await
             .unwrap();
-    let amended = commit_amend(
-        State(f.app.clone()),
-        Route((f.id.clone(), "root".into())),
-        Json(Commit { message: "updated message".into() }),
-    )
-    .await
-    .unwrap();
+    let amended = replace(first_sha.clone(), &branch, "updated message").await.unwrap();
     assert_eq!(amended.0["ok"], true);
     let second_sha = amended.0["commitSha"].as_str().unwrap().to_owned();
     assert_ne!(first_sha, second_sha);
     assert_eq!(raw_git(&f.root, &["rev-list", "--count", "HEAD"]), "1");
+    assert_eq!(raw_git(&f.root, &["log", "-1", "--format=%at"]), "0");
     assert_eq!(raw_git(&f.root, &["log", "-1", "--pretty=%s"]), "updated message");
+    let err = replace(first_sha, &branch, "rewrite stale commit").await.unwrap_err();
+    assert_eq!(err.0, Status::CONFLICT);
+    raw_git(&f.root, &["checkout", "-qb", "same-head"]);
+    let err = replace(second_sha.clone(), &branch, "wrong branch").await.unwrap_err();
+    assert_eq!(err.1.0["code"], "git_head_changed");
+    assert_eq!(raw_git(&f.root, &["rev-parse", "HEAD"]), second_sha);
+    raw_git(&f.root, &["symbolic-ref", "HEAD", &branch]);
+
+    let hooks = f.dir.join("empty-hooks");
+    for name in [
+        "pre-commit",
+        "prepare-commit-msg",
+        "commit-msg",
+        "post-commit",
+        "post-rewrite",
+        "reference-transaction",
+        "post-index-change",
+    ] {
+        let hook = hooks.join(name);
+        std::fs::write(&hook, "#!/bin/sh\nprintf ran > user-amend-hook-ran\nexit 1\n").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+    }
+    let replaced = replace(second_sha, &branch, "hook-free").await.unwrap().0;
+    let previous = replaced["commitSha"].as_str().unwrap();
+    assert!(!f.root.join("user-amend-hook-ran").exists());
+    std::fs::remove_dir_all(&hooks).unwrap();
+    let tree = raw_git(&f.root, &["write-tree"]);
+    let newer = raw_git(&f.root, &["commit-tree", &tree, "-p", previous, "-m", "next commit"]);
+    raw_git(&f.root, &["update-ref", &branch, &newer, previous]);
+    std::fs::write(f.root.join(".git/shallow"), format!("{newer}\n")).unwrap();
+    let err = replace(newer.clone(), &branch, "shallow amend").await.unwrap_err();
+    assert_eq!(err.0, Status::CONFLICT);
+    assert_eq!(err.1.0["error"], "Cannot replace a shallow boundary commit. Fetch more history first.");
+    assert_eq!(raw_git(&f.root, &["rev-parse", "HEAD"]), newer);
+    std::fs::remove_file(f.root.join(".git/shallow")).unwrap();
+
+    raw_git(&f.root, &["checkout", "--detach", &newer]);
+    let detached = replace(newer.clone(), "HEAD", "detached replacement").await.unwrap_err();
+    assert_eq!(detached.0, Status::BAD_REQUEST);
+    assert_eq!(detached.1.0["error"], "Replace requires a checked-out branch");
+    let stale_branch = replace(newer.clone(), &branch, "stale branch target").await.unwrap_err();
+    assert_eq!(stale_branch.1.0["code"], "git_head_changed");
+    assert_eq!(raw_git(&f.root, &["rev-parse", &branch]), newer);
+    assert_eq!(raw_git(&f.root, &["rev-parse", "HEAD"]), newer);
+    raw_git(&f.root, &["symbolic-ref", "HEAD", &branch]);
+    let stale_detached = replace(newer.clone(), "HEAD", "stale detached target").await.unwrap_err();
+    assert_eq!(stale_detached.0, Status::BAD_REQUEST);
+    assert_eq!(raw_git(&f.root, &["symbolic-ref", "HEAD"]), branch);
+    raw_git(&f.root, &["update-ref", "-d", &branch, &newer]);
+    let unborn = replace(newer.clone(), &branch, "unborn branch").await.unwrap_err();
+    assert_eq!(unborn.0, Status::CONFLICT);
+    assert_eq!(unborn.1.0["code"], "git_head_changed");
+
+    let extra = format!(
+        "tree {tree}\nparent {previous}\nauthor Fixture <fixture@invalid> 0 +0000\ncommitter Fixture <fixture@invalid> 0 +0000\nmergetag object {previous}\n type commit\n tag fixture\n\nAnnotated merge\n"
+    );
+    let output = user_command::execute_with_stdin(
+        user_command::command(&f.root, &["hash-object", "-t", "commit", "-w", "--stdin"]),
+        extra.into_bytes(),
+    )
+    .await
+    .unwrap()
+    .ok()
+    .unwrap()
+    .text();
+    let tagged = output.trim();
+    raw_git(&f.root, &["update-ref", &branch, tagged]);
+    let err = replace(tagged.into(), &branch, "erase extra headers").await.unwrap_err();
+    assert_eq!(err.0, Status::CONFLICT);
+    assert_eq!(
+        err.1.0["error"],
+        "Cannot replace a commit with unsupported Git headers, such as a merge tag or signature"
+    );
+    assert_eq!(raw_git(&f.root, &["rev-parse", "HEAD"]), tagged);
+}
+
+#[tokio::test]
+async fn staged_link_with_image_extension_preserves_the_regular_side_preview_limit() {
+    let _serial = test_git_serial().await;
+    let f = setup_repo("git-preview-image-link").await;
+    std::fs::write(f.root.join("logo.png"), vec![0; files::MAX]).unwrap();
+    std::fs::write(f.root.join("target"), "art/logo.png").unwrap();
+    raw_git(&f.root, &["add", "logo.png"]);
+    raw_git(&f.root, &["commit", "-qm", "regular image"]);
+    let blob = raw_git(&f.root, &["hash-object", "-w", "target"]);
+    raw_git(&f.root, &["update-index", "--cacheinfo", &format!("120000,{blob},logo.png")]);
+    let diff = status_read::diff(
+        State(f.app.clone()),
+        Route((f.id.clone(), "root".into())),
+        axum::extract::Query(serde_json::from_value(json!({"path":"logo.png","scope":"staged"})).unwrap()),
+    )
+    .await
+    .unwrap()
+    .0;
+    assert_eq!(diff["after"], "art/logo.png");
+    assert_eq!(diff["isBinary"], false);
+    assert!(diff.get("image").is_none());
 }
 
 #[tokio::test]
@@ -275,6 +418,7 @@ async fn scoped_commit_checks_the_published_tree_and_rejects_a_moved_ref() {
     let prefix = Path::new("pkg");
     std::fs::create_dir(f.root.join(prefix)).unwrap();
     std::fs::write(f.root.join("pkg/file"), "base\n").unwrap();
+    std::fs::write(f.root.join("outside-type"), "link-target").unwrap();
     raw_git(&f.root, &["add", "."]);
     raw_git(&f.root, &["commit", "-qm", "base"]);
     let old = raw_git(&f.root, &["rev-parse", "HEAD"]);
@@ -297,9 +441,25 @@ async fn scoped_commit_checks_the_published_tree_and_rejects_a_moved_ref() {
     raw_git(&f.root, &["update-index", "--force-remove", "--", "outside-link"]);
     std::fs::write(nested.join("file"), "next scoped edit\n").unwrap();
     raw_git(&f.root, &["add", "pkg/file"]);
-    let published = scoped_commit::commit(&nested, prefix, &f.app.data, "scoped commit", false, None).await.unwrap();
+    let published = scoped_commit::commit(&nested, Some(prefix), &f.app.data, "scoped commit", None).await.unwrap();
     assert_eq!(raw_git(&f.root, &["rev-parse", "HEAD"]), published);
     assert_eq!(raw_git(&f.root, &["show", "HEAD:pkg/file"]), "next scoped edit");
+    let stale = scoped_commit::commit(&nested, Some(prefix), &f.app.data, "stale amend", Some((&old, &target)))
+        .await
+        .unwrap_err();
+    assert_eq!(stale.1.0["code"], "git_head_changed");
+    let amended =
+        scoped_commit::commit(&nested, Some(prefix), &f.app.data, "scoped amend", Some((&published, &target)))
+            .await
+            .unwrap();
+    assert_eq!(raw_git(&f.root, &["rev-parse", "HEAD"]), amended);
+    assert_eq!(raw_git(&f.root, &["rev-parse", "HEAD^"]), commit);
+
+    let blob = raw_git(&f.root, &["rev-parse", "HEAD:outside-type"]);
+    raw_git(&f.root, &["update-index", "--cacheinfo", &format!("120000,{blob},outside-type")]);
+    assert_eq!(raw_git(&f.root, &["diff", "--cached", "--name-status", "--", "outside-type"]), "T\toutside-type");
+    let err = scoped_commit::checked_tree(&nested, prefix, &amended, false).await.unwrap_err();
+    assert_eq!(err.0, Status::CONFLICT);
 }
 
 #[cfg(unix)]
