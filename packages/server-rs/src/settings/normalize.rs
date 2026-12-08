@@ -155,8 +155,15 @@ pub(super) fn sanitize_server(mut server: Doc) -> Doc {
     server
 }
 
-/// `HOST_ONLY_SERVER_KEYS` and `hostOnlyServerCheck`: a non-local request may not flip them.
+fn multi_backend_flag(doc: &Doc) -> Option<&Value> {
+    doc.get("ui")?.get("settings")?.get("multiBackend")
+}
+
+/// Check host-owned config fields against the complete document under the write lock.
 pub(super) fn host_only(before: &Doc, after: &Doc) -> Result<(), Failure> {
+    if multi_backend_flag(before) != multi_backend_flag(after) {
+        return Err(Failure::HostOnly);
+    }
     let (before, after) = (before.get("server"), after.get("server"));
     let sidecars = |server: Option<&Value>| {
         server.and_then(|s| s.get("sidecarsOverDirectHttps")).and_then(Value::as_bool) == Some(true)
@@ -167,6 +174,19 @@ pub(super) fn host_only(before: &Doc, after: &Doc) -> Result<(), Failure> {
         true => Ok(()),
         false => Err(Failure::HostOnly),
     }
+}
+
+pub(super) fn check_memory_patch(before: &Doc, after: &Doc, needs_opt_in: bool) -> Result<(), Failure> {
+    fn memory_flag(doc: &Doc) -> Option<&Value> {
+        doc.get("server")?.get("memoryEnabled")
+    }
+    if needs_opt_in
+        && multi_backend_flag(before).and_then(Value::as_bool) != Some(true)
+        && memory_flag(before) != memory_flag(after)
+    {
+        return Err(Failure::HostOnly);
+    }
+    Ok(())
 }
 
 /// `enforceSpeechCredentialPairing`: a changed base URL saved without its key clears the stored key.

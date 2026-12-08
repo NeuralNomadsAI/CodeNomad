@@ -200,12 +200,12 @@ filesystem targets.
 
 Remote browsers use the authenticated UI admission matrix in
 [Remote Control](REMOTE_CONTROL.md#saved-profile-relay). With explicit
-`ui.settings.multiBackend: true` on the host, paired Remote Control devices, verified HTTPS clients
-and declared LAN HTTP sessions can use the exact memory routes on the host and
-through saved-profile relays. PWA requests follow their current URL's channel.
-Relayed memory retains the current backend proof, destination schemas and
-project-directory ownership. The selected Preferences project owns review,
-editing and Tidy up on that backend.
+`ui.settings.multiBackend: true` on the host, paired browsers on Remote Control
+and verified direct HTTPS can use the exact memory routes on the host. PWA
+requests follow their current URL's channel. Authenticated direct HTTPS server
+devices have a separate admission exception. The saved-profile relay refuses
+the memory routes before dispatch. The selected Preferences project owns
+review, editing and Tidy up on the connected backend.
 
 The common pre-body hook captures the request principal. Its signal fences
 project-identity follow-ups, repository-lock waits, read/writability checks,
@@ -362,10 +362,8 @@ reads, edits and cleanup checks retain that backend's attachment and relay trans
 HTTP context carries its raw workspace ID. Draft and badge frontiers include the
 backend identity; unavailable Preferences projects keep the card inactive and
 retain unsent drafts for the same project owner.
-Local calls retain `localHttp`. The UI relay requires a current relay proof
-for exact POST `/api/memory` and GET/PUT `/api/memory/settings`. The destination
-admits these methods over its authenticated direct server-device transport;
-Remote Control browser admission follows the host flag and principal contract above.
+Local calls retain `localHttp`. Exact POST `/api/memory` and GET/HEAD/PUT
+`/api/memory/settings` follow the host admission contract above.
 The cleanup action and its info tip wrap as one group. Editable title/text fields
 derive direction from their contents, and list titles use bidirectional isolation.
 

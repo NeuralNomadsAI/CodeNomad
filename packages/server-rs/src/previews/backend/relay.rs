@@ -100,6 +100,14 @@ pub(super) async fn business(
     {
         return refused();
     }
+    if req.extensions().get::<crate::auth::remote::MemoryOptInRequired>().is_some()
+        && path.strip_prefix("/workspaces/").and_then(|tail| tail.split_once("/instance")).is_some_and(|(_, route)| {
+            crate::opencode::proxy::memory_instruction_route(route.trim_end_matches('/'), req.method())
+        })
+        && !super::explicitly_enabled(&app)
+    {
+        return refused();
+    }
     let Some(principal) = req.extensions().get::<Principal>().map(|p| p.0.clone()) else { return deny() };
     // A native caller carries the exact proof header; EventSource uses the same-origin query.
     let event = event_proof(&req);

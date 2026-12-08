@@ -46,7 +46,7 @@ En **Configuración → General**, **Permisos autónomos para conversaciones nue
 
 ## Memoria persistente del agente {#agent-memory}
 
-Los usuarios autenticados mediante Control remoto, HTTPS verificado, LAN o una PWA instalada pueden revisar y editar la memoria del proyecto local o remoto seleccionado y usar **Ordenar**. Los navegadores emparejados por HTTPS directo necesitan `ui.settings.multiBackend: true` en el archivo `config.yaml` del servidor.
+Puedes revisar y editar la memoria del servidor conectado y usar **Ordenar**. Los navegadores emparejados y las PWA instaladas que usen Control remoto o HTTPS directo necesitan que `ui.settings.multiBackend` tenga el valor `true` en el archivo `config.yaml` del servidor.
 
 CodeNomad intenta retirar las instrucciones de memoria obsoletas de la sesión; si esa limpieza también falla, las anteriores pueden permanecer hasta una actualización correcta.
 

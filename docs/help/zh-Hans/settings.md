@@ -46,7 +46,7 @@
 
 ## 智能体持久记忆 {#agent-memory}
 
-通过远程控制、已验证的 HTTPS、局域网或已安装的 PWA 完成身份验证的用户，可以查看、编辑所选本地或远程项目的记忆，并使用**整理**。通过直接 HTTPS 连接的已配对浏览器要求主机在 `config.yaml` 中设置 `ui.settings.multiBackend: true`。
+你可以查看和编辑已连接服务器上的记忆，并使用**整理**。已配对的浏览器和已安装的 PWA 通过远程控制或直接 HTTPS 连接时，主机必须在 `config.yaml` 中将 `ui.settings.multiBackend` 设为 `true`。
 
 CodeNomad 会尝试删除会话中过时的记忆指令；如果清理也失败，之前的指令可能保留到下次成功刷新。
 

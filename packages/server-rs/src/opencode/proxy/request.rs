@@ -115,6 +115,12 @@ pub(super) async fn parse_and_acquire(
     if !ALLOWED.iter().any(|(m, pat)| *m == head.method.as_str() && pat.is_match(&route)) {
         return Err(error(Status::FORBIDDEN, "OpenCode route is not available through a workspace"));
     }
+    if super::memory_instruction_route(&route, &head.method)
+        && head.extensions.get::<crate::auth::remote::MemoryOptInRequired>().is_some()
+        && !crate::previews::backend::explicitly_enabled(app)
+    {
+        return Ok(IntakeOutcome::Early(unavailable()));
+    }
     if control.is_none() && !guarded(&route, &head.method) {
         return Ok(IntakeOutcome::Early(unavailable()));
     }

@@ -75,6 +75,19 @@ pub async fn relay(State(app): State<Shared>, request: Request) -> Result<Respon
     }
 }
 
+pub(crate) fn memory_instruction_route(route: &str, method: &Method) -> bool {
+    let Some((_, entries)) =
+        route.strip_prefix("/api/experimental/session/").and_then(|rest| rest.split_once("/instructions/entries"))
+    else {
+        return false;
+    };
+    match *method {
+        Method::GET => entries.is_empty(), // The collection includes the memory entry.
+        Method::PUT | Method::DELETE => entries.strip_prefix('/') == Some(crate::memory::INSTRUCTION_KEY),
+        _ => false,
+    }
+}
+
 async fn relay_inner(app: Shared, request: Request) -> Result<Response, Error> {
     let send_input = is_send_input_request(request.method(), request.uri().path());
     match Box::pin(prepare_relay(app, request, send_input)).await {
@@ -133,6 +146,17 @@ mod tests {
     use super::is_send_input_request;
     use super::prepare::allow_global_directory_session_list;
     use axum::http::Method;
+
+    #[test]
+    fn remote_memory_instruction_routes_cover_the_collection_and_only_the_memory_key() {
+        use super::memory_instruction_route;
+        let collection = "/api/experimental/session/ses_1/instructions/entries";
+        assert!(memory_instruction_route(collection, &Method::GET));
+        for method in [Method::PUT, Method::DELETE] {
+            assert!(memory_instruction_route(&format!("{collection}/codenomad.memory"), &method));
+            assert!(!memory_instruction_route(&format!("{collection}/codenomad.voice-mode"), &method));
+        }
+    }
 
     #[test]
     fn global_directory_session_list_requires_literal_directory_without_subpath_or_cursor() {

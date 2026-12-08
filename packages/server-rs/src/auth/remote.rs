@@ -139,6 +139,9 @@ pub(crate) struct DeviceAdmission {
     pub logout_epoch: u64,
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct MemoryOptInRequired;
+
 fn reply(code: Status, text: &str) -> Response {
     (code, [(header::CONNECTION, "close")], Json(json!({"error":text}))).into_response()
 }
@@ -453,7 +456,8 @@ async fn admit_inner(
         .as_ref()
         .zip(app.devices.as_ref())
         .is_some_and(|((id, _), devices)| devices.lock().unwrap().is_server_device(*id));
-    let server_memory = server_memory_allowed(server_authenticated, paired_server, channel.ingress) && memory_route;
+    let server_memory_relay = server_memory_allowed(server_authenticated, paired_server, channel.ingress);
+    let server_memory = server_memory_relay && memory_route;
     let multi_backend = !has_server_header && owner.is_some() && crate::previews::backend::enabled(&app);
     let preview_ui = multi_backend && backend_ui_route;
     let memory_ui = multi_backend && memory_route && crate::previews::backend::explicitly_enabled(&app);
@@ -576,6 +580,9 @@ async fn admit_inner(
     let logout_epoch = app.previews.logout_epoch(id);
     req.extensions_mut().insert(Principal(principal.clone()));
     req.extensions_mut().insert(DeviceAdmission { id, logout_epoch });
+    if !server_memory_relay {
+        req.extensions_mut().insert(MemoryOptInRequired);
+    }
     // A paired server relays the Rune window that serves the hold.
     if paired_server && path.starts_with(crate::native_browser::PREFIX) {
         req.extensions_mut().insert(super::BrowserHoldCaller { local: false });

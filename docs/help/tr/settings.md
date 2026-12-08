@@ -46,7 +46,7 @@ Renklerin okunması zorlaşırsa **Kontrast → Açık** seçin. Yerleşik bir p
 
 ## Kalıcı ajan belleği {#agent-memory}
 
-Uzaktan Kontrol, doğrulanmış HTTPS, LAN veya yüklü PWA üzerinden kimliği doğrulanmış kullanıcılar seçili yerel ya da uzak projenin belleğini inceleyebilir, değiştirebilir ve **Düzenle** işlemini kullanabilir. Doğrudan HTTPS ile bağlanan eşleştirilmiş tarayıcılar için ana makinenin `config.yaml` dosyasında `ui.settings.multiBackend: true` ayarı gerekir.
+Bağlı sunucunun belleğini inceleyebilir, değiştirebilir ve **Düzenle** işlemini kullanabilirsiniz. Uzaktan Kontrol veya doğrudan HTTPS kullanan eşleştirilmiş tarayıcılar ve yüklü PWA’lar için ana makinenin `config.yaml` dosyasında `ui.settings.multiBackend` değeri `true` olmalıdır.
 
 CodeNomad oturumun eski bellek talimatlarını kaldırmayı dener; temizleme de başarısız olursa önceki talimatlar başarılı bir yenilemeye kadar kalabilir.
 

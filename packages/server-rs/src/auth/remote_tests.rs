@@ -793,6 +793,7 @@ async fn remote_memory_requires_multi_backend_for_browsers_and_preserves_local_a
     // Direct HTTPS remote router.
     let direct_router = auth::remote_routes()
         .merge(memory::routes())
+        .merge(settings::routes())
         .layer(from_fn_with_state((direct_app.clone(), None), admit))
         .layer(from_fn(per_request_channel(direct_origin.clone(), Arc::from(vec![direct_origin.clone()]), false)))
         .with_state(direct_app.clone());
@@ -838,6 +839,7 @@ async fn remote_memory_requires_multi_backend_for_browsers_and_preserves_local_a
     ] {
         for (method, path, body) in [
             (Method::GET, "/api/memory/settings", None),
+            (Method::HEAD, "/api/memory/settings", None),
             (Method::PUT, "/api/memory/settings", Some(json!({"enabled": true}))),
             (Method::POST, "/api/memory", Some(json!({"operation": {"action": "list", "scope": "global"}}))),
             (Method::GET, "/api/memory/extra", None),
@@ -907,18 +909,47 @@ async fn remote_memory_requires_multi_backend_for_browsers_and_preserves_local_a
     );
 
     // 3. Server-device on direct HTTPS retains authenticated memory transport; ingress stays 404.
-    assert_eq!(
+    let direct_server_setting = |method| {
         client
-            .get(format!("{direct_base}/api/memory/settings"))
+            .request(method, format!("{direct_base}/api/memory/settings"))
             .header(header::HOST, direct_host)
             .header(header::COOKIE, &direct_server)
             .header("x-codenomad-server-request", "1")
-            .send()
-            .await
-            .unwrap()
-            .status(),
-        Status::OK
-    );
+    };
+    for method in [Method::GET, Method::HEAD] {
+        assert_eq!(direct_server_setting(method).send().await.unwrap().status(), Status::OK);
+    }
+    let updated = direct_server_setting(Method::PUT).json(&json!({"enabled": true})).send().await.unwrap();
+    assert_eq!(updated.status(), Status::OK);
+    assert_eq!(updated.json::<Value>().await.unwrap(), json!({"enabled": true}));
+
+    let direct_browser_request = |method, path: &str| {
+        client
+            .request(method, format!("{direct_base}{path}"))
+            .header(header::HOST, direct_host)
+            .header(header::ORIGIN, &direct_origin)
+            .header(header::COOKIE, &direct_browser)
+    };
+    // Keep the flag explicitly off while testing the other configuration surface.
+    let direct_config = dir.0.join("config.yaml");
+    let config = std::fs::read_to_string(&direct_config).unwrap();
+    std::fs::write(&direct_config, format!("{config}\nui:\n  settings:\n    multiBackend: false\n")).unwrap();
+    let server_owner = "/api/storage/config/server";
+    for path in [server_owner, "/api/storage/config/server?authoritative=1"] {
+        let response = direct_browser_request(Method::GET, path).send().await.unwrap();
+        assert_eq!(response.status(), Status::OK);
+        assert!(response.json::<Value>().await.unwrap().get("memoryEnabled").is_none());
+    }
+    let updated = direct_browser_request(Method::PATCH, server_owner)
+        .json(&json!({"memoryEnabled": false}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(updated.status(), Status::FORBIDDEN);
+    for method in [Method::GET, Method::HEAD] {
+        let denied = direct_browser_request(method, "/api/memory/settings").send().await.unwrap();
+        assert_eq!(denied.status(), Status::NOT_FOUND);
+    }
     assert_eq!(
         client
             .post(format!("{direct_base}/api/memory"))
@@ -948,8 +979,36 @@ async fn remote_memory_requires_multi_backend_for_browsers_and_preserves_local_a
     // 4. Enable multiBackend on both hosts: paired browsers are admitted on direct and ingress,
     //    unlisted methods/bogus server headers stay 404, and ingress server-device stays 404.
     for config_root in [&dir.0, &ingress_dir.0] {
-        std::fs::write(config_root.join("config.yaml"), "ui:\n  settings:\n    multiBackend: true\n").unwrap();
+        std::fs::write(
+            config_root.join("config.yaml"),
+            "ui:\n  settings:\n    multiBackend: true\nserver:\n  memoryEnabled: true\n",
+        )
+        .unwrap();
     }
+    let host_only = direct_browser_request(Method::PATCH, "/api/storage/config/ui")
+        .json(&json!({"settings": {"multiBackend": null}}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(host_only.status(), Status::FORBIDDEN);
+    let server_config = direct_browser_request(Method::GET, server_owner).send().await.unwrap();
+    assert_eq!(server_config.json::<Value>().await.unwrap()["memoryEnabled"], true);
+    let config_patch = direct_browser_request(Method::PATCH, server_owner)
+        .json(&json!({"memoryEnabled": false}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(config_patch.status(), Status::OK);
+    assert_eq!(config_patch.json::<Value>().await.unwrap()["memoryEnabled"], false);
+    let enabled = direct_browser_request(Method::PUT, "/api/memory/settings")
+        .json(&json!({"enabled": true}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(enabled.status(), Status::OK);
+    assert_eq!(enabled.json::<Value>().await.unwrap(), json!({"enabled": true}));
+    let head = direct_browser_request(Method::HEAD, "/api/memory/settings").send().await.unwrap();
+    assert_eq!(head.status(), Status::OK);
     for (label, base, host, origin, cookie) in [
         ("direct-browser-on", &direct_base, direct_host, &direct_origin, &direct_browser),
         ("ingress-browser-on", &ingress_base, ingress_host, &ingress_origin, &ingress_browser),
