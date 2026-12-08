@@ -62,9 +62,3 @@ codenomad-rs serve --generate-token
 - **macOS**: חלצו את `CodeNomad Rune.app`; אם macOS חוסם את ההפעלה הראשונה, ראו [הסגר ב־macOS](troubleshooting.md#macos-quarantine).
 - **Android**: התקינו את ה־APK החתום וצמדו למארח שלכם; ראו [יישום Android](mobile.md#android-app).
 - **מארח השרת**: התקינו Git ו־CLI תואם של OpenCode לפי [הדרישות](install.md#requirements). בשולחן העבודה, [בחרו OpenCode בהפעלה הראשונה](install.md#first-launch).
-
-## תמיכה בפיתוח {#support-development}
-
-העמוד [תמכו ב־CodeNomad](sponsor.md) מסביר למה החסות חשובה ואיך היא מנוהלת.
-
-{{funding}}

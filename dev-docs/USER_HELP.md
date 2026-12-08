@@ -87,8 +87,7 @@ player without a video appears. A browser that loads a narrow page and is then w
 keeps that sourceless player until reload. Keep the clip silent H.264 4:2:0, 1280x720,
 40-50 s, faststart and at most 3.5 MB, and the poster a 1280x720 JPEG of at most 200 KB;
 provenance and encoding live in `docs/screenshots/README.md`.
-`{{funding}}` is allowed only on `sponsor.md` and `download.md` (`#support-development`, the
-download page's last section, never gating the download) and renders `ul.funding`: one outlined
+`{{funding}}` is allowed only on `sponsor.md` and renders `ul.funding`: one outlined
 44px button per channel of `docs/help/funding.json`, in file order, labelled `funding.action`
 with the channel name in `<bdi>`.
 With an empty `funding.json` a page using it is a fatal `missing-funding` problem.

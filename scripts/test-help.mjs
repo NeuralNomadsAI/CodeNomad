@@ -121,13 +121,13 @@ async function checkHtml(output, locale, page, locales, channels = funding) {
   // Funding URLs come only from funding.json, inside the {{funding}} block of the pages that allow it.
   const blocks = html.match(/<ul class="funding">[\s\S]*?<\/ul>/g) ?? []
   if (blocks.length) {
-    assert.ok(["sponsor", "download"].includes(page), `${locale}/${page}: funding channels only on the sponsor and download pages`)
+    assert.equal(page, "sponsor", `${locale}/${page}: funding channels only on the sponsor page`)
     // An English fallback article renders the block with English strings.
     const article = html.includes('<article lang="en" dir="ltr">') ? await chromeFile("en") : chrome
     assert.deepEqual(blocks, [fundingBlock(article, channels)], `${locale}/${page}: one block listing exactly the funding channels`)
   }
   assert.ok(!SPONSORSHIP.test(blocks.reduce((rest, block) => rest.replace(block, ""), html)), `${locale}/${page}: sponsorship URLs only inside the {{funding}} block`)
-  assert.ok(page === "download" || !html.includes('id="support-development"'), "the support-development section belongs to the download page")
+  assert.ok(!html.includes('id="support-development"'), `${locale}/${page}: no support-development section`)
   const sponsorPage = await readFile(join(output, locale, "sponsor.html")).then(() => true, () => false)
   assert.equal(html.includes(`<nav class="site-links" aria-label="${escapeHtml(chrome.projectLinks)}"><a href="download.html">${escapeHtml(chrome.download.label)}</a><a href="sponsor.html">${escapeHtml(chrome.funding.label)}</a><a href="https://github.com/NeuralNomadsAI/CodeNomad">`), channels.length > 0 && sponsorPage, "the header Sponsor link follows Download only with channels and a sponsor page")
   const ids = [...html.matchAll(/\bid="([^"]+)"/g)].map((match) => match[1])
@@ -185,9 +185,6 @@ test("declared help pages have translations, stable heading ids, links, images a
     }
     const block = fundingBlock(JSON.parse(await readFile(resolve(root, `docs/help/i18n/${locale}.json`), "utf8")), funding)
     assert.ok((await readFile(join(output, locale, "sponsor.html"), "utf8")).split("<article")[1]?.split(/<h2\b/)[0].includes(block), `${locale}: the sponsor page lists the channels before its first section`)
-    const support = (await readFile(join(output, locale, "download.html"), "utf8")).split('<h2 id="support-development">')[1]?.split("</article>")[0]
-    assert.ok(support && !/<h2\b/.test(support), `${locale}: #support-development is the download page's last section`)
-    assert.ok(support.includes(block) && support.includes('href="sponsor.html"'), `${locale}: the download page offers the channels and links to the sponsor page`)
   }
   const chooser = await readFile(join(output, "index.html"), "utf8")
   assert.equal((chooser.match(/<script>/g) ?? []).length, 1, "only the root chooser needs JavaScript")
@@ -573,18 +570,18 @@ test("downloads.json lists the stable assets in display order and rejects unsafe
   }
 })
 
-// The generic fixture's sponsor page gets a channel section, and its download page a support section.
+// The generic fixture's sponsor page gets a channel section.
 async function fundingFixturePages(ctx) {
   const paths = await fixture(ctx)
   for (const locale of LOCALES) {
     await writeFile(join(paths.source, locale, "sponsor.md"), `# ${locale} sponsor\n\nLead paragraph.\n\n## Channels {#channels}\n\n{{funding}}\n`)
     const download = join(paths.source, locale, "download.md")
-    await writeFile(download, `${await readFile(download, "utf8")}\n{{download-button}}\n\n## Support development {#support-development}\n\nRead the [sponsor page](sponsor.md).\n\n{{funding}}\n`)
+    await writeFile(download, `${await readFile(download, "utf8")}\n{{download-button}}\n`)
   }
   return paths
 }
 
-test("funding channels render in order and escaped on the sponsor and download pages, with the header Sponsor link", async (ctx) => {
+test("funding channels render in order and escaped on the sponsor page, with the header Sponsor link", async (ctx) => {
   const { source, output } = await fundingFixturePages(ctx)
   const channels = [...funding, { id: "second", name: `Fund <b>&</b> "x"`, url: "https://github.com/sponsors/Shantur-R" }]
   assert.deepEqual((await buildHelp({ content: source, output, funding: channels })).problems, [])
@@ -598,15 +595,20 @@ test("funding channels render in order and escaped on the sponsor and download p
 
   const { problems } = await buildHelp({ content: source, output, funding: [] })
   assert.deepEqual([...new Set(problems.map((problem) => problem.kind))], ["missing-funding"], "{{funding}} without a channel is a build problem")
-  assert.deepEqual(problems.filter((problem) => problem.locale === "en").map((problem) => problem.page).sort(), ["download", "sponsor"])
+  assert.deepEqual(problems.filter((problem) => problem.locale === "en").map((problem) => problem.page), ["sponsor"])
   assert.ok(!TRANSLATION_PROBLEMS.has("missing-funding"))
   for (const page of ["sponsor", "download", "index"]) await checkHtml(output, "en", page, LOCALES, [])
+
+  const download = join(source, "en/download.md")
+  const originalDownload = await readFile(download, "utf8")
+  await writeFile(download, `${originalDownload}\n{{funding}}\n`)
+  const misplaced = await buildHelp({ content: source, output, funding: channels })
+  assert.ok(misplaced.problems.some((problem) => problem.kind === "misplaced-directive" && problem.locale === "en" && problem.page === "download"), "{{funding}} is rejected on download.md")
+  await writeFile(download, originalDownload)
 
   const manifest = JSON.parse(await readFile(join(source, "site.json"), "utf8"))
   manifest.sections.at(-1).pages = manifest.sections.at(-1).pages.filter((page) => page !== "sponsor")
   await writeFile(join(source, "site.json"), JSON.stringify(manifest))
-  const download = join(source, "en/download.md")
-  await writeFile(download, (await readFile(download, "utf8")).replace("Read the [sponsor page](sponsor.md).", "Read on."))
   for (const locale of LOCALES.slice(1)) await rm(join(source, locale, "download.md"))
   assert.deepEqual((await buildHelp({ content: source, output, funding: channels })).problems.filter((problem) => !TRANSLATION_PROBLEMS.has(problem.kind)), [])
   await assert.rejects(readFile(join(output, "en/sponsor.html")))
@@ -657,12 +659,12 @@ test("the page check rejects sponsorship URLs outside the funding block, blocks 
   for (const [page, original, changed, pattern] of [
     ["install", install, install.replace("</article>", '<p><a href="https://github.com/sponsors/pascalandr">Sponsor</a></p></article>'), /sponsorship URLs only inside/],
     ["install", install, install.replace("</article>", '<p><a href="https://opencollective.com/codenomad">Fund</a></p></article>'), /sponsorship URLs only inside/],
-    ["install", install, install.replace("</article>", `${block}</article>`), /only on the sponsor and download pages/],
+    ["install", install, install.replace("</article>", `${block}</article>`), /only on the sponsor page/],
     ["sponsor", sponsor, sponsor.replace("</article>", '<p><a href="https://www.paypal.com/donate">Donate</a></p></article>'), /sponsorship URLs only inside/],
     ["sponsor", sponsor, sponsor.replace("https://github.com/sponsors/pascalandr", "https://github.com/sponsors/someone"), /exactly the funding channels/],
     ["sponsor", sponsor, sponsor.replace("</article>", `${block}</article>`), /exactly the funding channels/],
     ["install", install, install.replace(/<a href="sponsor\.html">[^<]*<\/a>/, ""), /header Sponsor link/],
-    ["install", install, install.replace("</article>", '<h2 id="support-development">Support</h2></article>'), /belongs to the download page/],
+    ["install", install, install.replace("</article>", '<h2 id="support-development">Support</h2></article>'), /no support-development section/],
   ]) {
     assert.notEqual(changed, original, `${page}: the mutation applies`)
     await writeFile(join(output, "en", `${page}.html`), changed)

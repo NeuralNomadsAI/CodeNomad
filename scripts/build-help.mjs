@@ -19,7 +19,7 @@ const SCHEME = /^[a-z][a-z0-9+.-]*:/i
 // Generated blocks, each written as a top-level paragraph of its own: `{{release}}`.
 export const DIRECTIVES = new Set(["release", "download-button", "tour-video", "funding"])
 // Directives restricted to some pages; download-button also makes its page load help-download.js.
-const DIRECTIVE_PAGES = new Map([["download-button", ["download"]], ["tour-video", ["index"]], ["funding", ["sponsor", "download"]]])
+const DIRECTIVE_PAGES = new Map([["download-button", ["download"]], ["tour-video", ["index"]], ["funding", ["sponsor"]]])
 // Funding channels accepted in docs/help/funding.json: exact canonical URLs, no credentials, port, query or fragment.
 const FUNDING_URLS = [
   /^https:\/\/github\.com\/sponsors\/(?=[A-Za-z0-9-]{1,39}$)[A-Za-z0-9](?:-?[A-Za-z0-9])*$/,

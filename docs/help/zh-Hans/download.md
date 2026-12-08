@@ -62,9 +62,3 @@ codenomad-rs serve --generate-token
 - **macOS**：解压 `CodeNomad Rune.app`；如果 macOS 阻止首次启动，请参阅 [macOS 隔离](troubleshooting.md#macos-quarantine)。
 - **Android**：安装已签名 APK 并与主机配对；参阅[Android 应用](mobile.md#android-app)。
 - **后端主机**：按[要求](install.md#requirements)安装 Git 和兼容的 OpenCode CLI。桌面用户可在[首次启动时选择 OpenCode](install.md#first-launch)。
-
-## 支持开发 {#support-development}
-
-[赞助 CodeNomad](sponsor.md)页面说明了赞助为何重要以及如何处理。
-
-{{funding}}

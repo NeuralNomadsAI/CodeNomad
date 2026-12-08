@@ -62,5 +62,3 @@ Download only from this page or the [official releases](https://github.com/Neura
 - **macOS**: extract `CodeNomad Rune.app`; if macOS blocks the first launch, see [macOS quarantine](troubleshooting.md#macos-quarantine).
 - **Android**: install the signed APK and pair with your host; see [Android app](mobile.md#android-app).
 - **Backend host**: install Git and a compatible OpenCode CLI as listed in the [requirements](install.md#requirements). Desktop users can [select OpenCode on first launch](install.md#first-launch).
-
-{{funding}}

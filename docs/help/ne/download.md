@@ -62,9 +62,3 @@ Windows मा एउटै आदेशबाट स्थापना गर�
 - **macOS**: `CodeNomad Rune.app` निकाल्नुहोस्; macOS ले पहिलो सुरुवात रोकेमा [macOS quarantine](troubleshooting.md#macos-quarantine) हेर्नुहोस्।
 - **Android**: साइन गरिएको APK स्थापना गरी आफ्नो होस्टसँग जोडी बनाउनुहोस्; [Android एप](mobile.md#android-app) हेर्नुहोस्।
 - **सर्भर होस्ट**: [आवश्यकता](install.md#requirements) अनुसार Git र मिल्दो OpenCode CLI स्थापना गर्नुहोस्। डेस्कटपमा [पहिलो पटक OpenCode छान्नुहोस्](install.md#first-launch)।
-
-## विकासलाई आर्थिक सहयोग गर्नुहोस् {#support-development}
-
-प्रायोजन किन महत्त्वपूर्ण छ र यसलाई कसरी सम्हालिन्छ भन्ने कुरा [CodeNomad लाई आर्थिक सहयोग गर्नुहोस्](sponsor.md) पृष्ठले बताउँछ।
-
-{{funding}}
