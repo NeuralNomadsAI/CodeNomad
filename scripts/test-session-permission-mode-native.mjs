@@ -12,10 +12,12 @@ const expected = [rule("edit", "*", "ask"), rule("shell", "*", "ask"), rule("she
 const initial = rule("external_directory", "*", "deny")
 const appended = rule("read", "other.txt", "deny")
 let configPath, linkedDirectory, gate, childObservation, createConfigReads
+let holdEvents, checkPrompt
 
 await withCodenomadRs({
   cli: process.argv[2],
   routeTrace: true,
+  beforeNativeEventChunk: () => holdEvents?.promise,
   async prepare({ root, configDirectory, env }) {
     configPath = path.join(configDirectory, "opencode.json")
     await writeFile(configPath, JSON.stringify({ permissions: config }))
@@ -25,6 +27,9 @@ await withCodenomadRs({
     git(env, root, "worktree", "add", "-b", "permission-target", linkedDirectory)
   },
   async onNativeRequest(req, _res, url) {
+    if (checkPrompt && req.method === "POST" && url.pathname === checkPrompt.path) {
+      await checkPrompt.check()
+    }
     if (createConfigReads && req.method === "GET" && url.pathname === "/api/config") {
       createConfigReads.push(url.searchParams.get("location[directory]"))
     }
@@ -267,9 +272,29 @@ await withCodenomadRs({
   assert.deepEqual(await history(nativeFork), sourceHistory, "the native fork copies the source messages")
   assert.deepEqual(await perms(nativeFork), directFork.permissions)
   const additive = rule("shell", "echo additive fork refresh", "deny")
-  await configEdit([...config, additive])
-  await send(nativeFork)
   const copiedRules = [...directFork.permissions, additive]
+  start = events.length
+  holdEvents = Promise.withResolvers()
+  let promptChecked = false
+  checkPrompt = {
+    path: `/api/session/${nativeFork.id}/prompt`,
+    async check() {
+      assert.deepEqual(await perms(nativeFork), copiedRules, "the prompt reaches OpenCode with the new deny persisted")
+      await assertEffect(nativeFork, additive.action, additive.resource, "deny")
+      promptChecked = true
+    },
+  }
+  try {
+    await configEdit([...config, additive])
+    assert.deepEqual(await perms(nativeFork), directFork.permissions, "the held config event has not refreshed the fork")
+    await send(nativeFork)
+    assert.ok(promptChecked, "the native prompt dispatch was observed")
+  } finally {
+    checkPrompt = undefined
+    holdEvents.resolve()
+    holdEvents = undefined
+  }
+  await observed("config.updated", undefined, start)
   assert.deepEqual(await perms(nativeFork), copiedRules, "refresh appends exactly one deny and preserves the full copy")
   for (const entry of [deny, additive]) await assertEffect(nativeFork, "shell", entry.resource, "deny")
   await refuseRemoval(nativeFork)

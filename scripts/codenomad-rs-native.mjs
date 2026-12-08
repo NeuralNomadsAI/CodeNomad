@@ -26,7 +26,7 @@ const postJson = body => ({
 export async function withCodenomadRs({
   cli, cliInstallRoot = process.env.CODENOMAD_NATIVE_CLI_ROOT,
   prepare = async () => ({}), beforeServer, plugins = process.env.CNRS_PROVISION_PLUGINS, onNativeRequest, routeTrace,
-  ...runtimeOptions
+  beforeNativeEventChunk, ...runtimeOptions
 }, run) {
   assert(typeof cli === "string" && cli, "Pass an isolated OpenCode CLI executable path")
   const resolveCli = root => {
@@ -84,6 +84,7 @@ export async function withCodenomadRs({
     const relay = await createAttestedRelay(connection.endpoint.url, connection.pid, {
       requireClientAttestation: true,
       injectAuthorization: authorization,
+      beforeEventChunk: beforeNativeEventChunk,
       onRequest: onNativeRequest && (async (req, res, url) => {
         lifetime.signal.throwIfAborted()
         const work = Promise.resolve().then(() => onNativeRequest(req, res, url))

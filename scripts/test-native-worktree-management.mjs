@@ -115,6 +115,8 @@ await withCodenomadRs({
 
   const beforeCreate = events.length
   const created = await create("feature/ui", source.slug)
+  const cached = await list()
+  assert.ok(cached.worktrees.some(entry => entry.slug === created.slug), "the first inventory read sees the created checkout")
   await wait(() => nativeWorktreesChanged(beforeCreate) && inventoryChanged(beforeCreate),
     "checkout creation reaches the event bridge and is announced")
   const directory = created.registeredDirectory
@@ -126,8 +128,6 @@ await withCodenomadRs({
   assert.equal(await readFile(path.join(external, "uncommitted.txt"), "utf8"), "stay here")
   await assert.rejects(stat(path.join(directory, "uncommitted.txt")), { code: "ENOENT" })
   assert.ok(git(env, repo, "check-ignore", directory))
-  const cached = await list()
-  assert.ok(cached.worktrees.some(entry => entry.slug === created.slug), "warm read sees the created checkout")
 
   const beforeRename = events.length
   const beforeDiscovery = refreshes

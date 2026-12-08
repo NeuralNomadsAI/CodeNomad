@@ -5,6 +5,7 @@ import {Agent as HttpAgent,createServer,request as httpRequest} from 'node:http'
 import {createRequire} from 'node:module'
 import net,{isIP} from 'node:net'
 import path from 'node:path'
+import {pipeline} from 'node:stream'
 import tls from 'node:tls'
 import {fixtureEndpoint} from './native-fixture-proof.mjs'
 import {fileURLToPath,pathToFileURL} from 'node:url'
@@ -774,7 +775,7 @@ export async function createAttestedTcpRelay(port,pid,optionsOrVerifyOwner,verif
 
 export async function createAttestedRelay(targetOrigin,pid,options){
   const opts=typeof options==='function'?{onRequest:options}:(options??{})
-  const {onRequest,expectAuthorization,injectAuthorization,requireClientAttestation=false,substitutePassword,isolateSessionCookie=false}=opts
+  const {onRequest,beforeEventChunk,expectAuthorization,injectAuthorization,requireClientAttestation=false,substitutePassword,isolateSessionCookie=false}=opts
   const base=new URL(targetOrigin)
   assert(base.protocol==='http:'&&base.hostname==='127.0.0.1'&&base.port,'Expected a loopback HTTP target for attested relay')
   const agent=createAttestedHttpAgent(Number(base.port),pid)
@@ -824,6 +825,15 @@ export async function createAttestedRelay(targetOrigin,pid,options){
       res.writeHead(response.statusCode,outHeaders)
       response.on('close',()=>{if(!response.complete)res.destroy()})
       response.on('error',()=>res.destroy())
+      if(beforeEventChunk&&url.pathname==='/api/event'&&outHeaders['content-type']?.startsWith('text/event-stream')){
+        pipeline(response,async function*(chunks){
+          for await(const chunk of chunks){
+            await beforeEventChunk()
+            yield chunk
+          }
+        },res,()=>{})
+        return
+      }
       response.pipe(res)
     }
     if(substitutePassword&&req.method==='POST'&&url.pathname==='/api/auth/login'){
