@@ -103,7 +103,7 @@ fn write_fake_cli(dir: &Path, name: &str, version: &str) -> String {
                  if \"%1 %2\"==\"service stop\" ((echo stop)>>\"%~dp0stop.log\" & (echo stopped)>\"%~dp0status.txt\" & exit /b 0)\r\n\
                  if \"%1 %2\"==\"service status\" (type \"%~dp0status.txt\" & exit /b 0)\r\n\
                  if \"%1 %2 %3\"==\"service get password\" (type \"%~dp0password.txt\" & exit /b 0)\r\n\
-                 if \"%1 %2\"==\"service start\" ((echo start)>>\"%~dp0start.log\" & copy /y \"%~dp0start.txt\" \"%~dp0status.txt\" >nul & type \"%~dp0start.txt\" & exit /b 0)\r\n\
+                 if \"%1 %2\"==\"service start\" ((echo start)>>\"%~dp0start.log\" & (set OPENCODE_LOG_LEVEL)>\"%~dp0level.log\" & copy /y \"%~dp0start.txt\" \"%~dp0status.txt\" >nul & type \"%~dp0start.txt\" & exit /b 0)\r\n\
                  if \"%1 %2 %3\"==\"debug paths state\" (echo %~dp0state& exit /b 0)\r\n\
                  if \"%1 %2 %3\"==\"debug paths config\" (echo %~dp0config& exit /b 0)\r\n\
                  exit /b 3\r\n"
@@ -125,7 +125,7 @@ fn write_fake_cli(dir: &Path, name: &str, version: &str) -> String {
                  'service stop') echo stop >> '{d}/stop.log'; echo stopped > '{d}/status.txt';;\n\
                  'service status') cat '{d}/status.txt';;\n\
                  'service get password') cat '{d}/password.txt';;\n\
-                 'service start') echo start >> '{d}/start.log'; cp '{d}/start.txt' '{d}/status.txt'; cat '{d}/start.txt';;\n\
+                 'service start') echo start >> '{d}/start.log'; echo \"OPENCODE_LOG_LEVEL=$OPENCODE_LOG_LEVEL\" > '{d}/level.log'; cp '{d}/start.txt' '{d}/status.txt'; cat '{d}/start.txt';;\n\
                  'debug paths state') echo '{d}/state';;\n\
                  'debug paths config') echo '{d}/config';;\n\
                  *) exit 3;;\nesac\n"
@@ -227,6 +227,9 @@ async fn service_route_starts_restarts_reloads_validates_and_coalesces() {
     }
 
     // Empty body starts the stopped daemon and exposes real canRestart & canReload.
+    let set_level =
+        |level| send_json(&base, Method::PATCH, "/api/storage/config/server", Some(json!({"logLevel":level})));
+    assert_eq!(set_level("error").await.0, Status::OK);
     let (status, body) = send_json(&base, Method::POST, "/api/opencode/service", None).await;
     assert_eq!(status, Status::OK);
     assert_eq!(body["serviceState"], "ready");
@@ -234,13 +237,17 @@ async fn service_route_starts_restarts_reloads_validates_and_coalesces() {
     assert_eq!(body["canReload"], true);
     assert_eq!(body["daemonVersion"], "2.5.0");
     assert_eq!(app.native.endpoint().unwrap().pid, 101);
+    let level = || fs::read_to_string(dir.join("level.log")).unwrap().trim().to_owned();
+    assert_eq!(level(), "OPENCODE_LOG_LEVEL=ERROR");
 
     // Explicit reload calls POST /api/location/reload without stopping the daemon.
+    assert_eq!(set_level("debug").await.0, Status::OK);
     let (status, body) = send_json(&base, Method::POST, "/api/opencode/service", Some(json!({"reload": true}))).await;
     assert_eq!(status, Status::OK);
     assert_eq!(body["serviceState"], "ready");
     assert_eq!(first.reloads.load(Ordering::SeqCst), 1);
     assert!(!dir.join("stop.log").exists());
+    assert_eq!(level(), "OPENCODE_LOG_LEVEL=ERROR");
 
     // Explicit restart stops and reconnects to the restarted daemon.
     fs::write(dir.join("start.txt"), format!("{}\n", second.url)).unwrap();
@@ -250,6 +257,7 @@ async fn service_route_starts_restarts_reloads_validates_and_coalesces() {
     assert_eq!(body["canRestart"], true);
     assert_eq!(fs::read_to_string(dir.join("stop.log")).unwrap().lines().count(), 1);
     assert_eq!(app.native.endpoint().unwrap().pid, 202);
+    assert_eq!(level(), "OPENCODE_LOG_LEVEL=DEBUG");
 
     // Daemon without /api/location/reload reports canReload: false and refuses reload with 502.
     fs::write(dir.join("status.txt"), format!("{}\n", no_reload.url)).unwrap();

@@ -48,6 +48,8 @@ La désactivation retire seulement cette tâche, ce LaunchAgent ou ce service ; 
 
 Pour un serveur distant, **Paramètres → OpenCode** gère son moteur OpenCode, les mises à jour, le service partagé et **Lancer au démarrage** ; la sélection de l’exécutable, le niveau de journalisation et les journaux restent sur cet hôte.
 
+Le niveau de journalisation enregistré s’applique au prochain lancement du service OpenCode partagé par CodeNomad, y compris si vous choisissez de le redémarrer.
+
 | Action | Portée et effet |
 | --- | --- |
 | Mettre à jour la CLI | Change l’exécutable installé pris en charge ; ne redémarre pas implicitement le démon actif. |

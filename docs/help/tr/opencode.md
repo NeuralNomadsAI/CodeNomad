@@ -48,6 +48,8 @@ Kapatmak yalnızca o görevi, LaunchAgent'ı veya hizmeti kaldırır; çalışan
 
 Uzak bir sunucu için **Ayarlar → OpenCode** bölümü onun OpenCode çalışma zamanını, güncellemelerini, paylaşılan hizmetini ve **Başlangıçta başlat** ayarını yönetir; yürütülebilir dosya seçimi, günlük düzeyi ve günlükler o ana bilgisayarda kalır.
 
+Kaydedilen günlük düzeyi, CodeNomad paylaşılan OpenCode hizmetini bir sonraki kez başlattığında, hizmeti yeniden başlatmayı seçmeniz dahil, uygulanır.
+
 | Eylem | Kapsam ve etki |
 | --- | --- |
 | CLI'yi güncelleyin | Desteklenen yüklü yürütülebilir dosyayı değiştirir; çalışan arka plan programını dolaylı olarak yeniden başlatmaz. |

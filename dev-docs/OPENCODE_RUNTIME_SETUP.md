@@ -35,6 +35,10 @@ Play of a Mission without launch criteria follows its own admission path.
 
 ### Global log snapshots
 
+OpenCode Log Level applies through `OPENCODE_LOG_LEVEL` when CodeNomad starts
+the shared daemon, including the start step of an explicit Restart. A saved
+selection takes precedence over that variable in CodeNomad's startup environment.
+
 `GET /api/opencode/logs` resolves the configured OpenCode executable server-side,
 runs its read-only `debug paths log` command, and reads the fixed `opencode.log`
 file on that execution host. WSL paths use the existing native-to-host translator.

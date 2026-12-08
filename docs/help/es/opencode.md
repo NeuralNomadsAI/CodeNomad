@@ -48,6 +48,8 @@ Desactivarlo solo retira esa tarea, ese LaunchAgent o ese servicio; un OpenCode 
 
 Para un servidor remoto, **Configuración → OpenCode** gestiona su entorno OpenCode, las actualizaciones, el servicio compartido e **Iniciar al arrancar**; la selección del ejecutable, el nivel de registro y los registros permanecen en ese host.
 
+El nivel de registro guardado se aplica la próxima vez que CodeNomad inicie el servicio compartido de OpenCode, también si eliges reiniciarlo.
+
 | Acción | Ámbito y efecto |
 | --- | --- |
 | Actualizar CLI | Cambia el ejecutable instalado compatible; no reinicia implícitamente el daemon en ejecución. |

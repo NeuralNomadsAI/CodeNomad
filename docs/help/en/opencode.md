@@ -48,6 +48,8 @@ Turning it off removes only that task, LaunchAgent or service; a running OpenCod
 
 For a remote server, **Settings → OpenCode** manages its OpenCode runtime, updates, shared service and **Launch at startup**; executable selection, log level and logs stay on that host.
 
+The saved log level applies the next time CodeNomad starts the shared OpenCode service, including when you choose to restart it.
+
 | Action | Scope and effect |
 | --- | --- |
 | Update CLI | Changes the supported installed executable; does not implicitly restart the running daemon. |

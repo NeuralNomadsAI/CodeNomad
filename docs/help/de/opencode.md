@@ -48,6 +48,8 @@ Ausschalten entfernt nur diese Aufgabe, diesen LaunchAgent oder Dienst; ein lauf
 
 Für einen Remote-Server verwaltet **Einstellungen → OpenCode** dessen OpenCode-Laufzeit, Updates, gemeinsamen Dienst und **Beim Systemstart starten**; Auswahl der ausführbaren Datei, Protokollstufe und Protokolle bleiben auf diesem Host.
 
+Die gespeicherte Protokollstufe gilt, wenn CodeNomad den gemeinsamen OpenCode-Dienst das nächste Mal startet, auch bei einem manuellen Neustart.
+
 | Aktion | Umfang und Wirkung |
 | --- | --- |
 | CLI aktualisieren | Ändert die unterstützte installierte Programmdatei; startet den laufenden Daemon nicht implizit neu. |
