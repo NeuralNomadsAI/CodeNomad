@@ -725,15 +725,26 @@ pub async fn load_catalog(
         }
         has_default || credentials > 1
     };
-    if listed.iter().any(needs_selection) && accounts_available(backend).await {
-        for row in &mut listed {
-            if !needs_selection(row) {
-                continue;
-            }
-            if let Some(selection) =
-                fetch_account_selection(backend, workspace, &row.id, &received).await
-            {
-                row.account_selection = selection;
+    let pending: Vec<(usize, String)> = listed
+        .iter()
+        .enumerate()
+        .filter(|(_, row)| needs_selection(row))
+        .map(|(idx, row)| (idx, row.id.clone()))
+        .collect();
+    if !pending.is_empty() && super::providers::accounts_available(backend).await {
+        let dir = received.as_str();
+        let selections = super::providers::run_bounded(
+            pending.into_iter().map(|(idx, integration)| async move {
+                let selection =
+                    fetch_account_selection(backend, workspace, &integration, dir).await;
+                (idx, selection)
+            }),
+            super::providers::ACCOUNT_LOOKUP_CONCURRENCY,
+        )
+        .await;
+        for (idx, selection) in selections {
+            if let Some(selection) = selection {
+                listed[idx].account_selection = selection;
             }
         }
     }
@@ -1305,25 +1316,6 @@ fn parse_attempt_poll(data: &Value) -> std::result::Result<AttemptPoll, AuthErro
     }
 }
 
-async fn accounts_available(backend: &Backend) -> bool {
-    let Ok(response) = backend
-        .client
-        .get(format!("{}api/meta", backend.base))
-        .send()
-        .await
-    else {
-        return false;
-    };
-    let Ok(response) = response.error_for_status() else {
-        return false;
-    };
-    read_json(response).await.ok().is_some_and(|meta| {
-        meta["capabilities"]
-            .as_array()
-            .is_some_and(|items| items.iter().any(|item| item == "integrations"))
-    })
-}
-
 async fn fetch_account_selection(
     backend: &Backend,
     workspace: &str,
@@ -1412,6 +1404,16 @@ fn parse_catalog(
         }
     }
 
+    let mut providers_by_integration: std::collections::HashMap<String, Vec<String>> =
+        std::collections::HashMap::new();
+    for provider in providers {
+        let Some(pid) = clean_label(&provider["id"]) else {
+            continue;
+        };
+        let key = clean_label(&provider["integrationID"]).unwrap_or_else(|| pid.clone());
+        providers_by_integration.entry(key).or_default().push(pid);
+    }
+
     let mut matched_provider_ids: HashSet<String> = HashSet::new();
     let mut listed: Vec<ListedProvider> = Vec::new();
     let mut listed_ids: HashSet<String> = HashSet::new();
@@ -1423,13 +1425,9 @@ fn parse_catalog(
         let name = clean_label(&integration["name"]).unwrap_or_else(|| id.clone());
         let mut provider_models = Vec::new();
         let mut has_provider_entry = false;
-        for provider in providers {
-            let Some(pid) = clean_label(&provider["id"]) else {
-                continue;
-            };
-            let key = clean_label(&provider["integrationID"]).unwrap_or_else(|| pid.clone());
-            if key == id {
-                has_provider_entry = true;
+        if let Some(pids) = providers_by_integration.get(id.as_str()) {
+            has_provider_entry = !pids.is_empty();
+            for pid in pids {
                 matched_provider_ids.insert(pid.clone());
                 if let Some(items) = models_by_provider.get(pid.as_str()) {
                     provider_models.extend(items.iter().cloned());
@@ -1964,5 +1962,137 @@ mod tests {
         assert!(!is_http_url("javascript:alert(1)"));
         assert!(!is_http_url("file:///etc/passwd"));
         assert!(!is_http_url("https://bad.example/\nnewline"));
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn load_catalog_parallelizes_account_lookups_and_reuses_attested_meta() {
+        use std::sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        };
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        rt.block_on(async {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let addr = listener.local_addr().unwrap();
+            let in_flight = Arc::new(AtomicUsize::new(0));
+            let max_in_flight = Arc::new(AtomicUsize::new(0));
+            let meta_hits = Arc::new(AtomicUsize::new(0));
+
+            let integrations: Vec<Value> = (0..8)
+                .map(|i| {
+                    json!({
+                        "id": format!("prov-{i}"),
+                        "name": format!("Provider {i}"),
+                        "methods": [{ "type": "key" }],
+                        "connections": [{ "type": "credential", "id": format!("cred-{i}"), "label": "default", "method": "key" }]
+                    })
+                })
+                .collect();
+            let integrations_body =
+                json!({ "location": { "directory": "/repo" }, "data": integrations }).to_string();
+            let empty_body = json!({ "location": { "directory": "/repo" }, "data": [] }).to_string();
+
+            let inf = Arc::clone(&in_flight);
+            let max_inf = Arc::clone(&max_in_flight);
+            let mh = Arc::clone(&meta_hits);
+            let server = tokio::spawn(async move {
+                while let Ok((mut stream, _)) = listener.accept().await {
+                    let inf = Arc::clone(&inf);
+                    let max_inf = Arc::clone(&max_inf);
+                    let mh = Arc::clone(&mh);
+                    let integrations_body = integrations_body.clone();
+                    let empty_body = empty_body.clone();
+                    tokio::spawn(async move {
+                        let mut buf = [0u8; 2048];
+                        let Ok(n) = stream.read(&mut buf).await else { return };
+                        let head = String::from_utf8_lossy(&buf[..n]);
+                        let path = head
+                            .lines()
+                            .next()
+                            .and_then(|l| l.split_whitespace().nth(1))
+                            .unwrap_or("");
+                        let body = if path.starts_with("/api/meta") {
+                            mh.fetch_add(1, Ordering::SeqCst);
+                            json!({ "capabilities": ["integrations"] }).to_string()
+                        } else if path.starts_with("/workspaces/ws1/instance/api/integration") {
+                            integrations_body
+                        } else if path.starts_with("/workspaces/ws1/instance/api/") {
+                            empty_body
+                        } else if let Some(rest) =
+                            path.strip_prefix("/api/workspaces/ws1/provider-accounts/")
+                        {
+                            let id = rest.split('?').next().unwrap_or("");
+                            let idx = id.strip_prefix("prov-").unwrap_or("0");
+                            let cur = inf.fetch_add(1, Ordering::SeqCst) + 1;
+                            max_inf.fetch_max(cur, Ordering::SeqCst);
+                            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+                            inf.fetch_sub(1, Ordering::SeqCst);
+                            json!({
+                                "supported": true,
+                                "enabled": false,
+                                "logins": { format!("cred-{idx}"): format!("user{idx}@example.test") }
+                            })
+                            .to_string()
+                        } else {
+                            "{}".to_owned()
+                        };
+                        let resp = format!(
+                            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                            body.len()
+                        );
+                        let _ = stream.write_all(resp.as_bytes()).await;
+                    });
+                }
+            });
+
+            let backend = Backend::unauthenticated(&format!("http://{addr}/")).unwrap();
+            assert!(backend.client.attest("srv-test", vec!["integrations".into()]));
+
+            let snap = load_catalog(&backend, "ws1", None).await.unwrap();
+            server.abort();
+
+            assert_eq!(snap.providers.len(), 8);
+            for (i, row) in snap.providers.iter().enumerate() {
+                assert_eq!(
+                    row.account_selection.logins.get(&format!("cred-{i}")).map(String::as_str),
+                    Some(format!("user{i}@example.test").as_str())
+                );
+            }
+            assert_eq!(meta_hits.load(Ordering::SeqCst), 0, "attested client should skip /api/meta");
+            assert!(
+                max_in_flight.load(Ordering::SeqCst) >= 4
+                    && max_in_flight.load(Ordering::SeqCst)
+                        <= crate::settings::providers::ACCOUNT_LOOKUP_CONCURRENCY,
+                "account lookups should run with bounded concurrency, got max_in_flight={}",
+                max_in_flight.load(Ordering::SeqCst)
+            );
+        });
+    }
+
+    #[test]
+    fn parse_catalog_scales_linearly_with_many_integrations_and_providers() {
+        let integrations: Vec<Value> = (0..1000)
+            .map(|i| json!({ "id": format!("int-{i}"), "name": format!("Integration {i}"), "connections": [], "methods": [] }))
+            .collect();
+        let providers: Vec<Value> = (0..1000)
+            .map(|i| json!({ "id": format!("prov-{i}"), "integrationID": format!("int-{i}"), "name": format!("Provider {i}") }))
+            .collect();
+        let models: Vec<Value> = (0..2000)
+            .map(|i| json!({ "id": format!("model-{i}"), "providerID": format!("prov-{}", i % 1000), "name": format!("Model {i}") }))
+            .collect();
+        let integrations = Value::Array(integrations);
+        let providers = Value::Array(providers);
+        let models = Value::Array(models);
+        let search = json!([]);
+
+        let listed = parse_catalog(&integrations, &providers, &models, &search).unwrap();
+        assert_eq!(listed.len(), 1000);
+        assert_eq!(listed.iter().map(|p| p.model_count).sum::<usize>(), 2000);
     }
 }

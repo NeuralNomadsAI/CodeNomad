@@ -188,18 +188,29 @@ pub async fn providers(
         &models["data"],
         &search["data"],
     )?;
-    if rows.iter().any(|row| {
-        row.active
-            .as_ref()
-            .is_some_and(|account| account.default_credential.is_some())
-    }) && accounts_available(backend).await
-    {
-        for row in &mut rows {
-            let Some(account) = &mut row.active else {
-                continue;
-            };
-            if let Some(id) = &account.default_credential
-                && let Some(email) = account_login(backend, workspace, &row.id, received, id).await
+    let pending: Vec<(usize, String, String)> = rows
+        .iter()
+        .enumerate()
+        .filter_map(|(idx, row)| {
+            let id = row.active.as_ref()?.default_credential.clone()?;
+            Some((idx, row.id.clone(), id))
+        })
+        .collect();
+    if !pending.is_empty() && accounts_available(backend).await {
+        let logins = run_bounded(
+            pending
+                .into_iter()
+                .map(|(idx, integration, cred_id)| async move {
+                    let email =
+                        account_login(backend, workspace, &integration, received, &cred_id).await;
+                    (idx, email)
+                }),
+            ACCOUNT_LOOKUP_CONCURRENCY,
+        )
+        .await;
+        for (idx, email) in logins {
+            if let Some(email) = email
+                && let Some(account) = &mut rows[idx].active
             {
                 account.label = email;
             }
@@ -208,7 +219,46 @@ pub async fn providers(
     Ok(rows)
 }
 
-async fn accounts_available(backend: &Backend) -> bool {
+pub(crate) const ACCOUNT_LOOKUP_CONCURRENCY: usize = 6;
+
+pub(crate) async fn run_bounded<T, F>(mut futures: impl Iterator<Item = F>, limit: usize) -> Vec<T>
+where
+    F: std::future::Future<Output = T>,
+{
+    let limit = limit.max(1);
+    let mut active = Vec::with_capacity(limit);
+    let mut results = Vec::new();
+    for fut in futures.by_ref().take(limit) {
+        active.push(Box::pin(fut));
+    }
+    std::future::poll_fn(|cx| {
+        let mut idx = 0;
+        while idx < active.len() {
+            if let std::task::Poll::Ready(val) = active[idx].as_mut().poll(cx) {
+                results.push(val);
+                if let Some(next) = futures.next() {
+                    active[idx] = Box::pin(next);
+                } else {
+                    active.swap_remove(idx);
+                }
+            } else {
+                idx += 1;
+            }
+        }
+        if active.is_empty() {
+            std::task::Poll::Ready(())
+        } else {
+            std::task::Poll::Pending
+        }
+    })
+    .await;
+    results
+}
+
+pub(crate) async fn accounts_available(backend: &Backend) -> bool {
+    if backend.client.server_identity().is_some() {
+        return backend.client.supports("integrations");
+    }
     let Ok(response) = backend
         .client
         .get(format!("{}api/meta", backend.base))
