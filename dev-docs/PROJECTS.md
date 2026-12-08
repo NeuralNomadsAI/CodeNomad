@@ -67,8 +67,9 @@ A typed destination is passed to the backend (`packages/rune-app/src/launcher/cl
   `packages/rune-app/src/shell/tab_rename/mod.rs`).
 - Ordinary close detaches the tab and asks its backend to release the logical
   workspace. Rune keeps the tab open if it has dirty file drafts, pending or
-  uncertain file operations, oversized unsaved drafts, or insufficient room
-  to retain its unconfirmed prompt holds
+  uncertain file operations, oversized unsaved drafts, insufficient room to
+  retain its unconfirmed prompt holds, or an unsent draft whose deletion
+  recovery cannot reserve a destination
   (`packages/rune-app/src/workspace/state/tabs.rs`).
 - On native exit, cleanup of unattached openings can proceed
   independently. Rune releases attached records only if the snapshot and

@@ -91,8 +91,11 @@ queued bundle into it (`packages/rune-app/src/workspace/state/drafts/deletion.rs
 
 When closing a tab and keeping its drafts, Rune drains queued confirmations,
 captures the draft state, then processes deletion recovery. This keeps a
-confirmed prompt from resurfacing as an unsent draft
-(`packages/rune-app/src/workspace/state/tabs.rs`).
+confirmed prompt from resurfacing as an unsent draft. If recovery cannot
+reserve a destination for an unsent draft, Rune leaves the tab open and keeps
+the deletion pending for retry
+(`packages/rune-app/src/workspace/state/tabs.rs`,
+`packages/rune-app/src/workspace/state/drafts/recovery.rs`).
 
 An observed `session.deleted` event or an exact owned-session `NotFound` probe
 authorizes transfer. Reopening carries matching closed-occurrence deletion
