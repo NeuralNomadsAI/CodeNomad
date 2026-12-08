@@ -108,7 +108,11 @@ override them. An unknown value refuses startup.
   signature changes; missing, unreadable or invalid reads as off), never the display cache,
   so a host edit applies to the next request. The config routes refuse a change to this key
   from non-local requests with 403 (`settings/host-only-settings.ts`), including deleting
-  the server owner, judged against the authoritative document each write starts from.
+   the server owner, judged against the authoritative document each write starts from.
+   The Rust HTTPS listener applies `auth::remote::direct_sidecars_allowed` to both
+   content admission and `/api/meta` for paired browsers, reading the strict server
+   flag from the current configuration. Direct upgrades require an exact Origin
+   or Referer and retain the admitted device's revocation signal.
 - `gate.ts` runs before CORS, authentication and routing. It requires the exact
   tunnel `Host` and the public `Origin` on browser mutations, and strips forwarding
   headers. It accepts origin-form targets only (no absolute-form, leading `//`
