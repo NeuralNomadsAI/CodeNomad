@@ -789,3 +789,96 @@ fn detach_cancels_existing_transfers_only() {
     g.signal.cancel();
     assert!(second.is_cancelled());
 }
+
+#[tokio::test]
+async fn first_staged_pairing_succeeds_on_fresh_state_without_poisoning_credentials() {
+    use axum::{
+        Json, Router,
+        routing::{get, post},
+    };
+    use rustls::pki_types::PrivatePkcs8KeyDer;
+    use sha2::{Digest, Sha256};
+
+    let key = rcgen::KeyPair::generate().unwrap();
+    let cert = rcgen::CertificateParams::new(vec!["127.0.0.1".into()]).unwrap().self_signed(&key).unwrap();
+    let der = cert.der().clone();
+    let pin = format!("{:x}", Sha256::digest(der.as_ref()));
+    let cfg = rustls::ServerConfig::builder()
+        .with_no_client_auth()
+        .with_single_cert(vec![der], PrivatePkcs8KeyDer::from(key.serialize_der()).into())
+        .unwrap();
+    let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(cfg));
+    let peer = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let target = format!("https://{}", peer.local_addr().unwrap());
+    let code = "c".repeat(32);
+    let credential = "d".repeat(43);
+    let upstream = Router::new()
+        .route(
+            "/api/remote-control/server-pair",
+            post({
+                let code = code.clone();
+                let credential = credential.clone();
+                move |Json(body): Json<Value>| async move {
+                    let status = if body["code"] == code { Status::OK } else { Status::UNAUTHORIZED };
+                    (status, Json(json!({"credential": credential})))
+                }
+            }),
+        )
+        .route("/api/auth/status", get(|| async { Json(json!({"authenticated": true})) }))
+        .route("/api/meta", get(|| async { Json(json!({"serverId": "fresh-peer", "apiContract": 1})) }));
+    let tls = tokio::spawn(async move {
+        while let Ok((socket, _)) = peer.accept().await {
+            let acceptor = acceptor.clone();
+            let service = hyper_util::service::TowerToHyperService::new(upstream.clone());
+            tokio::spawn(async move {
+                if let Ok(stream) = acceptor.accept(socket).await {
+                    let _ = hyper::server::conn::http1::Builder::new()
+                        .serve_connection(hyper_util::rt::TokioIo::new(stream), service)
+                        .await;
+                }
+            });
+        }
+    });
+
+    for (label, seed_ui) in [("absent-state", false), ("missing-remote-servers-key", true)] {
+        let directory = crate::shared::test_dir(label);
+        let settings = crate::settings::Settings::new(crate::settings::document::Location::resolve(
+            directory.join("config.yaml").to_str().unwrap(),
+        ));
+        if seed_ui {
+            assert!(settings.patch(Kind::State, "ui", &json!({"recentFolders": []})).is_ok());
+        }
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let app = relay_app(directory.clone(), settings, address.port());
+        let router = routes()
+            .layer(axum::middleware::from_fn_with_state(app.clone(), crate::auth::admit))
+            .with_state(app.clone());
+        let host = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        let base = format!("http://{address}");
+        let client = Client::builder().no_proxy().build().unwrap();
+        let response = client
+            .post(format!("{base}/api/remote-servers/first/connect"))
+            .header(header::ORIGIN, &base)
+            .json(&json!({
+                "stagedProfile": {"name": "First", "baseUrl": target},
+                "pairingLink": format!("{target}/remote-pair#{code}&tlsPin={pin}"),
+            }))
+            .send()
+            .await
+            .expect(label);
+        assert_eq!(response.status(), Status::OK, "{label}");
+        assert!(app.previews.owners.credentials.lock().is_ok(), "{label}: credentials lock must not poison");
+        let saved = saved_origin(&app, "first").expect(label);
+        assert_eq!(saved.origin.origin().ascii_serialization(), target, "{label}");
+        assert_eq!(saved.tls_pin.as_ref().map(|p| p.as_str()), Some(pin.as_str()), "{label}");
+        app.previews.owners.reconcile(&app);
+        assert!(app.previews.close().await);
+        host.abort();
+        let _ = host.await;
+        drop(app);
+        let _ = std::fs::remove_dir_all(directory);
+    }
+    tls.abort();
+    let _ = tls.await;
+}

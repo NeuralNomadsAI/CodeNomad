@@ -821,7 +821,7 @@ fn commit_pairing_profile(
     if destination(&ui, id).as_ref() != original {
         return false;
     }
-    let before = &ui["remoteServers"];
+    let before = ui.get("remoteServers").cloned().unwrap_or(Value::Null);
     let mut after = if before.is_null() { json!([]) } else { before.clone() };
     let Some(rows) = after.as_array_mut() else { return false };
     let row = if let Some(index) = rows.iter().position(|row| row["id"] == id) {
@@ -862,11 +862,8 @@ fn commit_pairing_profile(
             &json!({"remoteServers":after}),
             &[],
             |doc, _| {
-                if current() && doc["ui"]["remoteServers"] == *before {
-                    Ok(())
-                } else {
-                    Err(Failure::ServerProfilesConflict)
-                }
+                let current_servers = doc.get("ui").and_then(|ui| ui.get("remoteServers")).unwrap_or(&Value::Null);
+                if current() && current_servers == &before { Ok(()) } else { Err(Failure::ServerProfilesConflict) }
             },
             |saved, order| publish_with_order(app, Kind::State, "ui", saved.clone(), order),
         )
