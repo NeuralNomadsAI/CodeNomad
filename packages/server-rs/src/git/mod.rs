@@ -1,6 +1,8 @@
 //! Git of an owned checkout. Probes use bounded slots; explicit mutations use
 //! the user's Git configuration.
 mod branches;
+mod checkout_probe;
+pub(crate) use checkout_probe::CheckoutProbe;
 mod config_guard;
 pub use config_guard::filter_disables;
 mod discard;
@@ -79,6 +81,7 @@ fn missing_git() -> Error {
 pub(crate) fn is_missing_git(err: &Error) -> bool {
     err.0 == Status::SERVICE_UNAVAILABLE && err.1.0.get("code").and_then(Value::as_str) == Some("git_required")
 }
+#[derive(Clone)]
 pub struct Output {
     pub code: i32,
     pub bytes: Vec<u8>,
@@ -180,13 +183,20 @@ pub fn command(dir: &Path, args: &[&str]) -> Command {
     cmd
 }
 pub async fn run(dir: &Path, args: &[&str], max: usize) -> Result<Output, Error> {
+    run_after_slot(dir, args, max, || {}).await
+}
+
+async fn run_after_slot(dir: &Path, args: &[&str], max: usize, admitted: impl FnOnce()) -> Result<Output, Error> {
     #[cfg(test)]
     crate::worktrees::fence_test_trace::record("git semaphore", "waiting");
     let _slot = SLOTS.acquire().await.unwrap();
+    admitted();
     #[cfg(test)]
     let _trace = crate::worktrees::fence_test_trace::held("git semaphore");
     let mut child = crate::bench::spawn(&mut command(dir, args))
         .map_err(|e| if e.kind() == io::ErrorKind::NotFound { missing_git() } else { bad("Git could not start") })?;
+    #[cfg(test)]
+    checkout_probe::after_spawn().await;
     let out = child.stdout.take().unwrap();
     let err = child.stderr.take().unwrap();
     let (bytes, err, status) = tokio::time::timeout(Duration::from_secs(15), async {

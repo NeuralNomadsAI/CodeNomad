@@ -250,6 +250,10 @@ compare its exact session read, directory-scoped inventory and workspace proof.
 
 - Keep native strategy discovery out of event routing. Establish checkout
   authority from current filesystem and native registration evidence.
+- Concurrent root-only and common-directory Git probes share a queued command
+  for the same path and probe kind. Slot acquisition closes the probe to new
+  callers before Git starts; last-waiter cancellation removes an abandoned
+  entry. Each caller retains its physical and inventory checks.
 - Keep creation, family moves and removal under the existing physical identity
   and deletion fences. Use native worktree mutation APIs and Git for checkout
   proof and branch attachment.

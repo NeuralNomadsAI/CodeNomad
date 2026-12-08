@@ -67,7 +67,7 @@ pub(crate) async fn root_only_with_slot(
         crate::bench::route_trace(format_args!("root-proof canonical path changed"));
         return Err(probe_error());
     }
-    match crate::git::run(&workspace.path, &["rev-parse", "--show-toplevel"], 16 * 1024).await {
+    match crate::git::CheckoutProbe::TopLevel.read(&workspace.path).await {
         Ok(output) if output.code == 0 => Ok(None),
         Ok(output) if output.not_a_repository() => Ok(Some(true)),
         Err(err) if crate::git::is_missing_git(&err) => Ok(Some(false)),
