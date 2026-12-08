@@ -60,6 +60,7 @@ async fn fake_opencode(State(state): State<Arc<MockState>>, request: Request) ->
             {"directory": state.linked}
         ])),
         (Method::POST, "/api/worktree/refresh") => Status::NO_CONTENT.into_response(),
+        (Method::GET, "/api/session") => json(json!({"data": [], "cursor": {"next": null}})),
         (Method::GET, "/api/session/ses_linked") => json(json!({
             "data": {
                 "id": "ses_linked",
@@ -174,6 +175,16 @@ fn prompt_relay_with_http_read_fits_within_one_mib_current_thread_stack() {
                     temporary: None,
                 };
                 app.inner.lock().unwrap().workspaces.push(ws.clone());
+
+                let query = url::form_urlencoded::Serializer::new(String::new())
+                    .append_pair("directory", linked.to_str().unwrap())
+                    .finish();
+                let listing = Request::builder()
+                    .uri(format!("/workspaces/{id}/instance/api/session?{query}"))
+                    .extension(Principal(CancellationToken::new()))
+                    .body(Body::empty())
+                    .unwrap();
+                assert_eq!(relay(State(app.clone()), listing).await.unwrap().status(), Status::OK);
 
                 // Verify the boxed async boundaries keep caller future sizes small in debug builds.
                 {

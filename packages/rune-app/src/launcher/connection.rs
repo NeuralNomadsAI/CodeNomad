@@ -558,7 +558,7 @@ pub fn connect(s: &mut State, _: &mut Tx) {
                     l.error = Some("folderSelection.browseMenu.errorCredentials");
                 }
                 ConnectInput::InvalidPairing | ConnectInput::Address(_) => {
-                    l.error = Some("remoteBrowse.pairingExpired");
+                    l.error = Some("remoteBrowse.pairingLinkInvalid");
                 }
             }
             return;
@@ -581,7 +581,7 @@ pub fn connect(s: &mut State, _: &mut Tx) {
                 }
                 ConnectInput::InvalidPairing => {
                     l.address = TextEdit::new("");
-                    l.error = Some("remoteBrowse.pairingExpired");
+                    l.error = Some("remoteBrowse.pairingLinkInvalid");
                     return;
                 }
                 ConnectInput::Address(address) => {

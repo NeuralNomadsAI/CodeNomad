@@ -796,6 +796,10 @@ fn pairing_link_connects_without_password_persists_and_reauthenticates() {
         "probe-editable",
         "server-address must stay editable when re-pairing a revoked paired device"
     );
+    click_key(&mut rt2, "connect");
+    let l = rt2.state.screen.launcher().unwrap();
+    assert_eq!(l.error, Some("remoteBrowse.pairingLinkInvalid"));
+    assert!(!l.pending);
 
     let re_pair_url = format!("{origin}/remote-pair#{pair_code_2}");
     rt2.update(move |s, tx| open_url(s, &re_pair_url, tx));
@@ -851,7 +855,16 @@ fn expired_rate_limited_and_cleartext_pairing_links_report_errors_without_leakin
     assert!(!rt.a11y_json().contains("cleartext_secret_token"));
     assert!(server.requests().is_empty());
 
-    // 2. Expired HTTPS pairing link shows pairingExpired and never leaks the code.
+    // A malformed HTTPS pairing link is rejected before contacting the server.
+    rt.state.screen.launcher_mut().unwrap().address =
+        TextEdit::new(format!("{origin}/remote-pair#"));
+    rt.frame(0.02);
+    click_key(&mut rt, "connect");
+    let l = rt.state.screen.launcher().unwrap();
+    assert_eq!(l.error, Some("remoteBrowse.pairingLinkInvalid"));
+    assert!(server.requests().is_empty());
+
+    // Expired HTTPS pairing link shows pairingExpired and never leaks the code.
     click_key(&mut rt, "server-address");
     rt.paste(&format!("{origin}/remote-pair#expired_secret_token_999"));
     rt.frame(0.02);
@@ -864,7 +877,7 @@ fn expired_rate_limited_and_cleartext_pairing_links_report_errors_without_leakin
     assert!(!rt.a11y_json().contains("expired_secret_token_999"));
     assert!(rt.a11y_json().contains(t("remoteBrowse.pairingExpired")));
 
-    // 3. Rate-limited response shows pairingRateLimited.
+    // Rate-limited response shows pairingRateLimited.
     rt.state.screen.launcher_mut().unwrap().address =
         TextEdit::new(format!("{origin}/remote-pair#rate_limited_secret"));
     rt.frame(0.02);

@@ -106,6 +106,7 @@ pub(crate) async fn apply(
         Move { worktree_slug: slug },
         principal.clone(),
         Some((expected.branch, revision, expected.location)),
+        None,
     )
     .await?;
     Ok(json!({"status":"opened"}))
