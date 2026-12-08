@@ -73,6 +73,10 @@ impl Backend {
             Action::Answer(_, _, _, owner) | Action::Cancel(_, owner) => owner,
             _ => return self.forms_snapshot().await,
         };
+        self.reconcile_form_owner(owner).await
+    }
+
+    pub async fn reconcile_form_owner(&self, owner: &FormOwner) -> Option<FormsSnapshot> {
         let mut out = self.session_forms_snapshot().await?;
         let mut seen: std::collections::HashSet<String> =
             out.iter().map(|form| form.id.clone()).collect();
@@ -95,29 +99,42 @@ impl Backend {
                             .await
                     {
                         let status = response.status();
-                        if status.as_u16() == 404 {
-                            // Confirmed absent session: retire any stale form for this owner.
-                            scanned_other_sessions.push(session_id.clone());
-                        } else if status.is_success()
-                            && let Ok(raw) = read_json(response).await
-                            && let Ok(other_forms) = forms(&raw, session_id)
-                        {
-                            let mut truncated = false;
-                            for mut form in other_forms {
-                                if out.len() >= 128 {
-                                    truncated = true;
-                                    break;
-                                }
-                                if session_id != &self.session {
-                                    form.owner = FormOwner::OtherSession(session_id.clone());
-                                }
-                                if seen.insert(form.id.clone()) {
-                                    out.push(form);
-                                }
-                            }
-                            if !truncated {
+                        match status.as_u16() {
+                            404 => {
+                                // Confirmed absent session: retire any stale form for this owner.
                                 scanned_other_sessions.push(session_id.clone());
                             }
+                            403 => {
+                                if read_json(response).await.ok().is_some_and(|body| {
+                                    body["reason"].as_str() == Some("session_located_elsewhere")
+                                }) {
+                                    scanned_other_sessions.push(session_id.clone());
+                                }
+                            }
+                            _ if status.is_success() => {
+                                if let Ok(raw) = read_json(response).await
+                                    && let Ok(other_forms) = forms(&raw, session_id)
+                                {
+                                    let mut truncated = false;
+                                    for mut form in other_forms {
+                                        if out.len() >= 128 {
+                                            truncated = true;
+                                            break;
+                                        }
+                                        if session_id != &self.session {
+                                            form.owner =
+                                                FormOwner::OtherSession(session_id.clone());
+                                        }
+                                        if seen.insert(form.id.clone()) {
+                                            out.push(form);
+                                        }
+                                    }
+                                    if !truncated {
+                                        scanned_other_sessions.push(session_id.clone());
+                                    }
+                                }
+                            }
+                            _ => {}
                         }
                     }
                 }

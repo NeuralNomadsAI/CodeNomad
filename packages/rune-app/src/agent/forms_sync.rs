@@ -101,12 +101,16 @@ fn extract_rejected_field_keys(body: &str, valid_keys: &[&str]) -> Vec<String> {
 impl Ui {
     pub(super) fn dispatch_forms_read(&mut self, generation: u64) {
         let started = codenomad_client::stream::pending_observation();
-        if self
-            .handle
-            .forms
-            .try_send(PendingJob::Read(generation))
-            .is_ok()
+        let job = match self
+            .forms_lane
+            .reconciling
+            .then_some(self.reconcile_form_owner.as_ref())
+            .flatten()
         {
+            Some((_, owner)) => PendingJob::ReconcileFormOwner(owner.clone(), generation),
+            None => PendingJob::Read(generation),
+        };
+        if self.handle.forms.try_send(job).is_ok() {
             self.forms_lane.reading = true;
             self.forms_lane.started = started;
             self.forms_lane.hint_during_job = false;
@@ -674,7 +678,9 @@ impl Ui {
         self.forms_lane.reconciling = true;
         self.forms_mutation_reading = reconcile_in_background;
         self.reconcile_form_owner = match (settled_id, mutation_owner) {
-            (Some(id), Some(owner)) if !matches!(owner, crate::agent_api::FormOwner::Session) => {
+            (Some(id), Some(owner))
+                if !ok && !matches!(owner, crate::agent_api::FormOwner::Session) =>
+            {
                 Some((id, owner))
             }
             _ => None,

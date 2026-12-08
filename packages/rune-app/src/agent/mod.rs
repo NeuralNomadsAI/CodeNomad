@@ -26,6 +26,8 @@ pub(crate) use focus::{
 };
 pub use worker::{Handle, start};
 #[cfg(test)]
+mod external_form_reconcile_tests;
+#[cfg(test)]
 mod tests;
 pub(crate) mod view;
 #[cfg(test)]
@@ -46,6 +48,7 @@ pub(crate) enum Job {
 }
 enum PendingJob {
     Read(u64),
+    ReconcileFormOwner(crate::agent_api::FormOwner, u64),
     Act(Action, u64),
     PermissionDetail(Option<String>, String, u64),
 }
@@ -62,6 +65,7 @@ enum Result {
     PermissionDetail(String, u64, Option<Permission>),
     SessionForms(Option<Vec<Form>>, u64),
     GlobalForms(FormsSnapshot, u64),
+    FormOwnerReconcile(Option<FormsSnapshot>, u64),
     #[cfg(test)]
     Forms(Option<FormsSnapshot>, u64),
     Catalog(Option<Vec<Model>>, String, u64),

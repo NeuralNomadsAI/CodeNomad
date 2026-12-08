@@ -142,7 +142,7 @@ pub(super) fn start_with_catalog(
                     }
                     w();
                 }
-                PendingJob::Act(..) => continue,
+                PendingJob::Act(..) | PendingJob::ReconcileFormOwner(..) => continue,
             }
         }
     });
@@ -197,6 +197,18 @@ pub(super) fn start_with_catalog(
                 PendingJob::Read(generation) => {
                     if o.send(Result::GlobalForms(
                         b.global_forms_only_snapshot().await,
+                        generation,
+                    ))
+                    .await
+                    .is_err()
+                    {
+                        break;
+                    }
+                    w();
+                }
+                PendingJob::ReconcileFormOwner(owner, generation) => {
+                    if o.send(Result::FormOwnerReconcile(
+                        b.reconcile_form_owner(&owner).await,
                         generation,
                     ))
                     .await

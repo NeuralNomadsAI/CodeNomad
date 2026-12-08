@@ -165,13 +165,31 @@ impl Ui {
                         {
                             self.reconcile_form_owner = None;
                             self.forms_lane.reconciling = false;
-                            if !self.session_forms_reading {
+                            if self.forms_lane.known && !self.session_forms_reading {
                                 self.confirmed_forms_generation = self.forms_lane.generation;
                             }
-                            self.forms_lane.settle_read(true);
                             self.sync_error();
                         }
                         self.apply_forms_with_authority(Some(snapshot), None, false);
+                    }
+                }
+                Result::FormOwnerReconcile(forms, generation) => {
+                    self.forms_lane.reading = false;
+                    if !self.scope_missing && generation == self.forms_lane.generation {
+                        if let Some(ref snapshot) = forms
+                            && self.snapshot_covers_reconcile_form(snapshot)
+                        {
+                            self.reconcile_form_owner = None;
+                            self.forms_lane.reconciling = false;
+                            self.forms_lane.settle_read(true);
+                            self.forms_lane.trailing = true;
+                        } else {
+                            self.forms_lane.error = true;
+                        }
+                        self.sync_error();
+                        if forms.is_some() {
+                            self.apply_forms(forms, None);
+                        }
                     }
                 }
                 #[cfg(test)]
