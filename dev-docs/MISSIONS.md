@@ -150,9 +150,12 @@ inheritance. A 405 on the dispatch probe for a new preparation yields
   For a new Rune calendar, **Start automatically** saves the
   programming enabled when checked or paused when unchecked; the enabled calendar
   launches according to its criteria.
-- A definite rejection keeps Rune's creation draft usable. After dispatch, the
-  backend treats a native rejection as definite only with exact no-effect proof
-  for its request and Mission. On uncertainty, Rune retains the request, checks
+- A definite rejection keeps Rune's creation draft usable. An unavailable
+  document capability returns HTTP 503 `creation-unavailable`; a blocked
+  worktree-deletion fence returns HTTP 409 `creation-worktree-deleting`.
+  Rune treats both as definite rejections. After dispatch, a native rejection
+  needs exact no-effect proof for its request and Mission. On uncertainty,
+  including HTTP 409 `creation-uncertain`, Rune retains the request and checks
   `GET /api/workspaces/{id}/missions/creation/{request}` on its original backend,
   project and Location, and reconciles the native receipt under the original hold.
   For `mission.prepare` reuse the original tool `requestID` and inputs, including
@@ -202,7 +205,10 @@ preferences; the plugin tries to apply the resolved selectors and leaves fields
 absent from that resolved slot unconstrained.
 Compare fills a missing judge model from the known coordinator model. Agent
 creation records the requested profiles, task mode and origins (`explicit`,
-`preference` or `opencode-default`) in `creationDefaults`. Rune's HTTP Create
+`preference` or `opencode-default`) in `creationDefaults`. When recorded,
+`mission.inspect` exposes the saved `profiles`, `taskMode`, `origins` and
+optional `preferences: "unavailable"` in `selection`; `mission.prepare`
+includes the same `selection` in `target.mission`. Rune's HTTP Create
 forwards profiles and task mode without `creationDefaults`. Actual execution is
 established by native profile/admission evidence. The Settings model picker
 keeps a saved model selected and labels it **Unavailable** when absent from the
@@ -782,7 +788,9 @@ Ordinary recovery requires a running Mission at the exact revision with no
 pending lifecycle control. Failed-coordinator
 recovery checks the original revision, eligible run state and exclusive
 membership before reopening the Mission and sending the nudge at its new
-revision. The backend checks project scope and reads current activity, family
+revision. Reopening clears the prior final summary and `finishSequence` from
+the current map. A subsequent finish uses a revision-bound event ID.
+The backend checks project scope and reads current activity, family
 inboxes, Forms, permissions and Shells
 ([`recovery.rs`](../packages/server-rs/src/missions/recovery.rs)). The
 [input bridge](../packages/server-rs/src/missions/inputs.rs) checks native
