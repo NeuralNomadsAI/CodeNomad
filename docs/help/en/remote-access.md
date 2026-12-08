@@ -57,7 +57,7 @@ An administrator can fix the listening address: set `CODENOMAD_LOCKED_HOST` mach
 
 ## Accepted HTTPS addresses {#upgrading}
 
-For a DNS alias or reverse proxy, set `CODENOMAD_ALLOWED_ORIGINS` to exact origins separated by commas, for example `https://code.example.test,https://vpn.example.test:8443`. Use the scheme, host and any non-default port; omit paths, credentials and wildcards. The backend trims whitespace, skips empty entries and refuses startup on an invalid entry. Only HTTPS entries extend the direct listener’s accepted origins; non-loopback, non-unspecified HTTPS entries can also be pairing addresses. After restarting, select the device-facing origin in **HTTPS address** and [pair over direct HTTPS](remote-control.md#direct-https).
+DNS aliases require a 2.0 server preview built from `dev` commit `ee9e8fd9` or later. Set `CODENOMAD_ALLOWED_ORIGINS` to exact origins separated by commas, for example `https://code.example.test,https://vpn.example.test:8443`. Use the scheme, host and any non-default port; omit paths, credentials and wildcards. The backend trims whitespace, skips empty entries and refuses startup on an invalid entry. Only HTTPS entries extend the direct listener’s accepted origins; non-loopback, non-unspecified HTTPS entries can also be pairing addresses. After restarting, select the device-facing origin in **HTTPS address** and [pair over direct HTTPS](remote-control.md#direct-https).
 
 Before running this example with a proxy on the same host, make sure the server has a password. For a fresh profile, complete [first-launch setup on the host](security.md#bootstrap) first.
 

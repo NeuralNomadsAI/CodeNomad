@@ -4,7 +4,7 @@
 
 ## デスクトップとモバイルのアプリ {#desktop}
 
-このガイドは CodeNomad 2.0 に対応しています。[2.0 プレビューリリース](https://github.com/NeuralNomadsAI/CodeNomad/releases/tag/v2.0.0-dev-20261208-4aa2f2d5)を開き、プレビュー列のファイルを選びます。下のファイル名の `<version>` は `2.0.0-dev-20261208-4aa2f2d5` です。デスクトップでは自動ダウンロードボタンと安定版の列が最新の安定版を案内します。スマートフォンとタブレットではボタンが[モバイルアクセスガイド](mobile.md)を開きます。
+このガイドは CodeNomad 2.0 を対象としています。[リリースページ](https://github.com/NeuralNomadsAI/CodeNomad/releases)で最新の 2.0 プレビューを探し、プレビュー列にあるファイルを選びます。下記のファイル名の `<version>` は、選択したリリースタグから先頭の `v` を除いたものです。デスクトップでは自動ボタンと安定版の列が最新の安定版を指します。スマートフォンとタブレットでは、自動ボタンで[モバイルアクセスガイド](mobile.md)を開きます。
 
 {{release}}
 
@@ -22,7 +22,7 @@
 
 ## スタンドアロン Rust サーバー {#standalone-server}
 
-CodeNomad 2.0 をヘッドレスで使うには、[同じプレビューリリース](https://github.com/NeuralNomadsAI/CodeNomad/releases/tag/v2.0.0-dev-20261208-4aa2f2d5)で対応するアーカイブを選びます。`codenomad-rs`、Web インターフェース、プラグインを同梱しています。
+CodeNomad 2.0 をヘッドレスで使うには、[リリースページ](https://github.com/NeuralNomadsAI/CodeNomad/releases)で最新の 2.0 プレビューを探し、対応するアーカイブを選びます。各アーカイブには `codenomad-rs`、Web インターフェース、プラグインが含まれます。
 
 | プラットフォーム | 2.0 プレビューのファイル | 安定版 |
 | --- | --- | --- |
@@ -30,7 +30,7 @@ CodeNomad 2.0 をヘッドレスで使うには、[同じプレビューリリ�
 | macOS 14 以降 | `CodeNomad-Server-macos-<arch>-<version>.tar.gz` (`arm64` / `x64`) | [アーカイブ、Apple Silicon](release:server-macos-arm64) · [アーカイブ、Intel](release:server-macos-x64) |
 | Linux | `CodeNomad-Server-linux-<arch>-<version>.tar.gz` (`x64` / `arm64`) | [アーカイブ、x64](release:server-linux-x64) · [アーカイブ、arm64](release:server-linux-arm64) |
 
-1 コマンドでインストールするには、プレビューチャンネルを指定します。条件に合う最新リリースを選ぶため、この 2.0 プレビューを指定するには上のアーカイブを使います。macOS と Linux では `PATH` 上に `python3`、`curl`、`tar` が必要です。`latest-rune.json` に SHA-256 があれば検証します。
+1 コマンドでインストールするには、プレビューチャネルを明示的に選びます。このチャネルは条件に合う最新リリースに追従します。特定のバージョンを使う場合は、そのリリースのアーカイブを選びます。macOS と Linux では `python3`、`curl`、`tar` を `PATH` に用意します。`latest-rune.json` に SHA-256 が含まれていれば、インストーラーがアーカイブを検証します。
 
 ```sh
 # Linux / macOS

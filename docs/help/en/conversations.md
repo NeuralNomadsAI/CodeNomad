@@ -103,7 +103,7 @@ Shell mode runs a native session shell request, not a request for the model to s
 
 At rest, an ordinary send uses the normal immediate route regardless of that switch, and the **More actions** alternative is unavailable. Editing restores a pending prompt and its removable attachments into the composer; **Cancel editing** leaves the edit flow. A prompt already consumed by OpenCode is no longer an editable pending entry. Removing an entry does not undo work already performed.
 
-If a prompt stays unconfirmed after the send attempt ends, choose **Keep as draft**. CodeNomad checks once: if the session is idle and OpenCode reports the exact message ID missing, you can send the draft again. If the session is still running, the message is found, or the check fails, CodeNomad shows why sending remains blocked. Nothing is sent automatically. The original message may still arrive or may have run; check the conversation and prompt queue before sending again.
+If a prompt stays unconfirmed after the send attempt ends, choose **Keep as draft** (requires a 2.0 client preview built from `dev` commit `287d812f` or later). CodeNomad checks once: if the session is idle and OpenCode reports the exact message ID missing, you can send the draft again. If the session is still running, the message is found, or the check fails, CodeNomad shows why sending remains blocked. Nothing is sent automatically. The original message may still arrive or may have run; check the conversation and prompt queue before sending again.
 
 ## Ask a side question with /btw {#side-question}
 
@@ -143,6 +143,6 @@ Forking copies conversation context through the selected point; it does not crea
 
 A **Retrying** status with a countdown means OpenCode is retrying a provider error on its own; wait for it or stop the session rather than sending again. A failed run may already have executed tools: inspect [Files](files.md), pending [requests](permissions.md) and native activity before retrying. **Stop session** interrupts execution, not a rollback of file or external-service changes.
 
-Disconnecting from the event stream keeps sending available for the open conversation. A rejected send keeps the draft and shows an error. If a prompt stays unconfirmed, use **Keep as draft** to check it. An unconfirmed slash command waits for its receipt. Reconnecting never resends either automatically.
+Disconnecting from the event stream keeps sending available for the open conversation. A rejected send keeps the draft and shows an error. If a prompt stays unconfirmed, [check it with **Keep as draft**](#follow-ups). An unconfirmed slash command waits for its receipt. Reconnecting never resends either automatically.
 
 Autosave may drop the oldest unconfirmed prompt or command receipts for closed conversations. A dropped receipt no longer blocks sending after a restart.

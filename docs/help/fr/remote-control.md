@@ -72,7 +72,7 @@ La modification du mot de passe local ne révoque pas les appareils appairés. *
 
 1. Si le navigateur affiche **Appairer à nouveau cet appareil**, gardez la page ouverte. Dans l’application, ouvrez le formulaire de connexion depuis la ligne du serveur enregistré ou du projet.
 2. Sur l’hôte, choisissez **Créer un nouveau lien d’appairage** pour le tunnel. Pour HTTPS direct, sélectionnez l’**Adresse HTTPS** d’origine sous **Appairage HTTPS direct**, puis choisissez **Créer un lien d’appairage HTTPS**.
-3. Ouvrez le lien dans le même profil de navigateur, puis revenez à la page en attente et choisissez **Vérifier la connexion**. Dans le formulaire de connexion du serveur enregistré, collez le lien dans **Nouveau lien d’appairage** et choisissez **Se connecter**. Si l’application Android affiche **Adresse ou lien du serveur**, vous pouvez aussi scanner le nouveau code QR avec le bouton à côté de ce champ.
+3. Ouvrez le lien dans le même profil de navigateur, puis revenez à la page en attente. Elle revérifie la connexion automatiquement lorsqu’elle reprend le focus ou redevient visible ; **Vérifier la connexion** permet aussi de vérifier manuellement. Dans le formulaire de connexion du serveur enregistré, collez le lien dans **Nouveau lien d’appairage** et choisissez **Se connecter**. Si l’application Android affiche **Adresse ou lien du serveur**, vous pouvez aussi scanner le nouveau code QR avec le bouton à côté de ce champ.
 
 La récupération préserve la page ouverte et les brouillons ; elle ne rejoue pas une action échouée. Vérifiez si un envoi, une réponse ou une suppression a pris effet avant de réessayer.
 

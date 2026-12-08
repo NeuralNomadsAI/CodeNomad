@@ -4,7 +4,7 @@ Free and open-source (MIT). Desktop builds bundle the `codenomad-rs` backend and
 
 ## Desktop and mobile apps {#desktop}
 
-This guide covers CodeNomad 2.0. Open the [2.0 preview release](https://github.com/NeuralNomadsAI/CodeNomad/releases/tag/v2.0.0-dev-20261208-4aa2f2d5) and select the asset shown in the preview column. In the filenames below, `<version>` is `2.0.0-dev-20261208-4aa2f2d5`. On desktop, the automatic button and the stable column point to the latest stable release. On phones and tablets, the automatic button opens the [mobile access guide](mobile.md).
+This guide covers CodeNomad 2.0. Find the newest 2.0 preview on the [releases page](https://github.com/NeuralNomadsAI/CodeNomad/releases) and choose the asset shown in the preview column. In the filenames below, `<version>` is the selected release tag without its leading `v`. On desktop, the automatic button and the stable column point to the latest stable release. On phones and tablets, the automatic button opens the [mobile access guide](mobile.md).
 
 {{release}}
 
@@ -22,7 +22,7 @@ Desktop releases bundle the native app, the `codenomad-rs` backend and the WebAs
 
 ## Standalone Rust server {#standalone-server}
 
-For a headless CodeNomad 2.0 installation, select the matching archive in the [same preview release](https://github.com/NeuralNomadsAI/CodeNomad/releases/tag/v2.0.0-dev-20261208-4aa2f2d5). Each archive contains `codenomad-rs`, its web interface and plugins.
+For a headless CodeNomad 2.0 installation, find the newest 2.0 preview on the [releases page](https://github.com/NeuralNomadsAI/CodeNomad/releases) and select the matching archive. Each archive contains `codenomad-rs`, its web interface and plugins.
 
 | Platform | 2.0 preview asset | Stable |
 | --- | --- | --- |
@@ -30,7 +30,7 @@ For a headless CodeNomad 2.0 installation, select the matching archive in the [s
 | macOS 14+ | `CodeNomad-Server-macos-<arch>-<version>.tar.gz` (`arm64` or `x64`) | [Archive, Apple Silicon](release:server-macos-arm64) · [Archive, Intel](release:server-macos-x64) |
 | Linux | `CodeNomad-Server-linux-<arch>-<version>.tar.gz` (`x64` or `arm64`) | [Archive, x64](release:server-linux-x64) · [Archive, arm64](release:server-linux-arm64) |
 
-For a one-command install, select the preview channel explicitly. It tracks the newest eligible release; use the archive above to install that exact 2.0 preview. On macOS and Linux, have `python3`, `curl` and `tar` on your `PATH`. The installer checks the archive against the SHA-256 digest when `latest-rune.json` includes one:
+For a one-command install, select the preview channel explicitly. It tracks the newest eligible release; for a specific version, use its release archive instead. On macOS and Linux, have `python3`, `curl` and `tar` on your `PATH`. The installer checks the archive against the SHA-256 digest when `latest-rune.json` includes one:
 
 ```sh
 # Linux / macOS

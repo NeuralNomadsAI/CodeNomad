@@ -95,9 +95,9 @@ Der Textverlauf vergleicht den Commit mit seinem ersten Eltern-Commit oder einer
 
 Die Einstellung ist standardmäßig aktiviert. Sie blendet hauptsächlich passende nicht gestagte Änderungen verfolgter Textdateien aus der Änderungsliste, Zählung, Auswahl, Sammel-Staging und Ziehaktionen aus. Ausgeblendete Dateien bleiben ungestagt. Gestagte Dateien bleiben sichtbar, ebenso nicht verfolgte, hinzugefügte/gelöschte/umbenannte und binäre Dateien.
 
-Gits Listenerkennung kann inneren Leerraum, reine CRLF-Änderungen und hinzugefügte/entfernte abschließende Zeilenumbrüche ignorieren. Der Leerraumvergleich in der Diff-Leseansicht ist enger: Einrückung und abschließende Leerzeichen/Tabulatoren, nicht sämtlicher innerer Leerraum. Stagen und Committen arbeiten unabhängig von der Anzeigeeinstellung immer mit dem exakten Inhalt.
+Gits Listenerkennung kann innere Leerzeichen, reine CRLF-Änderungen und hinzugefügte oder entfernte abschließende Zeilenumbrüche ignorieren. Bei aktiviertem **Reine Leerraumänderungen ausblenden** ignoriert der Diff-Betrachter Einrückungen und nachgestellte Leerzeichen oder Tabs. Ist die Option aus, vergleicht Rune die ungekürzten Zeilen: Wird ein nachgestelltes Leerzeichen durch einen Tab ersetzt, markiert Rune die Zeile als geändert. Staging und Commit verwenden unabhängig von der Anzeige den tatsächlichen Inhalt.
 
-Unterschiede bei Zeilenenden oder Byte-Reihenfolge-Markierungen können als Hinweis statt als hervorgehobene Zeilen erscheinen. Einige dieser Änderungen und gleich lange Änderungen an nachgestellten Leerzeichen können auch bei ausgeschaltetem Leerzeichenfilter einen optisch leeren Diff ergeben. Prüfen Sie die Dateibytes, wenn es auf die genauen Unterschiede ankommt.
+Der Diff-Betrachter normalisiert Zeilenenden und entfernt vor dem Zeilenvergleich eine anfängliche Byte-Reihenfolge-Markierung, unabhängig von der Leerzeicheneinstellung. Haben sich nur diese Bytes geändert, zeigt Rune einen Hinweis statt hervorgehobener Zeilen. Prüfen Sie die Dateibytes, wenn es auf die genauen Unterschiede ankommt.
 
 ## Git initialisieren {#initialize-git}
 

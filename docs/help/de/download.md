@@ -4,7 +4,7 @@ Kostenlos und quelloffen (MIT). Die Desktop-App enthält `codenomad-rs` und verb
 
 ## Desktop- und Mobil-Apps {#desktop}
 
-Dieser Leitfaden gilt für CodeNomad 2.0. Öffnen Sie die [2.0-Vorschau](https://github.com/NeuralNomadsAI/CodeNomad/releases/tag/v2.0.0-dev-20261208-4aa2f2d5) und wählen Sie die Datei in der Vorschau-Spalte. `<version>` steht unten für `2.0.0-dev-20261208-4aa2f2d5`. Auf dem Desktop bieten der automatische Download und die Spalte „Stabil“ das neueste stabile Release. Auf Smartphone oder Tablet öffnet die Schaltfläche die [Anleitung zum mobilen Zugriff](mobile.md).
+Dieser Leitfaden gilt für CodeNomad 2.0. Wählen Sie auf der [Release-Seite](https://github.com/NeuralNomadsAI/CodeNomad/releases) die neueste 2.0-Vorschau und die Datei aus der Vorschau-Spalte. In den Dateinamen unten ist `<version>` der gewählte Release-Tag ohne das führende `v`. Auf Desktop-Systemen verweisen der automatische Button und die Spalte Stabil auf das neueste stabile Release. Auf Smartphones und Tablets öffnet der automatische Button den [Leitfaden zum mobilen Zugriff](mobile.md).
 
 {{release}}
 
@@ -22,7 +22,7 @@ Desktop-Releases bündeln die native App, das `codenomad-rs`-Backend und das Web
 
 ## Eigenständiger Rust-Server {#standalone-server}
 
-Für CodeNomad 2.0 ohne grafische Oberfläche wählen Sie das passende Archiv der [gleichen Vorschau](https://github.com/NeuralNomadsAI/CodeNomad/releases/tag/v2.0.0-dev-20261208-4aa2f2d5). Es enthält `codenomad-rs`, Weboberfläche und Plugins.
+Für CodeNomad 2.0 ohne grafische Oberfläche wählen Sie auf der [Release-Seite](https://github.com/NeuralNomadsAI/CodeNomad/releases) die neueste 2.0-Vorschau und das passende Archiv. Jedes Archiv enthält `codenomad-rs`, seine Weboberfläche und Plugins.
 
 | Plattform | Datei der 2.0-Vorschau | Stabil |
 | --- | --- | --- |
@@ -30,7 +30,7 @@ Für CodeNomad 2.0 ohne grafische Oberfläche wählen Sie das passende Archiv de
 | macOS 14+ | `CodeNomad-Server-macos-<arch>-<version>.tar.gz` (`arm64` / `x64`) | [Archiv, Apple Silicon](release:server-macos-arm64) · [Archiv, Intel](release:server-macos-x64) |
 | Linux | `CodeNomad-Server-linux-<arch>-<version>.tar.gz` (`x64` / `arm64`) | [Archiv, x64](release:server-linux-x64) · [Archiv, arm64](release:server-linux-arm64) |
 
-Wählen Sie für die Installation mit einem Befehl den Vorschaukanal. Er folgt dem neuesten passenden Release; für genau diese 2.0-Vorschau verwenden Sie das Archiv oben. Unter macOS und Linux müssen `python3`, `curl` und `tar` im `PATH` verfügbar sein. Das Skript prüft SHA-256, wenn `latest-rune.json` eine Prüfsumme enthält:
+Wählen Sie für die Installation mit einem Befehl ausdrücklich den Vorschaukanal. Er folgt dem neuesten geeigneten Release; für eine bestimmte Version verwenden Sie stattdessen deren Archiv. Unter macOS und Linux müssen `python3`, `curl` und `tar` im `PATH` liegen. Das Installationsprogramm prüft das Archiv anhand der SHA-256-Prüfsumme, wenn `latest-rune.json` eine enthält:
 
 ```sh
 # Linux / macOS

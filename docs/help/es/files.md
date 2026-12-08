@@ -95,9 +95,9 @@ El historial de texto compara el commit con su primer padre, o con una base vac�
 
 El ajuste está activado por defecto. Su efecto principal es ocultar de la lista Cambios, los recuentos, la selección, la preparación masiva y las acciones de arrastre las modificaciones de texto con seguimiento, sin preparar, que solo cambian espacios en blanco y cumplen los criterios. Los archivos ocultos permanecen sin preparar. Los archivos preparados siguen visibles, al igual que los archivos sin seguimiento, añadidos/eliminados/renombrados y binarios.
 
-La detección de listas de Git puede ignorar espacios interiores, cambios solo de CRLF y saltos de línea finales añadidos/eliminados. La comparación de espacios en blanco del lector de diferencias es más limitada: sangría y espacios/tabulaciones finales, no todos los espacios interiores. Preparar y Commit siempre actúan sobre el contenido exacto, independientemente de la preferencia de visualización.
+La detección de Git para la lista puede ignorar espacios internos, cambios que solo afectan a CRLF y saltos de línea finales añadidos o eliminados. Con **Ocultar cambios solo de espacios** activado, el visor de diferencias ignora la sangría y los espacios o tabulaciones al final de línea. Al desactivarlo, Rune compara las líneas completas: cambiar un espacio final por una tabulación marca la línea como modificada. La preparación y el commit usan el contenido real, independientemente de la preferencia de visualización.
 
-Las diferencias de fin de línea y marca de orden de bytes pueden aparecer como una nota en vez de líneas resaltadas. Algunos de esos cambios y los cambios de espacios finales de igual longitud pueden dejar la comparación visualmente vacía aun con el filtro de espacios desactivado. Inspecciona los bytes del archivo si te importan las diferencias exactas.
+El visor normaliza los finales de línea y quita la marca de orden de bytes inicial antes de comparar las líneas, independientemente del ajuste de espacios. Si solo cambian esos bytes, Rune muestra una nota en lugar de resaltar líneas. Inspecciona los bytes del archivo si te importan las diferencias exactas.
 
 ## Inicializar Git {#initialize-git}
 

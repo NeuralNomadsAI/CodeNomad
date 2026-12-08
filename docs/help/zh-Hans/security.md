@@ -29,11 +29,11 @@
 
 ## 浏览器会话与撤销 {#sessions}
 
-如果桌面应用启动的本地服务器未设置密码，应用会就地续订过期的本地会话。草稿会保持打开。请在重试操作前检查其结果。
+如果桌面应用启动本地服务器时未设置密码，就可以原地续期已过期的受管会话。草稿会保持打开。重试操作前，请检查其结果。
 
 本机登录会创建不透明的后端内存会话和 `codenomad_session` cookie（或配置的 cookie 名）。cookie 为 `HttpOnly`、`SameSite=Lax`，作用域为 `/`，通过 HTTPS 签发时标记为 `Secure`。Cookie 保留七天，重启浏览器后仍在；后端重启使内存会话失效。收到提示时请就地重新认证，而非重发失败的修改操作。
 
-退出登录会撤销当前本机会话。在主机成功更改密码会撤销该用户的所有本机会话，包括当前会话；请重新登录。会话在 24 小时没有经过认证的请求后，或创建七天后过期。要调整期限，请在启动后端前将 `CODENOMAD_SESSION_IDLE_SECONDS` 和 `CODENOMAD_SESSION_ABSOLUTE_SECONDS` 设为正整数秒。远程控制设备需单独撤销。
+主动退出登录会撤销当前本机会话。对于桌面应用管理的会话，还会撤销应用自动续期的权限。在主机上成功更改密码会撤销该用户的所有本机会话，包括当前会话；请重新登录。会话在 24 小时没有经过身份验证的请求后，或创建七天后过期。若需调整这些限制，请在启动后端前将 `CODENOMAD_SESSION_IDLE_SECONDS` 和 `CODENOMAD_SESSION_ABSOLUTE_SECONDS` 设为正整数秒数。已配对设备需另行撤销。
 
 直连 HTTPS 需要[已配对的浏览器](remote-control.md#direct-https)，浏览器写入请求需要匹配的 HTTPS `Origin`。更改密码、管理远程控制及使用桌面窗口代理时，请使用主机回环连接。SideCar 页面和 WebSocket 默认也使用回环连接。主机在 **设置 → SideCars** 中开启 **通过 HTTPS 打开 SideCars** 后，通过直连 HTTPS 配对的浏览器即可访问两者；仅在允许这些用户使用 SideCar 服务时开启。隧道会阻止 SideCar 页面和 WebSocket。请[将反向代理连接到 HTTPS 监听器](remote-access.md#upgrading)，以保留配对和来源检查。能访问回环 HTTP 监听器的代理拥有主机权限，需要自行控制访问。关于服务器管理及凭据的安全输入，请参见[保存远程服务器](remote-access.md#saved-servers)。
 

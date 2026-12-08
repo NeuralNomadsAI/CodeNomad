@@ -4,7 +4,7 @@
 
 ## Masaüstü ve mobil uygulamalar {#desktop}
 
-Bu kılavuz CodeNomad 2.0 içindir. [2.0 önizleme sürümünü](https://github.com/NeuralNomadsAI/CodeNomad/releases/tag/v2.0.0-dev-20261208-4aa2f2d5) açıp önizleme sütunundaki dosyayı seçin. Aşağıdaki adlarda `<version>`, `2.0.0-dev-20261208-4aa2f2d5` anlamına gelir. Masaüstünde otomatik indirme düğmesi ve kararlı sütunu en son kararlı sürüme gider. Telefon ve tabletlerde düğme [mobil erişim kılavuzunu](mobile.md) açar.
+Bu kılavuz CodeNomad 2.0’ı kapsar. [Sürümler sayfasında](https://github.com/NeuralNomadsAI/CodeNomad/releases) en yeni 2.0 önizlemesini bulun ve önizleme sütununda belirtilen dosyayı seçin. Aşağıdaki dosya adlarında `<version>`, seçilen sürüm etiketinin başındaki `v` olmadan yazılmış hâlidir. Masaüstünde otomatik düğme ve kararlı sütunu en son kararlı sürüme gider. Telefon ve tabletlerde otomatik düğme [mobil erişim kılavuzunu](mobile.md) açar.
 
 {{release}}
 
@@ -22,7 +22,7 @@ Masaüstü sürümleri yerel uygulamayı, `codenomad-rs` arka ucunu ve WebAssemb
 
 ## Bağımsız Rust sunucusu {#standalone-server}
 
-Grafik arayüzü olmadan CodeNomad 2.0 kurmak için [aynı önizleme sürümünden](https://github.com/NeuralNomadsAI/CodeNomad/releases/tag/v2.0.0-dev-20261208-4aa2f2d5) uygun arşivi seçin. Arşivde `codenomad-rs`, web arayüzü ve eklentiler bulunur.
+Grafik arayüzü olmadan CodeNomad 2.0 kurmak için [sürümler sayfasında](https://github.com/NeuralNomadsAI/CodeNomad/releases) en yeni 2.0 önizlemesini bulun ve uygun arşivi seçin. Her arşiv `codenomad-rs`, web arayüzü ve eklentileri içerir.
 
 | Platform | 2.0 önizleme dosyası | Kararlı |
 | --- | --- | --- |
@@ -30,7 +30,7 @@ Grafik arayüzü olmadan CodeNomad 2.0 kurmak için [aynı önizleme sürümünd
 | macOS 14+ | `CodeNomad-Server-macos-<arch>-<version>.tar.gz` (`arm64` / `x64`) | [Arşiv, Apple Silicon](release:server-macos-arm64) · [Arşiv, Intel](release:server-macos-x64) |
 | Linux | `CodeNomad-Server-linux-<arch>-<version>.tar.gz` (`x64` / `arm64`) | [Arşiv, x64](release:server-linux-x64) · [Arşiv, arm64](release:server-linux-arm64) |
 
-Tek komutla kurulum için önizleme kanalını seçin. En son uygun sürümü izler; tam olarak bu 2.0 önizlemesini kurmak için yukarıdaki arşivi kullanın. macOS ve Linux’ta `PATH` içinde `python3`, `curl` ve `tar` bulunmalıdır. `latest-rune.json` SHA-256 özetini içeriyorsa yükleyici doğrular:
+Tek komutla kurulum için önizleme kanalını açıkça seçin. Bu kanal en yeni uygun sürümü izler; belirli bir sürüm için onun arşivini kullanın. macOS ve Linux’ta `python3`, `curl` ve `tar` araçlarını `PATH` üzerinde bulundurun. `latest-rune.json` SHA-256 özeti içeriyorsa yükleyici arşivi buna göre doğrular:
 
 ```sh
 # Linux / macOS

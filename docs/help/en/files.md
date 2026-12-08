@@ -95,9 +95,9 @@ Text history compares the commit with its first parent (or an empty base for a r
 
 The setting is on by default. Its main effect is hiding qualifying unstaged tracked text modifications from the Changes list, counts, selection, bulk staging and drag actions. Hidden files remain unstaged. Staged files remain visible, as do untracked, added/deleted/renamed and binary files.
 
-Git's list detection can ignore inner whitespace, CRLF-only changes and added/removed final newlines. The diff reader's whitespace comparison is narrower: indentation and trailing spaces/tabs, not all inner whitespace. Stage and Commit always act on exact content, regardless of the display preference.
+Git’s list detection can ignore inner whitespace, CRLF-only changes and added or removed final newlines. With **Hide whitespace-only changes** on, the diff reader ignores indentation and trailing spaces or tabs. With it off, Rune compares untrimmed lines: replacing a trailing space with a tab marks the line as changed. Stage and Commit act on the actual content regardless of the display preference.
 
-Line-ending and byte-order-mark differences may appear as a note instead of highlighted lines. Some of these changes and same-length trailing-whitespace changes can leave the diff visually empty even with whitespace hiding off. Inspect the file bytes when exact differences matter.
+The diff reader normalizes line endings and strips an initial byte-order mark before comparing lines, regardless of the whitespace setting. If only those bytes changed, Rune shows a note instead of highlighting lines. Inspect the file bytes when exact differences matter.
 
 ## Initialize Git {#initialize-git}
 

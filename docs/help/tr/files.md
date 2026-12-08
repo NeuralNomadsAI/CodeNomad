@@ -95,9 +95,9 @@ Metin geçmişi commit’i ilk üst commit ile, kök commit’i ise boş tabanla
 
 Ayar varsayılan olarak açıktır. Ana etkisi, uygun stage edilmemiş, izlenen metin değişikliklerini Değişiklikler listesinden, sayılardan, seçimden, toplu stage ve sürükleme işlemlerinden gizlemektir. Gizlenen dosyalar stage edilmeden kalır. Stage edilmiş dosyalar ile izlenmeyen, eklenen/silinen/yeniden adlandırılan ve ikili dosyalar görünür kalır.
 
-Git'in liste algılaması iç boşlukları, yalnızca CRLF değişikliklerini ve eklenen/kaldırılan son yeni satırları göz ardı edebilir. Fark okuyucunun boşluk karşılaştırması daha dardır: girinti ve sondaki boşluklar/sekmeler, iç boşlukların tamamı değil. Stage ve Commit, görüntüleme tercihinden bağımsız olarak her zaman tam içerik üzerinde hareket eder.
+Git’in liste algılaması satır içi boşlukları, yalnızca CRLF değişikliklerini ve eklenen veya kaldırılan son satır sonlarını yok sayabilir. **Yalnızca boşluk değişikliklerini gizle** açıkken fark görüntüleyici girintiyi ve satır sonundaki boşlukları ya da sekmeleri yok sayar. Kapalıyken Rune satırları kırpmadan karşılaştırır: sondaki bir boşluğu sekmeyle değiştirmek satırı değişmiş olarak işaretler. Hazırlama ve commit işlemleri, görüntüleme tercihinden bağımsız olarak gerçek içeriği kullanır.
 
-Satır sonu ve bayt sırası işareti farkları, vurgulanmış satırlar yerine not olarak görünebilir. Bunların bazıları ve aynı uzunluktaki satır sonu boşluk değişiklikleri, boşluk gizleme kapalıyken bile fark görünümünü boş bırakabilir. Kesin farklar önemliyse dosya baytlarını inceleyin.
+Fark görüntüleyici, boşluk ayarından bağımsız olarak satırları karşılaştırmadan önce satır sonlarını normalleştirir ve baştaki bayt sırası işaretini kaldırır. Yalnızca bu baytlar değiştiyse Rune satırları vurgulamak yerine bir not gösterir. Kesin farklar önemliyse dosya baytlarını inceleyin.
 
 ## Git'i başlat {#initialize-git}
 

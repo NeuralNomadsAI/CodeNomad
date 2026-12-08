@@ -72,7 +72,7 @@ Eine Änderung des lokalen Serverpassworts lässt die Gerätekopplungen bestehen
 
 1. Zeigt der Browser **Dieses Gerät erneut koppeln**, lassen Sie die Seite offen. Öffnen Sie in der App das Verbindungsformular über die Zeile des gespeicherten Servers oder Projekts.
 2. Wählen Sie auf dem Host für den Tunnel **Neuen Kopplungslink erstellen**. Für direktes HTTPS wählen Sie unter **Direkte HTTPS-Kopplung** die ursprüngliche **HTTPS-Adresse**, dann **HTTPS-Kopplungslink erstellen**.
-3. Öffnen Sie den Link im selben Browserprofil, kehren Sie zur wartenden Seite zurück und wählen Sie **Verbindung prüfen**. Fügen Sie im Verbindungsformular des gespeicherten Servers den Link in **Neuer Kopplungslink** ein und wählen Sie **Verbinden**. Zeigt die Android-App **Serveradresse oder -link**, können Sie den neuen QR-Code stattdessen mit der Schaltfläche neben dem Feld scannen.
+3. Öffnen Sie den Link im selben Browserprofil und kehren Sie zur wartenden Seite zurück. Sobald sie wieder den Fokus erhält oder sichtbar wird, prüft sie die Verbindung automatisch. Mit **Verbindung prüfen** können Sie auch manuell prüfen. Fügen Sie im Verbindungsformular des gespeicherten Servers den Link in **Neuer Kopplungslink** ein und wählen Sie **Verbinden**. Zeigt die Android-App **Serveradresse oder -link**, können Sie den neuen QR-Code stattdessen mit der Schaltfläche neben dem Feld scannen.
 
 Die Wiederherstellung bewahrt die geöffnete Seite und Entwürfe; sie wiederholt keine fehlgeschlagene Aktion. Prüfen Sie vor Wiederholung, ob Senden, Antworten oder Löschen wirksam war.
 

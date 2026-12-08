@@ -72,7 +72,7 @@ Changing the local server password leaves device pairings in place. **Stop Remot
 
 1. In a browser that shows **Pair this device again**, leave that page open. In a CodeNomad app, open the saved server's connection form from its server or project row.
 2. On the host, choose **Create new pairing link** for the tunnel. For direct HTTPS, select the original **HTTPS address** under **Direct HTTPS pairing**, then choose **Create HTTPS pairing link**.
-3. In the same browser profile, open the link, then return to the waiting page and choose **Check connection**. In the saved server’s connection form, paste the link in **New pairing link** and choose **Connect**. If the Android app shows **Server address or link**, you can instead scan the new QR code with the button beside that field.
+3. In the same browser profile, open the link, then return to the waiting page. It rechecks automatically when it regains focus or becomes visible; **Check connection** also checks manually. In the saved server's connection form, paste the link in **New pairing link** and choose **Connect**. If the Android app shows **Server address or link**, you can instead scan the new QR code with the button beside that field.
 
 Recovery preserves the open page and drafts; it does not replay a failed action. Check whether a send, answer or delete took effect before retrying it.
 

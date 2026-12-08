@@ -4,7 +4,7 @@
 
 ## 桌面及移动应用 {#desktop}
 
-本指南适用于 CodeNomad 2.0。请打开 [2.0 预览版发布页](https://github.com/NeuralNomadsAI/CodeNomad/releases/tag/v2.0.0-dev-20261208-4aa2f2d5)，选择预览列中的文件。下表文件名中的 `<version>` 为 `2.0.0-dev-20261208-4aa2f2d5`。在桌面端，自动下载按钮和稳定版列指向最新的稳定版。在手机和平板电脑上，自动按钮会打开[移动访问指南](mobile.md)。
+本指南适用于 CodeNomad 2.0。请在[发布页面](https://github.com/NeuralNomadsAI/CodeNomad/releases)找到最新的 2.0 预览版，并选择预览版一列所列的文件。下列文件名中的 `<version>` 是所选发布标签去掉开头的 `v` 后的内容。桌面端的自动按钮和稳定版一列都指向最新稳定版。手机和平板电脑上的自动按钮会打开[移动访问指南](mobile.md)。
 
 {{release}}
 
@@ -22,7 +22,7 @@
 
 ## 独立 Rust 服务器 {#standalone-server}
 
-若要无界面安装 CodeNomad 2.0，请选择[同一预览版](https://github.com/NeuralNomadsAI/CodeNomad/releases/tag/v2.0.0-dev-20261208-4aa2f2d5)中对应的归档。每个归档都包含 `codenomad-rs`、网页界面和插件。
+若要无界面安装 CodeNomad 2.0，请在[发布页面](https://github.com/NeuralNomadsAI/CodeNomad/releases)找到最新的 2.0 预览版，并选择匹配的归档包。每个归档包都包含 `codenomad-rs`、网页界面和插件。
 
 | 平台 | 2.0 预览版文件 | 稳定版 |
 | --- | --- | --- |
@@ -30,7 +30,7 @@
 | macOS 14+ | `CodeNomad-Server-macos-<arch>-<version>.tar.gz` (`arm64` / `x64`) | [归档包，Apple Silicon](release:server-macos-arm64) · [归档包，Intel](release:server-macos-x64) |
 | Linux | `CodeNomad-Server-linux-<arch>-<version>.tar.gz` (`x64` / `arm64`) | [归档包，x64](release:server-linux-x64) · [归档包，arm64](release:server-linux-arm64) |
 
-使用一条命令安装时，请明确选择预览渠道。它会跟踪最新符合条件的发布；若要安装上面这个确切的 2.0 预览版，请使用归档。在 macOS 和 Linux 上，`PATH` 中须有 `python3`、`curl` 和 `tar`。安装脚本会校验 `latest-rune.json` 中提供的 SHA-256（若有）：
+使用一条命令安装时，请明确选择预览渠道。该渠道跟踪最新符合条件的发布版本；如需特定版本，请使用该版本的归档包。在 macOS 和 Linux 上，请确保 `python3`、`curl` 和 `tar` 在 `PATH` 中。若 `latest-rune.json` 提供 SHA-256 摘要，安装程序会用它校验归档包：
 
 ```sh
 # Linux / macOS

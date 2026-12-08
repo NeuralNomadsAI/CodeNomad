@@ -4,7 +4,7 @@
 
 ## יישומי שולחן עבודה ונייד {#desktop}
 
-המדריך מתייחס ל־CodeNomad 2.0. פתחו את [התצוגה המקדימה של 2.0](https://github.com/NeuralNomadsAI/CodeNomad/releases/tag/v2.0.0-dev-20261208-4aa2f2d5) ובחרו את הקובץ שבעמודת התצוגה המקדימה. בשמות שלהלן, `<version>` הוא `2.0.0-dev-20261208-4aa2f2d5`. בשולחן העבודה לחצן ההורדה האוטומטית והעמודה היציבה מציעים את הגרסה היציבה האחרונה. בטלפון ובטאבלט הלחצן פותח את [מדריך הגישה מנייד](mobile.md).
+המדריך מתייחס ל־CodeNomad 2.0. בחרו את גרסת התצוגה המקדימה 2.0 העדכנית ביותר ב[דף הגרסאות](https://github.com/NeuralNomadsAI/CodeNomad/releases), ואז את הקובץ שמופיע בעמודת התצוגה המקדימה. בשמות הקבצים שלהלן, `<version>` הוא תג הגרסה שנבחר בלי ה־`v` בתחילתו. בשולחן העבודה הכפתור האוטומטי והעמודה היציבה מפנים לגרסה היציבה העדכנית. בטלפון או בטאבלט הכפתור האוטומטי פותח את [מדריך הגישה מהנייד](mobile.md).
 
 {{release}}
 
@@ -22,7 +22,7 @@
 
 ## שרת Rust עצמאי {#standalone-server}
 
-להתקנת CodeNomad 2.0 ללא ממשק גרפי, בחרו בארכיון המתאים מ[אותה תצוגה מקדימה](https://github.com/NeuralNomadsAI/CodeNomad/releases/tag/v2.0.0-dev-20261208-4aa2f2d5). הוא כולל את `codenomad-rs`, ממשק ווב ותוספים.
+להתקנת CodeNomad 2.0 ללא ממשק גרפי, מצאו את גרסת התצוגה המקדימה 2.0 העדכנית ב[דף הגרסאות](https://github.com/NeuralNomadsAI/CodeNomad/releases) ובחרו את הארכיון המתאים. כל ארכיון מכיל את `codenomad-rs`, ממשק האינטרנט שלו והתוספים.
 
 | פלטפורמה | קובץ תצוגה מקדימה של 2.0 | יציבה |
 | --- | --- | --- |
@@ -30,7 +30,7 @@
 | macOS 14 ואילך | `CodeNomad-Server-macos-<arch>-<version>.tar.gz` (`arm64` / `x64`) | [ארכיון, Apple Silicon](release:server-macos-arm64) · [ארכיון, Intel](release:server-macos-x64) |
 | Linux | `CodeNomad-Server-linux-<arch>-<version>.tar.gz` (`x64` / `arm64`) | [ארכיון, x64](release:server-linux-x64) · [ארכיון, arm64](release:server-linux-arm64) |
 
-להתקנה בפקודה אחת בחרו בערוץ התצוגה המקדימה. הוא בוחר בגרסה המתאימה האחרונה; להתקנת תצוגת 2.0 זו במדויק, השתמשו בארכיון שמעל. ב־macOS וב־Linux דרושים `python3`, ‏`curl` ו־`tar` ב־`PATH`. המתקין בודק SHA-256 אם הוא מופיע ב־`latest-rune.json`:
+להתקנה בפקודה אחת בחרו במפורש את ערוץ התצוגה המקדימה. הערוץ עוקב אחר הגרסה המתאימה העדכנית ביותר; לגרסה מסוימת, השתמשו בארכיון שלה. ב־macOS וב־Linux ודאו ש־`python3`,‏ `curl` ו־`tar` נמצאים ב־`PATH`. תוכנית ההתקנה בודקת את גיבוב SHA-256 של הארכיון אם הוא מופיע ב־`latest-rune.json`:
 
 ```sh
 # Linux / macOS

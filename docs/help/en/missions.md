@@ -76,7 +76,7 @@ If a one-time Mission’s automatic start is unconfirmed, use **Check status** o
 
 ## Scheduling {#daily-schedules}
 
-A Mission with a repeating schedule or an event stays one row in the list: each launch replaces the previous one in the same coordinator conversation, and waits while the previous launch is still active. Its detail shows **Launch when**, **Desired state**, the next wake or check, and **Launched passages**. **Past runs** shows the date and outcome of up to 20 past launches. With **Start automatically** off, it is created paused. **Edit selected mission** opens an inline editor; the next launch uses the saved changes. **Delete selected mission…** removes its scheduling first. ⏸ in the toolbar pauses it whole, the launch under way and its scheduling, and ▶ resumes both. ■ stops the launch under way; once nothing runs, it stops the scheduling permanently and leaves the Mission in the list.
+A Mission with a repeating schedule or an event stays one row in the list: each launch replaces the previous one in the same coordinator conversation, and waits while the previous launch is still active. Its detail shows **Launch when**, **Desired state**, the next wake or check, and **Launched passages**. **Past runs** shows the date and outcome of up to 20 past launches. With **Start automatically** off, it is created paused. **Edit selected mission** opens an inline editor; the next launch uses the saved changes. **Delete selected mission…** removes its scheduling first. ⏸ in the toolbar pauses it whole, the launch under way and its scheduling, and ▶ resumes both. The ■ button is **Stop mission permanently** during a passage and **Stop scheduling permanently** between passages.
 
 ### Criteria {#native-scheduling}
 
@@ -170,7 +170,7 @@ A running one-time Mission keeps assigning its tasks and delivering their report
 
 ## Pause, Stop and unconfirmed actions {#controls-recovery}
 
-One-time **Pause** lets current steps finish without starting new work. **Interrupt now** requests immediate interruption. **Stop** is terminal and asks for confirmation. Native schedule Pause closes future admission and requests interruption of its current passage. Tool effects may continue after an interruption; inspect partial results.
+One-time **Pause** lets current steps finish without starting new work. **Interrupt now** requests immediate interruption. **Stop mission permanently** is terminal for the selected run and asks for confirmation. During an active scheduled passage, it stops that passage and leaves future launches enabled if the schedule is running. Between passages, **Stop scheduling permanently** opens a separate confirmation; confirming removes the schedule and leaves the Mission in the list. Pausing a schedule holds future launches and requests interruption of its current passage. Tool effects may continue after an interruption; inspect partial results.
 
 Keep an unconfirmed action's original request: while a native schedule or editor view is open, CodeNomad rereads it automatically until it settles and automatically retries only an exact recorded partial preparation. Use **Check status** for one-time Mission controls, and **Refresh mission map** for ordinary one-time creation when offered; do not create a replacement to bypass uncertainty.
 

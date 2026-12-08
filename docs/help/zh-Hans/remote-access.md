@@ -57,7 +57,7 @@ codenomad-rs serve --host 127.0.0.1 --https=false --http=true
 
 ## 接受的 HTTPS 地址 {#upgrading}
 
-如需使用 DNS 别名或反向代理，请在 `CODENOMAD_ALLOWED_ORIGINS` 中填入以逗号分隔的精确来源，例如 `https://code.example.test,https://vpn.example.test:8443`。请填写协议、主机和非默认端口，省略路径、凭据和通配符。后端会去掉首尾空白、忽略空条目，并在条目无效时拒绝启动。只有 HTTPS 条目能扩展直连监听器接受的来源，其中非回环且非未指定的地址也可用作配对地址。重启后，在 **HTTPS 地址** 中选择设备将使用的来源，然后[通过直连 HTTPS 配对](remote-control.md#direct-https)。
+使用 DNS 别名需要从 `dev` 的提交 `ee9e8fd9` 或后续提交构建的 2.0 服务器预览版。如需使用 DNS 别名或反向代理，请在 `CODENOMAD_ALLOWED_ORIGINS` 中填入以逗号分隔的精确来源，例如 `https://code.example.test,https://vpn.example.test:8443`。请填写协议、主机和非默认端口，省略路径、凭据和通配符。后端会去掉首尾空白、忽略空条目，并在条目无效时拒绝启动。只有 HTTPS 条目能扩展直连监听器接受的来源，其中非回环且非未指定的地址也可用作配对地址。重启后，在 **HTTPS 地址** 中选择设备将使用的来源，然后[通过直连 HTTPS 配对](remote-control.md#direct-https)。
 
 以下示例适用于反向代理与服务器在同一主机上的情况。运行前请确认已设置服务器密码；如果使用新配置文件，请先[在主机上完成首次启动设置](security.md#bootstrap)。
 

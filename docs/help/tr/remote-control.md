@@ -72,7 +72,7 @@ Yerel sunucu parolası değiştiğinde cihaz eşleştirmeleri korunur. **Uzaktan
 
 1. Tarayıcı **Bu cihazı yeniden eşleştirin** gösterirse sayfayı açık tutun. Uygulamada kayıtlı sunucu veya proje satırından bağlantı formunu açın.
 2. Ana makinede tünel için **Yeni eşleştirme bağlantısı oluştur** seçeneğini kullanın. Doğrudan HTTPS için **Doğrudan HTTPS eşleştirme** altında ilk **HTTPS adresi** değerini seçip **HTTPS eşleştirme bağlantısı oluştur** seçeneğini kullanın.
-3. Bağlantıyı aynı tarayıcı profilinde açın, bekleyen sayfaya dönün ve **Bağlantıyı kontrol et** seçeneğini kullanın. Kayıtlı sunucunun bağlantı formunda bağlantıyı **Yeni eşleştirme bağlantısı** alanına yapıştırıp **Bağlan** seçeneğini kullanın. Android uygulaması **Sunucu adresi veya bağlantısı** alanını gösteriyorsa bunun yerine yanındaki düğmeyle yeni QR kodunu tarayabilirsiniz.
+3. Bağlantıyı aynı tarayıcı profilinde açıp bekleyen sayfaya dönün. Sayfa yeniden odaklandığında veya görünür olduğunda bağlantıyı otomatik olarak kontrol eder; elle kontrol için **Bağlantıyı kontrol et** seçeneği de kullanılabilir. Kayıtlı sunucunun bağlantı formunda bağlantıyı **Yeni eşleştirme bağlantısı** alanına yapıştırıp **Bağlan** seçeneğini kullanın. Android uygulaması **Sunucu adresi veya bağlantısı** alanını gösteriyorsa bunun yerine yanındaki düğmeyle yeni QR kodunu tarayabilirsiniz.
 
 Kurtarma, açık sayfayı ve taslakları korur; başarısız bir eylemi tekrarlamaz. Yeniden denemeden önce bir gönderme, yanıtlama veya silme işleminin etkili olup olmadığını kontrol edin.
 
