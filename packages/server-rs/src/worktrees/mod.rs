@@ -515,14 +515,12 @@ async fn lookup_owned_tree_proof(
     app: &App,
     w: &Workspace,
     directory: &str,
+    mode: inventory::ReadMode,
 ) -> Result<Option<(linked::Tree, Option<linked::Tree>, u64, String, ownership::DirectoryAuthority)>, ()> {
     for _ in 0..3 {
         let authority = ownership::DirectoryAuthority::capture(app, w);
         let stamp = app.linked_events.lock().unwrap().stamp();
-        let hit =
-            crate::automation::diagnostics::suppress(inventory::http_read(app, w, inventory::ReadMode::Validated))
-                .await
-                .map_err(|_| ())?;
+        let hit = crate::automation::diagnostics::suppress(inventory::http_read(app, w, mode)).await.map_err(|_| ())?;
         if !authority.current(app) {
             continue;
         }
@@ -560,6 +558,9 @@ async fn lookup_owned_tree_proof(
                 continue;
             }
             return Ok(Some((tree, root_tree, stamp, project, authority)));
+        }
+        if mode == inventory::ReadMode::Registered {
+            return Err(());
         }
         let needs_refresh = hit.from_cache && (!root_live || !hit.refreshed_on_miss || found.is_err());
         if needs_refresh {
@@ -610,6 +611,24 @@ pub(crate) fn is_inventory_warm(app: &App, w: &Workspace) -> bool {
 }
 
 pub(crate) async fn owns_proof(app: &App, w: &Workspace, directory: &str) -> Result<Option<OwnedProof>, ()> {
+    owns_proof_in(app, w, directory, inventory::ReadMode::Validated).await
+}
+
+/// Prefer the registered-only lane for display cache fills. Fall back to discovery
+/// when the registry cannot prove ownership (including discovered worktree strategies).
+pub(crate) async fn active_checkout_proof(app: &App, w: &Workspace, directory: &str) -> Result<Option<OwnedProof>, ()> {
+    match owns_proof_in(app, w, directory, inventory::ReadMode::Registered).await {
+        Err(()) => owns_proof(app, w, directory).await,
+        proved => proved,
+    }
+}
+
+async fn owns_proof_in(
+    app: &App,
+    w: &Workspace,
+    directory: &str,
+    mode: inventory::ReadMode,
+) -> Result<Option<OwnedProof>, ()> {
     if !crate::files::paths::local_absolute(directory) {
         return Ok(None);
     }
@@ -651,7 +670,7 @@ pub(crate) async fn owns_proof(app: &App, w: &Workspace, directory: &str) -> Res
     if !path.starts_with(&app.scope) {
         return Ok(None);
     }
-    Ok(lookup_owned_tree_proof(app, w, directory).await?.map(|(tree, root_tree, stamp, project, authority)| {
+    Ok(lookup_owned_tree_proof(app, w, directory, mode).await?.map(|(tree, root_tree, stamp, project, authority)| {
         OwnedProof::Linked {
             directory: directory.to_owned(),
             root: w.path.clone(),

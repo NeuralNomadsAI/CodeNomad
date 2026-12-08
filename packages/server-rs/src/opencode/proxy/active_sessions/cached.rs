@@ -39,11 +39,14 @@ const CHECKOUT_BUDGET: Duration = Duration::from_secs(35);
 struct CheckedCheckout {
     proof: OwnedProof,
     guard: ActiveCheckoutGuard,
+    checked_at: Instant,
 }
 
 impl CheckedCheckout {
     fn current(&self, app: &App) -> bool {
-        !self.guard.is_tripped() && self.proof.authority().is_none_or(|authority| authority.current(app))
+        self.checked_at.elapsed() < CHECKOUT_TTL
+            && !self.guard.is_tripped()
+            && self.proof.authority().is_none_or(|authority| authority.current(app))
     }
 }
 
@@ -104,11 +107,13 @@ impl Proofs {
         if entries.get(&key).is_some_and(|entry| {
             entry.endpoint.ptr_eq(&Arc::downgrade(endpoint))
                 && (entry.pending
-                    || entry.settled.as_ref().is_some_and(|(at, observed, _)| {
+                    || entry.settled.as_ref().is_some_and(|(at, observed, previous)| {
                         if matches!(coverage, Coverage::Owned(_)) {
                             at.elapsed() < RENEW_AFTER
                         } else {
-                            *observed == revision && at.elapsed() < RETRY_AFTER
+                            !matches!(previous, Coverage::Owned(_))
+                                && *observed == revision
+                                && at.elapsed() < RETRY_AFTER
                         }
                     }))
         }) {
@@ -134,6 +139,10 @@ impl Proofs {
             settled: None,
             pending: true,
         });
+        let previous = entry.settled.as_ref().and_then(|(_, _, coverage)| match coverage {
+            Coverage::Owned(proof) if entry.endpoint.ptr_eq(&source) => Some(proof.proof.clone()),
+            _ => None,
+        });
         if !entry.endpoint.ptr_eq(&source) {
             entry.settled = None;
             entry.endpoint = source.clone();
@@ -143,11 +152,24 @@ impl Proofs {
         let (app, workspace, endpoint) = (app.clone(), workspace.clone(), endpoint.clone());
         tokio::spawn(async move {
             let _slot = slot;
+            let started = Instant::now();
             let read = tokio::select! {
                 _ = app.native.wait_retired(&endpoint) => None,
                 _ = super::workspace_closed_guard(app.clone(), workspace.id.to_string(), workspace.id, workspace.path.clone()) => None,
-                proof = tokio::time::timeout(CHECKOUT_BUDGET, prove(&app, &workspace, &dir)) => proof.ok(),
+                proof = tokio::time::timeout(CHECKOUT_BUDGET, prove(&app, &workspace, &dir, previous)) => proof.ok(),
             };
+            if crate::bench::fixture_route_tracing() {
+                let result = match &read {
+                    Some((_, Coverage::Owned(_))) => "owned",
+                    Some((_, Coverage::Outside)) => "outside",
+                    Some((_, Coverage::Unknown)) => "unverified",
+                    None => "interrupted",
+                };
+                crate::bench::route_trace(format_args!(
+                    "active-cache checkout={result} elapsed-ms={}",
+                    started.elapsed().as_millis(),
+                ));
+            }
             let mut entries = app.active_checkout_proofs.entries.lock().unwrap();
             let Some(entry) = entries.get_mut(&key).filter(|entry| entry.endpoint.ptr_eq(&source)) else { return };
             entry.pending = false;
@@ -203,32 +225,37 @@ impl Proofs {
     }
 }
 
-async fn prove(app: &Shared, workspace: &Workspace, dir: &str) -> ((u64, u64), Coverage) {
+async fn prove(app: &Shared, workspace: &Workspace, dir: &str, previous: Option<OwnedProof>) -> ((u64, u64), Coverage) {
     let before = worktrees::event_inventory_revision(app, workspace.id);
-    match worktrees::owns_proof(app, workspace, dir).await {
-        Ok(Some(proof)) => {
-            let (app, wid) = (app.clone(), workspace.id);
-            tokio::task::spawn_blocking(move || {
-                let revision = worktrees::event_inventory_revision(&app, wid);
-                // Watch the entered path and its ancestors too: an alias or an enclosing
-                // directory can be replaced while the physical checkout stays intact.
-                let path = Path::new(proof.directory());
-                let paths: Vec<PathBuf> =
-                    path.ancestors().skip(1).filter(|parent| parent.is_absolute()).map(Path::to_path_buf).collect();
-                let coverage = match ActiveCheckoutGuard::arm_with_paths(std::slice::from_ref(&proof), paths) {
-                    Ok(guard) if proof.live(&app) && !guard.is_tripped() => {
-                        Coverage::Owned(Arc::new(CheckedCheckout { proof, guard }))
-                    }
-                    _ => Coverage::Unknown,
-                };
-                (revision, coverage)
-            })
-            .await
-            .unwrap_or((before, Coverage::Unknown))
-        }
-        Ok(None) => (before, Coverage::Outside),
-        Err(()) => (before, Coverage::Unknown),
+    if let Some(proof) = previous
+        && proof.authority().is_none_or(|authority| authority.current(app))
+        && let Some(proof) = watch(app, proof).await
+    {
+        return (before, Coverage::Owned(proof));
     }
+    let coverage = match worktrees::active_checkout_proof(app, workspace, dir).await {
+        Ok(Some(proof)) => watch(app, proof).await.map_or(Coverage::Unknown, Coverage::Owned),
+        Ok(None) => Coverage::Outside,
+        Err(()) => Coverage::Unknown,
+    };
+    (before, coverage)
+}
+
+async fn watch(app: &Shared, proof: OwnedProof) -> Option<Arc<CheckedCheckout>> {
+    let app = app.clone();
+    tokio::task::spawn_blocking(move || {
+        // Watch the entered path and its ancestors too: an alias or an enclosing
+        // directory can be replaced while the physical checkout stays intact.
+        let path = Path::new(proof.directory());
+        let paths: Vec<PathBuf> =
+            path.ancestors().filter(|parent| parent.is_absolute()).map(Path::to_path_buf).collect();
+        let guard = ActiveCheckoutGuard::arm_with_paths(std::slice::from_ref(&proof), paths).ok()?;
+        (proof.live(&app) && !guard.is_tripped())
+            .then(|| Arc::new(CheckedCheckout { proof, guard, checked_at: Instant::now() }))
+    })
+    .await
+    .ok()
+    .flatten()
 }
 
 pub(super) fn project(
@@ -292,6 +319,14 @@ pub(super) fn project(
             next = Some(id);
             break;
         }
+    }
+    if crate::bench::fixture_route_tracing() {
+        crate::bench::route_trace(format_args!(
+            "active-cache candidates={total} placement-misses={} checkouts={} verified={} activity-incomplete={activity_incomplete}",
+            missing.len(),
+            ownership.len(),
+            verified.len(),
+        ));
     }
     Proofs::warm_locations(&app, &workspace, &endpoint, missing, revision);
     principal.live()?;
@@ -362,7 +397,11 @@ pub(super) fn project(
                 if write_fence() {
                     return;
                 }
-                futures_util::future::select_all(signals).await;
+                tokio::select! {
+                    _ = futures_util::future::select_all(signals) => {}
+                    // Deletion fences also revoke through an atomic flag.
+                    _ = tokio::time::sleep(Duration::from_millis(50)) => {}
+                }
             }
         };
         tokio::select! { _ = base_abort => {}, _ = revoked => {} }

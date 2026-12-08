@@ -144,8 +144,9 @@ impl ActiveCheckoutGuard {
         Self::arm_with_paths(proofs, Vec::new())
     }
 
-    fn arm_with_paths(proofs: &[crate::worktrees::OwnedProof], mut watch_paths: Vec<PathBuf>) -> Result<Self, ()> {
+    fn arm_with_paths(proofs: &[crate::worktrees::OwnedProof], ancestors: Vec<PathBuf>) -> Result<Self, ()> {
         let mut fences = Vec::new();
+        let mut watch_paths = Vec::new();
         for proof in proofs {
             for dir in proof.fence_directories() {
                 fences.push(crate::worktrees::fence::capture_display(&dir));
@@ -159,12 +160,25 @@ impl ActiveCheckoutGuard {
         let revoked = Arc::new(AtomicBool::new(false));
         let notify = Arc::new(Notify::new());
         let watched_targets: Arc<Vec<PathBuf>> = Arc::new(watch_paths.clone());
+        for path in &ancestors {
+            if !watch_paths.contains(path) {
+                watch_paths.push(path.clone());
+            }
+        }
         let revoked_cb = Arc::clone(&revoked);
         let notify_cb = Arc::clone(&notify);
         let mut watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
             let trigger = match res {
                 Err(_) => true,
-                Ok(event) => is_checkout_revocation_event(&event, &watched_targets),
+                Ok(event) => {
+                    is_checkout_revocation_event(&event, &watched_targets)
+                        || (matches!(
+                            event.kind,
+                            EventKind::Create(_)
+                                | EventKind::Remove(_)
+                                | EventKind::Modify(notify::event::ModifyKind::Name(_))
+                        ) && event.paths.iter().any(|path| ancestors.contains(path)))
+                }
             };
             if trigger {
                 revoked_cb.store(true, Ordering::Release);
@@ -200,14 +214,32 @@ fn is_checkout_revocation_event(event: &notify::Event, watched_roots: &[PathBuf]
     }
     let structural = matches!(event.kind, EventKind::Remove(_) | EventKind::Modify(notify::event::ModifyKind::Name(_)));
     event.paths.iter().any(|path| {
-        let git_or_admin_entry = path.file_name().and_then(|n| n.to_str()).is_some_and(|name| {
-            matches!(name, ".git" | "gitdir" | "commondir" | "HEAD" | "config" | "config.worktree" | "objects" | "refs")
-        });
+        let parent_watched = path.parent().is_some_and(|parent| watched_roots.iter().any(|root| root == parent));
+        let git_or_admin_entry = parent_watched
+            && path.file_name().and_then(|n| n.to_str()).is_some_and(|name| {
+                matches!(
+                    name,
+                    ".git" | "gitdir" | "commondir" | "HEAD" | "config" | "config.worktree" | "objects" | "refs"
+                )
+            });
         let watched_dir_changed = watched_roots.iter().any(|root| root == path);
-        let admin_dir_removed_or_renamed =
-            structural && path.parent().is_some_and(|p| p.file_name().is_some_and(|n| n == "worktrees"));
+        let admin_dir_removed_or_renamed = structural
+            && parent_watched
+            && path.parent().is_some_and(|p| p.file_name().is_some_and(|n| n == "worktrees"));
         git_or_admin_entry || watched_dir_changed || admin_dir_removed_or_renamed
     })
+}
+
+#[cfg(test)]
+#[test]
+fn checkout_markers_only_revoke_the_watched_checkout() {
+    let git = PathBuf::from("fixture").join("project").join(".git");
+    let modification = |path| {
+        notify::Event::new(EventKind::Modify(notify::event::ModifyKind::Data(notify::event::DataChange::Content)))
+            .add_path(path)
+    };
+    assert!(is_checkout_revocation_event(&modification(git.join("config")), std::slice::from_ref(&git)));
+    assert!(!is_checkout_revocation_event(&modification(PathBuf::from("fixture").join("config")), &[git],));
 }
 
 async fn workspace_closed_guard(app: Shared, id: String, ws_id: uuid::Uuid, ws_path: PathBuf) {
