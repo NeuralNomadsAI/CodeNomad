@@ -268,7 +268,9 @@ await withCodenomadRs({
     childObservation = undefined
   }
   await observed("session.forked", nativeFork.id, start)
-  await wait(() => recorded(nativeFork), "native fork of an unowned copy recorded")
+  await wait(() => serverStdout().includes(`route-trace permission fork refresh complete ${nativeFork.id}\n`),
+    "native fork observer finishes refreshing the copied permissions")
+  assert.ok(await recorded(nativeFork), "native fork of an unowned copy recorded")
   assert.deepEqual(await history(nativeFork), sourceHistory, "the native fork copies the source messages")
   assert.deepEqual(await perms(nativeFork), directFork.permissions)
   const additive = rule("shell", "echo additive fork refresh", "deny")

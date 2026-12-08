@@ -8,9 +8,9 @@ import { git, request } from "./fixtures/workspaces-native.mjs"
 const calls = []
 const imagesRequests = []
 const imagesStatuses = []
-let imagesDirectory, imagesRecoveryComplete = false
+let imagesDirectory
 await withCodenomadRs({
-  cli: process.argv[2], git: false, plugins: "session-pruning",
+  cli: process.argv[2], git: false, plugins: "session-pruning", routeTrace: true,
   async prepare({ root, env }) {
     const project = path.join(root, "pruning-project")
     await mkdir(project)
@@ -36,9 +36,6 @@ await withCodenomadRs({
     const scope = directory ?? (typeof header === "string" ? decodeURIComponent(header) : undefined)
     if (imagesDirectory && scope === imagesDirectory) {
       imagesRequests.push(`${req.method} ${url.pathname}`)
-      if (req.method === "GET" && url.pathname === "/api/permission/request") {
-        res.once("finish", () => { if (res.statusCode === 200) imagesRecoveryComplete = true })
-      }
       if (req.method === "POST" && url.pathname === `${prefix}imagesConversation`) {
         res.once("finish", () => imagesStatuses.push(res.statusCode))
       }
@@ -47,7 +44,7 @@ await withCodenomadRs({
       calls.push({ method: url.pathname.slice(prefix.length), directory })
     }
   },
-}, async ({ root, client, fetch, openWorkspace, restartServer, signal, requests }) => {
+}, async ({ root, client, fetch, openWorkspace, restartServer, serverStdout, signal, requests }) => {
   const project = path.join(root, "pruning-project")
   let workspace = await openWorkspace(project)
   const native = { signal }
@@ -109,9 +106,9 @@ await withCodenomadRs({
   })
   const panel = `/api/panel-scripts/${manifest.id}`
   await request(fetch, panel, { method: "PATCH", body: { digest, enabled: true } })
-  // The Images workspace is a sibling, so only its own recovery can probe this
-  // Location. Wait for its scoped read to finish before unloading the scope.
-  await until(() => imagesRecoveryComplete, "Images workspace receipt recovery completes", 15_000, signal)
+  // Wait until recovery marks this workspace covered before evicting its Location.
+  await until(() => serverStdout().includes(`route-trace permission receipt recovery complete ${imagesWorkspace.id}\n`),
+    "Images workspace receipt recovery completes", 15_000, signal)
   await client.debug.location.evict(undefined, {
     ...native, headers: { "x-opencode-directory": encodeURIComponent(imagesDirectory) },
   })

@@ -166,7 +166,7 @@ async fn run_fallback_child(test: &str, variable: &str, value: impl FnOnce(&Path
         .env(variable, value(root));
     #[cfg(windows)]
     child.creation_flags(0x0800_0000);
-    let output = tokio::time::timeout(std::time::Duration::from_secs(30), child.output()).await.unwrap().unwrap();
+    let output = crate::shared::test_child_output(&mut child).await.unwrap();
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(
         output.status.success() && stdout.contains("1 passed"),

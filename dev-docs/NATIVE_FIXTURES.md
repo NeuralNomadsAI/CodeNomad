@@ -70,8 +70,9 @@ discarding the profile and exiting.
 - `git: false` leaves the fixture root markerless; `noGit: true` gives both owned
   processes a private PATH containing the forge stubs and no Git. Fixture setup
   may still use the isolated Git environment supplied to `prepare`.
-- `quota(req, res)` answers loopback quota reads from the Rust backend. The Rust
-  transport maps upstream provider hosts and paths to the fixture's HTTP server;
+- `quota(req, res)` answers loopback quota reads from the Rust backend; without a
+  handler the fixture returns 404. The Rust transport maps upstream provider hosts
+  and paths to the fixture's HTTP server;
   any allowed redirect stays on that loopback origin. `loopbackProviders` points
   named model providers at the synthetic model endpoint while retaining settings
   loaded from the daemon's config files.

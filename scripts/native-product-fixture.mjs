@@ -210,8 +210,9 @@ async function runProductRuntime(root, cli, run, { service = false, respond, quo
   let providerError
   const provider = createServer(async (req, res) => {
     try {
-      if (quota && req.method === "GET") {
-        await quota(req, res)
+      if (req.method !== "POST" || req.url !== "/v1/chat/completions") {
+        if (quota && req.method === "GET") await quota(req, res)
+        else res.writeHead(404).end()
         return
       }
       let raw = ""
@@ -316,7 +317,7 @@ async function runProductRuntime(root, cli, run, { service = false, respond, quo
     const client = OpenCode.make({ baseUrl: endpoint.url, headers, fetch: boundedFetch })
     assert.equal((await client.server.info()).pid, pid)
     const result = await run({ client, root, requests, env,
-      quotaOrigin: quota ? `http://127.0.0.1:${provider.address().port}/` : undefined,
+      quotaOrigin: `http://127.0.0.1:${provider.address().port}/`,
       connection: { endpoint, pid, headers, client, fetch: boundedFetch, assertCurrent() {} } })
     if (providerError) throw providerError
     return result

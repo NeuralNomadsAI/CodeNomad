@@ -114,7 +114,7 @@ export async function withCodenomadRs({
           CNRS_FIXTURE_STDIN_STOP: "1",
           CNRS_SERVER_PASSWORD: password,
           ...(routeTrace ? { CNRS_FIXTURE_ROUTE_TRACE: "1" } : {}),
-          ...(quotaOrigin ? { CNRS_FIXTURE_PROVIDERS: quotaOrigin } : {}),
+          CNRS_FIXTURE_PROVIDERS: quotaOrigin,
           ...(provision ? { CNRS_PROVISION_PLUGINS: provision, CNRS_PLUGIN_ASSETS: bundles, CNRS_PLUGIN_PROFILE_ROOT: root } : {}),
         },
         shutdown: "shutdown\n",

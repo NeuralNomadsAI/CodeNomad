@@ -61,7 +61,7 @@ async fn session_shell_dispatches_profile_temp_overrides_and_restores_inherited_
             std::fs::create_dir(&dir).unwrap();
             child.env(key, dir);
         }
-        let output = tokio::time::timeout(Duration::from_secs(30), child.output()).await.unwrap().unwrap();
+        let output = crate::shared::test_child_output(&mut child).await.unwrap();
         let stdout = String::from_utf8_lossy(&output.stdout);
         assert!(
             output.status.success() && stdout.contains("1 passed"),
