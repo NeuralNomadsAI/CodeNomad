@@ -151,12 +151,19 @@ pub async fn list_at(
     )
 }
 
+fn valid_scope_key(scope: Scope, key: &str) -> bool {
+    match scope {
+        Scope::Global => key == "global",
+        Scope::Project => {
+            key.len() == 64 && key.bytes().all(|b| matches!(b, b'a'..=b'f' | b'0'..=b'9'))
+        }
+    }
+}
+
 fn decode_list(scope: Scope, value: Value) -> Result<List> {
     let list: List = serde_json::from_value(value)?;
     let mut ids = std::collections::HashSet::new();
-    if list.entries.len() > scope.limit()
-        || list.scope_key.is_empty()
-        || list.scope_key.len() > 128
+    if !valid_scope_key(scope, &list.scope_key)
         || list.observed_at.len() > 40
         || timestamp(&list.observed_at).is_none()
         || list
@@ -221,7 +228,7 @@ pub async fn operation(
         .send()
         .await?;
     let ok = response.status().is_success();
-    let value = read_json_limited(response, if ok { 2 * 1024 * 1024 } else { 4096 }).await?;
+    let value = read_json_limited(response, if ok { 8 * 1024 * 1024 } else { 128 * 1024 }).await?;
     if !ok {
         let label = match value["code"].as_str() {
             Some("conflict") => "settings.memory.error.conflict",
@@ -311,4 +318,188 @@ fn memory_setting_requires_an_explicit_boolean() {
     ] {
         assert!(decode(invalid).is_err());
     }
+}
+
+#[cfg(test)]
+#[test]
+fn decode_list_accepts_over_capacity_scopes_so_users_can_review_and_prune_them() {
+    let date = "2026-01-01T00:00:00.000Z";
+    let entries: Vec<Value> = (0..61)
+        .map(|i| {
+            json!({
+                "id": format!("entry-{i}"),
+                "title": format!("Title {i}"),
+                "type": "fact",
+                "text": "Stored note",
+                "createdAt": date,
+                "updatedAt": date,
+                "revision": "a".repeat(64),
+                "flagged": false
+            })
+        })
+        .collect();
+    let list = decode_list(
+        Scope::Global,
+        json!({
+            "scopeKey": "global",
+            "observedAt": date,
+            "entries": entries
+        }),
+    )
+    .expect("over-capacity global scope must remain reviewable");
+    assert_eq!(list.entries.len(), 61);
+    let duplicate = json!({
+        "scopeKey": "global",
+        "observedAt": date,
+        "entries": [
+            {"id":"dup","title":"A","type":"fact","text":"x","createdAt":date,"updatedAt":date,"revision":"a".repeat(64),"flagged":false},
+            {"id":"dup","title":"B","type":"fact","text":"y","createdAt":date,"updatedAt":date,"revision":"b".repeat(64),"flagged":false}
+        ]
+    });
+    assert!(decode_list(Scope::Global, duplicate).is_err());
+    for (scope, bad_key) in [
+        (Scope::Global, "a".repeat(64)),
+        (Scope::Project, "global".into()),
+        (Scope::Project, "not-a-hex-namespace".into()),
+        (Scope::Project, "A".repeat(64)),
+    ] {
+        assert!(
+            decode_list(
+                scope,
+                json!({"scopeKey": bad_key, "observedAt": date, "entries": []}),
+            )
+            .is_err(),
+            "mismatched scopeKey must be rejected for {scope:?}"
+        );
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[test]
+fn operation_decodes_full_error_with_200_titles_and_large_project_lists() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    rt.block_on(async {
+        let serve_once = |status: &'static str, body: String| async move {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let addr = listener.local_addr().unwrap();
+            let task = tokio::spawn(async move {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                let mut req = Vec::new();
+                let mut buf = [0u8; 4096];
+                let header_end = loop {
+                    let n = stream.read(&mut buf).await.unwrap();
+                    if n == 0 {
+                        break req.len();
+                    }
+                    req.extend_from_slice(&buf[..n]);
+                    if let Some(pos) = req.windows(4).position(|w| w == b"\r\n\r\n") {
+                        break pos + 4;
+                    }
+                };
+                let headers = String::from_utf8_lossy(&req[..header_end]);
+                let content_len: usize = headers
+                    .lines()
+                    .find_map(|line| {
+                        let (name, value) = line.split_once(':')?;
+                        name.eq_ignore_ascii_case("content-length")
+                            .then(|| value.trim().parse().ok())
+                            .flatten()
+                    })
+                    .unwrap_or(0);
+                let mut remaining = content_len.saturating_sub(req.len() - header_end);
+                while remaining > 0 {
+                    let n = stream.read(&mut buf).await.unwrap();
+                    if n == 0 {
+                        break;
+                    }
+                    remaining = remaining.saturating_sub(n);
+                }
+                let response = format!(
+                    "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = stream.write_all(response.as_bytes()).await;
+                let _ = stream.shutdown().await;
+            });
+            (
+                Backend::unauthenticated(&format!("http://{addr}/")).unwrap(),
+                task,
+            )
+        };
+
+        // 1. 409 full error carrying 200 titles (> 4 KiB) must decode as Refused("settings.memory.error.full").
+        let titles: Vec<String> = (0..200)
+            .map(|i| format!("Project memory entry title number {i:03} with detail"))
+            .collect();
+        let full_body = json!({
+            "code": "full",
+            "error": "Memory is full. Merge or delete entries before retrying.",
+            "titles": titles
+        })
+        .to_string();
+        assert!(full_body.len() > 4096);
+        let (backend, task) = serve_once("409 Conflict", full_body).await;
+        let err = operation(&backend, Scope::Global, None, json!({"action": "list"}))
+            .await
+            .unwrap_err();
+        task.await.unwrap();
+        let refused = err
+            .downcast_ref::<Refused>()
+            .expect("full error with 200 titles must decode as Refused");
+        assert_eq!(refused.0, "settings.memory.error.full");
+
+        // 2. Over-capacity project list with multi-byte 2000-code-point texts (> 2 MiB JSON) must decode.
+        let date = "2026-01-01T00:00:00.000Z";
+        let text_2000 = "\u{1f600}".repeat(2000);
+        let entries: Vec<Value> = (0..270)
+            .map(|i| {
+                json!({
+                    "id": format!("proj-{i}"),
+                    "title": format!("Entry {i}"),
+                    "type": "fact",
+                    "text": text_2000,
+                    "createdAt": date,
+                    "updatedAt": date,
+                    "revision": "b".repeat(64),
+                    "flagged": false
+                })
+            })
+            .collect();
+        let list_body = json!({
+            "scopeKey": "a".repeat(64),
+            "observedAt": date,
+            "entries": entries
+        })
+        .to_string();
+        assert!(list_body.len() > 2 * 1024 * 1024);
+        let (backend, task) = serve_once("200 OK", list_body).await;
+        let list = list_at(&backend, Scope::Project, Some(("ws1", None)))
+            .await
+            .expect("over-capacity project list over 2 MiB must decode");
+        task.await.unwrap();
+        assert_eq!(list.entries.len(), 270);
+
+        // 3. Responses exceeding the 128 KiB error cap or 8 MiB success cap must still be rejected.
+        let oversized_err = format!(r#"{{"code":"full","padding":"{}"}}"#, "x".repeat(128 * 1024));
+        assert!(oversized_err.len() > 128 * 1024);
+        let (backend, task) = serve_once("409 Conflict", oversized_err).await;
+        let err = operation(&backend, Scope::Global, None, json!({"action": "list"}))
+            .await
+            .unwrap_err();
+        task.await.unwrap();
+        assert!(err.is::<crate::backend::OversizedResponse>());
+
+        let oversized_ok = format!(r#"{{"padding":"{}"}}"#, "x".repeat(8 * 1024 * 1024));
+        assert!(oversized_ok.len() > 8 * 1024 * 1024);
+        let (backend, task) = serve_once("200 OK", oversized_ok).await;
+        let err = operation(&backend, Scope::Global, None, json!({"action": "list"}))
+            .await
+            .unwrap_err();
+        task.await.unwrap();
+        assert!(err.is::<crate::backend::OversizedResponse>());
+    });
 }
