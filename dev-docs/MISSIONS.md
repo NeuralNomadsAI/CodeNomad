@@ -114,10 +114,14 @@ for preference reads or `prepare-refused` for preparation.
   their bounded stable prefixes. A moved or unreadable source blocks admission.
 - One-time Missions default to explicit Play. For Rune one-time creation and
   `mission.prepare`, automatic first Play requires the user's choice and a fresh
-  creation acknowledgement. `mission.prepare` requires positive backend
-  preparation and native document capabilities and reports `prepared`,
-  `activated`, `refused` or `uncertain`. A `refused` or `uncertain` result with
-  `phase: "start"` can include an already-created Mission in `target.mission`.
+  creation acknowledgement. Dispatching `mission.prepare` requires a positive
+  backend preparation claim and native document capabilities. Replaying a saved
+  preparation returns before that dispatch. The tool reports `prepared`,
+  `activated`, `refused` or `uncertain`; `prepared` and `activated` carry
+  `acknowledgement: "fresh" | "recovered"`. A recovered `activated` result
+  confirms the original first Play from its recorded admission. A `refused`
+  or `uncertain` result with `phase: "start"` can include an already-created
+  Mission in `target.mission`.
   Reuse the original preparation request to observe that Mission and its
   first-Play outcome. For a new Rune calendar, **Start automatically** saves the
   programming enabled when checked or paused when unchecked; the enabled calendar
@@ -242,8 +246,8 @@ refuses the save. The write also checks the library expectation.
 Any owned conversation, including a descendant, can select a project Mission
 with `mission.inspect`, `mission.control`, `mission.configure` and `mission.delete`.
 [`agent_control.rs`](../packages/server-rs/src/missions/agent_control.rs)
-signs the exact command, agent identity, project, Location and issue time before
-calling the plugin. The
+signs the exact command, agent session identity, project ID, directory and issue
+time before calling the plugin. Rust checks caller placement separately. The
 [plugin](../packages/opencode-plugins/src/missions/project-control.ts) requires
 a positive callback verification before reading receipts or applying the command.
 Rust verifies the signature and fresh caller scope on that callback.
@@ -998,8 +1002,9 @@ then a new root. It retires the previous map
 with conversations retained. Its deletion retry list holds at most eight
 previous Mission IDs, so older failed deletions can fall out when newer
 ones are added. Each Automation writes returned outcomes, including `unread`,
-to `state.last`. An uncaught runner failure throws a fixed `mission-calendar-*`
-error before that assignment.
+to `state.last`. The calendar view uses the parseable result with the newest
+`lastRunAt` across all its rules. An uncaught runner failure throws a fixed
+`mission-calendar-*` error before the `state.last` assignment.
 
 Rune's [calendar controller](../packages/rune-app/src/missions/calendars/)
 presents the programming with its current Mission and follows that selection
