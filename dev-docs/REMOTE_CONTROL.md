@@ -155,7 +155,9 @@ override them. An unknown value refuses startup.
   `__Host-codenomad_device` is `Secure; HttpOnly; SameSite=Lax`. Revocation,
   and replacement of the least recently seen device at the 32-device limit,
   also destroy that device's open connections. The registry file is written
-  only once Remote Control is used.
+  only once Remote Control is used. Rust pairing merges live activity with
+  the on-disk registry before choosing the least recently seen device; the
+  on-disk registry owns membership.
 - Remote devices authenticate even with `--dangerously-skip-auth`, and the
   local session cookie is never accepted on the ingress.
 - With `multiBackend` enabled, paste a pairing link into the server address field
