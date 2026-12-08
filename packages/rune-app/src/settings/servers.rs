@@ -384,7 +384,6 @@ impl Servers {
             self.add_error = Some(ServerError::Save.error_key());
             return;
         }
-        let existing_list = prefs.remote_servers();
         let (base_url, pairing_entry) = match link {
             CodeNomadLink::Address { base_url } => (base_url, None),
             CodeNomadLink::Pairing {
@@ -392,44 +391,17 @@ impl Servers {
                 entry_url,
             } => (base_url, Some(entry_url)),
         };
-        let existing = existing_list
-            .iter()
-            .find(|s| s.base_url == base_url && s.ssh.is_none())
-            .cloned();
-        let skip_tls_verify = if pairing_entry.is_some() {
-            false
-        } else if self.tls_failed_for.as_deref() == Some(base_url.as_str()) && self.add_skip_tls {
-            true
-        } else {
-            existing.as_ref().is_some_and(|s| s.skip_tls_verify)
-        };
-        if existing
-            .as_ref()
-            .is_some_and(|prev| prev.skip_tls_verify != skip_tls_verify)
-        {
-            self.add_error = Some(ServerError::Save.error_key());
-            return;
-        }
+        let skip_tls_verify = pairing_entry.is_none()
+            && self.tls_failed_for.as_deref() == Some(base_url.as_str())
+            && self.add_skip_tls;
         if pairing_entry.is_some() {
             self.add_input = TextEdit::default();
         }
-        let Some(id) = existing
-            .as_ref()
-            .map(|s| s.id.clone())
-            .or_else(new_server_id)
-        else {
+        let Some(id) = new_server_id() else {
             self.add_error = Some(ServerError::Save.error_key());
             return;
         };
-        let existing_extra = existing
-            .as_ref()
-            .map(|s| s.extra.clone())
-            .unwrap_or_default();
-        let name = existing
-            .as_ref()
-            .map(|s| s.name.clone())
-            .filter(|n| !n.trim().is_empty())
-            .unwrap_or_else(|| link_default_name(&base_url));
+        let name = link_default_name(&base_url);
         let (tx, rx) = bounded(1);
         self.flight = Some(rx);
         self.busy = true;
@@ -465,46 +437,20 @@ impl Servers {
                         uncertain: false,
                     };
                 }
-                let mut saved_id = id.clone();
                 let snapshot = match servers::mutate_profiles(&backend, |profiles| {
-                    let current = profiles
-                        .iter()
-                        .find(|s| s.id == id || (s.base_url == normalized && s.ssh.is_none()))
-                        .cloned();
-                    if current
-                        .as_ref()
-                        .is_some_and(|prev| prev.skip_tls_verify != skip_tls_verify)
-                    {
-                        return Err(ServerError::Save);
+                    if profiles.iter().any(|saved| saved.id == id) {
+                        return Err(ServerError::Conflict);
                     }
-                    let target_id = current
-                        .as_ref()
-                        .map(|s| s.id.clone())
-                        .unwrap_or_else(|| id.clone());
-                    saved_id = target_id.clone();
-                    let mut extra = current
-                        .as_ref()
-                        .map(|s| s.extra.clone())
-                        .unwrap_or(existing_extra);
+                    let mut extra = Default::default();
                     stamp_profile_timestamps(&mut extra, &current_iso_timestamp());
-                    let final_name = current
-                        .as_ref()
-                        .map(|s| s.name.clone())
-                        .filter(|n| !n.trim().is_empty())
-                        .unwrap_or(name);
-                    let profile = RemoteServerProfile {
-                        id: target_id,
-                        name: final_name,
+                    profiles.push(RemoteServerProfile {
+                        id: id.clone(),
+                        name,
                         base_url: normalized.clone(),
                         skip_tls_verify,
                         ssh: None,
                         extra,
-                    };
-                    if let Some(slot) = profiles.iter_mut().find(|s| s.id == profile.id) {
-                        *slot = profile;
-                    } else {
-                        profiles.push(profile);
-                    }
+                    });
                     Ok(())
                 })
                 .await
@@ -523,7 +469,7 @@ impl Servers {
                 let mut snapshot = snapshot;
                 if let Some(entry_url) = pairing_entry.as_deref() {
                     if let Err(err) =
-                        connect_saved_pairing(&backend, &snapshot, &saved_id, entry_url).await
+                        connect_saved_pairing(&backend, &snapshot, &id, entry_url).await
                     {
                         return FlightResult::InlineFailed {
                             uncertain: matches!(err, ServerError::Save | ServerError::Unreachable),
@@ -533,7 +479,7 @@ impl Servers {
                             snapshot: Some(snapshot),
                         };
                     }
-                    if let Ok(updated_snap) = mark_last_connected(&backend, &saved_id).await {
+                    if let Ok(updated_snap) = mark_last_connected(&backend, &id).await {
                         snapshot = updated_snap;
                     }
                 }
@@ -1425,7 +1371,7 @@ mod tests {
     use super::*;
 
     #[cfg(not(target_arch = "wasm32"))]
-    use crate::files::test_http::{Http, wait};
+    use crate::files::test_http::{Http, Request, wait};
     #[cfg(not(target_arch = "wasm32"))]
     use serde_json::json;
 
@@ -1459,6 +1405,71 @@ mod tests {
     }
 
     #[cfg(not(target_arch = "wasm32"))]
+    async fn receive_profile_patch(http: &Http, profiles: &[RemoteServerProfile]) -> Request {
+        let read = http.accept().await;
+        assert!(
+            read.header
+                .starts_with("GET /api/storage/state/ui?authoritative=1")
+        );
+        let revision = "ab".repeat(32);
+        let body = json!({"remoteServers": profiles}).to_string();
+        let headers = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nX-CodeNomad-Server-Profiles-Revision: {revision}\r\nConnection: close\r\n\r\n",
+            body.len()
+        );
+        read.send(&headers, body.as_bytes()).await;
+        let patch = http.accept().await;
+        assert!(patch.header.starts_with("PATCH /api/storage/state/ui "));
+        let expected = format!("x-codenomad-server-profiles-revision: {revision}");
+        assert!(
+            patch
+                .header
+                .lines()
+                .any(|line| line.eq_ignore_ascii_case(&expected))
+        );
+        patch
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn inline_add_uses_a_fresh_id_even_if_the_cached_profile_changed_or_was_removed() {
+        platform::block_on(async {
+            let (http, mut prefs, mut cached) = saved_server_fixture().await;
+            cached.ssh = None;
+            prefs.apply_remote_servers_snapshot(json!({"remoteServers": [cached]}));
+            let mut retargeted = cached.clone();
+            retargeted.base_url = "http://127.0.0.1:8001".into();
+            retargeted.ssh = Some(SshConfig {
+                host: "new-docs".into(),
+            });
+            for live in [vec![retargeted], vec![]] {
+                let mut servers = Servers::default();
+                servers.add_input = TextEdit::new(&cached.base_url);
+                servers.submit_inline(&prefs, false, None);
+                let probe = http.accept().await;
+                assert!(probe.header.starts_with("POST /api/remote-servers/probe "));
+                probe
+                    .reply(200, json!({"ok": true, "normalizedUrl": cached.base_url}))
+                    .await;
+                let patch = receive_profile_patch(&http, &live).await;
+                let saved = servers::parse_profiles(&patch.body);
+                assert_eq!(saved.len(), live.len() + 1);
+                assert_eq!(&saved[..live.len()], live.as_slice());
+                let added = &saved[live.len()];
+                assert_ne!(added.id, cached.id);
+                assert_eq!(added.base_url, cached.base_url);
+                assert!(added.ssh.is_none());
+                let snapshot = patch.body.clone();
+                patch.reply(200, snapshot).await;
+                assert!(matches!(
+                    wait(servers.flight.take().unwrap().recv()).await.unwrap(),
+                    FlightResult::Saved { .. }
+                ));
+            }
+        });
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn renaming_a_server_keeps_a_concurrent_destination_change() {
         platform::block_on(async {
@@ -1473,17 +1484,7 @@ mod tests {
             });
             current.skip_tls_verify = true;
             servers.submit_editor(&prefs, false, None);
-            let request = http.accept().await;
-            assert!(
-                request
-                    .header
-                    .starts_with("GET /api/storage/state/ui?authoritative=1")
-            );
-            request
-                .reply(200, json!({"remoteServers": [current]}))
-                .await;
-            let patch = http.accept().await;
-            assert!(patch.header.starts_with("PATCH /api/storage/state/ui "));
+            let patch = receive_profile_patch(&http, std::slice::from_ref(&current)).await;
             let saved = &patch.body["remoteServers"][0];
             assert_eq!(saved["name"], "Documentation");
             assert_eq!(saved["baseUrl"], current.base_url);
@@ -1507,17 +1508,7 @@ mod tests {
             for status in [409, 200] {
                 servers.busy = false;
                 servers.remove_server(profile.clone(), &prefs, None);
-                let request = http.accept().await;
-                assert!(
-                    request
-                        .header
-                        .starts_with("GET /api/storage/state/ui?authoritative=1")
-                );
-                request
-                    .reply(200, json!({"remoteServers": [profile]}))
-                    .await;
-                let patch = http.accept().await;
-                assert!(patch.header.starts_with("PATCH /api/storage/state/ui "));
+                let patch = receive_profile_patch(&http, std::slice::from_ref(&profile)).await;
                 assert_eq!(patch.body["remoteServers"], json!([]));
                 patch.reply(status, json!({"remoteServers": []})).await;
                 if status == 200 {
