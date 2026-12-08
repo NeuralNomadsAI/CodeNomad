@@ -36,6 +36,8 @@ Isolate Rune defects in a minimal scene before filing upstream. Keep application
 
 Project tabs expose separate selection and close controls. Shared action menus explicitly supply a menu role (`crates/rune-theme-codenomad/src/action_menu.rs`). Keyboard interaction routes through Rune's focus handling; mirror buttons supply assistive activation. Exercise both paths.
 
+On touch layouts, fixed project-bar controls need non-overlapping targets of at least 44 × 44 CSS px (`crates/rune-theme-codenomad/src/tabs/actions.rs`). `crates/rune-theme-codenomad/src/tabs/tests.rs` checks that the targets fit and do not overlap at widths of 320, 390 and 430 px.
+
 ## Reproducible verification
 
 `node packages/rune-app/fixtures/launcher-fixture.mjs --web` checks cookie sign-in, two session pages, exact history and unauthenticated refusal against a private Rust server and simulated OpenCode. Run the same command with `--web-mobile` for touch targets, IME input, resize, SSE recovery and draft preservation across re-pairing. The paired-browser smoke also checks that the HTTPS launcher and pairing recovery keep the hidden password proxy out of the accessibility tree and Tab order (`scripts/rune/web-live.mjs`).
