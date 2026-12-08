@@ -491,16 +491,15 @@ fn operation_decodes_full_error_with_200_titles_and_large_project_lists() {
             .await
             .unwrap_err();
         task.await.unwrap();
-        assert!(err.downcast_ref::<Refused>().is_none());
+        assert!(err.is::<crate::backend::OversizedResponse>());
 
         let oversized_ok = format!(r#"{{"padding":"{}"}}"#, "x".repeat(8 * 1024 * 1024));
         assert!(oversized_ok.len() > 8 * 1024 * 1024);
         let (backend, task) = serve_once("200 OK", oversized_ok).await;
-        assert!(
-            operation(&backend, Scope::Global, None, json!({"action": "list"}))
-                .await
-                .is_err()
-        );
+        let err = operation(&backend, Scope::Global, None, json!({"action": "list"}))
+            .await
+            .unwrap_err();
         task.await.unwrap();
+        assert!(err.is::<crate::backend::OversizedResponse>());
     });
 }

@@ -415,7 +415,7 @@ const server = createServer(async (req,res) => {
       reviews.push({operation,context})
       if (operation.action === 'list') {
         assert.equal(context.workspaceId,'catalogue')
-        return json({scopeKey:operation.scope,observedAt:date,cleanupDirectory:directory,cleanupWritable:operation.scope==='global',
+        return json({scopeKey:operation.scope === 'project' ? '0'.repeat(64) : 'global',observedAt:date,cleanupDirectory:directory,cleanupWritable:operation.scope==='global',
           entries:operation.scope === 'project' ? projectEntries : [personal]})
       }
       assert.deepEqual(context,{workspaceId:'catalogue',directory})
