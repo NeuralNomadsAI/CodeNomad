@@ -262,3 +262,276 @@ async fn end_to_end_loopback_upgrade_verifies_signatures_and_replaces_bundle() {
     server.abort();
     let _ = fs::remove_dir_all(&root);
 }
+
+#[tokio::test]
+async fn redirect_to_credentialed_url_and_invalid_repo_are_refused() {
+    let (_kp, _key_id, pub_b64) = test_keypair();
+    let root = crate::shared::test_dir("upgrade-redirect-repo");
+    let exe_path = root.join(if cfg!(windows) { "codenomad-rs.exe" } else { "codenomad-rs" });
+    fs::create_dir_all(&root).unwrap();
+    fs::write(&exe_path, b"old").unwrap();
+
+    let hits = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let hits_srv = hits.clone();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
+    let bad_location = format!("http://user:secret@127.0.0.1:{}/redirected", listener.local_addr().unwrap().port());
+    let server = tokio::spawn(async move {
+        while let Ok((mut sock, _)) = listener.accept().await {
+            let mut buf = [0u8; 4096];
+            let n = sock.read(&mut buf).await.unwrap_or(0);
+            let req = String::from_utf8_lossy(&buf[..n]);
+            let path = req.split_whitespace().nth(1).unwrap_or("");
+            if path == "/redirected" {
+                hits_srv.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                let reply = "HTTP/1.1 200 OK\r\ncontent-length: 2\r\nconnection: close\r\n\r\n[]";
+                let _ = sock.write_all(reply.as_bytes()).await;
+            } else {
+                let reply = format!(
+                    "HTTP/1.1 302 Found\r\nlocation: {bad_location}\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
+                );
+                let _ = sock.write_all(reply.as_bytes()).await;
+            }
+        }
+    });
+
+    let target = current_server_target().unwrap_or("linux-x86_64-server").to_owned();
+    let redirect_ctx = Context {
+        api_base: base.clone(),
+        download_base: base.clone(),
+        repo: "NeuralNomadsAI/CodeNomad".into(),
+        current_version: "1.2.1".into(),
+        target: target.clone(),
+        pubkey_raw: pub_b64.clone(),
+        exe_path: exe_path.clone(),
+        feed: Feed::Stable,
+        check_only: true,
+        allow_loopback_http: true,
+    };
+    assert!(run(&redirect_ctx).await.is_err(), "redirect to credentialed URL must fail");
+    assert_eq!(
+        hits.load(std::sync::atomic::Ordering::SeqCst),
+        0,
+        "client must not follow a redirect to a credentialed URL"
+    );
+
+    let bad_repo_ctx = Context {
+        api_base: base.clone(),
+        download_base: base,
+        repo: "owner/repo/../../evil".into(),
+        current_version: "1.2.1".into(),
+        target,
+        pubkey_raw: pub_b64,
+        exe_path,
+        feed: Feed::Stable,
+        check_only: true,
+        allow_loopback_http: true,
+    };
+    let err = run(&bad_repo_ctx).await.unwrap_err();
+    assert!(err.contains("repository"), "invalid repo must be rejected before networking, got: {err}");
+
+    server.abort();
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[tokio::test]
+async fn stable_requires_sha256_and_alpha_uses_exact_tag_and_parsed_timestamps() {
+    let (kp, key_id, pub_b64) = test_keypair();
+    let root = crate::shared::test_dir("upgrade-ordering");
+    let exe_path = root.join(if cfg!(windows) { "codenomad-rs.exe" } else { "codenomad-rs" });
+    fs::create_dir_all(&root).unwrap();
+    fs::write(&exe_path, b"old").unwrap();
+    let target = current_server_target().unwrap_or("linux-x86_64-server");
+
+    // 1. Timezone-aware timestamp ordering: 11:00Z is NEWER than 12:00+02:00 (= 10:00Z).
+    let tz_releases = vec![
+        ReleaseRecord {
+            tag_name: "v1.2.0-dev-20261201-aaaa1111".into(),
+            draft: false,
+            prerelease: true,
+            published_at: Some("2026-12-01T12:00:00+02:00".into()),
+            assets: vec!["latest-rune.json".into()],
+        },
+        ReleaseRecord {
+            tag_name: "v1.2.0-alpha-20261201-bbbb2222".into(),
+            draft: false,
+            prerelease: true,
+            published_at: Some("2026-12-01T11:00:00Z".into()),
+            assets: vec!["latest-rune.json".into()],
+        },
+    ];
+    let picked = select_candidate(&tz_releases, "1.2.0-dev-20261201-aaaa1111", Feed::Alpha)
+        .unwrap()
+        .expect("11:00Z must be recognized as newer than 12:00+02:00 (10:00Z)");
+    assert_eq!(picked.tag_name, "v1.2.0-alpha-20261201-bbbb2222");
+
+    // 2. Installed -dev- build absent from page 1 must be resolved via exact tag lookup so a newer
+    //    -alpha- build is offered (SemVer alone would wrongly rank "alpha" < "dev").
+    let alpha_ver = "1.2.0-alpha-20261202-bbbb2222";
+    let dev_ver = "1.2.0-dev-20261101-aaaa1111";
+    let stable_ver = "1.3.0";
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
+    let alpha_sig = sign_test_bytes(&kp, key_id, b"payload", "srv.tar.gz", alpha_ver);
+    let alpha_manifest = serde_json::to_vec(&json!({
+        "version": alpha_ver,
+        "platforms": { target: { "url": format!("{base}/a.tar.gz"), "signature": alpha_sig } }
+    }))
+    .unwrap();
+    let stable_sig = sign_test_bytes(&kp, key_id, b"payload", "srv.tar.gz", stable_ver);
+    // Stable manifest intentionally omits sha256.
+    let stable_manifest = serde_json::to_vec(&json!({
+        "version": stable_ver,
+        "platforms": { target: { "url": format!("{base}/s.tar.gz"), "signature": stable_sig } }
+    }))
+    .unwrap();
+    let stable_manifest_sig = sign_test_bytes(&kp, key_id, &stable_manifest, "latest-rune.json", stable_ver);
+    let releases_json = serde_json::to_vec(&json!([
+        {
+            "tag_name": format!("v{alpha_ver}"),
+            "draft": false,
+            "prerelease": true,
+            "published_at": "2026-12-02T10:00:00Z",
+            "assets": [{"name": "latest-rune.json"}]
+        },
+        {
+            "tag_name": format!("v{stable_ver}"),
+            "draft": false,
+            "prerelease": false,
+            "published_at": "2026-12-01T10:00:00Z",
+            "assets": [{"name": "latest-rune.json"}, {"name": "latest-rune.json.sig"}]
+        }
+    ]))
+    .unwrap();
+    let installed_tag_json = serde_json::to_vec(&json!({
+        "tag_name": format!("v{dev_ver}"),
+        "draft": false,
+        "prerelease": true,
+        "published_at": "2026-11-01T10:00:00Z",
+        "assets": []
+    }))
+    .unwrap();
+
+    let server = tokio::spawn(async move {
+        while let Ok((mut sock, _)) = listener.accept().await {
+            let mut buf = [0u8; 4096];
+            let n = sock.read(&mut buf).await.unwrap_or(0);
+            let req = String::from_utf8_lossy(&buf[..n]);
+            let path = req.split_whitespace().nth(1).unwrap_or("");
+            let (status, body): (&str, &[u8]) = if path.contains("/releases?per_page=100&page=1") {
+                ("200 OK", &releases_json)
+            } else if path == format!("/repos/NeuralNomadsAI/CodeNomad/releases/tags/v{dev_ver}") {
+                ("200 OK", &installed_tag_json)
+            } else if path.ends_with(&format!("/v{alpha_ver}/latest-rune.json")) {
+                ("200 OK", &alpha_manifest)
+            } else if path.ends_with(&format!("/v{stable_ver}/latest-rune.json")) {
+                ("200 OK", &stable_manifest)
+            } else if path.ends_with(&format!("/v{stable_ver}/latest-rune.json.sig")) {
+                ("200 OK", stable_manifest_sig.as_bytes())
+            } else {
+                ("404 Not Found", b"not found")
+            };
+            let head = format!("HTTP/1.1 {status}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n", body.len());
+            let _ = sock.write_all(head.as_bytes()).await;
+            let _ = sock.write_all(body).await;
+        }
+    });
+
+    let alpha_ctx = Context {
+        api_base: base.clone(),
+        download_base: base.clone(),
+        repo: "NeuralNomadsAI/CodeNomad".into(),
+        current_version: dev_ver.into(),
+        target: target.into(),
+        pubkey_raw: pub_b64.clone(),
+        exe_path: exe_path.clone(),
+        feed: Feed::Alpha,
+        check_only: true,
+        allow_loopback_http: true,
+    };
+    assert_eq!(
+        run(&alpha_ctx).await.unwrap(),
+        Outcome::Available { current: dev_ver.into(), next: alpha_ver.into(), tag: format!("v{alpha_ver}") }
+    );
+
+    let stable_ctx = Context {
+        api_base: base.clone(),
+        download_base: base,
+        repo: "NeuralNomadsAI/CodeNomad".into(),
+        current_version: "1.2.1".into(),
+        target: target.into(),
+        pubkey_raw: pub_b64,
+        exe_path,
+        feed: Feed::Stable,
+        check_only: true,
+        allow_loopback_http: true,
+    };
+    let err = run(&stable_ctx).await.unwrap_err();
+    assert!(err.contains("sha256"), "stable manifest without sha256 must be rejected, got: {err}");
+
+    server.abort();
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn archive_ignores_binary_pax_xattrs_and_rejects_duplicate_entries() {
+    let root = crate::shared::test_dir("upgrade-pax-dup");
+    // Build a tar.gz whose PAX extended header contains binary non-UTF-8 macOS xattr bytes
+    // before a valid `path=codenomad-rs` record.
+    let mut pax_body = Vec::new();
+    let mut xattr_record = b"LIBARCHIVE.xattr.com.apple.provenance=\xff\xfe\x80\n".to_vec();
+    let xattr_len = format!("{}", xattr_record.len() + 3); // tentative
+    let total_xattr_len = {
+        let mut n = xattr_record.len() + 2;
+        loop {
+            let candidate = format!("{n} ").len() + xattr_record.len();
+            if candidate == n {
+                break n;
+            }
+            n = candidate;
+        }
+    };
+    let _ = xattr_len;
+    pax_body.extend_from_slice(format!("{total_xattr_len} ").as_bytes());
+    pax_body.append(&mut xattr_record);
+    let path_rec = b"path=codenomad-rs\n";
+    let total_path_len = format!("{} ", path_rec.len() + 3).len() + path_rec.len();
+    pax_body.extend_from_slice(format!("{total_path_len} ").as_bytes());
+    pax_body.extend_from_slice(path_rec);
+
+    let mut tar = Vec::new();
+    let push_entry = |tar: &mut Vec<u8>, name: &str, typeflag: u8, data: &[u8]| {
+        let mut header = [0u8; 512];
+        header[..name.len()].copy_from_slice(name.as_bytes());
+        header[100..107].copy_from_slice(b"0000755");
+        let size_oct = format!("{:011o}", data.len());
+        header[124..135].copy_from_slice(size_oct.as_bytes());
+        header[156] = typeflag;
+        header[257..263].copy_from_slice(b"ustar\0");
+        header[263..265].copy_from_slice(b"00");
+        header[148..156].fill(b' ');
+        let sum: u64 = header.iter().map(|&b| b as u64).sum();
+        header[148..156].copy_from_slice(format!("{sum:06o}\0 ").as_bytes());
+        tar.extend_from_slice(&header);
+        tar.extend_from_slice(data);
+        let pad = (512 - (data.len() % 512)) % 512;
+        tar.resize(tar.len() + pad, 0);
+    };
+    push_entry(&mut tar, "PaxHeader", b'x', &pax_body);
+    push_entry(&mut tar, "ignored-short-name", b'0', b"macos-bin");
+    tar.resize(tar.len() + 1024, 0);
+    let mut gz = GzEncoder::new(Vec::new(), Compression::default());
+    gz.write_all(&tar).unwrap();
+    let pax_tar_gz = gz.finish().unwrap();
+
+    archive::extract(&pax_tar_gz, false, &root.join("pax")).unwrap();
+    assert_eq!(fs::read(root.join("pax/codenomad-rs")).unwrap(), b"macos-bin");
+
+    let dup_tar = make_tar_gz(&[("codenomad-rs", b"first"), ("codenomad-rs", b"second")]);
+    assert!(archive::extract(&dup_tar, false, &root.join("dup-tar")).is_err());
+
+    let dup_zip = make_zip(&[("codenomad-rs.exe", b"first"), ("./codenomad-rs.exe", b"second")]);
+    assert!(archive::extract(&dup_zip, true, &root.join("dup-zip")).is_err());
+
+    let _ = fs::remove_dir_all(&root);
+}

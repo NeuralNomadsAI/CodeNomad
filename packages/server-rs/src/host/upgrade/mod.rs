@@ -29,6 +29,8 @@ const MANIFEST_NAME: &str = "latest-rune.json";
 const MANIFEST_SIG_NAME: &str = "latest-rune.json.sig";
 const MAX_MANIFEST_BYTES: usize = 2 * 1024 * 1024;
 const MAX_ARCHIVE_BYTES: usize = 256 * 1024 * 1024;
+const MAX_REDIRECTS: usize = 5;
+const MAX_RELEASE_PAGES: usize = 20;
 const GITHUB_API_BASE: &str = "https://api.github.com";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -226,8 +228,35 @@ impl ReleaseRecord {
         self.assets.iter().any(|a| a == name)
     }
 
+    fn published_utc(&self) -> Option<chrono::DateTime<chrono::Utc>> {
+        let raw = self.published_at.as_deref()?.trim();
+        if raw.is_empty() {
+            return None;
+        }
+        chrono::DateTime::parse_from_rfc3339(raw).ok().map(|dt| dt.to_utc())
+    }
+
     fn is_listed(&self) -> bool {
-        !self.draft && self.version().is_some() && self.published_at.as_deref().is_some_and(|s| !s.is_empty())
+        !self.draft && self.version().is_some() && self.published_utc().is_some()
+    }
+}
+
+fn parse_repository(repo: &str) -> Result<(&str, &str), String> {
+    let mut parts = repo.trim().split('/');
+    match (parts.next(), parts.next(), parts.next()) {
+        (Some(owner), Some(name), None)
+            if !owner.is_empty()
+                && !name.is_empty()
+                && owner != "."
+                && owner != ".."
+                && name != "."
+                && name != ".."
+                && !owner.chars().any(char::is_whitespace)
+                && !name.chars().any(char::is_whitespace) =>
+        {
+            Ok((owner, name))
+        }
+        _ => Err(format!("invalid GitHub repository '{repo}' (expected owner/name)")),
     }
 }
 
@@ -282,6 +311,7 @@ fn is_loopback_host(host: &Host<&str>) -> bool {
 
 async fn run(ctx: &Context) -> Result<Outcome, String> {
     let pubkey = PublicKey::parse(&ctx.pubkey_raw)?;
+    let (owner, repo_name) = parse_repository(&ctx.repo)?;
     let exe_dir = ctx.exe_path.parent().ok_or("executable has no parent directory")?;
     if !ctx.check_only && desktop_managed_dir(exe_dir) {
         return Err(
@@ -290,24 +320,47 @@ async fn run(ctx: &Context) -> Result<Outcome, String> {
         );
     }
 
-    let client = Client::builder()
+    let allow_http = ctx.allow_loopback_http;
+    let redirect_policy = reqwest::redirect::Policy::custom(move |attempt| {
+        if attempt.previous().len() >= MAX_REDIRECTS {
+            return attempt.error("too many HTTP redirects");
+        }
+        match validate_url(attempt.url().as_str(), allow_http) {
+            Ok(_) => attempt.follow(),
+            Err(err) => attempt.error(err),
+        }
+    });
+    let mut client_builder = Client::builder()
         .user_agent(format!("codenomad-rs/{}", ctx.current_version))
         .timeout(Duration::from_secs(120))
-        .build()
-        .map_err(|e| format!("failed to build HTTP client: {e}"))?;
+        .redirect(redirect_policy);
+    if allow_http {
+        client_builder = client_builder.no_proxy();
+    }
+    let client = client_builder.build().map_err(|e| format!("failed to build HTTP client: {e}"))?;
 
-    let releases = fetch_releases(&client, &ctx.api_base, &ctx.repo, ctx.allow_loopback_http).await?;
-    let Some(candidate) = select_candidate(&releases, &ctx.current_version, ctx.feed)? else {
+    let releases = fetch_releases(&client, &ctx.api_base, owner, repo_name, ctx.feed, ctx.allow_loopback_http).await?;
+    let installed_record = if matches!(ctx.feed, Feed::Preview | Feed::Alpha)
+        && !releases.iter().any(|r| r.is_listed() && r.version() == Some(ctx.current_version.as_str()))
+    {
+        fetch_installed_release(&client, &ctx.api_base, owner, repo_name, &ctx.current_version, ctx.allow_loopback_http)
+            .await?
+    } else {
+        None
+    };
+    let Some(candidate) =
+        select_candidate_with_installed(&releases, installed_record.as_ref(), &ctx.current_version, ctx.feed)?
+    else {
         return Ok(Outcome::UpToDate(ctx.current_version.clone()));
     };
 
-    let manifest_url = release_asset_url(&ctx.download_base, &ctx.repo, &candidate.tag_name, MANIFEST_NAME)?;
+    let manifest_url = release_asset_url(&ctx.download_base, owner, repo_name, &candidate.tag_name, MANIFEST_NAME)?;
     let manifest_bytes = download_bounded(&client, &manifest_url, MAX_MANIFEST_BYTES, ctx.allow_loopback_http).await?;
 
     let cand_version = candidate.version().ok_or("selected release has no version")?.to_owned();
-    let requires_sig = Version::parse(&cand_version).is_ok_and(|v| v.pre.is_empty());
+    let requires_sig = ctx.feed == Feed::Stable || Version::parse(&cand_version).is_ok_and(|v| v.pre.is_empty());
     if candidate.has_asset(MANIFEST_SIG_NAME) || requires_sig {
-        let sig_url = release_asset_url(&ctx.download_base, &ctx.repo, &candidate.tag_name, MANIFEST_SIG_NAME)?;
+        let sig_url = release_asset_url(&ctx.download_base, owner, repo_name, &candidate.tag_name, MANIFEST_SIG_NAME)?;
         let sig_bytes = download_bounded(&client, &sig_url, 64 * 1024, ctx.allow_loopback_http)
             .await
             .map_err(|e| format!("missing or unreadable {MANIFEST_SIG_NAME}: {e}"))?;
@@ -317,6 +370,12 @@ async fn run(ctx: &Context) -> Result<Outcome, String> {
     }
 
     let entry = parse_manifest_target(&manifest_bytes, &ctx.target, &cand_version, ctx.allow_loopback_http)?;
+    if ctx.feed == Feed::Stable && entry.sha256.is_none() {
+        return Err(format!(
+            "stable release {cand_version} manifest target '{}' is missing required sha256",
+            ctx.target
+        ));
+    }
     let artifact_sig = Signature::parse(&entry.signature)?;
     artifact_sig.check_header(&pubkey, &entry.version)?;
 
@@ -398,8 +457,18 @@ fn parse_manifest_target(
     Ok(TargetEntry { version: version.to_owned(), url, signature, sha256 })
 }
 
+#[cfg(test)]
 fn select_candidate<'a>(
     releases: &'a [ReleaseRecord],
+    current_version: &str,
+    feed: Feed,
+) -> Result<Option<&'a ReleaseRecord>, String> {
+    select_candidate_with_installed(releases, None, current_version, feed)
+}
+
+fn select_candidate_with_installed<'a>(
+    releases: &'a [ReleaseRecord],
+    installed_fallback: Option<&'a ReleaseRecord>,
     current_version: &str,
     feed: Feed,
 ) -> Result<Option<&'a ReleaseRecord>, String> {
@@ -413,13 +482,12 @@ fn select_candidate<'a>(
                 let v = Version::parse(r.version()?).ok()?;
                 v.pre.is_empty().then_some((v, r))
             })
-            .max_by(|(a, ar), (b, br)| a.cmp_precedence(b).then_with(|| ar.published_at.cmp(&br.published_at)))
+            .max_by(|(a, ar), (b, br)| a.cmp_precedence(b).then_with(|| ar.published_utc().cmp(&br.published_utc())))
             .map(|(_, r)| r),
-        Feed::Preview => eligible
-            .into_iter()
-            .filter(|r| !is_alpha_label(&r.tag_name))
-            .max_by(|a, b| a.published_at.cmp(&b.published_at)),
-        Feed::Alpha => eligible.into_iter().max_by(|a, b| a.published_at.cmp(&b.published_at)),
+        Feed::Preview => {
+            eligible.into_iter().filter(|r| !is_alpha_label(&r.tag_name)).max_by_key(|r| r.published_utc())
+        }
+        Feed::Alpha => eligible.into_iter().max_by_key(|r| r.published_utc()),
     };
     let Some(newest) = newest else {
         return Ok(None);
@@ -434,8 +502,12 @@ fn select_candidate<'a>(
         Version::parse(next_ver_str).map_err(|_| format!("invalid candidate release version '{next_ver_str}'"))?;
 
     if matches!(feed, Feed::Preview | Feed::Alpha) {
-        if let Some(installed) = releases.iter().find(|r| r.is_listed() && r.version() == Some(current_version))
-            && let (Some(inst_at), Some(next_at)) = (installed.published_at.as_deref(), newest.published_at.as_deref())
+        let installed = releases
+            .iter()
+            .find(|r| r.is_listed() && r.version() == Some(current_version))
+            .or_else(|| installed_fallback.filter(|r| r.is_listed() && r.version() == Some(current_version)));
+        if let Some(installed) = installed
+            && let (Some(inst_at), Some(next_at)) = (installed.published_utc(), newest.published_utc())
         {
             return if next_at > inst_at { Ok(Some(newest)) } else { Ok(None) };
         }
@@ -444,16 +516,53 @@ fn select_candidate<'a>(
     if next.cmp_precedence(&current).is_gt() { Ok(Some(newest)) } else { Ok(None) }
 }
 
+fn parse_release_record(item: &Value) -> ReleaseRecord {
+    let tag_name = item["tag_name"].as_str().unwrap_or_default().to_owned();
+    let draft = item["draft"].as_bool().unwrap_or(true);
+    let prerelease = item["prerelease"].as_bool().unwrap_or(false);
+    let published_at = item["published_at"].as_str().map(str::to_owned);
+    let assets = item["assets"]
+        .as_array()
+        .map(|list| list.iter().filter_map(|a| a["name"].as_str().map(str::to_owned)).collect())
+        .unwrap_or_default();
+    ReleaseRecord { tag_name, draft, prerelease, published_at, assets }
+}
+
+fn api_repo_url(
+    api_base: &str,
+    owner: &str,
+    repo: &str,
+    tail: &[&str],
+    allow_loopback_http: bool,
+) -> Result<Url, String> {
+    let mut url = validate_url(api_base, allow_loopback_http)?;
+    url.set_query(None);
+    url.set_fragment(None);
+    {
+        let mut segs = url.path_segments_mut().map_err(|_| "API base URL cannot have path segments")?;
+        segs.clear();
+        segs.push("repos");
+        segs.push(owner);
+        segs.push(repo);
+        for segment in tail {
+            segs.push(segment);
+        }
+    }
+    Ok(url)
+}
+
 async fn fetch_releases(
     client: &Client,
     api_base: &str,
+    owner: &str,
     repo: &str,
+    feed: Feed,
     allow_loopback_http: bool,
 ) -> Result<Vec<ReleaseRecord>, String> {
     let mut out = Vec::new();
-    for page in 1..=10 {
-        let raw_url = format!("{}/repos/{repo}/releases?per_page=100&page={page}", api_base.trim_end_matches('/'));
-        let url = validate_url(&raw_url, allow_loopback_http)?;
+    for page in 1..=MAX_RELEASE_PAGES {
+        let mut url = api_repo_url(api_base, owner, repo, &["releases"], allow_loopback_http)?;
+        url.query_pairs_mut().append_pair("per_page", "100").append_pair("page", &page.to_string());
         let bytes = download_bounded(client, &url, 16 * 1024 * 1024, allow_loopback_http).await?;
         let parsed: Value = serde_json::from_slice(&bytes).map_err(|e| format!("invalid GitHub releases JSON: {e}"))?;
         let Some(arr) = parsed.as_array() else {
@@ -462,34 +571,89 @@ async fn fetch_releases(
         if arr.is_empty() {
             break;
         }
+        let mut page_has_candidate = false;
         for item in arr {
-            let tag_name = item["tag_name"].as_str().unwrap_or_default().to_owned();
-            let draft = item["draft"].as_bool().unwrap_or(true);
-            let prerelease = item["prerelease"].as_bool().unwrap_or(false);
-            let published_at = item["published_at"].as_str().map(str::to_owned);
-            let assets = item["assets"]
-                .as_array()
-                .map(|list| list.iter().filter_map(|a| a["name"].as_str().map(str::to_owned)).collect())
-                .unwrap_or_default();
-            out.push(ReleaseRecord { tag_name, draft, prerelease, published_at, assets });
+            let record = parse_release_record(item);
+            if matches!(feed, Feed::Preview | Feed::Alpha)
+                && record.is_listed()
+                && record.has_asset(MANIFEST_NAME)
+                && (feed == Feed::Alpha || !is_alpha_label(&record.tag_name))
+            {
+                page_has_candidate = true;
+            }
+            out.push(record);
         }
-        if arr.len() < 100 {
+        if arr.len() < 100 || (matches!(feed, Feed::Preview | Feed::Alpha) && page_has_candidate) {
             break;
         }
     }
     Ok(out)
 }
 
-fn release_asset_url(base: &str, repo: &str, tag: &str, asset: &str) -> Result<Url, String> {
+async fn fetch_installed_release(
+    client: &Client,
+    api_base: &str,
+    owner: &str,
+    repo: &str,
+    current_version: &str,
+    allow_loopback_http: bool,
+) -> Result<Option<ReleaseRecord>, String> {
+    let prefixes: &[&str] = if !current_version.contains('-') { &["rune-v", "v"] } else { &["v"] };
+    for prefix in prefixes {
+        let tag = format!("{prefix}{current_version}");
+        let url = api_repo_url(api_base, owner, repo, &["releases", "tags", &tag], allow_loopback_http)?;
+        let Some(bytes) = download_optional_bounded(client, &url, 2 * 1024 * 1024, allow_loopback_http).await? else {
+            continue;
+        };
+        let parsed: Value = serde_json::from_slice(&bytes).map_err(|e| format!("invalid GitHub release JSON: {e}"))?;
+        let record = parse_release_record(&parsed);
+        if record.is_listed() && record.version() == Some(current_version) {
+            return Ok(Some(record));
+        }
+        if !record.draft && record.version() == Some(current_version) {
+            return Err(format!("installed release '{tag}' has missing or invalid published_at timestamp"));
+        }
+    }
+    Ok(None)
+}
+
+fn release_asset_url(base: &str, owner: &str, repo: &str, tag: &str, asset: &str) -> Result<Url, String> {
     let mut url = Url::parse(base).map_err(|e| format!("invalid download base URL: {e}"))?;
     {
         let mut segs = url.path_segments_mut().map_err(|_| "download base URL cannot have path segments")?;
-        for part in repo.split('/') {
-            segs.push(part);
-        }
-        segs.extend(["releases", "download", tag, asset]);
+        segs.clear();
+        segs.extend([owner, repo, "releases", "download", tag, asset]);
     }
     Ok(url)
+}
+
+async fn download_optional_bounded(
+    client: &Client,
+    url: &Url,
+    limit: usize,
+    allow_loopback_http: bool,
+) -> Result<Option<Vec<u8>>, String> {
+    validate_url(url.as_str(), allow_loopback_http)?;
+    let mut resp = client
+        .get(url.clone())
+        .header("Accept", "application/vnd.github+json")
+        .send()
+        .await
+        .map_err(|e| format!("request to {url} failed: {e}"))?;
+    if resp.status() == reqwest::StatusCode::NOT_FOUND {
+        return Ok(None);
+    }
+    if !resp.status().is_success() {
+        return Err(format!("HTTP {} fetching {url}", resp.status()));
+    }
+    let mut bytes = Vec::new();
+    while let Some(chunk) = resp.chunk().await.map_err(|e| format!("read error from {url}: {e}"))? {
+        if bytes.len().saturating_add(chunk.len()) > limit {
+            return Err(format!("response from {url} exceeded {limit} byte limit"));
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    Ok(Some(bytes))
 }
 
 async fn download_bounded(
