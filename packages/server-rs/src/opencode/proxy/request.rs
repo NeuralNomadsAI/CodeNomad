@@ -22,8 +22,8 @@ use super::guards::{
 };
 use super::{active_sessions, shells, wait_workspace_closed};
 use crate::opencode::{
-    Endpoint, PROXY_IDLE, admission as native_admission, controls, pre_dispatch_unavailable, prompt, proxy_body,
-    upstream_error,
+    Endpoint, PROXY_IDLE, admission as native_admission, controls, pre_dispatch_unavailable, prompt,
+    proof_read::ProofReadBudget, proxy_body, upstream_error,
 };
 use crate::{Error, Shared, Workspace, error, not_found, unavailable};
 
@@ -68,7 +68,7 @@ pub(super) struct ParsedRequest {
 }
 
 pub(super) enum IntakeOutcome {
-    Ready(Box<ParsedRequest>),
+    Ready(Box<ParsedRequest>, ProofReadBudget),
     Early(Response),
 }
 
@@ -187,8 +187,11 @@ pub(super) async fn parse_and_acquire(
     let active_page = route == "/api/session/active" && active_sessions::page_query(head.uri.query()).1;
     let active_deadline = (route == "/api/session/active").then(|| active_sessions::start_deadline(workspace.id));
     let list_deadline = Instant::now() + PROXY_IDLE;
+    let proof_budget = ProofReadBudget::new();
     let deadline = if let Some(active) = active_deadline {
         active.filter
+    } else if session.is_some() && !message_list {
+        proof_budget.deadline
     } else if message_list {
         list_deadline.min(Instant::now() + Duration::from_secs(30))
     } else {
@@ -257,7 +260,10 @@ pub(super) async fn parse_and_acquire(
     let mut translated_directories = BTreeMap::new();
     let mut prompt_locations = Vec::new();
     for directory in prompt_directories {
-        let (translated, live, observed) = Box::pin(prompt::observe_directory(app, &workspace, &directory)).await?;
+        let (translated, live, observed) =
+            tokio::time::timeout_at(deadline, Box::pin(prompt::observe_directory(app, &workspace, &directory)))
+                .await
+                .map_err(|_| pre_dispatch_unavailable())??;
         translated_directories.insert(directory.clone(), translated.directory.clone());
         prompt_locations.push((directory, translated, (live, observed)));
     }
@@ -356,7 +362,10 @@ pub(super) async fn parse_and_acquire(
         if let Some(translated) = translated_directories.get(raw) {
             Some(translated.clone())
         } else {
-            let (location, live, observed) = Box::pin(prompt::observe_directory(app, &workspace, raw)).await?;
+            let (location, live, observed) =
+                tokio::time::timeout_at(deadline, Box::pin(prompt::observe_directory(app, &workspace, raw)))
+                    .await
+                    .map_err(|_| pre_dispatch_unavailable())??;
             let translated = location.directory.clone();
             prompt_locations.push((raw.clone(), location, (live, observed)));
             Some(translated)
@@ -383,7 +392,7 @@ pub(super) async fn parse_and_acquire(
         || permission_summary
         || permission_source
         || instruction_entry;
-    Ok(IntakeOutcome::Ready(Box::new(ParsedRequest {
+    let parsed = ParsedRequest {
         head,
         principal,
         id,
@@ -419,7 +428,8 @@ pub(super) async fn parse_and_acquire(
         inbox_or_background,
         instruction_entry,
         allow_subfolder,
-    })))
+    };
+    Ok(IntakeOutcome::Ready(Box::new(parsed), proof_budget))
 }
 
 pub(super) fn build_upstream_request(

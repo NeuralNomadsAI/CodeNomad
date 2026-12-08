@@ -30,6 +30,8 @@ pub(crate) struct OutputDialogState {
     pub(crate) error: bool,
     position: output_window::Position,
     dirty: bool,
+    /// The shell ended and its remaining output is still being read.
+    draining: bool,
     consecutive_errors: u32,
     next_poll_at: Option<f64>,
     read: Option<OutputReadFlight>,
@@ -48,6 +50,7 @@ impl OutputDialogState {
             error: false,
             position: output_window::Position::default(),
             dirty: true,
+            draining: false,
             consecutive_errors: 0,
             next_poll_at: None,
             read: None,
@@ -68,7 +71,17 @@ impl OutputDialogState {
         self.shell = fresh;
         if was_running && !self.is_running() {
             self.dirty = true;
+            self.draining = true;
             self.next_poll_at = None;
+        }
+    }
+
+    /// The shell left the running inventory: read its remaining output once, then stop polling.
+    pub(crate) fn shell_ended(&mut self) {
+        if self.is_running() {
+            let mut ended = self.shell.clone();
+            ended.status = "exited".to_owned();
+            self.update_shell(ended);
         }
     }
 
@@ -120,6 +133,14 @@ impl OutputDialogState {
                 Ok(chunk) => {
                     self.error = false;
                     self.consecutive_errors = 0;
+                    // A finished shell's tail can exceed one page: keep reading while it advances.
+                    if !self.is_running() && chunk.cursor > self.cursor && chunk.cursor < chunk.size
+                    {
+                        self.dirty = true;
+                    } else if !self.dirty {
+                        // Done, unless the shell ended while this read was in flight.
+                        self.draining = false;
+                    }
                     self.cursor = chunk.cursor;
                     if !chunk.output.is_empty() {
                         let (next_out, local_trunc) =
@@ -133,10 +154,12 @@ impl OutputDialogState {
                 }
                 Err(()) => {
                     self.error = true;
-                    if self.is_running() {
+                    // An ended shell's remaining output is retried too, a bounded number of times.
+                    if self.is_running() || (self.draining && self.consecutive_errors < 5) {
                         self.consecutive_errors = self.consecutive_errors.saturating_add(1);
                         self.next_poll_at = Some(now + self.error_backoff_secs());
                     } else {
+                        self.draining = false;
                         self.next_poll_at = None;
                     }
                 }
@@ -144,7 +167,7 @@ impl OutputDialogState {
             changed = true;
         }
 
-        if !self.is_running() {
+        if !self.is_running() && !self.draining {
             self.next_poll_at = None;
         }
 
@@ -174,7 +197,8 @@ impl OutputDialogState {
             let shell_id = self.shell.id.clone();
             let cursor = self.cursor;
             platform::spawn(async move {
-                let Some(_permit) = gate.background(&cancel_rx).await else {
+                // The open window is what the person watches: don't queue it behind scans.
+                let Some(_permit) = gate.visible(&cancel_rx).await else {
                     return;
                 };
                 let Some(outcome) = platform::reads::cancellable(

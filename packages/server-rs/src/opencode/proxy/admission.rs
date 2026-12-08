@@ -12,7 +12,8 @@ use super::guards::{directory_identity, foreign, resolve_media_path_async, same_
 use super::request::ParsedRequest;
 use super::wait_workspace_closed;
 use crate::opencode::{
-    SESSION_LOCATED_ELSEWHERE, pre_dispatch_unavailable, session_record_at, session_record_list_at, upstream_error,
+    SESSION_LOCATED_ELSEWHERE, pre_dispatch_unavailable, proof_read::ProofReadBudget, session_record_before,
+    session_record_list_at, upstream_error,
 };
 use crate::worktrees::VerifiedPlacement;
 use crate::worktrees::ownership::{DirectoryAuthority, DirectoryProof};
@@ -37,6 +38,7 @@ pub(super) fn input_proof_error(send_input: bool, err: Error) -> Error {
 pub(super) async fn admit_location_and_session(
     app: &Shared,
     req: &mut ParsedRequest,
+    proof_budget: &ProofReadBudget,
 ) -> Result<AdmittedSession, Error> {
     let ParsedRequest {
         head,
@@ -203,7 +205,7 @@ pub(super) async fn admit_location_and_session(
                 if trace_fence {
                     eprintln!("mutation-fence prompt {session}: read native session before admission");
                 }
-                session_record_at(app, endpoint, session).await.map_err(|e| {
+                session_record_before(app, endpoint, session, proof_budget).await.map_err(|e| {
                     if send_input && e.0 == Status::BAD_GATEWAY { pre_dispatch_unavailable() } else { e }
                 })?
             })

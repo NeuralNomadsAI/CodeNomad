@@ -11,6 +11,9 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::time::Duration;
 
+// Allow transport headroom beyond the relay's 20 s admission deadline.
+const CONTROL_WRITE_TIMEOUT: Duration = Duration::from_secs(30);
+
 impl Backend {
     async fn pending_forms_for_owner(&self, owner: &FormOwner) -> Result<Vec<Form>> {
         match owner {
@@ -236,7 +239,7 @@ impl Backend {
                 }
                 reply
                     .json(&json!({"decision":decision,"message":message}))
-                    .timeout(Duration::from_secs(10))
+                    .timeout(CONTROL_WRITE_TIMEOUT)
                     .send()
                     .await?
                     .error_for_status()?;
@@ -252,7 +255,7 @@ impl Backend {
                     .client
                     .post(self.control_url(&format!("{base}/form/{id}/reply")))
                     .json(&json!({"answer": answer}))
-                    .timeout(Duration::from_secs(10));
+                    .timeout(CONTROL_WRITE_TIMEOUT);
                 self.apply_owner_headers(req, owner)
                     .send()
                     .await?
@@ -268,7 +271,7 @@ impl Backend {
                 let req = self
                     .client
                     .delete(self.control_url(&format!("{base}/form/{id}")))
-                    .timeout(Duration::from_secs(10));
+                    .timeout(CONTROL_WRITE_TIMEOUT);
                 self.apply_owner_headers(req, owner)
                     .send()
                     .await?
@@ -295,7 +298,7 @@ impl Backend {
             .client
             .post(self.control_url(&format!("{base}/form/{id}/reply")))
             .json(&json!({"answer": answer}))
-            .timeout(Duration::from_secs(10));
+            .timeout(CONTROL_WRITE_TIMEOUT);
         let Ok(response) = self.apply_owner_headers(req, owner).send().await else {
             return FormReplyOutcome::Failed;
         };

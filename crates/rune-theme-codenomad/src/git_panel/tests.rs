@@ -629,3 +629,85 @@ fn fit_modes_exposes_radio_checked_state_and_activates_on_enter_and_space() {
     rt.frame(0.016);
     assert_eq!(rt.state, 2, "Enter must activate focused fit_modes radio");
 }
+
+#[test]
+fn diff_body_hides_file_header_heading_and_sticky_overlay() {
+    fn count_headings(node: &serde_json::Value) -> usize {
+        let own = usize::from(node.get("role").and_then(|v| v.as_str()) == Some("heading"));
+        let kids = node
+            .get("children")
+            .and_then(|v| v.as_array())
+            .map_or(0, |a| a.iter().map(count_headings).sum());
+        own + kids
+    }
+
+    let old: String = (1..=30).map(|i| format!("let line_{i} = {i};\n")).collect();
+    let mut new = old.clone();
+    new.push_str("let added = 31;\n");
+    let state = crate::git_diff::DiffState::new(vec![crate::git_diff::FileDiff::from_texts(
+        "src/lib.rs",
+        &old,
+        &new,
+    )]);
+
+    let mut rt = rune::Runtime::new(
+        state,
+        |s, cx| {
+            crate::layout::render_with_dark(cx, true, |_| {
+                col().full_width().full_height().child(diff_body(
+                    s,
+                    "git-panel-headerless".into(),
+                    |s: &crate::git_diff::DiffState| s,
+                    |s: &mut crate::git_diff::DiffState| s,
+                    None,
+                ))
+            })
+        },
+        (480.0, 200.0),
+        rune::Env::new(true, 1.0),
+    );
+    rt.frame(0.0);
+    for _ in 0..10 {
+        rt.frame(0.016);
+    }
+
+    let elements = rt.elements();
+    let header_row = elements
+        .iter()
+        .find(|el| el.key.as_deref() == Some("df0"))
+        .expect("df0 row");
+    assert!(
+        header_row.rect[3].abs() < 0.01,
+        "headerless diff_body must give df0 zero height: {:?}",
+        header_row.rect
+    );
+    let first_line = elements
+        .iter()
+        .find(|el| el.key.as_deref().is_some_and(|k| k.starts_with("df0.")))
+        .expect("first diff row");
+    assert!(
+        first_line.rect[1].abs() < 0.5,
+        "first diff row must start at y=0 without negative offset: {:?}",
+        first_line.rect
+    );
+    assert_eq!(
+        count_headings(&rt.accessibility_json()),
+        0,
+        "headerless diff_body must emit no hidden heading node"
+    );
+
+    rt.set_wheel_glide(false);
+    for _ in 0..8 {
+        rt.wheel(240.0, 100.0, -40.0);
+        rt.frame(0.016);
+    }
+    for _ in 0..10 {
+        rt.frame(0.016);
+    }
+    assert!(
+        rt.elements()
+            .iter()
+            .all(|el| el.key.as_deref() != Some("sticky")),
+        "headerless diff_body must not mount a sticky overlay on scroll"
+    );
+}

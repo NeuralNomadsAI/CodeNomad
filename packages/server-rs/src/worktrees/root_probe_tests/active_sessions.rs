@@ -14,6 +14,60 @@ use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 #[tokio::test]
+async fn active_sessions_reserves_time_to_classify_a_stalled_foreign_lookup() {
+    use crate::opencode::proxy::active_sessions::{ActiveBudgets, set_test_budgets};
+    use std::sync::atomic::Ordering::Relaxed;
+
+    let h = Harness::new("active-scoped-fallback", true, true).await;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    h.app.native.replace_test_endpoint(listener.local_addr().unwrap());
+    let fixture = h.fixture.clone();
+    let fallback = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let fallback_seen = fallback.clone();
+    let router = Router::new().fallback(any(move |req: Request| {
+        let fixture = fixture.clone();
+        let fallback_seen = fallback_seen.clone();
+        async move {
+            match req.uri().path() {
+                "/api/session/active" => Json(json!({"data": {
+                    "ses_foreign": {"type": "running"},
+                    "ses_linked": {"type": "running"}
+                }}))
+                .into_response(),
+                "/api/session/ses_foreign" => std::future::pending().await,
+                "/api/session" => {
+                    fallback_seen.store(true, Relaxed);
+                    Json(json!({"data": [], "cursor": {"next": null}})).into_response()
+                }
+                _ => super::fake_native(State(fixture), req).await,
+            }
+        }
+    }));
+    let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    let linked = h.linked.as_ref().unwrap().to_str().unwrap();
+    assert!(owns_proof(&h.app, &h.ws, linked).await.unwrap().is_some());
+    set_test_budgets(
+        h.ws.id,
+        Some(ActiveBudgets {
+            total: Duration::from_secs(8),
+            publication_reserve: Duration::from_secs(3),
+            final_proof_reserve: Duration::from_secs(1),
+            page: Duration::from_secs(2),
+        }),
+    );
+    let mut request = Request::get(format!("{}/api/session/active", h.ws.proxy_path)).body(Body::empty()).unwrap();
+    request.extensions_mut().insert(Principal(CancellationToken::new()));
+    let response = crate::opencode::proxy::relay(State(h.app.clone()), request).await;
+    set_test_budgets(h.ws.id, None);
+    assert!(fallback.load(Relaxed), "point read expiry must leave time for the scoped list");
+    let body = axum::body::to_bytes(response.unwrap().into_body(), 4096).await.unwrap();
+    let body: Value = serde_json::from_slice(&body).unwrap();
+    assert!(body["data"].get("ses_linked").is_some());
+    assert!(body["data"].get("ses_foreign").is_none());
+    server.abort();
+}
+
+#[tokio::test]
 async fn owns_proof_and_active_sessions_handle_non_git_linked_proof_revocation_and_cancel_write() {
     let _git = crate::git::test_git_serial().await;
 

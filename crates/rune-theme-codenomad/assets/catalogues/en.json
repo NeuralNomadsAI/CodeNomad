@@ -2486,7 +2486,7 @@
   "settings.behavior.followUpBehavior.title": "Queue sent prompts",
   "settings.behavior.holdLongAssistantReplies.subtitle": "Stop following automatically when a streaming reply grows beyond the viewport.",
   "settings.behavior.holdLongAssistantReplies.title": "Hold long assistant replies",
-  "settings.behavior.keepComputerAwake.info": "Prevents system sleep while a local CodeNomad window is open (including minimized); the screen can still turn off. When off, CodeNomad keeps the computer awake only while a session is working.",
+  "settings.behavior.keepComputerAwake.info": "Prevents system sleep while a local CodeNomad window is open (including minimized); the screen can still turn off. When off, CodeNomad keeps the computer awake only while a session is working or a background shell runs.",
   "settings.behavior.keepComputerAwake.title": "Keep the computer awake while CodeNomad is running",
   "settings.behavior.keepUnseenSubagentIdle.subtitle": "Keep subagent idle markers visible until viewed instead of hiding them after 5 seconds.",
   "settings.behavior.keepUnseenSubagentIdle.title": "Keep subagent idle markers",

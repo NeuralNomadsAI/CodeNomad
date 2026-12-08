@@ -2486,7 +2486,7 @@
   "settings.behavior.followUpBehavior.title": "Ставить отправленные промпты в очередь",
   "settings.behavior.holdLongAssistantReplies.subtitle": "Прекращать автоматическое следование, когда потоковый ответ выходит за пределы окна.",
   "settings.behavior.holdLongAssistantReplies.title": "Удерживать длинные ответы ассистента",
-  "settings.behavior.keepComputerAwake.info": "Предотвращает переход системы в спящий режим, пока открыто локальное окно CodeNomad (в том числе свёрнутое); экран по-прежнему может выключаться. Если параметр отключён, CodeNomad предотвращает переход в спящий режим только во время работы сессии.",
+  "settings.behavior.keepComputerAwake.info": "Предотвращает переход системы в спящий режим, пока открыто локальное окно CodeNomad (в том числе свёрнутое); экран по-прежнему может выключаться. Если параметр отключён, CodeNomad предотвращает переход в спящий режим только во время работы сессии или фоновой оболочки.",
   "settings.behavior.keepComputerAwake.title": "Не переводить компьютер в спящий режим, пока работает CodeNomad",
   "settings.behavior.keepUnseenSubagentIdle.subtitle": "Оставлять idle-маркеры субагентов видимыми до просмотра вместо скрытия через 5 секунд.",
   "settings.behavior.keepUnseenSubagentIdle.title": "Оставлять idle-маркеры субагентов",
