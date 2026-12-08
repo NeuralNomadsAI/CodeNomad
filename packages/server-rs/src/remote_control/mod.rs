@@ -336,18 +336,22 @@ impl Manager {
         (state.enabled).then(|| state.tunnel.as_ref().map(|t| t.url.clone())).flatten()
     }
 
+    fn cli_tunnel_url(state: &ManagerState) -> Result<&str, &'static str> {
+        state
+            .tunnel
+            .as_ref()
+            .filter(|t| state.enabled && !state.shutting_down && t.session.state() == TunnelState::Connected)
+            .map(|t| t.url.as_str())
+            .ok_or("Remote Control is not connected")
+    }
+
     fn issue_cli_pairing(app: &Shared, state: &ManagerState) -> Result<Value, &'static str> {
         let devices = app.devices.as_ref().ok_or("Remote Control registry unavailable")?;
         let mut devices = devices.lock().unwrap();
         if devices.disabled_by_admin {
             return Err(REMOTE_CONTROL_DISABLED);
         }
-        let tunnel = state
-            .tunnel
-            .as_ref()
-            .filter(|t| state.enabled && !state.shutting_down && t.session.state() == TunnelState::Connected)
-            .ok_or("Remote Control is not connected")?;
-        devices.issue_tunnel(&tunnel.url).map_err(|_| "Pairing unavailable")
+        devices.issue_tunnel(Self::cli_tunnel_url(state)?).map_err(|_| "Pairing unavailable")
     }
 
     pub fn tunnel_hostname(&self) -> Option<String> {
