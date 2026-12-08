@@ -35,7 +35,7 @@ Direkte Anmeldung erzeugt eine undurchsichtige Backend-Sitzung im Arbeitsspeiche
 
 Abmelden widerruft die aktuelle lokale Sitzung. Ein erfolgreicher Passwortwechsel auf dem Host widerruft alle lokalen Sitzungen dieses Benutzers einschließlich der aufrufenden Sitzung; melden Sie sich erneut an. Sitzungen laufen nach 24 Stunden ohne authentifizierte Anfrage oder sieben Tagen seit Erstellung ab. Passen Sie diese Grenzen vor dem Backend-Start mit `CODENOMAD_SESSION_IDLE_SECONDS` und `CODENOMAD_SESSION_ABSOLUTE_SECONDS` als positive ganze Sekunden an. Fernsteuerungsgeräte werden separat widerrufen.
 
-Direktes HTTPS erfordert einen [gekoppelten Browser](remote-control.md#direct-https). Änderungen aus dem Browser erfordern den passenden HTTPS-`Origin`. Passwortänderungen, Fernsteuerungsverwaltung, Proxy-Werkzeuge für separate Fenster und SideCars werden auf dem Loopback-Host verwaltet. Die Host-Einstellung **SideCars über HTTPS öffnen** gibt SideCars für über direktes HTTPS gekoppelte Browser frei. Aktivieren Sie sie nur, wenn diese Nutzer Ihre SideCar-Dienste verwenden dürfen. Ein Proxy mit Zugriff auf den HTTP-Listener über Loopback hat Host-Rechte und benötigt eigene Zugriffskontrollen. Hinweise zur Serververwaltung und zur sicheren Eingabe von Zugangsdaten: [Remote-Server speichern](remote-access.md#saved-servers).
+Direktes HTTPS erfordert einen [gekoppelten Browser](remote-control.md#direct-https). Änderungen aus dem Browser erfordern den passenden HTTPS-`Origin`. Passwortänderungen, Fernsteuerungsverwaltung, Proxy-Werkzeuge für separate Fenster und SideCars werden auf dem Loopback-Host verwaltet. Die Host-Einstellung **SideCars über HTTPS öffnen** gibt SideCars für über direktes HTTPS gekoppelte Browser frei. Aktivieren Sie sie nur, wenn diese Nutzer Ihre SideCar-Dienste verwenden dürfen. [Verbinden Sie Reverse-Proxys mit dem HTTPS-Listener](remote-access.md#upgrading), damit dieselben Kopplungs- und Ursprungsprüfungen gelten. Weiterleitungsheader gewähren keine Berechtigungen. Hinweise zur Serververwaltung und zur sicheren Eingabe von Zugangsdaten: [Remote-Server speichern](remote-access.md#saved-servers).
 
 Bei Kompromittierungsverdacht:
 
@@ -50,7 +50,9 @@ Die separate 30-Tage-Inaktivitätsgrenze und Fünf-Minuten-Kopplungslinks erläu
 
 Verwenden Sie für direkten Fernzugriff vertrauenswürdiges HTTPS. Unverschlüsseltes HTTP bleibt auf Loopback beschränkt; Geräte im LAN oder VPN koppeln sich über HTTPS.
 
-`--dangerously-skip-auth` / `CODENOMAD_SKIP_AUTH` überspringt die lokale Anmeldung. Direktes HTTPS und Fernsteuerung erfordern weiterhin Gerätekopplung.
+`--dangerously-skip-auth` / `CODENOMAD_SKIP_AUTH` umgeht die Passwortauthentifizierung nur bei Loopback-HTTP. Wer diesen Listener erreichen kann, auch über einen Reverse-Proxy, kann ihn ohne Passwort nutzen. Lassen Sie die Passwortauthentifizierung aktiviert, solange nicht jeder Zugriffsweg geschützt ist. Direktes HTTPS und OpenTunnel erfordern weiterhin ein gekoppeltes Gerät.
+
+Siehe [Vertrauenswürdiges TLS konfigurieren](remote-access.md#tls). Beheben Sie Zertifikatsfehler niemals durch deaktivierte Prüfung.
 
 **`CODENOMAD_SKIP_AUTH=false` lässt die Authentifizierung aktiviert, sofern `--dangerously-skip-auth` nicht angegeben wird.** `1`, `true`, `yes` oder `on` aktivieren die Authentifizierungsumgehung; Groß-/Kleinschreibung und umgebende Leerzeichen werden ignoriert. `0`, `false`, `no`, `off`, leere oder nur aus Leerzeichen bestehende Werte sowie eine nicht gesetzte Variable lassen sie aus. Jeder andere Wert verhindert den Serverstart, auch mit dem CLI-Flag. Das Flag hat Vorrang vor einem gültigen Aus-Wert; siehe [CLI-Referenz](server.md#cli-reference).
 

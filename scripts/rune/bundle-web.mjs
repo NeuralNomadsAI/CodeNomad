@@ -73,6 +73,7 @@ try {
   const theme = JSON.parse(await readFile(themeFile, 'utf8'))
   const catalogueRoot = path.join(root, 'crates/rune-theme-codenomad/assets/catalogues')
   const index = JSON.parse(await readFile(`${catalogueRoot}.json`, 'utf8'))
+  const pairingKeys = JSON.parse(await readFile(new URL('./web-pair-keys.json', import.meta.url), 'utf8'))
   assert.equal(index.locales.length, 10, 'Bundle must preserve all supported catalogues')
   const messages = {}, pairing = {}
   for (const locale of index.locales) {
@@ -80,8 +81,7 @@ try {
     messages[locale] = {direction: index.directions[locale]}
     pairing[locale] = {direction: index.directions[locale]}
     for (const [target, keys] of [[messages, {title: 'window.title.main', loading: 'rune.loading', failed: 'rune.failed', retry: 'sessionList.loadError.retry'}],
-      [pairing, {title: 'window.title.main', heading: 'authRecovery.pairingTitle', guidance: 'rune.pairing_guide',
-        loading: 'rune.loading', failed: 'rune.failed', expired: 'remoteBrowse.pairingExpired', limited: 'remoteBrowse.pairingRateLimited'}]]) {
+      [pairing, pairingKeys]]) {
       for (const [name, key] of Object.entries(keys)) {
         assert.equal(typeof catalogue[key], 'string', `Missing ${locale} web message ${key}`)
         target[locale][name] = catalogue[key]

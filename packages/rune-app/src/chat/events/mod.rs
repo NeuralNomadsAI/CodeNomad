@@ -303,6 +303,7 @@ fn drain_chat(
         } else {
             Phase::Ready
         };
+        s.revision += 1;
     }
     let mut drained = false;
     for _ in 0..limit {

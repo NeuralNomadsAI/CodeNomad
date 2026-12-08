@@ -35,7 +35,7 @@ Local sign-in creates an opaque in-memory backend session and a `codenomad_sessi
 
 Logout revokes the current local session. A successful password change on the host revokes all that user's local sessions, including the caller; sign in again. Sessions expire after 24 hours without authenticated requests or seven days from creation. Set `CODENOMAD_SESSION_IDLE_SECONDS` and `CODENOMAD_SESSION_ABSOLUTE_SECONDS` to positive integer seconds before starting the backend to adjust these limits. Paired devices are revoked separately.
 
-Direct HTTPS requires a [paired browser](remote-control.md#direct-https), and browser writes require the matching HTTPS `Origin`. Password changes, Remote Control management, desktop-window proxy tools and SideCars are managed on the loopback host. The host's **Open SideCars over HTTPS** setting opens SideCars to paired direct HTTPS browsers; enable it only if those users may use your SideCar services. A proxy that reaches the loopback HTTP listener has host privileges and needs its own access controls. For server management and secure credential entry, see [Save a remote server](remote-access.md#saved-servers).
+Direct HTTPS requires a [paired browser](remote-control.md#direct-https), and browser writes require the matching HTTPS `Origin`. Password changes, Remote Control management, desktop-window proxy tools and SideCars are managed on the loopback host. The host's **Open SideCars over HTTPS** setting opens SideCars to paired direct HTTPS browsers; enable it only if those users may use your SideCar services. [Connect reverse proxies to the HTTPS listener](remote-access.md#upgrading) to keep those same pairing and origin checks. Forwarding headers confer no authority. For server management and secure credential entry, see [Save a remote server](remote-access.md#saved-servers).
 
 For suspected compromise:
 
@@ -50,9 +50,9 @@ See [Remote Control](remote-control.md) for its distinct 30-day inactivity expir
 
 Use trusted HTTPS for direct remote access. Plain HTTP is limited to loopback; clients on a LAN or VPN pair over HTTPS.
 
-`--dangerously-skip-auth` / `CODENOMAD_SKIP_AUTH` skips local sign-in. Direct HTTPS and Remote Control still require device pairing.
+`--dangerously-skip-auth` / `CODENOMAD_SKIP_AUTH` bypasses password authentication on loopback HTTP only. Anyone who can reach that listener, including through a reverse proxy, can use it without a password. Keep password authentication enabled unless every access path is protected. Direct HTTPS and OpenTunnel still require a paired device.
 
-Follow the [binding and TLS procedures](remote-access.md). Never solve certificate errors by disabling verification.
+See [Configure trusted TLS](remote-access.md#tls). Never solve certificate errors by disabling verification.
 
 **`CODENOMAD_SKIP_AUTH=false` keeps authentication enabled unless `--dangerously-skip-auth` is passed.** `1`, `true`, `yes` or `on` enable the auth bypass, ignoring case and surrounding whitespace; `0`, `false`, `no`, `off`, empty/whitespace-only values or an unset variable leave it off. Any other value prevents server startup, even with the CLI flag. The flag overrides a valid off value; see the [CLI reference](server.md#cli-reference).
 

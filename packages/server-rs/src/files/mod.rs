@@ -58,7 +58,7 @@ fn large() -> Error {
     error(Status::BAD_REQUEST, "Selected file is too large to attach")
 }
 
-pub(super) fn is_missing_or_not_dir(err: &io::Error) -> bool {
+pub(crate) fn is_missing_or_not_dir(err: &io::Error) -> bool {
     matches!(err.kind(), io::ErrorKind::NotFound | io::ErrorKind::NotADirectory)
         || (cfg!(windows) && matches!(err.raw_os_error(), Some(2 | 3 | 267)))
 }
@@ -87,13 +87,22 @@ pub(super) fn check_component(name: &str) -> Result<(), Error> {
 }
 
 pub fn relative(input: &str, root: bool) -> Result<String, Error> {
+    relative_path(input, root, false)
+}
+
+pub(crate) fn git_relative(input: &str) -> Result<String, Error> {
+    relative_path(input, false, cfg!(unix))
+}
+
+fn relative_path(input: &str, root: bool, literal_backslash: bool) -> Result<String, Error> {
     if root && matches!(input, "" | "." | "./" | "/") {
         return Ok(".".into());
     }
-    if input.len() > 4096 || input.starts_with(['/', '\\']) {
+    if input.len() > 4096 || input.starts_with('/') || !literal_backslash && input.starts_with('\\') {
         return Err(invalid());
     }
-    let value = input.strip_prefix("./").unwrap_or(input).replace('\\', "/");
+    let value = input.strip_prefix("./").unwrap_or(input);
+    let value = if literal_backslash { value.to_owned() } else { value.replace('\\', "/") };
     for name in value.split('/') {
         check_component(name)?;
     }

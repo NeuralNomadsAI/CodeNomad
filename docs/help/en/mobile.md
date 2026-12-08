@@ -27,6 +27,8 @@ Saved servers are available from **Browse** in an empty tab and **Settings → S
 
 Direct access requires routing and trusted HTTPS on the selected address. If you clear site data or switch browser profiles, [pair again](remote-control.md#re-pair).
 
+For another device, you can [request access from a paired one](remote-control.md#add-device-from-paired-one).
+
 ## Install the PWA {#install-pwa}
 
 1. Open the working CodeNomad URL over trusted HTTPS in a browser that supports installation.

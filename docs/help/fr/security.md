@@ -35,7 +35,7 @@ La connexion locale crée une session opaque en mémoire du backend et un cookie
 
 La déconnexion révoque la session locale courante. Un changement de mot de passe réussi sur l’hôte révoque toutes les sessions locales de cet utilisateur, y compris celle de l’appelant ; reconnectez-vous. Les sessions expirent après 24 heures sans requête authentifiée ou sept jours depuis leur création. Pour ajuster ces limites, définissez `CODENOMAD_SESSION_IDLE_SECONDS` et `CODENOMAD_SESSION_ABSOLUTE_SECONDS` en secondes entières positives avant de démarrer le backend. Les appareils de Contrôle à distance se révoquent séparément.
 
-L’accès HTTPS direct exige un [navigateur appairé](remote-control.md#direct-https), et les modifications depuis le navigateur exigent l’en-tête `Origin` HTTPS correspondant. Le mot de passe, le Contrôle à distance, les outils de proxy des fenêtres distantes et les SideCars se gèrent sur l’hôte en boucle locale. Le réglage **Ouvrir les SideCars en HTTPS** de l’hôte les ouvre aux navigateurs appairés en HTTPS direct ; activez-le seulement si ces utilisateurs peuvent accéder à vos SideCars. Un proxy qui atteint le port HTTP en boucle locale dispose des privilèges de l’hôte et doit appliquer ses propres contrôles d’accès. Pour gérer les serveurs et saisir des identifiants en toute sécurité, voir [Enregistrer un serveur distant](remote-access.md#saved-servers).
+L’accès HTTPS direct exige un [navigateur appairé](remote-control.md#direct-https), et les modifications depuis le navigateur exigent l’en-tête `Origin` HTTPS correspondant. Le mot de passe, le Contrôle à distance, les outils de proxy des fenêtres distantes et les SideCars se gèrent sur l’hôte en boucle locale. Le réglage **Ouvrir les SideCars en HTTPS** de l’hôte les ouvre aux navigateurs appairés en HTTPS direct ; activez-le seulement si ces utilisateurs peuvent accéder à vos SideCars. [Connectez les proxys inverses au port HTTPS](remote-access.md#upgrading) pour conserver les mêmes contrôles d’appairage et d’origine. Les en-têtes de transfert ne confèrent aucun droit. Pour gérer les serveurs et saisir des identifiants en toute sécurité, voir [Enregistrer un serveur distant](remote-access.md#saved-servers).
 
 En cas de compromission suspectée :
 
@@ -50,7 +50,9 @@ Voir [Contrôle à distance](remote-control.md) pour son expiration distincte de
 
 Utilisez un HTTPS de confiance pour l’accès distant direct. Le HTTP simple est limité à la boucle locale ; les clients du LAN ou du VPN s’appairent via HTTPS.
 
-`--dangerously-skip-auth` / `CODENOMAD_SKIP_AUTH` ignore la connexion locale. L’appairage reste obligatoire en HTTPS direct et via le Contrôle à distance.
+`--dangerously-skip-auth` / `CODENOMAD_SKIP_AUTH` contourne l’authentification par mot de passe uniquement en HTTP sur la boucle locale. Quiconque peut atteindre cette écoute, y compris via un proxy inverse, peut l’utiliser sans mot de passe. Gardez l’authentification par mot de passe activée tant que tous les accès ne sont pas protégés. L’accès HTTPS direct et OpenTunnel exigent toujours un appareil appairé.
+
+Voir [Configurer un TLS de confiance](remote-access.md#tls). Ne résolvez jamais des erreurs de certificat en désactivant la vérification.
 
 **`CODENOMAD_SKIP_AUTH=false` maintient l’authentification activée, sauf si `--dangerously-skip-auth` est passé.** `1`, `true`, `yes` ou `on` activent le contournement de l’authentification, sans tenir compte de la casse ni des espaces autour ; `0`, `false`, `no`, `off`, une valeur vide ou composée uniquement d’espaces, ou une variable non définie le laissent désactivé. Toute autre valeur empêche le serveur de démarrer, même avec l’option CLI. L’option prévaut sur une valeur valide de désactivation ; voir la [référence CLI](server.md#cli-reference).
 

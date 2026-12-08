@@ -35,7 +35,7 @@ Doğrudan giriş, arka uç belleğinde opak bir oturum ve `codenomad_session` ç
 
 Çıkış, mevcut yerel oturumu iptal eder. Ana bilgisayarda başarılı parola değişikliği, mevcut oturum dahil kullanıcının tüm yerel oturumlarını iptal eder; yeniden giriş yapın. Oturumlar, kimliği doğrulanmış istek olmadan 24 saat veya oluşturulduktan yedi gün sonra sona erer. Sınırları değiştirmek için arka uç başlamadan `CODENOMAD_SESSION_IDLE_SECONDS` ve `CODENOMAD_SESSION_ABSOLUTE_SECONDS` değişkenlerini pozitif tam sayı saniye olarak ayarlayın. Uzaktan Kontrol cihazları ayrı iptal edilir.
 
-Doğrudan HTTPS, [eşleştirilmiş bir tarayıcı](remote-control.md#direct-https) gerektirir. Tarayıcıdan yapılan değişiklikler için eşleşen HTTPS `Origin` başlığı gerekir. Parola değişikliği, Uzaktan Kontrol yönetimi, ayrı pencere proxy araçları ve SideCars, ana bilgisayarın loopback bağlantısından yönetilir. Ana bilgisayardaki **SideCars'ı HTTPS üzerinden aç** ayarı, SideCars'ı doğrudan HTTPS ile eşleştirilmiş tarayıcılara açar; yalnızca bu kullanıcılar SideCar hizmetlerinizi kullanabilecekse etkinleştirin. Loopback HTTP dinleyicisine ulaşan bir proxy ana bilgisayar yetkisine sahiptir ve kendi erişim denetimlerine ihtiyaç duyar. Sunucu yönetimi ve güvenli kimlik bilgisi girişi için bkz. [Uzak sunucuyu kaydedin](remote-access.md#saved-servers).
+Doğrudan HTTPS, [eşleştirilmiş bir tarayıcı](remote-control.md#direct-https) gerektirir. Tarayıcıdan yapılan değişiklikler için eşleşen HTTPS `Origin` başlığı gerekir. Parola değişikliği, Uzaktan Kontrol yönetimi, ayrı pencere proxy araçları ve SideCars, ana bilgisayarın loopback bağlantısından yönetilir. Ana bilgisayardaki **SideCars'ı HTTPS üzerinden aç** ayarı, SideCars'ı doğrudan HTTPS ile eşleştirilmiş tarayıcılara açar; yalnızca bu kullanıcılar SideCar hizmetlerinizi kullanabilecekse etkinleştirin. Aynı eşleştirme ve kaynak denetimlerinin uygulanması için [ters proxy’leri HTTPS dinleyicisine bağlayın](remote-access.md#upgrading). İletme başlıkları yetki vermez. Sunucu yönetimi ve güvenli kimlik bilgisi girişi için bkz. [Uzak sunucuyu kaydedin](remote-access.md#saved-servers).
 
 Yetkisiz erişimden şüpheleniyorsanız:
 
@@ -50,7 +50,9 @@ Yetkisiz erişimden şüpheleniyorsanız:
 
 Doğrudan uzak erişim için güvenilir HTTPS kullanın. Şifrelenmemiş HTTP geri döngüyle sınırlıdır; LAN veya VPN istemcileri HTTPS üzerinden eşleştirilir.
 
-`--dangerously-skip-auth` / `CODENOMAD_SKIP_AUTH` yerel oturum açmayı atlar. Doğrudan HTTPS ve Uzaktan Kontrol için cihaz eşleştirme gereklidir.
+`--dangerously-skip-auth` / `CODENOMAD_SKIP_AUTH` parola doğrulamasını yalnızca geri döngü HTTP bağlantılarında atlar. Ters proxy üzerinden de olsa bu dinleyiciye ulaşabilen herkes onu parolasız kullanabilir. Tüm erişim yolları korunmadıkça parola doğrulamasını açık tutun. Doğrudan HTTPS ve OpenTunnel hâlâ eşleştirilmiş bir cihaz gerektirir.
+
+[Güvenilir TLS yapılandırmasına](remote-access.md#tls) bakın. Sertifika hatalarını doğrulamayı kapatarak çözmeyin.
 
 **`CODENOMAD_SKIP_AUTH=false`, `--dangerously-skip-auth` verilmedikçe kimlik doğrulamayı açık tutar.** `1`, `true`, `yes` veya `on`, büyük/küçük harf ayrımı yapmadan ve baştaki/sondaki boşlukları yok sayarak kimlik doğrulama atlamasını etkinleştirir; `0`, `false`, `no`, `off`, boş veya yalnızca boşluk içeren değerler ve tanımlanmamış değişken bu atlamayı kapalı bırakır. Diğer tüm değerler, CLI bayrağı verilse bile sunucunun başlamasını engeller. Bayrak, geçerli bir kapalı değerine göre önceliklidir; bkz. [CLI başvurusu](server.md#cli-reference).
 

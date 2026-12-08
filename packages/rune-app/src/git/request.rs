@@ -125,6 +125,7 @@ pub(super) enum Mutation {
     Discard {
         section: Section,
         paths: Vec<String>,
+        also_unstaged: Vec<String>,
         selection_revision: u64,
     },
     Commit {
@@ -158,13 +159,19 @@ impl Mutation {
     async fn send(&self, tree: &Worktree, backend: &Backend) -> Result<()> {
         match self {
             Self::Paths(from, paths, _) => backend.git_move_paths(tree, *from, paths).await,
-            Self::Discard { section, paths, .. } => {
+            Self::Discard {
+                section,
+                paths,
+                also_unstaged,
+                ..
+            } => {
                 backend
                     .git_discard(
                         &tree.slug,
                         &tree.directory,
                         paths,
                         *section == Section::Staged,
+                        also_unstaged,
                     )
                     .await
             }
