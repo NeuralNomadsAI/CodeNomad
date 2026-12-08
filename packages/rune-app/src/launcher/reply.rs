@@ -473,6 +473,7 @@ pub(super) fn apply(s: &mut State, result: Result<Reply>, ctx: ReplyContext, tx:
                     reopen::apply(s, opening, backend, title, &slug);
                 } else {
                     s.phase = Phase::RestoreFailed;
+                    s.status_permissions.detach();
                     if let Some(agent) = s.agent.as_mut() {
                         agent.mark_scope_missing();
                     }
@@ -586,6 +587,7 @@ pub(super) fn apply(s: &mut State, result: Result<Reply>, ctx: ReplyContext, tx:
                 {
                     if key == "rune.restore_error" && !s.screen.is_launcher() {
                         s.phase = Phase::RestoreFailed;
+                        s.status_permissions.detach();
                         if let Some(agent) = s.agent.as_mut() {
                             agent.mark_scope_missing();
                         }

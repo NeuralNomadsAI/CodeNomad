@@ -670,47 +670,125 @@ fn demand_honors_effective_status_fallback_and_hides_customized_section() {
 }
 
 #[test]
-fn detach_clears_settling_while_attach_none_preserves_reconnect_reconciliation() {
-    let mut backend = platform::block_on(Backend::connect("http://127.0.0.1:9/", "")).unwrap();
-    backend.workspace = "ws-dead".into();
-    backend.session = "ses_dead".into();
+fn real_teardown_callers_preserve_or_clear_settling_as_contracted() {
+    use codenomad_client::transport::{Event, WorkspaceEvent};
+    use rune::{Env, Runtime};
 
-    let mut owner = Permissions {
-        backend: Some(backend.clone()),
-        online: true,
-        visible: true,
-        expanded: false,
-        failed: true,
-        checking: Some((Mode::Supervised, WriteIssue::Unconfirmed)),
-        ..Permissions::default()
+    let make_state = |workspace_id: &str| {
+        let mut backend = platform::block_on(Backend::connect("http://127.0.0.1:9/", "")).unwrap();
+        backend.workspace = workspace_id.into();
+        backend.session = "ses_dead".into();
+        let project = crate::catalog::Project {
+            id: workspace_id.into(),
+            path: format!("/Users/alice/work/{workspace_id}"),
+            temporary: false,
+        };
+        let mut s = crate::init();
+        s.screen = crate::screen::Screen::Launcher(Box::new(crate::launcher::Launcher::fixture()));
+        let mut ui = crate::workspace::Ui::new();
+        ui.fixture_ready();
+        s.workspace = Some(ui);
+        if let Some(l) = s.screen.launcher_mut() {
+            l.connection = Some(backend.clone());
+            l.server_id = Some("srv-perm".into());
+            l.projects = vec![project.clone()];
+            l.project = Some(project.clone());
+        }
+        crate::workspace::opened(&mut s, &project);
+        crate::workspace::bound(&mut s, &backend);
+        s.show_chat();
+        s.status_permissions = Box::new(Permissions {
+            backend: Some(backend.clone()),
+            online: true,
+            visible: true,
+            expanded: false,
+            failed: true,
+            checking: Some((Mode::Supervised, WriteIssue::Unconfirmed)),
+            ..Permissions::default()
+        });
+        (s, backend, project)
     };
-    assert!(owner.settling());
 
-    // Normal Startup::Configured reconnect keeps settling state so recovery can reconcile.
-    owner.attach(None);
-    assert!(owner.settling());
-    assert!(!owner.online);
+    // 1. `close_session` -> `clear_conversation_only` keeps `attach(None)` so settling state stays
+    //    intact for reconnect/reopen reconciliation.
+    let (s, _, _) = make_state("ws-close");
+    let mut rt = Runtime::new(s, |_, _| rune::el(), (400.0, 300.0), Env::new(false, 1.0));
+    rt.update(|s, tx| {
+        assert!(crate::launcher::close_session(s, tx));
+    });
+    assert!(rt.state.status_permissions.settling());
+    assert!(!rt.state.status_permissions.online);
 
-    // Detaching an unrelated workspace leaves state untouched.
-    owner.detach_workspace("ws-other");
-    assert!(owner.settling());
+    // 2. `handle_workspace_missing` (via `Event::WorkspaceMissing`) keeps `online(false)` so
+    //    browser restore can still reconcile unless restore fails terminally.
+    let (mut s, _, _) = make_state("ws-missing");
+    let (relay, incoming) = bounded(4);
+    s.incoming = Some(incoming);
+    relay.try_send(Event::WorkspaceMissing).unwrap();
+    assert!(crate::poll_chat(&mut s, 4));
+    assert!(s.status_permissions.settling());
+    assert!(!s.status_permissions.online);
 
-    // Detaching the stopped workspace clears settling while preserving expanded preference.
-    owner.detach_workspace("ws-dead");
-    assert!(!owner.settling());
-    assert!(!owner.has_backend());
-    assert!(!owner.expanded);
+    // 3. `WorkspaceEvent::Stopped` (via `chat::events::workspace`) clears settling while preserving
+    //    the user's `expanded` preference.
+    let (mut s, _, _) = make_state("ws-stopped");
+    let (relay, incoming) = bounded(4);
+    s.incoming = Some(incoming);
+    relay
+        .try_send(Event::Workspace(WorkspaceEvent::Stopped {
+            workspace_id: "ws-stopped".into(),
+            deleted: false,
+            temporary_retained: false,
+        }))
+        .unwrap();
+    assert!(crate::poll_chat(&mut s, 4));
+    assert!(!s.status_permissions.settling());
+    assert!(!s.status_permissions.has_backend());
+    assert!(!s.status_permissions.expanded);
 
-    // Unconditional detach also clears an in-flight write (e.g. closing/retiring a session).
-    let (_tx, rx) = bounded(1);
-    owner.backend = Some(backend);
-    owner.write = Some((Mode::Autonomous, rx));
-    assert!(owner.settling());
-    owner.detach();
-    assert!(!owner.settling());
-    assert!(!owner.writing());
-    assert!(!owner.has_backend());
-    assert!(!owner.expanded);
+    // 4. `disconnected::show` ignores unrelated workspaces, clears settling for the stopped
+    //    workspace, and lets `disconnected::close_instance` close the dead tab immediately.
+    let (s, _, project) = make_state("ws-dead");
+    let mut rt = Runtime::new(s, |_, _| rune::el(), (400.0, 300.0), Env::new(false, 1.0));
+    rt.update(|s, tx| {
+        crate::workspace::new_tab(s, tx);
+        let tab_key = crate::workspace::open_tab_for_folder(s, &project.path).unwrap();
+        crate::workspace::select(s, &tab_key, tx);
+    });
+    // Put active tab back into settling state after switching.
+    rt.state.status_permissions.online = true;
+    rt.state.status_permissions.failed = true;
+    rt.state.status_permissions.checking = Some((Mode::Supervised, WriteIssue::Unconfirmed));
+    rt.state.status_permissions.expanded = false;
+    assert!(rt.state.status_permissions.settling());
+    rt.update(|s, tx| {
+        crate::launcher::disconnected::show(s, "ws-other".into(), None, None, None, tx);
+    });
+    assert!(
+        rt.state.status_permissions.settling(),
+        "unrelated disconnected workspace must not clear active settling state"
+    );
+    rt.update(|s, tx| {
+        let tab_key = crate::workspace::open_tab_for_folder(s, &project.path);
+        crate::launcher::disconnected::show(
+            s,
+            "ws-dead".into(),
+            tab_key,
+            Some(project.path.clone()),
+            None,
+            tx,
+        );
+    });
+    assert!(!rt.state.status_permissions.settling());
+    assert!(!rt.state.status_permissions.has_backend());
+    assert!(!rt.state.status_permissions.expanded);
+    rt.update(|s, tx| {
+        crate::launcher::disconnected::close_instance(s, tx);
+    });
+    assert!(
+        crate::workspace::open_tab_for_folder(&rt.state, &project.path).is_none(),
+        "dead workspace tab must close instead of stalling on status_permissions.settling()"
+    );
 }
 
 #[test]

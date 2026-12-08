@@ -578,6 +578,9 @@ impl Cache {
         self.conversation_stream_connected = false;
         self.stream_offline = true;
         self.paging = false;
+        #[cfg(target_arch = "wasm32")]
+        self.status_permissions.online(false);
+        #[cfg(not(target_arch = "wasm32"))]
         self.status_permissions.detach();
         self.status_services.online(false);
         self.status_usage.disconnect();
