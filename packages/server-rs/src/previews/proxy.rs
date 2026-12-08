@@ -16,7 +16,7 @@ use reqwest::{Client, Url, redirect::Policy};
 use tokio::time::Instant;
 
 use super::{Preview, rewrite, suffix};
-use crate::{Shared, error};
+use crate::{Shared, error, shared::decode_component};
 
 pub(super) const SANDBOX: &str = "sandbox allow-scripts allow-forms allow-modals allow-popups allow-downloads";
 const DERIVED: &[&str] = &[
@@ -44,7 +44,7 @@ fn stop(status: Status) -> Response {
     (status, [(header::CONNECTION, "close"), (header::CONTENT_LENGTH, "0")]).into_response()
 }
 
-pub fn upgrade(req: &Request) -> bool {
+pub(super) fn upgrade(req: &Request) -> bool {
     req.headers().get(header::UPGRADE).is_some_and(|v| v.as_bytes().eq_ignore_ascii_case(b"websocket"))
         && req
             .headers()
@@ -185,10 +185,12 @@ fn response_headers(mut headers: HeaderMap, url: &Url, base: &str, ws: bool, opa
     }
     headers
 }
-fn target(preview: &Preview, path: &str, query: Option<&str>) -> Option<Url> {
-    let origin = preview.target.origin();
-    let url = preview.target.join(&format!("/{}{}", path.trim_start_matches(['/', '\\']), suffix('?', query))).ok()?;
-    (url.origin() == origin).then_some(url)
+fn target(preview: &Preview, path: &str, query: Option<&str>) -> Url {
+    let mut url = preview.target.clone();
+    url.set_path(path);
+    url.set_query(query);
+    url.set_fragment(None);
+    url
 }
 
 #[cfg(test)]
@@ -287,7 +289,10 @@ pub async fn relay(app: &Shared, mut request: Request, preview: Preview, path: &
     if request.headers().contains_key(header::UPGRADE) && !upgrade {
         return stop(Status::BAD_REQUEST);
     }
-    let Some(target) = target(&preview, path, request.uri().query()) else { return refused() };
+    if !upgrade && decode_component(path).is_none() {
+        return super::invalid_target("Invalid request").into_response();
+    }
+    let target = target(&preview, path, request.uri().query());
     let opaque = request.headers().get(header::ORIGIN).is_some_and(|h| h == "null");
     let headers = request_headers(&request, &target, upgrade);
     let on_upgrade = upgrade.then(|| hyper::upgrade::on(&mut request));

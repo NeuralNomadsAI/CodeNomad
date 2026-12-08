@@ -22,6 +22,123 @@ use crate::{
 };
 
 #[tokio::test]
+async fn session_shell_dispatches_profile_temp_overrides_and_restores_inherited_values() {
+    const CHILD: &str = "CNRS_TEST_SHELL_PROFILE_TEMP";
+    const TEMP_KEYS: [&str; 3] = ["TEMP", "TMP", "TMPDIR"];
+    if std::env::var_os(CHILD).is_none() {
+        struct CleanupDir(std::path::PathBuf);
+        impl Drop for CleanupDir {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+
+        let root = std::env::temp_dir().join(format!("cnrs-shell-temp-environment-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&root).unwrap();
+        let cleanup = CleanupDir(root);
+        let root = dunce::canonicalize(&cleanup.0).unwrap();
+        let path = std::env::var_os("PATH").unwrap();
+        let git = if cfg!(windows) { "git.exe" } else { "git" };
+        let git_dir = std::env::split_paths(&path)
+            .find(|dir| dir.is_absolute() && dir.join(git).is_file())
+            .expect("Git is required for the linked checkout fixture");
+        let test =
+            concat!(module_path!(), "::session_shell_dispatches_profile_temp_overrides_and_restores_inherited_values");
+        let mut child = tokio::process::Command::new(std::env::current_exe().unwrap());
+        child
+            .args(["--exact", test.split_once("::").unwrap().1])
+            .current_dir(&root)
+            .kill_on_drop(true)
+            .env_clear()
+            .env(CHILD, "1")
+            .env("PATH", git_dir)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", root.join("gitconfig"));
+        #[cfg(windows)]
+        child.env("SYSTEMROOT", std::env::var_os("SYSTEMROOT").unwrap()).creation_flags(0x0800_0000);
+        for key in TEMP_KEYS {
+            let dir = root.join(key);
+            std::fs::create_dir(&dir).unwrap();
+            child.env(key, dir);
+        }
+        let output = crate::shared::test_child_output(&mut child).await.unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success() && stdout.contains("1 passed"),
+            "{stdout}\n{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        return;
+    }
+
+    let _git = crate::git::test_git_serial().await;
+    let h = Harness::new("shell-profile-temp").await;
+    let send = |id: &'static str| {
+        let h = &h;
+        async move {
+            h.clear_calls();
+            let response = proxy::relay(
+                State(h.app.clone()),
+                h.post_req(
+                    &format!("/api/session/{id}/shell"),
+                    None,
+                    Some("application/json"),
+                    Some(br#"{"command":"pwd"}"#.to_vec()),
+                    None,
+                ),
+            )
+            .await
+            .unwrap();
+            assert_eq!(response.status(), Status::NO_CONTENT);
+            let calls = h.calls();
+            assert_eq!(calls.len(), 2);
+            assert_eq!(calls[0].method, "PUT");
+            assert_eq!(calls[0].path, format!("/api/session/{id}/environment"));
+            assert_eq!(calls[1].method, "POST");
+            assert_eq!(calls[1].path, format!("/api/session/{id}/shell"));
+            let body: Value = serde_json::from_slice(&calls[0].body).unwrap();
+            body["variables"].as_object().unwrap().clone()
+        }
+    };
+    let config = &h.app.settings.location.config;
+    let ids = ["ses_shell_owned", "ses_shell_linked"];
+    let root = dunce::canonicalize(std::env::current_dir().unwrap()).unwrap();
+    let mut inherited = serde_json::Map::new();
+    for key in ["PATH", "GIT_CONFIG_NOSYSTEM", "GIT_CONFIG_GLOBAL"] {
+        inherited.insert(key.into(), json!(std::env::var(key).unwrap()));
+    }
+    #[cfg(windows)]
+    inherited.insert("SYSTEMROOT".into(), json!(std::env::var("SYSTEMROOT").unwrap()));
+    for key in TEMP_KEYS {
+        inherited.insert(key.into(), json!(root.join(key)));
+    }
+    for id in ids {
+        assert_eq!(send(id).await, inherited);
+    }
+    for folder in ["first-temp", "next-temp"] {
+        let temp = h.root.join(folder);
+        std::fs::create_dir(&temp).unwrap();
+        let temp = temp.to_str().unwrap();
+        std::fs::write(
+            config,
+            json!({"server": {"environmentVariables": {"TEMP": temp, "TMP": temp, "TMPDIR": temp}}}).to_string(),
+        )
+        .unwrap();
+        let mut expected = inherited.clone();
+        for key in TEMP_KEYS {
+            expected.insert(key.into(), json!(temp));
+        }
+        for id in ids {
+            assert_eq!(send(id).await, expected);
+        }
+    }
+    std::fs::write(config, r#"{"server":{"environmentVariables":{}}}"#).unwrap();
+    for id in ids {
+        assert_eq!(send(id).await, inherited);
+    }
+}
+
+#[tokio::test]
 async fn session_shell_relays_with_environment_fences_and_skips_account_rotation() {
     let _git = crate::git::test_git_serial().await;
     let h = Harness::new("session-shell-relay").await;
