@@ -17,17 +17,17 @@ Git बिना स्पष्ट खोलिएको physical folder मा
 
 pair गरिएका उपकरणसँग headless सर्भर चलाउन [Remote Control](remote-control.md#headless-server) हेर्नुहोस्।
 
-शेल इतिहासमा पासवर्ड राख्नुको सट्टा एकपटक मात्र प्रयोग हुने स्थानीय bootstrap टोकनसहित foreground मा `codenomad-rs` सुरु गर्नुहोस्:
+आफ्नो कार्यस्थान डाइरेक्टरीबाट आर्काइभ खोल्दा प्राप्त बाइनरीलाई पूरा पथ र एकपटक मात्र प्रयोग हुने स्थानीय bootstrap टोकनसहित सुरु गर्नुहोस्। तलको उदाहरण पथ बदल्नुहोस्; Windows PowerShell मा `& "C:\path\to\codenomad-rs.exe"` प्रयोग गर्नुहोस्:
 
 ```sh
-codenomad-rs serve --generate-token
+"/path/to/codenomad-rs" serve --generate-token
 ```
 
 पूर्वनिर्धारित रूपमा, `codenomad-rs` ले बाइनरी छेउको `public/` (वा macOS `.app` बन्डलभित्र `Contents/Resources/public`) बाट WebAssembly UI बन्डल serve गर्छ। अर्को UI बन्डल डाइरेक्टरी देखाउन `--ui-dir <path>` पास गर्नुहोस्।
 
 1. होस्टको ब्राउजरमा `<Local Connection URL>/auth/token#<token>` खोल्नुहोस्। छापिएको **Local Connection URL** प्रयोग गर्नुहोस् र `<token>` को सट्टा `CODENOMAD_BOOTSTRAP_TOKEN:` पछि छापिएको मान राख्नुहोस्। त्यसपछि [स्थायी सर्भर पासवर्ड बचत गर्नुहोस्](security.md)।
 2. पछिका start मा `--generate-token` नदिनुहोस्; वा हरेक start मा `CODENOMAD_SERVER_PASSWORD` दिनुहोस्।
-3. स्थापित बाइनरीका विकल्प हेर्न `codenomad-rs --help` प्रयोग गर्नुहोस्।
+3. बाइनरीका विकल्प हेर्न त्यही पथसँग `--help` प्रयोग गर्नुहोस्।
 
 `codenomad-rs` foreground मा चल्छ। टर्मिनल बन्द वा Ctrl+C गर्दा त्यो ब्याकएन्ड र यसको Remote Control जडान रोकिन्छ। unattended उपलब्धतामा स्पष्ट configuration, working directory, environment र restart policy सहित OS process/service manager अन्तर्गत उही आदेश चलाउनुहोस्। service log वा सार्वजनिक unit file मा secret नराख्नुहोस्।
 
@@ -78,7 +78,7 @@ flag ले environment counterpart override गर्छन्। मान ल
 | `--ui-dev-server <url>` | `CLI_UI_DEV_SERVER` | unset; स्थानीय HTTP listener हुँदै UI proxy। development मा `--https=false --http=true`; HTTPS listener ले dev UI proxy गर्दैन। |
 | `--ui-no-update`, `--ui-auto-update <enabled>`, `--ui-manifest-url <url>` | `CLI_UI_NO_UPDATE`, `CLI_UI_AUTO_UPDATE`, `CLI_UI_MANIFEST_URL` | CLI अनुकूलताका लागि स्वीकार गरिन्छ; `codenomad-rs` ले आफ्नो बन्डल गरिएको वा `--ui-dir` UI सिधै serve गर्छ। |
 
-`--launch` (`CLI_LAUNCH`) लाई `codenomad-rs` ले समर्थन गर्दैन र पास गरेमा त्रुटिसहित बाहिरिन्छ। स्ट्यान्डअलोन सर्भर अपडेट गर्न `--upgrade [stable|preview|alpha]` (वा `codenomad-rs upgrade [stable|preview|alpha] [--check]`) प्रयोग गर्नुहोस्। सर्भर चलिरहेको बेला `--check` चलाउन सकिन्छ। अपडेट लागू गर्नुअघि सर्भर रोक्नुहोस् र त्यसपछि फेरि सुरु गर्नुहोस्। दुवै मोडलाई बिल्ड गर्दा समावेश गरिएको अपडेटको सार्वजनिक कुञ्जी (`TAURI_UPDATER_PUBKEY`) चाहिन्छ; कुञ्जी नभएको स्रोत बिल्ड वा हस्ताक्षर नगरिएको Preview बिल्ड जाँच गर्नुअघि नै बन्द हुन्छ। स्थिर संस्करणका लागि म्यानिफेस्टको छुट्टै हस्ताक्षर `latest-rune.json.sig` अनिवार्य छ; पूर्वरिलिजमा हस्ताक्षर उपलब्ध भए जाँचिन्छ। सबै च्यानलमा स्थापना गर्नुअघि आर्काइभको हस्ताक्षर जाँचिन्छ।
+`--launch` (`CLI_LAUNCH`) लाई `codenomad-rs` ले समर्थन गर्दैन र पास गरेमा त्रुटिसहित बाहिरिन्छ। पोर्टेबल सर्भर आर्काइभका लागि `--upgrade [stable|preview|alpha]` (वा `codenomad-rs upgrade [stable|preview|alpha] [--check]`) प्रयोग गर्नुहोस्। अपडेटले बाइनरी र त्यही डाइरेक्टरीका `public/` तथा `plugins/` बदल्छ। सर्भर चलिरहेको बेला `--check` चलाउन सकिन्छ। अपडेट लागू गर्नुअघि सर्भर रोक्नुहोस् र त्यसपछि फेरि सुरु गर्नुहोस्। दुवै मोडलाई बिल्ड गर्दा समावेश गरिएको अपडेटको सार्वजनिक कुञ्जी (`TAURI_UPDATER_PUBKEY`) चाहिन्छ; कुञ्जी नभएको स्रोत बिल्ड वा हस्ताक्षर नगरिएको Preview बिल्ड जाँच गर्नुअघि नै बन्द हुन्छ। स्थिर संस्करणका लागि म्यानिफेस्टको छुट्टै हस्ताक्षर `latest-rune.json.sig` अनिवार्य छ; पूर्वरिलिजमा हस्ताक्षर उपलब्ध भए जाँचिन्छ। सबै च्यानलमा स्थापना गर्नुअघि आर्काइभको हस्ताक्षर जाँचिन्छ।
 
 ### थप deployment environment {#deployment-environment}
 
@@ -116,8 +116,8 @@ reconnect जवाफ हराएको send, delete, answer वा अन्�
 
 ## मर्मत र अपडेट {#maintenance}
 
-CodeNomad डेटा अलग राख्न `--config` का लागि छुट्टै डाइरेक्टरी प्रयोग गर्नुहोस्। एउटै डाइरेक्टरीमा फरक नामका YAML फाइलले `state.yaml`, `instances/`, `auth.json` र `remote-control-devices.json` साझा गर्छन्। OpenCode भण्डारण साझा नै रहन्छ। **सेटिङहरू → जानकारी → अपडेटहरू → अपडेट फिड** ले प्रस्तावित रिलिज नियन्त्रण गर्छ, ब्याकएन्डको डेटा पहिचान वा स्थापित बाइनरी होइन।
+CodeNomad डेटा अलग राख्न `--config` का लागि छुट्टै डाइरेक्टरी प्रयोग गर्नुहोस्। एउटै डाइरेक्टरीमा फरक नामका YAML फाइलले `state.yaml`, `instances/`, `auth.json` र `remote-control-devices.json` साझा गर्छन्। OpenCode भण्डारण साझा नै रहन्छ। **सेटिङहरू → जानकारी → अपडेटहरू → अपडेट फिड** ले एपमा देखाइने अपडेटहरू निर्धारण गर्छ। स्ट्यान्डअलोन `upgrade` आदेशले पहिले फिड आर्गुमेन्ट, त्यसपछि मान्य `CODENOMAD_UPDATE_FEED` र अन्त्यमा स्थापित संस्करणको लेबल प्रयोग गर्छ।
 
-स्वतन्त्र सर्भर म्यानुअल रूपमा अपडेट गर्न चलिरहेको प्रक्रिया रोक्नुहोस्। `codenomad-rs` बाइनरी र यसका `public/` तथा `plugins/` डाइरेक्टरी एउटै रिलिजका फाइलले सँगै बदल्नुहोस्, वा एउटै स्रोत संशोधनबाट तीनवटै फेरि बनाउनुहोस्। चाहेको कन्फिगरेसन र फ्ल्यागसहित पुनः सुरु गर्नुहोस्। यस अपडेटले साझा OpenCode सेवा पुनः सुरु वा अपडेट गर्दैन।
+पोर्टेबल सर्भर म्यानुअल रूपमा अपडेट गर्न चलिरहेको प्रक्रिया रोक्नुहोस्। `codenomad-rs` बाइनरी र यसका `public/` तथा `plugins/` डाइरेक्टरी एउटै रिलिजका फाइलले सँगै बदल्नुहोस्, वा एउटै स्रोत संशोधनबाट तीनवटै फेरि बनाउनुहोस्। चाहेको कन्फिगरेसन र फ्ल्यागसहित सर्भर फेरि सुरु गर्नुहोस्। साझा OpenCode सेवा हालकै संस्करणमा चलिरहन्छ। [हस्ताक्षरित प्रयोगकर्ता-सेवा स्थापना](../../../packages/server-rs/install/README.md) का लागि सेवा अपडेट प्रक्रिया प्रयोग गर्नुहोस्; त्यसले रिलिजहरू छुट्टाछुट्टै राख्छ। सक्रिय रिलिज र रोलब्याक लक्ष्य जस्ताको तस्तै राख्नुहोस्: ती डाइरेक्टरीमा यथास्थान अपडेट वा म्यानुअल प्रतिस्थापन नगर्नुहोस्।
 
 डेस्कटप र Android मर्मतका लागि [अपडेट](updates.md), स्रोत-build आदेशका लागि [स्रोतबाट build गर्नुहोस्](support.md#build-from-source), र प्रदायक योजना प्रयोगका लागि [प्रदायक](providers.md) हेर्नुहोस्।

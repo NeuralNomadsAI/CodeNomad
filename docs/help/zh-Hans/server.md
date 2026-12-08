@@ -17,17 +17,17 @@
 
 要在无头服务器上使用已配对的设备，请参阅[远程控制](remote-control.md#headless-server)。
 
-在前台启动 `codenomad-rs` 并使用一次性本地初始化令牌，而非将密码写入 Shell 历史：
+在工作区目录中，用完整路径启动解压后的可执行文件，并使用一次性本地初始化令牌。请替换下方的示例路径；在 Windows PowerShell 中使用 `& "C:\path\to\codenomad-rs.exe"`：
 
 ```sh
-codenomad-rs serve --generate-token
+"/path/to/codenomad-rs" serve --generate-token
 ```
 
 默认情况下，`codenomad-rs` 从二进制文件旁的 `public/` 目录（或 macOS `.app` 应用包中的 `Contents/Resources/public`）提供 WebAssembly 界面包。传入 `--ui-dir <path>` 可指向其他界面包目录。
 
 1. 在主机的浏览器中打开 `<Local Connection URL>/auth/token#<token>`。使用输出的 **Local Connection URL**，并将 `<token>` 替换为 `CODENOMAD_BOOTSTRAP_TOKEN:` 后输出的值。然后[保存持久服务器密码](security.md)。
 2. 后续启动省略 `--generate-token`；也可在每次启动时提供 `CODENOMAD_SERVER_PASSWORD`。
-3. 使用 `codenomad-rs --help` 查看已安装二进制文件的选项。
+3. 使用同一个可执行文件路径并加上 `--help`，查看可用选项。
 
 `codenomad-rs` 在前台运行。关闭终端或发送 Ctrl+C 会停止该后端及其远程控制连接。需要无人值守可用性时，在操作系统进程/服务管理器下运行同一命令，并显式指定配置、工作目录、环境和重启策略。不要将秘密写入服务日志或公开 unit 文件。
 
@@ -78,7 +78,7 @@ HTTPS 首选端口 **9898**。专用 HTTP 监听器默认使用操作系统分�
 | `--ui-dev-server <url>` | `CLI_UI_DEV_SERVER` | 未设置；通过本地 HTTP 监听器代理界面。开发时使用 `--https=false --http=true`；HTTPS 监听器不代理开发界面。 |
 | `--ui-no-update`, `--ui-auto-update <enabled>`, `--ui-manifest-url <url>` | `CLI_UI_NO_UPDATE`, `CLI_UI_AUTO_UPDATE`, `CLI_UI_MANIFEST_URL` | 为 CLI 兼容性而接受；`codenomad-rs` 直接提供其捆绑的或 `--ui-dir` 指定的界面。 |
 
-`codenomad-rs` 不支持 `--launch`（`CLI_LAUNCH`），传入时会报错退出。可使用 `--upgrade [stable|preview|alpha]`（或 `codenomad-rs upgrade [stable|preview|alpha] [--check]`）更新独立服务器。服务器运行时可以执行 `--check`。应用更新前先停止服务器，更新后再启动。两种模式都需要编译时嵌入的更新公钥（`TAURI_UPDATER_PUBKEY`）；缺少此公钥的源码构建或未签名的 Preview 构建会在检查前退出。稳定版本必须提供分离的清单签名 `latest-rune.json.sig`；预发行版本若提供该签名也会验证。所有更新通道都在安装前验证归档包签名。
+`codenomad-rs` 不支持 `--launch`（`CLI_LAUNCH`），传入时会报错退出。对于从便携归档包解压的服务器，可使用 `--upgrade [stable|preview|alpha]`（或 `codenomad-rs upgrade [stable|preview|alpha] [--check]`）更新。更新会替换可执行文件及其所在目录下的 `public/` 和 `plugins/`。服务器运行时可以执行 `--check`。应用更新前先停止服务器，更新后再启动。两种模式都需要编译时嵌入的更新公钥（`TAURI_UPDATER_PUBKEY`）；缺少此公钥的源码构建或未签名的 Preview 构建会在检查前退出。稳定版本必须提供分离的清单签名 `latest-rune.json.sig`；预发行版本若提供该签名也会验证。所有更新通道都在安装前验证归档包签名。
 
 ### 其他部署环境 {#deployment-environment}
 
@@ -116,8 +116,8 @@ HTTPS 首选端口 **9898**。专用 HTTP 监听器默认使用操作系统分�
 
 ## 维护与更新 {#maintenance}
 
-要隔离 CodeNomad 数据，请为 `--config` 指定单独的目录。同一目录中不同名称的 YAML 文件共用 `state.yaml`、`instances/`、`auth.json` 和 `remote-control-devices.json`。OpenCode 存储仍然共享。**设置 → 信息 → 更新 → 更新通道**控制提供的版本，而非后端数据身份或已安装的二进制文件。
+要隔离 CodeNomad 数据，请为 `--config` 指定单独的目录。同一目录中不同名称的 YAML 文件共用 `state.yaml`、`instances/`、`auth.json` 和 `remote-control-devices.json`。OpenCode 存储仍然共享。**设置 → 信息 → 更新 → 更新通道**决定应用内提供哪些更新。独立服务器的 `upgrade` 命令依次使用通道参数、有效的 `CODENOMAD_UPDATE_FEED` 值和已安装版本的标签。
 
-要手动更新独立服务器，请先停止正在运行的进程。用同一发行版本的 `codenomad-rs` 二进制文件及 `public/` 和 `plugins/` 目录一起替换，或从同一源码版本重新构建这三项。然后使用所需配置和标志重新启动。此更新不会重启或更新共享 OpenCode 服务。
+要手动更新便携服务器，请先停止正在运行的进程。用同一发行版本的 `codenomad-rs` 二进制文件及 `public/` 和 `plugins/` 目录一起替换，或从同一源码版本重新构建这三项。然后使用所需配置和标志重新启动服务器。共享 OpenCode 服务会以当前版本继续运行。如果使用[签名的用户服务安装方式](../../../packages/server-rs/install/README.md)，请遵循并排安装各发行版本的服务更新流程。保持当前版本和回滚目标不变：请勿在这些目录中原地更新或手动替换文件。
 
 桌面和 Android 维护参阅[更新](updates.md)，源码构建命令参阅[从源码构建](support.md#build-from-source)，提供商计划用量参阅[提供商](providers.md)。

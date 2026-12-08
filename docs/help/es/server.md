@@ -17,17 +17,17 @@ Sin Git, las conversaciones siguen disponibles solo en la carpeta física abiert
 
 Para usar un servidor sin pantalla con dispositivos emparejados, consulta [Control remoto](remote-control.md#headless-server).
 
-Inicia `codenomad-rs` en primer plano con un token local de inicialización de un solo uso en lugar de escribir una contraseña en el historial del shell:
+Desde tu directorio de trabajo, inicia el binario extraído mediante su ruta completa con un token local de inicialización de un solo uso. Sustituye la ruta de ejemplo; en Windows PowerShell, usa `& "C:\path\to\codenomad-rs.exe"`:
 
 ```sh
-codenomad-rs serve --generate-token
+"/path/to/codenomad-rs" serve --generate-token
 ```
 
 De forma predeterminada, `codenomad-rs` sirve el paquete de interfaz WebAssembly desde `public/` junto al binario (o desde `Contents/Resources/public` dentro de un paquete `.app` de macOS). Pasa `--ui-dir <path>` para señalar otro directorio de paquete de interfaz.
 
 1. Abre `<Local Connection URL>/auth/token#<token>` en un navegador del equipo anfitrión. Usa la **Local Connection URL** indicada y sustituye `<token>` por el valor que aparece después de `CODENOMAD_BOOTSTRAP_TOKEN:`. Después, [guarda una contraseña persistente del servidor](security.md).
 2. En inicios posteriores, omite `--generate-token`; como alternativa, proporciona `CODENOMAD_SERVER_PASSWORD` en cada inicio.
-3. Usa `codenomad-rs --help` para inspeccionar las opciones del binario instalado.
+3. Usa la misma ruta al binario con `--help` para consultar sus opciones.
 
 `codenomad-rs` se ejecuta en primer plano. Cerrar la terminal o enviar Ctrl+C detiene ese backend y su conexión de Control remoto. Para disponibilidad desatendida, ejecuta el mismo comando bajo el gestor de procesos/servicios del sistema operativo con configuración, directorio de trabajo, entorno y política de reinicio explícitos. No pongas secretos en registros de servicio ni en un archivo público de unidad.
 
@@ -78,7 +78,7 @@ Las opciones prevalecen sobre sus equivalentes del entorno. Las opciones con val
 | `--ui-dev-server <url>` | `CLI_UI_DEV_SERVER` | Sin definir; sirve de proxy para la interfaz mediante el listener HTTP local. Para desarrollo, usa `--https=false --http=true`; el listener HTTPS no sirve de proxy para la interfaz de desarrollo. |
 | `--ui-no-update`, `--ui-auto-update <enabled>`, `--ui-manifest-url <url>` | `CLI_UI_NO_UPDATE`, `CLI_UI_AUTO_UPDATE`, `CLI_UI_MANIFEST_URL` | Aceptadas por compatibilidad de CLI; `codenomad-rs` sirve directamente su interfaz integrada o la indicada en `--ui-dir`. |
 
-`codenomad-rs` no admite `--launch` (`CLI_LAUNCH`) y termina con un error si se pasa. Usa `--upgrade [stable|preview|alpha]` (o `codenomad-rs upgrade [stable|preview|alpha] [--check]`) para actualizar el servidor independiente. Puedes usar `--check` con el servidor en ejecución. Detén el servidor antes de aplicar la actualización y vuelve a iniciarlo después. Ambos modos requieren la clave pública de actualización incorporada al compilar (`TAURI_UPDATER_PUBKEY`); una compilación desde el código fuente o una Preview sin firmar que carezca de la clave termina antes de comprobar si hay actualizaciones. Las versiones estables requieren la firma separada del manifiesto `latest-rune.json.sig`; en las versiones preliminares se verifica si está presente. La firma del archivo se verifica antes de instalar en todos los canales.
+`codenomad-rs` no admite `--launch` (`CLI_LAUNCH`) y termina con un error si se pasa. Usa `--upgrade [stable|preview|alpha]` (o `codenomad-rs upgrade [stable|preview|alpha] [--check]`) con un servidor extraído de un archivo portátil. La actualización reemplaza el binario, `public/` y `plugins/` en el directorio del binario. Puedes usar `--check` con el servidor en ejecución. Detén el servidor antes de aplicar la actualización y vuelve a iniciarlo después. Ambos modos requieren la clave pública de actualización incorporada al compilar (`TAURI_UPDATER_PUBKEY`); una compilación desde el código fuente o una Preview sin firmar que carezca de la clave termina antes de comprobar si hay actualizaciones. Las versiones estables requieren la firma separada del manifiesto `latest-rune.json.sig`; en las versiones preliminares se verifica si está presente. La firma del archivo se verifica antes de instalar en todos los canales.
 
 ### Entorno adicional de despliegue {#deployment-environment}
 
@@ -116,8 +116,8 @@ Reconectar no autoriza a repetir un envío, eliminación, respuesta u otra modif
 
 ## Mantenimiento y actualizaciones {#maintenance}
 
-Usa un directorio distinto para `--config` si quieres aislar los datos de CodeNomad. Los archivos YAML con nombres distintos en el mismo directorio comparten `state.yaml`, `instances/`, `auth.json` y `remote-control-devices.json`. El almacenamiento de OpenCode sigue siendo compartido. **Configuración → Info → Actualizaciones → Canal de actualizaciones** controla las versiones ofrecidas, no la identidad de datos del backend ni el binario instalado.
+Usa un directorio distinto para `--config` si quieres aislar los datos de CodeNomad. Los archivos YAML con nombres distintos en el mismo directorio comparten `state.yaml`, `instances/`, `auth.json` y `remote-control-devices.json`. El almacenamiento de OpenCode sigue siendo compartido. **Configuración → Info → Actualizaciones → Canal de actualizaciones** controla las actualizaciones ofrecidas en la aplicación. El comando independiente `upgrade` usa primero su argumento de canal, después un valor válido de `CODENOMAD_UPDATE_FEED` y, por último, la etiqueta de la versión instalada.
 
-Para actualizar manualmente un servidor independiente, detén el proceso en ejecución. Reemplaza juntos el binario `codenomad-rs` y sus directorios `public/` y `plugins/` con los de la misma versión, o vuelve a generar los tres a partir de la misma revisión del código fuente. Reinicia con la configuración y las opciones previstas. La actualización no reinicia ni actualiza el servicio compartido de OpenCode.
+Para actualizar manualmente un servidor portátil, detén el proceso en ejecución. Reemplaza juntos el binario `codenomad-rs` y sus directorios `public/` y `plugins/` con los de la misma versión, o vuelve a generar los tres a partir de la misma revisión del código fuente. Vuelve a iniciar el servidor con la configuración y las opciones previstas. El servicio compartido de OpenCode sigue funcionando con su versión actual. Para una [instalación firmada como servicio de usuario](../../../packages/server-rs/install/README.md), sigue el procedimiento de actualización del servicio, que instala las versiones en paralelo. Conserva intactas la versión activa y la de reversión: no apliques actualizaciones in situ ni reemplaces archivos manualmente en esos directorios.
 
 Consulta [Actualizaciones](updates.md) para mantenimiento de escritorio y Android, [Compilar desde el código fuente](support.md#build-from-source) para comandos de compilación y [Proveedores](providers.md) para el uso de planes de proveedores.

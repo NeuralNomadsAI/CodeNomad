@@ -17,17 +17,17 @@ Git がない場合、会話は明示的に開いた物理フォルダー内だ�
 
 ヘッドレスサーバーをペアリング済み端末で利用するには、[リモートコントロール](remote-control.md#headless-server)を参照してください。
 
-シェル履歴にパスワードを残さず、使い捨てのローカル初期設定トークンを使ってフォアグラウンドで `codenomad-rs` を起動します。
+ワークスペースのディレクトリから、展開した実行ファイルをフルパスで指定し、使い捨てのローカル初期設定トークンを使って起動します。下のパスは実際のパスに置き換えてください。Windows PowerShell では `& "C:\path\to\codenomad-rs.exe"` を使います。
 
 ```sh
-codenomad-rs serve --generate-token
+"/path/to/codenomad-rs" serve --generate-token
 ```
 
 既定では、`codenomad-rs` はバイナリに隣接する `public/`（macOS `.app` バンドル内では `Contents/Resources/public`）から WebAssembly UI バンドルを配信します。別の UI バンドルディレクトリを指定するには `--ui-dir <path>` を渡します。
 
 1. ホスト上のブラウザーで `<Local Connection URL>/auth/token#<token>` を開きます。表示された **Local Connection URL** を使い、`<token>` を `CODENOMAD_BOOTSTRAP_TOKEN:` の後に表示された値に置き換えます。その後、[永続的なサーバーパスワードを保存](security.md)します。
 2. 以後の起動では `--generate-token` を省くか、毎回 `CODENOMAD_SERVER_PASSWORD` を指定します。
-3. `codenomad-rs --help` で、インストール済みバイナリのオプションを確認します。
+3. 同じ実行ファイルのパスに `--help` を付けてオプションを確認します。
 
 `codenomad-rs` はフォアグラウンドで実行します。ターミナルを閉じるか Ctrl+C を送ると、そのバックエンドとリモートコントロール接続が停止します。無人で利用可能にするには、設定、作業ディレクトリ、環境、再起動ポリシーを明示して、OS のプロセス／サービス管理機能から同じコマンドを実行してください。サービスログや公開されたユニットファイルに秘密情報を入れないでください。
 
@@ -78,7 +78,7 @@ HTTPS はポート **9898** を優先します。非公開の HTTP リスナー�
 | `--ui-dev-server <url>` | `CLI_UI_DEV_SERVER` | 未設定。ローカル HTTP リスナー経由で UI をプロキシ。開発には `--https=false --http=true` を使用。HTTPS リスナーは開発 UI をプロキシしません。 |
 | `--ui-no-update`, `--ui-auto-update <enabled>`, `--ui-manifest-url <url>` | `CLI_UI_NO_UPDATE`, `CLI_UI_AUTO_UPDATE`, `CLI_UI_MANIFEST_URL` | CLI 互換性のために受け付け。`codenomad-rs` は同梱の UI または `--ui-dir` を直接配信します。 |
 
-`--launch`（`CLI_LAUNCH`）は `codenomad-rs` ではサポートされておらず、指定するとエラーで終了します。スタンドアロンサーバーを更新するには `--upgrade [stable|preview|alpha]`（または `codenomad-rs upgrade [stable|preview|alpha] [--check]`）を使用します。サーバーの稼働中でも `--check` は実行できます。更新を適用する前にサーバーを停止し、適用後に起動し直してください。どちらのモードにもビルド時に埋め込まれた更新用公開鍵（`TAURI_UPDATER_PUBKEY`）が必要で、鍵がないソースビルドや未署名の Preview ビルドは確認前に終了します。安定版にはマニフェストの分離署名 `latest-rune.json.sig` が必須で、プレリリースでは存在する場合に検証します。すべての更新チャンネルで、インストール前にアーカイブの署名を検証します。
+`--launch`（`CLI_LAUNCH`）は `codenomad-rs` ではサポートされておらず、指定するとエラーで終了します。ポータブルアーカイブから展開したサーバーには `--upgrade [stable|preview|alpha]`（または `codenomad-rs upgrade [stable|preview|alpha] [--check]`）を使用します。更新は実行ファイルと、同じディレクトリ内の `public/` と `plugins/` を置き換えます。サーバーの稼働中でも `--check` は実行できます。更新を適用する前にサーバーを停止し、適用後に起動し直してください。どちらのモードにもビルド時に埋め込まれた更新用公開鍵（`TAURI_UPDATER_PUBKEY`）が必要で、鍵がないソースビルドや未署名の Preview ビルドは確認前に終了します。安定版にはマニフェストの分離署名 `latest-rune.json.sig` が必須で、プレリリースでは存在する場合に検証します。すべての更新チャンネルで、インストール前にアーカイブの署名を検証します。
 
 ### 追加の配備用環境変数 {#deployment-environment}
 
@@ -116,8 +116,8 @@ HTTPS はポート **9898** を優先します。非公開の HTTP リスナー�
 
 ## 保守と更新 {#maintenance}
 
-CodeNomad のデータを分離するには、`--config` に別のディレクトリを指定します。同じディレクトリにある名前の異なる YAML ファイルは `state.yaml`、`instances/`、`auth.json`、`remote-control-devices.json` を共有します。OpenCode のストレージは引き続き共有されます。**設定 → 情報 → 更新 → アップデートチャネル** が制御するのは、提示されるリリースであり、バックエンドのデータ識別やインストール済みバイナリではありません。
+CodeNomad のデータを分離するには、`--config` に別のディレクトリを指定します。同じディレクトリにある名前の異なる YAML ファイルは `state.yaml`、`instances/`、`auth.json`、`remote-control-devices.json` を共有します。OpenCode のストレージは引き続き共有されます。**設定 → 情報 → 更新 → アップデートチャネル** はアプリ内に表示される更新候補を切り替えます。スタンドアロンの `upgrade` コマンドは、チャンネル引数、有効な `CODENOMAD_UPDATE_FEED`、インストール済みバージョンのラベルの順で参照します。
 
-スタンドアロンサーバーを手動で更新するには、実行中のプロセスを停止します。同じリリースの `codenomad-rs` バイナリと `public/`、`plugins/` ディレクトリにまとめて置き換えるか、同じソースリビジョンから 3 つとも再ビルドします。目的の設定とフラグで再起動してください。この更新で共有 OpenCode サービスが再起動または更新されることはありません。
+ポータブルサーバーを手動で更新するには、実行中のプロセスを停止します。同じリリースの `codenomad-rs` バイナリと `public/`、`plugins/` ディレクトリにまとめて置き換えるか、同じソースリビジョンから 3 つとも再ビルドします。目的の設定とフラグでサーバーを起動し直してください。共有 OpenCode サービスは現在のバージョンで稼働し続けます。[署名付きユーザーサービスとしてインストールした場合](../../../packages/server-rs/install/README.md)は、複数のリリースを並行して配置するサービス用の更新手順を使います。使用中のリリースとロールバック先は変更せず、これらのディレクトリ内で上書き更新や手動の置き換えを行わないでください。
 
 デスクトップと Android の保守は[更新](updates.md)、ソースビルドコマンドは[ソースからビルドする](support.md#build-from-source)、プロバイダープランの使用量は[プロバイダー](providers.md)を参照してください。

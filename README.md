@@ -66,18 +66,20 @@ Open a project folder, connect your model provider, and start a session. Git mus
 
 Run `codenomad-rs` on your development machine and connect from a browser, mobile app, or another desktop client. Extract the complete server archive so `public/` (WebAssembly UI) and `plugins/` (bundled OpenCode plugins) stay beside the binary, or stage both directories when [building from source](BUILD.md#web--webassembly-bundle). Use `--ui-dir <path>` for a UI bundle in another directory. Start `serve` from the directory containing the projects you want to open, or pass `--workspace-root <path>`; by default, workspaces must be within that root.
 
+In the examples, replace `/path/to/codenomad-rs` with the full path to your binary. On Windows PowerShell, use `& "C:\path\to\codenomad-rs.exe"` in its place.
+
 **Headless Remote Control:** Start the server without a password or an inbound port:
 
 ```bash
-codenomad-rs serve --remote-control
+"/path/to/codenomad-rs" serve --remote-control
 ```
 
-In a terminal, startup prints a one-use pairing link and QR code once the tunnel is ready. For another device, or if the server runs with redirected output, run `codenomad-rs pair` in a terminal on the host as the server user with the same configuration. See [Headless server](docs/help/en/remote-control.md#headless-server-headless-server).
+In a terminal, startup prints a one-use pairing link and QR code once the tunnel is ready. For another device, or if the server runs with redirected output, run `"/path/to/codenomad-rs" pair` in a terminal on the host as the server user with the same configuration. See [Headless server](docs/help/en/remote-control.md#headless-server-headless-server).
 
 **Local sign-in or direct HTTPS:** On a fresh profile, start with a local bootstrap token:
 
 ```bash
-codenomad-rs serve --generate-token
+"/path/to/codenomad-rs" serve --generate-token
 ```
 
 On the host, use the printed **Local Connection URL** and one-use `CODENOMAD_BOOTSTRAP_TOKEN` to open `<Local Connection URL>/auth/token#<token>`, then save a persistent password in **Settings → Remote Access**. Omit `--generate-token` on subsequent starts with that password. Alternatively, supply `CODENOMAD_SERVER_PASSWORD` at startup. For local sign-in alongside passwordless Remote Control, request the token explicitly with `--generate-token`.

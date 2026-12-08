@@ -17,17 +17,17 @@ Without Git, conversations remain available only in the explicitly opened physic
 
 For a headless server with paired devices, see [Remote Control](remote-control.md#headless-server).
 
-Start `codenomad-rs` in the foreground with a one-use local bootstrap token rather than putting a password into shell history:
+From your workspace directory, start the extracted binary by its full path with a one-use local bootstrap token. Replace the example path below; in Windows PowerShell, use `& "C:\path\to\codenomad-rs.exe"`:
 
 ```sh
-codenomad-rs serve --generate-token
+"/path/to/codenomad-rs" serve --generate-token
 ```
 
 By default, `codenomad-rs` serves the WebAssembly UI bundle from `public/` beside the binary (or `Contents/Resources/public` inside a macOS `.app` bundle). Pass `--ui-dir <path>` to point to another UI bundle directory.
 
 1. In a browser on the host, open `<Local Connection URL>/auth/token#<token>`. Use the printed **Local Connection URL** and replace `<token>` with the value printed after `CODENOMAD_BOOTSTRAP_TOKEN:`. Then [save a persistent server password](security.md).
 2. On subsequent starts, omit `--generate-token`; alternatively supply `CODENOMAD_SERVER_PASSWORD` on every start.
-3. Use `codenomad-rs --help` to inspect the installed binary's options.
+3. Use the same binary path with `--help` to inspect its options.
 
 `codenomad-rs` runs in the foreground. Closing the terminal or sending Ctrl+C stops that backend and its Remote Control connection. For unattended availability, run the same command under your OS process/service manager with explicit configuration, working directory, environment and restart policy. Do not put secrets in service logs or a public unit file.
 
@@ -78,7 +78,7 @@ Flags override their environment counterparts. Value-taking flags accept `--flag
 | `--ui-dev-server <url>` | `CLI_UI_DEV_SERVER` | Unset; proxy UI through the local HTTP listener. For development, use `--https=false --http=true`; the HTTPS listener does not proxy the dev UI. |
 | `--ui-no-update`, `--ui-auto-update <enabled>`, `--ui-manifest-url <url>` | `CLI_UI_NO_UPDATE`, `CLI_UI_AUTO_UPDATE`, `CLI_UI_MANIFEST_URL` | Accepted for CLI compatibility; `codenomad-rs` serves its bundled or `--ui-dir` UI directly. |
 
-`--launch` (`CLI_LAUNCH`) is not supported by `codenomad-rs` and exits with an error if passed. Use `--upgrade [stable|preview|alpha]` (or `codenomad-rs upgrade [stable|preview|alpha] [--check]`) for standalone updates. `--check` can run while the server is up. Stop the backend before applying an upgrade, then start it again. Both modes require the updater public key embedded at build time (`TAURI_UPDATER_PUBKEY`); a source or unsigned Preview build without the key exits before checking. The updater requires the detached manifest signature `latest-rune.json.sig` for stable versions and verifies it on prereleases when present. It verifies the archive signature before installation on every feed.
+`--launch` (`CLI_LAUNCH`) is not supported by `codenomad-rs` and exits with an error if passed. Use `--upgrade [stable|preview|alpha]` (or `codenomad-rs upgrade [stable|preview|alpha] [--check]`) on a portable server archive. The upgrade replaces the executable, `public/` and `plugins/` in the executable's directory. `--check` can run while the server is up. Stop the backend before applying an upgrade, then start it again. Both modes require the updater public key embedded at build time (`TAURI_UPDATER_PUBKEY`); a source or unsigned Preview build without the key exits before checking. The updater requires the detached manifest signature `latest-rune.json.sig` for stable versions and verifies it on prereleases when present. It verifies the archive signature before installation on every feed.
 
 ### Additional deployment environment {#deployment-environment}
 
@@ -116,8 +116,8 @@ A reconnect is not permission to repeat a send, delete, answer or other mutation
 
 ## Maintenance and updates {#maintenance}
 
-Use a separate directory for `--config` to isolate CodeNomad data. Different YAML filenames in the same directory share `state.yaml`, `instances/`, `auth.json` and `remote-control-devices.json`. OpenCode storage remains shared. **Settings → Info → Updates → Update feed** controls offered releases, not the backend's data identity or installed binary.
+Use a separate directory for `--config` to isolate CodeNomad data. Different YAML filenames in the same directory share `state.yaml`, `instances/`, `auth.json` and `remote-control-devices.json`. OpenCode storage remains shared. **Settings → Info → Updates → Update feed** controls update offers in the app. The standalone `upgrade` command uses its feed argument, then a valid `CODENOMAD_UPDATE_FEED`, then the installed version label.
 
-To update a standalone deployment manually, stop the running process. Replace the `codenomad-rs` binary and its `public/` and `plugins/` directories together from the same release, or rebuild all three from the same source revision. Restart with your intended configuration and flags. Updating `codenomad-rs` does not restart or update the shared OpenCode service.
+To update a portable server manually, stop the running process. Replace the `codenomad-rs` binary and its `public/` and `plugins/` directories together from the same release, or rebuild all three from the same source revision. Start the server again with your intended configuration and flags. The shared OpenCode service keeps running at its current version. For a [signed user-service installation](../../../packages/server-rs/install/README.md), use the service update procedure to install releases side by side. Keep the active release and rollback target unchanged: do not use in-place upgrades or manual replacement in those directories.
 
 See [Updates](updates.md) for desktop and Android maintenance, [Build from source](support.md#build-from-source) for source-build commands, and [Providers](providers.md) for provider plan usage.

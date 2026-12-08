@@ -17,17 +17,17 @@ Ohne Git bleiben Unterhaltungen nur im ausdrücklich geöffneten physischen Ordn
 
 Wie Sie einen Headless-Server mit gekoppelten Geräten betreiben, erfahren Sie unter [Fernsteuerung](remote-control.md#headless-server).
 
-Starten Sie `codenomad-rs` im Vordergrund mit einem einmaligen lokalen Ersteinrichtungstoken, statt ein Passwort im Shell-Verlauf zu hinterlassen:
+Starten Sie die entpackte Programmdatei aus Ihrem Arbeitsbereichsverzeichnis über ihren vollständigen Pfad mit einem einmaligen lokalen Ersteinrichtungstoken. Ersetzen Sie den Beispielpfad unten; verwenden Sie in Windows PowerShell `& "C:\path\to\codenomad-rs.exe"`:
 
 ```sh
-codenomad-rs serve --generate-token
+"/path/to/codenomad-rs" serve --generate-token
 ```
 
 Standardmäßig liefert `codenomad-rs` das WebAssembly-UI-Bundle aus `public/` neben der Programmdatei aus (oder aus `Contents/Resources/public` innerhalb eines macOS-`.app`-Bundles). Übergeben Sie `--ui-dir <path>`, um auf ein anderes UI-Bundle-Verzeichnis zu verweisen.
 
 1. Öffnen Sie `<Local Connection URL>/auth/token#<token>` in einem Browser auf dem Host. Verwenden Sie die ausgegebene **Local Connection URL** und ersetzen Sie `<token>` durch den Wert hinter `CODENOMAD_BOOTSTRAP_TOKEN:`. [Speichern Sie anschließend ein dauerhaftes Serverpasswort](security.md).
 2. Lassen Sie bei späteren Starts `--generate-token` weg; alternativ übergeben Sie bei jedem Start `CODENOMAD_SERVER_PASSWORD`.
-3. Prüfen Sie mit `codenomad-rs --help` die Optionen der installierten Programmdatei.
+3. Rufen Sie die Programmdatei über denselben Pfad mit `--help` auf, um ihre Optionen zu sehen.
 
 `codenomad-rs` läuft im Vordergrund. Terminal-Schließen oder Ctrl+C stoppt dieses Backend und dessen Fernsteuerungsverbindung. Für unbeaufsichtigte Verfügbarkeit führen Sie denselben Befehl über Ihre OS-Prozess-/Dienstverwaltung mit expliziter Konfiguration, Arbeitsverzeichnis, Umgebung und Neustartrichtlinie aus. Schreiben Sie keine Geheimnisse in Dienstlogs oder öffentliche Unit-Dateien.
 
@@ -78,7 +78,7 @@ Flags übersteuern ihre Umgebungsentsprechungen. Flags mit Wert akzeptieren `--f
 | `--ui-dev-server <url>` | `CLI_UI_DEV_SERVER` | Nicht gesetzt; UI über den lokalen HTTP-Listener weiterleiten. Für Entwicklung `--https=false --http=true` verwenden; der HTTPS-Listener leitet die Entwicklungs-UI nicht weiter. |
 | `--ui-no-update`, `--ui-auto-update <enabled>`, `--ui-manifest-url <url>` | `CLI_UI_NO_UPDATE`, `CLI_UI_AUTO_UPDATE`, `CLI_UI_MANIFEST_URL` | Aus CLI-Kompatibilitätsgründen akzeptiert; `codenomad-rs` liefert seine gebündelte oder per `--ui-dir` angegebene UI direkt aus. |
 
-`--launch` (`CLI_LAUNCH`) wird von `codenomad-rs` nicht unterstützt und beendet sich bei Angabe mit einem Fehler. Verwenden Sie für Updates des eigenständigen Servers `--upgrade [stable|preview|alpha]` (oder `codenomad-rs upgrade [stable|preview|alpha] [--check]`). `--check` ist bei laufendem Server möglich. Stoppen Sie den Server vor dem Update und starten Sie ihn danach erneut. Beide Modi benötigen den beim Build eingebetteten öffentlichen Update-Schlüssel (`TAURI_UPDATER_PUBKEY`); ein aus Quellcode erstellter oder unsignierter Preview-Build ohne diesen Schlüssel bricht vor der Prüfung ab. Für stabile Versionen ist die separate Manifestsignatur `latest-rune.json.sig` erforderlich; bei Vorabversionen wird sie geprüft, wenn sie vorhanden ist. Die Archivsignatur wird auf jedem Kanal vor der Installation geprüft.
+`--launch` (`CLI_LAUNCH`) wird von `codenomad-rs` nicht unterstützt und beendet sich bei Angabe mit einem Fehler. Verwenden Sie `--upgrade [stable|preview|alpha]` (oder `codenomad-rs upgrade [stable|preview|alpha] [--check]`) für ein portables Serverarchiv. Das Update ersetzt die Programmdatei, `public/` und `plugins/` im Verzeichnis der Programmdatei. `--check` ist bei laufendem Server möglich. Stoppen Sie den Server vor dem Update und starten Sie ihn danach erneut. Beide Modi benötigen den beim Build eingebetteten öffentlichen Update-Schlüssel (`TAURI_UPDATER_PUBKEY`); ein aus Quellcode erstellter oder unsignierter Preview-Build ohne diesen Schlüssel bricht vor der Prüfung ab. Für stabile Versionen ist die separate Manifestsignatur `latest-rune.json.sig` erforderlich; bei Vorabversionen wird sie geprüft, wenn sie vorhanden ist. Die Archivsignatur wird auf jedem Kanal vor der Installation geprüft.
 
 ### Zusätzliche Bereitstellungsumgebung {#deployment-environment}
 
@@ -116,8 +116,8 @@ Wiederverbindung erlaubt kein erneutes Senden, Löschen, Antworten oder andere �
 
 ## Wartung und Updates {#maintenance}
 
-Verwenden Sie für `--config` ein eigenes Verzeichnis, um CodeNomad-Daten zu trennen. Verschiedene YAML-Dateinamen im selben Verzeichnis verwenden gemeinsam `state.yaml`, `instances/`, `auth.json` und `remote-control-devices.json`. Der OpenCode-Speicher bleibt gemeinsam. **Einstellungen → Info → Updates → Update-Kanal** steuert angebotene Releases, nicht die Backend-Datenidentität oder die installierte Programmdatei.
+Verwenden Sie für `--config` ein eigenes Verzeichnis, um CodeNomad-Daten zu trennen. Verschiedene YAML-Dateinamen im selben Verzeichnis verwenden gemeinsam `state.yaml`, `instances/`, `auth.json` und `remote-control-devices.json`. Der OpenCode-Speicher bleibt gemeinsam. **Einstellungen → Info → Updates → Update-Kanal** steuert die Update-Angebote in der App. Der eigenständige Befehl `upgrade` verwendet zuerst sein Kanalargument, dann einen gültigen Wert aus `CODENOMAD_UPDATE_FEED` und schließlich die installierte Versionsbezeichnung.
 
-Stoppen Sie für ein manuelles Update den laufenden Prozess. Ersetzen Sie die Programmdatei `codenomad-rs` und ihre Verzeichnisse `public/` und `plugins/` gemeinsam durch die Dateien derselben Version, oder bauen Sie alle drei Komponenten aus demselben Quellcode-Stand. Starten Sie den Server mit der vorgesehenen Konfiguration und den gewünschten Optionen neu. Das Update startet oder aktualisiert den gemeinsamen OpenCode-Dienst nicht.
+Stoppen Sie für ein manuelles Update eines portablen Servers den laufenden Prozess. Ersetzen Sie die Programmdatei `codenomad-rs` und ihre Verzeichnisse `public/` und `plugins/` gemeinsam durch die Dateien derselben Version, oder bauen Sie alle drei Komponenten aus demselben Quellcode-Stand. Starten Sie den Server mit der vorgesehenen Konfiguration und den gewünschten Optionen. Der gemeinsame OpenCode-Dienst läuft mit seiner aktuellen Version weiter. Verwenden Sie bei einer [signierten Benutzerdienstinstallation](../../../packages/server-rs/install/README.md) das Update-Verfahren des Dienstes, das Versionen nebeneinander installiert. Lassen Sie die aktive Version und das Rollback-Ziel unverändert: Führen Sie dort keine direkten Updates durch und ersetzen Sie keine Dateien manuell.
 
 Siehe [Updates](updates.md) für Desktop- und Android-Wartung, [Aus Quellcode bauen](support.md#build-from-source) für Build-Befehle und [Anbieter](providers.md) für die Anbieterplannutzung.

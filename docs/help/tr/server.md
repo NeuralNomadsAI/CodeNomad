@@ -17,17 +17,17 @@ Git olmadan, konuşmalar yalnızca açıkça açılan fiziksel klasörde kullan�
 
 Başsız sunucuyu eşleştirilmiş cihazlarla kullanmak için [Uzaktan Kontrol](remote-control.md#headless-server) sayfasına bakın.
 
-Kabuk geçmişine parola koymak yerine tek kullanımlık bir yerel önyükleme belirteciyle `codenomad-rs` sunucusunu ön planda başlatın:
+Çalışma alanı dizininizden, arşivden çıkardığınız yürütülebilir dosyayı tam yoluyla ve tek kullanımlık yerel önyükleme belirteciyle başlatın. Aşağıdaki örnek yolu değiştirin; Windows PowerShell’de `& "C:\path\to\codenomad-rs.exe"` kullanın:
 
 ```sh
-codenomad-rs serve --generate-token
+"/path/to/codenomad-rs" serve --generate-token
 ```
 
 Varsayılan olarak `codenomad-rs`, WebAssembly arayüz paketini ikili dosyanın yanındaki `public/` dizininden (veya macOS `.app` paketi içinde `Contents/Resources/public` dizininden) sunar. Başka bir arayüz paketi dizinine yönlendirmek için `--ui-dir <path>` iletin.
 
 1. Ana bilgisayardaki bir tarayıcıda `<Local Connection URL>/auth/token#<token>` adresini açın. Yazdırılan **Local Connection URL** adresini kullanın ve `<token>` yerine `CODENOMAD_BOOTSTRAP_TOKEN:` sonrasında yazdırılan değeri koyun. Ardından [kalıcı bir sunucu parolası kaydedin](security.md).
 2. Sonraki başlatmalarda `--generate-token` bayrağını atlayın; alternatif olarak her başlatmada `CODENOMAD_SERVER_PASSWORD` sağlayın.
-3. Kurulu ikili dosyanın seçeneklerini incelemek için `codenomad-rs --help` kullanın.
+3. Seçenekleri görmek için aynı dosya yoluyla `--help` kullanın.
 
 `codenomad-rs` ön planda çalışır. Terminalin kapatılması veya Ctrl+C gönderilmesi bu arka ucu ve Uzaktan Kontrol bağlantısını durdurur. Gözetimsiz kullanılabilirlik için aynı komutu işletim sistemi işlem/hizmet yöneticiniz altında açık yapılandırma, çalışma dizini, ortam ve yeniden başlatma politikasıyla çalıştırın. Hizmet günlüklerine veya ortak birim dosyasına sır koymayın.
 
@@ -78,7 +78,7 @@ Bayraklar karşılık gelen ortam değişkenlerini geçersiz kılar. Değer alan
 | `--ui-dev-server <url>` | `CLI_UI_DEV_SERVER` | Ayarlanmadı; arayüzü yerel HTTP dinleyicisi üzerinden proxy'ler. Geliştirme için `--https=false --http=true` kullanın; HTTPS dinleyicisi geliştirici arayüzünü proxy'lemez. |
 | `--ui-no-update`, `--ui-auto-update <enabled>`, `--ui-manifest-url <url>` | `CLI_UI_NO_UPDATE`, `CLI_UI_AUTO_UPDATE`, `CLI_UI_MANIFEST_URL` | CLI uyumluluğu için kabul edilir; `codenomad-rs` yerleşik veya `--ui-dir` ile belirtilen arayüzü doğrudan sunar. |
 
-`--launch` (`CLI_LAUNCH`), `codenomad-rs` tarafından desteklenmez ve verildiğinde hata ile çıkış yapar. Bağımsız sunucuyu güncellemek için `--upgrade [stable|preview|alpha]` (veya `codenomad-rs upgrade [stable|preview|alpha] [--check]`) kullanın. Sunucu çalışırken `--check` kullanılabilir. Güncellemeyi uygulamadan önce sunucuyu durdurun, ardından yeniden başlatın. Her iki mod da derleme sırasında gömülen açık güncelleme anahtarını (`TAURI_UPDATER_PUBKEY`) gerektirir; bu anahtarı içermeyen kaynak derlemesi veya imzasız Preview derlemesi denetimden önce çıkar. Kararlı sürümlerde ayrı bildirim imzası `latest-rune.json.sig` zorunludur; ön sürümlerde mevcutsa doğrulanır. Her kanalda arşiv imzası kurulumdan önce doğrulanır.
+`--launch` (`CLI_LAUNCH`), `codenomad-rs` tarafından desteklenmez ve verildiğinde hata ile çıkış yapar. Taşınabilir arşivden çıkarılan sunucuyu güncellemek için `--upgrade [stable|preview|alpha]` (veya `codenomad-rs upgrade [stable|preview|alpha] [--check]`) kullanın. Güncelleme, yürütülebilir dosyayı ve aynı dizindeki `public/` ile `plugins/` dizinlerini değiştirir. Sunucu çalışırken `--check` kullanılabilir. Güncellemeyi uygulamadan önce sunucuyu durdurun, ardından yeniden başlatın. Her iki mod da derleme sırasında gömülen açık güncelleme anahtarını (`TAURI_UPDATER_PUBKEY`) gerektirir; bu anahtarı içermeyen kaynak derlemesi veya imzasız Preview derlemesi denetimden önce çıkar. Kararlı sürümlerde ayrı bildirim imzası `latest-rune.json.sig` zorunludur; ön sürümlerde mevcutsa doğrulanır. Her kanalda arşiv imzası kurulumdan önce doğrulanır.
 
 ### Ek dağıtım ortamı {#deployment-environment}
 
@@ -116,8 +116,8 @@ Yeniden bağlanma, yanıtı kaybolan bir gönderme, silme, yanıtlama veya başk
 
 ## Bakım ve güncellemeler {#maintenance}
 
-CodeNomad verilerini yalıtmak için `--config` ile ayrı bir dizin kullanın. Aynı dizindeki farklı adlı YAML dosyaları `state.yaml`, `instances/`, `auth.json` ve `remote-control-devices.json` öğelerini paylaşır. OpenCode depolama alanı ortak kalır. **Ayarlar → Bilgi → Güncellemeler → Güncelleme akışı**, arka ucun veri kimliğini veya yüklü ikili dosyayı değil, sunulan sürümleri kontrol eder.
+CodeNomad verilerini yalıtmak için `--config` ile ayrı bir dizin kullanın. Aynı dizindeki farklı adlı YAML dosyaları `state.yaml`, `instances/`, `auth.json` ve `remote-control-devices.json` öğelerini paylaşır. OpenCode depolama alanı ortak kalır. **Ayarlar → Bilgi → Güncellemeler → Güncelleme akışı**, uygulamada sunulan güncellemeleri belirler. Bağımsız `upgrade` komutu önce kanal bağımsız değişkenini, sonra geçerli bir `CODENOMAD_UPDATE_FEED` değerini, son olarak yüklü sürümün etiketini kullanır.
 
-Bağımsız sunucuyu elle güncellemek için çalışan işlemi durdurun. `codenomad-rs` ikili dosyasını ve `public/` ile `plugins/` dizinlerini aynı sürümdekilerle birlikte değiştirin veya üçünü de aynı kaynak revizyonundan yeniden oluşturun. İstediğiniz yapılandırma ve bayraklarla yeniden başlatın. Bu güncelleme paylaşılan OpenCode hizmetini yeniden başlatmaz veya güncellemez.
+Taşınabilir sunucuyu elle güncellemek için çalışan işlemi durdurun. `codenomad-rs` ikili dosyasını ve `public/` ile `plugins/` dizinlerini aynı sürümdekilerle birlikte değiştirin veya üçünü de aynı kaynak revizyonundan yeniden oluşturun. Sunucuyu istediğiniz yapılandırma ve bayraklarla yeniden başlatın. Paylaşılan OpenCode hizmeti mevcut sürümüyle çalışmaya devam eder. [İmzalı kullanıcı hizmeti kurulumu](../../../packages/server-rs/install/README.md) için sürümleri yan yana kuran hizmet güncelleme yordamını kullanın. Etkin sürümü ve geri alma hedefini olduğu gibi bırakın: bu dizinlerde yerinde güncelleme yapmayın veya dosyaları elle değiştirmeyin.
 
 Masaüstü ve Android bakımı için [Güncellemeler](updates.md) sayfasına, kaynaktan derleme komutları için [Kaynaktan derleyin](support.md#build-from-source) bölümüne ve sağlayıcı planı kullanımı için [Sağlayıcılar](providers.md) sayfasına bakın.
