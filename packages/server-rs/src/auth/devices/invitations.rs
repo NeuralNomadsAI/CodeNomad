@@ -32,10 +32,15 @@ pub(super) struct Attribution {
 }
 
 impl Invitation {
-    pub fn matches(&self, hashed: &str) -> bool {
+    pub fn matches_hash(&self, hashed: &str) -> bool {
         bool::from(self.code_hash.as_bytes().ct_eq(hashed.as_bytes()))
-            && self.use_count == 0
-            && self.expires_at > Utc::now()
+    }
+
+    pub fn unusable_reason(&self) -> Option<&'static str> {
+        if self.use_count != 0 {
+            return Some("invitation used");
+        }
+        (self.expires_at <= Utc::now()).then_some("expired")
     }
 
     pub fn consume(&mut self) -> Attribution {
@@ -154,7 +159,7 @@ mod tests {
         let url = reqwest::Url::parse(link["url"].as_str().unwrap()).unwrap();
         let code = url.fragment().unwrap();
         let mut d = devices.lock().unwrap();
-        assert!(d.prepare_exchange(code, "Direct".into(), Some(origin), true, false).unwrap().is_none());
+        assert!(d.prepare_exchange(code, "Direct".into(), Some(origin), true, false).unwrap().is_err());
         let prepare = |d: &mut Devices| d.prepare_exchange(code, "Phone".into(), None, true, false).unwrap().unwrap();
         let mut doc = Devices::read_disk(&d.file).unwrap().unwrap();
         let mut oldest = Uuid::nil();
@@ -177,7 +182,7 @@ mod tests {
         let pending = prepare(&mut d);
         let until = doc.invitations[0].expires_at;
         doc.invitations[0].expires_at = Utc::now() - chrono::Duration::seconds(1);
-        assert_eq!(register_device(&mut doc, pending).unwrap_err(), INVALID);
+        assert_eq!(register_device(&mut doc, pending).unwrap_err(), "expired");
         assert_eq!(doc.invitations[0].use_count, 0);
         doc.invitations[0].expires_at = until;
         let (public, evicted) = register_device(&mut doc, prepare(&mut d)).unwrap();
@@ -185,6 +190,7 @@ mod tests {
         assert_eq!(doc.devices.len(), MAX_DEVICES);
         assert_eq!(evicted, None);
         assert_eq!(doc.invitations[0].use_count, 1);
+        assert_eq!(register_device(&mut doc, prepare(&mut d)).unwrap_err(), "invitation used");
         drop(d);
         fs::remove_dir_all(dir).unwrap();
     }

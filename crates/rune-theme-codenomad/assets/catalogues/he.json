@@ -2061,6 +2061,7 @@
   "remoteBrowse.pairAgain": "{name}: יש להדביק קישור צימוד חדש.",
   "remoteBrowse.pairingExpired": "קישור הצימוד אינו תקין או שפג תוקפו.",
   "remoteBrowse.pairingLink": "קישור צימוד חדש",
+  "remoteBrowse.pairingLinkInvalid": "זה אינו קישור צימוד לשרת הזה.",
   "remoteBrowse.pairingRateLimited": "יותר מדי ניסיונות צימוד. נסו שוב מאוחר יותר.",
   "remoteBrowse.pairingUnavailable": "צימוד שליטה מרחוק בצד השרת אינו זמין.",
   "remoteBrowse.secretEntryForbidden": "יש להשתמש ב־HTTPS או בשליטה מרחוק להזנת פרטי התחברות.",

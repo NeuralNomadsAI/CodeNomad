@@ -69,6 +69,10 @@ await withCodenomadRs({
   })
   assert.equal(invalidLocation.status, 400, await invalidLocation.text())
 
+  // Cold linked-directory proxy admission must fit on the default debug runtime stack.
+  const linkedPage = await json(fetch(`${api}/session?${new URLSearchParams({ directory: linkedLocation.directory })}`))
+  assert.deepEqual(linkedPage.data, [])
+
   const initial = await list()
   assert.deepEqual(initial.worktrees.map(tree => tree.branch).sort(), ["agent", "main"])
   const source = initial.worktrees.find(tree => tree.branch === "agent")

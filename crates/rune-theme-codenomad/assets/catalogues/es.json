@@ -2061,6 +2061,7 @@
   "remoteBrowse.pairAgain": "{name}: pega un nuevo enlace de emparejamiento.",
   "remoteBrowse.pairingExpired": "Enlace de emparejamiento inválido o caducado.",
   "remoteBrowse.pairingLink": "Nuevo enlace de emparejamiento",
+  "remoteBrowse.pairingLinkInvalid": "No es un enlace de emparejamiento para este servidor.",
   "remoteBrowse.pairingRateLimited": "Demasiados intentos de emparejamiento. Inténtalo más tarde.",
   "remoteBrowse.pairingUnavailable": "Emparejamiento de Control remoto en el servidor no disponible.",
   "remoteBrowse.secretEntryForbidden": "Usa HTTPS o Control remoto para introducir credenciales.",
