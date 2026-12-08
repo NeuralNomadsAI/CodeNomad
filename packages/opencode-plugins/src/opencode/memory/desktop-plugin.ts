@@ -46,24 +46,33 @@ export function desktopPlugin(presenceDirectory: string | readonly string[]): Pl
     setup: ctx => followPresence(presenceDirectory, async () => {
       const hook = typeof ctx.session?.hook === "function" && typeof ctx.session.instructions?.entry?.put === "function"
         && typeof ctx.session.instructions?.entry?.remove === "function"
-        ? await ctx.session.hook("prompt", event => withMemoryContextBudget(async signal => {
-          const input = { sessionID: event.sessionID, key: "codenomad.memory" }
-          let removing = false
-          try {
-            const context = await requestMemoryContext(event.sessionID, signal)
-            signal.throwIfAborted()
-            if (!context.supported) return
-            if (context.value === null) { removing = true; await ctx.session.instructions.entry.remove(input, { signal }); return }
-            await ctx.session.instructions.entry.put({ ...input, value: context.value }, { signal })
-          } catch {
-            // Memory is advisory. Clear a possibly stale entry without blocking
-            // the native hook chain's independent permission/authority checks.
-            if (!removing && !signal.aborted) {
-              try { await ctx.session.instructions.entry.remove(input, { signal }) }
-              catch { /* Cleanup is advisory too, including synchronous API errors. */ }
+        ? await ctx.session.hook("prompt", async event => {
+          let publishing = false
+          const expired = await withMemoryContextBudget(async signal => {
+            const input = { sessionID: event.sessionID, key: "codenomad.memory" }
+            let removing = false
+            try {
+              const context = await requestMemoryContext(event.sessionID, signal)
+              signal.throwIfAborted()
+              if (!context.supported) return
+              publishing = true
+              if (context.value === null) { removing = true; await ctx.session.instructions.entry.remove(input, { signal }); return }
+              await ctx.session.instructions.entry.put({ ...input, value: context.value }, { signal })
+            } catch {
+              if (signal.aborted) return
+              if (publishing) console.warn("codenomad.memory: instruction publication failed")
+              // Clear a possibly stale entry within the same advisory budget.
+              if (!removing) {
+                publishing = true
+                try { await ctx.session.instructions.entry.remove(input, { signal }) }
+                catch { if (!signal.aborted) console.warn("codenomad.memory: instruction cleanup failed") }
+              }
             }
+          })
+          if (expired) {
+            console.warn(publishing ? "codenomad.memory: instruction publication timed out" : "codenomad.memory: context retrieval timed out")
           }
-        })) : undefined
+        }) : undefined
       // The tool follows the backend's `server.memoryEnabled` request in its lease.
       // The prompt hook stays registered with presence, so disabling memory still
       // removes stale instructions. A runtime without tool reloads cannot follow the

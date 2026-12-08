@@ -8,7 +8,7 @@ import os from "node:os"
 import path from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
 import { promisify } from "node:util"
-import { fixtureShuttingDown, onFixtureSignal, registerFixtureChild } from "../packages/rune-app/fixtures/fixture-host.mjs"
+import { captureFixtureOutput, fixtureShuttingDown, onFixtureSignal, registerFixtureChild } from "../packages/rune-app/fixtures/fixture-host.mjs"
 import { createAttestedFetch, createStreamRedactor, redactSecrets, resolveWorktreePackage, verifyLoopbackListenerOwner } from "./native-fixture-http.mjs"
 import { assertFixtureRegistry, assertNoSystemOpenCodeConfig, setFixtureLocations, setFixtureToolPath } from "./native-fixture-environment.mjs"
 import { fixtureOpenCodeFetch } from "./native-fixture-location.mjs"
@@ -76,6 +76,14 @@ export async function fixtureEnvironment(root, extra = {}) {
   return setFixtureSubprocessEnvironment(env, root)
 }
 
+export async function fixtureToolEnvironment(root) {
+  const env = await fixtureEnvironment(root)
+  setFixtureLocations(env, env.HOME)
+  setFixtureToolPath(env)
+  env.GIT_ALLOW_PROTOCOL = "file"
+  return env
+}
+
 /** Every key a fixture child receives from this process is allowlisted; the rest is the fixture's own. */
 export function assertFixtureEnvironment(env) {
   const leaked = Object.keys(env).filter(key => process.env[key] !== undefined && process.env[key] === env[key] && !INHERITED.test(key))
@@ -115,12 +123,12 @@ async function settledWithin(work, timeout) {
 }
 
 export async function withProductRuntime(cli, prepare, run, options = {}) {
-  const { projectConfig = false, registry, cleanup = false, resolveCli, profileWork } = options
+  const { projectConfig = false, registry, cleanup = false, resolveCli, profileWork, afterShutdown } = options
   if (!resolveCli) assert(cli && path.isAbsolute(cli), "Pass an absolute isolated CLI executable path")
   if (registry) assertFixtureRegistry(registry)
   assertNoSystemOpenCodeConfig()
   const parent = await fixtureParent({ projectConfig })
-  let root, preparation, removal, unblock
+  let root, preparation, runtime, removal, unblock
   const startup = new AbortController()
   const remove = () => root && (removal ??= rm(root, { recursive: true, force: true, maxRetries: 5 }))
   const discard = () => removal ??= (async () => {
@@ -147,7 +155,7 @@ export async function withProductRuntime(cli, prepare, run, options = {}) {
     await rm(abandoned, { recursive: true, force: true, maxRetries: 5 })
   })()
   const untrack = cleanup ? onFixtureSignal(async () => {
-    const finished = await settledWithin(Promise.allSettled([preparation, profileWork?.()]), 12_000)
+    const finished = await settledWithin(Promise.allSettled([preparation, afterShutdown && runtime, profileWork?.()]), 12_000)
     if (finished || !root) return remove()
     await discard()
     return unblock
@@ -160,7 +168,8 @@ export async function withProductRuntime(cli, prepare, run, options = {}) {
     const prepared = await preparation
     startup.signal.throwIfAborted()
     if (resolveCli) cli = resolveCli(root)
-    return await runProductRuntime(root, cli, run, options, prepared)
+    runtime = runProductRuntime(root, cli, run, options, prepared)
+    return await runtime
   } finally {
     try {
       if (cleanup) {
@@ -200,8 +209,9 @@ async function prepareProductRuntime(root, prepare, { projectConfig, registry, f
   return { password, env, configuration }
 }
 
-async function runProductRuntime(root, cli, run, { service = false, respond, cleanup, nativeRequestTimeout }, { password, env, configuration }) {
+async function runProductRuntime(root, cli, run, { service = false, respond, cleanup, afterShutdown, nativeRequestTimeout }, { password, env, configuration }) {
   const requests = []
+  const kinds = new WeakMap()
   let providerError
   const provider = createServer(async (req, res) => {
     try {
@@ -219,10 +229,18 @@ async function runProductRuntime(root, cli, run, { service = false, respond, cle
       }
       const request = JSON.parse(Buffer.concat(chunks, bytes).toString("utf8"))
       requests.push(request)
-      res.setHeader("Content-Type", "text/event-stream")
-      const scripted = await respond?.(request, res)
+      const kind = req.headers["x-codenomad-fixture-kind"]
+      if (kind) kinds.set(request, kind)
+      const scripted = await respond?.(request, kind, res) ?? { role: "assistant", content: "FIXTURE_ANSWER" }
       if (res.destroyed) return
-      const deltas = scripted?.[Symbol.asyncIterator] ? scripted : [scripted ?? { role: "assistant", content: "FIXTURE_ANSWER" }]
+      if (!request.stream) {
+        res.setHeader("Content-Type", "application/json")
+        res.end(JSON.stringify({ id: "fixture", object: "chat.completion", model: "fixture",
+          choices: [{ index: 0, message: scripted, finish_reason: "stop" }] }))
+        return
+      }
+      res.setHeader("Content-Type", "text/event-stream")
+      const deltas = scripted[Symbol.asyncIterator] ? scripted : [scripted]
       const write = (delta, finish_reason) => {
         res.write(`data: ${JSON.stringify({ id: "fixture", object: "chat.completion.chunk", model: "fixture",
           choices: [{ index: 0, delta, finish_reason }], usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 } })}\n\n`)
@@ -245,7 +263,7 @@ async function runProductRuntime(root, cli, run, { service = false, respond, cle
   const appendErr = chunk => { if (chunk) output = (output + chunk).slice(-65536) }
   const currentStdout = () => stdout + outRedactor.peek()
   const currentOutput = () => output + outRedactor.peek() + errRedactor.peek()
-  let child, stopped, attestedFetch, disposal
+  let child, stopped, attestedFetch, disposal, daemonOutput
   const dispose = () => disposal ??= (async () => {
     try {
       try { if (child) await stopFixtureChild(child, stopped) } finally { await attestedFetch?.close() }
@@ -262,12 +280,14 @@ async function runProductRuntime(root, cli, run, { service = false, respond, cle
     })
     assert(!cleanup || !fixtureShuttingDown(), "Fixture shutting down")
     env.OPENCODE_CONFIG_CONTENT = JSON.stringify({
-      ...configuration, model: "fixture/fixture", providers: { ...configuration?.providers, fixture: {
+      update: "disable", ...configuration, model: "fixture/fixture", enabled_providers: ["fixture"],
+      providers: { ...configuration?.providers, fixture: {
         package: "@opencode/ai/providers/openai-compatible", settings: { baseURL: `http://127.0.0.1:${provider.address().port}/v1`, apiKey: "fixture-only" },
         models: { fixture: {}, ...configuration?.providers?.fixture?.models },
       } },
     })
     child = spawnFixtureChild(cli, ["serve", ...(service ? ["--service"] : []), "--hostname", "127.0.0.1", "--port", "0", "--print-logs"], { cwd: root, fixtureRoot: root, env, windowsHide: true })
+    if (afterShutdown) daemonOutput = captureFixtureOutput(child, root, "fixture-daemon")
     stopped = new Promise(resolve => child.once("close", code => {
       appendOut(outRedactor.flush())
       appendErr(errRedactor.flush())
@@ -320,12 +340,20 @@ async function runProductRuntime(root, cli, run, { service = false, respond, cle
     const headers = Service.headers(endpoint)
     const client = OpenCode.make({ baseUrl: endpoint.url, headers, fetch: boundedFetch })
     assert.equal((await client.server.info()).pid, pid)
-    const result = await run({ client, root, requests, env, connection: { endpoint, pid, headers, client, fetch: boundedFetch, assertCurrent() {} } })
+    const result = await run({ client, root, requests, requestKind: request => kinds.get(request), env, daemonLog: currentOutput,
+      daemonOutputFiles: daemonOutput?.files ?? [],
+      connection: { endpoint, pid, headers, client, fetch: boundedFetch, assertCurrent() {} } })
     if (providerError) throw providerError
     return result
+  } catch (error) {
+    throw providerError ?? error
   } finally {
     try {
       await dispose()
+      if (daemonOutput) {
+        await daemonOutput.done
+        await afterShutdown({ root })
+      }
     } finally {
       untrack?.()
       if (!cleanup) {

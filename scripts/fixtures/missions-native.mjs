@@ -25,7 +25,8 @@ export async function activePlugin(client, location, id, signal) {
 
 export function withMissions({ prepare, respond, ...options } = {}, run) {
   return withCodenomadRs({
-    cli: process.argv[2], plugins: "missions", missions: true, prepare, respond, ...options,
+    cli: process.argv[2], plugins: "missions", missions: true, prepare, ...options,
+    respond: respond && ((request, _kind, response) => respond(request, response)),
     // Managed delegation makes two bridge calls, each with a 30 s probe and 95 s dispatch.
     nativeRequestTimeout: (method, pathname) =>
       method === "POST" && mutationRPCs.has(pathname) ? 300_000 : undefined,

@@ -734,9 +734,11 @@ async function sendMemoryBridge(sessionID: string, mode: "memory-input" | "memor
   signal?.throwIfAborted()
   const active = await registrations({}, signal)
   signal?.throwIfAborted()
-  const targets: DiscoveredBridgeRegistration[] = []
+  // The context route checks ownership itself; a sole backend needs no separate probe.
+  const singleContext = mode === "memory-context" && active.length === 1
+  const targets: DiscoveredBridgeRegistration[] = singleContext ? active : []
   let unowned = 0
-  for (let index = 0; index < active.length && targets.length < 2; index += PROBE_CONCURRENCY) {
+  for (let index = 0; !singleContext && index < active.length && targets.length < 2; index += PROBE_CONCURRENCY) {
     signal?.throwIfAborted()
     const batch = await Promise.all(active.slice(index, index + PROBE_CONCURRENCY).map(async registration => {
       try {

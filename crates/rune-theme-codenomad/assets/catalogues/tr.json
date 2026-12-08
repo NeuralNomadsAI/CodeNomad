@@ -2071,6 +2071,7 @@
   "remoteControl.devices.revoke": "İptal et",
   "remoteControl.devices.title": "Eşleştirilmiş cihazlar",
   "remoteControl.devices.tunnel": "Uzaktan Kontrol",
+  "remoteControl.devices.viaInvitation": "{name} davetiyle",
   "remoteControl.direct.newLink": "HTTPS eşleştirme bağlantısı oluştur",
   "remoteControl.direct.origin": "HTTPS adresi",
   "remoteControl.direct.title": "Doğrudan HTTPS eşleştirme",

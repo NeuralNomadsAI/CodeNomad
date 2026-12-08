@@ -437,9 +437,9 @@ guessed paths.
 - `scripts/test-plugin-runtime-native.mjs <absolute-cli>` runs an isolated native daemon and
   verifies the reported local source against the generated shim or referenced bundle and the
   session-pruning payload descriptor against the exported plugin ID.
-- `node --import tsx scripts/test-plugin-git-version-native.mjs <absolute-cli>` qualifies
-  the native read-only resolver, installed Git manifest version, commit correlation and
-  native check/update behavior in an isolated cache.
+- `npm run test:native:plugin-packages -- <absolute-cli>` qualifies the native Git
+  resolver, manifest version, commit correlation, and registry/Git check and update
+  through the [isolated Rust server fixture](NATIVE_FIXTURES.md#plugins-integrations-and-settings).
 - Managed provenance, descriptors, retained storage, Windows/WSL paths and link/integrity refusal:
   `desktop-plugin-managed.test.ts`; absent-runtime rules and scoped recovery: `plugin-controls.test.ts`.
 - `CODENOMAD_TEST_WSL_PLUGIN_CONTROLS=Ubuntu` enables the real Linux-filesystem/UNC
@@ -474,16 +474,16 @@ guessed paths.
   `plugin-sources.test.ts`
 - confirmed-document revisions, full-options and connection replacement refusals, ordinary native removal
   without catalog/status/binding/census IO, and durable removal versus runtime state: `plugin-sources.test.ts`.
-  `node --import tsx scripts/test-plugin-removal-native.mjs <absolute-cli>` qualifies the real authenticated
-  HTTP route with an active native binding, unchanged Q8 and application/user files, and debug/trace scans
-  inside a private runtime. The source and package-cache qualification also runs `test-plugin-sources-native.mjs`.
+  `npm run test:native:plugin-removal -- <absolute-cli>` qualifies the authenticated
+  Rust route with an active native binding, preserved metadata and application/user files,
+  and call/log scans inside a private runtime.
 - native WSL path operations and permission retention, including source
   add/remove: `plugin-control-document-wsl.test.ts` (set
   `CODENOMAD_TEST_WSL_PLUGIN_CONTROLS` to a distro for the native fixture)
-- real daemon loading: `node --import tsx scripts/test-plugin-sources-native.mjs
-  <absolute-cli>` adds a registry spec (active, version), an unknown package
+- Real daemon loading: `npm run test:native:plugin-packages -- <absolute-cli>`
+  adds a registry spec (active, version), an unknown package
   (failed with `ref`), refuses a duplicate and a stale removal, and removes the
-  source (unloaded, cache kept). `withProductRuntime(..., { registry })` points
+  source (unloaded, cache kept). `withCodenomadRs({ registry, ... })` points
   the isolated daemon's installs at the loopback fake npm registry of
   `scripts/fixtures/fake-npm-registry.mjs` through `npm_config_registry`; it
   answers 404 for unknown names, so package fixtures never reach the public

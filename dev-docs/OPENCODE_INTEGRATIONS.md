@@ -32,11 +32,10 @@ The three families are `native` (an authenticated loopback host inside the appli
 
 ### Vendored specification
 
-`packages/server/src/opencode/integrations/vendor/` holds `marker`, `catalog`, `rpc` and `host` `.schema.json` of
-the pinned revision, and `VENDORED.json` records the repository, the revision and the Git blob ID of every
-vendored file, including the reference Python discovery client used by the fixtures. The parity test checks each
-file against its blob ID. To move the pin, copy the files of the new revision unchanged, update `revision` and the
-blob IDs (`git rev-parse <revision>:<source>`), adapt `contract.ts` and extend the corpus with every new rule.
+`scripts/fixtures/fake-integration/vendor/` holds the marker and RPC schemas and the reference
+Python discovery client used by the native fixture. `VENDORED.json` records the repository, revision and Git
+blob IDs. To move the pin, copy the files unchanged, update the revision and blob IDs
+(`git rev-parse <revision>:<source>`), and align the Rust contract and its test cases.
 
 ### OpenCode RPC definitions
 
@@ -336,7 +335,7 @@ package updates use ordinary native mutations without confirmation. UI strings l
 
 - `scripts/fixtures/fake-npm-registry.mjs`: `startFakeNpmRegistry()` serves the tarballs passed to
   `publish(name, version, tarball)` (scoped names included, the last version as `latest`) and answers 404 for
-  every other name. Its `url` is the `registry` option of `withProductRuntime`.
+  every other name. Its `url` is the `registry` option of `withCodenomadRs`.
 - `scripts/fixtures/fake-integration/core.mjs`: the native contract of a fake integration, dependency-free because
   it is copied into the package. `createOfferRegistry({ now, hello, newOfferID })` implements the offer rules of
   the handshake (hello checked against `host.schema.json`, 15 s lease renewed by the same announcement, replacement
@@ -352,18 +351,18 @@ package updates use ordinary native mutations without confirmation. UI strings l
   its port in the application version, `helloOverride` rewrites its hello); `findSentinels`/`assertNoSentinels`
   scan any value for them.
 - `scripts/fixtures/fake-integration/python-host.py` runs the vendored reference client (`Service.discover`, then
-  `advertise_all` or `withdraw_all`) under an audit hook. It reports every written path, every opened or listed path
-  outside the Python installation and the script folder, every name resolution and connection, and any child
-  process, raw socket, `ctypes`, `shutil` or Windows registry use, which escapes the hook and fails the check.
+  `advertise_all` or `withdraw_all`) under an audit hook. After standard-library imports, the hook admits local
+  paths in the private fixture root and reads of the exact vendored module and its import cache file. It rejects
+  links and junctions before resolving those paths, limits name resolution to loopback and connections to the attested
+  daemon, and blocks subprocess, alternate socket, `ctypes`, `shutil` and Windows registry operations.
   Metadata reads (`os.stat`, `os.path.exists`) raise no audit event; the fixture environment keeps the home, profile
   and XDG folders they resolve inside the fixture.
-- `writeFixtureServiceRegistration(env, registration)` (`scripts/native-product-fixture.mjs`) writes the fixture
-  daemon's `service.json` under the fixture's `XDG_STATE_HOME`; `withProductRuntime` passes its `env` to `run`.
+- The Rust fixture's `registerService()` writes the private daemon's attested `service.json`
+  under the fixture's `XDG_STATE_HOME`.
 
 Commands:
 
 - `node --import tsx --test packages/server/src/opencode/integrations/contract.test.ts`
-- `node --import tsx --test scripts/fixtures/fake-integration/fake-integration.test.mjs`
 - `node --import tsx --test packages/server/src/opencode/integrations/catalog.test.ts` (local release server:
   selection, 30 s cache, conditional list, refusals keeping the previous catalog, persistence, re-uploaded asset,
   later pages, rate-limit wait, timeout),
@@ -382,22 +381,19 @@ Commands:
   catalog and URL attacks; installation through the real route, `PluginSources` and configuration documents on disk
   (every refusal code without writing, `stale` catalogs, the queue's duplicate in either scope, reinstall over retained
   rules, strict inputs, ownership and connection before and after the write, and captured logs free of paths and specs).
-- `node --import tsx scripts/test-integrations-recognition-native.mjs <absolute-cli>`: the fake integration loaded
-  (`ok`), its marker-mismatch variant (`non-conforming`), a third disabled by its exact rule (`inactive`, recognised)
-  and an absent entry, against a real daemon; only loaded integrations are called, under catalog RPC IDs; a
-  Project add of a native integration and a second spec of a loaded one are refused without writing.
-- `node --import tsx --test packages/server/src/server/routes/integration-attachments.test.ts
-  packages/server/src/opencode/plugin-sources.test.ts`: real route/service checks for strict inputs, ownership and
-  connection changes, missing/moved sessions, full output validation, path refusal, sanitized failures, bounded
-  calls and exact Q8 metadata preservation/removal. Source removal tests cover D25 independently of attachment authority.
-  Binding qualification covers full closed output validation before projection, authoritative none versus unknown,
-  strict query parsing, two sessions/Locations, moved sessions, exact native identity, cancellation and late replies.
-  Installation qualification covers the strict empty body, catalog-derived fixed `installHost({ target: "default" })`,
-  full output validation with outcome-only projection, sessionless calls and unconditional WSL refusal before catalog
-  persistence or installer calls, including a mirrored compatible offer.
-- `node --import tsx --test packages/server/src/server/__tests__/integration-request-logging.test.ts`: actual
-  Fastify completion hooks and Pino capture at debug/trace, rejected/malformed paths, query/body values and keys,
-  native error data, concurrent requests and error recovery, with positive ordinary-route diagnostics checks.
+- `npm run test:native:integrations-recognition -- <absolute-cli>`: mixed loaded, mismatched,
+  disabled, ID-less failed and absent inventory, catalog RPC allowlist, and installation
+  admission through Rust. The fixture validates package markers and raw RPC outputs against the
+  full vendored schemas. The Python client discovers the private registration, advertises
+  and withdraws a host; the test checks native attach/detach, filesystem and connection
+  destinations, and secret redaction in outputs and logs.
+- `cargo +1.99.1 test --locked --manifest-path packages/server-rs/Cargo.toml integrations::tests`:
+  Rust route checks for catalog install, strict attachment and binding inputs, ownership and connection changes,
+  output validation before projection, and WSL refusal before catalog reads or installer calls.
+- `npm run test:native:plugin-removal -- <absolute-cli>`: source removal with a live binding,
+  exact revision checks, preserved session metadata and files, and response and shutdown-log secret scans.
+- `node --test scripts/fixtures/fake-integration/fake-integration.test.mjs`: the fake offer registry's
+  lease expiry, binding rules, hello validation, and offer caps under concurrent advertisements.
 - `packages/ui/tests/browser/integration-plugin-row.test.ts` (fixture `fixtures/integration-plugin-row.tsx`, HTTP
   model `integration-plugin-row-model.ts`) renders the real right panel: one row per integration with its name,
   version, primary accent switches and tooltip kind; the state line across `hosts_changed`/`status_changed`,
@@ -409,18 +405,16 @@ Commands:
   and Hebrew labels; and the catalog window's install by ID and consent revocation.
   `packages/ui/src/lib/integration-row-state.test.ts` covers the link, connection, state line priorities and offer
   choice derivations.
-- `node --import tsx scripts/test-integrations-host-install-native.mjs <absolute-cli> [integration-checkout]`:
-  actual Fastify installation route and a supported OpenCode runtime's RPCs using the real built integration kit. Environment and
-  kernel WSL detections run with and without authenticated validated offers; selected/backend WSL refuses before
-  catalog or native RPC reads. Mirrored-offer kit refusals preserve every protected fixture file, including the
-  preloaded catalog. A Linux positive control invokes exactly one installer callback and private sentinel write.
-  HTTP, native events, raw SSE and debug/trace logs are sentinel-scanned; every child has a private fixture environment.
-- `node --import tsx scripts/test-integration-fixtures-native.mjs <absolute-cli>`: installs the fake package and
-  its marker-mismatch variant through the fake registry, checks every output against `contract.ts`, runs the
-  Python client against the fixture's own registration (advertise, attach, detach, withdraw), checks that its
-  audited accesses stay inside the fixture and reach only the fixture daemon and that it prints neither the host
-  token nor the daemon password, then checks the daemon log for the sentinels. In CI it requires Python 3; a
-  local run without Python 3 skips that part and says so.
+- `npm run test:native:integrations-host-install -- <absolute-cli> <absolute-integration-checkout>`:
+  Rust installation route against the built integration kit. Kit environment and kernel WSL probes
+  run with and without an authenticated host offer. Fixture backends use a generic Linux kernel
+  string, with a Microsoft kernel string for the kernel guard case. The selected WSL executable,
+  environment, and kernel guards each refuse before catalog reads or native RPCs. The ordinary
+  backend exercises live-offer refusal and the successful kit control, whose callback only writes
+  a private sentinel. File-preservation checks include the persisted catalog.
+  The local HTTP response headers and bodies, raw native RPC outputs, SDK events, raw SSE,
+  and captured backend and daemon logs are scanned for sentinel secrets. See
+  [native fixture setup](NATIVE_FIXTURES.md#plugins-integrations-and-settings).
 
 ## Agent conventions
 
