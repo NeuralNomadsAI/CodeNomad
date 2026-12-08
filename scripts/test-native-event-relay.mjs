@@ -14,7 +14,7 @@ let entered = false
 let upstreamSubscriptions = 0
 await withCodenomadRs({
   cli: process.argv[2],
-  async onNativeRequest(method, url) {
+  async onNativeRequest({ method }, _res, url) {
     if (method === "GET" && url.pathname === "/api/event") upstreamSubscriptions++
     if (holding && method === "GET" && url.pathname === "/api/worktree") {
       entered = true
