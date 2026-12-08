@@ -154,6 +154,30 @@ async fn refresh(app: &App, endpoint: &Arc<Endpoint>, row: &Value, live: impl Fn
     let _ = refresh_before_send(app, endpoint, row, || live() && workspace_current(app, &w) && place.current()).await;
 }
 
+fn same_directory(a: &str, b: &str) -> bool {
+    if a == b {
+        return true;
+    }
+    #[cfg(windows)]
+    {
+        let mut left = std::path::Path::new(a).components();
+        let mut right = std::path::Path::new(b).components();
+        loop {
+            match (left.next(), right.next()) {
+                (None, None) => return true,
+                (Some(l), Some(r))
+                    if l.as_os_str().to_string_lossy().to_lowercase()
+                        == r.as_os_str().to_string_lossy().to_lowercase() => {}
+                _ => return false,
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
+}
+
 fn records(app: &App, dir: Option<&str>, id: Option<&str>) -> Vec<(String, Value)> {
     app.settings
         .private_state_owner(OWNER)
@@ -162,7 +186,8 @@ fn records(app: &App, dir: Option<&str>, id: Option<&str>) -> Vec<(String, Value
         .flatten()
         .filter(|(digest, raw)| {
             let t = &raw["target"];
-            let matches = id.is_none_or(|id| t["id"] == id) && dir.is_none_or(|dir| t["directory"] == dir);
+            let matches = id.is_none_or(|id| t["id"] == id)
+                && dir.is_none_or(|dir| t["directory"].as_str().is_some_and(|stored| same_directory(stored, dir)));
             matches
                 && t["distro"].is_null()
                 && t["id"].as_str().is_some_and(ordinary)
@@ -249,6 +274,52 @@ impl RefreshQueue {
     }
 }
 
+#[cfg(test)]
+pub(super) async fn process_for_test(
+    app: &Shared,
+    endpoint: &Arc<Endpoint>,
+    stream: &tokio_util::sync::CancellationToken,
+    event: &Value,
+) {
+    process(app, endpoint, stream, event).await;
+}
+
+async fn open_workspace_roots(app: &App) -> Vec<PathBuf> {
+    let workspaces = app.inner.lock().unwrap().workspaces.clone();
+    let mut roots = Vec::with_capacity(workspaces.len());
+    for w in workspaces {
+        roots.push(w.path.clone());
+        if let Ok(hit) = crate::automation::diagnostics::suppress(worktrees::linked::http_read(
+            app,
+            &w,
+            worktrees::linked::ReadMode::Validated,
+        ))
+        .await
+            && let Some(catalogue) = hit.snapshot.catalogue()
+        {
+            for tree in &catalogue.trees {
+                if !roots.iter().any(|existing| existing == &tree.path) {
+                    roots.push(tree.path.clone());
+                }
+            }
+        }
+    }
+    roots
+}
+
+fn under_any_root(roots: &[PathBuf], directory: &str) -> bool {
+    let path = std::path::Path::new(directory);
+    if roots.iter().any(|root| files::paths::under(root, path)) {
+        return true;
+    }
+    if files::paths::local_absolute(directory)
+        && let Ok(canonical) = dunce::canonicalize(path)
+    {
+        return roots.iter().any(|root| files::paths::under(root, &canonical));
+    }
+    false
+}
+
 async fn process(app: &Shared, endpoint: &Arc<Endpoint>, stream: &tokio_util::sync::CancellationToken, event: &Value) {
     let kind = event["type"].as_str().unwrap_or_default();
     let created = &event["created"];
@@ -260,11 +331,28 @@ async fn process(app: &Shared, endpoint: &Arc<Endpoint>, stream: &tokio_util::sy
         return;
     }
     if matches!(kind, "server.connected" | "config.updated") {
-        for (_, row) in records(&app, dir, None) {
+        if app.inner.lock().unwrap().workspaces.is_empty() {
+            return;
+        }
+        let rows = records(&app, dir, None);
+        if rows.is_empty() {
+            return;
+        }
+        let roots = open_workspace_roots(&app).await;
+        if roots.is_empty() {
+            return;
+        }
+        let mut owned_dirs: HashMap<String, bool> = HashMap::new();
+        for (_, row) in rows {
             if !live() {
                 return;
             }
             let t = &row["target"];
+            let Some(target_dir) = t["directory"].as_str() else { continue };
+            let owned = *owned_dirs.entry(target_dir.to_owned()).or_insert_with(|| under_any_root(&roots, target_dir));
+            if !owned {
+                continue;
+            }
             let session = opencode::session_record_at(&app, &endpoint, t["id"].as_str().unwrap()).await;
             if let Ok(session) = session
                 && session["time"]["created"] == t["created"]
