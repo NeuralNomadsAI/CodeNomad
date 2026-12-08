@@ -1,6 +1,6 @@
 # Remote Control
 
-Remote Control reaches CodeNomad without an inbound port. The OpenTunnel relay forwards TLS traffic to the backend's OpenTunnel client; it terminates TLS there and passes HTTP to a dedicated loopback ingress. Direct HTTPS uses the backend's own TLS listener and its own paired devices.
+Remote Control reaches CodeNomad without an inbound port. The OpenTunnel relay forwards encrypted traffic to the backend's OpenTunnel client, which terminates TLS and passes HTTP to a dedicated loopback ingress. TLS protects the application contents; hostnames, connection timing and traffic sizes remain visible to the relay. Direct HTTPS uses the backend's own TLS listener and its own paired devices.
 
 ## Transport
 
