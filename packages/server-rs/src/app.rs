@@ -37,7 +37,7 @@ pub struct App {
     pub releases: crate::meta::releases::Monitor,
     pub native: Native,
     pub binary: PathBuf,
-    pub inner: Lock<Inventory>,
+    pub inner: Arc<Lock<Inventory>>,
     pub events: Arc<events::Hub>,
     pub extension_jobs: Arc<Semaphore>,
     pub devices: Option<Arc<Lock<auth::devices::Devices>>>,

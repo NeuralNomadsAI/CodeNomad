@@ -226,3 +226,125 @@ fn prompt_relay_with_http_read_fits_within_one_mib_current_thread_stack() {
         .expect("spawn 1 MiB thread");
     handle.join().expect("prompt relay must not overflow a 1 MiB stack");
 }
+
+#[test]
+fn cold_linked_directory_router_admission_fits_within_one_mib_current_thread_stack() {
+    let handle = std::thread::Builder::new()
+        .name("cold-router-1mib-stack".into())
+        .stack_size(1024 * 1024)
+        .spawn(|| {
+            let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+            rt.block_on(async {
+                let dir = TempDir(crate::shared::test_dir("cold-router-1mib-stack"));
+                let root = dir.0.join("project");
+                let linked = dir.0.join("review");
+                std::fs::create_dir(&root).unwrap();
+                git_run(&root, &["init", "--quiet"]).await;
+                git_run(
+                    &root,
+                    &[
+                        "-c",
+                        "user.name=Fixture",
+                        "-c",
+                        "user.email=fixture@invalid",
+                        "commit",
+                        "--quiet",
+                        "--allow-empty",
+                        "-m",
+                        "init",
+                    ],
+                )
+                .await;
+                git_run(&root, &["worktree", "add", "--quiet", "--detach", linked.to_str().unwrap()]).await;
+                let root = dunce::canonicalize(&root).unwrap();
+                let linked = dunce::canonicalize(&linked).unwrap();
+
+                let mock =
+                    Arc::new(MockState { root: root.clone(), linked: linked.clone(), prompts: AtomicUsize::new(0) });
+                let native_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+                let native = Native::test_connection(native_listener.local_addr().unwrap());
+                let native_server = tokio::spawn({
+                    let mock = Arc::clone(&mock);
+                    async move {
+                        axum::serve(native_listener, Router::new().fallback(any(fake_opencode)).with_state(mock))
+                            .await
+                            .unwrap()
+                    }
+                });
+
+                let auth = crate::auth::Auth::new(crate::auth::Settings {
+                    username: "fixture".into(),
+                    password: None,
+                    file: None,
+                    cookie: "fixture".into(),
+                    token: false,
+                    managed_local: false,
+                    skip: true,
+                    idle: Duration::from_secs(60),
+                    absolute: Duration::from_secs(60),
+                })
+                .unwrap();
+                let (tx, _rx) = tokio::sync::mpsc::channel(1);
+                let settings = crate::settings::Settings::new(crate::settings::document::Location::resolve(
+                    dir.0.join("config.yaml").to_str().unwrap(),
+                ));
+                let proxy_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+                let proxy_addr = proxy_listener.local_addr().unwrap();
+                let app = Arc::new(App::new(
+                    auth,
+                    proxy_addr.port(),
+                    dir.0.clone(),
+                    dir.0.clone(),
+                    false,
+                    settings,
+                    Value::Null,
+                    native,
+                    PathBuf::new(),
+                    None,
+                    crate::files::watch::Watches::new(tx),
+                ));
+                let id = Uuid::new_v4();
+                let ws = Workspace {
+                    id,
+                    request_id: None,
+                    path: root.clone(),
+                    name: None,
+                    status: "running",
+                    proxy_path: format!("/workspaces/{id}/instance"),
+                    binary_id: PathBuf::new(),
+                    binary_label: String::new(),
+                    created_at: String::new(),
+                    updated_at: String::new(),
+                    location: json!({"directory": root}),
+                    temporary: None,
+                };
+                app.inner.lock().unwrap().workspaces.push(ws);
+
+                let local = crate::opencode::routes()
+                    .layer(axum::middleware::from_fn_with_state(app.clone(), crate::auth::admit))
+                    .layer(axum::middleware::from_fn_with_state(app.clone(), crate::previews::admit_local))
+                    .layer(axum::middleware::from_fn(crate::shared::panic_guard::catch))
+                    .with_state(app.clone());
+                let proxy_server = tokio::spawn(async move {
+                    axum::serve(proxy_listener, local).await.unwrap();
+                });
+
+                let query = url::form_urlencoded::Serializer::new(String::new())
+                    .append_pair("directory", linked.to_str().unwrap())
+                    .finish();
+                let response = reqwest::Client::new()
+                    .get(format!("http://{proxy_addr}/workspaces/{id}/instance/api/session?{query}"))
+                    .send()
+                    .await
+                    .expect("cold linked-directory router request must succeed");
+                assert_eq!(response.status(), reqwest::StatusCode::OK);
+                let body: Value = response.json().await.unwrap();
+                assert_eq!(body["data"], json!([]));
+
+                proxy_server.abort();
+                native_server.abort();
+            });
+        })
+        .expect("spawn 1 MiB thread");
+    handle.join().expect("cold router admission must not overflow a 1 MiB stack");
+}

@@ -1,4 +1,4 @@
-use super::super::{Catalogue, CatalogueRead, SCAN_TIMEOUT, catalogue_in_at_timed, timing::ScanPhases};
+use super::super::{Catalogue, CatalogueRead, SCAN_TIMEOUT, ScanContext, catalogue_in_at_timed, timing::ScanPhases};
 use super::{MAX_AGE, MAX_ENTRIES, SseEntry, SseFlight, SseRead};
 use crate::{Shared, Workspace};
 use futures_util::future::FutureExt;
@@ -9,6 +9,8 @@ use std::{
 use uuid::Uuid;
 
 const EVENT_FRESH: Duration = Duration::from_secs(4);
+const RESTART_LIMIT: usize = 3;
+const MAX_WAIT_TURNS: usize = RESTART_LIMIT * 2 + 2;
 
 #[cfg(test)]
 pub async fn event_catalogue(app: &Shared, w: &Workspace) -> Option<Arc<Catalogue>> {
@@ -37,6 +39,8 @@ async fn sse_catalogue(
     endpoint: &Arc<crate::opencode::Endpoint>,
     for_event: bool,
 ) -> Option<Arc<Catalogue>> {
+    let mut restarts = 0usize;
+    let mut wait_turns = 0usize;
     loop {
         enum Step {
             Hit(Option<Arc<Catalogue>>),
@@ -132,11 +136,12 @@ async fn sse_catalogue(
                     let run_attempt = |source: &'static str, budget: Duration| {
                         let (app, w, endpoint) = (&app, &w, &endpoint);
                         async move {
+                            let ctx = ScanContext::from_app(app, w.id);
                             let mut phases = ScanPhases::new(source, CatalogueRead::Listed.label(), w.id);
                             let res = crate::git::with_timing(
                                 phases.git.clone(),
                                 crate::automation::diagnostics::suppress(catalogue_in_at_timed(
-                                    app,
+                                    &ctx,
                                     w,
                                     CatalogueRead::Listed,
                                     false,
@@ -218,7 +223,7 @@ async fn sse_catalogue(
                             entry.at = failed_at;
                         }
                     }
-                    let _ = done.send(result);
+                    let _ = done.send(Some(result));
                 };
                 #[cfg(test)]
                 let task = crate::automation::diagnostics::with_test_capture(capture, task);
@@ -229,6 +234,10 @@ async fn sse_catalogue(
         match step {
             Step::Hit(val) => return val,
             Step::WaitPrevious(prev) => {
+                wait_turns += 1;
+                if wait_turns > MAX_WAIT_TURNS {
+                    return None;
+                }
                 tokio::select! {
                     biased;
                     _ = app.native.wait_retired(endpoint) => return None,
@@ -237,7 +246,11 @@ async fn sse_catalogue(
                 continue;
             }
             Step::Join(epoch, sse_gen, loading) => {
-                let result = loading.await;
+                let outcome = tokio::select! {
+                    biased;
+                    _ = app.native.wait_retired(endpoint) => return None,
+                    res = loading => res,
+                };
                 let workspaces = app.inner.lock().unwrap();
                 if !workspaces.workspaces.iter().any(|item| item.id == w.id) {
                     return None;
@@ -246,16 +259,23 @@ async fn sse_catalogue(
                 if !app.native.current(endpoint) {
                     return None;
                 }
-                if cache.sse_gen(w.id) != sse_gen {
-                    drop(cache);
-                    drop(workspaces);
-                    continue;
+                match outcome {
+                    Some(Some(cat)) if cache.sse_gen(w.id) == sse_gen && cache.valid(epoch, Some(&cat.project)) => {
+                        return Some(cat);
+                    }
+                    Some(None) if cache.sse_gen(w.id) == sse_gen && cache.valid(epoch, None) => {
+                        return None;
+                    }
+                    _ => {
+                        drop(cache);
+                        drop(workspaces);
+                        restarts += 1;
+                        if restarts > RESTART_LIMIT {
+                            return None;
+                        }
+                        continue;
+                    }
                 }
-                let result = result?;
-                if cache.valid(epoch, Some(&result.project)) {
-                    return Some(result);
-                }
-                return None;
             }
         }
     }

@@ -70,6 +70,7 @@ struct NativeInner {
     retired: tokio::sync::Notify,
 }
 
+#[derive(Clone)]
 pub struct Native {
     pub client: Client,
     inner: Arc<NativeInner>,

@@ -323,7 +323,7 @@ async fn capture_directory_in(
         let hit = super::inventory::http_read(app, workspace, mode).await?;
         let Some(catalogue) = hit.snapshot.catalogue() else { return Ok(None) };
         let (proof, root_live) = prove(catalogue).await.map_err(|_| native_error())?;
-        if proof.is_some() || (registered_first && !refresh_on_miss) {
+        if proof.is_some() {
             return Ok(proof);
         }
         if !hit.registered_only {

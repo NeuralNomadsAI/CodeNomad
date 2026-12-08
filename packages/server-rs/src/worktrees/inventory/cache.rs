@@ -119,7 +119,8 @@ pub(crate) struct CachedHttp {
 }
 
 type CachedError = (Status, Value, bool);
-type SseRead = SharedFuture<BoxFuture<'static, Option<Arc<Catalogue>>>>;
+type SseFlightResult = Option<Option<Arc<Catalogue>>>;
+type SseRead = SharedFuture<BoxFuture<'static, SseFlightResult>>;
 type HttpFlightSuccess = (HttpSnapshot, Option<Arc<crate::opencode::Endpoint>>, u64, bool);
 type HttpFlightError = (CachedError, Option<Arc<crate::opencode::Endpoint>>);
 type HttpFlightResult = Option<Result<HttpFlightSuccess, HttpFlightError>>;
@@ -205,6 +206,22 @@ pub(super) async fn after_native_list() {
     if let Ok(Some((entered, release))) = AFTER_NATIVE_LIST.try_with(|barrier| barrier.borrow_mut().take()) {
         entered.notify_one();
         release.notified().await;
+    }
+}
+
+#[cfg(test)]
+pub(super) fn take_after_native_list() -> Option<NativeListBarrier> {
+    AFTER_NATIVE_LIST.try_with(|barrier| barrier.borrow_mut().take()).ok().flatten()
+}
+
+#[cfg(test)]
+pub(super) async fn with_after_native_list<F: std::future::Future>(
+    barrier: Option<NativeListBarrier>,
+    f: F,
+) -> F::Output {
+    match barrier {
+        Some(barrier) => AFTER_NATIVE_LIST.scope(std::cell::RefCell::new(Some(barrier)), f).await,
+        None => f.await,
     }
 }
 
