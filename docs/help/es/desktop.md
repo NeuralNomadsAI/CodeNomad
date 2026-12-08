@@ -74,7 +74,7 @@ Para una configuración de servidor independiente, establece también `CLI_CONFI
 | Almacenamiento de vistas previas WebView integradas y SideCars asociado a ese perfil, sujeto a límites del sistema operativo | Configuración/preferencias de CodeNomad, claves de voz, SideCars y activación de extensiones cuando la configuración es compartida |
 | Almacenamiento de vistas previas nativas dentro de su ámbito de perfil/configuración | Archivos de proyectos abiertos; datos de servidores remotos |
 
-En macOS 14 y posteriores, las vistas previas WebKit integradas y los SideCars usan contenedores `WKWebsiteDataStore` por perfil gestionados por macOS fuera de las carpetas de perfil; las versiones anteriores de macOS sin almacenes identificados recurren al almacenamiento WebKit compartido. No uses nombres de perfiles como aislamiento de seguridad de cuentas. La versión instalada y **Canal de actualizaciones** nunca seleccionan otro perfil de datos. Las compilaciones de depuración sin empaquetar usan el perfil `dev` salvo selección explícita.
+En macOS 14 y posteriores, las vistas previas WebKit integradas y los SideCars usan contenedores `WKWebsiteDataStore` por perfil gestionados por macOS fuera de las carpetas de perfil. En versiones anteriores, las vistas previas web usan almacenamiento WebKit compartido y los SideCars usan almacenamiento no persistente. No uses nombres de perfil como aislamiento entre cuentas. La versión instalada y **Canal de actualizaciones** nunca seleccionan otro perfil de datos. Las compilaciones de depuración sin empaquetar usan el perfil `dev` salvo selección explícita.
 
 ## Eliminar un perfil guardado {#delete-profiles}
 
@@ -82,9 +82,9 @@ En macOS 14 y posteriores, las vistas previas WebKit integradas y los SideCars u
 2. Elige el botón de eliminar del perfil que quieras quitar. El perfil abierto no lo tiene.
 3. Confirma solo después de conservar los borradores/inicios de sesión que necesites. Inspecciona cualquier informe de eliminación incompleta antes de reintentar.
 
-La eliminación borra las pestañas, borradores, disposición y almacenamiento web/caché/inicios de sesión propios de ese perfil, incluido un perfil enumerado de otra configuración. Conserva el perfil abierto, las conversaciones OpenCode y los archivos del proyecto. Un perfil abierto o en estado desconocido no se puede eliminar; cierra las ventanas de CodeNomad relevantes, actualiza la lista y reintenta. El contenido no reconocido se conserva y se notifica en lugar de eliminarse indiscriminadamente.
+La eliminación borra las pestañas, borradores, disposición y datos web de las carpetas del perfil, incluso si es un perfil de otra configuración que aparece en la lista. Conserva el perfil abierto, las conversaciones de OpenCode y los archivos del proyecto. Si el perfil está abierto o su estado se desconoce, cierra las ventanas de CodeNomad correspondientes, actualiza la lista y vuelve a intentarlo. El contenido no reconocido se conserva y se notifica.
 
-En macOS, los contenedores de almacenamiento WebKit gestionados por el sistema se conservan fuera de las carpetas de perfil. Esta limpieza no se puede deshacer: que sobreviva una conversación nativa no restaura un borrador sin enviar eliminado. **Borrar el estado de inicio guardado** es la acción más limitada cuando solo quieres restablecer la ventana actual.
+En macOS, borrar un perfil deja intactos su almacén WebKit gestionado por el sistema y los datos de sitios web. Usa **Borrar el estado de inicio guardado** para restablecer solo la ventana actual.
 
 ## Zoom y geometría de paneles {#zoom-panels}
 

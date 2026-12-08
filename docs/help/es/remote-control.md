@@ -97,4 +97,4 @@ TLS termina en el backend de CodeNomad. El relé reenvía texto cifrado y no pue
 
 ## Política del administrador {#administrator-policy}
 
-Establece `CODENOMAD_REMOTE_CONTROL=disabled` en el equipo y reinicia CodeNomad para desactivar el túnel, el emparejamiento y el acceso de dispositivos emparejados, incluido HTTPS directo. Los ajustes muestran **Desactivado por el administrador**. Los dispositivos siguen en la lista para revocarlos. Sin valor o sin definir, no hay política; otro valor impide el arranque.
+Establece `CODENOMAD_REMOTE_CONTROL=disabled` en todo el equipo y reinicia CodeNomad para desactivar el túnel, el emparejamiento y el acceso de dispositivos emparejados por túnel y por HTTPS directo. Los ajustes muestran **Desactivado por el administrador**. Los dispositivos ya emparejados siguen en la lista para revocarlos. Sin valor o con una cadena vacía no se aplica ninguna política. Si el valor no está vacío, el servidor quita los espacios en blanco de los extremos y lo compara con `disabled` sin distinguir mayúsculas de minúsculas. Cualquier valor que no coincida, incluso si solo contiene espacios en blanco, impide que arranque el servidor.

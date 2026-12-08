@@ -62,7 +62,7 @@ El engranaje abre los valores de todas las misiones o de un guion. Preferencias 
 
 **Comparar dos modelos** requiere A y B distintos; cambiar solo Razonamiento no basta. El juez usa el modelo del coordinador salvo otra selección. Usar A o B como juez puede sesgar la comparación.
 
-La programación basada en calendario requiere agente y modelo explícitos para el coordinador y cada rol del guion.
+[Programar una misión](missions.md#native-scheduling) requiere elegir explícitamente un agente y un modelo para el coordinador y cada rol del guion.
 
 ### Iniciar automáticamente {#automatic-start}
 
@@ -78,23 +78,23 @@ Una Misión con un horario repetido o un evento sigue siendo una sola fila de la
 
 ### Criterios {#native-scheduling}
 
-El botón **i** abre la [ayuda de programación](missions.md#native-scheduling).
+En el formulario de creación, elige **Horario** en **Lanzar cuando**. El primer criterio es **Avanzado (cron)**, con `0 9 * * *` en **Expresión cron** (a diario a las 09:00).
 
-El primer criterio es **Una vez, ahora**. **Añadir un criterio** agrega otro. Elige su tipo, elimina con × o reordena por el asa; Alt+Arriba/Abajo mueve el asa enfocada.
+Edita **Expresión cron** para ajustar el horario. En cron siempre aparece **Zona horaria guardada (IANA)**, que empieza con tu zona horaria local.
 
-Puedes elegir una vez ahora, cada N horas, a diario, días de la semana, día del mes y **Avanzado (cron)**. Se usa la zona guardada. **Avanzado (cron)** siempre muestra **Zona horaria guardada (IANA)**. Se omiten los meses que carecen del día elegido.
+**Añadir un criterio** añade otra fila cron. Pulsa el botón de tipo de una fila para recorrer los tipos de criterio; al cambiar de tipo se restablecen sus campos. Usa ↑ y ↓ para reordenar las filas y la papelera para quitar una. Conserva al menos un criterio.
 
-**Una vez, ahora** fija su instante al iniciar y ofrece una sola oportunidad, que una condición puede consumir sin lanzar. Se necesitan OpenCode y el equipo de ejecución disponibles.
+La programación funciona mientras estén disponibles el servicio OpenCode y su host de ejecución.
 
 Al iniciar o reanudar, la programación se prepara automáticamente en la configuración OpenCode del proyecto.
 
 ### Eventos y combinaciones {#scheduling-conditions}
 
-Elige **Actividad del repositorio → Evento** y los filtros opcionales en la misma tarjeta. Los commits de Git comparten este menú con los eventos del repositorio GitHub, GitLab o Gitea detectado automáticamente, como en Contribute (`upstream`, luego `origin`). Los tres admiten nuevas PR/MR, PR/MR fusionadas y nuevas issues, con **Autor (opcional)**, incluido `dependabot[bot]`. Elegir un evento fija su repositorio; los criterios guardados conservan su destino.
+En **Actividad del repositorio**, pulsa el botón de proveedor para recorrer GitHub, GitLab y Gitea, y el de evento para recorrer las solicitudes de cambio abiertas o fusionadas y las incidencias nuevas. Introduce el nombre del servidor en **Git** y `owner/repository` en **Repositorio**. **Autor (opcional)** admite nombres como `dependabot[bot]`.
 
-Las comprobaciones usan `gh`, `glab` o `tea` en el host OpenCode, incluso con CodeNomad cerrado; los repositorios públicos permiten acceso anónimo. Las forjas autohospedadas requieren una CLI conectada a ese host. **github.com** ofrece además notificaciones y alertas Dependabot mediante `gh` conectado, con acceso a [notificaciones](https://docs.github.com/en/rest/activity/notifications) o [lectura de alertas](https://docs.github.com/en/rest/dependabot/alerts). Las notificaciones conservan su estado de lectura; las alertas incluyen las corregidas o descartadas. Las notificaciones guardadas con **Repositorio de GitHub (opcional)** vacío cubren la cuenta. El primer inicio fija la referencia.
+Las comprobaciones usan `gh`, `glab` o `tea` en el host de ejecución de OpenCode, incluso con CodeNomad cerrado. Los repositorios públicos admiten acceso anónimo; para servicios autoalojados, inicia sesión en ese host con la CLI. Hay criterios de GitHub separados para solicitudes de cambios nuevas, incidencias, notificaciones y alertas de Dependabot. Las notificaciones y alertas usan `gh` con sesión iniciada y [acceso a notificaciones](https://docs.github.com/en/rest/activity/notifications) o [lectura de alertas](https://docs.github.com/en/rest/dependabot/alerts). Se conserva el estado de lectura; se incluyen las alertas resueltas o descartadas. Deja **Repositorio de GitHub (opcional)** vacío para seguir todas las notificaciones de la cuenta.
 
-Los eventos siguen commits locales o archivos explícitos del proyecto. Elige la fuente dentro del criterio. La búsqueda ignora mayúsculas y minúsculas, también en letras acentuadas. Durante una búsqueda, usa **Cargar más fuentes** en el selector para continuar, aunque la página ya tenga coincidencias. Cambiar el tipo de criterio borra su fuente.
+En **Nuevos commits en una rama local**, escribe el directorio del repositorio local en **Repositorio** y el nombre de la rama en **Rama**. En **Nuevos commits en una rama remota**, recorre los proveedores con el botón y completa **Git**, **Repositorio** (`owner/repository`) y **Rama**. En **Cambios en archivos explícitos**, escribe una ruta relativa al proyecto por línea en **Rutas relativas de archivos (una por línea)**.
 
 - **o**: Combina horarios adyacentes o eventos adyacentes.
 - **si**: Convierte en condiciones los eventos tras los horarios. A la hora programada, uno debe haber cambiado desde la última ejecución correcta.
@@ -111,7 +111,7 @@ Una política guardada que el editor no puede representar se conserva en **Polí
 
 En **Conversaciones seguidas**, usa **Añadir conversación** y elige una conversación, para una Misión inmediata. Antes de iniciar, cambia una selección o quítala con ×.
 
-Elige **Nuevos commits en una rama local** para seguir una referencia Git local o **Nuevos commits en una rama remota** e introduce el nombre de la rama (por ejemplo, `dev`). La comprobación consulta directamente el repositorio detectado, sin un fetch local. Varios commits entre comprobaciones generan un solo pase.
+La comprobación de una rama remota lee directamente el repositorio que indicaste, sin hacer un fetch local. Varios commits entre comprobaciones producen una sola ejecución.
 
 ## Árbol y resultados {#tracking}
 

@@ -41,7 +41,7 @@ Las herramientas nativas de preguntas completadas muestran en el historial la pr
 | Permitir siempre | Envía la opción nativa de aprobación persistente para solicitudes coincidentes en su contexto de sesión aplicable | No es un interruptor de confianza de todo CodeNomad ni del sistema operativo; revisa el recurso/patrón autorizado |
 | Denegar | Rechaza la solicitud, con comentarios opcionales | No deshace el trabajo realizado antes de esta solicitud |
 
-La aprobación de permisos puede liberar la ejecución de herramientas inmediatamente. No es una simulación. Los límites de diferencias/lectura y las comprobaciones de identidad de origen pueden impedir la aprobación cuando no se puede validar el contenido solicitado; actualiza y revisa la solicitud real en lugar de aprobar por suposición una operación distinta.
+La aprobación puede permitir que la herramienta se ejecute de inmediato. Los límites de lectura o de diferencias y las comprobaciones de identidad del origen pueden impedir la aprobación si no se puede validar el contenido solicitado. Actualiza y revisa la solicitud real antes de aprobarla.
 
 Si otro cliente resuelve una solicitud, puede desaparecer de aquí. Un tiempo de espera agotado o una respuesta fallida no demuestra si el servicio nativo aceptó la decisión: deja que la reconciliación de solicitudes pendientes actualice el panel antes de tomar otra decisión deliberada.
 

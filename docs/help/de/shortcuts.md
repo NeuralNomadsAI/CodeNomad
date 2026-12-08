@@ -29,7 +29,7 @@ Belegungen werden in CodeNomads UI-Konfiguration gespeichert und betreffen Clien
 | Vorheriger / nächster App-Tab | `Mod+[` / `Mod+]` |
 | App-Tab 1–9 | `Mod+1` bis `Mod+9` |
 | Instanz umbenennen (Tab-Kontext) | `F2` |
-| Neue Sitzung | `Ctrl+Alt+N` (Windows) oder `Mod+Shift+N` (Linux, macOS) |
+| Neue Sitzung | `Ctrl+Alt+N` (Windows-Desktop-App); `Mod+Shift+N` (Browser und andere Desktop-Builds) |
 | Sitzung schließen | `Mod+Shift+W` |
 | Vorherige / nächste Sitzung | `Mod+Shift+[` / `Mod+Shift+]` |
 | Sitzungs-Tab 1–9 | `Mod+Shift+1` bis `Mod+Shift+9` |
@@ -54,7 +54,7 @@ Bei deaktiviertem Senden mit Enter ist **Eingabe senden** standardmäßig `Mod+E
 
 ## Native Tasten und Abfangen durch die Plattform {#native-keys}
 
-Native Tasten sind fest und bleiben auch nach Änderung oder Deaktivierung von Renderer-Belegungen aktiv. Unter Windows nutzt natives **Neues Fenster** `Ctrl+Shift+N`, daher ist **Neue Sitzung** standardmäßig `Ctrl+Alt+N`. `Mod+W` bleibt für **App-Tab schließen** reserviert, während natives **Fenster schließen** unter Linux `Ctrl+Alt+W` und unter macOS `Cmd+Option+W` verwendet. `F6` und `Shift+F6` ohne weitere Modifikatoren sind stets für die Bereichsnavigation reserviert.
+Native Tasten sind fest und bleiben auch nach dem Ändern oder Deaktivieren der Oberflächenkürzel aktiv. In der Windows-Desktop-App verwendet **Neues Fenster** `Ctrl+Shift+N`, daher gilt für **Neue Sitzung** standardmäßig `Ctrl+Alt+N`. Im Browser unter Windows gilt für **Neue Sitzung** standardmäßig `Ctrl+Shift+N`. `Mod+W` bleibt **App-Tab schließen** zugewiesen, während **Fenster schließen** unter Linux `Ctrl+Alt+W` und unter macOS `Cmd+Option+W` verwendet. `F6` und `Shift+F6` ohne weitere Tasten bleiben für die Fokusnavigation zwischen Bereichen reserviert.
 
 | Native Aktion | Windows | Linux | macOS |
 | --- | --- | --- | --- |

@@ -74,7 +74,7 @@ Setzen Sie für unabhängige Serverkonfiguration zusätzlich vor dem Start `CLI_
 | Eingebetteter WebView-Vorschau- und SideCar-Speicher dieses Profils unter Betriebssystemgrenzen | CodeNomad-Konfiguration/Einstellungen, Sprachschlüssel, SideCars und Erweiterungsaktivierung bei geteilter Konfiguration |
 | Nativer Vorschauspeicher innerhalb seines Profil-/Konfigurationsbereichs | Dateien geöffneter Projekte; Daten entfernter Server |
 
-Unter macOS 14 und neuer verwenden eingebettete WebKit-Vorschauen und SideCars profilbezogene `WKWebsiteDataStore`-Container, die macOS außerhalb der Profilordner verwaltet; ältere macOS-Versionen ohne identifizierte Speicher weichen auf gemeinsamen WebKit-Speicher aus. Verwenden Sie Profilnamen nicht zur sicherheitsbezogenen Kontentrennung. Installierte Version und **Update-Kanal** wählen niemals ein anderes Datenprofil. Nicht paketierte Debug-Builds verwenden ohne explizite Auswahl das Profil `dev`.
+Unter macOS 14 und neuer verwenden eingebettete WebKit-Vorschauen und SideCars profilbezogene `WKWebsiteDataStore`-Container, die macOS außerhalb der Profilordner verwaltet. In älteren Versionen verwenden Webvorschauen gemeinsamen WebKit-Speicher und SideCars nicht dauerhaften Speicher. Verwenden Sie Profilnamen nicht zur Kontentrennung. Installierte Version und **Update-Kanal** wählen niemals ein anderes Datenprofil. Nicht paketierte Debug-Builds verwenden ohne explizite Auswahl das Profil `dev`.
 
 ## Ein gespeichertes Profil löschen {#delete-profiles}
 
@@ -82,9 +82,9 @@ Unter macOS 14 und neuer verwenden eingebettete WebKit-Vorschauen und SideCars p
 2. Wählen Sie die Löschschaltfläche des zu entfernenden Profils. Das geöffnete Profil hat keine.
 3. Bestätigen Sie erst nach Sicherung benötigter Entwürfe/Anmeldungen. Prüfen Sie vor Wiederholung Berichte zu unvollständiger Entfernung.
 
-Die Löschung entfernt gespeicherte Tabs, Entwürfe, Layout und zugehörigen Webspeicher/Cache/Anmeldungen dieses Profils, auch bei einem aufgelisteten Profil einer anderen Konfiguration. Sie bewahrt geöffnetes Profil, OpenCode-Unterhaltungen und Projektdateien. Ein geöffnetes Profil oder eines mit unbekanntem Zustand kann nicht gelöscht werden; schließen Sie die relevanten CodeNomad-Fenster, aktualisieren Sie die Liste und versuchen Sie es erneut. Unbekannte Inhalte werden behalten und gemeldet statt pauschal gelöscht.
+Die Löschung entfernt gespeicherte Tabs, Entwürfe, Layout und Webdaten in den Ordnern des Profils, auch bei einem aufgelisteten Profil einer anderen Konfiguration. Das geöffnete Profil, OpenCode-Unterhaltungen und Projektdateien bleiben erhalten. Ein geöffnetes Profil oder eines mit unbekanntem Zustand kann nicht gelöscht werden; schließen Sie die betreffenden CodeNomad-Fenster, aktualisieren Sie die Liste und versuchen Sie es erneut. Unbekannte Inhalte bleiben erhalten und werden gemeldet.
 
-Unter macOS liegen vom System verwaltete WebKit-Speichercontainer außerhalb der Profilordner. Diese Bereinigung ist nicht rückgängig zu machen: Eine erhaltene native Unterhaltung stellt keinen gelöschten ungesendeten Entwurf wieder her. **Gespeicherten Startzustand löschen** ist die kleinere Aktion, wenn Sie nur das aktuelle Fenster zurücksetzen möchten.
+Unter macOS bleiben beim Löschen eines Profils dessen systemverwalteter WebKit-Speicher und Websitedaten erhalten. Verwenden Sie **Gespeicherten Startzustand löschen**, wenn Sie nur das aktuelle Fenster zurücksetzen möchten.
 
 ## Zoom und Panel-Geometrie {#zoom-panels}
 

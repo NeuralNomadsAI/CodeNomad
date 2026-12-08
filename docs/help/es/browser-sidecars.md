@@ -63,14 +63,12 @@ Guarda el trabajo de la página antes de cerrar o recargar la ventana de CodeNom
 2. Selecciona un ajuste con el puntero o las flechas y Enter (`Escape` cierra la lista y devuelve el foco al selector). Elige el ajuste vertical u horizontal según la orientación deseada.
 3. En vistas previas de escritorio, espera una recarga al activar, cambiar o salir de la emulación móvil.
 
-| Plantilla | Área visible CSS |
-| --- | --- |
-| Área visible adaptable | Espacio disponible de vista previa |
-| Área visible de escritorio | 1440 × 900 |
-| Área visible de tableta | 768 × 1024 |
-| Tableta horizontal | 1024 × 768 |
-| Área visible móvil | 390 × 844 |
-| Móvil horizontal | 844 × 390 |
+- **Viewport adaptable** usa el espacio disponible en la vista previa.
+- **Viewport de escritorio (1440 x 900)**
+- **Viewport de tablet (768 x 1024)**
+- **Tablet horizontal (1024 x 768)**
+- **Viewport móvil (390 x 844)**
+- **Móvil horizontal (844 x 390)**
 
 En Windows, los ajustes móviles aplican a la vista previa identidad Android/Chromium, orientación, entrada táctil y DPR 2,75. En macOS y Linux aplican una identidad móvil WebKit y ajustan la ventana gráfica CSS independientemente del zoom, con los límites de densidad y entrada nativos. En las tres plataformas, la página se recarga al entrar, cambiar o salir de la emulación móvil. En el iframe del navegador solo cambian las dimensiones. Estos perfiles sirven de referencia de diseño y quedan fuera de su alcance el teclado, las barras del sistema y los ajustes de texto del sistema móvil. Guarda el trabajo antes de cambiar el ajuste.
 

@@ -63,14 +63,12 @@ Save page work before closing or reloading the owning CodeNomad window.
 2. Select a preset from the listbox using the pointer or arrow keys and Enter (`Escape` closes the list and returns focus to the trigger). Choose the portrait or landscape preset for the orientation you want.
 3. On desktop previews, expect a reload when entering, changing or leaving mobile emulation.
 
-| Template | CSS viewport |
-| --- | --- |
-| Responsive viewport | Available preview space |
-| Desktop viewport | 1440 × 900 |
-| Tablet viewport | 768 × 1024 |
-| Tablet landscape | 1024 × 768 |
-| Mobile viewport | 390 × 844 |
-| Mobile landscape | 844 × 390 |
+- **Responsive viewport** uses the available preview space.
+- **Desktop viewport (1440 x 900)**
+- **Tablet viewport (768 x 1024)**
+- **Tablet landscape (1024 x 768)**
+- **Mobile viewport (390 x 844)**
+- **Mobile landscape (844 x 390)**
 
 On Windows desktop, mobile presets set Android/Chromium identity, orientation, touch and pixel density (DPR 2.75) on the owned preview only. On macOS and Linux desktop, they apply a WebKit mobile identity and fit CSS viewports independently of app zoom; native density and input limits apply. On all three platforms, the page reloads when entering, changing or leaving mobile emulation. In a web browser's iframe fallback, presets resize dimensions only. These profiles provide layout references; phone keyboards, system bars and mobile OS text settings stay outside their scope. Save page work before changing presets because a reload can discard unsent page state.
 

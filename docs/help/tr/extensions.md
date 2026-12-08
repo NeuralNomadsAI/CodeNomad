@@ -30,18 +30,18 @@ Katalogdan bir Rune paketi veya güvenilir bir ZIP kullanın. Tarayıcıda **Sa�
 
 Etkinleştirme, klasör başına değil, projeler genelinde yapılandırma genelinde yapılır. Uzak bağlantıda bu durum yalnızca görüntüleme cihazınızı değil, sunucunun yüklü uzantı deposunu da etkiler.
 
-Uzantılar CodeNomad yapılandırmasının yanında (`panel-scripts.json`) saklanır. Yapılandırmayı paylaşan profiller etkinleştirmeyi de paylaşır. Bkz. [Profiller](desktop.md#data-profiles).
+Uzantı paketleri ve etkinleştirme durumları, bağlı sunucunun veri dizinindeki `panel-scripts.json` dosyasında saklanır. Aynı dizini kullanan istemciler etkinleştirme durumunu paylaşır. Bkz. [Masaüstü pencereleri ve verileri](desktop.md#data-profiles).
 
 Özelleştirmede **Sıfırla** yerleşik düzeni geri yükler ve uzantıların kurulum ve etkinleştirme durumunu korur.
 
 ## Sürümü değiştirin veya kaldırın {#replace-remove}
 
 1. Yüklü bir paketi değiştirmek için **Sürümü değiştir…** kullanın veya aynı kimliğe sahip başka bir ZIP'i inceleyin.
-2. Yeni özeti ve izinleri inceleyin, güven onayını verip devre dışı olarak yükleyin.
+2. Yeni özeti ve izinleri inceleyin, güven onayı verin ve değişen paketi yükleyin.
 3. Yalnızca yeni sürüme güvenmeye karar verdikten sonra normal onay kutusunu kullanarak yeniden etkinleştirin.
 4. Kaldırmak için hedefi inceledikten sonra **Kaldır…** ve **Kaldırmayı onayla** öğesini kullanın.
 
-Paketin her değiştirilmesi, izin listesi değişmese bile tüm projelerde etkinleştirmeyi iptal eder ve panelin kaydedilmiş kendi ayarlarını temizler. Sessiz uzantı güncellemesi yok, tek bir istisna dışında: etkin bir OpenCode entegrasyonuyla gelen panel, yeni sürüm daha yeniyse, aynı entegrasyondan, yazardan ve depodan geliyorsa ve yeni bir izin istemiyorsa o entegrasyonun güncellemelerini izler; elle yapılan değiştirmenin aksine, etkinlik durumunu (açık veya kapalı) korur. Kaldırma işlemi, OpenCode oturumlarını veya proje dosyalarını değil, paketi, etkinleştirme ayarlarını ve kaydedilmiş panel ayarlarını siler. İstenmeyen koddan kurtulmak için önce onu devre dışı bırakın; yalnızca doğrulanmış güvenilir bir paketi yeniden yükleyin.
+Farklı baytlara sahip bir paketle elle değiştirme, paketi tüm projelerde devre dışı bırakır ve panel ayarlarını korur. Aynı baytları yeniden yüklemek, etkinleştirme durumu dahil kurulu kaydı değiştirmez. Etkin bir OpenCode entegrasyonuyla gelen panel, sürüm daha yeniyse, aynı entegrasyon, yazar ve depodan geliyorsa ve yeni izin istemiyorsa entegrasyonun güncellemelerini izler; etkinleştirme durumu ve ayarları korunur. Kaldırmak paketi, etkinleştirme durumunu ve ayarları siler. İstenmeyen kodu önce devre dışı bırakın; yalnızca doğrulanmış, güvenilir bir paketi yeniden yükleyin.
 
 ## Bağlam, varlık izni ve korumalı alan sınırları {#permissions-sandbox}
 
@@ -66,7 +66,9 @@ Etkin Rune panel eklentileri **Yüzen pencereye ayır** ile sağ panelden çıka
 
 Varlık erişimi, yazarın seçtiği bir oturumu değil, halihazırda bağlı olan ana bilgisayarı/oturumu takip eder. Oturumları değiştirmek, bağlantıyı kesmek veya izni iptal etmek eski erişimi geçersiz kılar.
 
-`session.images.prompts` iznine sahip bir uzantı, sizin veya ajanın bir Design konuşmasında görseller için yazdığı istemleri okuyabilir ve korumalı alana rağmen bunları başkasına aktarabilir; bu nedenle bu izni yalnızca onları emanet ettiğiniz yazarlara verin. `composer.prefill` ile eklenen metin, siz onu düzenleyene veya **Mesaj gönder** öğesini seçene kadar ileti düzenleyicisinde kalır; asla bir komutla başlamaz, asla açık bir `@` bahsiyle bitmez ve görsel yollarını düz metin olarak belirtir. İleti düzenleyicisinde Ctrl+Z (macOS'ta Cmd+Z) ile geri almak onu kaldırmaz. Kaydedilmiş panel ayarları bu CodeNomad profiline aittir, uzantı başına en fazla 4 KiB; bir uzantıyı devre dışı bırakmak onları korur. `panel.notes` ile tutulan notlar da bu profile aittir ve proje başına saklanır: bir deponun worktree'leri onları paylaşır, uzak deposu aynı barındırılan depoyu gösteren klonları da. Uzantıyı devre dışı bırakmak veya değiştirmek notları korur, kaldırmak siler. Ajan belleği gibi notlar da projelerini belirlemek için Git gerektirir.
+`session.images.prompts` iznine sahip bir uzantı, sizin veya ajanın bir Design konuşmasında görseller için yazdığı istemleri okuyabilir ve korumalı alana rağmen bunları başkasına aktarabilir; bu nedenle bu izni yalnızca onları emanet ettiğiniz yazarlara verin. `composer.prefill` ile eklenen metin, siz onu düzenleyene veya **Mesaj gönder** öğesini seçene kadar ileti düzenleyicisinde kalır; asla bir komutla başlamaz, asla açık bir `@` bahsiyle bitmez ve görsel yollarını düz metin olarak belirtir. İleti düzenleyicisinde Ctrl+Z (macOS'ta Cmd+Z) ile geri almak onu kaldırmaz.
+
+Panel ayarları (uzantı başına en fazla 4 KiB) ve `panel.notes`, bağlı sunucunun veri dizinine kaydedilir. Notlar proje bazında tutulur; aynı barındırılan Git deposuna bağlı çalışma ağaçları ve klonlar bunları paylaşır. Uzantıyı devre dışı bırakmak veya değiştirmek ayarları ve notları korur; kaldırmak bunları siler. Notların projesini belirlemek için Git gerekir.
 
 Öğeler proje klasörünün `upstream` uzak deposundan, yoksa `origin`'den gelir. CodeNomad bunları oturum açtığınız GitHub, GitLab veya Gitea CLI'si (`gh`, `glab`, `tea`) ile ya da herkese açık depolarda anonim olarak okur ve hiçbir belirteç saklamaz; eklenti yalnızca depo adını ve öğeleri görür. Anonim okuma github.com, gitlab.com, codeberg.org ve gitea.com içindir; kendi barındırdığınız bir platform yalnızca orada oturum açılmış CLI'si üzerinden okunur. Bir öğeyi açmak, CodeNomad'den o öğenin aynı platformdaki sayfasını tarayıcınızda açmasını ister (saniyede en fazla bir kez); eklenti başka adresler açamaz.
 

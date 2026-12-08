@@ -63,14 +63,12 @@ Windows'ta ajan, dosya seçme penceresini açmadan `browser.files.upload` ile Ru
 2. İşaretçiyle veya ok tuşları ve Enter ile listeden hazır ayar seçin (`Escape` listeyi kapatır ve odağı geri verir). İstediğiniz yöne göre dikey veya yatay hazır ayarı seçin.
 3. Masaüstü önizlemelerinde mobil öykünmeye girerken, değiştirirken veya çıkarken yeniden yükleme beklenir.
 
-| Şablon | CSS görünüm alanı |
-| --- | --- |
-| Duyarlı görünüm alanı | Kullanılabilir önizleme alanı |
-| Masaüstü görünüm alanı | 1440 × 900 |
-| Tablet dikey | 768 × 1024 |
-| Tablet yatay | 1024 × 768 |
-| Mobil dikey | 390 × 844 |
-| Mobil yatay | 844 × 390 |
+- **Duyarlı viewport** kullanılabilir önizleme alanını kullanır.
+- **Masaüstü viewport'u (1440 x 900)**
+- **Tablet viewport'u (768 x 1024)**
+- **Tablet yatay (1024 x 768)**
+- **Mobil viewport (390 x 844)**
+- **Mobil yatay (844 x 390)**
 
 Windows’ta mobil hazır ayarlar önizlemeye Android/Chromium kimliği, yön, dokunma ve DPR 2,75 uygular. macOS ve Linux’ta mobil WebKit kimliğini uygular ve CSS görünüm alanını uygulamanın yakınlaştırmasından bağımsız ayarlar; yerel yoğunluk ve giriş sınırları geçerlidir. Üç platformda da mobil benzetim açıldığında, değiştiğinde veya kapandığında sayfa yenilenir. Tarayıcı iframe’inde yalnızca boyut değişir. Bu profiller yerleşim için referans sağlar; telefon klavyeleri, sistem çubukları ve mobil işletim sistemi metin ayarlarını kapsamaz. Hazır ayarı değiştirmeden önce sayfadaki çalışmayı kaydedin.
 

@@ -29,7 +29,7 @@ Atamalar CodeNomad arayüz yapılandırmasına kaydedilir ve bunu paylaşan iste
 | Önceki / sonraki uygulama sekmesi | `Mod+[` / `Mod+]` |
 | Uygulama sekmesi 1-9 | `Mod+1`'den `Mod+9`'ye kadar |
 | Örneği yeniden adlandırın (sekme bağlamı) | `F2` |
-| Yeni oturum | `Ctrl+Alt+N` (Windows) veya `Mod+Shift+N` (Linux, macOS) |
+| Yeni oturum | `Ctrl+Alt+N` (Windows masaüstü uygulaması); `Mod+Shift+N` (tarayıcı ve diğer masaüstü sürümleri) |
 | Oturumu kapat | `Mod+Shift+W` |
 | Önceki / sonraki oturum | `Mod+Shift+[` / `Mod+Shift+]` |
 | Oturum sekmesi 1-9 | `Mod+Shift+1`'den `Mod+Shift+9`'ye kadar |
@@ -54,7 +54,7 @@ Enter ile göndermenin kapalı olduğu yapılandırmada **İstemi gönder** vars
 
 ## Native tuşlar ve platformun araya girmesi {#native-keys}
 
-Yerel tuşlar sabittir; arayüz atamalarını değiştirseniz veya kapatsanız da etkin kalır. Windows'ta yerel **Yeni pencere** `Ctrl+Shift+N` kullandığından **Yeni oturum** varsayılanı `Ctrl+Alt+N` olur. `Mod+W` **Uygulama sekmesini kapat** eylemine bağlı kalırken, yerel **Pencereyi kapat** Linux'ta `Ctrl+Alt+W`, macOS'ta `Cmd+Option+W` kullanır. Yalın `F6` ve `Shift+F6` her zaman bölge odak gezinmesi için ayrılmıştır.
+Arayüz kısayollarını değiştirseniz veya devre dışı bıraksanız da yerel tuşlar sabit ve etkin kalır. Windows masaüstü uygulamasında **Yeni pencere** `Ctrl+Shift+N` kullanır, bu yüzden **Yeni oturum** varsayılanı `Ctrl+Alt+N` olur. Windows’ta tarayıcı istemcisinde **Yeni oturum** varsayılanı `Ctrl+Shift+N` olur. `Mod+W` **Uygulama sekmesini kapat** için kalır; **Pencereyi kapat** Linux’ta `Ctrl+Alt+W`, macOS’ta `Cmd+Option+W` kullanır. Tek başına `F6` ve `Shift+F6` her zaman bölgeler arasında odağı taşımak için ayrılır.
 
 | Yerel eylem | Windows | Linux | macOS |
 | --- | --- | --- | --- |

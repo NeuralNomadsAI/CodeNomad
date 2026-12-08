@@ -30,18 +30,18 @@ Usa un paquete Rune del catálogo o un ZIP de confianza. En el navegador, **Pers
 
 La activación abarca todos los proyectos de la configuración, no una carpeta. En una conexión remota afecta al almacén de extensiones instaladas del servidor, no solo al dispositivo desde el que miras.
 
-Las extensiones se guardan junto a la configuración de CodeNomad (`panel-scripts.json`). Los perfiles que comparten configuración comparten activación. Consulta [Perfiles](desktop.md#data-profiles).
+Los paquetes de extensiones y su activación se guardan en `panel-scripts.json`, en el directorio de datos del servidor conectado. Los clientes que comparten ese directorio comparten la activación de extensiones. Consulta [Ventanas y datos de escritorio](desktop.md#data-profiles).
 
 En la personalización, **Restablecer** restaura el diseño integrado y conserva la instalación y la activación de las extensiones.
 
 ## Reemplazar o eliminar {#replace-remove}
 
 1. Usa **Cambiar versión…** o inspecciona otro ZIP con el mismo ID para reemplazar un paquete instalado.
-2. Revisa el resumen y los permisos nuevos, confirma la confianza e instálalo desactivado.
+2. Revisa la nueva huella y los permisos, confirma la confianza e instala el paquete modificado.
 3. Reactívalo mediante la casilla normal solo después de decidir confiar en el reemplazo.
 4. Para desinstalar, usa **Eliminar…** y **Confirmar eliminación** tras revisar el objetivo.
 
-Cada reemplazo revoca la activación en todos los proyectos, incluso si la lista de permisos no cambia, y borra los ajustes guardados propios del panel. No hay actualizaciones silenciosas de extensiones, salvo una: un panel incluido en una integración de OpenCode activa sigue las actualizaciones de esa integración cuando la nueva versión es más reciente, viene de la misma integración, autor y repositorio, y no pide ningún permiso nuevo; a diferencia de un reemplazo manual, conserva su activación (activa o no). Eliminar borra el paquete, sus ajustes de activación y sus ajustes de panel guardados, no sesiones de OpenCode ni archivos del proyecto. Para recuperarte de código no deseado, desactívalo primero; reinstala solo un paquete verificado de confianza.
+El reemplazo manual por un paquete con bytes distintos lo desactiva en todos los proyectos y conserva sus ajustes de panel. Reinstalar bytes idénticos deja intacto el registro, incluida la activación. Un panel distribuido con una integración activa de OpenCode sigue sus actualizaciones si la versión es más nueva, procede de la misma integración, autor y repositorio y no pide permisos nuevos; mantiene la activación y los ajustes. Al quitarlo se borran el paquete, la activación y los ajustes. Si el código no es deseado, desactívalo primero y reinstala solo un paquete verificado y de confianza.
 
 ## Contexto, consentimiento de recursos y límites del aislamiento {#permissions-sandbox}
 
@@ -66,7 +66,9 @@ Las extensiones de panel Rune activas pueden sacarse del panel derecho con **Sep
 
 El acceso a recursos sigue al anfitrión/sesión montado actualmente, no a una sesión elegida por el autor. Cambiar de sesión, desconectar o revocar el consentimiento invalida el acceso anterior.
 
-Una extensión con `session.images.prompts` puede leer los prompts escritos por ti o por el agente para imágenes en una conversación Design, y podría transmitirlos pese al aislamiento, así que concédelo solo a autores a quienes se los confiarías. El texto añadido por `composer.prefill` permanece en el editor de mensajes hasta que lo edites o selecciones **Enviar mensaje**; nunca empieza con un comando, nunca termina con una mención `@` abierta y cita las rutas de imágenes como texto sin formato. Deshacer con Ctrl+Z (Cmd+Z en macOS) en el editor de mensajes no lo elimina. Los ajustes de panel guardados pertenecen a este perfil de CodeNomad, como máximo 4 KiB por extensión; desactivar una extensión los conserva. Las notas guardadas con `panel.notes` también pertenecen a este perfil, archivadas por proyecto: los worktrees de un mismo repositorio las comparten, y también sus clones cuyo remoto apunta al mismo repositorio alojado. Desactivar o reemplazar la extensión las conserva, quitarla las elimina. Como la memoria del agente, las notas necesitan Git para identificar su proyecto.
+Una extensión con `session.images.prompts` puede leer los prompts escritos por ti o por el agente para imágenes en una conversación Design, y podría transmitirlos pese al aislamiento, así que concédelo solo a autores a quienes se los confiarías. El texto añadido por `composer.prefill` permanece en el editor de mensajes hasta que lo edites o selecciones **Enviar mensaje**; nunca empieza con un comando, nunca termina con una mención `@` abierta y cita las rutas de imágenes como texto sin formato. Deshacer con Ctrl+Z (Cmd+Z en macOS) en el editor de mensajes no lo elimina.
+
+Los ajustes de panel (hasta 4 KiB por extensión) y `panel.notes` se guardan en el directorio de datos del servidor conectado. Las notas se archivan por proyecto: los worktrees y clones que apuntan al mismo repositorio Git alojado las comparten. Desactivar o reemplazar la extensión conserva los ajustes y las notas; quitarla los borra. Las notas necesitan Git para identificar su proyecto.
 
 Los elementos provienen del remoto `upstream` de la carpeta del proyecto o, si no existe, de `origin`. CodeNomad los lee con la CLI de GitHub, GitLab o Gitea en la que ya iniciaste sesión (`gh`, `glab`, `tea`), o de forma anónima en repositorios públicos, y no guarda ningún token; la extensión solo ve el nombre del repositorio y los elementos. La lectura anónima cubre github.com, gitlab.com, codeberg.org y gitea.com; una forja autoalojada solo se lee mediante su CLI con sesión iniciada en ella. Abrir un elemento pide a CodeNomad que abra su página en la misma forja en tu navegador, como máximo una vez por segundo; la extensión no puede abrir otras direcciones.
 

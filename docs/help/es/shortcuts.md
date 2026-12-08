@@ -29,7 +29,7 @@ Las asignaciones se guardan en la configuración de interfaz de CodeNomad y afec
 | Pestaña anterior / siguiente de la aplicación | `Mod+[` / `Mod+]` |
 | Pestaña 1–9 de la aplicación | `Mod+1` a `Mod+9` |
 | Renombrar instancia (contexto de pestaña) | `F2` |
-| Nueva sesión | `Ctrl+Alt+N` (Windows) o `Mod+Shift+N` (Linux, macOS) |
+| Nueva sesión | `Ctrl+Alt+N` (aplicación de escritorio de Windows); `Mod+Shift+N` (navegador y demás versiones de escritorio) |
 | Cerrar sesión | `Mod+Shift+W` |
 | Sesión anterior / siguiente | `Mod+Shift+[` / `Mod+Shift+]` |
 | Pestaña de sesión 1–9 | `Mod+Shift+1` a `Mod+Shift+9` |
@@ -54,7 +54,7 @@ En una configuración con envío mediante Enter desactivado, **Enviar entrada** 
 
 ## Teclas nativas e interceptación de la plataforma {#native-keys}
 
-Las teclas nativas son fijas y siguen activas incluso tras cambiar o desactivar asignaciones del renderer. En Windows, **Nueva ventana** usa `Ctrl+Shift+N`, por lo que **Nueva sesión** usa por defecto `Ctrl+Alt+N`. `Mod+W` permanece asignado a **Cerrar pestaña de aplicación**, mientras que **Cerrar ventana** usa `Ctrl+Alt+W` en Linux y `Cmd+Option+W` en macOS. `F6` y `Shift+F6` solos quedan siempre reservados para la navegación entre regiones.
+Las teclas nativas son fijas y siguen activas aunque cambies o desactives los atajos de la interfaz. En la aplicación de escritorio de Windows, **Nueva ventana** usa `Ctrl+Shift+N`, por lo que **Nueva sesión** usa `Ctrl+Alt+N` por defecto. En el navegador en Windows, **Nueva sesión** usa `Ctrl+Shift+N` por defecto. `Mod+W` sigue asignado a **Cerrar pestaña de aplicación**, mientras que **Cerrar ventana** usa `Ctrl+Alt+W` en Linux y `Cmd+Option+W` en macOS. `F6` y `Shift+F6` sin otras teclas quedan reservados para mover el foco entre regiones.
 
 | Acción nativa | Windows | Linux | macOS |
 | --- | --- | --- | --- |

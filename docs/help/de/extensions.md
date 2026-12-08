@@ -30,18 +30,18 @@ Verwenden Sie ein Rune-Paket aus dem Katalog oder eine vertrauenswürdige ZIP-Da
 
 Aktivierung gilt konfigurationsweit über Projekte hinweg, nicht pro Ordner. Bei Remote-Verbindung betrifft sie den Erweiterungsspeicher des Servers, nicht nur Ihr Anzeigegerät.
 
-Erweiterungen liegen neben der CodeNomad-Konfiguration (`panel-scripts.json`). Profile mit derselben Konfiguration teilen die Aktivierung. Siehe [Profile](desktop.md#data-profiles).
+Erweiterungspakete und deren Aktivierung stehen in `panel-scripts.json` im Datenverzeichnis des verbundenen Backends. Clients mit demselben Verzeichnis teilen die Erweiterungsaktivierung. Siehe [Desktop-Fenster und Daten](desktop.md#data-profiles).
 
 **Zurücksetzen** stellt im Anpassungsmenü das integrierte Layout wieder her und lässt Installation und Aktivierung der Erweiterungen unverändert.
 
 ## Ersetzen oder entfernen {#replace-remove}
 
 1. Verwenden Sie **Version ändern…** oder prüfen Sie eine andere ZIP mit derselben ID zum Ersetzen eines installierten Pakets.
-2. Prüfen Sie neuen Digest und Berechtigungen, bestätigen Sie Vertrauen und installieren Sie deaktiviert.
+2. Prüfen Sie den neuen Digest und die Berechtigungen, bestätigen Sie Ihr Vertrauen und installieren Sie das geänderte Paket.
 3. Reaktivieren Sie über das normale Kontrollkästchen erst nach Ihrer Entscheidung, dem Ersatz zu vertrauen.
 4. Verwenden Sie zum Deinstallieren **Entfernen…** und **Entfernen bestätigen** nach Zielprüfung.
 
-Jeder Ersatz widerruft die Aktivierung in allen Projekten, selbst bei unveränderter Berechtigungsliste, und löscht die gespeicherten eigenen Einstellungen des Panels. Es gibt keine stillen Erweiterungsupdates, mit einer Ausnahme: Ein Panel, das eine aktive OpenCode-Integration mitliefert, folgt deren Updates, wenn die neue Version neuer ist, von derselben Integration, demselben Autor und demselben Repository stammt und keine neue Berechtigung verlangt; anders als bei einem manuellen Ersatz behält es seine Aktivierung (an oder aus). Entfernen löscht Paket, Aktivierungseinstellungen und gespeicherte Panel-Einstellungen, keine OpenCode-Sitzungen oder Projektdateien. Deaktivieren Sie unerwünschten Code zur Wiederherstellung zuerst; installieren Sie nur ein überprüftes vertrauenswürdiges Paket erneut.
+Der manuelle Ersatz durch ein Paket mit anderen Bytes deaktiviert es in allen Projekten und behält seine Panel-Einstellungen. Eine Neuinstallation identischer Bytes lässt den Eintrag samt Aktivierung unverändert. Ein Panel einer aktiven OpenCode-Integration folgt ihren Updates, wenn die Version neuer ist, von derselben Integration, demselben Autor und Repository stammt und keine neuen Berechtigungen verlangt; Aktivierung und Einstellungen bleiben erhalten. Beim Entfernen werden Paket, Aktivierung und Einstellungen gelöscht. Deaktivieren Sie unerwünschten Code zuerst und installieren Sie nur ein geprüftes, vertrauenswürdiges Paket erneut.
 
 ## Kontext, Asset-Zustimmung und Sandbox-Grenzen {#permissions-sandbox}
 
@@ -66,7 +66,9 @@ Aktive Rune-Panel-Erweiterungen lassen sich mit **In schwebendes Fenster abdocke
 
 Asset-Zugriff folgt dem aktuell eingebundenen Host/der Sitzung, nicht einer vom Autor ausgewählten Sitzung. Sitzungswechsel, Trennung oder Zustimmungswiderruf macht alten Zugriff ungültig.
 
-Eine Erweiterung mit `session.images.prompts` kann die Prompts lesen, die Sie oder der Agent für Bilder in einer Design-Unterhaltung geschrieben haben, und könnte sie trotz Sandbox weitergeben; gewähren Sie sie daher nur Autoren, denen Sie diese anvertrauen. Von `composer.prefill` hinzugefügter Text bleibt im Eingabefeld, bis Sie ihn bearbeiten oder **Nachricht senden** wählen; er beginnt nie mit einem Befehl, endet nie mit einer offenen `@`-Erwähnung und nennt Bildpfade als reinen Text. Rückgängigmachen mit Ctrl+Z (Cmd+Z unter macOS) im Eingabefeld entfernt ihn nicht. Gespeicherte Panel-Einstellungen gehören zu diesem CodeNomad-Profil, höchstens 4 KiB pro Erweiterung; beim Deaktivieren einer Erweiterung bleiben sie erhalten. Mit `panel.notes` gespeicherte Notizen gehören ebenfalls zu diesem Profil und werden pro Projekt abgelegt: Die Worktrees eines Repositorys teilen sie, ebenso seine Klone, deren Remote auf dasselbe gehostete Repository zeigt. Deaktivieren oder Ersetzen der Erweiterung behält sie, Entfernen löscht sie. Wie das Agentengedächtnis brauchen Notizen Git, um ihr Projekt zu bestimmen.
+Eine Erweiterung mit `session.images.prompts` kann die Prompts lesen, die Sie oder der Agent für Bilder in einer Design-Unterhaltung geschrieben haben, und könnte sie trotz Sandbox weitergeben; gewähren Sie sie daher nur Autoren, denen Sie diese anvertrauen. Von `composer.prefill` hinzugefügter Text bleibt im Eingabefeld, bis Sie ihn bearbeiten oder **Nachricht senden** wählen; er beginnt nie mit einem Befehl, endet nie mit einer offenen `@`-Erwähnung und nennt Bildpfade als reinen Text. Rückgängigmachen mit Ctrl+Z (Cmd+Z unter macOS) im Eingabefeld entfernt ihn nicht.
+
+Panel-Einstellungen (bis zu 4 KiB je Erweiterung) und `panel.notes` werden im Datenverzeichnis des verbundenen Backends gespeichert. Notizen sind nach Projekt abgelegt: Worktrees und Klone mit demselben gehosteten Git-Repository teilen sie. Deaktivieren oder Ersetzen bewahrt Einstellungen und Notizen; Entfernen löscht sie. Notizen verwenden Git zur Projektzuordnung.
 
 Die Einträge stammen vom Remote `upstream` des Projektordners, sonst von `origin`. CodeNomad liest sie mit der bereits angemeldeten GitHub-, GitLab- oder Gitea-CLI (`gh`, `glab`, `tea`) oder bei öffentlichen Repositorys anonym und speichert kein Token; die Erweiterung sieht nur den Repository-Namen und die Einträge. Anonym gelesen werden github.com, gitlab.com, codeberg.org und gitea.com; eine selbst gehostete Forge nur über ihre dort angemeldete CLI. Beim Öffnen eines Eintrags öffnet CodeNomad dessen Seite auf derselben Forge im Browser, höchstens einmal pro Sekunde; andere Adressen kann die Erweiterung nicht öffnen.
 

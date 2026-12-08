@@ -41,7 +41,7 @@ Abgeschlossene native Fragewerkzeuge zeigen Frage, ausgewählte Antwort, Options
 | Immer erlauben | Sendet die native dauerhafte Genehmigung für passende Anfragen im geltenden Sitzungskontext | Kein CodeNomad- oder betriebssystemweiter Vertrauensschalter; prüfen Sie die autorisierte Ressource/das Muster |
 | Ablehnen | Verweigert die Anfrage mit optionalem Feedback | Macht vor dieser Anfrage ausgeführte Arbeit nicht rückgängig |
 
-Eine Genehmigung kann die Werkzeugausführung sofort freigeben. Dies ist kein Probelauf. Diff-/Lesegrenzen und Quellenidentitätsprüfungen können Genehmigungen verhindern, wenn der angeforderte Inhalt nicht validiert werden kann; aktualisieren und prüfen Sie die tatsächliche Anfrage, statt aufgrund einer Annahme einen anderen Vorgang zu erlauben.
+Eine Genehmigung kann die Werkzeugausführung sofort freigeben. Diff-/Lesegrenzen und die Prüfung der Quellenidentität können eine Genehmigung verhindern, wenn der angeforderte Inhalt nicht überprüft werden kann. Aktualisieren und prüfen Sie die tatsächliche Anfrage vor der Genehmigung.
 
 Erledigt ein anderer Client eine Anfrage, kann sie hier verschwinden. Ein Timeout oder eine fehlgeschlagene Antwort beweist nicht, ob der native Dienst die Entscheidung angenommen hat: Lassen Sie den Abgleich offener Anfragen das Dock aktualisieren, bevor Sie erneut bewusst entscheiden.
 

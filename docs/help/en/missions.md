@@ -62,7 +62,7 @@ The Missions gear opens the defaults for **All missions** or a particular playbo
 
 **Compare two models** requires different models for A and B; changing Thinking alone does not make a different model. The blind judge uses the coordinator's model unless you choose another one. Using A or B as judge can bias the comparison.
 
-Calendar-backed scheduling requires an explicit agent and model for the coordinator and every playbook role.
+[Scheduling a Mission](missions.md#native-scheduling) requires an explicit agent and model for the coordinator and every playbook role.
 
 ### Start automatically {#automatic-start}
 
@@ -78,23 +78,23 @@ A Mission with a repeating schedule or an event stays one row in the list: each 
 
 ### Criteria {#native-scheduling}
 
-The **i** button opens [scheduling help](missions.md#native-scheduling).
+In the creation form, choose **Schedule** under **Launch when**. The first criterion is **Advanced (cron)**, with `0 9 * * *` in **Cron expression** (daily at 09:00).
 
-The first criterion is **Once, now**. **Add a criterion** adds another; choose its type, remove it with ×, or reorder cards by their grip. Alt+Up/Down moves a focused grip.
+Edit **Cron expression** for the schedule you want. **Saved time zone (IANA)** is always shown for cron and starts with your local time zone.
 
-Schedules include Once, now, Every N hours, Every day, Selected weekdays, Day of each month and **Advanced (cron)**. Civil schedules use the saved time zone. **Advanced (cron)** always shows **Saved time zone (IANA)**. Months without the chosen day are skipped.
+**Add a criterion** adds another cron row. Press a row’s type button to cycle through criterion types; switching types resets that row’s fields. Use ↑ and ↓ to reorder rows and the trash button to remove a row. Keep at least one criterion.
 
-**Once, now** takes its instant at Start, rather than when the form opens. It offers one opportunity, which a condition can consume without launching. Choose a repeating schedule for later opportunities. Scheduling runs while its OpenCode service and execution host are available.
+Scheduling runs while its OpenCode service and execution host are available.
 
 Starting or resuming prepares scheduling in the project's OpenCode configuration automatically.
 
 ### Events and combinations {#scheduling-conditions}
 
-Choose **Repository activity → Event**, then any optional filters in the same card. Git branch commits share this menu with events from the automatically detected GitHub, GitLab or Gitea repository, using the same detection as Contribute (`upstream`, then `origin`). All three support new PRs/MRs, merged PRs/MRs and new issues, with an **Author (optional)** filter that accepts names such as `dependabot[bot]`. Choosing an event fixes its repository; saved criteria retain their targets.
+For **Repository activity**, press the provider button to cycle through GitHub, GitLab and Gitea, and the event button to cycle through opened or merged pull/merge requests and new issues. Enter the forge hostname in **Git** and `owner/repository` in **Repository**. **Author (optional)** accepts names such as `dependabot[bot]`.
 
-Forge checks use `gh`, `glab` or `tea` on the OpenCode execution host, including with CodeNomad closed; public repositories can use anonymous access. Self-hosted forges require a CLI signed in to that host. **github.com** also offers account notifications and Dependabot alerts through signed-in `gh`, with [notification access](https://docs.github.com/en/rest/activity/notifications) or [alert read access](https://docs.github.com/en/rest/dependabot/alerts). Notifications preserve read status; alerts include fixed or dismissed items. Stored notifications with an empty **GitHub repository (optional)** field cover the account. First Start sets the reference.
+Forge checks use `gh`, `glab` or `tea` on the OpenCode execution host, including with CodeNomad closed; public repositories can use anonymous access. Self-hosted forges require a CLI signed in to that host. Separate GitHub criteria cover new pull requests, issues, notifications and Dependabot alerts. Notification and alert checks use signed-in `gh`, with [notification access](https://docs.github.com/en/rest/activity/notifications) or [alert read access](https://docs.github.com/en/rest/dependabot/alerts). Notifications preserve read status; alerts include fixed or dismissed items. Leave **GitHub repository (optional)** empty to follow account-wide notifications.
 
-An event can follow commits on a local branch or changes to explicit files. Choose the source inside that criterion. Search ignores letter case, including accented letters. During a search, use **Load more sources** inside the picker to continue, whether or not the current page has matches. Changing the criterion type clears its source.
+For **New commits on a local branch**, type the local repository directory in **Repository** and the branch name in **Branch**. For **New commits on a remote branch**, cycle the provider, then fill in **Git**, **Repository** (`owner/repository`) and **Branch**. For **Explicit files change**, enter one path relative to the project per line in **Relative file paths (one per line)**.
 
 - **or** combines adjacent schedules, or adjacent events.
 - **if**: events after schedules are their conditions. At each scheduled time, one of those events must have changed since the last successful passage.
@@ -111,7 +111,7 @@ A saved policy that the editor cannot represent stays under **Stored scheduling 
 
 In **Followed conversations**, use **Add conversation** and choose a conversation, for an immediate Mission. Before Play, change a selection or use its × button to remove it.
 
-Choose **New commits on a local branch** to watch a local Git ref, or **New commits on a remote branch** and enter the branch name (for example `dev`). The remote check reads the detected repository directly, without a local fetch. Several commits between checks produce one passage.
+A remote branch check reads the repository you entered directly, without a local fetch. Several commits between checks produce one passage.
 
 ## Follow the tree and read results {#tracking}
 

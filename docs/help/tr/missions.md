@@ -62,7 +62,7 @@ Dişli, tüm görevlerin veya bir rehberin varsayılanlarını açar; Tercihler 
 
 **İki modeli karşılaştır**, A ve B için farklı modeller gerektirir; yalnızca Düşünme farkı yetmez. Hakem ayrıca seçilmezse koordinatörün modelini kullanır. A veya B'nin hakem olması yanlılık yaratabilir.
 
-Takvim tabanlı zamanlama, koordinatör ve rehberin her rolü için açık bir ajan ve model gerektirir.
+[Görevi zamanlamak](missions.md#native-scheduling) için koordinatöre ve rehberdeki her role açıkça bir ajan ve model seçin.
 
 ### Otomatik başlat {#automatic-start}
 
@@ -78,23 +78,23 @@ Yinelenen bir zamanlaması veya olayı olan görev listede tek satır olarak kal
 
 ### Ölçütler {#native-scheduling}
 
-**i** düğmesi [zamanlama yardımını](missions.md#native-scheduling) açar.
+Oluşturma formunda **Şu durumda başlat** altında **Zamanlama** seçeneğini seçin. İlk ölçüt **Gelişmiş (cron)** olur; **Cron ifadesi** alanında `0 9 * * *` (her gün 09:00) yazar.
 
-İlk ölçüt **Bir kez, şimdi** olur. **Ölçüt ekle** bir tane daha ekler. Türünü seçin, × ile kaldırın, tutamacıyla sıralayın; odaklı tutamaçta Alt+Yukarı/Aşağı kullanabilirsiniz.
+İstediğiniz zamanlama için **Cron ifadesi** alanını düzenleyin. Cron için **Kayıtlı saat dilimi (IANA)** her zaman gösterilir ve başlangıçta yerel saat diliminizi içerir.
 
-Bir kez şimdi, N saatte bir, her gün, seçilen hafta günleri, ayın günü ve **Gelişmiş (cron)** seçenekleri vardır. Kayıtlı saat dilimi kullanılır. **Gelişmiş (cron)** her zaman **Kayıtlı saat dilimi (IANA)** alanını gösterir. Seçilen günün bulunmadığı aylar atlanır.
+**Ölçüt ekle** yeni bir cron satırı ekler. Ölçüt türleri arasında sırayla geçmek için satırın tür düğmesine basın; tür değişince o satırın alanları sıfırlanır. Satırları ↑ ve ↓ ile sıralayın, çöp kutusu düğmesiyle kaldırın. En az bir ölçüt bırakın.
 
-**Bir kez, şimdi**, zamanı Başlat'ta alır; koşul bu tek fırsatı çalıştırmadan tüketebilir. OpenCode hizmeti ve yürütme makinesi kullanılabilir olmalıdır.
+OpenCode hizmeti ve yürütme makinesi kullanılabilir olduğu sürece zamanlama çalışır.
 
 Başlatma veya sürdürme sırasında zamanlama projenin OpenCode yapılandırmasında otomatik hazırlanır.
 
 ### Olaylar ve birleşimler {#scheduling-conditions}
 
-**Depo etkinliği → Olay** seçin, ardından aynı karttaki isteğe bağlı filtreleri kullanın. Git commit’leri, otomatik algılanan GitHub, GitLab veya Gitea deposunun olaylarıyla aynı menüdedir. Algılama Contribute ile ortaktır: önce `upstream`, sonra `origin`. Üçü de yeni ve birleştirilmiş PR/MR ile yeni issue olaylarını ve `dependabot[bot]` dahil **Yazar (isteğe bağlı)** filtresini destekler. Olay seçimi depoyu sabitler; kayıtlı ölçütler hedeflerini korur.
+**Depo etkinliği** için sağlayıcı düğmesiyle GitHub, GitLab ve Gitea arasında; olay düğmesiyle açılan veya birleştirilen çekme/birleştirme istekleri ve yeni sorunlar arasında geçiş yapın. **Git** alanına ana makine adını, **Depo** alanına `owner/repository` yazın. **Yazar (isteğe bağlı)** alanı `dependabot[bot]` gibi adları kabul eder.
 
-Kontroller OpenCode makinesindeki `gh`, `glab` veya `tea` kullanır, CodeNomad kapalıyken de çalışır; herkese açık depolar anonim okunabilir. Kendi sunucunuz için o sunucuya bağlı CLI gerekir. **github.com**, oturum açmış `gh` ile hesap bildirimleri ve Dependabot uyarıları da sunar; [bildirim](https://docs.github.com/en/rest/activity/notifications) veya [uyarı okuma](https://docs.github.com/en/rest/dependabot/alerts) erişimi gerekir. Okunma durumu korunur; düzeltilen veya kapatılan uyarılar da kapsanır. **GitHub deposu (isteğe bağlı)** boş kayıtlı bildirimler hesabı kapsar. İlk başlatma referansı belirler.
+Denetimler CodeNomad kapalıyken de OpenCode yürütme makinesindeki `gh`, `glab` veya `tea` aracını kullanır. Herkese açık depolara anonim erişilebilir; kendi barındırdığınız hizmet için o ana makinede CLI ile oturum açın. Yeni çekme istekleri, sorunlar, bildirimler ve Dependabot uyarıları için ayrı GitHub ölçütleri vardır. Bildirim ve uyarı denetimleri, [bildirim erişimi](https://docs.github.com/en/rest/activity/notifications) veya [uyarı okuma izni](https://docs.github.com/en/rest/dependabot/alerts) ile oturum açılmış `gh` kullanır. Okunma durumu korunur; giderilen veya kapatılan uyarılar da dahil edilir. Hesap genelindeki bildirimleri izlemek için **GitHub deposu (isteğe bağlı)** alanını boş bırakın.
 
-Olaylar; yerel commitleri veya açık proje dosyalarını izler. Kaynağı ilgili ölçütün içinde seçin. Arama, aksanlı harfler dâhil büyük ve küçük harfleri ayırt etmez. Arama sırasında sayfada eşleşme olsa bile seçicide **Daha fazla kaynak yükle** ile devam edin. Ölçüt türünü değiştirmek kaynağını temizler.
+**Yerel dalda yeni commit'ler** için **Depo** alanına yerel depo klasörünü, **Dal** alanına dal adını yazın. **Uzak dalda yeni commit'ler** için düğmeyle sağlayıcıyı seçin, ardından **Git**, **Depo** (`owner/repository`) ve **Dal** alanlarını doldurun. **Belirtilen dosyalar değişir** için **Göreli dosya yolları (satır başına bir tane)** alanına satır başına projeye göre bir göreli yol girin.
 
 - **veya**: Bitişik zamanlamaları veya bitişik olayları birleştirir.
 - **eğer**: Zamanlamadan sonraki olaylar koşul olur. Planlanan saatte, son başarılı geçişten beri bu olaylardan biri değişmiş olmalıdır.
@@ -111,7 +111,7 @@ Düzenleyicinin gösteremediği kayıtlı ilke, açıkça değiştirilene kadar 
 
 **Takip edilen konuşmalar** altında **Konuşma ekle** ile bir konuşma seçin; anında Görev için kullanılabilir. Başlatmadan önce seçimi değiştirin veya × düğmesiyle kaldırın.
 
-Yerel Git başvurusunu izlemek için **Yerel dalda yeni commit'ler** seçeneğini kullanın. Uzak dal için **Uzak dalda yeni commit'ler** seçeneğini ve `dev` gibi bir dal adı girin. Kontrol, yerel fetch olmadan algılanan depoyu doğrudan okur. İki kontrol arasındaki birden fazla commit tek geçiş başlatır.
+Uzak dal denetimi, yerel fetch yapmadan girdiğiniz depoyu doğrudan okur. Denetimler arasındaki birden çok commit tek bir çalıştırma başlatır.
 
 ## Ağaç ve sonuçlar {#tracking}
 

@@ -41,7 +41,7 @@ Completed native question tools show the question, selected answer, option descr
 | Always Allow | Sends the native persistent-approval choice for matching requests in its applicable session context | Not a CodeNomad-wide or OS-wide trust switch; review the resource/pattern being authorized |
 | Deny | Rejects the request, with optional feedback | Does not undo work performed before this request |
 
-Permission approval can release tool execution immediately. It is not a dry run. Diff/read bounds and source identity checks may prevent approval when the requested content cannot be validated; refresh and review the actual request instead of approving a different operation by assumption.
+Permission approval can release tool execution immediately. Diff/read bounds and source identity checks may prevent approval when the requested content cannot be validated. Refresh and review the actual request before approving.
 
 If another client settles a request, it may disappear here. A timeout or failed reply does not prove whether the native service accepted the decision: let pending-request reconciliation update the dock before making another deliberate choice.
 

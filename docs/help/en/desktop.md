@@ -74,7 +74,7 @@ For an independent server configuration, set `CLI_CONFIG` to a separate configur
 | Embedded WebView preview and SideCar storage associated with that profile, subject to OS limits | CodeNomad configuration/preferences, speech keys, SideCars and extension activation when configuration is shared |
 | Native preview storage within its profile/configuration scope | Files in opened projects; remote servers' data |
 
-On macOS 14 and later, embedded WebKit previews and SideCars use per-profile `WKWebsiteDataStore` containers managed by macOS outside profile folders; earlier macOS versions without identified stores fall back to shared WebKit storage. Do not use profile names as account-security isolation. Installed version and **Update feed** never select another data profile. Unpackaged debug builds use the `dev` profile unless explicitly selected.
+On macOS 14 and later, embedded WebKit previews and SideCars use per-profile `WKWebsiteDataStore` containers managed by macOS outside profile folders. On earlier versions, web previews use shared WebKit storage and SideCars use nonpersistent storage. Do not use profile names as account-security isolation. Installed version and **Update feed** never select another data profile. Unpackaged debug builds use the `dev` profile unless explicitly selected.
 
 ## Delete a saved profile {#delete-profiles}
 
@@ -82,9 +82,9 @@ On macOS 14 and later, embedded WebKit previews and SideCars use per-profile `WK
 2. Choose the delete button on the profile to remove. The open profile has none.
 3. Confirm only after preserving any drafts/sign-ins you need. Inspect any incomplete-removal report before retrying.
 
-Deletion removes that profile's saved tabs, drafts, layout and owned web storage/cache/sign-ins, including a listed profile from another configuration. It preserves the open profile, OpenCode conversations and project files. A profile that is open or in an unknown state cannot be deleted; close the relevant CodeNomad windows, refresh the list and retry. Unrecognized content is retained and reported rather than broadly deleted.
+Deletion removes that profile’s saved tabs, drafts, layout and web data in its profile folders, including for a listed profile from another configuration. It preserves the open profile, OpenCode conversations and project files. A profile that is open or in an unknown state cannot be deleted; close the relevant CodeNomad windows, refresh the list and retry. Unrecognized content is retained and reported.
 
-On macOS, system-managed WebKit storage containers are kept outside profile folders. This is not an undoable cleanup: a surviving native conversation does not restore a deleted unsent draft. **Clear saved startup state** is the smaller action when you only want to reset the current window.
+On macOS, deleting a profile leaves its system-managed WebKit store and website data intact. Use **Clear saved startup state** to reset just the current window.
 
 ## Zoom and panel geometry {#zoom-panels}
 

@@ -63,14 +63,12 @@ Speichern Sie die Arbeit auf der Seite, bevor Sie das zugehörige CodeNomad-Fens
 2. Wählen Sie eine Vorlage mit dem Zeiger oder mit Pfeiltasten und Enter (`Escape` schließt die Liste und setzt den Fokus zurück). Verwenden Sie für die gewünschte Ausrichtung die Hoch- oder Querformat-Vorlage.
 3. Rechnen Sie bei Desktop-Vorschauen mit einem Neuladen beim Aktivieren, Ändern oder Verlassen der mobilen Emulation.
 
-| Vorlage | CSS-Ansichtsgröße |
-| --- | --- |
-| Responsive Ansichtsgröße | Verfügbarer Vorschauplatz |
-| Desktop-Ansichtsgröße | 1440 × 900 |
-| Tablet-Ansichtsgröße | 768 × 1024 |
-| Tablet-Querformat | 1024 × 768 |
-| Mobile Ansichtsgröße | 390 × 844 |
-| Mobiles Querformat | 844 × 390 |
+- **Responsiver Viewport** nutzt den verfügbaren Vorschaubereich.
+- **Desktop-Viewport (1440 x 900)**
+- **Tablet-Viewport (768 x 1024)**
+- **Tablet-Querformat (1024 x 768)**
+- **Mobile-Viewport (390 x 844)**
+- **Mobile-Querformat (844 x 390)**
 
 Unter Windows setzen Mobilvorgaben in der Vorschau Android-/Chromium-Identität, Ausrichtung, Touch und DPR 2,75. Unter macOS und Linux verwenden sie eine mobile WebKit-Identität und passen den CSS-Viewport unabhängig vom App-Zoom an; native Grenzen für Pixeldichte und Eingabe gelten. Auf allen drei Plattformen lädt die Seite beim Aktivieren, Wechseln und Verlassen der mobilen Emulation neu. Im Browser-Iframe ändern sich nur die Maße. Die Profile dienen als Layoutreferenz. Telefontastaturen, Systemleisten und Texteinstellungen mobiler Betriebssysteme bleiben außen vor. Speichern Sie Ihre Arbeit auf der Seite, bevor Sie die Vorgabe wechseln.
 

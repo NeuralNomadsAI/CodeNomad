@@ -74,7 +74,7 @@ Pour une configuration serveur indépendante, définissez aussi `CLI_CONFIG` ver
 | Stockage d’aperçu WebView intégré et SideCar associé à ce profil, sous les limites du système | Configuration/préférences CodeNomad, clés vocales, SideCars et activation d’extensions si la configuration est partagée |
 | Stockage d’aperçu natif dans sa portée de profil/configuration | Fichiers des projets ouverts ; données des serveurs distants |
 
-Sur macOS 14 et versions ultérieures, les aperçus WebKit intégrés et les SideCars utilisent des conteneurs `WKWebsiteDataStore` par profil gérés par macOS en dehors des dossiers de profil ; les versions antérieures de macOS sans stockages identifiés reviennent au stockage WebKit partagé. N’utilisez pas les noms de profil comme isolation de sécurité des comptes. La version installée et **Flux de mises à jour** ne sélectionnent jamais un autre profil. Les builds de débogage non empaquetés utilisent le profil `dev` sauf sélection explicite.
+Sur macOS 14 et versions ultérieures, les aperçus WebKit intégrés et les SideCars utilisent des conteneurs `WKWebsiteDataStore` par profil gérés par macOS en dehors des dossiers de profil. Sur les versions antérieures, les aperçus web utilisent le stockage WebKit partagé et les SideCars un stockage non persistant. N’utilisez pas les noms de profil pour isoler des comptes. La version installée et **Flux de mises à jour** ne sélectionnent jamais un autre profil. Les builds de débogage non empaquetés utilisent le profil `dev` sauf sélection explicite.
 
 ## Supprimer un profil enregistré {#delete-profiles}
 
@@ -82,9 +82,9 @@ Sur macOS 14 et versions ultérieures, les aperçus WebKit intégrés et les Sid
 2. Choisissez le bouton de suppression du profil à retirer. Le profil ouvert n’en a pas.
 3. Confirmez seulement après préservation des brouillons/connexions nécessaires. Inspectez tout rapport de suppression incomplète avant de réessayer.
 
-La suppression retire onglets, brouillons, disposition et stockage web/cache/connexions détenus de ce profil, y compris un profil listé depuis une autre configuration. Elle préserve le profil ouvert, les conversations OpenCode et les fichiers de projet. Un profil ouvert ou dans un état inconnu ne peut pas être supprimé ; fermez les fenêtres CodeNomad concernées, actualisez la liste et réessayez. Le contenu non reconnu est conservé et signalé plutôt que supprimé largement.
+La suppression retire les onglets, brouillons, la disposition et les données web dans les dossiers du profil, même si le profil listé relève d’une autre configuration. Le profil ouvert, les conversations OpenCode et les fichiers de projet sont préservés. Un profil ouvert ou dans un état inconnu ne peut pas être supprimé ; fermez les fenêtres CodeNomad concernées, actualisez la liste et réessayez. Le contenu non reconnu est conservé et signalé.
 
-Sur macOS, les conteneurs de stockage WebKit gérés par le système sont conservés en dehors des dossiers de profil. Ce nettoyage n’est pas annulable : une conversation native survivante ne restaure pas un brouillon non envoyé supprimé. **Effacer l’état de démarrage enregistré** est l’action plus limitée pour seulement réinitialiser la fenêtre actuelle.
+Sur macOS, supprimer un profil laisse intacts son stockage WebKit géré par le système et ses données de sites web. Utilisez **Effacer l’état de démarrage enregistré** pour réinitialiser seulement la fenêtre actuelle.
 
 ## Zoom et géométrie des panneaux {#zoom-panels}
 

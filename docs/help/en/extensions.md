@@ -30,18 +30,18 @@ Use a Rune package from the online catalogue or a trusted ZIP containing the man
 
 Activation is configuration-wide across projects, not per folder. On a remote connection it affects the server's installed extension store, not just your viewing device.
 
-Extension data is stored beside the selected CodeNomad configuration (`panel-scripts.json`). Desktop profiles sharing that configuration share extension activation. See [Desktop windows and data](desktop.md#data-profiles).
+Extension packages and activation are stored in `panel-scripts.json` in the connected backend’s data directory. Clients sharing that directory share extension activation. See [Desktop windows and data](desktop.md#data-profiles).
 
 **Reset** in customization restores the built-in layout and preserves extension installation and activation.
 
 ## Replace or remove {#replace-remove}
 
 1. Use **Change version…** or inspect another ZIP with the same ID to replace an installed package.
-2. Review the new digest and permissions, acknowledge trust, then install it disabled.
+2. Review the new digest and permissions, acknowledge trust, then install the changed package.
 3. Reactivate through the normal checkbox only after deciding to trust the replacement.
 4. To uninstall, use **Remove…** and **Confirm removal** after reviewing the target.
 
-Every replacement revokes activation across all projects, even if the permission list is unchanged, and clears the panel's own saved settings. There are no silent extension updates, except one: a panel shipped by an active OpenCode integration follows that integration's updates when the new version is newer, comes from the same integration, author and repository, and asks for no new permission; unlike a manual replacement, it keeps its activation (on or off). Removal deletes the package, its activation settings and its saved panel settings, not OpenCode sessions or project files. To recover from unwanted code, disable it first; reinstall only a verified trusted package.
+A manual replacement with different bytes disables the package across all projects and keeps its saved panel settings. Reinstalling identical bytes leaves the installed record unchanged, including activation. A panel shipped by an active OpenCode integration follows that integration’s updates when the version is newer, comes from the same integration, author and repository, and asks for no new permission; it keeps its activation and saved settings. Removal deletes the package, its activation settings and its saved panel settings. To recover from unwanted code, disable it first; reinstall only a verified trusted package.
 
 ## Context, asset consent and sandbox limits {#permissions-sandbox}
 
@@ -66,7 +66,9 @@ Active Rune panel extensions can be moved out of the right panel with **Detach t
 
 Asset access follows the currently mounted host/session, not an author-selected session. Switching sessions, disconnecting or revoking consent invalidates old access.
 
-An extension with `session.images.prompts` can read the prompts you or the agent wrote for images in an Design conversation, and could pass them on despite the sandbox, so grant it only to authors you trust with them. Text added by `composer.prefill` stays in the message box until you edit it or select **Send message**; it never starts with a command, never ends with an open `@` mention, and cites image paths as plain text. Undoing with Ctrl+Z (Cmd+Z on macOS) in the message box does not remove it. Saved panel settings belong to this CodeNomad profile, at most 4 KiB per extension; disabling an extension keeps them. Notes kept with `panel.notes` also belong to this profile, filed by project: the worktrees of one repository share them, and so do its clones whose remote is the same hosted repository. Disabling or replacing the extension keeps them, removing it deletes them. Like agent memory, notes need Git to identify their project.
+An extension with `session.images.prompts` can read the prompts you or the agent wrote for images in a Design conversation, and could pass them on despite the sandbox, so grant it only to authors you trust with them. Text added by `composer.prefill` stays in the message box until you edit it or select **Send message**; it never starts with a command, never ends with an open `@` mention, and cites image paths as plain text. Undoing with Ctrl+Z (Cmd+Z on macOS) in the message box does not remove it.
+
+Panel settings (up to 4 KiB per extension) and `panel.notes` are saved in the connected backend’s data directory. Notes are filed by project: worktrees and clones with the same hosted Git repository share them. Disabling or replacing the extension keeps settings and notes; removing it deletes them. Notes need Git to identify their project.
 
 Work items come from the project folder's `upstream` remote, else `origin`. CodeNomad reads them with the GitHub, GitLab or Gitea CLI you already signed in to (`gh`, `glab`, `tea`), or anonymously for public repositories, and stores no token; the extension sees only the repository name and the items. Anonymous reads cover github.com, gitlab.com, codeberg.org and gitea.com; a self-hosted forge is read only through its CLI signed in to it. Opening an item asks CodeNomad to open that item's page on the same forge in your browser, at most once a second; the extension cannot open other addresses.
 

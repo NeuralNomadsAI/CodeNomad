@@ -41,7 +41,7 @@ Les outils de question natifs terminés montrent dans l’historique la question
 | Toujours autoriser | Envoie le choix natif d’approbation persistante des demandes correspondantes dans le contexte de session applicable | Pas un commutateur de confiance pour tout CodeNomad ou tout le système ; vérifiez la ressource/le motif autorisé |
 | Refuser | Rejette la demande, avec commentaire facultatif | N’annule pas le travail effectué avant cette demande |
 
-L’approbation peut déclencher immédiatement l’exécution d’un outil. Ce n’est pas une simulation. Les limites de diff/lecture et les contrôles d’identité de source peuvent empêcher une approbation si le contenu demandé ne peut pas être validé ; actualisez et examinez la demande réelle plutôt que d’approuver par supposition une autre opération.
+L’approbation peut déclencher immédiatement l’exécution de l’outil. Les limites de lecture ou de diff et les contrôles d’identité de la source peuvent empêcher l’approbation quand le contenu demandé ne peut pas être validé. Actualisez et examinez la demande réelle avant de l’approuver.
 
 Si un autre client règle une demande, elle peut disparaître ici. Un délai dépassé ou une réponse échouée ne prouve pas si le service natif a accepté la décision : laissez la réconciliation des demandes actualiser le dock avant de faire un autre choix délibéré.
 

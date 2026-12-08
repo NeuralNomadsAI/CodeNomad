@@ -62,7 +62,7 @@ Das Zahnrad öffnet Vorgaben für alle Missionen oder ein Playbook. Dort wird je
 
 **Zwei Modelle vergleichen** benötigt unterschiedliche Modelle für A und B. Eine andere Denken-Stufe reicht nicht. Der Gutachter verwendet ohne eigene Auswahl das Koordinatormodell; A oder B als Gutachter kann verzerren.
 
-Kalenderbasierte Zeitplanung benötigt einen expliziten Agenten und ein Modell für den Koordinator und jede Playbook-Rolle.
+[Die Zeitplanung einer Mission](missions.md#native-scheduling) erfordert einen explizit gewählten Agenten und ein Modell für den Koordinator und jede Playbook-Rolle.
 
 ### Automatisch starten {#automatic-start}
 
@@ -78,23 +78,23 @@ Eine Mission mit wiederkehrendem Zeitplan oder Ereignis bleibt eine einzige Zeil
 
 ### Kriterien {#native-scheduling}
 
-Die Schaltfläche **i** öffnet die [Zeitplanungshilfe](missions.md#native-scheduling).
+Wählen Sie im Erstellungsformular unter **Starten, wenn** die Schaltfläche **Zeitplan**. Das erste Kriterium ist **Erweitert (cron)** mit `0 9 * * *` unter **Cron-Ausdruck** (täglich um 09:00 Uhr).
 
-Erstes Kriterium ist **Einmal, jetzt**. **Kriterium hinzufügen** ergänzt ein weiteres. Wählen Sie den Typ, entfernen Sie eine Karte mit × oder verschieben Sie sie am Griff; Alt+Auf/Ab bewegt den fokussierten Griff.
+Bearbeiten Sie **Cron-Ausdruck** für den gewünschten Zeitplan. **Gespeicherte Zeitzone (IANA)** wird bei Cron immer angezeigt und ist mit Ihrer lokalen Zeitzone vorbelegt.
 
-Verfügbar sind einmal jetzt, alle N Stunden, täglich, ausgewählte Wochentage, Monatstag und **Erweitert (cron)**. Es gilt die gespeicherte Zeitzone. **Erweitert (cron)** zeigt immer **Gespeicherte Zeitzone (IANA)**. Monate ohne den gewählten Tag werden übersprungen.
+**Kriterium hinzufügen** fügt eine Cron-Zeile hinzu. Drücken Sie die Typ-Schaltfläche einer Zeile, um die Kriterienarten durchzugehen. Ein Typwechsel setzt die Felder der Zeile zurück. Mit ↑ und ↓ sortieren Sie die Zeilen, mit dem Papierkorb entfernen Sie eine Zeile. Behalten Sie mindestens ein Kriterium.
 
-Einmal jetzt erhält seinen Zeitpunkt beim Start und bietet nur eine Gelegenheit; eine nicht erfüllte Bedingung kann diese verbrauchen. Zeitplanung benötigt den verfügbaren OpenCode-Dienst und Ausführungshost.
+Die Zeitplanung läuft, solange der OpenCode-Dienst und sein Ausführungshost verfügbar sind.
 
 Beim Starten oder Fortsetzen wird die Zeitplanung automatisch in der OpenCode-Projektkonfiguration vorbereitet.
 
 ### Ereignisse und Kombinationen {#scheduling-conditions}
 
-Wählen Sie **Repository-Aktivität → Ereignis**, danach optionale Filter in derselben Karte. Git-Commits teilen dieses Menü mit Ereignissen des automatisch erkannten GitHub-, GitLab- oder Gitea-Repositorys, wie in Contribute (`upstream`, dann `origin`). Alle drei unterstützen neue und zusammengeführte PRs/MRs sowie neue Issues mit dem Filter **Autor (optional)**, einschließlich `dependabot[bot]`. Die Ereignisauswahl legt das Repository fest; gespeicherte Kriterien behalten ihr Ziel.
+Drücken Sie bei **Repository-Aktivität** die Anbieter-Schaltfläche, um GitHub, GitLab und Gitea durchzugehen, und die Ereignis-Schaltfläche für geöffnete oder zusammengeführte Pull-/Merge-Requests und neue Issues. Geben Sie unter **Git** den Hostnamen und unter **Repository** `owner/repository` ein. **Autor (optional)** akzeptiert Namen wie `dependabot[bot]`.
 
-Forge-Prüfungen verwenden `gh`, `glab` oder `tea` auf dem OpenCode-Host, auch bei geschlossenem CodeNomad; öffentliche Repositorys erlauben anonymen Zugriff. Selbst gehostete Forges erfordern eine dort angemeldete CLI. **github.com** bietet außerdem Kontobenachrichtigungen und Dependabot-Warnungen über angemeldetes `gh` mit [Benachrichtigungszugriff](https://docs.github.com/en/rest/activity/notifications) oder [Lesezugriff auf Warnungen](https://docs.github.com/en/rest/dependabot/alerts). Benachrichtigungen behalten ihren Lesestatus; Warnungen umfassen behobene oder verworfene Einträge. Gespeicherte Benachrichtigungen mit leerem **GitHub-Repository (optional)** umfassen das Konto. Der erste Start setzt die Referenz.
+Forge-Prüfungen verwenden `gh`, `glab` oder `tea` auf dem OpenCode-Ausführungshost, auch bei geschlossenem CodeNomad. Öffentliche Repositorys sind anonym zugänglich; selbst gehostete Dienste erfordern eine CLI-Anmeldung bei diesem Host. Separate GitHub-Kriterien decken neue Pull-Requests, Issues, Benachrichtigungen und Dependabot-Warnungen ab. Benachrichtigungen und Warnungen nutzen angemeldetes `gh` mit [Benachrichtigungszugriff](https://docs.github.com/en/rest/activity/notifications) bzw. [Lesezugriff auf Warnungen](https://docs.github.com/en/rest/dependabot/alerts). Der Lesestatus bleibt erhalten; behobene oder verworfene Warnungen werden erfasst. Lassen Sie **GitHub-Repository (optional)** für Benachrichtigungen des gesamten Kontos leer.
 
-Ereignisse beziehen sich auf lokale Commits oder explizite Dateien des Projekts. Wählen Sie die Quelle im jeweiligen Kriterium. Die Suche ignoriert Groß- und Kleinschreibung, auch bei Buchstaben mit Akzenten. Während einer Suche setzen Sie mit **Weitere Quellen laden** fort, auch wenn die Seite bereits Treffer enthält. Ein anderer Kriteriumstyp leert die Quelle.
+Geben Sie bei **Neue Commits auf einem lokalen Branch** unter **Repository** den lokalen Repository-Ordner und unter **Branch** den Branch-Namen ein. Bei **Neue Commits auf einem Remote-Branch** wechseln Sie zum gewünschten Anbieter und füllen **Git**, **Repository** (`owner/repository`) und **Branch** aus. Geben Sie bei **Änderung expliziter Dateien** unter **Relative Dateipfade (einer pro Zeile)** pro Zeile einen projektbezogenen relativen Pfad ein.
 
 - **oder**: Verbindet benachbarte Zeitpläne oder Ereignisse.
 - **wenn**: Macht Ereignisse nach einem Zeitplan zu Bedingungen. Zum geplanten Zeitpunkt muss sich eines seit dem letzten erfolgreichen Durchlauf geändert haben.
@@ -111,7 +111,7 @@ Ein gespeicherter Zeitplan, den der Editor nicht darstellen kann, bleibt unter *
 
 Wählen Sie unter **Verfolgte Gespräche** mit **Gespräch hinzufügen** ein Gespräch aus, für eine sofortige Mission. Ändern Sie die Auswahl vor dem Start oder entfernen Sie sie mit ×.
 
-Wählen Sie **Neue Commits auf einem lokalen Branch**, um eine lokale Git-Referenz zu beobachten, oder **Neue Commits auf einem Remote-Branch** und geben Sie den Branch-Namen ein (z. B. `dev`). Die Prüfung liest das erkannte Repository direkt, ohne lokalen Fetch. Mehrere Commits zwischen Prüfungen ergeben einen Durchlauf.
+Die Prüfung eines Remote-Branches liest das eingegebene Repository direkt, ohne lokalen Fetch. Mehrere Commits zwischen zwei Prüfungen lösen einen einzigen Durchlauf aus.
 
 ## Baum und Ergebnisse {#tracking}
 

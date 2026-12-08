@@ -97,4 +97,4 @@ TLS, CodeNomad arka ucunda sonlanır. Röle şifreli metni iletir ve uygulama i�
 
 ## Yönetici ilkesi {#administrator-policy}
 
-Ana makinede `CODENOMAD_REMOTE_CONTROL=disabled` ayarlayıp CodeNomad’ı yeniden başlatın. Tünel, eşleştirme ve eşleştirilmiş cihaz erişimi doğrudan HTTPS dahil kapanır. Ayarlarda **Yönetici tarafından devre dışı** görünür. İptal için cihazlar listede kalır. Boş veya ayarlanmamış değer ilke uygulamaz; başka değer başlatmayı engeller.
+Tüm makinede `CODENOMAD_REMOTE_CONTROL=disabled` ayarlayıp CodeNomad’ı yeniden başlatın. Bu, tüneli kapatır ve hem tünel hem doğrudan HTTPS üzerinden eşleştirmeyi ve eşleştirilmiş cihaz erişimini devre dışı bırakır. Ayarlarda **Yönetici tarafından devre dışı** görünür. Önceden eşleştirilen cihazlar, erişimlerinin iptal edilebilmesi için listede kalır. Değer ayarlanmamışsa veya boşsa ilke uygulanmaz. Boş olmayan değerin başındaki ve sonundaki boşluklar atılır; sunucu değeri büyük/küçük harfe bakmadan `disabled` ile karşılaştırır. Yalnızca boşluk içeren değerler dahil, eşleşmeyen değerler sunucunun başlamasını engeller.

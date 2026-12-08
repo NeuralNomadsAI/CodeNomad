@@ -30,18 +30,18 @@ Utilisez un paquet Rune du catalogue ou un ZIP de confiance. Dans le navigateur,
 
 L’activation concerne tous les projets de la configuration, pas un dossier. Sur une connexion distante, elle affecte le stockage d’extensions du serveur, pas seulement votre appareil d’affichage.
 
-Les extensions sont conservées à côté de la configuration CodeNomad (`panel-scripts.json`). Les profils qui partagent cette configuration partagent l’activation. Voir [Profils](desktop.md#data-profiles).
+Les paquets d’extension et leur activation sont enregistrés dans `panel-scripts.json`, dans le répertoire de données du serveur connecté. Les clients qui partagent ce répertoire partagent l’activation des extensions. Voir [Fenêtres et données du bureau](desktop.md#data-profiles).
 
 Dans la personnalisation, **Réinitialiser** restaure la disposition intégrée et conserve l’installation et l’activation des extensions.
 
 ## Remplacer ou supprimer {#replace-remove}
 
 1. Utilisez **Changer de version…** ou inspectez un autre ZIP de même ID pour remplacer un paquet installé.
-2. Vérifiez la nouvelle empreinte et les permissions, confirmez la confiance puis installez-le sans l’activer.
+2. Vérifiez la nouvelle empreinte et les permissions, confirmez la confiance puis installez le paquet modifié.
 3. Réactivez-le via la case normale seulement après avoir décidé de faire confiance au remplacement.
 4. Pour désinstaller, utilisez **Supprimer…** et **Confirmer la suppression** après vérification de la cible.
 
-Chaque remplacement révoque l’activation dans tous les projets, même si les permissions sont inchangées, et efface les réglages enregistrés propres au panneau. Aucune mise à jour d’extension silencieuse n’existe, sauf une : un panneau fourni par une intégration OpenCode active suit les mises à jour de cette intégration quand la nouvelle version est plus récente, vient de la même intégration, du même auteur et du même dépôt, et ne demande aucune nouvelle permission ; contrairement à un remplacement manuel, il garde son activation (active ou non). La suppression retire le paquet, ses réglages d’activation et ses réglages de panneau enregistrés, pas les sessions OpenCode ni fichiers du projet. Pour récupérer après du code indésirable, désactivez-le d’abord ; ne réinstallez qu’un paquet vérifié et fiable.
+Un remplacement manuel par un paquet dont les octets diffèrent le désactive dans tous les projets et conserve ses réglages de panneau. Réinstaller des octets identiques laisse l’enregistrement intact, y compris son activation. Un panneau livré avec une intégration OpenCode active suit ses mises à jour si la version est plus récente, qu’elle provient de la même intégration, du même auteur et du même dépôt, et qu’elle ne demande aucune permission supplémentaire ; il conserve son activation et ses réglages. Le retrait supprime le paquet, son activation et ses réglages. Si le code est indésirable, commencez par le désactiver ; ne réinstallez qu’un paquet vérifié et digne de confiance.
 
 ## Contexte, consentement aux ressources et limites du bac à sable {#permissions-sandbox}
 
@@ -66,7 +66,9 @@ Une extension de panneau Rune active peut être sortie du panneau droit avec **D
 
 L’accès aux ressources suit l’hôte/la session actuellement monté, pas une session choisie par l’auteur. Changer de session, déconnecter ou révoquer le consentement invalide l’ancien accès.
 
-Une extension disposant de `session.images.prompts` peut lire les prompts que vous ou l’agent avez écrits pour des images dans une conversation Design, et pourrait les transmettre malgré le bac à sable ; ne l’accordez donc qu’à des auteurs à qui vous les confiez. Le texte ajouté par `composer.prefill` reste dans la zone de saisie jusqu’à ce que vous le modifiiez ou sélectionniez **Envoyer le message** ; il ne commence jamais par une commande, ne se termine jamais par une mention `@` ouverte et cite les chemins d’images en texte brut. Annuler avec Ctrl+Z (Cmd+Z sur macOS) dans la zone de saisie ne le retire pas. Les réglages de panneau enregistrés appartiennent à ce profil CodeNomad, 4 Kio au maximum par extension ; désactiver une extension les conserve. Les notes gardées avec `panel.notes` appartiennent aussi à ce profil, classées par projet : les worktrees d’un même dépôt les partagent, de même que ses clones dont le remote désigne le même dépôt hébergé. Désactiver ou remplacer l’extension les conserve, la retirer les supprime. Comme la mémoire de l’agent, les notes ont besoin de Git pour identifier leur projet.
+Une extension disposant de `session.images.prompts` peut lire les prompts que vous ou l’agent avez écrits pour des images dans une conversation Design, et pourrait les transmettre malgré le bac à sable ; ne l’accordez donc qu’à des auteurs à qui vous les confiez. Le texte ajouté par `composer.prefill` reste dans la zone de saisie jusqu’à ce que vous le modifiiez ou sélectionniez **Envoyer le message** ; il ne commence jamais par une commande, ne se termine jamais par une mention `@` ouverte et cite les chemins d’images en texte brut. Annuler avec Ctrl+Z (Cmd+Z sur macOS) dans la zone de saisie ne le retire pas.
+
+Les réglages du panneau (jusqu’à 4 Kio par extension) et les notes `panel.notes` sont enregistrés dans le répertoire de données du serveur connecté. Les notes sont classées par projet : les worktrees et les clones du même dépôt Git hébergé les partagent. Désactiver ou remplacer l’extension conserve les réglages et les notes ; la retirer les supprime. Les notes utilisent Git pour identifier leur projet.
 
 Les éléments viennent du remote `upstream` du dossier du projet, sinon d’`origin`. CodeNomad les lit avec la CLI GitHub, GitLab ou Gitea à laquelle vous êtes déjà connecté (`gh`, `glab`, `tea`), ou anonymement pour les dépôts publics, et ne stocke aucun jeton ; l’extension ne voit que le nom du dépôt et les éléments. La lecture anonyme couvre github.com, gitlab.com, codeberg.org et gitea.com ; une forge auto-hébergée n’est lue que via sa CLI connectée à elle. Ouvrir un élément demande à CodeNomad d’ouvrir sa page sur la même forge dans votre navigateur, au plus une fois par seconde ; l’extension ne peut pas ouvrir d’autres adresses.
 

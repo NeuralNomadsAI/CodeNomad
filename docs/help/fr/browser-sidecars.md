@@ -63,14 +63,12 @@ Enregistrez le travail de la page avant de fermer ou recharger la fenêtre CodeN
 2. Sélectionnez un préréglage au pointeur ou avec les flèches et Entrée (`Escape` ferme la liste et rend le focus au sélecteur). Choisissez le préréglage portrait ou paysage selon l’orientation voulue.
 3. Sur les aperçus de bureau, attendez-vous à un rechargement lors de l’entrée, du changement ou de la sortie de l’émulation mobile.
 
-| Modèle | Zone d’affichage CSS |
-| --- | --- |
-| Zone adaptative | Espace d’aperçu disponible |
-| Zone de bureau | 1440 × 900 |
-| Zone de tablette | 768 × 1024 |
-| Tablette paysage | 1024 × 768 |
-| Zone mobile | 390 × 844 |
-| Mobile paysage | 844 × 390 |
+- **Viewport responsive** utilise l’espace d’aperçu disponible.
+- **Viewport bureau (1440 x 900)**
+- **Viewport tablette (768 x 1024)**
+- **Tablette paysage (1024 x 768)**
+- **Viewport mobile (390 x 844)**
+- **Mobile paysage (844 x 390)**
 
 Sous Windows, les préréglages mobiles appliquent à l’aperçu son identité Android/Chromium, l’orientation, le tactile et une densité DPR de 2,75. Sous macOS et Linux, ils appliquent l’identité mobile WebKit et ajustent la zone CSS indépendamment du zoom de l’application, avec les limites natives de densité et de saisie. Sur les trois systèmes, la page se recharge à l’activation, au changement ou à la désactivation de l’émulation mobile. Dans l’iframe du navigateur, seules les dimensions changent. Ces préréglages donnent des repères de mise en page, indépendamment du clavier, des barres système et des réglages de texte du mobile. Enregistrez le travail dans la page avant de changer de préréglage.
 

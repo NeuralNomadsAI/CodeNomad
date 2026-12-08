@@ -74,7 +74,7 @@ Bağımsız bir sunucu yapılandırması için başlatmadan önce `CLI_CONFIG`'y
 | İşletim sistemi sınırlarına tabi olarak bu profille ilişkili gömülü WebView önizleme ve SideCar depolaması | Yapılandırma paylaşılmışsa CodeNomad yapılandırması/tercihleri, ses hizmeti anahtarları, SideCars ve uzantı etkinleştirmesi |
 | Profil/yapılandırma kapsamı içindeki yerel önizleme depolaması | Açılan projelerdeki dosyalar; uzak sunucuların verileri |
 
-macOS 14 ve sonraki sürümlerde gömülü WebKit önizlemeleri ve SideCar'lar, profil klasörlerinin dışında macOS tarafından yönetilen profil başına `WKWebsiteDataStore` kapsayıcılarını kullanır; tanımlı depoları bulunmayan daha eski macOS sürümleri paylaşılan WebKit depolamasına döner. Profil adlarını hesap güvenliği yalıtımı olarak kullanmayın. Yüklü sürüm ve **Güncelleme akışı** asla başka bir veri profili seçmez. Paketlenmemiş hata ayıklama derlemeleri, açıkça seçilmediği sürece `dev` profilini kullanır.
+macOS 14 ve sonraki sürümlerde gömülü WebKit önizlemeleri ve SideCar’lar, profil klasörlerinin dışında macOS tarafından yönetilen her profile özel `WKWebsiteDataStore` kapsayıcılarını kullanır. Önceki sürümlerde web önizlemeleri paylaşılan WebKit depolamasını, SideCar’lar ise kalıcı olmayan depolamayı kullanır. Profil adlarını hesapları güvenli biçimde birbirinden ayırmak için kullanmayın. Yüklü sürüm ve **Güncelleme akışı** başka bir veri profili seçmez. Paketlenmemiş hata ayıklama derlemeleri, açıkça başka bir profil seçilmedikçe `dev` profilini kullanır.
 
 ## Kayıtlı bir profili sil {#delete-profiles}
 
@@ -82,9 +82,9 @@ macOS 14 ve sonraki sürümlerde gömülü WebKit önizlemeleri ve SideCar'lar, 
 2. Kaldırılacak profildeki silme düğmesini seçin. Açık profilde bu düğme yoktur.
 3. Yalnızca ihtiyacınız olan taslakları/oturum açma bilgilerini koruduktan sonra onaylayın. Yeniden denemeden önce eksik kaldırma raporlarını inceleyin.
 
-Silme işlemi, başka bir yapılandırmadan listelenen bir profil de dahil olmak üzere o profilin kayıtlı sekmelerini, taslaklarını, düzenini ve sahip olunan web depolama/önbellek/oturum açma bilgilerini kaldırır. Açık profili, OpenCode konuşmalarını ve proje dosyalarını korur. Açık veya durumu bilinmeyen bir profil silinemez; ilgili CodeNomad pencerelerini kapatın, listeyi yenileyin ve yeniden deneyin. Tanınmayan içerik, genel olarak silinmek yerine saklanır ve raporlanır.
+Silme işlemi, başka bir yapılandırmadan listelenenler dahil, profilin kayıtlı sekmelerini, taslaklarını, düzenini ve profil klasörlerindeki web verilerini kaldırır. Açık profil, OpenCode konuşmaları ve proje dosyaları korunur. Açık veya durumu bilinmeyen bir profili silmek için ilgili CodeNomad pencerelerini kapatın, listeyi yenileyin ve tekrar deneyin. Tanınmayan içerik saklanır ve raporlanır.
 
-macOS'ta sistem tarafından yönetilen WebKit depolama kapsayıcıları profil klasörlerinin dışında tutulur. Bu temizlik geri alınamaz: korunan yerel konuşma, silinmiş gönderilmemiş taslağı geri getirmez. Yalnızca güncel pencereyi sıfırlamak istiyorsanız **Kaydedilen başlangıç durumunu temizle** daha dar kapsamlı eylemdir.
+macOS’ta bir profili silmek, sistemin yönettiği WebKit deposunu ve site verilerini olduğu gibi bırakır. Yalnızca geçerli pencereyi sıfırlamak için **Kaydedilen başlangıç durumunu temizle** seçeneğini kullanın.
 
 ## Yakınlaştırma ve panel geometrisi {#zoom-panels}
 
