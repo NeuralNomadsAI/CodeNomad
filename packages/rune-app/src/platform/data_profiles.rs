@@ -276,18 +276,24 @@ impl Roots {
 }
 
 fn desktop_roots(home: &Path) -> (PathBuf, PathBuf, PathBuf) {
-    #[cfg(not(target_os = "macos"))]
-    let configured = |name| std::env::var_os(name).map(PathBuf::from);
+    desktop_roots_with(home, |name| std::env::var_os(name).map(PathBuf::from))
+}
+
+fn desktop_roots_with(
+    home: &Path,
+    #[cfg_attr(target_os = "macos", allow(unused_variables))] configured: impl Fn(
+        &str,
+    ) -> Option<PathBuf>,
+) -> (PathBuf, PathBuf, PathBuf) {
     #[cfg(target_os = "windows")]
     {
-        let appdata = configured("APPDATA").unwrap_or_else(|| home.join("AppData/Roaming"));
-        let tauri_parent = configured("APPDATA")
-            .filter(|dir| !dir.as_os_str().is_empty())
+        let appdata = configured("APPDATA")
+            .filter(|dir| dir.is_absolute())
             .unwrap_or_else(|| home.join("AppData/Roaming"));
         let local = configured("LOCALAPPDATA")
             .filter(|dir| dir.is_absolute())
             .unwrap_or_else(|| home.join("AppData/Local"));
-        (appdata.join("CodeNomad"), local, tauri_parent)
+        (appdata.join("CodeNomad"), local, appdata)
     }
     #[cfg(target_os = "macos")]
     {
@@ -300,14 +306,13 @@ fn desktop_roots(home: &Path) -> (PathBuf, PathBuf, PathBuf) {
     }
     #[cfg(not(any(target_os = "windows", target_os = "macos")))]
     {
-        let config_dir = configured("XDG_CONFIG_HOME").unwrap_or_else(|| home.join(".config"));
-        let tauri_data_parent = configured("XDG_DATA_HOME")
-            .filter(|path| !path.as_os_str().is_empty())
-            .unwrap_or_else(|| home.join(".local/share"));
+        let config_dir = configured("XDG_CONFIG_HOME")
+            .filter(|dir| dir.is_absolute())
+            .unwrap_or_else(|| home.join(".config"));
         let local = configured("XDG_DATA_HOME")
-            .filter(|p| p.is_absolute())
+            .filter(|dir| dir.is_absolute())
             .unwrap_or_else(|| home.join(".local/share"));
-        (config_dir.join("CodeNomad"), local, tauri_data_parent)
+        (config_dir.join("CodeNomad"), local.clone(), local)
     }
 }
 
@@ -1107,6 +1112,59 @@ mod tests {
             DeleteOutcome::Failed
         );
         let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn desktop_roots_ignore_empty_and_relative_env_paths() {
+        let home = if cfg!(windows) {
+            PathBuf::from(r"C:\Users\Alice")
+        } else {
+            PathBuf::from("/home/alice")
+        };
+        for bad in ["", "relative/dir"] {
+            let (electron_base, local, tauri_parent) =
+                desktop_roots_with(&home, |_| Some(PathBuf::from(bad)));
+            assert!(
+                electron_base.is_absolute(),
+                "electron_base must stay absolute for {bad:?}, got {}",
+                electron_base.display()
+            );
+            assert!(
+                local.is_absolute(),
+                "local must stay absolute for {bad:?}, got {}",
+                local.display()
+            );
+            assert!(
+                tauri_parent.is_absolute(),
+                "tauri_parent must stay absolute for {bad:?}, got {}",
+                tauri_parent.display()
+            );
+            #[cfg(target_os = "windows")]
+            {
+                assert_eq!(electron_base, home.join("AppData/Roaming").join("CodeNomad"));
+                assert_eq!(local, home.join("AppData/Local"));
+                assert_eq!(tauri_parent, home.join("AppData/Roaming"));
+            }
+            #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+            {
+                assert_eq!(electron_base, home.join(".config").join("CodeNomad"));
+                assert_eq!(local, home.join(".local/share"));
+                assert_eq!(tauri_parent, home.join(".local/share"));
+            }
+        }
+        #[cfg(target_os = "windows")]
+        {
+            let custom_roaming = PathBuf::from(r"D:\Profiles\Roaming");
+            let custom_local = PathBuf::from(r"D:\Profiles\Local");
+            let (electron_base, local, tauri_parent) = desktop_roots_with(&home, |name| match name {
+                "APPDATA" => Some(custom_roaming.clone()),
+                "LOCALAPPDATA" => Some(custom_local.clone()),
+                _ => None,
+            });
+            assert_eq!(electron_base, custom_roaming.join("CodeNomad"));
+            assert_eq!(local, custom_local);
+            assert_eq!(tauri_parent, custom_roaming);
+        }
     }
 
     #[test]
