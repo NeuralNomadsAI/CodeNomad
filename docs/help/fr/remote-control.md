@@ -8,7 +8,7 @@ Le Contrôle à distance permet à un navigateur ou client de bureau appairé d�
 ./codenomad-rs serve --remote-control
 ```
 
-Ouvrez le lien affiché sur un appareil. Pour chaque autre appareil, exécutez `./codenomad-rs pair` et ouvrez le nouveau lien sur cet appareil.
+Ouvrez le lien affiché sur un appareil. Exécutez `./codenomad-rs pair` pour obtenir un autre lien à usage unique.
 
 Exécutez `./codenomad-rs pair --invite --name Ada` dans un terminal pour créer une invitation nommée.
 
@@ -31,6 +31,13 @@ Sur un autre CodeNomad de bureau, collez le lien d’appairage dans **Paramètre
 
 Pour refaire l’appairage, collez le nouveau lien dans le formulaire de connexion du serveur ou du projet.
 
+## Ajouter un appareil depuis un appareil appairé {#add-device-from-paired-one}
+
+1. Sur le nouvel appareil, ouvrez l’adresse de Contrôle à distance ou une [adresse HTTPS directe vérifiée](#direct-https) dans un navigateur, ou saisissez-la dans Rune sous **Parcourir → Adresse ou lien du serveur**. Choisissez **Demander l’accès**. Sur l’écran de première connexion de Rune, utilisez **Adresse ou lien du serveur**.
+2. Pour approuver ou refuser une demande, utilisez l’application Rune ou son client web sur un appareil appairé et connecté à la même adresse. Ouvrez **Paramètres → Accès distant → Appareils appairés**. Dans **Demande d’accès d’un appareil**, saisissez le **Code d’approbation** affiché sur le nouvel appareil et choisissez **Approuver**. Choisissez **Refuser** pour rejeter la demande. Pour un serveur enregistré, sélectionnez-le dans **Parcourir** avant d’ouvrir les paramètres.
+
+Seul un appareil appairé sur la même connexion peut approuver la demande : utilisez le même tunnel ou la même adresse HTTPS directe sur les deux appareils. La demande expire au bout de trois minutes. Choisissez **Annuler** sur la page d’appairage ou dans Rune pour retirer une demande en attente. Gardez CodeNomad ouvert sur un appareil appairé pour voir la notification dans l’application.
+
 ## Appairer en HTTPS direct {#direct-https}
 
 Les appareils peuvent s’appairer directement sur une adresse HTTPS hors boucle locale annoncée par le serveur, même si le tunnel est arrêté. Avant l’appairage, [configurez un TLS de confiance](remote-access.md#tls) pour cette adresse sur l’hôte et le client.
@@ -51,7 +58,7 @@ Voir les [fonctions disponibles](#remote-surface), dont l’exception HTTPS dire
 2. Vérifiez **Appareils appairés** et leur heure **Dernière activité**. Chaque appareil porte le nom de la plateforme et du navigateur qui l’ont appairé, par exemple `iPhone · Safari`.
 3. Choisissez **Révoquer** pour un appareil qui ne doit plus se connecter. Si **Révocation en attente** s’affiche, choisissez de nouveau **Révoquer** avant de redémarrer l’hôte.
 
-La révocation termine les connexions HTTP/SSE actuelles de cet appareil ainsi que son accès futur. Appairez-le à nouveau avec un nouveau lien pour rétablir l’accès. Un appareil expire après **30 jours sans utilisation**. À la **limite de 32 appareils**, un lien d’appairage standard remplace l’appareil vu le moins récemment et ferme ses connexions. Le serveur refuse les invitations tant que vous n’avez pas révoqué l’accès d’un appareil.
+La révocation termine les connexions HTTP/SSE actuelles de cet appareil ainsi que son accès futur. Appairez-le à nouveau avec un nouveau lien pour rétablir l’accès. Un appareil expire après **30 jours sans utilisation**. À la **limite de 32 appareils**, un lien d’appairage standard remplace l’appareil vu le moins récemment et ferme ses connexions. Révoquez l’accès d’un appareil avant d’utiliser une invitation ou d’approuver un nouvel appareil.
 
 Effacer les données de site, changer de profil navigateur ou utiliser la navigation privée peut nécessiter un nouvel appairage.
 
@@ -84,9 +91,9 @@ Les appareils appairés peuvent utiliser les API ordinaires de projet/conversati
 | Surface | Via le Contrôle à distance |
 | --- | --- |
 | Interface authentifiée normale, espaces de travail, conversations et SSE | Disponible à un appareil appairé. |
-| Connexion/déconnexion par mot de passe, changements de mot de passe, initialisation locale par jeton | Boucle locale uniquement. Les appareils s’authentifient par appairage. |
-| État du Contrôle à distance | Lisible par un appareil appairé ; la gestion est indisponible. Démarrage/arrêt, création d’appairage, liste et révocation des appareils restent sur le chemin d’accès de l’hôte. |
-| Serveurs enregistrés et relais | Les clients appairés peuvent utiliser et gérer les serveurs enregistrés. Pour joindre un autre serveur CodeNomad via le réseau, utilisez son lien d’appairage HTTPS. |
+| Connexion par mot de passe, changements de mot de passe, initialisation locale par jeton | Uniquement via la boucle locale de l’hôte. Les appareils s’authentifient par appairage. |
+| État du Contrôle à distance | Les appareils appairés peuvent consulter l’état, la liste des appareils et les demandes d’accès en attente sur leur tunnel ou leur adresse HTTPS directe. Le démarrage et l’arrêt, la création de liens d’appairage et la révocation d’appareils nécessitent un accès à l’hôte. |
+| Serveurs enregistrés et relais | Les clients appairés peuvent utiliser et gérer les serveurs enregistrés sur l’hôte si la fonctionnalité et les capacités de l’hôte le permettent. Voir [serveurs enregistrés](remote-access.md#saved-servers). |
 | Fenêtres distantes de bureau et leur proxy | Réservés à l’hôte (`/api/remote-proxy/`). |
 | Contenu SideCar et WebSockets (`/sidecars/`) | Indisponibles via le tunnel. Utilisez la boucle locale ou activez [l’accès direct HTTPS aux SideCars](browser-sidecars.md#register-sidecar) sur l’hôte. |
 | Enregistrement SideCar (`/api/sidecars`) | Disponible aux appareils appairés et aux clients locaux. |

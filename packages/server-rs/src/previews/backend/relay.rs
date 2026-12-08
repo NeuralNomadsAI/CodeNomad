@@ -25,7 +25,9 @@ const AUTHORITY_QUERY: &str = "__codenomad_authority";
 const LIVE_VOICE: &str = "/api/speech/conversation/live";
 
 pub(super) fn allowed(method: &Method, path: &str) -> bool {
-    if path.contains('\\') || !crate::auth::remote::in_catalog(method, path) {
+    if path.contains('\\')
+        || !(crate::auth::remote::in_catalog(method, path) || crate::auth::devices::approval::paired(path, method))
+    {
         return false;
     }
     if !path.contains('%') {
@@ -60,6 +62,19 @@ fn event_proof(req: &Request) -> Option<String> {
     (sound_proof(raw) && fields.next().is_none()).then(|| raw.to_owned())
 }
 
+#[cfg(test)]
+#[test]
+fn device_approval_saved_relay_allows_only_the_paired_surface() {
+    let root = "/api/remote-control/device-requests";
+    let decision = "/api/remote-control/device-requests/decision";
+    assert!(allowed(&Method::GET, root));
+    assert!(allowed(&Method::POST, decision));
+    assert!(!allowed(&Method::POST, root));
+    assert!(!allowed(&Method::POST, "/api/remote-control/device-requests/claim"));
+    assert!(!allowed(&Method::GET, decision));
+    assert!(!allowed(&Method::POST, "/api/remote-control/pairings"));
+}
+
 pub(super) async fn business(
     State(app): State<Shared>,
     Path((id, _)): Path<(String, String)>,
@@ -89,6 +104,11 @@ pub(super) async fn business(
     let request_proof = if req.headers().contains_key(PROOF) { header_proof } else { event.as_deref() };
     let Some(g) = request_proof.and_then(|proof| app.previews.owners.exact(&app, &id, proof)) else { return refused() };
     let Some((_, credential)) = profile(&app, &id) else { return refused() };
+    if crate::auth::devices::approval::paired(&path, req.method())
+        && !matches!(credential.secret, Secret::Device { .. })
+    {
+        return refused();
+    }
     let query = req.uri().query().map(|query| {
         if event.is_none() {
             return query.to_owned();

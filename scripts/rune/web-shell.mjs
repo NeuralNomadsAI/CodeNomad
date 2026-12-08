@@ -38,6 +38,10 @@ export function pairShell(messages, css, script) {
 <meta name="referrer" content="no-referrer"><meta name="color-scheme" content="light dark">
 <title>${escapeHtml(messages.title)}</title><style>${css}</style></head>
 <body class="rune-pair"><main><h1>${escapeHtml(messages.heading)}</h1>
-<p id="pair-guidance">${escapeHtml(messages.guidance)}</p><p id="pair-status" role="status"></p></main>
+  <p id="pair-guidance">${escapeHtml(messages.guidance)}</p>
+  <button id="pair-request" type="button" hidden></button>
+  <button id="pair-request-info" type="button" aria-expanded="false" aria-controls="pair-request-help" hidden>ⓘ</button>
+  <p id="pair-request-help" hidden></p>
+  <p id="pair-code" hidden><span></span> <bdi dir="ltr"></bdi></p><p id="pair-status" role="status"></p></main>
 <script type="module">${script}</script></body></html>\n`
 }
