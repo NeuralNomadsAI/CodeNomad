@@ -460,28 +460,12 @@ where
                     .await
                     .map_err(map_controls_fail)
             },
-            async {
-                Ok::<_, AttachmentError>(if read_only_catalog {
-                    app.integration_catalog.read_view(false).await
-                } else {
-                    app.integration_catalog.display_view().await
-                })
-            },
+            async { Ok::<_, AttachmentError>(app.integration_catalog.read_view(!read_only_catalog).await) },
         )?;
-        let recognition = match recognize_integrations(&catalog.catalog, &snapshot)
+        let recognition = recognize_integrations(&catalog.catalog, &snapshot)
             .into_iter()
             .find(|item| item.entry.id == integration_id)
-        {
-            Some(found) => found,
-            None if !read_only_catalog => {
-                let refreshed = app.integration_catalog.read_view(true).await;
-                recognize_integrations(&refreshed.catalog, &snapshot)
-                    .into_iter()
-                    .find(|item| item.entry.id == integration_id)
-                    .ok_or(AttachmentError::NotFound)?
-            }
-            None => return Err(AttachmentError::NotFound),
-        };
+            .ok_or(AttachmentError::NotFound)?;
         if recognition.entry.family != "native" {
             return Err(AttachmentError::Unsupported);
         }

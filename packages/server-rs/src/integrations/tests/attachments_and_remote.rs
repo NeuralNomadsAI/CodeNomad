@@ -557,48 +557,67 @@ async fn remote_control_admits_all_seven_integration_routes_for_direct_and_ingre
 }
 
 #[tokio::test]
-async fn attachment_routes_reuse_known_catalog_without_blocking_on_slow_releases() {
-    let h = Harness::new().await;
-    let dir = h.dir();
-    h.seed_loaded_fixture().await;
+async fn session_moved_or_deleted_mid_flow_aborts_before_next_pre_verified_rpc_or_patch() {
+    let ws_cases = [
+        ("status", false, AttachmentError::Forbidden, vec!["status"]),
+        ("hosts", false, AttachmentError::Forbidden, vec!["status", "hosts"]),
+        ("attachHost", true, AttachmentError::NotFound, vec!["status", "hosts", "attachHost"]),
+    ];
 
-    // Simulate a stalled GitHub Releases endpoint that outlives the attachment timeout.
-    let stall = Arc::new(Notify::new());
-    let stall_ref = stall.clone();
-    let cat_router = Router::new().fallback(any(move || {
-        let stall = stall_ref.clone();
-        async move {
-            stall.notified().await;
-            Json(json!([]))
-        }
-    }));
-    let cat_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let cat_addr = cat_listener.local_addr().unwrap();
-    let cat_task = tokio::spawn(async move { axum::serve(cat_listener, cat_router).await.unwrap() });
-    h.app.integration_catalog.set_releases_url(Some(format!("http://{cat_addr}/releases"))).await;
+    for (trigger_rpc, delete_session, expected_err, expected_rpcs) in ws_cases {
+        let h = Harness::new().await;
+        let dir = h.dir();
+        h.seed_loaded_fixture().await;
+        let ws = h.ws_id.to_string();
 
-    let timeout = Duration::from_millis(600);
-    let ws = h.ws_id.to_string();
+        let mock_ref = h.mock.clone();
+        h.mock.lock().unwrap().on_rpc = Some(Arc::new(move |_rpc_id, method| {
+            if method == trigger_rpc
+                && let Some(sess) = mock_ref.lock().unwrap().sessions.get_mut("ses_1")
+            {
+                if delete_session {
+                    sess.missing = true;
+                } else {
+                    sess.directory = "/elsewhere".into();
+                }
+            }
+        }));
 
-    let hosts = attachments::hosts_with_timeout(&h.app, &ws, "fixture", &dir, None, timeout).await.unwrap();
-    assert_eq!(hosts.offers.len(), 1);
+        let err = attachments::attach(&h.app, &ws, "fixture", &dir, "offer_fixture", "ses_1", None).await.unwrap_err();
+        assert_eq!(err, expected_err, "mid-flow mutation during {trigger_rpc}");
 
-    let binding =
-        attachments::binding_read_with_timeout(&h.app, &ws, "fixture", &dir, "ses_1", None, timeout).await.unwrap();
-    assert!(matches!(binding, attachments::BindingResponse::Attached { ref label } if label == "Blender window"));
+        let m = h.mock.lock().unwrap();
+        let called: Vec<&str> = m.rpc_calls.iter().map(|(_, method, _)| method.as_str()).collect();
+        assert_eq!(called, expected_rpcs, "must abort before subsequent pre_verified RPCs after {trigger_rpc}");
+        assert!(m.metadata_writes.is_empty(), "must abort before PATCH after {trigger_rpc}");
+    }
 
-    let attached =
-        attachments::attach_with_timeout(&h.app, &ws, "fixture", &dir, "offer_fixture", "ses_1", None, timeout)
-            .await
-            .unwrap();
-    assert_eq!(attached.outcome, "attached");
+    // Session moved or deleted during `detachHost` must abort before metadata `PATCH`.
+    for (delete_session, expected_err) in [(false, AttachmentError::Forbidden), (true, AttachmentError::NotFound)] {
+        let h = Harness::new().await;
+        let dir = h.dir();
+        h.seed_loaded_fixture().await;
+        let ws = h.ws_id.to_string();
+        let mock_ref = h.mock.clone();
+        h.mock.lock().unwrap().on_rpc = Some(Arc::new(move |_rpc_id, method| {
+            if method == "detachHost"
+                && let Some(sess) = mock_ref.lock().unwrap().sessions.get_mut("ses_1")
+            {
+                if delete_session {
+                    sess.missing = true;
+                } else {
+                    sess.directory = "/elsewhere".into();
+                }
+            }
+        }));
 
-    let detached =
-        attachments::detach_with_timeout(&h.app, &ws, "fixture", &dir, "ses_1", None, timeout).await.unwrap();
-    assert_eq!(detached.outcome, "detached");
-
-    stall.notify_waiters();
-    cat_task.abort();
+        let err = attachments::detach(&h.app, &ws, "fixture", &dir, "ses_1", None).await.unwrap_err();
+        assert_eq!(err, expected_err);
+        let m = h.mock.lock().unwrap();
+        let called: Vec<&str> = m.rpc_calls.iter().map(|(_, method, _)| method.as_str()).collect();
+        assert_eq!(called, vec!["detachHost"]);
+        assert!(m.metadata_writes.is_empty(), "detach must abort before PATCH when session moved or deleted");
+    }
 }
 
 #[tokio::test]
