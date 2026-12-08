@@ -52,7 +52,7 @@ fn install_update_and_rollback_keep_payloads_and_move_the_shim() {
     assert!(first.lease.is_file() && first.lease.starts_with(&leases));
     // Same bytes: shim untouched, a second backend lease.
     let modified = fs::metadata(&first.entry).unwrap().modified().unwrap();
-    std::thread::sleep(Duration::from_millis(30));
+    std::thread::sleep(std::time::Duration::from_millis(30));
     let again = install("session-pruning", A, None, &p, "").unwrap();
     assert_eq!(fs::metadata(&first.entry).unwrap().modified().unwrap(), modified);
     assert_ne!(again.lease, first.lease);

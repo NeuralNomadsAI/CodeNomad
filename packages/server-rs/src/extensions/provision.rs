@@ -21,7 +21,6 @@ use std::{
     collections::HashSet,
     env, fs, io,
     path::{Component, Path, PathBuf},
-    time::Duration,
 };
 
 /// In `prepareDesktopPluginPresence` order.
@@ -458,25 +457,9 @@ pub async fn discovery(app: &Shared) -> Result<Paths, String> {
 pub async fn discovery_at(app: &Shared, endpoint: &crate::opencode::Endpoint) -> Result<Paths, String> {
     let failed =
         |e: &str| format!("Cannot provision bundled plugins without the connected daemon's discovery directory ({e})");
-    let url = endpoint.url.join("/api/config").map_err(|_| failed("unreachable"))?;
-    let response = app
-        .native
-        .client
-        .get(url)
-        .basic_auth("opencode", Some(&endpoint.password))
-        .timeout(Duration::from_secs(15))
-        .send()
-        .await
-        .map_err(|_| failed("unreachable"))?
-        .error_for_status()
-        .map_err(|_| failed("refused"))?;
-    let config = crate::opencode::read_json(response, 2 * 1024 * 1024).await.map_err(|_| failed("unreadable"))?;
-    let directory = config
-        .as_array()
-        .and_then(|a| a.iter().find(|x| x["type"] == "directory"))
-        .and_then(|x| x["path"].as_str())
-        .ok_or_else(|| failed("no directory"))?;
-    let paths = namespace(directory)?;
+    let directory =
+        crate::opencode::global_config_directory(app, endpoint).await.map_err(|err| failed(err.detail()))?;
+    let paths = namespace(&directory)?;
     crate::bench::checked_fixture_path(&paths.config).map_err(|err| err.to_string())?;
     crate::bench::checked_fixture_path(&paths.data).map_err(|err| err.to_string())?;
     if let Some(root) = crate::config::plugin_profile_root() {

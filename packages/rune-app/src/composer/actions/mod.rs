@@ -1,6 +1,7 @@
 mod reconcile;
 #[cfg(test)]
 mod reconcile_tests;
+pub(in crate::composer) mod recover_draft;
 mod send;
 #[cfg(test)]
 mod tests;
@@ -58,6 +59,7 @@ pub struct Owner {
     pub(crate) announce_unconfirmed: bool,
     optimistic_ids: Vec<String>,
     unconfirmed: Option<UnconfirmedPrompt>,
+    draft_check: recover_draft::Check,
     restored_command: Option<(UnconfirmedPrompt, bool)>,
     pub restored: bool,
     pub attachments_missing: bool,
@@ -94,6 +96,7 @@ impl Default for Owner {
             announce_unconfirmed: false,
             optimistic_ids: Vec::new(),
             unconfirmed: None,
+            draft_check: Default::default(),
             restored_command: None,
             restored: false,
             attachments_missing: false,
@@ -380,10 +383,10 @@ impl Owner {
     pub(crate) fn restore_unconfirmed(&mut self, pending: UnconfirmedPrompt) {
         self.unconfirmed = Some(pending);
     }
-    pub(crate) fn reject_unconfirmed(&mut self, id: &str) {
+    pub(crate) fn finish_unconfirmed(&mut self, id: &str, failed: bool) {
         if self.unconfirmed_id() == Some(id) {
             self.unconfirmed = None;
-            self.send_error = true;
+            self.send_error = failed;
             self.announce_unconfirmed = false;
         }
     }

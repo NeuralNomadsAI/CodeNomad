@@ -16,7 +16,9 @@ pub(crate) use capture::sync_no_session_draft;
 pub(super) use capture::{
     OutgoingPrompt, capture_draft, poll_outgoing_prompts, settle_outgoing_prompt,
 };
-pub use capture::{capture, draft_changed, unconfirmed_drafts_full};
+pub use capture::{
+    capture, draft_changed, prompt_post_pending, release_prompt, unconfirmed_drafts_full,
+};
 #[cfg(test)]
 pub(super) use closed::peek_closed_state_for_scope;
 pub(super) use closed::{
