@@ -389,18 +389,22 @@ pub(crate) fn queue_close_after_restore(s: &mut State, tab_key: &str) {
     s.temporary.pending_close_tab = Some(tab_key.to_owned());
 }
 
-pub(crate) fn request_close(s: &mut State, tab_key: &str, tx: &mut Tx) {
+pub(crate) fn request_close(s: &mut State, tab_key: &str, tx: &mut Tx) -> bool {
     if s.temporary.in_flight() || blocked_by_higher_modal(s) {
-        return;
+        return false;
     }
     let Some(info) = workspace::temporary_tab_info(s, tab_key) else {
         workspace::close_ordinary(s, tab_key, tx);
-        return;
+        return s
+            .workspace
+            .as_ref()
+            .is_none_or(|ui| ui.active_key() != tab_key);
     };
     if info.untouched {
         start_discard(s, tab_key, true, None, tx);
+        s.temporary.discarding.is_some()
     } else {
-        let _ = open_dialog(s, tab_key, None, tx);
+        open_dialog(s, tab_key, None, tx)
     }
 }
 
@@ -857,9 +861,13 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                         pending.backend_id.as_deref(),
                         pending.server_id.as_deref(),
                     );
-                    if matches!(pending.backend_id.as_deref(), None | Some("external" | "web")) {
-                        launcher::remember_recent_with_name(
+                    if matches!(
+                        pending.backend_id.as_deref(),
+                        None | Some("external" | "web")
+                    ) {
+                        launcher::remember_kept_recent(
                             s,
+                            &pending.backend,
                             &pending.folder,
                             launcher::recent::now_epoch_ms(),
                             pending.project_name.as_deref(),
@@ -880,14 +888,6 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                         pending.backend_id.as_deref(),
                         pending.server_id.as_deref(),
                     );
-                    if matches!(pending.backend_id.as_deref(), None | Some("external" | "web")) {
-                        launcher::remember_recent_with_name(
-                            s,
-                            &pending.folder,
-                            launcher::recent::now_epoch_ms(),
-                            pending.project_name.as_deref(),
-                        );
-                    }
                     if pending.close_after {
                         let _ = workspace::close_after_keep(s, &pending.tab_key, tx);
                     }
@@ -993,25 +993,34 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         if !is_active_tab {
             s.temporary.pending_close_tab = None;
         } else if workspace::temporary_tab_info(s, &tab_key).is_some() {
-            if !workspace::busy(s) && !s.temporary.in_flight() {
+            if !workspace::busy(s)
+                && !s.temporary.in_flight()
+                && !blocked_by_higher_modal(s)
+                && !is_open(s)
+                && request_close(s, &tab_key, tx)
+            {
                 s.temporary.pending_close_tab = None;
-                request_close(s, &tab_key, tx);
                 changed = true;
             }
-        } else if s
-            .screen
-            .launcher()
-            .is_some_and(|l| l.error.is_some() || (!l.pending && l.connection.is_none()))
-        {
+        } else if s.screen.launcher().is_some_and(|l| {
+            l.error.is_some() || l.authentication_required || (!l.pending && l.connection.is_none())
+        }) {
             s.temporary.pending_close_tab = None;
         } else if s
             .screen
             .launcher()
             .is_some_and(|l| !l.pending && l.project.as_ref().is_some_and(|p| !p.temporary))
+            && !workspace::busy(s)
+            && !s.temporary.in_flight()
         {
-            s.temporary.pending_close_tab = None;
             workspace::close_ordinary(s, &tab_key, tx);
-            changed = true;
+            if s.workspace
+                .as_ref()
+                .is_none_or(|ui| ui.active_key() != tab_key)
+            {
+                s.temporary.pending_close_tab = None;
+                changed = true;
+            }
         }
     }
     changed
