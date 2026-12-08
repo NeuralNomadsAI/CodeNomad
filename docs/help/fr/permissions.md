@@ -33,7 +33,7 @@ Les outils de question natifs terminés montrent dans l’historique la question
 
 1. Lisez l’opération, les ressources et l’éventuel **Diff demandé**. Vérifiez quelle conversation recevra la décision.
 2. Saisissez éventuellement un commentaire expliquant un refus ou une solution plus sûre.
-3. Choisissez **Autoriser une fois**, **Toujours autoriser** ou **Refuser**.
+3. Choisissez **Autoriser une fois** ou **Refuser**. **Toujours autoriser** s’affiche lorsque la demande permet d’enregistrer l’approbation.
 
 | Choix | Effet natif | Limite de sécurité |
 | --- | --- | --- |
@@ -41,17 +41,17 @@ Les outils de question natifs terminés montrent dans l’historique la question
 | Toujours autoriser | Envoie le choix natif d’approbation persistante des demandes correspondantes dans le contexte de session applicable | Pas un commutateur de confiance pour tout CodeNomad ou tout le système ; vérifiez la ressource/le motif autorisé |
 | Refuser | Rejette la demande, avec commentaire facultatif | N’annule pas le travail effectué avant cette demande |
 
-L’approbation peut déclencher immédiatement l’exécution d’un outil. Ce n’est pas une simulation. Les limites de diff/lecture et les contrôles d’identité de source peuvent empêcher une approbation si le contenu demandé ne peut pas être validé ; actualisez et examinez la demande réelle plutôt que d’approuver par supposition une autre opération.
+L’approbation peut déclencher immédiatement l’exécution de l’outil. Les limites de lecture ou de diff et les contrôles d’identité de la source peuvent empêcher l’approbation quand le contenu demandé ne peut pas être validé. Actualisez et examinez la demande réelle avant de l’approuver.
 
-Si un autre client règle une demande, elle peut disparaître ici. Un délai dépassé ou une réponse échouée ne prouve pas si le service natif a accepté la décision : laissez la réconciliation des demandes actualiser le dock avant de faire un autre choix délibéré.
+Si un autre client traite une demande, elle peut disparaître ici. Après un délai dépassé ou un échec d’envoi, attendez que le dock actualise la demande en attente avant de décider s’il faut répondre de nouveau.
 
 ## Lire les reçus d’autorisation {#permission-receipts}
 
 1. Cherchez **Décisions d’autorisation** à côté du contenu de transcription associé, même si les cartes d’outils natives sont masquées.
 2. Pour les décisions sans message source, ouvrez **Décisions d’autorisation de la session**.
-3. Utilisez **Charger d’autres décisions** tant que le bouton est affiché, même si une page n’ajoute aucun reçu. Utilisez **Réessayer** après un échec de lecture.
+3. Continuez à choisir **Charger d’autres décisions** tant que le bouton est affiché, même si une page n’ajoute aucun reçu. Après un échec de lecture, choisissez **Réessayer**.
 
-Les reçus enregistrent les demandes/ressources connues, la décision confirmée et le motif/la provenance disponible. **Décision dans CodeNomad**, **Décision automatique** et **Décision native** distinguent les origines observées ; un règlement natif ne prouve pas un clic utilisateur dans cette fenêtre.
+Les reçus enregistrent les demandes et ressources connues, la décision confirmée, ainsi que tout motif et toute origine disponibles. **Décision dans CodeNomad** et **Décision automatique** identifient les réponses attribuées à ces sources. **Décision native** enregistre une réponse d’autorisation observée dans OpenCode.
 
 Les reçus sont des annotations CodeNomad en lecture seule, pas des messages natifs ou des éditeurs de règles d’autorisation. Ils sont exclus de la recherche native dans tout l’historique, de la copie des messages et de l’export. Ils ne peuvent pas reconstruire les décisions manquées quand CodeNomad était hors ligne, et un résultat d’outil réussi ne remplace pas un reçu manquant. Supprimer une session retire ses reçus.
 
@@ -64,7 +64,7 @@ Sélectionnez une conversation, ouvrez **Statut → Permissions** et choisissez 
 
 Les deux modes utilisent les règles de session d’OpenCode, y compris dans son interface terminal lorsqu’elle est connectée au même service et ouverte sur la même conversation. Revenir à **Autonome** retire seulement les règles ajoutées pour la supervision. Les fichiers de configuration d’OpenCode restent inchangés. CodeNomad n’approuve pas automatiquement les demandes, quel que soit le mode.
 
-Le mode Supervisé n’est pas un bac à sable. Les lectures, les accès hors projet et les outils MCP gardent leurs propres règles. Les demandes ouvertes gardent leurs règles initiales.
+En mode **Supervisé**, les lectures, les accès hors projet et les outils MCP gardent leurs propres règles. Les demandes en cours gardent les règles en vigueur lors de leur création.
 
 Dans un sous-agent, **Permissions** affiche et modifie le mode de la conversation racine. Les sous-agents existants gardent leurs règles quand le mode change ; lorsqu’un sous-agent en lance un autre, le nouveau copie les règles de son parent direct.
 

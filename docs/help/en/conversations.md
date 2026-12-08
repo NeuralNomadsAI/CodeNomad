@@ -136,13 +136,13 @@ Only automations belonging to the active conversation are shown. Deleting an aut
 Undo puts the original text back in the composer, replacing its draft, and stops a running reply first. Use **Redo Last Message** above the conversation to restore the staged history. Undo and technical cleanup require server support.
 
 1. On a message, choose **Fork after this message** to create a conversation after that point without replacing the original.
-2. For undo, review **Undo changes up to here (deletes messages)** carefully. The palette offers **Undo Last Message** and **Redo Last Message** for the staged undo. Undo is disabled without an undoable user message; Redo is disabled without a staged undo.
+2. For undo, review **Undo changes up to here (deletes messages)** carefully. The palette offers **Undo Last Message** at the latest turn when there is an undoable user message, and **Redo Last Message** when there is a staged undo.
 3. If execution fails, inspect **Session error**, the response error and any **Send failed** details before sending again.
 
 Forking copies conversation context through the selected point; it does not create a Git worktree or isolate files. Revert is not merely navigation. Review file effects and the undo boundary before continuing; use a fork when you want an alternative discussion without rewriting the original path.
 
 A **Retrying** status with a countdown means OpenCode is retrying a provider error on its own; wait for it or stop the session rather than sending again. A failed run may already have executed tools: inspect [Files](files.md), pending [requests](permissions.md) and native activity before retrying. **Stop session** interrupts execution, not a rollback of file or external-service changes.
 
-**Reconnecting** can mean CodeNomad is restoring the event stream or refreshing conversation history. You can still send in an open conversation during a stream interruption. If its history needs to be reloaded, sending waits for the refresh. A rejected send keeps the draft and shows an error. If a prompt stays unconfirmed, use **Keep as draft** to check it. An unconfirmed slash command waits for its receipt. Reconnecting never resends either automatically.
+**Reconnecting** can mean CodeNomad is restoring the event stream or refreshing conversation history. In an already-loaded conversation, you can send ordinary messages while the transcript catches up after reconnection. Actions that use the transcript, such as `/undo`, wait for the refresh. A rejected send keeps the draft and shows an error. If a prompt stays unconfirmed, [check it with **Keep as draft**](#follow-ups). An unconfirmed slash command waits for its receipt. Reconnecting never resends either automatically.
 
 Autosave may drop the oldest unconfirmed prompt or command receipts for closed conversations. A dropped receipt no longer blocks sending after a restart.

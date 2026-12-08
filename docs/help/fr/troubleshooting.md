@@ -4,7 +4,7 @@
 
 ### Quarantaine macOS {#macos-quarantine}
 
-Les versions macOS de CodeNomad ne sont pas notarisées par Apple : macOS peut donc bloquer le premier lancement d’une copie téléchargée, même vérifiée depuis le dépôt officiel, en affichant **"CodeNomad" Not Opened** (Apple n’a pas pu vérifier l’absence de logiciel malveillant) ou en indiquant que l’application est endommagée.
+macOS peut bloquer le premier lancement d’une version en quarantaine, par exemple si Apple ne l’a pas notariée. Vérifiez l’archive auprès de la publication officielle avant d’autoriser son exécution.
 
 1. Vérifiez l’origine du téléchargement et le chemin de l’application installée.
 2. Si l’application est installée dans `/Applications/CodeNomad Rune.app`, retirez son attribut de quarantaine :
@@ -25,13 +25,13 @@ Si l’AppImage ne peut pas être montée faute de FUSE, utilisez le mode extrac
 ./CodeNomad-Rune-linux-x64-<version>.AppImage --appimage-extract-and-run
 ```
 
-L’application de bureau (`codenomad-rune`) affiche son interface sur le GPU avec `wgpu` (Vulkan/OpenGL). Si la fenêtre ne s’ouvre pas ou reste vide sur un hôte Linux sans pilotes Vulkan fonctionnels, installez les pilotes Vulkan/Mesa (`libvulkan1`, `mesa-vulkan-drivers`) ou forcez un backend de repli lors du lancement depuis un terminal :
+Si la fenêtre Linux ne s’ouvre pas ou reste vide, vérifiez les pilotes graphiques. Sous Debian ou Ubuntu, installez le chargeur Vulkan et les pilotes Mesa adaptés (`libvulkan1`, `mesa-vulkan-drivers`). Pour diagnostiquer le démarrage du GPU, lancez Rune en mode CPU prioritaire :
 
 ```sh
-WGPU_BACKEND=gl ./CodeNomad-Rune-linux-x64-<version>.AppImage
+RUNE_CPU_FIRST=only ./CodeNomad-Rune-linux-x64-<version>.AppImage
 ```
 
-Sur les systèmes sans écran ou virtualisés sans accélération GPU matérielle, vous pouvez combiner OpenGL avec le rendu logiciel Mesa (`LIBGL_ALWAYS_SOFTWARE=1 WGPU_BACKEND=gl`). Si le backend local `codenomad-rs` ne démarre pas en même temps que `codenomad-rune`, lancez l’AppImage depuis un terminal pour lire les erreurs de démarrage et vérifiez que le binaire correspond à l’architecture et à la version glibc de votre système.
+Les fenêtres opaques compatibles restent sur le rendu CPU jusqu’à ce qu’une image exige une fonction GPU. Les fenêtres transparentes peuvent encore utiliser le GPU. Si le serveur local `codenomad-rs` ne démarre pas, lancez l’AppImage dans un terminal pour lire les erreurs et vérifier l’architecture et la version de glibc.
 
 ## Git et disponibilité des espaces de travail {#git-and-workspaces}
 
@@ -45,13 +45,13 @@ Si un worktree détenu ou l’emplacement d’une conversation ne peut être vé
 
 ## Environnement OpenCode et WSL {#opencode-runtime}
 
-Dans le dialogue d’erreur de lancement, choisissez **Ouvrir les paramètres OpenCode** pour vérifier l’exécutable et la version ; pour les variables d’environnement personnalisées, passez à **Avancé → Variables d'environnement**.
+Pour modifier les variables d’environnement, utilisez **Avancé → Variables d'environnement**.
 
-1. Ouvrez **Préférences → OpenCode** et vérifiez la carte **Version d’OpenCode** (version installée et état du service actif), puis l’exécutable sélectionné sous **Binaire OpenCode**.
+1. Ouvrez **Paramètres → OpenCode**. Vérifiez la version installée et l’état du service dans **Version d’OpenCode**, puis l’exécutable sélectionné sous **Binaire OpenCode**.
 2. Utilisez l’action d’installation/mise à jour prise en charge si l’environnement requis manque. Minimum actuel : **2.4.2** ; version recommandée/qualifiée : **2.4.5**.
 3. Si la CLI installée diffère du service actif, décidez explicitement s’il faut redémarrer le service partagé.
 
-**Redémarrer le service OpenCode** est disponible sous **Dépannage** et exige confirmation. Cela interrompt le travail actif de tous les clients connectés mais conserve l’historique. Le rechargement de configuration est distinct : il garde le processus mais reconstruit les Locations chargées et annule les questions/autorisations en attente. Aucun n’est une actualisation anodine.
+**Redémarrer le service OpenCode**, sous **Dépannage**, demande confirmation. Cette action interrompt les travaux des clients connectés et conserve l’historique des sessions. Recharger la configuration conserve le processus, recrée les Locations chargées et annule les questions et permissions en attente. Prévoyez d’interrompre le travail avant d’utiliser l’une de ces commandes.
 
 Pour un exécutable WSL, confirmez la distribution voulue et le transfert localhost Windows. Le cycle de vie du service s’exécute dans Linux ; CodeNomad doit encore atteindre son point d’accès de boucle locale depuis Windows. Ne modifiez jamais l’enregistrement/la base du service et n’envoyez pas de signaux depuis Windows à des PID Linux supposés.
 
@@ -59,10 +59,10 @@ Pour un exécutable WSL, confirmez la distribution voulue et le transfert localh
 
 | Symptôme | Vérification et récupération sûres |
 | --- | --- |
-| **Se reconnecter à CodeNomad** | Depuis la connexion de boucle locale de l’hôte : Gardez la page ouverte, saisissez le nom d’utilisateur/mot de passe serveur et sélectionnez **Se connecter**. La récupération reconnecte sur place pour conserver les brouillons ; elle ne rejoue pas l’action échouée. |
+| **Se reconnecter à CodeNomad** | Sur HTTP de bouclage, entrez vos identifiants et choisissez **Se connecter**. Sur une connexion appairée, [appairez de nouveau](remote-control.md#re-pair). Gardez la page ouverte pour conserver les brouillons. |
 | Serveur inaccessible | Vérifiez que le backend tourne et utilisez l’adresse affichée/le port réel. |
-| Erreur de nom/confiance du certificat | Vérifiez le nom d’hôte/l’IP réel face aux SAN et installez la confiance d’AC voulue ou un certificat serveur valide. Ne désactivez pas la vérification TLS. |
-| Connexion directe refusée | Vérifiez les écoutes HTTPS effectives, le pare-feu et le routage. |
+| Erreur de nom/confiance du certificat | Dans un navigateur, vérifiez que les SAN du certificat correspondent à l’IP ou au nom d’hôte, et faites confiance à l’autorité émettrice. Dans Rune, si un certificat généré épinglé change, appairez de nouveau avec un lien neuf. Voir [Autorité locale générée](remote-access.md#generated-certificates). |
+| Connexion directe refusée | Vérifiez les écoutes HTTP/HTTPS effectives, le pare-feu et le routage. |
 
 Les mots de passe d’exécution doivent être fournis à chaque démarrage backend ; un mot de passe enregistré par les paramètres persiste. Voir [Sécurité](security.md), [Règles TLS/d’écoute](remote-access.md) et [Référence serveur](server.md).
 
@@ -89,8 +89,8 @@ Pour un nettoyage annulé ou partiel, lisez sa progression/ses reçus avant une 
 
 ## Journaux et diagnostics sûrs {#diagnostics}
 
-1. Ouvrez **Paramètres → OpenCode → Afficher les journaux OpenCode**. Le fichier global `opencode.log` de l’hôte d’exécution sélectionné est localisé par `opencode debug paths log`. Elle affiche au maximum les derniers 128 Kio ; **Actualiser** relit le fichier.
-2. Dans **Préférences → OpenCode**, choisissez la **Verbosite des logs** voulue seulement si davantage de détail est nécessaire. Pour un backend autonome `codenomad-rs`, capturez sa sortie terminal ou celle de son gestionnaire de services (`stdout`/`stderr`) ; voir la [référence CLI du serveur](server.md#cli-reference).
+1. Sur l’hôte, ouvrez **Paramètres → OpenCode → Afficher les journaux OpenCode**. La fenêtre affiche la fin du journal global de l’hôte d’exécution sélectionné (128 Kio au maximum). Choisissez **Actualiser** pour le relire.
+2. Pour plus de détails, ouvrez **Niveau de logs OpenCode** dans **Paramètres → OpenCode**. Pour les journaux du serveur CodeNomad, voir les [options de ligne de commande](server.md#cli-reference).
 3. Ouvrez **Paramètres → Info → Diagnostics** et utilisez **Signaler un bug**, **Copier dans le presse-papiers** ou **Télécharger .txt**.
 
 Les détails de journalisation peuvent exposer chemins, sorties et données applicatives. Masquez identifiants, liens d’appairage, adresses réseau, chemins privés et contenu des conversations avant de partager journaux/captures. Le rapport complet inclut chemins/adresses ; le formulaire de bug prérempli les exclut volontairement. Voir [Signaler un bug](support.md#report-a-bug).

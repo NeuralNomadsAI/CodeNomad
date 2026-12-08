@@ -2,7 +2,7 @@
 
 A Mission keeps an objective, a coordinator conversation, tasks and their results together. Open **Missions** in the right panel.
 
-If Missions is unavailable, **OpenCode settings** opens runtime recovery for a missing or failed plugin. **Server diagnostics** opens the diagnostic report in Settings → Info when the server's local Missions bridge is unavailable.
+The **Missions** tab appears when the current workspace supports it. If the list fails to load, choose **Retry**.
 
 ## Show or hide Missions {#activation}
 
@@ -10,9 +10,9 @@ In **Customize right panel**, check **Missions** to show the tab or uncheck it a
 
 ## Create a Mission {#create}
 
-Remote connections use the same form and controls. Prefer HTTPS to protect network traffic.
+Paired clients use the same form and controls.
 
-Choose **Create mission**. The form replaces the tree until you create or cancel. A confirmed creation selects the Mission; a refused creation leaves the form editable.
+Choose **Create mission** to open the form. It replaces the tree until you choose **Create** or **Cancel**. A confirmed creation selects the Mission; a refused creation leaves the form editable.
 
 Ask an agent in any project conversation, including a subagent or scheduled run, to prepare a separate one-time or scheduled Mission. Its conversation stays unchanged; a new coordinator is the default. Keep the owning CodeNomad backend available. Explicitly requesting **Start automatically** authorizes that new Mission's first start; recovery reads the original result. Agents can also list, save, pause, resume and delete the scheduled Missions of this project, including those you created in the editor. An unconfirmed action keeps its original request for read-only status recovery.
 
@@ -28,7 +28,7 @@ For one-time Missions, agents can start, resume, pause gracefully, interrupt imm
 
 Agents can read, save, replace or rename, remove and repair saved configurations, including saving an existing Mission's instructions. They can also change global or playbook-specific profile and task-session defaults, restore inheritance, reset invalid preferences, and change the task-conversation deletion preference. The library and these preferences apply across the CodeNomad profile's projects. Project subagent depth supports 1–10 or **Inherit**, including repair of an empty configuration block. Each change checks the last-read value and preserves intervening human edits.
 
-**Save configuration**, in the footer beside Cancel and Create, names and saves a reusable configuration. It does not create or start a Mission. Scheduling and **Start automatically** are separate choices. The Missions gear opens Preferences, including the saved-configuration library; removing a configuration keeps existing missions and conversations.
+**Save configuration**, in the footer beside **Cancel** and **Create**, names and saves a reusable configuration. Scheduling and **Start automatically** are separate choices. Use the Missions gear to open **Settings**, then choose **Missions** for the saved-configuration library. Removing a configuration keeps existing missions and conversations.
 
 To replace a saved configuration, use its name and choose **Replace**. If several share that name, load the one you want to replace first. A new name saves a separate copy while the library has room.
 
@@ -48,7 +48,7 @@ The playbook guides the agents within their native permissions. Commits, pushes,
 
 **Task sessions** selects **Native subagents** under the coordinator, or **Independent sessions**. Both remain subject to OpenCode permissions and nesting limits.
 
-**Subagent depth** is a project setting for all its OpenCode conversations. Choose **Inherit** or a depth from 1 to 10; this choice is saved immediately. Its **ⓘ** shows the observed effective depth, nesting permissions and configuration paths.
+**Subagent depth** is a project setting for all its OpenCode conversations. Choose **Inherit** or a depth from 1 to 10; this choice is saved immediately. The picker shows **Inherit ({depth})** when the effective inherited depth is known. Its **ⓘ** shows the observed effective depth, nesting permissions and configuration paths.
 
 The subagent-depth information identifies its effective source under **OpenCode configuration file:**.
 
@@ -56,13 +56,13 @@ Saving a project depth also enables subagents to delegate within that depth, ove
 
 ### Agents and models {#agents-models}
 
-Expand **Agents and models** to edit one Agent / Model / Thinking row per role. The summary keeps the requested choices visible when folded. Creation starts from the defaults in Preferences; changes here apply to this Mission.
+Expand **Agents and models** to edit one **Agent** / **Model** / **Thinking** row per role. The summary keeps the requested choices visible when folded. Creation starts from the defaults in **Settings → Missions**; changes in the form apply to this Mission.
 
-The Missions gear opens the defaults for **All missions** or a particular playbook. Preferences save each change immediately. Model lists follow the conversation selector's visibility and favorites settings; a saved model outside the list stays selected.
+Set defaults for **All missions** or a particular playbook. Each change saves immediately. Model lists follow the conversation selector’s visibility and favorites settings; a saved model outside the list stays selected.
 
 **Compare two models** requires different models for A and B; changing Thinking alone does not make a different model. The blind judge uses the coordinator's model unless you choose another one. Using A or B as judge can bias the comparison.
 
-Calendar-backed scheduling requires an explicit agent and model for the coordinator and every playbook role.
+[Scheduling a Mission](missions.md#native-scheduling) requires an explicit agent and model for the coordinator and every playbook role.
 
 ### Start automatically {#automatic-start}
 
@@ -72,31 +72,31 @@ If a one-time Mission’s automatic start is unconfirmed, use **Check status** o
 
 ### Keep coordinator active with /goal {#coordinator-goal}
 
-**Keep coordinator active with /goal** is available for one-time Missions and off by default. When enabled, starting the Mission arms OpenCode `/goal` on the coordinator, pausing and resuming the Mission pauses and resumes that goal, and finishing or stopping clears it. If OpenCode restarts while the Mission is running, Missions resumes the restart-paused goal automatically (including when CodeNomad is closed, if OpenCode automations are enabled), while leaving manual, stall, or round-limit pauses untouched. The live goal status and controls appear in the Mission overview.
+**Keep coordinator active with /goal** is off by default. For a one-time Mission, set it in the creation form. For a scheduled Mission, create it in **Schedule** mode, then use **Edit selected mission** to enable it for future launches. When enabled, starting the Mission arms OpenCode `/goal` on the coordinator, pausing and resuming the Mission pauses and resumes that goal, and finishing or stopping clears it. While the Mission is running, Missions automatically resumes a goal paused by an OpenCode restart up to three times. After that, the goal stays paused. Recovery works with CodeNomad closed if OpenCode automations are enabled. Manual, stall, and round-limit pauses stay paused. The live goal status and controls appear in the Mission overview.
 
 ## Scheduling {#daily-schedules}
 
-A Mission with a repeating schedule or an event stays one row in the list: each launch replaces the previous one in the same coordinator conversation, and waits while the previous launch is still active. Its detail shows **Launch when**, **Desired state**, the next wake or check, **Launched passages** and **Past runs** (the last 20 launches). With **Start automatically** off, it is created paused. **Edit selected mission** reopens the creation form, and the next launch uses what you save. **Delete selected mission…** removes its scheduling first. ⏸ in the toolbar pauses it whole, the launch under way and its scheduling, and ▶ resumes both. ■ stops the launch under way; once nothing runs, it stops the scheduling permanently and leaves the Mission in the list.
+A Mission with a repeating schedule or an event stays one row in the list: each launch replaces the previous one in the same coordinator conversation, and waits while the previous launch is still active. Its detail shows **Launch when**, **Desired state**, the next wake or check, and **Launched passages**. **Past runs** shows the date and outcome of up to 20 past launches. With **Start automatically** off, it is created paused. **Edit selected mission** opens an inline editor; the next launch uses the saved changes. **Delete selected mission…** removes its scheduling first. ⏸ in the toolbar pauses it whole, the launch under way and its scheduling, and ▶ resumes both. The ■ button is **Stop mission permanently** during a passage and **Stop scheduling permanently** between passages.
 
 ### Criteria {#native-scheduling}
 
-The **i** button opens [scheduling help](missions.md#native-scheduling).
+In the creation form, choose **Schedule** under **Launch when**. The first criterion is **Advanced (cron)**, with `0 9 * * *` in **Cron expression** (daily at 09:00).
 
-The first criterion is **Once, now**. **Add a criterion** adds another; choose its type, remove it with ×, or reorder cards by their grip. Alt+Up/Down moves a focused grip.
+Edit **Cron expression** for the schedule you want. **Saved time zone (IANA)** is always shown for cron. It starts with the detected local time zone, or `UTC` if detection fails.
 
-Schedules include Once, now, Every N hours, Every day, Selected weekdays, Day of each month and Advanced (cron). Civil schedules use the saved time zone. **Saved time zone (IANA)** appears when it differs from the system zone. Months without the chosen day are skipped.
+**Add a criterion** adds another cron row. Press a row’s type button to cycle through criterion types; switching types resets that row’s fields. Use ↑ and ↓ to reorder rows and the trash button to remove a row. Keep at least one criterion.
 
-**Once, now** takes its instant at Start, rather than when the form opens. It offers one opportunity, which a condition can consume without launching. Choose a repeating schedule for later opportunities. Scheduling runs while its OpenCode service and execution host are available.
+Scheduling runs while its OpenCode service and execution host are available.
 
 Starting or resuming prepares scheduling in the project's OpenCode configuration automatically.
 
 ### Events and combinations {#scheduling-conditions}
 
-Choose **Repository activity → Event**, then any optional filters in the same card. Git branch commits share this menu with events from the automatically detected GitHub, GitLab or Gitea repository, using the same detection as Contribute (`upstream`, then `origin`). All three support new PRs/MRs, merged PRs/MRs and new issues, with optional **Author**, including `dependabot[bot]`. Choosing an event fixes its repository; saved criteria retain their targets.
+For **Repository activity**, press the provider button to cycle through GitHub, GitLab and Gitea, and the event button to cycle through opened or merged pull/merge requests and new issues. Enter the forge hostname in **Git** and `owner/repository` in **Repository**. **Author (optional)** accepts names such as `dependabot[bot]`.
 
-Forge checks use `gh`, `glab` or `tea` on the OpenCode execution host, including with CodeNomad closed; public repositories can use anonymous access. Self-hosted forges require a CLI signed in to that host. **github.com** also offers account notifications and Dependabot alerts through signed-in `gh`, with [notification access](https://docs.github.com/en/rest/activity/notifications) or [alert read access](https://docs.github.com/en/rest/dependabot/alerts). Notifications preserve read status; alerts include fixed or dismissed items. Stored notifications with an empty **GitHub repository** cover the account. First Start sets the reference.
+Forge checks use `gh`, `glab` or `tea` on the OpenCode execution host, including with CodeNomad closed; public repositories can use anonymous access. Self-hosted forges require a CLI signed in to that host. Separate GitHub criteria cover new pull requests, issues, notifications and Dependabot alerts. Notification and alert checks use signed-in `gh`, with [notification access](https://docs.github.com/en/rest/activity/notifications) or [alert read access](https://docs.github.com/en/rest/dependabot/alerts). Notifications preserve read status; alerts include fixed or dismissed items. Leave **GitHub repository (optional)** empty to follow account-wide notifications.
 
-An event can follow commits on a local branch or changes to explicit files. Choose the source inside that criterion. Search ignores letter case, including accented letters. During a search, use **Load more sources** inside the picker to continue, whether or not the current page has matches. Changing the criterion type clears its source.
+For **New commits on a local branch**, type the local repository directory in **Repository** and the branch name in **Branch**. For **New commits on a remote branch**, cycle the provider, then fill in **Git**, **Repository** (`owner/repository`) and **Branch**. For **Explicit files change**, enter one project-relative path in **Relative file paths (one per line)**. This is a single-line field: pasted line breaks are stripped. Add a separate criterion for each file.
 
 - **or** combines adjacent schedules, or adjacent events.
 - **if**: events after schedules are their conditions. At each scheduled time, one of those events must have changed since the last successful passage.
@@ -105,21 +105,21 @@ Events at the beginning can launch a passage on each new occurrence; trigger eve
 
 ### Counts and history {#scheduling-limits}
 
-**Coordinator session** defaults to **New session** for every passage. With a schedule or event, **Existing session** lets you select a root conversation in this project and execution Location. Each passage continues there with the configured agent and model, preserving its transcript, title and permissions. Mission controls also affect work already in that conversation. Each passage keeps its own result and journal in **Past runs**. At each launch the conversation is put on the coordinator's agent, model and thinking.
+**Coordinator session** defaults to **New session**. A programmed Mission reuses its coordinator conversation across launches. Choose **Existing session** to use an eligible root conversation in this project and execution Location. Launches use the configured agent, model and Thinking; the conversation keeps its transcript and permissions. Mission controls also affect work already in the selected conversation.
 
 You can ask an agent to prepare the schedule using its current root conversation. Passages wait for the conversation to be idle.
 
 A saved policy that the editor cannot represent stays under **Stored scheduling policy** until you explicitly replace it. Review any retained end or launch limit before editing.
 
-In **Followed conversations**, use **Add conversation** and choose a conversation, for an immediate Mission. Before Play, change a selection or use its × button to remove it.
+In **Followed conversations**, use **Add conversation** and choose a conversation, for an immediate Mission. Before choosing **Start**, change a selection or use its × button to remove it.
 
-Choose **New commits on a local branch** to watch a local Git ref, or **New commits on a remote branch** and enter the branch name (for example `dev`). The remote check reads the detected repository directly, without a local fetch. Several commits between checks produce one passage.
+A remote branch check reads the repository you entered directly, without a local fetch. Several commits between checks produce one passage.
 
 ## Follow the tree and read results {#tracking}
 
 The chevron expands or collapses a Mission's tasks. Clicking a row selects the Mission or task; actions for that selection stay in the header. A Mission without tasks has no chevron. **Filter missions** filters the loaded directory. One-time and recurring Missions share one list, latest activity first; a running scheduled run comes first.
 
-The eye toggles **Summary** in the central reader and follows your selection while pressed. Use **Open conversation** to go to the coordinator or selected task. **More actions** (⋯) contains the applicable update, interruption, save-configuration and edit commands.
+The eye toggles **Summary** in the central reader and follows your selection while pressed. Select the mission and choose **Open conversation** for its coordinator, or select a task and choose **Open the task's conversation** when available. **More actions** (⋯) contains the applicable update, interruption, save-configuration and edit commands.
 
 Selection, expanded sections and the reader belong to each project tab and restore with it. Duplicate tabs can read different reports or keep a report in one and the conversation, a file or a web preview in another. Opening or closing a reader changes only that tab; Mission work and completion acknowledgements remain shared within the window.
 
@@ -146,11 +146,11 @@ Retiring a task keeps its history.
 
 ### Questions and decisions {#questions}
 
-The coordinator is instructed to resolve what it can and ask you only for remaining decisions, consent or credentials. Answer through the interruption dock. Exploration results distinguish **Coordinator decision** from **Your answer**; with Independent sessions, decisions are recorded in Notes. [Playbooks](playbooks.md) explains those workflows.
+The coordinator is instructed to resolve what it can and ask you only for remaining decisions, consent or credentials. Answer through the interruption dock. With **Native subagents**, select the decision task to read its report outcome and **Summary**, plus **Recommended next moves** and **Evidence** when provided. A completed task without a current report shows **Done** and, if available, a **Coordinator note**. With **Independent sessions**, the coordinator records the decisions in **Notes**. [Playbooks](playbooks.md) explains those workflows.
 
 ### Briefings and update requests {#briefings}
 
-The coordinator is instructed to publish briefings at key milestones. They are its assessment, not a live activity counter. **Request an update** under More actions asks for another; read it through Summary.
+The coordinator is asked to publish its assessment at key milestones. To ask for another briefing, choose **Request an update** under **More actions** and read it in **Summary**.
 
 ## Context and results {#context-flow}
 
@@ -170,7 +170,7 @@ A running one-time Mission keeps assigning its tasks and delivering their report
 
 ## Pause, Stop and unconfirmed actions {#controls-recovery}
 
-One-time **Pause** lets current steps finish without starting new work. **Interrupt now** requests immediate interruption. **Stop** is terminal and asks for confirmation. Native schedule Pause closes future admission and requests interruption of its current passage. Tool effects may continue after an interruption; inspect partial results.
+One-time **Pause** lets current steps finish without starting new work. **Interrupt now** requests immediate interruption. **Stop mission permanently** is terminal for the selected run and asks for confirmation. During an active scheduled passage, it stops that passage and leaves future launches enabled if the schedule is running. Between passages, **Stop scheduling permanently** opens a separate confirmation; confirming removes the schedule and leaves the Mission in the list. Pausing a schedule holds future launches and requests interruption of its current passage. Tool effects may continue after an interruption; inspect partial results.
 
 Keep an unconfirmed action's original request: while a native schedule or editor view is open, CodeNomad rereads it automatically until it settles and automatically retries only an exact recorded partial preparation. Use **Check status** for one-time Mission controls, and **Refresh mission map** for ordinary one-time creation when offered; do not create a replacement to bypass uncertainty.
 
@@ -180,8 +180,8 @@ An interrupted or failed one-time Mission can offer **Recover interrupted missio
 
 Task-conversation cleanup is a one-time Mission option. Native schedule deletion retains conversations.
 
-**Edit selected mission**, under More actions, opens the shared form. Before first launch, preparation fields can be edited when unlocked. After launch, instructions and Notes remain editable where allowed; explanations beside locked fields name the restriction.
+Choose **Edit selected mission** under **More actions**. For a programmed Mission, the inline editor lets you change **Title**, **Objective**, **Notes**, **Keep coordinator active with /goal**, and scheduling criteria. For a one-time Mission, the shared form lets you change unlocked preparation fields before first launch and the objective and notes where allowed after launch. Explanations beside locked fields name the restriction.
 
 Stop work before deleting it. **Delete selected mission…** asks for confirmation, then removes a one-time Mission; **Don't ask again** skips the question until you turn **Confirm before deleting a mission** back on in **Settings → General**. Schedule deletion closes future launches first.
 
-To also remove eligible task conversations, enable **Deleting a mission also deletes its task conversations** in Missions Preferences. Coordinators, reused or shared conversations and conversations whose ownership cannot be established are kept. **Conversation cleanup** shows remaining cleanup and explicit retries. Removing a saved configuration does not delete a Mission.
+To also remove eligible task conversations, enable **Deleting a mission also deletes its task conversations** in **Settings → Missions**. Coordinators, reused or shared conversations and conversations whose ownership cannot be established are kept. **Conversation cleanup** shows remaining cleanup and explicit retries. Removing a saved configuration keeps the Mission.

@@ -33,7 +33,7 @@ Abgeschlossene native Fragewerkzeuge zeigen Frage, ausgewählte Antwort, Options
 
 1. Lesen Sie den angeforderten Vorgang, die Ressourcen und gegebenenfalls **Angefordertes Diff**. Prüfen Sie, welche Unterhaltung die Entscheidung erhält.
 2. Geben Sie optional eine Begründung für die Ablehnung oder eine sicherere Alternative ein.
-3. Wählen Sie **Einmalig erlauben**, **Immer erlauben** oder **Ablehnen**.
+3. Wählen Sie **Einmalig erlauben** oder **Ablehnen**. **Immer erlauben** erscheint, wenn die Anfrage das Speichern einer Genehmigung zulässt.
 
 | Auswahl | Native Wirkung | Sicherheitsgrenze |
 | --- | --- | --- |
@@ -41,17 +41,17 @@ Abgeschlossene native Fragewerkzeuge zeigen Frage, ausgewählte Antwort, Options
 | Immer erlauben | Sendet die native dauerhafte Genehmigung für passende Anfragen im geltenden Sitzungskontext | Kein CodeNomad- oder betriebssystemweiter Vertrauensschalter; prüfen Sie die autorisierte Ressource/das Muster |
 | Ablehnen | Verweigert die Anfrage mit optionalem Feedback | Macht vor dieser Anfrage ausgeführte Arbeit nicht rückgängig |
 
-Eine Genehmigung kann die Werkzeugausführung sofort freigeben. Dies ist kein Probelauf. Diff-/Lesegrenzen und Quellenidentitätsprüfungen können Genehmigungen verhindern, wenn der angeforderte Inhalt nicht validiert werden kann; aktualisieren und prüfen Sie die tatsächliche Anfrage, statt aufgrund einer Annahme einen anderen Vorgang zu erlauben.
+Eine Genehmigung kann die Werkzeugausführung sofort freigeben. Diff-/Lesegrenzen und die Prüfung der Quellenidentität können eine Genehmigung verhindern, wenn der angeforderte Inhalt nicht überprüft werden kann. Aktualisieren und prüfen Sie die tatsächliche Anfrage vor der Genehmigung.
 
-Erledigt ein anderer Client eine Anfrage, kann sie hier verschwinden. Ein Timeout oder eine fehlgeschlagene Antwort beweist nicht, ob der native Dienst die Entscheidung angenommen hat: Lassen Sie den Abgleich offener Anfragen das Dock aktualisieren, bevor Sie erneut bewusst entscheiden.
+Erledigt ein anderer Client eine Anfrage, kann sie hier verschwinden. Warten Sie nach einer Zeitüberschreitung oder fehlgeschlagenen Antwort, bis das Dock die offene Anfrage aktualisiert hat, bevor Sie entscheiden, ob Sie noch einmal antworten.
 
 ## Berechtigungsbelege lesen {#permission-receipts}
 
 1. Suchen Sie **Berechtigungsentscheidungen** neben dem zugehörigen Verlaufsinhalt, auch bei ausgeblendeten nativen Werkzeugkarten.
 2. Öffnen Sie für Entscheidungen ohne Quellnachricht **Berechtigungsentscheidungen der Sitzung**.
-3. Verwenden Sie **Weitere Entscheidungen laden**, solange die Schaltfläche angezeigt wird, auch wenn eine Seite keine Belege hinzufügt. Wählen Sie nach einem Lesefehler **Erneut versuchen**.
+3. Wählen Sie **Weitere Entscheidungen laden**, solange die Schaltfläche angezeigt wird, auch wenn eine Seite keine Belege hinzufügt. Verwenden Sie nach einem Lesefehler **Erneut versuchen**.
 
-Belege erfassen bekannte Anfragen/Ressourcen, die bestätigte Entscheidung sowie verfügbare Begründung/Herkunft. **Entscheidung in CodeNomad**, **Automatische Entscheidung** und **Native Entscheidung** unterscheiden beobachtete Ursprünge; eine native Erledigung beweist keinen Benutzerklick in diesem Fenster.
+Belege erfassen bekannte Anfragen und Ressourcen, die bestätigte Entscheidung sowie verfügbare Gründe und Herkunft. **Entscheidung in CodeNomad** und **Automatische Entscheidung** kennzeichnen Antworten aus diesen Quellen. **Native Entscheidung** erfasst eine in OpenCode beobachtete Antwort auf eine Berechtigungsanfrage.
 
 Belege sind schreibgeschützte CodeNomad-Anmerkungen, keine nativen Nachrichten oder Berechtigungsregel-Editoren. Sie sind von nativer Vollverlaufssuche, Nachrichtenkopie und Export ausgeschlossen. Sie können während CodeNomads Offline-Zeit verpasste Entscheidungen nicht rekonstruieren; ein erfolgreiches Werkzeugergebnis ersetzt keinen fehlenden Beleg. Eine Sitzungslöschung entfernt deren Belege.
 
@@ -64,7 +64,7 @@ Wählen Sie eine Unterhaltung, öffnen Sie **Status → Berechtigungen** und kli
 
 Beide Modi nutzen die Sitzungsregeln von OpenCode, auch in dessen Terminaloberfläche, wenn Sie dort dieselbe Unterhaltung im selben Dienst öffnen. Der Wechsel zu **Autonom** entfernt nur die für die Beaufsichtigung hinzugefügten Regeln. Die OpenCode-Konfigurationsdateien bleiben unverändert. CodeNomad genehmigt in keinem Modus Anfragen automatisch.
 
-Der beaufsichtigte Modus ist keine Sandbox. Lesezugriffe, Zugriffe außerhalb des Projekts und MCP-Werkzeuge behalten ihre eigenen Regeln. Offene Anfragen behalten ihre ursprünglichen Regeln.
+Im Modus **Beaufsichtigt** gelten für Lesevorgänge, Zugriffe außerhalb des Projekts und MCP-Werkzeuge weiterhin eigene Regeln. Offene Anfragen behalten die Regeln, mit denen sie erstellt wurden.
 
 Bei einem Subagenten zeigt und ändert **Berechtigungen** den Modus der Hauptunterhaltung. Bestehende Subagenten behalten bei einem Moduswechsel ihre Regeln. Startet ein Subagent einen weiteren, übernimmt dieser die Regeln seines unmittelbaren Elternagenten.
 

@@ -35,12 +35,12 @@ Bei mehreren gespeicherten Zugangsdaten einer unterstützten Integration aktivie
 
 Nur ein ausgeschöpftes aktuelles Konto löst einen Wechsel aus; eine bloß größere verfügbare Alternative nicht. Codex, Copilot und Coding-Pläne benötigen einen nachweislich verfügbaren Kandidaten. Go, Console und Claude können Kandidaten mit unbekanntem Kontingent verwenden, sofern sie nicht durch einen kürzlichen nativen Kontingentfehler als ausgeschöpft markiert sind.
 
-Dies ist **kein Failover während der Ausführung**. Es wiederholt weder fehlgeschlagene Anfragen noch Prompts, Befehle oder Änderungen. Es rotiert keine Umgebungsverbindungen, beliebigen Anbieter, nutzungsabhängigen Guthaben oder externen Claude-Code-Anmeldungen.
+Die automatische Auswahl greift vor dem Senden und nur für die oben genannten geeigneten gespeicherten Zugangsdaten. Prüfen Sie nach einem Fehler den Sitzungszustand, bevor Sie einen Prompt, einen Befehl oder eine andere Aktion wiederholen.
 
 ## Modellsichtbarkeit, Favoriten und Denken {#models}
 
 1. Wählen Sie **Modelle verwalten** neben einem Modellanbieter.
-2. Suchen Sie nach Name/ID und ändern Sie die Sichtbarkeit; **Alle anzeigen** und **Alle ausblenden** betreffen dessen Auswahlliste. Ziehen Sie über die Kontrollkästchen, um mehrere Modelle auf einmal zu ändern.
+2. Suchen Sie nach Name oder ID und ändern Sie die Sichtbarkeit jedes Modells mit seinem Kontrollkästchen. **Alle anzeigen** und **Alle ausblenden** gelten für die gesamte Auswahlliste des Anbieters.
 3. Suchen Sie in der **Modell**-Auswahl einer Unterhaltung nach Modellnamen, Anbieternamen oder `provider_id/model_id` und verwenden Sie **Zu Favoriten hinzufügen** oder **Aus Favoriten entfernen**; **Alle Modelle anzeigen** verlässt den Nur-Favoriten-Filter. Solange eine Suchanfrage eingegeben ist, bleibt der Nur-Favoriten-Schalter deaktiviert (leeren Sie die Suche zum Umschalten) und das aktuelle Modell bleibt sichtbar.
 4. Verwenden Sie **Denken** im Eingabefeld für die Varianten des ausgewählten Modells.
 
@@ -84,7 +84,7 @@ Erstellen Sie für einen abgelaufenen OpenCode-Go-Schlüssel einen Ersatz in [Op
 
 Geben Sie über die folgenden Variablen ein aktuelles Cursor-Zugriffstoken an. Enterprise-Abfragen erfordern Leserechte für die Dashboard-Daten des Teams; die [Admin-API](https://cursor.com/docs/account/teams/admin-api) verwendet einen separaten Administrationsschlüssel. Aktualisieren Sie abgelaufene Tokens und starten Sie das Backend mit der aktualisierten Umgebung neu.
 
-Setzen Sie diese vor dem Start in der Umgebung des **CodeNomad-Backend-Prozesses**. Änderungen im Sitzungseditor **Umgebungsvariablen** aktualisieren nicht das `process.env` eines laufenden Backends für diese Leser. Starten Sie bei Änderungen das Backend mit der vorgesehenen Umgebung neu; starten Sie nicht nur wegen einer Nutzungslesevariable den gemeinsamen OpenCode-Dienst neu.
+Setzen Sie diese Variablen vor dem Start in der Umgebung des **CodeNomad-Servers**. Starten Sie den Server neu, um Änderungen zu übernehmen.
 
 | Nutzungsintegration | Umgebungsvariable |
 | --- | --- |

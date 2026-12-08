@@ -5,10 +5,12 @@ Le Contrôle à distance permet à un navigateur ou client de bureau appairé d�
 ## Serveur sans écran {#headless-server}
 
 ```sh
-./codenomad-rs serve --remote-control
+codenomad-rs serve --remote-control
 ```
 
-Ouvrez le lien affiché sur un appareil. Exécutez `./codenomad-rs pair` pour obtenir un autre lien à usage unique.
+Utilisez `codenomad-rs` comme dans l’exemple s’il figure dans le `PATH`. Si vous avez extrait l’archive vous-même, exécutez plutôt `./codenomad-rs` sous macOS ou Linux, ou `.\codenomad-rs.exe` dans PowerShell, depuis le dossier extrait.
+
+Au démarrage, le lien d’appairage à usage unique et son code QR s’affichent lorsque la sortie standard est un terminal. Sinon, le serveur indique la commande à exécuter dans un terminal. Pour créer un nouveau lien par appareil, exécutez `codenomad-rs pair` dans un terminal sur l’hôte, sous le compte du serveur. Reprenez la configuration de `serve`, y compris `--config <path>` ou `CLI_CONFIG` s’ils sont utilisés.
 
 Exécutez `./codenomad-rs pair --invite --name Ada` dans un terminal pour créer une invitation nommée.
 
@@ -68,9 +70,9 @@ La modification du mot de passe local ne révoque pas les appareils appairés. *
 
 ### Réappairer sans perdre sa place {#re-pair}
 
-1. Si le client affiche **Appairer à nouveau cet appareil**, laissez cette page ouverte.
-2. Sur l’hôte, créez un lien pour la connexion d’origine : **Créer un nouveau lien d’appairage** pour le tunnel, ou sélectionnez l’**Adresse HTTPS** d’origine sous **Appairage HTTPS direct**, puis **Créer un lien d’appairage HTTPS**. Ouvrez-le dans le **même navigateur/profil client**. Une fenêtre distante séparée réutilise son stockage.
-3. Revenez à la page en attente et choisissez **Vérifier la connexion** ; la vérification se refait aussi quand la page reprend le focus.
+1. Si le navigateur affiche **Appairer à nouveau cet appareil**, gardez la page ouverte. Dans l’application, ouvrez le formulaire de connexion depuis la ligne du serveur enregistré ou du projet.
+2. Sur l’hôte, choisissez **Créer un nouveau lien d’appairage** pour le tunnel. Pour HTTPS direct, sélectionnez l’**Adresse HTTPS** d’origine sous **Appairage HTTPS direct**, puis choisissez **Créer un lien d’appairage HTTPS**.
+3. Ouvrez le lien dans le même profil de navigateur, puis revenez à la page en attente. Elle revérifie la connexion automatiquement lorsqu’elle reprend le focus ou redevient visible ; **Vérifier la connexion** permet aussi de vérifier manuellement. Dans le formulaire de connexion du serveur enregistré, collez le lien dans **Nouveau lien d’appairage** et choisissez **Se connecter**. Si l’application Android affiche **Adresse ou lien du serveur**, vous pouvez aussi scanner le nouveau code QR avec le bouton à côté de ce champ.
 
 La récupération préserve la page ouverte et les brouillons ; elle ne rejoue pas une action échouée. Vérifiez si un envoi, une réponse ou une suppression a pris effet avant de réessayer.
 
@@ -82,9 +84,9 @@ La récupération préserve la page ouverte et les brouillons ; elle ne rejoue p
 | Fermer le navigateur distant | N’arrête pas le backend hôte et ne révoque pas l’appareil. |
 | Arrêter le contrôle à distance | Déconnecte l’accès par le tunnel et efface la reprise automatique au lancement ; conserve les appareils enregistrés. |
 | Arrêt du backend / fermeture de la dernière fenêtre de bureau et sortie de l’application | Le Contrôle à distance passe hors ligne. Le service OpenCode partagé peut rester actif, mais ne peut pas servir cette interface via un backend arrêté. |
-| Lancement après avoir laissé le Contrôle à distance démarré | Reconnecte en arrière-plan ; `serve --remote-control` affiche aussi un nouveau lien d’appairage dans un terminal. Les installations où le Contrôle à distance n’a jamais été démarré ne l’activent pas d’elles-mêmes. |
+| Relance après activation du contrôle à distance | Reconnexion en arrière-plan. Pour un serveur sans interface, utilisez les [commandes d’appairage dans un terminal](#headless-server). |
 
-La reprise automatique au lancement se limite à un backend par répertoire de configuration. Ne démarrez pas d’hôtes concurrents avec la même configuration pour obtenir une capacité de tunnel supplémentaire. Pour un hôte devant rester accessible après la fermeture du bureau, déployez un [serveur autonome](server.md) géré séparément ; le Contrôle à distance n’est pas un démon indépendant.
+Utilisez un seul serveur par dossier de configuration pour la reprise automatique. Pour garder le contrôle à distance disponible après la fermeture de l’application, lancez un [serveur autonome](server.md) et laissez-le en fonctionnement.
 
 ## Surfaces disponibles et indisponibles {#remote-surface}
 
@@ -97,10 +99,10 @@ Les appareils appairés peuvent utiliser les API ordinaires de projet/conversati
 | État du Contrôle à distance | Les appareils appairés peuvent consulter l’état, la liste des appareils et les demandes d’accès en attente sur leur tunnel ou leur adresse HTTPS directe. Le démarrage et l’arrêt, la création de liens d’appairage et la révocation d’appareils nécessitent un accès à l’hôte. |
 | Serveurs enregistrés et relais | Les clients appairés peuvent utiliser et gérer les serveurs enregistrés sur l’hôte si la fonctionnalité et les capacités de l’hôte le permettent. Voir [serveurs enregistrés](remote-access.md#saved-servers). |
 | Fenêtres distantes de bureau et leur proxy | Réservés à l’hôte (`/api/remote-proxy/`). |
-| Contenu SideCar et WebSockets (`/sidecars/`) | Indisponibles via le tunnel. Utilisez la boucle locale ou activez [l’accès direct HTTPS aux SideCars](browser-sidecars.md#register-sidecar) sur l’hôte. |
+| Pages SideCar et WebSockets (`/sidecars/`) | Le tunnel bloque les deux. Un navigateur appairé en HTTPS direct peut y accéder si l’hôte active [**Ouvrir les SideCars en HTTPS**](browser-sidecars.md#register-sidecar) dans **Paramètres → SideCars**. |
 | Enregistrement SideCar (`/api/sidecars`) | Disponible aux appareils appairés et aux clients locaux. |
 | Contenu des aperçus web | [Ouvrir un navigateur de session](browser-sidecars.md#session-browser) |
-| Pont d’automatisation | Indisponible (`/api/opencode-plugin/`). Les capacités natives de bureau ne deviennent pas des capacités navigateur. |
+| Pont d’automatisation | Utilisez l’écoute HTTP de bouclage de l’hôte pour `/api/opencode-plugin/`. |
 | Mises à niveau WebSocket | Disponibles pour les aperçus web et, sur les appareils appairés, pour les [conversations vocales en direct](voice.md#conversation). |
 
 ## Relais et confidentialité {#relay-privacy}
@@ -113,4 +115,4 @@ TLS se termine dans le backend CodeNomad. Le relais transfère du texte chiffré
 
 ## Politique de l’administrateur {#administrator-policy}
 
-Un administrateur peut désactiver le contrôle à distance pour tous les utilisateurs d’un ordinateur : définissez la variable d’environnement `CODENOMAD_REMOTE_CONTROL=disabled` pour tout le système, puis redémarrez CodeNomad. Le backend ne connecte alors jamais de tunnel, refuse **Démarrer le contrôle à distance** et les liens d’appairage et ne se reconnecte pas au lancement ; les réglages affichent **Désactivé par l’administrateur**. Les appareils appairés auparavant ne peuvent pas se connecter et restent listés pour que vous puissiez les révoquer. Non définie ou vide, elle n’impose aucune politique ; toute autre valeur, même composée seulement d’espaces, empêche le backend de démarrer.
+Définissez `CODENOMAD_REMOTE_CONTROL=disabled` à l’échelle de la machine, puis redémarrez CodeNomad pour désactiver le tunnel, l’appairage et l’accès des appareils appairés, aussi bien par le tunnel qu’en HTTPS direct. Les réglages affichent **Désactivé par l’administrateur**. Les appareils déjà appairés restent listés pour révocation. Une valeur absente ou vide n’applique aucune politique. Pour une valeur non vide, le serveur retire les espaces aux extrémités, puis compare le résultat à `disabled` sans tenir compte de la casse. Toute valeur qui échoue à cette comparaison, y compris une valeur composée uniquement de blancs, empêche le démarrage du serveur.

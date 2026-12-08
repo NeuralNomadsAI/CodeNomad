@@ -8,7 +8,7 @@ Use the repository for bug reports, current releases and contributions. The [tro
 2. Select **Report a bug** to open the GitHub issue form.
 3. Review the prefilled version/client information. Add a minimal reproduction, expected behavior and actual result, then submit through GitHub.
 
-The action prefills the CodeNomad and OpenCode versions (including the running OpenCode service when it differs from the installed one), your operating system, the client type (with the browser's user agent in a web browser) and the server's operating system. It does not prefill listener addresses, workspace paths, credentials or conversation text. Opening the form is not submitting an issue.
+The action prefills the CodeNomad and OpenCode versions (including the running OpenCode service when it differs from the installed one), client OS and runtime, window context, UI source, and server OS and architecture. In a browser it also includes the user agent. Review the draft before submitting it on GitHub.
 
 If you need more diagnostics, **Copy to clipboard** or **Download .txt** produces a separate report. That fuller report can contain local paths and network addresses: review and redact it before attaching it. A screenshot or log excerpt can still contain secrets even when the automatic diagnostic report excludes authentication secrets.
 
@@ -29,16 +29,17 @@ For issues with native OpenCode configuration rather than CodeNomad controls, co
 
 ## Build from source {#build-from-source}
 
-Use Rust `1.99.1` (`rustup`), Git, a compatible OpenCode CLI and the Node.js version pinned in `.node-version` (for bundling and help scripts). On x86_64 desktop hosts and Linux, install `nasm` for AVIF assembly; Linux also requires Vulkan, Wayland/X11, `libxkbcommon`, GTK 3, WebKitGTK 4.1 and `pkg-config` development headers. Run the commands from a development checkout:
+Use Rust `1.99.1` (`rustup`), Git, a compatible OpenCode CLI and the Node.js version pinned in `.node-version` (for bundling and help scripts). On Windows, install Visual Studio Build Tools with the MSVC C++ toolchain. On macOS, install Xcode Command Line Tools (`xcode-select --install`). On x86_64 desktop hosts and Linux, install `nasm` for AVIF assembly; Linux also requires Vulkan, Wayland/X11, `libxkbcommon`, GTK 3, WebKitGTK 4.1 and `pkg-config` development headers. Run the commands from a development checkout:
 
 ```sh
 git clone --branch dev https://github.com/NeuralNomadsAI/CodeNomad.git
 cd CodeNomad
+npm ci --ignore-scripts
 cargo build --locked -p codenomad-rune-app --bin codenomad-rune
 cargo build --locked --manifest-path packages/server-rs/Cargo.toml
 ```
 
-For the browser WebAssembly bundle, add the `wasm32-unknown-unknown` target (`rustup target add --toolchain 1.99.1 wasm32-unknown-unknown`), install the `wasm-bindgen-cli` version pinned in `Cargo.lock`, build with `--profile wasm-dist`, and package it with `node scripts/rune/bundle-web.mjs`. For Android, add `aarch64-linux-android`, configure the Android SDK/NDK, build the `android` library example with `--features android`, and package the APK with `node scripts/rune/bundle-android.mjs`.
+For packaging, follow the complete commands in BUILD.md for the [WebAssembly bundle](../../../BUILD.md#web--webassembly-bundle) or the [Android APK](../../../BUILD.md#android-apk-arm64). Use an absolute `CARGO_TARGET_DIR`; the web bundler takes `--wasm`, and the Android bundler takes `--lib` and `--abi`.
 
 Native packaging needs the appropriate target tools; prefer builds on the target OS.
 
@@ -64,7 +65,7 @@ The help build does not need a running CodeNomad or OpenCode service. See [BUILD
 
 | Package / crate | Responsibility |
 | --- | --- |
-| `packages/rune-app` (`codenomad-rune-app`) | Native desktop, WebAssembly and Android client workspace, controls and platform adapters. |
+| `packages/rune-app` (`codenomad-rune-app`) | Desktop, WebAssembly, Android and iOS clients, controls and platform adapters. |
 | `packages/server-rs` (`codenomad-rs`) | Rust server: workspace/API/Git controls, OpenCode connection, auth, Remote Control, events and speech. |
 | `crates/rune-theme-codenomad` | Theme tokens, shared UI components, Markdown/math rendering and ten-locale catalogues. |
 | `crates/codenomad-*` | Client protocol (`codenomad-client`), PsychoScript panel-script runtime (`codenomad-panel-script`), desktop webviews, host process, updater, installers and notifications. |

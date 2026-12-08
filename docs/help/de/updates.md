@@ -8,7 +8,7 @@
 
 Der Kanal ändert nur die angebotenen Releases. Desktop-Datenprofile, Entwürfe, Fenster, OpenCode-Sitzungen und Dienstkonfiguration bleiben unverändert. Ohne explizite Auswahl verwenden `-alpha`-Builds standardmäßig Alpha, `-dev`-Builds Vorschauen und andere Builds stabile Releases.
 
-Stabil wählt das neueste endgültige Release mit `latest-rune.json`. Vorschau- und Alpha-Kanäle folgen der Veröffentlichungsreihenfolge, da Vorab-Builds eine Basisversionsnummer teilen können; Downgrades werden abgelehnt. Vorabpakete dienen zum Testen; lesen Sie die Release-Hinweise und schützen Sie wichtige Entwürfe vor einem Neustart.
+Der stabile Kanal wählt das neueste finale Release mit `latest-rune.json` und lehnt kleinere semantische Versionen ab. Vorschau und Alpha verwenden nach Möglichkeit den Veröffentlichungszeitpunkt: Auch eine spätere Veröffentlichung mit niedrigerer Versionsnummer kann angeboten werden. Lesen Sie die Versionshinweise und sichern Sie Entwürfe vor dem Neustart.
 
 ## Desktop- oder Android-Installation aktualisieren {#desktop-update}
 
@@ -19,30 +19,30 @@ Stabil wählt das neueste endgültige Release mit `latest-rune.json`. Vorschau- 
 
 | Installation | In-App-Update-Verhalten |
 | --- | --- |
-| Windows x64 (`codenomad-rune-setup.exe`) | Lädt das Release-Installationsprogramm herunter, prüft SHA-256 und seine Ed25519-Minisign-Signatur und führt das bereitgestellte Setup im stillen Modus (`--silent --launch`) aus, um die App zu ersetzen und neu zu starten. |
+| Windows x64 (`CodeNomad-Rune-windows-x64-<version>-setup.exe`) | Prüft die Installersignatur und, falls angegeben, SHA-256, dann ersetzt das vorbereitete Setup die App und startet sie neu. |
 | macOS Apple Silicon / Intel (`.app`-Bundle) | Lädt das signierte `.app.tar.gz`-Paket herunter, prüft es, tauscht das beschreibbare `.app`-Bundle atomar aus und startet neu. |
-| Linux x64 / arm64 AppImage | Erfordert eine beschreibbare `$APPIMAGE`-Datei und einen eingebetteten Updater-Schlüssel; lädt das signierte `.AppImage` herunter, prüft es, tauscht es atomar aus und startet neu. |
+| Linux x64 / arm64 AppImage | Erfordert einen eingebetteten Updater-Schlüssel und eine reguläre Datei unter `$APPIMAGE` in einem beschreibbaren übergeordneten Verzeichnis. Weder die Datei noch das Verzeichnis dürfen symbolische Links sein. Der Updater lädt die signierte `.AppImage` herunter, prüft sie, ersetzt die Datei atomar und startet die App neu. |
 | Android `arm64` APK | Prüft `latest-rune.json` und dessen Ed25519-Minisign-Signatur (`latest-rune.json.sig`) und bietet anschließend **Installieren und neu starten** an: Die App lädt die APK herunter, prüft Signatur und SHA-256 und installiert sie über sich selbst. |
-| Nicht installierte Programmdatei, schreibgeschützter Speicherort, unsignierter/schlüsselloser Build oder Browser | Zeigt **Update herunterladen** (öffnet die Release-Seite) statt einer In-App-Installation. |
+| Manueller Download | Verwenden Sie unter Android **APK herunterladen**, falls angeboten. Auf dem Desktop und im Browser öffnet **Update herunterladen** die Release-Seite. |
 
-Unter **Einstellungen → Info → Updates** zeigen geeignete Desktop-Installationen und Android **Installieren und neu starten**, wenn ein überprüftes Release verfügbar ist, und Browser oder nicht geeignete Builds zeigen **Update herunterladen**. **Hilfe → Nach Updates suchen…** führt die native Update-Prüfung aus und benachrichtigt Sie, sobald ein Update bereitsteht.
+Unter **Einstellungen → Info → Updates** zeigen geeignete Desktop-Installationen und Android **Installieren und neu starten** an, sobald ein geprüftes Release verfügbar ist. **Hilfe → Nach Updates suchen…** startet die Desktop-Prüfung und meldet verfügbare Updates.
 
-Jedes Desktop- und Android-Update prüft `latest-rune.json` sowie Ed25519-Minisign-Signaturen (und die SHA-256-Prüfsumme der Nutzdaten, sofern angegeben) vor der Installation oder dem Herunterladen. Updater-Signaturen unterscheiden sich von OS-Code-Signatur- oder Notarisierungszusicherungen.
+Die In-App-Installation prüft die Paketsignatur und, falls enthalten, SHA-256. Stabile Versionen und Android verlangen außerdem die Prüfung der separaten Signatur von `latest-rune.json` und eine SHA-256-Prüfsumme für das Paket. Ein Desktop-Build ohne Update-Schlüssel kann **Update herunterladen** anbieten und damit die Release-Seite ohne Manifestprüfung öffnen.
 
-Die Desktop-Installation sichert den Fensterzustand, schließt alle Fenster des Profils und stoppt das zugehörige lokale `codenomad-rs`-Backend vor dem Ersetzen und Neustarten der App. Der unabhängig verwaltete OpenCode-Daemon wird nicht gestoppt. CodeNomad zu schließen unterbricht dennoch Backend-abhängige Funktionen bis zur Rückkehr; schließen Sie aus einer weiterlaufenden OpenCode-Sitzung nicht auf ununterbrochene UI-Dienste.
+Die Desktop-Installation speichert den Fensterzustand, schließt alle Fenster des Profils und stoppt den lokalen `codenomad-rs` vor dem Ersetzen und Neustarten der App. Der gemeinsame OpenCode-Dienst läuft weiter, während CodeNomad-Funktionen auf den Neustart warten.
 
 ## Eigenständigen Server aktualisieren {#standalone-update}
 
 1. Ermitteln Sie, wie Sie `codenomad-rs` betreiben (Release-Programmdatei oder Quellcode-Build), und sichern Sie Arbeit, die von diesem Backend abhängt.
 2. Stoppen Sie den laufenden `codenomad-rs`-Prozess über seine normale Prozess- oder Dienststeuerung.
-3. Ersetzen Sie die `codenomad-rs`-Programmdatei und ihr zugehöriges `public/`-WebAssembly-UI-Bundle (oder bauen Sie beides aus dem Quellcode neu; siehe [Aus Quellcode bauen](support.md#build-from-source)).
+3. Ersetzen Sie die Programmdatei `codenomad-rs` und beide Nachbarverzeichnisse `public/` und `plugins/` aus demselben Serverarchiv. Siehe [Aus den Quellen bauen](support.md#build-from-source) für einen lokalen Build.
 4. Starten Sie `codenomad-rs` mit demselben `--config`-Pfad sowie denselben Authentifizierungs- und TLS-Flags neu; siehe [Eigenständiger Server](server.md).
 
-Das Auswählen eines **Update-Kanals** in den Einstellungen ändert nur Release-Angebote; es ersetzt keine eigenständige Server-Programmdatei und startet keinen laufenden Prozess neu.
+Bei einer unterstützten eigenständigen Installation ersetzt `codenomad-rs --upgrade` Programmdatei, Weboberfläche und mitgelieferte Plugins. Vorrang hat das Feed-Argument, dann `CODENOMAD_UPDATE_FEED`, dann die Vorgabe anhand der installierten Version. **Update-Kanal** in den Einstellungen steuert die in der App angebotenen Versionen. Siehe [Eigenständiger Server](server.md).
 
 ## OpenCode-Wartung getrennt halten {#opencode-separate}
 
-CodeNomad zu aktualisieren aktualisiert nicht die ausgewählte OpenCode-CLI. Diese CLI zu aktualisieren startet nicht den laufenden gemeinsamen Daemon neu. Native Konfiguration neu zu laden ist ein weiterer expliziter Vorgang mit eigenen Auswirkungen auf geladene Locations und Anfragen.
+CodeNomad-Updates, OpenCode-CLI-Updates, Neustarts des gemeinsamen Dienstes und das Neuladen der nativen Konfiguration sind getrennte Vorgänge. Das Neuladen wirkt sich auf geladene Locations und Anfragen aus.
 
 Desktop-Builds enthalten `codenomad-rune`, das native `codenomad-rs`-Backend und das WebAssembly-UI-Bundle; eine gebündelte Node.js- oder npm-Laufzeit wird weder mitgeliefert noch benötigt. Systemwerkzeuge, die Plattform-WebView (WebView2, WKWebView oder WebKitGTK) und der OpenCode-Dienst werden unabhängig verwaltet.
 

@@ -1,6 +1,6 @@
 # CodeNomad
 
-Das KI-Coding-Cockpit für OpenCode: ein nativer Desktop-, WebAssembly-Browser- und Android-Arbeitsbereich auf Basis von `codenomad-rs` für Entwickler, die viele Agenten über Projekte, lange Unterhaltungen und Git-Worktrees hinweg betreiben.
+Ein OpenCode-Arbeitsbereich für Desktop, Browser und Mobilgeräte mit `codenomad-rs` für viele Agenten, Projekte, lange Gespräche und Git-Worktrees.
 
 [CodeNomad herunterladen](download.md)
 
@@ -8,11 +8,11 @@ Das KI-Coding-Cockpit für OpenCode: ein nativer Desktop-, WebAssembly-Browser- 
 
 ## Lange Arbeit an Missionen übergeben {#missions}
 
-Beschreiben Sie die Arbeit einmal. Der Koordinator der Mission plant sie als Aufgabenbaum, delegiert begrenzte Aufgaben an native OpenCode-Unterhaltungen und meldet Ergebnisse mit ihren Belegen. Führen Sie Arbeit einmalig, zu gewählten Zeiten oder Intervallen oder nach einer bestätigten Projektänderung aus; Erstellen speichert eine pausierte Mission für Ihren ausdrücklichen Start. Playbooks decken Fehlerbehebung, Produktauslieferung und den Vergleich zweier Modelle mit einem blinden Gutachter ab. Siehe [Missionen](missions.md).
+Beschreiben Sie das Ergebnis. Der Koordinator plant Aufgaben, gibt sie an OpenCode-Gespräche weiter und berichtet die Ergebnisse. Wählen Sie einen einmaligen, geplanten oder ereignisgesteuerten Lauf. Vorgabe ist eine pausierte Mission; **Automatisch starten** startet sie nach dem Erstellen. Siehe [Missionen](missions.md). Siehe [Playbooks](playbooks.md).
 
 ## Vom Smartphone aus weiterarbeiten {#phone-access}
 
-Fernsteuerung koppelt ein Smartphone, ein Tablet oder einen anderen Computer über einen Einmallink oder QR-Code mit Ihrem laufenden CodeNomad-Backend, ohne einen eingehenden Netzwerkport zu öffnen. Vom Smartphone aus können Sie Unterhaltungen verfolgen sowie Fragen und Berechtigungsanfragen beantworten; Projekte, Zugangsdaten und Agentenausführung bleiben auf dem Host. Siehe [Fernsteuerung](remote-control.md) und [Mobil und PWA](mobile.md).
+Fernsteuerung koppelt ein Smartphone, ein Tablet oder einen anderen Computer über einen Einmallink oder QR-Code mit Ihrem laufenden CodeNomad-Backend, ohne einen eingehenden Netzwerkport zu öffnen. Vom Smartphone aus können Sie Unterhaltungen verfolgen sowie Fragen und Berechtigungsanfragen beantworten; Projekte, Zugangsdaten und Agentenausführung bleiben auf dem Host. Siehe [Fernsteuerung](remote-control.md) und [Mobiler Zugriff](mobile.md).
 
 ## Sich in langen Verläufen zurechtfinden {#large-histories}
 
@@ -28,7 +28,7 @@ CodeNomad verbindet Ihren Arbeitsbereich mit einem gemeinsam genutzten OpenCode-
 
 Die öffentliche Hilfe funktioniert ohne CodeNomad, dessen Backend oder Anmeldung. **Hilfe → CodeNomad-Hilfe** auf dem Desktop und **Hilfe öffnen** in der Befehlspalette öffnen sie separat in der aktuellen Oberflächensprache. Sprachänderungen übersetzen keine gespeicherten Unterhaltungen.
 
-**Einstellungen** öffnet in einem lokalen Desktop-Client das native Fenster **Einstellungen**; Browser- und Remote-Clients verwenden eingebettete Einstellungen. Pfade wie **Einstellungen → Anbieter** bezeichnen auf beiden Oberflächen denselben Einstellungsbereich.
+Die Desktop-App öffnet ein natives Fenster **Einstellungen**, auch aus einem gespeicherten entfernten Projekt. Browser- und Mobil-Apps zeigen die Einstellungen in der Hauptansicht. Pfade wie **Einstellungen → Anbieter** meinen in beiden Ansichten denselben Abschnitt.
 
 Für einen eigenständigen Browser-Arbeitsbereich auf einem vorbereiteten Host erklärt die [Server-Anleitung](server.md) den Betrieb von `codenomad-rs` sowie die Anforderungen an Authentifizierung und TLS:
 
@@ -41,13 +41,13 @@ codenomad-rs serve --generate-token
 | Funktion | Lokaler Desktop | Direkter Browser (WASM) | Android-App & Fernsteuerung |
 | --- | --- | --- | --- |
 | Projekte, Unterhaltungen, Dateien und Verlauf | Ordner und native Sitzungen des Backends | Ordner und Sitzungen des verbundenen Servers | Autorisierte Arbeitsbereichsoberflächen des Hosts (Android nutzt die System-Dateiauswahl für Anhänge und gespeicherte Dateien) |
-| Einstellungen und Desktop-Fenster | Native Einstellungen und mehrere Desktop-Fenster | Eingebettete Einstellungen im Browser | Eingebettete Einstellungen; nur auf dem Host verfügbare Desktop-Steuerung nicht verfügbar |
+| Einstellungen und Fenster | Native Einstellungen und mehrere Desktop-Fenster | Eingebettete Einstellungen | Eingebettet in Browser- und Mobil-Apps; natives Fenster in der Desktop-App |
 | Browser-Vorschau der Sitzung | Native WebView (WebView2, WKWebView, WebKitGTK) unter Windows, macOS und Linux | iframe, soweit verfügbar | Android WebView in der Android-App; iframe im Browser, solange der Host Web-Vorschauen erlaubt |
 | Native Desktop-/Browser-Automatisierung | Zugeordnete lokale Fenster und Vorschauen | Kein Ersatz für native Desktop-Automatisierung | Nur auf dem Host verfügbare Automatisierungs-Endpunkte nicht verfügbar |
 | Authentifizierung | Lokale Ersteinrichtung oder Passwortsitzung | Passwort über Loopback auf dem Host; [direkte HTTPS-Kopplung](remote-control.md#direct-https) von anderen Geräten | [Kopplung per Link oder QR-Code](mobile.md#connect) über Fernsteuerung oder direktes HTTPS |
-| Installation und Updates | Native App mit signierten In-App-Updates | Bereitgestellt durch `codenomad-rs`; Browser-PWA optional über vertrauenswürdiges HTTPS | Signierte Android-`arm64`-APK mit In-App-Updates über **Installieren und neu starten** oder mobiler Browser/PWA |
+| Installation und Updates | Native App mit signierten In-App-Updates | Von `codenomad-rs` bereitgestellte Web-App | Android-APK (`arm64`) mit In-App-Updates, per Sideload installierte iPhone/iPad-App oder mobiler Browser |
 
-Die genauen Grenzen erläutern [Browser-Vorschauen und SideCars](browser-sidecars.md), [Fernsteuerung](remote-control.md) und [Mobil/PWA](mobile.md). Das Verbinden von einem anderen Gerät macht dessen Dateisystem nicht zum Server-Arbeitsbereich.
+Einzelheiten zu den Grenzen finden Sie unter [Webvorschauen und SideCars](browser-sidecars.md), [Fernsteuerung](remote-control.md) und [mobilem Zugriff](mobile.md). Projektpfade werden auf dem verbundenen Host aufgelöst.
 
 ## Zuständigkeit für den Zustand verstehen {#state-and-scope}
 

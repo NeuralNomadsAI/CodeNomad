@@ -33,7 +33,7 @@ Las herramientas nativas de preguntas completadas muestran en el historial la pr
 
 1. Lee la operación solicitada, los recursos y cualquier **Diff solicitado**. Comprueba qué conversación recibirá la decisión.
 2. Opcionalmente, introduce comentarios explicando una denegación o una alternativa más segura.
-3. Elige **Permitir una vez**, **Permitir siempre** o **Denegar**.
+3. Elige **Permitir una vez** o **Denegar**. **Permitir siempre** aparece si la solicitud permite guardar la aprobación.
 
 | Opción | Efecto nativo | Límite de seguridad |
 | --- | --- | --- |
@@ -41,17 +41,17 @@ Las herramientas nativas de preguntas completadas muestran en el historial la pr
 | Permitir siempre | Envía la opción nativa de aprobación persistente para solicitudes coincidentes en su contexto de sesión aplicable | No es un interruptor de confianza de todo CodeNomad ni del sistema operativo; revisa el recurso/patrón autorizado |
 | Denegar | Rechaza la solicitud, con comentarios opcionales | No deshace el trabajo realizado antes de esta solicitud |
 
-La aprobación de permisos puede liberar la ejecución de herramientas inmediatamente. No es una simulación. Los límites de diferencias/lectura y las comprobaciones de identidad de origen pueden impedir la aprobación cuando no se puede validar el contenido solicitado; actualiza y revisa la solicitud real en lugar de aprobar por suposición una operación distinta.
+La aprobación puede permitir que la herramienta se ejecute de inmediato. Los límites de lectura o de diferencias y las comprobaciones de identidad del origen pueden impedir la aprobación si no se puede validar el contenido solicitado. Actualiza y revisa la solicitud real antes de aprobarla.
 
-Si otro cliente resuelve una solicitud, puede desaparecer de aquí. Un tiempo de espera agotado o una respuesta fallida no demuestra si el servicio nativo aceptó la decisión: deja que la reconciliación de solicitudes pendientes actualice el panel antes de tomar otra decisión deliberada.
+Si otro cliente resuelve una solicitud, puede desaparecer de aquí. Tras un tiempo de espera agotado o un fallo al responder, espera a que el panel actualice la solicitud pendiente antes de decidir si respondes de nuevo.
 
 ## Leer los comprobantes de permisos {#permission-receipts}
 
 1. Busca **Decisiones de permisos** junto al contenido asociado de la transcripción, incluso cuando las tarjetas nativas de herramientas estén ocultas.
 2. Para decisiones sin mensaje de origen, abre **Decisiones de permisos de la sesión**.
-3. Usa **Cargar más decisiones** mientras aparezca el botón, aunque una página no añada comprobantes. Usa **Reintentar** tras un fallo de lectura.
+3. Sigue eligiendo **Cargar más decisiones** mientras aparezca el botón, aunque una página no añada comprobantes. Si falla la lectura, elige **Reintentar**.
 
-Los comprobantes registran las solicitudes/recursos conocidos, la decisión confirmada y el motivo/procedencia disponibles. **Decisión en CodeNomad**, **Decisión automática** y **Decisión nativa** distinguen los orígenes observados; una resolución nativa no demuestra que alguien hiciera clic en esta ventana.
+Los comprobantes registran las solicitudes y recursos conocidos, la decisión confirmada y el motivo y origen disponibles. **Decisión en CodeNomad** y **Decisión automática** identifican las respuestas atribuidas a esos orígenes. **Decisión nativa** registra una respuesta de permiso observada en OpenCode.
 
 Los comprobantes son anotaciones de solo lectura de CodeNomad, no mensajes nativos ni editores de reglas de permisos. Se excluyen de la búsqueda nativa en todo el historial, la copia de mensajes y la exportación. No pueden reconstruir decisiones perdidas mientras CodeNomad estaba sin conexión, y un resultado de herramienta correcto no sustituye un comprobante ausente. La eliminación de una sesión borra sus comprobantes.
 
@@ -64,7 +64,7 @@ Selecciona una conversación, abre **Estado → Permisos** y haz clic en un modo
 
 Ambos modos usan las reglas de sesión de OpenCode, también en su interfaz de terminal si abres la misma conversación en el mismo servicio. Volver a **Autónomo** solo quita las reglas añadidas para la supervisión. Los archivos de configuración de OpenCode no cambian. CodeNomad no aprueba solicitudes automáticamente en ninguno de los dos modos.
 
-El modo Supervisado no es un entorno aislado. Las lecturas, el acceso fuera del proyecto y las herramientas MCP conservan sus propias reglas. Las solicitudes abiertas conservan sus reglas originales.
+En el modo **Supervisado**, las lecturas, el acceso fuera del proyecto y las herramientas MCP conservan sus propias reglas. Las solicitudes abiertas mantienen las reglas con las que se crearon.
 
 En un subagente, **Permisos** muestra y cambia el modo de la conversación raíz. Los subagentes existentes conservan sus reglas al cambiar el modo. Si un subagente inicia otro, el nuevo copia las reglas de su padre inmediato.
 

@@ -35,12 +35,12 @@ Avec plusieurs identifiants enregistrés sur une intégration prise en charge, *
 
 Seul un compte courant au quota saturé déclenche un changement ; une alternative disposant de plus de quota ne suffit pas. Codex, Copilot et les offres de codage exigent un candidat manifestement disponible. Go, Console et Claude peuvent utiliser un candidat au quota inconnu sauf si un échec natif récent de quota le marque comme épuisé.
 
-Ce n’est **pas un basculement en cours de requête**. Cela ne réessaie pas les requêtes échouées et ne rejoue ni prompts, ni commandes, ni modifications. Cela ne fait pas tourner les connexions d’environnement, fournisseurs arbitraires, soldes à l’usage ou connexions Claude Code externes.
+La sélection automatique s’effectue avant l’envoi et s’applique uniquement aux identifiants enregistrés admissibles ci-dessus. Après un échec, vérifiez l’état de la session avant de renvoyer une demande ou une commande, ou de répéter une autre action.
 
 ## Visibilité des modèles, favoris et Réflexion {#models}
 
 1. Choisissez **Gérer les modèles** à côté d’un fournisseur de modèles.
-2. Recherchez par nom/ID et changez la visibilité ; **Tout afficher** et **Tout masquer** affectent sa liste de sélection. Faites glisser le pointeur sur les cases pour changer plusieurs modèles d'un coup.
+2. Recherchez par nom ou identifiant et changez la visibilité de chaque modèle avec sa case. **Tout afficher** et **Tout masquer** agissent sur toute la liste du fournisseur dans le sélecteur.
 3. Dans le sélecteur **Modèle** d’une conversation, recherchez par nom de modèle, nom de fournisseur ou `provider_id/model_id`, et utilisez **Ajouter aux favoris** ou **Retirer des favoris** ; **Afficher tous les modèles** quitte le filtrage limité aux favoris. Lorsqu’une recherche est saisie, le bouton de filtrage par favoris est désactivé (effacez la recherche pour le basculer) et le modèle actuel reste affiché.
 4. Utilisez **Réflexion** dans la zone de saisie pour les variantes exposées par le modèle sélectionné.
 
@@ -84,7 +84,7 @@ Si une clé OpenCode Go a expiré, créez-en une dans [OpenCode Console](https:/
 
 Fournissez un jeton d’accès Cursor actuel avec les variables ci-dessous. Les lectures Enterprise nécessitent l’autorisation de lire les données du tableau de bord de l’équipe ; l’[API Admin](https://cursor.com/docs/account/teams/admin-api) utilise une clé d’administration distincte. Actualisez un jeton expiré et redémarrez le backend avec l’environnement mis à jour.
 
-Définissez-les dans l’environnement du **processus backend CodeNomad** avant son lancement. Modifier l’éditeur de session **Variables d'environnement** ne met pas à jour le `process.env` d’un backend actif pour ces lecteurs. Redémarrez le backend dans l’environnement voulu pour les changer ; ne redémarrez pas le service OpenCode partagé uniquement pour une variable de lecture d’utilisation.
+Définissez ces variables dans l’environnement du **serveur CodeNomad**, avant son lancement. Redémarrez ce serveur pour appliquer les changements.
 
 | Intégration d’utilisation | Variable d’environnement |
 | --- | --- |

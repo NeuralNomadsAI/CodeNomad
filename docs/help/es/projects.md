@@ -4,7 +4,7 @@ Una pestaña de proyecto conecta CodeNomad a una carpeta del equipo del backend.
 
 ## Abrir un proyecto {#open-project}
 
-Pulsa **Nueva instancia** (`+`) o `Ctrl/Cmd+N` para abrir una nueva pestaña vacía. Elige un proyecto en **Pestañas recientes** o **Explorar**. Si no hay pestañas que restaurar o cierras la última, CodeNomad muestra una pestaña vacía. La clonación y las pestañas temporales usan el servidor local.
+Si no se restaura ninguna pestaña o cierras la última, CodeNomad muestra una pestaña vacía. Desde una pestaña de proyecto, pulsa **Nueva instancia** (`+`) o `Ctrl/Cmd+N` para abrir una vacía. En una vacía, conectada y lista, el atajo abre **Buscar una carpeta** si el foco está en el lanzador fuera de un campo de texto. Elige un proyecto en **Explorar** o **Pestañas recientes**. **Pestaña temporal** y **Clonar repo Git** usan el servidor local.
 
 En las pestañas recientes, **Abierta** cambia a una pestaña de esta ventana. El punto verde **Abierto en otra ventana** indica una conexión en el servidor del proyecto fuera de esta ventana. Seleccionar la fila abre una pestaña independiente.
 
@@ -25,7 +25,7 @@ La acción para cambiar de pestaña también selecciona una pestaña que espera 
 Mantén pulsado `+` o haz clic derecho; con el foco del teclado allí, usa **Alt+Down**, **Shift+F10** o la tecla Menú.
 Tab permite buscar, las flechas y Enter seleccionan y Escape devuelve el foco a `+`.
 
-Elige **Abrir SideCar** y selecciona un SideCar en ejecución para abrirlo en una pestaña nueva.
+Selecciona por su nombre un SideCar en ejecución en el lanzador para abrirlo en una pestaña nueva.
 
 ## Cerrar una pestaña de proyecto {#close-stop}
 
@@ -38,7 +38,7 @@ Elige **Abrir SideCar** y selecciona un SideCar en ejecución para abrirlo en un
 | Cerrar pestaña | Retira la conexión de proyecto de CodeNomad de esa pestaña; otra pestaña abierta por separado en la misma carpeta no se ve afectada | No elimina archivos del proyecto ni el historial nativo, no detiene sesiones ni descarga la Location de OpenCode |
 | Detener sesión | Ejecución de la conversación seleccionada | No cierra el proyecto ni elimina su historial |
 
-Los borradores y adjuntos sin enviar de la pestaña cerrada vuelven al reabrir la misma carpeta en esa ventana; la ventana los conserva para sus 16 últimos proyectos cerrados hasta que se recarga o se cierra. No forman parte de la restauración al iniciar.
+Los borradores y adjuntos sin enviar reaparecen al reabrir la misma carpeta en esa ventana. La ventana conserva borradores normales de hasta 16 proyectos cerrados recientemente mientras siga abierta. CodeNomad también conserva los borradores y adjuntos aptos de pestañas cerradas tras recargar, cuando necesita resolver un envío sin confirmar.
 
 Al cerrar o recargar una ventana o pestaña del navegador, o al salir de la aplicación, CodeNomad pide a los servidores que liberen las conexiones de proyecto correspondientes. Si no se puede acceder a un servidor, este puede conservar los registros. Las demás ventanas conservan sus pestañas. La restauración al iniciar vuelve a conectar las pestañas guardadas y conserva las carpetas temporales abiertas. Detén las ejecuciones explícitamente si quieres terminarlas; consulta la [configuración de OpenCode](opencode.md) para el mantenimiento del servicio compartido.
 
@@ -48,7 +48,7 @@ Al duplicar una pestaña del navegador, se abren conexiones de proyecto propias.
 
 ## Restaurar pestañas remotas {#restore-remote-tabs}
 
-Al recargar, las pestañas remotas conservan su orden, selección y borradores. Si el servidor no está disponible, elige **Reintentar** cuando vuelva. Para volver a vincular el dispositivo, pega un enlace nuevo en **Nuevo enlace de emparejamiento** y elige **Conectar**. Los demás servidores siguen disponibles. **Servidor no encontrado** indica que el servidor ya no está guardado.
+Con la restauración activada, se mantienen el orden, la selección y los borradores de las pestañas remotas al recargar. Pulsa **Reintentar** cuando vuelva el servidor. Para volver a emparejar por HTTPS o por el túnel, pega el enlace en **Nuevo enlace de emparejamiento** y elige **Conectar**. Usa nombre de usuario y contraseña solo en HTTP de bucle local. Los demás servidores siguen disponibles. **Servidor no encontrado** indica que falta el servidor guardado.
 
 **Reintentar** vuelve a conectar el proyecto en el servidor guardado y recrea su conexión si hace falta.
 

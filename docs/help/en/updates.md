@@ -8,7 +8,7 @@
 
 The feed changes offered releases only. Desktop data profiles, drafts, windows, OpenCode sessions and service configuration stay unchanged. Without an explicit selection, `-alpha` builds default to alpha, `-dev` builds default to previews, and other builds default to stable.
 
-Stable selects the latest final release carrying `latest-rune.json`. Preview and alpha feeds follow publication order because prerelease builds can share a base version number; downgrades are refused. Prerelease packages are for testing; inspect release notes and protect important drafts before restarting.
+Stable selects the latest final release carrying `latest-rune.json` and refuses a lower semantic version. Preview and alpha feeds use publication time when available, so a later publication can be offered even with a lower version number. Prerelease packages are for testing; inspect release notes and protect important drafts before restarting.
 
 ## Update a desktop or Android installation {#desktop-update}
 
@@ -19,30 +19,30 @@ Stable selects the latest final release carrying `latest-rune.json`. Preview and
 
 | Installation | In-app update behavior |
 | --- | --- |
-| Windows x64 (`codenomad-rune-setup.exe`) | Downloads the release installer, verifies SHA-256 and its Ed25519 minisign signature, then runs the staged setup silently (`--silent --launch`) to replace and relaunch the app. |
+| Windows x64 (`CodeNomad-Rune-windows-x64-<version>-setup.exe`) | Verifies the installer signature and checks SHA-256 when provided, then runs the staged setup to replace and relaunch the app. |
 | macOS Apple Silicon / Intel (`.app` bundle) | Downloads and verifies the signed `.app.tar.gz` payload, atomically swaps the writable `.app` bundle, and relaunches. |
-| Linux x64 / arm64 AppImage | Requires a writable `$APPIMAGE` file and embedded updater key; downloads and verifies the signed `.AppImage`, swaps it atomically, and relaunches. |
+| Linux x64 / arm64 AppImage | Requires an embedded updater key and `$APPIMAGE` pointing to a regular file in a writable parent directory. Both the file and its parent must be non-symlinks. The updater downloads and verifies the signed `.AppImage`, replaces it atomically, and relaunches. |
 | Android `arm64` APK | Verifies `latest-rune.json` and its Ed25519 minisign signature (`latest-rune.json.sig`), then offers **Install and restart**: the app downloads the APK, checks its signature and SHA-256, and installs it over itself. |
-| Uninstalled binary, read-only location, unsigned/keyless build, or browser | Shows **Download update** (opening the release page) rather than installing in-app. |
+| Manual download | On Android, the fallback is **Download APK** when offered. Desktop and browser use **Download update** to open the release page. |
 
-In **Settings → Info → Updates**, eligible desktop installations and Android show **Install and restart** when a verified release is available, and browser or ineligible builds show **Download update**. **Help → Get Updates...** runs the native update check and notifies you when an update is ready.
+In **Settings → Info → Updates**, eligible desktop installations and Android show **Install and restart** when a verified release is available. **Help → Get Updates...** runs the desktop update check and notifies you when an update is ready.
 
-Every desktop and Android update verifies `latest-rune.json` and Ed25519 minisign signatures (plus payload SHA-256 when listed) before installing or downloading. Updater signatures are distinct from OS code-signing or notarization assurances.
+In-app installation verifies the payload signature and checks SHA-256 when present. Stable releases and Android also require verification of the detached signature on `latest-rune.json` and a payload SHA-256. A desktop build without an updater key can offer **Download update**, which opens the release page without verifying the manifest.
 
-Desktop installation saves window state, closes all windows of the profile, and stops the owned local `codenomad-rs` backend before replacing and restarting the app. The independently owned OpenCode daemon is not stopped. Closing CodeNomad still interrupts backend-dependent features until it returns; do not infer uninterrupted UI services from a continuing OpenCode session.
+Desktop installation saves window state, closes all windows of the profile, and stops the owned local `codenomad-rs` backend before replacing and restarting the app. The shared OpenCode daemon keeps running while CodeNomad's backend-dependent features wait for the app to return.
 
 ## Update a standalone server {#standalone-update}
 
 1. Identify how you run `codenomad-rs` (release binary or source build) and save any work that depends on that backend.
 2. Stop the running `codenomad-rs` process using its normal process or service control.
-3. Replace the `codenomad-rs` binary and its sibling `public/` WebAssembly UI bundle (or rebuild them from source; see [Build from source](support.md#build-from-source)).
+3. Replace the `codenomad-rs` binary and both sibling directories, `public/` and `plugins/`, from the same server archive. For a source build, see [Build from source](support.md#build-from-source).
 4. Restart `codenomad-rs` with the same `--config` path, authentication and TLS flags; see [Standalone server](server.md).
 
-Selecting an **Update feed** in Settings changes release offers only; it does not replace a standalone server binary or restart a running process.
+For a supported standalone installation, `codenomad-rs --upgrade` can replace the binary, web bundle and bundled plugins in place. It uses a feed argument first, then `CODENOMAD_UPDATE_FEED`, then a default based on the installed version. **Update feed** in Settings controls the releases offered in the app. See [Standalone server](server.md) for upgrade options.
 
 ## Keep OpenCode maintenance separate {#opencode-separate}
 
-Updating CodeNomad is not updating the selected OpenCode CLI. Updating that CLI is not restarting the running shared daemon. Reloading native configuration is another explicit operation with its own effects on loaded Locations and requests.
+CodeNomad updates, OpenCode CLI updates, shared service restarts and native configuration reloads are separate operations. Configuration reloads affect loaded Locations and requests.
 
 Desktop builds bundle `codenomad-rune`, the native `codenomad-rs` backend, and the WebAssembly UI bundle; no bundled Node.js or npm runtime is shipped or required. System tools, the platform WebView (WebView2, WKWebView or WebKitGTK) and the OpenCode service are managed independently.
 
