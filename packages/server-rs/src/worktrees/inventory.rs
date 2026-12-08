@@ -400,7 +400,7 @@ async fn resolve_root_and_config(
     deadline: tokio::time::Instant,
     prechecked_local: Option<Physical>,
     phases: &mut ScanPhases,
-) -> Result<(Root, scan::EffectiveConfig), Error> {
+) -> Result<(Root, String), Error> {
     match prechecked_local {
         Some(pre_local)
             if !scoped
@@ -425,7 +425,7 @@ async fn resolve_root_and_config(
             });
             enum First {
                 Root(Result<Root, Error>),
-                Config(Result<(scan::EffectiveConfig, Duration), Error>),
+                Config(Result<(String, Duration), Error>),
             }
             let first = tokio::select! {
                 biased;
@@ -623,16 +623,15 @@ async fn project_trees(
     phases.enter(Phase::Project);
     let local_common = local.clone();
     let common_live = inventory_read(move || local_common.live_common()).await.map_err(|_| native_error())?;
-    if !common_live {
-        return Err(config_changed_error());
-    }
     let repo_layouts: Arc<Vec<Physical>> =
         Arc::new(verified_roots.iter().map(|(_, _, _, check)| check.clone()).collect());
     let tail_empty = tail.as_os_str().is_empty();
     Ok(scan::bounded(verified_roots, |(service_root, root, meta, check)| {
         let (repo_layouts, opened) = (repo_layouts.clone(), root == local.root);
-        let shares_common =
-            check.common == local.common && check.common_id == local.common_id && check.stamp[0] == local.stamp[0];
+        let shares_common = common_live
+            && check.common == local.common
+            && check.common_id == local.common_id
+            && check.stamp[0] == local.stamp[0];
         async move {
             let service_root = service_root.as_str();
             let meta = meta.as_str();
@@ -739,7 +738,7 @@ async fn verify_catalogue_stable(
     local: &Physical,
     main: &Physical,
     checked: &[Tree],
-    config: &scan::EffectiveConfig,
+    config: &str,
     phases: &mut ScanPhases,
 ) -> Result<(), Error> {
     // The filesystem path still depends on shared, global and included Git
@@ -753,7 +752,7 @@ async fn verify_catalogue_stable(
         .collect();
     let config_after_fut = async {
         let started = std::time::Instant::now();
-        if &scan::effective_config(&local.root).await? != config {
+        if scan::effective_config(&local.root).await? != config {
             return Err(config_changed_error());
         }
         Ok::<_, Error>(started.elapsed())
@@ -814,7 +813,7 @@ async fn catalogue_in_at_timed(
             let (Root { project, local, main }, config) =
                 Box::pin(resolve_root_and_config(ctx, w, read, scoped, endpoint, deadline, prechecked_local, phases))
                     .await?;
-            let verifier = config.verifier();
+            let verifier = scan::root_verifier(&config);
             phases.verifier = verifier.label();
             let native_dir = w.location["directory"].as_str().ok_or_else(|| native_error())?;
             let tail = w.path.strip_prefix(&local.root).map_err(|_| native_error())?;

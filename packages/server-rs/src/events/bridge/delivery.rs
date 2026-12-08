@@ -397,7 +397,7 @@ pub(super) async fn deliver_with_resolved(
                             crate::worktrees::ownership::capture_event_directory(app, &workspace, &endpoint, &physical)
                                 .await;
                         if proof.is_none() && app.native.current(&endpoint) {
-                            match check_event_ownership(app, &workspace, &endpoint, dir, Some(&physical)).await {
+                            match check_event_ownership(app, &workspace, &endpoint, dir, None).await {
                                 crate::worktrees::EventOwnership::Owned => {
                                     proof = crate::worktrees::ownership::capture_event_directory(
                                         app, &workspace, &endpoint, &physical,

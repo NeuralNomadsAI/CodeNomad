@@ -739,6 +739,31 @@ async fn non_git_workspace_external_event_ownership_skips_git_rev_parse() {
         "non-Git workspace must reject external events without spawning git: {:?}",
         h.trace.lock().unwrap()
     );
+
+    // Once `git init` turns the workspace into a Git repo, external-event ownership must stop
+    // short-circuiting as non-Git and probe Git.
+    let status = std::process::Command::new("git").args(["init", "-q"]).current_dir(&h.ws.path).status().unwrap();
+    assert!(status.success());
+    let _after_init =
+        REQUEST.scope(("post-git-init", h.trace.clone()), event_ownership(&h.app, &h.ws, &endpoint, &other_str)).await;
+    assert!(
+        h.git_runs("post-git-init") >= 1,
+        "git init on a non-Git workspace must fall through to Git probe: {:?}",
+        h.trace.lock().unwrap()
+    );
+
+    // If a non-Git workspace's canonical path changes (deleted/renamed/replaced), external-event
+    // ownership must return Unavailable rather than NotOwned so routing resync still runs.
+    let gone = Harness::new("nongit-canonical-changed", false, false).await;
+    let gone_ep = gone.app.native.endpoint().unwrap();
+    let gone_other = gone._dir.0.join("other-ws");
+    std::fs::create_dir_all(&gone_other).unwrap();
+    let gone_other_str = gone_other.to_string_lossy().into_owned();
+    std::fs::remove_dir_all(&gone.ws.path).unwrap();
+    let missing_owned = REQUEST
+        .scope(("nongit-gone", gone.trace.clone()), event_ownership(&gone.app, &gone.ws, &gone_ep, &gone_other_str))
+        .await;
+    assert_eq!(missing_owned, EventOwnership::Unavailable);
 }
 
 mod active_sessions;

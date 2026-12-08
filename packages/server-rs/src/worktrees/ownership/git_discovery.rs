@@ -367,6 +367,18 @@ pub(in crate::worktrees) async fn strict_common_directory(dir: &Path) -> Result<
     tokio::task::spawn_blocking(move || strict_discover_common_directory(&dir)).await.map_err(|_| ())?
 }
 
+/// Filesystem-only check proving `dir` is still its exact canonical path (not deleted,
+/// case-renamed, or replaced by a symlink/junction) AND is strictly not inside a Git checkout.
+pub(in crate::worktrees) async fn strict_non_git_canonical(dir: &Path) -> bool {
+    let dir = dir.to_path_buf();
+    tokio::task::spawn_blocking(move || {
+        dunce::canonicalize(&dir).ok().as_ref() == Some(&dir)
+            && matches!(strict_discover_common_directory(&dir), Ok(None))
+    })
+    .await
+    .unwrap_or(false)
+}
+
 pub(super) async fn shares_common_directory_strict(left: &Path, right: &Path) -> Result<bool, ()> {
     let (left, right) = (left.to_path_buf(), right.to_path_buf());
     tokio::task::spawn_blocking(move || {

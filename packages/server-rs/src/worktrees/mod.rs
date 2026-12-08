@@ -264,10 +264,12 @@ pub async fn event_ownership_resolved(
     {
         return if owned { EventOwnership::Owned } else { EventOwnership::NotOwned };
     }
-    // An external directory can never be owned by a proven non-Git workspace (whether Git is
-    // installed or absent). Avoid spawning `git rev-parse --show-toplevel` on every streaming
-    // event of other workspaces when an unrelated non-Git tab is open.
-    if external && matches!(ownership::strict_common_directory(&w.path).await, Ok(None)) {
+    // An external directory can never be owned by a proven, still-canonical non-Git workspace
+    // (whether Git is installed or absent). Avoid spawning `git rev-parse --show-toplevel` on
+    // every streaming event of other workspaces when an unrelated non-Git tab is open, while
+    // falling through to `root_only` (returning `Unavailable`) if the workspace was deleted,
+    // case-renamed, or replaced by a symlink/junction.
+    if external && ownership::strict_non_git_canonical(&w.path).await {
         return EventOwnership::NotOwned;
     }
     match crate::automation::diagnostics::suppress(root_only(w)).await {
