@@ -13,9 +13,10 @@ couples enabling the Missions tab to Global plugin activation. Disabling it asks
 for confirmation; sweeping across checkboxes skips it. The backend provisions
 the content-addressed plugin through
 [`extensions/provision.rs`](../packages/server-rs/src/extensions/provision.rs).
-`codenomad-rs serve` selects Missions by default. A positional launch selects
-it via `CNRS_PROVISION_PLUGINS=1` or a comma-separated selection containing
-`missions`.
+`codenomad-rs serve` selects Missions by default. For positional launches,
+`CNRS_PROVISION_PLUGINS=1` or a comma-separated selection containing `missions`
+selects the bundle. Separate fixture switches enable Mission reads
+(`CNRS_FIXTURE_MISSIONS_READ=1`) and the bridge (`CNRS_FIXTURE_MISSIONS_RUN=1`).
 Build it with `npm run build:missions --workspace @codenomad/opencode-plugins`.
 
 ## Backend routing
@@ -115,8 +116,10 @@ for preference reads or `prepare-refused` for preparation.
 - One-time Missions default to explicit Play. For Rune one-time creation and
   `mission.prepare`, automatic first Play requires the user's choice and a fresh
   creation acknowledgement. Dispatching `mission.prepare` requires a positive
-  backend preparation claim and native document capabilities. Replaying a saved
-  preparation returns before that dispatch. The tool reports `prepared`,
+  backend claim with `missionCreationDefaults` and `missionPreparationStart`.
+  Rust requires native document capabilities with `automaticStart: true` even
+  if `startOnCreation` is false. Replaying a saved preparation returns before
+  that dispatch. The tool reports `prepared`,
   `activated`, `refused` or `uncertain`; `prepared` and `activated` carry
   `acknowledgement: "fresh" | "recovered"`. A recovered `activated` result
   confirms the original first Play from its recorded admission. A `refused`
@@ -770,8 +773,10 @@ cleanup target keep their range in place. The point-read deletion record
 survives purge, refuses recreation and answers exact deletion replay.
 
 Rune's **Confirm before deleting a mission** preference controls first confirmation.
-A definite stale revision can be loaded and confirmed as a new deletion;
-cleanup of an already saved deletion uses its original identity.
+After a definite stale-revision refusal, Rune resends at a known newer revision
+with a new request ID if the title is unchanged. If the Mission was renamed,
+Rune shows the new title and requires confirmation again. Cleanup of an already
+saved deletion uses its original identity.
 
 ### On-demand project briefing
 
@@ -904,7 +909,9 @@ evidence for whole-map report and call obligations. Rows carry order, dependent
 and report counts, a descriptor for whole report history and at most one nested
 late report. The compact map keeps bounded excerpts alongside exact body
 descriptors. Read complete report content by its original ID, including old and
-late reports. Read lifecycle receipts and pending targets by distinct parts of
+late reports. Read a task's complete report history in slices from the Mission
+`/content` endpoint with `kind=task&taskKey=<key>&field=reports`, starting at
+`offset=0`. Read lifecycle receipts and pending targets by distinct parts of
 the `control` field.
 
 Rune's [detail controller](../packages/rune-app/src/missions/detail/) joins
@@ -955,7 +962,8 @@ session mutations, favorites and permission-mode changes reject this ID.
 Save binds the same calendar ID to its rules and a prepared/current Mission.
 When the current Mission is active and prepared, every save first deletes it
 with conversations retained, then prepares its successor, even for unchanged
-instructions. Saving against a launched Mission preserves its recorded inputs.
+instructions. Save reuses the current coordinator unless the configuration
+names another. Saving against a launched Mission preserves its recorded inputs.
 Before any calendar operation, including List, the backend attempts to restore
 paused calendars whose Mission is missing. If preparation with the stored
 coordinator fails, restoration retries with a fresh root. A deleted map can
@@ -1008,7 +1016,9 @@ to `state.last`. The calendar view uses the parseable result with the newest
 
 Rune's [calendar controller](../packages/rune-app/src/missions/calendars/)
 presents the programming with its current Mission and follows that selection
-when the launch changes. While a launch is underway, the
+when the launch changes. The expanded calendar shows launch criteria, desired
+launch state, the next wake or check, launch count and past runs, newest first.
+While a launch is underway, the
 [lifecycle controller](../packages/rune-app/src/missions/lifecycle/programming.rs)
 pauses the calendar before pausing the Mission and resumes the Mission before
 resuming the calendar. Stop during a launch ends that launch and keeps the
