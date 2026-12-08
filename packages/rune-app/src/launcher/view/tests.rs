@@ -2085,15 +2085,22 @@ fn home_stacked_recents_collapse_to_content_for_empty_or_short_lists() {
                 .iter()
                 .find(|n| n.key.as_deref() == Some("launcher-recent-card"))
                 .expect("recent card");
+            let recent_height = |key| {
+                els.iter()
+                    .find(|n| n.key.as_deref() == Some(key))
+                    .unwrap_or_else(|| panic!("missing {key}"))
+                    .rect[3]
+            };
+            let viewport_height = recent_height("launcher-recent-card-scroll");
+            let content_height = recent_height("launcher-recent-card-content");
             assert!(
                 browse.rect[3] < 256.0,
                 "short Browse should stay compact for count={count}: {:?}",
                 browse.rect
             );
             assert!(
-                recent.rect[3] < 256.0,
-                "short stacked Recent must collapse to content for count={count}: {:?}",
-                recent.rect
+                (viewport_height - content_height).abs() <= 1.0,
+                "short stacked Recent viewport must fit its filter and rows for count={count}: viewport={viewport_height}, content={content_height}"
             );
             heights.push(recent.rect[3]);
         }

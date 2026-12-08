@@ -47,7 +47,8 @@ export function auditNative() {
   const calls = []
   return {
     calls,
-    observe(method, url, request) {
+    observe(request, _response, url) {
+      const { method } = request
       const call = { method, route: url.pathname }
       calls.push(call)
       if (method !== "POST" || !url.pathname.startsWith("/api/rpc/")) return

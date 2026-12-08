@@ -36,7 +36,7 @@ The route refuses session IDs starting with `ses_cn_schedule_`, including Missio
 - Rune shows **Always Allow** for requests with a usable native `save` pattern (`crates/codenomad-client/src/agent_permissions.rs`, `packages/rune-app/src/agent/view.rs`).
 - Agent memory checks the optional native session-instruction entry contract and refreshes the named instruction at prompt admission. The Rust sync is advisory, limited to two seconds, and attempts removal of its named entry after an uncertain PUT if ownership still holds (`packages/server-rs/src/memory/routes.rs`). See [Agent memory](AGENT_MEMORY.md) and `packages/opencode-plugins/src/memory/instructions-capability.ts`.
 - Image replay recognizes `generate_image` and `experimental_image_generate` in Code Mode calls and stored direct tool parts (`packages/opencode-plugins/src/opencode/session-pruning/assets-gallery-proof.ts`). Image settings live in `packages/server-rs/src/opencode_settings/images.rs`; OpenCode owns model job execution.
-- Codex quota uses the owned session integration's selected native OAuth identity; see [Provider accounts](PROVIDER_ACCOUNTS.md).
+- Codex quota uses the owned session integration's selected native OAuth identity; see [Provider accounts](PROVIDER_ACCOUNTS.md). The [native provider-usage fixture](NATIVE_FIXTURES.md#workspace-and-session-fixtures) uses synthetic credentials and loopback quota responses.
 
 ### Replay contract
 

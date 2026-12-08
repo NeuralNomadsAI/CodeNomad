@@ -26,6 +26,8 @@ Bundled Missions inputs through the authenticated bridge have their own authorit
 
 Server regressions live in `packages/server-rs/src/opencode/session_environment.rs` and `packages/server-rs/src/opencode/proxy/shell_proxy_tests/`. Use isolated files, sessions and processes for environment qualification.
 
+`npm run test:native:session-environment -- <isolated-cli>` drives native shells in two sessions and checks inherited values, next-send overrides and removal, and an unchanged daemon PID. On Windows it also checks Git Bash when available beside the fixture Git. See [workspace and session fixtures](NATIVE_FIXTURES.md#workspace-and-session-fixtures).
+
 ## Agent conventions
 
 - Keep the environment write server-side, after ownership admission and before dispatch. Reads and settings edits leave native sessions untouched. Keep snapshot and write failures fail-closed and redact values.
