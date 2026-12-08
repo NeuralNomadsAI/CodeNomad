@@ -1,6 +1,8 @@
 //! Git of an owned checkout. Probes use bounded slots; explicit mutations use
 //! the user's Git configuration.
 mod branches;
+mod checkout_probe;
+pub(crate) use checkout_probe::CheckoutProbe;
 mod config_guard;
 pub use config_guard::filter_disables;
 mod discard;
@@ -79,6 +81,7 @@ fn missing_git() -> Error {
 pub(crate) fn is_missing_git(err: &Error) -> bool {
     err.0 == Status::SERVICE_UNAVAILABLE && err.1.0.get("code").and_then(Value::as_str) == Some("git_required")
 }
+#[derive(Clone)]
 pub struct Output {
     pub code: i32,
     pub bytes: Vec<u8>,
