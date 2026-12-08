@@ -2,7 +2,7 @@
 use crate::{
     backend::{Backend, OversizedResponse, read_json_limited},
     catalog::{Project, Sessions},
-    files::{MAX_FILE_BYTES, relative},
+    files::{MAX_FILE_BYTES, git_relative},
     history::{Result, valid_id},
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -514,7 +514,7 @@ impl Backend {
 
     pub async fn git_commit_diff(&self, tree: &Worktree, commit: &str, path: &str) -> Result<Diff> {
         sha(commit, GitError::InvalidRequest)?;
-        relative(path, false, &tree.directory).map_err(|_| GitError::InvalidRequest)?;
+        git_relative(path, &tree.directory).map_err(|_| GitError::InvalidRequest)?;
         diff(
             read(
                 self.client
@@ -543,7 +543,15 @@ impl Backend {
             Section::Staged => "git-unstage",
             Section::Unstaged => "git-stage",
         };
-        let route = self.git_tree_route(&tree.slug, &[route])?;
+        // Backends must support literal paths before accepting ambiguous names.
+        let route = if paths
+            .iter()
+            .any(|path| path.contains('\\') || path.trim() != path)
+        {
+            self.git_tree_route(&tree.slug, &[route, "literal"])?
+        } else {
+            self.git_tree_route(&tree.slug, &[route])?
+        };
         // An acknowledged prefix is never replayed after a failed batch.
         for paths in path_batches(paths) {
             acknowledge(
@@ -700,15 +708,12 @@ fn sha(value: &str, error: GitError) -> Result<()> {
     }
 }
 
-fn exact_path(path: &str, directory: &str) -> Result<()> {
-    if path != path.trim() {
-        return Err(GitError::InvalidRequest.into());
-    }
-    relative(path, false, directory).map_err(|_| GitError::InvalidRequest.into())
+pub(crate) fn exact_path(path: &str, directory: &str) -> Result<()> {
+    git_relative(path, directory).map_err(|_| GitError::InvalidRequest.into())
 }
 
 fn response_relative(path: &str, directory: &str) -> Result<()> {
-    relative(path, false, directory).map_err(|_| GitError::UnexpectedResponse.into())
+    git_relative(path, directory).map_err(|_| GitError::UnexpectedResponse.into())
 }
 
 fn rows(value: &Value, limit: usize) -> Result<&[Value]> {

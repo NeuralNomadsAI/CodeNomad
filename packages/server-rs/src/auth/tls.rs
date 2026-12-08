@@ -110,6 +110,14 @@ pub fn private_directory(path: &Path) -> io::Result<()> {
 }
 
 pub fn write_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    write_private_with(path, bytes, |temporary, target| fs::rename(temporary, target))
+}
+
+pub(super) fn write_private_with(
+    path: &Path,
+    bytes: &[u8],
+    publish: impl FnOnce(&Path, &Path) -> io::Result<()>,
+) -> io::Result<()> {
     let temporary = path.with_extension(format!("{}.tmp", uuid::Uuid::new_v4()));
     let result = (|| {
         let mut options = fs::OpenOptions::new();
@@ -123,7 +131,7 @@ pub fn write_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
         file.write_all(bytes)?;
         file.sync_all()?;
         drop(file);
-        fs::rename(&temporary, path)
+        publish(&temporary, path)
     })();
     if result.is_err() {
         let _ = fs::remove_file(temporary);

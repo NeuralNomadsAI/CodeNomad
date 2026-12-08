@@ -62,7 +62,28 @@ pub fn set_serve() {
     SERVE.store(true, std::sync::atomic::Ordering::Relaxed);
 }
 pub fn serve() -> bool {
+    #[cfg(test)]
+    if let Some(serve) = TEST_SERVE.with(std::cell::Cell::get) {
+        return serve;
+    }
     SERVE.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+#[cfg(test)]
+thread_local! {
+    static TEST_SERVE: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+}
+
+#[cfg(test)]
+pub(crate) fn with_serve_for_test<R>(build: impl FnOnce() -> R) -> R {
+    struct Restore(Option<bool>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            TEST_SERVE.with(|mode| mode.set(self.0));
+        }
+    }
+    let _restore = Restore(TEST_SERVE.with(|mode| mode.replace(Some(true))));
+    build()
 }
 
 /// Bundled plugins: `1` (the reference set) or a comma list; payload folder and profile root.
