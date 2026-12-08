@@ -73,6 +73,8 @@ discarding the profile and exiting.
   it in teardown. `fixture.git(directory, ...args)` runs Git with the private fixture environment.
   `fixture.stopServer()` joins Rust shutdown while the independent native client stays live.
   `fixture.serverOutput()` reads the redacted Rust output for failure diagnostics.
+- `missionsRead: true` enables the positional server's Missions reads. The fixture
+  callback receives the owned Rust `serverPid` and its `serverClosed` promise.
 
 Use the checkout's Node version (`.node-version`) and Git on `PATH`.
 Run `npm ci --ignore-scripts --no-audit --no-fund`, then build the server and,
@@ -141,6 +143,28 @@ The injected daemon supports explicit in-process configuration reload through it
 connection. The upgrade fixture uses the normal CLI lifecycle with a private home and service
 port, and attests each native client against its own daemon process. It covers the live package
 swap and explicit restart from the admitted minimum and from OpenCode 2.0.15.
+
+### Conversation scale
+
+Build the bundled plugins (`npm run build --workspace @codenomad/opencode-plugins`)
+and the server in release mode (`cargo +1.99.1 build --release --locked --manifest-path
+packages/server-rs/Cargo.toml`). Set `RUNE_SERVER_EXE` to that server binary and
+leave the fixture-job launcher configured as above.
+
+```sh
+npm run --silent test:native:scale -- <cli> > scale.jsonl
+npm run --silent test:native:scale -- <cli> --counts=2
+```
+
+The default sweep starts 20, 50 and 100 root conversations in separate private
+fixtures. Each sends three prompts to the loopback provider, delegates to one
+native child and runs a short shell command; selected families move between two
+registered worktrees. It samples the same HTTP reads before and during the workload
+and compares durable session event IDs from three CodeNomad subscribers with an
+independent native stream. The JSON line per case includes status counts, failure
+bodies, deadlines, millisecond percentiles, event discrepancies and sampled RSS
+and cumulative CPU time for both processes. A nonzero exit indicates a failed
+request, missing operation or event, or duplicate delivery.
 
 ### Login-start
 

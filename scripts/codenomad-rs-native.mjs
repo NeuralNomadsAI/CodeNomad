@@ -25,7 +25,8 @@ const postJson = body => ({
 /** Provisioning uses the Rust server's normal installer against the daemon's private config. */
 export async function withCodenomadRs({
   cli, cliInstallRoot = process.env.CODENOMAD_NATIVE_CLI_ROOT,
-  prepare = async () => ({}), beforeServer, plugins = process.env.CNRS_PROVISION_PLUGINS, onNativeRequest, ...runtimeOptions
+  prepare = async () => ({}), beforeServer, plugins = process.env.CNRS_PROVISION_PLUGINS, onNativeRequest,
+  missionsRead = false, ...runtimeOptions
 }, run) {
   assert(typeof cli === "string" && cli, "Pass an isolated OpenCode CLI executable path")
   const resolveCli = root => {
@@ -96,6 +97,7 @@ export async function withCodenomadRs({
           CNRS_FIXTURE_PASSWORD: RELAY_PLACEHOLDER_PASSWORD,
           CNRS_FIXTURE_STDIN_STOP: "1",
           CNRS_SERVER_PASSWORD: password,
+          ...(missionsRead ? { CNRS_FIXTURE_MISSIONS_READ: "1" } : {}),
           ...(provision ? { CNRS_PROVISION_PLUGINS: provision, CNRS_PLUGIN_ASSETS: bundles, CNRS_PLUGIN_PROFILE_ROOT: root } : {}),
         },
         shutdown: "shutdown\n",
@@ -103,7 +105,8 @@ export async function withCodenomadRs({
       })
       relay.allowClientPid(host.pid(), host.closed)
       const origin = await host.ready(rustOrigin)
-      http = await signInFixture(origin, password, await host.pid())
+      const serverPid = await host.pid()
+      http = await signInFixture(origin, password, serverPid)
       const fetch = (route, init = {}) => http.fetch(route, {
         ...init, signal: AbortSignal.any([lifetime.signal, init.signal ?? AbortSignal.timeout(15_000)]),
       })
@@ -171,6 +174,7 @@ export async function withCodenomadRs({
       }
       callback = Promise.resolve().then(() => run({
         root, fetch, openWorkspace, subscribeEvents, client, requests, git, signal: lifetime.signal,
+        serverPid, serverClosed: host.closed,
         stopServer: () => host.stop(), serverOutput: () => host.output(),
       }))
       return await Promise.race([eventsFailed, callback])
