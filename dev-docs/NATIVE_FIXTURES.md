@@ -43,7 +43,10 @@ Resuming a saved Rune live profile adds the fixture marker under its lease after
 the profile tree and its Rune ownership marker.
 Positional launchers use the shared preparation to issue a private, one-use daemon challenge.
 The server proves ownership through the fixture mock or PID-attested relay before sending credentials.
-The fixture stops both processes and removes the private profile when the callback settles or
+On Windows, the direct OpenCode client and its HTTP relay share one `codenomad-fixture-job`
+socket attestation process for the fixture's lifetime. Each new socket's owner and process
+incarnation are checked before requests use it; keep-alive requests reuse the verified socket.
+The fixture stops its processes and removes the private profile when the callback settles or
 it receives SIGINT or SIGTERM. Shutdown gives preparation twelve seconds to settle before
 discarding the profile and exiting.
 
@@ -69,6 +72,19 @@ discarding the profile and exiting.
   or pass a comma-separated selection (also accepted via `CNRS_PROVISION_PLUGINS`).
   Build those assets first with `npm run build --workspace @codenomad/opencode-plugins`.
   `fixturePluginAssets` selects assets prepared under the private fixture root.
+  The synthetic `fixture` provider accepts additional models from
+  `prepare`'s `providers.fixture.models`. `respond(request, kind, response)` can
+  observe the private provider request headers and hold a turn until the response
+  closes. The provider accepts at most 2 MiB per request body.
+  `missions: true` enables the positional server's Mission reads and mutations.
+  Use `fixture.fetch(path, { authenticated: false, ...init })` for cookie-free requests
+  to the same attested server.
+  `observeNativeRequest(method, pathname, search)` observes attested Rust-to-daemon paths and query strings.
+  `rejectNativeRequest(method, pathname)` can return true to refuse a request before
+  forwarding it. `routeTrace: true` enables named Rust fixture
+  traces; `fixture.countRouteTrace(label)` counts exact lines on the owned server's stdout.
+  `nativeRequestTimeout(method, pathname)` can override the direct SDK transport's
+  30-second deadline for a specific request, in milliseconds.
 - `git: false` leaves the fixture root markerless; `noGit: true` gives both owned
   processes a private PATH containing the forge stubs and no Git. Fixture setup
   may still use the isolated Git environment supplied to `prepare`.
@@ -145,6 +161,24 @@ execution and keep co-located tools available. A private PATH entry takes preced
 OpenCode names found beside the system or developer tools. These executables live under the
 fixture's temporary directory, which must allow execution and which the Rune live launcher
 discards after each run. PATH entries must be free of the platform's PATH delimiter.
+
+### Missions
+
+After building the server, launcher and bundled plugins, run each script with
+`npm run <script> -- <absolute-path-to-private-opencode-binary>`:
+
+| Script | Coverage |
+|---|---|
+| `test:missions-native-contract` | Installed bundle, native tool loop, and empty schedule read. Run with both OpenCode 2.4.2 and 2.4.5 in separate private prefixes. |
+| `test:mission-document-native` | Prepared document, creation receipt, and authenticated exactly-once Play. |
+| `test:missions-activation-native` | Global plugin controls, two Locations, and tool visibility in one existing conversation. |
+| `test:missions-native-family-control` | Depth-three Pause, Play and Stop with parked native child results. |
+| `test:missions-native-trajectory` | Parallel native returns, Wayfinder decisions and blind Compare. |
+| `test:missions-native` | Independent admissions, recovery, CRUD and cleanup, lifecycle, presence, paged reads and journal history. |
+
+`test:missions-native` accepts an optional final argument: `admissions`, `cleanup`,
+`lifecycle`, `presence`, `panel`, or `history`. Each case starts its own fixture
+and closes it before the next case.
 
 ### Workspace and session fixtures
 

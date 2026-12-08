@@ -7,9 +7,8 @@ use codenomad_client::{
     Wake,
     backend::Backend,
     missions::{
-        Cleanup, CreateMissionOutcome, CreatedMission, CreationReceipt, DeleteMissionOutcome,
-        DeleteMissionRequest, LifecycleAction, LifecycleRequest, UpdateMissionOutcome,
-        is_auth_expired, never_sent, request_id,
+        Cleanup, CreateMissionOutcome, CreationReceipt, DeleteMissionOutcome, DeleteMissionRequest,
+        UpdateMissionOutcome, is_auth_expired, never_sent, request_id,
     },
     settings::missions::mission_defaults_for,
 };
@@ -35,7 +34,7 @@ impl OneTimeController {
                         return;
                     }
                 };
-                let start_on_creation = draft.start_on_creation;
+                let automatic_play = self.lifecycle.clone().filter(|_| draft.start_on_creation);
                 let req_id = request.request_id.clone();
                 self.serial = self.serial.wrapping_add(1);
                 let serial = self.serial;
@@ -50,17 +49,10 @@ impl OneTimeController {
                         .create_mission(&request)
                         .await
                         .unwrap_or(CreateMissionOutcome::Uncertain);
-                    if start_on_creation
-                        && let CreateMissionOutcome::Created(CreatedMission {
-                            revision,
-                            fresh: true,
-                            lifecycle_target: Some(target),
-                            ..
-                        }) = &outcome
-                        && let Ok(start_req) =
-                            LifecycleRequest::new(LifecycleAction::Start, *revision, false)
+                    if let (Some(automatic_play), CreateMissionOutcome::Created(created)) =
+                        (&automatic_play, &outcome)
                     {
-                        let _ = backend.control_mission(target, &start_req).await;
+                        automatic_play.start(&backend, &wake, created).await;
                     }
                     let _ = out
                         .send(Event::CreateDone {
@@ -120,6 +112,7 @@ impl OneTimeController {
                 let backend = backend.clone();
                 let out = self.out.clone();
                 let wake = wake.clone();
+                let lifecycle = self.lifecycle.clone();
                 platform::spawn(async move {
                     // A new request reads `missionDeleteSessions` right before it (nothing is
                     // sent without it); a retry of the same request resends its value.
@@ -151,6 +144,11 @@ impl OneTimeController {
                         }
                         Err(outcome) => (outcome, None),
                     };
+                    if let Some(lifecycle) = lifecycle {
+                        lifecycle
+                            .deleted(&backend, &wake, &mission_id, &outcome)
+                            .await;
+                    }
                     let _ = out
                         .send(Event::DeleteDone {
                             serial,
@@ -270,11 +268,17 @@ impl OneTimeController {
         let backend = backend.clone();
         let out = self.out.clone();
         let wake = wake.clone();
+        let lifecycle = self.lifecycle.clone();
         platform::spawn(async move {
             let outcome = backend
                 .delete_mission(&mission_id, &request)
                 .await
                 .unwrap_or(DeleteMissionOutcome::Unconfirmed);
+            if let Some(lifecycle) = lifecycle {
+                lifecycle
+                    .deleted(&backend, &wake, &mission_id, &outcome)
+                    .await;
+            }
             let _ = out.send(Event::CleanupRetryDone { serial, outcome }).await;
             wake();
         });

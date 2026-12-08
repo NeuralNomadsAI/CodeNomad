@@ -2,41 +2,23 @@
 
 ## Contract
 
-- The TypeScript server pins `@opencode/client`. Manage the runtime CLI independently: startup checks authenticated loopback `/api/info`, then (only to identify an outdated daemon) `/api/status`, then `/api/health`, advancing only on HTTP 404. All probes share the endpoint, credentials, 64 KiB response bound and absolute deadline; authentication, transport and malformed response failures end discovery without fallback. The shared transport forwards canonical `server.info()` unchanged. Review documentation, installed declarations and proxy/API parity whenever the client contract changes.
-- The package root is the generated zero-Effect Promise client. Use installed declarations; never follow `@opencode-ai/sdk` examples.
-- Native routes are `/api/*`; CodeNomad exposes them only through the authorized `/workspaces/:id/instance` proxy.
-- That proxy is an explicit method/path allowlist: expose each new upstream API only after review.
-- Proxy authorization and forwarding share one acquired connection. A stale generation must be rejected at actual HTTP dispatch, including after asynchronous body preparation; late streams cannot invalidate a replacement connection.
-- See `dev-docs/OPENCODE_COMPATIBILITY.md` for the runtime requirements. Plugins use host-owned Effect/public SDK modules. Unknown version labels, prereleases and future majors undergo bounded authenticated API recognition, including session environment support. Native `session.inbox.enqueued` has its own shape: its timestamp lives in event metadata, unlike an HTTP inbox record.
-- Never retry a write using another contract after a 400/404/transport failure. Keep the setup/recovery path distinct from functional transport and never replay prompts.
-
-## Location Is Authority
-
-- A CodeNomad workspace must validate through `client.location.get` before becoming ready.
-- Directory-bearing proxy input is untrusted and must resolve to the workspace root or one of its Git worktrees.
-- Session ID alone is insufficient: the proxy fetches the session and verifies `session.location.directory`.
-- Closing a project tab immediately detaches it and requests deletion of its logical workspace record; failures notify without automatic retry. Native sessions continue; CodeNomad never evicts Locations. Whole-window close, quit and reload preserve restoration behavior.
+- The Rust server authenticates and validates the loopback daemon before proxying. Discovery probes `/api/info`, `/api/status`, `/api/health` at the same endpoint with the same credentials, under one deadline and a 64 KiB response bound, advancing only on 404 (`packages/server-rs/src/opencode/daemon.rs`). Authentication, transport and malformed replies end the probe.
+- Native capability recognition for unfamiliar version labels uses authenticated `/openapi.json` (`opencode/admission.rs`). See `dev-docs/OPENCODE_COMPATIBILITY.md` for consumed contracts.
+- Proxy authorization and HTTP dispatch must use the same live daemon connection. Recheck connection, workspace and physical checkout ownership at dispatch, including after waits and body preparation (`opencode/proxy/{admission,dispatch,mutation}.rs`). A late stream can retire only its own connection. Never retry a write through another contract or replay an unconfirmed mutation.
+- Session placement verifies `session.location.directory` and the owned workspace or linked checkout. Worktree deletion fences the same physical identity across proxy, file and Git writes (`worktrees/{ownership,fence}`).
+- Inbox list rows carry their timestamp at `time.created`. The native `session.inbox.enqueued` event carries it at top-level `created`; `crates/codenomad-client/src/inbox.rs` falls back to the event item's `time.created` if needed.
 
 ## Shared Lifecycle
 
-- There is one externally owned global service, one server client and one upstream event subscription. CodeNomad uses official host/WSL CLI status/start/password commands, owns no private service state or PID, and never stops the daemon on backend shutdown.
-- WSL requires Windows localhost forwarding, executes lifecycle commands inside Linux, and never uses cross-namespace PID operations.
-- Deleting a workspace removes only CodeNomad's logical record; it never unloads native resources or stops the global daemon.
-- The worktree deletion fence covers OpenCode proxy writes plus CodeNomad file and Git mutations for the same canonical worktree identity.
-- OpenCode owns standard state/database. Allowed configured environment variables are passed when starting a missing daemon; existing daemons are unchanged, and `OPENCODE_DB`/`XDG_STATE_HOME` are ignored. Independently, before each session prompt/command/shell send, the authorized proxy awaits `session.environment` with the profile's complete execution-host snapshot. A failure blocks the send; it is never silently skipped or retried.
-- The native event stream is volatile. Reconnect must reconcile authoritative state; consume the `session.*`, `filesystem.changed` and `config.updated` events.
+- The backend keeps one connection and upstream event stream for the shared service. Tab close and backend shutdown leave OpenCode running. Only explicit service actions use the host CLI's stop path.
+- Apply the admitted profile environment when starting a missing daemon; a running daemon retains its startup environment. Await a complete, fresh `session.environment` snapshot before dispatching prompt, command or Shell; failure blocks the send. Keep `OPENCODE_DB` and `XDG_STATE_HOME` out of both environments.
+- Treat native SSE disconnect or overflow as invalidation. Reconcile affected authoritative reads rather than replaying writes or assuming event replay.
 
 ## Ownership Matrix
 
 | Concern | Owner |
 |---|---|
-| Session/message/Shell/instructions | OpenCode native API; session Shell remains separate from background Shell and PTY management |
-| Background Shell list/metadata/output/remove | Native running background-job IDs joined to Location-scoped Shell records; tool-session ownership for output/removal. Visible Status refreshes on Shell events, tool completion and reconnect. |
-| Interactive PTYs | Separate native `pty.*` API |
-| Service status/start/password | CodeNomad adapter using the selected host or WSL CLI; only the explicit setup restart may stop/start the shared daemon |
-| Workspace and directory authorization | CodeNomad |
-| Git status/diff and mutations | CodeNomad |
-| Conversation permission block ownership | CodeNomad |
-| Browser event multiplexing | CodeNomad `/api/events` |
-
-Background Shell output uses native cursor pagination; interactive PTYs remain separate. Never use `@opencode-ai/sdk`, per-workspace processes or server plugin/background-process tools.
+| Session inputs, messages, instructions, Forms, permissions, Shell and PTY | OpenCode |
+| Logical workspace, path authorization, Git mutations and permission block ownership | CodeNomad server |
+| Browser/client SSE multiplexing | CodeNomad server `/api/events` |
+| Background Shell display | Rune Status over the owned shell inventory and output routes |
