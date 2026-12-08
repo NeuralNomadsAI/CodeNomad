@@ -23,8 +23,7 @@ use std::collections::{HashMap, HashSet};
 pub(super) const CONSENT_DELAY_S: f64 = 0.6;
 pub(super) const CONSENT_EXPIRY_S: f64 = 120.0;
 pub(super) const INSTALL_PENDING_S: f64 = 120.0;
-const REVISION_RETRY_DELAY_S: f64 = 0.5;
-const REVISION_MAX_RETRIES: u8 = 4;
+const REVISION_RETRY_DELAYS_S: &[f64] = &[0.5, 1.0, 1.5, 2.0, 2.5, 2.5];
 const MAX_PENDING_INSTALLS: usize = 64;
 
 enum ReadOutcome {
@@ -291,7 +290,9 @@ impl PluginsPanel {
             self.dirty = true;
             if !online {
                 self.read = None;
+                self.unconfirmed_revision_scope = None;
                 self.revision_retry_at = None;
+                self.revision_retries = 0;
                 self.integrations_read = None;
                 self.integrations_dirty = true;
                 self.open_overflow_key = None;
@@ -314,7 +315,9 @@ impl PluginsPanel {
         self.location_unconfirmed = true;
         self.location_epoch = self.location_epoch.wrapping_add(1);
         self.read = None;
+        self.unconfirmed_revision_scope = None;
         self.revision_retry_at = None;
+        self.revision_retries = 0;
         self.integrations_read = None;
         self.dirty = true;
         self.integrations_dirty = true;
@@ -651,7 +654,6 @@ impl PluginsPanel {
             return;
         };
         self.read = None;
-        self.revision_retry_at = None;
         self.pause_integrations_read();
         self.dirty = false;
         self.feedback_error = None;
@@ -749,6 +751,7 @@ impl PluginsPanel {
                 self.revision_retry_at = None;
                 self.revision_retries = 0;
                 if missing_revisions {
+                    self.write_unconfirmed = true;
                     self.dirty = true;
                 }
             }
@@ -793,7 +796,6 @@ impl PluginsPanel {
             return;
         };
         self.read = None;
-        self.revision_retry_at = None;
         self.pause_integrations_read();
         self.dirty = false;
         self.add_error = None;
@@ -846,7 +848,6 @@ impl PluginsPanel {
             return;
         };
         self.read = None;
-        self.revision_retry_at = None;
         self.pause_integrations_read();
         self.dirty = false;
         self.feedback_error = None;
@@ -1078,16 +1079,17 @@ impl PluginsPanel {
                                         .is_none_or(|target| target.expected_revision.is_none())
                                 }) {
                                     self.failed = false;
-                                    if self.revision_retries < REVISION_MAX_RETRIES {
+                                    if let Some(&delay) = REVISION_RETRY_DELAYS_S
+                                        .get(usize::from(self.revision_retries))
+                                    {
                                         self.revision_retries += 1;
-                                        let due = now + REVISION_RETRY_DELAY_S;
+                                        let due = now + delay;
                                         self.revision_retry_at = Some(due);
                                         tx.wake_at(due);
-                                        return true;
+                                    } else {
+                                        self.revision_retry_at = None;
                                     }
-                                    self.unconfirmed_revision_scope = None;
-                                    self.revision_retry_at = None;
-                                    self.revision_retries = 0;
+                                    return true;
                                 }
                                 if self.open_overflow_key.is_some()
                                     && self.snapshot.as_ref() != Some(&snap)
@@ -1299,7 +1301,6 @@ impl PluginsPanel {
             && !self.integrations_handoff
             && !self.write_active
             && !self.write_unconfirmed
-            && self.unconfirmed_revision_scope.is_none()
             && self.unconfirmed_packages.is_empty()
             && self.integrations_read.is_none()
             && self.read.is_none()
@@ -1381,7 +1382,7 @@ impl PluginsPanel {
                         self.revoke_consent();
                         self.snapshot = Some(snap);
                         self.confirmed_settled_id = self.confirmed_settled_id.max(pending.id);
-                        self.write_unconfirmed = false;
+                        self.write_unconfirmed = missing_revisions;
                         self.failed = false;
                         self.feedback_error = None;
                         self.integrations_dirty = true;

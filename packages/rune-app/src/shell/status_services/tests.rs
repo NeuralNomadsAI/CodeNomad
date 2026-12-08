@@ -2075,7 +2075,7 @@ fn same_checkout_session_switch_skips_redundant_integrations_read_when_none_conf
 }
 
 #[test]
-fn patch_reload_pending_does_not_fail_or_lock_before_daemon_reloads() {
+fn patch_reload_pending_waits_with_backoff_keeps_lock_and_reconciles_on_sse() {
     crate::platform::block_on(async {
         let http = Http::new().await;
         let mut backend = http.backend.clone();
@@ -2099,7 +2099,8 @@ fn patch_reload_pending_does_not_fail_or_lock_before_daemon_reloads() {
             s.status_services.plugins.snapshot.is_some()
         });
 
-        // 1. Toggle Project ON -> PATCH returns reloadPending=true with expectedRevision=None (as real server-rs does).
+        // 1. Toggle Project ON -> PATCH returns reloadPending=true with expectedRevision=None.
+        //    write_unconfirmed stays true so concurrent mutations stay locked until reload confirms.
         s.status_services.plugins.toggle_activation(
             "acme-plugin".into(),
             Scope::Project,
@@ -2124,9 +2125,12 @@ fn patch_reload_pending_does_not_fail_or_lock_before_daemon_reloads() {
         poll_until(&mut s, 1.0, |s| {
             !s.status_services.plugins.write_active && s.status_services.plugins.reading()
         });
+        assert!(s.status_services.plugins.write_unconfirmed);
+        assert!(s.status_services.plugins.mutations_locked());
 
-        // 2. Immediate passive GET arrives before OpenCode reloads -> returns 200 with pre-reload state and expectedRevision=None.
-        //    Must NOT mark panel failed, must NOT flap toggle back to Default, and must NOT lock subsequent toggles.
+        // 2. Immediate passive GET arrives before OpenCode reloads -> returns 200 with pre-reload
+        //    state and expectedRevision=None. Must NOT show Refresh failed, must keep post-PATCH
+        //    overlay, and must keep mutations locked.
         http.accept()
             .await
             .reply(200, sample_controls_snapshot("/repo", false, false, None))
@@ -2137,8 +2141,9 @@ fn patch_reload_pending_does_not_fail_or_lock_before_daemon_reloads() {
             "pre-reload 200 GET without expectedRevision must not show Refresh failed"
         );
         assert!(
-            !s.status_services.plugins.mutations_locked(),
-            "confirmed PATCH must not lock subsequent activation toggles while daemon reloads"
+            s.status_services.plugins.write_unconfirmed
+                && s.status_services.plugins.mutations_locked(),
+            "mutations must stay locked while post-PATCH reload is unconfirmed"
         );
         assert_eq!(
             s.status_services
@@ -2149,11 +2154,64 @@ fn patch_reload_pending_does_not_fail_or_lock_before_daemon_reloads() {
                 .controls[0]
                 .project,
             ScopeRuleState::Enabled,
-            "pre-reload GET must not flap toggle back to pre-PATCH state"
+            "pre-reload GET must not revert toggle to pre-PATCH state"
         );
 
-        // 3. Delayed retry (after 0.5s) fires GET; once OpenCode reloads, expectedRevision is recovered cleanly.
-        assert!(poll_at(&mut s, 1.6));
+        // 3. A second mutation on the other scope and submit_add are both refused while pending,
+        //    and submit_add cannot clear the backoff retry timer or strand unconfirmed_revision_scope.
+        s.status_services.plugins.toggle_activation(
+            "acme-plugin".into(),
+            Scope::Global,
+            false,
+            false,
+            &s.wake,
+        );
+        s.status_services.plugins.add_open = true;
+        s.status_services.plugins.add_spec = rune::TextEdit::new("@acme/blocked@1.0.0");
+        s.status_services.plugins.submit_add(&s.wake);
+        http.quiet().await;
+
+        // 4. Backoff retries run across ~10s; even on the 5th GET and after all retries exhaust
+        //    still returning pre-PATCH state, the panel stays unconfirmed (not failed, not confirmed),
+        //    never reverts the switch, stops retrying, and leaves Refresh available.
+        let mut clock = 1.0;
+        for delay in [0.5, 1.0, 1.5, 2.0, 2.5, 2.5] {
+            clock += delay + 0.05;
+            assert!(poll_at(&mut s, clock));
+            assert!(
+                s.status_services.plugins.reading(),
+                "backoff retry must fire at t={clock}"
+            );
+            http.accept()
+                .await
+                .reply(200, sample_controls_snapshot("/repo", false, false, None))
+                .await;
+            poll_until(&mut s, clock, |s| !s.status_services.plugins.reading());
+            assert!(!s.status_services.plugins.failed);
+            assert!(s.status_services.plugins.write_unconfirmed);
+            assert_eq!(
+                s.status_services
+                    .plugins
+                    .snapshot
+                    .as_ref()
+                    .unwrap()
+                    .controls[0]
+                    .project,
+                ScopeRuleState::Enabled,
+                "pre-reload GET must never be applied as confirmed"
+            );
+        }
+        // Further ticks do not loop; Refresh remains available (!reading && !write_active).
+        let _ = poll_at(&mut s, clock + 5.0);
+        assert!(!s.status_services.plugins.reading());
+        assert!(!s.status_services.plugins.write_active);
+        assert!(s.status_services.plugins.write_unconfirmed);
+        assert!(!s.status_services.plugins.failed);
+        http.quiet().await;
+
+        // 5. SSE invalidate after the bounded wait reconciles once OpenCode supplies expectedRevision.
+        s.status_services.plugins.invalidate(Some("/repo"));
+        assert!(poll_at(&mut s, clock + 5.1));
         assert!(s.status_services.plugins.reading());
         http.accept()
             .await
@@ -2162,8 +2220,12 @@ fn patch_reload_pending_does_not_fail_or_lock_before_daemon_reloads() {
                 sample_controls_snapshot("/repo", true, false, Some(REV_B)),
             )
             .await;
-        poll_until(&mut s, 1.6, |s| !s.status_services.plugins.reading());
+        poll_until(&mut s, clock + 5.1, |s| {
+            !s.status_services.plugins.reading()
+        });
         assert!(!s.status_services.plugins.failed);
+        assert!(!s.status_services.plugins.write_unconfirmed);
+        assert!(!s.status_services.plugins.mutations_locked());
         assert_eq!(
             s.status_services.plugins.snapshot.as_ref().unwrap().targets[1]
                 .expected_revision
@@ -2172,7 +2234,7 @@ fn patch_reload_pending_does_not_fail_or_lock_before_daemon_reloads() {
         );
         http.quiet().await;
 
-        // 4. Persistent missing expectedRevision (e.g. config containing {env:...}) stops retrying after bounded attempts without error or lock.
+        // 6. SSE invalidate mid-backoff wait immediately triggers GET without waiting for the timer.
         s.status_services.plugins.toggle_activation(
             "acme-plugin".into(),
             Scope::Project,
@@ -2191,25 +2253,95 @@ fn patch_reload_pending_does_not_fail_or_lock_before_daemon_reloads() {
                 }),
             )
             .await;
-        poll_until(&mut s, 2.0, |s| {
+        poll_until(&mut s, 20.0, |s| {
             !s.status_services.plugins.write_active && s.status_services.plugins.reading()
         });
-        let mut clock = 2.0;
-        for _ in 0..5 {
-            http.accept()
-                .await
-                .reply(200, sample_controls_snapshot("/repo", false, false, None))
-                .await;
-            poll_until(&mut s, clock, |s| !s.status_services.plugins.reading());
-            assert!(!s.status_services.plugins.failed);
-            assert!(!s.status_services.plugins.mutations_locked());
-            clock += 0.6;
-            let _ = poll_at(&mut s, clock);
-        }
-        assert!(
-            !s.status_services.plugins.reading(),
-            "must stop passive retries after bounded attempts"
+        http.accept()
+            .await
+            .reply(200, sample_controls_snapshot("/repo", true, false, None))
+            .await;
+        poll_until(&mut s, 20.0, |s| !s.status_services.plugins.reading());
+        // Still waiting on 0.5s timer (t=20.1 < 20.5); SSE invalidate reconciles immediately.
+        s.status_services.plugins.invalidate(Some("/repo"));
+        assert!(poll_at(&mut s, 20.1));
+        assert!(s.status_services.plugins.reading());
+        http.accept()
+            .await
+            .reply(
+                200,
+                sample_controls_snapshot("/repo", false, false, Some(REV_A)),
+            )
+            .await;
+        poll_until(&mut s, 20.1, |s| !s.status_services.plugins.reading());
+        assert!(!s.status_services.plugins.write_unconfirmed);
+        assert!(!s.status_services.plugins.failed);
+
+        // 7. Disconnect (online(false)) and require_revalidation clear unconfirmed_revision_scope
+        //    so reconnect reconciles cleanly even when the target has no expectedRevision.
+        s.status_services.plugins.toggle_activation(
+            "acme-plugin".into(),
+            Scope::Project,
+            true,
+            false,
+            &s.wake,
         );
-        http.quiet().await;
+        http.accept()
+            .await
+            .reply(
+                200,
+                json!({
+                    "snapshot": sample_controls_snapshot("/repo", true, false, None),
+                    "changed": true,
+                    "reloadPending": true
+                }),
+            )
+            .await;
+        poll_until(&mut s, 21.0, |s| {
+            !s.status_services.plugins.write_active && s.status_services.plugins.reading()
+        });
+        http.accept()
+            .await
+            .reply(200, sample_controls_snapshot("/repo", false, false, None))
+            .await;
+        poll_until(&mut s, 21.0, |s| !s.status_services.plugins.reading());
+        s.status_services.plugins.online(false);
+        s.status_services.plugins.require_revalidation();
+        assert!(poll_at(&mut s, 21.1));
+        let mut saw_plugins = false;
+        while !saw_plugins {
+            let req = http.accept().await;
+            if req
+                .header
+                .starts_with("GET /workspaces/owned/instance/api/session/session")
+            {
+                req.reply(
+                    200,
+                    json!({ "data": { "id": "session", "location": { "directory": "/repo" } } }),
+                )
+                .await;
+            } else if req
+                .header
+                .starts_with("GET /api/workspaces/owned/plugin-controls")
+            {
+                saw_plugins = true;
+                req.reply(200, sample_controls_snapshot("/repo", false, false, None))
+                    .await;
+            } else {
+                panic!("unexpected request on reconnect: {}", req.header);
+            }
+        }
+        poll_until(&mut s, 21.1, |s| !s.status_services.plugins.reading());
+        assert!(!s.status_services.plugins.failed);
+        assert!(!s.status_services.plugins.write_unconfirmed);
+        assert_eq!(
+            s.status_services
+                .plugins
+                .snapshot
+                .as_ref()
+                .unwrap()
+                .controls[0]
+                .project,
+            ScopeRuleState::Default
+        );
     });
 }
