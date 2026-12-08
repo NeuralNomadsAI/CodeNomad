@@ -210,11 +210,7 @@ impl Ui {
             .map(|row| row.id.path.clone())
             .collect();
         let also_unstaged: HashSet<String> = if section == Section::Staged {
-            let unstaged: HashSet<&str> = self
-                .changes
-                .section(Section::Unstaged)
-                .map(|row| row.id.path.as_str())
-                .collect();
+            let unstaged = self.changes.unstaged_paths();
             paths
                 .iter()
                 .filter(|path| unstaged.contains(path.as_str()))

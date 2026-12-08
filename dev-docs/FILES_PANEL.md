@@ -152,6 +152,8 @@ Preference and filtering rules: Agent conventions. Additional read semantics:
   re-indented, not added).
 - Detection never compares index with HEAD: a file staged with real content and
   re-indented afterwards shows only its staged row.
+- Staged discard confirmation and validation use the unfiltered inventory so
+  the warning includes any affected unstaged edit hidden by the preference.
 - `useGitChanges` exposes only the visible inventory, so hidden files stay
   unstaged. Toggling while Changes is hidden
   drops its cached rows for the next activation; turning the option off shows
