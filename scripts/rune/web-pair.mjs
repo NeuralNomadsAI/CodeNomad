@@ -61,9 +61,10 @@ if ((!code || status.textContent !== t.loading) && await approvalAvailable()) {
     info.setAttribute('aria-expanded', String(!help.hidden))
   }
   request.hidden = false
-  request.onclick = async () => {
+  const begin = async () => {
     request.disabled = true
     status.textContent = t.loading
+    let cancellation
     try {
       const create = await fetch('/api/remote-control/device-requests', {
         method: 'POST', credentials: 'same-origin', redirect: 'error', signal: AbortSignal.timeout(15000),
@@ -82,50 +83,67 @@ if ((!code || status.textContent !== t.loading) && await approvalAvailable()) {
         throw new Error()
       }
       const until = performance.now() + expiresIn * 1000
+      const postProof = action => fetch(`/api/remote-control/device-requests/${action}`, {
+        method: 'POST', credentials: 'same-origin', redirect: 'error',
+        headers: {'Content-Type': 'application/json'}, body: JSON.stringify({proof}),
+        signal: AbortSignal.timeout(15000),
+      })
+      request.textContent = t.cancel
+      request.onclick = () => {
+        if (cancellation) return
+        request.disabled = true
+        cancellation = postProof('cancel').then(
+          response => response.ok || response.status === 410 ? '' : t.unavailable,
+          () => t.unavailable,
+        )
+      }
+      request.disabled = false
       codeValue.textContent = code
       shownCode.hidden = false
       info.hidden = false
       guidance.hidden = true
       status.textContent = t.waiting
-      while (performance.now() < until) {
+      while (!cancellation && performance.now() < until) {
         await new Promise(resolve => setTimeout(resolve, 2000))
+        if (cancellation) break
         let poll
         try {
-          poll = await fetch('/api/remote-control/device-requests/claim', {
-            method: 'POST', credentials: 'same-origin', redirect: 'error',
-            headers: {'Content-Type': 'application/json'}, body: JSON.stringify({proof}),
-            signal: AbortSignal.timeout(15000),
-          })
+          poll = await postProof('claim')
         } catch {
           continue
-      }
-      if (!poll.ok) {
-        if (poll.status === 503) {
-          status.textContent = t.unavailable
-          continue
         }
-        if (poll.status === 409 && (await poll.json()).code === 'approval_full') {
-          status.textContent = t.full
-          continue
+        if (!poll.ok) {
+          if (cancellation) break
+          if (poll.status === 503) {
+            status.textContent = t.unavailable
+            continue
+          }
+          if (poll.status === 409 && (await poll.json()).code === 'approval_full') {
+            status.textContent = t.full
+            continue
+          }
+          status.textContent = poll.status === 410 ? t.requestExpired : t.unavailable
+          return
         }
-        status.textContent = poll.status === 410 ? t.requestExpired : t.unavailable
-        return
-      }
         const {state} = await poll.json()
         if (state === 'approved') {
           ready()
           return
         }
+        if (cancellation) break
         if (state === 'refused') {
           status.textContent = t.refused
           return
         }
         if (state !== 'pending') throw new Error()
       }
-      status.textContent = t.requestExpired
+      if (!cancellation) status.textContent = t.requestExpired
     } catch {
-      status.textContent = t.unavailable
+      if (!cancellation) status.textContent = t.unavailable
     } finally {
+      if (cancellation) status.textContent = await cancellation
+      request.onclick = begin
+      request.textContent = t.request
       request.disabled = false
       shownCode.hidden = true
       codeValue.textContent = ''
@@ -135,4 +153,5 @@ if ((!code || status.textContent !== t.loading) && await approvalAvailable()) {
       guidance.hidden = false
     }
   }
+  request.onclick = begin
 }

@@ -36,7 +36,7 @@ Fügen Sie zum erneuten Koppeln den neuen Link in das Anmeldeformular des Server
 1. Öffnen Sie auf dem neuen Gerät die Fernsteuerungsadresse oder eine [verifizierte direkte HTTPS-Adresse](#direct-https) im Browser oder geben Sie sie in Rune unter **Durchsuchen → Serveradresse oder -link** ein. Wählen Sie **Zugriff anfragen**. Auf dem ersten Verbindungsbildschirm von Rune verwenden Sie **Serveradresse oder -link**.
 2. Zum Genehmigen oder Ablehnen einer Anfrage nutze die Rune-App oder den Rune-Webclient auf einem gekoppelten Gerät, das mit derselben Adresse verbunden ist. Öffne **Einstellungen → Remote-Zugriff → Gekoppelte Geräte**. Gib unter **Gerätezugriffsanfrage** den **Genehmigungscode** des neuen Geräts ein und wähle **Genehmigen**. Mit **Ablehnen** verweigerst du den Zugriff. Wählen Sie einen gespeicherten Server zuerst unter **Durchsuchen** aus.
 
-Nur ein auf derselben Verbindung gekoppeltes Gerät kann zustimmen: Verwenden Sie auf beiden Geräten denselben Tunnel oder dieselbe direkte HTTPS-Adresse. Anfragen laufen nach drei Minuten ab. Wählen Sie in Rune **Abbrechen**, um eine ausstehende Anfrage zurückzuziehen. Lassen Sie CodeNomad auf einem gekoppelten Gerät geöffnet, um die Benachrichtigung in der App zu sehen.
+Nur ein auf derselben Verbindung gekoppeltes Gerät kann zustimmen: Verwenden Sie auf beiden Geräten denselben Tunnel oder dieselbe direkte HTTPS-Adresse. Anfragen laufen nach drei Minuten ab. Wählen Sie auf der Kopplungsseite oder in Rune **Abbrechen**, um eine ausstehende Anfrage zurückzuziehen. Lassen Sie CodeNomad auf einem gekoppelten Gerät geöffnet, um die Benachrichtigung in der App zu sehen.
 
 ## Über direktes HTTPS koppeln {#direct-https}
 

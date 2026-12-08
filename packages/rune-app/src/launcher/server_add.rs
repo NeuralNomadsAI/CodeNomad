@@ -120,7 +120,15 @@ pub(crate) fn poll(s: &mut State) -> bool {
             return false;
         };
         #[cfg(not(target_arch = "wasm32"))]
-        let code_changed = l.server_add.access_request.poll();
+        let code_changed = {
+            let request = &mut l.server_add.access_request;
+            if request.active() && !request.cancellable() {
+                *request = Default::default();
+                true
+            } else {
+                request.poll()
+            }
+        };
         #[cfg(target_arch = "wasm32")]
         let code_changed = false;
         match rx.try_recv() {
@@ -479,11 +487,27 @@ pub(crate) fn view(s: &State, disabled: bool, stacked_browse_height: Option<f32>
                 screen::action_tx(&scope, request_access),
             )
         });
+        let cancel = state.access_request.cancellable().then(|| {
+            crate::components::button_tx(
+                "browse-cancel-device-access",
+                t("alertDialog.actions.cancel"),
+                false,
+                screen::action_tx(&scope, |s, _| {
+                    if let Some(l) = s.screen.launcher_mut()
+                        && l.server_add.access_request.cancel_wait()
+                    {
+                        l.server_add.flight = None;
+                        l.server_add.busy = false;
+                    }
+                }),
+            )
+        });
         rune::col()
             .full_width()
             .separate(Space::Xs)
             .child(field.key("browse-server-address-field"))
             .children(waiting.map(|view| view.key("browse-device-approval-waiting")))
+            .children(cancel)
             .children(action)
     }
     #[cfg(target_arch = "wasm32")]

@@ -36,7 +36,7 @@ To pair again, paste the new link into the connection form on the server or proj
 1. On the new device, open the Remote Control address or a [verified direct HTTPS address](#direct-https) in a browser, or enter it in Rune under **Browse → Server address or link**, then choose **Request access**. If Rune is at its initial connection screen, use **Server address or link**.
 2. To approve or refuse a request, use the Rune app or Rune web client on a paired device connected to the same address. Open **Settings → Remote Access → Paired devices**. Under **Device access request**, type the **Approval code** shown on the new device and choose **Approve**. Choose **Refuse** to decline. For a saved server, select it in **Browse** before opening Settings.
 
-Only a device paired on the same connection can approve: use the same tunnel or the same direct HTTPS address on both devices. Requests expire after three minutes. Choose **Cancel** in Rune to withdraw a waiting request. Keep CodeNomad open on a paired device to see the in-app notice.
+Only a device paired on the same connection can approve: use the same tunnel or the same direct HTTPS address on both devices. Requests expire after three minutes. Choose **Cancel** on the pairing page or in Rune to withdraw a waiting request. Keep CodeNomad open on a paired device to see the in-app notice.
 
 ## Pair over direct HTTPS {#direct-https}
 

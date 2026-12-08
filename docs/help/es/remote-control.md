@@ -36,7 +36,7 @@ Para volver a emparejarlo, pega el nuevo enlace en el formulario de conexión de
 1. En el dispositivo nuevo, abre la dirección de Control remoto o una [dirección HTTPS directa verificada](#direct-https) en un navegador o introdúcela en Rune en **Explorar → Dirección o enlace del servidor**. Después, selecciona **Solicitar acceso**. Si Rune muestra la pantalla de conexión inicial, usa **Dirección o enlace del servidor**.
 2. Para aprobar o rechazar una solicitud, usa la aplicación Rune o el cliente web de Rune en un dispositivo emparejado y conectado a la misma dirección. Abre **Configuración → Acceso remoto → Dispositivos emparejados**. En **Solicitud de acceso de dispositivo**, escribe el **Código de aprobación** del dispositivo nuevo y elige **Aprobar**. Para denegar el acceso, elige **Rechazar**. Si el servidor está guardado, selecciónalo en **Explorar** antes de abrir la configuración.
 
-Solo puede aprobar un dispositivo emparejado en la misma conexión: usa el mismo túnel o la misma dirección HTTPS directa en ambos dispositivos. Las solicitudes caducan a los tres minutos. Elige **Cancelar** en Rune para retirar una solicitud pendiente. Mantén CodeNomad abierto en un dispositivo emparejado para ver el aviso en la aplicación.
+Solo puede aprobar un dispositivo emparejado en la misma conexión: usa el mismo túnel o la misma dirección HTTPS directa en ambos dispositivos. Las solicitudes caducan a los tres minutos. Elige **Cancelar** en la página de emparejamiento o en Rune para retirar una solicitud pendiente. Mantén CodeNomad abierto en un dispositivo emparejado para ver el aviso en la aplicación.
 
 ## Emparejar por HTTPS directo {#direct-https}
 

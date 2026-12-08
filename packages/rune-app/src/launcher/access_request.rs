@@ -25,6 +25,18 @@ impl AccessRequest {
         self.incoming.is_some()
     }
 
+    pub(super) fn cancellable(&self) -> bool {
+        self.incoming.as_ref().is_some_and(|rx| !rx.is_closed())
+    }
+
+    pub(super) fn cancel_wait(&mut self) -> bool {
+        if !self.incoming.as_ref().is_some_and(Receiver::close) {
+            return false;
+        }
+        *self = Self::default();
+        true
+    }
+
     pub(super) fn begin(&mut self) -> Sender<String> {
         let (out, incoming) = bounded(1);
         *self = Self {
@@ -126,7 +138,8 @@ async fn wait_for_access<
                 } else {
                     None
                 };
-                let Some(approved) = approved else {
+                // Closing the code channel gives either Cancel or the handoff the last word.
+                let Some(approved) = approved.filter(|_| code.close()) else {
                     let _ = request.cancel().await;
                     return;
                 };
@@ -135,6 +148,7 @@ async fn wait_for_access<
             Err(error) => Err(error),
         };
         let _ = out.send(response).await;
+        wake();
     });
     result
         .recv()

@@ -36,7 +36,7 @@ Yeniden eşleştirmek için yeni bağlantıyı sunucunun veya projenin bağlant�
 1. Yeni cihazda Uzaktan Kontrol adresini veya [doğrulanmış doğrudan HTTPS adresini](#direct-https) tarayıcıda açın ya da Rune’da **Gözat → Sunucu adresi veya bağlantısı** alanına girin. **Erişim iste** seçeneğini kullanın. Rune’un ilk bağlantı ekranında **Sunucu adresi veya bağlantısı** alanını kullanın.
 2. Bir isteği onaylamak veya reddetmek için aynı adrese bağlı eşleştirilmiş cihazda Rune uygulamasını ya da Rune web istemcisini kullanın. **Ayarlar → Uzak Erişim → Eşleştirilmiş cihazlar** bölümünü açın. **Cihaz erişim isteği** altında yeni cihazdaki **Onay kodu**nu yazıp **Onayla**’yı seçin. Onay vermemek için **Reddet**’i seçin. Kayıtlı sunucuyu ayarları açmadan önce **Gözat** bölümünden seçin.
 
-İsteği yalnızca aynı bağlantıda eşleştirilmiş bir cihaz onaylayabilir. Her iki cihazda aynı tüneli veya aynı doğrudan HTTPS adresini kullanın. İsteklerin süresi üç dakikada dolar. Bekleyen isteği geri çekmek için Rune’da **İptal**’i seçin. Uygulama içi bildirimi görmek için eşleştirilmiş cihazda CodeNomad’u açık tutun.
+İsteği yalnızca aynı bağlantıda eşleştirilmiş bir cihaz onaylayabilir. Her iki cihazda aynı tüneli veya aynı doğrudan HTTPS adresini kullanın. İsteklerin süresi üç dakikada dolar. Bekleyen isteği geri çekmek için eşleştirme sayfasında veya Rune’da **İptal**’i seçin. Uygulama içi bildirimi görmek için eşleştirilmiş cihazda CodeNomad’u açık tutun.
 
 ## Doğrudan HTTPS ile eşleştirin {#direct-https}
 

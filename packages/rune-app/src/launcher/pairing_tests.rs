@@ -365,6 +365,15 @@ fn saved_device_approval_browse_saves_only_the_address_and_connects_with_the_gra
                 serde_json::json!({"state":state}).to_string(),
             )
         }
+        "/api/remote-control/device-requests/cancel" => {
+            assert_eq!(request.method, "POST");
+            assert_eq!(request.origin.as_deref(), Some(origin));
+            assert_eq!(
+                serde_json::from_str::<serde_json::Value>(&request.body).unwrap(),
+                serde_json::json!({"proof":ticket})
+            );
+            ("204 No Content", vec![], String::new())
+        }
         _ => ("404 Not Found", vec![], "{}".into()),
     });
     let home =
@@ -415,7 +424,23 @@ fn saved_device_approval_browse_saves_only_the_address_and_connects_with_the_gra
     });
     assert!(rt.a11y_json().contains("H6P3WD"));
     assert!(!rt.a11y_json().contains(&proof));
+    click_key(&mut rt, "browse-cancel-device-access");
+    pump_until(&mut rt, |s| {
+        !s.screen.launcher().unwrap().server_add.is_busy_for_test()
+            && requester
+                .requests()
+                .iter()
+                .any(|r| r.path == "/api/remote-control/device-requests/cancel")
+    });
     assert!(!home.requests().iter().any(|r| r.method == "PATCH"));
+    click_key(&mut rt, "browse-request-device-access");
+    pump_until(&mut rt, |s| {
+        s.screen
+            .launcher()
+            .unwrap()
+            .server_add
+            .shows_request_code_for_test()
+    });
     approved.store(true, Ordering::Release);
     pump_until(&mut rt, |s| {
         !s.screen.launcher().unwrap().server_add.is_busy_for_test()

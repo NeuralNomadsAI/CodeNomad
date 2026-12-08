@@ -36,7 +36,7 @@ Pour refaire l’appairage, collez le nouveau lien dans le formulaire de connexi
 1. Sur le nouvel appareil, ouvrez l’adresse de Contrôle à distance ou une [adresse HTTPS directe vérifiée](#direct-https) dans un navigateur, ou saisissez-la dans Rune sous **Parcourir → Adresse ou lien du serveur**. Choisissez **Demander l’accès**. Sur l’écran de première connexion de Rune, utilisez **Adresse ou lien du serveur**.
 2. Pour approuver ou refuser une demande, utilisez l’application Rune ou son client web sur un appareil appairé et connecté à la même adresse. Ouvrez **Paramètres → Accès distant → Appareils appairés**. Dans **Demande d’accès d’un appareil**, saisissez le **Code d’approbation** affiché sur le nouvel appareil et choisissez **Approuver**. Choisissez **Refuser** pour rejeter la demande. Pour un serveur enregistré, sélectionnez-le dans **Parcourir** avant d’ouvrir les paramètres.
 
-Seul un appareil appairé sur la même connexion peut approuver la demande : utilisez le même tunnel ou la même adresse HTTPS directe sur les deux appareils. La demande expire au bout de trois minutes. Dans Rune, choisissez **Annuler** pour retirer une demande en attente. Gardez CodeNomad ouvert sur un appareil appairé pour voir la notification dans l’application.
+Seul un appareil appairé sur la même connexion peut approuver la demande : utilisez le même tunnel ou la même adresse HTTPS directe sur les deux appareils. La demande expire au bout de trois minutes. Choisissez **Annuler** sur la page d’appairage ou dans Rune pour retirer une demande en attente. Gardez CodeNomad ouvert sur un appareil appairé pour voir la notification dans l’application.
 
 ## Appairer en HTTPS direct {#direct-https}
 
