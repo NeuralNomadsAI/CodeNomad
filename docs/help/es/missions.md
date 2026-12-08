@@ -105,7 +105,7 @@ Los eventos iniciales se comprueban cada 15 minutos. El primer inicio fija la re
 
 ### Contadores e historial {#scheduling-limits}
 
-En **Sesión del coordinador**, el valor predeterminado es **Nueva sesión**. Cada lanzamiento de una misión programada reutiliza la misma conversación. Selecciona **Sesión existente** para usar una conversación principal apta. Cada lanzamiento usa el perfil del coordinador y conserva el historial y los permisos. Los controles de misión también afectan al trabajo que ya esté en marcha en esa conversación.
+En **Sesión del coordinador**, el valor predeterminado es **Nueva sesión**. Cada lanzamiento de una misión programada reutiliza la misma conversación. Selecciona **Sesión existente** para usar una conversación principal apta de este proyecto, incluso en otra copia de trabajo del mismo proyecto; la misión usa la Location de esa conversación. Cada lanzamiento usa el perfil del coordinador y conserva el historial y los permisos. Los controles de misión también afectan al trabajo que ya esté en marcha en esa conversación.
 
 Puedes pedir a un agente que prepare la programación con su conversación raíz actual. Los pases esperan a que la conversación esté inactiva.
 

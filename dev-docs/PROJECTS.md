@@ -114,8 +114,10 @@ removal, the server reports the workspace as gone
 If opening a new temporary project fails or is cancelled, Rune asks the
 owning backend to abandon the allocated folder. When the backend supports
 combined cancellation and abandonment, Rune includes the original creation
-request ID. The backend cancels that creation, fences overlapping opens and
-removes only an empty registered direct child with matching identity
+request ID. The backend cancels that creation, blocks overlapping opens, refuses while any
+workspace is open at or below the folder (even when empty), reserves the
+deletion root against new opens, and removes only an empty registered direct
+child with matching identity
 (`packages/rune-app/src/launcher/projects.rs`,
 `packages/server-rs/src/temporary_workspaces/handlers.rs`).
 

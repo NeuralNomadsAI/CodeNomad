@@ -105,7 +105,7 @@ Baştaki tetikleyiciler 15 dakikada bir kontrol edilir. İlk Başlat referansı 
 
 ### Sayaçlar ve geçmiş {#scheduling-limits}
 
-**Koordinatör oturumu** varsayılanı **Yeni oturum** seçeneğidir. Programlanmış görev, her başlatmada aynı konuşmayı kullanır. Uygun bir kök konuşma için **Mevcut oturum** seçeneğini kullanın. Her başlatma koordinatör profilini kullanır ve konuşma geçmişiyle izinleri korur. Görev denetimleri o konuşmada zaten süren işi de etkiler.
+**Koordinatör oturumu** varsayılanı **Yeni oturum** seçeneğidir. Programlanmış görev, her başlatmada aynı konuşmayı kullanır. Bu projede (aynı projenin sahip olunan başka bir çalışma kopyası dahil) uygun bir kök konuşma için **Mevcut oturum** seçeneğini kullanın; görev o konuşmanın Location konumunu kullanır. Her başlatma koordinatör profilini kullanır ve konuşma geçmişiyle izinleri korur. Görev denetimleri o konuşmada zaten süren işi de etkiler.
 
 Bir ajandan zamanlamayı kendi geçerli kök konuşmasıyla hazırlamasını isteyebilirsiniz. Geçişler, konuşma boşta kalana kadar bekler.
 

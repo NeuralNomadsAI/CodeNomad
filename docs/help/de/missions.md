@@ -105,7 +105,7 @@ Führende Ereignisse werden alle 15 Minuten geprüft. Der erste Start setzt die 
 
 ### Zähler und Verlauf {#scheduling-limits}
 
-Unter **Koordinator-Sitzung** ist **Neue Sitzung** die Vorgabe. Eine programmierte Mission nutzt bei jedem Start dasselbe Gespräch. Wählen Sie **Vorhandene Sitzung** für ein geeignetes Hauptgespräch. Jeder Start verwendet das Koordinatorprofil und behält Verlauf und Berechtigungen bei. Die Missionssteuerung wirkt auch auf bereits laufende Arbeit in diesem Gespräch.
+Unter **Koordinator-Sitzung** ist **Neue Sitzung** die Vorgabe. Eine programmierte Mission nutzt bei jedem Start dasselbe Gespräch. Wählen Sie **Vorhandene Sitzung** für ein geeignetes Hauptgespräch in diesem Projekt, auch in einem anderen zugehörigen Checkout desselben Projekts; die Mission verwendet die Location dieses Gesprächs. Jeder Start verwendet das Koordinatorprofil und behält Verlauf und Berechtigungen bei. Die Missionssteuerung wirkt auch auf bereits laufende Arbeit in diesem Gespräch.
 
 Sie können einen Agenten bitten, den Zeitplan mit seiner aktuellen Stamm-Unterhaltung vorzubereiten. Die Durchläufe warten, bis die Unterhaltung inaktiv ist.
 

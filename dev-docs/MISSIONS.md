@@ -212,8 +212,12 @@ creation records the requested profiles, task mode and origins (`explicit`,
 `mission.inspect` exposes the saved `profiles`, `taskMode`, `origins` and
 optional `preferences: "unavailable"` in `selection`; `mission.prepare`
 includes the same `selection` in `target.mission`. Rune's HTTP Create
-forwards profiles and task mode without `creationDefaults`. Actual execution is
-established by native profile/admission evidence. The Settings model picker
+forwards profiles and task mode without `creationDefaults`. Native profile and
+admission checks verify the selected agent and model at admission
+(`packages/server-rs/src/missions/bridge.rs`); native call observation leaves
+`profileObservation` `"unknown"`
+(`packages/opencode-plugins/src/missions/native-call-observation.ts`). The
+Settings model picker
 keeps a saved model selected and labels it **Unavailable** when absent from the
 usable catalog. The creation form shows the model name or `provider/model`.
 An explicit or preferred Compare judge slot retains its origin when it
