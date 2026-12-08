@@ -32,16 +32,16 @@ Para añadir otro dispositivo, puedes [solicitar acceso desde uno emparejado](re
 ## Añadir CodeNomad a la pantalla de inicio {#install-pwa}
 
 1. Abre la URL de CodeNomad con HTTPS de confianza en el navegador móvil.
-2. Si el navegador lo ofrece, usa su acción para añadir a la pantalla de inicio o instalar el sitio. En Safari para iPhone o iPad, usa **Compartir → Añadir a pantalla de inicio**.
+2. Añade un acceso directo a la pantalla de inicio si el navegador ofrece esa opción. En Safari para iPhone o iPad, usa **Compartir → Añadir a pantalla de inicio**.
 3. Abre el acceso directo y empareja allí si usa un almacenamiento separado.
 
-El acceso directo abre el sitio en este dispositivo y usa el backend conectado. Para retirar el acceso del dispositivo, [revócalo en el anfitrión](remote-control.md#paired-devices).
+El acceso directo abre el sitio en el navegador y sigue usando el servidor conectado. Para quitar el acceso al dispositivo, [revócalo en el host](remote-control.md#paired-devices).
 
 ### Contexto seguro y certificados {#secure-context}
 
 Usa HTTPS de confianza para la dirección exacta. El micrófono requiere un contexto seguro. Si usas una [CA local generada](remote-access.md#generated-certificates), importa su certificado en el almacén de confianza del cliente.
 
-No desactives la autenticación ni la verificación TLS para arreglar la instalación.
+Mantén activadas la autenticación y la verificación TLS.
 
 ## Trabajar con disposiciones táctiles {#touch-layout}
 
@@ -57,8 +57,8 @@ El editor de mensajes mantiene Agente, Modelo y Razonamiento en su pie. El tama�
 | Emparejamiento y actualizaciones | Escáner QR integrado junto a **Dirección o enlace del servidor**; actualizaciones APK firmadas en **Configuración → Info → Actualizaciones → Instalar y reiniciar**. | Emparejamiento por cámara del sistema o enlace; las actualizaciones de interfaz se sirven desde el anfitrión conectado. |
 | Vista previa de navegador | Vista previa integrada en Android WebView (sin herramientas de automatización de escritorio ni preajustes de viewport). | Iframe alternativo del navegador (solo dimensiones; sin capacidades nativas de navegador invitado). |
 | Contenido de SideCar y WebSockets | Solo en el bucle local del anfitrión. | En el bucle local del anfitrión o por HTTPS directo si se [activa en el anfitrión](browser-sidecars.md#register-sidecar). |
-| Voz y notificaciones del sistema | Las funciones de voz y las notificaciones del sistema no están disponibles; las notificaciones en la aplicación y el historial siguen funcionando. | Micrófono, portapapeles, notificaciones y solicitud de instalación dependen del navegador/sistema operativo, del contexto seguro y de los permisos del usuario. |
-| Ventanas nativas de escritorio y trabajo sin conexión | Sin backend local, ventanas de escritorio ni espacio de trabajo sin conexión; los proyectos, credenciales y ejecución de agentes permanecen en el anfitrión. | No se obtienen al instalar la PWA. Los recursos estáticos pueden almacenarse en caché, pero los documentos y respuestas API no son un espacio de trabajo sin conexión. |
+| Voz y notificaciones del sistema | Las funciones de voz y las notificaciones del sistema no están disponibles; las notificaciones en la aplicación y el historial siguen funcionando. | El micrófono, el portapapeles y las notificaciones dependen de la compatibilidad del navegador y del sistema operativo, del contexto seguro y de los permisos del usuario. |
+| Ventanas nativas de escritorio y trabajo sin conexión | Sin backend local, ventanas de escritorio ni espacio de trabajo sin conexión; los proyectos, credenciales y ejecución de agentes permanecen en el anfitrión. | Un acceso directo en la pantalla de inicio abre el mismo sitio en el navegador. Los espacios de trabajo y la ejecución de agentes requieren una conexión con el host. |
 
 Mantén accesible el backend y comprueba el resultado de una acción antes de repetirla. Un servidor autónomo sigue activo al cerrar el navegador. Salir de la aplicación de escritorio y su backend deja sin conexión el control remoto hasta el próximo inicio.
 

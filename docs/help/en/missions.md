@@ -72,7 +72,7 @@ If a one-time Mission’s automatic start is unconfirmed, use **Check status** o
 
 ### Keep coordinator active with /goal {#coordinator-goal}
 
-**Keep coordinator active with /goal** is off by default. For a one-time Mission, set it in the creation form. For a scheduled Mission, create it in **Schedule** mode, then use **Edit selected mission** to enable it for future launches. When enabled, starting the Mission arms OpenCode `/goal` on the coordinator, pausing and resuming the Mission pauses and resumes that goal, and finishing or stopping clears it. If OpenCode restarts while the Mission is running, Missions resumes the restart-paused goal automatically (including when CodeNomad is closed, if OpenCode automations are enabled), while leaving manual, stall, or round-limit pauses untouched. The live goal status and controls appear in the Mission overview.
+**Keep coordinator active with /goal** is off by default. For a one-time Mission, set it in the creation form. For a scheduled Mission, create it in **Schedule** mode, then use **Edit selected mission** to enable it for future launches. When enabled, starting the Mission arms OpenCode `/goal` on the coordinator, pausing and resuming the Mission pauses and resumes that goal, and finishing or stopping clears it. While the Mission is running, Missions automatically resumes a goal paused by an OpenCode restart up to three times. After that, the goal stays paused. Recovery works with CodeNomad closed if OpenCode automations are enabled. Manual, stall, and round-limit pauses stay paused. The live goal status and controls appear in the Mission overview.
 
 ## Scheduling {#daily-schedules}
 

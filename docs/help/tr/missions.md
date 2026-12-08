@@ -72,7 +72,7 @@ Tek seferlik bir görevin otomatik başlangıcı doğrulanmazsa yeniden denemede
 
 ### Koordinatörü /goal ile etkin tut {#coordinator-goal}
 
-**Koordinatörü /goal ile etkin tut** varsayılan olarak kapalıdır. Tek seferlik görevde oluşturma formunda ayarlayın. Zamanlanmış görevde **Zamanlama** ile görevi oluşturun, ardından sonraki başlatmalar için **Seçili görevi düzenle** üzerinden etkinleştirin. Etkinken görevi başlatmak koordinatör için OpenCode `/goal` hedefini etkinleştirir. Görevi duraklatmak veya sürdürmek hedefe de uygulanır; bitirmek veya durdurmak hedefi temizler. Görev çalışırken OpenCode yeniden başlarsa, bu nedenle duraklayan hedef otomatik olarak devam eder. OpenCode otomasyonları etkinse CodeNomad kapalıyken de sürer. Elle, takılma nedeniyle veya tur sınırında duraklatılan hedefler duraklatılmış kalır. Hedef durumu ve denetimleri görev özetinde görünür.
+**Koordinatörü /goal ile etkin tut** varsayılan olarak kapalıdır. Tek seferlik görevde oluşturma formunda ayarlayın. Zamanlanmış görevde **Zamanlama** ile görevi oluşturun, ardından sonraki başlatmalar için **Seçili görevi düzenle** üzerinden etkinleştirin. Etkinken görevi başlatmak koordinatör için OpenCode `/goal` hedefini etkinleştirir. Görevi duraklatmak veya sürdürmek hedefe de uygulanır; bitirmek veya durdurmak hedefi temizler. Görev çalışırken OpenCode’un yeniden başlaması nedeniyle duraklayan hedef en fazla üç kez otomatik olarak sürdürülür. Bundan sonra hedef duraklatılmış kalır. OpenCode otomasyonları etkinse kurtarma, CodeNomad kapalıyken de çalışır. Elle, takılma nedeniyle veya tur sınırında duraklatılan hedefler duraklatılmış kalır. Hedef durumu ve denetimleri görev özetinde görünür.
 
 ## Zamanlama {#daily-schedules}
 

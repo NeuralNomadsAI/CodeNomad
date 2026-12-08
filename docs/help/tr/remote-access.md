@@ -18,7 +18,7 @@ Bağlama, güvenlik duvarı kuralları, bağlantı noktası yönlendirme, DNS ve
 
 1. Ana bilgisayarda **Ayarlar → Uzak Erişim** öğesini açın ve **Doğrudan erişim (yerel ağ, gelişmiş)** öğesini genişletin.
 2. **Dinleme modu** altında **Diğer IP'lerden bağlantılara izin ver** öğesini açın, **Onayla**'yı seçin, ardından o profilin tüm pencerelerini kapatıp CodeNomad'i yeniden açın.
-3. Diğer cihazın kullanacağı HTTPS adresini **Erişilebilir adresler** bölümünde kontrol edin. Eşleştirme bağlantısı oluşturmadan önce aynı adres için [güvenilen TLS’yi yapılandırın](#tls). Oluşturulan bir sertifika için duyurulan IP’yi ana makinede `CLI_TLS_SANS` değerine ekleyip yeniden başlatın. İstemci sertifikanın CA’sına güvenmelidir.
+3. **Erişilebilir adresler** bölümünden bir IP adresi kullanın veya [bir DNS takma adı yapılandırın](#upgrading). Eşleştirme bağlantısını oluşturmadan önce diğer cihazın açacağı IP adresi veya ana makine adı için [güvenilen TLS’yi yapılandırın](#tls).
 4. **Uzaktan Kontrol** → **Doğrudan HTTPS eşleştirme** altında **HTTPS adresi** alanında bu adresi ve ardından **HTTPS eşleştirme bağlantısı oluştur** düğmesini seçin. **Başka bir cihaz bağla** altında eşleştirme QR kodunu tarayın veya tek kullanımlık bağlantıyı diğer cihazda açın. Tünel kapalı kalabilir.
 5. Aynı eşleştirilmiş tarayıcıdan yeniden bağlanmak için HTTPS adresini açın. **Erişilebilir adresler** altında **QR göster** taranabilir adresi gösterir; eşleştirme kodu içermez.
 
@@ -35,7 +35,7 @@ Sunucu `localhost` dışını dinlediğinde bölüm kendiliğinden açılır. A�
 | Bağımsız, her iki dinleyici | `127.0.0.1`, `--host`'den bağımsız olarak | `--host` |
 | Yerel masaüstü arka ucu | HTTP dinleyicisi, ana bilgisayar dahili dinleyicisi de dahil olmak üzere `127.0.0.1`'de kalır | HTTPS etkinleştirildiğinde `--host` |
 
-HTTPS dinleyicisi geri döngü, özel IPv4, benzersiz yerel IPv6 ve joker adresleri kabul eder. `--host` için IP adresi veya `localhost` kullanın. `0.0.0.0` tüm IPv4 arayüzlerini dinler; `::` IPv6’yı ve işletim sistemi çift yığını destekliyorsa IPv4’ü de dinler. Gösterilen erişilebilir adresi kullanın.
+Açıkça belirtilen HTTPS dinleme adresi geri döngü, özel IPv4 veya benzersiz yerel IPv6 adresi olmalıdır. Sunucu açıkça belirtilen genel adresleri reddeder. `0.0.0.0` tüm IPv4 arayüzlerinde dinler; `::` tüm IPv6 arayüzlerinde dinler ve IPv4’ü yalnızca çift yığın ayarı başarılı olduğunda kabul eder. Tarayıcıda erişilebilir bir adres kullanın. `--host` IPv6 bölge tanımlayıcılarını desteklemez.
 
 Bağımsız bir HTTPS sunucusunda, ana bilgisayarda eşleştirme bağlantısı oluşturmak için [yerel oturum açmayı](security.md#bootstrap) ayarlayın. Oluşturulan bir sertifika için `192.0.2.10` yerine istemcinin kullanacağı duyurulan adresi yazın:
 
@@ -77,9 +77,9 @@ Uzaktan Kontrol yönetimi (`/api/remote-control/`), eklenti köprüsü (`/api/op
 
 ### Kendi sertifikanızı sağlayın {#custom-certificates}
 
-1. SAN alanı duyurulan IP’yi içeren bir sertifika kullanın. Özel LAN IP’si için [oluşturulan yerel CA](#generated-certificates) veya tarayıcının güvendiği başka bir CA kullanın; genel CA’lar özel IP’lere sertifika veremez.
-2. Hem `--tls-key <path>` hem de `--tls-cert <path>`'yi PEM dosyaları olarak sağlayın. Dağıtımınızın bir CA zincirine/paketine ihtiyacı varsa `--tls-ca <path>`'yi ekleyin.
-3. CodeNomad’ı yeniden başlatıp bu IP’yi içeren doğrudan eşleştirme bağlantısını sertifikaya güvenen tarayıcıda açın.
+1. Alternatif konu adları (SAN), tarayıcının açtığı adresi kapsayan bir sertifika kullanın: duyurulan IP veya [yapılandırılmış bir HTTPS takma adının](#upgrading) ana makine adı. Özel yerel ağ IP’si için [oluşturulan yerel CA’yı](#generated-certificates) ya da tarayıcının güvendiği başka bir CA’yı kullanın.
+2. `--tls-key <path>` ve `--tls-cert <path>` seçeneklerinin ikisini de PEM dosyası olarak verin. Sertifika zinciri gerekirse `--tls-ca <path>` ekleyin. Ters vekil tarayıcının TLS bağlantısını sonlandırıyorsa tarayıcının gördüğü sertifikayı vekile yükleyin ve vekilin HTTPS bağlantısı için sunucu sertifikasını ayrıca yapılandırın.
+3. CodeNomad’ı yeniden başlatın, eşleştirme için ilgili **HTTPS adresi** değerini seçin ve bağlantıyı bu adresin sertifikasına güvenen bir tarayıcıda açın.
 
 Özel sertifika dosyaları başlangıçta okunur ve CodeNomad bunları asla yeniden yazmaz. Yenileme ve yenilenen dosyaları yüklemek için yeniden başlatma sizin sorumluluğunuzdadır. `--tlsSANs` oluşturulan sertifikaları yapılandırır; sağlanan sertifikaya ad ekleyemez. Özel anahtarları koruyun ve yalnızca ana bilgisayar kimliğini doğruladığınız sertifikalara güvenin.
 
@@ -94,11 +94,11 @@ HTTPS etkinken ve anahtar/sertifika çifti sağlanmadığında, CodeNomad, yapı
 | `tls/server-cert.pem` | Sunucu sertifikası. |
 | `tls/server-key.pem` | Sunucu özel anahtarı; asla dağıtmayın. |
 
-1. İstemcilerin kullandığı DNS adlarını veya IP adreslerini CodeNomad’in başlatıldığı ortamdaki `CLI_TLS_SANS` değişkenine virgülle ayırarak ekleyin veya bağımsız sunucuya `--tlsSANs "host.example.test,192.0.2.10"` geçirin. Tüm arayüzleri dinlemek, duyurulan LAN adreslerini sertifikaya eklemez.
+1. CodeNomad’ı başlatmadan önce sunucuya TLS üzerinden erişmek için kullanılan DNS adlarını veya IP adreslerini virgülle ayırarak `CLI_TLS_SANS` değişkenine ekleyin ya da bağımsız sunucuya `--tlsSANs "host.example.test,192.0.2.10"` verin. Joker dinleyiciyle istemciler duyurulan yerel ağ IP’sini kullanacaksa bu IP’yi açıkça ekleyin.
 2. Sertifikayı oluşturmak/yeniden kontrol etmek için arka ucu yeniden başlatın.
 3. Ana makineyi/CA'yı güvenilir bir kanal aracılığıyla doğrulayın ve ardından **yalnızca CA sertifikasını** amaçlanan her istemci/tarayıcı güven deposuna aktarın. Alternatif olarak genel olarak güvenilen bir sertifika kullanın.
 
-Özel LAN’da tarayıcıyı eşleştirmek için oluşturulan CA’ya güvenip duyurulan IP’yi kullanın. Yerel uygulamalar yerleşik WebPKI köklerini kullanır ve cihaz CA’larını yok sayar. Yerel uygulamaları [Uzaktan Denetim tüneli](remote-control.md#start-and-pair) üzerinden eşleştirin.
+Oluşturulan CA ile tarayıcıyı eşleştirmek için duyurulan IP’yi veya yapılandırılan HTTPS takma adını kullanın; tarayıcının bu adresin sertifikasına güvendiğinden emin olun. Yerel uygulamalar yerleşik WebPKI köklerini kullanır, cihazdaki CA’ları dikkate almaz. Ana makine yerel CA’yı kullanıyorsa yerel uygulamaları [Uzaktan Kontrol tüneli](remote-control.md#start-and-pair) üzerinden eşleştirin.
 
 Oluşturulan sunucu sertifikası 30 gün geçerlidir. Sona ermesine üç gün kalmışsa, SAN veya anahtar eksikse ya da denetim başarısızsa açılışta yenilenir. CA 365 gün geçerlidir; süresi dolarsa, denetim başarısızsa veya anahtarı yoksa açılışta değiştirilir ve sunucu sertifikası yeniden çıkarılır. Tarayıcıların yeni CA’ya güvenmesi gerekir. Süre dolmadan yeniden başlatmayı planlayın.
 
@@ -118,7 +118,7 @@ Sunucu düzenleyicisinde **TLS doğrulamasını atla** onay kutusu vardır. **Su
 
 ## Uzak projeyi sekmede açma {#remote-project-tabs}
 
-Boş bir sekmede **Gözat** seçeneğini ve ardından sunucuyu seçin. Yeni bir uzak sunucuyu eşleştirmek için bağlantısını **Sunucu adresi veya bağlantısı** alanına yapıştırın. Klasörde gezinmek için klasöre tıklayın; açmak için yol alanında Enter tuşuna basın veya **Aç** düğmesine basın. Geri düğmesi sunucu listesine döner.
+Boş bir sekmede **Gözat** seçeneğini ve ardından sunucuyu seçin. Yeni bir uzak sunucuyu eşleştirmek için bağlantısını **Sunucu adresi veya bağlantısı** alanına yapıştırın. Klasörde gezinmek için klasöre tıklayın; açmak için yol alanında Enter tuşuna basın veya **Aç** düğmesine basın. Geri düğmesi sunucu listesine döner. **Gözat'a dön** sunucu listesine döndürür.
 
 Yerel ve uzak projeler aynı pencerede açılır. Gezinirken **Son sekmeler** seçili sunucunun kısayollarını gösterir. Karma listede burada açtığınız projelerin sunucu simgesi ve adı görünür. [Uzak sekmeleri geri yükleme](projects.md#restore-remote-tabs).
 

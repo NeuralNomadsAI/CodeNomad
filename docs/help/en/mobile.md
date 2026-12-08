@@ -32,16 +32,16 @@ For another device, you can [request access from a paired one](remote-control.md
 ## Add CodeNomad to your home screen {#install-pwa}
 
 1. Open the working CodeNomad URL over trusted HTTPS in your mobile browser.
-2. Use your browser's own add-to-home-screen or install-site action, if offered. In Safari on iPhone or iPad, use **Share → Add to Home Screen**.
+2. Add a home-screen shortcut if your browser offers that action. In Safari on iPhone or iPad, use **Share → Add to Home Screen**.
 3. Open the new shortcut and pair there if it uses separate browser storage.
 
-The launcher opens the site on this device and still uses the connected backend. To remove the device's access, [revoke it on the host](remote-control.md#paired-devices).
+The shortcut opens the site in the browser and still uses the connected backend. To remove the device's access, [revoke it on the host](remote-control.md#paired-devices).
 
 ### Secure context and certificates {#secure-context}
 
 Use trusted HTTPS matching the exact hostname or IP for remote browser access. Microphone access requires a browser-recognized secure context. If using a [generated local CA](remote-access.md#generated-certificates), install its CA certificate in the client device or browser's trust store.
 
-Do not turn off authentication or TLS verification to fix installation.
+Keep authentication and TLS verification enabled.
 
 ## Work with touch layouts {#touch-layout}
 
@@ -57,8 +57,8 @@ The composer keeps Agent, Model and Thinking in its footer. The field is sized r
 | Pairing and updates | Built-in QR scanner beside **Server address or link**; signed APK updates via **Settings → Info → Updates → Install and restart**. | Pair via system camera/link; UI updates are served from the connected host. |
 | Browser preview | Embedded Android WebView preview (no desktop browser-automation tools or viewport presets). | Browser iframe fallback (dimensions only; no native guest-browser capabilities). |
 | SideCar content and WebSockets | Host loopback only. | Host loopback, or direct HTTPS with the [host opt-in](browser-sidecars.md#register-sidecar). |
-| Voice and system notifications | Voice features and system notifications are unavailable; in-app notifications and history still work. | Microphone, clipboard, notifications and install prompt depend on browser/OS support, secure context and user permissions. |
-| Native desktop windows and offline work | No local backend, desktop windows or offline workspace; projects, credentials and agent execution stay on the host. | Not supplied by installing the PWA. Static UI assets may be cached, but documents and API responses are not an offline workspace. |
+| Voice and system notifications | Voice features and system notifications are unavailable; in-app notifications and history still work. | Microphone, clipboard and notifications depend on browser/OS support, secure context and user permissions. |
+| Native desktop windows and offline work | No local backend, desktop windows or offline workspace; projects, credentials and agent execution stay on the host. | A home-screen shortcut opens the same site in the browser. Workspaces and agent execution require a connection to the host. |
 
 Keep the backend reachable. Check whether an action completed before retrying it. A standalone backend keeps running when you close the browser. Quitting the host desktop app and its backend takes Remote Control offline until the next launch.
 

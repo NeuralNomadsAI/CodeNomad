@@ -32,16 +32,16 @@ Yeni bir cihaz eklemek için [eşleştirilmiş bir cihazdan erişim isteyin](rem
 ## CodeNomad’ı ana ekrana ekleyin {#install-pwa}
 
 1. Mobil tarayıcıda çalışan CodeNomad adresini güvenilir HTTPS üzerinden açın.
-2. Varsa tarayıcının ana ekrana ekleme veya siteyi yükleme seçeneğini kullanın. iPhone veya iPad’de Safari’nin paylaşım menüsünden **Ana Ekrana Ekle**’yi seçin.
+2. Tarayıcınız bu seçeneği sunuyorsa ana ekrana bir kısayol ekleyin. iPhone veya iPad’de Safari’de **Paylaş → Ana Ekrana Ekle** seçeneğini kullanın.
 3. Kısayolu açın ve ayrı depolama kullanıyorsa orada eşleştirin.
 
-Kısayol siteyi bu cihazda açar ve bağlı sunucuyu kullanır. Erişimi kaldırmak için [ana makinede cihazı iptal edin](remote-control.md#paired-devices).
+Kısayol siteyi tarayıcıda açar ve bağlı sunucuyu kullanmaya devam eder. Cihazın erişimini kaldırmak için [ana makinede iptal edin](remote-control.md#paired-devices).
 
 ### Güvenli içerik ve sertifikalar {#secure-context}
 
 Uzak erişimde tam adresle eşleşen güvenilir HTTPS kullanın. Mikrofon güvenli bağlam gerektirir. [Oluşturulan yerel CA](remote-access.md#generated-certificates) ile CA sertifikasını istemcinin güven deposuna ekleyin.
 
-Kurulumu düzeltmek için kimlik doğrulamayı veya TLS doğrulamayı kapatmayın.
+Kimlik doğrulamayı ve TLS doğrulamasını etkin tutun.
 
 ## Dokunmatik yerleşimlerle çalışın {#touch-layout}
 
@@ -57,8 +57,8 @@ Gezinmeyi ve araçları açmak için **Sol panel** ve **Sağ panel** kontrolleri
 | Eşleştirme ve güncellemeler | **Sunucu adresi veya bağlantısı** yanında yerleşik QR tarayıcı; **Ayarlar → Bilgi → Güncellemeler → Yükle ve yeniden başlat** üzerinden imzalı APK güncellemeleri. | Sistem kamerası/bağlantı ile eşleştirme; arayüz güncellemeleri bağlı ana bilgisayardan sunulur. |
 | Tarayıcı önizlemesi | Gömülü Android WebView önizlemesi (masaüstü tarayıcı otomasyonu veya viewport ön ayarları yoktur). | Tarayıcı iframe geri dönüşü (yalnızca boyutlar; yerel konuk tarayıcı yetenekleri yoktur). |
 | SideCar içeriği ve WebSockets | Yalnızca ana bilgisayarın geri döngüsünde. | Ana bilgisayarın geri döngüsünde veya [ana bilgisayarda izin verildiyse](browser-sidecars.md#register-sidecar) doğrudan HTTPS üzerinden. |
-| Ses ve sistem bildirimleri | Ses özellikleri ve sistem bildirimleri kullanılamıyor; uygulama içi bildirimler ve geçmiş çalışmaya devam eder. | Mikrofon, pano, bildirimler ve yükleme istemi tarayıcı/işletim sistemi desteğine, güvenli bağlama ve kullanıcı izinlerine bağlıdır. |
-| Yerel masaüstü pencereleri ve çevrimdışı çalışma | Yerel arka uç, masaüstü pencereleri veya çevrimdışı çalışma alanı yoktur; projeler, kimlik bilgileri ve ajan yürütmesi ana bilgisayarda kalır. | PWA kurulduğunda sağlanmaz. Statik arayüz varlıkları önbelleğe alınabilir ancak belgeler ve API yanıtları çevrimdışı bir çalışma alanı değildir. |
+| Ses ve sistem bildirimleri | Ses özellikleri ve sistem bildirimleri kullanılamıyor; uygulama içi bildirimler ve geçmiş çalışmaya devam eder. | Mikrofon, pano ve bildirimler tarayıcı ve işletim sistemi desteğine, güvenli bağlama ve kullanıcı izinlerine bağlıdır. |
+| Yerel masaüstü pencereleri ve çevrimdışı çalışma | Yerel arka uç, masaüstü pencereleri veya çevrimdışı çalışma alanı yoktur; projeler, kimlik bilgileri ve ajan yürütmesi ana bilgisayarda kalır. | Ana ekran kısayolu aynı siteyi tarayıcıda açar. Çalışma alanları ve ajanların çalışması için ana makineyle bağlantı gerekir. |
 
 Sunucuyu erişilebilir tutun ve bir işlemi yinelemeden önce sonucunu kontrol edin. Tarayıcı kapanınca bağımsız sunucu çalışır. Ana makinedeki masaüstü uygulaması ve sunucusu kapandığında Uzaktan Denetim bir sonraki açılışa kadar çevrimdışı kalır.
 

@@ -32,16 +32,16 @@ Für ein weiteres Gerät kannst du [von einem gekoppelten Gerät aus Zugriff anf
 ## CodeNomad zum Startbildschirm hinzufügen {#install-pwa}
 
 1. Öffnen Sie die CodeNomad-URL über vertrauenswürdiges HTTPS im mobilen Browser.
-2. Verwenden Sie, sofern angeboten, die Browserfunktion zum Hinzufügen zum Startbildschirm oder Installieren der Website. In Safari auf iPhone oder iPad öffnen Sie das Teilen-Menü und wählen **Zum Home-Bildschirm**.
+2. Fügen Sie eine Verknüpfung zum Startbildschirm hinzu, wenn der Browser diese Aktion anbietet. Wählen Sie in Safari auf iPhone oder iPad **Teilen → Zum Home-Bildschirm**.
 3. Öffnen Sie die Verknüpfung und koppeln Sie das Gerät, wenn sie einen eigenen Speicher nutzt.
 
-Die Verknüpfung öffnet die Website auf diesem Gerät und nutzt den verbundenen Server. Um den Zugriff zu entziehen, [widerrufen Sie das Gerät auf dem Host](remote-control.md#paired-devices).
+Die Verknüpfung öffnet die Website im Browser und nutzt weiterhin das verbundene Backend. [Widerrufen Sie das Gerät auf dem Host](remote-control.md#paired-devices), um ihm den Zugriff zu entziehen.
 
 ### Sicherer Kontext und Zertifikate {#secure-context}
 
 Verwenden Sie für den Fernzugriff vertrauenswürdiges HTTPS für die exakte Adresse. Das Mikrofon braucht einen sicheren Kontext. Importieren Sie bei einer [erzeugten lokalen CA](remote-access.md#generated-certificates) deren Zertifikat in den Truststore.
 
-Deaktivieren Sie zur Installationsreparatur weder Authentifizierung noch TLS-Prüfung.
+Lassen Sie Authentifizierung und TLS-Prüfung aktiviert.
 
 ## Touch-Layouts nutzen {#touch-layout}
 
@@ -57,8 +57,8 @@ Das Eingabefeld behält Agent, Modell und Denken in der Fußzeile. Seine Größe
 | Kopplung und Updates | Integrierter QR-Scanner neben **Serveradresse oder -link**; signierte APK-Updates über **Einstellungen → Info → Updates → Installieren und neu starten**. | Kopplung über Systemkamera/Link; UI-Updates kommen direkt vom verbundenen Host. |
 | Browser-Vorschau | Eingebettete Android-WebView-Vorschau (ohne Desktop-Browserautomatisierung oder Viewport-Vorlagen). | Iframe-Fallback des Browsers (nur Abmessungen; keine nativen Gastbrowserfähigkeiten). |
 | SideCar-Inhalte und WebSockets | Nur über Loopback auf dem Host. | Über Loopback auf dem Host oder über direktes HTTPS mit [Freigabe auf dem Host](browser-sidecars.md#register-sidecar). |
-| Sprache und Systembenachrichtigungen | Sprachfunktionen und Systembenachrichtigungen sind nicht verfügbar; In-App-Benachrichtigungen und Verlauf funktionieren weiterhin. | Mikrofon, Zwischenablage, Benachrichtigungen und Installationsaufforderung hängen von Browser-/OS-Unterstützung, sicherem Kontext und Benutzerrechten ab. |
-| Native Desktop-Fenster und Offline-Arbeit | Kein lokales Backend, keine Desktop-Fenster und kein Offline-Arbeitsbereich; Projekte, Zugangsdaten und Agentenausführung bleiben auf dem Host. | Werden nicht durch PWA-Installation bereitgestellt. Statische Oberflächendateien können im Cache liegen, Dokumente und API-Antworten sind aber kein Offline-Arbeitsbereich. |
+| Sprache und Systembenachrichtigungen | Sprachfunktionen und Systembenachrichtigungen sind nicht verfügbar; In-App-Benachrichtigungen und Verlauf funktionieren weiterhin. | Mikrofon, Zwischenablage und Benachrichtigungen hängen von der Unterstützung durch Browser und Betriebssystem, einem sicheren Kontext und den Benutzerrechten ab. |
+| Native Desktop-Fenster und Offline-Arbeit | Kein lokales Backend, keine Desktop-Fenster und kein Offline-Arbeitsbereich; Projekte, Zugangsdaten und Agentenausführung bleiben auf dem Host. | Eine Verknüpfung auf dem Startbildschirm öffnet dieselbe Website im Browser. Arbeitsbereiche und Agentenausführung benötigen eine Verbindung zum Host. |
 
 Halten Sie den Server erreichbar und prüfen Sie vor einem erneuten Versuch, ob die Aktion abgeschlossen wurde. Ein eigenständiger Server läuft nach Schließen des Browsers weiter. Beenden der Desktop-App samt Server unterbricht die Fernsteuerung bis zum nächsten Start.
 

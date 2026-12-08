@@ -18,7 +18,7 @@ Escuchar en una dirección no crea reglas de cortafuegos, reenvío de puertos, D
 
 1. En el anfitrión, abre **Configuración → Acceso remoto** y expande **Acceso directo (red local, avanzado)**.
 2. Activa **Permitir conexiones desde otras IP** en **Modo de escucha**, elige **Confirmar**, cierra todas las ventanas de ese perfil y vuelve a abrir CodeNomad.
-3. En **Direcciones accesibles**, busca la dirección HTTPS que usará el otro dispositivo. Antes de crear el enlace de emparejamiento, [configura TLS de confianza](#tls) para esa dirección exacta. Para un certificado generado, añade la IP anunciada a `CLI_TLS_SANS` en el host y reinicia; el cliente debe confiar en la CA del certificado.
+3. Usa una IP de **Direcciones accesibles** o [configura un alias DNS](#upgrading). Antes de crear un enlace de emparejamiento, [configura TLS de confianza](#tls) para la IP o el nombre de host que abrirá el otro dispositivo.
 4. En **Control remoto** → **Emparejamiento HTTPS directo**, selecciona esa dirección en **Dirección HTTPS** y elige **Crear enlace de emparejamiento HTTPS**. En **Conectar otro dispositivo**, escanea el QR de vinculación o abre el enlace de un solo uso en el otro dispositivo. El túnel puede permanecer detenido.
 5. Para volver a conectar desde el mismo navegador vinculado, abre su dirección HTTPS. En **Direcciones accesibles**, **Mostrar QR** muestra la dirección sin código de vinculación.
 
@@ -35,7 +35,7 @@ La sección se abre automáticamente cuando el servidor escucha fuera de `localh
 | Independiente, ambos listeners | `127.0.0.1` independientemente de `--host` | `--host` |
 | Backend nativo de escritorio | Su listener HTTP permanece en `127.0.0.1`, incluido su listener interno del anfitrión | `--host` cuando HTTPS está activado |
 
-El listener HTTPS acepta el bucle local, IPv4 privadas, IPv6 locales únicas y enlaces comodín. Para `--host`, indica una IP o `localhost`. `0.0.0.0` escucha en todas las interfaces IPv4; `::` escucha en IPv6 y también en IPv4 si el sistema admite doble pila. Usa la dirección accesible indicada.
+Una dirección de enlace HTTPS explícita debe ser de bucle local, IPv4 privada o IPv6 local única. El servidor rechaza las direcciones públicas explícitas. `0.0.0.0` escucha en todas las interfaces IPv4; `::` escucha en todas las interfaces IPv6 y acepta IPv4 solo si se puede configurar la doble pila. Usa una dirección accesible en el navegador. `--host` no admite identificadores de zona IPv6.
 
 Para un servidor HTTPS independiente, configura el [inicio de sesión local](security.md#bootstrap) para crear enlaces en el anfitrión. Si usas un certificado generado, sustituye `192.0.2.10` por la dirección anunciada que usará el cliente:
 
@@ -77,9 +77,9 @@ Las API de registro `/api/sidecars` están disponibles para los clientes locales
 
 ### Proporcionar tu propio certificado {#custom-certificates}
 
-1. Usa un certificado cuyos SAN incluyan la IP anunciada. Para una IP privada, usa la [CA local generada](#generated-certificates) u otra CA de confianza para el navegador; las CA públicas no pueden emitir certificados para IP privadas.
-2. Proporciona tanto `--tls-key <path>` como `--tls-cert <path>` como archivos PEM. Añade `--tls-ca <path>` si tu despliegue necesita una cadena/conjunto de CA.
-3. Reinicia CodeNomad y abre el enlace de emparejamiento directo con esa IP en un navegador que confíe en el certificado.
+1. Usa un certificado cuyos nombres alternativos del sujeto (SAN) cubran la dirección que abre el navegador: la IP anunciada o el nombre de host de un [alias HTTPS configurado](#upgrading). Para una IP de una LAN privada, usa la [CA local generada](#generated-certificates) u otra en la que confíe el navegador.
+2. Proporciona `--tls-key <path>` y `--tls-cert <path>` como archivos PEM. Añade `--tls-ca <path>` si necesitas una cadena de certificados. Si un proxy inverso termina el TLS del navegador, coloca en el proxy el certificado que verá el navegador y configura por separado el certificado del servidor para la conexión HTTPS del proxy.
+3. Reinicia CodeNomad, selecciona la **Dirección HTTPS** correspondiente para emparejar y abre el enlace en un navegador que confíe en el certificado de esa dirección.
 
 Los archivos de certificados personalizados se leen al iniciar y CodeNomad nunca los reescribe. Tú te encargas de renovarlos y del reinicio necesario para cargar los archivos renovados. `--tlsSANs` configura certificados generados; no puede añadir nombres a un certificado proporcionado. Protege las claves privadas y confía solo en certificados cuya identidad de anfitrión hayas verificado.
 
@@ -94,11 +94,11 @@ Con HTTPS activado y sin un par clave/certificado proporcionado, CodeNomad crea 
 | `tls/server-cert.pem` | Certificado del servidor. |
 | `tls/server-key.pem` | Clave privada del servidor; nunca la distribuyas. |
 
-1. Añade cada nombre DNS o IP usado por clientes a la lista separada por comas `CLI_TLS_SANS` en el entorno que inicia CodeNomad, o pasa `--tlsSANs "host.example.test,192.0.2.10"` al servidor independiente. Escuchar en todas las interfaces no añade al certificado las direcciones LAN anunciadas.
+1. Antes de iniciar CodeNomad, añade a `CLI_TLS_SANS` los nombres DNS o IP usados para llegar al servidor por TLS, separados por comas. Para un servidor autónomo, también puedes pasar `--tlsSANs "host.example.test,192.0.2.10"`. Con un listener comodín, incluye explícitamente la IP de LAN anunciada si la usarán los clientes.
 2. Reinicia el backend para generar/volver a comprobar el certificado.
 3. Verifica el anfitrión/la CA por un canal de confianza y luego importa **solo el certificado de la CA** al almacén de confianza de cada cliente/navegador previsto. También puedes usar un certificado de confianza pública.
 
-En una red privada, confía en la CA generada en el navegador y usa la IP indicada para emparejar. Las aplicaciones nativas usan raíces WebPKI integradas e ignoran las CA del dispositivo. Empareja las aplicaciones nativas por el [túnel de control remoto](remote-control.md#start-and-pair).
+Para emparejar un navegador con la CA generada, usa la IP anunciada o el alias HTTPS configurado y asegúrate de que el navegador confíe en el certificado de esa dirección. Las aplicaciones nativas usan raíces WebPKI integradas e ignoran las CA del dispositivo. Si el host usa la CA local, empareja las aplicaciones nativas por el [túnel de Control remoto](remote-control.md#start-and-pair).
 
 El certificado generado dura 30 días. Se renueva al arrancar en los tres días anteriores al vencimiento, si faltan SAN, si falla la comprobación o si no está la clave. La CA dura 365 días. Se sustituye al arrancar si caduca, no pasa las comprobaciones o falta su clave; se emite otro certificado de servidor. Los navegadores deben confiar en la nueva CA. Programa un reinicio antes de que caduque.
 

@@ -18,7 +18,7 @@ Eine Bindung erzeugt keine Firewallregeln, Portweiterleitung, DNS oder VPN. Ver�
 
 1. Öffnen Sie auf dem Host **Einstellungen → Remote-Zugriff** und klappen Sie **Direktzugriff (lokales Netzwerk, erweitert)** auf.
 2. Aktivieren Sie **Verbindungen von anderen IPs zulassen** unter **Abhörmodus (Listening mode)**, wählen Sie **Bestätigen**, schließen Sie alle Fenster dieses Profils und starten Sie CodeNomad erneut.
-3. Prüfen Sie unter **Erreichbare Adressen**, welche HTTPS-Adresse das andere Gerät verwendet. [Richten Sie TLS-Vertrauen ein](#tls), bevor Sie einen Kopplungslink für genau diese Adresse erstellen. Fügen Sie bei einem generierten Zertifikat die angezeigte IP auf dem Host in `CLI_TLS_SANS` ein und starten Sie neu. Der Client muss der Zertifizierungsstelle vertrauen.
+3. Verwenden Sie eine IP-Adresse aus **Erreichbare Adressen** oder [richten Sie einen DNS-Alias ein](#upgrading). [Konfigurieren Sie vor dem Erstellen eines Kopplungslinks vertrauenswürdiges TLS](#tls) für die IP-Adresse oder den Hostnamen, die das andere Gerät verwendet.
 4. Wählen Sie unter **Fernsteuerung** → **Direkte HTTPS-Kopplung** diese Adresse in **HTTPS-Adresse** und dann **HTTPS-Kopplungslink erstellen**. Scannen Sie unter **Weiteres Gerät verbinden** den Kopplungs-QR-Code oder öffnen Sie den Einmal-Link auf dem anderen Gerät. Der Tunnel kann gestoppt bleiben.
 5. Öffnen Sie zum Wiederverbinden die HTTPS-Adresse im selben gekoppelten Browser. Unter **Erreichbare Adressen** zeigt **QR anzeigen** die Adresse ohne Kopplungscode zum Scannen an.
 
@@ -35,7 +35,7 @@ Der Bereich öffnet sich automatisch, sobald der Server außerhalb von `localhos
 | Eigenständig, beide Listener | `127.0.0.1` unabhängig von `--host` | `--host` |
 | Natives Desktop-Backend | Sein HTTP-Listener bleibt auf `127.0.0.1`, einschließlich des hostinternen Listeners | `--host`, wenn HTTPS aktiviert ist |
 
-Der HTTPS-Listener akzeptiert Loopback, private IPv4-Adressen, eindeutige lokale IPv6-Adressen und Wildcard-Bindungen. Geben Sie für `--host` eine IP-Adresse oder `localhost` an. `0.0.0.0` bindet alle IPv4-Schnittstellen. `::` bindet IPv6 und, falls das System Dual Stack erlaubt, auch IPv4. Verwenden Sie die angezeigte erreichbare Adresse.
+Eine explizite HTTPS-Bindeadresse muss eine Loopback-Adresse, eine private IPv4-Adresse oder eine Unique-Local-IPv6-Adresse sein. Der Server lehnt explizite öffentliche Adressen ab. `0.0.0.0` lauscht auf allen IPv4-Schnittstellen; `::` lauscht auf allen IPv6-Schnittstellen und akzeptiert IPv4 nur, wenn die Dual-Stack-Einrichtung gelingt. Verwenden Sie im Browser eine erreichbare Adresse. IPv6-Zonenkennungen werden in `--host` nicht unterstützt.
 
 Richten Sie für einen eigenständigen HTTPS-Server die [lokale Anmeldung](security.md#bootstrap) ein, um Kopplungslinks auf dem Host zu erstellen. Ersetzen Sie bei einem generierten Zertifikat `192.0.2.10` durch die angezeigte Adresse, die der Client verwendet:
 
@@ -77,9 +77,9 @@ Die Registrierungs-APIs `/api/sidecars` stehen lokalen Clients und gekoppelten G
 
 ### Eigenes Zertifikat bereitstellen {#custom-certificates}
 
-1. Verwenden Sie ein Zertifikat, dessen SANs die angezeigte IP enthalten. Verwenden Sie für private LAN-IPs die [erzeugte lokale CA](#generated-certificates) oder eine andere vom Browser akzeptierte CA; öffentliche CAs stellen keine Zertifikate für private IPs aus.
-2. Geben Sie sowohl `--tls-key <path>` als auch `--tls-cert <path>` als PEM-Dateien an. Ergänzen Sie `--tls-ca <path>`, falls Ihre Bereitstellung eine CA-Kette/ein Bundle benötigt.
-3. Starten Sie CodeNomad neu und öffnen Sie den direkten Kopplungslink mit dieser IP in einem Browser, der dem Zertifikat vertraut.
+1. Verwenden Sie ein Zertifikat, dessen Subject Alternative Names (SANs) die im Browser geöffnete Adresse abdecken: die angezeigte IP oder den Hostnamen eines [konfigurierten HTTPS-Alias](#upgrading). Verwenden Sie für eine private LAN-IP die [generierte lokale CA](#generated-certificates) oder eine andere CA, der der Browser vertraut.
+2. Geben Sie sowohl `--tls-key <path>` als auch `--tls-cert <path>` als PEM-Dateien an. Ergänzen Sie bei Bedarf `--tls-ca <path>` für die Zertifikatskette. Terminiert ein Reverse-Proxy die TLS-Verbindung des Browsers, hinterlegen Sie das Browser-Zertifikat am Proxy und konfigurieren Sie das Backend-Zertifikat für die HTTPS-Verbindung des Proxys separat.
+3. Starten Sie CodeNomad neu, wählen Sie die passende **HTTPS-Adresse** für die Kopplung und öffnen Sie den Link in einem Browser, der dem Zertifikat für diese Adresse vertraut.
 
 Eigene Zertifikatsdateien werden beim Start gelesen und niemals von CodeNomad umgeschrieben. Erneuerung und erforderlicher Neustart zum Laden erneuerter Dateien liegen bei Ihnen. `--tlsSANs` konfiguriert erzeugte Zertifikate; es kann einem bereitgestellten Zertifikat keine Namen hinzufügen. Schützen Sie private Schlüssel und vertrauen Sie nur Zertifikaten mit überprüfter Hostidentität.
 
@@ -94,11 +94,11 @@ Bei aktiviertem HTTPS ohne bereitgestelltes Schlüssel-/Zertifikatspaar erstellt
 | `tls/server-cert.pem` | Serverzertifikat. |
 | `tls/server-key.pem` | Privater Serverschlüssel; niemals verteilen. |
 
-1. Tragen Sie alle von Clients verwendeten DNS-Namen oder IP-Adressen als kommagetrennte Liste in `CLI_TLS_SANS` in der Startumgebung von CodeNomad ein oder übergeben Sie `--tlsSANs "host.example.test,192.0.2.10"` an einen eigenständigen Server. Ein Platzhalter-Listener nimmt die angezeigten LAN-Adressen nicht in das Zertifikat auf.
+1. Tragen Sie die DNS-Namen oder IP-Adressen für den TLS-Zugriff auf das Backend vor dem Start von CodeNomad kommagetrennt in `CLI_TLS_SANS` ein, oder übergeben Sie einem eigenständigen Server `--tlsSANs "host.example.test,192.0.2.10"`. Geben Sie bei einer Wildcard-Bindung die angezeigte LAN-IP ausdrücklich an, wenn Clients sie verwenden.
 2. Starten Sie das Backend neu, um das Zertifikat zu erzeugen/erneut zu prüfen.
 3. Prüfen Sie Host/CA über einen vertrauenswürdigen Kanal und importieren Sie dann **nur das CA-Zertifikat** in den Vertrauensspeicher jedes vorgesehenen Clients/Browsers. Alternativ verwenden Sie ein öffentlich vertrauenswürdiges Zertifikat.
 
-Vertrauen Sie zur Kopplung im privaten LAN der erzeugten CA im Browser und verwenden Sie die angezeigte IP. Native Apps nutzen integrierte WebPKI-Wurzeln und ignorieren Geräte-CAs. Koppeln Sie native Apps über den [Fernsteuerungstunnel](remote-control.md#start-and-pair).
+Verwenden Sie für die Browserkopplung mit der generierten CA die angezeigte IP oder den konfigurierten HTTPS-Alias und stellen Sie sicher, dass der Browser dem Zertifikat für diese Adresse vertraut. Native Apps nutzen integrierte WebPKI-Wurzeln und ignorieren Geräte-CAs. Verwendet der Host die lokale CA, koppeln Sie native Apps über den [Fernsteuerungstunnel](remote-control.md#start-and-pair).
 
 Das generierte Serverzertifikat gilt 30 Tage. Der Server erneuert es beim Start innerhalb von drei Tagen vor Ablauf, bei fehlenden SANs, fehlgeschlagenen Prüfungen oder fehlender Schlüsseldatei. Die CA gilt 365 Tage und wird beim Start bei Ablauf, fehlgeschlagenen Prüfungen oder fehlender Schlüsseldatei ersetzt. Dabei wird auch das Serverzertifikat neu ausgestellt. Browser müssen der neuen CA vertrauen. Planen Sie vor Ablauf einen Neustart.
 

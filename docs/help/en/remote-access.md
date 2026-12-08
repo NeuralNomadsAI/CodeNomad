@@ -18,7 +18,7 @@ Binding does not create firewall rules, port forwarding, DNS or a VPN. Read [Sec
 
 1. On the host, open **Settings → Remote Access** and expand **Direct access (local network, advanced)**.
 2. Turn on **Allow connections from other IPs** under **Listening mode**, choose **Confirm**, then quit all windows of that profile and reopen CodeNomad.
-3. Check **Reachable addresses** for the HTTPS address the other device will use. Before creating a pairing link, [configure trusted TLS](#tls) for that exact address. For a generated certificate, include the advertised IP in `CLI_TLS_SANS` on the host and restart; the client must trust the certificate's CA.
+3. Use an IP address from **Reachable addresses** or [configure a DNS alias](#upgrading). Before creating a pairing link, [configure trusted TLS](#tls) for the IP address or hostname the other device will open.
 4. In **Remote Control → Direct HTTPS pairing**, select that address in **HTTPS address**, then choose **Create HTTPS pairing link**. Under **Connect another device**, scan the pairing QR or open the one-use link on the other device. The tunnel can stay stopped.
 5. To reconnect from the same paired browser, open its HTTPS address. Under **Reachable addresses**, **Show QR** displays the address for scanning; it carries no pairing code.
 
@@ -35,7 +35,7 @@ The disclosure opens automatically while the server listens beyond localhost. To
 | Standalone, both listeners | `127.0.0.1` regardless of `--host` | `--host` |
 | Native desktop backend | Its HTTP listener stays on `127.0.0.1`, including its host-internal listener | `--host` when HTTPS is enabled |
 
-`0.0.0.0` means all IPv4 interfaces; `::` is the dual-stack wildcard listener. Use a reachable address in a browser. IPv6 zone identifiers are not supported in `--host`.
+An explicit HTTPS bind address must be loopback, private IPv4, or unique-local IPv6. The server rejects explicit public addresses. `0.0.0.0` listens on all IPv4 interfaces; `::` listens on all IPv6 interfaces and accepts IPv4 only if dual-stack setup succeeds. Use a reachable address in a browser. IPv6 zone identifiers are not supported in `--host`.
 
 For a standalone HTTPS deployment, set up [local sign-in](security.md#bootstrap) so you can create pairing links on the host. For a generated certificate, replace `192.0.2.10` with the advertised address the client will use:
 
@@ -77,9 +77,9 @@ The `/api/sidecars` registration APIs are available to local clients and paired 
 
 ### Supply your own certificate {#custom-certificates}
 
-1. Use a certificate whose Subject Alternative Names (SANs) include the advertised IP address. For a private LAN IP, use the [generated local CA](#generated-certificates) or another CA that your browser trusts; publicly trusted CAs cannot issue certificates for private IPs.
-2. Supply both `--tls-key <path>` and `--tls-cert <path>` as PEM files. Add `--tls-ca <path>` if your deployment needs a CA chain/bundle.
-3. Restart CodeNomad, then open the direct pairing link using that IP in a browser that trusts the certificate.
+1. Use a certificate whose Subject Alternative Names (SANs) cover the address the browser opens: the advertised IP or the hostname of a [configured HTTPS alias](#upgrading). For a private LAN IP, use the [generated local CA](#generated-certificates) or another CA that your browser trusts.
+2. Supply both `--tls-key <path>` and `--tls-cert <path>` as PEM files. Add `--tls-ca <path>` if your deployment needs a CA chain. If a reverse proxy terminates browser TLS, put the browser-facing certificate on the proxy and configure the backend certificate for the proxy’s HTTPS connection separately.
+3. Restart CodeNomad, choose the matching **HTTPS address** for pairing, then open the link in a browser that trusts the certificate for that address.
 
 Custom certificate files are read at startup and are never rewritten by CodeNomad. You own renewal and the restart needed to load renewed files. `--tlsSANs` configures generated certificates; it cannot add names to a supplied certificate. Protect private keys and trust only certificates whose host identity you have verified.
 
@@ -94,11 +94,11 @@ With HTTPS enabled and no supplied key/certificate pair, CodeNomad creates a loc
 | `tls/server-cert.pem` | Server certificate. |
 | `tls/server-key.pem` | Server private key; never distribute. |
 
-1. Add every client-facing DNS name or IP to the comma-separated `CLI_TLS_SANS` variable in the environment that launches CodeNomad, or pass `--tlsSANs "host.example.test,192.0.2.10"` to a standalone server. A wildcard listener does not add the advertised LAN addresses to the certificate.
+1. Add the DNS names or IP addresses used to reach the backend over TLS to `CLI_TLS_SANS` before launching CodeNomad, separated by commas, or pass `--tlsSANs "host.example.test,192.0.2.10"` to a standalone server. With a wildcard listener, explicitly include the advertised LAN IP if clients will use it.
 2. Restart the backend to generate/recheck the certificate.
 3. Verify the host/CA through a trusted channel, then import **only the CA certificate** into each intended client/browser trust store. Alternatively, supply a publicly trusted certificate.
 
-For browser pairing on a private LAN, trust the generated CA and use the advertised IP address. Native apps use bundled WebPKI roots and ignore device CAs. Pair native apps through the [Remote Control tunnel](remote-control.md#start-and-pair).
+For browser pairing with the generated CA, use the advertised IP or configured HTTPS alias and make sure the browser trusts the certificate for it. Native apps use bundled WebPKI roots and ignore device CAs. For a host using the local CA, pair native apps through the [Remote Control tunnel](remote-control.md#start-and-pair).
 
 The generated server certificate lasts 30 days. Startup renews it within three days of expiry, when required SANs are missing, when the certificate fails its checks, or when its private-key file is missing. The generated CA lasts 365 days and is replaced when expired, when its certificate fails its checks, or when its private-key file is missing; replacing it also reissues the server certificate. Browsers must trust the replacement CA. Schedule a restart before expiry on long-running deployments.
 

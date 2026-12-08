@@ -18,7 +18,7 @@ L’adresse d’écoute ne crée pas de règles de pare-feu, transfert de ports,
 
 1. Sur l’hôte, ouvrez **Paramètres → Accès distant** et développez **Accès direct (réseau local, avancé)**.
 2. Activez **Autoriser les connexions depuis d'autres IP** sous **Mode d'écoute**, choisissez **Confirmer**, puis fermez toutes les fenêtres de ce profil et relancez CodeNomad.
-3. Dans **Adresses accessibles**, repérez l’adresse HTTPS qu’utilisera l’autre appareil. Avant de créer un lien d’appairage, [configurez la confiance TLS](#tls) pour cette adresse exacte. Pour un certificat généré, ajoutez l’IP annoncée à `CLI_TLS_SANS` sur l’hôte et redémarrez ; le client doit faire confiance à l’autorité du certificat.
+3. Utilisez une adresse IP dans **Adresses accessibles** ou [configurez un alias DNS](#upgrading). Avant de créer un lien d’appairage, [configurez la confiance TLS](#tls) pour l’adresse IP ou le nom d’hôte qu’ouvrira l’autre appareil.
 4. Dans **Contrôle à distance** → **Appairage HTTPS direct**, sélectionnez cette adresse dans **Adresse HTTPS**, puis choisissez **Créer un lien d’appairage HTTPS**. Sous **Connecter un autre appareil**, scannez le QR d’appairage ou ouvrez le lien à usage unique sur l’autre appareil. Le tunnel peut rester arrêté.
 5. Pour vous reconnecter depuis le même navigateur appairé, ouvrez son adresse HTTPS. Sous **Adresses accessibles**, **Afficher le QR** affiche l’adresse à scanner, sans code d’appairage.
 
@@ -35,7 +35,7 @@ Le panneau s’ouvre automatiquement lorsque le serveur écoute au-delà de `loc
 | Autonome, les deux écoutes | `127.0.0.1` quel que soit `--host` | `--host` |
 | Backend de bureau natif | Son écoute HTTP reste sur `127.0.0.1`, y compris son écoute interne à l’hôte | `--host` quand HTTPS est activé |
 
-L’écoute HTTPS accepte les adresses de bouclage, IPv4 privées, IPv6 locales uniques et génériques. Pour `--host`, indiquez une adresse IP ou `localhost`. `0.0.0.0` écoute sur toutes les interfaces IPv4 ; `::` écoute en IPv6 et aussi en IPv4 si le système autorise la double pile. Utilisez l’adresse joignable affichée.
+Une adresse d’écoute HTTPS explicite doit être une adresse de bouclage, une IPv4 privée ou une IPv6 locale unique. Le serveur refuse les adresses publiques explicites. `0.0.0.0` écoute sur toutes les interfaces IPv4 ; `::` écoute sur toutes les interfaces IPv6 et accepte IPv4 seulement si la configuration double pile réussit. Utilisez une adresse accessible dans le navigateur. Les identifiants de zone IPv6 ne sont pas pris en charge dans `--host`.
 
 Pour un serveur HTTPS autonome, configurez la [connexion locale](security.md#bootstrap) pour créer des liens d’appairage sur l’hôte. Pour un certificat généré, remplacez `192.0.2.10` par l’adresse annoncée qu’utilisera le client :
 
@@ -77,9 +77,9 @@ Les API d’enregistrement `/api/sidecars` sont accessibles aux clients locaux e
 
 ### Fournir son propre certificat {#custom-certificates}
 
-1. Utilisez un certificat dont les SAN couvrent l’IP annoncée. Pour une IP de réseau privé, utilisez l’[autorité locale générée](#generated-certificates) ou une autre autorité de confiance du navigateur ; les autorités publiques ne peuvent pas émettre de certificat pour une IP privée.
-2. Fournissez à la fois `--tls-key <path>` et `--tls-cert <path>` comme fichiers PEM. Ajoutez `--tls-ca <path>` si votre déploiement nécessite une chaîne/un ensemble d’AC.
-3. Redémarrez CodeNomad, puis ouvrez le lien d’appairage direct avec cette IP dans un navigateur qui fait confiance au certificat.
+1. Utilisez un certificat dont les noms alternatifs du sujet (SAN) couvrent l’adresse ouverte par le navigateur : l’IP annoncée ou le nom d’hôte d’un [alias HTTPS configuré](#upgrading). Pour une IP de réseau local privé, utilisez l’[autorité locale générée](#generated-certificates) ou une autre autorité à laquelle le navigateur fait confiance.
+2. Fournissez `--tls-key <path>` et `--tls-cert <path>` sous forme de fichiers PEM. Ajoutez `--tls-ca <path>` si une chaîne de certification est nécessaire. Si un proxy inverse termine le TLS du navigateur, placez le certificat destiné au navigateur sur le proxy et configurez séparément le certificat du serveur pour la connexion HTTPS du proxy.
+3. Redémarrez CodeNomad, sélectionnez l’**Adresse HTTPS** correspondante pour l’appairage, puis ouvrez le lien dans un navigateur qui fait confiance au certificat de cette adresse.
 
 Les fichiers de certificat personnalisés sont lus au démarrage et jamais réécrits par CodeNomad. Vous gérez leur renouvellement et le redémarrage nécessaire au chargement des fichiers renouvelés. `--tlsSANs` configure les certificats générés ; il ne peut pas ajouter des noms à un certificat fourni. Protégez les clés privées et ne faites confiance qu’aux certificats dont vous avez vérifié l’identité d’hôte.
 
@@ -94,11 +94,11 @@ Avec HTTPS activé et sans paire clé/certificat fournie, CodeNomad crée une AC
 | `tls/server-cert.pem` | Certificat serveur. |
 | `tls/server-key.pem` | Clé privée serveur ; ne jamais distribuer. |
 
-1. Ajoutez chaque nom DNS ou IP utilisé par les clients à la variable `CLI_TLS_SANS` (liste séparée par des virgules) dans l’environnement qui lance CodeNomad, ou passez `--tlsSANs "host.example.test,192.0.2.10"` au serveur autonome. L’écoute sur toutes les interfaces n’ajoute pas les adresses LAN annoncées au certificat.
+1. Avant de lancer CodeNomad, ajoutez les noms DNS ou IP utilisés pour joindre le serveur en TLS dans `CLI_TLS_SANS`, séparés par des virgules. Pour un serveur autonome, vous pouvez aussi passer `--tlsSANs "host.example.test,192.0.2.10"`. En cas d’écoute générique, incluez explicitement l’IP annoncée du LAN si les clients l’utilisent.
 2. Redémarrez le backend pour générer/revérifier le certificat.
 3. Vérifiez l’hôte/l’AC par un canal de confiance, puis importez **uniquement le certificat d’AC** dans chaque magasin de confiance client/navigateur voulu. Sinon, utilisez un certificat reconnu publiquement.
 
-Sur un réseau local privé, faites confiance à l’autorité générée dans le navigateur et utilisez l’IP annoncée pour appairer. Les applications natives utilisent les racines WebPKI intégrées et ignorent les autorités de l’appareil. Appairez-les via le [tunnel de contrôle à distance](remote-control.md#start-and-pair).
+Pour appairer un navigateur avec l’autorité générée, utilisez l’IP annoncée ou l’alias HTTPS configuré et vérifiez que le navigateur fait confiance au certificat de cette adresse. Les applications natives utilisent les racines WebPKI intégrées et ignorent les autorités de l’appareil. Si l’hôte utilise l’autorité locale, appairez les applications natives par le [tunnel de contrôle à distance](remote-control.md#start-and-pair).
 
 Le certificat serveur généré dure 30 jours et est renouvelé au démarrage dans les trois jours avant expiration, si des SAN manquent, si les vérifications échouent ou si la clé manque. L’autorité dure 365 jours. Le serveur la remplace au démarrage si elle expire, si elle échoue aux vérifications ou si sa clé manque, et recrée alors le certificat serveur. Les navigateurs doivent faire confiance à la nouvelle autorité. Planifiez un redémarrage avant l’expiration.
 

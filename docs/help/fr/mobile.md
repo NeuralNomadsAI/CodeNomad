@@ -32,16 +32,16 @@ Pour ajouter un autre appareil, vous pouvez [demander l’accès depuis un appar
 ## Ajouter CodeNomad à l’écran d’accueil {#install-pwa}
 
 1. Ouvrez l’URL CodeNomad en HTTPS de confiance dans le navigateur mobile.
-2. Si le navigateur le propose, utilisez sa commande d’ajout à l’écran d’accueil ou d’installation du site. Dans Safari sur iPhone ou iPad, utilisez le menu de partage, puis **Sur l’écran d’accueil**.
+2. Ajoutez un raccourci à l’écran d’accueil si votre navigateur propose cette option. Dans Safari sur iPhone ou iPad, choisissez **Partager → Sur l’écran d’accueil**.
 3. Ouvrez le raccourci et appairez l’appareil si le raccourci utilise un stockage séparé.
 
-Le raccourci ouvre le site sur cet appareil et utilise le serveur connecté. Pour retirer l’accès de l’appareil, [révoquez-le sur l’hôte](remote-control.md#paired-devices).
+Le raccourci ouvre le site dans le navigateur et continue d’utiliser le serveur connecté. Pour retirer l’accès de l’appareil, [révoquez-le sur l’hôte](remote-control.md#paired-devices).
 
 ### Contexte sécurisé et certificats {#secure-context}
 
 Pour l’accès à distance, utilisez un HTTPS de confiance couvrant l’adresse exacte. Le microphone exige un contexte sécurisé. Avec une [autorité locale générée](remote-access.md#generated-certificates), importez son certificat dans le magasin de confiance du client.
 
-Ne désactivez pas l’authentification ou la vérification TLS pour réparer l’installation.
+Laissez l’authentification et la vérification TLS activées.
 
 ## Travailler avec les dispositions tactiles {#touch-layout}
 
@@ -57,8 +57,8 @@ La zone de saisie garde Agent, Modèle et Réflexion dans son pied. La taille du
 | Appairage et mises à jour | Scanner QR intégré à côté d’**Adresse ou lien du serveur** ; mises à jour APK signées via **Paramètres → Info → Mises à jour → Installer et redémarrer**. | Appairage via appareil photo/lien ; les mises à jour de l’interface sont servies par l’hôte connecté. |
 | Aperçu navigateur | Aperçu intégré Android WebView (sans outils d’automatisation navigateur de bureau ni préréglages de viewport). | Iframe de repli du navigateur (dimensions seules ; sans capacités natives de navigateur invité). |
 | Contenu SideCar et WebSockets | Boucle locale de l’hôte uniquement. | En boucle locale sur l’hôte, ou en HTTPS direct si [l’hôte l’autorise](browser-sidecars.md#register-sidecar). |
-| Voix et notifications système | Les fonctions vocales et les notifications système sont indisponibles ; les notifications intégrées et l’historique restent disponibles. | Microphone, presse-papiers, notifications et proposition d’installation dépendent du navigateur/système, du contexte sécurisé et des permissions utilisateur. |
-| Fenêtres de bureau et travail hors ligne | Aucun backend local, fenêtre de bureau ni espace de travail hors ligne ; les projets, identifiants et l’exécution des agents restent sur l’hôte. | Non fournis par l’installation de la PWA. Les ressources statiques peuvent être en cache, mais les documents et réponses API ne constituent pas un espace de travail hors ligne. |
+| Voix et notifications système | Les fonctions vocales et les notifications système sont indisponibles ; les notifications intégrées et l’historique restent disponibles. | Microphone, presse-papiers et notifications dépendent de la prise en charge par le navigateur et le système, du contexte sécurisé et des autorisations de l’utilisateur. |
+| Fenêtres de bureau et travail hors ligne | Aucun backend local, fenêtre de bureau ni espace de travail hors ligne ; les projets, identifiants et l’exécution des agents restent sur l’hôte. | Un raccourci sur l’écran d’accueil ouvre le même site dans le navigateur. Les espaces de travail et l’exécution des agents nécessitent une connexion à l’hôte. |
 
 Gardez le serveur accessible et vérifiez le résultat d’une action avant de la relancer. Fermer le navigateur laisse un serveur autonome actif. Quitter l’application de bureau et son serveur coupe le contrôle à distance jusqu’au redémarrage.
 
