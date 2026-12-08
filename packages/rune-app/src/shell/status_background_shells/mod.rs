@@ -129,6 +129,7 @@ impl BackgroundShellsPanel {
         let visible = self.visible;
         let expanded = self.expanded;
         if !self.same_scope(backend) {
+            // A newly bound project checks once for shells already running.
             *self = Self {
                 backend: Some(backend.clone()),
                 directory: backend.session_directory.clone(),
@@ -136,12 +137,14 @@ impl BackgroundShellsPanel {
                 visible,
                 expanded,
                 dirty: true,
+                watch_idle: true,
                 ..Self::default()
             };
         } else if self.backend.is_none() {
             self.backend = Some(backend.clone());
             self.directory = backend.session_directory.clone();
             self.dirty = true;
+            self.watch_idle = true;
         }
     }
 
@@ -155,6 +158,8 @@ impl BackgroundShellsPanel {
         if self.online != online {
             self.online = online;
             self.dirty = true;
+            // Reconnecting checks once for shells that kept running, panel shown or not.
+            self.watch_idle = online;
             if !online {
                 self.read = None;
                 self.loading = false;
@@ -187,9 +192,12 @@ impl BackgroundShellsPanel {
 
     /// Whether a background shell of this workspace still runs: work that keeps the computer awake.
     pub(crate) fn has_running(&self) -> bool {
-        self.workspace_items
-            .iter()
-            .any(|shell| shell.status == "running")
+        // Offline rows are a display cache: they cannot confirm a shell still runs.
+        self.online
+            && self
+                .workspace_items
+                .iter()
+                .any(|shell| shell.status == "running")
     }
 
     pub(crate) fn show(&mut self, visible: bool) {

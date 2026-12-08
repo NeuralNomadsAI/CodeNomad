@@ -129,6 +129,11 @@ impl OutputDialogState {
                 Ok(chunk) => {
                     self.error = false;
                     self.consecutive_errors = 0;
+                    // A finished shell's tail can exceed one page: keep reading while it advances.
+                    if !self.is_running() && chunk.cursor > self.cursor && chunk.cursor < chunk.size
+                    {
+                        self.dirty = true;
+                    }
                     self.cursor = chunk.cursor;
                     if !chunk.output.is_empty() {
                         let (next_out, local_trunc) =
