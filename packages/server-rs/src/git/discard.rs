@@ -212,16 +212,17 @@ pub async fn discard(
         struct NotifyGuard<'a> {
             app: &'a crate::App,
             w: &'a crate::Workspace,
+            registered: &'a Path,
             mutated: bool,
         }
         impl Drop for NotifyGuard<'_> {
             fn drop(&mut self) {
                 if self.mutated {
-                    notify(self.app, self.w);
+                    notify(self.app, self.w, self.registered);
                 }
             }
         }
-        let mut guard = NotifyGuard { app: &app, w: &w, mutated: false };
+        let mut guard = NotifyGuard { app: &app, w: &w, registered: tree.registered(), mutated: false };
         let verify_live = || {
             if !tree.contains_live(&w.path) || app.workspace(&id).is_err() {
                 return Err(conflict("Worktree changed"));

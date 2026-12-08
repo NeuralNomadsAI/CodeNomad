@@ -222,6 +222,9 @@ directories per backend. A replaced directory rebinds its inode identity; setup
 errors stay best effort and a later listing retries. Directory entries carry an
 opaque device/inode identity distinct from mtime.
 
+Git mutations invalidate every live occurrence with a cached projection of the
+same registered checkout, using that occurrence's browsed directory.
+
 - `/api/workspaces/:id/files/preview` accepts a relative `path` and the browsed
   `directory`, validates it through the manager's worktree ownership,
   and uses the bounded filesystem content reader (5 MiB, base64). It returns a

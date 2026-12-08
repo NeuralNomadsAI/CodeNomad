@@ -372,8 +372,8 @@ async fn repo_target(
 pub fn sha(s: &str) -> bool {
     matches!(s.len(), 40 | 64) && s.bytes().all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
 }
-fn notify(app: &crate::App, w: &Workspace) {
-    app.emit(json!({"type":"workspace.filesChanged","workspaceId":w.id,"changes":[{"directory":w.path,"path":"."}]}));
+fn notify(app: &crate::App, w: &Workspace, registered: &Path) {
+    worktrees::emit_git_changed(app, w.id, &w.path, registered);
 }
 #[derive(Deserialize)]
 pub struct Paths {
@@ -542,7 +542,7 @@ async fn paths(app: Shared, id: String, slug: String, items: Vec<String>, stage:
             |_| {},
         )
         .await?;
-        notify(&app, &w);
+        notify(&app, &w, tree.registered());
         Ok(Json(json!({"ok":true})))
     })
     .await
@@ -611,7 +611,7 @@ async fn commit_inner(
         } else {
             user_command::run(&w.path, &["commit", "-m", &message]).await?.mutation()?;
         }
-        notify(&app, &w);
+        notify(&app, &w, tree.registered());
         let mut ack = json!({"ok":true});
         if let Ok(head) = user_command::run(&w.path, &["rev-parse", "HEAD"]).await
             && head.code == 0
@@ -677,7 +677,7 @@ pub async fn init(
     match response.status().as_u16() {
         200..=299 => {
             worktrees::linked::invalidate_blocking(&app);
-            notify(&app, &w);
+            notify(&app, &w, &w.path);
             worktrees::linked::emit_worktrees_changed(&app, w.id);
             Ok(Json(json!({"ok":true})))
         }
@@ -1248,6 +1248,45 @@ mod tests {
         .unwrap()
         .0;
         assert_eq!(origin_page["head"], origin_rebased_oid);
+    }
+
+    #[tokio::test]
+    async fn staging_invalidates_the_browsed_directory_in_another_occurrence() {
+        let _serial = test_git_serial().await;
+        let dir = crate::shared::test_dir("git-stage-invalidation");
+        let repo = dir.join("repo");
+        let nested = repo.join("pkg");
+        std::fs::create_dir_all(&nested).unwrap();
+        raw_git(&repo, &["init", "-q"]);
+        std::fs::write(nested.join("item.txt"), "file\n").unwrap();
+        let (app, id, _guard) = build_git_fixture("stage-invalidation", &repo).await;
+        let nested = dunce::canonicalize(nested).unwrap();
+        let second_id = Uuid::new_v4();
+        {
+            let mut store = app.inner.lock().unwrap();
+            let mut second = store.workspaces[0].clone();
+            second.id = second_id;
+            second.path = nested.clone();
+            second.location = json!({"directory": nested});
+            store.workspaces.push(second);
+        }
+        status_read::status_with_limits(app.clone(), second_id.to_string(), "root".into(), false, TWO_MIB, 10)
+            .await
+            .unwrap();
+        let stream = app.events.subscribe();
+        let _ =
+            stage(State(app.clone()), Route((id, "root".into())), Json(Paths { paths: vec!["pkg/item.txt".into()] }))
+                .await
+                .unwrap();
+        let mut received = false;
+        while let crate::events::Next::Frame(frame) = app.events.pop(&stream) {
+            let event: Value = serde_json::from_str(&frame).unwrap();
+            if event["type"] == "workspace.filesChanged" && event["workspaceId"] == second_id.to_string() {
+                assert_eq!(event["changes"][0]["directory"], json!(nested));
+                received = true;
+            }
+        }
+        assert!(received, "the second occurrence must receive a checkout invalidation");
     }
 
     #[tokio::test]
