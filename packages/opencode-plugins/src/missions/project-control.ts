@@ -195,6 +195,12 @@ export function projectMissionController(input: {
           receipt.code = error.code
           if (!["control-pending", "cleanup-pending", "recovery-unknown"].includes(error.code)) receipt.state = "refused"
         }
+        if (recoveryKey) {
+          // Recovery has no partial lifecycle operation to retry. An
+          // unacknowledged nudge must not hold subsequent project controls.
+          receipt.state = "refused"
+          receipt.code ??= "recovery-unknown"
+        }
       }
       await save(key, receipt)
       if (recoveryKey) await save(recoveryKey, receipt)

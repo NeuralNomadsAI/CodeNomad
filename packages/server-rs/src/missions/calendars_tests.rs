@@ -42,7 +42,6 @@ struct FakeNative {
     fail_create_from: Option<usize>,
     fail_create_coordinator: HashSet<String>,
     fail_create_uncertain: bool,
-    start_prepared_on_create: Option<String>,
     calls: Vec<String>,
 }
 
@@ -206,17 +205,6 @@ async fn spawn_fake_native(state: Arc<Mutex<FakeNative>>) -> std::net::SocketAdd
                             .as_str()
                             .map(str::to_owned)
                             .unwrap_or_else(|| format!("ses_{}", run::token(&format!("{mid}\0coordinator"), 26)));
-                        if g.missions.values().any(|m| m["id"] != mid && m["status"] == "active" && m["coordinatorSessionId"] == co) {
-                            return (
-                                Status::BAD_REQUEST,
-                                Json(json!({
-                                    "type": "mission.rejected",
-                                    "message": "Coordinator session already belongs to an active mission",
-                                    "data": { "code": "already-member", "noEffect": { "requestID": req, "missionID": mid } }
-                                })),
-                            )
-                                .into_response();
-                        }
                         let loc = input["expectedCoordinatorLocation"].clone();
                         let mission = json!({
                             "id": mid,
@@ -234,11 +222,6 @@ async fn spawn_fake_native(state: Arc<Mutex<FakeNative>>) -> std::net::SocketAdd
                             "actors": [{ "sessionId": co, "kind": "coordinator", "location": loc }],
                         });
                         g.missions.insert(mid.clone(), mission.clone());
-                        if let Some(previous) = g.start_prepared_on_create.take() {
-                            let previous = g.missions.get_mut(&previous).unwrap();
-                            previous["runState"] = json!("running");
-                            previous["revision"] = json!(2);
-                        }
                         Json(json!({ "output": { "acknowledgement": "fresh", "mission": mission } })).into_response()
                     }
                     "delete" => {
@@ -536,70 +519,6 @@ async fn native_calendars_carrier_rollback_last_and_paused_replace() {
     let still = native.list().await.unwrap();
     assert_eq!(still[0].rules.len(), 1);
     assert_eq!(still[0].rules[0]["automationID"], "aut_3");
-}
-
-#[tokio::test]
-async fn refused_calendar_coordinator_change_keeps_the_prepared_mission() {
-    let (dir, dir_str, state) = build_fixture("missions-cal-coordinator-change");
-    let addr = spawn_fake_native(state.clone()).await;
-    let (app, wid, _) = start_app(&dir, &dir_str, addr).await;
-    let (base, server_task) = spawn_http(app).await;
-    let client = reqwest::Client::builder().no_proxy().build().unwrap();
-    let root = format!("{base}/api/workspaces/{wid}/missions/calendars/cal_first");
-    let cron = json!({ "when": [{ "kind": "cron", "expression": "0 9 * * *", "zone": "UTC" }] });
-    let save = |config| client.put(&root).json(&json!({ "configuration": config, "paused": true }));
-    let first = save(sample_config("First", cron.clone())).send().await.unwrap().error_for_status().unwrap();
-    let saved: Value = first.json().await.unwrap();
-    let first_mid = saved["calendars"][0]["missionID"].as_str().unwrap();
-    {
-        let mut g = state.lock().unwrap();
-        g.sessions.insert("ses_other".into(), json!({
-            "id": "ses_other", "projectID": "prj_cal", "parentID": null, "location": { "directory": dir_str }
-        }));
-        g.missions.insert("msn_other".into(), json!({
-            "id": "msn_other", "status": "active", "runState": "running", "coordinatorSessionId": "ses_other"
-        }));
-    }
-
-    let mut edited = sample_config("Edited", cron);
-    edited["coordinatorSessionID"] = json!("ses_other");
-    assert_eq!(save(edited.clone()).send().await.unwrap().status(), Status::SERVICE_UNAVAILABLE);
-    {
-        let mut g = state.lock().unwrap();
-        assert_eq!(g.missions[first_mid]["runState"], "prepared");
-        assert_eq!(g.automations[0]["action"]["args"]["prepared"], first_mid);
-        g.missions.remove("msn_other");
-        g.fail_create_from = Some(g.next_aut + 1);
-    }
-    assert_eq!(save(edited.clone()).send().await.unwrap().status(), Status::SERVICE_UNAVAILABLE);
-    {
-        let mut g = state.lock().unwrap();
-        assert_eq!(g.automations[0]["action"]["args"]["prepared"], first_mid);
-        assert_eq!(g.missions[first_mid]["runState"], "prepared");
-        assert_eq!(g.missions.len(), 1, "failed publication releases the unpublished coordinator");
-        g.fail_create_from = None;
-    }
-    let saved: Value = save(edited.clone()).send().await.unwrap().error_for_status().unwrap().json().await.unwrap();
-    let second_mid = saved["calendars"][0]["missionID"].as_str().unwrap();
-    assert_ne!(second_mid, first_mid);
-    {
-        let mut g = state.lock().unwrap();
-        assert!(!g.missions.contains_key(first_mid));
-        assert_eq!(g.missions[second_mid]["coordinatorSessionId"], "ses_other");
-        g.sessions.insert("ses_third".into(), json!({
-            "id": "ses_third", "projectID": "prj_cal", "parentID": null, "location": { "directory": dir_str }
-        }));
-        g.start_prepared_on_create = Some(second_mid.to_owned());
-    }
-
-    edited["coordinatorSessionID"] = json!("ses_third");
-    assert_eq!(save(edited).send().await.unwrap().status(), Status::CONFLICT);
-    let g = state.lock().unwrap();
-    assert!(!g.missions.contains_key(first_mid));
-    assert_eq!(g.missions[second_mid]["runState"], "running");
-    assert_eq!(g.automations[0]["action"]["args"]["prepared"], second_mid);
-    assert_eq!(g.missions.len(), 1, "the unpublished replacement was abandoned");
-    server_task.abort();
 }
 
 #[tokio::test]

@@ -204,44 +204,6 @@ struct SaveContext<'a> {
     cancel: &'a CancellationToken,
 }
 
-async fn retire_prepared(ctx: &SaveContext<'_>, mission: &Value) -> Result<(), CalendarError> {
-    let short = &Uuid::new_v4().simple().to_string()[..8];
-    let (status, _) = ctx.scope
-        .call(
-            ctx.app,
-            "delete",
-            &json!({
-                "missionID": mission["id"],
-                "expectedRevision": mission["revision"],
-                "requestID": format!("calendar_edit_{short}"),
-                "deleteManagedSessions": false,
-            }),
-            30,
-            512 * 1024,
-        )
-        .await
-        .map_err(|_| CalendarError::Unavailable)?;
-    if !status.is_success() {
-        return Err(CalendarError::Unavailable);
-    }
-    Ok(())
-}
-
-fn is_prepared(mission: &Value) -> bool {
-    mission["status"] == "active" && mission["runState"] == "prepared"
-}
-
-async fn abandon_replacement(ctx: &SaveContext<'_>, calendar: &str, mission: &str) {
-    // A failed save can leave a published rule. Retire only a replacement
-    // whose absence from every rule was positively observed.
-    if matches!(ctx.calendars.references_prepared(calendar, mission).await, Ok(false))
-        && let Ok(Some(prepared)) = rpc_mission(ctx.app, ctx.scope, mission).await
-        && is_prepared(&prepared)
-    {
-        let _ = retire_prepared(ctx, &prepared).await;
-    }
-}
-
 async fn save_calendar(
     ctx: &SaveContext<'_>,
     id: &str,
@@ -250,7 +212,6 @@ async fn save_calendar(
     restoring: bool,
 ) -> Result<Option<Refused>, CalendarError> {
     let (app, scope, calendars, cancel) = (ctx.app, ctx.scope, ctx.calendars, ctx.cancel);
-    let _save = crate::worktrees::fence::serialize(format!("mission-calendar-save\n{}\n{}\n{id}", scope.project, scope.dir)).await;
     if cancel.is_cancelled() {
         return Err(CalendarError::Unavailable);
     }
@@ -272,17 +233,34 @@ async fn save_calendar(
         Some(mid) => rpc_mission(app, scope, &mid).await?,
         None => None,
     };
-    let pristine = current.as_ref().filter(|m| is_prepared(m));
-    let previous_coordinator = pristine.and_then(|m| m["coordinatorSessionId"].as_str());
-    let session = config["coordinatorSessionID"].as_str().or(previous_coordinator);
-    let reusing_coordinator = session.is_some() && session == previous_coordinator;
-    let replacing = pristine.filter(|_| !reusing_coordinator);
+    let pristine = current.as_ref().is_some_and(|m| m["status"] == "active" && m["runState"] == "prepared");
     let mut prepared: Option<String> = None;
-    if current.is_none() || pristine.is_some() {
-        // Reusing a coordinator requires releasing its existing active membership.
-        if let Some(old) = pristine.filter(|_| reusing_coordinator) {
-            retire_prepared(ctx, old).await?;
+    if current.is_none() || pristine {
+        if pristine {
+            let cur = current.as_ref().unwrap();
+            let short = &Uuid::new_v4().simple().to_string()[..8];
+            let (status, _) = scope
+                .call(
+                    app,
+                    "delete",
+                    &json!({
+                        "missionID": cur["id"],
+                        "expectedRevision": cur["revision"],
+                        "requestID": format!("calendar_edit_{short}"),
+                        "deleteManagedSessions": false,
+                    }),
+                    30,
+                    512 * 1024,
+                )
+                .await
+                .map_err(|_| CalendarError::Unavailable)?;
+            if !status.is_success() {
+                return Err(CalendarError::Unavailable);
+            }
         }
+        let session = config["coordinatorSessionID"]
+            .as_str()
+            .or_else(|| if pristine { current.as_ref().and_then(|m| m["coordinatorSessionId"].as_str()) } else { None });
         let created = match prepare_mission(app, scope, &config, id, session, cancel).await {
             Ok(mid) => mid,
             Err(err) => {
@@ -297,33 +275,11 @@ async fn save_calendar(
     if cancel.is_cancelled() {
         return Err(CalendarError::Unavailable);
     }
-    let publish = async {
-        scope.refresh(app).await.map_err(|_| CalendarError::Mutation(Status::CONFLICT))?;
-        let target_mid = prepared.as_deref().or_else(|| current.as_ref().and_then(|m| m["id"].as_str()));
-        let automations =
-            mission_calendar_automations(&config, id, target_mid).map_err(|_| CalendarError::Unavailable)?;
-        if let Some(old) = replacing {
-            let old_id = old["id"].as_str().ok_or(CalendarError::Unavailable)?;
-            let revision = old["revision"].as_u64().ok_or(CalendarError::Unavailable)?;
-            let latest = rpc_mission(app, scope, old_id).await?;
-            if !latest.as_ref().is_some_and(|m| is_prepared(m) && m["revision"].as_u64() == Some(revision)) {
-                return Err(CalendarError::Mutation(Status::CONFLICT));
-            }
-        }
-        calendars.save(id, &automations, paused).await?;
-        Ok(())
-    }.await;
-    if let Err(error) = publish {
-        if replacing.is_some() && let Some(new_id) = prepared.as_deref() {
-            abandon_replacement(ctx, id, new_id).await;
-        }
-        return Err(error);
-    }
-    if let Some(old) = replacing {
-        // The replacement is already published; a retirement conflict can mean
-        // the original started in the meantime, so keep its revision fence.
-        let _ = retire_prepared(ctx, old).await;
-    }
+    scope.refresh(app).await.map_err(|_| CalendarError::Mutation(Status::CONFLICT))?;
+    let target_mid = prepared.as_deref().or_else(|| current.as_ref().and_then(|m| m["id"].as_str()));
+    let automations =
+        mission_calendar_automations(&config, id, target_mid).map_err(|_| CalendarError::Unavailable)?;
+    calendars.save(id, &automations, paused).await?;
     Ok(None)
 }
 

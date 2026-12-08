@@ -144,7 +144,12 @@ async function runOccurrence(control: MissionCalendarControl, storage: Storage, 
         try {
           await control.delete({ missionID, expectedRevision: retired.revision, requestID: `calendar_replace_${occurrence.automationID}_${occurrence.run}`,
             deleteManagedSessions: false })
-        } catch { continue }
+        } catch {
+          // A stale deletion revision can mean the previous launch reopened.
+          const latest = await control.mission(missionID).catch(() => undefined)
+          if (latest?.mission?.status === "active") active = true
+          continue
+        }
       }
       retiring = retiring.filter(id => id !== missionID)
     }

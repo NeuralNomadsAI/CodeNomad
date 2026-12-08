@@ -11,7 +11,7 @@ function fixture() {
   const missions = new Map<string, Fake>(), values = new Map<string, MissionJsonValue>(), calls: string[] = [], unusable = new Set<string>()
   // How a start is refused: saved but not admitted over the RPC or in process, or refused for good.
   let failStart: false | "rpc" | "local" | "damaged" = false, failDelete = false, failCreate = false, conversations = 0, clock = 1_000
-  let failReadAfterCreate: string | undefined, reopenAfterCreate: string | undefined
+  let failReadAfterCreate: string | undefined, reopenAfterCreate: string | undefined, reopenOnDelete: string | undefined
   const control = {
     create: async (input: { requestID: string; prepared?: boolean; coordinatorSessionID?: string }) => {
       calls.push(`create ${input.requestID} ${input.coordinatorSessionID ?? "new"}`)
@@ -51,6 +51,13 @@ function fixture() {
     delete: async (input: { missionID: string; expectedRevision: number; deleteManagedSessions?: boolean }) => {
       calls.push(`delete ${input.missionID}`)
       assert.deepEqual([input.expectedRevision, input.deleteManagedSessions], [missions.get(input.missionID)!.revision, false])
+      if (input.missionID === reopenOnDelete) {
+        const previous = missions.get(input.missionID)!
+        previous.status = "active"
+        previous.revision++
+        reopenOnDelete = undefined
+        throw new MissionControlError("Mission revision changed", "revision-conflict")
+      }
       if (failDelete) throw new Error("Delete refused")
       missions.delete(input.missionID)
       return { deleted: true }
@@ -63,6 +70,7 @@ function fixture() {
   return { missions, calls, run, unusable, prepare, failStarts: (value: typeof failStart) => { failStart = value }, failDeletes: (value: boolean) => { failDelete = value }, failCreates: (value: boolean) => { failCreate = value },
     failRetirementRead: (id: string) => { failReadAfterCreate = id },
     reopenAfterCreate: (id: string) => { reopenAfterCreate = id },
+    reopenOnDelete: (id: string) => { reopenOnDelete = id },
     end: (id: string, status: Fake["status"] = "completed") => { missions.get(id)!.status = status } }
 }
 const launched = (missionID: string, history: unknown[] = [], coordinatorSessionID = "ses_1") => ({ outcome: "launched", missionID, status: "active", coordinatorSessionID, history, launches: history.length + 1 })
@@ -284,4 +292,17 @@ test("a previous launch reopened during creation holds Play across repeated and 
   assert.equal((await f.run(4)).missionID, next)
   assert.equal(f.missions.get(next)!.runState, "running")
   assert.equal(f.missions.has(first), false)
+})
+
+test("a previous launch reopened at deletion holds the already prepared replacement", async () => {
+  const f = fixture()
+  const first = "msn_calendar_aut_a_1", next = "msn_calendar_aut_a_2"
+  await f.run(1)
+  f.end(first, "failed")
+  f.reopenOnDelete(first)
+  assert.equal((await f.run(2)).outcome, "waiting")
+  assert.equal(f.missions.get(next)!.runState, "prepared")
+  f.end(first)
+  assert.equal((await f.run(3)).missionID, next)
+  assert.equal(f.missions.get(next)!.runState, "running")
 })

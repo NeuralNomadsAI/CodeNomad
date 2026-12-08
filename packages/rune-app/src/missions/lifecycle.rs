@@ -12,7 +12,7 @@ use codenomad_client::{
     },
 };
 use programming::{Programming, Step};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 
 const CAPACITY: usize = 64;
 
@@ -231,7 +231,7 @@ pub(crate) struct Lifecycle {
     intents: HashMap<MissionKey, Intent>,
     current: Option<Source>,
     pub confirmation: Option<(Source, u64)>,
-    feedback: Option<(MissionKey, LifecycleTarget, &'static str)>,
+    feedback: VecDeque<(MissionKey, LifecycleTarget, &'static str)>,
     automatic_out: Sender<(Source, Intent)>,
     automatic_in: Receiver<(Source, Intent)>,
 }
@@ -243,7 +243,7 @@ impl Default for Lifecycle {
             intents: HashMap::new(),
             current: None,
             confirmation: None,
-            feedback: None,
+            feedback: VecDeque::new(),
             automatic_out,
             automatic_in,
         }
@@ -562,12 +562,13 @@ impl Lifecycle {
     }
 
     pub fn feedback(&self, source: &Source) -> Option<&'static str> {
-        let (key, target, label) = self.feedback.as_ref()?;
-        (key == &source.mission && target == &source.target).then_some(*label)
+        self.feedback.iter().find_map(|(key, target, label)| {
+            (key == &source.mission && target == &source.target).then_some(*label)
+        })
     }
 
     fn set_feedback(&mut self, source: &Source, label: &'static str) {
-        self.feedback = Some((source.mission.clone(), source.target.clone(), label));
+        remember_feedback(&mut self.feedback, &source.mission, &source.target, label);
     }
 
     pub fn start(
@@ -613,7 +614,7 @@ impl Lifecycle {
         {
             return;
         }
-        self.feedback = None;
+        self.feedback.retain(|(key, _, _)| key != &source.mission);
         intent.launch(backend, wake);
     }
 
@@ -643,12 +644,25 @@ impl Lifecycle {
                     LifecycleAction::Pause => "missions.control.run.rejected.pause",
                     LifecycleAction::Stop => "missions.control.run.rejected.stop",
                 };
-                self.feedback = Some((source.clone(), intent.target.clone(), key));
+                remember_feedback(&mut self.feedback, source, &intent.target, key);
             }
             outcome != LifecycleOutcome::Rejected
         });
         finished
     }
+}
+
+fn remember_feedback(
+    feedback: &mut VecDeque<(MissionKey, LifecycleTarget, &'static str)>,
+    mission: &MissionKey,
+    target: &LifecycleTarget,
+    label: &'static str,
+) {
+    feedback.retain(|(key, _, _)| key != mission);
+    if feedback.len() == CAPACITY {
+        feedback.pop_front();
+    }
+    feedback.push_back((mission.clone(), target.clone(), label));
 }
 
 fn durable(header: &MapHeader) -> Option<LifecycleRequest> {

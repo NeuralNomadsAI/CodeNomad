@@ -1,5 +1,6 @@
 import assert from "node:assert/strict"
 import test from "node:test"
+import { projectMissionController } from "./project-control"
 import { MissionControl, MissionControlError } from "./control"
 import type { MissionInputTransport, MissionSessionAdapter, NativeMissionSession } from "./control-types"
 import { MISSION_JOURNAL_STORAGE_PREFIX, MissionJournal, parseMissionEvent, type MissionStorage } from "./journal"
@@ -35,13 +36,16 @@ function fixture(options: { completedFinalOnly?: boolean; recovery?: MissionInpu
   }
   const synthetics: Synthetic[] = []
   const transport: MissionInputTransport = { prompt: async () => {}, synthetic: async (id, input) => {
-    await options.recovery?.(id, input)
+    if (options.recovery) await options.recovery(id, input)
     synthetics.push(input)
+    return { admitted: true }
   } }
   const storage = new MemoryStorage()
+  const changes: number[] = []
   let now = 1_000
   const control = new MissionControl({ project: { id: "project-1", canonical: "/repo", location: { directory: "/repo" } },
-    storage, sessions: adapter, transport, now: () => now++, completedFinalOnly: options.completedFinalOnly })
+    storage, sessions: adapter, transport, now: () => now++, completedFinalOnly: options.completedFinalOnly,
+    changed: async (_id, revision) => { changes.push(revision) } })
   const start = async () => (await control.inspect(coordinator, { start: { objective: "Ship the release", template: "custom" } }, "start")).mission!
   const finish = (outcome: "completed" | "blocked" | "failed") =>
     control.report(coordinator, { final: true, outcome, summary: `Ended ${outcome}`, evidence: [], next: [] })
@@ -49,7 +53,7 @@ function fixture(options: { completedFinalOnly?: boolean; recovery?: MissionInpu
   const journal = `${MISSION_JOURNAL_STORAGE_PREFIX}/${new MissionJournal(storage, "project-1", "/repo").projectToken}/`
   const events = async () => [...storage.values].filter(([key]) => key.startsWith(journal))
     .map(([, value]) => parseMissionEvent(value)!).sort((left, right) => left.createdAt - right.createdAt)
-  return { control, sessions, storage, synthetics, start, finish, current, events }
+  return { control, sessions, storage, synthetics, changes, start, finish, current, events }
 }
 
 const code = (expected: string) => (error: unknown) => error instanceof MissionControlError && error.code === expected
@@ -136,12 +140,38 @@ test("a busy native coordinator leaves the failed conclusion recoverable", async
 
   await assert.rejects(f.control.recover(request), code("recovery-busy"))
   const current = await f.current()
-  assert.deepEqual([current.status, current.summary, current.finishSequence], [failed.status, failed.summary, failed.finishSequence])
+  assert.deepEqual(current, failed)
   assert.equal(f.synthetics.length, 0)
   busy = false
   const { mission } = await f.control.recover({ ...request, expectedRevision: current.revision })
   assert.equal(mission.status, "active")
   assert.equal(f.synthetics.length, 1)
+})
+
+test("failed recovery leaves the map and goal untouched and releases the project request for any admission failure", async () => {
+  for (const failure of [new Error("Backend changed the native root"), new MissionControlError("Unknown", "recovery-unknown")]) {
+    let refused = true
+    const f = fixture({ recovery: async () => {
+      assert.equal((await f.current()).status, "failed", "admission must precede the reopen event")
+      if (refused) throw failure
+    } })
+    await f.start()
+    const failed = (await f.finish("failed")).mission
+    const changes = [...f.changes]
+    const controller = projectMissionController({ projectID: failed.projectID, directory: "/repo", storage: f.storage, control: f.control,
+      current: () => {}, verify: async () => ({ verified: true }), update: async () => assert.fail() })
+    const recover = (requestID: string) => controller({ principal: { kind: "agent", sessionID: coordinator },
+      projectID: failed.projectID, directory: "/repo", issuedAt: 1, proof: "0".repeat(64),
+      command: { tool: "control", input: { missionID: failed.id, expectedRevision: failed.revision, action: "recover-coordinator", requestID } } })
+    assert.equal((await recover("recovery-first")).receipt?.state, "refused")
+    assert.deepEqual(f.changes, changes)
+    assert.deepEqual(await f.current(), failed)
+    assert.equal(f.synthetics.length, 0)
+    refused = false
+    assert.equal((await recover("recovery-next")).receipt?.state, "completed")
+    assert.equal((await f.current()).status, "active")
+    assert.deepEqual(f.changes, [...changes, failed.revision + 1])
+  }
 })
 
 test("a reopen event resumes only a failure at its exact revision, and a later Stop ends the resumed mission", async () => {

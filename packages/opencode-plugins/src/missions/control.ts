@@ -801,10 +801,9 @@ export class MissionControl {
 
   recover(input: MissionRecoveryInput): Promise<{ mission: MissionMap; admitted: true }> {
     return this.mutate(async () => {
-      let snapshot = await this.snapshot()
-      let mission = this.requireMission(snapshot, input.missionID)
+      const snapshot = await this.snapshot()
+      const mission = this.requireMission(snapshot, input.missionID)
       const reopening = input.target === "coordinator" && mission.status === "failed"
-      const failure = reopening ? mission : undefined
       if (reopening) {
         if (mission.revision !== input.expectedRevision) throw new MissionControlError("Mission changed; reload before recovery", "revision-conflict")
         if (!missionIsRunning({ ...mission, status: "active" }) || mission.control?.pending.length) {
@@ -817,7 +816,10 @@ export class MissionControl {
           throw new MissionControlError("A session of this mission already belongs to an active mission", "already-member")
         }
       }
-      let notification = missionRecoveryInput(reopening ? { ...mission, status: "active" } : mission, input)
+      const nextRevision = mission.revision + 1
+      const notification = reopening
+        ? missionRecoveryInput({ ...mission, status: "active", revision: nextRevision }, { ...input, expectedRevision: nextRevision })
+        : missionRecoveryInput(mission, input)
       for (const sessionID of new Set([mission.coordinatorSessionId, notification.sessionID])) {
         const session = await this.ownedRootSession(sessionID)
         const actor = mission.actors.find(actor => actor.sessionId === sessionID)
@@ -826,30 +828,19 @@ export class MissionControl {
       // Production recovery must use the authenticated backend's fresh native
       // observations, environment and fences. Never fall back to ctx.synthetic.
       if (!this.options.transport) throw new MissionControlError("Recovery admission unavailable", "recovery-unknown")
-      if (reopening) {
-        await this.journal.assertCanAppend(mission.id, 2)
-        await this.journal.append({ version: MISSION_SCHEMA_VERSION, id: this.eventID(mission.id, `reopened-${mission.revision}`),
-          type: "mission.reopened", missionID: mission.id, projectID: mission.projectID, expectedRevision: mission.revision,
-          createdAt: this.timestamp(snapshot) })
-        snapshot = await this.snapshot()
-        mission = this.requireMission(snapshot, mission.id)
-        await this.emitChanged(mission.id, snapshot)
-        notification = missionRecoveryInput(mission, { ...input, expectedRevision: mission.revision })
+      const reopen = reopening ? { version: MISSION_SCHEMA_VERSION, id: this.eventID(mission.id, `reopened-${mission.revision}`),
+        type: "mission.reopened" as const, missionID: mission.id, projectID: mission.projectID, expectedRevision: mission.revision,
+        createdAt: this.timestamp(snapshot) } : undefined
+      if (reopen) await this.journal.assertCanAppend(reopen)
+      const ack = await this.options.transport.synthetic(mission.coordinatorSessionId, notification)
+      if (reopen) {
+        if ((ack as { admitted?: unknown } | undefined)?.admitted !== true)
+          throw new MissionControlError("Recovery admission unavailable", "recovery-unknown")
+        await this.journal.append(reopen)
       }
-      try {
-        await this.options.transport.synthetic(mission.coordinatorSessionId, notification)
-      } catch (error) {
-        // Only the bridge's explicit pre-admission refusals prove nothing was sent.
-        if (failure?.summary !== undefined && error instanceof MissionControlError
-          && ["recovery-busy", "recovery-conflict", "recovery-unknown"].includes(error.code)) {
-          await this.journal.append({ version: MISSION_SCHEMA_VERSION, id: this.eventID(mission.id, `recovery-refused-${mission.revision}`),
-            type: "mission.finished", missionID: mission.id, projectID: mission.projectID,
-            outcome: "failed", summary: failure.summary, sequence: failure.finishSequence, createdAt: this.timestamp(snapshot) })
-          await this.emitChanged(mission.id, await this.snapshot())
-        }
-        throw error
-      }
-      return { mission: this.requireMission(await this.snapshot(), mission.id), admitted: true }
+      const updated = await this.snapshot()
+      if (reopen) await this.emitChanged(mission.id, updated)
+      return { mission: this.requireMission(updated, mission.id), admitted: true }
     })
   }
 
