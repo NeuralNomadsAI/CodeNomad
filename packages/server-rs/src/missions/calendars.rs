@@ -204,6 +204,29 @@ struct SaveContext<'a> {
     cancel: &'a CancellationToken,
 }
 
+async fn retire_prepared(ctx: &SaveContext<'_>, mission: &Value) -> Result<(), CalendarError> {
+    let short = &Uuid::new_v4().simple().to_string()[..8];
+    let (status, _) = ctx.scope
+        .call(
+            ctx.app,
+            "delete",
+            &json!({
+                "missionID": mission["id"],
+                "expectedRevision": mission["revision"],
+                "requestID": format!("calendar_edit_{short}"),
+                "deleteManagedSessions": false,
+            }),
+            30,
+            512 * 1024,
+        )
+        .await
+        .map_err(|_| CalendarError::Unavailable)?;
+    if !status.is_success() {
+        return Err(CalendarError::Unavailable);
+    }
+    Ok(())
+}
+
 async fn save_calendar(
     ctx: &SaveContext<'_>,
     id: &str,
@@ -233,34 +256,16 @@ async fn save_calendar(
         Some(mid) => rpc_mission(app, scope, &mid).await?,
         None => None,
     };
-    let pristine = current.as_ref().is_some_and(|m| m["status"] == "active" && m["runState"] == "prepared");
+    let pristine = current.as_ref().filter(|m| m["status"] == "active" && m["runState"] == "prepared");
+    let previous_coordinator = pristine.and_then(|m| m["coordinatorSessionId"].as_str());
+    let session = config["coordinatorSessionID"].as_str().or(previous_coordinator);
+    let reusing_coordinator = session.is_some() && session == previous_coordinator;
     let mut prepared: Option<String> = None;
-    if current.is_none() || pristine {
-        if pristine {
-            let cur = current.as_ref().unwrap();
-            let short = &Uuid::new_v4().simple().to_string()[..8];
-            let (status, _) = scope
-                .call(
-                    app,
-                    "delete",
-                    &json!({
-                        "missionID": cur["id"],
-                        "expectedRevision": cur["revision"],
-                        "requestID": format!("calendar_edit_{short}"),
-                        "deleteManagedSessions": false,
-                    }),
-                    30,
-                    512 * 1024,
-                )
-                .await
-                .map_err(|_| CalendarError::Unavailable)?;
-            if !status.is_success() {
-                return Err(CalendarError::Unavailable);
-            }
+    if current.is_none() || pristine.is_some() {
+        // Reusing a coordinator requires releasing its existing active membership.
+        if let Some(old) = pristine.filter(|_| reusing_coordinator) {
+            retire_prepared(ctx, old).await?;
         }
-        let session = config["coordinatorSessionID"]
-            .as_str()
-            .or_else(|| if pristine { current.as_ref().and_then(|m| m["coordinatorSessionId"].as_str()) } else { None });
         let created = match prepare_mission(app, scope, &config, id, session, cancel).await {
             Ok(mid) => mid,
             Err(err) => {
@@ -280,6 +285,11 @@ async fn save_calendar(
     let automations =
         mission_calendar_automations(&config, id, target_mid).map_err(|_| CalendarError::Unavailable)?;
     calendars.save(id, &automations, paused).await?;
+    if let Some(old) = pristine.filter(|_| !reusing_coordinator) {
+        // The replacement is already published; a retirement conflict can mean
+        // the original started in the meantime, so keep its revision fence.
+        let _ = retire_prepared(ctx, old).await;
+    }
     Ok(None)
 }
 
