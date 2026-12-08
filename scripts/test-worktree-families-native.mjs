@@ -1,10 +1,11 @@
 import assert from "node:assert/strict"
 import { stat, writeFile } from "node:fs/promises"
 import path from "node:path"
+import { isWorktreeError } from "@opencode/client"
 import { withCodenomadRs } from "./codenomad-rs-native.mjs"
 import { git, initRepository, request } from "./fixtures/workspaces-native.mjs"
 
-let repo, linked, beforeNativeDelete
+let repo, linked, beforeNativeDelete, nativeDelete
 let deleteAttempts = 0
 await withCodenomadRs({
   cli: process.argv[2], git: false,
@@ -18,6 +19,7 @@ await withCodenomadRs({
     if (req.method !== "DELETE" || url.pathname !== "/api/worktree") return
     deleteAttempts++
     await beforeNativeDelete()
+    return (status, body) => { nativeDelete = { status, body } }
   },
 }, async ({ client, openWorkspace, fetch, signal }) => {
   const workspace = await openWorkspace(repo)
@@ -59,6 +61,11 @@ await withCodenomadRs({
   const details = await refused.text()
   assert.equal(deleteAttempts, 1, details)
   assert.equal(refused.status, 502, details)
+  assert.equal(nativeDelete?.status, 400, "OpenCode refused the removal")
+  const error = JSON.parse(nativeDelete.body)
+  assert.ok(isWorktreeError(error), JSON.stringify(error))
+  assert.equal(error.data.forceRequired, true, error.data.message)
+  assert.match(error.data.message, /modified or untracked files|is dirty/i)
   assert.ok((await stat(linked)).isDirectory())
   await assertLocation(linked)
 })

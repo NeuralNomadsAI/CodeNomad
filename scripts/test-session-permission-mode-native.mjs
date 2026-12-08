@@ -36,7 +36,7 @@ await withCodenomadRs({
     if (childObservation && req.method === "GET" && url.pathname.startsWith("/api/session/")) {
       const observation = childObservation
       if (url.pathname === `/api/session/${await observation.childID}` &&
-          (++observation.reads === 1 || observation.holdAll)) {
+          (++observation.reads === (observation.holdAt ?? 1) || observation.holdAll)) {
         await observation.release.promise
       }
     }
@@ -310,8 +310,21 @@ await withCodenomadRs({
   await addHistory(untrackedSource, "msg_untracked_fork_fixture")
   assert.ok(!await recorded(untrackedSource))
   start = events.length
-  const untracked = await client.session.fork({ sessionID: untrackedSource.id }, native)
-  await observed("session.forked", untracked.id, start)
+  // The observer rereads the source under the provenance locks. A mode read
+  // takes the same source lock, so it cannot finish before the check settles.
+  const sourceObservation = { childID: untrackedSource.id, reads: 0, holdAt: 2, release: Promise.withResolvers() }
+  childObservation = sourceObservation
+  let untracked
+  try {
+    untracked = await client.session.fork({ sessionID: untrackedSource.id }, native)
+    await observed("session.forked", untracked.id, start)
+    await wait(() => sourceObservation.reads >= 2, "the observer rereads the untracked source under lock")
+    sourceObservation.release.resolve()
+    assert.equal((await getMode(a, untrackedSource)).mode, "autonomous")
+  } finally {
+    sourceObservation.release.resolve()
+    childObservation = undefined
+  }
   assert.deepEqual(untracked.permissions, managed)
   assert.ok(!await recorded(untracked))
   await send(untracked)
@@ -362,9 +375,13 @@ await withCodenomadRs({
   assert.deepEqual(await perms(distinct), distinctRules)
   await assertEffect(distinct, "shell", explicitDeny.resource, "deny")
 
-  // Both inserted denies stay in the base and are projected into the managed block.
   await configEdit(config)
-  await setMode(a, created, "supervised")
+  await client.location.reload({ location }, native)
+  assert.equal((await getMode(a, inherited)).mode, "autonomous")
+  assert.equal(await setMode(a, inherited, "supervised"), "supervised")
+  assert.equal((await getMode(a, created)).mode, "supervised")
+
+  // Both inserted denies stay in the base and are projected into the managed block.
   const inserted = [rule("shell", "echo inserted", "deny"), rule("edit", path.join(root, "private.txt"), "deny")]
   const beforeProjection = [...inserted, ...expected, appended]
   const afterProjection = [...inserted, ...expected, ...inserted, appended]

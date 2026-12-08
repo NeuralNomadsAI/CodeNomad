@@ -77,6 +77,8 @@ discarding the profile and exiting.
   loaded from the daemon's config files.
   `onNativeRequest(req, res, url)` observes or gates an already attested relay
   request. Keep each hold bounded and release it in teardown.
+  Return an inspection callback `(status, body)` to observe a response of up to
+  16 KiB before the backend can discard it.
   `beforeNativeEventChunk()` can hold delivery on that relay's native event stream.
   `restartServer()` renews the Rust backend and its subscriptions in the
   same profile while the private OpenCode process stays up. `routeTrace: true`

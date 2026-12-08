@@ -801,9 +801,11 @@ export async function createAttestedRelay(targetOrigin,pid,options){
       res.end('Attested relay token required')
       return
     }
+    let inspectResponse
     if(onRequest){
       try{
-        if(await onRequest(req,res,url)===false||res.destroyed||req.socket.destroyed)return
+        inspectResponse=await onRequest(req,res,url)
+        if(inspectResponse===false||res.destroyed||req.socket.destroyed)return
       }catch{res.destroy();return}
     }
     const headers={...req.headers,host:url.host}
@@ -821,6 +823,22 @@ export async function createAttestedRelay(targetOrigin,pid,options){
       const outHeaders={...response.headers}
       if(isolateSessionCookie&&outHeaders['set-cookie']){
         outHeaders['set-cookie']=maskSetCookieHeaders(outHeaders['set-cookie'],relayCookieMap)
+      }
+      if(typeof inspectResponse==='function'){
+        // Inspect before forwarding headers: a caller may discard an error body.
+        void (async()=>{
+          const chunks=[]
+          let bytes=0
+          for await(const chunk of response){
+            bytes+=chunk.length
+            assert(bytes<=16*1024,'Fixture response exceeds inspection limit')
+            chunks.push(chunk)
+          }
+          const body=Buffer.concat(chunks)
+          await inspectResponse(response.statusCode,body)
+          res.writeHead(response.statusCode,outHeaders).end(body)
+        })().catch(()=>res.destroy())
+        return
       }
       res.writeHead(response.statusCode,outHeaders)
       response.on('close',()=>{if(!response.complete)res.destroy()})
