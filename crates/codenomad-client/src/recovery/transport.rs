@@ -1699,10 +1699,7 @@ pub(crate) async fn run_with_reading_fenced(
                                 {
                                     reader.owed.insert((id.into(), ordinal));
                                 }
-                                if !reader.dirty {
-                                    reader.dirty = true;
-                                    reader.quiet = Instant::now() + Duration::from_millis(100);
-                                }
+                                reader.request_latest_resync();
                             } else {
                                 if event.is_end() && fit == TextFit::Applied {
                                     if let Some(ordinal) = ordinal {
@@ -1744,13 +1741,13 @@ pub(crate) async fn run_with_reading_fenced(
                             else {
                                 continue;
                             };
-                            match content::apply_reasoning_checked(&mut reader.resident, &id, &event)
-                            {
+                            match content::apply_reasoning_checked(
+                                &mut reader.resident,
+                                &id,
+                                &event,
+                            ) {
                                 (TextFit::Applied, false) => {
-                                    if !reader.dirty {
-                                        reader.dirty = true;
-                                        reader.quiet = Instant::now() + Duration::from_millis(100);
-                                    }
+                                    reader.request_latest_resync();
                                 }
                                 (TextFit::Applied, true) => {
                                     reader_event(

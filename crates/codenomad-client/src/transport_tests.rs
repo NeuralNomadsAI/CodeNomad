@@ -2821,17 +2821,18 @@ fn live_text_over_256k_stays_bounded_partial_without_disconnecting_sse() {
 fn live_text_and_reasoning_crossing_resident_limit_resync_without_killing_transport() {
     use crate::{
         backend::Backend,
+        content::{Part, ReasoningEvent, TextEvent, TextFit, TextProvenance},
         transport::{Command, Event},
     };
     use std::{
         sync::{
             Arc,
-            atomic::{AtomicUsize, Ordering},
+            atomic::{AtomicBool, AtomicUsize, Ordering},
         },
         time::Duration,
     };
     use tokio::{
-        io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
+        io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
         net::TcpListener,
     };
 
@@ -2840,9 +2841,11 @@ fn live_text_and_reasoning_crossing_resident_limit_resync_without_killing_transp
             let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
             let address = listener.local_addr().unwrap();
             let sse_connections = Arc::new(AtomicUsize::new(0));
-            let window_reads = Arc::new(AtomicUsize::new(0));
+            let latest_reads = Arc::new(AtomicUsize::new(0));
+            let settled = Arc::new(AtomicBool::new(false));
             let sse_count = sse_connections.clone();
-            let reads = window_reads.clone();
+            let latest_count = latest_reads.clone();
+            let settled_flag = settled.clone();
             // 4 completed rows × ~2.09 MiB resident bytes each (~8.36 MiB, ~24 KiB shy of 8 MiB MAX_BYTES).
             let filler = Arc::new("x".repeat(1_045_000));
             let filler_srv = filler.clone();
@@ -2850,7 +2853,8 @@ fn live_text_and_reasoning_crossing_resident_limit_resync_without_killing_transp
             let server = tokio::spawn(async move {
                 while let Ok((accepted, _)) = listener.accept().await {
                     let sse_count = sse_count.clone();
-                    let reads = reads.clone();
+                    let latest_count = latest_count.clone();
+                    let settled_flag = settled_flag.clone();
                     let sse_tx = sse_tx.clone();
                     let filler_srv = filler_srv.clone();
                     tokio::spawn(async move {
@@ -2859,6 +2863,7 @@ fn live_text_and_reasoning_crossing_resident_limit_resync_without_killing_transp
                         if reader.read_line(&mut request_line).await.unwrap_or(0) == 0 {
                             return;
                         }
+                        let mut content_length = 0usize;
                         loop {
                             let mut line = String::new();
                             if reader.read_line(&mut line).await.unwrap_or(0) == 0
@@ -2866,7 +2871,18 @@ fn live_text_and_reasoning_crossing_resident_limit_resync_without_killing_transp
                             {
                                 break;
                             }
+                            if let Some((k, v)) = line.split_once(':')
+                                && k.eq_ignore_ascii_case("content-length")
+                            {
+                                content_length = v.trim().parse().unwrap_or(0);
+                            }
                         }
+                        let mut req_body = vec![0u8; content_length];
+                        if content_length > 0 {
+                            let _ = reader.read_exact(&mut req_body).await;
+                        }
+                        let req_json: serde_json::Value =
+                            serde_json::from_slice(&req_body).unwrap_or_default();
                         let mut socket = reader.into_inner();
                         if request_line.contains("/api/events") {
                             sse_count.fetch_add(1, Ordering::SeqCst);
@@ -2880,8 +2896,27 @@ fn live_text_and_reasoning_crossing_resident_limit_resync_without_killing_transp
                                 let _ = sse_tx.send(socket).await;
                             }
                         } else if request_line.contains("/session-history/window") {
-                            let n = reads.fetch_add(1, Ordering::SeqCst);
-                            let body = if n == 0 {
+                            // Only shed filler rows when the client asks for `latest` (proving
+                            // `reader.first` was cleared rather than re-requesting `pad_1`).
+                            let is_latest = req_json["target"]["kind"] == "latest";
+                            let n = if is_latest {
+                                latest_count.fetch_add(1, Ordering::SeqCst)
+                            } else {
+                                0
+                            };
+                            let body = if settled_flag.load(Ordering::SeqCst) {
+                                json!({
+                                    "status": "window",
+                                    "latest": true,
+                                    "running": false,
+                                    "older": {"kind": "before", "messageID": "reply_live"},
+                                    "newer": null,
+                                    "messages": [
+                                        {"id": "reply_live", "type": "assistant", "time": {"created": 9, "completed": 10}, "content": [{"type": "text", "text": "authoritative full reply"}]}
+                                    ]
+                                })
+                                .to_string()
+                            } else if !is_latest || n == 0 {
                                 json!({
                                     "status": "window",
                                     "latest": true,
@@ -2960,8 +2995,9 @@ fn live_text_and_reasoning_crossing_resident_limit_resync_without_killing_transp
                 .into_bytes()
             };
 
-            // Push a 32 KiB text delta that crosses MAX_BYTES (~8 MiB): transport must stay alive
-            // on the same SSE connection and resync a trimmed window instead of disconnecting.
+            // Send an initial prefix, an overflowing 32 KiB delta that crosses MAX_BYTES, and then
+            // a smaller delta: the smaller delta must be dropped (never emitted across the gap),
+            // and the transport must clear `reader.first` to resync a trimmed `latest` window.
             let overflow = "y".repeat(32 * 1024);
             for frame in [
                 sse_frame(
@@ -2970,7 +3006,15 @@ fn live_text_and_reasoning_crossing_resident_limit_resync_without_killing_transp
                 ),
                 sse_frame(
                     "session.text.delta",
+                    json!({"sessionID": "session", "assistantMessageID": "reply_live", "ordinal": 0, "delta": "ok-prefix"}),
+                ),
+                sse_frame(
+                    "session.text.delta",
                     json!({"sessionID": "session", "assistantMessageID": "reply_live", "ordinal": 0, "delta": overflow}),
+                ),
+                sse_frame(
+                    "session.text.delta",
+                    json!({"sessionID": "session", "assistantMessageID": "reply_live", "ordinal": 0, "delta": "SMALL_AFTER_GAP"}),
                 ),
             ] {
                 sse.write_all(&frame).await.unwrap();
@@ -2980,7 +3024,14 @@ fn live_text_and_reasoning_crossing_resident_limit_resync_without_killing_transp
             let synced = loop {
                 match events.recv().await.unwrap() {
                     Event::ConnectionLost | Event::Failed => {
-                        panic!("text delta crossing resident MAX_BYTES must resync instead of killing transport")
+                        panic!(
+                            "text delta crossing MAX_BYTES must resync instead of killing transport"
+                        )
+                    }
+                    Event::Text(_, TextEvent::Delta { text, .. })
+                        if text == "SMALL_AFTER_GAP" =>
+                    {
+                        panic!("smaller delta after rolled-back gap must be dropped, not emitted")
                     }
                     Event::Sync(page) if page.rows.len() == 1 && page.rows[0].id == "reply_live" => {
                         break page.rows;
@@ -2989,6 +3040,28 @@ fn live_text_and_reasoning_crossing_resident_limit_resync_without_killing_transp
                 }
             };
             assert_eq!(synced[0].body, "trimmed resync");
+            assert_eq!(sse_connections.load(Ordering::SeqCst), 1);
+
+            // End the turn and verify owed settlement replaces the fragment with authoritative text.
+            settled.store(true, Ordering::SeqCst);
+            sse.write_all(&sse_frame(
+                "session.execution.succeeded",
+                json!({"sessionID": "session", "created": 10}),
+            ))
+            .await
+            .unwrap();
+            sse.flush().await.unwrap();
+
+            let settled_rows = loop {
+                match events.recv().await.unwrap() {
+                    Event::ConnectionLost | Event::Failed => {
+                        panic!("settlement must not disconnect transport")
+                    }
+                    Event::Sync(page) if !page.running => break page.rows,
+                    _ => continue,
+                }
+            };
+            assert_eq!(settled_rows[0].body, "authoritative full reply");
             assert_eq!(sse_connections.load(Ordering::SeqCst), 1);
 
             cmd_tx.send(Command::Close).await.unwrap();
@@ -3001,31 +3074,145 @@ fn live_text_and_reasoning_crossing_resident_limit_resync_without_killing_transp
         .expect("resident limit resync test must complete");
     });
 
-    // Reasoning part start crossing MAX_BYTES rolls back cleanly instead of failing history::check.
-    let big = "r".repeat(1_045_000);
-    let mut rows: Vec<crate::history::Row> = (0..4)
-        .map(|i| {
-            Arc::new(
-                crate::history::decode_message(&json!({
-                    "id": format!("pad_{i}"),
-                    "type": "assistant",
-                    "time": {"created": i, "completed": i + 1},
-                    "content": [{"type": "text", "text": big.as_str()}]
-                }))
-                .unwrap(),
-            )
-        })
-        .collect();
-    rows.push(Arc::new(
-        crate::history::decode_message(&json!({
-            "id": "live",
-            "type": "assistant",
-            "time": {"created": 10},
-            "content": []
-        }))
+    // Direct unit checks for gapped rollback invariants on Text Start/Delta/End and Reasoning Start/Delta/End.
+    let near_limit = || -> Vec<crate::history::Row> {
+        let big = "r".repeat(1_045_000);
+        let mut rows: Vec<crate::history::Row> = (0..4)
+            .map(|i| {
+                Arc::new(
+                    crate::history::decode_message(&json!({
+                        "id": format!("pad_{i}"),
+                        "type": "assistant",
+                        "time": {"created": i, "completed": i + 1},
+                        "content": [{"type": "text", "text": big.as_str()}]
+                    }))
+                    .unwrap(),
+                )
+            })
+            .collect();
+        rows.push(Arc::new(
+            crate::history::decode_message(&json!({
+                "id": "live",
+                "type": "assistant",
+                "time": {"created": 10},
+                "content": []
+            }))
+            .unwrap(),
+        ));
+        rows
+    };
+
+    // 1. Text Delta rollback marks fragment bounded so a later smaller delta drops, and End rollback stays bounded.
+    let mut rows = near_limit();
+    let last = rows.len() - 1;
+    assert_eq!(
+        crate::content::apply_text_checked(&mut rows, last, &TextEvent::Start { ordinal: Some(0) })
+            .unwrap(),
+        (TextFit::Applied, true)
+    );
+    assert_eq!(
+        crate::content::apply_text_checked(
+            &mut rows,
+            last,
+            &TextEvent::Delta {
+                ordinal: Some(0),
+                text: "pre-".into(),
+            },
+        )
         .unwrap(),
+        (TextFit::Applied, true)
+    );
+    let (_, ok) = crate::content::apply_text_checked(
+        &mut rows,
+        last,
+        &TextEvent::Delta {
+            ordinal: Some(0),
+            text: "y".repeat(32 * 1024),
+        },
+    )
+    .unwrap();
+    assert!(!ok, "overflowing text delta must roll back");
+    assert_eq!(rows[last].body, "pre-");
+    assert!(matches!(
+        &rows[last].parts[0],
+        Part::Text(t) if t.bounded && t.provenance == TextProvenance::Partial
     ));
-    // Pad the live message right up to MAX_BYTES so pushing a Reasoning part crosses MAX_BYTES.
+    assert_eq!(
+        crate::content::apply_text_checked(
+            &mut rows,
+            last,
+            &TextEvent::Delta {
+                ordinal: Some(0),
+                text: "tiny".into(),
+            },
+        )
+        .unwrap(),
+        (TextFit::Drop, true),
+        "smaller delta after rollback must be dropped, never appended across the gap"
+    );
+    let (_, end_ok) = crate::content::apply_text_checked(
+        &mut rows,
+        last,
+        &TextEvent::End {
+            ordinal: Some(0),
+            text: "z".repeat(32 * 1024),
+        },
+    )
+    .unwrap();
+    assert!(
+        !end_ok,
+        "overflowing text End must roll back and stay bounded"
+    );
+    assert_eq!(rows[last].body, "pre-");
+    assert!(crate::history::check(&rows).is_ok());
+
+    // 2. Text Start{ordinal:None} rollback marks preceding fragment bounded so ordinal-None deltas drop.
+    let mut rows = near_limit();
+    let last = rows.len() - 1;
+    assert_eq!(
+        crate::content::apply_text_checked(&mut rows, last, &TextEvent::Start { ordinal: None })
+            .unwrap(),
+        (TextFit::Applied, true)
+    );
+    let current_bytes: usize = rows
+        .iter()
+        .map(|r| crate::history::row_resident_bytes(r))
+        .sum();
+    let slack = crate::history::MAX_BYTES.saturating_sub(current_bytes);
+    let fill = (slack.saturating_sub(8)) / 2;
+    assert_eq!(
+        crate::content::apply_text_checked(
+            &mut rows,
+            last,
+            &TextEvent::Delta {
+                ordinal: None,
+                text: "a".repeat(fill),
+            },
+        )
+        .unwrap(),
+        (TextFit::Applied, true)
+    );
+    let (_, start_ok) =
+        crate::content::apply_text_checked(&mut rows, last, &TextEvent::Start { ordinal: None })
+            .unwrap();
+    assert!(!start_ok, "Start crossing MAX_BYTES must roll back");
+    assert_eq!(rows[last].parts.len(), 1);
+    assert_eq!(
+        crate::content::apply_text_checked(
+            &mut rows,
+            last,
+            &TextEvent::Delta {
+                ordinal: None,
+                text: "x".into(),
+            },
+        )
+        .unwrap(),
+        (TextFit::Drop, true),
+        "ordinal-None delta after Start rollback must not append onto the previous fragment"
+    );
+
+    // 3. Reasoning Start crossing MAX_BYTES rolls back cleanly instead of failing history::check.
+    let mut rows = near_limit();
     let current_bytes: usize = rows
         .iter()
         .map(|r| crate::history::row_resident_bytes(r))
@@ -3039,9 +3226,9 @@ fn live_text_and_reasoning_crossing_resident_limit_resync_without_killing_transp
     let (fit, ok) = crate::content::apply_reasoning_checked(
         &mut rows,
         "live",
-        &crate::content::ReasoningEvent::Start { ordinal: 0, at: 11 },
+        &ReasoningEvent::Start { ordinal: 0, at: 11 },
     );
-    assert_eq!(fit, crate::content::TextFit::Applied);
+    assert_eq!(fit, TextFit::Applied);
     assert!(!ok, "reasoning start crossing MAX_BYTES must roll back");
     assert!(rows.last().unwrap().parts.is_empty());
     assert!(crate::history::check(&rows).is_ok());

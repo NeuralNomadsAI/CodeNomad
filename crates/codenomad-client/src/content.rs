@@ -108,16 +108,8 @@ pub(crate) fn apply_text_checked(
 ) -> Result<(TextFit, bool)> {
     enum Undo {
         Truncate(usize),
-        Delta {
-            index: usize,
-            text_len: usize,
-            provenance: TextProvenance,
-            bounded: bool,
-        },
-        Replace {
-            index: usize,
-            part: Text,
-        },
+        Delta { index: usize, text_len: usize },
+        Replace { index: usize, part: Text },
         None,
     }
     let undo = {
@@ -143,8 +135,6 @@ pub(crate) fn apply_text_checked(
                         Undo::Delta {
                             index,
                             text_len: prior.text.len(),
-                            provenance: prior.provenance,
-                            bounded: prior.bounded,
                         }
                     }
                     Some((index, prior)) => Undo::Replace {
@@ -162,20 +152,32 @@ pub(crate) fn apply_text_checked(
     {
         let row = Arc::make_mut(&mut resident[row_idx]);
         match undo {
-            Undo::Truncate(len) => row.parts.truncate(len),
-            Undo::Delta {
-                index,
-                text_len,
-                provenance,
-                bounded,
-            } => {
-                if let Some(Part::Text(part)) = row.parts.get_mut(index) {
-                    part.text.truncate(text_len);
-                    part.provenance = provenance;
-                    part.bounded = bounded;
+            Undo::Truncate(len) => {
+                row.parts.truncate(len);
+                // Mark any preceding text fragment bounded so a later ordinal-None delta drops
+                // instead of appending onto the previous fragment across the missing Start.
+                if let Some(Part::Text(prev)) = row
+                    .parts
+                    .iter_mut()
+                    .rev()
+                    .find(|p| matches!(p, Part::Text(_)))
+                {
+                    prev.provenance = TextProvenance::Partial;
+                    prev.bounded = true;
                 }
             }
-            Undo::Replace { index, part } => {
+            Undo::Delta { index, text_len } => {
+                if let Some(Part::Text(part)) = row.parts.get_mut(index) {
+                    part.text.truncate(text_len);
+                    // Mark gapped/bounded so subsequent smaller deltas drop instead of appending
+                    // across the rolled-back gap until server resync replaces the fragment.
+                    part.provenance = TextProvenance::Partial;
+                    part.bounded = true;
+                }
+            }
+            Undo::Replace { index, mut part } => {
+                part.provenance = TextProvenance::Partial;
+                part.bounded = true;
                 if index < row.parts.len() {
                     row.parts[index] = Part::Text(part);
                 }
@@ -215,10 +217,15 @@ pub(crate) fn apply_reasoning_checked(
         match event {
             ReasoningEvent::Start { .. } => Undo::Truncate(row.parts.len()),
             ReasoningEvent::Delta { ordinal, .. } | ReasoningEvent::End { ordinal, .. } => {
-                let target = row.parts.iter().enumerate().rev().find_map(|(i, p)| match p {
-                    Part::Reasoning(part) if part.ordinal == *ordinal => Some((i, part)),
-                    _ => None,
-                });
+                let target = row
+                    .parts
+                    .iter()
+                    .enumerate()
+                    .rev()
+                    .find_map(|(i, p)| match p {
+                        Part::Reasoning(part) if part.ordinal == *ordinal => Some((i, part)),
+                        _ => None,
+                    });
                 match target {
                     Some((index, part)) if matches!(event, ReasoningEvent::Delta { .. }) => {
                         Undo::Delta {
@@ -249,12 +256,30 @@ pub(crate) fn apply_reasoning_checked(
                 retained_units,
             } => {
                 if let Some(Part::Reasoning(part)) = row.parts.get_mut(index) {
+                    let delta_units = match event {
+                        ReasoningEvent::Delta { text, .. } => text.encode_utf16().count(),
+                        _ => 0,
+                    };
                     part.text.truncate(text_len);
-                    part.units = units;
                     part.retained_units = retained_units;
+                    // Keep units > retained_units so reasoning::apply never appends later deltas
+                    // onto the pre-gap prefix.
+                    part.units = units
+                        .saturating_add(delta_units)
+                        .max(retained_units.saturating_add(1));
+                    part.provenance = TextProvenance::Partial;
                 }
             }
-            Undo::Replace { index, part } => {
+            Undo::Replace { index, mut part } => {
+                let end_units = match event {
+                    ReasoningEvent::End { text, .. } => text.encode_utf16().count(),
+                    _ => 0,
+                };
+                part.units = part
+                    .units
+                    .max(end_units)
+                    .max(part.retained_units.saturating_add(1));
+                part.provenance = TextProvenance::Partial;
                 if index < row.parts.len() {
                     row.parts[index] = Part::Reasoning(part);
                 }
