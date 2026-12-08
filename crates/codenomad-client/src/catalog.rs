@@ -18,6 +18,18 @@ pub struct FilterCursor {
     seen: std::collections::HashSet<String>,
 }
 
+impl FilterCursor {
+    #[doc(hidden)]
+    pub fn fixture_next() -> Self {
+        Self {
+            directories: std::collections::VecDeque::new(),
+            pending_cursors: std::collections::VecDeque::new(),
+            cursor: Some("fixture-next".into()),
+            seen: std::collections::HashSet::new(),
+        }
+    }
+}
+
 const MAX_WORKTREE_INVENTORY: usize = 4096;
 const WORKTREE_INVENTORY_BYTES: usize = 8 * 1024 * 1024;
 const FILTER_DIRECTORY_CONCURRENCY: usize = 8;

@@ -219,6 +219,7 @@ pub(super) fn apply(s: &mut State, result: Result<Reply>, ctx: ReplyContext, tx:
                             title,
                         },
                     );
+                    l.search_results.invalidate();
                 }
             } else if stale_connection {
                 let session_id = b.session;
@@ -231,6 +232,7 @@ pub(super) fn apply(s: &mut State, result: Result<Reply>, ctx: ReplyContext, tx:
                         },
                     );
                 }
+                l.search_results.invalidate();
                 l.rebind_after_send = None;
                 l.adopt_recovered_for = Some((session_id.clone(), ticket));
                 dismiss_origin_panel(s, dismiss, tx);
@@ -258,8 +260,11 @@ pub(super) fn apply(s: &mut State, result: Result<Reply>, ctx: ReplyContext, tx:
                     .as_ref()
                     .is_some_and(|p| stopped_during_pending.contains_key(&p.id));
             let created_id = session.id.clone();
-            if !stopped_in_flight && !l.sessions.iter().any(|row| row.id == session.id) {
-                l.sessions.insert(0, session);
+            if !stopped_in_flight {
+                if !l.sessions.iter().any(|row| row.id == session.id) {
+                    l.sessions.insert(0, session);
+                }
+                l.search_results.invalidate();
             }
             l.error = Some("sessionList.reload.error");
             crate::shell::notifications::emit_outcome(

@@ -1259,6 +1259,9 @@ pub(super) fn bind_created(
     proof: PlacementProof,
     tx: &mut Tx,
 ) {
+    if let Some(l) = s.screen.launcher_mut() {
+        l.search_results.invalidate();
+    }
     bind_at(
         s,
         b,

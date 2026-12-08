@@ -33,6 +33,7 @@ pub(crate) struct Search {
     next: Option<FilterCursor>,
     advance: bool,
     title_pass: bool,
+    title_pass_complete: bool,
 }
 struct Scope {
     backend: Backend,
@@ -150,12 +151,29 @@ impl Search {
         l.search_results.ready && !Self::pending(s, l) && !Self::failed(s, l)
     }
 
+    /// True once an ASCII `title_pass` has returned all title matches for the active query scope
+    /// while a full scan has not yet completed (including while advancing through ID-scan pages).
+    pub fn title_pass_only_complete(s: &State, l: &Launcher) -> bool {
+        l.search_results.title_pass_complete
+            && !l.search_results.refresh
+            && demand(l, worktree(s), archive_constraint(s))
+                .is_some_and(|demand| l.search_results.is_current(Some(&demand)))
+    }
+
+    /// True once all server title matches for the active query scope have been returned
+    /// (either via a completed full scan, or via a completed ASCII `title_pass` including while
+    /// advancing through follow-up ID-scan pages).
     pub fn exhaustive(s: &State, l: &Launcher) -> bool {
-        Self::confirmed(s, l) && !Self::can_advance(s, l)
+        (Self::confirmed(s, l) && !Self::can_advance(s, l)) || Self::title_pass_only_complete(s, l)
     }
 
     pub fn is_child(&self, id: &str) -> bool {
         self.children.contains(id)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn is_title_pass(&self) -> bool {
+        self.title_pass
     }
 
     pub fn invalidate(&mut self) {
@@ -165,6 +183,7 @@ impl Search {
         self.next = None;
         self.advance = false;
         self.title_pass = false;
+        self.title_pass_complete = false;
     }
 
     pub fn invalidate_catalogue(&mut self) {
@@ -195,6 +214,25 @@ impl Search {
 
 #[cfg(test)]
 pub(crate) fn receive_fixture(s: &mut State, rows: Vec<codenomad_client::catalog::Member>) {
+    receive_fixture_page(s, rows, None, false);
+}
+
+#[cfg(test)]
+pub(crate) fn receive_fixture_with_title_pass(
+    s: &mut State,
+    rows: Vec<codenomad_client::catalog::Member>,
+    title_pass: bool,
+) {
+    receive_fixture_page(s, rows, None, title_pass);
+}
+
+#[cfg(test)]
+pub(crate) fn receive_fixture_page(
+    s: &mut State,
+    rows: Vec<codenomad_client::catalog::Member>,
+    next: Option<FilterCursor>,
+    title_pass: bool,
+) {
     let directory = worktree(s).map(str::to_owned);
     let archived = archive_constraint(s);
     let l = s.screen.launcher_mut().unwrap();
@@ -202,12 +240,147 @@ pub(crate) fn receive_fixture(s: &mut State, rows: Vec<codenomad_client::catalog
     let archive_read = scope.backend.client.begin_session_archive_read();
     let (cancel, _cancelled) = bounded(1);
     let (out, input) = bounded(1);
-    out.try_send(Ok(FilterPage { rows, next: None })).unwrap();
+    out.try_send(Ok(FilterPage { rows, next })).unwrap();
     l.search_results = Search {
         scope: Some(scope),
         result: Some((cancel, input, archive_read, false)),
+        title_pass,
         ..Search::default()
     };
+    assert!(poll(s));
+}
+
+#[cfg(test)]
+pub(crate) fn receive_fixture_error(s: &mut State, title_pass: bool) {
+    let directory = worktree(s).map(str::to_owned);
+    let archived = archive_constraint(s);
+    let l = s.screen.launcher_mut().unwrap();
+    let scope = Scope::capture(demand(l, directory.as_deref(), archived).unwrap());
+    let archive_read = scope.backend.client.begin_session_archive_read();
+    let (cancel, _cancelled) = bounded(1);
+    let (out, input) = bounded(1);
+    out.try_send(Err("search failed".into())).unwrap();
+    l.search_results = Search {
+        scope: Some(scope),
+        result: Some((cancel, input, archive_read, false)),
+        title_pass,
+        ..Search::default()
+    };
+    assert!(poll(s));
+}
+
+#[cfg(test)]
+pub(crate) fn advance_fixture_page(
+    s: &mut State,
+    rows: Vec<codenomad_client::catalog::Member>,
+    next: Option<FilterCursor>,
+) {
+    {
+        let l = s.screen.launcher_mut().unwrap();
+        l.search_results.advance();
+    }
+    assert!(poll(s));
+    {
+        let l = s.screen.launcher_mut().unwrap();
+        let archive_read = l
+            .search_results
+            .scope
+            .as_ref()
+            .unwrap()
+            .backend
+            .client
+            .begin_session_archive_read();
+        let (cancel, _cancelled) = bounded(1);
+        let (out, input) = bounded(1);
+        out.try_send(Ok(FilterPage { rows, next })).unwrap();
+        l.search_results.result = Some((cancel, input, archive_read, true));
+    }
+    assert!(poll(s));
+}
+
+#[cfg(test)]
+pub(crate) fn poll_fixture(s: &mut State) -> bool {
+    poll(s)
+}
+
+#[cfg(test)]
+pub(crate) fn deliver_created_fixture(
+    s: &mut State,
+    session_id: &str,
+    title: &str,
+    superseded: bool,
+) {
+    let ticket = s.notifications.navigation_ticket();
+    if superseded {
+        s.notifications.supersede_navigation();
+    }
+    let (out, input) = bounded(1);
+    let created_backend = {
+        let l = s.screen.launcher_mut().unwrap();
+        let backend = l.connection.clone().unwrap();
+        let project = l.project.clone().unwrap();
+        l.result = Some(input);
+        l.pending = true;
+        Backend {
+            workspace: project.id,
+            session: session_id.into(),
+            ..backend
+        }
+    };
+    out.try_send(Ok(super::Reply::Created(
+        created_backend,
+        title.into(),
+        "root".into(),
+        String::new(),
+        None,
+        Some(ticket),
+        None,
+    )))
+    .unwrap();
+    assert!(super::poll(s, &mut rune::Tx::default()));
+}
+
+#[cfg(test)]
+pub(crate) fn deliver_created_unbound_fixture(s: &mut State, session_id: &str, title: &str) {
+    let (out, input) = bounded(1);
+    {
+        let l = s.screen.launcher_mut().unwrap();
+        l.result = Some(input);
+        l.pending = true;
+    }
+    out.try_send(Ok(super::Reply::CreatedUnbound(
+        Session {
+            id: session_id.into(),
+            title: title.into(),
+        },
+        String::new(),
+    )))
+    .unwrap();
+    assert!(super::poll(s, &mut rune::Tx::default()));
+}
+
+#[cfg(test)]
+pub(crate) fn finish_pending_fixture_page(
+    s: &mut State,
+    rows: Vec<codenomad_client::catalog::Member>,
+    next: Option<FilterCursor>,
+) {
+    {
+        let l = s.screen.launcher_mut().unwrap();
+        let append = l.search_results.result.as_ref().is_some_and(|r| r.3);
+        let archive_read = l
+            .search_results
+            .scope
+            .as_ref()
+            .unwrap()
+            .backend
+            .client
+            .begin_session_archive_read();
+        let (cancel, _cancelled) = bounded(1);
+        let (out, input) = bounded(1);
+        out.try_send(Ok(FilterPage { rows, next })).unwrap();
+        l.search_results.result = Some((cancel, input, archive_read, append));
+    }
     assert!(poll(s));
 }
 
@@ -252,6 +425,7 @@ pub(super) fn poll(s: &mut State) -> bool {
             l.search_results.title_pass = title_pass;
             if !append {
                 l.search_results.next = None;
+                l.search_results.title_pass_complete = false;
             }
             let (cancel, cancelled) = bounded(1);
             let (out, input) = bounded(1);
@@ -331,6 +505,9 @@ pub(super) fn poll(s: &mut State) -> bool {
                 }
             }
             l.search_results.ready = true;
+            if next.is_none() {
+                l.search_results.title_pass_complete = l.search_results.title_pass;
+            }
             l.search_results.next = next;
         }
         Err(_) => {

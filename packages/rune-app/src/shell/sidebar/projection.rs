@@ -288,12 +288,17 @@ fn collect_filter_candidates(
     let favorite = session_actions::is_favorite(s, &id);
     let favorite_ok = !favorites_only || favorite;
     let query_ok = filter.is_empty() || {
-        let display = if title.trim().is_empty() {
+        let trimmed = title.trim();
+        let display = if trimmed.is_empty() {
             untitled
         } else {
-            title.trim()
+            trimmed
         };
-        (!local_id_only && display.to_lowercase().contains(filter))
+        let exempt_untitled = trimmed.is_empty()
+            && s.screen
+                .launcher()
+                .is_some_and(|l| Search::title_pass_only_complete(s, l));
+        ((!local_id_only || exempt_untitled) && display.to_lowercase().contains(filter))
             || id.to_lowercase().contains(filter)
     };
     if archive_ok
