@@ -166,6 +166,12 @@ fn session_commands_use_the_live_revert_boundary_and_current_checkout() {
     assert!(disabled(&s, "redo"));
     assert!(disabled(&s, "delete-worktree"));
 
+    assert!(!disabled(&s, "undo"));
+    s.history_detached = true;
+    assert!(disabled(&s, "undo"));
+    s.history_detached = false;
+    assert!(!disabled(&s, "undo"));
+
     s.transcript_display
         .messages
         .confirm_revert(Some("msg-1".into()));

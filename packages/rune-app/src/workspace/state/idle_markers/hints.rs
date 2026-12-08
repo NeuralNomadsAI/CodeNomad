@@ -158,15 +158,19 @@ pub(super) fn observe_bound_tab(
         return;
     };
     let working = if active {
-        !s.screen.is_launcher()
-            && (s.phase == Phase::Streaming
-                || s.agent.as_ref().is_some_and(|a| a.online && a.running))
+        (!s.stream_offline && !s.phase.reconnecting()).then(|| {
+            !s.screen.is_launcher()
+                && (s.phase == Phase::Streaming
+                    || s.agent.as_ref().is_some_and(|a| a.online && a.running))
+        })
     } else {
         entry
             .cache
             .as_ref()
-            .is_some_and(crate::workspace::cache::Cache::is_session_working)
+            .map_or(Some(false), crate::workspace::cache::Cache::session_working)
     };
+    // Keep the last observation through a gap so a later idle still registers as a transition.
+    let Some(working) = working else { return };
     let previous = entry
         .idle_markers
         .bound_working
@@ -183,18 +187,10 @@ pub(super) fn observe_bound_tab(
             now,
             keep_unseen,
         );
-    } else if !working
-        && previous == Some(true)
-        && entry
-            .idle_markers
-            .sessions
-            .get(session_id)
-            .is_none_or(|marker| marker.retry.is_none())
-    {
-        // A tab can stop reporting work during a stream gap. Native activity settles a retry.
+    } else if !working && previous == Some(true) {
         entry
             .idle_markers
-            .observe_idle(session_id, known_parent, now);
+            .observe_bound_idle(session_id, known_parent, now);
     }
 }
 

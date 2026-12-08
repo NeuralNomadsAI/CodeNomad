@@ -427,10 +427,38 @@ fn active_streaming_session_preserves_retrying_and_wake_lock_ignores_external_in
         s.stream_offline = true;
         s.agent.as_mut().unwrap().online = false;
     });
-    rt.frame(11.0);
+    rt.frame(0.5);
     assert!(matches!(
         crate::workspace::session_badge_state(&rt.state, "ses_root"),
         Some(SessionRowStatus::Retrying { attempt: 2, .. })
+    ));
+
+    // The run ends during the gap. A point read confirms idle, but project activity is partial.
+    rt.update(|s, _| {
+        s.phase = crate::Phase::Ready;
+        s.stream_offline = false;
+        let agent = s.agent.as_mut().unwrap();
+        agent.online = true;
+        agent.running = false;
+        let tracker = &mut s.workspace.as_mut().unwrap().entries[0].idle_markers;
+        tracker.schedule_reconnect_hydration();
+        assert!(!tracker.apply_active_snapshot(
+            &codenomad_client::catalog::ActiveSessions::default(),
+            codenomad_client::stream::pending_observation(),
+            12.0,
+            true,
+            |_| Some(None),
+        ));
+    });
+    rt.frame(1.0);
+    assert!(matches!(
+        crate::workspace::session_badge_state(&rt.state, "ses_root"),
+        Some(SessionRowStatus::Retrying { attempt: 2, .. })
+    ));
+    rt.frame(9.0);
+    assert!(matches!(
+        crate::workspace::session_badge_state(&rt.state, "ses_root"),
+        None | Some(SessionRowStatus::Idle)
     ));
 }
 

@@ -121,6 +121,7 @@ pub(in crate::shell) fn can_compact(s: &State) -> bool {
 
 pub(in crate::shell) fn can_undo(s: &State) -> bool {
     crate::chat::message_actions::has_authoritative_history(s)
+        && !s.history_detached
         && active_session_backend(s).is_some()
         && !s.command_palette.actions.busy()
         && s.messages.iter().any(|m| m.role == "user")

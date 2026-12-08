@@ -136,7 +136,7 @@ fn parked_tab_stale_streaming_cache_does_not_restore_working_after_reconciliatio
     crate::gallery::shell::fixture(&mut state);
     state.phase = Phase::Streaming;
     let stale_cache = crate::workspace::state::Cache::take(&mut state);
-    assert!(stale_cache.is_session_working());
+    assert_eq!(stale_cache.session_working(), Some(true));
 
     let mut ui = workspace::Ui::new();
     ui.fixture_hydrate(Snapshot {
