@@ -783,12 +783,16 @@ fn public(
                 }
             } else if let Some(model) = model.filter(|s| !s.is_empty()) {
                 let key = model_key(model);
-                let select = u.models.iter().find(|(id, _)| model_key(name(id)) == key).or_else(|| {
-                    u.models.iter().find(|(id, _)| {
-                        let m = model_key(name(id));
-                        m.contains(&key) || key.contains(&m)
+                let select = (!key.is_empty())
+                    .then(|| {
+                        u.models.iter().find(|(id, _)| model_key(name(id)) == key).or_else(|| {
+                            u.models.iter().find(|(id, _)| {
+                                let m = model_key(name(id));
+                                !m.is_empty() && (m.contains(&key) || key.contains(&m))
+                            })
+                        })
                     })
-                });
+                    .flatten();
                 if let Some((id, values)) = select {
                     if u.windows.is_empty() {
                         u.windows = values.clone();
@@ -838,5 +842,40 @@ mod tests {
         assert_eq!(auth["github-copilot"]["enterpriseUrl"], "example.test");
         assert_eq!(resolve("opencode").unwrap().id, "opencode-console");
         assert!(query(Some("instanceId=w&sessionId=s&modelId=&modelId=x")).is_none());
+    }
+
+    #[test]
+    fn public_does_not_match_empty_model_key_in_fallback_lookup() {
+        let mut usage = Usage::default();
+        usage.windows.insert("5h".into(), window(Some(20.0), Some(FIVE_HOURS), None, None));
+        usage.models.push((
+            "Claude Sonnet".into(),
+            Fields::from_iter([("7d".into(), window(Some(75.0), Some(WEEK), None, None))]),
+        ));
+        let body = public("claude", Some("---"), resolve("claude"), "Claude", Ok(usage), 1000);
+        assert!(body["windows"].get("7d:Claude Sonnet").is_none());
+
+        // Empty-key entry before a valid entry is skipped in favor of the matching entry.
+        let mut empty_before_valid = Usage::default();
+        empty_before_valid.windows.insert("5h".into(), window(Some(20.0), Some(FIVE_HOURS), None, None));
+        empty_before_valid
+            .models
+            .push(("---".into(), Fields::from_iter([("7d".into(), window(Some(90.0), Some(WEEK), None, None))])));
+        empty_before_valid.models.push((
+            "Claude Sonnet".into(),
+            Fields::from_iter([("7d".into(), window(Some(42.0), Some(WEEK), None, None))]),
+        ));
+        let body = public("claude", Some("claude-sonnet-4"), resolve("claude"), "Claude", Ok(empty_before_valid), 1000);
+        assert!(body["windows"].get("7d:---").is_none());
+        assert_eq!(body["windows"]["7d:Claude Sonnet"]["usedPercent"].as_f64(), Some(42.0));
+
+        // Two different punctuation-only strings never match each other.
+        let mut punctuation_entry = Usage::default();
+        punctuation_entry.windows.insert("5h".into(), window(Some(20.0), Some(FIVE_HOURS), None, None));
+        punctuation_entry
+            .models
+            .push(("---".into(), Fields::from_iter([("7d".into(), window(Some(90.0), Some(WEEK), None, None))])));
+        let body = public("claude", Some("..."), resolve("claude"), "Claude", Ok(punctuation_entry), 1000);
+        assert!(body["windows"].get("7d:---").is_none());
     }
 }
