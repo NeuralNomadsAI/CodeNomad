@@ -11,6 +11,7 @@ function fixture() {
   const missions = new Map<string, Fake>(), values = new Map<string, MissionJsonValue>(), calls: string[] = [], unusable = new Set<string>()
   // How a start is refused: saved but not admitted over the RPC or in process, or refused for good.
   let failStart: false | "rpc" | "local" | "damaged" = false, failDelete = false, failCreate = false, conversations = 0, clock = 1_000
+  let failReadAfterCreate: string | undefined
   const control = {
     create: async (input: { requestID: string; prepared?: boolean; coordinatorSessionID?: string }) => {
       calls.push(`create ${input.requestID} ${input.coordinatorSessionID ?? "new"}`)
@@ -36,7 +37,13 @@ function fixture() {
       mission.runState = "running"; mission.revision = 3; delete mission.control
       return { mission }
     },
-    mission: async (id: string) => ({ mission: missions.get(id) }),
+    mission: async (id: string) => {
+      if (id === failReadAfterCreate && missions.size > 1) {
+        failReadAfterCreate = undefined
+        throw new Error("Previous Mission read failed")
+      }
+      return { mission: missions.get(id) }
+    },
     delete: async (input: { missionID: string; expectedRevision: number; deleteManagedSessions?: boolean }) => {
       calls.push(`delete ${input.missionID}`)
       assert.deepEqual([input.expectedRevision, input.deleteManagedSessions], [missions.get(input.missionID)!.revision, false])
@@ -50,6 +57,7 @@ function fixture() {
     runMissionCalendar(control, storage, "key", { automationID, run: number }, { objective: "Review", template: "custom", ...mission }, { news, prepared, now: () => clock += 1_000 })
   const prepare = (id: string, coordinatorSessionId = "ses_prepared") => { missions.set(id, { id, status: "active", runState: "prepared", revision: 1, coordinatorSessionId }) }
   return { missions, calls, run, unusable, prepare, failStarts: (value: typeof failStart) => { failStart = value }, failDeletes: (value: boolean) => { failDelete = value }, failCreates: (value: boolean) => { failCreate = value },
+    failRetirementRead: (id: string) => { failReadAfterCreate = id },
     end: (id: string, status: Fake["status"] = "completed") => { missions.get(id)!.status = status } }
 }
 const launched = (missionID: string, history: unknown[] = [], coordinatorSessionID = "ses_1") => ({ outcome: "launched", missionID, status: "active", coordinatorSessionID, history, launches: history.length + 1 })
@@ -242,4 +250,17 @@ test("a prepared Mission a person started, removed or replaced by an edit is fol
   assert.equal((await edited.run(2, quiet, "aut_b", {}, "msn_second")).missionID, "msn_second")
   assert.equal((await edited.run(3, undefined, "aut_b", {}, "msn_second")).missionID, "msn_second")
   assert.deepEqual(edited.calls, ["start msn_second calendar-start 1"])
+})
+
+test("a failed retirement read leaves cleanup for the next launch without delaying Play", async () => {
+  const f = fixture()
+  await f.run(1)
+  f.end("msn_calendar_aut_a_1")
+  f.failRetirementRead("msn_calendar_aut_a_1")
+  assert.equal((await f.run(2)).outcome, "launched")
+  assert.equal(f.missions.get("msn_calendar_aut_a_2")!.runState, "running")
+  assert.equal(f.missions.has("msn_calendar_aut_a_1"), true)
+  f.end("msn_calendar_aut_a_2")
+  await f.run(3)
+  assert.deepEqual([...f.missions.keys()], ["msn_calendar_aut_a_3"])
 })

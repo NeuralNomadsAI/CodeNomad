@@ -187,8 +187,10 @@ async function runOccurrence(control: MissionCalendarControl, storage: Storage, 
   launches++
   await save()
   for (const missionID of retiring.filter(id => id !== created!.id)) {
-    const retired = (await control.mission(missionID)).mission
-    // A removal that fails is tried again by the next launch; it never holds this one.
+    // Keep an unreadable Mission queued for the next launch, just like a refused deletion.
+    const observed = await control.mission(missionID).catch(() => undefined)
+    if (!observed) continue
+    const retired = observed.mission
     if (retired?.status === "active") continue
     if (retired) await control.delete({ missionID, expectedRevision: retired.revision, requestID: `calendar_replace_${occurrence.automationID}_${occurrence.run}`,
       deleteManagedSessions: false }).then(() => { retiring = retiring.filter(id => id !== missionID) }, () => undefined)
