@@ -50,7 +50,9 @@ Voir [Contrôle à distance](remote-control.md) pour son expiration distincte de
 
 Utilisez un HTTPS de confiance pour l’accès distant direct. Le HTTP simple est limité à la boucle locale ; les clients du LAN ou du VPN s’appairent via HTTPS.
 
-`--dangerously-skip-auth` / `CODENOMAD_SKIP_AUTH` ignore la connexion locale. L’appairage reste obligatoire en HTTPS direct et via le Contrôle à distance.
+`--dangerously-skip-auth` / `CODENOMAD_SKIP_AUTH` contourne l’authentification par mot de passe uniquement en HTTP sur la boucle locale. Quiconque peut atteindre cette écoute, y compris via un proxy inverse, peut l’utiliser sans mot de passe. Gardez l’authentification par mot de passe activée tant que tous les accès ne sont pas protégés. L’accès HTTPS direct et OpenTunnel exigent toujours un appareil appairé.
+
+Voir [Configurer un TLS de confiance](remote-access.md#tls). Ne résolvez jamais des erreurs de certificat en désactivant la vérification.
 
 **`CODENOMAD_SKIP_AUTH=false` maintient l’authentification activée, sauf si `--dangerously-skip-auth` est passé.** `1`, `true`, `yes` ou `on` activent le contournement de l’authentification, sans tenir compte de la casse ni des espaces autour ; `0`, `false`, `no`, `off`, une valeur vide ou composée uniquement d’espaces, ou une variable non définie le laissent désactivé. Toute autre valeur empêche le serveur de démarrer, même avec l’option CLI. L’option prévaut sur une valeur valide de désactivation ; voir la [référence CLI](server.md#cli-reference).
 
