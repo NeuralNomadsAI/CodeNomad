@@ -86,86 +86,50 @@ fn status_kind(code: &str) -> Option<&'static str> {
         _ => None,
     }
 }
-fn add_changes(map: &mut BTreeMap<String, Entry>, text: &str, staged: bool, max_entries: usize, truncated: &mut bool) {
-    for (c, p, old) in changes(text) {
-        let Some(kind) = status_kind(c) else {
-            continue;
-        };
-        if let Some(row) = entry(map, p, max_entries, truncated) {
-            if staged {
-                row.staged_status = Some(kind);
-            } else {
-                row.unstaged_status = Some(kind);
-            }
-            if let Some(old) = old {
-                row.original_path = files::git_relative(old).ok();
-            }
-        }
-    }
+#[derive(Debug, PartialEq, Eq)]
+struct RawScan {
+    reached_numstat: bool,
+    name_status_bytes: usize,
 }
-fn add_stats(map: &mut BTreeMap<String, Entry>, text: &str, staged: bool, max_entries: usize, truncated: &mut bool) {
-    for (p, old, (a, d, _)) in numstats(text) {
-        if let Some(e) = entry(map, p, max_entries, truncated) {
-            if staged {
-                e.staged_additions = a;
-                e.staged_deletions = d;
-            } else {
-                e.unstaged_additions = a;
-                e.unstaged_deletions = d;
-            }
-            if let Some(old) = old {
-                e.original_path = files::git_relative(old).ok();
-            }
-        }
-    }
+enum RawOrStat<'a> {
+    Raw { code: &'a str, path: &'a str, old: Option<&'a str> },
+    Stat { path: &'a str, old: Option<&'a str>, counts: Counts },
 }
-fn add_raw_and_stats(
-    map: &mut BTreeMap<String, Entry>,
-    text: &str,
-    staged: bool,
-    max_entries: usize,
-    truncated: &mut bool,
-) {
+fn parse_raw_and_stats<'a>(text: &'a str, mut on_item: impl FnMut(RawOrStat<'a>)) -> RawScan {
     let mut fields = text.split_terminator('\0');
+    let mut in_numstat = false;
+    let mut name_status_bytes = 0usize;
     while let Some(head) = fields.next() {
         if head.is_empty() {
             continue;
         }
-        if head.starts_with(':') {
+        if !in_numstat && head.starts_with(':') {
             let Some(code) = head.rsplit(' ').next().filter(|s| !s.is_empty()) else {
                 continue;
             };
             let Some(first) = fields.next() else {
                 break;
             };
-            let (p, old) = if code.starts_with(['R', 'C']) {
+            let (path, old) = if code.starts_with(['R', 'C']) {
                 let Some(second) = fields.next() else {
                     break;
                 };
+                name_status_bytes =
+                    name_status_bytes.saturating_add(code.len() + 1 + first.len() + 1 + second.len() + 1);
                 (second, Some(first))
             } else {
+                name_status_bytes = name_status_bytes.saturating_add(code.len() + 1 + first.len() + 1);
                 (first, None)
             };
-            let Some(kind) = status_kind(code) else {
-                continue;
-            };
-            if let Some(row) = entry(map, p, max_entries, truncated) {
-                if staged {
-                    row.staged_status = Some(kind);
-                } else {
-                    row.unstaged_status = Some(kind);
-                }
-                if let Some(old) = old {
-                    row.original_path = files::git_relative(old).ok();
-                }
-            }
+            on_item(RawOrStat::Raw { code, path, old });
         } else {
+            in_numstat = true;
             let mut row = head.splitn(3, '\t');
             let (Some(a), Some(d), Some(p)) = (row.next(), row.next(), row.next()) else {
                 continue;
             };
-            let (a, d, _) = count(a, d);
-            let (p, old) = if p.is_empty() {
+            let counts = count(a, d);
+            let (path, old) = if p.is_empty() {
                 let Some(old) = fields.next() else {
                     break;
                 };
@@ -176,37 +140,101 @@ fn add_raw_and_stats(
             } else {
                 (p, None)
             };
-            if let Some(e) = entry(map, p, max_entries, truncated) {
-                if staged {
-                    e.staged_additions = a;
-                    e.staged_deletions = d;
-                } else {
-                    e.unstaged_additions = a;
-                    e.unstaged_deletions = d;
-                }
-                if let Some(old) = old {
-                    e.original_path = files::git_relative(old).ok();
-                }
-            }
+            on_item(RawOrStat::Stat { path, old, counts });
+        }
+    }
+    RawScan { reached_numstat: in_numstat, name_status_bytes }
+}
+fn scan_raw_section(text: &str) -> RawScan {
+    parse_raw_and_stats(text, |_| {})
+}
+fn apply_raw_record(
+    map: &mut BTreeMap<String, Entry>,
+    code: &str,
+    p: &str,
+    old: Option<&str>,
+    staged: bool,
+    max_entries: usize,
+    truncated: &mut bool,
+) {
+    let Some(kind) = status_kind(code) else {
+        return;
+    };
+    if let Some(row) = entry(map, p, max_entries, truncated) {
+        if staged {
+            row.staged_status = Some(kind);
+        } else {
+            row.unstaged_status = Some(kind);
+        }
+        if let Some(old) = old {
+            row.original_path = files::git_relative(old).ok();
         }
     }
 }
+fn apply_stat_record(
+    map: &mut BTreeMap<String, Entry>,
+    p: &str,
+    old: Option<&str>,
+    (a, d, _): Counts,
+    staged: bool,
+    max_entries: usize,
+    truncated: &mut bool,
+) {
+    if let Some(e) = entry(map, p, max_entries, truncated) {
+        if staged {
+            e.staged_additions = a;
+            e.staged_deletions = d;
+        } else {
+            e.unstaged_additions = a;
+            e.unstaged_deletions = d;
+        }
+        if let Some(old) = old {
+            e.original_path = files::git_relative(old).ok();
+        }
+    }
+}
+fn add_stats(map: &mut BTreeMap<String, Entry>, text: &str, staged: bool, max_entries: usize, truncated: &mut bool) {
+    for (p, old, stat) in numstats(text) {
+        apply_stat_record(map, p, old, stat, staged, max_entries, truncated);
+    }
+}
+fn add_raw_only(map: &mut BTreeMap<String, Entry>, text: &str, staged: bool, max_entries: usize, truncated: &mut bool) {
+    parse_raw_and_stats(text, |item| {
+        if let RawOrStat::Raw { code, path, old } = item {
+            apply_raw_record(map, code, path, old, staged, max_entries, truncated);
+        }
+    });
+}
+fn add_raw_and_stats(
+    map: &mut BTreeMap<String, Entry>,
+    text: &str,
+    staged: bool,
+    max_entries: usize,
+    truncated: &mut bool,
+) {
+    parse_raw_and_stats(text, |item| match item {
+        RawOrStat::Raw { code, path, old } => apply_raw_record(map, code, path, old, staged, max_entries, truncated),
+        RawOrStat::Stat { path, old, counts } => {
+            apply_stat_record(map, path, old, counts, staged, max_entries, truncated);
+        }
+    });
+}
 enum DiffSide {
     Combined(PrefixText),
-    Separate { changes: PrefixText, stats: PrefixText },
+    RawAndStats { raw: String, raw_truncated: bool, stats: PrefixText },
 }
 impl DiffSide {
     fn truncated(&self) -> bool {
         match self {
             Self::Combined(text) => text.truncated,
-            Self::Separate { changes, stats } => changes.truncated || stats.truncated,
+            Self::RawAndStats { raw_truncated, stats, .. } => *raw_truncated || stats.truncated,
         }
     }
     fn apply(&self, map: &mut BTreeMap<String, Entry>, staged: bool, max_entries: usize, truncated: &mut bool) {
         match self {
             Self::Combined(text) => add_raw_and_stats(map, &text.text, staged, max_entries, truncated),
-            Self::Separate { changes, stats } => {
-                add_changes(map, &changes.text, staged, max_entries, truncated);
+            Self::RawAndStats { raw, stats, .. } => {
+                add_raw_only(map, raw, staged, max_entries, truncated);
                 add_stats(map, &stats.text, staged, max_entries, truncated);
             }
         }
@@ -447,11 +475,17 @@ fn count_untracked_file(base: &Path, rel: &str, max_bytes: usize) -> Option<Coun
 const MAX_WHITESPACE_PATHSPECS: usize = 64;
 const MAX_WHITESPACE_PATHSPEC_BYTES: usize = 8192;
 
-/// Reads one diff side (staged or unstaged) with a single combined `--raw --numstat -z` pass
-/// capped at `2 * max_bytes`. Because `--raw` precedes `--numstat` and is wider per row than
-/// `--name-status`, if the combined pass truncates, fall back to separate `--name-status -z`
-/// and `--numstat -z` passes capped at `max_bytes` each so line counts are never dropped earlier
-/// than separate passes.
+/// Reads one diff side (staged or unstaged) via a single combined `--raw --numstat -z` pass
+/// capped at `2 * max_bytes`. If the combined pass truncates, reuse its `--raw` status/rename
+/// records and run only `--numstat -z` (capped at `max_bytes`) so a side never exceeds two Git
+/// diffs (never more than separate `--name-status` + `--numstat` passes).
+///
+/// - When truncation occurred inside `--numstat`, the `--raw` section is complete and
+///   `raw_truncated` preserves whether an equivalent `--name-status -z` output would exceed
+///   `max_bytes`.
+/// - When truncation occurred inside `--raw`, `raw_truncated` is true; under production limits
+///   (`2 * 2 MiB = 4 MiB`, `MAX_STATUS_ENTRIES = 8192`), truncated `--raw` already holds at least
+///   as many entries as `min(max_entries, --name-status at max_bytes)` for every path length.
 async fn read_diff_side(
     dir: &Path,
     filter_flags: &[String],
@@ -468,23 +502,16 @@ async fn read_diff_side(
     if !combined.truncated {
         return Ok(DiffSide::Combined(combined));
     }
-    let changes_flags: &[&str] = if cached {
-        &["--name-status", "-z", "--cached", "--find-renames", "--find-copies"]
-    } else {
-        &["--name-status", "-z", "--find-renames", "--find-copies"]
-    };
+    let scan = scan_raw_section(&combined.text);
+    let raw_truncated = !scan.reached_numstat || scan.name_status_bytes > max_bytes;
     let stats_flags: &[&str] = if cached {
         &["--numstat", "-z", "--cached", "--find-renames", "--find-copies"]
     } else {
         &["--numstat", "-z", "--find-renames", "--find-copies"]
     };
-    let changes_args = diff_args(filter_flags, changes_flags, &["--relative"]);
     let stats_args = diff_args(filter_flags, stats_flags, &["--relative"]);
-    let (changes, stats) = tokio::try_join!(
-        status_metadata(dir, &changes_args, max_bytes),
-        status_metadata(dir, &stats_args, max_bytes),
-    )?;
-    Ok(DiffSide::Separate { changes, stats })
+    let stats = status_metadata(dir, &stats_args, max_bytes).await?;
+    Ok(DiffSide::RawAndStats { raw: combined.text, raw_truncated, stats })
 }
 
 /// Runs the unstaged diff first, then (when enabled and modified tracked text files may exist)
@@ -799,7 +826,7 @@ mod tests {
 
     #[test]
     fn add_raw_and_stats_parses_all_kinds_renames_copies_and_truncates_safely() {
-        let raw_and_stats = concat!(
+        let full = concat!(
             ":000000 100644 0 1 A\0added.rs\0",
             ":100644 100644 1 2 M\0mod.rs\0",
             ":100644 120000 1 2 T\0type.rs\0",
@@ -807,67 +834,167 @@ mod tests {
             ":100644 100644 1 2 R095\0old.rs\0new.rs\0",
             ":100644 100644 1 2 C100\0src.rs\0copy.rs\0",
             ":000000 000000 0 0 U\0conflict.rs\0",
-            ":100644 100644 1 2 R100\0orphan.rs\0", // truncated before destination path
+            ":100644 100755 3 3 M\0script.sh\0",
+            ":160000 160000 4 5 M\0submod\0",
+            ":100644 100644 1 2 M\0bin.dat\0",
             "3\t0\tadded.rs\0",
             "2\t1\tmod.rs\0",
-            "-\t-\tbin.dat\0",
+            "1\t1\ttype.rs\0",
+            "0\t4\tdel.rs\0",
             "4\t2\t\0old.rs\0new.rs\0",
             "1\t0\t\0src.rs\0copy.rs\0",
+            "0\t0\tscript.sh\0",
+            "1\t1\tsubmod\0",
+            "-\t-\tbin.dat\0",
         );
         let mut map = BTreeMap::new();
         let mut truncated = false;
-        add_raw_and_stats(&mut map, raw_and_stats, true, 32, &mut truncated);
+        add_raw_and_stats(&mut map, full, true, 32, &mut truncated);
         assert!(!truncated);
+        assert_eq!(map.len(), 10);
         assert_eq!(map["added.rs"].staged_status, Some("added"));
+        assert_eq!(map["added.rs"].staged_additions, 3);
         assert_eq!(map["mod.rs"].staged_status, Some("modified"));
+        assert_eq!(map["mod.rs"].staged_additions, 2);
+        assert_eq!(map["mod.rs"].staged_deletions, 1);
         assert_eq!(map["type.rs"].staged_status, Some("modified"));
         assert_eq!(map["del.rs"].staged_status, Some("deleted"));
+        assert_eq!(map["del.rs"].staged_deletions, 4);
         assert_eq!(map["new.rs"].staged_status, Some("renamed"));
         assert_eq!(map["new.rs"].original_path.as_deref(), Some("old.rs"));
+        assert_eq!(map["new.rs"].staged_additions, 4);
+        assert_eq!(map["new.rs"].staged_deletions, 2);
         assert_eq!(map["copy.rs"].staged_status, Some("copied"));
         assert_eq!(map["copy.rs"].original_path.as_deref(), Some("src.rs"));
+        assert_eq!(map["copy.rs"].staged_additions, 1);
         assert_eq!(map["conflict.rs"].staged_status, Some("unmerged"));
-        assert!(!map.contains_key("orphan.rs"));
+        assert_eq!(map["script.sh"].staged_status, Some("modified"));
+        assert_eq!(map["script.sh"].staged_additions, 0);
+        assert_eq!(map["script.sh"].staged_deletions, 0);
+        assert_eq!(map["submod"].staged_status, Some("modified"));
+        assert_eq!(map["submod"].staged_additions, 1);
+        assert_eq!(map["submod"].staged_deletions, 1);
+        assert_eq!(map["bin.dat"].staged_status, Some("modified"));
+        assert_eq!(map["bin.dat"].staged_additions, 0);
+        assert_eq!(map["bin.dat"].staged_deletions, 0);
 
-        // Separate well-formed raw + numstat section parses additions/deletions and binary zero counts.
-        let full = concat!(
-            ":000000 100644 0 1 A\0added.rs\0",
-            ":100644 100644 1 2 R095\0old.rs\0new.rs\0",
-            ":100644 100644 1 2 M\0bin.dat\0",
-            "3\t0\tadded.rs\0",
-            "4\t2\t\0old.rs\0new.rs\0",
-            "-\t-\tbin.dat\0",
-            "9\t1\t\0orphan_stat.rs\0",
+        // Truncated raw record at EOF (missing path or missing rename destination) stops cleanly.
+        let trunc_raw_path = ":100644 100644 1 2 M\0ok.rs\0:100644 100644 1 2 M\0";
+        let mut map_trunc_path = BTreeMap::new();
+        add_raw_and_stats(&mut map_trunc_path, trunc_raw_path, false, 32, &mut truncated);
+        assert_eq!(map_trunc_path.len(), 1);
+        assert_eq!(map_trunc_path["ok.rs"].unstaged_status, Some("modified"));
+        assert_eq!(scan_raw_section(trunc_raw_path), RawScan { reached_numstat: false, name_status_bytes: 8 });
+
+        let trunc_raw_rename = ":100644 100644 1 2 M\0ok.rs\0:100644 100644 1 2 R100\0orphan.rs\0";
+        let mut map_trunc_rename = BTreeMap::new();
+        add_raw_and_stats(&mut map_trunc_rename, trunc_raw_rename, false, 32, &mut truncated);
+        assert_eq!(map_trunc_rename.len(), 1);
+        assert!(!map_trunc_rename.contains_key("orphan.rs"));
+        assert_eq!(scan_raw_section(trunc_raw_rename), RawScan { reached_numstat: false, name_status_bytes: 8 });
+
+        // Truncated numstat rename at EOF stops cleanly while reporting reached_numstat = true.
+        let trunc_stat_rename = ":100644 100644 1 2 M\0ok.rs\x001\t0\tok.rs\x009\t1\t\0orphan_stat.rs\0";
+        let mut map_trunc_stat = BTreeMap::new();
+        add_raw_and_stats(&mut map_trunc_stat, trunc_stat_rename, false, 32, &mut truncated);
+        assert_eq!(map_trunc_stat.len(), 1);
+        assert_eq!(map_trunc_stat["ok.rs"].unstaged_additions, 1);
+        assert!(!map_trunc_stat.contains_key("orphan_stat.rs"));
+        assert_eq!(scan_raw_section(trunc_stat_rename), RawScan { reached_numstat: true, name_status_bytes: 8 });
+
+        // Unix paths with tabs, newlines, and leading ':' parse identically in both raw and numstat sections.
+        let special = concat!(
+            ":100644 100644 1 2 M\0a\tb.txt\0",
+            ":100644 100644 1 2 M\0a\nb.txt\0",
+            ":100644 100644 1 2 M\0:colon.txt\0",
+            ":100644 100644 1 2 R100\0:old\tname.txt\0:new\nname.txt\0",
+            "2\t1\ta\tb.txt\0",
+            "3\t0\ta\nb.txt\0",
+            "4\t2\t:colon.txt\0",
+            "5\t3\t\0:old\tname.txt\0:new\nname.txt\0",
         );
-        let mut map2 = BTreeMap::new();
-        add_raw_and_stats(&mut map2, full, false, 32, &mut truncated);
-        assert_eq!(map2["added.rs"].unstaged_additions, 3);
-        assert_eq!(map2["new.rs"].unstaged_additions, 4);
-        assert_eq!(map2["new.rs"].unstaged_deletions, 2);
-        assert_eq!(map2["new.rs"].original_path.as_deref(), Some("old.rs"));
-        assert_eq!(map2["bin.dat"].unstaged_additions, 0);
-        assert_eq!(map2["bin.dat"].unstaged_deletions, 0);
-        assert!(!map2.contains_key("orphan_stat.rs"));
+        let mut parsed_raw = Vec::new();
+        let mut parsed_stats = Vec::new();
+        let scan = parse_raw_and_stats(special, |item| match item {
+            RawOrStat::Raw { code, path, old } => parsed_raw.push((code, path, old)),
+            RawOrStat::Stat { path, old, counts } => parsed_stats.push((path, old, counts)),
+        });
+        assert!(scan.reached_numstat);
+        assert_eq!(
+            parsed_raw,
+            vec![
+                ("M", "a\tb.txt", None),
+                ("M", "a\nb.txt", None),
+                ("M", ":colon.txt", None),
+                ("R100", ":new\nname.txt", Some(":old\tname.txt")),
+            ]
+        );
+        assert_eq!(
+            parsed_stats,
+            vec![
+                ("a\tb.txt", None, (2, 1, false)),
+                ("a\nb.txt", None, (3, 0, false)),
+                (":colon.txt", None, (4, 2, false)),
+                (":new\nname.txt", Some(":old\tname.txt"), (5, 3, false)),
+            ]
+        );
+        #[cfg(unix)]
+        {
+            let mut unix_map = BTreeMap::new();
+            let mut unix_trunc = false;
+            add_raw_and_stats(&mut unix_map, special, false, 32, &mut unix_trunc);
+            assert!(!unix_trunc);
+            assert_eq!(unix_map.len(), 4);
+            assert_eq!(unix_map["a\tb.txt"].unstaged_additions, 2);
+            assert_eq!(unix_map["a\nb.txt"].unstaged_additions, 3);
+            assert_eq!(unix_map[":colon.txt"].unstaged_additions, 4);
+            assert_eq!(unix_map[":new\nname.txt"].original_path.as_deref(), Some(":old\tname.txt"));
+            assert_eq!(unix_map[":new\nname.txt"].unstaged_additions, 5);
+        }
     }
 
     #[test]
     fn whitespace_scope_falls_back_to_unscoped_when_truncated_or_over_bound() {
-        // Non-modified and binary files skip the whitespace pass.
-        let only_del_and_bin = combined(
-            ":100644 000000 a 0 D\0gone.rs\0:100644 100644 a b M\0img.png\x000\t5\tgone.rs\0-\t-\timg.png\0",
+        // Non-modified, binary, and mode-only (0/0) files skip the whitespace pass.
+        let only_del_bin_mode = combined(
+            concat!(
+                ":100644 000000 a 0 D\0gone.rs\0",
+                ":100644 100644 a b M\0img.png\0",
+                ":100644 100755 c c M\0script.sh\0",
+                "0\t5\tgone.rs\0",
+                "-\t-\timg.png\0",
+                "0\t0\tscript.sh\0",
+            ),
             false,
         );
-        assert_eq!(whitespace_scope(&only_del_and_bin, 16), WhitespaceScope::Skip);
+        assert_eq!(whitespace_scope(&only_del_bin_mode, 16), WhitespaceScope::Skip);
 
-        // Clean modified file scopes to its exact path.
-        let one_mod = combined(":100644 100644 a b M\0a.rs\x001\t1\ta.rs\0", false);
-        assert_eq!(whitespace_scope(&one_mod, 16), WhitespaceScope::Scoped(vec!["a.rs".into()]));
+        // Clean modified file and changed submodule pointer scope to their exact paths.
+        let mod_and_sub =
+            combined(":100644 100644 a b M\0a.rs\0:160000 160000 c d M\0submod\x001\t1\ta.rs\x001\t1\tsubmod\0", false);
+        assert_eq!(whitespace_scope(&mod_and_sub, 16), WhitespaceScope::Scoped(vec!["a.rs".into(), "submod".into()]));
 
-        // Byte-truncated Combined or Separate unstaged diff must fall back to Unscoped.
+        // Byte-truncated Combined or RawAndStats unstaged diff must fall back to Unscoped.
         let trunc_combined = combined(":100644 100644 a b M\0a.rs\x001\t1\ta.rs\0", true);
         assert_eq!(whitespace_scope(&trunc_combined, 16), WhitespaceScope::Unscoped);
-        let trunc_separate = DiffSide::Separate { changes: pt("M\0a.rs\0", false), stats: pt("1\t1\ta.rs\0", true) };
-        assert_eq!(whitespace_scope(&trunc_separate, 16), WhitespaceScope::Unscoped);
+        let trunc_stats = DiffSide::RawAndStats {
+            raw: ":100644 100644 a b M\0a.rs\0".into(),
+            raw_truncated: false,
+            stats: pt("1\t1\ta.rs\0", true),
+        };
+        assert_eq!(whitespace_scope(&trunc_stats, 16), WhitespaceScope::Unscoped);
+        let trunc_raw = DiffSide::RawAndStats {
+            raw: ":100644 100644 a b M\0a.rs\0".into(),
+            raw_truncated: true,
+            stats: pt("1\t1\ta.rs\0", false),
+        };
+        assert_eq!(whitespace_scope(&trunc_raw, 16), WhitespaceScope::Unscoped);
+        let fit_fallback = DiffSide::RawAndStats {
+            raw: ":100644 100644 a b M\0a.rs\0".into(),
+            raw_truncated: false,
+            stats: pt("1\t1\ta.rs\0", false),
+        };
+        assert_eq!(whitespace_scope(&fit_fallback, 16), WhitespaceScope::Scoped(vec!["a.rs".into()]));
 
         // Hitting max_entries during unstaged parsing must fall back to Unscoped so omitted files
         // are never misclassified as whitespace-only.
@@ -884,6 +1011,18 @@ mod tests {
             many.push_str(&format!("1\t0\tf{i}.rs\0"));
         }
         assert_eq!(whitespace_scope(&combined(&many, false), 256), WhitespaceScope::Unscoped);
+
+        // Exceeding MAX_WHITESPACE_PATHSPEC_BYTES with few long paths also falls back to Unscoped.
+        let long_dir = "d/".repeat(1000); // 2000 bytes (< 4096 relative path limit)
+        let mut wide_raw = String::new();
+        let mut wide_stats = String::new();
+        for i in 0..5 {
+            let path = format!("{long_dir}f{i}.rs");
+            wide_raw.push_str(&format!(":100644 100644 a b M\0{path}\0"));
+            wide_stats.push_str(&format!("1\t0\t{path}\0"));
+        }
+        wide_raw.push_str(&wide_stats);
+        assert_eq!(whitespace_scope(&combined(&wide_raw, false), 16), WhitespaceScope::Unscoped);
     }
 
     #[test]

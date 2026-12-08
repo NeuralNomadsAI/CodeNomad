@@ -752,6 +752,7 @@ async fn status_falls_back_to_separate_passes_and_unscoped_whitespace_when_combi
     let f = setup_repo("p95-git-status-fallback").await;
     for i in 0..10 {
         std::fs::write(f.root.join(format!("f{i:02}.txt")), "hello world\n").unwrap();
+        std::fs::write(f.root.join(format!("s{i:02}.txt")), "staged base\n").unwrap();
     }
     raw_git(&f.root, &["add", "."]);
     raw_git(&f.root, &["commit", "--quiet", "-m", "init"]);
@@ -761,14 +762,29 @@ async fn status_falls_back_to_separate_passes_and_unscoped_whitespace_when_combi
     }
     std::fs::write(f.root.join("f09.txt"), "hello   world\n").unwrap();
 
-    // 1. max_bytes=400 caps combined `--raw --numstat` at 800 B (< ~1190 B for 10 files), while
-    // separate `--name-status` (~100 B) and `--numstat` (~120 B) both fit completely.
-    // The fallback must preserve every file's line counts and whitespace classification.
-    let resp =
-        status_read::status_with_limits(f.app.clone(), f.id.clone(), "root".into(), true, 400, 64).await.unwrap();
+    // Warm the worktree inventory cache so GitTiming counts only status_read calls.
+    let _ =
+        status_read::status_with_limits(f.app.clone(), f.id.clone(), "root".into(), true, TWO_MIB, 64).await.unwrap();
+
+    // 1. 10 unstaged files: `--raw` is ~410 B and `--numstat` is ~120 B (~530 B combined).
+    // max_bytes=240 caps combined `--raw --numstat` at 480 B (truncating mid-`--numstat` after a
+    // complete `--raw` section) while equivalent `--name-status` (~100 B) and `--numstat` (~120 B)
+    // both fit within 240 B. Fallback runs only `--numstat` (6 calls total, <= dev's 7).
+    let unstaged_timing = Arc::new(GitTiming::default());
+    let resp = with_timing(
+        unstaged_timing.clone(),
+        status_read::status_with_limits(f.app.clone(), f.id.clone(), "root".into(), true, 240, 64),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        unstaged_timing.calls(),
+        6,
+        "unstaged combined truncation must reuse --raw and run only --numstat (6 calls, never > dev's 7)"
+    );
     assert!(
         resp.headers().get(status_read::TRUNCATED_HEADER).is_none(),
-        "separate-pass fallback fits within max_bytes and must not report truncation"
+        "when --raw completes within equivalent --name-status max_bytes and fallback --numstat fits, must not report truncation"
     );
     let body = axum::body::to_bytes(resp.into_body(), TWO_MIB).await.unwrap();
     let rows: Value = serde_json::from_slice(&body).unwrap();
@@ -786,9 +802,62 @@ async fn status_falls_back_to_separate_passes_and_unscoped_whitespace_when_combi
     assert_eq!(ws_only["unstagedDeletions"], 1);
     assert_eq!(ws_only["unstagedWhitespaceOnly"], true);
 
-    // 2. When `max_entries` truncates unstaged discovery, a file that enters `assemble_status`
+    // 2. When BOTH staged and unstaged combined passes truncate (max_bytes=240), total Git calls
+    // must still stay <= dev's 7 (1 config + 2 staged + 2 unstaged + 1 ls-files + 1 whitespace).
+    for i in 0..10 {
+        std::fs::write(f.root.join(format!("s{i:02}.txt")), "staged base\nnext\n").unwrap();
+    }
+    raw_git(
+        &f.root,
+        &[
+            "add", "s00.txt", "s01.txt", "s02.txt", "s03.txt", "s04.txt", "s05.txt", "s06.txt", "s07.txt", "s08.txt",
+            "s09.txt",
+        ],
+    );
+    let both_timing = Arc::new(GitTiming::default());
+    let resp = with_timing(
+        both_timing.clone(),
+        status_read::status_with_limits(f.app.clone(), f.id.clone(), "root".into(), true, 240, 64),
+    )
+    .await
+    .unwrap();
+    assert_eq!(both_timing.calls(), 7, "both-sides fallback must never exceed dev's 7 Git commands");
+    assert!(resp.headers().get(status_read::TRUNCATED_HEADER).is_none());
+    let body = axum::body::to_bytes(resp.into_body(), TWO_MIB).await.unwrap();
+    let rows: Value = serde_json::from_slice(&body).unwrap();
+    let s09 = rows.as_array().unwrap().iter().find(|r| r["path"] == "s09.txt").unwrap();
+    assert_eq!(s09["stagedStatus"], "modified");
+    assert_eq!(s09["stagedAdditions"], 1);
+
+    // 3. When combined truncates inside `--raw` itself (max_bytes=120 -> 240 B cap < ~410 B raw),
+    // fallback still runs only `--numstat` (never exceeding dev's 7 calls) and reports truncation.
+    let raw_trunc_timing = Arc::new(GitTiming::default());
+    let resp = with_timing(
+        raw_trunc_timing.clone(),
+        status_read::status_with_limits(f.app.clone(), f.id.clone(), "root".into(), true, 120, 64),
+    )
+    .await
+    .unwrap();
+    assert!(raw_trunc_timing.calls() <= 7, "raw-truncation fallback must stay <= dev's 7 Git commands");
+    assert_eq!(resp.headers().get(status_read::TRUNCATED_HEADER).and_then(|v| v.to_str().ok()), Some("1"));
+
+    // 4. When `max_entries` truncates unstaged discovery, a file that enters `assemble_status`
     // via staged changes (f06.txt) and also has a real unstaged edit must still be checked by an
     // unscoped whitespace pass rather than omitted from a capped candidate list.
+    raw_git(
+        &f.root,
+        &[
+            "reset", "--quiet", "--", "s00.txt", "s01.txt", "s02.txt", "s03.txt", "s04.txt", "s05.txt", "s06.txt",
+            "s07.txt", "s08.txt", "s09.txt",
+        ],
+    );
+    raw_git(
+        &f.root,
+        &[
+            "checkout", "--quiet", "--", "s00.txt", "s01.txt", "s02.txt", "s03.txt", "s04.txt", "s05.txt", "s06.txt",
+            "s07.txt", "s08.txt", "s09.txt",
+        ],
+    );
     for i in 0..5 {
         std::fs::remove_file(f.root.join(format!("f{i:02}.txt"))).unwrap();
     }
