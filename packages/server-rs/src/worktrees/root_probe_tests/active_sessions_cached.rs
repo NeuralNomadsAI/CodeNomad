@@ -45,6 +45,7 @@ async fn active_sessions_keep_verified_rows_and_expire_a_withheld_move() {
     let started = Arc::new(Notify::new());
     let finish = Arc::new(Notify::new());
     let activity_reads = Arc::new(AtomicUsize::new(0));
+    let activity_started = Arc::new(Notify::new());
     let seeded = Arc::new(AtomicBool::new(false));
     let silent_read = Arc::new(Notify::new());
     let silent_finish = Arc::new(Notify::new());
@@ -61,16 +62,21 @@ async fn active_sessions_keep_verified_rows_and_expire_a_withheld_move() {
         let (started, finish) = (started.clone(), finish.clone());
         let (silent_read, silent_finish) = (silent_read.clone(), silent_finish.clone());
         let (moved, seeded) = (moved.clone(), seeded.clone());
+        let activity_started = activity_started.clone();
         move |req: Request<Body>| {
             let (active, rows, started, finish) = (active.clone(), rows.clone(), started.clone(), finish.clone());
             let (silent_read, silent_finish) = (silent_read.clone(), silent_finish.clone());
             let (activity_reads, moved, seeded) = (activity_reads.clone(), moved.clone(), seeded.clone());
+            let activity_started = activity_started.clone();
             async move {
                 match req.uri().path() {
                     "/api/session/active" => {
                         match activity_reads.fetch_add(1, Ordering::AcqRel) {
                             0 => return Status::SERVICE_UNAVAILABLE.into_response(),
-                            1 => tokio::time::sleep(Duration::from_millis(4100)).await,
+                            1 => {
+                                activity_started.notify_one();
+                                tokio::time::sleep(Duration::from_millis(4100)).await;
+                            }
                             _ if seeded.load(Ordering::Acquire) => {}
                             _ => return Status::SERVICE_UNAVAILABLE.into_response(),
                         }
@@ -97,6 +103,24 @@ async fn active_sessions_keep_verified_rows_and_expire_a_withheld_move() {
     let task = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
 
     assert_eq!(page(&h).await["incomplete"], true);
+    tokio::time::timeout(Duration::from_secs(3), async {
+        loop {
+            tokio::select! {
+                _ = activity_started.notified() => break,
+                _ = tokio::time::sleep(Duration::from_millis(30)) => { page(&h).await; }
+            }
+        }
+    })
+    .await
+    .expect("a failed HTTP activity read should retry");
+    // The slow HTTP result must still seed the cache after a relay gap.
+    {
+        let mut inventory = h.app.inner.lock().unwrap();
+        inventory.generation += 1;
+        inventory.status = "connecting";
+    }
+    assert_eq!(page(&h).await["incomplete"], true);
+    h.app.inner.lock().unwrap().status = "connected";
     tokio::time::timeout(Duration::from_secs(12), async {
         loop {
             let snapshot = page(&h).await;

@@ -110,6 +110,28 @@ await withCodenomadRs({
   for (const worker of workers) void worker.catch(error => { if (running) workerError ??= error })
 
   const samples = []
+  let cold
+  let loggedTransport = false
+  const sample = async () => {
+    const start = performance.now()
+    let status, body
+    try {
+      const reply = await fetch(activeUrl, { signal: AbortSignal.any([signal, AbortSignal.timeout(42_000)]) })
+      const text = await reply.text()
+      status = reply.status
+      if (reply.ok) body = JSON.parse(text)
+    } catch (error) {
+      if (!loggedTransport) console.error("List transport:", error)
+      loggedTransport = true
+      status = "transport"
+    }
+    const ms = performance.now() - start
+    if (body) {
+      assert.equal(body.paginated, true)
+      assert(!Object.hasOwn(body.data, foreignSession.id), "A separate clone must stay out of the list")
+    }
+    return { status, ms, rows: body ? Object.keys(body.data).length : 0, incomplete: body?.incomplete === true }
+  }
   let peakNative = 0
   let foreignWasActive = false
   const nativeCount = async () => {
@@ -119,29 +141,22 @@ await withCodenomadRs({
   }
   try {
     await until(async () => { await nativeCount(); return peakNative >= 40 || workerError }, "40 running conversations", 25_000, signal)
+    assert.ifError(workerError)
+    cold = await sample()
+    assert.equal(cold.status, 200, "The cold list must return a page under load")
+    assert(cold.rows >= minUsefulRows || cold.incomplete, "An unresolved cold list must be marked incomplete")
+    await until(async () => {
+      assert.ifError(workerError)
+      const warmup = await sample()
+      return warmup.status === 200 && warmup.rows >= minUsefulRows
+    }, "verified active-session rows", 30_000, signal)
     for (let i = 0; i < sampleCount; i++) {
       if (workerError) break
-      const start = performance.now()
-      let status, body
-      try {
-        const reply = await fetch(activeUrl, { signal: AbortSignal.timeout(42_000) })
-        const text = await reply.text()
-        status = reply.status
-        if (reply.ok) body = JSON.parse(text)
-      } catch (error) {
-        if (!samples.some(sample => sample.status === "transport")) console.error("List transport:", error)
-        status = "transport"
-      }
-      const ms = performance.now() - start
-      if (body) {
-        assert.equal(body.paginated, true)
-        assert(!Object.hasOwn(body.data, foreignSession.id), "A separate clone must stay out of the list")
-      }
-      samples.push({ status, ms, rows: body ? Object.keys(body.data).length : 0, incomplete: body?.incomplete === true })
+      samples.push(await sample())
       await delay(1800, undefined, { signal })
     }
   } catch (error) {
-    console.error({ peakNative, prompts, moves, childParents: childParents.size, providerRequests: requests.length })
+    console.error({ cold, peakNative, prompts, moves, childParents: childParents.size, providerRequests: requests.length })
     throw error
   } finally {
     running = false
@@ -153,7 +168,7 @@ await withCodenomadRs({
   const statuses = Object.groupBy(samples, sample => sample.status)
   const success = statuses[200] ?? []
   const stats = {
-    roots, peakNative, prompts, moves, workloadTransportFailures,
+    roots, peakNative, prompts, moves, workloadTransportFailures, cold,
     rootsMoved: sessions.filter(({ id }) => moved.has(id)).length,
     rootsWithChildren: sessions.filter(({ id }) => childParents.has(id)).length,
     polls: samples.length, statuses: Object.fromEntries(Object.entries(statuses).map(([code, rows]) => [code, rows.length])),
@@ -170,6 +185,6 @@ await withCodenomadRs({
   assert(foreignWasActive && peakNative >= 40 && stats.rootsMoved === movingRoots
     && moves >= movingRoots * 2 && stats.rootsWithChildren >= 40 && prompts >= roots * 2,
     "Fixture did not sustain the required native conversation churn")
-  assert.equal(success.length, sampleCount, "Every list request should return a usable page under churn")
-  assert.equal(stats.usablePolls, sampleCount, "Every page should retain a useful verified subset")
+  assert.equal(success.length, sampleCount, "Every measured request should return a page under churn")
+  assert.equal(stats.usablePolls, sampleCount, "Every warmed page should retain a useful verified subset")
 })

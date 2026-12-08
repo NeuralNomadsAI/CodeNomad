@@ -407,5 +407,44 @@ async fn active_sessions_guards_two_checkout_revocation_shared_deadline_and_fore
     );
 
     ng_task.abort();
+
+    // Cached pages revoke only the affected checkout for both kinds of Git proof changes.
+    mode.store(0, std::sync::atomic::Ordering::SeqCst);
+    let git_marker = linked_a.join(".git");
+    for (marker, original, replacement) in [
+        (&git_marker, &linked_a_git_backup, None),
+        (&linked_a_commondir_path, &linked_a_commondir_backup, Some(&b"../foreign-git-admin\n"[..])),
+    ] {
+        tokio::time::timeout(Duration::from_secs(15), async {
+            loop {
+                let page = super::active_sessions_cached::page(&h).await;
+                if page["data"].get("ses_a").is_some() && page["data"].get("ses_b").is_some() {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(30)).await;
+            }
+        })
+        .await
+        .expect("both checkout proofs must warm before revocation");
+
+        if let Some(replacement) = replacement {
+            std::fs::write(marker, replacement).unwrap();
+        } else {
+            std::fs::remove_file(marker).unwrap();
+        }
+        let page = tokio::time::timeout(Duration::from_secs(2), async {
+            loop {
+                let page = super::active_sessions_cached::page(&h).await;
+                if page["data"].get("ses_a").is_none() {
+                    break page;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("the changed marker must revoke checkout A");
+        assert!(page["data"].get("ses_b").is_some(), "{marker:?} must leave checkout B visible: {page}");
+        std::fs::write(marker, original).unwrap();
+    }
     task.abort();
 }

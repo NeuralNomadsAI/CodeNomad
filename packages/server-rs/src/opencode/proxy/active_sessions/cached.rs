@@ -1,7 +1,6 @@
 //! Positive-only active pages. Native placement and checkout ownership are separate proofs.
 use std::{
-    collections::{HashMap, HashSet},
-    path::{Path, PathBuf},
+    collections::{HashMap, HashSet, VecDeque},
     sync::{Arc, Weak},
     time::{Duration, Instant},
 };
@@ -81,6 +80,7 @@ impl Entry {
 pub(crate) struct Proofs {
     entries: Lock<HashMap<(Uuid, Arc<str>), Entry>>,
     checkout_slots: Arc<Semaphore>,
+    checkout_attempts: Lock<VecDeque<(Uuid, Arc<str>)>>,
     placement_slots: Arc<Semaphore>,
     last_placement_attempt: Lock<Option<String>>,
 }
@@ -90,6 +90,7 @@ impl Default for Proofs {
         Self {
             entries: Default::default(),
             checkout_slots: Arc::new(Semaphore::new(CHECKOUT_CONCURRENCY)),
+            checkout_attempts: Default::default(),
             placement_slots: Arc::new(Semaphore::new(1)),
             last_placement_attempt: Default::default(),
         }
@@ -116,6 +117,17 @@ impl Proofs {
         for proof in proofs.take(CHECKOUT_CONCURRENCY) {
             Self::checkout(app, workspace, endpoint, Arc::from(proof.directory()), Some(proof));
         }
+    }
+
+    fn checkouts(
+        app: &Shared,
+        workspace: &Workspace,
+        endpoint: &Arc<Endpoint>,
+        dirs: HashSet<Arc<str>>,
+    ) -> HashMap<Arc<str>, Coverage> {
+        let mut dirs: Vec<_> = dirs.into_iter().collect();
+        order_checkouts(&mut dirs, workspace.id, &app.active_checkout_proofs.checkout_attempts.lock().unwrap());
+        dirs.into_iter().map(|dir| (dir.clone(), Self::checkout(app, workspace, endpoint, dir, None))).collect()
     }
 
     fn checkout(
@@ -178,6 +190,14 @@ impl Proofs {
         }
         entry.pending = true;
         drop(entries);
+        {
+            let mut attempts = cache.checkout_attempts.lock().unwrap();
+            attempts.retain(|attempt| attempt != &key);
+            if attempts.len() == MAX_CHECKOUTS {
+                attempts.pop_front();
+            }
+            attempts.push_back(key.clone());
+        }
         let (app, workspace, endpoint) = (app.clone(), workspace.clone(), endpoint.clone());
         tokio::spawn(async move {
             let _slot = slot;
@@ -215,19 +235,13 @@ impl Proofs {
         coverage
     }
 
-    pub(super) fn warm_activity(
-        app: &Shared,
-        workspace: &Workspace,
-        endpoint: &Arc<Endpoint>,
-        stream: (u64, &'static str),
-        mut ids: Vec<String>,
-    ) {
+    pub(super) fn warm_activity(app: &Shared, workspace: &Workspace, endpoint: &Arc<Endpoint>, mut ids: Vec<String>) {
         let revision = {
             let mut tracker = app.session_placement.lock().unwrap();
-            if stream != app.active_stream() || !app.native.current(endpoint) {
+            if !app.native.current(endpoint) {
                 return;
             }
-            tracker.track_display(endpoint, stream);
+            tracker.track_display(endpoint, app.active_stream());
             ids.retain(|id| crate::opencode::valid_id(id) && tracker.locations.get(endpoint, id).is_none());
             tracker.revision()
         };
@@ -273,21 +287,38 @@ impl Proofs {
                     }
                 }
             }
-            stream::iter(ids.into_iter().map(|id| {
-                let (app, workspace, endpoint) = (&app, &workspace, &endpoint);
-                async move {
-                    if let Some(Location::Directory(dir)) =
-                        session_placement::lookup(app, endpoint, &id, revision).await
-                    {
-                        Self::checkout(app, workspace, endpoint, dir, None);
-                    }
-                }
+            let dirs = stream::iter(ids.into_iter().map(|id| {
+                let (app, endpoint) = (&app, &endpoint);
+                async move { session_placement::lookup(app, endpoint, &id, revision).await }
             }))
             .buffer_unordered(8)
-            .collect::<()>()
+            .filter_map(|location| async {
+                match location {
+                    Some(Location::Directory(dir)) => Some(dir),
+                    _ => None,
+                }
+            })
+            .collect()
             .await;
+            Self::checkouts(&app, &workspace, &endpoint, dirs);
         });
     }
+}
+
+fn order_checkouts(dirs: &mut [Arc<str>], workspace: Uuid, attempts: &VecDeque<(Uuid, Arc<str>)>) {
+    dirs.sort_by_cached_key(|dir| {
+        (attempts.iter().position(|(id, attempted)| *id == workspace && attempted == dir), dir.clone())
+    });
+}
+
+#[cfg(test)]
+#[test]
+fn active_sessions_checkout_slots_favor_untried_then_oldest() {
+    let workspace = Uuid::new_v4();
+    let mut dirs: Vec<Arc<str>> = ["a", "b", "c", "d", "healthy"].map(Arc::from).into();
+    let attempts = [1, 3, 0, 2].map(|index| (workspace, dirs[index].clone())).into();
+    order_checkouts(&mut dirs, workspace, &attempts);
+    assert_eq!(dirs.iter().map(AsRef::as_ref).collect::<Vec<&str>>(), ["healthy", "b", "d", "a", "c"]);
 }
 
 fn rotate_misses(ids: &mut Vec<String>, last_attempt: &mut Option<String>) {
@@ -341,12 +372,7 @@ async fn prove(
 async fn watch(app: &Shared, proof: OwnedProof) -> Option<Arc<CheckedCheckout>> {
     let app = app.clone();
     tokio::task::spawn_blocking(move || {
-        // Watch the entered path and its ancestors too: an alias or an enclosing
-        // directory can be replaced while the physical checkout stays intact.
-        let path = Path::new(proof.directory());
-        let paths: Vec<PathBuf> =
-            path.ancestors().filter(|parent| parent.is_absolute()).map(Path::to_path_buf).collect();
-        let guard = ActiveCheckoutGuard::arm_with_paths(std::slice::from_ref(&proof), paths).ok()?;
+        let guard = ActiveCheckoutGuard::arm(std::slice::from_ref(&proof)).ok()?;
         (proof.live(&app) && !guard.is_tripped())
             .then(|| Arc::new(CheckedCheckout { proof, guard, checked_at: Instant::now() }))
     })
@@ -362,14 +388,10 @@ pub(super) fn project(
     principal: crate::auth::Principal,
     mut native: Value,
     after: Option<&str>,
-    stream: (u64, &'static str),
 ) -> Result<Response, Error> {
     let (revision, observed) = {
         let mut tracker = app.session_placement.lock().unwrap();
         let current = app.active_stream();
-        if stream != current {
-            native = json!({"data":{}, "incomplete":true});
-        }
         tracker.track_display(&endpoint, current);
         (tracker.revision(), current)
     };
@@ -390,7 +412,14 @@ pub(super) fn project(
             .map(|id| (!tracker.changed(revision, id)).then(|| tracker.locations.get(&endpoint, id)).flatten())
             .collect::<Vec<_>>()
     };
-    let mut ownership = HashMap::new();
+    let dirs = placements
+        .iter()
+        .filter_map(|placement| match &placement.as_ref()?.location {
+            Location::Directory(dir) => Some(dir.clone()),
+            _ => None,
+        })
+        .collect();
+    let ownership = Proofs::checkouts(&app, &workspace, &endpoint, dirs);
     let mut verified = HashMap::new();
     let mut unresolved = activity_incomplete;
     let mut missing = Vec::new();
@@ -407,10 +436,7 @@ pub(super) fn project(
         }
         match placement {
             Some(session_placement::Placement { location: Location::Directory(dir), expires }) => {
-                match ownership
-                    .entry(dir.clone())
-                    .or_insert_with(|| Proofs::checkout(&app, &workspace, &endpoint, dir, None))
-                {
+                match &ownership[&dir] {
                     Coverage::Owned(proof) => {
                         verified.insert(id.clone(), (proof.clone(), expires));
                     }
@@ -470,6 +496,7 @@ pub(super) fn project(
         native["nextCursor"] = json!(app.issue_active_cursor(workspace.id, next, prefix_revision));
     }
     let guarded_ids: Vec<_> = if unresolved { verified.keys().cloned().collect() } else { examined };
+    let fence_placement = !guarded_ids.is_empty();
     if unresolved {
         coverage_expires = verified.values().map(|(_, expires)| *expires).min();
     }
@@ -489,7 +516,7 @@ pub(super) fn project(
         move || {
             principal.live().is_err()
                 || !app.native.current(&endpoint)
-                || app.active_stream() != observed
+                || (fence_placement && app.active_stream() != observed)
                 || coverage_expires.is_some_and(|at| at <= Instant::now())
                 || !app.workspace(&wid).is_ok_and(|current| current.path == workspace.path)
                 || (!unresolved && worktree_revision != worktrees::inventory_revision(&app))
@@ -545,8 +572,8 @@ pub(in crate::opencode::proxy) fn display(
 ) -> Result<Response, Error> {
     principal.live()?;
     if let Some(endpoint) = app.native.endpoint().filter(|endpoint| app.native.current(endpoint)) {
-        let (stream, snapshot) = super::activity::Activity::snapshot(&app, &workspace, &endpoint);
-        project(app, workspace, endpoint, principal, snapshot, after, stream)
+        let snapshot = super::activity::Activity::snapshot(&app, &workspace, &endpoint);
+        project(app, workspace, endpoint, principal, snapshot, after)
     } else {
         if let Some(token) = after
             && app.resolve_active_cursor(workspace.id, token).is_none()

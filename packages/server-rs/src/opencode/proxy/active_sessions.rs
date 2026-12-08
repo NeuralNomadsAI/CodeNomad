@@ -141,10 +141,6 @@ struct ActiveCheckoutGuard {
 
 impl ActiveCheckoutGuard {
     fn arm(proofs: &[crate::worktrees::OwnedProof]) -> Result<Self, ()> {
-        Self::arm_with_paths(proofs, Vec::new())
-    }
-
-    fn arm_with_paths(proofs: &[crate::worktrees::OwnedProof], ancestors: Vec<PathBuf>) -> Result<Self, ()> {
         let mut fences = Vec::new();
         let mut watch_paths = Vec::new();
         for proof in proofs {
@@ -160,25 +156,12 @@ impl ActiveCheckoutGuard {
         let revoked = Arc::new(AtomicBool::new(false));
         let notify = Arc::new(Notify::new());
         let watched_targets: Arc<Vec<PathBuf>> = Arc::new(watch_paths.clone());
-        for path in &ancestors {
-            if !watch_paths.contains(path) {
-                watch_paths.push(path.clone());
-            }
-        }
         let revoked_cb = Arc::clone(&revoked);
         let notify_cb = Arc::clone(&notify);
         let mut watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
             let trigger = match res {
                 Err(_) => true,
-                Ok(event) => {
-                    is_checkout_revocation_event(&event, &watched_targets)
-                        || (matches!(
-                            event.kind,
-                            EventKind::Create(_)
-                                | EventKind::Remove(_)
-                                | EventKind::Modify(notify::event::ModifyKind::Name(_))
-                        ) && event.paths.iter().any(|path| ancestors.contains(path)))
-                }
+                Ok(event) => is_checkout_revocation_event(&event, &watched_targets),
             };
             if trigger {
                 revoked_cb.store(true, Ordering::Release);
@@ -517,7 +500,6 @@ pub(super) async fn handle_active_sessions(
     let total_deadline = deadlines.total;
     let filter_deadline = deadlines.filter;
     let placement_deadline = deadlines.placement;
-    let active_stream = active_paginated.then(|| app.active_stream());
 
     let ws_closed = || workspace_closed_guard(app.clone(), id.clone(), workspace.id, workspace.path.clone());
 
@@ -531,8 +513,8 @@ pub(super) async fn handle_active_sessions(
             body.map_err(|_| upstream_error())?.map_err(|_| upstream_error())?
         }
     };
-    if let Some(stream) = active_stream {
-        return cached::project(app, workspace, endpoint, principal, native, active_after.as_deref(), stream);
+    if active_paginated {
+        return cached::project(app, workspace, endpoint, principal, native, active_after.as_deref());
     }
 
     enum ActiveOutcome {
