@@ -150,6 +150,9 @@ async fn create(State(app): State<Shared>, Path(id): Path<String>, request: Requ
     let Some(generation) = app.previews.owners.exact(&app, &id, proof) else {
         return backend::refused();
     };
+    if generation.pinned_transport() {
+        return backend::refused();
+    }
     let principal = request.extensions().get::<Principal>().unwrap().0.clone();
     let channel = tls::https_only(&request).is_some();
     let device = device(&request);

@@ -408,7 +408,7 @@ fn publish(app: &App, kind: Kind, name: &str, value: Value) {
     publish_with_order(app, kind, name, value, &[]);
 }
 
-fn publish_with_order(app: &App, kind: Kind, name: &str, value: Value, history_order: &[String]) {
+pub(crate) fn publish_with_order(app: &App, kind: Kind, name: &str, value: Value, history_order: &[String]) {
     if kind == Kind::Config
         && name == "server"
         && let Some(map) = value.as_object()
@@ -635,10 +635,16 @@ async fn patch_state(State(app): State<Shared>, request: axum::extract::Request)
             &patch,
             &history_order,
             |before, after| {
-                let profiles = |doc: &Doc| doc.get("ui").and_then(|ui| ui.get("remoteServers")).cloned();
-                let current = profiles(before);
-                if current != profiles(after) && !allow_profiles() {
+                let profile_list = |doc: &Doc| doc.get("ui").and_then(|ui| ui.get("remoteServers")).cloned();
+                let current = profile_list(before);
+                let updated = profile_list(after);
+                if current != updated && !allow_profiles() {
                     return Err(Failure::HostOnly);
+                }
+                if current != updated
+                    && !crate::previews::backend::profile_pins_preserved(current.as_ref(), updated.as_ref())
+                {
+                    return Err(Failure::ServerProfilesConflict);
                 }
                 if let Some(expected) = expected
                     && expected != server_profiles_revision(current.as_ref()).as_str()

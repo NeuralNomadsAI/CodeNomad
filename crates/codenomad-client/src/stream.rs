@@ -312,13 +312,28 @@ impl Drop for RunGuard {
     }
 }
 
+fn terminal_auth_failure(backend: &Backend, error: &crate::history::Error) -> bool {
+    let relayed = error.downcast_ref::<crate::settings::servers::RemoteAdmissionError>()
+        == Some(&crate::settings::servers::RemoteAdmissionError::PinMismatch);
+    #[cfg(not(target_arch = "wasm32"))]
+    let direct = crate::pairing::is_pin_mismatch(error.as_ref());
+    #[cfg(target_arch = "wasm32")]
+    let direct = false;
+    if direct || relayed {
+        backend.client.record_tls_pin_mismatch();
+    }
+    direct || relayed || crate::http::authentication_expired(error)
+}
+
 pub fn start(backend: Backend, epoch: u64, out: Sender<Input>, state: Arc<State>) {
     state.running.store(true, SeqCst);
     let guard = RunGuard(state.clone());
     runtime::spawn(async move {
         let result = {
             let _guard = guard;
-            if backend.client.tracks_server_attestation() {
+            if backend.client.tls_pin_mismatch() {
+                Err(crate::settings::servers::RemoteAdmissionError::PinMismatch.into())
+            } else if backend.client.tracks_server_attestation() {
                 if epoch > 1 {
                     backend.client.note_reconnect_attempt(&backend.client_id);
                 }
@@ -356,7 +371,7 @@ pub fn start(backend: Backend, epoch: u64, out: Sender<Input>, state: Arc<State>
         }
         let expired = result
             .as_ref()
-            .is_err_and(crate::http::authentication_expired);
+            .is_err_and(|error| terminal_auth_failure(&backend, error));
         if expired {
             state.auth_expired.store(true, SeqCst);
         }

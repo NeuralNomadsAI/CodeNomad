@@ -154,6 +154,7 @@ pub struct Devices {
     pub disabled_by_admin: bool,
     pub revocation_locked: bool,
     pending_revocations: HashMap<Uuid, Value>,
+    pairing_pin: Option<(String, Vec<String>)>,
     tokens: HashMap<Uuid, (bool, CancellationToken)>,
     written: HashMap<Uuid, Instant>,
     failures: u32,
@@ -197,7 +198,9 @@ pub fn open(data: &Path, tls: Option<&tls::Listener>) -> Result<Arc<Lock<Devices
         Some(tls) => (tls.origin.clone(), tls.direct_origins.clone(), tls.ingress),
         None => (String::new(), Vec::new(), false),
     };
-    Ok(Arc::new(Lock::new(Devices::open(file, origin, origins, ingress)?)))
+    let mut devices = Devices::open(file, origin, origins, ingress)?;
+    devices.pairing_pin = tls.and_then(tls::Listener::pairing_pin);
+    Ok(Arc::new(Lock::new(devices)))
 }
 
 #[cfg(test)]
@@ -342,6 +345,7 @@ impl Devices {
             disabled_by_admin,
             revocation_locked: false,
             pending_revocations: HashMap::new(),
+            pairing_pin: None,
             tokens,
             written,
             failures: 0,
@@ -503,12 +507,18 @@ impl Devices {
 
     fn issue_with_base(&mut self, origin: Option<String>, base: &str) -> Result<Value, Fail> {
         let code = URL_SAFE_NO_PAD.encode(entropy::<24>()?);
+        let fragment = match (&origin, &self.pairing_pin) {
+            (Some(origin), Some((pin, origins))) if origins.contains(origin) => {
+                format!("{code}{}{pin}", codenomad_tls_pin::PAIRING_PIN_SEPARATOR)
+            }
+            _ => code.clone(),
+        };
         let expires_at =
             (Utc::now() + chrono::Duration::minutes(5)).to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
         let id = origin.is_none().then(Uuid::new_v4);
         self.pairing =
             Some(Pairing { hash: hash(&code), until: Instant::now() + Duration::from_secs(300), origin, id });
-        let mut reply = pairing_link(base, &code, expires_at);
+        let mut reply = pairing_link(base, &fragment, expires_at);
         if let Some(id) = id {
             reply["id"] = json!(id);
         }

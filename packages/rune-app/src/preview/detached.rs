@@ -94,6 +94,9 @@ pub(crate) fn detach_active(s: &mut State, tx: &mut Tx) {
     let Some(session_id) = active_session_id(s) else {
         return;
     };
+    if super::pinned_session(s, &session_id) {
+        return;
+    }
     let tab_key = active_tab_key(s);
     if super::conflict_for_active(s).is_some() || !s.preview.sessions.contains_key(&session_id) {
         return;
@@ -267,6 +270,15 @@ pub(super) fn sync(s: &mut State) {
     let Some(shown) = s.preview.detached.as_ref().map(|d| window_shown(s, d)) else {
         return;
     };
+    if s.preview.detached.as_ref().is_some_and(|d| {
+        d.connection
+            .as_ref()
+            .is_some_and(|b| b.client.pinned_transport())
+            || super::pinned_session(s, &d.session_id)
+    }) {
+        take(s);
+        return;
+    }
     let Some(detached) = &mut s.preview.detached else {
         return;
     };
@@ -491,7 +503,17 @@ pub(super) fn navigate(s: &mut State, url: &str, tx: &mut Tx) {
     let Some(session_id) = s.preview.detached.as_ref().map(|d| d.session_id.clone()) else {
         return;
     };
-    let is_remote = connection(s).as_ref().is_some_and(needs_backend_proxy);
+    let connection = connection(s);
+    if super::pinned_session(s, &session_id)
+        || connection
+            .as_ref()
+            .is_some_and(|b| b.client.pinned_transport())
+    {
+        take(s);
+        tx.instant();
+        return;
+    }
+    let is_remote = connection.as_ref().is_some_and(needs_backend_proxy);
     let Some(entry) = s.preview.sessions.get_mut(&session_id) else {
         return;
     };
@@ -505,7 +527,7 @@ pub(super) fn navigate(s: &mut State, url: &str, tx: &mut Tx) {
             cleanup_proxy_token(backend, token);
         }
         entry.resolved_url.clear();
-        start_proxy_preview_on(s, &session_id, url, connection(s));
+        start_proxy_preview_on(s, &session_id, url, connection);
     } else {
         entry.resolved_url = url.to_owned();
         let failed = s

@@ -67,7 +67,9 @@ pub(crate) use connection::{
 };
 pub use connection::{connect, refresh_projects};
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) use connection::{open_url, qr_scan_available, show_password_field, start_qr_scan};
+pub(crate) use connection::{
+    open_url, pairing_error_key, qr_scan_available, show_password_field, start_qr_scan,
+};
 pub(super) use menus::current_recent_rows;
 pub(crate) use menus::{
     dismiss_recent_menu, persist_recent_name, recent_menu_open, recent_menu_state, remove_recent,
@@ -163,6 +165,8 @@ pub struct Launcher {
     access_request: access_request::AccessRequest,
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) saved_pairing_origin: Option<String>,
+    #[cfg(not(target_arch = "wasm32"))]
+    pin_mismatch_origin: Option<String>,
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) qr_scan_pending: bool,
     #[cfg(not(target_arch = "wasm32"))]
@@ -405,6 +409,17 @@ impl Launcher {
             .is_some_and(|backend| backend.client.is_paired_device())
     }
     #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn paired_authentication_error(&mut self, pin_mismatch: bool) -> &'static str {
+        if pin_mismatch {
+            self.pin_mismatch_origin = self.saved_pairing_origin.clone();
+            return "remoteBrowse.tlsPinMismatch";
+        }
+        let store_dir = self.pairing_store_dir();
+        let _ = crate::platform::paired_device::clear(store_dir.as_deref());
+        self.saved_pairing_origin = None;
+        "remoteBrowse.pairingExpired"
+    }
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn renew_managed_host(
         &self,
     ) -> Option<codenomad_client::Receiver<crate::platform::ManagedRenewal>> {
@@ -466,6 +481,8 @@ impl Launcher {
             access_request: Default::default(),
             #[cfg(not(target_arch = "wasm32"))]
             saved_pairing_origin: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            pin_mismatch_origin: None,
             #[cfg(not(target_arch = "wasm32"))]
             qr_scan_pending: false,
             #[cfg(not(target_arch = "wasm32"))]

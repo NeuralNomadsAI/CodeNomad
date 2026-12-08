@@ -663,12 +663,15 @@ fn pairing_result(value: &Value, origin: &Url) -> Result<Pairing> {
         || url.password().is_some()
         || url.path() != "/remote-pair"
         || url.query().is_some()
-        || !url.fragment().is_some_and(|code| {
-            (20..=128).contains(&code.len())
-                && code
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
-        })
+        || !url
+            .fragment()
+            .and_then(codenomad_tls_pin::pairing_fragment)
+            .is_some_and(|(code, _)| {
+                (20..=128).contains(&code.len())
+                    && code
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+            })
     {
         return Err(Error::InvalidResponse);
     }
@@ -716,6 +719,16 @@ mod tests {
             let reply = json!({"url":format!("{base}#abcdefghijklmnopqrstuv"),"expiresAt":"2026-11-23T14:00:00Z"});
             assert_eq!(pairing_result(&reply, &origin).is_ok(), expected);
         }
+        let pinned = format!(
+            "https://example.test:444/remote-pair#abcdefghijklmnopqrstuv&tlsPin={}",
+            "ab".repeat(32)
+        );
+        let result = pairing_result(
+            &json!({"url":pinned,"expiresAt":"2026-11-23T14:00:00Z"}),
+            &origin,
+        )
+        .unwrap();
+        assert_eq!(result.url, pinned);
         assert!(!device_id(
             "../devices/00000000-0000-0000-0000-000000000000"
         ));

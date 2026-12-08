@@ -675,7 +675,7 @@ fn direct_access_listening_mode_password_and_addresses_flow() {
                 200,
                 "application/json",
                 json!({
-                    "url": format!("{INTERNAL}/remote-pair#abcdefghijklmnopqrstuv"),
+                    "url": format!("{INTERNAL}/remote-pair#abcdefghijklmnopqrstuv&tlsPin={}", "ab".repeat(32)),
                     "expiresAt": expiry,
                 })
                 .to_string(),
@@ -760,6 +760,16 @@ fn direct_access_listening_mode_password_and_addresses_flow() {
         click(&mut rt, "remote-direct-new-link");
         pump(&mut rt, "direct-pairing", |h| h.remote.pairing.is_some()).await;
         assert!(rt.find("remote-control-qr").is_some());
+        assert!(
+            rt.state
+                .remote
+                .pairing
+                .as_ref()
+                .unwrap()
+                .pairing
+                .url
+                .ends_with(&format!("&tlsPin={}", "ab".repeat(32)))
+        );
         assert!(server.log.lock().unwrap().iter().any(|(m, p, body)| {
             m == "POST"
                 && p == "/api/remote-control/pairings"
@@ -1599,6 +1609,7 @@ fn saved_device_approval_requires_a_code_and_dispatches_to_the_saved_profile() {
             name: "Family".into(),
             base_url: "https://family.opentunnel.xyz".into(),
             skip_tls_verify: false,
+            tls_pin: None,
             ssh: None,
             extra: Default::default(),
         };
