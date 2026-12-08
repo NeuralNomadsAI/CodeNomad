@@ -103,6 +103,9 @@ pub fn classify_delete_error(message: &str) -> WorktreeDeleteErrorKind {
         || normalized.contains("running persistent terminal")
         || normalized.contains("session still owns")
         || normalized.contains("open in another workspace")
+        || normalized.contains("active sessions block")
+        || normalized.contains("session request is in progress")
+        || normalized.contains("worktree is locked")
     {
         return WorktreeDeleteErrorKind::InUse;
     }
@@ -455,6 +458,9 @@ mod tests {
             "A running persistent terminal blocks deletion",
             "A session still owns the checkout",
             "Worktree is open in another workspace",
+            "Active sessions block this operation",
+            "A session request is in progress",
+            "Worktree is locked or not removable",
         ] {
             assert_eq!(
                 classify_delete_error(message),

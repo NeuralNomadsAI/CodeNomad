@@ -47,7 +47,7 @@ struct CreateDialog {
     input: TextEdit,
     submitting: bool,
     error: Option<String>,
-    flight: Option<Receiver<Result<(CreatedWorktree, String), (WorktreeActionError, bool, bool)>>>,
+    flight: Option<Receiver<Result<(CreatedWorktree, String), (WorktreeActionError, bool)>>>,
     return_focus: Option<String>,
 }
 
@@ -475,27 +475,21 @@ fn submit_create(s: &mut State, tx: &mut Tx) {
                 if should_place {
                     match backend.place_session(&created.slug).await {
                         Ok(_) => Ok((created, slug)),
-                        Err(err) => {
-                            let answered = err
-                                .downcast_ref::<codenomad_client::git::Refusal>()
-                                .is_some_and(codenomad_client::git::Refusal::placement_answered);
-                            Err((
-                                WorktreeActionError {
-                                    status: None,
-                                    code: None,
-                                    message: err.to_string(),
-                                    unauthorized: is_unauthorized(err.as_ref()),
-                                },
-                                true,
-                                !answered,
-                            ))
-                        }
+                        Err(err) => Err((
+                            WorktreeActionError {
+                                status: None,
+                                code: None,
+                                message: err.to_string(),
+                                unauthorized: is_unauthorized(err.as_ref()),
+                            },
+                            true,
+                        )),
                     }
                 } else {
                     Ok((created, slug))
                 }
             }
-            Err(err) => Err((err, false, false)),
+            Err(err) => Err((err, false)),
         };
         let _ = done_tx.send(result).await;
         wake();
@@ -749,7 +743,6 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                         unauthorized: false,
                     },
                     false,
-                    false,
                 )))
             }
         }
@@ -779,7 +772,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                     notifications::emit(s, Category::Settings, None, message);
                 });
             }
-            Err((err, created_on_disk, placement_unconfirmed)) => {
+            Err((err, created_on_disk)) => {
                 let workspace_id = s
                     .shell
                     .worktree_dialogs
@@ -789,28 +782,6 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                 if err.unauthorized {
                     if let Some(dialog) = s.shell.worktree_dialogs.create.take() {
                         handle_unauthorized(s, &dialog.backend);
-                    }
-                } else if placement_unconfirmed {
-                    if let Some(dialog) = s.shell.worktree_dialogs.create.take() {
-                        if !dialog.backend.session.is_empty() {
-                            crate::git::hold_placement(
-                                s,
-                                crate::git::PlacementHold {
-                                    members: std::collections::HashSet::from([dialog
-                                        .backend
-                                        .session
-                                        .clone()]),
-                                    answered: false,
-                                },
-                            );
-                        }
-                        if let Some(l) = s.screen.launcher_mut() {
-                            l.error = Some("sessionList.worktreeMove.error");
-                        }
-                        refresh_after_mutation(s, &dialog.workspace_id);
-                        if let Some(target) = dialog.return_focus {
-                            tx.return_focus(target, tx.focus_visible());
-                        }
                     }
                 } else {
                     if created_on_disk && let Some(workspace_id) = workspace_id {
@@ -1852,8 +1823,28 @@ mod tests {
             rt.frame(1.0 / 60.0);
             thread::sleep(Duration::from_millis(5));
         }
-        // Let the post-error inventory refresh (which no longer contains `feat-wt`) land.
-        for _ in 0..20 {
+        // Wait deterministically for the post-error inventory refresh (which drops `feat-wt`)
+        // to mark `target_gone` while keeping the dialog and error card open.
+        let refresh_deadline = Instant::now() + Duration::from_secs(3);
+        while !rt
+            .state
+            .shell
+            .worktree_dialogs
+            .inventory
+            .as_ref()
+            .is_some_and(|inv| !inv.trees.iter().any(|t| t.slug == "feat-wt"))
+            || !rt
+                .state
+                .shell
+                .worktree_dialogs
+                .delete
+                .as_ref()
+                .is_some_and(|d| d.target_gone)
+        {
+            assert!(
+                Instant::now() < refresh_deadline,
+                "post-error inventory refresh did not mark vanished delete target as target_gone"
+            );
             rt.frame(1.0 / 60.0);
             thread::sleep(Duration::from_millis(5));
         }
