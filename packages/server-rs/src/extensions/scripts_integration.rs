@@ -300,7 +300,7 @@ pub(super) struct IntegrationsQuery {
     instance_id: String,
 }
 
-/// Discovers Rune panel bundles advertised by active RPC-capable OpenCode integrations.
+/// Discovers Rune panel bundles advertised by active OpenCode integrations.
 pub(super) async fn discover_integration_panels(
     app: &Shared,
     principal: &Principal,
@@ -327,13 +327,13 @@ pub(super) async fn discover_integration_panels(
 pub(super) async fn follow_integration_panels(
     app: Shared,
     principal: Principal,
-    target: (String, ControlLocation, HashSet<String>),
+    target: (String, ControlLocation, Option<HashSet<String>>),
 ) {
     if principal.0.is_cancelled() {
         return;
     }
     let (instance_id, location, active_ids) = target;
-    if active_ids.is_empty() {
+    if active_ids.as_ref().is_some_and(HashSet::is_empty) {
         return;
     }
     // The store's reads and writes run off the server's single async thread.
@@ -341,11 +341,11 @@ pub(super) async fn follow_integration_panels(
     let Ok(Ok(installed)) = tokio::task::spawn_blocking(move || super::scripts::installed(&store)).await else {
         return;
     };
-    // Only integrations whose own panel is installed AND active in this read are asked.
+    // Only integrations whose own panel is installed and active (when known) are asked.
     let wanted: HashSet<String> = installed
         .iter()
         .filter_map(|row| row.manifest.id.strip_prefix("neuralnomads."))
-        .filter(|id| active_ids.contains(*id))
+        .filter(|id| active_ids.as_ref().is_none_or(|ids| ids.contains(*id)))
         .map(str::to_owned)
         .collect();
     if wanted.is_empty() {
@@ -648,6 +648,7 @@ mod tests {
         bundle_body: Option<Value>,
         stall_body: bool,
         config_hits: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+        bundle_routes: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
     ) -> (Shared, String, tokio::task::JoinHandle<()>, std::path::PathBuf) {
         use axum::{Json, Router, extract::Request, http::Method, routing::any};
         use std::sync::atomic::Ordering;
@@ -666,6 +667,7 @@ mod tests {
             let runtime = runtime.clone();
             let bundle_body = bundle_body.clone();
             let hits = config_hits.clone();
+            let routes = bundle_routes.clone();
             async move {
                 let method = req.method().clone();
                 let path = req.uri().path().to_owned();
@@ -683,6 +685,7 @@ mod tests {
                     return Json(json!([{ "directory": proj }])).into_response();
                 }
                 if method == Method::POST && path.ends_with("/panelBundle") {
+                    routes.lock().unwrap().push(path.clone());
                     if stall_body {
                         let stream = futures_util::stream::pending::<Result<bytes::Bytes, std::io::Error>>();
                         return Response::builder()
@@ -749,13 +752,12 @@ mod tests {
         (app, ws_id.to_string(), task, root)
     }
 
-    #[tokio::test]
-    async fn discovers_panel_bundle_for_active_integration_without_static_rpc_feature() {
-        let bundle = json!({
+    fn sample_usd_bundle(version: &str) -> Value {
+        json!({
             "manifest": {
                 "id": "neuralnomads.usd",
                 "name": "USD RTX",
-                "version": "0.1.0",
+                "version": version,
                 "apiVersion": 1,
                 "author": "NeuralNomadsAI",
                 "license": "MIT",
@@ -763,8 +765,22 @@ mod tests {
                 "permissions": ["session.context"]
             },
             "description": "USD viewport",
-            "files": { "init.js": "module.exports = { render() { return null; } };" }
-        });
+            "files": { "init.js": format!("module.exports = {{ render() {{ return '{version}'; }} }};") }
+        })
+    }
+
+    #[test]
+    fn merge_follow_active_ids_unions_sets_and_preserves_unfiltered_none() {
+        let usd = HashSet::from(["usd".to_owned()]);
+        let blender = HashSet::from(["blender".to_owned()]);
+        let merged = super::super::scripts::merge_follow_active_ids(Some(usd.clone()), Some(blender.clone()));
+        assert_eq!(merged, Some(HashSet::from(["usd".to_owned(), "blender".to_owned()])));
+        assert_eq!(super::super::scripts::merge_follow_active_ids(None, Some(usd.clone())), None);
+        assert_eq!(super::super::scripts::merge_follow_active_ids(Some(usd), None), None);
+    }
+
+    #[tokio::test]
+    async fn discovers_panel_bundle_for_active_integration_without_static_rpc_feature() {
         let runtime = json!([{
             "id": "neuralnomads.usd",
             "features": {},
@@ -772,7 +788,9 @@ mod tests {
             "state": { "status": "active" }
         }]);
         let hits = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
-        let (app, ws_id, task, root) = mock_panel_app(runtime, Some(bundle), false, hits).await;
+        let routes = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let (app, ws_id, task, root) =
+            mock_panel_app(runtime, Some(sample_usd_bundle("0.1.0")), false, hits, routes).await;
         let principal = Principal(tokio_util::sync::CancellationToken::new());
         let found = discover_integration_panels(&app, &principal, Some(&ws_id)).await;
         task.abort();
@@ -782,31 +800,81 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn discover_excludes_inactive_and_non_neuralnomads_plugins() {
+        let runtime = json!([
+            {
+                "id": "neuralnomads.failed",
+                "features": { "rpc": true },
+                "source": { "type": "package", "target": "@neuralnomads/opencode-failed@0.1.0", "version": "0.1.0" },
+                "state": { "status": "failed", "error": "boom" }
+            },
+            {
+                "id": "vendor.other",
+                "features": { "rpc": true },
+                "source": { "type": "package", "target": "@vendor/other@0.1.0", "version": "0.1.0" },
+                "state": { "status": "active" }
+            },
+            {
+                "id": "neuralnomads.usd",
+                "features": {},
+                "source": { "type": "package", "target": "@neuralnomads/opencode-usd@0.1.0", "version": "0.1.0" },
+                "state": { "status": "active" }
+            }
+        ]);
+        let hits = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let routes = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let (app, ws_id, task, root) =
+            mock_panel_app(runtime, Some(sample_usd_bundle("0.1.0")), false, hits, routes.clone()).await;
+        let principal = Principal(tokio_util::sync::CancellationToken::new());
+        let found = discover_integration_panels(&app, &principal, Some(&ws_id)).await;
+        task.abort();
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0]["integrationId"], "usd");
+        assert_eq!(*routes.lock().unwrap(), vec!["/api/rpc/neuralnomads.usd/panelBundle".to_owned()]);
+    }
+
+    #[tokio::test]
+    async fn follow_updates_installed_panel_when_matching_integration_is_active() {
+        let (old_record, _) = parse_panel_bundle(&sample_usd_bundle("0.1.0")).unwrap();
+        let runtime = json!([{
+            "id": "neuralnomads.usd",
+            "features": {},
+            "source": { "type": "package", "target": "@neuralnomads/opencode-usd@0.2.0", "version": "0.2.0" },
+            "state": { "status": "active" }
+        }]);
+        let hits = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let routes = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let (app, ws_id, task, root) =
+            mock_panel_app(runtime, Some(sample_usd_bundle("0.2.0")), false, hits, routes).await;
+        store(&app, old_record, None).unwrap();
+
+        let location = ControlLocation::new(root.join("project").to_string_lossy().into_owned(), None);
+        let principal = Principal(tokio_util::sync::CancellationToken::new());
+        let active = Some(HashSet::from(["usd".to_owned()]));
+        follow_integration_panels(app.clone(), principal, (ws_id, location, active)).await;
+
+        let installed = super::super::scripts::installed(&app).unwrap();
+        task.abort();
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(installed.len(), 1);
+        assert_eq!(installed[0].manifest.version, "0.2.0");
+    }
+
+    #[tokio::test]
     async fn follow_skips_plugin_controls_read_when_no_installed_panel_is_active() {
         use std::sync::atomic::Ordering;
 
-        let installed_bundle = json!({
-            "manifest": {
-                "id": "neuralnomads.usd",
-                "name": "USD RTX",
-                "version": "0.1.0",
-                "apiVersion": 1,
-                "author": "NeuralNomadsAI",
-                "license": "MIT",
-                "repository": "https://github.com/NeuralNomadsAI/opencode-integrations",
-                "permissions": ["session.context"]
-            },
-            "files": { "init.js": "module.exports = { render() { return null; } };" }
-        });
-        let (record, _) = parse_panel_bundle(&installed_bundle).unwrap();
+        let (record, _) = parse_panel_bundle(&sample_usd_bundle("0.1.0")).unwrap();
         let hits = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
-        let (app, ws_id, task, root) = mock_panel_app(json!([]), None, false, hits.clone()).await;
+        let routes = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let (app, ws_id, task, root) = mock_panel_app(json!([]), None, false, hits.clone(), routes).await;
         store(&app, record, None).unwrap();
 
         let location = ControlLocation::new(root.join("project").to_string_lossy().into_owned(), None);
         let principal = Principal(tokio_util::sync::CancellationToken::new());
         // Only `blender` is active; the installed `usd` panel is not active here.
-        let active = HashSet::from(["blender".to_owned()]);
+        let active = Some(HashSet::from(["blender".to_owned()]));
         follow_integration_panels(app, principal, (ws_id, location, active)).await;
 
         task.abort();
@@ -819,9 +887,62 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn get_integrations_route_passes_active_ids_to_follow_integrations() {
+        let (old_record, _) = parse_panel_bundle(&sample_usd_bundle("0.1.0")).unwrap();
+        let runtime = json!([{
+            "id": "neuralnomads.usd",
+            "features": {},
+            "source": { "type": "package", "target": "@neuralnomads/opencode-usd@0.2.0", "version": "0.2.0" },
+            "state": { "status": "active" }
+        }]);
+        let hits = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let routes = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let (app, ws_id, native_task, root) =
+            mock_panel_app(runtime, Some(sample_usd_bundle("0.2.0")), false, hits, routes).await;
+        store(&app, old_record, None).unwrap();
+
+        let principal = Principal(tokio_util::sync::CancellationToken::new());
+        let http_router = crate::integrations::routes().layer(Extension(principal)).with_state(app.clone());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server_task = tokio::spawn(async move { axum::serve(listener, http_router).await.unwrap() });
+
+        let dir = root.join("project").to_string_lossy().into_owned();
+        let resp = reqwest::Client::builder()
+            .no_proxy()
+            .build()
+            .unwrap()
+            .get(format!("http://{addr}/api/workspaces/{ws_id}/integrations"))
+            .query(&[("directory", dir.as_str())])
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), Status::OK);
+
+        let deadline = Instant::now() + Duration::from_secs(3);
+        let mut updated = false;
+        while Instant::now() < deadline {
+            if super::super::scripts::installed(&app)
+                .ok()
+                .is_some_and(|rows| rows.first().is_some_and(|r| r.manifest.version == "0.2.0"))
+            {
+                updated = true;
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+
+        server_task.abort();
+        native_task.abort();
+        let _ = std::fs::remove_dir_all(&root);
+        assert!(updated, "GET /integrations must pass active neuralnomads.* IDs to follow_integrations");
+    }
+
+    #[tokio::test]
     async fn fetch_panel_bundle_times_out_when_response_body_stalls() {
         let hits = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
-        let (app, ws_id, task, root) = mock_panel_app(json!([]), None, true, hits).await;
+        let routes = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let (app, ws_id, task, root) = mock_panel_app(json!([]), None, true, hits, routes).await;
         let workspace = app.workspace(&ws_id).unwrap();
         let deadline = Instant::now() + Duration::from_millis(150);
         let endpoint = app.native.acquire(deadline).await.unwrap();

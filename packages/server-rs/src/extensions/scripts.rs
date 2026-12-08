@@ -384,13 +384,27 @@ pub(super) fn follow(app: &App, record: Record, seen: &str) -> Result<(), Failur
 }
 
 /// One integration panel follow-up at a time; the latest request made meanwhile runs right after it.
-type FollowTarget = (String, crate::plugin_controls::snapshot::ControlLocation, std::collections::HashSet<String>);
+type FollowTarget =
+    (String, crate::plugin_controls::snapshot::ControlLocation, Option<std::collections::HashSet<String>>);
 /// Requests made meanwhile wait their turn, one per workspace and location (the latest one for each).
 struct Following {
     running: bool,
     again: Vec<(Principal, FollowTarget)>,
 }
 static FOLLOWING: std::sync::Mutex<Following> = std::sync::Mutex::new(Following { running: false, again: Vec::new() });
+
+pub(super) fn merge_follow_active_ids(
+    existing: Option<std::collections::HashSet<String>>,
+    incoming: Option<std::collections::HashSet<String>>,
+) -> Option<std::collections::HashSet<String>> {
+    match (existing, incoming) {
+        (Some(mut a), Some(b)) => {
+            a.extend(b);
+            Some(a)
+        }
+        (None, _) | (_, None) => None,
+    }
+}
 
 /// Checks, in the background, whether active integrations at `target`'s workspace and location ship newer
 /// versions of installed panels.
@@ -402,10 +416,14 @@ pub(crate) fn follow_integrations(app: &Shared, principal: &Principal, target: F
                 *workspace == target.0 && location.directory == target.1.directory
             };
             // One per workspace and location (so bounded by them): the latest request replaces the one waiting,
-            // in its place in line; revoked sessions leave.
+            // in its place in line, unioning active integration IDs so a concurrent read never drops a newly
+            // active plugin; revoked sessions leave.
             state.again.retain(|queued| !queued.0.0.is_cancelled());
             match state.again.iter_mut().find(|queued| same(queued)) {
-                Some(queued) => *queued = (principal.clone(), target),
+                Some(queued) => {
+                    let merged = merge_follow_active_ids(queued.1.2.take(), target.2);
+                    *queued = (principal.clone(), (target.0, target.1, merged));
+                }
                 None => state.again.push((principal.clone(), target)),
             }
             return;

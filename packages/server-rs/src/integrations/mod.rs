@@ -315,7 +315,7 @@ async fn get_integrations(
                 crate::extensions::scripts::follow_integrations(
                     &app,
                     principal,
-                    (workspace_id.clone(), validated, active),
+                    (workspace_id.clone(), validated, Some(active)),
                 );
             }
             no_store((Status::OK, Json(view)).into_response())
