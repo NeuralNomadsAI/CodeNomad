@@ -263,6 +263,55 @@ mod tests {
                     Some("%2Frepo%2Fmy%20wt%2Fcaf%C3%A9")
                 );
             }
+
+            // Windows paths with drive letters, backslashes, spaces, and non-ASCII characters.
+            backend.session_directory = Some(r"C:\Users\my wt\café".into());
+            assert_eq!(backend.prompt_shell("msg_3", "dir").await, Ok(()));
+            {
+                let requests = captured.lock().unwrap();
+                assert_eq!(requests.len(), 3);
+                assert_eq!(
+                    requests[2].1.as_deref(),
+                    Some("C%3A%5CUsers%5Cmy%20wt%5Ccaf%C3%A9")
+                );
+            }
+
+            // Omitting session_directory omits the x-codenomad-session-directory header and query.
+            backend.session_directory = None;
+            assert_eq!(backend.prompt_shell("msg_4", "pwd").await, Ok(()));
+            {
+                let requests = captured.lock().unwrap();
+                assert_eq!(requests.len(), 4);
+                assert_eq!(
+                    requests[3].0,
+                    "/workspaces/ws-1/instance/api/session/ses_1/shell"
+                );
+                assert_eq!(requests[3].1, None);
+            }
+            backend.session_directory = Some("/repo/wt".into());
+
+            // Server identity mismatch must fail closed without issuing an HTTP POST.
+            let count_before_mismatch = captured.lock().unwrap().len();
+            let (generation, seq, _) = backend.client.begin_meta_probe();
+            assert!(
+                backend
+                    .client
+                    .record_server_identity_mismatch(generation, seq)
+            );
+            assert!(backend.client.server_identity_mismatch());
+            assert_eq!(
+                backend.prompt_shell("msg_5", "echo blocked").await,
+                Err(ShellError::Rejected)
+            );
+            assert_eq!(
+                captured.lock().unwrap().len(),
+                count_before_mismatch,
+                "prompt_shell must issue zero POSTs when server_identity_mismatch() is true"
+            );
+            // Reset backend client for the remaining status-classification checks.
+            let mut backend = Backend::unauthenticated(&base).unwrap();
+            backend.workspace = "ws-1".into();
+            backend.session = "ses_1".into();
             backend.session_directory = Some("/repo/wt".into());
 
             // Unexpected 200 (e.g. login page) must NOT confirm a 204-only shell endpoint.
