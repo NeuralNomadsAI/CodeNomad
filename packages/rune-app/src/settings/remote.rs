@@ -1333,6 +1333,13 @@ impl Remote {
                         || t("remoteControl.devices.tunnel").to_owned(),
                         |origin| t("remoteControl.devices.direct").replace("{origin}", origin),
                     );
+                    let origin = if let Some(name) = &device.invitation_name {
+                        let invitation =
+                            t("remoteControl.devices.viaInvitation").replace("{name}", name);
+                        format!("{origin} · {invitation}")
+                    } else {
+                        origin
+                    };
                     let uncertain = device.revocation_pending
                         || (self.needs_read
                             && matches!(&self.unconfirmed, Some(Mutation::Revoke(id, _)) if *id == device.id));
