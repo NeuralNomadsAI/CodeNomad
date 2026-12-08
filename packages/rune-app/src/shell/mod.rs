@@ -480,9 +480,7 @@ pub fn keys(s: &mut State, event: &rune::KeyEvent, tx: &mut Tx) -> bool {
     if crate::timeline::search::open_key(s, event, tx) {
         return true;
     }
-    let window_accelerators_blocked = shortcuts::overlay_open(s)
-        || shortcuts::any_editor_composing(s)
-        || shortcuts::authentication_required(s);
+    let window_accelerators_blocked = shortcuts::accelerators_blocked(s);
     #[cfg(windows)]
     if !window_accelerators_blocked
         && crate::platform::titlebar::handle_new_window_key(s, event, tx)

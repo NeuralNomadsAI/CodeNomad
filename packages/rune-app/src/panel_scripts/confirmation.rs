@@ -94,7 +94,7 @@ pub(super) fn revoke_stale(s: &mut State) -> bool {
 }
 
 #[cfg(test)]
-pub(crate) fn fixture_open(s: &mut State) {
+pub(crate) fn fixture_open(s: &mut State, tx: &mut Tx) {
     use codenomad_panel_script::{Context, Data, Method, Panel, Permission, Services, Sources};
     use std::{cell::RefCell, rc::Rc};
 
@@ -141,6 +141,7 @@ module.exports = { render() { return null; } };"#,
         plan: serde_json::json!({"branch": "issue-1"}),
         done,
     });
+    tx.focus_when_shown("panel-worktree-cancel", true);
 }
 
 pub(crate) fn overlay(s: &State) -> Option<El> {
