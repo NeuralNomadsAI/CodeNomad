@@ -847,11 +847,19 @@ mod tests {
             tokio_tungstenite::connect_async(request)
         };
         assert!(websocket(None).await.is_err());
+        assert!(matches!(
+            websocket(Some(first)).await,
+            Err(tokio_tungstenite::tungstenite::Error::Http(response)) if response.status() == Status::FORBIDDEN
+        ));
         let (mut socket, reply) = websocket(Some(second)).await.unwrap();
         assert_eq!(reply.status(), Status::SWITCHING_PROTOCOLS);
         std::fs::write(path, off).unwrap();
         assert!(!allows_sidecars().await);
         assert_eq!(sidecar().send().await.unwrap().status(), Status::NOT_FOUND);
+        assert!(matches!(
+            websocket(Some(second)).await,
+            Err(tokio_tungstenite::tungstenite::Error::Http(response)) if response.status() == Status::NOT_FOUND
+        ));
 
         assert_eq!(devices::revoke(State(app.clone()), axum::extract::Path(device)).await.status(), Status::NO_CONTENT);
         assert!(tokio::time::timeout(Duration::from_secs(2), socket.next()).await.is_ok());

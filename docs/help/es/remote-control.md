@@ -51,7 +51,7 @@ Consulta las [funciones disponibles](#remote-surface), incluida la excepción de
 2. Revisa **Dispositivos emparejados** y su hora de **Última actividad**. Cada dispositivo recibe el nombre de la plataforma y el navegador que lo emparejaron, como `iPhone · Safari`.
 3. Elige **Revocar** para un dispositivo que ya no deba conectarse. Si aparece **Revocación pendiente**, vuelve a seleccionar **Revocar** antes de reiniciar el anfitrión.
 
-La revocación finaliza las conexiones HTTP/SSE actuales del dispositivo y su acceso futuro. Vuelve a emparejarlo con un enlace nuevo para restaurar el acceso. Un dispositivo caduca tras **30 días sin uso**. Al alcanzar el **límite de 32 dispositivos**, un enlace de emparejamiento normal sustituye al dispositivo con actividad más antigua y cierra sus conexiones. Si todos tuvieron actividad en los últimos diez minutos, sustituye al primero del registro. El servidor rechaza las invitaciones hasta que revoques el acceso de un dispositivo.
+La revocación finaliza las conexiones HTTP/SSE actuales del dispositivo y su acceso futuro. Vuelve a emparejarlo con un enlace nuevo para restaurar el acceso. Un dispositivo caduca tras **30 días sin uso**. Al alcanzar el **límite de 32 dispositivos**, un enlace de emparejamiento normal sustituye al dispositivo con actividad más antigua y cierra sus conexiones. El servidor rechaza las invitaciones hasta que revoques el acceso de un dispositivo.
 
 Borrar los datos del sitio, cambiar de perfil de navegador o usar navegación privada puede exigir emparejarse de nuevo.
 

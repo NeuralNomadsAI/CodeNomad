@@ -111,17 +111,13 @@ impl Document {
 
     fn add_device(&mut self, device: Device) -> Option<Uuid> {
         let evicted = if self.devices.len() >= MAX_DEVICES {
-            let cutoff = Utc::now() - TOUCH_INTERVAL;
-            // A sibling backend can still have an unflushed touch for any recent device.
-            let index = self
-                .devices
+            // Choose among the existing devices before publishing the new pairing.
+            self.devices
                 .iter()
-                .map(Device::last_seen)
                 .enumerate()
-                .filter(|(_, seen)| seen.is_some_and(|seen| seen < cutoff))
-                .min_by_key(|(_, seen)| *seen)
-                .map_or(0, |(index, _)| index);
-            Some(self.devices.remove(index).id)
+                .min_by_key(|(_, paired)| paired.last_seen())
+                .map(|(index, _)| index)
+                .map(|index| self.devices.remove(index).id)
         } else {
             None
         };
@@ -1113,7 +1109,7 @@ mod tests {
     use super::*;
     use std::sync::Arc;
     #[test]
-    fn pairing_prefers_cold_devices_and_keeps_registry_order_when_all_are_recent() {
+    fn pairing_evicts_the_oldest_existing_device_even_when_all_are_recent() {
         let make_device = |seconds_ago| {
             let timestamp = (Utc::now() - chrono::Duration::seconds(seconds_ago)).to_rfc3339();
             Device {
@@ -1129,14 +1125,13 @@ mod tests {
             }
         };
         let mut doc = Document { devices: (1..=32).map(make_device).collect(), ..Default::default() };
-        let cold = make_device((TOUCH_INTERVAL.as_secs() + 60) as i64);
-        let cold_id = cold.id;
-        doc.devices[3] = cold;
-        let first = doc.devices[0].id;
-        let second = doc.devices[1].id;
-        assert_eq!(doc.add_device(make_device(0)), Some(cold_id));
-        assert_eq!(doc.add_device(make_device(0)), Some(first));
-        assert_eq!(doc.devices[0].id, second);
+        let newest = doc.devices[0].id;
+        let oldest = doc.devices.last().unwrap().id;
+        let pairing = make_device(60);
+        let pairing_id = pairing.id;
+        assert_eq!(doc.add_device(pairing), Some(oldest));
+        assert_eq!(doc.devices[0].id, newest);
+        assert_eq!(doc.devices.last().unwrap().id, pairing_id);
     }
 
     #[test]
@@ -1344,7 +1339,7 @@ mod tests {
         let recently_seen_token = "a".repeat(43);
         {
             let mut d = app.devices.as_ref().unwrap().lock().unwrap();
-            let base = Utc::now() - TOUCH_INTERVAL - chrono::Duration::seconds(60);
+            let base = Utc::now() - chrono::Duration::seconds(60);
             d.mutate_persisted(|doc| {
                 doc.devices.clear();
                 for i in 0..32usize {

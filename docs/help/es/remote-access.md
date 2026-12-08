@@ -1,6 +1,6 @@
 # Acceso remoto directo
 
-El acceso directo conecta a los listeners HTTP/HTTPS de CodeNomad usando su contraseña de servidor. Es independiente de [Control remoto](remote-control.md): el emparejamiento no necesita escucha en LAN ni puerto entrante, y ninguna vía recurre silenciosamente a la otra.
+El acceso HTTPS directo conecta un dispositivo emparejado al puerto HTTPS de CodeNomad. [Control remoto](remote-control.md) empareja dispositivos mediante un túnel, sin escucha en LAN ni puerto entrante.
 
 ## Elegir una vía de acceso {#access-paths}
 
@@ -19,7 +19,7 @@ Escuchar en una dirección no crea reglas de cortafuegos, reenvío de puertos, D
 1. En el anfitrión, abre **Configuración → Acceso remoto** y expande **Acceso directo (red local, avanzado)**.
 2. En **Contraseña del servidor**, elige **Configurar contraseña** o **Cambiar contraseña**, introduce **Nueva contraseña** y **Confirmar contraseña** y después **Guardar contraseña**. Las contraseñas proporcionadas en ejecución no pueden cambiarse aquí; consulta [Seguridad](security.md).
 3. Activa **Permitir conexiones desde otras IP** en **Modo de escucha**, elige **Confirmar**, cierra todas las ventanas de ese perfil y vuelve a abrir CodeNomad.
-4. Tras volver a abrirlo, usa **Actualizar** y comprueba **Direcciones accesibles**. Abre la dirección HTTPS accesible en el otro dispositivo (o elige **Mostrar QR** en el anfitrión y escanéalo) e inicia sesión, o usa **Crear enlace de emparejamiento HTTPS** en **Control remoto** para emparejar por HTTPS directo aunque el túnel esté detenido (`CODENOMAD_REMOTE_CONTROL=disabled` desactiva el emparejamiento).
+4. Tras volver a abrirlo, usa **Actualizar** y comprueba **Direcciones accesibles**. En **Control remoto**, elige **Crear enlace de emparejamiento HTTPS** y abre el enlace en el otro dispositivo. El acceso HTTPS directo requiere emparejamiento y funciona aunque el túnel esté detenido (`CODENOMAD_REMOTE_CONTROL=disabled` desactiva el emparejamiento).
 
 Esto cambia el modo de escucha directa del anfitrión, no un proyecto ni Control remoto. La sección se abre automáticamente mientras el servidor escucha más allá de localhost. Si el reinicio automático no está disponible, reinicia CodeNomad manualmente; los despliegues independientes deben definir coherentemente `--host` al iniciar. Para retirar la exposición, desactiva el interruptor y reinicia, o vuelve a iniciar la CLI escuchando en loopback. Esto no revoca los dispositivos emparejados de Control remoto.
 
@@ -60,7 +60,7 @@ Para un alias de nombre de host, un proxy inverso o una interfaz alojada por sep
 
 Si la interfaz se aloja por separado, despliégala y recarga las pestañas y ventanas abiertas antes de actualizar el servidor. Si el servidor proporciona la interfaz, recárgalas después de actualizarlo.
 
-Usa una conexión loopback para las operaciones reservadas al anfitrión: contenido de SideCar (`/sidecars/`) y WebSockets, gestión de Control remoto (`/api/remote-control/`), puente de plugins (`/api/opencode-plugin/`), proxies remotos (`/api/remote-proxy/`), cambios de contraseña e inicialización por token. Estas operaciones requieren loopback incluso con una sesión autenticada mediante acceso directo por LAN. Solo los SideCars tienen una excepción: el ajuste **Abrir SideCars por HTTPS** del anfitrión abre su contenido y sus WebSockets a los navegadores con sesión iniciada desde un origen HTTPS de confianza ([SideCars](browser-sidecars.md#register-sidecar)). El contenido de las vistas previas activas (`/previews/`) está disponible mediante acceso directo por LAN con un token de capacidad válido.
+Usa una conexión loopback para las operaciones reservadas al anfitrión: contenido de SideCar (`/sidecars/`) y WebSockets, gestión de Control remoto (`/api/remote-control/`), puente de plugins (`/api/opencode-plugin/`), proxies remotos (`/api/remote-proxy/`), cambios de contraseña e inicialización por token. El ajuste **Abrir SideCars por HTTPS** del anfitrión abre su contenido y sus WebSockets a los [navegadores emparejados por HTTPS directo](remote-control.md#direct-https). El contenido de las vistas previas activas (`/previews/`) está disponible mediante acceso directo por LAN con un token de capacidad válido.
 
 Las API de registro `/api/sidecars` siguen disponibles para los clientes directos de LAN autenticados y los dispositivos emparejados. Las vistas previas web de Control remoto siguen disponibles con su token de capacidad mientras estén activadas en el anfitrión. Para gestionar servidores e introducir credenciales de forma segura, consulta [Guardar un servidor remoto](remote-access.md#saved-servers).
 

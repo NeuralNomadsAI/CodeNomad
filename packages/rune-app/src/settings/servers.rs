@@ -438,20 +438,17 @@ impl Servers {
                     };
                 }
                 let snapshot = match servers::mutate_profiles(&backend, |profiles| {
-                    if profiles.iter().any(|saved| saved.id == id) {
-                        return Err(ServerError::Conflict);
-                    }
-                    let mut extra = Default::default();
-                    stamp_profile_timestamps(&mut extra, &current_iso_timestamp());
-                    profiles.push(RemoteServerProfile {
-                        id: id.clone(),
-                        name,
-                        base_url: normalized.clone(),
-                        skip_tls_verify,
-                        ssh: None,
-                        extra,
-                    });
-                    Ok(())
+                    add_server_profile(
+                        profiles,
+                        RemoteServerProfile {
+                            id: id.clone(),
+                            name,
+                            base_url: normalized.clone(),
+                            skip_tls_verify,
+                            ssh: None,
+                            extra: Default::default(),
+                        },
+                    )
                 })
                 .await
                 {
@@ -554,31 +551,15 @@ impl Servers {
         } else {
             editor.skip_tls_verify
         };
-        let existing_list = prefs.remote_servers();
-        let saved = match &editor.original {
-            Some(profile) => Some(profile.clone()),
-            None => existing_list
-                .iter()
-                .find(|s| {
-                    s.base_url == base_url
-                        && s.ssh.as_ref().map(|x| x.host.as_str())
-                            == ssh.as_ref().map(|x| x.host.as_str())
-                })
-                .cloned(),
-        };
-        if editor.original.is_none()
-            && saved
-                .as_ref()
-                .is_some_and(|prev| prev.skip_tls_verify != skip_tls_verify)
-        {
-            editor.error = Some(ServerError::Save.error_key());
-            return;
-        }
-        let Some(id) = saved.as_ref().map(|s| s.id.clone()).or_else(new_server_id) else {
+        let Some(id) = editor
+            .original
+            .as_ref()
+            .map(|s| s.id.clone())
+            .or_else(new_server_id)
+        else {
             editor.error = Some(ServerError::Save.error_key());
             return;
         };
-        let existing_extra = saved.as_ref().map(|s| s.extra.clone()).unwrap_or_default();
         let name_trimmed = editor.name.text.trim().to_owned();
         let name = if let Some(original) = &editor.original
             && original.name.trim() == name_trimmed
@@ -586,11 +567,6 @@ impl Servers {
             original.name.clone()
         } else if !name_trimmed.is_empty() {
             name_trimmed
-        } else if editor.original.is_none()
-            && let Some(prev) = &saved
-            && !prev.name.trim().is_empty()
-        {
-            prev.name.clone()
         } else {
             link_default_name(&base_url)
         };
@@ -604,8 +580,8 @@ impl Servers {
             editor.error = None;
             return;
         }
-        let needs_probe =
-            ssh.is_none() && (saved.is_none() || pairing_entry.is_some() || target_changed);
+        let needs_probe = ssh.is_none()
+            && (editor.original.is_none() || pairing_entry.is_some() || target_changed);
         if pairing_entry.is_some() {
             editor.base_url = TextEdit::default();
         }
@@ -644,8 +620,15 @@ impl Servers {
                         uncertain: false,
                     };
                 }
-                let mut saved_id = id.clone();
                 let snapshot = match servers::mutate_profiles(&backend, |profiles| {
+                    let draft = RemoteServerProfile {
+                        id: id.clone(),
+                        name,
+                        base_url: normalized,
+                        skip_tls_verify,
+                        ssh,
+                        extra: Default::default(),
+                    };
                     if let Some(original) = &original {
                         let current = profiles
                             .iter_mut()
@@ -654,43 +637,13 @@ impl Servers {
                         apply_server_edit(
                             current,
                             original,
-                            RemoteServerProfile {
-                                id,
-                                name,
-                                base_url: normalized,
-                                skip_tls_verify,
-                                ssh,
-                                extra: Default::default(),
-                            },
+                            draft,
                             target_changed || pairing_entry.is_some(),
                         )?;
                         stamp_profile_timestamps(&mut current.extra, &current_iso_timestamp());
                         return Ok(());
                     }
-                    let current = profiles
-                        .iter()
-                        .find(|s| s.base_url == normalized && s.ssh == ssh);
-                    if current.is_some_and(|prev| prev.skip_tls_verify != skip_tls_verify) {
-                        return Err(ServerError::Save);
-                    }
-                    let target_id = current.map(|s| s.id.clone()).unwrap_or_else(|| id.clone());
-                    saved_id = target_id.clone();
-                    let mut extra = current.map(|s| s.extra.clone()).unwrap_or(existing_extra);
-                    stamp_profile_timestamps(&mut extra, &current_iso_timestamp());
-                    let profile = RemoteServerProfile {
-                        id: target_id,
-                        name,
-                        base_url: normalized,
-                        skip_tls_verify,
-                        ssh,
-                        extra,
-                    };
-                    if let Some(slot) = profiles.iter_mut().find(|s| s.id == profile.id) {
-                        *slot = profile;
-                    } else {
-                        profiles.push(profile);
-                    }
-                    Ok(())
+                    add_server_profile(profiles, draft)
                 })
                 .await
                 {
@@ -706,7 +659,7 @@ impl Servers {
                 let mut snapshot = snapshot;
                 if let Some(entry_url) = pairing_entry.as_deref() {
                     if let Err(err) =
-                        connect_saved_pairing(&backend, &snapshot, &saved_id, entry_url).await
+                        connect_saved_pairing(&backend, &snapshot, &id, entry_url).await
                     {
                         return FlightResult::EditorFailed {
                             uncertain: matches!(err, ServerError::Save | ServerError::Unreachable),
@@ -714,7 +667,7 @@ impl Servers {
                             snapshot: Some(snapshot),
                         };
                     }
-                    if let Ok(updated_snap) = mark_last_connected(&backend, &saved_id).await {
+                    if let Ok(updated_snap) = mark_last_connected(&backend, &id).await {
                         snapshot = updated_snap;
                     }
                 }
@@ -1241,6 +1194,18 @@ impl Servers {
     }
 }
 
+fn add_server_profile(
+    profiles: &mut Vec<RemoteServerProfile>,
+    mut profile: RemoteServerProfile,
+) -> Result<(), ServerError> {
+    if profiles.iter().any(|saved| saved.id == profile.id) {
+        return Err(ServerError::Conflict);
+    }
+    stamp_profile_timestamps(&mut profile.extra, &current_iso_timestamp());
+    profiles.push(profile);
+    Ok(())
+}
+
 fn apply_server_edit(
     current: &mut RemoteServerProfile,
     original: &RemoteServerProfile,
@@ -1459,6 +1424,40 @@ mod tests {
                 assert_ne!(added.id, cached.id);
                 assert_eq!(added.base_url, cached.base_url);
                 assert!(added.ssh.is_none());
+                let snapshot = patch.body.clone();
+                patch.reply(200, snapshot).await;
+                assert!(matches!(
+                    wait(servers.flight.take().unwrap().recv()).await.unwrap(),
+                    FlightResult::Saved { .. }
+                ));
+            }
+        });
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn add_ssh_appends_without_reusing_a_cached_profile_id() {
+        platform::block_on(async {
+            let (http, prefs, cached) = saved_server_fixture().await;
+            let mut retargeted = cached.clone();
+            retargeted.base_url = "http://127.0.0.1:8001".into();
+            retargeted.ssh = Some(SshConfig {
+                host: "new-docs".into(),
+            });
+            for live in [vec![retargeted], vec![]] {
+                let mut servers = Servers::default();
+                servers.open_editor(None, &Preferences::default());
+                servers.editor.base_url = TextEdit::new(&cached.base_url);
+                servers.editor.ssh_host = TextEdit::new("docs");
+                servers.submit_editor(&prefs, false, None);
+                let patch = receive_profile_patch(&http, &live).await;
+                let saved = servers::parse_profiles(&patch.body);
+                assert_eq!(saved.len(), live.len() + 1);
+                assert_eq!(&saved[..live.len()], live.as_slice());
+                let added = &saved[live.len()];
+                assert_ne!(added.id, cached.id);
+                assert_eq!(added.base_url, cached.base_url);
+                assert_eq!(added.ssh, cached.ssh);
                 let snapshot = patch.body.clone();
                 patch.reply(200, snapshot).await;
                 assert!(matches!(

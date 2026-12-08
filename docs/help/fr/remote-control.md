@@ -51,7 +51,7 @@ Voir les [fonctions disponibles](#remote-surface), dont l’exception HTTPS dire
 2. Vérifiez **Appareils appairés** et leur heure **Dernière activité**. Chaque appareil porte le nom de la plateforme et du navigateur qui l’ont appairé, par exemple `iPhone · Safari`.
 3. Choisissez **Révoquer** pour un appareil qui ne doit plus se connecter. Si **Révocation en attente** s’affiche, choisissez de nouveau **Révoquer** avant de redémarrer l’hôte.
 
-La révocation termine les connexions HTTP/SSE actuelles de cet appareil ainsi que son accès futur. Appairez-le à nouveau avec un nouveau lien pour rétablir l’accès. Un appareil expire après **30 jours sans utilisation**. À la **limite de 32 appareils**, un lien d’appairage standard remplace l’appareil vu le moins récemment et ferme ses connexions. Si tous les appareils ont été vus dans les dix dernières minutes, le premier du registre est remplacé. Le serveur refuse les invitations tant que vous n’avez pas révoqué l’accès d’un appareil.
+La révocation termine les connexions HTTP/SSE actuelles de cet appareil ainsi que son accès futur. Appairez-le à nouveau avec un nouveau lien pour rétablir l’accès. Un appareil expire après **30 jours sans utilisation**. À la **limite de 32 appareils**, un lien d’appairage standard remplace l’appareil vu le moins récemment et ferme ses connexions. Le serveur refuse les invitations tant que vous n’avez pas révoqué l’accès d’un appareil.
 
 Effacer les données de site, changer de profil navigateur ou utiliser la navigation privée peut nécessiter un nouvel appairage.
 

@@ -51,7 +51,7 @@ See [available surfaces](#remote-surface), including the direct HTTPS exception 
 2. Review **Paired devices** and their **Last seen** time. Each device is named after the platform and browser that paired it, such as `iPhone · Safari`.
 3. Choose **Revoke** for a device that should no longer connect. If it shows **Revocation pending**, retry **Revoke** before restarting the host.
 
-Revocation ends that device's current HTTP/SSE connections as well as future access. Pair again with a new link to restore access. A device expires after **30 days without use**. At the **32-device limit**, a standard pairing link replaces the least recently seen device and closes its connections. If all devices were seen within the last ten minutes, pairing replaces the first device in registry order. Invitation redemption is refused until you revoke a device.
+Revocation ends that device's current HTTP/SSE connections as well as future access. Pair again with a new link to restore access. A device expires after **30 days without use**. At the **32-device limit**, a standard pairing link replaces the least recently seen device and closes its connections. Invitation redemption is refused until you revoke a device.
 
 Clearing site data, switching browser profiles or using private browsing can require pairing again.
 

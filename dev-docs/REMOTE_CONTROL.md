@@ -159,9 +159,8 @@ override them. An unknown value refuses startup.
   and eviction at the 32-device limit also destroy that device's open
   connections. The registry file is written
   only once Remote Control is used. Rust pairing merges live activity with
-  the on-disk registry before choosing the least recently seen device outside
-  the ten-minute activity write interval. If every device is within that
-  interval, pairing uses registry order. The on-disk registry owns membership.
+  the on-disk registry before choosing the least recently seen existing device.
+  The on-disk registry owns membership.
 - Remote devices authenticate even with `--dangerously-skip-auth`, and the
   local session cookie is never accepted on the ingress.
 - With `multiBackend` enabled, paste a pairing link into the server address field

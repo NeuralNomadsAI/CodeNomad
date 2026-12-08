@@ -171,19 +171,27 @@ mod tests {
             });
 
             rt.frame(0.0);
-            for status in ["stopped", "running"] {
+            for (code, status) in [(200, "stopped"), (503, "stopped"), (200, "running")] {
                 let request = http.accept().await;
                 assert!(
                     request
                         .header
                         .starts_with("GET /api/backends/saved-docs/api/sidecars ")
                 );
-                request.reply(200, json!({"sidecars": [{
-                    "id":"docs", "kind":"port", "name":"Docs", "port":8765, "insecure":true, "prefixMode":"strip", "status":status
-                }]})).await;
+                let body = if code == 200 {
+                    json!({"sidecars": [{
+                        "id":"docs", "kind":"port", "name":"Docs", "port":8765, "insecure":true, "prefixMode":"strip", "status":status
+                    }]})
+                } else {
+                    json!({"error":"temporarily unavailable"})
+                };
+                request.reply(code, body).await;
                 wait(woke.recv()).await.unwrap();
                 rt.frame(0.02);
-                assert_eq!(items(&rt.state)[0].status.as_str(), status);
+                let sidecars = items(&rt.state);
+                assert_eq!(sidecars.len(), 1);
+                assert_eq!(sidecars[0].id, "docs");
+                assert_eq!(sidecars[0].status.as_str(), status);
                 assert_eq!(rt.state.connection_generation, generation);
                 assert_eq!(rt.state.connection.as_ref().unwrap().client_id, client_id);
                 if status == "stopped" {
