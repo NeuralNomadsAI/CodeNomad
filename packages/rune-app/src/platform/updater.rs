@@ -507,6 +507,51 @@ async fn run_check(
     }
 }
 
+#[cfg(not(mobile))]
+fn install_launch_options(current_version: &str) -> InstallLaunchOptions {
+    let config_file = super::data_profiles::active()
+        .ok()
+        .map(|profile| profile.config_file.as_path());
+    let profile = super::setting("CODENOMAD_PROFILE");
+    let channel = super::setting("CODENOMAD_UPDATE_CHANNEL");
+    install_launch_options_for(
+        current_version,
+        config_file,
+        profile.as_deref(),
+        channel.as_deref(),
+    )
+}
+
+#[cfg(not(mobile))]
+fn install_launch_options_for(
+    current_version: &str,
+    config_file: Option<&std::path::Path>,
+    profile_env: Option<&str>,
+    channel_env: Option<&str>,
+) -> InstallLaunchOptions {
+    let mut options = InstallLaunchOptions::silent_update(current_version);
+    if let Some(config_file) = config_file {
+        options
+            .relaunch_env
+            .push(("CLI_CONFIG".into(), config_file.as_os_str().to_os_string()));
+    }
+    if let Some(profile) = profile_env {
+        options
+            .relaunch_env
+            .push(("CODENOMAD_PROFILE".into(), profile.into()));
+    } else if let Some(channel) = channel_env {
+        options
+            .relaunch_env
+            .push(("CODENOMAD_UPDATE_CHANNEL".into(), channel.into()));
+    }
+    options.relaunch_env_remove.extend([
+        "RUNE_RESTORE_PROFILE".into(),
+        "RUNE_AUTOMATION_PROFILE".into(),
+        "CODENOMAD_AUTOMATION_RELAUNCH".into(),
+    ]);
+    options
+}
+
 async fn finish_install(
     lease: Option<UpdateLease>,
     reservation: InstallReservation,
@@ -689,13 +734,10 @@ pub fn install_and_restart_async(
         }
         #[cfg(not(mobile))]
         {
-            let version_owned = current.to_string();
+            let launch_options = install_launch_options(current);
             let prepared =
                 tokio::task::spawn_blocking(move || -> Result<PreparedInstall, UpdateError> {
-                    let result = prepare_install(
-                        &staged,
-                        &InstallLaunchOptions::silent_update(version_owned),
-                    );
+                    let result = prepare_install(&staged, &launch_options);
                     if result.is_err() {
                         let _ = cleanup_staged(&staged);
                     }
@@ -1019,6 +1061,48 @@ mod tests {
             "InstallReservation must be dropped before waking UI on Busy"
         );
         assert!(!lease_free);
+    }
+
+    #[cfg(not(mobile))]
+    #[test]
+    fn install_launch_options_preserve_config_and_pinned_profile_while_clearing_handoffs() {
+        use std::{ffi::OsString, path::Path};
+
+        let cfg = Path::new("/opt/codenomad/custom/config.yaml");
+        let pinned = install_launch_options_for("1.2.0", Some(cfg), Some("work"), Some("legacy"));
+        assert_eq!(
+            pinned.relaunch_env,
+            vec![
+                (OsString::from("CLI_CONFIG"), cfg.as_os_str().to_os_string()),
+                (OsString::from("CODENOMAD_PROFILE"), OsString::from("work")),
+            ]
+        );
+        assert_eq!(
+            pinned.relaunch_env_remove,
+            vec![
+                OsString::from("RUNE_RESTORE_PROFILE"),
+                OsString::from("RUNE_AUTOMATION_PROFILE"),
+                OsString::from("CODENOMAD_AUTOMATION_RELAUNCH"),
+            ]
+        );
+
+        let legacy = install_launch_options_for("1.2.0", Some(cfg), None, Some("dev-v2"));
+        assert_eq!(
+            legacy.relaunch_env,
+            vec![
+                (OsString::from("CLI_CONFIG"), cfg.as_os_str().to_os_string()),
+                (
+                    OsString::from("CODENOMAD_UPDATE_CHANNEL"),
+                    OsString::from("dev-v2"),
+                ),
+            ]
+        );
+
+        let unpinned = install_launch_options_for("1.2.0", Some(cfg), None, None);
+        assert_eq!(
+            unpinned.relaunch_env,
+            vec![(OsString::from("CLI_CONFIG"), cfg.as_os_str().to_os_string())]
+        );
     }
 
     #[test]

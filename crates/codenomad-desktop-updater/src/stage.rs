@@ -333,6 +333,8 @@ pub fn build_installer_args(options: &InstallLaunchOptions) -> Result<Vec<OsStri
 pub struct PreparedInstall {
     stage_directory: PathBuf,
     plan: PreparedInstallPlan,
+    relaunch_env: Vec<(OsString, OsString)>,
+    relaunch_env_remove: Vec<OsString>,
     executed: bool,
 }
 
@@ -382,6 +384,86 @@ impl Drop for PreparedInstall {
     }
 }
 
+fn validate_env_key(key: &std::ffi::OsStr, field: &str) -> Result<(), UpdateError> {
+    let Some(text) = key.to_str() else {
+        return Err(UpdateError::InvalidInstallOption {
+            reason: format!("{field} name must be valid UTF-8"),
+        });
+    };
+    if text.is_empty() || text.contains('=') || text.contains('\0') {
+        return Err(UpdateError::InvalidInstallOption {
+            reason: format!("{field} name is invalid: {text:?}"),
+        });
+    }
+    Ok(())
+}
+
+fn validate_relaunch_env(options: &InstallLaunchOptions) -> Result<(), UpdateError> {
+    for (key, value) in &options.relaunch_env {
+        validate_env_key(key, "relaunch_env")?;
+        if value.as_encoded_bytes().contains(&b'\0') {
+            return Err(UpdateError::InvalidInstallOption {
+                reason: "relaunch_env value must not contain NUL bytes".into(),
+            });
+        }
+    }
+    for key in &options.relaunch_env_remove {
+        validate_env_key(key, "relaunch_env_remove")?;
+    }
+    Ok(())
+}
+
+#[cfg(any(target_os = "macos", test))]
+pub(crate) fn build_macos_open_args(
+    target_app: &Path,
+    relaunch_env: &[(OsString, OsString)],
+) -> Vec<OsString> {
+    let mut args = vec![OsString::from("-n")];
+    for (key, value) in relaunch_env {
+        let mut entry = key.clone();
+        entry.push("=");
+        entry.push(value);
+        args.push(OsString::from("--env"));
+        args.push(entry);
+    }
+    args.push(target_app.as_os_str().to_os_string());
+    args
+}
+
+#[cfg(target_os = "windows")]
+pub(crate) fn build_windows_installer_command(
+    artifact_path: &Path,
+    stage_directory: &Path,
+    args: &[OsString],
+    relaunch_env: &[(OsString, OsString)],
+    relaunch_env_remove: &[OsString],
+) -> std::process::Command {
+    use std::os::windows::process::CommandExt as _;
+    use std::process::{Command, Stdio};
+
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    const DETACHED_PROCESS: u32 = 0x0000_0008;
+
+    let mut command = Command::new(artifact_path);
+    // Run from the staging folder so the detached installer never inherits an open
+    // directory handle on `install_root`, which would block atomic folder swap on Windows.
+    command
+        .current_dir(stage_directory)
+        .args(args)
+        .env_remove("__COMPAT_LAYER")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .creation_flags(CREATE_NO_WINDOW | DETACHED_PROCESS);
+    for key in relaunch_env_remove {
+        command.env_remove(key);
+    }
+    for (key, value) in relaunch_env {
+        command.env(key, value);
+    }
+    command
+}
+
 /// Validates and performs every fallible pre-shutdown install step while the application and
 /// its embedded backend are still running:
 /// - Windows: verifies the staged `.exe`, resolves `install_root`, validates installer flags.
@@ -392,6 +474,7 @@ pub fn prepare_install(
     staged: &UpdateStageOutcome,
     options: &InstallLaunchOptions,
 ) -> Result<PreparedInstall, UpdateError> {
+    validate_relaunch_env(options)?;
     let meta = fs::symlink_metadata(&staged.artifact_path).map_err(|err| UpdateError::Io {
         reason: format!("staged artifact is unavailable: {err}"),
     })?;
@@ -432,6 +515,8 @@ pub fn prepare_install(
                 artifact_path: staged.artifact_path.clone(),
                 args,
             },
+            relaunch_env: options.relaunch_env.clone(),
+            relaunch_env_remove: options.relaunch_env_remove.clone(),
             executed: false,
         })
     }
@@ -486,6 +571,8 @@ pub fn prepare_install(
                 target_app,
                 relaunch: options.relaunch_after_install,
             },
+            relaunch_env: options.relaunch_env.clone(),
+            relaunch_env_remove: options.relaunch_env_remove.clone(),
             executed: false,
         })
     }
@@ -523,6 +610,8 @@ pub fn prepare_install(
                 target_appimage,
                 relaunch: options.relaunch_after_install,
             },
+            relaunch_env: options.relaunch_env.clone(),
+            relaunch_env_remove: options.relaunch_env_remove.clone(),
             executed: false,
         })
     }
@@ -548,28 +637,18 @@ pub fn execute_prepared_install(mut prepared: PreparedInstall) -> Result<(), Upd
 
     #[cfg(target_os = "windows")]
     {
-        use std::os::windows::process::CommandExt as _;
-        use std::process::{Command, Stdio};
-
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        const DETACHED_PROCESS: u32 = 0x0000_0008;
-
         let PreparedInstallPlan::Windows {
             artifact_path,
             args,
         } = &prepared.plan;
 
-        let mut command = Command::new(artifact_path);
-        // Run from the staging folder so the detached installer never inherits an open
-        // directory handle on `install_root`, which would block atomic folder swap on Windows.
-        command
-            .current_dir(&prepared.stage_directory)
-            .args(args)
-            .env_remove("__COMPAT_LAYER")
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .creation_flags(CREATE_NO_WINDOW | DETACHED_PROCESS);
+        let mut command = build_windows_installer_command(
+            artifact_path,
+            &prepared.stage_directory,
+            args,
+            &prepared.relaunch_env,
+            &prepared.relaunch_env_remove,
+        );
 
         command.spawn().map_err(|err| UpdateError::Io {
             reason: format!("failed to launch staged installer: {err}"),
@@ -593,9 +672,9 @@ pub fn execute_prepared_install(mut prepared: PreparedInstall) -> Result<(), Upd
         swap?;
 
         if *relaunch {
+            let args = build_macos_open_args(target_app, &prepared.relaunch_env);
             Command::new("/usr/bin/open")
-                .arg("-n")
-                .arg(target_app)
+                .args(args)
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
@@ -633,11 +712,16 @@ pub fn execute_prepared_install(mut prepared: PreparedInstall) -> Result<(), Upd
                 .env_remove("OWD")
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .spawn()
-                .map_err(|err| UpdateError::Io {
-                    reason: format!("failed to relaunch updated AppImage: {err}"),
-                })?;
+                .stderr(Stdio::null());
+            for key in &prepared.relaunch_env_remove {
+                command.env_remove(key);
+            }
+            for (key, value) in &prepared.relaunch_env {
+                command.env(key, value);
+            }
+            command.spawn().map_err(|err| UpdateError::Io {
+                reason: format!("failed to relaunch updated AppImage: {err}"),
+            })?;
         }
         Ok(())
     }
