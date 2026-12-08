@@ -689,3 +689,192 @@ async fn discard_refuses_staged_submodule_without_deleting_nested_work_and_handl
     assert_eq!(err.0, Status::BAD_REQUEST);
     assert_eq!(std::fs::read_to_string(nested.join("wip.txt")).unwrap(), "uncommitted work\n");
 }
+
+#[tokio::test]
+async fn status_combines_diff_passes_and_skips_whitespace_pass_when_no_modified_files() {
+    let _serial = test_git_serial().await;
+    let f = setup_repo("p95-git-status-calls").await;
+    std::fs::write(f.root.join("alpha.txt"), "hello world\nsecond line\n").unwrap();
+    std::fs::write(f.root.join("beta.txt"), "one\ntwo\nthree\nfour\n").unwrap();
+    raw_git(&f.root, &["add", "."]);
+    raw_git(&f.root, &["commit", "--quiet", "-m", "init"]);
+
+    // Warm the worktree inventory cache so we measure only `status_read::status`.
+    let _ =
+        status_read::status_with_limits(f.app.clone(), f.id.clone(), "root".into(), true, TWO_MIB, 64).await.unwrap();
+
+    // 1. Clean repo with hide_whitespace=true: 4 git calls (config, cached diff, unstaged diff, ls-files),
+    // skipping the --ignore-all-space pass because there are no modified unstaged files.
+    let clean_timing = Arc::new(GitTiming::default());
+    let clean_resp = with_timing(
+        clean_timing.clone(),
+        status_read::status_with_limits(f.app.clone(), f.id.clone(), "root".into(), true, TWO_MIB, 64),
+    )
+    .await
+    .unwrap();
+    let clean_body = axum::body::to_bytes(clean_resp.into_body(), TWO_MIB).await.unwrap();
+    let clean_rows: Value = serde_json::from_slice(&clean_body).unwrap();
+    assert_eq!(clean_rows, json!([]));
+    assert_eq!(clean_timing.calls(), 4, "clean status should run 4 git commands, not 7");
+
+    // 2. Modified whitespace-only file + staged rename + real modified file + untracked file:
+    // 5 git calls total (includes scoped --ignore-all-space), with exact status/numstat/whitespace flags.
+    raw_git(&f.root, &["mv", "beta.txt", "beta_renamed.txt"]);
+    std::fs::write(f.root.join("alpha.txt"), "hello   world\nsecond line\n").unwrap();
+    std::fs::write(f.root.join("untracked.txt"), "a\nb\n").unwrap();
+    let dirty_timing = Arc::new(GitTiming::default());
+    let dirty_resp = with_timing(
+        dirty_timing.clone(),
+        status_read::status_with_limits(f.app.clone(), f.id.clone(), "root".into(), true, TWO_MIB, 64),
+    )
+    .await
+    .unwrap();
+    let dirty_body = axum::body::to_bytes(dirty_resp.into_body(), TWO_MIB).await.unwrap();
+    let dirty_rows: Value = serde_json::from_slice(&dirty_body).unwrap();
+    let rows = dirty_rows.as_array().unwrap();
+    let alpha = rows.iter().find(|r| r["path"] == "alpha.txt").unwrap();
+    assert_eq!(alpha["unstagedStatus"], "modified");
+    assert_eq!(alpha["unstagedAdditions"], 1);
+    assert_eq!(alpha["unstagedDeletions"], 1);
+    assert_eq!(alpha["unstagedWhitespaceOnly"], true);
+    let renamed = rows.iter().find(|r| r["path"] == "beta_renamed.txt").unwrap();
+    assert_eq!(renamed["stagedStatus"], "renamed");
+    assert_eq!(renamed["originalPath"], "beta.txt");
+    let untracked = rows.iter().find(|r| r["path"] == "untracked.txt").unwrap();
+    assert_eq!(untracked["unstagedStatus"], "untracked");
+    assert_eq!(untracked["unstagedAdditions"], 2);
+    assert_eq!(dirty_timing.calls(), 5, "dirty status with modified file should run 5 git commands, not 7");
+}
+
+#[tokio::test]
+async fn status_falls_back_to_separate_passes_and_unscoped_whitespace_when_combined_truncates() {
+    let _serial = test_git_serial().await;
+    let f = setup_repo("p95-git-status-fallback").await;
+    for i in 0..10 {
+        std::fs::write(f.root.join(format!("f{i:02}.txt")), "hello world\n").unwrap();
+        std::fs::write(f.root.join(format!("s{i:02}.txt")), "staged base\n").unwrap();
+    }
+    raw_git(&f.root, &["add", "."]);
+    raw_git(&f.root, &["commit", "--quiet", "-m", "init"]);
+
+    for i in 0..9 {
+        std::fs::write(f.root.join(format!("f{i:02}.txt")), "hello world\nchanged\n").unwrap();
+    }
+    std::fs::write(f.root.join("f09.txt"), "hello   world\n").unwrap();
+
+    // Warm the worktree inventory cache so GitTiming counts only status_read calls.
+    let _ =
+        status_read::status_with_limits(f.app.clone(), f.id.clone(), "root".into(), true, TWO_MIB, 64).await.unwrap();
+
+    // 1. 10 unstaged files: `--raw` is ~410 B and `--numstat` is ~120 B (~530 B combined).
+    // max_bytes=240 caps combined `--raw --numstat` at 480 B (truncating mid-`--numstat` after a
+    // complete `--raw` section) while equivalent `--name-status` (~100 B) and `--numstat` (~120 B)
+    // both fit within 240 B. Fallback runs only `--numstat` (6 calls total, <= dev's 7).
+    let unstaged_timing = Arc::new(GitTiming::default());
+    let resp = with_timing(
+        unstaged_timing.clone(),
+        status_read::status_with_limits(f.app.clone(), f.id.clone(), "root".into(), true, 240, 64),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        unstaged_timing.calls(),
+        6,
+        "unstaged combined truncation must reuse --raw and run only --numstat (6 calls, never > dev's 7)"
+    );
+    assert!(
+        resp.headers().get(status_read::TRUNCATED_HEADER).is_none(),
+        "when --raw completes within equivalent --name-status max_bytes and fallback --numstat fits, must not report truncation"
+    );
+    let body = axum::body::to_bytes(resp.into_body(), TWO_MIB).await.unwrap();
+    let rows: Value = serde_json::from_slice(&body).unwrap();
+    let rows = rows.as_array().unwrap();
+    assert_eq!(rows.len(), 10);
+    for i in 0..9 {
+        let path = format!("f{i:02}.txt");
+        let row = rows.iter().find(|r| r["path"] == path).unwrap();
+        assert_eq!(row["unstagedStatus"], "modified");
+        assert_eq!(row["unstagedAdditions"], 1, "fallback must preserve line counts for {path}");
+        assert_eq!(row["unstagedWhitespaceOnly"], false, "real edit {path} must not be marked whitespace-only");
+    }
+    let ws_only = rows.iter().find(|r| r["path"] == "f09.txt").unwrap();
+    assert_eq!(ws_only["unstagedAdditions"], 1);
+    assert_eq!(ws_only["unstagedDeletions"], 1);
+    assert_eq!(ws_only["unstagedWhitespaceOnly"], true);
+
+    // 2. When BOTH staged and unstaged combined passes truncate (max_bytes=240), total Git calls
+    // must still stay <= dev's 7 (1 config + 2 staged + 2 unstaged + 1 ls-files + 1 whitespace).
+    for i in 0..10 {
+        std::fs::write(f.root.join(format!("s{i:02}.txt")), "staged base\nnext\n").unwrap();
+    }
+    raw_git(
+        &f.root,
+        &[
+            "add", "s00.txt", "s01.txt", "s02.txt", "s03.txt", "s04.txt", "s05.txt", "s06.txt", "s07.txt", "s08.txt",
+            "s09.txt",
+        ],
+    );
+    let both_timing = Arc::new(GitTiming::default());
+    let resp = with_timing(
+        both_timing.clone(),
+        status_read::status_with_limits(f.app.clone(), f.id.clone(), "root".into(), true, 240, 64),
+    )
+    .await
+    .unwrap();
+    assert_eq!(both_timing.calls(), 7, "both-sides fallback must never exceed dev's 7 Git commands");
+    assert!(resp.headers().get(status_read::TRUNCATED_HEADER).is_none());
+    let body = axum::body::to_bytes(resp.into_body(), TWO_MIB).await.unwrap();
+    let rows: Value = serde_json::from_slice(&body).unwrap();
+    let s09 = rows.as_array().unwrap().iter().find(|r| r["path"] == "s09.txt").unwrap();
+    assert_eq!(s09["stagedStatus"], "modified");
+    assert_eq!(s09["stagedAdditions"], 1);
+
+    // 3. When combined truncates inside `--raw` itself (max_bytes=120 -> 240 B cap < ~410 B raw),
+    // fallback still runs only `--numstat` (never exceeding dev's 7 calls) and reports truncation.
+    let raw_trunc_timing = Arc::new(GitTiming::default());
+    let resp = with_timing(
+        raw_trunc_timing.clone(),
+        status_read::status_with_limits(f.app.clone(), f.id.clone(), "root".into(), true, 120, 64),
+    )
+    .await
+    .unwrap();
+    assert!(raw_trunc_timing.calls() <= 7, "raw-truncation fallback must stay <= dev's 7 Git commands");
+    assert_eq!(resp.headers().get(status_read::TRUNCATED_HEADER).and_then(|v| v.to_str().ok()), Some("1"));
+
+    // 4. When `max_entries` truncates unstaged discovery, a file that enters `assemble_status`
+    // via staged changes (f06.txt) and also has a real unstaged edit must still be checked by an
+    // unscoped whitespace pass rather than omitted from a capped candidate list.
+    raw_git(
+        &f.root,
+        &[
+            "reset", "--quiet", "--", "s00.txt", "s01.txt", "s02.txt", "s03.txt", "s04.txt", "s05.txt", "s06.txt",
+            "s07.txt", "s08.txt", "s09.txt",
+        ],
+    );
+    raw_git(
+        &f.root,
+        &[
+            "checkout", "--quiet", "--", "s00.txt", "s01.txt", "s02.txt", "s03.txt", "s04.txt", "s05.txt", "s06.txt",
+            "s07.txt", "s08.txt", "s09.txt",
+        ],
+    );
+    for i in 0..5 {
+        std::fs::remove_file(f.root.join(format!("f{i:02}.txt"))).unwrap();
+    }
+    raw_git(&f.root, &["add", "f06.txt"]);
+    std::fs::write(f.root.join("f06.txt"), "hello world\nchanged\nmore real work\n").unwrap();
+
+    let resp =
+        status_read::status_with_limits(f.app.clone(), f.id.clone(), "root".into(), true, TWO_MIB, 6).await.unwrap();
+    assert_eq!(resp.headers().get(status_read::TRUNCATED_HEADER).and_then(|v| v.to_str().ok()), Some("1"));
+    let body = axum::body::to_bytes(resp.into_body(), TWO_MIB).await.unwrap();
+    let rows: Value = serde_json::from_slice(&body).unwrap();
+    let f06 = rows.as_array().unwrap().iter().find(|r| r["path"] == "f06.txt").expect("staged+unstaged f06 in map");
+    assert_eq!(f06["stagedStatus"], "modified");
+    assert_eq!(f06["unstagedStatus"], "modified");
+    assert_eq!(f06["unstagedAdditions"], 1);
+    assert_eq!(
+        f06["unstagedWhitespaceOnly"], false,
+        "truncated unstaged candidate list must not misclassify a real edit as whitespace-only"
+    );
+}
