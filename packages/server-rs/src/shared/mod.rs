@@ -46,6 +46,30 @@ pub fn test_dir(name: &str) -> std::path::PathBuf {
     dunce::canonicalize(dir).unwrap()
 }
 
+/// Wait for the child to exit before its caller removes a private test directory.
+#[cfg(test)]
+pub async fn test_child_output(command: &mut tokio::process::Command) -> std::io::Result<std::process::Output> {
+    use std::{process::Stdio, time::Duration};
+
+    let mut child = command.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
+    let stdout = child.stdout.take().unwrap();
+    let stderr = child.stderr.take().unwrap();
+    let result = tokio::time::timeout(Duration::from_secs(30), async {
+        tokio::try_join!(child.wait(), read_capped(stdout, 1024 * 1024), read_capped(stderr, 1024 * 1024))
+    })
+    .await;
+    match result {
+        Ok(Ok((status, stdout, stderr))) => Ok(std::process::Output { status, stdout, stderr }),
+        result => {
+            child.kill().await?;
+            Err(match result {
+                Ok(Err(error)) => error,
+                _ => std::io::Error::new(std::io::ErrorKind::TimedOut, "Timed out waiting for fixture child"),
+            })
+        }
+    }
+}
+
 /// A child process stream, refused past `max` bytes.
 pub async fn read_capped(mut stream: impl AsyncRead + Unpin, max: usize) -> std::io::Result<Vec<u8>> {
     let mut out = Vec::new();
