@@ -251,7 +251,9 @@ creating a Mission.
 
 For configuration and preference fields, `mission.settings` with
 `action: "read"` returns `present`, `valid` and the raw-field `expectation`
-even when the stored field is invalid. Use that expectation for writes,
+even when the stored field is invalid. Configuration reads include a
+`configurations` list of IDs, names and templates (empty if invalid); valid
+preference reads include the decoded `value`. Use the expectation for writes,
 including resets and repairs. It is the SHA-256 of the UTF-16LE JSON envelope
 containing field presence and the raw value. A write rechecks that field against the
 authoritative write base and preserves siblings. A stale expectation or an
@@ -673,8 +675,9 @@ An independent actor's saved report and its notification have separate
 acknowledgements. An admitted independent actor can save its report during
 Pause. A saved report succeeds even when notification delivery is deferred
 or fails. Read `notificationStatus` on the report in the full Mission map.
-The compact task returned by `mission.report` summarizes the report as
-`reportOutcome`.
+The compact task returned by `mission.report` takes `reportOutcome` from
+the task's current report, when present. An accepted late report goes into
+`lateReports` and leaves the current report unchanged.
 [`notification-outbox.ts`](../packages/opencode-plugins/src/missions/notification-outbox.ts)
 retries only the notification with its original native input ID. Retry selection
 and the pre-send check require a running Mission with no pending lifecycle
@@ -879,10 +882,10 @@ briefing with the exact request ID. The controller checks view and connection
 before submitting its one prompt. Rune keeps admitted or uncertain requests
 in memory by stable Mission identity (server, project, canonical path, Mission
 and coordinator) and drains dispatched sends after navigation. That admission
-state is process-local, and Rune never resends automatically. It recognizes an
-exact answer through the retained briefing responses even when a later briefing
-is current. An explicit follow-up has its own confirmation. Use Open
-conversation and the ordinary composer for other steering.
+state is process-local. Rune recognizes an exact answer through the retained
+briefing responses even when a later briefing is current. A follow-up is a
+separate, explicitly confirmed request with a fresh ID. Use Open conversation
+and the ordinary composer for other steering.
 The [fixed prompt](../crates/codenomad-client/src/missions/briefing.rs) asks for
 an assessment of existing evidence across all requested workstreams. It directs
 the coordinator to avoid new tests, launching or replaying tasks, and changes

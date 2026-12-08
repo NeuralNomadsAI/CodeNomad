@@ -108,10 +108,10 @@ verification requires a durable, completed native question tool part whose
 answer metadata matches the marked answer. The gate rechecks the question,
 answer provenance and decision binding at final report.
 
-The bounded scan of the coordinator's own conversation selects marks mentioning
-the task's tag in a field description or title. Tags quoted only in options or
-answers stay outside that budget. Unreadable records mentioning the tag count
-conservatively. For worker answers, discovery first limits the expected parent's
+For valid JSON, the bounded coordinator scan selects marks only when the
+task's tag appears in a `form.fields[]` description or title, even if the mark
+cannot be decoded. For invalid JSON, it searches the raw text for the tag.
+For worker answers, discovery first limits the expected parent's
 direct project children to 64, so unrelated children can exhaust that budget.
 It reads marks regardless of tag only for children created by a fresh subagent
 call carrying the canonical assignment. A decoded non-question Form is skipped
@@ -119,8 +119,10 @@ before mark-state checks; its only effect on completeness is the scan budget
 it uses if selected.
 Exceeded bounds, pending or invalid marks that could belong to questions, and
 candidates that fail verification make discovery incomplete.
-`mission.inspect({ taskKey })` lists discovered and verified candidates. An
-answer verified through an existing binding can qualify as an explicit artifact
+When discovery returns evidence, `mission.inspect({ taskKey })` exposes
+`humanAnswers.complete` and `humanAnswers.candidates`. Each verified candidate
+has `askedBy: "coordinator" | "decision-task"`. An answer verified through an
+existing binding can qualify as an explicit artifact
 even when it is absent from inspection. Omit the artifact only for complete
 discovery with exactly one candidate. When supplying an artifact for a listed
 candidate, pass it unchanged.
