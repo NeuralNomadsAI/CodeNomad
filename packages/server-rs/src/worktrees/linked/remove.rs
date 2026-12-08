@@ -264,7 +264,7 @@ pub(super) async fn remove_owned(
     let removal = async {
         for members in &families {
             principal.live()?;
-            let _ = move_members(&app, &w, &cat, Some(target), None, members, root, &principal).await?;
+            let _ = move_members(&app, &w, &cat, Some(target), members, root, false, &principal, &mut None).await?;
             moved.extend(members.iter());
         }
         let final_deadline = tokio::time::Instant::now() + Duration::from_secs(60);

@@ -653,8 +653,8 @@ pub(crate) async fn owns_proof(app: &App, w: &Workspace, directory: &str) -> Res
     if !path.starts_with(&app.scope) {
         return Ok(None);
     }
-    Ok(lookup_owned_tree_proof(app, w, directory).await?.map(|(tree, root_tree, stamp, project, authority)| {
-        OwnedProof::Linked {
+    Ok(Box::pin(lookup_owned_tree_proof(app, w, directory)).await?.map(
+        |(tree, root_tree, stamp, project, authority)| OwnedProof::Linked {
             directory: directory.to_owned(),
             root: w.path.clone(),
             tree,
@@ -662,8 +662,8 @@ pub(crate) async fn owns_proof(app: &App, w: &Workspace, directory: &str) -> Res
             stamp,
             project,
             authority,
-        }
-    }))
+        },
+    ))
 }
 
 pub(crate) async fn owns_checked(app: &App, w: &Workspace, directory: &str) -> Result<bool, ()> {
