@@ -630,3 +630,68 @@ async fn active_sessions_keep_verified_rows_when_other_placements_change() {
     assert_eq!(body["incomplete"], json!(true));
     task.abort();
 }
+
+#[tokio::test]
+async fn active_sessions_recheck_batched_placements_and_point_read_unlisted_ids() {
+    use axum::{Json, Router, body::Body, extract::Request, response::IntoResponse, routing::any};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let h = Harness::new("active-batched-placement", false, false).await;
+    let root = h.fixture.root.clone();
+    let project = "project_root_probe";
+    h.app.inner.lock().unwrap().workspaces[0].location["project"] = json!({"id":project});
+    let pages = Arc::new(AtomicUsize::new(0));
+    let point_reads = Arc::new(AtomicUsize::new(0));
+    let router = Router::new().fallback(any({
+        let pages = pages.clone();
+        let point_reads = point_reads.clone();
+        move |req: Request<Body>| {
+            let root = root.clone();
+            let pages = pages.clone();
+            let point_reads = point_reads.clone();
+            async move {
+                match req.uri().path() {
+                    "/api/session/active" => {
+                        let data: serde_json::Map<String, Value> =
+                            (0..20).map(|id| (format!("ses_{id:02}"), json!({"type": "running"}))).collect();
+                        Json(json!({"data":data})).into_response()
+                    }
+                    "/api/session" => {
+                        let reverse = pages.fetch_add(1, Ordering::SeqCst) >= 2;
+                        let rows: Vec<_> = (0..19)
+                            .map(|id| {
+                                let dir = if reverse && id == 0 { root.join("different") } else { root.clone() };
+                                json!({"id":format!("ses_{id:02}"),"projectID":project,"location":{"directory":dir}})
+                            })
+                            .collect();
+                        Json(json!({"data":rows,"cursor":{"next":null}})).into_response()
+                    }
+                    "/api/session/ses_19" => {
+                        point_reads.fetch_add(1, Ordering::SeqCst);
+                        Json(json!({"data":{"id":"ses_19","location":{"directory":root}}})).into_response()
+                    }
+                    _ => Status::NOT_IMPLEMENTED.into_response(),
+                }
+            }
+        }
+    }));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    h.app.native.replace_test_endpoint(listener.local_addr().unwrap());
+    let task = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+
+    let mut req = Request::builder()
+        .uri(format!("{}/api/session/active?paginated=1", h.ws.proxy_path))
+        .body(Body::empty())
+        .unwrap();
+    req.extensions_mut().insert(Principal(CancellationToken::new()));
+    let res = crate::opencode::proxy::relay(State(h.app.clone()), req).await.unwrap();
+    let body: Value =
+        serde_json::from_slice(&axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap()).unwrap();
+    let rows = body["data"].as_object().unwrap();
+    assert_eq!(rows.len(), 19);
+    assert!(!rows.contains_key("ses_00") && rows.contains_key("ses_19"));
+    assert_eq!(body["incomplete"], json!(true));
+    assert_eq!(pages.load(Ordering::SeqCst), 3);
+    assert_eq!(point_reads.load(Ordering::SeqCst), 3);
+    task.abort();
+}

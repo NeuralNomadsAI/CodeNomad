@@ -218,15 +218,74 @@ async fn session_location_at(app: &App, endpoint: &Arc<Endpoint>, sid: &str) -> 
     crate::automation::diagnostics::suppress(crate::opencode::session_location_at(app, endpoint, sid)).await
 }
 
+/// One fresh native page can supply placements for many active sessions. A missing row
+/// supplies no evidence; only the exact lookup can settle an ID outside this bounded page.
+async fn recent_placements(
+    app: &App,
+    endpoint: &Endpoint,
+    workspace: &Workspace,
+    count: usize,
+    deadline: tokio::time::Instant,
+) -> HashMap<String, String> {
+    let read = async {
+        let project = workspace.location["project"]["id"].as_str()?;
+        if count < 16 || project == "global" {
+            return None;
+        }
+        let reply = app
+            .native
+            .client
+            .get(endpoint.url.join("/api/session").ok()?)
+            .basic_auth("opencode", Some(&endpoint.password))
+            .query(&[("project", project), ("limit", "100"), ("order", "desc")])
+            .send()
+            .await
+            .ok()?
+            .error_for_status()
+            .ok()?;
+        let page = read_json(reply, 2 * 1024 * 1024).await.ok()?;
+        let rows = page["data"].as_array().filter(|rows| rows.len() <= 100)?;
+        let mut placements = HashMap::with_capacity(rows.len());
+        let mut seen = HashSet::with_capacity(rows.len());
+        for row in rows {
+            let id = row["id"].as_str()?;
+            if !crate::opencode::valid_id(id) || !seen.insert(id) || row["projectID"].as_str() != Some(project) {
+                return None;
+            }
+            if row["location"].get("workspaceID").is_none()
+                && let Some(directory) = row["location"]["directory"].as_str()
+            {
+                placements.insert(id.to_owned(), directory.to_owned());
+            }
+        }
+        Some(placements)
+    };
+    let budget = deadline.min(tokio::time::Instant::now() + Duration::from_secs(3));
+    tokio::time::timeout_at(budget, read).await.ok().flatten().unwrap_or_default()
+}
+
 async fn confirm_placement_batch(
     app: &App,
     endpoint: &Arc<Endpoint>,
+    workspace: &Workspace,
+    active_paginated: bool,
     deadline: tokio::time::Instant,
     targets: Vec<(String, String)>,
 ) -> HashSet<String> {
-    let mut checks = stream::iter(targets.into_iter().map(|(sid, expected_dir)| async move {
-        let matches = matches!(session_location_at(app, endpoint, &sid).await, Ok(Some(dir)) if dir == expected_dir);
-        (sid, matches)
+    let placements = if active_paginated {
+        recent_placements(app, endpoint, workspace, targets.len(), deadline).await
+    } else {
+        HashMap::new()
+    };
+    let mut checks = stream::iter(targets.into_iter().map(|(sid, expected_dir)| {
+        let listed = placements.get(&sid).cloned();
+        async move {
+            let matches = match listed {
+                Some(dir) => dir == expected_dir,
+                None => matches!(session_location_at(app, endpoint, &sid).await, Ok(Some(dir)) if dir == expected_dir),
+            };
+            (sid, matches)
+        }
     }))
     .buffer_unordered(8);
     let mut confirmed = HashSet::new();
@@ -480,13 +539,29 @@ pub(super) async fn handle_active_sessions(
     let mut cursor_sid: Option<String> = None;
     let mut last_checked: Option<String> = None;
     {
+        let placements = if active_paginated {
+            tokio::select! {
+                biased;
+                _ = principal.0.cancelled() => return Err(crate::auth::unauthorized()),
+                _ = app.native.wait_retired(&endpoint) => return Err(upstream_error()),
+                _ = ws_closed() => return Err(not_found()),
+                listed = recent_placements(&app, &endpoint, &workspace, total_ids, filter_deadline) => listed,
+            }
+        } else {
+            HashMap::new()
+        };
         let mut checks = stream::iter(ids.into_iter().map(|sid| {
             let app = &app;
             let workspace = &workspace;
             let endpoint = &endpoint;
             let directory_proofs = &directory_proofs;
+            let listed = placements.get(&sid).cloned();
             async move {
-                let outcome = match session_location_at(app, endpoint, &sid).await {
+                let location = match listed {
+                    Some(dir) => Ok(Some(dir)),
+                    None => session_location_at(app, endpoint, &sid).await,
+                };
+                let outcome = match location {
                     Ok(Some(dir)) => match directory_proofs.lookup(app, workspace, &dir).await {
                         Ok(Some(proof)) => ActiveOutcome::Owned(proof),
                         Ok(None) => ActiveOutcome::Foreign,
@@ -667,7 +742,9 @@ pub(super) async fn handle_active_sessions(
 
     // 3. Establish whether any failed record lookup belonged to this workspace before marking
     //    the read incomplete (so a broken foreign session never causes 502s for healthy workspaces).
-    if !failed_lookup_ids.is_empty() && !had_unresolved {
+    if active_paginated {
+        had_unresolved |= !failed_lookup_ids.is_empty();
+    } else if !failed_lookup_ids.is_empty() && !had_unresolved {
         let lookup_result = tokio::select! {
             biased;
             _ = principal.0.cancelled() => return Err(crate::auth::unauthorized()),
@@ -861,13 +938,11 @@ pub(super) async fn handle_active_sessions(
                     }),
                 ) => res.map_err(|_| upstream_error())?.map_err(|_| upstream_error())?,
             };
-            let mut removed_any = false;
             active.retain(|sid, _| {
                 let live = final_sid_idx.get(sid).and_then(|&idx| final_live.get(idx)).copied().unwrap_or(false);
                 if !live {
                     owned_proofs.remove(sid);
                     had_unresolved = true;
-                    removed_any = true;
                 }
                 live
             });
@@ -884,7 +959,7 @@ pub(super) async fn handle_active_sessions(
             if owned_proofs.is_empty() {
                 break;
             }
-            if !removed_any && !guard.was_revoked() {
+            if !guard.was_revoked() {
                 // Confirm placement behind the filesystem guard. Check each positive result
                 // again in reverse order to catch moves whose SSE notification has not arrived.
                 // In-flight brokered mutations and move events also revoke placement evidence.
@@ -904,17 +979,23 @@ pub(super) async fn handle_active_sessions(
                         } else {
                             total_deadline
                         };
-                        let forward =
-                            confirm_placement_batch(&app, &endpoint, forward_deadline, surviving_targets.clone()).await;
+                        let forward = confirm_placement_batch(
+                            &app, &endpoint, &workspace, active_paginated, forward_deadline, surviving_targets.clone(),
+                        ).await;
                         if surviving_targets.len() <= 1 {
                             return forward;
                         }
                         let reverse =
                             surviving_targets.into_iter().rev().filter(|(sid, _)| forward.contains(sid)).collect();
-                        confirm_placement_batch(&app, &endpoint, total_deadline, reverse).await
+                        confirm_placement_batch(&app, &endpoint, &workspace, active_paginated, total_deadline, reverse).await
                     } => confirmed,
                 };
                 if guard.is_tripped() {
+                    if active_paginated && pass == 0 && !guard.fences_tripped() {
+                        // A checkout changed during point verification. Re-arm and
+                        // revalidate every surviving proof before serving any rows.
+                        continue;
+                    }
                     return Err(upstream_error());
                 }
                 for sid in app.session_placement_changed_ids(final_placement_rev, &surviving_sids) {

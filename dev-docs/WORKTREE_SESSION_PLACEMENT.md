@@ -53,8 +53,10 @@ Implementation:
   placement controls, which retain their bounded response reads.
 - The paginated active-session read shares positive checkout proofs within one
   request and confirms each session's native placement behind the publication
-  guard. A changed or unverifiable session is omitted and the page is marked
-  incomplete. Only a complete traversal can reconcile absent activity.
+  guard. A fresh bounded project page supplies placements in bulk, with point
+  reads for IDs outside it. A changed or unverifiable session is omitted and
+  the page is marked incomplete. Only a complete traversal can reconcile
+  absent activity.
 
 - `workspaces/native-worktrees.ts` calls OpenCode `worktree.refresh/list/create/remove`;
   never add a second production `git worktree list/add/remove` implementation. Git

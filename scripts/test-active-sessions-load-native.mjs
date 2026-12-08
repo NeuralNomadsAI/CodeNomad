@@ -93,7 +93,7 @@ await withCodenomadRs({
       }
     })(),
   ]
-  for (const worker of workers) void worker.catch(error => { workerError ??= error })
+  for (const worker of workers) void worker.catch(error => { if (running) workerError ??= error })
 
   const samples = []
   let peakNative = 0
@@ -107,7 +107,6 @@ await withCodenomadRs({
     await until(async () => { await nativeCount(); return peakNative >= 40 || workerError }, "40 running conversations", 25_000, signal)
     for (let i = 0; i < sampleCount; i++) {
       if (workerError) break
-      await nativeCount()
       const start = performance.now()
       let status, body
       try {
