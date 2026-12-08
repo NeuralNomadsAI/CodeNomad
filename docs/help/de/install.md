@@ -1,6 +1,6 @@
 # CodeNomad installieren
 
-Installieren Sie die native Desktop-App (`codenomad-rune` mit gebündeltem `codenomad-rs`-Backend), die native Android-Remote-App oder betreiben Sie den [eigenständigen Server](server.md) (`codenomad-rs`). In jedem Fall verwaltet OpenCode den gemeinsamen nativen Dienst und den Verlauf.
+Installieren Sie die Desktop-App mit `codenomad-rs`, nutzen Sie einen [mobilen Client](mobile.md) mit laufendem Host oder starten Sie den [eigenständigen Server](server.md). OpenCode verwaltet Dienst und Verlauf.
 
 ## Desktop-Downloads {#desktop-downloads}
 
@@ -13,10 +13,10 @@ Installieren Sie die native Desktop-App (`codenomad-rune` mit gebündeltem `code
 | Windows | Installationsprogramm (`CodeNomad-Rune-windows-x64-<version>-setup.exe`) | x64 | Windows 10 oder neuer; eingebettete Vorschauen verwenden WebView2. |
 | macOS | Archiv (`CodeNomad-Rune-macos-<arch>-<version>.app.tar.gz`) | Apple Silicon (`arm64`), Intel (`x64`) | Entpackt `CodeNomad Rune.app`; eingebettete Vorschauen verwenden WKWebView (profilbezogene Speicher ab macOS 14+). |
 | Linux | AppImage (`CodeNomad-Rune-linux-<arch>-<version>.AppImage`) | x64, arm64 | Gebaut auf Ubuntu 22.04 (`x64`, glibc 2.35+) und Ubuntu 24.04 (`arm64`, glibc 2.39+); erfordert Vulkan-/OpenGL-Treiber sowie WebKitGTK 4.1 für eingebettete Vorschauen. |
-| Android | Signierte APK (`CodeNomad-Rune-android-arm64-<version>.apk`) | arm64 | Android 8.0 (API 26) oder neuer; Remote-Client zur Verbindung mit einem laufenden CodeNomad-Host (siehe [Mobil und PWA](mobile.md)). |
-| iPhone, iPad | Unsignierte App (`CodeNomad-Rune-ios-<version>-unsigned.ipa`) | arm64 | iOS 16 oder neuer; Installation mit einem Sideloading-Werkzeug, das sie mit Ihrem Apple-Konto signiert; Remote-Client (siehe [Mobil und PWA](mobile.md#ios-app)). |
+| Android | Signierte APK (`CodeNomad-Rune-android-arm64-<version>.apk`) | arm64 | Android 8.0 (API 26) oder neuer; Remote-Client zur Verbindung mit einem laufenden CodeNomad-Host (siehe [Mobiler Zugriff](mobile.md#android-app)). |
+| iPhone, iPad | Unsignierte App (`CodeNomad-Rune-ios-<version>-unsigned.ipa`) | arm64 | iOS 16 oder neuer; Installation mit einem Sideloading-Werkzeug, das sie mit Ihrem Apple-Konto signiert; Remote-Client (siehe [Mobiler Zugriff](mobile.md#ios-app)). |
 
-Desktop-Releases bündeln die native Desktop-App, das native `codenomad-rs`-Backend und das WebAssembly-Browser-Bundle; für deren Betrieb ist keine Installation von Node.js oder npm erforderlich. Git wird nicht mitgeliefert. Native Browser-Automatisierung durch Agenten wird auf dem Desktop unter Windows, macOS und Linux unterstützt; macOS und Linux verwenden WebKit-Vorschauen mit enginespezifischen Grenzen bei Pixeldichte und Eingabe; siehe [Browser-Vorschauen](browser-sidecars.md#signins-automation).
+Desktop-Releases bündeln die native Desktop-App, das native `codenomad-rs`-Backend und das WebAssembly-Browser-Bundle; für deren Betrieb ist keine Installation von Node.js oder npm erforderlich. Git wird nicht mitgeliefert. Native Browser-Automatisierung durch Agenten wird auf dem Desktop unter Windows, macOS und Linux unterstützt; macOS und Linux verwenden WebKit-Vorschauen mit enginespezifischen Grenzen bei Pixeldichte und Eingabe. Unter Linux brauchen eingebettete Vorschauen ein X11-Fenster; native Wayland-Fenster werden nicht unterstützt. Siehe [Browser-Vorschauen](browser-sidecars.md#signins-automation).
 
 Wird ein überprüfter Download beim Start blockiert, lesen Sie die [plattformbezogene Fehlerbehebung](troubleshooting.md#desktop-launch). Führen Sie niemals ein nicht vertrauenswürdiges Archiv aus, nur um eine Warnung zu umgehen.
 
@@ -56,12 +56,12 @@ Ohne Git können Sie weiterhin einen physischen Ordner öffnen und verzeichnisge
 
 1. Wählen Sie bei der Einrichtung eine kompatible vorhandene Programmdatei oder nutzen Sie die angebotene OpenCode-Installation.
 2. Prüfen Sie vor dem Öffnen eines Projekts den Laufzeitstatus.
-3. Öffnen Sie später **Einstellungen → OpenCode**, um Programmdatei, Installation und gemeinsamen Dienst getrennt zu verwalten.
+3. Öffnen Sie **Einstellungen → OpenCode**, um Programmdatei, Installation und gemeinsamen Dienst getrennt zu verwalten.
 
 CodeNomad bevorzugt kompatible Programmdateien im `PATH` und unterstützt eine ausdrücklich ausgewählte Programmdatei. Startet `PATH` ein älteres OpenCode, bietet die Einrichtung an, ein mit npm installiertes OpenCode 1.x nach Bestätigung zu ersetzen oder OpenCode 2 für CodeNomad neben einer auf anderem Weg erstellten Installation zu installieren, die sie nie verändert; siehe [OpenCode-Einrichtung](opencode.md#select-cli). Das Installieren/Aktualisieren einer CLI startet einen bereits laufenden gemeinsamen Dienst nicht stillschweigend neu. Die [OpenCode-Einrichtung](opencode.md) erläutert Neustart-/Neuladefolgen, WSL und die Sitzungsumgebung.
 
 ## Stattdessen einen Browser verwenden {#browser-install}
 
-Installieren Sie Git und OpenCode auf dem Server-Host, stellen Sie die Server-Programmdatei `codenomad-rs` und ihr `public/`-WebAssembly-UI-Bundle bereit und folgen Sie den [Server-Startanleitungen](server.md). Verbinden Sie sich über die ausgegebene Adresse mit konfigurierter Authentifizierung und einem vertrauenswürdigen Zertifikat. Ein Browser/eine PWA oder die Android-App benötigt ein laufendes Backend; dies ist keine Offline-Kopie Ihrer Projekte.
+Installieren Sie Git und OpenCode auf dem Host und folgen Sie der [Serveranleitung](server.md) für `codenomad-rs` und sein WebAssembly-Paket in `public/`. Verwenden Sie am Host die angezeigte Loopback-HTTP-URL und auf anderen Geräten einen Tunnel- oder direkten HTTPS-Kopplungslink. Lassen Sie den Server während der Nutzung laufen.
 
 Ports, Bindungen und TLS beschreibt der [Direktzugriff](remote-access.md). Zum Koppeln eines Geräts ohne eingehende Ports verwenden Sie die [Fernsteuerung](remote-control.md). Entwicklungs- und Paketierungsbefehle finden Sie unter [Quellcode-Builds](support.md#build-from-source).

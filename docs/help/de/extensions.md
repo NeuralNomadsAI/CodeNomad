@@ -19,40 +19,37 @@ Prüfung lädt/validiert das gewählte Paket erneut; dabei wird kein Autorencode
 
 Installation benötigt keinen OpenCode-Neustart und gewährt niemals automatisch Aktivierung.
 
-## Rune-Pakete und HTML-Migration {#rune}
+## Rune-Pakete {#rune}
 
-Panel-Erweiterungen laufen nativ als JavaScript/TypeScript-Pakete (`manifest.json` und `init.js`/`init.ts`/`init.jsx`/`init.tsx` sowie optionale Module) in den Desktop- und Mobil-Apps. Lokale ZIP-Dateien funktionieren auch ohne Online-Katalog: Wählen Sie **Aus ZIP installieren…**, prüfen Sie die Berechtigungen, bestätigen Sie Ihr Vertrauen und wählen Sie **Deaktiviert installieren**. Sie können eine Rune-Erweiterung im Browser installieren und in der Desktop- oder Mobil-App aktivieren.
-
-Enthält dieses Serverprofil eine HTML-Erweiterung (`panel.html`) mit einem Rune-Gegenstück im Katalog, wählen Sie **Rune-Version installieren…**, um es zu prüfen. Ohne Gegenstück erscheint **Keine Rune-Version**. Bestehende HTML-Erweiterungen, gespeicherte Einstellungen und Notizen bleiben unverändert.
+Installieren Sie unter **Rechtes Panel anpassen** ein Rune-Paket aus dem Online-Katalog oder einer vertrauenswürdigen ZIP-Datei, im Browser oder in einer nativen App. Erweiterungs-Tabs, darunter **Design**, laufen nur in nativen Apps.
 
 ## Aktivieren und Geltungsbereich verstehen {#activate-scope}
 
-1. Kehren Sie zur Add-on-Zeile über dem Abschnitt **Erweiterungen** in **Rechtes Panel anpassen** zurück. Installierte deaktivierte Add-ons bleiben in dieser Liste.
+1. Suchen Sie in der nativen App die Add-on-Zeile über **Erweiterungen** in **Rechtes Panel anpassen**. Installierte deaktivierte Erweiterungen bleiben dort.
 2. Aktivieren Sie das Kontrollkästchen zur Aktivierung. Deaktivieren Sie dasselbe Kontrollkästchen zum Abschalten.
 
 Aktivierung gilt konfigurationsweit über Projekte hinweg, nicht pro Ordner. Bei Remote-Verbindung betrifft sie den Erweiterungsspeicher des Servers, nicht nur Ihr Anzeigegerät.
 
-Erweiterungsdaten liegen neben der ausgewählten CodeNomad-Konfiguration (`panel-scripts.json` sowie `panel-extensions/` für migrierte Daten). Separate Desktop-Datenprofile isolieren Erweiterungen **nicht**, wenn diese Profile dasselbe Konfigurationsverzeichnis verwenden. Die Unterscheidung erläutert [Desktop-Fenster und Daten](desktop.md).
+Erweiterungspakete und deren Aktivierung stehen in `panel-scripts.json` im Datenverzeichnis des verbundenen Backends. Clients mit demselben Verzeichnis teilen die Erweiterungsaktivierung. Siehe [Desktop-Fenster und Daten](desktop.md#data-profiles).
 
-**Zurücksetzen** in der Anpassung stellt nur integriertes Layout wieder her und aktiviert, deaktiviert oder deinstalliert keine Erweiterungen.
+**Zurücksetzen** stellt im Anpassungsmenü das integrierte Layout wieder her und lässt Installation und Aktivierung der Erweiterungen unverändert.
 
 ## Ersetzen oder entfernen {#replace-remove}
 
 1. Verwenden Sie **Version ändern…** oder prüfen Sie eine andere ZIP mit derselben ID zum Ersetzen eines installierten Pakets.
-2. Prüfen Sie neuen Digest und Berechtigungen, bestätigen Sie Vertrauen und installieren Sie deaktiviert.
+2. Prüfen Sie den neuen Digest und die Berechtigungen, bestätigen Sie Ihr Vertrauen und installieren Sie das geänderte Paket.
 3. Reaktivieren Sie über das normale Kontrollkästchen erst nach Ihrer Entscheidung, dem Ersatz zu vertrauen.
 4. Verwenden Sie zum Deinstallieren **Entfernen…** und **Entfernen bestätigen** nach Zielprüfung.
 
-Jeder Ersatz widerruft die Aktivierung in allen Projekten, selbst bei unveränderter Berechtigungsliste, und löscht die gespeicherten eigenen Einstellungen des Panels. Es gibt keine stillen Erweiterungsupdates, mit einer Ausnahme: Ein Panel, das eine aktive OpenCode-Integration mitliefert, folgt deren Updates, wenn die neue Version neuer ist, von derselben Integration, demselben Autor und demselben Repository stammt und keine neue Berechtigung verlangt; anders als bei einem manuellen Ersatz behält es seine Aktivierung (an oder aus). Entfernen löscht Paket, Aktivierungseinstellungen und gespeicherte Panel-Einstellungen, keine OpenCode-Sitzungen oder Projektdateien. Deaktivieren Sie unerwünschten Code zur Wiederherstellung zuerst; installieren Sie nur ein überprüftes vertrauenswürdiges Paket erneut.
+Der manuelle Ersatz durch ein Paket mit anderen Bytes deaktiviert es in allen Projekten und behält seine Panel-Einstellungen. Eine Neuinstallation identischer Bytes lässt den Eintrag samt Aktivierung unverändert. Ein Panel einer aktiven OpenCode-Integration folgt ihren Updates, wenn die Version neuer ist, von derselben Integration, demselben Autor und Repository stammt und keine neuen Berechtigungen verlangt; Aktivierung und Einstellungen bleiben erhalten. Beim Entfernen werden Paket, Aktivierung und Einstellungen gelöscht. Deaktivieren Sie unerwünschten Code zuerst und installieren Sie nur ein geprüftes, vertrauenswürdiges Paket erneut.
 
 ## Kontext, Asset-Zustimmung und Sandbox-Grenzen {#permissions-sandbox}
 
+Rune-Pakete verwenden `apiVersion: 1` und deklarieren `session.context`. Die Prüfung listet jede zusätzlich angeforderte Berechtigung. Die Aktivierung erteilt die deklarierten Berechtigungen zusammen; beim manuellen Ersetzen ist eine neue Prüfung nötig. **Design** nutzt API 1 mit weiteren Berechtigungen für Bilder, Eingabefeld, Agent und Panel-Einstellungen.
+
 | Vertrag | Was Aktivierung erlaubt |
 | --- | --- |
-| API 1 / `session.context` | Aktuelle Sitzungskennung (oder keine), Oberflächensprache und Darstellung. Kein Verlaufstext oder Dateisystemzugriff. |
-| API 2 / `session.assets.read` plus Kontext | Ausdrücklich geprüfte Berechtigung, begrenzte Bild-/Anhangsmetadaten aktueller Sitzungs-Werkzeugergebnisse aufzulisten und unterstützte eingebettete Bytes zu lesen. Kein allgemeiner Verlaufs-, Datei- oder URL-Zugriff. |
-| API 3 / `repository.workItems.read` plus Kontext | Ausdrücklich geprüfte Berechtigung, begrenzte Seiten der Issues und Pull Requests des Projekt-Repositorys auf GitHub, GitLab oder Gitea/Forgejo aufzulisten und eines davon im Browser zu öffnen. Kein Zugriff auf Dateien, Anmeldedaten oder das Netzwerk allgemein. |
-| API 4 / Kontext plus eine oder mehrere der folgenden Berechtigungen | Die Prüfung listet einen Satz je deklarierter Berechtigung; die Aktivierung gewährt alle zusammen, und ein Ersatz widerruft sie alle. |
+| `session.context` | Aktuelle Sitzungskennung (falls vorhanden), Oberflächensprache und Darstellung. |
 | `session.images.read` | Die vom read-Werkzeug zurückgegebenen Bilder in der angezeigten Unterhaltung lesen, mit Generierungsstatus und Herkunft, sofern sie überprüfbar sind. |
 | `session.images.prompts` (benötigt `session.images.read`) | Prompt und Modell jedes Bildes lesen, das in der Design-Unterhaltung des Projekts generiert wurde. |
 | `composer.prefill` | Text zum Eingabefeld der angezeigten Unterhaltung hinzufügen. Sendet nie eine Nachricht. |
@@ -69,7 +66,9 @@ Aktive Rune-Panel-Erweiterungen lassen sich mit **In schwebendes Fenster abdocke
 
 Asset-Zugriff folgt dem aktuell eingebundenen Host/der Sitzung, nicht einer vom Autor ausgewählten Sitzung. Sitzungswechsel, Trennung oder Zustimmungswiderruf macht alten Zugriff ungültig.
 
-Eine Erweiterung mit `session.images.prompts` kann die Prompts lesen, die Sie oder der Agent für Bilder in einer Design-Unterhaltung geschrieben haben, und könnte sie trotz Sandbox weitergeben; gewähren Sie sie daher nur Autoren, denen Sie diese anvertrauen. Von `composer.prefill` hinzugefügter Text bleibt im Eingabefeld, bis Sie ihn bearbeiten oder **Nachricht senden** wählen; er beginnt nie mit einem Befehl, endet nie mit einer offenen `@`-Erwähnung und nennt Bildpfade als reinen Text. Rückgängigmachen mit Ctrl+Z (Cmd+Z unter macOS) im Eingabefeld entfernt ihn nicht. Gespeicherte Panel-Einstellungen gehören zu diesem CodeNomad-Profil, höchstens 4 KiB pro Erweiterung; beim Deaktivieren einer Erweiterung bleiben sie erhalten. Mit `panel.notes` gespeicherte Notizen gehören ebenfalls zu diesem Profil und werden pro Projekt abgelegt: Die Worktrees eines Repositorys teilen sie, ebenso seine Klone, deren Remote auf dasselbe gehostete Repository zeigt. Deaktivieren oder Ersetzen der Erweiterung behält sie, Entfernen löscht sie. Wie das Agentengedächtnis brauchen Notizen Git, um ihr Projekt zu bestimmen.
+Eine Erweiterung mit `session.images.prompts` kann die Prompts lesen, die Sie oder der Agent für Bilder in einer Design-Unterhaltung geschrieben haben, und könnte sie trotz Sandbox weitergeben; gewähren Sie sie daher nur Autoren, denen Sie diese anvertrauen. Von `composer.prefill` hinzugefügter Text bleibt im Eingabefeld, bis Sie ihn bearbeiten oder **Nachricht senden** wählen; er beginnt nie mit einem Befehl, endet nie mit einer offenen `@`-Erwähnung und nennt Bildpfade als reinen Text. Vorausgefüllter Text bleibt bei Ctrl+Z (Cmd+Z unter macOS) im Eingabefeld.
+
+Panel-Einstellungen (bis zu 4 KiB je Erweiterung) und `panel.notes` werden im Datenverzeichnis des verbundenen Backends gespeichert. Notizen sind nach Projekt abgelegt: Worktrees und Klone mit demselben gehosteten Git-Repository teilen sie. Deaktivieren oder Ersetzen bewahrt Einstellungen und Notizen; Entfernen löscht sie. Notizen verwenden Git zur Projektzuordnung.
 
 Die Einträge stammen vom Remote `upstream` des Projektordners, sonst von `origin`. CodeNomad liest sie mit der bereits angemeldeten GitHub-, GitLab- oder Gitea-CLI (`gh`, `glab`, `tea`) oder bei öffentlichen Repositorys anonym und speichert kein Token; die Erweiterung sieht nur den Repository-Namen und die Einträge. Anonym gelesen werden github.com, gitlab.com, codeberg.org und gitea.com; eine selbst gehostete Forge nur über ihre dort angemeldete CLI. Beim Öffnen eines Eintrags öffnet CodeNomad dessen Seite auf derselben Forge im Browser, höchstens einmal pro Sekunde; andere Adressen kann die Erweiterung nicht öffnen.
 
@@ -84,7 +83,7 @@ Die Sandbox ist keine Prozess-/CPU-Isolation und kein Versprechen harmlosen gene
 Die Erweiterung **Design** ist ein Leuchttisch für die Bilder, die Sie mit dem Design-Agenten von CodeNomad in der **Design-Unterhaltung** eines Projekts erstellen. Sie zeigt die Bilder, bereitet Anfragen im Nachrichtenfeld vor und überlässt jede Generierung den Nachrichten, die Sie senden.
 
 1. Verbinden Sie einen Anbieter, der ein Bildmodell bietet. Die Bildgenerierung ist eingeschaltet, sofern sie nicht unter **Einstellungen → Anbieter → Bilder** abgeschaltet wurde ([Bildgenerierung und -speicherung](providers.md#images)).
-2. Installieren Sie unter **Rechtes Panel anpassen → Erweiterungen** **Design** aus dem Katalog ([Prüfen und deaktiviert installieren](#install)), nachdem Sie seine Berechtigungen geprüft haben ([Kontext, Asset-Zustimmung und Sandbox-Grenzen](#permissions-sandbox)), und aktivieren Sie dann sein Kontrollkästchen ([Aktivieren und Geltungsbereich verstehen](#activate-scope)).
+2. Öffnen Sie in der nativen App **Rechtes Panel anpassen → Erweiterungen**. Prüfen und [installieren Sie **Design**](#install), dann [aktivieren Sie sein Kontrollkästchen](#activate-scope).
 3. Öffnen Sie das Panel **Design** und wählen Sie **Design-Unterhaltung öffnen**.
 
 Solange die Erweiterung aktiviert ist, fügt CodeNomad OpenCode seinen Design-Agenten und seine Bild-Skills hinzu. Ihr eigener `design`-Agent und Ihre eigenen `design-*`-Skills haben immer Vorrang; wenn Sie einen eigenen `design`-Agenten bereitstellen, zeigt das Panel **Ihr eigener Design-Agent wird verwendet.**

@@ -4,7 +4,7 @@
 
 ### macOS karantinası {#macos-quarantine}
 
-CodeNomad'ın macOS sürümleri Apple tarafından noter onayından (notarization) geçirilmez; bu nedenle macOS, resmi depodan doğruladığınız bir kopya bile olsa indirilen kopyanın ilk açılışını engelleyebilir: **"CodeNomad" Not Opened** iletisini (Apple kötü amaçlı yazılım içermediğini doğrulayamadı) gösterebilir veya uygulamanın zarar gördüğünü bildirebilir.
+macOS, örneğin Apple noter onayı olmadığında, karantinadaki bir sürümün ilk çalıştırmasını engelleyebilir. Çalıştırmaya izin vermeden önce arşivi resmî sürümle doğrulayın.
 
 1. İndirmenin kaynağını ve yüklü uygulama yolunu kontrol edin.
 2. Uygulama `/Applications/CodeNomad Rune.app` konumuna yüklendiyse karantina özelliğini kaldırın:
@@ -25,13 +25,13 @@ FUSE kullanılamadığı için AppImage bağlanamıyorsa çıkarma ve çalışt�
 ./CodeNomad-Rune-linux-x64-<version>.AppImage --appimage-extract-and-run
 ```
 
-Masaüstü uygulaması (`codenomad-rune`), arayüzünü GPU üzerinde `wgpu` (Vulkan/OpenGL) ile işler. Çalışan Vulkan sürücüleri olmayan bir Linux ana bilgisayarında pencere açılmıyor veya boş görünüyorsa Vulkan/Mesa sürücülerini (`libvulkan1`, `mesa-vulkan-drivers`) yükleyin ya da terminalden başlatırken yedek bir arka ucu zorlayın:
+Linux penceresi açılmıyor veya boş kalıyorsa grafik sürücülerini kontrol edin. Debian ya da Ubuntu’da uygun Vulkan yükleyicisini ve Mesa sürücülerini (`libvulkan1`, `mesa-vulkan-drivers`) kurun. GPU başlangıcını teşhis etmek için Rune’u CPU önceliğiyle başlatın:
 
 ```sh
-WGPU_BACKEND=gl ./CodeNomad-Rune-linux-x64-<version>.AppImage
+RUNE_CPU_FIRST=only ./CodeNomad-Rune-linux-x64-<version>.AppImage
 ```
 
-Donanım GPU hızlandırması olmayan başsız veya sanallaştırılmış sistemlerde OpenGL'yi Mesa yazılım işleme ile birlikte kullanabilirsiniz (`LIBGL_ALWAYS_SOFTWARE=1 WGPU_BACKEND=gl`). Yerel `codenomad-rs` arka ucu `codenomad-rune` ile birlikte başlamıyorsa, başlangıç hatalarını okumak ve ikili dosyanın sisteminizin mimarisiyle ve glibc sürümüyle eşleştiğini doğrulamak için AppImage'ı terminalden çalıştırın.
+Uygun opak pencereler, bir kare GPU’ya özgü özellik gerektirene kadar CPU’da çizilir. Saydam pencereler GPU kullanabilir. Yerel `codenomad-rs` başlamıyorsa AppImage’ı terminalden çalıştırın, hataları okuyun ve mimari ile glibc sürümünü kontrol edin.
 
 ## Git ve çalışma alanı kullanılabilirliği {#git-and-workspaces}
 
@@ -45,13 +45,13 @@ Sahip olunan bir çalışma ağacı veya konuşma yerleşimi doğrulanamıyorsa,
 
 ## OpenCode çalışma zamanı ve WSL {#opencode-runtime}
 
-Başlatma hatası iletişim kutusunda yürütülebilir dosyayı ve sürümü kontrol etmek için **OpenCode Ayarlarını Aç** seçeneğini kullanın; özel ortam değerleri için **Gelişmiş → Ortam Değişkenleri** bölümüne geçin.
+Ortam değişkenlerini değiştirmek için **Gelişmiş → Ortam Değişkenleri** bölümünü kullanın.
 
-1. **Preferences → OpenCode** öğesini açın ve **OpenCode sürümü** kartını (kurulu sürüm ve çalışan hizmet durumu), ardından **OpenCode İkili Dosyası** altındaki seçili yürütülebilir dosyayı kontrol edin.
+1. **Ayarlar → OpenCode** bölümünü açın. **OpenCode sürümü** kartında kurulu sürümü ve hizmetin durumunu, ardından **OpenCode İkili Dosyası** altında seçili yürütülebilir dosyayı kontrol edin.
 2. Gerekli çalışma zamanı yoksa desteklenen kurulum/güncelleme eylemini kullanın. Güncel alt sınır: **2.4.2**; önerilen/doğrulanan sürüm: **2.4.5**.
 3. Kurulu CLI, çalışan hizmetten farklıysa, paylaşılan hizmetin yeniden başlatılıp başlatılmayacağına açıkça karar verin.
 
-**OpenCode hizmetini yeniden başlat**, **Sorun giderme** altında mevcuttur ve onay gerektirir. Bağlı her istemcideki aktif çalışmayı kesintiye uğratır ancak oturum geçmişini korur. Yapılandırmanın yeniden yüklenmesi ayrı bir eylemdir: süreci korur ancak yüklenen Konumları yeniden oluşturur ve bekleyen soruları/izinleri iptal eder. Zararsız bir yenileme de değildir.
+**Sorun giderme** altındaki **OpenCode hizmetini yeniden başlat** onay gerektirir. Yeniden başlatma tüm bağlı istemcilerde etkin işi keser ve oturum geçmişini korur. Yapılandırmayı yeniden yüklemek süreci çalışır tutar, yüklenmiş konumları yeniden oluşturur ve bekleyen sorularla izinleri iptal eder. Her iki işlemi de çalışmanın kesileceği bir zamana planlayın.
 
 WSL yürütülebilir dosyasında amaçlanan dağıtımı ve Windows localhost yönlendirmesini doğrulayın. Hizmet yaşam döngüsü Linux içinde çalışır; CodeNomad yine de Windows'tan loopback uç noktasına erişmelidir. Hizmet kaydını/veritabanını asla düzenlemeyin veya Windows'tan tahmini Linux süreç kimliklerine sinyal göndermeyin.
 
@@ -59,10 +59,10 @@ WSL yürütülebilir dosyasında amaçlanan dağıtımı ve Windows localhost y�
 
 | Belirti | Güvenli kontrol ve kurtarma |
 | --- | --- |
-| **CodeNomad’a yeniden giriş yapın** | Ana bilgisayarın geri döngü bağlantısında: Sayfayı açık tutun, sunucu kullanıcı adını/şifresini girin ve **Giriş yap** öğesini seçin. Taslakları tutmak için kurtarma yeniden bağlanır; başarısız olan eylemi tekrarlamaz. |
+| **CodeNomad’a yeniden giriş yapın** | Döngüsel HTTP’de kimlik bilgilerinizi girip **Giriş yap** seçeneğini kullanın. Eşleştirilmiş bağlantıda [yeniden eşleştirin](remote-control.md#re-pair). Taslakları korumak için sayfayı açık tutun. |
 | Sunucuya ulaşılamıyor | Arka ucun çalıştığını doğrulayın ve yazdırılan adresini/gerçek bağlantı noktasını kullanın. |
-| Sertifika adı/güven hatası | Gerçek ana bilgisayar adını/IP'yi SANs sertifikasına göre kontrol edin ve amaçlanan CA güvenini veya geçerli bir sunucu sertifikasını yükleyin. TLS doğrulamasını devre dışı bırakmayın. |
-| Doğrudan bağlantı reddedildi | Etkili HTTPS bağlamayı, güvenlik duvarını ve yönlendirmeyi kontrol edin. |
+| Sertifika adı/güven hatası | Tarayıcıda IP’yi veya ana makine adını sertifikanın SAN alanıyla karşılaştırın ve sertifikayı veren CA’ya güvenin. Rune’da sabitlenmiş, oluşturulan bir sertifika değişirse yeni bağlantıyla yeniden eşleştirin. Bkz. [Oluşturulan yerel CA](remote-access.md#generated-certificates). |
+| Doğrudan bağlantı reddedildi | Etkili HTTP/HTTPS bağlamayı, güvenlik duvarını ve yönlendirmeyi kontrol edin. |
 
 Çalışma zamanı parolaları her arka uç başlangıcında sağlanmalıdır; ayarlar aracılığıyla kaydedilen şifre kalır. Bkz. [güvenlik](security.md), [TLS/bağlama kuralları](remote-access.md) ve [sunucu referansı](server.md).
 
@@ -89,8 +89,8 @@ Tam geçmiş araması, halihazırda yüklü olan konuşma dökümü satırlarıy
 
 ## Günlükler ve güvenli tanılama {#diagnostics}
 
-1. **Ayarlar → OpenCode → OpenCode loglarını görüntüle** yolunu açın. Seçilen yürütme sunucusunun genel `opencode.log` dosyası `opencode debug paths log` ile bulunur. En fazla son 128 KiB gösterilir; **Yenile** dosyayı tekrar okur.
-2. **Preferences → OpenCode** bölümünde amaçlanan **Varsayılan log seviyesi** öğesini yalnızca daha fazla ayrıntıya ihtiyaç duyulduğunda seçin. Bağımsız bir `codenomad-rs` arka ucu için terminal veya hizmet yöneticisi çıktısını (`stdout`/`stderr`) yakalayın; bkz. [sunucu CLI başvurusu](server.md#cli-reference).
+1. Ana makinede **Ayarlar → OpenCode → OpenCode loglarını görüntüle** öğesini açın. Pencere seçilen yürütme sunucusunun genel günlüğünün sonundan en çok 128 KiB gösterir. Yeniden okumak için **Yenile** seçin.
+2. Daha fazla ayrıntı için **Ayarlar → OpenCode** altında **OpenCode Log Seviyesi** seçeneğini açın. CodeNomad sunucu günlükleri için [CLI başvurusuna](server.md#cli-reference) bakın.
 3. **Ayarlar → Bilgi → Tanılama** öğesini açın ve **Hata bildir**, **Panoya kopyala** veya **.txt indir** öğesini kullanın.
 
 Günlüğe kaydetme ayrıntıları yolları, çıktıları ve uygulama verilerini ortaya çıkarabilir. Günlükleri/yakalamaları paylaşmadan önce kimlik bilgilerini, eşleştirme bağlantılarını, ağ adreslerini, özel yolları ve konuşma içeriğini çıkarın. Tam teşhis raporu yolları/adresleri içerir; önceden doldurulmuş hata formu bunları kasıtlı olarak hariç tutar. Bkz. [Hata bildirin](support.md#report-a-bug).

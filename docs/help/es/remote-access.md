@@ -18,7 +18,7 @@ Escuchar en una dirección no crea reglas de cortafuegos, reenvío de puertos, D
 
 1. En el anfitrión, abre **Configuración → Acceso remoto** y expande **Acceso directo (red local, avanzado)**.
 2. Activa **Permitir conexiones desde otras IP** en **Modo de escucha**, elige **Confirmar**, cierra todas las ventanas de ese perfil y vuelve a abrir CodeNomad.
-3. En **Direcciones accesibles**, localiza la dirección HTTPS que usará el otro dispositivo, por ejemplo, una dirección de la red local o de Tailscale. Rune verifica el certificado generado con el enlace o el código QR de emparejamiento. El navegador muestra una advertencia a menos que [configures TLS de confianza](#tls) para esa dirección.
+3. Usa una dirección LAN o Tailscale de **Direcciones accesibles**, o [configura un alias DNS](#upgrading). Para una dirección directa con un certificado generado, Rune lo verifica mediante el enlace o el código QR de emparejamiento. Los navegadores y los alias configurados usan [TLS de confianza](#tls).
 4. En **Control remoto** → **Emparejamiento HTTPS directo**, selecciona esa dirección en **Dirección HTTPS** y elige **Crear enlace de emparejamiento HTTPS**. En **Conectar otro dispositivo**, escanea el QR de vinculación o abre el enlace de un solo uso en el otro dispositivo. El túnel puede permanecer detenido.
 5. Para volver a conectar desde el mismo navegador vinculado, abre su dirección HTTPS. En **Direcciones accesibles**, **Mostrar QR** muestra la dirección sin código de vinculación.
 
@@ -35,7 +35,7 @@ La sección se abre automáticamente cuando el servidor escucha fuera de `localh
 | Independiente, ambos listeners | `127.0.0.1` independientemente de `--host` | `--host` |
 | Backend nativo de escritorio | Su listener HTTP permanece en `127.0.0.1`, incluido su listener interno del anfitrión | `--host` cuando HTTPS está activado |
 
-Una dirección LAN concreta no tiene por qué aceptar conexiones loopback. `0.0.0.0` significa todas las interfaces IPv4; `::` es el listener comodín de doble pila. Usa en el navegador una dirección accesible real, no un comodín. Los identificadores de zona IPv6 no se admiten en `--host`.
+Una dirección de enlace HTTPS explícita debe ser de bucle local, IPv4 privada o IPv6 local única. El servidor rechaza las direcciones públicas explícitas. `0.0.0.0` escucha en todas las interfaces IPv4; `::` escucha en todas las interfaces IPv6 y acepta IPv4 solo si se puede configurar la doble pila. Usa una dirección accesible en el navegador. `--host` no admite identificadores de zona IPv6.
 
 Para un servidor HTTPS independiente, configura el [inicio de sesión local](security.md#bootstrap) para crear enlaces en el anfitrión. Si usas un certificado generado, sustituye `192.0.2.10` por la dirección anunciada que usará el cliente:
 
@@ -53,11 +53,11 @@ No supongas que el puerto es 9898 o 9899: los puertos omitidos pueden cambiar si
 
 ## Política del administrador {#administrator-policy}
 
-El administrador puede fijar la dirección de escucha con `CODENOMAD_LOCKED_HOST` en todo el equipo y reiniciar CodeNomad. Tiene prioridad sobre `--host`, `CLI_HOST` y **Permitir conexiones desde otras IP**. Usa una dirección de intranet para vincular dispositivos directamente o `127.0.0.1` para limitar la escucha directa al equipo. `CODENOMAD_REMOTE_CONTROL=disabled` bloquea el túnel y la vinculación.
+Un administrador puede fijar la dirección de escucha con `CODENOMAD_LOCKED_HOST` en el equipo y reiniciar CodeNomad. Tiene prioridad sobre `--host`, `CLI_HOST` y **Permitir conexiones desde otras IP**. Usa una IP de intranet para HTTPS directo o `127.0.0.1` para acceso local. `CODENOMAD_REMOTE_CONTROL=disabled` desactiva el túnel y bloquea tanto nuevos emparejamientos como credenciales existentes, incluido HTTPS directo. Consulta la [política de administración](remote-control.md#administrator-policy).
 
-## Orígenes permitidos {#upgrading}
+## Direcciones HTTPS aceptadas {#upgrading}
 
-Para un alias DNS o un proxy inverso, define `CODENOMAD_ALLOWED_ORIGINS` como una lista de orígenes HTTPS exactos separados por comas (esquema, nombre de host y puerto si no es el predeterminado), por ejemplo `https://code.example.test,https://vpn.example.test:8443`. Omite rutas, credenciales y comodines. Tras reiniciar, selecciona el origen que usará el dispositivo en **Dirección HTTPS** y [empareja por HTTPS directo](remote-control.md#direct-https).
+Para un alias DNS o un proxy inverso, indica en `CODENOMAD_ALLOWED_ORIGINS` orígenes exactos separados por comas, por ejemplo `https://code.example.test,https://vpn.example.test:8443`. Incluye el esquema, el host y el puerto si no es el predeterminado; omite rutas, credenciales y comodines. El servidor quita los espacios en blanco de los extremos, omite entradas vacías y rechaza el inicio si hay una entrada no válida. Solo las entradas HTTPS amplían los orígenes aceptados por el listener directo; también pueden servir para emparejar si no son direcciones de bucle local ni no especificadas. Tras reiniciar, selecciona el origen que usará el dispositivo en **Dirección HTTPS** y [empareja por HTTPS directo](remote-control.md#direct-https).
 
 Para usar este ejemplo con un proxy en el mismo anfitrión, el servidor debe tener ya una contraseña. Si el perfil es nuevo, completa primero la [configuración inicial en el anfitrión](security.md#bootstrap).
 
@@ -69,7 +69,7 @@ Configura en el proxy un certificado para `code.example.test` en el que confíen
 
 Si la interfaz se aloja por separado, despliégala y recarga las pestañas y ventanas abiertas antes de actualizar el servidor. Si el servidor proporciona la interfaz, recárgalas después de actualizarlo.
 
-Usa una conexión loopback para las operaciones reservadas al anfitrión: contenido de SideCar (`/sidecars/`) y WebSockets, gestión de Control remoto (`/api/remote-control/`), puente de plugins (`/api/opencode-plugin/`), proxies remotos (`/api/remote-proxy/`), cambios de contraseña e inicialización por token. El ajuste **Abrir SideCars por HTTPS** del anfitrión abre su contenido y sus WebSockets a los [navegadores emparejados por HTTPS directo](remote-control.md#direct-https), incluso en los orígenes de proxy configurados.
+Usa el bucle local del host para gestionar Control remoto (`/api/remote-control/`), el puente de plugins (`/api/opencode-plugin/`), los proxies de ventanas remotas (`/api/remote-proxy/`), los cambios de contraseña y la inicialización por token. Las páginas de SideCar (`/sidecars/`) y sus WebSockets usan por defecto el bucle local. Activa **Abrir SideCars por HTTPS** en **Configuración → SideCars** en el host para permitirlos en [navegadores emparejados por HTTPS directo](remote-control.md#direct-https), incluidos los alias configurados. El túnel bloquea ambos.
 
 Las API de registro `/api/sidecars` están disponibles para los clientes locales y los dispositivos emparejados. El contenido de las vistas previas web (`/previews/`) requiere un token de capacidad válido y el ajuste **Vistas previas web** del anfitrión. Para gestionar servidores, consulta [Guardar un servidor remoto](#saved-servers).
 
@@ -77,9 +77,9 @@ Las API de registro `/api/sidecars` están disponibles para los clientes locales
 
 ### Proporcionar tu propio certificado {#custom-certificates}
 
-1. Obtén un certificado cuyos nombres alternativos del sujeto (SAN) cubran el nombre de host o la IP que realmente usan los clientes.
-2. Proporciona tanto `--tls-key <path>` como `--tls-cert <path>` como archivos PEM. Añade `--tls-ca <path>` si tu despliegue necesita una cadena/conjunto de CA.
-3. Reinicia CodeNomad y verifica el certificado y la dirección HTTPS indicada desde el dispositivo cliente.
+1. Usa un certificado cuyos nombres alternativos del sujeto (SAN) cubran la dirección que abre el navegador: la IP anunciada o el nombre de host de un [alias HTTPS configurado](#upgrading). Para una IP de una LAN privada, usa la [CA local generada](#generated-certificates) u otra en la que confíe el navegador.
+2. Proporciona `--tls-key <path>` y `--tls-cert <path>` como archivos PEM. Añade `--tls-ca <path>` si necesitas una cadena de certificados. Si un proxy inverso termina el TLS del navegador, coloca en el proxy el certificado que verá el navegador y configura por separado el certificado del servidor para la conexión HTTPS del proxy.
+3. Reinicia CodeNomad, selecciona la **Dirección HTTPS** correspondiente para emparejar y abre el enlace en un navegador que confíe en el certificado de esa dirección.
 
 Los archivos de certificados personalizados se leen al iniciar y CodeNomad nunca los reescribe. Tú te encargas de renovarlos y del reinicio necesario para cargar los archivos renovados. `--tlsSANs` configura certificados generados; no puede añadir nombres a un certificado proporcionado. Protege las claves privadas y confía solo en certificados cuya identidad de anfitrión hayas verificado.
 
@@ -94,13 +94,15 @@ Con HTTPS activado y sin un par clave/certificado proporcionado, CodeNomad crea 
 | `tls/server-cert.pem` | Certificado del servidor. |
 | `tls/server-key.pem` | Clave privada del servidor; nunca la distribuyas. |
 
-1. Añade cada nombre DNS o IP usado por clientes a la lista separada por comas `CLI_TLS_SANS` en el entorno que inicia CodeNomad, o pasa `--tlsSANs "host.example.test,192.0.2.10"` al servidor independiente. Escuchar en todas las interfaces no añade al certificado las direcciones LAN anunciadas.
+1. Antes de iniciar CodeNomad, añade a `CLI_TLS_SANS` los nombres DNS o IP usados para llegar al servidor por TLS, separados por comas. Para un servidor autónomo, también puedes pasar `--tlsSANs "host.example.test,192.0.2.10"`. Con un listener comodín, incluye explícitamente la IP de LAN anunciada si la usarán los clientes.
 2. Reinicia el backend para generar/volver a comprobar el certificado.
 3. Verifica el anfitrión/la CA por un canal de confianza y luego importa **solo el certificado de la CA** al almacén de confianza de cada cliente/navegador previsto. También puedes usar un certificado de confianza pública.
 
-El certificado de servidor generado dura 30 días. El inicio lo renueva si faltan tres días o menos para caducar, si faltan SAN requeridos, si el certificado falla sus comprobaciones o si falta su archivo de clave privada. La CA generada dura 365 días y se reemplaza al caducar, si su certificado falla las comprobaciones o si falta su archivo de clave privada; reemplazarla también reemite el certificado del servidor. Los clientes deben confiar en la CA de reemplazo. No hay renovación continua dentro del proceso: organiza un reinicio deliberado antes de la caducidad en despliegues de larga duración.
+Para emparejar un navegador, usa la IP anunciada o el alias HTTPS configurado y asegúrate de que confíe en el certificado que recibe. Para un certificado generado en una dirección directa de LAN o Tailscale, [empareja Rune con el enlace o el código QR](remote-control.md#direct-https); Rune verifica el certificado con la huella incluida en el enlace. Los alias configurados y los certificados proporcionados usan la verificación TLS estándar.
 
-Si un cliente muestra una advertencia de certificado, detente y comprueba el nombre de host, los SAN, el almacén de confianza y la caducidad. No desactives la verificación ni conviertas saltarse advertencias en tu procedimiento de despliegue. HTTPS de confianza también es necesario para funciones de navegador remoto como la [instalación PWA y el acceso al micrófono](mobile.md).
+El certificado generado dura 30 días. Se renueva al arrancar en los tres días anteriores al vencimiento, si faltan SAN, si falla la comprobación o si no está la clave. La CA dura 365 días. Se sustituye al arrancar si caduca, no pasa las comprobaciones o falta su clave; se emite otro certificado de servidor. Los navegadores deben confiar en la nueva CA. Programa un reinicio antes de que caduque.
+
+Si hay una advertencia de certificado, comprueba el nombre del host, los SAN, el almacén de confianza y la caducidad. Usa HTTPS de confianza para el acceso remoto y el [micrófono](mobile.md#secure-context).
 
 ## Guardar un servidor remoto {#saved-servers}
 
@@ -122,6 +124,6 @@ Los proyectos locales y remotos comparten ventana. **Pestañas recientes** muest
 
 En **Configuración → Servidores**, **Abrir** selecciona el servidor en **Explorar** y reutiliza una pestaña vacía si hay alguna abierta.
 
-### `--connect-server` {#connect-server}
+### Volver a conectar un servidor guardado {#connect-server}
 
-`--connect-server <name-or-url>` abre una ventana remota independiente, sea cual sea el valor de `multiBackend`. Usa un nombre o ID guardado, o una URL HTTP(S). Las URL nuevas se guardan con su nombre de host. La URL de inicio no puede incluir usuario, contraseña ni código de emparejamiento. Consulta la [tabla de argumentos de escritorio](desktop.md#desktop-cli) para ver la sintaxis y cómo abrir solo la ventana remota.
+Si el emparejamiento caducó, pega un enlace nuevo para la misma dirección en el formulario de conexión del servidor o proyecto.

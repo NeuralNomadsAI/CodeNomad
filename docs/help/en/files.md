@@ -28,13 +28,13 @@ Workspace `.html` and `.htm` files open as a rendered preview. Use **Show source
 1. Open a Workspace text file with its eye action.
 2. For Markdown, choose **Show source** to edit, or **Preview Markdown** to read the rendering.
 3. Edit and choose **Save**, or press **Ctrl/Cmd+S** while the editor has focus. Change or clear **Save file** in [Keyboard shortcuts](shortcuts.md).
+4. If the file changed externally, review the overwrite confirmation; choose **Cancel** to keep your draft without overwriting that change.
 
 If the desktop app opens a draft recovery window, use **Copy** to keep each listed edit before closing it.
-4. If the file changed externally, review the overwrite confirmation; choose **Cancel** to keep your draft without overwriting that change.
 
 Save writes the actual file in the browsed checkout, including a linked worktree; it does not send a prompt or stage/commit the edit. The conflict dialog says **File was modified by the agent. Overwrite agent's changes?**; treat any external writer's changes with the same care. Save checks the file version before replacing it; if a change is detected while saving, the save is refused and your draft is kept so you can **Refresh** or **Save** again.
 
-With **Restore previous state** enabled, reopen the same file in the same project and checkout after restarting the desktop app to recover your draft. If the file changed on disk, CodeNomad keeps the draft and flags the conflict. The original changes only when you explicitly save. Each desktop profile retains up to 32 drafts, with a total limit of 256 KiB. If the window stays open because a draft could not be kept, save your edits or copy them before discarding the draft. **Refresh** asks before discarding a draft.
+With **Restore previous state** enabled, reopen the same file in the same project and checkout after restarting the desktop app to recover your draft. If the file changed on disk, CodeNomad keeps the draft and flags the conflict. The original changes only when you explicitly save. Each desktop window retains up to 32 file drafts, with a total limit of 256 KiB. If the window stays open because a draft could not be kept, save your edits or copy them before discarding the draft. **Refresh** asks before discarding a draft.
 
 Closing the reader with its trailing close button returns to the conversation; the composer remains available below the reader. Hiding the panel with **Right panel**, or a window too narrow for it, leaves the reader open with the freed width; showing the panel again keeps it as it was. Changing session/worktree clears the selected reader, not a promise to save its draft. Opening a browser preview replaces the reader; opening a file returns that view to chat mode.
 
@@ -85,7 +85,7 @@ Review staged files before committing, especially when agents or another client 
 2. Use **Filter loaded commits…** to filter the loaded set, or **Load older commits** to fetch another page.
 3. Open a changed file with its eye action.
 
-Text history compares the commit with its first parent (or an empty base for a root commit). It does not switch HEAD or move sessions. Filtering loaded commits is not a server-wide Git log search. Refresh to start from current history after new commits; existing pagination retains its starting history snapshot.
+Text history compares the commit with its first parent (or an empty base for a root commit) and keeps HEAD and session placement unchanged. The filter searches only the commits already loaded. Refresh to start from current history after new commits; existing pagination retains its starting history snapshot.
 
 ## Whitespace and line endings {#whitespace-line-endings}
 
@@ -95,9 +95,9 @@ Text history compares the commit with its first parent (or an empty base for a r
 
 The setting is on by default. Its main effect is hiding qualifying unstaged tracked text modifications from the Changes list, counts, selection, bulk staging and drag actions. Hidden files remain unstaged. Staged files remain visible, as do untracked, added/deleted/renamed and binary files.
 
-Git's list detection can ignore inner whitespace, CRLF-only changes and added/removed final newlines. The diff reader's whitespace comparison is narrower: indentation and trailing spaces/tabs, not all inner whitespace. Stage and Commit always act on exact content, regardless of the display preference.
+Git’s list detection can ignore inner whitespace, CRLF-only changes and added or removed final newlines. With **Hide whitespace-only changes** on, the diff reader ignores indentation and trailing spaces or tabs. With it off, Rune compares untrimmed lines: replacing a trailing space with a tab marks the line as changed. Stage and Commit act on the actual content regardless of the display preference.
 
-Line-ending and byte-order-mark differences may produce a factual note instead of highlighted lines. Turning the setting off cannot make the editor draw every line-ending/BOM change or every same-length trailing-whitespace swap. A visually empty diff is not proof of identical bytes.
+The diff reader normalizes line endings and strips an initial byte-order mark before comparing lines, regardless of the whitespace setting. If only those bytes changed, Rune shows a note instead of highlighting lines. Inspect the file bytes when exact differences matter.
 
 ## Initialize Git {#initialize-git}
 

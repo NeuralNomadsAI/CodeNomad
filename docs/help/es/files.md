@@ -28,13 +28,13 @@ Los archivos `.html` y `.htm` del Workspace se abren como vista previa renderiza
 1. Abre un archivo de texto de Espacio de trabajo con su acción del ojo.
 2. Para Markdown, elige **Mostrar fuente** para editar o **Vista previa Markdown** para leer su representación.
 3. Edita y elige **Guardar**, o pulsa **Ctrl/Cmd+S** mientras el editor tenga el foco. Cambia o borra **Guardar archivo** en [Atajos de teclado](shortcuts.md).
+4. Si el archivo cambió externamente, revisa la confirmación de sobrescritura; elige **Cancelar** para conservar tu borrador sin sobrescribir ese cambio.
 
 Si la aplicación de escritorio abre una ventana de recuperación de borradores, usa **Copiar** para conservar los cambios antes de cerrarla.
-4. Si el archivo cambió externamente, revisa la confirmación de sobrescritura; elige **Cancelar** para conservar tu borrador sin sobrescribir ese cambio.
 
 Guardar escribe el archivo real en la copia de trabajo explorada, incluido un worktree vinculado; no envía un mensaje ni prepara/confirma la edición. El diálogo de conflicto dice **El archivo fue modificado por el agente. ¿Sobrescribir los cambios del agente?**; trata con el mismo cuidado los cambios de cualquier otro escritor externo. Al guardar se comprueba la versión del archivo antes de reemplazarlo; si se detecta un cambio mientras se guarda, el guardado se rechaza y tu borrador se conserva para que puedas elegir **Actualizar** o **Guardar** de nuevo.
 
-Con **Restaurar el estado anterior** activado, vuelve a abrir el mismo archivo en el mismo proyecto y copia de trabajo tras reiniciar la aplicación de escritorio para recuperar el borrador. Si el archivo cambió en el disco, CodeNomad conserva el borrador y señala el conflicto. El original solo cambia cuando guardas expresamente. Cada perfil de escritorio admite hasta 32 borradores con un límite total de 256 KiB. Si la ventana sigue abierta porque no se pudo conservar un borrador, guarda o copia tus cambios antes de descartarlo. **Actualizar** pide confirmación antes de descartar un borrador.
+Con **Restaurar el estado anterior** activado, vuelve a abrir el mismo archivo en el mismo proyecto y copia de trabajo tras reiniciar la aplicación de escritorio para recuperar el borrador. Si el archivo cambió en el disco, CodeNomad conserva el borrador y señala el conflicto. El original solo cambia cuando guardas expresamente. Cada ventana de escritorio admite hasta 32 borradores de archivos con un límite total de 256 KiB. Si la ventana sigue abierta porque no se pudo conservar un borrador, guarda o copia tus cambios antes de descartarlo. **Actualizar** pide confirmación antes de descartar un borrador.
 
 Cerrar el lector con su botón de cierre final devuelve a la conversación; el editor de mensajes permanece disponible debajo del lector. Ocultar el panel con **Panel derecho**, o una ventana demasiado estrecha para él, deja el lector abierto con el ancho liberado; volver a mostrar el panel lo conserva tal cual. Cambiar de sesión/worktree borra el lector seleccionado, lo que no implica que se guarde su borrador. Abrir una vista previa de navegador reemplaza el lector; abrir un archivo devuelve esa vista al modo de chat.
 
@@ -85,7 +85,7 @@ Cada árbol de trabajo conserva su propio borrador del mensaje de commit. Al des
 2. Usa **Filtrar commits cargados…** para filtrar el conjunto cargado o **Cargar commits anteriores** para obtener otra página.
 3. Abre un archivo cambiado con su acción del ojo.
 
-El historial de texto compara el commit con su primer padre (o una base vacía para un commit raíz). No cambia HEAD ni mueve sesiones. Filtrar commits cargados no es una búsqueda del registro Git de todo el servidor. Actualiza para partir del historial actual después de nuevos commits; la paginación existente conserva la instantánea inicial del historial.
+El historial de texto compara el commit con su primer padre, o con una base vacía si es el commit raíz. Conserva HEAD y la ubicación de la sesión. El filtro busca en los commits ya cargados. Actualiza para partir del historial actual tras nuevos commits; la paginación mantiene su punto de partida.
 
 ## Espacios en blanco y finales de línea {#whitespace-line-endings}
 
@@ -95,9 +95,9 @@ El historial de texto compara el commit con su primer padre (o una base vacía p
 
 El ajuste está activado por defecto. Su efecto principal es ocultar de la lista Cambios, los recuentos, la selección, la preparación masiva y las acciones de arrastre las modificaciones de texto con seguimiento, sin preparar, que solo cambian espacios en blanco y cumplen los criterios. Los archivos ocultos permanecen sin preparar. Los archivos preparados siguen visibles, al igual que los archivos sin seguimiento, añadidos/eliminados/renombrados y binarios.
 
-La detección de listas de Git puede ignorar espacios interiores, cambios solo de CRLF y saltos de línea finales añadidos/eliminados. La comparación de espacios en blanco del lector de diferencias es más limitada: sangría y espacios/tabulaciones finales, no todos los espacios interiores. Preparar y Commit siempre actúan sobre el contenido exacto, independientemente de la preferencia de visualización.
+La detección de Git para la lista puede ignorar espacios internos, cambios que solo afectan a CRLF y saltos de línea finales añadidos o eliminados. Con **Ocultar cambios solo de espacios** activado, el visor de diferencias ignora la sangría y los espacios o tabulaciones al final de línea. Al desactivarlo, Rune compara las líneas completas: cambiar un espacio final por una tabulación marca la línea como modificada. La preparación y el commit usan el contenido real, independientemente de la preferencia de visualización.
 
-Las diferencias de final de línea y marca de orden de bytes pueden producir una nota informativa en lugar de líneas resaltadas. Desactivar el ajuste no hace que el editor dibuje todos los cambios de final de línea/BOM ni todos los intercambios de espacios finales de igual longitud. Una diferencia visualmente vacía no demuestra que los bytes sean idénticos.
+El visor normaliza los finales de línea y quita la marca de orden de bytes inicial antes de comparar las líneas, independientemente del ajuste de espacios. Si solo cambian esos bytes, Rune muestra una nota en lugar de resaltar líneas. Inspecciona los bytes del archivo si te importan las diferencias exactas.
 
 ## Inicializar Git {#initialize-git}
 

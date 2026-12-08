@@ -35,12 +35,12 @@ Con varias credenciales guardadas en una integración compatible, **Seleccionar 
 
 Solo una cuenta actual con la cuota agotada provoca el cambio; tener una alternativa con más capacidad no basta. Codex, Copilot y los planes de programación requieren una candidata con disponibilidad demostrable. Go, Console y Claude pueden usar una candidata con cuota desconocida salvo que un fallo nativo reciente de cuota la marque como agotada.
 
-Esto **no es conmutación durante una solicitud en curso**. No reintenta solicitudes fallidas ni repite mensajes, comandos o modificaciones. No rota conexiones de entorno, proveedores arbitrarios, saldos de pago por uso ni inicios de sesión externos de Claude Code.
+La selección automática actúa antes del envío y solo con las credenciales guardadas aptas indicadas arriba. Tras un fallo, comprueba el estado de la sesión antes de reenviar un mensaje o comando, o repetir otra acción.
 
 ## Visibilidad de modelos, favoritos y Razonamiento {#models}
 
 1. Elige **Gestionar modelos** junto a un proveedor de modelos.
-2. Busca por nombre/ID y cambia la visibilidad; **Mostrar todos** y **Ocultar todos** afectan a la lista del selector de ese proveedor. Arrastra sobre las casillas para cambiar varios modelos a la vez.
+2. Busca por nombre o ID y cambia la visibilidad de cada modelo con su casilla. **Mostrar todos** y **Ocultar todos** afectan a toda la lista del proveedor en el selector.
 3. En el selector **Modelo** de una conversación, busca por nombre de modelo, nombre de proveedor o `provider_id/model_id`, y usa **Agregar a favoritos** o **Quitar de favoritos**; **Mostrar todos los modelos** sale del filtrado de solo favoritos. Mientras haya una búsqueda activa, el interruptor de solo favoritos permanece desactivado (borra la búsqueda para cambiarlo) y el modelo actual sigue visible.
 4. Usa **Razonamiento** en el editor para las variantes que ofrezca el modelo seleccionado.
 
@@ -84,7 +84,7 @@ Si una clave OpenCode Go ha caducado, crea otra en [OpenCode Console](https://op
 
 Proporciona un token de acceso de Cursor vigente mediante las variables siguientes. Las lecturas Enterprise requieren permiso para leer los datos del panel del equipo; la [API de administración](https://cursor.com/docs/account/teams/admin-api) usa una clave administrativa independiente. Actualiza el token caducado y reinicia el backend con el entorno actualizado.
 
-Establécelas en el entorno del **proceso del backend de CodeNomad** antes de iniciarlo. Cambiar el editor **Variables de entorno** de la sesión no actualiza el `process.env` de un backend en ejecución para estos lectores. Reinicia el backend con el entorno previsto al cambiarlas; no reinicies el servicio compartido de OpenCode solo por una variable del lector de uso.
+Define las variables en el entorno del **servidor CodeNomad** antes de iniciarlo. Reinicia ese servidor para aplicar cambios.
 
 | Integración de uso | Variable de entorno |
 | --- | --- |
