@@ -1889,6 +1889,7 @@ fn home_source_names_this_remote_or_paired_computer_and_keeps_remote_folders_off
                     name: "Saved B".into(),
                     base_url: "https://saved-b.example:9898".into(),
                     skip_tls_verify: false,
+                    tls_pin: None,
                     ssh: None,
                     extra: Default::default(),
                 },
