@@ -5,6 +5,7 @@ import { mkdtemp, rm } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
 import plugin from "./plugin"
+import { pruneBoundBatchMessages } from "./service"
 import { storageDirectory } from "./storage-path"
 import { storageKey } from "./claim-fence"
 import { revision } from "./planner"
@@ -84,3 +85,113 @@ for (const version of ["0.0.0-beta-19425", "future-release", undefined]) {
   })
  }
 }
+
+test("pruneBatch executes in one challenge/event, isolates per-message conflicts, reuses plan binding and yields bounded slices", async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "pruning-batch-"))
+  const filename = path.join(root, "fixture.db")
+  const db = new DatabaseSync(filename)
+  const content = [
+    { type: "reasoning", text: "REMOVE REASONING" },
+    { type: "tool", id: "call_1", tool: "bash", state: { status: "completed", input: {}, content: [{ type: "text", text: "output" }] } },
+    { type: "text", text: "KEEP" },
+  ]
+  const data = { time: { completed: 1 }, content }
+  const rev = revision(content)
+  let handlers: any
+  const events: unknown[] = []
+  let storageSets = 0
+  let storageRemoves = 0
+  let sessionGets = 0
+  let cleanup: (() => unknown) | void = undefined
+  try {
+    db.exec(`CREATE TABLE session_v2(id TEXT PRIMARY KEY,directory TEXT,project_id TEXT,workspace_id TEXT,time_suspended INTEGER,time_compacting INTEGER,revert TEXT);
+      CREATE TABLE event_sequence(aggregate_id TEXT PRIMARY KEY,owner_id TEXT);
+      INSERT INTO event_sequence VALUES('s',NULL);
+      CREATE TABLE event(aggregate_id TEXT);
+      CREATE TABLE kv(key TEXT PRIMARY KEY,value TEXT,time_created INTEGER,time_updated INTEGER);
+      CREATE TABLE session_message(id TEXT PRIMARY KEY,session_id TEXT,type TEXT,seq INTEGER,data TEXT);`)
+    db.prepare("INSERT INTO session_v2 VALUES('s',?,'p',NULL,NULL,NULL,NULL)").run(storageDirectory(root))
+    for (let i = 0; i < 40; i++) {
+      db.prepare("INSERT INTO session_message VALUES(?, 's', 'user', ?, ?)").run(`u-${i}`, i * 2 + 1, "{not json")
+      db.prepare("INSERT INTO session_message VALUES(?, 's', 'assistant', ?, ?)").run(`m-${i}`, i * 2 + 2, JSON.stringify(data))
+    }
+    const ctx: any = {
+      app: { version: "2.4.6" },
+      options: { databasePath: filename },
+      location: { directory: root, project: { id: "p" } },
+      tool: { transform: async () => ({ dispose: async () => {} }) },
+      session: { get: async () => { sessionGets++; return { id: "s", location: { directory: root }, projectID: "p" } } },
+      storage: {
+        set: async (key: string, value: unknown) => {
+          storageSets++
+          db.prepare("INSERT INTO kv VALUES(?,?,1,1)").run(storageKey(key), JSON.stringify(value))
+        },
+        remove: async (key: string) => {
+          storageRemoves++
+          db.prepare("DELETE FROM kv WHERE key=?").run(storageKey(key))
+        },
+      },
+      rpc: { register: async (_definition: unknown, implementation: unknown) => {
+        handlers = implementation
+        return { dispose: async () => {}, events: { emit: async (...event: unknown[]) => { events.push(event) } } }
+      } },
+    }
+    cleanup = await plugin.setup(ctx)
+    const call = { signal: new AbortController().signal }
+
+    // Plan spans 2 pages (40 assistant rows > 32), skips malformed user rows, and reuses its read binding.
+    const candidates: Array<{ messageID: string; revision: string; toolCount: number; reasoningCount: number }> = []
+    let cursor: string | undefined
+    let pages = 0
+    do {
+      pages++
+      const page = await handlers.history({ sessionID: "s", purpose: "prune", query: "", includeTechnical: true, ...(cursor ? { cursor } : {}) }, call)
+      assert.equal(page.status, "page")
+      assert.equal(page.skipped, 0, "non-assistant rows must not be parsed or counted as skipped")
+      candidates.push(...page.candidates)
+      cursor = page.cursor ?? undefined
+    } while (cursor)
+    assert.equal(pages, 2)
+    assert.equal(candidates.length, 40)
+    assert.equal(storageSets, 1, "reuseBinding avoids repeated KV writes across history pages")
+    assert.equal(storageRemoves, 1)
+
+    // Batch prune 35 candidates with 1 stale revision in the middle: single challenge, single event, conflict isolated.
+    storageSets = 0; storageRemoves = 0; sessionGets = 0; events.length = 0
+    const batch = candidates.slice(0, 35).map((c, idx) => idx === 17 ? { ...c, revision: "0".repeat(64) } : c)
+    const first = await handlers.pruneBatch({ sessionID: "s", candidates: batch }, call)
+    assert.equal(first.results.length, 35)
+    assert.equal(first.results[17].result.status, "blocked")
+    assert.equal(first.results[17].result.reason, "conflict")
+    assert.equal(first.results.filter((entry: any) => entry.result.status === "pruned").length, 34)
+    assert.equal(storageSets, 1, "one storage challenge per batch")
+    assert.equal(storageRemoves, 1)
+    assert.equal(sessionGets, 1, "one session.get per batch")
+    assert.equal(events.length, 1, "one pruned event per batch")
+    // Unpruned conflicted message kept its technical parts; pruned neighbors kept only text.
+    assert.equal(JSON.parse(String(db.prepare("SELECT data FROM session_message WHERE id='m-17'").get()!.data)).content.length, 3)
+    assert.deepEqual(JSON.parse(String(db.prepare("SELECT data FROM session_message WHERE id='m-16'").get()!.data)).content, [content[2]])
+    assert.deepEqual(JSON.parse(String(db.prepare("SELECT data FROM session_message WHERE id='m-18'").get()!.data)).content, [content[2]])
+
+    // Exact retry returns stored receipts and emits one event without rewriting messages.
+    const retry = await handlers.pruneBatch({ sessionID: "s", candidates: batch }, call)
+    assert.deepEqual(retry, first)
+    assert.equal(events.length, 2)
+
+    // Bounded slice yielding re-checks the claim fence between slices.
+    const remaining = candidates.slice(35)
+    const sliceResults = await pruneBoundBatchMessages(ctx, "s", remaining.map(c => ({ messageID: c.messageID, revision: rev })), call.signal, { maxBytes: 1 })
+    assert.equal(sliceResults.length, 5)
+    assert(sliceResults.every(entry => entry.result.status === "pruned"))
+
+    // Claim fence blocks remaining candidates when time_suspended is set before slice.
+    db.exec("UPDATE session_v2 SET time_suspended=1")
+    const blocked = await handlers.pruneBatch({ sessionID: "s", candidates: [candidates[17]] }, call)
+    assert.deepEqual(blocked.results, [{ messageID: "m-17", result: { status: "blocked", reason: "maintenance_required" } }])
+    assert.equal(events.length, 2, "blocked batch emits no pruned event")
+  } finally {
+    await cleanup?.()
+    db.close()
+    await rm(root, { recursive: true, force: true })
+  }
+})

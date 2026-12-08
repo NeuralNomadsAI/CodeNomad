@@ -45,11 +45,12 @@ export const historyNativePageSchema = historyPageSchema.extend({
 export type HistoryNativePage = z.infer<typeof historyNativePageSchema>
 export const historyNativeResultSchema = z.union([historyNativePageSchema, pruningBlockedSchema])
 export type HistoryNativeResult = z.infer<typeof historyNativeResultSchema>
+export const PRUNE_BATCH_MAX = 512
 export const pruneBatchSchema = z.object({
-  sessionID: id, candidates: z.array(historyCandidateSchema).min(1).max(16),
+  sessionID: id, candidates: z.array(historyCandidateSchema).min(1).max(PRUNE_BATCH_MAX),
 }).strict().refine(input => new Set(input.candidates.map(item => item.messageID)).size === input.candidates.length)
 export const pruneBatchResultSchema = z.object({
-  results: z.array(z.object({ messageID: id, result: pruneResultSchema }).strict()).max(16),
+  results: z.array(z.object({ messageID: id, result: pruneResultSchema }).strict()).max(PRUNE_BATCH_MAX),
 }).strict()
 export type PruneBatch = z.infer<typeof pruneBatchSchema>
 export type PruneBatchResult = z.infer<typeof pruneBatchResultSchema>

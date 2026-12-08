@@ -541,15 +541,22 @@ fn is_ordinary_session(session_id: &str, record: &Value) -> bool {
         && record["title"] != "Mission schedule carrier"
 }
 
-async fn call_pruning_rpc(
+enum RpcCallError {
+    InvalidInput,
+    Failed,
+}
+
+async fn call_pruning_rpc_once(
     app: &App,
     endpoint: &Endpoint,
     directory: &str,
     action: Action,
     input: &Value,
-) -> Result<Vec<u8>, ()> {
-    let url =
-        endpoint.url.join(&format!("/api/rpc/codenomad.session-pruning/{}", action.rpc_method())).map_err(|_| ())?;
+) -> Result<Vec<u8>, RpcCallError> {
+    let url = endpoint
+        .url
+        .join(&format!("/api/rpc/codenomad.session-pruning/{}", action.rpc_method()))
+        .map_err(|_| RpcCallError::Failed)?;
     let response = app
         .native
         .client
@@ -559,10 +566,62 @@ async fn call_pruning_rpc(
         .json(&json!({ "input": input }))
         .send()
         .await
-        .map_err(|_| ())?;
-    let ok = response.status() == Status::OK && is_json_content_type(response.headers());
-    let body = opencode::read_bytes(response, action.rpc_body_limit()).await;
-    if ok { body } else { Err(()) }
+        .map_err(|_| RpcCallError::Failed)?;
+    let status = response.status();
+    let json_ct = is_json_content_type(response.headers());
+    let body = opencode::read_bytes(response, action.rpc_body_limit()).await.map_err(|_| RpcCallError::Failed)?;
+    if status == Status::OK && json_ct {
+        return Ok(body);
+    }
+    if status == Status::BAD_REQUEST
+        && json_ct
+        && serde_json::from_slice::<Value>(&body).ok().is_some_and(|v| {
+            v.get("_tag").and_then(Value::as_str) == Some("RpcError")
+                && v.get("type").and_then(Value::as_str) == Some("rpc.invalid_input")
+        })
+    {
+        return Err(RpcCallError::InvalidInput);
+    }
+    Err(RpcCallError::Failed)
+}
+
+async fn call_pruning_rpc(
+    app: &App,
+    endpoint: &Endpoint,
+    directory: &str,
+    action: Action,
+    input: &Value,
+) -> Result<Vec<u8>, ()> {
+    match call_pruning_rpc_once(app, endpoint, directory, action, input).await {
+        Ok(body) => Ok(body),
+        Err(RpcCallError::InvalidInput) if action == Action::Batch => {
+            // An already-loaded plugin instance with the 16-candidate cap rejects larger batches
+            // before any write runs; fall back to bounded 16-candidate chunks.
+            let session_id = input.get("sessionID").and_then(Value::as_str).ok_or(())?;
+            let candidates = input.get("candidates").and_then(Value::as_array).ok_or(())?;
+            if candidates.len() <= contract::LEGACY_BATCH_CANDIDATES {
+                return Err(());
+            }
+            let mut merged = Vec::with_capacity(candidates.len());
+            for chunk in candidates.chunks(contract::LEGACY_BATCH_CANDIDATES) {
+                let chunk_input = json!({ "sessionID": session_id, "candidates": chunk });
+                let chunk_body = call_pruning_rpc_once(app, endpoint, directory, action, &chunk_input)
+                    .await
+                    .map_err(|_| ())?;
+                let mut output = parse_rpc_output(&chunk_body, action.rpc_node_limit()).ok_or(())?;
+                let results = output.as_object_mut().and_then(|o| o.remove("results"));
+                let Some(Value::Array(items)) = results else {
+                    return Err(());
+                };
+                if items.len() != chunk.len() {
+                    return Err(());
+                }
+                merged.extend(items);
+            }
+            serde_json::to_vec(&json!({ "output": { "results": merged } })).map_err(|_| ())
+        }
+        Err(_) => Err(()),
+    }
 }
 
 /// One fixed method of the bundled pruning plugin for a panel script: at the directory of a

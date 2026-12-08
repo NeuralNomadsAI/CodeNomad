@@ -76,6 +76,7 @@ struct NativeMock {
     stall_rpc_error_body: bool,
     rpc_content_type: String,
     rpc_output: Option<Value>,
+    legacy_batch_cap: bool,
     pause_rpc: bool,
     rpc_started: Arc<Notify>,
     rpc_finished: Arc<Notify>,
@@ -110,6 +111,7 @@ impl NativeMock {
             stall_rpc_error_body: false,
             rpc_content_type: "application/json".into(),
             rpc_output: None,
+            legacy_batch_cap: false,
             pause_rpc: false,
             rpc_started: Arc::new(Notify::new()),
             rpc_finished: Arc::new(Notify::new()),
@@ -229,7 +231,7 @@ async fn fake_native(State(mock): State<Arc<Mutex<NativeMock>>>, req: Request) -
         && let Some(rpc_method) = path.strip_prefix("/api/rpc/codenomad.session-pruning/")
     {
         let parsed: Value = serde_json::from_slice(&body).unwrap_or_default();
-        let (cold, status, ct, out, pause, started, release, finished) = {
+        let (cold, legacy_cap, status, ct, out, pause, started, release, finished) = {
             let mut g = mock.lock().unwrap();
             let cold = rpc_method == "imagesConversation"
                 && parsed["input"]["mode"] == "lookup"
@@ -253,6 +255,7 @@ async fn fake_native(State(mock): State<Arc<Mutex<NativeMock>>>, req: Request) -
             }
             (
                 cold,
+                g.legacy_batch_cap,
                 g.rpc_status,
                 g.rpc_content_type.clone(),
                 g.rpc_output.clone(),
@@ -284,10 +287,46 @@ async fn fake_native(State(mock): State<Arc<Mutex<NativeMock>>>, req: Request) -
             )
                 .into_response();
         }
+        if legacy_cap
+            && rpc_method == "pruneBatch"
+            && parsed["input"]["candidates"].as_array().is_some_and(|c| c.len() > 16)
+        {
+            return (
+                Status::BAD_REQUEST,
+                Json(json!({
+                    "_tag": "RpcError",
+                    "type": "rpc.invalid_input",
+                    "message": "Array must contain at most 16 element(s)"
+                })),
+            )
+                .into_response();
+        }
         if !status.is_success() {
             return raw_response(status, &ct, json!({ "error": "rpc failure" }).to_string());
         }
-        let output = out.unwrap_or_else(|| json!({ "status": "blocked", "reason": "maintenance_required" }));
+        let output = if legacy_cap && rpc_method == "pruneBatch" {
+            let results: Vec<Value> = parsed["input"]["candidates"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|c| {
+                    let id = c["messageID"].as_str().unwrap_or_default();
+                    let removed = c["toolCount"].as_u64().unwrap_or(0) + c["reasoningCount"].as_u64().unwrap_or(0);
+                    json!({
+                        "messageID": id,
+                        "result": {
+                            "status": "pruned",
+                            "messageID": id,
+                            "revision": "b".repeat(64),
+                            "removedCount": removed,
+                        }
+                    })
+                })
+                .collect();
+            json!({ "results": results })
+        } else {
+            out.unwrap_or_else(|| json!({ "status": "blocked", "reason": "maintenance_required" }))
+        };
         return raw_response(status, &ct, json!({ "output": output }).to_string());
     }
     (Status::NOT_FOUND, Json(json!({ "error": format!("unhandled {method} {path}") }))).into_response()
@@ -1386,9 +1425,9 @@ async fn batch_prune_route_validates_candidates_fences_carriers_and_receipts() {
     assert_eq!(body["results"][1]["result"], json!({ "status": "blocked", "reason": "conflict" }));
     assert_eq!(h.mock.lock().unwrap().calls[0].method, "pruneBatch");
 
-    // 2. Rejects invalid batch bodies (0 or >16 candidates, duplicates, extra fields, >16 KiB).
+    // 2. Rejects invalid batch bodies (0 or >512 candidates, duplicates, extra fields, >256 KiB).
     h.mock.lock().unwrap().calls.clear();
-    let too_many: Vec<Value> = (0..17)
+    let too_many: Vec<Value> = (0..513)
         .map(|i| json!({ "messageID": format!("m{i}"), "revision": rev_a, "toolCount": 1, "reasoningCount": 0 }))
         .collect();
     for bad in [
@@ -1407,16 +1446,71 @@ async fn batch_prune_route_validates_candidates_fences_carriers_and_receipts() {
         assert_eq!(r.status(), Status::BAD_REQUEST);
         assert_eq!(r.json::<Value>().await.unwrap(), json!({ "error": "Invalid pruning batch" }));
     }
-    let too_large = h
+    {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let parsed = reqwest::Url::parse(&batch_url).unwrap();
+        let mut stream = tokio::net::TcpStream::connect((parsed.host_str().unwrap(), parsed.port().unwrap()))
+            .await
+            .unwrap();
+        let req = format!(
+            "POST {} HTTP/1.1\r\nHost: {}:{}\r\nContent-Type: application/json\r\nContent-Length: 262145\r\nConnection: close\r\n\r\n",
+            parsed.path(),
+            parsed.host_str().unwrap(),
+            parsed.port().unwrap(),
+        );
+        stream.write_all(req.as_bytes()).await.unwrap();
+        let mut resp = Vec::new();
+        let _ = stream.read_to_end(&mut resp).await;
+        let head = String::from_utf8_lossy(&resp);
+        assert!(head.starts_with("HTTP/1.1 413 "), "expected 413, got: {head}");
+    }
+    assert!(h.mock.lock().unwrap().calls.is_empty());
+
+    // 2b. Larger batches (>16, <=512) run in one RPC call, and fall back to 16-candidate chunks
+    // when an already-loaded plugin rejects >16 with `rpc.invalid_input`.
+    let batch_25: Vec<Value> = (0..25)
+        .map(|i| json!({ "messageID": format!("m{i}"), "revision": rev_a, "toolCount": 1, "reasoningCount": 0 }))
+        .collect();
+    let results_25: Vec<Value> = (0..25)
+        .map(|i| json!({
+            "messageID": format!("m{i}"),
+            "result": { "status": "pruned", "messageID": format!("m{i}"), "revision": rev_b, "removedCount": 1 }
+        }))
+        .collect();
+    h.mock.lock().unwrap().rpc_output = Some(json!({ "results": results_25 }));
+    let single = h
         .client
         .post(&batch_url)
-        .header(header::CONTENT_TYPE, "application/json")
-        .body(vec![b' '; 16_385])
+        .json(&json!({ "sessionID": "ses_batch", "candidates": batch_25 }))
         .send()
         .await
         .unwrap();
-    assert_eq!(too_large.status(), Status::PAYLOAD_TOO_LARGE);
-    assert!(h.mock.lock().unwrap().calls.is_empty());
+    assert_eq!(single.status(), Status::OK);
+    assert_eq!(single.json::<Value>().await.unwrap()["results"].as_array().unwrap().len(), 25);
+    assert_eq!(h.mock.lock().unwrap().calls.len(), 1);
+    assert_eq!(h.mock.lock().unwrap().calls[0].input["candidates"].as_array().unwrap().len(), 25);
+
+    {
+        let mut g = h.mock.lock().unwrap();
+        g.calls.clear();
+        g.legacy_batch_cap = true;
+    }
+    let fallback = h
+        .client
+        .post(&batch_url)
+        .json(&json!({ "sessionID": "ses_batch", "candidates": batch_25 }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(fallback.status(), Status::OK);
+    assert_eq!(fallback.json::<Value>().await.unwrap()["results"].as_array().unwrap().len(), 25);
+    {
+        let mut g = h.mock.lock().unwrap();
+        let sizes: Vec<usize> = g.calls.iter().map(|c| c.input["candidates"].as_array().unwrap().len()).collect();
+        assert_eq!(sizes, vec![25, 16, 9]);
+        g.legacy_batch_cap = false;
+        g.calls.clear();
+    }
 
     // 3. Invalid per-message receipt (missing row, wrong count, or reordered) maps every candidate to blocked.
     for bad_out in [
