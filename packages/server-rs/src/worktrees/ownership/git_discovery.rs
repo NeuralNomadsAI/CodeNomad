@@ -135,12 +135,9 @@ fn strip_eol(s: &str) -> &str {
     s.strip_suffix('\n').map_or(s, |r| r.strip_suffix('\r').unwrap_or(r))
 }
 
-/// Validates that a Git admin/common directory pair still contains `objects`, `refs`, and a
-/// structurally valid `HEAD` (symlink to `refs/...`, `ref: refs/...`, or 40/64-hex OID).
-pub(in crate::worktrees) fn valid_git_admin(admin: &Path, common: &Path) -> bool {
-    if std::fs::metadata(common.join("objects")).is_err() || std::fs::metadata(common.join("refs")).is_err() {
-        return false;
-    }
+/// Validates that a Git admin directory contains a structurally valid `HEAD`
+/// (symlink to `refs/...`, `ref: refs/...`, or 40/64-hex OID).
+pub(in crate::worktrees) fn valid_git_head(admin: &Path) -> bool {
     let head_path = admin.join("HEAD");
     let Ok(head_meta) = std::fs::symlink_metadata(&head_path) else {
         return false;
@@ -160,6 +157,14 @@ pub(in crate::worktrees) fn valid_git_admin(admin: &Path, common: &Path) -> bool
     } else {
         false
     }
+}
+
+/// Validates that a Git admin/common directory pair still contains `objects`, `refs`, and a
+/// structurally valid `HEAD` (symlink to `refs/...`, `ref: refs/...`, or 40/64-hex OID).
+pub(in crate::worktrees) fn valid_git_admin(admin: &Path, common: &Path) -> bool {
+    std::fs::metadata(common.join("objects")).is_ok()
+        && std::fs::metadata(common.join("refs")).is_ok()
+        && valid_git_head(admin)
 }
 
 fn same_lexical_path(entry: &Path, canonical: &Path) -> bool {

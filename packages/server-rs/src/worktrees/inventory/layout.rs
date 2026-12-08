@@ -68,7 +68,7 @@ fn file_identity_stamp(path: &Path) -> Option<String> {
     }
 }
 
-fn config_stamp(path: &Path) -> Option<Option<ConfigStamp>> {
+pub(super) fn config_stamp(path: &Path) -> Option<Option<ConfigStamp>> {
     crate::bench::checked_fixture_path(path).ok()?;
     match std::fs::symlink_metadata(path) {
         Ok(meta) if meta.is_file() => Some(Some(ConfigStamp {
@@ -173,16 +173,21 @@ fn is_local_git_target(text: &str) -> bool {
 }
 
 impl Physical {
-    pub(super) fn live(&self) -> bool {
+    pub(super) fn live_common(&self) -> bool {
+        dunce::canonicalize(&self.common).ok().as_deref() == Some(self.common.as_path())
+            && files::directory_identity(&self.common).ok().as_ref() == Some(&self.common_id)
+            && config_stamp(&self.common.join("config")).as_ref() == Some(&self.stamp[0])
+            && std::fs::metadata(self.common.join("objects")).is_ok()
+            && std::fs::metadata(self.common.join("refs")).is_ok()
+    }
+
+    pub(super) fn live_with_verified_common(&self) -> bool {
         let canonical = |path: &Path| dunce::canonicalize(path).ok().as_deref() == Some(path);
         canonical(&self.root)
             && canonical(&self.admin)
-            && canonical(&self.common)
             && files::directory_identity(&self.root).ok().as_ref() == Some(&self.root_id)
             && files::directory_identity(&self.admin).ok().as_ref() == Some(&self.admin_id)
-            && files::directory_identity(&self.common).ok().as_ref() == Some(&self.common_id)
-            && crate::worktrees::ownership::valid_git_admin(&self.admin, &self.common)
-            && config_stamp(&self.common.join("config")).as_ref() == Some(&self.stamp[0])
+            && crate::worktrees::ownership::valid_git_head(&self.admin)
             && config_stamp(&self.admin.join("config.worktree")).as_ref() == Some(&self.stamp[1])
             && match (&self.marker, &self.backlink, &self.common_marker) {
                 (Some(marker), Some(backlink), Some(common_marker)) => {
@@ -198,6 +203,10 @@ impl Physical {
                     .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound),
                 _ => false,
             }
+    }
+
+    pub(super) fn live(&self) -> bool {
+        self.live_common() && self.live_with_verified_common()
     }
 
     /// Also verifies that `opened` still canonicalizes to itself and intermediate discovery markers

@@ -127,20 +127,57 @@ pub fn owned_by_current_user(path: &Path) -> io::Result<bool> {
 /// The owner is the token's user or its default owner (an elevated
 /// administrator's new files belong to `Administrators`).
 #[cfg(windows)]
+fn process_owner_sids() -> Option<&'static (Vec<u8>, Vec<u8>)> {
+    use std::sync::OnceLock;
+    use windows_sys::Win32::{
+        Foundation::CloseHandle,
+        Security::{GetLengthSid, GetTokenInformation, TOKEN_OWNER, TOKEN_QUERY, TOKEN_USER, TokenOwner, TokenUser},
+        System::Threading::{GetCurrentProcess, OpenProcessToken},
+    };
+    static SIDS: OnceLock<Option<(Vec<u8>, Vec<u8>)>> = OnceLock::new();
+    SIDS.get_or_init(|| unsafe {
+        let mut token = std::ptr::null_mut();
+        if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) == 0 {
+            return None;
+        }
+        let mut user = [0u64; 64];
+        let mut default = [0u64; 64];
+        let mut length = 0;
+        let read = GetTokenInformation(token, TokenUser, user.as_mut_ptr().cast(), 512, &mut length) != 0
+            && GetTokenInformation(token, TokenOwner, default.as_mut_ptr().cast(), 512, &mut length) != 0;
+        CloseHandle(token);
+        if !read {
+            return None;
+        }
+        let user = &*(user.as_ptr() as *const TOKEN_USER);
+        let default = &*(default.as_ptr() as *const TOKEN_OWNER);
+        let user_len = GetLengthSid(user.User.Sid) as usize;
+        let owner_len = GetLengthSid(default.Owner) as usize;
+        if user_len == 0 || owner_len == 0 {
+            return None;
+        }
+        let user_bytes = std::slice::from_raw_parts(user.User.Sid.cast::<u8>(), user_len).to_vec();
+        let owner_bytes = std::slice::from_raw_parts(default.Owner.cast::<u8>(), owner_len).to_vec();
+        Some((user_bytes, owner_bytes))
+    })
+    .as_ref()
+}
+
+#[cfg(windows)]
 pub fn owned_by_current_user(path: &Path) -> io::Result<bool> {
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::{
-        Foundation::{CloseHandle, LocalFree},
+        Foundation::LocalFree,
         Security::{
             Authorization::{GetNamedSecurityInfoW, SE_FILE_OBJECT},
-            EqualSid, GetTokenInformation, OWNER_SECURITY_INFORMATION, TOKEN_OWNER, TOKEN_QUERY, TOKEN_USER,
-            TokenOwner, TokenUser,
+            EqualSid, OWNER_SECURITY_INFORMATION,
         },
-        System::Threading::{GetCurrentProcess, OpenProcessToken},
     };
+    let (user_sid, default_sid) = process_owner_sids().ok_or_else(io::Error::last_os_error)?;
     let wide: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
-    // SAFETY: every out-pointer is valid for the call; buffers are 8-aligned
-    // and large enough for one SID; handles and descriptors are released.
+    // SAFETY: every out-pointer is valid for the call; cached SIDs come from
+    // the current process token and remain valid for the process lifetime;
+    // the returned security descriptor is freed before returning.
     unsafe {
         let mut owner = std::ptr::null_mut();
         let mut descriptor = std::ptr::null_mut();
@@ -157,26 +194,8 @@ pub fn owned_by_current_user(path: &Path) -> io::Result<bool> {
         if status != 0 {
             return Err(io::Error::from_raw_os_error(status as i32));
         }
-        let mut token = std::ptr::null_mut();
-        if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) == 0 {
-            let e = io::Error::last_os_error();
-            LocalFree(descriptor);
-            return Err(e);
-        }
-        let mut user = [0u64; 64];
-        let mut default = [0u64; 64];
-        let mut length = 0;
-        let read = GetTokenInformation(token, TokenUser, user.as_mut_ptr().cast(), 512, &mut length) != 0
-            && GetTokenInformation(token, TokenOwner, default.as_mut_ptr().cast(), 512, &mut length) != 0;
-        let e = io::Error::last_os_error();
-        CloseHandle(token);
-        if !read {
-            LocalFree(descriptor);
-            return Err(e);
-        }
-        let user = &*(user.as_ptr() as *const TOKEN_USER);
-        let default = &*(default.as_ptr() as *const TOKEN_OWNER);
-        let same = EqualSid(owner, user.User.Sid) != 0 || EqualSid(owner, default.Owner) != 0;
+        let same = EqualSid(owner, user_sid.as_ptr().cast_mut().cast()) != 0
+            || EqualSid(owner, default_sid.as_ptr().cast_mut().cast()) != 0;
         LocalFree(descriptor);
         Ok(same)
     }

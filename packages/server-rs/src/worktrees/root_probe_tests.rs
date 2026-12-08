@@ -711,13 +711,34 @@ async fn warm_event_ownership_skips_git_rev_parse_and_falls_back_when_git_change
         .scope(("post-remove-linked", h.trace.clone()), event_ownership(&h.app, &h.ws, &endpoint, &linked_str))
         .await;
     assert_eq!(after_linked, EventOwnership::NotOwned);
-    assert_eq!(h.rev_parse_runs("post-remove-linked"), 1);
+    assert_eq!(h.rev_parse_runs("post-remove-linked"), 0);
 
     let after_sub = REQUEST
         .scope(("post-remove-sub", h.trace.clone()), event_ownership(&h.app, &h.ws, &endpoint, &subfolder_str))
         .await;
     assert_eq!(after_sub, EventOwnership::Owned);
     assert_eq!(h.rev_parse_runs("post-remove-sub"), 1);
+}
+
+#[tokio::test]
+async fn non_git_workspace_external_event_ownership_skips_git_rev_parse() {
+    let _git = crate::git::test_git_serial().await;
+    let h = Harness::new("nongit-external-event", false, false).await;
+    let endpoint = h.app.native.endpoint().unwrap();
+    let other = h._dir.0.join("other-workspace");
+    std::fs::create_dir_all(&other).unwrap();
+    let other_str = other.to_string_lossy().into_owned();
+
+    let owned = REQUEST
+        .scope(("nongit-external", h.trace.clone()), event_ownership(&h.app, &h.ws, &endpoint, &other_str))
+        .await;
+    assert_eq!(owned, EventOwnership::NotOwned);
+    assert_eq!(
+        h.git_runs("nongit-external"),
+        0,
+        "non-Git workspace must reject external events without spawning git: {:?}",
+        h.trace.lock().unwrap()
+    );
 }
 
 mod active_sessions;
