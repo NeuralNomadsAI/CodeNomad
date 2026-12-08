@@ -342,6 +342,93 @@ fn relay_app(directory: std::path::PathBuf, settings: crate::settings::Settings,
 }
 
 #[tokio::test]
+async fn remote_memory_config_patches_are_checked_before_the_ssh_destination() {
+    use axum::{
+        Extension, Json, Router,
+        body::Body,
+        extract::Path,
+        http::Request,
+        routing::{get, patch},
+    };
+    use hyper::service::Service;
+    use hyper_util::service::TowerToHyperService;
+
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let received = seen.clone();
+    let peer = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let peer_addr = peer.local_addr().unwrap();
+    let upstream = Router::new()
+        .route("/api/meta", get(|| async { Json(json!({"serverId":"fake-ssh","capabilities":[]})) }))
+        .route("/api/auth/status", get(|| async { Json(json!({"authenticated":true})) }))
+        .route(
+            "/api/storage/config/{owner}",
+            patch(move |Path(owner): Path<String>, Json(body): Json<Value>| {
+                received.lock().unwrap().push((owner, body.clone()));
+                async move { Json(body) }
+            }),
+        );
+    let peer_task = tokio::spawn(async move { axum::serve(peer, upstream).await.unwrap() });
+
+    let directory = crate::shared::test_dir("ssh-relay-config");
+    let settings = crate::settings::Settings::new(crate::settings::document::Location::resolve(
+        directory.join("config.yaml").to_str().unwrap(),
+    ));
+    let expected = json!({"baseUrl":"http://far.example:9987","skipTlsVerify":false,"ssh":{"host":"fixture"}});
+    let profile = json!({"id":"build","baseUrl":expected["baseUrl"],"ssh":expected["ssh"]});
+    assert!(settings.patch(Kind::State, "ui", &json!({"remoteServers":[profile]})).is_ok());
+    let app = relay_app(directory.clone(), settings, 0);
+    let dest = saved_origin(&app, "build").unwrap();
+    let forward = Arc::new(ssh::tests::fixture(dest.origin.clone(), "ready", Some(peer_addr)));
+    app.previews.owners.tunnels.lock().unwrap().insert("build".into(), (dest, forward));
+    let host = routes().layer(Extension(crate::auth::Principal(CancellationToken::new()))).with_state(app.clone());
+    let connect = Request::post("/api/remote-servers/build/connect")
+        .header(header::HOST, "127.0.0.1:9090")
+        .header(header::ORIGIN, "http://127.0.0.1:9090")
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(json!({"expected":expected}).to_string()))
+        .unwrap();
+    let connected = TowerToHyperService::new(host.clone()).call(connect).await.unwrap();
+    assert_eq!(connected.status(), Status::OK);
+    let proof = connected.headers()[PROOF].clone();
+
+    let origin = "https://browser.example.test";
+    let channel = crate::auth::tls::Channel {
+        origin: origin.to_owned(),
+        origins: Arc::from(vec![origin.to_owned()]),
+        ingress: false,
+        socket: CancellationToken::new(),
+        principal: Arc::new(Mutex::new(None)),
+    };
+    let remote = TowerToHyperService::new(
+        host.layer(Extension(crate::auth::remote::BrowserDevice(uuid::Uuid::new_v4()))).layer(Extension(channel)),
+    );
+    let locale = json!({"settings":{"locale":"fr"}});
+    let memory = json!({"memoryEnabled":false});
+    for (opted_in, owner, body, status) in [
+        (false, "ui", locale.clone(), Status::OK),
+        (false, "server", memory.clone(), Status::FORBIDDEN),
+        (true, "ui", json!({"settings":null}), Status::FORBIDDEN),
+        (true, "server", memory.clone(), Status::OK),
+    ] {
+        let flag = opted_in.then_some(true);
+        assert!(app.settings.patch(Kind::Config, "ui", &json!({"settings":{"multiBackend":flag}})).is_ok());
+        let request = Request::patch(format!("/api/backends/build/api/storage/config/{owner}"))
+            .header(header::ORIGIN, origin)
+            .header(header::CONTENT_TYPE, "application/json")
+            .header(PROOF, &proof)
+            .body(Body::from(body.to_string()))
+            .unwrap();
+        let before = seen.lock().unwrap().len();
+        assert_eq!(remote.call(request).await.unwrap().status(), status);
+        assert_eq!(seen.lock().unwrap().len(), before + usize::from(status == Status::OK));
+    }
+    assert_eq!(*seen.lock().unwrap(), [("ui".to_owned(), locale), ("server".to_owned(), memory)]);
+    assert!(app.previews.close().await);
+    peer_task.abort();
+    let _ = std::fs::remove_dir_all(directory);
+}
+
+#[tokio::test]
 async fn ssh_connect_browse_and_forget_own_one_exact_forward() {
     let directory = crate::shared::test_dir("ssh-relay");
     let settings = crate::settings::Settings::new(crate::settings::document::Location::resolve(

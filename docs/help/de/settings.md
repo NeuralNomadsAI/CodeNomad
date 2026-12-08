@@ -1,6 +1,6 @@
 # Einstellungen und Layout
 
-Das Einstellungsfenster verwendet den Server des ausgewählten Projekts für Projekteinstellungen, Anbieter, Statistiken und Gedächtnis, einschließlich der Bereinigung. Bei einem nicht erreichbaren Server bleiben die Projektaktionen inaktiv. Geräteeinstellungen und SideCars bleiben lokal. Die Einstellungen für Bilder und Websuche gelten für den Server des Projekts, einschließlich seiner globalen Vorgaben.
+Das Einstellungsfenster verwendet den Server des ausgewählten Projekts für Projekteinstellungen, Anbieter und Statistiken. **Gedächtnis** und **Aufräumen** verwenden diesen Server bei lokalen und direkten Verbindungen. Bei Projekten, die über die Weiterleitung für gespeicherte Server geöffnet werden, sind sie nicht verfügbar. Bei einem nicht erreichbaren Server bleiben die Projektaktionen inaktiv. Geräteeinstellungen und SideCars bleiben lokal. Die Einstellungen für Bilder und Websuche gelten für den Server des Projekts, einschließlich seiner globalen Vorgaben.
 
 ## Einstellungen öffnen und Geltungsbereich erkennen {#open-settings}
 

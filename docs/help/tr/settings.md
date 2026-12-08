@@ -1,6 +1,6 @@
 # Ayarlar ve düzen
 
-Tercihler, proje ayarları, sağlayıcılar, istatistikler ve bellek düzenleme için seçili projenin sunucusunu kullanır. Sunucu kullanılamıyorsa proje denetimleri devre dışı kalır. Cihaz ayarları ve SideCars yerel kalır. Görseller ve Web araması ayarları, genel varsayılanlar dahil projenin sunucusuna aittir.
+Tercihler, proje ayarları, sağlayıcılar ve istatistikler için seçili projenin sunucusunu kullanır. **Bellek** ve **Düzenle**, yerel ve doğrudan bağlantılarda bu sunucuyu kullanır. Kayıtlı sunucu aktarıcısı üzerinden açılan projelerde bu özellikler kullanılamaz. Sunucu kullanılamıyorsa proje denetimleri devre dışı kalır. Cihaz ayarları ve SideCars yerel kalır. Görseller ve Web araması ayarları, genel varsayılanlar dahil projenin sunucusuna aittir.
 
 ## Ayarları açın ve kapsamını belirleyin {#open-settings}
 

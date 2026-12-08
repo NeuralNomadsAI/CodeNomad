@@ -1,6 +1,6 @@
 # Settings and layout
 
-Preferences uses the selected project's server for project settings, providers, statistics and memory, including **Tidy up**. An unavailable server keeps project controls inactive. Device settings and SideCars stay local. Images and Web search settings follow the project's server, including that server's global defaults.
+Preferences uses the selected project's server for project settings, providers and statistics. **Memory** and **Tidy up** follow that server on local and direct connections and are unavailable for projects reached through the saved-server relay. An unavailable server keeps project controls inactive. Device settings and SideCars stay local. Images and Web search settings follow the project's server, including that server's global defaults.
 
 ## Open settings and identify the scope {#open-settings}
 

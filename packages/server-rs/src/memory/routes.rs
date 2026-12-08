@@ -70,6 +70,7 @@ pub async fn settings(
     State(app): State<Shared>,
     axum::Extension(principal): axum::Extension<Principal>,
     channel: Option<axum::Extension<crate::auth::tls::Channel>>,
+    memory_opt_in: Option<axum::Extension<crate::auth::remote::MemoryOptInRequired>>,
     method: Method,
     headers: HeaderMap,
     bytes: Bytes,
@@ -91,10 +92,12 @@ pub async fn settings(
     };
     let task_app = app.clone();
     let task_cancel = principal.0.clone();
-    let result = tokio::spawn(async move { service::set_enabled(&task_app, value, Some(&task_cancel)).await })
-        .await
-        .unwrap_or_else(|_| Err(fail(Code::Unreadable, "Memory preference is unavailable")))
-        .map(|e| json!({"enabled": e}));
+    let needs_opt_in = memory_opt_in.is_some();
+    let result =
+        tokio::spawn(async move { service::set_enabled(&task_app, value, needs_opt_in, Some(&task_cancel)).await })
+            .await
+            .unwrap_or_else(|_| Err(fail(Code::Unreadable, "Memory preference is unavailable")))
+            .map(|e| json!({"enabled": e}));
     Ok(finish(remote, result, &principal))
 }
 

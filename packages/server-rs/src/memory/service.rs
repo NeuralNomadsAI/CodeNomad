@@ -32,7 +32,12 @@ fn invalidate(events: &crate::events::Hub) {
 }
 
 /// `withSettingsLock` + `setEnabled`: config writes share the repository lock.
-pub async fn set_enabled(app: &App, value: bool, cancel: Option<&CancellationToken>) -> Result<bool> {
+pub async fn set_enabled(
+    app: &App,
+    value: bool,
+    needs_opt_in: bool,
+    cancel: Option<&CancellationToken>,
+) -> Result<bool> {
     check(cancel)?;
     let s = store(app);
     super::store::private_dir(&s.base, true)
@@ -41,8 +46,19 @@ pub async fn set_enabled(app: &App, value: bool, cancel: Option<&CancellationTok
     let outcome = (|| {
         check(cancel)?;
         // The owner merge starts from the document on disk, preserving external fields.
-        crate::settings::patch_owner(app, crate::settings::Kind::Config, "server", json!({"memoryEnabled": value}))
-            .map_err(|_| preference())?;
+        let patch = json!({"memoryEnabled": value});
+        crate::settings::patch_owner_checked(
+            app,
+            crate::settings::Kind::Config,
+            "server",
+            patch.clone(),
+            |before, _| crate::settings::check_memory_patch(before, &patch, needs_opt_in),
+            || {},
+        )
+        .map_err(|e| match e {
+            crate::settings::Failure::HostOnly => fail(Code::Disabled, "Remote access to memory is disabled"),
+            _ => preference(),
+        })?;
         invalidate(&app.events);
         enabled(app)
     })();

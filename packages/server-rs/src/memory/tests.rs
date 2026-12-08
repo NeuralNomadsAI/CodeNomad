@@ -708,6 +708,31 @@ async fn wait_for_memory_lock_candidate(base: &Path) {
 }
 
 #[tokio::test]
+async fn remote_memory_settings_refuses_a_write_if_opt_in_is_revoked_while_waiting() {
+    let base = temp("remote-memory-opt-in-revocation");
+    let app = memory_app(&base, crate::opencode::Native::test_connection(([127, 0, 0, 1], 9).into()));
+    let configure = |value| {
+        assert!(
+            app.settings
+                .patch(crate::settings::Kind::Config, "ui", &json!({"settings":{"multiBackend":value}}))
+                .is_ok()
+        );
+    };
+    configure(true);
+    let lock = super::lock::acquire(&base.join("memory"), None).await.unwrap();
+    let task_app = app.clone();
+    let update = tokio::spawn(async move { service::set_enabled(&task_app, false, true, None).await });
+    wait_for_memory_lock_candidate(&base).await;
+    configure(false);
+    lock.release().await.unwrap();
+
+    let error = update.await.unwrap().unwrap_err();
+    assert_eq!(error.code.status(), 403);
+    assert!(service::enabled(&app).unwrap());
+    let _ = fs::remove_dir_all(&base);
+}
+
+#[tokio::test]
 async fn project_save_acknowledges_the_commit_and_retries_without_another_commit() {
     use axum::{Json, Router, http::StatusCode, routing::get};
     use std::sync::{

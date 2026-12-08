@@ -24,6 +24,7 @@ use uuid::Uuid;
 
 use crate::{App, Error, Shared, error, shared::fastify, unavailable};
 use document::{Doc, Location, Unreadable, merge, owner};
+pub(crate) use normalize::check_memory_patch;
 pub(crate) use normalize::server_log_level;
 use normalize::{
     assert_voice_conversation_patch, check_conversation_default, host_only, normalize_config, normalize_server,

@@ -176,7 +176,7 @@ pub(super) fn host_only(before: &Doc, after: &Doc) -> Result<(), Failure> {
     }
 }
 
-pub(super) fn check_memory_patch(before: &Doc, patch: &Value, needs_opt_in: bool) -> Result<(), Failure> {
+pub(crate) fn check_memory_patch(before: &Doc, patch: &Value, needs_opt_in: bool) -> Result<(), Failure> {
     if needs_opt_in
         && multi_backend_flag(before).and_then(Value::as_bool) != Some(true)
         && patch.get("memoryEnabled").is_some()

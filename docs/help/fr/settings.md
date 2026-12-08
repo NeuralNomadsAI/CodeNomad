@@ -1,6 +1,6 @@
 # Paramètres et disposition
 
-Preferences utilise le serveur du projet sélectionné pour ses réglages, fournisseurs, statistiques et sa mémoire, y compris **Ranger**. Si le serveur est indisponible, les commandes du projet restent inactives. Les réglages de l’appareil et les SideCars restent locaux. Les réglages Images et Recherche web suivent le serveur du projet, y compris ses valeurs globales.
+Les Préférences utilisent le serveur du projet sélectionné pour ses réglages, fournisseurs et statistiques. **Mémoire** et **Ranger** utilisent ce serveur en connexion locale ou directe. Ces fonctions sont indisponibles pour les projets accessibles via le relais de serveurs enregistrés. Si le serveur est indisponible, les commandes du projet restent inactives. Les réglages de l’appareil et les SideCars restent locaux. Les réglages Images et Recherche web suivent le serveur du projet, y compris ses valeurs globales.
 
 ## Ouvrir les paramètres et identifier leur portée {#open-settings}
 

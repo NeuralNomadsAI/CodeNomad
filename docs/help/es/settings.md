@@ -1,6 +1,6 @@
 # Configuración y disposición
 
-Preferencias usa el servidor del proyecto seleccionado para sus ajustes, proveedores, estadísticas y memoria, incluida la limpieza. Si el servidor no está disponible, los controles del proyecto permanecen inactivos. Los ajustes del dispositivo y los SideCars siguen siendo locales. Los ajustes de Imágenes y Búsqueda web corresponden al servidor del proyecto, incluidos sus valores globales.
+Preferencias usa el servidor del proyecto seleccionado para sus ajustes, proveedores y estadísticas. **Memoria** y **Ordenar** usan ese servidor en conexiones locales y directas. No están disponibles para proyectos a los que se accede mediante el servidor guardado como intermediario. Si el servidor no está disponible, los controles del proyecto permanecen inactivos. Los ajustes del dispositivo y los SideCars siguen siendo locales. Los ajustes de Imágenes y Búsqueda web corresponden al servidor del proyecto, incluidos sus valores globales.
 
 ## Abrir la configuración e identificar el ámbito {#open-settings}
 
