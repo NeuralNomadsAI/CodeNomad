@@ -281,7 +281,6 @@ pub(crate) async fn workspace_inventory(
     };
     let mut kept = Vec::new();
     let mut cache = OwnershipCache::default();
-    cache.owned_dirs.insert(directory, true);
     for mut shell in shells {
         let Some(shell_id) = shell["id"].as_str() else {
             continue;
@@ -392,7 +391,7 @@ pub(super) async fn handle(
             return Err(upstream_error());
         };
         let mut kept = Vec::with_capacity(items.len());
-        let mut owned_dirs = HashMap::from([(directory.to_owned(), true)]);
+        let mut owned_dirs = HashMap::new();
         for item in std::mem::take(items) {
             let cwd_ok = match item["cwd"].as_str() {
                 Some(cwd) if !cwd.trim().is_empty() && !cwd.contains('\0') => {
@@ -415,6 +414,14 @@ pub(super) async fn handle(
             if cwd_ok {
                 kept.push(item);
             }
+        }
+        principal.live()?;
+        if !app.native.current(endpoint) {
+            return Err(upstream_error());
+        }
+        if !app.inner.lock().unwrap().workspaces.iter().any(|cur| cur.id == workspace.id && cur.path == workspace.path)
+        {
+            return Err(not_found());
         }
         *items = kept;
         return Ok((Status::OK, Json(value)).into_response());

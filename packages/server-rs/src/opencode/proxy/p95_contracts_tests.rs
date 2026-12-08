@@ -101,6 +101,14 @@ async fn fake_native(State(f): State<Arc<FakeNative>>, request: Request) -> Resp
                 "ses_p95_carrier" => session(&f.root, "Mission schedule carrier"),
                 "ses_p95_linked" => session(&f.linked, id),
                 "ses_p95_foreign" => session(&f.foreign, id),
+                "ses_p95_no_dir" => ok(json!({
+                    "data": {
+                        "id": id,
+                        "projectID": "project_p95",
+                        "title": id,
+                        "time": {"created": 1}
+                    }
+                })),
                 _ => (
                     Status::NOT_FOUND,
                     Json(json!({"_tag": "SessionNotFoundError", "sessionID": id, "message": "Session not found"})),
@@ -174,12 +182,20 @@ async fn fake_native(State(f): State<Arc<FakeNative>>, request: Request) -> Resp
                 json!({"kind": "shell", "shellID": "sh_foreign_session_in_root"}),
                 json!({"kind": "shell", "shellID": "sh_foreign"}),
             ];
-            for idx in 0..f.extra_owned_shells.load(Ordering::SeqCst) {
+            let extra = f.extra_owned_shells.load(Ordering::SeqCst);
+            for idx in 0..extra {
                 jobs.push(json!({
                     "kind": "shell",
                     "shellID": format!("sh_extra_{idx}"),
                     "sessionID": "ses_p95_owned"
                 }));
+            }
+            if extra > 0 {
+                jobs.push(
+                    json!({"kind": "shell", "shellID": "sh_foreign_session_dup", "sessionID": "ses_p95_foreign"}),
+                );
+                jobs.push(json!({"kind": "shell", "shellID": "sh_no_dir_a", "sessionID": "ses_p95_no_dir"}));
+                jobs.push(json!({"kind": "shell", "shellID": "sh_no_dir_b", "sessionID": "ses_p95_no_dir"}));
             }
             ok(json!({ "data": jobs }))
         }
@@ -242,7 +258,8 @@ async fn fake_native(State(f): State<Arc<FakeNative>>, request: Request) -> Resp
                     "time": {"started": 14}
                 }),
             ];
-            for idx in 0..f.extra_owned_shells.load(Ordering::SeqCst) {
+            let extra = f.extra_owned_shells.load(Ordering::SeqCst);
+            for idx in 0..extra {
                 shells.push(json!({
                     "id": format!("sh_extra_{idx}"),
                     "command": format!("worker {idx}"),
@@ -253,6 +270,41 @@ async fn fake_native(State(f): State<Arc<FakeNative>>, request: Request) -> Resp
                     "pid": 200 + idx,
                     "metadata": {"sessionID": "ses_p95_owned"},
                     "time": {"started": 15 + idx}
+                }));
+            }
+            if extra > 0 {
+                shells.push(json!({
+                    "id": "sh_foreign_session_dup",
+                    "command": "cross-ws-dup",
+                    "cwd": f.root,
+                    "shell": "/bin/bash",
+                    "file": "/tmp/sh_foreign_session_dup.log",
+                    "status": "running",
+                    "pid": 300,
+                    "metadata": {"sessionID": "ses_p95_foreign"},
+                    "time": {"started": 100}
+                }));
+                shells.push(json!({
+                    "id": "sh_no_dir_a",
+                    "command": "nodir-a",
+                    "cwd": f.root,
+                    "shell": "/bin/bash",
+                    "file": "/tmp/sh_no_dir_a.log",
+                    "status": "running",
+                    "pid": 301,
+                    "metadata": {"sessionID": "ses_p95_no_dir"},
+                    "time": {"started": 101}
+                }));
+                shells.push(json!({
+                    "id": "sh_no_dir_b",
+                    "command": "nodir-b",
+                    "cwd": f.root,
+                    "shell": "/bin/bash",
+                    "file": "/tmp/sh_no_dir_b.log",
+                    "status": "running",
+                    "pid": 302,
+                    "metadata": {"sessionID": "ses_p95_no_dir"},
+                    "time": {"started": 102}
                 }));
             }
             ok(json!({
@@ -868,26 +920,55 @@ async fn workspace_background_shells_inventory_deduplicates_session_lookups() {
     let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
     let client = reqwest::Client::builder().no_proxy().build().unwrap();
 
-    h.native.session_lookups.lock().unwrap().clear();
-    let started = Instant::now();
-    let resp = client
-        .get(format!("http://{addr}/api/workspaces/{}/background-shells?directory={enc_root}", h.ws_id))
-        .send()
-        .await
-        .unwrap();
-    let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
-    assert_eq!(resp.status(), Status::OK);
-    let body: Value = resp.json().await.unwrap();
-    let ids: Vec<&str> = body["data"].as_array().unwrap().iter().filter_map(|s| s["id"].as_str()).collect();
-    assert_eq!(ids.len(), 20);
-    let lookups = h.native.session_lookups.lock().unwrap().clone();
-    let owned_lookups = lookups.iter().filter(|id| id.as_str() == "ses_p95_owned").count();
-    let foreign_lookups = lookups.iter().filter(|id| id.as_str() == "ses_p95_foreign").count();
-    eprintln!(
-        "bg-shells inventory (20 owned shells, 5ms/session): elapsed={elapsed_ms:.1}ms, owned_lookups={owned_lookups}, foreign_lookups={foreign_lookups}"
-    );
-    assert_eq!(owned_lookups, 1, "expected 1 session lookup for 20 shells sharing ses_p95_owned, got {owned_lookups}");
-    assert_eq!(foreign_lookups, 1);
+    // Run two consecutive inventory requests: each deduplicates within its own request
+    // (1 lookup per distinct session: owned, repeated foreign, repeated missing-directory)
+    // and never caches session or worktree ownership across requests.
+    for round in 1..=2 {
+        h.native.session_lookups.lock().unwrap().clear();
+        let started = Instant::now();
+        let resp = client
+            .get(format!("http://{addr}/api/workspaces/{}/background-shells?directory={enc_root}", h.ws_id))
+            .send()
+            .await
+            .unwrap();
+        let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
+        assert_eq!(resp.status(), Status::OK);
+        let body: Value = resp.json().await.unwrap();
+        let ids: Vec<&str> = body["data"].as_array().unwrap().iter().filter_map(|s| s["id"].as_str()).collect();
+        assert_eq!(ids.len(), 20);
+        for excluded in [
+            "sh_foreign",
+            "sh_foreign_session_in_root",
+            "sh_foreign_session_dup",
+            "sh_no_dir_a",
+            "sh_no_dir_b",
+            "sh_linked",
+        ] {
+            assert!(!ids.contains(&excluded), "round {round}: excluded shell {excluded} leaked into inventory");
+        }
+        let lookups = h.native.session_lookups.lock().unwrap().clone();
+        let owned_lookups = lookups.iter().filter(|id| id.as_str() == "ses_p95_owned").count();
+        let foreign_lookups = lookups.iter().filter(|id| id.as_str() == "ses_p95_foreign").count();
+        let no_dir_lookups = lookups.iter().filter(|id| id.as_str() == "ses_p95_no_dir").count();
+        eprintln!(
+            "bg-shells inventory round {round} (20 owned + 2 foreign + 2 no-dir shells, 5ms/session): elapsed={elapsed_ms:.1}ms, owned={owned_lookups}, foreign={foreign_lookups}, no_dir={no_dir_lookups}"
+        );
+        assert_eq!(owned_lookups, 1, "round {round}: expected 1 lookup for ses_p95_owned, got {owned_lookups}");
+        assert_eq!(foreign_lookups, 1, "round {round}: expected 1 lookup for ses_p95_foreign, got {foreign_lookups}");
+        assert_eq!(no_dir_lookups, 1, "round {round}: expected 1 lookup for ses_p95_no_dir, got {no_dir_lookups}");
+    }
+
+    // Direct GET /api/shell proxy deduplicates repeated cwd checks while excluding foreign cwds.
+    let (shell_status, shell_body) =
+        send_proxy(&h, Method::GET, &format!("/api/shell?location%5Bdirectory%5D={enc_root}"), None).await;
+    assert_eq!(shell_status, Status::OK);
+    let shell_ids: Vec<&str> = shell_body["data"].as_array().unwrap().iter().filter_map(|s| s["id"].as_str()).collect();
+    assert!(shell_ids.contains(&"sh_owned"));
+    assert!(shell_ids.contains(&"sh_linked"));
+    assert!(shell_ids.contains(&"sh_extra_0"));
+    assert!(shell_ids.contains(&"sh_extra_17"));
+    assert!(!shell_ids.contains(&"sh_foreign"), "foreign cwd shell must be filtered out of GET /api/shell");
+    assert!(!shell_ids.contains(&"sh_session_tmp"), "foreign cwd shell must be filtered out of GET /api/shell");
 
     server.abort();
 }
