@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, HashSet},
-    path::Path,
+    path::{Path, PathBuf},
 };
 
 pub(crate) const MAX_STATUS_ENTRIES: usize = 8192;
@@ -79,7 +79,7 @@ fn add_changes(map: &mut BTreeMap<String, Entry>, text: &str, staged: bool, max_
     for (c, p, old) in changes(text) {
         let kind = match c.as_bytes()[0] {
             b'A' => "added",
-            b'M' => "modified",
+            b'M' | b'T' => "modified",
             b'D' => "deleted",
             b'R' => "renamed",
             b'C' => "copied",
@@ -445,6 +445,31 @@ async fn blob(dir: &Path, revision: &str, sub: &str, max: usize) -> Result<Optio
     let result = run(dir, &args, max).await?;
     if result.code == 0 { Ok(Some(result.bytes)) } else { Ok(None) }
 }
+async fn git_link(dir: &Path, path: &str, head: bool) -> Result<bool, Error> {
+    let args =
+        if head { vec!["ls-tree", "-z", "HEAD", "--", path] } else { vec!["ls-files", "--stage", "-z", "--", path] };
+    let output = run(dir, &args, TWO_MIB).await?;
+    Ok(output.code == 0
+        && output.bytes.split(|byte| *byte == 0).any(|record| {
+            let mut fields = record.splitn(2, |byte| *byte == b'\t');
+            fields.next().is_some_and(|meta| meta.starts_with(b"120000 ")) && fields.next() == Some(path.as_bytes())
+        }))
+}
+async fn working_tree_side(dir: PathBuf, path: String, max: usize) -> Result<Option<Vec<u8>>, Error> {
+    tokio::task::spawn_blocking(move || {
+        let candidate = crate::files::links::target(&dir, &path);
+        if let Ok(target) = std::fs::read_link(candidate) {
+            let bytes = target.as_os_str().as_encoded_bytes();
+            if bytes.len() > max {
+                return Err(bad("Selected file is too large to attach"));
+            }
+            return Ok(Some(bytes.to_vec()));
+        }
+        crate::files::links::read_lenient(&dir, &path, max)
+    })
+    .await
+    .map_err(|_| bad("Selected path is unavailable"))?
+}
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DiffQuery {
@@ -467,13 +492,14 @@ pub async fn diff(
     };
     let _slot = app.file_reader.acquire().await.unwrap();
     let (w_guard, p_guard, old_guard) = (w.clone(), p.clone(), old.clone());
-    tokio::task::spawn_blocking(move || -> Result<(), Error> {
+    let working_link = tokio::task::spawn_blocking(move || -> Result<bool, Error> {
         files::root(&w_guard)?;
         crate::files::links::guard(&w_guard.path, &p_guard)?;
         if let Some(old) = &old_guard {
             crate::files::links::guard(&w_guard.path, old)?;
         }
-        Ok(())
+        Ok(!stage
+            && std::fs::symlink_metadata(w_guard.path.join(p_guard)).is_ok_and(|meta| meta.file_type().is_symlink()))
     })
     .await
     .map_err(|_| bad("Selected path is unavailable"))??;
@@ -489,7 +515,7 @@ pub async fn diff(
         args.push(old);
     }
     let mut binary = simple(&metadata(&w.path, &args).await?);
-    if binary.is_none() && !stage {
+    if binary.is_none() && !stage && !working_link {
         let target_path = crate::files::links::target(&w.path, &p);
         let is_file = tokio::task::spawn_blocking(move || target_path.is_file()).await.unwrap_or(false);
         if is_file {
@@ -498,29 +524,45 @@ pub async fn diff(
     }
     let mut output = json!({"path":p,"originalPath":old,"scope":q.scope,"before":"","after":"","isBinary":false});
     let image = mime(&p);
-    if image.is_none() && binary.is_some_and(|v| v.2) {
+    let regular_bound = if image.is_some() { files::MAX } else { TWO_MIB };
+    let (before_link, after_link) = if stage && image.is_some() {
+        (git_link(&w.path, old.as_deref().unwrap_or(&p), true).await?, git_link(&w.path, &p, false).await?)
+    } else if !stage && (image.is_some() || working_link) {
+        let before = git_link(&w.path, &p, false).await?
+            || if let Some(old) = &old { git_link(&w.path, old, false).await? } else { false };
+        (before, working_link)
+    } else {
+        (false, false)
+    };
+    let linked = before_link || after_link;
+    let image = image.filter(|_| !linked);
+    if !linked && image.is_none() && binary.is_some_and(|v| v.2) {
         output["isBinary"] = json!(true);
         return Ok(Json(output));
     }
-    let bound = if image.is_some() { files::MAX } else { TWO_MIB };
+    let before_bound = if before_link { TWO_MIB } else { regular_bound };
+    let after_bound = if after_link { TWO_MIB } else { regular_bound };
     let current = format!(":./{p}");
     let mut before = if stage {
-        blob(&w.path, &format!("HEAD:./{}", old.as_deref().unwrap_or(&p)), "show", bound).await?
+        blob(&w.path, &format!("HEAD:./{}", old.as_deref().unwrap_or(&p)), "show", before_bound).await?
     } else {
-        blob(&w.path, &current, "cat-file", bound).await?
+        blob(&w.path, &current, "cat-file", before_bound).await?
     };
     if !stage
         && before.is_none()
         && let Some(old) = &old
     {
-        before = blob(&w.path, &format!(":./{old}"), "cat-file", bound).await?;
+        before = blob(&w.path, &format!(":./{old}"), "cat-file", before_bound).await?;
     }
     let after = if stage {
-        blob(&w.path, &current, "cat-file", bound).await?
+        blob(&w.path, &current, "cat-file", after_bound).await?
     } else {
-        crate::files::links::read_lenient_async(w.path.clone(), p.clone(), bound).await?
+        working_tree_side(w.path.clone(), p.clone(), after_bound).await?
     };
     let output = tokio::task::spawn_blocking(move || {
+        let is_text = |bytes: &[u8]| !bytes.contains(&0) && std::str::from_utf8(bytes).is_ok();
+        let before = before.filter(|bytes| !linked || before_link || is_text(bytes));
+        let after = after.filter(|bytes| !linked || after_link || is_text(bytes));
         super::sides(&mut output, image, before, after);
         output
     })
@@ -566,6 +608,21 @@ mod tests {
             numstats("3\t1\ta.rs\x004\t0\t\0old.rs\0new.rs\x005\t2\t\0orphan.rs\0").collect::<Vec<_>>(),
             vec![("a.rs", None, (3, 1, false)), ("new.rs", Some("old.rs"), (4, 0, false))]
         );
+    }
+
+    #[test]
+    fn a_staged_type_change_is_a_visible_status_entry() {
+        let empty = pt("", false);
+        let (map, _) = assemble_status(
+            &pt("T\0type.txt\0", false),
+            &empty,
+            &empty,
+            &pt("1\t1\ttype.txt\0", false),
+            &empty,
+            None,
+            16,
+        );
+        assert_eq!(map["type.txt"].staged_status, Some("modified"));
     }
 
     #[test]
