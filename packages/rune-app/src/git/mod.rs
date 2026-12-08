@@ -90,7 +90,7 @@ use request::{Completed, GitMessage, Lane, Mutation, MutationKind, Read, Request
 use rune::edit::TextEdit;
 use rune_theme_codenomad::git_diff::{ImageCache, image_cache};
 use rune_theme_codenomad::git_panel::ScrollBookmark;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Mode {
@@ -229,6 +229,7 @@ pub(crate) struct Ui {
     filter: TextEdit,
     history: History,
     changes: Changes,
+    checkout_drafts: HashMap<String, String>,
     menu: rune_theme_codenomad::action_menu::State<crate::State>,
     open_menu: Option<Id>,
     changes_scroll: ScrollBookmark,
@@ -283,6 +284,7 @@ impl Ui {
             filter: TextEdit::new(""),
             history: History::default(),
             changes: Changes::default(),
+            checkout_drafts: HashMap::new(),
             menu: Default::default(),
             open_menu: None,
             changes_scroll: ScrollBookmark::default(),
@@ -344,8 +346,9 @@ impl Ui {
                 && self.slug != self.session_slug
                 && self.changes.draft.text.is_empty()
             {
+                let previous = self.tree().cloned();
                 self.slug.clone_from(&self.session_slug);
-                self.reset_tree();
+                self.reset_tree(previous.as_ref());
             }
         }
         true
@@ -426,6 +429,11 @@ impl Ui {
 
     pub(crate) fn draft_bytes(&self) -> usize {
         self.changes.draft.text.len()
+            + self
+                .checkout_drafts
+                .values()
+                .map(String::len)
+                .sum::<usize>()
     }
 
     pub(crate) fn evict_inactive_caches(&mut self) -> usize {
@@ -510,19 +518,34 @@ impl Ui {
                     .any(|tree| tree.slug == slug && !tree.missing)
             })
         {
+            let previous = self.tree().cloned();
             self.slug = slug;
-            self.reset_tree();
+            self.reset_tree(previous.as_ref());
             self.demand();
         }
     }
 
-    fn reset_tree(&mut self) {
+    fn reset_tree(&mut self, previous: Option<&Worktree>) {
         self.tree_epoch = self.tree_epoch.wrapping_add(1);
         self.index_checked = None;
         self.scope = std::rc::Rc::new(());
         self.picker = false;
         let open = self.changes.open;
+        if let Some(previous) = previous
+            && !self.changes.draft.text.is_empty()
+            && self.changes.amend_prefilled.as_deref() != Some(self.changes.draft.text.as_str())
+        {
+            self.checkout_drafts.insert(
+                previous.directory.clone(),
+                std::mem::take(&mut self.changes.draft.text),
+            );
+        }
         self.changes = Changes::default();
+        if let Some(directory) = self.tree().map(|tree| tree.directory.clone())
+            && let Some(draft) = self.checkout_drafts.remove(&directory)
+        {
+            self.changes.draft = TextEdit::new(draft);
+        }
         self.menu = Default::default();
         self.open_menu = None;
         self.changes.open = open;

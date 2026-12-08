@@ -21,6 +21,7 @@ Changes has two independently collapsible sections, initially expanded: Staged
 Changes (Git actions and the compact commit field before its rows) and Changes. Collapsing keeps the commit draft and
 selection, reads no status and leaves the header a staging drop target; mode
 switches and refreshes keep both disclosure states.
+Each browsed checkout keeps its own commit-message draft in the project tab.
 
 A commit waits for the user's Git hooks and signing. If they fail, the staged
 changes remain available for another attempt.

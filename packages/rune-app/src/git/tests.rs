@@ -74,6 +74,33 @@ fn statuses(ui: &mut Ui, rows: Vec<Status>) {
 }
 
 #[test]
+fn checkout_switch_preserves_independent_drafts_and_settles_the_submitted_one() {
+    let mut ui = ui();
+    let root = ui.tree().unwrap().clone();
+    let epoch = ui.tree_epoch;
+    ui.changes.draft = TextEdit::new("root draft");
+    ui.select_tree("other".into());
+    assert!(ui.changes.draft.text.is_empty());
+    ui.changes.draft = TextEdit::new("other draft");
+    ui.select_tree("root".into());
+    assert_eq!(ui.changes.draft.text, "root draft");
+    ui.select_tree("other".into());
+    assert_eq!(ui.changes.draft.text, "other draft");
+    ui.settle_mutation(
+        epoch,
+        &root,
+        Mutation::Commit {
+            draft: "root draft".into(),
+            message: "root draft".into(),
+        },
+        Ok(()),
+    );
+    assert_eq!(ui.changes.draft.text, "other draft");
+    ui.select_tree("root".into());
+    assert!(ui.changes.draft.text.is_empty());
+}
+
+#[test]
 fn large_status_preserves_sticky_rows_and_never_stages_hidden_whitespace() {
     let mut changes = Changes::default();
     let mut statuses: Vec<_> = (0..2700)

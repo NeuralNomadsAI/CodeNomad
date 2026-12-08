@@ -44,8 +44,9 @@ impl Ui {
                 if workspace_id == &self.backend.workspace =>
             {
                 self.stopped = true;
-                self.reset_tree();
                 self.inventory = None;
+                self.checkout_drafts.clear();
+                self.reset_tree(None);
                 self.demand();
             }
             _ => {}

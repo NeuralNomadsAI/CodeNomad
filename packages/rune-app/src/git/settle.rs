@@ -69,7 +69,7 @@ impl Ui {
                     .is_none_or(|(a, b)| !same_tree(a, b));
                 if replaced || repository != self.repository() {
                     let notice = self.mutation_message.take();
-                    self.reset_tree();
+                    self.reset_tree(previous.as_ref());
                     if !replaced {
                         self.mutation_message = notice;
                     }
@@ -191,6 +191,18 @@ impl Ui {
         self.dirty(&[Lane::History]);
         self.invalidated_files = true;
         if epoch != self.tree_epoch || !self.tree().is_some_and(|tree| same_tree(origin, tree)) {
+            if outcome.is_ok()
+                && let Mutation::Commit { draft, .. } | Mutation::CommitAmend { draft, .. } =
+                    &action
+            {
+                if self.tree().is_some_and(|tree| same_tree(origin, tree)) {
+                    if self.changes.draft.text == *draft {
+                        self.changes.draft = TextEdit::new("");
+                    }
+                } else if self.checkout_drafts.get(&origin.directory) == Some(draft) {
+                    self.checkout_drafts.remove(&origin.directory);
+                }
+            }
             return;
         }
         if self

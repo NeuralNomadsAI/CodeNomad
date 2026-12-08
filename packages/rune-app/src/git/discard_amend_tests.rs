@@ -227,17 +227,38 @@ fn staged_discard_warns_about_hidden_unstaged_edits_and_rechecks_the_scope() {
         vec![],
     );
     let ui = state.git.owner.as_mut().unwrap();
-    let id = Id { section: Section::Staged, path: path.into() };
+    let id = Id {
+        section: Section::Staged,
+        path: path.into(),
+    };
     ui.request_discard(&id, None);
-    assert!(ui.pending_discard.as_ref().unwrap().also_unstaged.is_empty());
+    assert!(
+        ui.pending_discard
+            .as_ref()
+            .unwrap()
+            .also_unstaged
+            .is_empty()
+    );
 
     let mut reindented = modified(path, true, true);
     reindented.whitespace_only = true;
-    ui.accept(Lane::Changes, Value::Changes(vec![reindented], None, ui.index_revision));
-    assert!(ui.pending_discard.is_none(), "the old warning no longer covers the edit");
+    ui.accept(
+        Lane::Changes,
+        Value::Changes(vec![reindented], None, ui.index_revision),
+    );
+    assert!(
+        ui.pending_discard.is_none(),
+        "the old warning no longer covers the edit"
+    );
     assert_eq!(ui.changes.section(Section::Unstaged).count(), 0);
     ui.request_discard(&id, None);
-    assert!(ui.pending_discard.as_ref().unwrap().also_unstaged.contains(path));
+    assert!(
+        ui.pending_discard
+            .as_ref()
+            .unwrap()
+            .also_unstaged
+            .contains(path)
+    );
 }
 
 #[test]
