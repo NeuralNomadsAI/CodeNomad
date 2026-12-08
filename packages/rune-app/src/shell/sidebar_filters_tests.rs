@@ -626,26 +626,206 @@ fn completed_title_pass_excludes_stale_local_titles_while_preserving_id_and_unti
         assert_eq!(visible_session_ids(&s), ["ses_alpha"]);
 
         // Untitled sessions have empty server titles, so localized fallback (`Sans titre`)
-        // remains searchable locally during `title_pass`; once a full scan returns the renamed
-        // session on the server, the server title supersedes the stale local untitled entry.
+        // remains searchable locally during `title_pass`; once a full scan completes without the
+        // session (either after advancing or a direct non-ASCII/full scan), a stale local untitled
+        // row absent from `remote_ids` is excluded just like on `dev`.
         s.screen.launcher_mut().unwrap().search = TextEdit::new("Sans titre");
         crate::launcher::search::receive_fixture_with_title_pass(&mut s, vec![], true);
         assert_eq!(visible_session_ids(&s), ["ses_untitled"]);
-        crate::launcher::search::receive_fixture_with_title_pass(
+        crate::launcher::search::advance_fixture_page(
             &mut s,
-            vec![codenomad_client::catalog::Member {
-                session: Session {
-                    id: "ses_untitled".into(),
-                    title: "Now titled".into(),
-                },
-                directory: "D:/repo".into(),
-                parent: None,
-                updated: 200,
-                archived: false,
-                interrupted_idle: None,
-            }],
+            vec![],
+            Some(codenomad_client::catalog::FilterCursor::fixture_next()),
+        );
+        assert_eq!(
+            visible_session_ids(&s),
+            ["ses_untitled"],
+            "intermediate full-scan pages keep untitled fallback until full scan finishes"
+        );
+        crate::launcher::search::advance_fixture_page(&mut s, vec![], None);
+        assert!(
+            visible_session_ids(&s).is_empty(),
+            "stale local untitled row must be excluded once full scan completes"
+        );
+        // Direct completed full scan (e.g. non-ASCII query skipping title_pass) also excludes stale untitled rows.
+        crate::launcher::search::receive_fixture(&mut s, vec![]);
+        assert!(visible_session_ids(&s).is_empty());
+    });
+}
+
+#[test]
+fn title_pass_authority_handles_incomplete_failed_filter_changes_more_and_id_only_queries() {
+    strings::with_locale("fr", || {
+        let (mut s, backend, project) = filter_fixture();
+        backend.client.record_session_meta(
+            &project.id,
+            [
+                ("sesidonly99".to_owned(), "D:/repo".to_owned(), 700),
+                ("ses_stale_id_title".to_owned(), "D:/repo".to_owned(), 650),
+            ],
+        );
+        {
+            let l = s.screen.launcher_mut().unwrap();
+            l.show_search = true;
+            l.sessions.push(Session {
+                id: "sesidonly99".into(),
+                title: "Completely unrelated".into(),
+            });
+            l.sessions.push(Session {
+                id: "ses_stale_id_title".into(),
+                title: "sesidonly99".into(),
+            });
+            l.search = TextEdit::new("Alpha task");
+        }
+
+        // 1. Incomplete title_pass (`next: Some(_)`) must NOT exclude local matches yet.
+        crate::launcher::search::receive_fixture_page(
+            &mut s,
+            vec![],
+            Some(codenomad_client::catalog::FilterCursor::fixture_next()),
+            true,
+        );
+        assert_eq!(visible_session_ids(&s), ["ses_alpha"]);
+
+        // 2. Failed title_pass must NOT exclude local matches.
+        crate::launcher::search::receive_fixture_error(&mut s, true);
+        assert_eq!(visible_session_ids(&s), ["ses_alpha"]);
+
+        // 3. Completed title_pass excludes stale local title AND keeps excluding it across
+        //    clicking More (`advance`) and intermediate full-scan pages (`next: Some(_)`).
+        crate::launcher::search::receive_fixture_with_title_pass(&mut s, vec![], true);
+        assert!(visible_session_ids(&s).is_empty());
+        {
+            let l = s.screen.launcher_mut().unwrap();
+            l.search_results.advance();
+        }
+        assert!(crate::launcher::search::poll_fixture(&mut s));
+        assert!(
+            !s.screen.launcher().unwrap().search_results.is_title_pass(),
+            "clicking More after completed title_pass must transition into the ID-scan pass"
+        );
+        assert!(
+            visible_session_ids(&s).is_empty(),
+            "stale local title must stay excluded while the More ID-scan page is in flight"
+        );
+        crate::launcher::search::finish_pending_fixture_page(
+            &mut s,
+            vec![],
+            Some(codenomad_client::catalog::FilterCursor::fixture_next()),
+        );
+        assert!(
+            visible_session_ids(&s).is_empty(),
+            "stale local title must stay excluded across intermediate full-scan pages"
+        );
+
+        // 4. Changing query, worktree filter, or archive filter immediately drops authority.
+        s.screen.launcher_mut().unwrap().search = TextEdit::new("Bravo task");
+        assert_eq!(visible_session_ids(&s), ["ses_bravo"]);
+
+        s.screen.launcher_mut().unwrap().search = TextEdit::new("Alpha task");
+        crate::launcher::search::receive_fixture_with_title_pass(&mut s, vec![], true);
+        assert!(visible_session_ids(&s).is_empty());
+        session_actions::set_worktree_filter(
+            &mut s,
+            "/mnt/d/repo/.wt/alpha".into(),
+            &mut rune::Tx::default(),
+        );
+        assert_eq!(visible_session_ids(&s), ["ses_alpha"]);
+
+        s.screen.launcher_mut().unwrap().search = TextEdit::new("Archived");
+        session_actions::set_archive_filter(&mut s, ArchiveFilter::All, &mut rune::Tx::default());
+        assert_eq!(visible_session_ids(&s), ["ses_arch"]);
+        crate::launcher::search::receive_fixture_with_title_pass(&mut s, vec![], true);
+        assert!(visible_session_ids(&s).is_empty());
+        session_actions::set_archive_filter(
+            &mut s,
+            ArchiveFilter::Archived,
+            &mut rune::Tx::default(),
+        );
+        assert_eq!(visible_session_ids(&s), ["ses_arch"]);
+
+        // Reset filters for ID-only query test.
+        session_actions::set_worktree_filter(&mut s, String::new(), &mut rune::Tx::default());
+        session_actions::set_archive_filter(
+            &mut s,
+            ArchiveFilter::Active,
+            &mut rune::Tx::default(),
+        );
+
+        // 5. An ID-only ASCII query without `%` or `_` enters `title_pass`; after server returns
+        //    empty `title_pass`, literal ID match survives while stale title match is excluded.
+        s.screen.launcher_mut().unwrap().search = TextEdit::new("sesidonly99");
+        assert!(crate::launcher::search::poll_fixture(&mut s));
+        assert!(
+            s.screen.launcher().unwrap().search_results.is_title_pass(),
+            "ASCII ID-only query without % or _ enters title_pass"
+        );
+        crate::launcher::search::finish_pending_fixture_page(&mut s, vec![], None);
+        assert_eq!(visible_session_ids(&s), ["sesidonly99"]);
+    });
+}
+
+#[test]
+fn session_created_during_exhaustive_search_stays_visible() {
+    strings::with_locale("fr", || {
+        let (mut s, backend, project) = filter_fixture();
+        {
+            let l = s.screen.launcher_mut().unwrap();
+            l.show_search = true;
+            l.search = TextEdit::new("Fresh topic");
+        }
+        // Exhaustive ASCII title_pass completes with no matches yet.
+        crate::launcher::search::receive_fixture_with_title_pass(&mut s, vec![], true);
+        assert!(visible_session_ids(&s).is_empty());
+
+        // 1. Bound Reply::Created invalidates search results so the new matching session appears.
+        backend.client.record_session_meta(
+            &project.id,
+            [("ses_created_bound".to_owned(), "D:/repo".to_owned(), 900)],
+        );
+        crate::launcher::search::deliver_created_fixture(
+            &mut s,
+            "ses_created_bound",
+            "Fresh topic bound",
             false,
         );
-        assert!(visible_session_ids(&s).is_empty());
+        assert_eq!(visible_session_ids(&s), ["ses_created_bound"]);
+
+        // 2. Superseded Reply::Created during a completed title_pass also stays visible.
+        crate::launcher::search::receive_fixture_with_title_pass(&mut s, vec![], true);
+        backend.client.record_session_meta(
+            &project.id,
+            [(
+                "ses_created_superseded".to_owned(),
+                "D:/repo".to_owned(),
+                910,
+            )],
+        );
+        crate::launcher::search::deliver_created_fixture(
+            &mut s,
+            "ses_created_superseded",
+            "Fresh topic superseded",
+            true,
+        );
+        assert!(
+            visible_session_ids(&s).contains(&"ses_created_superseded".to_owned()),
+            "superseded Reply::Created must stay visible during exhaustive search"
+        );
+
+        // 3. Reply::CreatedUnbound during a completed title_pass also stays visible.
+        crate::launcher::search::receive_fixture_with_title_pass(&mut s, vec![], true);
+        backend.client.record_session_meta(
+            &project.id,
+            [("ses_created_unbound".to_owned(), "D:/repo".to_owned(), 920)],
+        );
+        crate::launcher::search::deliver_created_unbound_fixture(
+            &mut s,
+            "ses_created_unbound",
+            "Fresh topic unbound",
+        );
+        assert!(
+            visible_session_ids(&s).contains(&"ses_created_unbound".to_owned()),
+            "Reply::CreatedUnbound must stay visible during exhaustive search"
+        );
     });
 }

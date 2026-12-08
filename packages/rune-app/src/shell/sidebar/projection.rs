@@ -294,7 +294,11 @@ fn collect_filter_candidates(
         } else {
             trimmed
         };
-        ((!local_id_only || trimmed.is_empty()) && display.to_lowercase().contains(filter))
+        let exempt_untitled = trimmed.is_empty()
+            && s.screen
+                .launcher()
+                .is_some_and(|l| Search::title_pass_only_complete(s, l));
+        ((!local_id_only || exempt_untitled) && display.to_lowercase().contains(filter))
             || id.to_lowercase().contains(filter)
     };
     if archive_ok
