@@ -113,66 +113,73 @@ test("transient snapshot error at boot retains registered-v1 instead of clearing
   } finally { await cleanup?.(); await rm(directory, { recursive: true, force: true }) }
 })
 
-test("calendar step racing with retainWithoutPresence keeps registered-v1 intact and prevents disposal", async () => {
+test("calendar step entering while mark(false) is in flight restores registered-v1 and prevents disposal", async () => {
   const temporary = path.join(os.tmpdir(), "opencode")
   await mkdir(temporary, { recursive: true })
   const directory = await mkdtemp(path.join(temporary, "missions-calendar-retain-race-"))
   const lease = path.join(directory, "abc.lease")
   await writeFile(lease, "")
   const tools = new Map<string, any>()
-  const removed: string[] = []
-  let disposedRpc = 0, blockRetainScan = false
-  let onRetainScan!: () => void
-  const retainScanHit = new Promise<void>(resolve => { onRetainScan = resolve })
-  let releaseRetainScan!: () => void
-  const retainScanBarrier = new Promise<void>(resolve => { releaseRetainScan = resolve })
-  let carrierRead!: () => void
-  const carrierEntered = new Promise<void>(resolve => { carrierRead = resolve })
+  const values = new Map<string, unknown>()
+  let registeredKey: string | undefined
+  let disposedRpc = 0, blockRemove = false
+  let onRemoveHit!: () => void
+  const removeHit = new Promise<void>(resolve => { onRemoveHit = resolve })
+  let releaseRemove!: () => void
+  const removeBarrier = new Promise<void>(resolve => { releaseRemove = resolve })
+  let onCalendarSlotRead!: () => void
+  const calendarSlotRead = new Promise<void>(resolve => { onCalendarSlotRead = resolve })
   const cleanup = await desktopPlugin(directory).setup({
     location: { directory, project: { id: "project", canonical: directory } },
     storage: {
-      get: async () => undefined,
-      set: async () => {},
-      remove: async (key: string) => { removed.push(key) },
-      scan: async () => {
-        if (blockRetainScan) {
-          blockRetainScan = false
-          onRetainScan()
-          await retainScanBarrier
-        }
-        return { entries: [] }
+      get: async (key: string) => {
+        if (key.startsWith("codenomad-missions/calendar-v1/")) onCalendarSlotRead()
+        return values.get(key)
       },
+      set: async (key: string, value: unknown) => {
+        if (key.startsWith("codenomad-missions/registered-v1/")) registeredKey = key
+        values.set(key, value)
+      },
+      remove: async (key: string) => {
+        if (blockRemove && key.startsWith("codenomad-missions/registered-v1/")) {
+          blockRemove = false
+          onRemoveHit()
+          await removeBarrier
+        }
+        values.delete(key)
+      },
+      scan: async () => ({ entries: [] }),
     },
     session: {
-      get: async ({ sessionID }: { sessionID: string }) => {
-        if (sessionID === "ses_carrier") carrierRead()
-        return { id: sessionID, projectID: "project", location: { directory }, metadata: { "codenomad.mission-calendar": { version: 1 } } }
-      },
+      get: async ({ sessionID }: { sessionID: string }) => ({
+        id: sessionID, projectID: "project", location: { directory }, metadata: { "codenomad.mission-calendar": { version: 1 } },
+      }),
       hook: async () => ({ dispose: async () => {} }),
     },
     rpc: { register: async () => ({ dispose: async () => { disposedRpc++ }, events: { emit: async () => {} } }) },
     tool: { transform: async (callback: any) => { callback({ namespace() {}, add: (tool: any) => tools.set(tool.name, tool) }); return { dispose: async () => {} } } },
   } as never)
   try {
-    // Drop the backend lease so the next presence tick enters retainWithoutPresence -> retainMissionWork -> storage.scan.
-    blockRetainScan = true
+    assert.ok(registeredKey && values.get(registeredKey) === true)
+    // Drop the backend lease so retainWithoutPresence enters mark(false) -> storage.remove.
+    blockRemove = true
     await rm(lease, { force: true })
-    await retainScanHit
-    // A calendar step arrives while retainWithoutPresence is awaiting retainMissionWork.
+    await removeHit
+    // A calendar step arrives while storage.remove (mark(false)) is in flight.
     const calendarStep = tools.get("mission_calendar_run").execute(
       { objective: "Review", template: "custom" },
       { sessionID: "ses_carrier", messageID: "msg_aut_01ABC_1", id: "call", progress: async () => {} },
     )
-    await carrierEntered
-    // Let mission_calendar_run enter registered(work), increment runs, and await presence.reconcile().
-    await new Promise(resolve => setTimeout(resolve, 25))
-    releaseRetainScan()
+    await calendarSlotRead
+    // Drain microtasks so registered(work) increments runs and joins presence.reconcile() before remove resolves.
+    await new Promise<void>(resolve => setImmediate(resolve))
+    releaseRemove()
     await assert.rejects(calendarStep, /^Error: mission-calendar-service$/)
-    assert.equal(removed.filter(key => key.startsWith("codenomad-missions/registered-v1/")).length, 0,
-      "registered-v1 must not be deleted when a calendar step arrived during retainWithoutPresence")
+    assert.equal(values.get(registeredKey!), true,
+      "registered-v1 must be restored before the calendar step runs after an in-flight mark(false)")
     assert.equal(disposedRpc, 0, "RPC registration must not be disposed while a calendar step is active")
   } finally {
-    releaseRetainScan?.()
+    releaseRemove?.()
     await cleanup?.()
     await rm(directory, { recursive: true, force: true })
   }

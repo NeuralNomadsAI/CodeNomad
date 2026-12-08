@@ -277,8 +277,9 @@ export const registerNativeCoordinatorGoalRuntime = Effect.fn("missions.register
       after = page.next
     } while (after)
 
+    let snapshotFailed = false
     if (includeUnrecorded || missionIDs.size === 0) {
-      const snapshot = await journal.snapshot().catch(() => undefined)
+      const snapshot = await journal.snapshot().catch(() => { snapshotFailed = true; return undefined })
       for (const mission of snapshot?.missions ?? []) {
         if (mission.coordinatorGoal) missionIDs.add(mission.id)
       }
@@ -306,7 +307,7 @@ export const registerNativeCoordinatorGoalRuntime = Effect.fn("missions.register
       if (result && result.decision.kind !== "noop") reconciled++
     }
     if (!active) return reconciled
-    await syncWatchdog(activeCount > 0)
+    await syncWatchdog(() => snapshotFailed || activeCount > 0 ? Promise.resolve(true) : hasAnyActiveGoalMission())
     return reconciled
   }
 
@@ -372,8 +373,7 @@ export const registerNativeCoordinatorGoalRuntime = Effect.fn("missions.register
           }
         })),
         Effect.catch(error => {
-          failedUnavailable = !!error && typeof error === "object" && "_tag" in error && error._tag === "RpcError"
-            && "type" in error && error.type === "rpc.unavailable"
+          failedUnavailable = !!error && typeof error === "object" && "type" in error && error.type === "rpc.unavailable"
           return Effect.void
         }),
       )

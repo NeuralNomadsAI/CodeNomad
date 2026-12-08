@@ -48,10 +48,20 @@ export function desktopPlugin(presenceDirectory: string | readonly string[], hum
       // journal only for a project whose Missions were registered when the service stopped.
       const registered = `codenomad-missions/registered-v1/${stableToken(`${ctx.location.project.id}\0${ctx.location.project.canonical}`, 24)}`
       let runs = 0, marked = await ctx.storage.get(registered).then(value => value !== undefined, () => false)
-      const mark = async (next: boolean) => {
-        if (marked === next) return
-        marked = next
-        await (next ? ctx.storage.set(registered, true) : ctx.storage.remove(registered)).catch(() => undefined)
+      let markChain = Promise.resolve()
+      const mark = (next: boolean) => {
+        markChain = markChain.then(async () => {
+          const effective = next || runs > 0
+          if (marked === effective) return
+          try {
+            if (effective) await ctx.storage.set(registered, true)
+            else await ctx.storage.remove(registered)
+            marked = effective
+          } catch {
+            // Keep prior `marked` state so a subsequent call retries the write.
+          }
+        })
+        return markChain
       }
       // Prepared and paused Missions wait for a person: only a running one resumes by itself.
       // A transient snapshot failure keeps the marker rather than permanently disabling restart re-registration.
@@ -121,6 +131,7 @@ export function desktopPlugin(presenceDirectory: string | readonly string[], hum
           await presence.reconcile()
           for (let pass = 0; !core && pass < 2; pass++) await presence.reconcile()
           if (!core) throw new Error("mission-calendar-unavailable")
+          await mark(true)
           return await work()
         } finally { runs-- }
       }).catch(async error => { await disposeBusiness(); await presence(); index.dispose(); throw error })

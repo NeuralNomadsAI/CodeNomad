@@ -26,9 +26,12 @@ export type MissionCalendarView = {
 const TITLE = "Mission calendars"
 function sameDirectory(left: string, right: string): boolean {
   const normalize = (value: string) => {
-    const trimmed = value.replace(/[\\/]+$/, "")
-    const normalized = process.platform === "win32" ? trimmed.replace(/\//g, "\\").toLowerCase() : trimmed
-    return normalized || value
+    if (process.platform === "win32") {
+      const trimmed = value.replace(/[\\/]+$/, "")
+      return (trimmed || value).replace(/\//g, "\\").toLowerCase()
+    }
+    const trimmed = value.replace(/\/+$/, "")
+    return trimmed || value
   }
   return normalize(left) === normalize(right)
 }
