@@ -1,6 +1,5 @@
 //! Workspace-scoped filtering, shared end-to-end budgeting, and checkout-revocation publication
 //! guards for `GET /api/session/active`.
-pub(crate) mod activity;
 pub(crate) mod cached;
 use std::{
     collections::{HashMap, HashSet},

@@ -59,7 +59,6 @@ pub struct App {
     pub session_placement: Lock<SessionPlacementTracker>,
     pub session_placement_changed: Notify,
     pub(crate) active_checkout_proofs: crate::opencode::proxy::active_sessions::cached::Proofs,
-    pub(crate) active_inventory: crate::opencode::proxy::active_sessions::activity::Activity,
     pub active_cursors: Lock<std::collections::VecDeque<ActiveCursor>>,
     pub mission_bridge: Option<String>,
     /// The published automation bridge token: the Missions fixture's when it runs, else fresh.
@@ -111,8 +110,8 @@ impl SessionPlacementTracker {
             || self.by_session.get(session).is_some_and(|rev| *rev > since)
     }
 
-    pub(crate) fn track_display(&mut self, endpoint: &Arc<crate::opencode::Endpoint>, stream: (u64, &'static str)) {
-        if self.locations.set_source(endpoint, stream) {
+    pub(crate) fn track_display(&mut self, endpoint: &Arc<crate::opencode::Endpoint>) {
+        if self.locations.set_source(endpoint) {
             PlacementMutationGuard::bump_locked(self, None);
         }
     }
@@ -275,7 +274,6 @@ impl App {
             session_placement: Default::default(),
             session_placement_changed: Notify::new(),
             active_checkout_proofs: Default::default(),
-            active_inventory: Default::default(),
             active_cursors: Default::default(),
             mission_bridge,
             mission_control_slot: Semaphore::new(1),
@@ -295,10 +293,6 @@ impl App {
         PlacementMutationGuard::bump_locked(&mut tracker, session_id);
         drop(tracker);
         self.session_placement_changed.notify_waiters();
-    }
-    pub(crate) fn active_stream(&self) -> (u64, &'static str) {
-        let inventory = self.inner.lock().unwrap();
-        (inventory.generation, inventory.status)
     }
     pub fn begin_session_placement_mutation(&self, session_id: Option<&str>) -> PlacementMutationGuard<'_> {
         let mut tracker = self.session_placement.lock().unwrap();

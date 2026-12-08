@@ -242,8 +242,9 @@ npm run test:native:event-relay -- <cli>
 ```
 
 The active-session load case checks the first page separately and measures warmed
-status, verified row coverage and latency while 44 roots submit prompts and create child
-sessions, with eight roots moving between linked worktrees.
+reads at Rune's activity retry cadence while 44 roots submit prompts and create children.
+Eight roots move between independently owned workspaces; both views are checked for their
+arrival and departure by session ID.
 
 The worktree and relay cases are also Cargo integration tests. Set
 `CODENOMAD_NATIVE_CLI` to `<cli>` and run

@@ -31,7 +31,6 @@ pub(crate) struct Placement {
 #[derive(Default)]
 pub(crate) struct Locations {
     source: Weak<Endpoint>,
-    stream: (u64, &'static str),
     entries: HashMap<String, Placement>,
 }
 
@@ -40,12 +39,11 @@ impl Locations {
         self.source.ptr_eq(&Arc::downgrade(endpoint))
     }
 
-    pub(crate) fn set_source(&mut self, endpoint: &Arc<Endpoint>, stream: (u64, &'static str)) -> bool {
-        if self.tracks(endpoint) && self.stream == stream {
+    pub(crate) fn set_source(&mut self, endpoint: &Arc<Endpoint>) -> bool {
+        if self.tracks(endpoint) {
             return false;
         }
         self.source = Arc::downgrade(endpoint);
-        self.stream = stream;
         true
     }
 

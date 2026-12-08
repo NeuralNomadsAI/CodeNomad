@@ -34,7 +34,7 @@ async fn page_after(h: &Harness, after: Option<&str>) -> Value {
         crate::opencode::proxy::relay(State(h.app.clone()), req).await.unwrap()
     })
     .await
-    .expect("activity reads must not wait for background verification");
+    .expect("the native activity read must not wait for placement verification");
     assert_eq!(response.status(), Status::OK);
     serde_json::from_slice(&axum::body::to_bytes(response.into_body(), usize::MAX).await.unwrap()).unwrap()
 }
@@ -45,8 +45,7 @@ async fn active_sessions_keep_verified_rows_and_expire_a_withheld_move() {
     let started = Arc::new(Notify::new());
     let finish = Arc::new(Notify::new());
     let activity_reads = Arc::new(AtomicUsize::new(0));
-    let activity_started = Arc::new(Notify::new());
-    let seeded = Arc::new(AtomicBool::new(false));
+    let active_now = Arc::new(AtomicBool::new(false));
     let silent_read = Arc::new(Notify::new());
     let silent_finish = Arc::new(Notify::new());
     let moved = Arc::new(AtomicBool::new(false));
@@ -61,26 +60,17 @@ async fn active_sessions_keep_verified_rows_and_expire_a_withheld_move() {
     let router = Router::new().fallback(any({
         let (started, finish) = (started.clone(), finish.clone());
         let (silent_read, silent_finish) = (silent_read.clone(), silent_finish.clone());
-        let (moved, seeded) = (moved.clone(), seeded.clone());
-        let activity_started = activity_started.clone();
+        let (moved, active_now, activity_reads) = (moved.clone(), active_now.clone(), activity_reads.clone());
         move |req: Request<Body>| {
             let (active, rows, started, finish) = (active.clone(), rows.clone(), started.clone(), finish.clone());
             let (silent_read, silent_finish) = (silent_read.clone(), silent_finish.clone());
-            let (activity_reads, moved, seeded) = (activity_reads.clone(), moved.clone(), seeded.clone());
-            let activity_started = activity_started.clone();
+            let (activity_reads, moved, active_now) = (activity_reads.clone(), moved.clone(), active_now.clone());
             async move {
                 match req.uri().path() {
                     "/api/session/active" => {
-                        match activity_reads.fetch_add(1, Ordering::AcqRel) {
-                            0 => return Status::SERVICE_UNAVAILABLE.into_response(),
-                            1 => {
-                                activity_started.notify_one();
-                                tokio::time::sleep(Duration::from_millis(4100)).await;
-                            }
-                            _ if seeded.load(Ordering::Acquire) => {}
-                            _ => return Status::SERVICE_UNAVAILABLE.into_response(),
-                        }
-                        Json(json!({"data":active})).into_response()
+                        activity_reads.fetch_add(1, Ordering::AcqRel);
+                        Json(if active_now.load(Ordering::Acquire) { json!({"data":active}) } else { json!({"data":{}}) })
+                            .into_response()
                     }
                     "/api/session/ses_slow" => {
                         if !moved.load(Ordering::Acquire) {
@@ -95,6 +85,7 @@ async fn active_sessions_keep_verified_rows_and_expire_a_withheld_move() {
                         Json(json!({"data":{"id":"ses_002","location":{"directory":"/elsewhere","workspaceID":"ws_remote"}}})).into_response()
                     }
                     "/api/session" => Json(json!({"data":rows,"cursor":{"next":null}})).into_response(),
+                    "/api/session/ses_001" => Status::NOT_FOUND.into_response(),
                     path => panic!("unexpected native point lookup: {path}"),
                 }
             }
@@ -102,25 +93,19 @@ async fn active_sessions_keep_verified_rows_and_expire_a_withheld_move() {
     }));
     let task = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
 
-    assert_eq!(page(&h).await["incomplete"], true);
-    tokio::time::timeout(Duration::from_secs(3), async {
-        loop {
-            tokio::select! {
-                _ = activity_started.notified() => break,
-                _ = tokio::time::sleep(Duration::from_millis(30)) => { page(&h).await; }
-            }
-        }
-    })
-    .await
-    .expect("a failed HTTP activity read should retry");
-    // The slow HTTP result must still seed the cache after a relay gap.
+    let empty = page(&h).await;
+    assert_eq!(empty["data"], json!({}));
+    assert!(empty.get("incomplete").is_none());
+    assert_eq!(activity_reads.load(Ordering::Acquire), 1);
+    // The next HTTP request must observe native activity begun during a relay gap.
+    active_now.store(true, Ordering::Release);
     {
         let mut inventory = h.app.inner.lock().unwrap();
         inventory.generation += 1;
         inventory.status = "connecting";
     }
     assert_eq!(page(&h).await["incomplete"], true);
-    h.app.inner.lock().unwrap().status = "connected";
+    assert_eq!(activity_reads.load(Ordering::Acquire), 2);
     tokio::time::timeout(Duration::from_secs(12), async {
         loop {
             let snapshot = page(&h).await;
@@ -133,7 +118,6 @@ async fn active_sessions_keep_verified_rows_and_expire_a_withheld_move() {
     })
     .await
     .expect("verified sessions must be usable while the point lookup is blocked");
-    seeded.store(true, Ordering::Release);
     tokio::time::timeout(Duration::from_secs(3), started.notified()).await.unwrap();
     h.app.note_session_placement_change(Some("ses_slow"));
     moved.store(true, Ordering::Release);
@@ -170,6 +154,15 @@ async fn active_sessions_keep_verified_rows_and_expire_a_withheld_move() {
     assert!(snapshot["data"].get("ses_slow").is_none());
     assert_eq!(snapshot["incomplete"], Value::Null);
 
+    {
+        let mut inventory = h.app.inner.lock().unwrap();
+        inventory.generation += 1;
+        inventory.status = "error";
+    }
+    let reconnected = page(&h).await;
+    assert_eq!(reconnected["data"], snapshot["data"]);
+    assert!(reconnected.get("incomplete").is_none(), "relay generation must not invalidate warmed placements");
+
     let cursor = h.app.issue_active_cursor(h.ws.id, "ses_049".into(), h.app.session_placement_snapshot());
     h.app.note_session_placement_change(Some("ses_000"));
     let later = page_after(&h, Some(&cursor)).await;
@@ -178,10 +171,10 @@ async fn active_sessions_keep_verified_rows_and_expire_a_withheld_move() {
 
     h.app.note_session_placement_change(Some("ses_001"));
     assert!(page(&h).await["data"].get("ses_001").is_none());
-    h.app.inner.lock().unwrap().status = "error";
+    active_now.store(false, Ordering::Release);
     let snapshot = page(&h).await;
     assert_eq!(snapshot["data"], json!({}));
-    assert_eq!(snapshot["incomplete"], true);
+    assert!(snapshot.get("incomplete").is_none(), "a fresh native empty set is complete");
     task.abort();
 }
 
@@ -214,6 +207,51 @@ async fn active_sessions_cached_checkout_is_revoked_when_its_git_marker_disappea
     })
     .await
     .expect("watcher did not revoke the cached checkout proof");
+}
+
+#[tokio::test]
+async fn active_sessions_checkout_queue_keeps_an_earlier_workspace_miss() {
+    use crate::opencode::proxy::active_sessions::cached::Proofs;
+
+    let h = Harness::new("cached-checkout-queue", true, true).await;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    h.app.native.replace_test_endpoint(listener.local_addr().unwrap());
+    let router = Router::new().fallback(any(|| std::future::pending::<Status>()));
+    let task = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    let endpoint = h.app.native.endpoint().unwrap();
+    let linked: Arc<str> = Arc::from(h.linked.as_ref().unwrap().to_str().unwrap());
+    let healthy: Arc<str> = Arc::from(h.ws.location["directory"].as_str().unwrap());
+    let mut blockers = Vec::new();
+    for _ in 0..5 {
+        let mut workspace = h.ws.clone();
+        workspace.id = uuid::Uuid::new_v4();
+        h.app.inner.lock().unwrap().workspaces.push(workspace.clone());
+        blockers.push(workspace);
+    }
+    for workspace in &blockers[..4] {
+        Proofs::warm_checkout(&h.app, workspace, &endpoint, linked.clone());
+    }
+    for name in ["backlog-one", "backlog-two"] {
+        let directory = h._dir.0.join(name);
+        std::fs::create_dir(&directory).unwrap();
+        Proofs::warm_checkout(&h.app, &blockers[4], &endpoint, Arc::from(directory.to_str().unwrap()));
+    }
+    Proofs::warm_checkout(&h.app, &h.ws, &endpoint, healthy.clone());
+    assert!(h.app.active_checkout_proofs.has_checkout(h.id, healthy.clone()));
+    assert!(!h.app.active_checkout_proofs.checkout_ready(h.id, healthy.clone()));
+
+    // Free two slots. The workspace with a backlog gets one turn, and the healthy
+    // workspace gets the other without having to request its checkout again.
+    h.app.inner.lock().unwrap().workspaces.retain(|workspace| !blockers[..2].iter().any(|b| b.id == workspace.id));
+    h.app.workspace_closed.notify_waiters();
+    tokio::time::timeout(Duration::from_secs(3), async {
+        while !h.app.active_checkout_proofs.checkout_ready(h.id, healthy.clone()) {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("an earlier checkout miss must keep its place across workspaces");
+    task.abort();
 }
 
 #[tokio::test]

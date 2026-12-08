@@ -264,7 +264,7 @@ async fn active_sessions_guards_two_checkout_revocation_shared_deadline_and_fore
     assert!(unrelated_body["data"].get("ses_a").is_some() && unrelated_body["data"].get("ses_b").is_some());
     crate::opencode::proxy::active_sessions::set_test_proof_hook(h.ws.id, None);
 
-    // 3. Delayed activity headers leave time to serve an incomplete cold display snapshot.
+    // 3. Delayed activity headers share the page budget; checkout and placement misses are asynchronous.
     mode.store(2, std::sync::atomic::Ordering::SeqCst);
     let tight = crate::opencode::proxy::active_sessions::ActiveBudgets {
         total: Duration::from_millis(1400),
@@ -273,7 +273,7 @@ async fn active_sessions_guards_two_checkout_revocation_shared_deadline_and_fore
         page: Duration::from_millis(350),
     };
     crate::opencode::proxy::active_sessions::set_test_budgets(h.ws.id, Some(tight));
-    for _ in 0..2 {
+    for pass in 0..2 {
         crate::worktrees::inventory::invalidate(&h.app);
         slow_tail.store(true, std::sync::atomic::Ordering::SeqCst);
         let started = std::time::Instant::now();
@@ -292,7 +292,11 @@ async fn active_sessions_guards_two_checkout_revocation_shared_deadline_and_fore
         );
         let page1: Value =
             serde_json::from_slice(&axum::body::to_bytes(cold_res.into_body(), usize::MAX).await.unwrap()).unwrap();
-        assert_eq!(page1["data"], json!({}));
+        if pass == 0 {
+            assert_eq!(page1["data"], json!({}));
+        } else {
+            assert!(page1["data"].get("ses_03").is_none() && page1["data"].get("ses_04").is_none());
+        }
         assert_eq!(page1["incomplete"], true);
     }
     crate::opencode::proxy::active_sessions::set_test_budgets(h.ws.id, None);
