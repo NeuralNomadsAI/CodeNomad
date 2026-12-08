@@ -45,6 +45,7 @@ test("event loss needs a later delivery on the same lane during verified stream 
   assert.equal(result.ineligible, 2)
   assert.deepEqual(ids(result.duplicates), ["delivery"])
   assert.equal(result.streamGaps.length, 2)
+  assert.equal(result.inconclusive, true)
 })
 
 test("an undrained lane is not a miss, and internal workspace selectors are excluded", () => {
@@ -55,5 +56,26 @@ test("an undrained lane is not a miss, and internal workspace selectors are excl
   const result = compareEvents(native, subscriber, locations, 40, 100)
   assert.deepEqual(result.missing, [])
   assert.deepEqual(ids(result.unresolved), ["tail"])
+  assert.equal(result.inconclusive, true)
   assert.equal(locationKey({ directory: root, workspaceID: "foreign" }), undefined)
+})
+
+test("setup deliveries cannot verify workload lanes, and each required lane needs a delivery", () => {
+  const native = { stream: streamWindows(), events: events([
+    ["setup", 1, 21, { sessionID: "two" }],
+    ["work", 2, 31],
+  ]) }
+  const subscriber = { stream: streamWindows(), events: events([
+    ["setup", 1, 22, { times: [22] }],
+    ["work", 2, 32, { times: [32] }],
+  ]) }
+  native.stream.start(10)
+  subscriber.stream.start(10)
+  const result = compareEvents(native, subscriber, locations, 40, 100, { workloadStart: 25, sessions: ["one", "two"] })
+  assert.equal(result.matched, 1)
+  assert.deepEqual(result.unverifiedSessions, ["two"])
+  assert.equal(result.inconclusive, true)
+  assert.equal(compareEvents(native, subscriber, locations, 40, 100, {
+    workloadStart: 25, sessions: ["one"],
+  }).inconclusive, false)
 })

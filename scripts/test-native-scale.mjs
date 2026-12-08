@@ -178,11 +178,31 @@ async function seedHistory(client, directories, signal) {
       type: "user", text: `Scale fixture history message ${index}`, time: { created: seed.time.created + index },
     }))
     const session = await client.session.import({ ...exported, location, messages }, options)
-    const page = await client.message.list({ sessionID: session.id, limit: 200 }, options)
-    assert(page.cursor?.next && page.data.length === 200, "Seeded native history must span more than one 200-message page")
-    // Keep an actual interior anchor so even a failed latest read cannot hide demand for the older page.
-    return { id: session.id, older: { kind: "before", messageID: messages[41].id } }
+    const read = cursor => client.message.list({ sessionID: session.id, limit: 4, order: "desc", cursor }, options)
+    const first = await read()
+    assert.equal(first.data.length, 4)
+    assertCursor(first.cursor?.next)
+    const next = await read(first.cursor.next)
+    assert.equal(next.data.length, 4)
+    const recent = [...first.data, ...next.data].sort((a, b) => a.id.localeCompare(b.id))
+    assertMessages(recent, messages.slice(-8))
+    // The latest plugin window contains 200 rows; "before" includes 16 rows at/after the anchor.
+    return { id: session.id, directory, latest: messages.slice(41), earlier: messages.slice(0, 57),
+      older: { kind: "before", messageID: messages[41].id }, first, next }
   }))
+}
+
+function assertCursor(cursor) {
+  assert(typeof cursor === "string" && cursor.length > 0, "Expected a continuation cursor")
+}
+
+function assertMessages(actual, expected) {
+  assert(Array.isArray(actual) && actual.length === expected.length, `Expected ${expected.length} seeded messages`)
+  for (const [index, message] of expected.entries()) {
+    assert.equal(actual[index]?.id, message.id, `Unexpected message ID at index ${index}`)
+    assert.equal(actual[index].type, message.type)
+    assert.equal(actual[index].text, message.text, `Unexpected text for ${message.id}`)
+  }
 }
 
 async function prepareProject({ root, git, openWorkspace }) {
@@ -220,7 +240,7 @@ async function* respond(request, gates) {
 }
 
 async function runCase(fixture, report, metrics, gates) {
-  const { client, fetch, signal, serverPid, serverClosed } = fixture
+  const { client, fetch, signal, pid: serverPid, serverClosed } = fixture
   const workspace = await prepareProject(fixture)
   const base = `/api/workspaces/${workspace.id}`
   const api = `${workspace.proxyPath}/api`
@@ -242,6 +262,9 @@ async function runCase(fixture, report, metrics, gates) {
   }
 
   const historySessions = await seedHistory(client, [workspace.location.directory, trees[0].registeredDirectory], signal)
+  const sidebar = await client.session.create({ title: "Scale sidebar reader",
+    location: { directory: trees[1].registeredDirectory }, model }, { signal })
+  const canaries = [...historySessions, { id: sidebar.id, directory: trees[1].registeredDirectory }]
   const locations = new Set([locationKey(workspace.location), ...trees.map(tree => locationKey({ directory: tree.registeredDirectory }))])
   const native = eventLog()
   const streams = new AbortController()
@@ -274,7 +297,7 @@ async function runCase(fixture, report, metrics, gates) {
   const tasks = []
   const pongs = new Set()
   const roots = []
-  let measuring = true, crashed = false
+  let measuring = true, crashed = false, workloadStart = Infinity
   void serverClosed.then(code => {
     if (!measuring) return
     crashed = true
@@ -297,16 +320,29 @@ async function runCase(fixture, report, metrics, gates) {
     }
   }
 
-  async function pages(read, name, route, filters, next = page => page.cursor?.next) {
+  async function pages(read, name, route, filters, { expected = [], requireNext = false } = {}) {
     const seen = new Set()
+    const remaining = new Set(expected)
     const pages = []
     let params = filters
     const deadline = filters.paginated ? AbortSignal.timeout(requestMs) : undefined
     while (params && !crashed) {
-      const page = await read(seen.size ? `${name}/next` : name, `${route}?${query(params)}`, { deadline })
+      const page = await read(seen.size ? `${name}/next` : name, `${route}?${query(params)}`, { deadline, validate: page => {
+        if (filters.paginated) {
+          assert(page.data && typeof page.data === "object" && !Array.isArray(page.data), "Expected an active session map")
+          assert.equal(page.paginated, true, "Expected paginated active sessions")
+          if (page.nextCursor != null) assertCursor(page.nextCursor)
+        } else {
+          assert(Array.isArray(page.data) && page.data.every(row => typeof row?.id === "string"), "Expected session rows")
+          assert(page.cursor && typeof page.cursor === "object" && !Array.isArray(page.cursor), "Expected a session list cursor envelope")
+          if (page.cursor.next != null || (requireNext && !seen.size)) assertCursor(page.cursor.next)
+          for (const row of page.data) remaining.delete(row.id)
+          if (!page.cursor.next) assert.equal(remaining.size, 0, "Completed session list omitted fixture conversations")
+        }
+      } })
       if (!page) break
       pages.push(page)
-      const cursor = next(page)
+      const cursor = filters.paginated ? page.nextCursor : page.cursor.next
       if (!cursor) break
       if (seen.has(cursor) || seen.size === 20) {
         metrics.fail(name, { error: "Continuation failed to finish within 20 pages" })
@@ -320,30 +356,41 @@ async function runCase(fixture, report, metrics, gates) {
 
   let historySelection = 0, treeSelection = 0
   const historyHeaders = { "x-codenomad-user-files": "reference-v1", "x-codenomad-media": "deferred" }
-  const history = (read, id, target, name = "history/window") => read(name, `${base}/session-history/window`, {
+  const history = (read, id, target, name, expected, older) => read(name, `${base}/session-history/window`, {
     body: { sessionID: id, target }, headers: historyHeaders,
-    validate: page => assert.equal(page.status, "window"),
+    validate: page => {
+      assert.equal(page.status, "window")
+      assertMessages(page.messages, expected)
+      if (older) assert.deepEqual(page.older, older, "Expected the older history continuation")
+    },
   })
   const probes = [
     async read => {
-      const active = await pages(read, "session/active", `${api}/session/active`, { paginated: 1 }, page => page.nextCursor)
+      const active = await pages(read, "session/active", `${api}/session/active`, { paginated: 1 })
       // Pages are separate snapshots: a single page is a lower bound on concurrent activity.
       report.load.peakActiveIDs = Math.max(report.load.peakActiveIDs, ...active.map(page => Object.keys(page.data ?? {}).length))
       report.load.partialActivePages += active.filter(page => page.incomplete).length
     },
     async read => {
-      await pages(read, "session/list", `${api}/session`, { project: project.id, limit: 32, order: "desc" })
+      await pages(read, "session/list", `${api}/session`, { project: project.id, limit: 32, order: "desc" }, {
+        expected: canaries.map(session => session.id), requireNext: roots.length + canaries.length > 32,
+      })
       const directory = trees[treeSelection++ % trees.length].registeredDirectory
-      await pages(read, "session/linked", `${api}/session`, { directory, parentID: "null", limit: 32, order: "desc" })
+      await pages(read, "session/linked", `${api}/session`, { directory, parentID: "null", limit: 32, order: "desc" }, {
+        expected: canaries.filter(session => session.directory === directory).map(session => session.id),
+      })
     },
     async read => {
-      const { id, older } = historySessions[historySelection++ % historySessions.length]
-      const page = await history(read, id, { kind: "latest" })
-      await history(read, id, page?.older ?? older, "history/window/older")
+      const { id, older, latest, earlier, first, next } = historySessions[historySelection++ % historySessions.length]
+      const page = await history(read, id, { kind: "latest" }, "history/window", latest, older)
+      await history(read, id, page?.older ?? older, "history/window/older", earlier)
       const route = `${api}/session/${id}/message`
-      const nativePage = await read("history/native-page", `${route}?limit=4&order=desc`, { headers: historyHeaders })
-      if (nativePage?.cursor?.next) await read("history/native-page/next",
-        `${route}?${query({ cursor: nativePage.cursor.next, limit: 4 })}`, { headers: historyHeaders })
+      const nativePage = await read("history/native-page", `${route}?limit=4&order=desc`, { headers: historyHeaders,
+        validate: page => { assertMessages(page.data, first.data); assertCursor(page.cursor?.next) },
+      })
+      await read("history/native-page/next", `${route}?${query({ cursor: nativePage?.cursor.next ?? first.cursor.next, limit: 4 })}`, {
+        headers: historyHeaders, validate: page => assertMessages(page.data, next.data),
+      })
     },
     async read => {
       await read("worktrees", `${base}/worktrees`)
@@ -423,6 +470,7 @@ async function runCase(fixture, report, metrics, gates) {
     assert.equal(roots.filter(Boolean).length, report.count, "All root conversations must be created before the load starts")
     for (let i = 0; i < 3; i++) await Promise.all(runProbes("idle").map(probe => probe()))
     await sample()
+    workloadStart = now()
     // Bulk writes use the direct fixture client; the CodeNomad pool reserves room for pongs.
     tasks.push(repeat(sample, 2_000), ...runProbes("load").map(probe => repeat(probe)))
     const quarantined = new Set()
@@ -486,24 +534,41 @@ async function runCase(fixture, report, metrics, gates) {
         for (const [index, id] of roots.entries()) {
           if (index % 10 || crashed || quarantined.has(id)) continue
           const tree = trees[round === 0 ? 1 : 0]
+          const children = [...native.children].filter(([, parent]) => parent === id).map(([child]) => child)
+          const family = [id, ...children]
           report.load.movesAttempted++
           const moved = await request("load", "session/move", `${base}/sessions/${id}/worktree`, {
             body: { worktreeSlug: tree.slug },
             validate: value => {
               assert.equal(value.rootSessionId, id)
               assert.equal(value.worktreeSlug, tree.slug)
-              const childIDs = [...native.children].filter(([, parent]) => parent === id).map(([child]) => child)
-              assert.deepEqual(new Set(value.sessionIds), new Set([id, ...childIDs]))
+              assert.equal(children.length, 1, "Expected the workload's child in the move family")
+              assert.deepEqual(new Set(value.sessionIds), new Set(family))
             },
           })
-          if (moved) report.load.movesConfirmed++
+          if (!moved) continue
+          report.load.movesAcknowledged++
+          try {
+            const rows = await Promise.all(family.map(sessionID => client.session.get({ sessionID }, { signal })))
+            for (const [index, row] of rows.entries()) {
+              assert.equal(row.id, family[index])
+              assert.equal(row.parentID ?? undefined, index ? id : undefined)
+              assert.equal(locationKey(row.location), locationKey({ directory: tree.registeredDirectory }),
+                `Native location of ${row.id} did not match the move destination`)
+            }
+            report.load.movesConfirmed++
+          } catch (error) {
+            metrics.fail("native/move-verification", { id, destination: tree.registeredDirectory, error: String(error) })
+          }
         }
       }
     }
   } finally {
     for (const gate of gates) gate.resolve()
     readers.abort()
-    await Promise.allSettled(tasks)
+    for (const task of await Promise.allSettled(tasks)) {
+      if (task.status === "rejected") metrics.fail("probe", { error: String(task.reason) })
+    }
     const cutoff = now()
     if (!crashed) await sample()
     // The Rust routing budget is 60 s. Open epoch tails still unproven at the deadline are not losses.
@@ -523,8 +588,11 @@ async function runCase(fixture, report, metrics, gates) {
       stillRetrying: [...native.statuses].filter(([, status]) => status === "retry").map(([id]) => id),
     })
     report.sse = { nativeEvents: native.events.size, nativeGaps: native.stream.gaps,
-      subscribers: sources.map(source => {
-        const { relativeLag, ...coverage } = compareEvents(native, source, locations, cutoff, finish)
+      subscribers: sources.map((source, index) => {
+        const { relativeLag, ...coverage } = compareEvents(native, source, locations, cutoff, finish,
+          { workloadStart, sessions: [...roots.filter(Boolean), ...native.children.keys()] })
+        if (coverage.inconclusive) metrics.fail("events/coverage", { index, status: "inconclusive",
+          gaps: coverage.gaps.length, unresolved: coverage.unresolved.length, unverifiedSessions: coverage.unverifiedSessions.length })
         return { ...coverage, relativeLagMs: distribution(relativeLag) }
       }) }
     if (report.load.roots !== report.count || native.children.size !== report.count || report.load.shellsCompleted !== report.count ||
@@ -536,7 +604,8 @@ async function runCase(fixture, report, metrics, gates) {
 
 for (const count of counts) {
   const report = { count, rounds, subscribers, requestMs, sampleIntervalMs, failures: [], resources: [], load: {
-    promptsAccepted: 0, promptsCompleted: 0, shellsAccepted: 0, shellsCompleted: 0, movesAttempted: 0, movesConfirmed: 0,
+    promptsAccepted: 0, promptsCompleted: 0, shellsAccepted: 0, shellsCompleted: 0,
+    movesAttempted: 0, movesAcknowledged: 0, movesConfirmed: 0,
     peakActiveIDs: 0, partialActivePages: 0, waveArrivals: [],
   } }
   const metrics = measurement(report)

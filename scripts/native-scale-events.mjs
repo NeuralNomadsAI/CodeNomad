@@ -34,7 +34,7 @@ export function locationKey(location) {
 
 // Each candidate needs an owning Location and a common live epoch. Within that epoch,
 // a higher sequence delivered on the same session lane proves a lower ID was skipped.
-export function compareEvents(native, subscriber, locations, cutoff, finish) {
+export function compareEvents(native, subscriber, locations, cutoff, finish, { workloadStart = -Infinity, sessions = [] } = {}) {
   const overlap = native.stream.windows.flatMap(left => subscriber.stream.windows.flatMap(right => {
     const start = Math.max(left.start, right.start)
     const end = Math.min(left.end, right.end, finish)
@@ -45,7 +45,8 @@ export function compareEvents(native, subscriber, locations, cutoff, finish) {
   const covered = [], matched = [], missing = [], unresolved = [], gaps = [], duplicates = [], relativeLag = []
   let ineligible = 0
   for (const event of native.events.values()) {
-    if ((event.created ?? event.at) >= cutoff) continue
+    const created = event.created ?? event.at
+    if (created < workloadStart || created >= cutoff) continue
     if (!locations.has(event.directory) || !event.sessionID || !event.aggregate ||
         !Number.isSafeInteger(event.seq) || !Number.isFinite(event.created)) {
       ineligible++
@@ -81,9 +82,12 @@ export function compareEvents(native, subscriber, locations, cutoff, finish) {
       unresolved.push(event)
     }
   }
+  const matchedSessions = new Set(matched.map(event => event.sessionID))
+  const unverifiedSessions = sessions.filter(id => !matchedSessions.has(id))
+  const inconclusive = Boolean(gaps.length || unresolved.length || unverifiedSessions.length || native.stream.gaps.length)
   return {
     compared: matched.length + missing.length,
-    matched: matched.length, missing, unresolved, gaps, ineligible, duplicates, relativeLag,
+    matched: matched.length, missing, unresolved, gaps, ineligible, duplicates, relativeLag, inconclusive, unverifiedSessions,
     overlapMs: overlap.reduce((sum, window) => sum + window.end - window.start, 0),
     streamGaps: subscriber.stream.gaps,
   }

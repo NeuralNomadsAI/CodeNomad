@@ -88,7 +88,7 @@ discarding the profile and exiting.
   `fixture.stopServer()` joins Rust shutdown while the independent native client stays live.
   `fixture.serverOutput()` reads the redacted Rust output for failure diagnostics.
 - `missionsRead: true` enables the positional server's Missions reads. The fixture
-  callback receives the owned Rust `serverPid` and its `serverClosed` promise.
+  callback receives the owned Rust `pid` and its `serverClosed` promise.
   `httpConnections` can reserve additional attested connections for parallel
   read and heartbeat traffic.
 
@@ -199,14 +199,16 @@ The default sweep starts 20, 50 and 100 root conversations in separate private
 fixtures. Each sends three prompts to the loopback provider, delegates to one
 native child and runs a short shell command; selected families move between two
 registered worktrees. It samples HTTP reads before and during the workload,
-using the same seeded long transcripts for both history samples. Active-session
+using the same seeded long transcripts for both history samples. It checks the
+seeded content on the first and continuation pages and independently verifies
+the native placement of every moved family member. Active-session
 continuations share one 45-second deadline; the peak counts only IDs in a
 single response. Each CodeNomad event subscriber is compared with an independent
 native stream during verified overlap for owned Locations. A later delivery on
 the same session lane proves a skipped event; stream gaps and events not
-observed by the drain deadline are reported separately. Each JSON line includes
-status counts, failure bodies, millisecond percentiles, and sampled RSS and
-CPU time. A nonzero exit indicates a request, workload, stream or delivery failure.
+observed by the drain deadline are reported separately. Unverified workload
+coverage is inconclusive and exits nonzero. Each JSON line includes status
+counts, failure bodies, millisecond percentiles, and sampled RSS and CPU time.
 
 ### Login-start
 
