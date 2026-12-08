@@ -116,7 +116,9 @@ inheritance. A 405 on the dispatch probe for a new preparation yields
   [first-Play input budget](MISSIONS_NATIVE_CONTRACTS.md#event-source-readers).
 - `POST /api/workspaces/{id}/missions` creates a prepared one-time Mission.
   Its optional `coordinatorSessionId` attaches a caller-selected owned root;
-  Rust forwards it to the plugin as `coordinatorSessionID`.
+  Rust forwards it to the plugin as `coordinatorSessionID`. When creation
+  allocates a coordinator conversation, it is named `Mission · <title>`,
+  using a short label derived from the objective if no title is supplied.
 - Rune's [creation form](../packages/rune-app/src/missions/one_time_view/) accepts
   saved configurations, requested profiles, delegation and launch criteria.
   One-time creation may freeze followed conversation IDs; first Play captures
@@ -808,7 +810,9 @@ record covers events left after removal of their creation event, the journal
 removes those leftovers before checking for damage. Damage prevents planning
 additional purges. Membership events referencing a live task root or pending
 cleanup target keep their range in place. The point-read deletion record
-survives purge, refuses recreation and answers exact deletion replay.
+survives purge, refuses recreation and answers exact deletion replay. A
+different request ID returns `mission-not-found`; the original ID with a
+changed revision or `deleteManagedSessions` option returns `request-conflict`.
 
 Rune's **Confirm before deleting a mission** preference controls first confirmation.
 After a definite stale-revision refusal, Rune resends at a known newer revision
