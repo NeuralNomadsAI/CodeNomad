@@ -1,7 +1,6 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 import { createHash } from "node:crypto"
-import { projectControlInput } from "./project-control-tool"
 import { projectMissionController } from "./project-control"
 import { MissionControl, MissionControlError } from "./control"
 import { MissionCreateNoEffectError } from "./control-error"
@@ -488,15 +487,7 @@ test("active and ended independent actors prepare separate missions without chan
   assert.equal((await control.inspect(task.actorSessionId!, { missionID: next.id }, "read")).actor, null)
 })
 
-test("explicit briefing requests cannot use automatic publication IDs", () => {
-  const input = { missionID: "msn_1", action: "request-update", expectedRevision: 3 }
-  assert.equal(projectControlInput.safeParse({ ...input, requestID: "req_1" }).success, true)
-  for (const requestID of ["auto", "auto:3"]) {
-    assert.equal(projectControlInput.safeParse({ ...input, requestID }).success, false)
-  }
-})
-
-test("a legacy automatic-looking briefing receipt remains readable and does not block Stop", async () => {
+test("new reserved briefing requests are refused and a legacy receipt remains readable", async () => {
   const f = fixture()
   const mission = await f.start("custom")
   const hash = (value: string) => createHash("sha256").update(value).digest("hex")
@@ -520,6 +511,9 @@ test("a legacy automatic-looking briefing receipt remains readable and does not 
     projectID: mission.projectID, directory: "/repo", issuedAt: 1, proof: "0".repeat(64),
     command: { tool: "control", input: { ...identity, action, requestID: id } } })
 
+  for (const id of ["auto", requestID]) {
+    await assert.rejects(run("request-update", id), { name: "ZodError" })
+  }
   assert.equal((await run("read", requestID)).receipt?.command.input.requestID, requestID)
   assert.equal((await run("stop", "stop-legacy")).receipt?.state, "completed")
   assert.equal(stopped, true)

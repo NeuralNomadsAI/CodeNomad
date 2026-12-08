@@ -1,10 +1,11 @@
 import assert from "node:assert/strict"
+import { createHash } from "node:crypto"
 import test from "node:test"
-import { projectMissionController } from "./project-control"
 import { MissionControl, MissionControlError } from "./control"
 import type { MissionInputTransport, MissionSessionAdapter, NativeMissionSession } from "./control-types"
 import { MISSION_JOURNAL_STORAGE_PREFIX, MissionJournal, parseMissionEvent, type MissionStorage } from "./journal"
 import { reduceMissionEvents, type MissionEvent, type MissionJsonValue } from "./model"
+import { projectMissionController } from "./project-control"
 
 class MemoryStorage implements MissionStorage {
   readonly values = new Map<string, MissionJsonValue>()
@@ -22,7 +23,7 @@ class MemoryStorage implements MissionStorage {
 const coordinator = "ses_coordinator"
 type Synthetic = Parameters<MissionSessionAdapter["synthetic"]>[0]
 
-function fixture(options: { completedFinalOnly?: boolean; recovery?: MissionInputTransport["synthetic"] } = {}) {
+function fixture(options: { completedFinalOnly?: boolean } = {}) {
   const sessions = new Map<string, NativeMissionSession>([[coordinator,
     { id: coordinator, projectID: "project-1", title: "Coordinator", location: { directory: "/repo" } }]])
   const adapter: MissionSessionAdapter = {
@@ -35,17 +36,11 @@ function fixture(options: { completedFinalOnly?: boolean; recovery?: MissionInpu
     prompt: async () => {}, synthetic: async () => {},
   }
   const synthetics: Synthetic[] = []
-  const transport: MissionInputTransport = { prompt: async () => {}, synthetic: async (id, input) => {
-    if (options.recovery) await options.recovery(id, input)
-    synthetics.push(input)
-    return { admitted: true }
-  } }
+  const transport: MissionInputTransport = { prompt: async () => {}, synthetic: async (_coordinator, input) => { synthetics.push(input) } }
   const storage = new MemoryStorage()
-  const changes: number[] = []
   let now = 1_000
   const control = new MissionControl({ project: { id: "project-1", canonical: "/repo", location: { directory: "/repo" } },
-    storage, sessions: adapter, transport, now: () => now++, completedFinalOnly: options.completedFinalOnly,
-    changed: async (_id, revision) => { changes.push(revision) } })
+    storage, sessions: adapter, transport, now: () => now++, completedFinalOnly: options.completedFinalOnly })
   const start = async () => (await control.inspect(coordinator, { start: { objective: "Ship the release", template: "custom" } }, "start")).mission!
   const finish = (outcome: "completed" | "blocked" | "failed") =>
     control.report(coordinator, { final: true, outcome, summary: `Ended ${outcome}`, evidence: [], next: [] })
@@ -53,7 +48,7 @@ function fixture(options: { completedFinalOnly?: boolean; recovery?: MissionInpu
   const journal = `${MISSION_JOURNAL_STORAGE_PREFIX}/${new MissionJournal(storage, "project-1", "/repo").projectToken}/`
   const events = async () => [...storage.values].filter(([key]) => key.startsWith(journal))
     .map(([, value]) => parseMissionEvent(value)!).sort((left, right) => left.createdAt - right.createdAt)
-  return { control, sessions, storage, synthetics, changes, start, finish, current, events }
+  return { control, storage, synthetics, start, finish, current, events }
 }
 
 const code = (expected: string) => (error: unknown) => error instanceof MissionControlError && error.code === expected
@@ -117,60 +112,36 @@ test("a failed mission whose coordinator joined another active mission is not re
   assert.equal((await f.events()).filter(event => event.type === "mission.reopened").length, 0)
 })
 
-test("a failed mission keeps its conclusion if its coordinator is missing", async () => {
-  const f = fixture()
-  await f.start()
-  const failed = (await f.finish("failed")).mission
-  f.sessions.delete(coordinator)
-
-  await assert.rejects(f.control.recover({ missionID: failed.id, expectedRevision: failed.revision, target: "coordinator" }),
-    code("session-not-found"))
-  assert.deepEqual(await f.current(), failed)
-  assert.equal(f.synthetics.length, 0)
-})
-
-test("a busy native coordinator leaves the failed conclusion recoverable", async () => {
-  let busy = true
-  const f = fixture({ recovery: async () => {
-    if (busy) throw new MissionControlError("Native work prevents recovery", "recovery-busy")
-  } })
-  await f.start()
-  const failed = (await f.finish("failed")).mission
-  const request = { missionID: failed.id, expectedRevision: failed.revision, target: "coordinator" as const }
-
-  await assert.rejects(f.control.recover(request), code("recovery-busy"))
-  const current = await f.current()
-  assert.deepEqual(current, failed)
-  assert.equal(f.synthetics.length, 0)
-  busy = false
-  const { mission } = await f.control.recover({ ...request, expectedRevision: current.revision })
-  assert.equal(mission.status, "active")
-  assert.equal(f.synthetics.length, 1)
-})
-
-test("failed recovery leaves the map and goal untouched and releases the project request for any admission failure", async () => {
-  for (const failure of [new Error("Backend changed the native root"), new MissionControlError("Unknown", "recovery-unknown")]) {
-    let refused = true
-    const f = fixture({ recovery: async () => {
-      assert.equal((await f.current()).status, "failed", "admission must precede the reopen event")
-      if (refused) throw failure
-    } })
+test("pending recovery receipts for an unchanged failed mission release later controls", async () => {
+  for (const readFirst of [true, false]) {
+    const f = fixture()
     await f.start()
     const failed = (await f.finish("failed")).mission
-    const changes = [...f.changes]
+    const hash = (value: string) => createHash("sha256").update(value).digest("hex")
+    const prefix = `codenomad-mission-project-controls/v1/${hash(failed.projectID)}/${hash(failed.id)}/`
+    const requestID = "original-recovery", key = `${prefix}${hash(requestID)}`
+    const identity = { missionID: failed.id, expectedRevision: failed.revision }
+    const stored = { state: "pending", command: { tool: "control", input: { ...identity, action: "recover-coordinator", requestID } } }
+    await f.storage.set(key, stored)
+    await f.storage.set(`${prefix}pending`, key)
+    await f.storage.set(`${prefix}recovery-${hash(JSON.stringify([failed.revision, "recover-coordinator", null]))}`, stored)
     const controller = projectMissionController({ projectID: failed.projectID, directory: "/repo", storage: f.storage, control: f.control,
       current: () => {}, verify: async () => ({ verified: true }), update: async () => assert.fail() })
-    const recover = (requestID: string) => controller({ principal: { kind: "agent", sessionID: coordinator },
-      projectID: failed.projectID, directory: "/repo", issuedAt: 1, proof: "0".repeat(64),
-      command: { tool: "control", input: { missionID: failed.id, expectedRevision: failed.revision, action: "recover-coordinator", requestID } } })
-    assert.equal((await recover("recovery-first")).receipt?.state, "refused")
-    assert.deepEqual(f.changes, changes)
-    assert.deepEqual(await f.current(), failed)
-    assert.equal(f.synthetics.length, 0)
-    refused = false
-    assert.equal((await recover("recovery-next")).receipt?.state, "completed")
-    assert.equal((await f.current()).status, "active")
-    assert.deepEqual(f.changes, [...changes, failed.revision + 1])
+    const run = (action: string, id: string, expectedRevision = failed.revision) => controller({
+      principal: { kind: "agent", sessionID: coordinator }, projectID: failed.projectID, directory: "/repo", issuedAt: 1, proof: "0".repeat(64),
+      command: { tool: "control", input: { ...identity, action, requestID: id, expectedRevision } },
+    })
+
+    if (readFirst) {
+      assert.equal((await run("read", requestID)).receipt?.state, "refused")
+      assert.equal(f.synthetics.length, 0)
+    }
+    assert.equal((await run("recover-coordinator", "new-recovery")).receipt?.state, "completed")
+    assert.equal((await run("read", requestID)).receipt?.state, "refused")
+    assert.equal(f.synthetics.length, 1)
+
+    await f.storage.set(key, stored)
+    assert.equal((await run("read", requestID)).receipt?.state, "pending", "a newer revision cannot prove the original send had no effect")
   }
 })
 

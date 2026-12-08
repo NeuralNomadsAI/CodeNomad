@@ -24,12 +24,8 @@ pub(super) fn refusal(code: &'static str) -> Error {
 pub(super) fn input(m: &Value, metadata: &Value) -> Result<Value, Error> {
     let conflict = || refusal("recovery-conflict");
     let mission = m["id"].as_str().ok_or_else(conflict)?;
+    let rev = m["revision"].as_u64().filter(|r| *r > 0 && metadata["revision"] == *r).ok_or_else(conflict)?;
     let target = metadata["target"].as_str().ok_or_else(conflict)?;
-    let reopening = m["status"] == "failed" && target == "coordinator";
-    let rev = m["revision"].as_u64().filter(|r| *r > 0)
-        .and_then(|r| r.checked_add(u64::from(reopening)))
-        .filter(|r| *r <= super::wire::SAFE && metadata["revision"] == *r)
-        .ok_or_else(conflict)?;
     let key = metadata["taskKey"].as_str().unwrap_or_default();
     let (sid, text) = match target {
         "coordinator" if metadata.get("taskKey").is_none() => (

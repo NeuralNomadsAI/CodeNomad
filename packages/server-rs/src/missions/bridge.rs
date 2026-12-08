@@ -82,12 +82,9 @@ pub(super) async fn snapshot(app: &App, scope: &Scope) -> Result<Value, Error> {
 }
 
 pub(super) fn running(m: &Value) -> bool {
-    m["status"] == "active" && runnable(m)
-}
-
-pub(super) fn runnable(m: &Value) -> bool {
     ordinary(m)
         && m["controlUnavailable"] != true
+        && m["status"] == "active"
         && (m["runState"].is_null() || m["runState"] == "running")
         && (m["document"].is_null() || m["document"]["state"] == "running")
         && (m["control"].is_null() || m["control"]["pending"].as_array().is_some_and(Vec::is_empty))

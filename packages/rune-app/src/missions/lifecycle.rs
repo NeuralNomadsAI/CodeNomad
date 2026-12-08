@@ -284,6 +284,7 @@ struct Intent {
     target: LifecycleTarget,
     request: LifecycleRequest,
     predecessor: Option<LifecycleRequest>,
+    automatic_play: bool,
     flight: Option<Receiver<(Step, Option<Programming>, LifecycleOutcome)>>,
     checking: Option<(bool, u64)>,
     checked: Option<u64>,
@@ -302,6 +303,7 @@ impl Intent {
             target: source.target.clone(),
             request,
             predecessor,
+            automatic_play: false,
             flight: None,
             checking: None,
             checked: None,
@@ -619,7 +621,8 @@ impl Lifecycle {
     }
 
     pub fn poll(&mut self) -> Vec<(MissionKey, LifecycleTarget, LifecycleOutcome)> {
-        while let Ok((source, intent)) = self.automatic_in.try_recv() {
+        while let Ok((source, mut intent)) = self.automatic_in.try_recv() {
+            intent.automatic_play = true;
             self.intents.entry(source.mission).or_insert(intent);
         }
         let mut finished = Vec::new();
@@ -636,6 +639,9 @@ impl Lifecycle {
             intent.step = step;
             intent.programming = programming;
             if let LifecycleOutcome::Acknowledged(revision) = outcome {
+                if intent.automatic_play {
+                    return false;
+                }
                 intent.acknowledged = Some(revision);
             }
             if outcome == LifecycleOutcome::Rejected {

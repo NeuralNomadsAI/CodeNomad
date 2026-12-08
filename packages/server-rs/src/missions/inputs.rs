@@ -67,14 +67,11 @@ fn assignment(m: &Value, t: &Value) -> Option<Value> {
 }
 
 fn expected(m: &Value, kind: &str, meta: &Value) -> Result<(Value, Option<Value>), Error> {
-    if kind == "synthetic" && meta["kind"] == "recovery" {
-        if running(m) || (m["status"] == "failed" && meta["target"] == "coordinator" && bridge::runnable(m)) {
-            return Ok((recovery::input(m, meta)?, None));
-        }
-        return Err(foreign());
-    }
     if !running(m) {
         return Err(foreign());
+    }
+    if kind == "synthetic" && meta["kind"] == "recovery" {
+        return Ok((recovery::input(m, meta)?, None));
     }
     let mid = identity(m, "id", 100)?;
     let task_key = meta["taskKey"].as_str().filter(|s| super::task_sessions::valid_key(s)).ok_or_else(bad)?;
@@ -261,25 +258,6 @@ pub(super) async fn create_root(app: &App, scope: Scope, co: Value, request: Val
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn failed_coordinator_recovery_admits_only_the_next_revision() {
-        let mut m = json!({"id":"msn_fixture","template":"custom","status":"failed","runState":"running",
-            "revision":7,"coordinatorSessionId":"ses_coordinator",
-            "tasks":[{"key":"worker","status":"queued","actorSessionId":"ses_worker","admissionId":"msg_assignment"}]});
-        let mut meta = json!({"kind":"recovery","revision":8,"target":"coordinator"});
-        let (input, _) = expected(&m, "synthetic", &meta).unwrap();
-        assert_eq!(input["id"], format!("msg_{}", token("recovery\0msn_fixture\x008\0coordinator\0", 28)));
-        meta["revision"] = json!(7);
-        assert!(expected(&m, "synthetic", &meta).is_err());
-        meta["revision"] = json!(9);
-        assert!(expected(&m, "synthetic", &meta).is_err());
-        meta["revision"] = json!(8);
-        let report = json!({"kind":"recovery","revision":8,"target":"report","taskKey":"worker"});
-        assert!(expected(&m, "synthetic", &report).is_err());
-        m["runState"] = json!("paused");
-        assert!(expected(&m, "synthetic", &meta).is_err());
-    }
 
     #[test]
     fn independent_assignment_matches_typescript_for_exact_and_fallback_roles() {

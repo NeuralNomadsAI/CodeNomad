@@ -826,13 +826,13 @@ Once a report is saved, the report call succeeds even when its notification fail
 
 ### Targeted recovery
 
-`POST /api/workspaces/:id/missions/:missionID/recover` brokers only the typed `recover` RPC (`missions/recovery-input.ts`, `missions/native-recovery-observation.ts`), with `{ expectedRevision, target: "coordinator" | "report", taskKey? }`. This explicit intervention derives one deterministic native synthetic message identity from the mission revision and target; it never replays an assignment. Report recovery requires an existing unresolved admitted task; coordinator recovery references the saved map and reports. For a failed Mission, the owning backend validates the coordinator nudge against the next revision of the still-failed map. Under the mutation lock, an admitted nudge lets the plugin append `mission.reopened` and publish that revision for the panel and goal reconciliation. Other paused, prepared, terminal and pending-control missions reject recovery.
+`POST /api/workspaces/:id/missions/:missionID/recover` brokers only the typed `recover` RPC (`missions/recovery-input.ts`, `missions/native-recovery-observation.ts`), with `{ expectedRevision, target: "coordinator" | "report", taskKey? }`. This explicit intervention derives one deterministic native synthetic message identity from the existing mission revision and target; it never replays an assignment. Report recovery requires an existing unresolved admitted task; coordinator recovery references the saved map and reports. Paused, prepared, terminal and pending-control missions reject recovery, except that coordinator recovery resumes a failed mission: under the mutation lock it first appends `mission.reopened` at the exact revision the user saw, `already-member` when one of its sessions has since joined another active mission, as at creation (the reducer resumes only a failure, drops its summary and lets a later Stop end the mission), then nudges the coordinator at the new revision. A later finish uses a revision-bound event identity.
 
 The authenticated owning backend reconciles saved actor locations and checks native activity, bounded descendant inboxes and inventory, uncorrelated running Shells and applicable (including global) Forms and permissions before preparation and again after applying the fresh full profile environment. Recovery never changes the plan. Incomplete/failed reads fail closed; unknown Shell ownership and running descendants block the nudge. The bridge exposes only fixed, redacted recovery error codes. The response `admitted: true` acknowledges admission only. These bounded checks are separate reads, so native state can change between them, and recovery cancels nothing.
 
-Without a positive admission, a failed Mission retains its conclusion and
-revision. The project-control receipt settles as refused; a later explicit
-recovery at that revision uses the same native message identity.
+A pending project-control recovery receipt at the exact, still-failed Mission
+revision settles as refused when read. A coordinator nudge requires a reopen
+at a newer revision; the read sends nothing and releases later controls.
 
 ### Snapshots, journal locking and map routes
 

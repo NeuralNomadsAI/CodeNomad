@@ -369,6 +369,25 @@ fn revision_conflict_at_the_same_expected_revision_releases_to_the_durable_winne
 }
 
 #[test]
+fn acknowledged_automatic_plays_release_capacity_without_opening_those_missions() {
+    let mut owner = Lifecycle::default();
+    for n in 0..CAPACITY {
+        let mut source = source("automatic");
+        source.mission.id = format!("automatic-{n}");
+        source.target.mission.clone_from(&source.mission.id);
+        let (send, flight) = bounded(1);
+        send.try_send((Step::Mission, None, LifecycleOutcome::Acknowledged(8)))
+            .unwrap();
+        let mut intent = Intent::new(&source, action(LifecycleAction::Start, 7), None);
+        intent.flight = Some(flight);
+        assert!(owner.automatic_out.try_send((source, intent)).is_ok());
+    }
+
+    assert_eq!(owner.poll().len(), CAPACITY);
+    assert!(owner.idle(&source("manual"), &header(7, None)));
+}
+
+#[test]
 fn rejected_automatic_plays_keep_feedback_for_each_mission() {
     let mut owner = Lifecycle::default();
     let a = source("tab-a");
