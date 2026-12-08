@@ -12,9 +12,9 @@ function fixture() {
   // How a start is refused: saved but not admitted over the RPC or in process, or refused for good.
   let failStart: false | "rpc" | "local" | "damaged" = false, failDelete = false, failCreate = false, conversations = 0, clock = 1_000
   let failReadAfterCreate: string | undefined, reopenAfterCreate: string | undefined, reopenOnDelete: string | undefined
-  let hungRetirement: string | undefined
-  let releaseHungRead: (() => void) | undefined
-  const retirementSignals: AbortSignal[] = []
+  const hungRetirements = new Set<string>()
+  const releaseHungReads: (() => void)[] = []
+  const retirementChecks: { id: string; signal: AbortSignal }[] = []
   const control = {
     create: async (input: { requestID: string; prepared?: boolean; coordinatorSessionID?: string }) => {
       calls.push(`create ${input.requestID} ${input.coordinatorSessionID ?? "new"}`)
@@ -45,9 +45,9 @@ function fixture() {
       return { mission }
     },
     mission: async (id: string, signal?: AbortSignal) => {
-      if (id === hungRetirement && missions.size > 1) {
-        if (signal) retirementSignals.push(signal)
-        await new Promise<void>(resolve => { releaseHungRead = resolve })
+      if (signal && hungRetirements.has(id)) {
+        retirementChecks.push({ id, signal })
+        await new Promise<void>(resolve => { releaseHungReads.push(resolve) })
       }
       if (id === failReadAfterCreate && missions.size > 1) {
         failReadAfterCreate = undefined
@@ -76,9 +76,9 @@ function fixture() {
   const prepare = (id: string, coordinatorSessionId = "ses_prepared") => { missions.set(id, { id, status: "active", runState: "prepared", revision: 1, coordinatorSessionId }) }
   return { missions, calls, run, unusable, prepare, failStarts: (value: typeof failStart) => { failStart = value }, failDeletes: (value: boolean) => { failDelete = value }, failCreates: (value: boolean) => { failCreate = value },
     failRetirementRead: (id: string) => { failReadAfterCreate = id },
-    hangRetirementRead: (id: string) => { hungRetirement = id },
-    releaseRetirementRead: () => { releaseHungRead?.() },
-    retirementSignals,
+    hangRetirementRead: (id: string) => { hungRetirements.add(id) },
+    releaseRetirementReads: () => { releaseHungReads.forEach(release => release()) },
+    retirementChecks,
     reopenAfterCreate: (id: string) => { reopenAfterCreate = id },
     reopenOnDelete: (id: string) => { reopenOnDelete = id },
     end: (id: string, status: Fake["status"] = "completed") => { missions.get(id)!.status = status } }
@@ -288,16 +288,40 @@ test("a failed retirement read leaves cleanup for the next launch without delayi
   assert.deepEqual([...f.missions.keys()], ["msn_calendar_aut_a_3"])
 })
 
-test("a hung retirement read times out without holding Play", { timeout: 5_000 }, async t => {
+test("hung retirement reads get five seconds each within a ten-second Play budget", { timeout: 5_000 }, async t => {
   const f = fixture()
-  t.after(f.releaseRetirementRead)
-  await f.run(1)
-  f.end("msn_calendar_aut_a_1")
-  f.hangRetirementRead("msn_calendar_aut_a_1")
-  assert.equal((await f.run(2)).outcome, "launched")
-  assert.equal(f.missions.get("msn_calendar_aut_a_2")!.runState, "running")
-  assert.equal(f.missions.has("msn_calendar_aut_a_1"), true)
-  assert.deepEqual(f.retirementSignals.map(signal => signal.aborted), [true])
+  t.after(f.releaseRetirementReads)
+  f.failDeletes(true)
+  const predecessors = [1, 2, 3].map(run => `msn_calendar_aut_a_${run}`)
+  for (const [index, id] of predecessors.entries()) {
+    await f.run(index + 1)
+    f.end(id)
+  }
+  predecessors.forEach(f.hangRetirementRead)
+
+  let elapsed = 0
+  t.mock.method(performance, "now", () => elapsed)
+  t.mock.timers.enable({ apis: ["setTimeout"] })
+  const tick = async (ms: number) => {
+    elapsed += ms
+    t.mock.timers.tick(ms)
+    await new Promise<void>(resolve => setImmediate(resolve))
+  }
+  const launch = f.run(4)
+  await tick(0)
+  await tick(4_999)
+  assert.deepEqual(f.retirementChecks.map(({ id, signal }) => [id, signal.aborted]), [[predecessors[2], false]])
+  await tick(1)
+  assert.deepEqual(f.retirementChecks.map(({ id, signal }) => [id, signal.aborted]), [
+    [predecessors[2], true], [predecessors[1], false],
+  ])
+  await tick(5_000)
+  assert.equal((await launch).outcome, "launched")
+  assert.deepEqual(f.retirementChecks.map(({ id, signal }) => [id, signal.aborted]), [
+    [predecessors[2], true], [predecessors[1], true],
+  ])
+  assert.equal(f.missions.get("msn_calendar_aut_a_4")!.runState, "running")
+  assert.ok(predecessors.every(id => f.missions.has(id)))
 })
 
 test("a previous launch reopened during creation holds Play across repeated and later occurrences", async () => {

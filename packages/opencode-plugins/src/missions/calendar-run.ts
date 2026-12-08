@@ -28,7 +28,8 @@ export const MISSION_CALENDAR_CARRIER = "codenomad.mission-calendar"
 
 /** Past launches a programmed Mission remembers: when, and how each ended. */
 export const MISSION_CALENDAR_HISTORY = 20
-const RETIREMENT_READ_MS = 750
+const RETIREMENT_READ_MS = 5_000
+const RETIREMENT_BUDGET_MS = 10_000
 const launchSchema = z.object({ at: z.number().int().nonnegative(), outcome: z.string().min(1).max(40) }).strict()
 const historySchema = launchSchema.extend({ missionID: z.string().min(1).max(100).optional() })
 const slotSchema = z.object({ version: z.literal(1),
@@ -85,14 +86,16 @@ type Storage = { get(key: string): Promise<MissionJsonValue | undefined>; set(ke
 type Occurrence = { automationID: string; run: number }
 type Launch = Omit<MissionCreateInput, "requestID" | "prepared">
 
-async function readRetirement(control: MissionCalendarControl, missionID: string) {
+async function readRetirement(control: MissionCalendarControl, missionID: string, deadline: number) {
+  const remaining = Math.min(RETIREMENT_READ_MS, deadline - performance.now())
+  if (remaining <= 0) return undefined
   const controller = new AbortController()
   let timer: ReturnType<typeof setTimeout> | undefined
   const unreadable = new Promise<undefined>(resolve => {
     timer = setTimeout(() => {
       controller.abort()
       resolve(undefined)
-    }, RETIREMENT_READ_MS)
+    }, remaining)
   })
   try { return await Promise.race([control.mission(missionID, controller.signal), unreadable]) }
   catch { return undefined }
@@ -155,10 +158,12 @@ async function runOccurrence(control: MissionCalendarControl, storage: Storage, 
     if (map.runState !== "prepared" && !(map.control?.action === "start" && map.control.pending.length))
       return answer(outcome, map.status)
     let active = false
-    for (const missionID of retiring.filter(id => id !== map.id)) {
+    const deadline = performance.now() + RETIREMENT_BUDGET_MS
+    // Give the immediate predecessor first use of the shared read budget.
+    for (const missionID of retiring.filter(id => id !== map.id).reverse()) {
       // Positive activity blocks Play. A failed cleanup read leaves the
       // retirement queued and cannot establish current activity.
-      const observed = await readRetirement(control, missionID)
+      const observed = await readRetirement(control, missionID, deadline)
       if (!observed) continue
       const retired = observed.mission
       if (retired?.status === "active") {
@@ -172,7 +177,7 @@ async function runOccurrence(control: MissionCalendarControl, storage: Storage, 
             deleteManagedSessions: false })
         } catch {
           // A stale deletion revision can mean the previous launch reopened.
-          const latest = (await readRetirement(control, missionID))?.mission
+          const latest = (await readRetirement(control, missionID, deadline))?.mission
           if (latest?.status === "active") active = true
           else if (latest) updateHistory(latest)
           continue
