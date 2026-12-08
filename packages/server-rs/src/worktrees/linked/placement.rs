@@ -1,6 +1,6 @@
 use super::{
-    Catalogue, Tree, blocking_invalidation, catalogue, conflict, emit_worktrees_changed, native, native_at_deadline,
-    native_error, native_get, physical, row_id,
+    Catalogue, Tree, announce, blocking_invalidation, catalogue, conflict, native, native_at_deadline, native_error,
+    native_get, physical, row_id, topology,
 };
 use crate::worktrees::fence;
 use crate::{App, Error, Shared, Workspace, error, opencode::proxy};
@@ -194,10 +194,6 @@ pub(super) enum MoveOutcome {
     Retry,
 }
 
-fn destination_key(tree: &Tree) -> String {
-    format!("move-destination\n{}", fence::identity(tree.target_root()))
-}
-
 /// Recheck the known family's exact edges, including previously childless members.
 /// A point read alone cannot detect an extra descendant that a native move would cascade.
 async fn family_matches(app: &App, project: &str, members: &[Value], target: Option<&str>) -> Result<bool, Error> {
@@ -270,19 +266,16 @@ pub(super) async fn move_members(
     principal: &crate::auth::Principal,
     dispatch: &mut Option<oneshot::Sender<()>>,
 ) -> Result<MoveOutcome, Error> {
-    // Reserve all possible rollback destinations alongside the forward destination.
-    // Acquire the sorted set atomically so concurrent families cannot deadlock.
-    let mut keys = vec![destination_key(target)];
+    let keys = members.iter().map(|row| row_id(row).map(fence::session)).collect::<Result<Vec<_>, _>>()?;
+    let _placing = fence::try_block(&keys).ok_or_else(|| conflict("A session request is in progress"))?;
     let verified_root = row_id(&members[0])?;
-    for member in members {
-        let original = member_owner(cat, evacuating, directory(member)?)
-            .ok_or_else(|| conflict("Session worktree is not owned"))?;
-        keys.push(fence::session(row_id(member)?));
-        keys.push(destination_key(original));
-    }
-    keys.sort_unstable();
-    keys.dedup();
-    let _placing = fence::try_block(&keys).ok_or_else(|| conflict("A session or destination move is in progress"))?;
+    let original_owners = members
+        .iter()
+        .map(|member| {
+            let directory = directory(member)?;
+            member_owner(cat, evacuating, directory).ok_or_else(|| conflict("Session worktree is not owned"))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
     if evacuating.is_some() {
         for member in members {
             proxy::verify_mutation(app, row_id(member)?, directory(member)?, member).await?;
@@ -300,11 +293,7 @@ pub(super) async fn move_members(
     let mut attempted = false;
     let mut invalidation = None;
     let operation = async {
-        inactive(app, members).await?;
         for (index, (root, group)) in groups.iter().enumerate() {
-            if index != 0 {
-                inactive(app, group).await?;
-            }
             let checked = catalogue(app, w, false).await?;
             if checked.project != cat.project
                 || !checked.get(&target.slug).is_ok_and(|current| {
@@ -312,17 +301,17 @@ pub(super) async fn move_members(
                         && (!pin_target_revision || (target.branch == current.branch && target.head == current.head))
                 })
                 || evacuating.is_none()
-                    && members.iter().any(|member| {
+                    && members.iter().zip(&original_owners).any(|(member, initial)| {
                         let Ok(dir) = directory(member) else { return true };
-                        let (Some(initial), Some(current)) = (owner(cat, dir), owner(&checked, dir)) else {
-                            return true;
-                        };
-                        !initial.same_physical_checkout(current)
-                            || initial.path != current.path
-                            || initial.service != current.service
+                        !owner(&checked, dir).is_some_and(|current| initial.same_destination(current))
                     })
             {
                 return Err(conflict("Worktree changed before the session move"));
+            }
+            if index == 0 {
+                inactive(app, members).await?;
+            } else {
+                inactive(app, group).await?;
             }
             principal.live()?;
             if !crate::sessions::permission_mode::workspace_current(app, w) {
@@ -361,7 +350,7 @@ pub(super) async fn move_members(
             // disturbed by later child moves, and any same-location descendant cascaded by an
             // ancestor is either already restored or repaired cleanly on its own turn.
             let mut allowed_from = HashSet::from([target.service.as_str()]);
-            for member in members {
+            for (member, original_owner) in members.iter().zip(&original_owners) {
                 let id = row_id(member)?;
                 let old = directory(member)?;
                 let now = crate::opencode::session_record(app, id).await?;
@@ -370,13 +359,13 @@ pub(super) async fn move_members(
                     continue;
                 }
                 let verified = catalogue(app, w, false).await?;
-                let verified_evac = evacuating.and_then(|t| verified.get(&t.slug).ok().filter(|v| *v == t));
-                let original_owner = member_owner(cat, evacuating, old);
+                let verified_evac =
+                    evacuating.and_then(|t| verified.get(&t.slug).ok().filter(|v| t.same_destination(v)));
                 let verified_owner = member_owner(&verified, verified_evac, old);
                 if now["projectID"] != cat.project
+                    || verified.project != cat.project
                     || !allowed_from.contains(current_dir)
-                    || verified_owner.is_none()
-                    || verified_owner != original_owner
+                    || !verified_owner.is_some_and(|current| original_owner.same_destination(current))
                 {
                     return Err(conflict("Session move requires manual recovery"));
                 }
@@ -434,19 +423,15 @@ pub(super) async fn place_owned(
     expected: Option<(String, String, String)>,
     mut dispatch: Option<oneshot::Sender<()>>,
 ) -> Result<Json<Value>, Error> {
-    let w = app.workspace(&id)?;
+    let (w, _topology) = topology(&app, &id, Status::CONFLICT).await?;
     principal.live()?;
-    let slug = input.worktree_slug.trim();
-    // A selected checkout usually has a native registration already. Discovery
-    // is useful when it is missing, but need not delay admission for a known slug.
-    let read = super::http_read(&app, &w, super::ReadMode::Registered).await?;
-    let mut may_discover = read.registered_only;
-    let mut cat = read.snapshot.catalogue().ok_or_else(|| conflict("Workspace is not a Git repository"))?;
-    if may_discover && cat.get(slug).is_err() {
-        cat = discover_move_checkouts(&app, &w).await?;
-        may_discover = false;
+    let cat = catalogue(&app, &w, true).await?;
+    let target = cat.get(input.worktree_slug.trim())?;
+    if let Some((branch, revision, _)) = &expected
+        && (target.branch.as_ref() != Some(branch) || target.head.as_ref() != Some(revision))
+    {
+        return Err(conflict("The work item checkout changed"));
     }
-    cat.get(slug)?;
     for _ in 0..3 {
         let (_, members) = family(&sessions(&app, &cat.project).await?, &session)?;
         if let Some((_, _, from)) = &expected
@@ -454,51 +439,21 @@ pub(super) async fn place_owned(
         {
             return Err(conflict("The displayed conversation moved"));
         }
-        let directories = members.iter().map(directory).collect::<Result<Vec<_>, _>>()?;
-        let source_paths = |cat: &Catalogue| {
-            directories
-                .iter()
-                .map(|dir| owner(cat, dir).map(|tree| fence::identity(tree.registered())))
-                .collect::<Option<Vec<_>>>()
-        };
-        let mut sources = source_paths(&cat);
-        if may_discover && sources.is_none() {
-            let fresh = discover_move_checkouts(&app, &w).await?;
-            if fresh.project != cat.project {
-                return Err(conflict("Workspace changed"));
-            }
-            cat = fresh;
-            sources = source_paths(&cat);
-            may_discover = false;
+        let mut paths = vec![fence::identity(target.registered())];
+        for member in &members {
+            let tree = owner(&cat, directory(member)?).ok_or_else(|| conflict("Session worktree is not owned"))?;
+            paths.push(fence::identity(tree.registered()));
         }
-        let mut paths = sources.ok_or_else(|| conflict("Session worktree is not owned"))?;
-        let target = cat.get(slug)?;
-        if let Some((branch, revision, _)) = &expected
-            && (target.branch.as_ref() != Some(branch) || target.head.as_ref() != Some(revision))
-        {
-            return Err(conflict("The work item checkout changed"));
-        }
-        paths.push(fence::identity(target.registered()));
-        paths.push(fence::identity(target.target_root()));
         let _admitted = fence::enter(&paths).ok_or_else(|| conflict("A session worktree is being removed"))?;
         if let MoveOutcome::Moved(root, moved_members) =
             move_members(&app, &w, &cat, None, &members, target, expected.is_some(), &principal, &mut dispatch).await?
         {
-            // Placement changes the sessions, not the registered checkouts.
-            emit_worktrees_changed(&app, w.id);
+            announce(&app, &w);
             let ids: Vec<_> = moved_members.iter().map(|m| &m["id"]).collect();
             return Ok(Json(json!({"rootSessionId": root, "sessionIds": ids, "worktreeSlug": target.slug})));
         }
     }
     Err(conflict("Session family changed before the session move"))
-}
-
-async fn discover_move_checkouts(app: &App, w: &Workspace) -> Result<std::sync::Arc<Catalogue>, Error> {
-    super::http_read(app, w, super::ReadMode::Fresh)
-        .await?
-        .snapshot
-        .catalogue()
-        .ok_or_else(|| conflict("Workspace is not a Git repository"))
 }
 
 pub(super) fn within(target: &Tree, candidate: &str) -> bool {

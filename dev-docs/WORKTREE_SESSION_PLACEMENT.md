@@ -54,14 +54,14 @@ Implementation:
   checkout, common Git directory and current filesystem identity through a bounded
   point read. Sibling checkout enumeration belongs to the worktree inventory and
   placement controls, which retain their bounded response reads.
-- A family move enumerates the project once per admission attempt. Revalidation
-  uses the root record and each known member's direct children, including leaves,
-  before dispatch and after native placement. Moves share checkout deletion permits
-  and hold exclusive family, forward destination and rollback destination keys.
-  An abandoned admission releases its holds;
-  a dispatched move retains them through verification or rollback.
-  Admission tries validated native registrations first and uses strategy
-  discovery once when an involved checkout is missing from those registrations.
+- Rust placement and deletion share a repository lock through verification and
+  rollback. Placement starts from a fresh inventory; an ordinary move compares
+  live checkout identity, and a work-item move also verifies its pinned branch
+  and revision. Placement scans project sessions once per attempt and verifies
+  the selected family's root and project-scoped children before and after the
+  move. Deletion obtains its evacuation plan from the project inventory and
+  verifies individual source sessions before moving them. A dropped placement
+  request cancels admission; after dispatch verification and rollback continue.
 
 - `workspaces/native-worktrees.ts` calls OpenCode `worktree.refresh/list/create/remove`;
   never add a second production `git worktree list/add/remove` implementation. Git
@@ -292,9 +292,9 @@ authorized workspace spelling before changing UI state.
   and retain the registered checkout's projection. Broken links, indeterminate
   physical errors and invalid checkout registrations refuse media ownership.
 
-- Event ownership uses its own registered-only inventory (`ownsDirectory` / `ownsLocation` with the `event` purpose). Its native registration GET takes the same workspace permit as discovery, so event ownership can wait behind discovery's in-flight GET. Routing never starts native strategy refresh or joins discovery's filesystem qualification or publication. Keep the physical Git identity, nested-folder/WSL projection, registration, invalidation and disposal checks. Regression: `instance-event-ownership.test.ts` and the isolated native worktree fixture.
+- Event ownership uses registered-only native worktree snapshots, isolated from display/request discovery scans (`ownsDirectory` / `ownsLocation` with the `event` purpose). Never run native strategy refresh from routing or join its pending inventory. Keep physical Git identity, nested-folder/WSL projection, native registration, invalidation and disposal checks shared with ordinary ownership; ordinary requests and explicit worktree discovery retain refresh semantics. Regression: `instance-event-ownership.test.ts` and the isolated native worktree fixture.
 - Worktree discovery/create/remove use `packages/server-rs/src/worktrees/` and the native OpenCode worktree API. CodeNomad supplies the `.codenomad/worktrees` default, named-branch policy and verified family transactions. Git common-directory identity scopes the native inventory to the opened local repository; opaque worktree identifiers are separate from mutable branch labels.
-- Rust worktree inventory lives in `packages/server-rs/src/worktrees/inventory/cache/`. Display reads retain the last successful data while revalidating. Validated reads share each lane's scan; discovery, registered-only authority and direct reads take turns fetching native registrations for each workspace. Physical checks can overlap, with generations fencing publication. A family move admits from validated inventory and revalidates its checkouts immediately before native dispatch. `workspace.worktreesChanged` refreshes UI consumers after a changed snapshot is published.
+- Worktree inventory snapshots live in `workspaces/worktree-inventory.ts`: display reads serve cached data and lazily revalidate, directory authorization uses validated reads, and family transactions force fresh reads. Invalidation retains display data and fences pending scans; `workspace.worktreesChanged` refreshes UI consumers after a changed snapshot is published. Keep selector opening independent of refresh completion and suppress duplicate selection events during inventory reconciliation.
   Strict directory-cache and native-inventory reads permit two automatic restarts, then one fresh read; another invalidation rejects that demand and permits a later retry. Ordinary readers keep trailing reloads until a current scan settles. Pending strict demands have their own retry budget while sharing native single-scan work and validated snapshots with ordinary readers.
 - Worktree branch/HEAD annotations use one NUL-delimited Git worktree snapshot, intersected with native inventory and verified Git identities; effective checkout roots must respect Git configuration as well as administrative backlinks. Pending move targets belong to the store's instance/family request identity and survive selector navigation/remounts until native reconciliation settles.
   Rust validates ordinary linked checkouts with bounded filesystem reads. Shared root overrides and conditional includes use Git for each candidate; the worktree-config extension requires Git in checkouts with a `config.worktree`. Layout and config fingerprints, including absent files and expanded shared configuration, are checked again before publication. A changed configuration rejects the scan. Queued per-checkout probes yield to authority commands with bounded overtaking.

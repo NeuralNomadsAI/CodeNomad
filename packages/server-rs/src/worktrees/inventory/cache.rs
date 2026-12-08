@@ -32,7 +32,7 @@ pub(crate) enum ReadMode {
     /// Display read (`GET /worktrees` without `fresh=true`): returns fresh (< 10 s) or
     /// expired/lazy-invalidated snapshot immediately while triggering at most one background
     /// refresh (subject to 10 s failure retry backoff). Blocks only when empty or after a
-    /// blocking invalidation (checkout changes or an uncertain placement).
+    /// blocking invalidation (`create`/`remove`/`place`/`git-init`).
     Cached,
     /// Authorization/read path: returns a non-expired, non-invalidated (< 10 s) snapshot;
     /// otherwise waits for a validated scan (coalescing concurrent callers and serializing
@@ -176,41 +176,36 @@ struct AuthorityObservation {
 
 #[derive(Default)]
 struct HttpAuthority {
+    // Serialize the GET only. Native strategy refresh and filesystem validation
+    // can run concurrently in the two lanes.
+    list_gate: Arc<tokio::sync::Mutex<()>>,
     latest: Option<AuthorityObservation>,
-    native_list_slot: std::sync::OnceLock<Arc<tokio::sync::Semaphore>>,
 }
 
-pub(super) fn native_list_slot(app: &App, workspace: Uuid) -> Arc<tokio::sync::Semaphore> {
-    let mut cache = app.linked_events.lock().unwrap();
-    Arc::clone(
-        cache
-            .http_authority
-            .entry(workspace)
-            .or_default()
-            .native_list_slot
-            .get_or_init(|| Arc::new(tokio::sync::Semaphore::new(1))),
-    )
-}
-
-pub(super) fn listed_current(app: &App, workspace: Uuid, epoch: u64, catalogue: &Catalogue) -> bool {
-    let cache = app.linked_events.lock().unwrap();
-    cache.valid(epoch, Some(&catalogue.project))
-        && cache
-            .http_authority
-            .get(&workspace)
-            .and_then(|authority| authority.latest.as_ref())
-            .is_none_or(|latest| latest.observation <= catalogue.observation)
-}
-
-#[cfg(test)]
-tokio::task_local! {
-    pub(super) static AFTER_LISTED_SCAN: std::cell::RefCell<Option<(Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>)>>;
+pub(super) fn native_list_gate(app: &App, workspace_id: Uuid) -> Arc<tokio::sync::Mutex<()>> {
+    app.linked_events.lock().unwrap().http_authority.entry(workspace_id).or_default().list_gate.clone()
 }
 
 pub(super) fn next_observation() -> u64 {
     use std::sync::atomic::{AtomicU64, Ordering};
     static OBSERVATIONS: AtomicU64 = AtomicU64::new(1);
     OBSERVATIONS.fetch_add(1, Ordering::Relaxed)
+}
+
+#[cfg(test)]
+type NativeListBarrier = (Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>);
+
+#[cfg(test)]
+tokio::task_local! {
+    static AFTER_NATIVE_LIST: std::cell::RefCell<Option<NativeListBarrier>>;
+}
+
+#[cfg(test)]
+pub(super) async fn after_native_list() {
+    if let Ok(Some((entered, release))) = AFTER_NATIVE_LIST.try_with(|barrier| barrier.borrow_mut().take()) {
+        entered.notify_one();
+        release.notified().await;
+    }
 }
 
 pub type EventCache = std::sync::Mutex<InventoryCache>;
@@ -229,8 +224,6 @@ pub struct InventoryCache {
     test_joins: usize,
     #[cfg(test)]
     test_wait_previous: usize,
-    #[cfg(test)]
-    test_sse_publication: Option<(Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>)>,
 }
 
 impl InventoryCache {
@@ -393,7 +386,7 @@ pub fn invalidate(app: &App) {
     invalidate_mode(app, false);
 }
 
-/// Blocking invalidation: forces even `Cached` display
+/// Blocking invalidation (`create`/`remove`/`place`/`git-init`): forces even `Cached` display
 /// reads to wait for the post-mutation scan instead of returning a pre-mutation snapshot.
 pub fn invalidate_blocking(app: &App) {
     invalidate_mode(app, true);

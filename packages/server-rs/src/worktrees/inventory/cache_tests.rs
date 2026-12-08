@@ -445,56 +445,26 @@ async fn discovery_revokes_issued_authority_when_checkout_is_still_on_disk() {
 }
 
 #[tokio::test]
-async fn native_registration_reads_follow_the_in_flight_list() {
+async fn delayed_discovery_cannot_republish_an_older_registration() {
     let _git = crate::git::test_git_serial().await;
     let h = Harness::new("overtaken-discovery").await;
     h.add_linked("sibling").await;
-    h.native.post_get_gate.arm_once();
-    let (a, w) = (h.app.clone(), h.ws.clone());
-    let discovery = tokio::spawn(async move { http_read(&a, &w, ReadMode::Fresh).await });
-    h.native.post_get_gate.wait_entered().await;
-    h.native.extra.lock().unwrap().clear();
-    let (a, w) = (h.app.clone(), h.ws.clone());
-    let mut registered = tokio::spawn(async move { http_read(&a, &w, ReadMode::Registered).await });
-    let (a, w) = (h.app.clone(), h.ws.clone());
-    let mut listed = tokio::spawn(async move { super::super::catalogue(&a, &w, false).await });
-    assert!(
-        tokio::time::timeout(Duration::from_secs(5), async {
-            tokio::select! {
-                _ = &mut registered => {}
-                _ = &mut listed => {}
-            }
-        })
-        .await
-        .is_err()
-    );
-    assert_eq!(h.gets(), 1, "a second native observation must wait for the first body");
-    h.native.post_get_gate.open();
-    let newest = registered.await.unwrap().unwrap();
-    assert_eq!(newest.snapshot.catalogue().unwrap().trees.len(), 1);
-    assert_eq!(listed.await.unwrap().unwrap().trees.len(), 1);
-    discovery.await.unwrap().unwrap();
-    let cached = http_read(&h.app, &h.ws, ReadMode::Validated).await.unwrap();
-    assert_eq!(cached.snapshot.catalogue().unwrap().trees.len(), 1);
-}
-
-#[tokio::test]
-async fn listed_result_retries_when_newer_http_inventory_removes_a_checkout() {
-    let _git = crate::git::test_git_serial().await;
-    let h = Harness::new("listed-overtaken").await;
-    h.add_linked("sibling").await;
     let entered = Arc::new(Notify::new());
     let release = Arc::new(Notify::new());
-    let (a, w, gate) = (h.app.clone(), h.ws.clone(), std::cell::RefCell::new(Some((entered.clone(), release.clone()))));
-    let listed =
-        tokio::spawn(AFTER_LISTED_SCAN.scope(gate, async move { super::super::catalogue(&a, &w, false).await }));
-    tokio::time::timeout(Duration::from_secs(10), entered.notified()).await.unwrap();
+    let barrier = std::cell::RefCell::new(Some((entered.clone(), release.clone())));
+    let (a, w) = (h.app.clone(), h.ws.clone());
+    let discovery = tokio::spawn(async move {
+        AFTER_NATIVE_LIST.scope(barrier, async { http_read(&a, &w, ReadMode::Fresh).await }).await
+    });
+    tokio::time::timeout(Duration::from_secs(12), entered.notified()).await.unwrap();
     h.native.extra.lock().unwrap().clear();
-    let newer = http_read(&h.app, &h.ws, ReadMode::Fresh).await.unwrap();
-    assert_eq!(newer.snapshot.catalogue().unwrap().trees.len(), 1);
+    let newest = http_read(&h.app, &h.ws, ReadMode::Registered).await.unwrap();
+    assert_eq!(newest.snapshot.catalogue().unwrap().trees.len(), 1);
     release.notify_one();
-    assert_eq!(listed.await.unwrap().unwrap().trees.len(), 1);
-    assert_eq!(h.gets(), 3);
+    let settled = discovery.await.unwrap().unwrap();
+    assert_eq!(settled.snapshot.catalogue().unwrap().trees.len(), 1);
+    let cached = http_read(&h.app, &h.ws, ReadMode::Validated).await.unwrap();
+    assert_eq!(cached.snapshot.catalogue().unwrap().trees.len(), 1);
 }
 
 #[tokio::test]
@@ -753,16 +723,14 @@ async fn backoff_retains_last_display_snapshot_and_sse_cache_stays_isolated() {
     // before the first HTTP scan publishes 3 worktrees (with no prior HTTP snapshot to trigger
     // `http_changed`) must be revoked via the cold-loading SSE branch and never publish stale data.
     forget(&h.app, h.id);
-    let captured = Arc::new(Notify::new());
-    let publish = Arc::new(Notify::new());
-    h.app.linked_events.lock().unwrap().test_sse_publication = Some((captured.clone(), publish.clone()));
+    h.native.post_get_gate.arm_once();
     let (as_sse, ws_sse) = (h.app.clone(), h.ws.clone());
     let sse_task = tokio::spawn(async move { event_catalogue(&as_sse, &ws_sse).await });
-    tokio::time::timeout(Duration::from_secs(10), captured.notified()).await.unwrap();
+    h.native.post_get_gate.wait_entered().await;
     let _wt_cold = h.add_linked("wt-cold-http-sse").await;
     let fresh_http = http_read(&h.app, &h.ws, ReadMode::Fresh).await.unwrap();
     assert_eq!(fresh_http.snapshot.catalogue().unwrap().trees.len(), 3);
-    publish.notify_one();
+    h.native.post_get_gate.open();
     let sse_after = sse_task.await.unwrap().expect("SSE catalogue retries after HTTP revocation");
     assert_eq!(
         sse_after.trees.len(),

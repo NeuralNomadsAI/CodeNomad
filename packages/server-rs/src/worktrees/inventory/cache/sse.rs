@@ -172,14 +172,6 @@ async fn sse_catalogue(
                         }
                     }
                     crate::bench::trace_elapsed("registered-catalogue", started);
-                    #[cfg(test)]
-                    {
-                        let hold = app.linked_events.lock().unwrap().test_sse_publication.take();
-                        if let Some((entered, release)) = hold {
-                            entered.notify_one();
-                            release.notified().await;
-                        }
-                    }
                     let mut cache = app.linked_events.lock().unwrap();
                     let owns_flight =
                         cache.sse_entries.get(&w.id).and_then(|e| e.loading.as_ref()).is_some_and(|f| f.id == flight);

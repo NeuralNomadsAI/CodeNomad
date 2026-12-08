@@ -175,13 +175,13 @@ async fn catalogue_in_at(
     prechecked_local: Option<Physical>,
 ) -> Result<Catalogue, Error> {
     let deadline = tokio::time::Instant::now() + timeout;
-    let scan = || async {
+    tokio::time::timeout_at(deadline, async {
         let remaining_budget = || {
             let left = deadline.saturating_duration_since(tokio::time::Instant::now());
             if left.is_zero() { Err(native_error()) } else { Ok(left) }
         };
         let Root { project, local, main } =
-            root_at(app, w, scoped, endpoint, remaining_budget()?, prechecked_local.clone()).await?;
+            root_at(app, w, scoped, endpoint, remaining_budget()?, prechecked_local).await?;
         let config = scan::effective_config(&local.root).await?;
         let verifier = scan::root_verifier(&config);
         let native_dir = w.location["directory"].as_str().ok_or_else(|| native_error())?;
@@ -202,9 +202,16 @@ async fn catalogue_in_at(
             )
             .await?;
         }
-        // Cached and direct reads take turns observing native registrations.
-        // Filesystem qualification can overlap.
-        let listing = cache::native_list_slot(app, w.id).acquire_owned().await.map_err(|_| native_error())?;
+        // The reference lists every registration; only the response sizes are bounded.
+        let listing = if read != CatalogueRead::Listed {
+            Some(
+                tokio::time::timeout_at(deadline, cache::native_list_gate(app, w.id).lock_owned())
+                    .await
+                    .map_err(|_| native_error())?,
+            )
+        } else {
+            None
+        };
         let remaining = remaining_budget()?;
         let observation = cache::next_observation();
         let entries = catalogue_native(
@@ -221,6 +228,8 @@ async fn catalogue_in_at(
         .await;
         drop(listing);
         let entries = entries?;
+        #[cfg(test)]
+        cache::after_native_list().await;
         let entries = entries.as_array().ok_or_else(|| native_error())?;
         let service_roots: Vec<String> = entries
             .iter()
@@ -399,24 +408,7 @@ async fn catalogue_in_at(
         .await?;
         checked.sort_by_key(|t| (t.slug != "root", t.branch.clone(), t.slug.clone()));
         Ok(Catalogue::new(project.into(), checked, main.root.join(".codenomad/worktrees"), main.root, observation))
-    };
-    for _ in 0..3 {
-        let epoch = cache::revision(app);
-        let catalogue = tokio::time::timeout_at(deadline, scan()).await.map_err(|_| native_error())??;
-        if read != CatalogueRead::Listed {
-            return Ok(catalogue);
-        }
-        #[cfg(test)]
-        if let Ok(Some((entered, release))) = cache::AFTER_LISTED_SCAN.try_with(|hold| hold.borrow_mut().take()) {
-            entered.notify_one();
-            release.notified().await;
-        }
-        if endpoint.is_some_and(|endpoint| !app.native.current(endpoint)) {
-            return Err(native_error());
-        }
-        if cache::listed_current(app, w.id, epoch, &catalogue) {
-            return Ok(catalogue);
-        }
-    }
-    Err(native_error())
+    })
+    .await
+    .map_err(|_| native_error())?
 }
