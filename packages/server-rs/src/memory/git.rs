@@ -204,7 +204,7 @@ impl MemoryGit {
         self.validate_branch().await
     }
 
-    async fn head(&self) -> Result<Option<String>> {
+    pub(super) async fn head(&self) -> Result<Option<String>> {
         let refs =
             self.checked(&["for-each-ref", "--format=%(refname) %(objecttype) %(objectname)", BRANCH], None).await?;
         let Some(object) = refs.lines().find_map(|line| line.strip_prefix(BRANCH)?.strip_prefix(' ')) else {

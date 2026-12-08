@@ -2507,6 +2507,7 @@
   "settings.configFiles.empty": "Aucun fichier de configuration sélectionné.",
   "settings.configFiles.errors.loadContent": "Échec du chargement du fichier de configuration.",
   "settings.configFiles.errors.loadList": "Échec du chargement des fichiers de configuration.",
+  "settings.configFiles.errors.partialWrite": "Échec de l’enregistrement. Le fichier de configuration a peut-être été écrit en partie.",
   "settings.configFiles.errors.save": "Échec de l'enregistrement du fichier de configuration.",
   "settings.configFiles.selector.label": "Fichier",
   "settings.configFiles.selector.placeholder": "Sélectionner un fichier de configuration",
