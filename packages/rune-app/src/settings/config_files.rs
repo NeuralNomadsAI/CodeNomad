@@ -55,6 +55,7 @@ pub(super) struct Editor {
     read: Option<(Stamp, Sender<()>, Receiver<Read>)>,
     write: Option<(String, PendingDraft, Receiver<WriteOutcome>)>,
     unconfirmed_writes: std::collections::BTreeMap<String, PendingDraft>,
+    unconfirmed_baseline: bool,
     goal: Option<usize>,
     confirm: Option<usize>,
     notice: Option<&'static str>,
@@ -100,6 +101,7 @@ impl Editor {
     #[cfg(any(mobile, test))]
     pub fn acknowledge_unconfirmed_write(&mut self) {
         self.unconfirmed_writes.clear();
+        self.unconfirmed_baseline = false;
     }
 
     #[cfg(test)]
@@ -167,14 +169,8 @@ impl Editor {
             })
     }
 
-    fn preserve_draft_on_reconnect(&self, index: usize) -> bool {
-        self.dirty()
-            || self.busy()
-            || self
-                .files
-                .as_ref()
-                .and_then(|files| files.get(index))
-                .is_some_and(|file| self.unconfirmed_writes.contains_key(&file.id))
+    fn preserve_draft_on_reconnect(&self) -> bool {
+        self.dirty() || self.busy() || self.unconfirmed_baseline
     }
 
     pub fn poll(&mut self, prefs: &Preferences, wake: &Waker, visible: bool) -> bool {
@@ -195,7 +191,7 @@ impl Editor {
                     if let Some(index) = self.active {
                         self.conflict = false;
                         self.notice = None;
-                        if self.preserve_draft_on_reconnect(index) {
+                        if self.preserve_draft_on_reconnect() {
                             self.goal = None;
                             self.reverify = true;
                         } else {
@@ -225,6 +221,7 @@ impl Editor {
                 Ok(WriteOutcome::Saved(draft, version)) => {
                     self.write = None;
                     self.unconfirmed_writes.remove(&file_id);
+                    self.unconfirmed_baseline = false;
                     self.original = Some(draft);
                     self.version = version;
                     self.exists = true;
@@ -246,6 +243,7 @@ impl Editor {
                 Ok(WriteOutcome::Uncertain) => {
                     self.write = None;
                     self.unconfirmed_writes.insert(file_id, payload);
+                    self.unconfirmed_baseline = true;
                     self.saved_notice = false;
                     self.notice = Some("settings.configFiles.errors.save");
                     changed = true;
@@ -253,6 +251,7 @@ impl Editor {
                 Err(_) if inbox.is_closed() => {
                     self.write = None;
                     self.unconfirmed_writes.insert(file_id, payload);
+                    self.unconfirmed_baseline = true;
                     self.saved_notice = false;
                     self.notice = Some("settings.configFiles.errors.save");
                     changed = true;
@@ -286,7 +285,7 @@ impl Editor {
                 && !self.busy()
             {
                 self.notice = None;
-                if self.preserve_draft_on_reconnect(index) {
+                if self.preserve_draft_on_reconnect() {
                     self.goal = None;
                     self.reverify = true;
                     self.conflict = false;
@@ -301,7 +300,7 @@ impl Editor {
             && self.verified_stamp != Some(stamp)
             && !self.busy()
         {
-            if self.preserve_draft_on_reconnect(index) {
+            if self.preserve_draft_on_reconnect() {
                 if !self.reverify && !self.conflict {
                     self.goal = None;
                     self.reverify = true;
@@ -369,6 +368,9 @@ impl Editor {
                                     self.draft = TextEdit::new(&input);
                                     self.original = Some(input);
                                     self.version = content.version;
+                                    // An explicit reload can replace the editor baseline without
+                                    // acknowledging any older write to this file.
+                                    self.unconfirmed_baseline = false;
                                     self.verified_stamp = Some(stamp);
                                     self.reverify = false;
                                     self.conflict = false;
@@ -397,11 +399,13 @@ impl Editor {
                                             && content.exists == self.exists
                                             && self.original.as_deref() == Some(disk.as_str());
                                         self.reverify = false;
-                                        if confirmed || unchanged {
-                                            if confirmed {
+                                        let recovered = confirmed && self.unconfirmed_baseline;
+                                        if recovered || unchanged {
+                                            if recovered {
                                                 self.original = Some(disk);
                                                 self.version = content.version;
                                                 self.exists = true;
+                                                self.unconfirmed_baseline = false;
                                                 self.saved_notice = !self.dirty();
                                             }
                                             self.crlf = disk_crlf;
