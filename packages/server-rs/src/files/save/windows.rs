@@ -1,6 +1,5 @@
 use super::*;
 use std::os::windows::io::AsRawHandle;
-use windows_sys::Win32::Security::{PSECURITY_DESCRIPTOR, PSID};
 
 const BACKUP: &str = "write.backup";
 
@@ -49,15 +48,6 @@ pub(super) fn publish(
     leaf: &Path,
     actual: Option<&File>,
 ) -> Result<Publication, PublishError> {
-    publish_checked(stage, leaf, actual, |original, staged| Ok(owner(original)? == owner(staged)?))
-}
-
-pub(super) fn publish_checked(
-    stage: &PrivateStage<'_>,
-    leaf: &Path,
-    actual: Option<&File>,
-    same_owner: impl FnOnce(&File, &File) -> io::Result<bool>,
-) -> Result<Publication, PublishError> {
     use std::ptr::null_mut;
     use windows_sys::Win32::Storage::FileSystem::ReplaceFileW;
     let temp = stage.path.join(STAGED);
@@ -79,13 +69,6 @@ pub(super) fn publish_checked(
     if stage_file_handle(&stage.root.dir, leaf).ok().as_ref() != Some(&expected) {
         return Err(PublishError::Changed);
     }
-    // ReplaceFileW merges the target's DACL but can keep the staged file's
-    // owner. If we cannot prove the owners match, leave the original in place.
-    let staged =
-        stage.dir().open(STAGED).map(cap_std::fs::File::into_std).and_then(|staged| same_owner(actual, &staged));
-    if !matches!(staged, Ok(true)) {
-        return Err(PublishError::Unchanged(io::Error::from(io::ErrorKind::PermissionDenied)));
-    }
     // SAFETY: all inputs are live, NUL-terminated paths; reserved pointers are null.
     if unsafe { ReplaceFileW(to.as_ptr(), from.as_ptr(), original.as_ptr(), 0, null_mut(), null_mut()) } != 0 {
         if stage_file_handle(stage.dir(), Path::new(BACKUP)).ok().as_ref() == Some(&expected) {
@@ -94,76 +77,6 @@ pub(super) fn publish_checked(
         return Ok(Publication::Published);
     }
     Err(recover_replacement(stage, leaf, &expected, io::Error::last_os_error()))
-}
-
-struct SecurityDescriptor(PSECURITY_DESCRIPTOR);
-
-impl Drop for SecurityDescriptor {
-    fn drop(&mut self) {
-        // SAFETY: this descriptor was allocated by GetSecurityInfo.
-        unsafe { windows_sys::Win32::Foundation::LocalFree(self.0) };
-    }
-}
-
-fn file_security(file: &File, fields: u32) -> io::Result<(SecurityDescriptor, PSID)> {
-    use std::ptr::null_mut;
-    use windows_sys::Win32::Security::Authorization::{GetSecurityInfo, SE_FILE_OBJECT};
-    let mut descriptor = null_mut();
-    let mut owner = null_mut();
-    // SAFETY: the file handle is live and both output pointers are writable.
-    let status = unsafe {
-        GetSecurityInfo(
-            file.as_raw_handle(),
-            SE_FILE_OBJECT,
-            fields,
-            &mut owner,
-            null_mut(),
-            null_mut(),
-            null_mut(),
-            &mut descriptor,
-        )
-    };
-    if status != 0 {
-        Err(io::Error::from_raw_os_error(status as i32))
-    } else {
-        Ok((SecurityDescriptor(descriptor), owner))
-    }
-}
-
-fn owner(file: &File) -> io::Result<Vec<u8>> {
-    use windows_sys::Win32::Security::{GetLengthSid, OWNER_SECURITY_INFORMATION};
-    let (_descriptor, owner) = file_security(file, OWNER_SECURITY_INFORMATION)?;
-    if owner.is_null() {
-        return Err(io::Error::other("File owner is unavailable"));
-    }
-    // SAFETY: GetSecurityInfo supplied a valid SID owned by the live descriptor.
-    Ok(unsafe { std::slice::from_raw_parts(owner.cast::<u8>(), GetLengthSid(owner) as usize) }.to_vec())
-}
-
-#[cfg(test)]
-pub(crate) fn security_for_test(path: &Path) -> Vec<u16> {
-    use std::ptr::null_mut;
-    use windows_sys::Win32::{
-        Foundation::LocalFree,
-        Security::{
-            Authorization::ConvertSecurityDescriptorToStringSecurityDescriptorW, DACL_SECURITY_INFORMATION,
-            OWNER_SECURITY_INFORMATION,
-        },
-    };
-    let fields = DACL_SECURITY_INFORMATION | OWNER_SECURITY_INFORMATION;
-    let (descriptor, _) = file_security(&File::open(path).unwrap(), fields).unwrap();
-    let mut sddl = null_mut();
-    let mut len = 0;
-    // SAFETY: the returned UTF-16 descriptor is live for len units and is freed afterward.
-    unsafe {
-        assert_ne!(
-            ConvertSecurityDescriptorToStringSecurityDescriptorW(descriptor.0, 1, fields, &mut sddl, &mut len),
-            0
-        );
-        let value = std::slice::from_raw_parts(sddl, len as usize).to_vec();
-        LocalFree(sddl.cast());
-        value
-    }
 }
 
 fn pin_ancestors(stage: &PrivateStage<'_>) -> io::Result<Vec<Dir>> {

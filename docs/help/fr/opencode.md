@@ -76,7 +76,7 @@ Les variables autorisées sont aussi transmises au démarrage d’un service arr
 2. Vérifiez le chemin affiché, modifiez, puis choisissez **Enregistrer**.
 3. Utilisez **Recharger** pour relire le fichier ; ce n’est pas **Recharger la configuration OpenCode**.
 
-Cet éditeur expose uniquement les fichiers globaux `opencode.json` et `opencode.jsonc` listés dans le répertoire `.config/opencode` de l’**utilisateur du serveur CodeNomad**. Ce n’est ni un éditeur arbitraire de fichiers, ni un sélecteur de configuration Projet, ni une garantie qu’un démon WSL/à découverte personnalisée lit ce fichier. Vérifiez la cible avec le chemin affiché ; utilisez les outils du démon pour les autres racines.
+L’éditeur de configuration ouvre `opencode.json` et `opencode.jsonc` dans le répertoire global indiqué par le service OpenCode connecté. Vérifiez la cible à l’aide du chemin affiché.
 
 Enregistrer écrit le fichier comme texte ; cela ne valide pas toute la configuration native et ne redémarre/recharge pas OpenCode. Coordonnez vos modifications avec les autres clients : cette interface ne propose pas de fusion des changements externes. Gardez une copie avant de remplacer une configuration importante. Changer de fichier ou recharger un brouillon modifié demande s’il faut l’abandonner.
 

@@ -16,7 +16,7 @@ fn replace_with(
     write: impl Fn(&mut File) -> io::Result<()>,
     publish: impl FnOnce(&PrivateStage<'_>, &Path, Option<&File>) -> Result<Publication, PublishError>,
 ) -> Result<(), Error> {
-    super::replace_with(path, path.parent().unwrap(), expected.into(), current, write, publish)
+    super::replace_with(path, path.parent().unwrap(), expected, current, write, publish)
 }
 
 #[test]
@@ -107,10 +107,9 @@ fn a_parent_moved_after_verification_cannot_redirect_the_save() {
 fn publishing_a_creation_does_not_replace_a_file_added_after_verification() {
     let dir = crate::shared::test_dir("atomic-save-new-race");
     let path = dir.join("note.txt");
-    let result = super::replace_with(
+    let result = replace_with(
         &path,
-        &dir,
-        Expected::Absent,
+        None,
         || Ok(()),
         |file| file.write_all(b"new"),
         |stage, leaf, actual| {
@@ -121,35 +120,7 @@ fn publishing_a_creation_does_not_replace_a_file_added_after_verification() {
     let err = result.unwrap_err();
     assert_eq!(err.0, Status::CONFLICT, "{err:?}");
     assert_eq!(fs::read(&path).unwrap(), b"external");
-    assert_eq!(
-        create_private(&path, &dir, || Ok(()), |_| panic!("must not write an existing file")).unwrap_err().0,
-        Status::CONFLICT,
-    );
     assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
-    fs::remove_dir_all(dir).unwrap();
-}
-
-#[cfg(windows)]
-#[test]
-fn mismatched_replacement_owner_keeps_the_original_file_and_security() {
-    let dir = crate::shared::test_dir("atomic-save-owner");
-    let path = dir.join("note.txt");
-    fs::write(&path, b"old longer contents").unwrap();
-    crate::shared::data_owner::protect_file_for_test(&path).unwrap();
-    let security = windows::security_for_test(&path);
-    let original = Handle::from_path(&path).unwrap();
-    replace_with(
-        &path,
-        None,
-        || Ok(()),
-        |file| file.write_all(b"new"),
-        |stage, leaf, actual| windows::publish_checked(stage, leaf, actual, |_, _| Ok(false)),
-    )
-    .unwrap();
-    assert_eq!(Handle::from_path(&path).unwrap(), original);
-    assert_eq!(windows::security_for_test(&path), security);
-    assert_eq!(fs::read(&path).unwrap(), b"new");
-    drop(original);
     fs::remove_dir_all(dir).unwrap();
 }
 

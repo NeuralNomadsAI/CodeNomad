@@ -9,18 +9,20 @@ use axum::{
     routing::get,
 };
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use std::{
-    io::Write,
+    fs::{File as OpenFile, OpenOptions},
+    io::{self, Read, Seek, Write},
     path::{Path as HostPath, PathBuf},
-    sync::Arc,
+    sync::{Arc, Mutex},
 };
 
 use crate::opencode;
-use crate::subagent_depth::{
-    document::{self, DocError},
-    fs, jsonc,
-};
+use crate::subagent_depth::fs::destination;
 use crate::{Error, Shared, error, shared::fastify};
+
+static CONFIG_FILE_WRITES: Mutex<()> = Mutex::new(());
+const MAX_FILE_BYTES: usize = 4 * 1024 * 1024;
 
 struct File {
     id: &'static str,
@@ -79,18 +81,20 @@ async fn list(State(app): State<Shared>) -> Result<Json<Value>, Error> {
 async fn read(State(app): State<Shared>, Path(id): Path<String>) -> Result<Json<Value>, Error> {
     let file = find(&id)?;
     let target = absolute(&config_directory(&app).await?.0, file)?;
-    let document = tokio::task::spawn_blocking(move || fs::load_text(&target.to_string_lossy()))
-        .await
-        .map_err(|_| error(Status::INTERNAL_SERVER_ERROR, "Unable to read OpenCode configuration"))?
-        .map_err(file_error)?;
-    Ok(Json(json!({
-        "id": file.id, "path": document.write, "exists": document.exists,
-        "contents": jsonc::string(&document::full(&document)),
-        "version": document::expectation(&document),
-    })))
+    tokio::task::spawn_blocking(move || {
+        let target = resolved(&target)?;
+        let contents = read_current(&target, false).map_err(file_error)?.map(|(_, contents)| contents);
+        Ok(Json(json!({
+            "id": file.id, "path": target, "exists": contents.is_some(),
+            "contents": String::from_utf8_lossy(contents.as_deref().unwrap_or_default()),
+            "version": version(&target, contents.as_deref()),
+        })))
+    })
+    .await
+    .map_err(|_| error(Status::INTERNAL_SERVER_ERROR, "Unable to read OpenCode configuration"))?
 }
 
-/// A conditional raw replacement. Use the same lock and commit checks as structured configuration edits.
+/// A conditional raw save at the daemon's selected directory.
 async fn save(
     State(app): State<Shared>,
     Path(id): Path<String>,
@@ -133,7 +137,7 @@ async fn save(
     let contents = contents.to_owned();
     let runtime = tokio::runtime::Handle::current();
     let version = tokio::task::spawn_blocking(move || {
-        replace(&target, &expected, &contents, &app.data, || {
+        save_current(&target, &expected, contents.as_bytes(), || {
             let changed = || error(Status::CONFLICT, "OpenCode configuration destination changed");
             let latest = runtime.block_on(config_directory(&app)).map_err(|_| changed())?;
             if absolute(&latest.0, file)? != target {
@@ -149,104 +153,109 @@ async fn save(
     Ok((Status::NO_CONTENT, [(ETAG, format!("\"{version}\""))]).into_response())
 }
 
-fn file_error(err: DocError) -> Error {
-    match err {
-        DocError::Conflict(message) => error(Status::CONFLICT, message),
-        DocError::Invalid(message) | DocError::Filesystem(message) => error(Status::BAD_REQUEST, message),
-        DocError::Plain => error(Status::INTERNAL_SERVER_ERROR, "OpenCode configuration is unavailable"),
-    }
+fn resolved(target: &HostPath) -> Result<PathBuf, Error> {
+    destination(&target.to_string_lossy())
+        .map(PathBuf::from)
+        .map_err(|_| error(Status::BAD_REQUEST, "Unable to resolve OpenCode configuration file"))
 }
 
-fn replace<G>(
+fn file_error(err: io::Error) -> Error {
+    error(Status::BAD_REQUEST, &err.to_string())
+}
+
+fn version(path: &HostPath, contents: Option<&[u8]>) -> String {
+    let mut hash = Sha256::new();
+    hash.update(path.as_os_str().as_encoded_bytes());
+    hash.update([0, u8::from(contents.is_some())]);
+    hash.update(contents.unwrap_or_default());
+    format!("{:x}", hash.finalize())
+}
+
+fn read_current(path: &HostPath, write: bool) -> io::Result<Option<(OpenFile, Vec<u8>)>> {
+    let mut options = OpenOptions::new();
+    options.read(true).write(write);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW);
+    }
+    let mut file = match options.open(path) {
+        Ok(file) => file,
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(err) => return Err(err),
+    };
+    if !file.metadata()?.is_file() {
+        return Err(io::Error::other("OpenCode configuration target is not a regular file"));
+    }
+    let mut contents = Vec::new();
+    (&mut file).take((MAX_FILE_BYTES + 1) as u64).read_to_end(&mut contents)?;
+    if contents.len() > MAX_FILE_BYTES {
+        return Err(io::Error::other("OpenCode configuration file is too large"));
+    }
+    Ok(Some((file, contents)))
+}
+
+fn save_current<G>(
     target: &HostPath,
     expected: &str,
-    contents: &str,
-    recovery: &HostPath,
+    contents: &[u8],
     recheck: impl FnOnce() -> Result<G, Error>,
 ) -> Result<String, Error> {
-    let mut source = fs::load_text(&target.to_string_lossy()).map_err(file_error)?;
-    if document::expectation(&source) != expected {
-        return Err(error(Status::CONFLICT, "OpenCode configuration changed since it was opened"));
+    let _locked = CONFIG_FILE_WRITES.lock().unwrap();
+    let _guard = recheck()?;
+    let target = resolved(target)?;
+    let previous = read_current(&target, true).map_err(file_error)?;
+    let changed = || error(Status::CONFLICT, "OpenCode configuration changed since it was opened");
+    if version(&target, previous.as_ref().map(|(_, bytes)| bytes.as_slice())) != expected {
+        return Err(changed());
     }
-    let destination = HostPath::new(&source.write);
-    if !source.exists
-        && let Some(parent) = destination.parent()
-    {
-        std::fs::create_dir_all(parent)
-            .map_err(|_| error(Status::BAD_REQUEST, "Unable to create OpenCode configuration directory"))?;
-    }
-    fs::with_write_lock(&source, file_error, |verify| {
-        let _guard = recheck()?;
-        let current = || verify().map_err(file_error);
-        let write = |file: &mut std::fs::File| file.write_all(contents.as_bytes());
-        if source.exists {
-            let version = crate::files::version(jsonc::string(&document::full(&source)).as_bytes());
-            crate::files::save::replace(destination, recovery, Some(&version), current, write)
-        } else {
-            crate::files::save::create_private(destination, recovery, current, write)
+    let mut file = if let Some((mut file, _)) = previous {
+        file.rewind().map_err(file_error)?;
+        file
+    } else {
+        if let Some(parent) = target.parent() {
+            std::fs::create_dir_all(parent).map_err(file_error)?;
         }
-    })?;
-    if !source.exists {
-        source.exists = true;
-        if !cfg!(unix) {
-            source.mode = 0o666;
+        let mut options = OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
         }
-    }
-    source.bom = contents.starts_with('\u{feff}');
-    source.text = jsonc::utf16(contents.strip_prefix('\u{feff}').unwrap_or(contents));
-    Ok(document::expectation(&source))
+        options
+            .open(&target)
+            .map_err(|err| if err.kind() == io::ErrorKind::AlreadyExists { changed() } else { file_error(err) })?
+    };
+    file.write_all(contents)
+        .and_then(|()| file.set_len(contents.len() as u64))
+        .and_then(|()| file.sync_all())
+        .map_err(file_error)?;
+    Ok(version(&target, Some(contents)))
 }
 
 #[test]
-fn raw_save_preserves_external_changes_and_can_repair_invalid_json() {
+fn raw_save_preserves_external_changes_and_can_repair_invalid_utf8() {
     let directory = crate::shared::test_dir("config-file-conflict");
     let path = directory.join("opencode.json");
-    let target = path.to_str().unwrap();
-    let save = |expected, contents| replace(&path, expected, contents, &directory, || Ok(()));
-    let missing = document::expectation(&fs::load_text(target).unwrap());
+    let target = resolved(&path).unwrap();
+    let save = |expected: &str, contents: &[u8]| save_current(&path, expected, contents, || Ok(()));
+    let missing = version(&target, None);
     std::fs::write(&path, "").unwrap();
-    assert!(matches!(save(&missing, "stale"), Err((Status::CONFLICT, _))));
-    let opened = document::expectation(&fs::load_text(target).unwrap());
-    std::fs::write(&path, "broken {").unwrap();
-    assert!(matches!(save(&opened, "stale"), Err((Status::CONFLICT, _))));
-    assert_eq!(std::fs::read_to_string(&path).unwrap(), "broken {");
-
-    let reloaded = document::expectation(&fs::load_text(target).unwrap());
-    let saved = save(&reloaded, "\u{feff}{\r\n}\r\n").unwrap();
-    assert_eq!(saved, document::expectation(&fs::load_text(target).unwrap()));
-    assert!(save(&saved, "{}").is_ok());
-    std::fs::remove_dir_all(directory).unwrap();
-}
-
-#[test]
-fn raw_save_preserves_restrictive_file_security() {
-    let directory = crate::shared::test_dir("config-file-security");
-    let path = directory.join("opencode.json");
-    std::fs::write(&path, "{}").unwrap();
-    #[cfg(windows)]
-    let before = {
-        crate::shared::data_owner::protect_file_for_test(&path).unwrap();
-        crate::files::save::windows::security_for_test(&path)
-    };
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
-    }
-    #[cfg(unix)]
-    let before = std::fs::metadata(&path).unwrap();
-    let version = document::expectation(&fs::load_text(path.to_str().unwrap()).unwrap());
-    replace(&path, &version, r#"{"updated":true}"#, &directory, || Ok(())).unwrap();
-    assert_eq!(std::fs::read_to_string(&path).unwrap(), r#"{"updated":true}"#);
-    #[cfg(windows)]
-    {
-        assert_eq!(crate::files::save::windows::security_for_test(&path), before);
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        let after = std::fs::metadata(&path).unwrap();
-        assert_eq!((after.uid(), after.gid(), after.mode()), (before.uid(), before.gid(), before.mode()));
-    }
+    assert!(matches!(save(&missing, b"stale"), Err((Status::CONFLICT, _))));
+    let opened = version(&target, Some(b""));
+    std::fs::write(&path, b"broken \xff").unwrap();
+    assert!(matches!(save(&opened, b"stale"), Err((Status::CONFLICT, _))));
+    assert_eq!(std::fs::read(&path).unwrap(), b"broken \xff");
+    let identity = crate::files::host_identity(&path).unwrap();
+    let (_, reloaded) = read_current(&target, false).unwrap().unwrap();
+    assert_eq!(String::from_utf8_lossy(&reloaded), "broken \u{fffd}");
+    let repaired = save(&version(&target, Some(&reloaded)), b"{}").unwrap();
+    assert_eq!(repaired, version(&target, Some(b"{}")));
+    assert_eq!(std::fs::read(&path).unwrap(), b"{}");
+    assert_eq!(crate::files::host_identity(&path).unwrap(), identity);
+    std::fs::remove_file(&path).unwrap();
+    assert_eq!(save(&missing, b"[]").unwrap(), version(&target, Some(b"[]")));
+    assert_eq!(std::fs::read(&path).unwrap(), b"[]");
     std::fs::remove_dir_all(directory).unwrap();
 }

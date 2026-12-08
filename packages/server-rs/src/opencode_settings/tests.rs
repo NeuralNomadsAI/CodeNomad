@@ -372,7 +372,7 @@ impl Harness {
 #[tokio::test]
 async fn config_files_use_the_connected_daemons_global_directory() {
     let h = Harness::new(false).await;
-    fs::write(&h.lower_file, r#"{"username":"xdg"}"#).unwrap();
+    fs::write(&h.lower_file, b"{\"username\":\"xdg\xff\"}").unwrap();
     let list: Value = h
         .client
         .get(format!("{}/api/config-files", h.base))
@@ -387,7 +387,7 @@ async fn config_files_use_the_connected_daemons_global_directory() {
     assert_eq!(list[0]["path"], json!(h.lower_file));
     let url = format!("{}/api/config-files/opencode-global-config/content", h.base);
     let read: Value = h.client.get(&url).send().await.unwrap().error_for_status().unwrap().json().await.unwrap();
-    assert_eq!(read["contents"], r#"{"username":"xdg"}"#);
+    assert_eq!(read["contents"], r#"{"username":"xdg�"}"#);
     assert_eq!(read["path"], json!(h.lower_file));
     let updated = r#"{"username":"saved"}"#;
     let response =
@@ -397,7 +397,7 @@ async fn config_files_use_the_connected_daemons_global_directory() {
 }
 
 #[tokio::test]
-async fn raw_config_save_rechecks_the_daemon_directory_under_the_file_lock() {
+async fn raw_config_save_rechecks_the_daemon_directory_before_writing() {
     let h = Harness::new(false).await;
     let original = r#"{"kept":true}"#;
     fs::write(&h.lower_file, original).unwrap();
@@ -405,7 +405,6 @@ async fn raw_config_save_rechecks_the_daemon_directory_under_the_file_lock() {
     let read: Value = h.client.get(&url).send().await.unwrap().error_for_status().unwrap().json().await.unwrap();
     let replacement = h._dir.0.join("new-global");
     fs::create_dir(&replacement).unwrap();
-    let lock = PathBuf::from(format!("{}.codenomad-plugin-controls.lock", h.lower_file.display()));
     {
         let mut mock = h.mock.lock().unwrap();
         let target = mock.config_reads + 2;
@@ -413,7 +412,6 @@ async fn raw_config_save_rechecks_the_daemon_directory_under_the_file_lock() {
         mock.on_config = Some((
             target,
             Box::new(move |mock| {
-                assert!(lock.exists(), "revalidation must occur under the target write lock");
                 mock.global_dir = next.clone();
             }),
         ));

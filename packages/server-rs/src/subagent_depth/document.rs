@@ -30,9 +30,14 @@ const MALFORMED: DocError = DocError::Invalid("OpenCode configuration is malform
 
 /// `readPluginControlDocument` after loading: UTF-8, BOM, JSONC object, `plugins` shape.
 pub fn decode(requested: String, write: String, exists: bool, mode: u32, contents: &[u8]) -> R<Document> {
-    let document = decode_text(requested, write, exists, mode, contents)?;
-    let text = &document.text;
-    let tree = jsonc::parse_tree(text, true);
+    let decoded =
+        std::str::from_utf8(contents).map_err(|_| DocError::Invalid("OpenCode configuration is not valid UTF-8"))?;
+    let bom = contents.starts_with(&[0xef, 0xbb, 0xbf]);
+    let mut text = utf16(decoded);
+    if text.first() == Some(&BOM) {
+        text.remove(0);
+    }
+    let tree = jsonc::parse_tree(&text, true);
     let object = |root: &usize| tree.errors == 0 && tree.node(*root).kind == jsonc::NodeType::Object;
     let root = tree.root.filter(object).ok_or(MALFORMED)?;
     let plugins_key = utf16("plugins");
@@ -62,14 +67,7 @@ pub fn decode(requested: String, write: String, exists: bool, mode: u32, content
         }
         Some(_) => return Err(DocError::Invalid("OpenCode plugins must be an array")),
     }
-    Ok(document)
-}
-
-pub(super) fn decode_text(requested: String, write: String, exists: bool, mode: u32, contents: &[u8]) -> R<Document> {
-    let decoded =
-        std::str::from_utf8(contents).map_err(|_| DocError::Invalid("OpenCode configuration is not valid UTF-8"))?;
-    let (bom, body) = decoded.strip_prefix('\u{feff}').map_or((false, decoded), |body| (true, body));
-    Ok(Document { requested, write, exists, mode, text: utf16(body), bom })
+    Ok(Document { requested, write, exists, mode, text, bom })
 }
 
 /// `nativeSettingExpectation`: SHA-256 of the reference's JSON tuple.

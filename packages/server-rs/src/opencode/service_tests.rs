@@ -307,6 +307,9 @@ async fn service_route_starts_restarts_reloads_validates_and_coalesces() {
 
     // Explicit restart stops and reconnects to the restarted daemon.
     fs::write(dir.join("persisted-level.txt"), "WARN\n").unwrap();
+    let service_config = dir.join("config").join("service.json");
+    let service_bytes = b"{\n  \"password\":\"secret\",\n  \"env\":{\"OPENCODE_LOG_LEVEL\":\"WARN\"}\n}\n";
+    fs::write(&service_config, service_bytes).unwrap();
     fs::write(dir.join("start.txt"), format!("{}\n", second.url)).unwrap();
     let (status, body) = send_json(&base, Method::POST, "/api/opencode/service", Some(json!({"restart": true}))).await;
     assert_eq!(status, Status::OK);
@@ -316,6 +319,7 @@ async fn service_route_starts_restarts_reloads_validates_and_coalesces() {
     assert_eq!(app.native.endpoint().unwrap().pid, 202);
     assert_eq!(level(), "WARN");
     assert_eq!(fs::read_to_string(dir.join("persisted-level.txt")).unwrap(), "WARN\n");
+    assert_eq!(fs::read(&service_config).unwrap(), service_bytes);
 
     // Daemon without /api/location/reload reports canReload: false and refuses reload with 502.
     fs::write(dir.join("status.txt"), format!("{}\n", no_reload.url)).unwrap();

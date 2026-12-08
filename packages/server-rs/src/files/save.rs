@@ -2,7 +2,7 @@
 #[cfg(unix)]
 mod metadata;
 #[cfg(windows)]
-pub(crate) mod windows;
+mod windows;
 use std::{
     fs::{self, File, OpenOptions},
     hash::{DefaultHasher, Hash, Hasher},
@@ -41,42 +41,20 @@ fn target(path: &Path, conditional: bool, read: bool) -> Result<Option<File>, Er
     })
 }
 
-pub(crate) fn replace(
+pub(super) fn replace(
     path: &Path,
     recovery: &Path,
     expected: Option<&str>,
     current: impl Fn() -> Result<(), Error>,
     write: impl Fn(&mut File) -> io::Result<()>,
 ) -> Result<(), Error> {
-    replace_with(path, recovery, expected.into(), current, write, publish)
-}
-
-pub(crate) fn create_private(
-    path: &Path,
-    recovery: &Path,
-    current: impl Fn() -> Result<(), Error>,
-    write: impl Fn(&mut File) -> io::Result<()>,
-) -> Result<(), Error> {
-    replace_with(path, recovery, Expected::Absent, current, write, publish)
-}
-
-#[derive(Clone, Copy)]
-enum Expected<'a> {
-    Any,
-    Version(&'a str),
-    Absent,
-}
-
-impl<'a> From<Option<&'a str>> for Expected<'a> {
-    fn from(version: Option<&'a str>) -> Self {
-        version.map_or(Self::Any, Self::Version)
-    }
+    replace_with(path, recovery, expected, current, write, publish)
 }
 
 fn replace_with(
     path: &Path,
     recovery: &Path,
-    expected: Expected<'_>,
+    expected: Option<&str>,
     current: impl Fn() -> Result<(), Error>,
     write: impl Fn(&mut File) -> io::Result<()>,
     publish: impl FnOnce(&PrivateStage<'_>, &Path, Option<&File>) -> Result<Publication, PublishError>,
@@ -84,14 +62,13 @@ fn replace_with(
     let parent = path.parent().ok_or_else(super::unavailable)?;
     let leaf = Path::new(path.file_name().ok_or_else(super::unavailable)?);
     let directory = Directory::open(parent);
-    let conditional = !matches!(expected, Expected::Any);
-    let original = target(path, conditional, false)?;
+    let original = target(path, expected.is_some(), false)?;
     let identity =
         original.as_ref().map(|file| file.try_clone().and_then(Handle::from_file)).transpose().map_err(save_error)?;
     check_version(original.as_ref(), expected)?;
     let verify = |read| {
         current()?;
-        let actual = target(path, conditional, read)?;
+        let actual = target(path, expected.is_some(), read)?;
         let handle =
             actual.as_ref().map(|file| file.try_clone().and_then(Handle::from_file)).transpose().map_err(save_error)?;
         if handle != identity {
@@ -104,12 +81,8 @@ fn replace_with(
         }
         Ok(actual)
     };
-    let version = match expected {
-        Expected::Version(version) => Some(version),
-        _ => None,
-    };
     let in_place =
-        || write_in_place(path, recovery, version, || verify(true)?.ok_or_else(changed), &write, File::sync_all);
+        || write_in_place(path, recovery, expected, || verify(true)?.ok_or_else(changed), &write, File::sync_all);
     if let Some(file) = &original
         && link_count(file).map_err(save_error)? > 1
     {
@@ -118,7 +91,7 @@ fn replace_with(
     let mut options = cap_std::fs::OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
-    if original.is_some() || matches!(expected, Expected::Absent) {
+    if original.is_some() {
         use cap_std::fs::OpenOptionsExt;
         options.mode(0o600);
     }
@@ -149,7 +122,7 @@ fn replace_with(
         Ok(directory) => directory,
         Err(err) => {
             if super::is_missing_or_not_dir(err) {
-                if conditional {
+                if expected.is_some() {
                     return Err(changed());
                 }
                 current()?;
@@ -305,12 +278,13 @@ fn busy_mount(_err: &io::Error) -> bool {
     false
 }
 
-fn check_version(file: Option<&File>, expected: Expected<'_>) -> Result<(), Error> {
-    match expected {
-        Expected::Absent if file.is_some() => Err(changed()),
-        Expected::Version(expected) if expected != version(&bounded(file.ok_or_else(changed)?, MAX)?) => Err(changed()),
-        _ => Ok(()),
+fn check_version(file: Option<&File>, expected: Option<&str>) -> Result<(), Error> {
+    if let Some(expected) = expected
+        && expected != version(&bounded(file.ok_or_else(changed)?, MAX)?)
+    {
+        return Err(changed());
     }
+    Ok(())
 }
 
 fn publication_error(err: io::Error) -> Error {

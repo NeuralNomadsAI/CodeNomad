@@ -112,26 +112,14 @@ fn read_bounded(path: &str) -> Result<(Vec<u8>, u32), ReadError> {
 }
 /// `readPluginControlDocument` on the host file system.
 pub fn load(requested: &str) -> R<Document> {
-    load_with(requested, b"{}\n", super::document::decode)
-}
-
-pub(crate) fn load_text(requested: &str) -> R<Document> {
-    load_with(requested, b"", super::document::decode_text)
-}
-
-fn load_with(
-    requested: &str,
-    missing: &[u8],
-    decode: impl FnOnce(String, String, bool, u32, &[u8]) -> R<Document>,
-) -> R<Document> {
     let write = destination(requested)?;
     let (contents, mode, exists) = match read_bounded(&write) {
         Ok((c, m)) => (c, m, true),
-        Err(ReadError::Io(ErrorKind::NotFound)) => (missing.to_vec(), 0o600, false),
+        Err(ReadError::Io(ErrorKind::NotFound)) => (b"{}\n".to_vec(), 0o600, false),
         Err(ReadError::Doc(e)) => return Err(e),
         Err(ReadError::Io(_)) => return Err(DocError::Filesystem("Unable to read OpenCode configuration")),
     };
-    decode(requested.into(), write, exists, mode, &contents)
+    crate::subagent_depth::document::decode(requested.into(), write, exists, mode, &contents)
 }
 fn hex(n: usize) -> R<String> {
     let mut b = vec![0u8; n];
@@ -161,9 +149,6 @@ fn assert_unchanged(d: &Document) -> R<()> {
     match checked {
         Ok(()) => Ok(()),
         Err(ReadError::Io(ErrorKind::NotFound)) if !d.exists => Ok(()),
-        Err(ReadError::Io(ErrorKind::NotFound)) => {
-            Err(DocError::Conflict("OpenCode configuration changed during the update"))
-        }
         Err(ReadError::Doc(DocError::Filesystem(m)))
             if d.exists && (m.contains("not a file") || m.contains("not a regular file")) =>
         {
@@ -230,31 +215,6 @@ impl Lock {
         }
     }
 }
-impl Drop for Lock {
-    fn drop(&mut self) {
-        self.release();
-    }
-}
-
-pub(crate) fn with_write_lock<T, E>(
-    source: &Document,
-    map: impl Fn(DocError) -> E,
-    write: impl FnOnce(&dyn Fn() -> R<()>) -> Result<T, E>,
-) -> Result<T, E> {
-    let lock = acquire(&source.write).map_err(&map)?;
-    let verify = || verify_locked(source, &lock);
-    verify().map_err(map)?;
-    write(&verify)
-}
-
-fn verify_locked(source: &Document, lock: &Lock) -> R<()> {
-    assert_unchanged(source)?;
-    if !lock.verify() {
-        return Err(DocError::Conflict("OpenCode configuration is being updated by another process"));
-    }
-    Ok(())
-}
-
 fn acquire(write: &str) -> R<Lock> {
     let path = format!("{write}.codenomad-plugin-controls.lock");
     checked(&path)?;
@@ -319,6 +279,9 @@ pub(crate) struct Prepared {
 
 impl Drop for Prepared {
     fn drop(&mut self) {
+        if let Some(lock) = &mut self.lock {
+            lock.release();
+        }
         if !self.temporary.is_empty() {
             let _ = std::fs::remove_file(&self.temporary);
         }
@@ -330,11 +293,11 @@ impl Prepared {
         if self.committed {
             return Err(DocError::Conflict("OpenCode configuration preparation is closed"));
         }
-        let lock = self
-            .lock
-            .as_ref()
-            .ok_or(DocError::Conflict("OpenCode configuration is being updated by another process"))?;
-        verify_locked(&self.source, lock)
+        assert_unchanged(&self.source)?;
+        if !self.lock.as_ref().is_some_and(Lock::verify) {
+            return Err(DocError::Conflict("OpenCode configuration is being updated by another process"));
+        }
+        Ok(())
     }
 
     pub(crate) fn commit(self) -> R<()> {

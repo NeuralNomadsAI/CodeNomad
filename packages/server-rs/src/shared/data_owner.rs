@@ -108,11 +108,6 @@ fn propagate(path: &Path) -> io::Result<()> {
     }
 }
 
-#[cfg(all(test, windows))]
-pub(crate) fn protect_file_for_test(path: &Path) -> io::Result<()> {
-    propagate(path)
-}
-
 /// A file that exists and is owned by another account is refused.
 pub fn foreign(path: &Path) -> io::Result<bool> {
     match std::fs::symlink_metadata(path) {

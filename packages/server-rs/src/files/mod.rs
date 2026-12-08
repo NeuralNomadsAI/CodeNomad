@@ -5,7 +5,7 @@ pub mod content;
 pub mod links;
 pub mod node_path;
 pub mod paths;
-pub(crate) mod save;
+mod save;
 pub mod watch;
 
 pub fn routes() -> axum::Router<Shared> {
@@ -193,7 +193,7 @@ fn bounded(mut file: impl Read, max: usize) -> Result<Vec<u8>, Error> {
     file.by_ref().take((max + 1) as u64).read_to_end(&mut bytes).map_err(io_error)?;
     if bytes.len() > max { Err(large()) } else { Ok(bytes) }
 }
-pub(crate) fn version(b: &[u8]) -> String {
+fn version(b: &[u8]) -> String {
     format!("\"{:x}\"", Sha256::digest(b))
 }
 pub fn host_identity(path: &Path) -> io::Result<String> {
