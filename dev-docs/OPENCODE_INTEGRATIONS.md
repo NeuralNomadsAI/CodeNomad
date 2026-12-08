@@ -386,18 +386,13 @@ Commands:
   full vendored schemas. The Python client discovers the private registration, advertises
   and withdraws a host; the test checks native attach/detach, filesystem and connection
   destinations, and secret redaction in outputs and logs.
-- `node --import tsx --test packages/server/src/server/routes/integration-attachments.test.ts
-  packages/server/src/opencode/plugin-sources.test.ts`: real route/service checks for strict inputs, ownership and
-  connection changes, missing/moved sessions, full output validation, path refusal, sanitized failures, bounded
-  calls and exact Q8 metadata preservation/removal. Source removal tests cover D25 independently of attachment authority.
-  Binding qualification covers full closed output validation before projection, authoritative none versus unknown,
-  strict query parsing, two sessions/Locations, moved sessions, exact native identity, cancellation and late replies.
-  Installation qualification covers the strict empty body, catalog-derived fixed `installHost({ target: "default" })`,
-  full output validation with outcome-only projection, sessionless calls and unconditional WSL refusal before catalog
-  persistence or installer calls, including a mirrored compatible offer.
-- `node --import tsx --test packages/server/src/server/__tests__/integration-request-logging.test.ts`: actual
-  Fastify completion hooks and Pino capture at debug/trace, rejected/malformed paths, query/body values and keys,
-  native error data, concurrent requests and error recovery, with positive ordinary-route diagnostics checks.
+- `cargo +1.99.1 test --locked --manifest-path packages/server-rs/Cargo.toml integrations::tests`:
+  Rust route checks for catalog install, strict attachment and binding inputs, ownership and connection changes,
+  output validation before projection, and WSL refusal before catalog reads or installer calls.
+- `npm run test:native:plugin-removal -- <absolute-cli>`: source removal with a live binding,
+  exact revision checks, preserved session metadata and files, and response and shutdown-log secret scans.
+- `node --test scripts/fixtures/fake-integration/fake-integration.test.mjs`: the fake offer registry's
+  lease expiry, binding rules, hello validation, and offer caps under concurrent advertisements.
 - `packages/ui/tests/browser/integration-plugin-row.test.ts` (fixture `fixtures/integration-plugin-row.tsx`, HTTP
   model `integration-plugin-row-model.ts`) renders the real right panel: one row per integration with its name,
   version, primary accent switches and tooltip kind; the state line across `hosts_changed`/`status_changed`,

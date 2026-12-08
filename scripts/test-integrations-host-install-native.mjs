@@ -164,8 +164,13 @@ export default { id: marker.plugin, async setup(ctx) {
           const status = await rpc(id, "status")
           assert.equal(status.host.state, offered ? "ok" : "unsupported")
           assert.equal(status.connection.offers, Number(offered))
+          const refreshOffer = async () => {
+            const { outcome } = await rpc(id, "advertise", host.advertiseInput())
+            assert(outcome === "renewed" || outcome === "accepted", "a fresh offer precedes the measured install-host request")
+          }
           audit.calls.length = 0
           for (const [index, backend] of earlyBackends.entries()) {
+            if (offered) await refreshOffer()
             assert.equal((await request(id, 409, {}, {}, backend, earlyWorkspaces[index])).code, "unsupported")
             assert.equal(await catalogReads(backend), 0, "early WSL refusal precedes every catalog read")
           }
@@ -173,10 +178,7 @@ export default { id: marker.plugin, async setup(ctx) {
           assert.equal(catalog.requests.length, catalogCount)
           assert.deepEqual(await snapshotFiles(), files, "backend WSL policies refuse without writing")
           const readsBefore = await catalogReads(fixture)
-          if (offered) {
-            const { outcome } = await rpc(id, "advertise", host.advertiseInput())
-            assert(outcome === "renewed" || outcome === "accepted", "a fresh offer precedes the measured install-host request")
-          }
+          if (offered) await refreshOffer()
           const refused = await request(id, offered ? 200 : 409)
           assert.equal(await catalogReads(fixture) - readsBefore, 1, "the kit case reads the cached catalog once")
           assert.deepEqual(refused, offered ? { outcome: "refused" }

@@ -79,6 +79,7 @@ try {
 
     const confirmed = await until(async () => (await read("plugin-controls")).targets
       .find(target => target.scope === "global")?.expectedRevision, "restore a confirmed source document", 30_000, fixture.signal)
+    await activePlugins(fixture, location, ["neuralnomads.fixture"])
     await attachLiveHost()
     await remove({ ...body, expectedRevision: confirmed }, 200)
     assert.deepEqual(JSON.parse(await readFile(file, "utf8")), { plugins: ["-kept.plugin"], keep: true })
