@@ -9,7 +9,7 @@ import { until } from "../packages/rune-app/fixtures/fixture-host.mjs"
 import { withCodenomadRs } from "./codenomad-rs-native.mjs"
 import { powershellBin, psSystemBin } from "./native-fixture-process.mjs"
 import { compareEvents, locationKey, observeRetry, sessionLocations, streamWindows } from "./native-scale-events.mjs"
-import { assertCursor, readPages, shellSucceeded } from "./native-scale-probes.mjs"
+import { assertCursor, assertWebSearchSettings, assertWorktreeInventory, readPages, shellSucceeded } from "./native-scale-probes.mjs"
 import { now, sseReader } from "./perf/lib.mjs"
 
 const { positionals: [cli, ...extra], values } = parseArgs({
@@ -259,8 +259,13 @@ async function runCase(fixture, report, metrics, attempts) {
   const api = `${workspace.proxyPath}/api`
   const request = httpReader(fetch, metrics, attempts)
   const setup = (name, route, options) => request("setup", name, route, options)
-  const inventory = await setup("worktrees", `${base}/worktrees`)
-  assert.equal(inventory?.worktrees?.length, 3, "The project has two registered linked checkouts")
+  const expectedTrees = new Map([
+    ["main", locationKey(workspace.location)],
+    ...["load-a", "load-b"].map(branch => [branch, locationKey({ directory: path.join(fixture.root, branch) })]),
+  ])
+  const validateInventory = page => assertWorktreeInventory(page, expectedTrees)
+  const inventory = await setup("worktrees", `${base}/worktrees`, { validate: validateInventory })
+  assert(inventory, "Could not read the seeded worktree inventory")
   const trees = inventory.worktrees.filter(tree => tree.branch !== "main").sort((a, b) => a.branch.localeCompare(b.branch))
   const { project } = await client.location.get({ location: workspace.location }, { signal })
   const info = await client.server.info()
@@ -336,9 +341,15 @@ async function runCase(fixture, report, metrics, attempts) {
       if (older) assert.deepEqual(page.older, older, "Expected the older history continuation")
     },
   })
+  async function readList(read, phase, name, filters, options) {
+    const result = await readPages(read, name, `${api}/session`, filters, options)
+    if (result.capped && result.missing.length) metrics.fail(name, { phase, status: "incomplete",
+      error: "Session list reached the 20-page limit before finding the seeded roots", missing: result.missing })
+  }
   const probes = [
     async (read, phase) => {
       const expected = new Map(roots.flatMap(id => native.executing.has(id) ? [[id, native.executing.get(id)]] : []))
+      const inFlightAtStart = attempts.size
       const active = await readPages(read, "session/active", `${api}/session/active`, { paginated: 1 }, {
         expected: [...expected.keys()], stillExpected: id => native.executing.get(id) === expected.get(id),
       })
@@ -346,19 +357,19 @@ async function runCase(fixture, report, metrics, attempts) {
       if (phase === "workload") {
         report.load.peakActiveIDs = Math.max(report.load.peakActiveIDs, active.peak)
         report.load.partialActivePages += active.partialPages
-        report.load.activeTraversals.push({ expectedAtStart: expected.size, ...active })
+        report.load.activeTraversals.push({ expectedAtStart: expected.size, inFlightAtStart, ...active })
       }
       if (active.partialPages || active.capped) metrics.fail("session/active", { phase, status: "incomplete",
         partialPages: active.partialPages, capped: active.capped })
     },
-    read => readPages(read, "session/list", `${api}/session`, { project: project.id, limit: 32, order: "desc" },
+    (read, phase) => readList(read, phase, "session/list", { project: project.id, limit: 32, order: "desc" },
       { expected: [...roots, ...canaries.map(session => session.id)] }),
-    ...trees.map(tree => read => {
+    ...trees.map(tree => (read, phase) => {
       const directory = tree.registeredDirectory
       const linkedDirectory = locationKey({ directory })
       const fixed = canaries.filter(session => session.directory === directory).map(session => session.id)
       // Small pages exercise continuations in both checkouts even at the 20-root idle baseline.
-      return readPages(read, "session/linked", `${api}/session`, { directory, parentID: "null", limit: 10, order: "desc" }, {
+      return readList(read, phase, "session/linked", { directory, parentID: "null", limit: 10, order: "desc" }, {
         linkedDirectory,
         expected: [...roots.filter(id => placements.get(id) === linkedDirectory), ...fixed],
         stillExpected: id => fixed.includes(id) || placements.get(id) === linkedDirectory,
@@ -378,7 +389,7 @@ async function runCase(fixture, report, metrics, attempts) {
       })
     },
     async read => {
-      await read("worktrees", `${base}/worktrees`)
+      await read("worktrees", `${base}/worktrees`, { validate: validateInventory })
       for (const source of ["summaries", "cleanups"]) {
         await read(`missions/${source}`, `${base}/missions/panel-page`, {
           body: { source, ...(source === "summaries" ? { initial: true } : {}), window: { offset: 0 } },
@@ -387,7 +398,10 @@ async function runCase(fixture, report, metrics, attempts) {
       }
       await read("settings/ui", "/api/storage/config/ui")
       await read("settings/server", "/api/storage/config/server")
-      await read("settings/websearch", `${base}/websearch-settings?${query({ directory: workspace.location.directory })}`)
+      const directory = workspace.location.directory
+      await read("settings/websearch", `${base}/websearch-settings?${query({ directory })}`, {
+        validate: page => assertWebSearchSettings(page, directory),
+      })
     },
   ]
   const [activeProbe, ...otherProbes] = probes
@@ -621,6 +635,10 @@ async function runCase(fixture, report, metrics, attempts) {
     for (const result of await Promise.allSettled([resourceSampling, workloadProbes])) {
       if (result.status === "rejected") metrics.fail("probe", { error: String(result.reason) })
     }
+    if (Number.isFinite(workloadStart) && !report.load.activeTraversals.some(
+      traversal => traversal.complete && traversal.inFlightAtStart > 0 && traversal.verified.length > 0,
+    )) metrics.fail("session/active", { phase: "workload", status: "unverified",
+      error: "No complete traversal verified a busy workload root while provider traffic was in flight" })
     const cutoff = now()
     if (!crashed) await sample()
     // The Rust routing budget is 60 s. Open epoch tails still unproven at the deadline are not losses.

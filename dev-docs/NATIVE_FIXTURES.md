@@ -280,8 +280,10 @@ reads report project-root and linked-worktree locations separately. Active
 traversals have an independent sampling lane during provider activity, share a
 45-second deadline and visit at most 16 pages; an incomplete page makes the
 traversal incomplete. Session lists verify expected fixture roots across
-continuations, and every acknowledged family move is verified through native
-reads.
+continuations, including when a traversal reaches its page cap. At least one
+complete active traversal must verify a still-busy root during provider
+traffic. Worktree inventory and web search reads validate their response
+shape. Every acknowledged family move is verified through native reads.
 
 The fake provider keeps idle connections open until teardown. A lost shell
 acknowledgement is reconciled against the exact command and output token in

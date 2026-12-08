@@ -10,15 +10,32 @@ export function shellSucceeded({ command, token }, shell, output = shell?.output
     typeof output?.output === "string" && output.output.trim() === token
 }
 
+export function assertWorktreeInventory(value, expected) {
+  assert.equal(value?.isGitRepo, true, "Expected a Git worktree inventory")
+  assert.equal(value.worktrees?.length, expected.size, "Expected the seeded worktree entries")
+  assert(Array.isArray(value.worktrees) && value.worktrees.every(tree => typeof tree?.slug === "string" && tree.slug),
+    "Expected valid worktree entries")
+  assert.deepEqual(new Map(value.worktrees.map(tree => [tree.branch, locationKey({ directory: tree.registeredDirectory })])),
+    expected, "Worktree inventory omitted a seeded checkout")
+}
+
+export function assertWebSearchSettings(value, directory) {
+  assert.equal(locationKey(value?.location), locationKey({ directory }), "Unexpected web search settings Location")
+  assert(Array.isArray(value.scopes) &&
+    value.scopes.every(entry => ["global", "project"].includes(entry?.scope) && typeof entry.path === "string"),
+    "Expected web search settings scopes")
+}
+
 export async function readPages(read, name, route, filters, { expected = [], linkedDirectory, stillExpected = () => true } = {}) {
   const active = filters.paginated === 1
   const pageLimit = active ? 16 : 20
   const remaining = new Set(expected)
   const seen = new Set()
+  const verified = new Set()
   let params = filters, peak = 0, partialPages = 0, complete = false, capped = false
   const missing = () => [...remaining].filter(stillExpected)
   while (params) {
-    let cursor
+    let cursor, pageVerified
     const page = await read(seen.size ? `${name}/next` : name, `${route}?${new URLSearchParams(params)}`, {
       validate: page => {
         let ids
@@ -40,6 +57,7 @@ export async function readPages(read, name, route, filters, { expected = [], lin
           cursor = page.cursor.next
         }
         peak = Math.max(peak, ids.length)
+        if (active) pageVerified = ids.filter(id => remaining.has(id) && stillExpected(id))
         for (const id of ids) remaining.delete(id)
         if (cursor != null || (!active && !seen.size && expected.filter(stillExpected).length > filters.limit)) {
           assertCursor(cursor)
@@ -52,7 +70,9 @@ export async function readPages(read, name, route, filters, { expected = [], lin
         }
       },
     })
-    if (!page || !cursor) break
+    if (!page) break
+    for (const id of pageVerified ?? []) verified.add(id)
+    if (!cursor) break
     seen.add(cursor)
     if (seen.size >= pageLimit) {
       capped = true
@@ -60,5 +80,5 @@ export async function readPages(read, name, route, filters, { expected = [], lin
     }
     params = active ? { paginated: 1, after: cursor } : { limit: filters.limit, cursor }
   }
-  return { peak, partialPages, missing: missing(), complete, capped }
+  return { peak, partialPages, missing: missing(), complete, capped, verified: [...verified] }
 }
