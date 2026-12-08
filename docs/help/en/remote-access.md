@@ -8,6 +8,7 @@ Other devices pair over HTTPS, either directly or through [Remote Control](remot
 | --- | --- |
 | Same-machine browser | Keep loopback binding; use the printed local URL. |
 | LAN or VPN | Bind a reachable HTTPS interface, restrict the firewall to intended clients, and pair the device. |
+| Reverse proxy | Use trusted TLS for the public address and connect to the backend over [HTTPS](#upgrading). Pair on the public address. |
 | Remote Control | Pair through the tunnel without opening an inbound port. |
 | Saved SSH server | Forward to the destination's loopback listener and sign in there. See [Save a remote server](#saved-servers). |
 
@@ -21,7 +22,7 @@ Binding does not create firewall rules, port forwarding, DNS or a VPN. Read [Sec
 4. In **Remote Control → Direct HTTPS pairing**, select that address in **HTTPS address**, then choose **Create HTTPS pairing link**. Under **Connect another device**, scan the pairing QR or open the one-use link on the other device. The tunnel can stay stopped.
 5. To reconnect from the same paired browser, open its HTTPS address. Under **Reachable addresses**, **Show QR** displays the address for scanning; it carries no pairing code.
 
-The disclosure opens automatically while the server listens beyond localhost. To restrict direct access to the host again, turn the switch off and restart, or relaunch the CLI with loopback binding.
+The disclosure opens automatically while the server listens beyond localhost. To stop listening on network interfaces, turn the switch off and restart, or relaunch the CLI with loopback binding. If you also use a reverse proxy, remove its route to stop access through it.
 
 ### Listener binding matrix {#binding-matrix}
 
@@ -56,13 +57,21 @@ An administrator can fix the listening address: set `CODENOMAD_LOCKED_HOST` mach
 
 ## Accepted HTTPS addresses {#upgrading}
 
-Use the advertised HTTPS IP address and port to [pair over direct HTTPS](remote-control.md#direct-https). A reverse proxy must connect to the HTTPS listener and forward `Host` and `Origin` matching an advertised address.
+For a DNS alias or reverse proxy, set `CODENOMAD_ALLOWED_ORIGINS` to a comma-separated list of exact HTTPS origins (scheme, hostname and non-default port), for example `https://code.example.test,https://vpn.example.test:8443`. Leave out paths, credentials and wildcards. After restarting, select the device-facing origin in **HTTPS address** and [pair over direct HTTPS](remote-control.md#direct-https).
+
+Before running this example with a proxy on the same host, make sure the server has a password. For a fresh profile, complete [first-launch setup on the host](security.md#bootstrap) first.
+
+```sh
+CODENOMAD_ALLOWED_ORIGINS=https://code.example.test codenomad-rs serve --host 127.0.0.1
+```
+
+Give the proxy a certificate trusted by clients for `code.example.test`. Configure it to connect to the backend's printed HTTPS address, preserving the original `Host` and any `Origin` header. The proxy must trust the backend's certificate and verify its name or IP. For a generated certificate, use `CLI_TLS_SANS` if the upstream name or IP needs to be added.
 
 When updating a separately hosted UI, deploy the UI and reload open tabs and windows before updating the server. If the server serves the UI, reload open tabs and windows after the update.
 
 Use host loopback for Remote Control management (`/api/remote-control/`), the plugin bridge (`/api/opencode-plugin/`), remote window proxies (`/api/remote-proxy/`), password changes and token bootstrap. SideCar pages (`/sidecars/`) and WebSockets use host loopback by default. Turn on **Open SideCars over HTTPS** in **Settings → SideCars** on the host to allow them in [browsers paired over direct HTTPS](remote-control.md#direct-https). The tunnel blocks both. Live preview content (`/previews/`) is available over direct LAN access with a valid capability token.
 
-The `/api/sidecars` registration APIs remain available to authenticated direct LAN clients and paired devices. Remote Control web previews remain available with their capability token while enabled on the host. For authenticated server management and secure credential entry, see [Save a remote server](remote-access.md#saved-servers).
+The `/api/sidecars` registration APIs are available to local clients and paired devices. Web preview content (`/previews/`) requires a valid capability token and the host's **Web previews** setting. For server management, see [Save a remote server](#saved-servers).
 
 ## Configure trusted TLS {#tls}
 

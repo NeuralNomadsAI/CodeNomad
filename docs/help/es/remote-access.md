@@ -8,6 +8,7 @@ Los demás dispositivos se vinculan por HTTPS, directamente o mediante el [Contr
 | --- | --- |
 | Navegador en el mismo equipo | Mantén la escucha en loopback; usa la URL local indicada. |
 | LAN o VPN | Escucha en una interfaz HTTPS accesible, restringe el acceso en el cortafuegos y vincula el dispositivo. |
+| Proxy inverso | Usa TLS de confianza para la dirección pública y conecta el servidor por [HTTPS](#upgrading). Vincula el dispositivo en la dirección pública. |
 | Control remoto | Vincula el dispositivo mediante el túnel sin abrir un puerto de entrada. |
 | Servidor SSH guardado | Reenvía la conexión al bucle local del servidor de destino e inicia sesión allí. Consulta [Guardar un servidor remoto](#saved-servers). |
 
@@ -21,7 +22,7 @@ Escuchar en una dirección no crea reglas de cortafuegos, reenvío de puertos, D
 4. En **Control remoto** → **Emparejamiento HTTPS directo**, selecciona esa dirección en **Dirección HTTPS** y elige **Crear enlace de emparejamiento HTTPS**. En **Conectar otro dispositivo**, escanea el QR de vinculación o abre el enlace de un solo uso en el otro dispositivo. El túnel puede permanecer detenido.
 5. Para volver a conectar desde el mismo navegador vinculado, abre su dirección HTTPS. En **Direcciones accesibles**, **Mostrar QR** muestra la dirección sin código de vinculación.
 
-La sección se abre automáticamente cuando el servidor escucha fuera de `localhost`. Para limitar el acceso directo al equipo anfitrión, desactiva la opción y reinicia, o inicia el servidor con escucha en bucle local.
+La sección se abre automáticamente cuando el servidor escucha fuera de `localhost`. Para dejar de escuchar en interfaces de red, desactiva la opción y reinicia, o inicia el servidor con escucha en bucle local. Si también usas un proxy inverso, elimina su ruta para cerrar el acceso por el proxy.
 
 ### Matriz de direcciones de escucha {#binding-matrix}
 
@@ -56,13 +57,21 @@ Un administrador puede fijar la dirección de escucha con `CODENOMAD_LOCKED_HOST
 
 ## Direcciones HTTPS aceptadas {#upgrading}
 
-Utiliza la IP HTTPS y el puerto anunciados para [emparejar por HTTPS directo](remote-control.md#direct-https). Un proxy inverso debe conectarse al listener HTTPS y reenviar `Host` y `Origin` de una dirección anunciada.
+Para un alias DNS o un proxy inverso, define `CODENOMAD_ALLOWED_ORIGINS` como una lista de orígenes HTTPS exactos separados por comas (esquema, nombre de host y puerto si no es el predeterminado), por ejemplo `https://code.example.test,https://vpn.example.test:8443`. Omite rutas, credenciales y comodines. Tras reiniciar, selecciona el origen que usará el dispositivo en **Dirección HTTPS** y [empareja por HTTPS directo](remote-control.md#direct-https).
+
+Para usar este ejemplo con un proxy en el mismo anfitrión, el servidor debe tener ya una contraseña. Si el perfil es nuevo, completa primero la [configuración inicial en el anfitrión](security.md#bootstrap).
+
+```sh
+CODENOMAD_ALLOWED_ORIGINS=https://code.example.test codenomad-rs serve --host 127.0.0.1
+```
+
+Configura en el proxy un certificado para `code.example.test` en el que confíen los clientes. Haz que el proxy se conecte a la dirección HTTPS que muestra el servidor, conservando el encabezado `Host` original y el encabezado `Origin` si está presente. El proxy debe confiar en el certificado del servidor y verificar su nombre o IP. Si usas un certificado generado, añade el nombre o la IP del servidor mediante `CLI_TLS_SANS` cuando sea necesario.
 
 Si la interfaz se aloja por separado, despliégala y recarga las pestañas y ventanas abiertas antes de actualizar el servidor. Si el servidor proporciona la interfaz, recárgalas después de actualizarlo.
 
 Usa el bucle local del host para gestionar Control remoto (`/api/remote-control/`), el puente de plugins (`/api/opencode-plugin/`), los proxies de ventanas remotas (`/api/remote-proxy/`), los cambios de contraseña y la inicialización por token. Las páginas de SideCar (`/sidecars/`) y sus WebSockets usan por defecto el bucle local. Activa **Abrir SideCars por HTTPS** en **Configuración → SideCars** en el host para permitirlos en [navegadores emparejados por HTTPS directo](remote-control.md#direct-https). El túnel bloquea ambos. Las vistas previas en directo (`/previews/`) están disponibles por acceso directo a la LAN con un token de acceso válido.
 
-Las API de registro `/api/sidecars` siguen disponibles para los clientes directos de LAN autenticados y los dispositivos emparejados. Las vistas previas web de Control remoto siguen disponibles con su token de capacidad mientras estén activadas en el anfitrión. Para gestionar servidores e introducir credenciales de forma segura, consulta [Guardar un servidor remoto](remote-access.md#saved-servers).
+Las API de registro `/api/sidecars` están disponibles para los clientes locales y los dispositivos emparejados. El contenido de las vistas previas web (`/previews/`) requiere un token de capacidad válido y el ajuste **Vistas previas web** del anfitrión. Para gestionar servidores, consulta [Guardar un servidor remoto](#saved-servers).
 
 ## Configurar TLS de confianza {#tls}
 

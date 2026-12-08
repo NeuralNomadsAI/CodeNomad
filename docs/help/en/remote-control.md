@@ -42,7 +42,9 @@ Only a device paired on the same connection can approve: use the same tunnel or 
 
 ## Pair over direct HTTPS {#direct-https}
 
-Devices can pair directly on a non-loopback HTTPS address listed by the server, with the tunnel stopped. [Configure trusted TLS](remote-access.md#tls) for that address on the host and client before pairing.
+Devices can pair directly on a non-loopback HTTPS address listed by the server, including [configured DNS aliases and reverse proxies](remote-access.md#upgrading), with the tunnel stopped. [Configure trusted TLS](remote-access.md#tls) for the address the device will use before pairing.
+
+To keep multiple pairings in the same browser profile, use different hostnames. Cookies are shared across ports on the same hostname, so pairing on another port replaces that browser’s previous pairing cookie.
 
 1. On the host, open **Settings → Remote Access → Remote Control**.
 2. Under **Direct HTTPS pairing**, select the certified address in **HTTPS address**. The recommended network address is listed first when available. Choose **Create HTTPS pairing link**.

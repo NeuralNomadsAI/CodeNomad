@@ -225,6 +225,10 @@ impl Lifecycle {
         self.endpoint(&status, deadline).await.map(Some)
     }
 
+    pub(crate) async fn config_directory(&self, deadline: Instant) -> Result<String, String> {
+        single_line(&self.run(&["debug", "paths", "config"], None, deadline).await?, "config directory")
+    }
+
     /// Starts the daemon directly without a redundant discovery pass, using `environment`.
     pub async fn start_with_env(
         &self,
@@ -266,7 +270,7 @@ impl Lifecycle {
         environment: &[(String, String)],
         deadline: Instant,
     ) -> Result<Endpoint, String> {
-        let _ = self.run(&["service", "stop"], None, deadline).await?;
+        self.run(&["service", "stop"], None, deadline).await?;
         self.ensure_with_env(environment, deadline).await
     }
 
@@ -292,7 +296,7 @@ impl Lifecycle {
     async fn discover_registration(&self, deadline: Instant) -> Result<Option<Endpoint>, String> {
         let password = self.password(deadline).await?;
         let state = single_line(&self.run(&["debug", "paths", "state"], None, deadline).await?, "state directory")?;
-        let config = single_line(&self.run(&["debug", "paths", "config"], None, deadline).await?, "config directory")?;
+        let config = self.config_directory(deadline).await?;
         let left = remaining(deadline, "registration discovery")?;
         let read = tokio::task::spawn_blocking({
             let password = password.clone();

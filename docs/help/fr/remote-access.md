@@ -8,6 +8,7 @@ Les autres appareils s’appairent via HTTPS, directement ou via le [Contrôle �
 | --- | --- |
 | Navigateur sur la même machine | Gardez l’écoute en boucle locale ; utilisez l’URL locale affichée. |
 | LAN ou VPN | Écoutez sur une interface HTTPS accessible, limitez l’accès au pare-feu et appairez l’appareil. |
+| Proxy inverse | Utilisez un TLS de confiance pour l’adresse publique et joignez le serveur en [HTTPS](#upgrading). Appairez l’appareil sur l’adresse publique. |
 | Contrôle à distance | Appairez l’appareil via le tunnel sans ouvrir de port entrant. |
 | Serveur SSH enregistré | Transférez la connexion vers la boucle locale du serveur de destination, puis connectez-vous. Voir [Enregistrer un serveur distant](#saved-servers). |
 
@@ -21,7 +22,7 @@ L’adresse d’écoute ne crée pas de règles de pare-feu, transfert de ports,
 4. Dans **Contrôle à distance** → **Appairage HTTPS direct**, sélectionnez cette adresse dans **Adresse HTTPS**, puis choisissez **Créer un lien d’appairage HTTPS**. Sous **Connecter un autre appareil**, scannez le QR d’appairage ou ouvrez le lien à usage unique sur l’autre appareil. Le tunnel peut rester arrêté.
 5. Pour vous reconnecter depuis le même navigateur appairé, ouvrez son adresse HTTPS. Sous **Adresses accessibles**, **Afficher le QR** affiche l’adresse à scanner, sans code d’appairage.
 
-Le panneau s’ouvre automatiquement lorsque le serveur écoute au-delà de `localhost`. Pour limiter de nouveau l’accès direct à l’hôte, désactivez l’option et redémarrez, ou relancez le serveur en boucle locale.
+Le panneau s’ouvre automatiquement lorsque le serveur écoute au-delà de `localhost`. Pour cesser d’écouter sur les interfaces réseau, désactivez l’option et redémarrez, ou relancez le serveur en boucle locale. Si vous utilisez aussi un proxy inverse, supprimez sa route pour couper l’accès par ce proxy.
 
 ### Matrice des adresses d’écoute {#binding-matrix}
 
@@ -56,13 +57,21 @@ Un administrateur peut fixer l’adresse d’écoute avec `CODENOMAD_LOCKED_HOST
 
 ## Adresses HTTPS acceptées {#upgrading}
 
-Utilisez l’IP HTTPS et le port annoncés pour [appairer en HTTPS direct](remote-control.md#direct-https). Un proxy inverse doit se connecter au serveur HTTPS et transmettre des valeurs `Host` et `Origin` correspondant à une adresse annoncée.
+Pour un alias DNS ou un proxy inverse, définissez `CODENOMAD_ALLOWED_ORIGINS` avec une liste d’origines HTTPS exactes séparées par des virgules (schéma, nom d’hôte et port s’il diffère du port par défaut), par exemple `https://code.example.test,https://vpn.example.test:8443`. Omettez les chemins, les identifiants et les caractères génériques. Après redémarrage, sélectionnez dans **Adresse HTTPS** l’origine utilisée par l’appareil et [appairez en HTTPS direct](remote-control.md#direct-https).
+
+Pour cet exemple avec un proxy sur le même hôte, le serveur doit déjà avoir un mot de passe. Avec un nouveau profil, effectuez d’abord la [configuration au premier démarrage sur l’hôte](security.md#bootstrap).
+
+```sh
+CODENOMAD_ALLOWED_ORIGINS=https://code.example.test codenomad-rs serve --host 127.0.0.1
+```
+
+Le proxy doit présenter aux clients un certificat de confiance pour `code.example.test`. Configurez-le pour joindre l’adresse HTTPS affichée par le serveur, sans modifier l’en-tête `Host` ni l’en-tête `Origin` s’il est présent. Le proxy doit faire confiance au certificat du serveur et vérifier son nom ou son IP. Pour un certificat généré, utilisez `CLI_TLS_SANS` si vous devez y ajouter le nom ou l’IP du serveur en amont.
 
 Si l’interface est hébergée séparément, déployez-la et rechargez les onglets et fenêtres ouverts avant de mettre à jour le serveur. Si le serveur fournit l’interface, rechargez-les après la mise à jour.
 
 Utilisez le bouclage de l’hôte pour gérer le contrôle à distance (`/api/remote-control/`), le pont des plugins (`/api/opencode-plugin/`), les proxys de fenêtres distantes (`/api/remote-proxy/`), les changements de mot de passe et l’initialisation par jeton. Les pages SideCar (`/sidecars/`) et leurs WebSockets utilisent par défaut le bouclage de l’hôte. Activez **Ouvrir les SideCars en HTTPS** dans **Paramètres → SideCars** sur l’hôte pour les autoriser dans les [navigateurs appairés en HTTPS direct](remote-control.md#direct-https). Le tunnel bloque les deux. Les aperçus en direct (`/previews/`) restent disponibles par accès LAN direct avec un jeton d’accès valide.
 
-Les API d’enregistrement `/api/sidecars` restent accessibles aux clients LAN directs authentifiés et aux appareils appairés. Les aperçus web du Contrôle à distance restent accessibles avec leur jeton de capacité lorsqu’ils sont activés sur l’hôte. Pour gérer les serveurs et saisir des identifiants en toute sécurité, voir [Enregistrer un serveur distant](remote-access.md#saved-servers).
+Les API d’enregistrement `/api/sidecars` sont accessibles aux clients locaux et aux appareils appairés. Les aperçus web (`/previews/`) exigent un jeton de capacité valide et le réglage **Aperçus web** sur l’hôte. Pour gérer les serveurs, voir [Enregistrer un serveur distant](#saved-servers).
 
 ## Configurer un TLS de confiance {#tls}
 

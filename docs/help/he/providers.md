@@ -64,7 +64,7 @@
 
 OpenAI אינה מספקת נתוני שימוש עבור אחת משיטות ההתחברות של ChatGPT: לוח השימוש מציין זאת במקום להציג חלונות מכסה. בחרו [הצגת השימוש ב-ChatGPT](https://chatgpt.com/settings/usage) כדי לבדוק את השימוש באפליקציות ולנהל את הגישה שלהן למסלול ולקרדיטים שלכם ב-ChatGPT.
 
-Claude דרך `anthropic`/`claude` משתמש ב־OAuth של Anthropic ב־OpenCode. הספק **Claude Agent** של OpenCode (`claude-agent`) והספק `claude-code` משתמשים בהתחברות Claude Code במארח הדמון, לרבות הפצת WSL שלו: `CLAUDE_CODE_OAUTH_TOKEN`, ואז ההתחברות השמורה, כאשר `CLAUDE_SECURESTORAGE_CONFIG_DIR` / `CLAUDE_CONFIG_DIR` או `~/.claude` קובעים אחסון קבצים; macOS מקומי יכול להשתמש ב־Keychain.
+Claude דרך `anthropic`/`claude` משתמש ב־OAuth של Anthropic ב־OpenCode. המכסה של **Claude Agent** (`claude-agent`) ושל `claude-code` אינה זמינה משום ש־Claude Code מנהל את ההתחברות בעצמו.
 
 ב־OpenRouter, **מגבלת המפתח** מציגה את הסכום שנותר בדולרים מול מגבלת ההוצאה של המפתח; למפתח ללא מגבלה אין שורה כזו. השימוש נעזר ב־`baseURL` המוגדר של הספק, כולל קידומת הנתיב, או ב־`https://openrouter.ai/api/v1` אם אינו מוגדר. יש להשתמש בשם מארח HTTPS ציבורי ללא פרטי כניסה, יציאה מפורשת, שאילתה או מקטע; כתובות IP ו־localhost נדחות. כתובת לא תקינה או שער ללא `/key` הופכים את השימוש ללא זמין; המפתח נשאר ביעד שהוגדר והפניות נדחות.
 
