@@ -40,6 +40,9 @@ Implementation:
   workspace opens, and revalidates session families before evacuation. A
   dispatched native mutation keeps its permit through the response body; a
   disconnected observer leaves a bounded 60-second drain.
+- A family move validates the requested session's ancestry and traverses that
+  root's descendants. Evacuation applies the same check to sessions on the
+  removed checkout. Orphans outside those families are independent.
 - Prompt location selectors are resolved again before admission, including
   paths whose subfolders have yet to be created. Worktree creation holds a
   shared deletion permit while session moves in the same repository can proceed.
