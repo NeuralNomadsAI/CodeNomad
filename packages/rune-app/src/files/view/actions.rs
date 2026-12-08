@@ -267,11 +267,13 @@ pub(super) fn row(s: &State, ui: &Ui, row: &Row, width: f32, touch: bool) -> (El
         }
     }));
     let actions = Rc::new(controls::Actions::new(menu));
+    let rtl = catalogue::direction(locale()) == "rtl";
     let required = workspace_tree::action_budget(
         &row.entry.name,
         row.depth,
         row.busy,
         controls::natural_width(&actions),
+        rtl,
     );
     let empty = controls::State::default();
     let focus_within = ui.actions.focus.as_ref().is_some_and(|focus| {

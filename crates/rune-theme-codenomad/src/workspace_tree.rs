@@ -66,10 +66,27 @@ pub fn workspace_body(header: El, tree: El, status: Vec<El>) -> El {
         .children(status)
 }
 
-pub fn action_budget(label: &str, depth: usize, busy: bool, actions: f32) -> f32 {
+fn row_label_style(t: &crate::Tokens) -> TextStyle {
+    let m = |name| t.metric("workspaceRow", name).px();
+    TextStyle::new(m("fontSize"), m("fontWeight")).lh(m("lineHeight"))
+}
+
+pub fn action_budget(label: &str, depth: usize, busy: bool, actions: f32, rtl: bool) -> f32 {
     let t = tokens(crate::layout::dark());
     let m = |name| t.metric("workspaceRow", name).px();
-    // Use the same estimated text advance as the Git rows until Rune exposes intrinsic width.
+    let direction = if rtl {
+        rune::Direction::Rtl
+    } else {
+        rune::Direction::Ltr
+    };
+    let label_width = rune::text::measure_with(
+        label,
+        &[],
+        row_label_style(t),
+        None,
+        rune::text::RichLayoutOptions::new().direction(direction),
+    )
+    .0;
     m("base")
         + depth as f32 * m("step")
         + m("paddingInlineEnd")
@@ -77,7 +94,7 @@ pub fn action_budget(label: &str, depth: usize, busy: bool, actions: f32) -> f32
         + m("icon")
         + (3.0 + f32::from(u8::from(busy))) * m("columnGap")
         + if busy { m("busy") } else { 0.0 }
-        + label.chars().count() as f32 * m("fontSize") * 0.55
+        + label_width
         + actions
 }
 
@@ -188,7 +205,7 @@ pub fn row(dark: bool, rtl: bool, row: Row<'_>) -> El {
                 .shrink()
                 .min_w(0.0)
                 .truncate()
-                .font(TextStyle::new(m("fontSize"), m("fontWeight")).lh(m("lineHeight")))
+                .font(row_label_style(t))
                 .color(ink)
                 .a11y_hidden(),
         );

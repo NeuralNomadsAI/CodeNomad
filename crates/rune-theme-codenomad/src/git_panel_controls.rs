@@ -153,12 +153,31 @@ pub fn overflow_trigger(label: &str) -> El {
         .build()
 }
 
-pub fn compact_file_actions(width: f32, label: &str) -> bool {
+pub fn file_row_budget(label: &str, counts: Option<(u64, u64)>) -> f32 {
     let t = crate::tokens(dark());
-    let button = t.metric("fileRowAction", "minWidth").px();
-    let font = t.text(crate::TextRole::Label).size;
-    // Until Rune exposes intrinsic text width, use the UI face's average advance.
-    width < 3.0 * button + label.chars().count() as f32 * font * 0.55
+    let small = t.text(crate::TextRole::Small);
+    let ltr = rune::text::RichLayoutOptions::new().direction(rune::Direction::Ltr);
+    let path_width = rune::text::measure_with(label, &[], small, None, ltr).0;
+    let counts_width = counts.map_or(0.0, |(plus, minus)| {
+        let bold = super::diff::changes_count_style(t);
+        t.space(Space::Xs).px()
+            + rune::text::measure_with(&format!("+{plus}"), &[], bold, None, ltr).0
+            + rune::text::measure_with(&format!("−{minus}"), &[], bold, None, ltr).0
+    });
+    let item_chrome = 2.0 * t.space(Space::Md).px()
+        + t.length(crate::Length::Icon).px()
+        + 2.0 * t.space(Space::Sm).px();
+    let actions = 3.0 * t.length(crate::Length::IconButton).px()
+        + 2.0 * t.metric("fileRowActions", "gap").px()
+        + t.space(Space::Xs).px();
+    item_chrome + path_width + counts_width + actions
+}
+
+pub fn compact_file_actions(width: f32, label: &str, counts: Option<(u64, u64)>) -> bool {
+    let slop = crate::tokens(dark())
+        .metric("fileRowActions", "overflowSlop")
+        .px();
+    !width.is_finite() || file_row_budget(label, counts) > width + slop
 }
 
 pub fn modes<S: 'static>(
