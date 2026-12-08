@@ -15,7 +15,6 @@ use std::{
 };
 
 const PANEL: usize = 64 * 1024;
-const READ_SLOT_BUDGET: Duration = Duration::from_secs(3);
 const READ_BUDGET: Duration = Duration::from_secs(28);
 const NATIVE_READ_BUDGET: Duration = Duration::from_secs(10);
 const COMPACT_RPC_BUDGET: Duration = Duration::from_secs(20);
@@ -151,15 +150,13 @@ pub(crate) fn unavailable(status: Status, reason: &str) -> Response {
     (status, Json(body)).into_response()
 }
 
-fn retryable_read(reason: &str) -> Response {
-    let mut response = unavailable(Status::SERVICE_UNAVAILABLE, reason);
-    response.headers_mut().insert(axum::http::header::RETRY_AFTER, axum::http::HeaderValue::from_static("1"));
-    response
-}
-
 pub(super) async fn within_read_deadline(work: impl Future<Output = Response>) -> Response {
     // Leave time for Rune's 30-second panel and briefing-admission clients to receive the refusal.
-    tokio::time::timeout(READ_BUDGET, work).await.unwrap_or_else(|_| retryable_read("read-timeout"))
+    tokio::time::timeout(READ_BUDGET, work).await.unwrap_or_else(|_| {
+        let mut response = unavailable(Status::SERVICE_UNAVAILABLE, "read-timeout");
+        response.headers_mut().insert(axum::http::header::RETRY_AFTER, axum::http::HeaderValue::from_static("1"));
+        response
+    })
 }
 fn bad(message: &str) -> Error {
     error(Status::BAD_REQUEST, message)
@@ -207,10 +204,7 @@ pub(crate) async fn open(app: &crate::App, id: &str) -> Result<Opened, Response>
         return Err(unavailable(Status::OK, "workspace-unavailable"));
     };
     // Keep readiness, the RPC and failure recovery in one lane. Blocking workers retain the slot on timeout.
-    let Ok(Ok(slot)) = tokio::time::timeout(READ_SLOT_BUDGET, app.mission_read_slot.clone().acquire_owned()).await
-    else {
-        return Err(retryable_read("read-busy"));
-    };
+    let slot = app.mission_read_slot.clone().acquire_owned().await.expect("Missions read slot stays open");
     let slot = Arc::new(slot);
     let checked = workspace.clone();
     let Ok(Some(initial)) = read_files(&slot, move || {
@@ -815,8 +809,9 @@ mod tests {
         tokio::time::pause();
         tokio::time::advance(Duration::from_secs(11)).await;
         tokio::time::resume();
+        let response = snapshot.await;
         release.notify_one();
-        let body = axum::body::to_bytes(snapshot.await.into_body(), 4096).await.unwrap();
+        let body = axum::body::to_bytes(response.into_body(), 4096).await.unwrap();
         assert_eq!(serde_json::from_slice::<Value>(&body).unwrap()["available"], false);
         // The expired RPC forgets readiness; rebuild it before testing a confirmed plugin failure.
         assert_eq!(call().await.1["available"], true);
@@ -843,11 +838,9 @@ mod tests {
         tokio::pin!(queued_read);
         assert!(futures_util::poll!(&mut queued_read).is_pending());
         tokio::time::pause();
-        tokio::time::advance(READ_SLOT_BUDGET + Duration::from_millis(1)).await;
+        tokio::time::advance(Duration::from_secs(4)).await;
         tokio::time::resume();
-        let (status, body) = tokio::time::timeout(Duration::from_secs(2), queued_read).await.unwrap();
-        assert_eq!(status, Status::SERVICE_UNAVAILABLE);
-        assert_eq!(body["reason"], "read-busy");
+        assert!(futures_util::poll!(&mut queued_read).is_pending());
         assert_eq!(st.lock().unwrap().location_calls, location_calls);
         release.notify_one();
         let (s3, b3) = failed_read.await;
@@ -864,8 +857,10 @@ mod tests {
             g.rpc_fail = false;
             g.plugin_status = "active".into();
         }
-        let (_, b4) = call().await;
+        let (s4, b4) = queued_read.await;
+        assert_eq!(s4, Status::OK);
         assert_eq!(b4["available"], true);
+        assert_eq!(b4["source"], "cleanups");
         assert_eq!(st.lock().unwrap().location_calls, location_calls + 1);
         assert_eq!(st.lock().unwrap().plugin_calls, plugin_calls + 2);
 
