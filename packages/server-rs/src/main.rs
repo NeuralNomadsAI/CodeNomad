@@ -102,6 +102,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 /// Serves until a stop request; true when every listener and task stopped cleanly.
 async fn run(launch: host::Launch) -> Result<bool, Box<dyn std::error::Error>> {
+    let allowed_origins = config::allowed_origins()?;
     if launch.serve {
         config::set_serve();
     }
@@ -152,7 +153,7 @@ async fn run(launch: host::Launch) -> Result<bool, Box<dyn std::error::Error>> {
         }
     };
     let tls = match launch.https {
-        Some(settings) => Some(auth::tls::Listener::open(settings).await?),
+        Some(settings) => Some(auth::tls::Listener::open(settings, &allowed_origins).await?),
         None => None,
     };
     let devices = Some(auth::devices::open(&data, tls.as_ref())?);

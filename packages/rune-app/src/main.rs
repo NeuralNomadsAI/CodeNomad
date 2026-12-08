@@ -441,6 +441,7 @@ fn poll_window(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= shell::poll(s, tx);
     shell::sync(s);
     changed |= workspace::poll(s, now, tx);
+    changed |= composer::poll_draft_check(s, tx);
     if s.goal_read_drain.poll_resume() {
         chat::resume(s, tx);
         changed = true;

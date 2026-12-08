@@ -8,6 +8,7 @@
 | --- | --- |
 | 同机浏览器 | 保持回环绑定；使用打印的本地 URL。 |
 | 局域网或 VPN | 在可达接口上监听 HTTPS，限制防火墙访问并配对设备。 |
+| 反向代理 | 为公开地址使用受信任的 TLS，通过 [HTTPS](#upgrading) 连接后端。在公开地址上配对设备。 |
 | 远程控制 | 通过隧道配对设备，无需开放入站端口。 |
 | 已保存的 SSH 服务器 | 转发到目标服务器的回环监听器，并在目标服务器登录。参阅[保存远程服务器](#saved-servers)。 |
 
@@ -21,7 +22,7 @@
 4. 在 **远程控制** → **HTTPS 直接配对** 中，从 **HTTPS 地址** 选择该地址，然后选择 **创建 HTTPS 配对链接**。在 **连接其他设备** 下扫描配对二维码，或在另一台设备上打开一次性链接。隧道可以保持停止。
 5. 通过同一已配对浏览器重连时，打开原 HTTPS 地址。在 **可访问地址** 下，**显示二维码** 可显示地址供扫描，其中不含配对码。
 
-服务器监听 `localhost` 以外的地址时，此部分会自动展开。要将直接访问重新限制在主机上，请关闭开关后重新启动，或使用回环绑定启动服务器。
+服务器监听 `localhost` 以外的地址时，此部分会自动展开。要停止在网络接口上监听，请关闭开关后重新启动，或使用回环绑定启动服务器。如果还使用了反向代理，请移除其路由以停止代理访问。
 
 ### 监听器绑定矩阵 {#binding-matrix}
 
@@ -56,13 +57,21 @@ codenomad-rs serve --host 127.0.0.1 --https=false --http=true
 
 ## 允许的来源 {#upgrading}
 
-使用服务器公布的 HTTPS 地址[通过直接 HTTPS 配对](remote-control.md#direct-https)。反向代理必须连接 HTTPS 监听器，并转发与公布地址匹配的 `Host` 和 `Origin` 请求头。
+如需使用 DNS 别名或反向代理，请将 `CODENOMAD_ALLOWED_ORIGINS` 设为用逗号分隔的精确 HTTPS 来源（协议、主机名和非默认端口），例如 `https://code.example.test,https://vpn.example.test:8443`。不要包含路径、凭据或通配符。重启后，在 **HTTPS 地址** 中选择设备将使用的来源，然后[通过直接 HTTPS 配对](remote-control.md#direct-https)。
+
+以下示例适用于反向代理与服务器在同一主机上的情况。运行前请确认已设置服务器密码；如果使用新配置文件，请先[在主机上完成首次启动设置](security.md#bootstrap)。
+
+```sh
+CODENOMAD_ALLOWED_ORIGINS=https://code.example.test codenomad-rs serve --host 127.0.0.1
+```
+
+为代理配置客户端信任的 `code.example.test` 证书。让代理连接服务器输出的 HTTPS 地址，并保留原始 `Host` 请求头和已有的 `Origin` 请求头。代理必须信任后端证书并验证后端的名称或 IP 地址。若需将上游名称或 IP 地址加入生成的证书，请使用 `CLI_TLS_SANS`。
 
 如果界面单独托管，请先部署界面并重新加载已打开的标签页和窗口，再更新服务器。如果界面由服务器提供，请在更新后重新加载。
 
-仅限主机的操作需要回环连接：SideCar 内容（`/sidecars/`）及 WebSocket、远程控制管理（`/api/remote-control/`）、插件桥接（`/api/opencode-plugin/`）、远程代理（`/api/remote-proxy/`）、密码更改和令牌初始化。主机的**通过 HTTPS 打开 SideCars**设置会向[通过直接 HTTPS 配对的浏览器](remote-control.md#direct-https)开放 SideCar 内容及 WebSocket。持有有效能力令牌时，活动预览内容（`/previews/`）可通过局域网直接访问。
+仅限主机的操作需要回环连接：SideCar 内容（`/sidecars/`）及 WebSocket、远程控制管理（`/api/remote-control/`）、插件桥接（`/api/opencode-plugin/`）、远程代理（`/api/remote-proxy/`）、密码更改和令牌初始化。主机的**通过 HTTPS 打开 SideCars**设置会向[通过直接 HTTPS 配对的浏览器](remote-control.md#direct-https)开放 SideCar 内容及 WebSocket，已配置的代理来源也适用。
 
-`/api/sidecars` 注册 API 仍可供已认证的局域网直连客户端和已配对设备使用。远程控制网页预览在主机启用时，仍可通过其能力令牌访问。 有关管理服务器和安全输入凭据，请参阅 [保存远程服务器](remote-access.md#saved-servers).
+`/api/sidecars` 注册 API 可供本地客户端和已配对设备使用。访问网页预览内容（`/previews/`）需要有效的能力令牌，且主机已开启**网页预览**。有关服务器管理，请参阅[保存远程服务器](#saved-servers)。
 
 ## 配置可信 TLS {#tls}
 

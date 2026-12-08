@@ -1,10 +1,9 @@
 //! Copilot, Codex and Claude quota windows and their authentication contracts.
-use std::time::Duration;
 
 use serde_json::{Value, json};
 
 use super::{Provider, State, shared::*};
-use crate::shared::{js_trim, now_ms};
+use crate::shared::now_ms;
 
 pub async fn copilot(p: &Provider, auth: &Value, http: &Http) -> Quota {
     let entry = oauth(auth, p.aliases);
@@ -137,8 +136,7 @@ pub struct ClaudeRead {
 }
 
 pub async fn claude(state: &State, provider: &Provider, auth: &Value) -> Quota {
-    let aliases: &[&str] = if provider.id == "claude" { &["anthropic", "claude"] } else { &["claude-code"] };
-    let entry = oauth(auth, aliases);
+    let entry = oauth(auth, &["anthropic", "claude"]);
     let access = access(entry).ok_or(MISSING)?;
     let identity = hash(&json!([access, text(&entry["refresh"])]));
     {
@@ -266,72 +264,4 @@ fn parse_claude_usage(p: &Value) -> Quota {
         return Err(INVALID);
     }
     Ok(u)
-}
-
-pub async fn claude_host(app: &crate::App) -> Result<Value, ()> {
-    if crate::bench::isolated_opencode() {
-        return Ok(Value::Null);
-    }
-    let configured = app.settings.raw_config_owner("server").map_err(|_| ())?;
-    let configured = match configured.get("environmentVariables") {
-        None => None,
-        Some(v) => Some(v.as_object().ok_or(())?),
-    };
-    if configured.is_some_and(|v| {
-        v.iter().any(|(k, v)| k.is_empty() || k.contains(['=', '\0']) || v.as_str().is_none_or(|v| v.contains('\0')))
-    }) {
-        return Err(());
-    }
-    let var = |name: &str| {
-        configured
-            .and_then(|vars| {
-                vars.iter().find(|(k, _)| if cfg!(windows) { k.eq_ignore_ascii_case(name) } else { *k == name })
-            })
-            .and_then(|(_, v)| v.as_str().map(str::to_owned))
-            .or_else(|| std::env::var(name).ok())
-    };
-    if let Some(token) = var("CLAUDE_CODE_OAUTH_TOKEN").as_deref().map(js_trim).filter(|s| !s.is_empty()) {
-        return Ok(json!({"type":"oauth", "access":token,"refresh":null,"expires":null}));
-    }
-    let home = if cfg!(windows) { var("USERPROFILE").or_else(|| var("HOME")) } else { var("HOME") };
-    let setting = var("CLAUDE_SECURESTORAGE_CONFIG_DIR").or_else(|| var("CLAUDE_CONFIG_DIR"));
-    let from_default = setting.as_deref().is_none_or(str::is_empty);
-    let dir = if let Some(s) = setting.filter(|s| !s.is_empty()) {
-        std::path::PathBuf::from(s)
-    } else if let Some(home) = home.as_deref().map(js_trim).filter(|s| !s.is_empty()) {
-        std::path::Path::new(home).join(".claude")
-    } else {
-        return Ok(Value::Null);
-    };
-    let normalize = icu_normalizer::ComposingNormalizer::new_nfc();
-    let dir = std::path::PathBuf::from(normalize.normalize(&dir.to_string_lossy()).into_owned());
-    let parse = |data: &[u8]| {
-        let data: Value = serde_json::from_slice(data).ok()?;
-        let item = &data["claudeAiOauth"];
-        Some(json!({"type":"oauth","access":text(&item["accessToken"])?, "refresh":text(&item["refreshToken"]),
-            "expires":timestamp(&item["expiresAt"])}))
-    };
-    if cfg!(target_os = "macos") {
-        use sha2::{Digest, Sha256};
-        let suffix = if from_default {
-            "".to_owned()
-        } else {
-            format!("-{}", &format!("{:x}", Sha256::digest(dir.to_string_lossy().as_bytes()))[..8])
-        };
-        let mut command = crate::bench::command("/usr/bin/security");
-        command
-            .args(["find-generic-password", "-s", &format!("Claude Code-credentials{suffix}"), "-w"])
-            .kill_on_drop(true);
-        if let Ok(Ok(output)) = tokio::time::timeout(Duration::from_secs(10), crate::bench::output(&mut command)).await
-            && output.status.success()
-            && let Some(entry) = parse(&output.stdout)
-        {
-            return Ok(entry);
-        }
-    }
-    if !dir.is_absolute() || !dir.to_str().is_some_and(crate::files::paths::local_absolute) {
-        return Ok(Value::Null);
-    }
-    let entry = tokio::fs::read(dir.join(".credentials.json")).await.ok().and_then(|data| parse(&data));
-    Ok(entry.unwrap_or(Value::Null))
 }
