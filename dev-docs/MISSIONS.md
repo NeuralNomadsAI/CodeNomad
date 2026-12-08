@@ -84,15 +84,18 @@ Strict discovery treats a connection refusal or a typed non-owner reply as
 negative evidence. It skips registrations from known dead publishers before
 opening them; timeouts and unreadable local registrations it attempts to read
 leave ownership uncertain. WSL uses endpoint evidence for usable Windows
-registrations and skips malformed Windows advertisements. An unavailable interop
-executable (`ENOENT`/`ENOEXEC`) leaves Linux discovery usable; failed or
-uncertain path translation blocks strict discovery. Strict Missions discovery
+registrations and skips malformed Windows advertisements. `ENOENT` or `ENOEXEC`
+from either `cmd.exe` or `wslpath` permits Linux-only discovery. Other failed
+or uncertain path translations block strict discovery. Strict Missions discovery
 caches a failed WSL registration-path lookup for two seconds, then retries it
 on the next lookup. The strict ownership probe
 returns `mission-preferences-update-required` for a 404 without a typed code or
 a positive preparation claim missing a required capability flag. A probe 405
-leaves ownership indeterminate and surfaces as `mission-preferences-unavailable`
-for preference reads or `prepare-refused` for preparation.
+leaves ownership indeterminate. Preference discovery returns
+`mission-preferences-unavailable` and runs first when preparation needs
+inheritance. A 405 on the dispatch probe for a new preparation yields
+`prepare-refused`; a retry with retained uncertain choices can still return
+`prepare-uncertain`.
 
 ## Mission profile selection and creation recovery
 
@@ -288,6 +291,10 @@ read can likewise reconstruct a Rune deletion receipt from the original cleanup
 record, including its revision and `deleteManagedSessions` option. It is
 retryable while conversation or document cleanup is pending. Never resend
 from a passive read.
+
+`mission.configure` keeps the original objective and notes in its immutable
+receipt. The tool response omits both and returns `payloadDigest` with the
+request identity.
 
 ## Native execution and new-mission policy
 
@@ -665,7 +672,8 @@ and purge ordering intact so reads never mix pre- and post-purge pages.
 ### Explicit execution controls
 
 [`run.rs`](../packages/server-rs/src/missions/run.rs) admits public
-create/update/delete/control/recover operations.
+create/update/delete/control/recover operations. `PATCH` and `DELETE` on
+`/api/workspaces/{id}/missions/{mission}` edit and delete the Mission.
 `POST /api/workspaces/{id}/missions/{mission}/control` takes `requestId`,
 `expectedRevision` and `action` (`start`, `pause` or `stop`). The optional
 `graceful` field accepts only `true` and only for `pause`; omit it for immediate
@@ -883,8 +891,10 @@ The [typed client](../crates/codenomad-client/src/missions/directory.rs)
 pins backend, selector, project, revision/order and cursor for the full read.
 It limits transfers for a window to 64 MiB total and 30 seconds; each source
 also has a logical UTF-16 budget. Summaries and task marks use 256 Ki units,
-headers 1 Mi, field/cleanup/task windows 8 Mi and activity 24 Mi. Over-budget
-or malformed content stays an explicit read failure. Persisted fields also
+headers 1 Mi, field/cleanup/task windows 8 Mi and activity 24 Mi. Rune also
+rejects map headers, task windows and activity rows with JSON depth above 24
+or more than 262,144 structural tokens. Over-budget or malformed content stays
+an explicit read failure. Persisted fields also
 support surrogate-safe raw JSON windows of 32 Ki units through `text: true`.
 A missing panel method returns `plugin-unavailable`.
 
