@@ -9,12 +9,10 @@ use super::{
     cancel_session_proxy_flight, cleanup_proxy_token, native_browser_hold, needs_backend_proxy,
     start_proxy_preview_on, take_entry_proxy_token,
 };
-use crate::{
-    State, backend::Backend, components::window_close_button::scoped_close_button, strings::t,
-};
+use crate::{State, backend::Backend, strings::t};
 use codenomad_client::previews;
 use rune::{Cx, El, TextEdit, Tx, WindowHandle};
-use rune_theme_codenomad::{layout, web_preview as theme};
+use rune_theme_codenomad::web_preview as theme;
 
 const WINDOW_KEY: &str = "session-web-preview";
 const DEFAULT_SIZE: (f32, f32) = (1024.0, 768.0);
@@ -37,7 +35,6 @@ pub(crate) struct Detached {
     /// The tab last confirmed that binding's authority.
     hold_live: bool,
     title_locale: Option<&'static str>,
-    close_button: crate::components::window_close_button::WindowCloseState,
 }
 
 impl Detached {
@@ -180,7 +177,6 @@ pub(crate) fn detach_active(s: &mut State, tx: &mut Tx) {
         hold_live: backend.is_some(),
         backend,
         title_locale,
-        close_button: Default::default(),
     });
     super::sync(s);
     tx.instant();
@@ -704,16 +700,10 @@ fn body(s: &State) -> El {
     let Some(entry) = s.preview.sessions.get(&detached.session_id) else {
         return rune::el();
     };
-    let dark = layout::dark();
     let native = detached.platform.is_native_active();
-    let close = scoped_close_button(
-        &detached.close_button,
-        "web-preview-close",
-        dark,
-        Some(t("sessionPreview.close")),
-        |s: &mut State| s.preview.detached.as_mut().map(|d| &mut d.close_button),
-        closed,
-    );
+    use rune_theme_codenomad::window_control::{CloseKind, close_button};
+    let close =
+        close_button(CloseKind::Window, t("sessionPreview.close"), closed).key("web-preview-close");
     let session_id = detached.session_id.clone();
     let toolbar = theme::toolbar(
         t("sessionPreview.title"),
@@ -741,7 +731,7 @@ fn body(s: &State) -> El {
         },
         submit_address,
         [theme::detach_button(
-            t("sessionPreview.detach"),
+            t("sessionPreview.redock"),
             true,
             redock,
         )],

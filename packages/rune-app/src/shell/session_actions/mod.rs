@@ -27,7 +27,6 @@ use crate::{
     State,
     backend::Backend,
     catalog::{Project, Sessions},
-    components::window_close_button::WindowCloseState,
     shell::shortcuts,
 };
 use codenomad_client::{Receiver, Sender, session_actions::SessionFavoritesSnapshot};
@@ -71,7 +70,6 @@ struct RenameDialog {
     submitting: bool,
     flight: Option<Receiver<Result<String, bool>>>,
     return_focus: Option<String>,
-    close_control: WindowCloseState,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -245,7 +245,11 @@ pub fn color_editor<S: 'static>(
                                 .truncate(),
                         )
                         .child(text(hex).text_role(TextRole::Mono))
-                        .child(layout::button("×", false, close_btn).label(close_label)),
+                        .child(crate::window_control::close_button(
+                            crate::window_control::CloseKind::Window,
+                            close_label,
+                            move |s, _| close_btn(s),
+                        )),
                 )
                 .child(hex_field)
                 .children(channels)

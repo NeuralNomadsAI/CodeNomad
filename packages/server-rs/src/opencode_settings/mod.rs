@@ -378,13 +378,10 @@ async fn read_context(
     }
 
     let query = [("location[directory]", location.as_str())];
-    let (config, plugin) = tokio::join!(
-        native_get(app, &endpoint, "/api/config", &query, Duration::from_secs(12), 16 * 1024 * 1024),
-        native_get(app, &endpoint, "/api/plugin", &query, Duration::from_secs(12), 16 * 1024 * 1024),
-    );
+    let config = native_get(app, &endpoint, "/api/config", &query, Duration::from_secs(12), 16 * 1024 * 1024).await;
     assert_current(app, &endpoint, &workspace, principal)?;
-    let entries = match (config, plugin) {
-        (Ok(Value::Array(entries)), Ok(p)) if p["data"].is_array() => entries,
+    let entries = match config {
+        Ok(Value::Array(entries)) => entries,
         _ => return Err(fail(Status::SERVICE_UNAVAILABLE, "Unable to read OpenCode plugin configuration")),
     };
 

@@ -722,8 +722,12 @@ pub fn native_rpc_absent(body: &Value, status: Status) -> bool {
 }
 
 pub async fn session_record(app: &App, id: &str) -> Result<Value, Error> {
+    session_record_with_timeout(app, id, Duration::from_secs(4)).await
+}
+
+pub async fn session_record_with_timeout(app: &App, id: &str, timeout: Duration) -> Result<Value, Error> {
     let endpoint = app.native.endpoint().ok_or_else(|| upstream_error())?;
-    session_record_at(app, &endpoint, id).await
+    session_record_with_timeout_at(app, &endpoint, id, timeout).await
 }
 
 pub async fn session_record_at(app: &App, endpoint: &Endpoint, id: &str) -> Result<Value, Error> {

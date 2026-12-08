@@ -3,7 +3,7 @@ use rune::Icon;
 #[rustfmt::skip]
 pub static CHEVRON_RIGHT: Icon = Icon { name: "lucide-chevron-right", view: 24.0, body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></g>"# };
 #[rustfmt::skip]
-pub static CHEVRON_DOWN: Icon = Icon { name: "lucide-chevron-down", view: 24.0, body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></g>"# };
+pub static CHEVRON_DOWN: Icon = crate::icons::lucide_24("lucide-chevron-down", crate::icons::svg::CHEVRON_DOWN);
 #[rustfmt::skip]
 pub static REFRESH_CW: Icon = Icon { name: "lucide-refresh-cw", view: 24.0, body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></g>"# };
 #[rustfmt::skip]

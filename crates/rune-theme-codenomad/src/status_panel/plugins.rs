@@ -19,30 +19,28 @@ fn compact_button_side() -> f32 {
     }
 }
 
-/// Compact 24×24 square icon button matching `.plugin-controls .icon-button-compact`.
-pub fn compact_icon_button<S: 'static>(
+/// Bordered action in the compact Plugins toolbar.
+pub fn compact_icon_action<S: 'static>(
     glyph: &'static Icon,
     label: &str,
     disabled: bool,
-    expanded: bool,
     press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
-    IconButton::toggle(glyph, label, expanded)
-        .toggle_aria(crate::icon_button::ToggleAria::Expanded)
-        .surface(IconButtonSurface::Bordered {
-            fill_role: "surface-control",
-            border_width: 1.0,
-        })
-        .size(compact_button_side())
-        .icon_size(14.0)
-        .disabled(disabled)
+    compact_bordered(IconButton::action(glyph, label), disabled)
         .on_press_tx(press)
         .build()
 }
 
 fn compact_icon_trigger(glyph: &'static Icon, label: &str, disabled: bool, expanded: bool) -> El {
-    IconButton::<()>::toggle(glyph, label, expanded)
-        .toggle_aria(crate::icon_button::ToggleAria::Expanded)
+    compact_bordered(
+        IconButton::<()>::disclosure(glyph, label, expanded),
+        disabled,
+    )
+    .build()
+}
+
+fn compact_bordered<S: 'static>(button: IconButton<S>, disabled: bool) -> IconButton<S> {
+    button
         .surface(IconButtonSurface::Bordered {
             fill_role: "surface-control",
             border_width: 1.0,
@@ -50,24 +48,6 @@ fn compact_icon_trigger(glyph: &'static Icon, label: &str, disabled: bool, expan
         .size(compact_button_side())
         .icon_size(14.0)
         .disabled(disabled)
-        .build()
-}
-
-/// Borderless compact 24×24 icon button matching Solid plugin row overflow `…` triggers.
-pub fn compact_ghost_icon_button<S: 'static>(
-    glyph: &'static Icon,
-    label: &str,
-    disabled: bool,
-    expanded: bool,
-    press: impl Fn(&mut S, &mut Tx) + 'static,
-) -> El {
-    IconButton::toggle(glyph, label, expanded)
-        .toggle_aria(crate::icon_button::ToggleAria::Expanded)
-        .size(compact_button_side())
-        .icon_size(14.0)
-        .disabled(disabled)
-        .on_press_tx(press)
-        .build()
 }
 
 pub(super) fn compact_ghost_button<S: 'static>(

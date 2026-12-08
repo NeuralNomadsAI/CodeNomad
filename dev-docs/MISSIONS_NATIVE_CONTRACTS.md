@@ -70,9 +70,11 @@ establishes a baseline. Event reads compare exact source keys with their
 checkpoints; a changed source can launch a Mission.
 
 - [`mission-local-sources.ts`](../packages/opencode-plugins/src/missions/mission-local-sources.ts)
-  pins the physical checkout. Branch events also pin the Git common directory
-  and use a full local ref, commit OIDs and ancestry. File events use explicit relative
-  paths and absence or SHA-256 of bytes, at most 128 paths, 1 MiB per file and
+  pins the physical directory. Branch events verify Git checkout identity
+  (worktree top-level matching the root, Git common directory and worktree Git
+  directory) and use a full local ref, commit OIDs and ancestry. File events
+  read explicit relative paths under the pinned physical directory and compare
+  absence or SHA-256 of bytes, at most 128 paths, 1 MiB per file and
   16 MiB per snapshot. Unsafe paths and unreadable or concurrently changed data
   leave coverage unknown. The local reader compares two snapshots during
   observation. The calendar run calls only the I/O-free `current()` guard

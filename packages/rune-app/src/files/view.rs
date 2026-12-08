@@ -1,5 +1,5 @@
 use super::{document::Format, presentation::Kind};
-use crate::{State, components::button_tx, screen, strings::t};
+use crate::{State, screen, strings::t};
 use rune::El;
 use rune_theme_codenomad::{
     Space, document_reader as theme, git_panel,
@@ -31,8 +31,7 @@ pub fn toggle(s: &State) -> El {
         }
     }));
     let press = toggle.clone();
-    let control = button_tx(
-        "files-toggle",
+    let control = layout::disclosure_button_tx(
         t(if !drawer.room && !ui.panel {
             "filesPanel.widenWindow"
         } else if ui.panel {
@@ -41,9 +40,10 @@ pub fn toggle(s: &State) -> El {
             "instanceShell.filesShell.showFiles"
         }),
         disabled,
+        drawer.pinned,
         move |s, tx| press(s, tx),
     )
-    .expanded(drawer.pinned);
+    .key("files-toggle");
     if disabled {
         control
     } else {
@@ -588,7 +588,8 @@ fn reader_content(s: &State) -> El {
             crate::chat::reading::restore_position(s, tx);
         }
     });
-    actions.push(git_panel::diff_close_button(t("gitPanel.backChat"), close).key("file-close"));
+    use rune_theme_codenomad::window_control::{CloseKind, close_button};
+    actions.push(close_button(CloseKind::Window, t("gitPanel.backChat"), close).key("file-close"));
     let read_only = !matches!(kind, Some(Kind::Text(_))) || !ui.document.editable();
     let status = match (ui.document.dirty(), read_only) {
         (true, true) => Some(format!(

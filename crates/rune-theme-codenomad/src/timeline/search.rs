@@ -338,17 +338,6 @@ pub fn search_row(children: impl IntoIterator<Item = El>, has_body: bool) -> El 
     }
 }
 
-pub fn clear_button<S: 'static>(
-    label: &str,
-    press: impl Fn(&mut S, &mut rune::Tx) + 'static,
-) -> El {
-    crate::icon_button::IconButton::action(&crate::window_control::CLOSE, label)
-        .control_size(rune_kit::ControlSize::Small)
-        .activate_on_space(false)
-        .on_press_tx(press)
-        .build()
-}
-
 pub fn status_banner(key: &str, text: &str, top_border: bool) -> El {
     let t = tokens(layout::dark());
     let row = rune::row()
@@ -423,27 +412,6 @@ pub fn floating(panel: El, position: Option<[f32; 2]>, host: [f32; 4], height: f
             None,
         )
         .unmirrored()
-}
-
-pub fn close<S: 'static>(label: &str, action: impl Fn(&mut S, &mut rune::Tx) + 'static) -> El {
-    let dark = layout::dark();
-    let t = tokens(dark);
-    let (w, h) = if layout::touch_controls() {
-        let side = t.length(crate::Length::TouchTarget).px();
-        (side, side)
-    } else {
-        (
-            t.metric("windowIcon", "width").px(),
-            t.metric("windowIcon", "height").px(),
-        )
-    };
-    crate::icon_button::IconButton::action(&crate::window_control::CLOSE, label)
-        .no_help()
-        .dimensions(w, h)
-        .radius(t.metric("windowIcon", "borderRadius").px())
-        .icon_size(t.metric("windowIconGlyph", "width").px())
-        .on_press_tx(action)
-        .build_for(dark)
 }
 
 pub fn scope_picker(key: &str, options: &[&str], label: String) -> rune_kit::Select {
@@ -546,8 +514,7 @@ pub fn toggle<S: 'static>(
     open: bool,
     press: impl Fn(&mut S, &mut rune::Tx) + 'static,
 ) -> El {
-    crate::icon_button::IconButton::toggle(&crate::shell::icons::SEARCH, label, open)
-        .toggle_aria(crate::icon_button::ToggleAria::Expanded)
+    crate::icon_button::IconButton::disclosure(&crate::shell::icons::SEARCH, label, open)
         .control_size(rune_kit::ControlSize::Regular)
         .on_press_tx(press)
         .build()

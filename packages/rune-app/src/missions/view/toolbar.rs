@@ -69,7 +69,6 @@ pub(super) fn build_selection_toolbar<S: 'static>(
                 }
             },
         )
-        .checked(active_eye)
         .key("mission-toolbar-overview");
 
         let worker_session = ui
@@ -357,7 +356,6 @@ pub(super) fn build_selection_toolbar<S: 'static>(
             }
         },
     )
-    .checked(active_eye)
     .key("mission-toolbar-overview");
 
     // 4. Open conversation (ArrowUpRight, matching Solid)
@@ -413,13 +411,9 @@ pub(super) fn build_selection_toolbar<S: 'static>(
     // 6. More actions (`…`) overflow menu trigger
     let more_open = ui.overflow_menu_open;
     let more_scoped = scoped.clone();
-    let more_btn = mtheme::toolbar_icon_button(
-        &mtheme::MORE_HORIZONTAL,
+    let more_btn = mtheme::toolbar_menu_button(
         t("messageItem.actions.more"),
-        ActionTone::Neutral,
-        false,
-        false,
-        Some(more_open),
+        more_open,
         move |state, tx| {
             if let Some(panel) = more_scoped.get(state).0 {
                 panel.overflow_menu_open = !panel.overflow_menu_open;
@@ -427,7 +421,6 @@ pub(super) fn build_selection_toolbar<S: 'static>(
             }
         },
     )
-    .expanded(more_open)
     .key("mission-toolbar-more");
 
     let bar = mtheme::selection_toolbar(t("missionsPanel.picker.actions"))

@@ -11,15 +11,12 @@ use super::{
     playbook_view::render_playbook,
     task_view::task_body,
 };
-use crate::{
-    components::window_close_button,
-    strings::{locale, t},
-};
+use crate::strings::{locale, t};
 use rune::{El, Tx, col};
 use rune_theme_codenomad::{
     Space, catalogue,
     git_panel::{self as theme, ButtonLook::Flat},
-    layout::{self, Layout, dark},
+    layout::{self, Layout},
     missions::{self as mtheme, StatusTone},
 };
 
@@ -108,15 +105,13 @@ pub(crate) fn view_with_open<S: 'static>(
             }),
         _ => None,
     };
-    let close_owner = scoped.clone();
-    let close_btn = window_close_button::scoped_close_button(
-        &panel.reader.close,
-        "mission-reader-close",
-        dark(),
-        Some(t("missions.control.reader.close")),
-        move |s: &mut S| close_owner.get(s).map(|p| &mut p.reader.close),
-        move |s: &mut S, tx| on_close(s, tx),
-    );
+    use rune_theme_codenomad::window_control::{CloseKind, close_button};
+    let close_btn = close_button(
+        CloseKind::Window,
+        t("missions.control.reader.close"),
+        on_close,
+    )
+    .key("mission-reader-close");
     let header = mtheme::reader_header(
         &heading,
         status.as_ref().map(|(label, tone)| (label.as_str(), *tone)),

@@ -21,7 +21,6 @@ pub struct Row {
     pub busy: bool,
 }
 pub struct Ui {
-    pub reader_close: crate::window_control::WindowCloseState,
     pub(super) pictures: Box<super::markdown_images::Pictures>,
     pub presentation: Box<super::presentation::Presentation>,
     pub document: Box<Editor>,
@@ -118,7 +117,6 @@ impl Ui {
     pub fn new(backend: Backend, directory: String, reads: Reads, wake: Wake) -> Self {
         let (out, incoming) = bounded(16);
         Self {
-            reader_close: Default::default(),
             pictures: Box::new(super::markdown_images::Pictures::new(wake.clone())),
             presentation: Box::new(super::presentation::Presentation::new(wake.clone())),
             document: Box::new(Editor::new(
@@ -474,7 +472,6 @@ impl Ui {
         if !self.stopped {
             self.session_preview = session_preview;
             self.pictures.suspend();
-            self.reader_close = Default::default();
             self.presentation.reset();
             if line_target.is_some() {
                 self.presentation.source = true;

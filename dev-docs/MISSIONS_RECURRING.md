@@ -147,8 +147,12 @@ that requested automatic Play consumes its one exact intent before dispatch.
 The [automatic-start CAS](../packages/opencode-plugins/src/missions/automatic-start.ts)
 binds author, source Mission, selected Location, document and map revision and
 the derived lifecycle request ID. Receipt reads and recovered creation observe
-that slot. First Play freezes watched context in its intent for exact replay;
-only the matching coordinator admission increases the launch count. Display
+that slot. First Play freezes watched context in its intent for exact replay, computes
+`slotEndsAt` from the first-Play timestamp and refuses an ended slot
+([`mission-document-one-time.ts`](../packages/opencode-plugins/src/missions/mission-document-one-time.ts));
+passage reservation checks each recorded `dueAt` against `slotEndsAt`
+([`mission-document-state.ts`](../packages/opencode-plugins/src/missions/mission-document-state.ts)).
+Only the matching coordinator admission increases the launch count. Display
 metadata includes configuration and time generations and the first-Play
 input digest. Journal-only one-time maps continue through their journal controls
 with the same stored representation.

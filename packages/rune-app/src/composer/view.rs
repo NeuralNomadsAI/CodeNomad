@@ -729,8 +729,9 @@ pub fn view(
             };
             let captured = item.clone();
             let remove_label = t("sessionView.attachments.removeAriaLabel");
-            let remove = theme_composer::remove_icon_button(
-                format!("remove-{index}"),
+            use rune_theme_codenomad::window_control::{CloseKind, close_button};
+            let remove = close_button(
+                CloseKind::Dismiss,
                 remove_label,
                 screen::action_tx(&scope, move |s, tx| {
                     if s.composer.draft.attachments.get(index) == Some(&captured) {
@@ -739,7 +740,8 @@ pub fn view(
                         tx.focus("composer", false);
                     }
                 }),
-            );
+            )
+            .key(format!("remove-{index}"));
             let actions = match item {
                 Attachment::Pasted { id, .. } => {
                     let id = *id;

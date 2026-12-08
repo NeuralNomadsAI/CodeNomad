@@ -67,6 +67,17 @@ pub fn tokens(dark: bool) -> &'static Tokens {
     static DARK: Tokens = Tokens { dark: true };
     if dark { &DARK } else { &LIGHT }
 }
+pub(crate) fn danger_icon_colors() -> [Color; 3] {
+    static COLORS: std::sync::OnceLock<[Color; 3]> = std::sync::OnceLock::new();
+    *COLORS.get_or_init(|| {
+        ["hover", "pressed", "ink"].map(|role| {
+            document()["dangerIcon"][role]
+                .as_str()
+                .and_then(rune::color::hex)
+                .expect("danger icon color")
+        })
+    })
+}
 impl Tokens {
     pub(crate) fn mode(&self) -> &'static str {
         if self.dark { "dark" } else { "light" }

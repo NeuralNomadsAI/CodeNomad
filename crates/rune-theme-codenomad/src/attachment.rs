@@ -125,10 +125,14 @@ pub fn picture_preview<S: 'static>(
                     .child(text(label).text_role(crate::TextRole::Title).truncate())
                     .child(rune::el().grow(1.0))
                     .child(
-                        crate::git_panel::diff_close_button(close_label, {
-                            let close = close.clone();
-                            move |s: &mut S, _| close(s)
-                        })
+                        crate::window_control::close_button(
+                            crate::window_control::CloseKind::Window,
+                            close_label,
+                            {
+                                let close = close.clone();
+                                move |s: &mut S, _| close(s)
+                            },
+                        )
                         .key("close-attachment-preview")
                         .autofocus(),
                     ),

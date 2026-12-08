@@ -120,7 +120,7 @@ pub(super) fn content_icon(key: &str) -> &'static rune::Icon {
         "execute" => &CODE,
         "skill" => &GRADUATION_CAP,
         "question" => &HELP_CIRCLE,
-        "invalid" => &crate::window_control::CLOSE,
+        "invalid" => &crate::icons::X_MARK,
         _ => &LAYOUT_GRID,
     }
 }

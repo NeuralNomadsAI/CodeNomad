@@ -1,7 +1,6 @@
 use crate::{Space, layout::dark, tokens};
 use rune::{El, Span, TextStyle, rich, row, text};
 
-const CHEVRON_SIZE: f32 = 12.0;
 pub(super) const TIMESTAMP_FONT_SIZE: f32 = 11.0;
 pub(super) const HEADER_BAR_MIN_HEIGHT: f32 = 26.0;
 
@@ -158,9 +157,4 @@ pub fn part_header_text(tool_type: &str, detail: Option<&str>) -> El {
         .grow(1.0)
         .shrink()
         .min_w(0.0)
-}
-
-pub(super) fn chevron(expanded: bool) -> El {
-    let t = tokens(dark());
-    crate::disclosure::chevron_rtl(expanded, CHEVRON_SIZE).color(t.color("text-secondary"))
 }

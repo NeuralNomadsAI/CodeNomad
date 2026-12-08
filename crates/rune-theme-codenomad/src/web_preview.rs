@@ -1,8 +1,9 @@
 //! Semantic theme primitives for Web Preview and SideCar surfaces.
 use crate::{
     Space, TextRole, field_kit,
+    icon_button::IconButton,
     layout::{self, Layout},
-    primitives::{BorderedIconButtonSpec, bordered_icon_button, bordered_icon_button_mirrored},
+    primitives::{BorderedIconButtonSpec, bordered_icon_button},
     shell::icons::{BACK, FORWARD, GLOBE, PENCIL, PICTURE_IN_PICTURE, ROTATE_CW},
     tokens,
     workspace_tree::icons::REFRESH_CW,
@@ -17,7 +18,7 @@ fn toolbar_icon_button<S: 'static>(
     disabled: bool,
     press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
-    toolbar_icon_button_state_inner(key, glyph, label, disabled, None, false, press)
+    toolbar_button(key, IconButton::action(glyph, label), disabled, press)
 }
 
 fn toolbar_icon_button_mirrored<S: 'static>(
@@ -27,27 +28,18 @@ fn toolbar_icon_button_mirrored<S: 'static>(
     disabled: bool,
     press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
-    toolbar_icon_button_state_inner(key, glyph, label, disabled, None, true, press)
+    toolbar_button(
+        key,
+        IconButton::action(glyph, label).mirror_in_rtl(true),
+        disabled,
+        press,
+    )
 }
 
-fn toolbar_icon_button_state<S: 'static>(
+fn toolbar_button<S: 'static>(
     key: &'static str,
-    glyph: &'static Icon,
-    label: &str,
+    button: IconButton<S>,
     disabled: bool,
-    active: Option<bool>,
-    press: impl Fn(&mut S, &mut Tx) + 'static,
-) -> El {
-    toolbar_icon_button_state_inner(key, glyph, label, disabled, active, false, press)
-}
-
-fn toolbar_icon_button_state_inner<S: 'static>(
-    key: &'static str,
-    glyph: &'static Icon,
-    label: &str,
-    disabled: bool,
-    active: Option<bool>,
-    mirror_in_rtl: bool,
     press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
     let dark = layout::dark();
@@ -60,15 +52,9 @@ fn toolbar_icon_button_state_inner<S: 'static>(
         border_width: t.metric("windowIconFocus", "outlineWidth").px(),
         idle_fill_role: "surface-control",
         ink_role: None,
-        active,
         disabled,
     };
-    let btn = if mirror_in_rtl {
-        bordered_icon_button_mirrored(glyph, label, spec, press)
-    } else {
-        bordered_icon_button(glyph, label, spec, press)
-    };
-    btn.key(key)
+    bordered_icon_button(button, spec, press).key(key)
 }
 
 /// Session header globe button toggling Web Preview <-> Chat.
@@ -80,7 +66,7 @@ pub fn header_toggle<S: 'static>(
     touch: bool,
     press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
-    crate::icon_button::IconButton::toggle(&GLOBE, label, active)
+    IconButton::disclosure(&GLOBE, label, active)
         .control_size(if touch {
             rune_kit::ControlSize::Large
         } else {
@@ -238,28 +224,24 @@ pub fn comment_button<S: 'static>(
     disabled: bool,
     press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
-    toolbar_icon_button_state(
+    toolbar_button(
         "web-preview-comment",
-        &PENCIL,
-        label,
+        IconButton::toggle(&PENCIL, label, enabled),
         disabled,
-        Some(enabled),
         press,
     )
 }
 
-/// Floating-window toggle: pressed while the preview lives in its own window.
+/// Moves the preview between the conversation and its floating window.
 pub fn detach_button<S: 'static>(
     label: &str,
     detached: bool,
     press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
-    toolbar_icon_button_state(
+    toolbar_button(
         "web-preview-detach",
-        &PICTURE_IN_PICTURE,
-        label,
+        IconButton::action(&PICTURE_IN_PICTURE, label).accent_treatment(detached),
         false,
-        Some(detached),
         press,
     )
 }
@@ -867,8 +849,12 @@ mod tests {
                         |e| e,
                         |_, _| {},
                         Some(picker),
-                        crate::window_control::close_button(layout::dark(), false)
-                            .key("preview-test-close"),
+                        crate::window_control::close_button(
+                            crate::window_control::CloseKind::Window,
+                            "Close",
+                            |_: &mut TextEdit, _| {},
+                        )
+                        .key("preview-test-close"),
                     );
                     viewport_shell(
                         bar,

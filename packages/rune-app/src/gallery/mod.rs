@@ -1,7 +1,9 @@
 //! Isolated scenes: no backend, host, file system or user configuration.
-use crate::window_control::{WindowCloseState, close_button};
 use rune::{Cx, El};
-use rune_theme_codenomad::layout::Layout;
+use rune_theme_codenomad::{
+    layout::Layout,
+    window_control::{CloseKind, close_button},
+};
 #[cfg(all(feature = "test-support", not(target_arch = "wasm32")))]
 pub mod action_menu;
 #[cfg(test)]
@@ -13,21 +15,18 @@ pub mod shell;
 
 #[derive(Default)]
 pub struct Gallery {
-    close: WindowCloseState,
     pub presses: usize,
 }
-pub fn view(s: &Gallery, cx: &mut Cx<Gallery>) -> El {
+pub fn view(_: &Gallery, cx: &mut Cx<Gallery>) -> El {
     rune_theme_codenomad::layout::render(cx, |cx| {
         rune_theme_codenomad::window_control::gallery_surface(
             cx.system_dark(),
             close_button(
-                &s.close,
-                "window-close",
-                cx.system_dark(),
-                None,
-                |s: &mut Gallery| &mut s.close,
-                |s, _| s.presses += 1,
-            ),
+                CloseKind::Window,
+                crate::strings::t("toastHistory.close"),
+                |s: &mut Gallery, _| s.presses += 1,
+            )
+            .key("window-close"),
         )
     })
     .locale_direction(crate::strings::locale())

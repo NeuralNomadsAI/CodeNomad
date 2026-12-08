@@ -370,7 +370,7 @@ pub fn filter_bar<S: 'static>(
     let filter_px = (xs + 2.0).min(sm);
     row()
         .key("notification-filter-bar")
-        .role("group")
+        .role("radiogroup")
         .label(group_label)
         .full_width()
         .min_h(control_h)
@@ -388,7 +388,7 @@ pub fn filter_bar<S: 'static>(
             let act = Rc::new(move |s: &mut S, tx: &mut Tx| select_key(s, filter, tx));
             row()
                 .key(format!("notification-filter-{}", filter.key_suffix()))
-                .role("button")
+                .role("radio")
                 .focusable(true)
                 .checked(is_active)
                 .label(label)
@@ -492,7 +492,6 @@ pub fn history_item<S: 'static>(
     let t = tokens(layout::dark());
     let xs = t.space(Space::Xs).px();
     let sm = t.space(Space::Sm).px();
-    let btn_h = t.length(Length::ControlSmall).px();
     // Solid's `text-[var(--font-size-xs)]` is parsed as `color` by Tailwind 3 (invalid at
     // computed-value time), so item titles and bodies actually render at `--font-size-base`
     // and bodies inherit `text-primary`.
@@ -599,14 +598,12 @@ pub fn history_item<S: 'static>(
         );
     }
 
-    let delete_btn =
-        crate::icon_button::IconButton::danger(&crate::window_control::CLOSE, item.delete_label)
-            .key(format!("notification-dismiss-{}", item.id))
-            .size(btn_h)
-            .icon_size(ITEM_ACTION_ICON_SIZE)
-            .activate_on_space(false)
-            .on_press_tx(on_delete)
-            .build();
+    let delete_btn = crate::window_control::close_button(
+        crate::window_control::CloseKind::Dismiss,
+        item.delete_label,
+        on_delete,
+    )
+    .key(format!("notification-dismiss-{}", item.id));
     let delete_wrap = row()
         .key(format!("notification-dismiss-wrap-{}", item.id))
         .group_opacity(if item.reveal_delete { 1.0 } else { 0.0 }, 1.0)

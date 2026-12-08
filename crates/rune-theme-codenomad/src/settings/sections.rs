@@ -9,6 +9,7 @@ use rune::{El, col, el, row, text};
 pub fn binary_list(items: impl IntoIterator<Item = El>) -> El {
     let t = tokens(layout::dark());
     let mut list = col()
+        .role("radiogroup")
         .full_width()
         .min_w(0.0)
         .border(1.0, t.color("border-base"));
@@ -89,7 +90,7 @@ pub fn binary_row_item<S: 'static>(
             ),
         );
     }
-    let mut content_btn = row().key(key).role("button").label(label);
+    let mut content_btn = row().key(key).role("radio").label(label);
     if let Some(path) = path.filter(|p| *p != label) {
         content_btn = content_btn.description(path);
     }

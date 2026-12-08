@@ -82,7 +82,6 @@ pub(super) struct Inbox {
     announced_updates: VecDeque<(String, String)>,
     #[cfg(not(target_arch = "wasm32"))]
     desktop_notice: Option<u64>,
-    close_control: crate::window_control::WindowCloseState,
     #[cfg(any(test, feature = "test-support"))]
     clock_override_ms: Option<i64>,
     #[cfg(all(feature = "test-support", not(target_arch = "wasm32")))]
@@ -627,18 +626,13 @@ pub(crate) fn layers(s: &State, output: &mut Vec<El>) {
             }
         };
 
+        use rune_theme_codenomad::window_control::{CloseKind, close_button};
         output.push(theme::history(
             theme::HistoryChrome {
                 title: t("toastHistory.title"),
                 unread_badge,
-                close_control: crate::window_control::close_button(
-                    &inbox.close_control,
-                    "notification-history-close",
-                    layout::dark(),
-                    None,
-                    |s: &mut State| &mut s.notifications.in_app.close_control,
-                    close,
-                ),
+                close_control: close_button(CloseKind::Window, t("toastHistory.close"), close)
+                    .key("notification-history-close"),
                 actions_toolbar,
                 filter_toolbar,
             },

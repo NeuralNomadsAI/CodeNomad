@@ -10,11 +10,36 @@ use rune_theme_codenomad::{
     action_menu, catalogue,
     layout::{self, Layout},
     shell::{
-        icons::{ARCHIVE, ARCHIVE_RESTORE, COPY, PENCIL, ROTATE_CW, STAR, TRASH},
+        icons::{ARCHIVE, ARCHIVE_RESTORE, COPY, PENCIL, ROTATE_CW, TRASH},
         notices::sidebar::{self as theme, RowActionTone, SessionRowSlots},
     },
 };
-use std::rc::Rc;
+use std::{collections::HashSet, rc::Rc};
+
+fn known_session_tree<'a>(s: &'a State, root: &str) -> impl Iterator<Item = String> + 'a {
+    let catalogue = s
+        .screen
+        .launcher()
+        .and_then(|l| l.connection.as_ref().zip(l.project.as_ref()));
+    let mut pending = vec![root.to_owned()];
+    let mut visited = HashSet::new();
+    std::iter::from_fn(move || {
+        while let Some(id) = pending.pop() {
+            if visited.insert(id.clone()) {
+                if let Some((backend, project)) = catalogue {
+                    pending.extend(
+                        backend
+                            .session_children(project, &id)
+                            .into_iter()
+                            .map(|child| child.id),
+                    );
+                }
+                return Some(id);
+            }
+        }
+        None
+    })
+}
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn session_list_items(
@@ -146,6 +171,30 @@ pub(super) fn session_list_items(
                 } else {
                     (base_aria, base_title)
                 };
+                let can_clear = |s: &State, id: &str| {
+                    matches!(
+                        workspace::session_badge_state(s, id),
+                        Some(
+                            workspace::SessionRowStatus::Idle
+                                | workspace::SessionRowStatus::Interrupted
+                        )
+                    )
+                };
+                let mark_read = known_session_tree(s, &id)
+                    .any(|id| can_clear(s, &id))
+                    .then(|| {
+                        let root = id.clone();
+                        Rc::new(screen::action_tx(&s.input_scope, move |s, tx| {
+                            let ids: Vec<_> = known_session_tree(s, &root)
+                                .filter(|id| can_clear(s, id))
+                                .collect();
+                            for id in ids {
+                                if workspace::clear_session_badge(s, &id) {
+                                    tx.instant();
+                                }
+                            }
+                        })) as Rc<dyn Fn(&mut State, &mut Tx)>
+                    });
                 let expand_id = id.clone();
                 Some(theme::row_expander(
                     &format!("session-expand-{id}"),
@@ -153,6 +202,10 @@ pub(super) fn session_list_items(
                     activity.highest_kind(),
                     &aria,
                     &tip,
+                    Some(theme::MarkTreeRead {
+                        label: row_labels.mark_tree_read,
+                        action: mark_read,
+                    }),
                     screen::action_tx(&s.input_scope, move |s, _tx| {
                         session_actions::toggle_expanded(s, expand_id.clone())
                     }),
@@ -264,16 +317,15 @@ pub(super) fn session_list_items(
                 let del_key = format!("session-delete-{id}");
                 let del_return = del_key.clone();
                 let actions = vec![
-                    theme::row_action(
+                    theme::row_favorite(
                         &format!("session-favorite-{id}"),
-                        &STAR,
                         if favorite {
                             row_labels.favorite_remove
                         } else {
                             row_labels.favorite_add
                         },
                         fav_disabled,
-                        RowActionTone::Toggle(favorite),
+                        favorite,
                         screen::action_tx(&s.input_scope, move |s, tx| {
                             session_actions::toggle_favorite(s, fav_id.clone(), tx)
                         }),
@@ -412,7 +464,7 @@ pub(super) fn session_list_items(
         },
     )
     .virtual_rows_version(row_keys_version)
-    .role("list")
+    .role("tree")
     .label(title)
     .focus_group()
     .on_key(move |s: &mut State, event, tx| {
