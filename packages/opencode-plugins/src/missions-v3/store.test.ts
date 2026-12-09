@@ -178,20 +178,22 @@ describe("MissionStoreV3", () => {
     )
   })
 
-  it("recomputes node readiness and computes accurate tree rollups", async () => {
+  it("recomputes node readiness without erasing explicit blocked status and computes accurate tree rollups", async () => {
     const readyCheck = recomputeNodeReadiness([
       makeTask("t1", { status: "completed" }),
-      makeTask("t2", { status: "blocked", blockedBy: ["t1"] }),
+      makeTask("t2", { status: "pending", blockedBy: ["t1"] }),
       makeTask("t3", { status: "pending", blockedBy: ["t2"] }),
       makeTask("t4", { status: "blocked", blockedBy: [] }),
+      makeTask("t5", { status: "blocked", blockedBy: ["t1"] }),
     ])
     assert.deepEqual(
       readyCheck.map(n => [n.key, n.status]),
       [
         ["t1", "completed"],
         ["t2", "ready"],
-        ["t3", "blocked"],
+        ["t3", "pending"],
         ["t4", "blocked"],
+        ["t5", "blocked"],
       ],
     )
 
@@ -288,5 +290,22 @@ describe("MissionStoreV3", () => {
     const workerOwner = await store.findOwnerBySessionID("ses_worker_1")
     assert.equal(workerOwner?.mission.id, "msn_lock")
     assert.equal(workerOwner?.node?.key, "w1")
+  })
+
+  it("propagates new rootID to all descendants when parentID changes", async () => {
+    const store = new MissionStoreV3(createMemoryStorage(), "prj_reparent", "/repo/reparent")
+    await store.create(makeDoc({ id: "msn_root_a" }))
+    await store.create(makeDoc({ id: "msn_root_b" }))
+    await store.create(makeDoc({ id: "msn_mid", parentID: "msn_root_a" }))
+    await store.create(makeDoc({ id: "msn_leaf", parentID: "msn_mid" }))
+    assert.equal((await store.get("msn_leaf"))?.rootID, "msn_root_a")
+
+    await store.update("msn_mid", 1, cur => ({ ...cur, parentID: "msn_root_b" }))
+    assert.equal((await store.get("msn_mid"))?.rootID, "msn_root_b")
+    assert.equal((await store.get("msn_leaf"))?.rootID, "msn_root_b")
+
+    await store.update("msn_mid", 2, cur => ({ ...cur, parentID: null }))
+    assert.equal((await store.get("msn_mid"))?.rootID, "msn_mid")
+    assert.equal((await store.get("msn_leaf"))?.rootID, "msn_mid")
   })
 })

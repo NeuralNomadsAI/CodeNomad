@@ -14,6 +14,7 @@ import {
   type MissionReportOutcome,
   type MissionReportV3,
   type MissionScheduleV3,
+  type MissionStatus,
 } from "./schema"
 import type { MissionStoreV3 } from "./store"
 
@@ -22,10 +23,37 @@ const execFileAsync = promisify(execFile)
 export const MISSION_TICK_CODE = "return await tools.codenomad.mission_tick(args)"
 export const MISSION_GOAL_RESTART_REASON = "The server restarted while the goal was active"
 export const MISSION_MAX_RESTART_RESUMES = 3
+export const MISSION_GOAL_ARMING_GRACE_MS = 30_000
 export const MISSION_CONTEXT_MAX_BYTES = 2048
 const GOAL_OBJECTIVE_MAX = 480
 const GOAL_CONTROL_WORDS = new Set(["pause", "resume", "clear", "status", "stop", "cancel", "help"])
 const SHELL_TIMEOUT_MS = 60_000
+
+export type MissionScheduleInput = Omit<
+  MissionScheduleV3,
+  "automationID" | "checkpoints" | "lastTickAt" | "lastRunID" | "lastOutcome"
+>
+
+export function stripScheduleServerFields(schedule: MissionScheduleV3 | MissionScheduleInput): MissionScheduleInput {
+  const {
+    automationID: _a,
+    checkpoints: _c,
+    lastTickAt: _t,
+    lastRunID: _r,
+    lastOutcome: _o,
+    ...clean
+  } = schedule as MissionScheduleV3
+  return clean
+}
+
+export function mapMissionStatusToNodeStatus(status: MissionStatus): MissionNodeStatus {
+  if (status === "running") return "running"
+  if (status === "completed") return "completed"
+  if (status === "failed") return "failed"
+  if (status === "stopped") return "cancelled"
+  if (status === "paused") return "blocked"
+  return "ready"
+}
 
 export const MISSION_SESSION_PERMISSIONS = [
   { action: "execute", resource: "*", effect: "allow" as const },
@@ -115,17 +143,31 @@ export function renderMissionContext(mission: MissionDocV3, node?: MissionNodeV3
 }
 
 export async function defaultRunShell(command: string, cwd: string): Promise<{ exitCode: number; output: string }> {
-  const shell = process.platform === "win32" ? "pwsh" : "sh"
-  const args = process.platform === "win32" ? ["-NoProfile", "-Command", command] : ["-lc", command]
-  try {
-    const res = await execFileAsync(shell, args, { cwd, timeout: SHELL_TIMEOUT_MS, maxBuffer: 512 * 1024, windowsHide: true })
-    return { exitCode: 0, output: trimText(`${res.stdout}\n${res.stderr}`, 1000) }
-  } catch (error) {
-    const err = error as { code?: number; stdout?: string; stderr?: string; message?: string }
+  const isWin = process.platform === "win32"
+  const args = isWin ? ["-NoProfile", "-Command", command] : ["-lc", command]
+  const runBin = (bin: string) =>
+    execFileAsync(bin, args, { cwd, timeout: SHELL_TIMEOUT_MS, maxBuffer: 512 * 1024, windowsHide: true })
+  const formatErr = (error: unknown) => {
+    const err = error as { code?: number | string; stdout?: string; stderr?: string; message?: string }
     return {
       exitCode: typeof err.code === "number" ? err.code : 1,
       output: trimText(`${err.stdout ?? ""}\n${err.stderr ?? err.message ?? ""}`, 1000),
     }
+  }
+  try {
+    const res = await runBin(isWin ? "pwsh" : "sh")
+    return { exitCode: 0, output: trimText(`${res.stdout}\n${res.stderr}`, 1000) }
+  } catch (error) {
+    const err = error as { code?: number | string }
+    if (isWin && err.code === "ENOENT") {
+      try {
+        const res = await runBin("powershell.exe")
+        return { exitCode: 0, output: trimText(`${res.stdout}\n${res.stderr}`, 1000) }
+      } catch (fallbackError) {
+        return formatErr(fallbackError)
+      }
+    }
+    return formatErr(error)
   }
 }
 
@@ -170,7 +212,7 @@ export class MissionNativeBridge {
     if (live === "unavailable") return mission
     const ts = this.now()
     if (live && live.status === "active") {
-      return this.store.update(mission.id, mission.revision, cur => ({
+      return this.store.update(mission.id, undefined, cur => ({
         ...cur,
         goal: {
           goalID: live.id, status: "active", restartResumes: cur.goal?.restartResumes ?? 0,
@@ -178,8 +220,9 @@ export class MissionNativeBridge {
         },
       }))
     }
-    await this.sendGoalCommand(mission.sessionID, live?.status === "paused" ? "resume" : buildGoalObjective(mission))
-    return this.store.update(mission.id, mission.revision, cur => ({
+    const sent = await this.sendGoalCommand(mission.sessionID, live?.status === "paused" ? "resume" : buildGoalObjective(mission))
+    if (!sent) return mission
+    return this.store.update(mission.id, undefined, cur => ({
       ...cur,
       goal: {
         ...(live?.id ? { goalID: live.id } : {}), status: "active", armingAt: ts,
@@ -201,44 +244,77 @@ export class MissionNativeBridge {
     if (live && live !== "unavailable" && live.status !== "complete") await this.sendGoalCommand(mission.sessionID, "clear")
   }
 
-  async syncAutomations(mission: MissionDocV3): Promise<MissionDocV3> {
-    if (!mission.sessionID || mission.schedules.length === 0) return mission
-    const allowActive = mission.status === "running" || mission.status === "idle"
-    let changed = false
-    const nextSchedules: MissionScheduleV3[] = []
+  private createAutomation(missionID: string, sessionID: string, schedule: MissionScheduleV3) {
+    return this.runSafe(
+      this.ctx.experimental.automation.create({
+        sessionID: Session.ID.make(sessionID),
+        directory: this.ctx.location.directory,
+        name: schedule.name,
+        trigger: schedule.trigger as Automation.Trigger,
+        action: { type: "code", code: MISSION_TICK_CODE, args: { missionID, scheduleID: schedule.id } },
+      }),
+      undefined,
+    )
+  }
 
-    for (const schedule of mission.schedules) {
-      const want = allowActive && schedule.enabled
-      if (want && !schedule.automationID) {
-        const created = await this.runSafe(
-          this.ctx.experimental.automation.create({
-            sessionID: Session.ID.make(mission.sessionID),
-            directory: this.ctx.location.directory,
-            name: schedule.name,
-            trigger: schedule.trigger as Automation.Trigger,
-            action: { type: "code", code: MISSION_TICK_CODE, args: { missionID: mission.id, scheduleID: schedule.id } },
-          }),
-          undefined,
-        )
-        if (created) {
-          changed = true
-          nextSchedules.push({ ...schedule, automationID: created.id })
-          continue
-        }
-      } else if (!want && schedule.automationID) {
-        await this.runSafe(
-          this.ctx.experimental.automation.delete({ automationID: Automation.ID.make(schedule.automationID) }),
-          undefined,
-        )
-        changed = true
-        const { automationID: _removed, ...rest } = schedule
-        nextSchedules.push(rest)
-        continue
+  private deleteAutomation(automationID: string) {
+    return this.runSafe(
+      this.ctx.experimental.automation.delete({ automationID: Automation.ID.make(automationID) }),
+      undefined,
+    )
+  }
+
+  async syncAutomations(mission: MissionDocV3, previousSchedules?: readonly MissionScheduleV3[]): Promise<MissionDocV3> {
+    const currentIDs = new Set(mission.schedules.map(s => s.id))
+    const prevById = new Map((previousSchedules ?? []).map(s => [s.id, s]))
+
+    for (const prev of previousSchedules ?? []) {
+      if (prev.automationID && !currentIDs.has(prev.id)) {
+        await this.deleteAutomation(prev.automationID)
       }
-      nextSchedules.push(schedule)
     }
 
-    return changed ? this.store.update(mission.id, mission.revision, cur => ({ ...cur, schedules: nextSchedules })) : mission
+    if (mission.schedules.length === 0) return mission
+
+    const allowActive = mission.status === "running" || mission.status === "idle"
+    let changed = false
+    const automationUpdates = new Map<string, string | undefined>()
+
+    for (const schedule of mission.schedules) {
+      const want = allowActive && schedule.enabled && Boolean(mission.sessionID)
+      const prev = prevById.get(schedule.id)
+      const specChanged = Boolean(
+        prev && (prev.name !== schedule.name || JSON.stringify(prev.trigger) !== JSON.stringify(schedule.trigger)),
+      )
+      if (want && schedule.automationID && specChanged && mission.sessionID) {
+        await this.deleteAutomation(schedule.automationID)
+        const created = await this.createAutomation(mission.id, mission.sessionID, schedule)
+        automationUpdates.set(schedule.id, created?.id)
+        changed = true
+      } else if (want && !schedule.automationID && mission.sessionID) {
+        const created = await this.createAutomation(mission.id, mission.sessionID, schedule)
+        if (created) {
+          automationUpdates.set(schedule.id, created.id)
+          changed = true
+        }
+      } else if (!want && schedule.automationID) {
+        await this.deleteAutomation(schedule.automationID)
+        automationUpdates.set(schedule.id, undefined)
+        changed = true
+      }
+    }
+
+    if (!changed) return mission
+    return this.store.update(mission.id, undefined, cur => ({
+      ...cur,
+      schedules: cur.schedules.map(s => {
+        if (!automationUpdates.has(s.id)) return s
+        const nextAutID = automationUpdates.get(s.id)
+        if (nextAutID) return { ...s, automationID: nextAutID }
+        const { automationID: _removed, ...rest } = s
+        return rest
+      }),
+    }))
   }
 
   promptSession(sessionID: string, text: string): Promise<void> {

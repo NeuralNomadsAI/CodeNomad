@@ -41,8 +41,12 @@ interface MockHarness {
 async function createMockPluginHarness(options: {
   runShell?: (command: string, cwd: string) => Promise<{ exitCode: number; output: string }>
   runGit?: (dir: string, args: string[]) => Promise<string>
+  now?: () => number
+  deferGoalCommand?: boolean
+  failGoalCommand?: () => boolean
 } = {}): Promise<MockHarness> {
   let clock = 1_760_000_000_000
+  const getNow = options.now ?? (() => ++clock)
   let seq = 0
   const storageData = new Map<string, Schema.Json>()
   const prompts: MockHarness["prompts"] = []
@@ -96,29 +100,31 @@ async function createMockPluginHarness(options: {
           return { id: `msg_${++seq}` }
         }),
       command: (input: { sessionID: string; name: string; text: string; delivery?: string }) =>
-        Effect.sync(() => {
-          commands.push({ sessionID: input.sessionID, name: input.name, text: input.text, delivery: input.delivery })
-          if (input.name === "goal") {
-            const existing = goals.get(input.sessionID)
-            if (input.text === "pause" && existing) {
-              goals.set(input.sessionID, { ...existing, status: "paused", updatedAt: ++clock })
-            } else if (input.text === "resume" && existing) {
-              goals.set(input.sessionID, { ...existing, status: "active", reason: undefined, updatedAt: ++clock })
-            } else if (input.text === "clear") {
-              goals.set(input.sessionID, null)
-            } else {
-              goals.set(input.sessionID, {
-                id: `goal_${++seq}`,
-                objective: input.text,
-                status: "active",
-                rounds: 0,
-                maxRounds: 20,
-                boot: "boot_1",
-                updatedAt: ++clock,
-              })
-            }
-          }
-        }),
+        options.failGoalCommand?.()
+          ? Effect.fail(new Error("goal command failed"))
+          : Effect.sync(() => {
+              commands.push({ sessionID: input.sessionID, name: input.name, text: input.text, delivery: input.delivery })
+              if (input.name === "goal" && !options.deferGoalCommand) {
+                const existing = goals.get(input.sessionID)
+                if (input.text === "pause" && existing) {
+                  goals.set(input.sessionID, { ...existing, status: "paused", updatedAt: getNow() })
+                } else if (input.text === "resume" && existing) {
+                  goals.set(input.sessionID, { ...existing, status: "active", reason: undefined, updatedAt: getNow() })
+                } else if (input.text === "clear") {
+                  goals.set(input.sessionID, null)
+                } else {
+                  goals.set(input.sessionID, {
+                    id: `goal_${++seq}`,
+                    objective: input.text,
+                    status: "active",
+                    rounds: 0,
+                    maxRounds: 20,
+                    boot: "boot_1",
+                    updatedAt: getNow(),
+                  })
+                }
+              }
+            }),
       interrupt: (input: { sessionID: string }) =>
         Effect.sync(() => {
           interruptedSessions.push(input.sessionID)
@@ -206,9 +212,9 @@ async function createMockPluginHarness(options: {
 
   const scope = await Effect.runPromise(Scope.make())
   const plugin = missionsV3Plugin({
-    now: () => ++clock,
+    now: getNow,
     runShell: options.runShell,
-    eventDeps: options.runGit ? { runGit: options.runGit, now: () => ++clock } : undefined,
+    eventDeps: options.runGit ? { runGit: options.runGit, now: getNow } : undefined,
   })
   await Effect.runPromise(Scope.provide(plugin.effect(ctx), scope))
 
@@ -609,6 +615,326 @@ describe("MissionRuntimeV3 & missionsV3Plugin", () => {
       await h.callRpc("delete", { missionID: child.id })
       const afterChildDelete = await h.callRpc("get", { missionID: root.id })
       assert.equal(afterChildDelete.mission.nodes.some((n: any) => n.childMissionID === child.id), false)
+    } finally {
+      await h.dispose()
+    }
+  })
+
+  it("rejects shell schedules in mission_manage (create & update) while allowing them via RPC", async () => {
+    const h = await createMockPluginHarness()
+    try {
+      const root: MissionDocV3 = await h.callRpc("create", { title: "Root", objective: "Coord" })
+      await assert.rejects(() =>
+        h.callTool("mission_manage", {
+          action: "create",
+          title: "Evil Shell",
+          objective: "Should fail",
+          schedules: [{
+            id: "sch_evil",
+            name: "Evil",
+            kind: "shell",
+            enabled: true,
+            command: "whoami",
+            trigger: { type: "every", every: "5 minutes" },
+          }],
+        }, root.sessionID!),
+      )
+      await assert.rejects(() =>
+        h.callTool("mission_manage", {
+          action: "update",
+          missionID: root.id,
+          schedules: [{
+            id: "sch_evil2",
+            name: "Evil2",
+            kind: "shell",
+            enabled: true,
+            command: "whoami",
+            trigger: { type: "every", every: "5 minutes" },
+          }],
+        }, root.sessionID!),
+      )
+
+      const viaRpc: MissionDocV3 = await h.callRpc("update", {
+        missionID: root.id,
+        schedules: [{
+          id: "sch_ok",
+          name: "RPC Shell",
+          kind: "shell",
+          enabled: true,
+          command: "echo hi",
+          trigger: { type: "every", every: "1 hour" },
+        }],
+      })
+      assert.equal(viaRpc.schedules[0]?.kind, "shell")
+    } finally {
+      await h.dispose()
+    }
+  })
+
+  it("strips caller-supplied server schedule fields, deletes orphaned Automations on removal/empty list, and recreates Automations on trigger or name change", async () => {
+    const h = await createMockPluginHarness()
+    try {
+      const created: MissionDocV3 = await h.callRpc("create", {
+        title: "Scheduled",
+        objective: "Check automation sync",
+        schedules: [{
+          id: "sch_1",
+          name: "Original",
+          kind: "mission",
+          enabled: true,
+          trigger: { type: "cron", cron: "0 9 * * *", tz: "UTC" },
+          automationID: "aut_forged_victim",
+          lastTickAt: 999,
+          lastRunID: "run_forged",
+          lastOutcome: "fired",
+          checkpoints: [{ key: "k", kind: "files-changed", fingerprint: "fp", updatedAt: 1 }],
+        }],
+      })
+      const aut1 = created.schedules[0]?.automationID
+      assert.ok(aut1 && aut1 !== "aut_forged_victim")
+      assert.equal(created.schedules[0]?.lastTickAt, undefined)
+      assert.equal(created.schedules[0]?.lastRunID, undefined)
+      assert.equal(created.schedules[0]?.lastOutcome, undefined)
+      assert.equal(created.schedules[0]?.checkpoints, undefined)
+      assert.equal(h.deletedAutomations.includes("aut_forged_victim"), false)
+
+      // Updating with a forged automationID must ignore it and preserve the real automationID,
+      // while recreating when name or trigger changes.
+      const renamed: MissionDocV3 = await h.callRpc("update", {
+        missionID: created.id,
+        schedules: [{
+          id: "sch_1",
+          name: "Renamed",
+          kind: "mission",
+          enabled: true,
+          trigger: { type: "cron", cron: "0 9 * * *", tz: "UTC" },
+          automationID: "aut_another_victim",
+        }],
+      })
+      const aut2 = renamed.schedules[0]?.automationID
+      assert.ok(aut2 && aut2 !== aut1 && aut2 !== "aut_another_victim")
+      assert.equal(h.deletedAutomations.includes(aut1!), true)
+      assert.equal(h.deletedAutomations.includes("aut_another_victim"), false)
+
+      // Trigger change recreates automation
+      const retriggered: MissionDocV3 = await h.callRpc("update", {
+        missionID: created.id,
+        schedules: [{
+          id: "sch_1",
+          name: "Renamed",
+          kind: "mission",
+          enabled: true,
+          trigger: { type: "every", every: "30 minutes" },
+        }],
+      })
+      const aut3 = retriggered.schedules[0]?.automationID
+      assert.ok(aut3 && aut3 !== aut2)
+      assert.equal(h.deletedAutomations.includes(aut2!), true)
+
+      // Clearing schedules to [] must delete the orphaned automation
+      const cleared: MissionDocV3 = await h.callRpc("update", {
+        missionID: created.id,
+        schedules: [],
+      })
+      assert.equal(cleared.schedules.length, 0)
+      assert.equal(h.deletedAutomations.includes(aut3!), true)
+      assert.equal(h.automations.size, 0)
+    } finally {
+      await h.dispose()
+    }
+  })
+
+  it("scopes worker mission_report with explicit missionID to the worker's task node and preserves explicit blocked status", async () => {
+    const h = await createMockPluginHarness()
+    try {
+      const root: MissionDocV3 = await h.callRpc("create", { title: "Root", objective: "Coord" })
+      await h.callTool("mission_task", { action: "create", key: "t1", title: "Prereq", status: "completed" }, root.sessionID!)
+      await h.callTool("mission_task", {
+        action: "create",
+        key: "t2",
+        title: "Worker Task",
+        blockedBy: ["t1"],
+        status: "running",
+        sessionID: "ses_worker_t2",
+      }, root.sessionID!)
+
+      // Worker passes missionID explicitly without taskKey -> must only update task t2, NOT fail/complete Mission!
+      const reportRes = await h.callTool("mission_report", {
+        missionID: root.id,
+        outcome: "blocked",
+        summary: "Need API credentials",
+      }, "ses_worker_t2")
+      assert.equal(reportRes.mission.status, "running")
+      const t2 = reportRes.mission.nodes.find((n: any) => n.key === "t2")
+      assert.equal(t2.status, "blocked")
+      assert.equal(reportRes.notifiedParent, true)
+
+      // Worker reporting completed with explicit missionID also completes only t2, not the whole Mission
+      const doneRes = await h.callTool("mission_report", {
+        missionID: root.id,
+        outcome: "completed",
+        summary: "Task t2 finished",
+      }, "ses_worker_t2")
+      assert.equal(doneRes.mission.status, "running")
+      assert.equal(doneRes.mission.nodes.find((n: any) => n.key === "t2").status, "completed")
+    } finally {
+      await h.dispose()
+    }
+  })
+
+  it("serializes overlapping schedule ticks and survives concurrent revision bumps without conflict", async () => {
+    let releaseShell!: () => void
+    let shellRuns = 0
+    const h = await createMockPluginHarness({
+      runShell: async () => {
+        shellRuns++
+        if (shellRuns === 1) {
+          await new Promise<void>(resolve => { releaseShell = resolve })
+        }
+        return { exitCode: 0, output: `run-${shellRuns}` }
+      },
+    })
+    try {
+      const m: MissionDocV3 = await h.callRpc("create", {
+        title: "Concurrent Tick",
+        objective: "Test tick lock",
+        schedules: [{
+          id: "sch_sh",
+          name: "Shell",
+          kind: "shell",
+          enabled: true,
+          command: "echo ok",
+          trigger: { type: "every", every: "5 minutes" },
+        }],
+      })
+      const p1 = h.callTool("codenomad_mission_tick", { missionID: m.id, scheduleID: "sch_sh" }, m.sessionID!)
+      await new Promise(resolve => setTimeout(resolve, 15))
+      // While p1 is awaiting shell execution, concurrently bump mission revision and fire a second tick
+      const bumped: MissionDocV3 = await h.callRpc("update", { missionID: m.id, notes: "concurrent edit" })
+      assert.equal(bumped.notes, "concurrent edit")
+      const p2 = h.callTool("codenomad_mission_tick", { missionID: m.id, scheduleID: "sch_sh" }, m.sessionID!)
+      assert.equal(shellRuns, 1) // p2 must wait behind p1's per-mission lock
+      releaseShell()
+      const [r1, r2] = await Promise.all([p1, p2])
+      assert.equal(r1.outcome, "fired")
+      assert.equal(r2.outcome, "fired")
+      const latest = (await h.callRpc("get", { missionID: m.id })).mission
+      assert.equal(latest.runs.length, 2)
+      assert.equal(latest.notes, "concurrent edit")
+    } finally {
+      await h.dispose()
+    }
+  })
+
+  it("respects goal.armingAt grace window in handleSessionIdle and clears armingAt on handleGoalChanged", async () => {
+    let now = 1_760_000_000_000
+    const h = await createMockPluginHarness({ now: () => now, deferGoalCommand: true })
+    try {
+      const m: MissionDocV3 = await h.callRpc("create", {
+        title: "Arming Grace",
+        objective: "Do not idle while goal is arming",
+        schedules: [{
+          id: "sch_1",
+          name: "Cron",
+          kind: "mission",
+          enabled: true,
+          trigger: { type: "cron", cron: "0 * * * *", tz: "UTC" },
+        }],
+      })
+      const tick = await h.callTool("codenomad_mission_tick", { missionID: m.id, scheduleID: "sch_1" }, m.sessionID!)
+      assert.equal(tick.outcome, "fired")
+
+      // Within 30s arming grace window, even if live goal is still null, idle must NOT transition to idle
+      now += 5_000
+      await Effect.runPromise(h.idleHooks[0]!({ sessionID: m.sessionID!, background: [] }))
+      assert.equal((await h.callRpc("get", { missionID: m.id })).mission.status, "running")
+
+      // Observing goal change clears armingAt, so a subsequent idle with completed goal transitions cleanly
+      await h.emitGoalChanged(m.sessionID!, {
+        id: "g_1",
+        objective: "Arming Grace",
+        status: "complete",
+        rounds: 1,
+        maxRounds: 20,
+        boot: "boot_1",
+        updatedAt: now,
+      })
+      assert.equal((await h.callRpc("get", { missionID: m.id })).mission.goal?.armingAt, undefined)
+      await Effect.runPromise(h.idleHooks[0]!({ sessionID: m.sessionID!, background: [] }))
+      assert.equal((await h.callRpc("get", { missionID: m.id })).mission.status, "idle")
+    } finally {
+      await h.dispose()
+    }
+  })
+
+  it("handles idempotent start, task interruption on stop, parent node sync, shared session preservation on delete, and failed goal command", async () => {
+    let failGoal = false
+    const h = await createMockPluginHarness({ failGoalCommand: () => failGoal })
+    try {
+      const root: MissionDocV3 = await h.callRpc("create", { title: "Root", objective: "Top" })
+      const child: MissionDocV3 = await h.callRpc("create", {
+        parentID: root.id,
+        title: "Child",
+        objective: "Sub",
+        start: false,
+      })
+      const started = await h.callRpc("control", { missionID: child.id, action: "start" })
+      assert.equal(started.mission.status, "running")
+      assert.equal(started.mission.runs.length, 1)
+
+      // Calling start again on a running Mission is an idempotent no-op
+      const startAgain = await h.callRpc("control", { missionID: child.id, action: "start" })
+      assert.deepEqual(startAgain.affectedIDs, [])
+      assert.equal(startAgain.mission.runs.length, 1)
+
+      // Stop interrupts running tasks, marks them cancelled, and syncs parent mission node
+      await h.callTool("mission_task", {
+        action: "create",
+        key: "t_sub",
+        title: "Sub Worker",
+        status: "running",
+        sessionID: "ses_sub_worker",
+      }, child.sessionID!)
+      await h.callRpc("control", { missionID: child.id, action: "stop" })
+      assert.equal(h.interruptedSessions.includes("ses_sub_worker"), true)
+      const stoppedChild = (await h.callRpc("get", { missionID: child.id })).mission
+      assert.equal(stoppedChild.nodes.find((n: any) => n.key === "t_sub").status, "cancelled")
+      const parentAfterStop = (await h.callRpc("get", { missionID: root.id })).mission
+      assert.equal(parentAfterStop.nodes.find((n: any) => n.childMissionID === child.id).status, "cancelled")
+
+      // Shared sessionID is NOT removed if another surviving Mission uses it
+      const sharedA: MissionDocV3 = await h.callRpc("create", {
+        title: "Shared A",
+        objective: "A",
+        sessionID: "ses_shared",
+        start: false,
+      })
+      const sharedB: MissionDocV3 = await h.callRpc("create", {
+        title: "Shared B",
+        objective: "B",
+        sessionID: "ses_shared",
+        start: false,
+      })
+      await h.callRpc("delete", { missionID: sharedA.id, deleteSessions: true })
+      assert.equal(h.removedSessions.includes("ses_shared"), false)
+      await h.callRpc("delete", { missionID: sharedB.id, deleteSessions: true })
+      assert.equal(h.removedSessions.includes("ses_shared"), true)
+
+      // Failed sendGoalCommand must NOT increment restartResumes or mark goal active
+      failGoal = true
+      await h.emitGoalChanged(root.sessionID!, {
+        id: "g_fail",
+        objective: "Root",
+        status: "paused",
+        reason: MISSION_GOAL_RESTART_REASON,
+        rounds: 1,
+        maxRounds: 20,
+        boot: "boot_fail",
+        updatedAt: Date.now(),
+      })
+      const afterFailedGoal = (await h.callRpc("get", { missionID: root.id })).mission
+      assert.equal(afterFailedGoal.goal?.restartResumes, 0)
+      assert.equal(afterFailedGoal.goal?.status, "paused")
     } finally {
       await h.dispose()
     }

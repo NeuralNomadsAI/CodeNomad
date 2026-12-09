@@ -4,9 +4,10 @@ import type { Goal } from "@opencode/schema/goal"
 import { Session } from "@opencode/schema/session"
 import type { EventEvaluatorDeps } from "./events"
 import {
-  MISSION_GOAL_RESTART_REASON, MISSION_MAX_RESTART_RESUMES, MISSION_SESSION_PERMISSIONS,
-  MissionNativeBridge, buildOpeningPrompt, defaultRunShell, formatUpwardNotice,
-  mapReportToNodeStatus, renderMissionContext,
+  MISSION_GOAL_ARMING_GRACE_MS, MISSION_GOAL_RESTART_REASON, MISSION_MAX_RESTART_RESUMES,
+  MISSION_SESSION_PERMISSIONS, MissionNativeBridge, buildOpeningPrompt, defaultRunShell,
+  formatUpwardNotice, mapMissionStatusToNodeStatus, mapReportToNodeStatus, renderMissionContext,
+  stripScheduleServerFields, type MissionScheduleInput,
 } from "./runtime-helpers"
 import { runScheduleTick, type ScheduleTickResult } from "./runtime-schedule"
 import {
@@ -36,7 +37,7 @@ export interface CreateMissionInput {
   readonly objective: string
   readonly notes?: string
   readonly template?: MissionTemplateId
-  readonly schedules?: readonly Omit<MissionScheduleV3, "automationID">[]
+  readonly schedules?: readonly (MissionScheduleV3 | MissionScheduleInput)[]
   readonly sessionID?: string
   readonly start?: boolean
   readonly autoReport?: boolean
@@ -49,7 +50,7 @@ export interface UpdateMissionInput {
   readonly objective?: string
   readonly notes?: string
   readonly template?: MissionTemplateId
-  readonly schedules?: readonly MissionScheduleV3[]
+  readonly schedules?: readonly (MissionScheduleV3 | MissionScheduleInput)[]
 }
 
 export interface TaskManageInput {
@@ -101,6 +102,40 @@ export class MissionRuntimeV3 {
     this.options.onChanged?.({ missionID: doc.id, rootID: doc.rootID, revision: doc.revision })
   }
 
+  private async createMissionSession(
+    id: string,
+    rootID: string,
+    parentID: string | null,
+    title: string,
+    parentSessionID?: string,
+  ): Promise<string> {
+    const createdSession = await this.native.run(
+      this.ctx.session.create({
+        title,
+        ...(parentSessionID ? { parentID: Session.ID.make(parentSessionID) } : {}),
+        location: { directory: this.ctx.location.directory },
+        metadata: { "codenomad.mission": { version: MISSION_V3_VERSION, missionID: id, rootID, parentID } },
+        permissions: MISSION_SESSION_PERMISSIONS,
+      }),
+    )
+    return createdSession.id
+  }
+
+  private async syncParentNode(child: MissionDocV3, ts: number): Promise<void> {
+    if (!child.parentID) return
+    const parent = await this.store.get(child.parentID)
+    if (!parent || !parent.nodes.some(n => n.kind === "mission" && n.childMissionID === child.id)) return
+    const nodeStatus = mapMissionStatusToNodeStatus(child.status)
+    this.emit(await this.store.update(parent.id, undefined, cur => ({
+      ...cur,
+      nodes: cur.nodes.map(n =>
+        n.kind === "mission" && n.childMissionID === child.id
+          ? { ...n, status: nodeStatus, ...(child.sessionID ? { sessionID: child.sessionID } : {}), updatedAt: ts }
+          : n,
+      ),
+    })))
+  }
+
   async createMission(input: CreateMissionInput): Promise<MissionDocV3> {
     const ts = this.now()
     const parentID = input.parentID ?? null
@@ -111,24 +146,15 @@ export class MissionRuntimeV3 {
     const rootID = parent ? parent.rootID : id
     const title = trimText(input.title, MISSION_TITLE_MAX)
     const objective = trimText(input.objective, MISSION_OBJECTIVE_MAX)
-    const schedules: MissionScheduleV3[] = (input.schedules ?? []).map(item => ({ ...item, id: item.id || makeId("sch") }))
+    const schedules: MissionScheduleV3[] = (input.schedules ?? []).map(item => {
+      const clean = stripScheduleServerFields(item)
+      return { ...clean, id: clean.id || makeId("sch") }
+    })
     const hasSchedules = schedules.some(s => s.enabled)
     const shouldStart = input.start ?? !hasSchedules
     const initialStatus: MissionStatus = shouldStart ? "running" : hasSchedules ? "idle" : "draft"
 
-    let sessionID = input.sessionID
-    if (!sessionID) {
-      const createdSession = await this.native.run(
-        this.ctx.session.create({
-          title,
-          ...(parent?.sessionID ? { parentID: Session.ID.make(parent.sessionID) } : {}),
-          location: { directory: this.ctx.location.directory },
-          metadata: { "codenomad.mission": { version: MISSION_V3_VERSION, missionID: id, rootID, parentID } },
-          permissions: MISSION_SESSION_PERMISSIONS,
-        }),
-      )
-      sessionID = createdSession.id
-    }
+    const sessionID = input.sessionID ?? await this.createMissionSession(id, rootID, parentID, title, parent?.sessionID)
 
     const runs: MissionRunV3[] = shouldStart
       ? [{ id: makeId("run"), trigger: parent ? "parent" : "manual", status: "running", startedAt: ts }]
@@ -163,15 +189,39 @@ export class MissionRuntimeV3 {
   }
 
   async updateMission(input: UpdateMissionInput): Promise<MissionDocV3> {
-    let doc = await this.store.update(input.missionID, input.expectedRevision, cur => ({
-      ...cur,
-      ...(input.title !== undefined ? { title: trimText(input.title, MISSION_TITLE_MAX) } : {}),
-      ...(input.objective !== undefined ? { objective: trimText(input.objective, MISSION_OBJECTIVE_MAX) } : {}),
-      ...(input.notes !== undefined ? { notes: input.notes } : {}),
-      ...(input.template !== undefined ? { template: input.template } : {}),
-      ...(input.schedules !== undefined ? { schedules: input.schedules } : {}),
-    }))
-    doc = await this.native.syncAutomations(doc)
+    let previousSchedules: readonly MissionScheduleV3[] = []
+    let doc = await this.store.update(input.missionID, input.expectedRevision, cur => {
+      previousSchedules = cur.schedules
+      let nextSchedules = cur.schedules
+      if (input.schedules !== undefined) {
+        const prevById = new Map(cur.schedules.map(s => [s.id, s]))
+        nextSchedules = input.schedules.map(raw => {
+          const clean = stripScheduleServerFields(raw)
+          const id = clean.id || makeId("sch")
+          const prev = prevById.get(id)
+          if (!prev) return { ...clean, id }
+          const conditionsChanged = JSON.stringify(prev.conditions ?? []) !== JSON.stringify(clean.conditions ?? [])
+          return {
+            ...clean,
+            id,
+            ...(prev.automationID ? { automationID: prev.automationID } : {}),
+            ...(!conditionsChanged && prev.checkpoints ? { checkpoints: prev.checkpoints } : {}),
+            ...(prev.lastTickAt !== undefined ? { lastTickAt: prev.lastTickAt } : {}),
+            ...(prev.lastRunID !== undefined ? { lastRunID: prev.lastRunID } : {}),
+            ...(prev.lastOutcome !== undefined ? { lastOutcome: prev.lastOutcome } : {}),
+          }
+        })
+      }
+      return {
+        ...cur,
+        ...(input.title !== undefined ? { title: trimText(input.title, MISSION_TITLE_MAX) } : {}),
+        ...(input.objective !== undefined ? { objective: trimText(input.objective, MISSION_OBJECTIVE_MAX) } : {}),
+        ...(input.notes !== undefined ? { notes: input.notes } : {}),
+        ...(input.template !== undefined ? { template: input.template } : {}),
+        ...(input.schedules !== undefined ? { schedules: nextSchedules } : {}),
+      }
+    })
+    doc = await this.native.syncAutomations(doc, previousSchedules)
     this.emit(doc)
     return doc
   }
@@ -198,7 +248,7 @@ export class MissionRuntimeV3 {
         const blockedBy = [...(input.blockedBy ?? [])]
         const nextNode: MissionNodeV3 = {
           id: makeId("nod"), key: input.key, kind: "task", title: trimText(input.title ?? input.key, MISSION_TITLE_MAX),
-          brief: input.brief ?? "", role: input.role ?? "worker", status: input.status ?? (blockedBy.length > 0 ? "blocked" : "ready"),
+          brief: input.brief ?? "", role: input.role ?? "worker", status: input.status ?? (blockedBy.length > 0 ? "pending" : "ready"),
           blockedBy, ...(input.sessionID ? { sessionID: input.sessionID } : {}),
           ...(input.summary ? { summary: trimText(input.summary, MISSION_SUMMARY_MAX) } : {}), createdAt: ts, updatedAt: ts,
         }
@@ -226,13 +276,28 @@ export class MissionRuntimeV3 {
 
   async report(input: ReportMissionInput): Promise<{ mission: MissionDocV3; report: MissionReportV3; notifiedParent: boolean }> {
     const ts = this.now()
-    const owner = input.missionID
-      ? { mission: await this.store.get(input.missionID), node: undefined as MissionNodeV3 | undefined }
-      : await this.store.findOwnerBySessionID(input.callerSessionID)
+    let owner: { mission: MissionDocV3; node?: MissionNodeV3 } | undefined
+    if (input.missionID) {
+      const mission = await this.store.get(input.missionID)
+      if (mission) {
+        const matchedNode = mission.sessionID === input.callerSessionID
+          ? undefined
+          : mission.nodes.find(n => n.kind === "task" && n.sessionID === input.callerSessionID)
+        owner = { mission, ...(matchedNode ? { node: matchedNode } : {}) }
+      }
+    } else {
+      owner = await this.store.findOwnerBySessionID(input.callerSessionID)
+    }
     if (!owner?.mission) throw new MissionStoreError("not-found", "No Mission associated with caller session")
 
     const targetMission = owner.mission
     const taskKey = input.taskKey ?? (owner.node?.kind === "task" ? owner.node.key : undefined)
+    if (!taskKey && targetMission.sessionID && input.callerSessionID !== targetMission.sessionID) {
+      const callerOwner = await this.store.findOwnerBySessionID(input.callerSessionID)
+      if (callerOwner?.node?.kind === "task") {
+        throw new MissionStoreError("invalid", "Task worker sessions cannot submit Mission-level reports")
+      }
+    }
     const reportEntry: MissionReportV3 = {
       id: makeId("rpt"), ...(taskKey ? { nodeKey: taskKey } : {}), sessionID: input.callerSessionID,
       outcome: input.outcome, summary: trimText(input.summary, MISSION_SUMMARY_MAX),
@@ -311,12 +376,21 @@ export class MissionRuntimeV3 {
 
     if (action === "delete") {
       const bottomUp = [...treeTopDown].reverse(), deleteSessions = options.deleteSessions ?? true
+      const deletingIDs = new Set(bottomUp.map(d => d.id))
+      const survivingSessions = new Set(
+        (await this.store.list())
+          .filter(d => !deletingIDs.has(d.id))
+          .flatMap(d => [d.sessionID, ...d.nodes.map(n => n.sessionID)])
+          .filter((sid): sid is string => Boolean(sid)),
+      )
+      const cleanedSessions = new Set<string>()
       for (const node of bottomUp) {
         for (const sch of node.schedules) {
           if (sch.automationID) await this.native.runSafe(this.ctx.experimental.automation.delete({ automationID: Automation.ID.make(sch.automationID) }), undefined)
         }
-        await this.native.clearGoal(node)
-        if (node.sessionID) {
+        if (node.sessionID && !survivingSessions.has(node.sessionID) && !cleanedSessions.has(node.sessionID)) {
+          cleanedSessions.add(node.sessionID)
+          await this.native.clearGoal(node)
           await this.native.interruptSession(node.sessionID)
           if (deleteSessions) await this.native.removeSession(node.sessionID)
         }
@@ -326,7 +400,7 @@ export class MissionRuntimeV3 {
       if (target.parentID) {
         const parent = await this.store.get(target.parentID)
         if (parent) {
-          this.emit(await this.store.update(parent.id, parent.revision, cur => ({
+          this.emit(await this.store.update(parent.id, undefined, cur => ({
             ...cur, nodes: cur.nodes.filter(n => !(n.kind === "mission" && n.childMissionID === target.id)),
           })))
         }
@@ -337,14 +411,25 @@ export class MissionRuntimeV3 {
     if (action === "pause" || action === "stop") {
       for (const node of treeTopDown) {
         if (isTerminalMissionStatus(node.status) || (action === "pause" && node.status === "paused")) continue
-        let updated = await this.store.update(node.id, node.revision, cur => ({
-          ...cur, status: action === "pause" ? "paused" : "stopped",
-          ...(action === "stop" ? { runs: cur.runs.map(r => (r.status === "running" ? { ...r, status: "stopped" as const, endedAt: ts } : r)) } : {}),
+        const runningTaskSessions = node.nodes
+          .filter(n => n.kind === "task" && n.status === "running" && n.sessionID)
+          .map(n => n.sessionID!)
+        let updated = await this.store.update(node.id, undefined, cur => ({
+          ...cur,
+          status: action === "pause" ? "paused" : "stopped",
+          ...(action === "stop"
+            ? {
+                runs: cur.runs.map(r => (r.status === "running" ? { ...r, status: "stopped" as const, endedAt: ts } : r)),
+                nodes: cur.nodes.map(n => (n.kind === "task" && n.status === "running" ? { ...n, status: "cancelled" as const, updatedAt: ts } : n)),
+              }
+            : {}),
         }))
         updated = await this.native.syncAutomations(updated)
         if (action === "pause") await this.native.pauseGoal(updated)
         else await this.native.clearGoal(updated)
+        for (const sid of runningTaskSessions) await this.native.interruptSession(sid)
         if (updated.sessionID) await this.native.interruptSession(updated.sessionID)
+        await this.syncParentNode(updated, ts)
         this.emit(updated)
       }
       return { affectedIDs: treeTopDown.map(d => d.id), mission: await this.store.get(missionID) }
@@ -354,20 +439,34 @@ export class MissionRuntimeV3 {
       for (const node of treeTopDown) {
         if (node.status !== "paused") continue
         const nextStatus: MissionStatus = !node.runs.some(r => r.status === "running") && node.schedules.some(s => s.enabled) ? "idle" : "running"
-        let updated = await this.store.update(node.id, node.revision, cur => ({ ...cur, status: nextStatus }))
+        let updated = await this.store.update(node.id, undefined, cur => ({ ...cur, status: nextStatus }))
         updated = await this.native.syncAutomations(updated)
         if (nextStatus === "running") updated = await this.native.armGoal(updated)
+        await this.syncParentNode(updated, ts)
         this.emit(updated)
       }
       return { affectedIDs: treeTopDown.map(d => d.id), mission: await this.store.get(missionID) }
     }
 
+    if (target.status === "running") {
+      return { affectedIDs: [], mission: target }
+    }
+    let sessionID = target.sessionID
+    if (!sessionID) {
+      const parent = target.parentID ? await this.store.get(target.parentID) : undefined
+      sessionID = await this.createMissionSession(target.id, target.rootID, target.parentID, target.title, parent?.sessionID)
+    }
     let started = await this.store.update(target.id, target.revision, cur => ({
-      ...cur, status: "running", runs: [...cur.runs, { id: makeId("run"), trigger: "manual", status: "running", startedAt: ts }],
+      ...cur,
+      status: "running",
+      sessionID,
+      ...(cur.goal ? { goal: { ...cur.goal, restartResumes: 0, updatedAt: ts } } : {}),
+      runs: [...cur.runs, { id: makeId("run"), trigger: "manual", status: "running", startedAt: ts }],
     }))
     started = await this.native.syncAutomations(started)
     started = await this.native.armGoal(started)
     if (started.sessionID) await this.native.promptSession(started.sessionID, buildOpeningPrompt(started))
+    await this.syncParentNode(started, ts)
     this.emit(started)
     return { affectedIDs: [started.id], mission: started }
   }
@@ -381,17 +480,19 @@ export class MissionRuntimeV3 {
       && (mission.goal?.restartResumes ?? 0) < MISSION_MAX_RESTART_RESUMES && mission.goal?.lastResumedBoot !== goal.boot
 
     if (shouldResumeRestart && goal) {
-      await this.native.sendGoalCommand(sessionID, "resume")
-      this.emit(await this.store.update(mission.id, mission.revision, cur => ({
-        ...cur,
-        goal: {
-          goalID: goal.id, status: "active", restartResumes: (cur.goal?.restartResumes ?? 0) + 1,
-          lastResumedBoot: goal.boot, updatedAt: ts,
-        },
-      })))
-      return
+      const sent = await this.native.sendGoalCommand(sessionID, "resume")
+      if (sent) {
+        this.emit(await this.store.update(mission.id, undefined, cur => ({
+          ...cur,
+          goal: {
+            goalID: goal.id, status: "active", restartResumes: (cur.goal?.restartResumes ?? 0) + 1,
+            lastResumedBoot: goal.boot, updatedAt: ts,
+          },
+        })))
+        return
+      }
     }
-    this.emit(await this.store.update(mission.id, mission.revision, cur => ({
+    this.emit(await this.store.update(mission.id, undefined, cur => ({
       ...cur,
       goal: {
         ...(goal?.id ? { goalID: goal.id } : {}), ...(goal?.status ? { status: goal.status } : {}),
@@ -440,9 +541,11 @@ export class MissionRuntimeV3 {
       return
     }
     if (!owner.node && owner.mission.status === "running" && owner.mission.schedules.some(s => s.enabled)) {
+      const armingAt = owner.mission.goal?.armingAt
+      if (armingAt !== undefined && ts - armingAt < MISSION_GOAL_ARMING_GRACE_MS) return
       const live = await this.native.readGoal(sessionID)
       if (live === null || (live !== "unavailable" && live.status === "complete")) {
-        const updated = await this.store.update(owner.mission.id, owner.mission.revision, cur => ({
+        const updated = await this.store.update(owner.mission.id, undefined, cur => ({
           ...cur, status: "idle",
           runs: cur.runs.map((r, idx) => (idx === cur.runs.length - 1 && r.status === "running" ? { ...r, status: "completed", endedAt: ts } : r)),
         }))

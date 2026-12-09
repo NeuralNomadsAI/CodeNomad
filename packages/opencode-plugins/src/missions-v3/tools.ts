@@ -3,16 +3,27 @@ import { Effect, Schema } from "effect"
 import type { MissionRuntimeV3 } from "./runtime"
 import {
   MissionControlActionSchema,
+  MissionEventConditionV3Schema,
   MissionNodeStatusSchema,
   MissionReportOutcomeSchema,
-  MissionScheduleV3Schema,
   MissionTemplateIdSchema,
+  MissionTriggerV3Schema,
 } from "./schema"
 
 export const MISSION_TOOL_NAMESPACE = "mission"
 export const CODENOMAD_TOOL_NAMESPACE = "codenomad"
 export const MISSION_TICK_TOOL_NAME = "mission_tick"
 export const MISSION_TICK_PERMISSION = "codenomad_mission_tick"
+
+const ManageScheduleInputSchema = Schema.Struct({
+  id: Schema.String,
+  name: Schema.String,
+  kind: Schema.Literals(["mission", "prompt"]),
+  enabled: Schema.Boolean,
+  trigger: MissionTriggerV3Schema,
+  prompt: Schema.optionalKey(Schema.String),
+  conditions: Schema.optionalKey(Schema.Array(MissionEventConditionV3Schema)),
+})
 
 const ManageInputSchema = Schema.Struct({
   action: Schema.Literals(["create", "update", "control"]),
@@ -22,7 +33,7 @@ const ManageInputSchema = Schema.Struct({
   objective: Schema.optionalKey(Schema.String),
   notes: Schema.optionalKey(Schema.String),
   template: Schema.optionalKey(MissionTemplateIdSchema),
-  schedules: Schema.optionalKey(Schema.Array(MissionScheduleV3Schema)),
+  schedules: Schema.optionalKey(Schema.Array(ManageScheduleInputSchema)),
   start: Schema.optionalKey(Schema.Boolean),
   expectedRevision: Schema.optionalKey(Schema.Number),
   controlAction: Schema.optionalKey(MissionControlActionSchema),
@@ -86,6 +97,9 @@ export function registerMissionsV3Tools(ctx: Plugin.Context, runtime: MissionRun
       options: { namespace: MISSION_TOOL_NAMESPACE, codemode: false },
       execute: (input, toolCtx) =>
         wrapTool(async () => {
+          if (input.schedules?.some(s => (s as { kind?: string }).kind === "shell")) {
+            throw new Error("Shell schedules are not allowed via mission_manage")
+          }
           const callerMission = await runtime.store.findBySessionID(toolCtx.sessionID)
           if (input.action === "create") {
             if (!input.title || !input.objective) {

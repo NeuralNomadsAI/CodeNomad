@@ -1,11 +1,13 @@
 import type { Schema } from "effect"
 import {
-  MISSION_MAX_REPORTS, MISSION_MAX_RUNS, MISSION_V3_VERSION,
-  decodeMissionDocOption, missionDocKey, missionMigratedKey, projectTokenFor, stableToken, stripUndefined, trimText,
+  MISSION_MAX_NODES, MISSION_MAX_REPORTS, MISSION_MAX_RUNS, MISSION_MAX_SCHEDULES,
+  MISSION_OBJECTIVE_MAX, MISSION_TITLE_MAX, MISSION_V3_VERSION,
+  decodeMissionDocOption, missionDocKey, missionMigratedKey, projectTokenFor, stableToken, stripUndefined,
+  trimText, validateMissionDocInvariants,
   type MissionDocV3, type MissionEventConditionV3, type MissionGoalStateV3, type MissionNodeStatus, type MissionNodeV3,
   type MissionReportV3, type MissionRunV3, type MissionScheduleV3, type MissionStatus, type MissionTemplateId, type MissionTriggerV3,
 } from "./schema"
-import { hasParentCycle, recomputeNodeReadiness, type MissionStorageAdapter } from "./store"
+import { hasBlockedByCycle, hasParentCycle, recomputeNodeReadiness, type MissionStorageAdapter } from "./store"
 
 const LEGACY_DOCS_PREFIX = "codenomad-missions/documents-v1"
 const LEGACY_JOURNAL_PREFIX = "codenomad-missions/v2"
@@ -99,11 +101,32 @@ function extractSchedules(missionID: string, title: string, launch: unknown, ena
     const cond = parseLegacyCondition(launch.condition)
     if (cond) conditions.push(cond)
   }
-  return triggers.map((trigger, i) => ({
+  return triggers.slice(0, MISSION_MAX_SCHEDULES).map((trigger, i) => ({
     id: `sch_${stableToken(`${missionID}\0${i}\0${JSON.stringify(trigger)}`, 16)}`,
     name: triggers.length > 1 ? `${trimText(title, 60)} #${i + 1}` : trimText(title, 80),
     kind: "mission", enabled, trigger, ...(conditions.length > 0 ? { conditions } : {}),
   }))
+}
+
+function breakBlockedByCycles(nodes: readonly MissionNodeV3[]): MissionNodeV3[] {
+  if (!hasBlockedByCycle(nodes)) return [...nodes]
+  const byKey = new Map(nodes.map(n => [n.key, [...n.blockedBy]]))
+  const state = new Map<string, 0 | 1 | 2>()
+  const visit = (key: string) => {
+    state.set(key, 1)
+    const kept: string[] = []
+    for (const dep of byKey.get(key) ?? []) {
+      if (!byKey.has(dep)) { kept.push(dep); continue }
+      const depState = state.get(dep) ?? 0
+      if (depState === 1) continue
+      kept.push(dep)
+      if (depState === 0) visit(dep)
+    }
+    byKey.set(key, kept)
+    state.set(key, 2)
+  }
+  for (const node of nodes) if ((state.get(node.key) ?? 0) === 0) visit(node.key)
+  return nodes.map(node => ({ ...node, blockedBy: byKey.get(node.key) ?? [] }))
 }
 
 interface ReplayedJournal {
@@ -312,14 +335,19 @@ export async function migrateLegacyMissionsV2ToV3(
     const createdAt = minCreated === Number.MAX_SAFE_INTEGER ? timestamp : minCreated
     const updatedAt = Math.max(createdAt, journal?.updatedAt ?? 0, num(rawDoc?.firstPlayedAt) ?? 0)
     const goal = goalByMission.get(id)
+    const safeTitle = trimText(title, MISSION_TITLE_MAX) || trimText(id, MISSION_TITLE_MAX)
+    const safeObjective = trimText(objective, MISSION_OBJECTIVE_MAX) || safeTitle
+    const safeNodes = recomputeNodeReadiness(
+      breakBlockedByCycles(journal ? [...journal.nodes.values()].slice(0, MISSION_MAX_NODES) : []),
+    )
     const doc: MissionDocV3 = {
       version: MISSION_V3_VERSION, id, projectID, projectCanonical, parentID: null, rootID: id,
-      title, objective, ...(notes ? { notes } : {}), template: toTemplate(cfg?.template ?? journal?.template),
+      title: safeTitle, objective: safeObjective, ...(notes ? { notes } : {}), template: toTemplate(cfg?.template ?? journal?.template),
       status, ...(sessionID ? { sessionID } : {}), autoReport: false,
-      nodes: recomputeNodeReadiness(journal ? [...journal.nodes.values()] : []),
-      schedules, runs: runs.slice(-MISSION_MAX_RUNS), reports: (journal?.reports ?? []).slice(-MISSION_MAX_REPORTS),
+      nodes: safeNodes,
+      schedules: schedules.slice(0, MISSION_MAX_SCHEDULES), runs: runs.slice(-MISSION_MAX_RUNS), reports: (journal?.reports ?? []).slice(-MISSION_MAX_REPORTS),
       ...(goal ? { goal } : {}), ...(journal?.summary ? { summary: journal.summary } : {}),
-      revision: Math.max(1, num(rawDoc?.revision) ?? 1), createdAt, updatedAt,
+      revision: Math.max(1, Math.floor(num(rawDoc?.revision) ?? 1)), createdAt, updatedAt,
     }
     const score = (schedules.length > 0 ? 1_000_000 : 0) + runs.length * 1000 + doc.revision * 10 + (goal ? 50 : 0)
     candidates.push({ doc, preparedByMissionID: journal?.preparedByMissionID, score })
@@ -345,9 +373,13 @@ export async function migrateLegacyMissionsV2ToV3(
     const pId = item.preparedByMissionID
     if (!pId || !byId.has(pId) || hasParentCycle([...byId.values()], item.doc.id, pId)) continue
     const parent = byId.get(pId)!
-    const child: MissionDocV3 = { ...item.doc, parentID: pId, rootID: parent.rootID, autoReport: true }
+    const current = byId.get(item.doc.id)!
+    const child: MissionDocV3 = { ...current, parentID: pId, rootID: parent.rootID, autoReport: true }
     byId.set(child.id, child)
-    if (!parent.nodes.some(n => n.kind === "mission" && n.childMissionID === child.id)) {
+    if (
+      parent.nodes.length < MISSION_MAX_NODES &&
+      !parent.nodes.some(n => n.kind === "mission" && n.childMissionID === child.id)
+    ) {
       const nodeStatus: MissionNodeStatus = child.status === "completed" ? "completed"
         : child.status === "failed" ? "failed" : child.status === "running" ? "running" : "pending"
       byId.set(parent.id, {
@@ -376,11 +408,21 @@ export async function migrateLegacyMissionsV2ToV3(
 
   const writtenIDs: string[] = []
   for (const doc of byId.values()) {
-    const fixed: MissionDocV3 = stripUndefined({ ...doc, rootID: resolveRoot(doc.id) })
+    const fixed: MissionDocV3 = stripUndefined({
+      ...doc,
+      rootID: resolveRoot(doc.id),
+      nodes: doc.nodes.slice(0, MISSION_MAX_NODES),
+      schedules: doc.schedules.slice(0, MISSION_MAX_SCHEDULES),
+    })
     const key = missionDocKey(token, fixed.id)
     if ((await storage.get(key)) !== undefined) continue
     const validated = decodeMissionDocOption(fixed)
     if (validated._tag === "Some") {
+      try {
+        validateMissionDocInvariants(validated.value)
+      } catch {
+        continue
+      }
       await storage.set(key, validated.value as unknown as Schema.Json)
       writtenIDs.push(validated.value.id)
     }

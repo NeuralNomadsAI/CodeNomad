@@ -129,6 +129,8 @@ pub struct MissionScheduleV3 {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub conditions: Option<Vec<Value>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checkpoints: Option<Vec<Value>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_tick_at: Option<u64>,
     #[serde(rename = "lastRunID", default, skip_serializing_if = "Option::is_none")]
     pub last_run_id: Option<String>,
@@ -262,6 +264,8 @@ pub struct CreateMissionV3Request {
     pub session_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub start: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub auto_report: Option<bool>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -294,11 +298,13 @@ fn v3_url(backend: &Backend, workspace_id: &str, tail: &[&str]) -> Result<reqwes
     if !valid_id(workspace_id) {
         return Err("invalid workspace id".into());
     }
-    let mut url = reqwest::Url::parse(&backend.base)?.join("api/workspaces/")?;
+    let mut url = reqwest::Url::parse(&backend.base)?;
+    url.set_query(None);
+    url.set_fragment(None);
     url.path_segments_mut()
         .map_err(|_| "invalid Mission backend URL")?
         .pop_if_empty()
-        .extend([workspace_id, "missions", "v3"])
+        .extend(["api", "workspaces", workspace_id, "missions", "v3"])
         .extend(tail.iter().copied());
     Ok(url)
 }
@@ -402,9 +408,10 @@ pub async fn delete_mission_v3(
         return Err("invalid mission id".into());
     }
     let mut url = v3_url(backend, workspace_id, &[mission_id])?;
-    if delete_sessions {
-        url.query_pairs_mut().append_pair("deleteSessions", "true");
-    }
+    url.query_pairs_mut().append_pair(
+        "deleteSessions",
+        if delete_sessions { "true" } else { "false" },
+    );
     let response = backend
         .client
         .delete(url)
@@ -412,4 +419,116 @@ pub async fn delete_mission_v3(
         .send()
         .await?;
     decode_response(response).await
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use super::*;
+    use std::sync::{Arc, Mutex};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+
+    #[test]
+    fn v3_url_preserves_base_path_prefix_without_trailing_slash() {
+        let mut backend = Backend::unauthenticated("http://127.0.0.1:1/").unwrap();
+        backend.base = "http://127.0.0.1:8080/api/backends/srv1".into();
+        let url = v3_url(&backend, "ws_1", &["msn_1", "control"]).unwrap();
+        assert_eq!(
+            url.as_str(),
+            "http://127.0.0.1:8080/api/backends/srv1/api/workspaces/ws_1/missions/v3/msn_1/control"
+        );
+    }
+
+    #[test]
+    fn delete_mission_v3_explicitly_sends_delete_sessions_false_and_true() {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        rt.block_on(async {
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let addr = listener.local_addr().unwrap();
+            let targets = Arc::new(Mutex::new(Vec::<String>::new()));
+            let targets_bg = targets.clone();
+            let server = tokio::spawn(async move {
+                for _ in 0..2 {
+                    let (mut stream, _) = listener.accept().await.unwrap();
+                    let mut buf = [0u8; 4096];
+                    let n = stream.read(&mut buf).await.unwrap();
+                    let head = String::from_utf8_lossy(&buf[..n]);
+                    let target = head
+                        .lines()
+                        .next()
+                        .and_then(|l| l.split_whitespace().nth(1))
+                        .unwrap_or_default()
+                        .to_owned();
+                    targets_bg.lock().unwrap().push(target);
+                    let body = r#"{"affectedIDs":["msn_1"]}"#;
+                    let resp = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    );
+                    stream.write_all(resp.as_bytes()).await.unwrap();
+                    let _ = stream.shutdown().await;
+                }
+            });
+
+            let backend = Backend::unauthenticated(&format!("http://{addr}/")).unwrap();
+            let res_false = delete_mission_v3(&backend, "ws_1", "msn_1", false)
+                .await
+                .unwrap();
+            assert_eq!(res_false.affected_ids, vec!["msn_1"]);
+            let res_true = delete_mission_v3(&backend, "ws_1", "msn_1", true)
+                .await
+                .unwrap();
+            assert_eq!(res_true.affected_ids, vec!["msn_1"]);
+            server.await.unwrap();
+
+            assert_eq!(
+                *targets.lock().unwrap(),
+                vec![
+                    "/api/workspaces/ws_1/missions/v3/msn_1?deleteSessions=false",
+                    "/api/workspaces/ws_1/missions/v3/msn_1?deleteSessions=true",
+                ]
+            );
+        });
+    }
+
+    #[test]
+    fn request_and_schedule_serialize_auto_report_and_checkpoints() {
+        let req = CreateMissionV3Request {
+            parent_id: None,
+            title: "T".into(),
+            objective: "O".into(),
+            notes: None,
+            template: None,
+            schedules: Some(vec![MissionScheduleV3 {
+                id: "sch_1".into(),
+                name: "S".into(),
+                kind: "mission".into(),
+                enabled: true,
+                trigger: MissionTriggerV3::Every {
+                    every: "5m".into(),
+                    tz: None,
+                },
+                prompt: None,
+                command: None,
+                automation_id: None,
+                conditions: None,
+                checkpoints: Some(vec![serde_json::json!({"key":"k","fingerprint":"fp"})]),
+                last_tick_at: None,
+                last_run_id: None,
+                last_outcome: None,
+            }]),
+            session_id: None,
+            start: Some(false),
+            auto_report: Some(false),
+        };
+        let encoded = serde_json::to_value(&req).unwrap();
+        assert_eq!(encoded["autoReport"], serde_json::json!(false));
+        assert_eq!(
+            encoded["schedules"][0]["checkpoints"][0]["fingerprint"],
+            "fp"
+        );
+    }
 }

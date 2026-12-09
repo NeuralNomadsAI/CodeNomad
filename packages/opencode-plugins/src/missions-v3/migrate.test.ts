@@ -328,4 +328,66 @@ describe("migrateLegacyMissionsV2ToV3 (anonymized codenomad-career fixture)", ()
       missionIDs: [],
     })
   })
+
+  it("preserves 3-level grandparent -> parent -> child sub-mission nodes regardless of order and sanitizes non-integer revisions & blockedBy cycles", async () => {
+    const projectID = "prj_3level"
+    const projectCanonical = "/workspace/3level"
+    const token = projectTokenFor(projectID, projectCanonical)
+    const storage = createMemoryStorage()
+    const baseTime = 1_760_000_000_000
+    const journalPrefix = `codenomad-missions/v2/${token}`
+    const docsPrefix = `codenomad-missions/documents-v1/project/${token}`
+
+    // Intentionally name IDs so child ("msn_a_child") scans BEFORE parent ("msn_b_parent") and grandparent ("msn_c_grand").
+    await storage.set(`${journalPrefix}/msn_a_child/evt_001`, {
+      version: 1, id: "evt_001", missionID: "msn_a_child", projectID, type: "mission.created",
+      createdAt: baseTime + 2000, projectCanonical, title: "Grandchild", objective: "Leaf work", template: "custom",
+      coordinator: { sessionID: "ses_grandchild", title: "Grandchild", location: { directory: projectCanonical } },
+      preparedBy: { missionID: "msn_b_parent", coordinatorSessionID: "ses_parent" },
+    })
+    await storage.set(`${journalPrefix}/msn_b_parent/evt_001`, {
+      version: 1, id: "evt_001", missionID: "msn_b_parent", projectID, type: "mission.created",
+      createdAt: baseTime + 1000, projectCanonical, title: "Parent", objective: "Mid work", template: "custom",
+      coordinator: { sessionID: "ses_parent", title: "Parent", location: { directory: projectCanonical } },
+      preparedBy: { missionID: "msn_c_grand", coordinatorSessionID: "ses_grand" },
+    })
+    await storage.set(`${journalPrefix}/msn_c_grand/evt_001`, {
+      version: 1, id: "evt_001", missionID: "msn_c_grand", projectID, type: "mission.created",
+      createdAt: baseTime, projectCanonical, title: "Grandparent", objective: "Top work", template: "custom",
+      coordinator: { sessionID: "ses_grand", title: "Grandparent", location: { directory: projectCanonical } },
+    })
+    // Also seed a fractional revision and cyclic blockedBy tasks on grandparent.
+    await storage.set(`${docsPrefix}/missions/msn_c_grand`, {
+      version: 1, id: "msn_c_grand", projectID, projectCanonical, revision: 3.7, createdAt: baseTime, state: "running",
+      configuration: { title: "Grandparent", objective: "Top work", template: "custom" },
+    })
+    await storage.set(`${journalPrefix}/msn_c_grand/evt_002`, {
+      version: 1, id: "evt_002", missionID: "msn_c_grand", projectID, type: "task.created", createdAt: baseTime + 10,
+      task: { key: "t1", title: "T1", blockedBy: ["t2"] },
+    })
+    await storage.set(`${journalPrefix}/msn_c_grand/evt_003`, {
+      version: 1, id: "evt_003", missionID: "msn_c_grand", projectID, type: "task.created", createdAt: baseTime + 20,
+      task: { key: "t2", title: "T2", blockedBy: ["t1"] },
+    })
+
+    const report = await migrateLegacyMissionsV2ToV3(storage, projectID, projectCanonical, () => baseTime + 10_000)
+    assert.equal(report.migrated, 3)
+
+    const store = new MissionStoreV3(storage, projectID, projectCanonical)
+    const grand = await store.get("msn_c_grand")
+    const parent = await store.get("msn_b_parent")
+    const child = await store.get("msn_a_child")
+    assert.ok(grand && parent && child)
+
+    assert.equal(grand.revision, 3)
+    assert.equal(grand.parentID, null)
+    assert.equal(grand.rootID, "msn_c_grand")
+    assert.equal(parent.parentID, "msn_c_grand")
+    assert.equal(parent.rootID, "msn_c_grand")
+    assert.equal(child.parentID, "msn_b_parent")
+    assert.equal(child.rootID, "msn_c_grand")
+
+    assert.equal(grand.nodes.some(n => n.kind === "mission" && n.childMissionID === "msn_b_parent"), true)
+    assert.equal(parent.nodes.some(n => n.kind === "mission" && n.childMissionID === "msn_a_child"), true)
+  })
 })

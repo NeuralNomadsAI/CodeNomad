@@ -1,6 +1,6 @@
 //! Temporary v2 HTTP compatibility adapter over `missions-v3` RPCs.
 //! Keeps `codenomad-client` and `rune-app` working until they switch to native `/missions/v3` routes.
-use super::v3_rpc::{call_rpc, valid_id};
+use super::v3_rpc::{OpenedWorkspace, call_rpc, open_workspace, valid_id};
 use crate::{Error, Shared, error};
 use axum::{
     Json, Router,
@@ -19,10 +19,17 @@ use std::{
 
 const NATIVE_PLAYBOOKS: &str = include_str!("../../contracts/mission-playbooks-native.json");
 
-static RECEIPTS: OnceLock<Mutex<HashMap<(String, String), Value>>> = OnceLock::new();
+static RECEIPTS: OnceLock<Mutex<HashMap<(String, String, String), Value>>> = OnceLock::new();
 
-fn receipts() -> &'static Mutex<HashMap<(String, String), Value>> {
+fn receipts() -> &'static Mutex<HashMap<(String, String, String), Value>> {
     RECEIPTS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn ensure_owned(opened: &OpenedWorkspace, doc: &Value) -> Result<(), Error> {
+    if !opened.owns_doc(doc) {
+        return Err(error(Status::NOT_FOUND, "Mission not found"));
+    }
+    Ok(())
 }
 
 pub fn routes() -> Router<Shared> {
@@ -138,7 +145,9 @@ async fn list(State(app): State<Shared>, Path(wid): Path<String>) -> Result<Json
     let (opened, output) = call_rpc(&app, &wid, "list", json!({}), false).await?;
     let missions: Vec<Value> = output["missions"]
         .as_array()
-        .map(|items| items.iter().map(|i| project_summary(&i["mission"])).collect())
+        .map(|items| {
+            items.iter().filter(|i| opened.owns_doc(&i["mission"])).map(|i| project_summary(&i["mission"])).collect()
+        })
         .unwrap_or_default();
     Ok(Json(json!({
         "available": true,
@@ -179,7 +188,10 @@ async fn create(
     if let Some(sid) = raw["coordinatorSessionId"].as_str().or_else(|| raw["coordinatorSessionID"].as_str()) {
         input["sessionID"] = json!(sid);
     }
-    let (_opened, doc) = call_rpc(&app, &wid, "create", input, true).await?;
+    let (opened, doc) = call_rpc(&app, &wid, "create", input, true).await?;
+    if !opened.owns_doc(&doc) {
+        return Err(error(Status::BAD_GATEWAY, "Mission ownership mismatch"));
+    }
     let response = json!({
         "mission": project_summary(&doc),
         "missionID": doc["id"],
@@ -190,19 +202,24 @@ async fn create(
         if guard.len() > 256 {
             guard.clear();
         }
-        guard.insert((wid, req_id.to_owned()), response.clone());
+        guard.insert((wid, opened.initial, req_id.to_owned()), response.clone());
     }
     Ok(Json(response))
 }
 
-async fn creation_receipt(Path((wid, request_id)): Path<(String, String)>) -> Result<Json<Value>, Error> {
+async fn creation_receipt(
+    State(app): State<Shared>,
+    Path((wid, request_id)): Path<(String, String)>,
+) -> Result<Json<Value>, Error> {
     if !valid_id(&request_id, 128) {
         return Err(error(Status::BAD_REQUEST, "Invalid creation request ID"));
     }
-    let found = receipts().lock().unwrap().get(&(wid, request_id)).cloned();
+    let opened = open_workspace(&app, &wid).await?;
+    opened.verify_fence(&app, &wid)?;
+    let found = receipts().lock().unwrap().get(&(wid, opened.initial.clone(), request_id)).cloned();
     match found {
-        Some(value) => Ok(Json(json!({ "status": "created", "result": value }))),
-        None => Err(error(Status::NOT_FOUND, "Creation receipt not found")),
+        Some(value) if opened.owns_doc(&value["mission"]) => Ok(Json(json!({ "status": "created", "result": value }))),
+        _ => Err(error(Status::NOT_FOUND, "Creation receipt not found")),
     }
 }
 
@@ -214,12 +231,17 @@ async fn get_mission(
         return Err(error(Status::BAD_REQUEST, "Invalid Mission ID"));
     }
     let (opened, output) = call_rpc(&app, &wid, "get", json!({ "missionID": mission_id }), false).await?;
+    ensure_owned(&opened, &output["mission"])?;
+    let tree: Vec<Value> = output["tree"]
+        .as_array()
+        .map(|docs| docs.iter().filter(|d| opened.owns_doc(d)).cloned().collect())
+        .unwrap_or_default();
     Ok(Json(json!({
         "available": true,
         "version": 1,
         "projectID": opened.project,
         "mission": project_summary(&output["mission"]),
-        "tree": output["tree"],
+        "tree": tree,
         "rollup": output["rollup"],
     })))
 }
@@ -245,7 +267,8 @@ async fn update(
     if input.len() <= 1 {
         return Err(error(Status::BAD_REQUEST, "Empty Mission update payload"));
     }
-    let (_opened, doc) = call_rpc(&app, &wid, "update", Value::Object(input), true).await?;
+    let (opened, doc) = call_rpc(&app, &wid, "update", Value::Object(input), true).await?;
+    ensure_owned(&opened, &doc)?;
     Ok(Json(json!({ "mission": project_summary(&doc) })))
 }
 
@@ -279,8 +302,11 @@ async fn control(
         .as_str()
         .filter(|a| matches!(*a, "start" | "pause" | "resume" | "stop"))
         .ok_or_else(|| error(Status::BAD_REQUEST, "Invalid Mission control action"))?;
-    let (_opened, out) =
+    let (opened, out) =
         call_rpc(&app, &wid, "control", json!({ "missionID": mission_id, "action": action }), true).await?;
+    if let Some(mission) = out.get("mission").filter(|v| v.is_object()) {
+        ensure_owned(&opened, mission)?;
+    }
     Ok(Json(json!({ "ok": true, "affectedIDs": out["affectedIDs"], "mission": out["mission"] })))
 }
 
@@ -291,8 +317,11 @@ async fn recover(
     if !valid_id(&mission_id, 240) {
         return Err(error(Status::BAD_REQUEST, "Invalid Mission ID"));
     }
-    let (_opened, out) =
+    let (opened, out) =
         call_rpc(&app, &wid, "control", json!({ "missionID": mission_id, "action": "resume" }), true).await?;
+    if let Some(mission) = out.get("mission").filter(|v| v.is_object()) {
+        ensure_owned(&opened, mission)?;
+    }
     Ok(Json(json!({ "recovered": true, "affectedIDs": out["affectedIDs"] })))
 }
 
@@ -303,7 +332,8 @@ async fn admission(
     if !valid_id(&mission_id, 240) {
         return Err(error(Status::BAD_REQUEST, "Invalid Mission ID"));
     }
-    let (_opened, _out) = call_rpc(&app, &wid, "get", json!({ "missionID": mission_id }), false).await?;
+    let (opened, out) = call_rpc(&app, &wid, "get", json!({ "missionID": mission_id }), false).await?;
+    ensure_owned(&opened, &out["mission"])?;
     Ok(Json(json!({ "available": true, "admitted": true })))
 }
 
@@ -315,8 +345,9 @@ async fn content(
     if !valid_id(&mission_id, 240) {
         return Err(error(Status::BAD_REQUEST, "Invalid Mission ID"));
     }
-    let (_opened, out) = call_rpc(&app, &wid, "get", json!({ "missionID": mission_id }), false).await?;
+    let (opened, out) = call_rpc(&app, &wid, "get", json!({ "missionID": mission_id }), false).await?;
     let doc = &out["mission"];
+    ensure_owned(&opened, doc)?;
     let field = query.get("field").map(String::as_str).unwrap_or("objective");
     let text = match field {
         "notes" => doc["notes"].as_str().unwrap_or_default(),
@@ -341,6 +372,7 @@ async fn tasks(
         return Err(error(Status::BAD_REQUEST, "Invalid Mission ID"));
     }
     let (opened, out) = call_rpc(&app, &wid, "get", json!({ "missionID": mission_id }), false).await?;
+    ensure_owned(&opened, &out["mission"])?;
     let rows: Vec<Value> = out["mission"]["nodes"]
         .as_array()
         .map(|arr| arr.iter().enumerate().map(|(i, n)| project_task(n, i)).collect())
@@ -365,7 +397,13 @@ async fn panel_page(
             let (opened, out) = call_rpc(&app, &wid, "list", json!({}), false).await?;
             let list: Vec<String> = out["missions"]
                 .as_array()
-                .map(|items| items.iter().map(|i| project_summary(&i["mission"]).to_string()).collect())
+                .map(|items| {
+                    items
+                        .iter()
+                        .filter(|i| opened.owns_doc(&i["mission"]))
+                        .map(|i| project_summary(&i["mission"]).to_string())
+                        .collect()
+                })
                 .unwrap_or_default();
             (opened.project, None, list)
         }
@@ -376,6 +414,7 @@ async fn panel_page(
                 .ok_or_else(|| error(Status::BAD_REQUEST, "Missing missionID"))?;
             let (opened, out) = call_rpc(&app, &wid, "get", json!({ "missionID": mission_id }), false).await?;
             let doc = &out["mission"];
+            ensure_owned(&opened, doc)?;
             let rev = doc["revision"].as_u64();
             let list = if source == "mission" {
                 vec![project_summary(doc).to_string()]
@@ -423,7 +462,7 @@ async fn panel_page(
 }
 
 async fn calendars_list(State(app): State<Shared>, Path(wid): Path<String>) -> Result<Json<Value>, Error> {
-    let (_opened, out) = call_rpc(&app, &wid, "list", json!({}), false).await?;
+    let (opened, out) = call_rpc(&app, &wid, "list", json!({}), false).await?;
     let calendars: Vec<Value> = out["missions"]
         .as_array()
         .map(|items| {
@@ -431,6 +470,9 @@ async fn calendars_list(State(app): State<Shared>, Path(wid): Path<String>) -> R
                 .iter()
                 .filter_map(|item| {
                     let doc = &item["mission"];
+                    if !opened.owns_doc(doc) {
+                        return None;
+                    }
                     let schedules = doc["schedules"].as_array()?;
                     if schedules.is_empty() {
                         return None;
@@ -455,6 +497,23 @@ async fn calendars_list(State(app): State<Shared>, Path(wid): Path<String>) -> R
     Ok(Json(json!({ "available": true, "calendars": calendars })))
 }
 
+fn build_calendar_save_input(calendar_id: &str, raw: &Value) -> Result<Value, Error> {
+    let Some(obj) = raw.as_object() else {
+        return Err(error(Status::BAD_REQUEST, "Invalid calendar update payload"));
+    };
+    let mut input = serde_json::Map::new();
+    input.insert("missionID".into(), json!(calendar_id));
+    for key in ["title", "objective", "notes", "schedules"] {
+        if let Some(v) = obj.get(key).filter(|v| !v.is_null()) {
+            input.insert(key.into(), v.clone());
+        }
+    }
+    if input.len() <= 1 {
+        return Err(error(Status::BAD_REQUEST, "Empty calendar update payload"));
+    }
+    Ok(Value::Object(input))
+}
+
 async fn calendars_save(
     State(app): State<Shared>,
     Path((wid, calendar_id)): Path<(String, String)>,
@@ -463,20 +522,9 @@ async fn calendars_save(
     if !valid_id(&calendar_id, 240) {
         return Err(error(Status::BAD_REQUEST, "Invalid calendar ID"));
     }
-    let (_opened, doc) = call_rpc(
-        &app,
-        &wid,
-        "update",
-        json!({
-            "missionID": calendar_id,
-            "title": raw["title"],
-            "objective": raw["objective"],
-            "notes": raw["notes"],
-            "schedules": raw["schedules"],
-        }),
-        true,
-    )
-    .await?;
+    let input = build_calendar_save_input(&calendar_id, &raw)?;
+    let (opened, doc) = call_rpc(&app, &wid, "update", input, true).await?;
+    ensure_owned(&opened, &doc)?;
     Ok(Json(json!({ "calendar": doc })))
 }
 
@@ -498,7 +546,36 @@ async fn calendars_action(
     if !valid_id(&calendar_id, 240) || !matches!(action.as_str(), "pause" | "resume") {
         return Err(error(Status::BAD_REQUEST, "Invalid calendar action"));
     }
-    let (_opened, out) =
+    let (opened, out) =
         call_rpc(&app, &wid, "control", json!({ "missionID": calendar_id, "action": action }), true).await?;
+    if let Some(mission) = out.get("mission").filter(|v| v.is_object()) {
+        ensure_owned(&opened, mission)?;
+    }
     Ok(Json(out))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn calendars_save_omits_missing_and_null_fields() {
+        let payload = json!({
+            "title": "Morning Sync",
+            "notes": Value::Null,
+        });
+        let input = build_calendar_save_input("msn_cal_1", &payload).unwrap();
+        let obj = input.as_object().unwrap();
+        assert_eq!(obj.get("missionID"), Some(&json!("msn_cal_1")));
+        assert_eq!(obj.get("title"), Some(&json!("Morning Sync")));
+        assert!(!obj.contains_key("objective"));
+        assert!(!obj.contains_key("notes"));
+        assert!(!obj.contains_key("schedules"));
+    }
+
+    #[test]
+    fn calendars_save_rejects_all_null_or_empty_payload() {
+        let err = build_calendar_save_input("msn_cal_1", &json!({ "title": Value::Null })).unwrap_err();
+        assert_eq!(err.0, Status::BAD_REQUEST);
+    }
 }

@@ -19,6 +19,7 @@ const RPC_MUTATION_TIMEOUT: Duration = Duration::from_secs(45);
 
 struct CachedProject {
     workspace_path: PathBuf,
+    initial: String,
     project: String,
     canonical: String,
     at: Instant,
@@ -39,12 +40,19 @@ impl ProjectCache {
         Self { buckets: Mutex::new(Vec::new()) }
     }
 
-    fn get(&self, endpoint: &Arc<opencode::Endpoint>, dir: &str, workspace_path: &FsPath) -> Option<(String, String)> {
+    fn get(
+        &self,
+        endpoint: &Arc<opencode::Endpoint>,
+        dir: &str,
+        workspace_path: &FsPath,
+        initial: &str,
+    ) -> Option<(String, String)> {
         let mut buckets = self.buckets.lock().unwrap();
         buckets.retain(|b| b.endpoint.strong_count() > 0);
         let bucket = buckets.iter_mut().find(|b| b.endpoint.upgrade().is_some_and(|e| Arc::ptr_eq(&e, endpoint)))?;
         let entry = bucket.entries.get(dir)?;
-        if entry.at.elapsed() >= PLUGIN_CACHE_TTL || entry.workspace_path != workspace_path {
+        if entry.at.elapsed() >= PLUGIN_CACHE_TTL || entry.workspace_path != workspace_path || entry.initial != initial
+        {
             bucket.entries.remove(dir);
             bucket.order.retain(|d| d != dir);
             return None;
@@ -57,6 +65,7 @@ impl ProjectCache {
         endpoint: &Arc<opencode::Endpoint>,
         dir: &str,
         workspace_path: &FsPath,
+        initial: &str,
         project: &str,
         canonical: &str,
     ) {
@@ -92,6 +101,7 @@ impl ProjectCache {
             dir.to_owned(),
             CachedProject {
                 workspace_path: workspace_path.to_path_buf(),
+                initial: initial.to_owned(),
                 project: project.to_owned(),
                 canonical: canonical.to_owned(),
                 at: Instant::now(),
@@ -127,7 +137,7 @@ pub(crate) struct OpenedWorkspace {
     pub project: String,
     pub canonical: String,
     pub endpoint: Arc<opencode::Endpoint>,
-    pub initial: Option<String>,
+    pub initial: String,
     pub display: Arc<std::sync::atomic::AtomicBool>,
 }
 
@@ -137,7 +147,7 @@ impl OpenedWorkspace {
         if after.path != self.workspace.path
             || after.created_at != self.workspace.created_at
             || after.location != self.workspace.location
-            || files::host_identity(&after.path).ok() != self.initial
+            || files::host_identity(&after.path).ok().as_deref() != Some(self.initial.as_str())
             || !app.native.endpoint().is_some_and(|p| Arc::ptr_eq(&p, &self.endpoint))
             || !self.display.load(Ordering::Relaxed)
         {
@@ -208,39 +218,48 @@ pub(crate) async fn open_workspace(app: &App, workspace_id: &str) -> Result<Open
     let Some(dir) = workspace.location["directory"].as_str().map(str::to_owned) else {
         return Err(error(Status::FORBIDDEN, "Workspace directory unavailable"));
     };
-    let initial = files::host_identity(&workspace.path).ok();
-    if initial.is_none() || files::root(&workspace).is_err() {
+    let Ok(initial) = files::host_identity(&workspace.path) else {
+        return Err(error(Status::FORBIDDEN, "Workspace root unavailable"));
+    };
+    if files::root(&workspace).is_err() {
         return Err(error(Status::FORBIDDEN, "Workspace root unavailable"));
     }
     let display = fence::capture_display(&fence::identity(&workspace.path));
     let endpoint = app.native.endpoint().ok_or_else(|| error(Status::SERVICE_UNAVAILABLE, "OpenCode unavailable"))?;
-    let (project, canonical) = if let Some(hit) = cache().get(&endpoint, &dir, &workspace.path) {
-        hit
-    } else {
-        let (status, resolved) =
-            native_json(app, &endpoint, Method::GET, "/api/location", &dir, None, RPC_READ_TIMEOUT, 128 * 1024).await?;
-        if !status.is_success() {
-            return Err(error(Status::FORBIDDEN, "Workspace location unavailable"));
-        }
-        if resolved["directory"]
-            .as_str()
-            .and_then(|v| crate::bench::checked_fixture_path(FsPath::new(v)).and_then(dunce::canonicalize).ok())
-            .as_ref()
-            != Some(&workspace.path)
-        {
-            return Err(error(Status::FORBIDDEN, "Workspace path mismatch"));
-        }
-        let Some(project) = resolved["project"]["id"].as_str().filter(|p| valid_id(p, 240)).map(str::to_owned) else {
-            return Err(error(Status::FORBIDDEN, "Workspace project ID unavailable"));
-        };
-        let Some(canonical) = resolved["project"]["canonical"].as_str().map(str::to_owned) else {
-            return Err(error(Status::FORBIDDEN, "Workspace canonical path unavailable"));
-        };
-        check_plugin_active(app, &endpoint, &dir).await?;
-        cache().remember(&endpoint, &dir, &workspace.path, &project, &canonical);
-        (project, canonical)
+    if let Some((project, canonical)) = cache().get(&endpoint, &dir, &workspace.path, &initial) {
+        return Ok(OpenedWorkspace { workspace, dir, project, canonical, endpoint, initial, display });
+    }
+    let (status, resolved) =
+        native_json(app, &endpoint, Method::GET, "/api/location", &dir, None, RPC_READ_TIMEOUT, 128 * 1024).await?;
+    if !status.is_success() {
+        return Err(error(Status::FORBIDDEN, "Workspace location unavailable"));
+    }
+    if resolved["directory"]
+        .as_str()
+        .and_then(|v| crate::bench::checked_fixture_path(FsPath::new(v)).and_then(dunce::canonicalize).ok())
+        .as_ref()
+        != Some(&workspace.path)
+    {
+        return Err(error(Status::FORBIDDEN, "Workspace path mismatch"));
+    }
+    let Some(project) = resolved["project"]["id"].as_str().filter(|p| valid_id(p, 240)).map(str::to_owned) else {
+        return Err(error(Status::FORBIDDEN, "Workspace project ID unavailable"));
     };
-    Ok(OpenedWorkspace { workspace, dir, project, canonical, endpoint, initial, display })
+    let Some(canonical) = resolved["project"]["canonical"].as_str().map(str::to_owned) else {
+        return Err(error(Status::FORBIDDEN, "Workspace canonical path unavailable"));
+    };
+    check_plugin_active(app, &endpoint, &dir).await?;
+    let opened = OpenedWorkspace { workspace, dir, project, canonical, endpoint, initial, display };
+    opened.verify_fence(app, workspace_id)?;
+    cache().remember(
+        &opened.endpoint,
+        &opened.dir,
+        &opened.workspace.path,
+        &opened.initial,
+        &opened.project,
+        &opened.canonical,
+    );
+    Ok(opened)
 }
 
 fn map_rpc_error(status: Status, body: &Value) -> Error {
@@ -294,9 +313,52 @@ pub(crate) async fn call_rpc(
     };
     opened.verify_fence(app, workspace_id)?;
     if !status.is_success() || body.get("error").is_some() {
+        if should_evict_cache(status) {
+            cache().forget(&opened.endpoint, &opened.dir);
+        }
         return Err(map_rpc_error(status, &body));
     }
     let output =
         body.get("output").cloned().ok_or_else(|| error(Status::BAD_GATEWAY, "Malformed Mission RPC response"))?;
     Ok((opened, output))
+}
+
+fn should_evict_cache(status: Status) -> bool {
+    !status.is_success() && matches!(status, Status::NOT_FOUND | Status::BAD_GATEWAY | Status::SERVICE_UNAVAILABLE)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn dummy_endpoint(port: u16) -> Arc<opencode::Endpoint> {
+        Arc::new(opencode::Endpoint {
+            url: reqwest::Url::parse(&format!("http://127.0.0.1:{port}/")).unwrap(),
+            password: "pw".into(),
+            version: "2.4.6".into(),
+            pid: 42,
+        })
+    }
+
+    #[test]
+    fn project_cache_requires_matching_host_identity() {
+        let c = ProjectCache::new();
+        let ep = dummy_endpoint(9001);
+        let path = PathBuf::from("/repo/demo");
+        c.remember(&ep, "/repo/demo", &path, "id_v1", "prj_1", "/repo/demo");
+        assert_eq!(c.get(&ep, "/repo/demo", &path, "id_v1"), Some(("prj_1".into(), "/repo/demo".into())));
+        // Different host_identity must miss and evict the stale entry.
+        assert_eq!(c.get(&ep, "/repo/demo", &path, "id_v2"), None);
+        assert_eq!(c.get(&ep, "/repo/demo", &path, "id_v1"), None);
+    }
+
+    #[test]
+    fn should_evict_cache_on_plugin_error_http_statuses() {
+        assert!(should_evict_cache(Status::NOT_FOUND));
+        assert!(should_evict_cache(Status::BAD_GATEWAY));
+        assert!(should_evict_cache(Status::SERVICE_UNAVAILABLE));
+        assert!(!should_evict_cache(Status::OK));
+        assert!(!should_evict_cache(Status::BAD_REQUEST));
+        assert!(!should_evict_cache(Status::CONFLICT));
+    }
 }

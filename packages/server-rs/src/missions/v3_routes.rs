@@ -98,7 +98,12 @@ async fn control(
         return Err(error(Status::BAD_REQUEST, "Invalid Mission control payload"));
     };
     obj.insert("missionID".into(), json!(mission_id));
-    let (_opened, output) = call_rpc(&app, &wid, "control", body, true).await?;
+    let (opened, output) = call_rpc(&app, &wid, "control", body, true).await?;
+    if let Some(mission) = output.get("mission").filter(|v| v.is_object())
+        && !opened.owns_doc(mission)
+    {
+        return Err(error(Status::BAD_GATEWAY, "Mission ownership mismatch"));
+    }
     Ok(Json(output))
 }
 

@@ -75,10 +75,9 @@ export function hasParentCycle(docs: readonly MissionDocV3[], missionID: string,
 export function recomputeNodeReadiness(nodes: readonly MissionNodeV3[]): MissionNodeV3[] {
   const statusByKey = new Map(nodes.map(n => [n.key, n.status]))
   return nodes.map(node => {
-    if (node.status !== "pending" && node.status !== "ready" && node.status !== "blocked") return node
-    if (node.status === "blocked" && node.blockedBy.length === 0) return node
+    if (node.status !== "pending" && node.status !== "ready") return node
     const depsDone = node.blockedBy.every(dep => statusByKey.get(dep) === "completed")
-    const nextStatus = node.blockedBy.length === 0 || depsDone ? "ready" : "blocked"
+    const nextStatus = node.blockedBy.length === 0 || depsDone ? "ready" : "pending"
     return node.status === nextStatus ? node : { ...node, status: nextStatus }
   })
 }
@@ -231,14 +230,15 @@ export class MissionStoreV3 {
       const candidate = mutate(current)
       if (candidate.id !== current.id) throw new MissionStoreError("invalid", "Cannot change mission id")
       let rootID = current.rootID
+      let docsSnapshot: MissionDocV3[] | undefined
       if (candidate.parentID !== current.parentID) {
-        const docs = await this.listUnlocked()
+        docsSnapshot = await this.listUnlocked()
         if (candidate.parentID === null) {
           rootID = candidate.id
         } else {
-          const parent = docs.find(doc => doc.id === candidate.parentID)
+          const parent = docsSnapshot.find(doc => doc.id === candidate.parentID)
           if (!parent) throw new MissionStoreError("not-found", `Parent mission ${candidate.parentID} not found`)
-          if (hasParentCycle(docs, candidate.id, candidate.parentID)) {
+          if (hasParentCycle(docsSnapshot, candidate.id, candidate.parentID)) {
             throw new MissionStoreError("cycle", `Parent change introduces a cycle for ${candidate.id}`)
           }
           rootID = parent.rootID
@@ -247,26 +247,31 @@ export class MissionStoreV3 {
       if (hasBlockedByCycle(candidate.nodes)) {
         throw new MissionStoreError("cycle", `Task dependency graph contains a cycle in ${candidate.id}`)
       }
+      const updatedAt = Math.max(this.now(), current.updatedAt)
       const next = this.normalizeAndValidate({
         ...candidate, projectID: this.projectID, projectCanonical: this.projectCanonical, rootID,
         nodes: recomputeNodeReadiness(candidate.nodes), revision: current.revision + 1,
-        updatedAt: Math.max(this.now(), current.updatedAt),
+        updatedAt,
       })
       await this.storage.set(missionDocKey(this.projectToken, next.id), next as unknown as Schema.Json)
+      if (docsSnapshot && rootID !== current.rootID) {
+        const descendants = this.collectDescendants(next.id, docsSnapshot)
+        for (const desc of descendants) {
+          if (desc.rootID === rootID) continue
+          const patched = this.normalizeAndValidate({
+            ...desc,
+            rootID,
+            revision: desc.revision + 1,
+            updatedAt: Math.max(updatedAt, desc.updatedAt),
+          })
+          await this.storage.set(missionDocKey(this.projectToken, patched.id), patched as unknown as Schema.Json)
+        }
+      }
       return next
     })
   }
 
-  remove(missionID: string): Promise<boolean> {
-    return this.lock(async () => {
-      if (!(await this.getUnlocked(missionID))) return false
-      await this.storage.remove(missionDocKey(this.projectToken, missionID))
-      return true
-    })
-  }
-
-  async descendantsOf(missionID: string, prefetched?: readonly MissionDocV3[]): Promise<MissionDocV3[]> {
-    const docs = prefetched ?? (await this.list())
+  private collectDescendants(missionID: string, docs: readonly MissionDocV3[]): MissionDocV3[] {
     const byParent = new Map<string, MissionDocV3[]>()
     for (const doc of docs) {
       if (doc.parentID !== null) {
@@ -288,6 +293,19 @@ export class MissionStoreV3 {
       }
     }
     return result
+  }
+
+  remove(missionID: string): Promise<boolean> {
+    return this.lock(async () => {
+      if (!(await this.getUnlocked(missionID))) return false
+      await this.storage.remove(missionDocKey(this.projectToken, missionID))
+      return true
+    })
+  }
+
+  async descendantsOf(missionID: string, prefetched?: readonly MissionDocV3[]): Promise<MissionDocV3[]> {
+    const docs = prefetched ?? (await this.list())
+    return this.collectDescendants(missionID, docs)
   }
 
   async treeOf(missionID: string): Promise<{ root: MissionDocV3; docs: MissionDocV3[]; rollup: MissionTreeRollup } | undefined> {
