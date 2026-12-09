@@ -903,21 +903,6 @@ pub fn status_dot(state: ServiceDot) -> El {
         .a11y_hidden()
 }
 
-pub fn compact_switch<S: 'static>(
-    label: &str,
-    checked: bool,
-    disabled: bool,
-    toggle: impl Fn(&mut S) + 'static,
-) -> El {
-    rune_kit::Switch::new(checked)
-        .control_size(ControlSize::Small)
-        .label(label)
-        .hide_label()
-        .disabled(disabled)
-        .on_toggle(toggle)
-        .build(&kit(layout::dark()))
-}
-
 pub fn service_row(leading: Option<El>, title: &str, trailing: impl IntoIterator<Item = El>) -> El {
     let mut line = row().full_width().center_y().separate(Space::Xs);
     if let Some(lead) = leading {

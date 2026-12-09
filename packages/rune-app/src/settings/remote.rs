@@ -1378,21 +1378,23 @@ impl Remote {
                     },
                 )
                 .key("remote-control-previews-info");
-                let previews_switch = chrome::setting_switch(
+                let previews_switch = rune_theme_codenomad::selection_controls::Switch::new(
                     t("remoteControl.previews.title"),
                     status.previews,
-                    !available || busy || starting || self.needs_read || !self.snapshot_verified,
-                    move |s: &mut S| {
-                        let Some(state) = access(s) else { return };
-                        let prefs = previews_shared.borrow();
-                        if let Some(backend) = prefs.backend.as_ref().filter(|_| prefs.can_retry())
-                            && let Some(wake) =
-                                prefs.window_wake.as_ref().or(prefs.main_wake.as_ref())
-                        {
-                            state.start(&prefs, backend, wake, Action::SetPreviews(previews_next));
-                        }
-                    },
                 )
+                .disabled(
+                    !available || busy || starting || self.needs_read || !self.snapshot_verified,
+                )
+                .on_toggle(move |s: &mut S| {
+                    let Some(state) = access(s) else { return };
+                    let prefs = previews_shared.borrow();
+                    if let Some(backend) = prefs.backend.as_ref().filter(|_| prefs.can_retry())
+                        && let Some(wake) = prefs.window_wake.as_ref().or(prefs.main_wake.as_ref())
+                    {
+                        state.start(&prefs, backend, wake, Action::SetPreviews(previews_next));
+                    }
+                })
+                .build()
                 .key("remote-control-previews-switch");
                 rc = rc.child(chrome::setting_row_with_info(
                     t("remoteControl.previews.title"),

@@ -492,17 +492,15 @@ fn scope_switch(
         &format!("{display_name} — {}", t(scope.i18n_key())),
     );
     let tone = if is_integration {
-        status_panel::SwitchTone::Accent
+        rune_theme_codenomad::selection_controls::SwitchTone::Accent
     } else {
-        status_panel::SwitchTone::Success
+        rune_theme_codenomad::selection_controls::SwitchTone::Success
     };
-    let mut sw = status_panel::activation_switch(
-        &aria,
-        checked,
-        locked || !available,
-        scope_locked,
-        tone,
-        screen::action(&s.input_scope, move |s| {
+    let mut sw = rune_theme_codenomad::selection_controls::Switch::new(&aria, checked)
+        .compact()
+        .tone(tone)
+        .disabled(locked || !available || scope_locked)
+        .on_toggle(screen::action(&s.input_scope, move |s| {
             let wake = s.wake.clone();
             s.status_services.plugins.toggle_activation(
                 plugin_id.clone(),
@@ -511,9 +509,9 @@ fn scope_switch(
                 managed,
                 &wake,
             );
-        }),
-    )
-    .key(format!("plugin-switch-{}-{}", control.id, scope.as_str()));
+        }))
+        .build()
+        .key(format!("plugin-switch-{}-{}", control.id, scope.as_str()));
     if let Some(reason) = locked_reason {
         sw = sw.help(reason).description(reason);
     } else if scope == Scope::Global && control.project != ScopeRuleState::Default {

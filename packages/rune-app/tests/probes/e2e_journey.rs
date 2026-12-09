@@ -218,7 +218,7 @@ pub(super) fn run() {
         });
     });
     step(&mut rt, &path, "diff", |rt| {
-        tap(rt, "git-mode/segment1");
+        tap(rt, "git-mode/git-mode-segment1");
         let preview = "git-row-unstaged:preview:journey.txt";
         ui(rt, "diff preview action", |rt| a11y(rt, preview));
         tap(rt, preview);
@@ -249,7 +249,7 @@ pub(super) fn run() {
         assert!(a11y(rt, "git-commit"));
     });
     step(&mut rt, &path, "search-history", |rt| {
-        tap(rt, "git-mode/segment2");
+        tap(rt, "git-mode/git-mode-segment2");
         ui(rt, "both commits before filtering", |rt| {
             text(rt, COMMIT) && text(rt, "Journey start")
         });

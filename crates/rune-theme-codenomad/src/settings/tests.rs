@@ -276,21 +276,22 @@ fn picker_row_stacks_full_width_while_language_row_stays_horizontal() {
                         .key("long-disc"),
                     )
                     .child(
-                        checkbox_leading(
+                        crate::selection_controls::Checkbox::setting_row(
                             "Supprimer une mission supprime aussi les conversations de ses tâches",
                             s.toggled % 2 == 0,
-                            false,
-                            |s: &mut WrapState| s.toggled += 1,
                         )
+                        .on_toggle(|s: &mut WrapState| s.toggled += 1)
+                        .build()
                         .key("long-check"),
                     )
                     .child(
-                        checkbox_leading(
+                        crate::selection_controls::Checkbox::setting_row(
                             "Disabled wrapping checkbox",
                             false,
-                            true,
-                            |s: &mut WrapState| s.disabled_toggled += 1,
                         )
+                        .disabled(true)
+                        .on_toggle(|s: &mut WrapState| s.disabled_toggled += 1)
+                        .build()
                         .key("disabled-check"),
                     )
             })
@@ -308,7 +309,7 @@ fn picker_row_stacks_full_width_while_language_row_stays_horizontal() {
     );
     assert!(
         check_bounds[0] + check_bounds[2] <= 380.5 && check_bounds[3] > 28.0,
-        "long checkbox_leading must wrap onto multiple lines inside 380pt: {check_bounds:?}"
+        "long Checkbox::setting_row must wrap onto multiple lines inside 380pt: {check_bounds:?}"
     );
     assert!(
         wrap_tree.to_string().contains("\"checked\""),

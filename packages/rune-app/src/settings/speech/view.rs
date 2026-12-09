@@ -192,13 +192,15 @@ impl Speech {
         )
         .key("speech-info-promptVoiceInput");
         let owner = shared.clone();
-        let control =
-            chrome::setting_switch(title, checked, config_unavailable, move |_: &mut S| {
+        let control = rune_theme_codenomad::selection_controls::Switch::new(title, checked)
+            .disabled(config_unavailable)
+            .on_toggle(move |_: &mut S| {
                 let mut prefs = owner.borrow_mut();
                 if let Some(current) = prefs.general_toggle(toggle) {
                     prefs.set_general_toggle(toggle, !current);
                 }
             })
+            .build()
             .busy(pending)
             .key("behavior-showPromptVoiceInput");
 
@@ -796,10 +798,13 @@ impl Speech {
             let label = t("settings.speech.separateProviders.title");
             body = body.child(chrome::setting_row(
                 label,
-                chrome::setting_switch(label, separate, disabled, move |s: &mut S| {
-                    access(s).drafts.separate_providers = Some(!separate);
-                })
-                .key("speech-separate-providers"),
+                rune_theme_codenomad::selection_controls::Switch::new(label, separate)
+                    .disabled(disabled)
+                    .on_toggle(move |s: &mut S| {
+                        access(s).drafts.separate_providers = Some(!separate);
+                    })
+                    .build()
+                    .key("speech-separate-providers"),
             ));
         }
 

@@ -37,80 +37,49 @@ pub fn binary_row_item<S: 'static>(
     select: impl Fn(&mut S) + 'static,
     remove: Option<(String, &str, impl Fn(&mut S) + 'static)>,
 ) -> El {
-    let dark = layout::dark();
-    let t = tokens(dark);
-    let kit = &*crate::kit(dark);
-    let select_rc = std::rc::Rc::new(move |s: &mut S, _: &mut rune::Tx| select(s));
-    let click = select_rc.clone();
+    let t = tokens(layout::dark());
     let mut details = col()
         .grow(1.0)
         .shrink()
         .min_w(0.0)
         .separate(Space::Xxs)
         .child(
-            row()
-                .full_width()
-                .min_w(0.0)
-                .center_y()
-                .separate(Space::Sm)
-                .child(
-                    rune::icon(&icons::CHECK, 14.0)
-                        .color(t.color("text-primary"))
-                        .opacity(if selected { 1.0 } else { 0.0 })
-                        .a11y_hidden(),
-                )
-                .child(
-                    text(label)
-                        .text_role(TextRole::Body)
-                        .color(t.color("text-primary"))
-                        .grow(1.0)
-                        .shrink()
-                        .truncate()
-                        .a11y_hidden(),
-                ),
+            text(label)
+                .text_role(TextRole::Body)
+                .color(t.color("text-primary"))
+                .shrink()
+                .truncate()
+                .a11y_hidden(),
         );
     if let Some(path) = path {
         details = details.child(
-            el().pl(22.0).child(
-                text(path)
-                    .text_role(TextRole::Mono)
-                    .color(t.color("text-muted"))
-                    .literal_direction()
-                    .truncate(),
-            ),
+            text(path)
+                .text_role(TextRole::Mono)
+                .color(t.color("text-muted"))
+                .literal_direction()
+                .truncate(),
         );
     }
     if let Some(caption) = caption {
         details = details.child(
-            el().pl(22.0).child(
-                text(caption)
-                    .text_role(TextRole::Small)
-                    .color(t.color("text-muted"))
-                    .role("status"),
-            ),
+            text(caption)
+                .text_role(TextRole::Small)
+                .color(t.color("text-muted"))
+                .role("status"),
         );
     }
-    let mut content_btn = row().key(key).role("radio").label(label);
+    let mut radio =
+        crate::selection_controls::Radio::custom_content(key.clone(), label, selected, details)
+            .key(key)
+            .disabled(disabled)
+            .on_select(select);
     if let Some(path) = path.filter(|p| *p != label) {
-        content_btn = content_btn.description(path);
+        radio = radio.description(path);
     }
-    content_btn = content_btn
-        .checked(selected)
-        .disabled(disabled)
-        .focusable(!disabled)
-        .grow(1.0)
-        .shrink()
-        .min_w(0.0)
+    let content_btn = radio
+        .build()
         .px(t.space(Space::Sm).px())
-        .py(t.space(Space::Sm).px())
-        .child(details);
-    if !disabled {
-        content_btn = content_btn
-            .hover(t.color("surface-hover-overlay"))
-            .on_press_tx(move |s, tx| click(s, tx))
-            .on_key(layout::enter_action(select_rc));
-    }
-    let content_btn = content_btn.focus_ring(1.0, 0.0, kit.c.border_focus);
+        .py(t.space(Space::Sm).px());
     let fill = if selected {
         t.color("selection-neutral-strong-bg")
     } else {

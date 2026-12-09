@@ -427,64 +427,6 @@ pub fn build_scope(picker: rune_kit::Select, layer: &mut Vec<El>) -> El {
     crate::settings::build_picker(picker, layer).shrink()
 }
 
-pub fn technical<S: 'static>(checked: bool, label: &str, action: impl Fn(&mut S) + 'static) -> El {
-    let dark = layout::dark();
-    let t = tokens(dark);
-    let k = crate::kit(dark);
-    let (box_fill, box_border) = if checked {
-        (t.color("accent-primary"), t.color("accent-primary"))
-    } else {
-        (t.color("surface-control"), t.color("border-strong"))
-    };
-    let indicator = rune::el()
-        .size(14.0, 14.0)
-        .center()
-        .radius(0.0)
-        .fill(box_fill)
-        .border(1.0, box_border)
-        .border_layout()
-        .child(
-            rune::icon(k.glyph.check, 10.0)
-                .color(t.color("text-on-accent"))
-                .opacity(if checked { 1.0 } else { 0.0 }),
-        )
-        .a11y_hidden();
-    let toggle = std::rc::Rc::new(action);
-    let key_toggle = toggle.clone();
-    rune::row()
-        .role("checkbox")
-        .checked(checked)
-        .label(label)
-        .focusable(true)
-        .items_center()
-        .gap(t.space(Space::Xs).px())
-        .py(t.space(Space::Xxs).px())
-        .px(t.space(Space::Xxs).px())
-        .hover(t.color("surface-hover-overlay"))
-        .focus_ring(1.0, -1.0, k.c.border_focus)
-        .child(indicator)
-        .child(
-            rune::text(label)
-                .font(rune::TextStyle::new(14.0, t.number("font-weight-regular").px()).lh(20.0))
-                .color(t.color("text-primary"))
-                .a11y_hidden(),
-        )
-        .on_press(move |s: &mut S| toggle(s))
-        .on_key(move |s: &mut S, key, tx| {
-            let activate =
-                key.key == rune::Key::Enter || matches!(&key.key, rune::Key::Text(ch) if ch == " ");
-            if !activate || key.mods != rune::Mods::default() {
-                return false;
-            }
-            if !tx.key_repeat() {
-                key_toggle(s);
-            }
-            true
-        })
-        .min_w(0.0)
-        .shrink()
-}
-
 pub enum WindowDrag {
     Start,
     Move([f32; 2]),
@@ -654,11 +596,13 @@ fn ba43_history_search_uses_14px_white_checkbox_borderless_input_and_two_rows() 
                 layout::with_appearance(true, || {
                     rune::col()
                         .w(600.0)
-                        .child(toolbar_row([technical(
-                            false,
+                        .child(toolbar_row([crate::selection_controls::Checkbox::compact(
                             "Include technical",
-                            |_: &mut rune::edit::TextEdit| {},
+                            false,
                         )
+                        .primary_label()
+                        .on_toggle(|_: &mut rune::edit::TextEdit| {})
+                        .build()
                         .key("cb")]))
                         .child(search_row(
                             [build_query(crate::layout::hinted_field(edit, "Search..."))
