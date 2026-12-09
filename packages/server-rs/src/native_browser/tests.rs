@@ -923,3 +923,110 @@ async fn channel_accepts_large_screenshot_reply_above_default_body_limit() {
     server.abort();
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[tokio::test]
+async fn replaced_attachment_frees_session_slot_and_reattaches_on_new_hold() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let dir = crate::shared::test_dir("browser-holds-replaced");
+    let root = dunce::canonicalize(&dir).unwrap();
+    let app = app(&root, addr.port(), addr);
+    let workspace = crate::Workspace {
+        id: Uuid::new_v4(),
+        request_id: None,
+        path: root.clone(),
+        name: None,
+        status: "running",
+        proxy_path: String::new(),
+        binary_id: Default::default(),
+        binary_label: String::new(),
+        created_at: String::new(),
+        updated_at: String::new(),
+        location: json!({"directory":root}),
+        temporary: None,
+    };
+    let workspace_id = workspace.id.to_string();
+    app.inner.lock().unwrap().workspaces.push(workspace);
+    let attach_calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let (attach_tx, mut attach_rx) = mpsc::unbounded_channel::<usize>();
+    let daemon = Router::new()
+        .route("/api/info", get(|| async { Json(json!({"version":crate::opencode::admission::MINIMUM_VERSION})) }))
+        .route(
+            "/api/session/ses_replaced",
+            get({
+                let root = root.clone();
+                move || {
+                    let record = json!({"data":{"id":"ses_replaced","location":{"directory":root}}});
+                    async move { Json(record) }
+                }
+            }),
+        )
+        .route(
+            "/api/rpc/experimental.browser/{method}",
+            post({
+                let attach_calls = attach_calls.clone();
+                let attach_tx = attach_tx.clone();
+                move |Path(method): Path<String>, Json(_body): Json<Value>| {
+                    let attach_calls = attach_calls.clone();
+                    let attach_tx = attach_tx.clone();
+                    async move {
+                        if method == "attach" {
+                            let n = attach_calls.fetch_add(1, Ordering::SeqCst) + 1;
+                            let _ = attach_tx.send(n);
+                            if n == 1 {
+                                return Json(json!({"output":"replaced"}));
+                            }
+                            return std::future::pending::<Json<Value>>().await;
+                        }
+                        Json(json!({}))
+                    }
+                }
+            }),
+        );
+    let daemon = tokio::spawn(async move { axum::serve(listener, daemon).await.unwrap() });
+    let _source = app.native_browser.event_source(app.native.endpoint().unwrap());
+
+    let hold1 = Uuid::new_v4();
+    app.native_browser.acquire(&app, hold1, target(&workspace_id, "ses_replaced"), true).unwrap();
+    assert_eq!(tokio::time::timeout(Duration::from_secs(5), attach_rx.recv()).await.unwrap(), Some(1));
+
+    // Wait briefly for the replaced worker to exit and retire its session slot.
+    let mut retired = false;
+    for _ in 0..40 {
+        if !app.native_browser.registry.lock().unwrap().sessions.contains_key("ses_replaced") {
+            retired = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    assert!(retired, "replaced attachment worker must release its session slot");
+
+    // A routine renewal of the same hold must not fight the new attacher in a respawn loop.
+    app.native_browser.acquire(&app, hold1, target(&workspace_id, "ses_replaced"), true).unwrap();
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(attach_calls.load(Ordering::SeqCst), 1, "routine renewal must not respawn a replaced worker");
+
+    // All MAX_SESSIONS slots must now be available to other sessions.
+    let mut extra_holds = Vec::new();
+    for i in 0..MAX_SESSIONS {
+        let id = Uuid::new_v4();
+        app.native_browser
+            .acquire(&app, id, target(&workspace_id, &format!("ses_other_{i}")), true)
+            .expect("replaced session must not consume a MAX_SESSIONS slot");
+        extra_holds.push(id);
+    }
+    // Free one slot and verify a fresh window hold can re-attach `ses_replaced`.
+    app.native_browser.release(extra_holds.pop().unwrap());
+    let hold2 = Uuid::new_v4();
+    app.native_browser.acquire(&app, hold2, target(&workspace_id, "ses_replaced"), true).unwrap();
+    assert_eq!(tokio::time::timeout(Duration::from_secs(5), attach_rx.recv()).await.unwrap(), Some(2));
+
+    for id in extra_holds {
+        app.native_browser.release(id);
+    }
+    app.native_browser.release(hold1);
+    app.native_browser.release(hold2);
+    daemon.abort();
+    drop(app);
+    let _ = std::fs::remove_dir_all(dir);
+}

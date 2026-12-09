@@ -59,6 +59,7 @@ struct Hold {
     expires: Instant,
     sequence: u64,
     idle: bool,
+    replaced: bool,
     channel: Option<Arc<channel::Window>>,
 }
 
@@ -99,33 +100,11 @@ impl Registry {
         while self.workers.try_join_next().is_some() {}
     }
 
-    fn put(&mut self, id: Uuid, body: Target, now: Instant, rune: bool) -> Result<(), &'static str> {
+    fn put(&mut self, id: Uuid, body: Target, now: Instant, rune: bool) -> Result<bool, &'static str> {
         if self.closed {
             return Err(UNAVAILABLE);
         }
         self.sync(now);
-        let previous = self.views.get(&id);
-        let replaces_session = previous.is_some_and(|previous| {
-            previous.session != body.session_id
-                && !self.views.iter().any(|(key, hold)| *key != id && hold.session == previous.session)
-        });
-        if self.sessions.len() >= MAX_SESSIONS && !self.sessions.contains_key(&body.session_id) && !replaces_session {
-            let victim = self
-                .views
-                .values()
-                .filter(|hold| !body.idle && hold.idle)
-                .filter(|candidate| {
-                    self.views
-                        .values()
-                        .filter(|hold| hold.session == candidate.session)
-                        .all(|hold| hold.idle && hold.channel.as_ref().is_some_and(|window| window.can_preempt()))
-                })
-                .min_by_key(|hold| hold.sequence)
-                .map(|hold| hold.session.clone())
-                .ok_or("Too many attached browser sessions")?;
-            self.views.retain(|_, hold| hold.session != victim);
-            self.sync(now);
-        }
         if let Some(previous) = self.views.get_mut(&id)
             && previous.session == body.session_id
             && previous.workspace == body.workspace_id
@@ -136,7 +115,30 @@ impl Registry {
             if let (Some(channel), Some(has_preview)) = (&previous.channel, body.has_preview) {
                 channel.renew_preview(has_preview);
             }
-            return Ok(());
+            return Ok(!previous.replaced);
+        }
+        let previous = self.views.get(&id);
+        let replaces_session = previous.is_some_and(|previous| {
+            previous.session != body.session_id
+                && self.sessions.contains_key(&previous.session)
+                && !self.views.iter().any(|(key, hold)| *key != id && hold.session == previous.session)
+        });
+        if self.sessions.len() >= MAX_SESSIONS && !self.sessions.contains_key(&body.session_id) && !replaces_session {
+            let victim =
+                self.views
+                    .values()
+                    .filter(|hold| !body.idle && hold.idle)
+                    .filter(|candidate| {
+                        self.sessions.contains_key(&candidate.session)
+                            && self.views.values().filter(|hold| hold.session == candidate.session).all(|hold| {
+                                hold.idle && hold.channel.as_ref().is_some_and(|window| window.can_preempt())
+                            })
+                    })
+                    .min_by_key(|hold| hold.sequence)
+                    .map(|hold| hold.session.clone())
+                    .ok_or("Too many attached browser sessions")?;
+            self.views.retain(|_, hold| hold.session != victim);
+            self.sync(now);
         }
         self.sequence += 1;
         self.views.insert(
@@ -147,6 +149,7 @@ impl Registry {
                 expires: now + HOLD,
                 sequence: self.sequence,
                 idle: body.idle,
+                replaced: false,
                 channel: rune.then(|| {
                     let channel = Arc::new(channel::Window::default());
                     channel.renew_preview(body.has_preview.unwrap_or(false));
@@ -154,7 +157,7 @@ impl Registry {
                 }),
             },
         );
-        Ok(())
+        Ok(true)
     }
 }
 
@@ -163,14 +166,29 @@ impl Holds {
         let mut registry = self.registry.lock().unwrap();
         let now = Instant::now();
         let session = body.session_id.clone();
-        registry.put(id, body, now, rune)?;
-        if !registry.sessions.contains_key(&session) {
+        let attach = registry.put(id, body, now, rune)?;
+        if attach && !registry.sessions.contains_key(&session) {
+            for hold in registry.views.values_mut().filter(|hold| hold.session == session) {
+                hold.replaced = false;
+            }
             let (tx, rx) = watch::channel(Vec::new());
             registry.sessions.insert(session.clone(), tx);
             registry.workers.spawn(attachment::run(app.clone(), session, rx, self.source.subscribe()));
         }
         registry.sync(now);
         Ok(())
+    }
+
+    pub(super) fn retire_replaced(&self, session: &str, holders: watch::Receiver<Vec<String>>) {
+        let mut registry = self.registry.lock().unwrap();
+        drop(holders);
+        if registry.sessions.get(session).is_some_and(watch::Sender::is_closed) {
+            registry.sessions.remove(session);
+            for hold in registry.views.values_mut().filter(|hold| hold.session == session) {
+                hold.replaced = true;
+            }
+        }
+        while registry.workers.try_join_next().is_some() {}
     }
 
     fn channel(&self, id: Uuid) -> Option<Arc<channel::Window>> {
