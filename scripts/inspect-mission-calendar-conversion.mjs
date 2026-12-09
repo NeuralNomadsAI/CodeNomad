@@ -1,6 +1,6 @@
 // Read-only: which stored Mission schedules one native Automation can carry, and as what.
 // Reads an OpenCode database without writing it and prints no objective, notes or profile.
-// Usage: node --import tsx scripts/inspect-mission-calendar-conversion.mjs [absolute-opencode-db]
+// Usage: bun scripts/inspect-mission-calendar-conversion.mjs [absolute-opencode-db]
 import { DatabaseSync } from "node:sqlite"
 import os from "node:os"
 import path from "node:path"

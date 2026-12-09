@@ -25,7 +25,7 @@ function option(name, fallback) {
   assert.ok(value, `${name} needs a value`)
   return value
 }
-const content = resolve(option("--content", resolve(root, "docs/help")))
+const content = resolve(option("--content", process.env.CODENOMAD_HELP_CONTENT ?? resolve(root, "docs/help")))
 const onlyLocale = option("--locale", process.env.CODENOMAD_HELP_LOCALE)
 assert.deepEqual(args, [], "unknown help test options")
 const LOCALES = ["en", "fr", "de", "es", "he", "ja", "ne", "ru", "tr", "zh-Hans"]

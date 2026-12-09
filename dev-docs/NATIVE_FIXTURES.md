@@ -126,7 +126,7 @@ discarding the profile and exiting.
   `httpConnections` can reserve additional attested connections for parallel
   read and heartbeat traffic.
 
-Use the checkout's Node version (`.node-version`) and Git on `PATH`.
+Use the checkout's pinned OpenCode Bun (`.opencode-bun`) and Git on `PATH`.
 Run `bun install --frozen-lockfile --ignore-scripts`, then build the server and,
 on Windows and macOS, the owned-process launcher:
 
@@ -134,7 +134,7 @@ on Windows and macOS, the owned-process launcher:
 cargo +1.99.1 build --locked --manifest-path packages/server-rs/Cargo.toml
 cargo +1.99.1 build --locked -p codenomad-host-process --bin codenomad-fixture-job
 # Set CODENOMAD_NATIVE_CLI_ROOT to the absolute private npm prefix.
-node scripts/test-session-goal-native.mjs <absolute-path-to-private-opencode-binary>
+bun scripts/test-session-goal-native.mjs <absolute-path-to-private-opencode-binary>
 ```
 
 `RUNE_SERVER_EXE` and `CODENOMAD_FIXTURE_JOB_EXE` select absolute paths to binaries built from the checkout.
@@ -165,7 +165,7 @@ discards after each run. PATH entries must be free of the platform's PATH delimi
 ### Missions
 
 After building the server, launcher and bundled plugins, run each script with
-`npm run <script> -- <absolute-path-to-private-opencode-binary>`:
+`bun run <script> -- <absolute-path-to-private-opencode-binary>`:
 
 | Script | Coverage |
 |---|---|
@@ -183,7 +183,7 @@ and closes it before the next case.
 ### Workspace and session fixtures
 
 Run each workspace fixture separately with
-`npm run test:native:<name> -- <absolute-path-to-private-opencode-binary>`.
+`bun run test:native:<name> -- <absolute-path-to-private-opencode-binary>`.
 
 | Area | Fixture names |
 |---|---|
@@ -206,7 +206,7 @@ session's next shell send and restores inherited values when cleared.
 
 ### Plugins, integrations and settings
 
-Run the cases serially: `npm run test:native:<case> -- <absolute-path-to-private-opencode-binary>`.
+Run the cases serially: `bun run test:native:<case> -- <absolute-path-to-private-opencode-binary>`.
 Build plugin assets for `plugin-packages` and `automation`. Set
 `CODENOMAD_NATIVE_FIXTURE_PARENT` to an ancestor without project config outside your home
 for `opencode-settings`, `subagent-nesting`, `automation` and `memory-tool`.
@@ -232,12 +232,12 @@ containing the built `packages/integration-kit` package.
 Run each case separately. Pass the approved private executable as `<cli>`:
 
 ```sh
-npm run test:native:opencode-install
-npm run test:native:opencode-replacement -- <cli>
-npm run test:native:opencode-upgrade
-npm run test:native:opencode-reload -- <cli>
-npm run test:native:opencode-location -- <cli>
-npm run test:native:event-relay -- <cli>
+bun run test:native:opencode-install
+bun run test:native:opencode-replacement -- <cli>
+bun run test:native:opencode-upgrade
+bun run test:native:opencode-reload -- <cli>
+bun run test:native:opencode-location -- <cli>
+bun run test:native:event-relay -- <cli>
 ```
 
 The worktree and relay cases are also Cargo integration tests. Set
@@ -267,9 +267,9 @@ packages/server-rs/Cargo.toml`). Set `RUNE_SERVER_EXE` to that server binary and
 leave the fixture-job launcher configured as above.
 
 ```sh
-npm run --silent test:native:scale -- <cli> > scale.jsonl
-npm run --silent test:native:scale -- <cli> --counts=2
-npm run --silent test:native:scale -- <cli> --active-only
+bun run --silent test:native:scale -- <cli> > scale.jsonl
+bun run --silent test:native:scale -- <cli> --counts=2
+bun run --silent test:native:scale -- <cli> --active-only
 ```
 
 The default sweep starts 20, 50 and 100 root conversations in separate private
@@ -316,10 +316,10 @@ directories. Linux records the planned unit and port before installation so
 Cleanup does not restore the disposable account's CodeNomad automation registry.
 
 ```sh
-npm run test:native:login-start-windows -- <absolute-cli>
-npm run test:native:login-start-windows -- --wsl CodeNomad-Native-Fixture <absolute-linux-cli>
-npm run test:native:login-start-linux -- install <absolute-cli>
-npm run test:native:login-start-linux -- run <absolute-cli>
+bun run test:native:login-start-windows -- <absolute-cli>
+bun run test:native:login-start-windows -- --wsl CodeNomad-Native-Fixture <absolute-linux-cli>
+bun run test:native:login-start-linux -- install <absolute-cli>
+bun run test:native:login-start-linux -- run <absolute-cli>
 ```
 
 On Windows, run from the disposable account's interactive session. For WSL,

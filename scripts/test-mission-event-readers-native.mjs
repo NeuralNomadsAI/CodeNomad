@@ -1,4 +1,4 @@
-// node --import tsx scripts/test-mission-event-readers-native.mjs <isolated-cli> <fresh-approved-scratch>
+// bun scripts/test-mission-event-readers-native.mjs <isolated-cli> <fresh-approved-scratch>
 import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
 import { randomUUID } from "node:crypto"

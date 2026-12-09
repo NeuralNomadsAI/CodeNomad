@@ -15,17 +15,11 @@ import { privatePath } from './isolation.mjs'
 export async function preparePruning(root, config, buildEnv, { onBuilderSpawn } = {}) {
   const {repoRootReal,nodeModulesReal}=worktreeDependencyRoots()
   const bun = resolveOpencodeBun()
-  // Prevent tsx from honoring an inherited external ESBUILD_BINARY_PATH outside the worktree.
-  delete process.env.ESBUILD_BINARY_PATH
   const openCodeUrl = resolveWorktreePackage('@opencode/client')
-  const tsxUrl = resolveWorktreePackage('tsx/esm/api')
   const navigationContractPath = fileURLToPath(new URL('../../packages/opencode-plugins/src/opencode/session-pruning/navigation-contract.ts', import.meta.url))
   // Verify the actual transitive dependency resolved from navigation-contract.ts stays inside the worktree boundary.
   assertWorktreeModuleResolution('zod', navigationContractPath)
-  const [{OpenCode},{tsImport}]=await Promise.all([
-    import(openCodeUrl),
-    import(tsxUrl),
-  ])
+  const { OpenCode } = await import(openCodeUrl)
   root=privatePath(root);config=privatePath(config)
   const folder=privatePath(path.join(root,'pruning-build'))
   await mkdir(folder,{recursive:true})
@@ -72,9 +66,9 @@ export async function preparePruning(root, config, buildEnv, { onBuilderSpawn } 
   if (buildCode === 124) await stopFixtureChild(builder, buildClosed, 1000, 2000, { group, startedBy })
   assert.equal(buildCode, 0, `Isolated pruning plugin build failed (${buildCode}): ${buildStderr}`)
   const [{installPruningPresence},{awaitNativePlugin},{navigationWindowResultSchema}]=await Promise.all([
-    tsImport('../../packages/opencode-plugins/src/opencode/pruning-installation.ts',import.meta.url),
-    tsImport('../../packages/opencode-plugins/src/opencode/plugin-activation.ts',import.meta.url),
-    tsImport('../../packages/opencode-plugins/src/opencode/session-pruning/navigation-contract.ts',import.meta.url),
+    import('../../packages/opencode-plugins/src/opencode/pruning-installation.ts'),
+    import('../../packages/opencode-plugins/src/opencode/plugin-activation.ts'),
+    import('../../packages/opencode-plugins/src/opencode/session-pruning/navigation-contract.ts'),
   ])
   const bundle=await readFile(outfile)
   const presence=await installPruningPresence(bundle,{config,data:privatePath(path.join(root,'pruning-data'))})

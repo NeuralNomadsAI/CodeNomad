@@ -16,7 +16,6 @@ on:
       - '.opencode-bun'
       - '.github/actions/setup-opencode-bun/**'
       - 'scripts/setup-opencode-bun.sh'
-      - '.node-version'
       - '.github/workflows/help-pages.yml'
   pull_request:
     paths:
@@ -32,7 +31,6 @@ on:
       - '.opencode-bun'
       - '.github/actions/setup-opencode-bun/**'
       - 'scripts/setup-opencode-bun.sh'
-      - '.node-version'
       - '.github/workflows/help-pages.yml'
   workflow_dispatch:
   # Stable releases upload binaries from Release Binaries (main) or Rune Stable Release (rust/dev/main);
@@ -71,9 +69,6 @@ jobs:
         with:
           ref: ${{ github.event_name == 'workflow_run' && 'main' || '' }}
           persist-credentials: false
-      - uses: actions/setup-node@v7.1.0
-        with:
-          node-version-file: .node-version
       - uses: ./.github/actions/setup-opencode-bun
       - run: bun install --frozen-lockfile --ignore-scripts
       - run: bun run test:help
@@ -81,13 +76,13 @@ jobs:
         if: github.event_name != 'pull_request'
         env:
           GH_TOKEN: ${{ github.token }}
-        run: node scripts/resolve-help-release.mjs "$RUNNER_TEMP/help-release.json"
+        run: bun scripts/resolve-help-release.mjs "$RUNNER_TEMP/help-release.json"
       - name: Build help with release downloads
         if: github.event_name != 'pull_request'
-        run: node scripts/build-help.mjs --release "$RUNNER_TEMP/help-release.json"
+        run: bun scripts/build-help.mjs --release "$RUNNER_TEMP/help-release.json"
       - name: Build help without release data
         if: github.event_name == 'pull_request'
-        run: node scripts/build-help.mjs
+        run: bun scripts/build-help.mjs
       - uses: actions/upload-pages-artifact@v5.0.0
         with:
           path: dist/help

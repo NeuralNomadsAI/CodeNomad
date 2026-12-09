@@ -1,5 +1,6 @@
 import assert from "node:assert/strict"
 import { createHash } from "node:crypto"
+import { existsSync, realpathSync } from "node:fs"
 import { mkdir, open, readFile, rm, writeFile } from "node:fs/promises"
 import path from "node:path"
 import { launchFixture, onFixtureSignal, until } from "../../packages/rune-app/fixtures/fixture-host.mjs"
@@ -76,10 +77,35 @@ export async function installCliEnvironment(root, registry) {
   return env
 }
 
+function resolveFixtureNpmCli() {
+  if (process.env.CODENOMAD_FIXTURE_NPM_CLI) return process.env.CODENOMAD_FIXTURE_NPM_CLI
+  const rel = windows ? "node_modules/npm/bin/npm-cli.js" : "../lib/node_modules/npm/bin/npm-cli.js"
+  const sibling = path.resolve(path.dirname(process.execPath), rel)
+  if (existsSync(sibling)) return sibling
+  const pathEntries = (process.env.PATH || process.env.Path || "")
+    .split(path.delimiter)
+    .map(entry => entry.trim().replace(/^"+|"+$/g, ""))
+    .filter(Boolean)
+  const names = windows ? ["npm.cmd", "node.exe"] : ["npm", "node"]
+  for (const dir of pathEntries) {
+    for (const name of names) {
+      const candidate = path.join(dir, name)
+      if (!existsSync(candidate)) continue
+      try {
+        const real = realpathSync(candidate)
+        if (real.endsWith("npm-cli.js")) return real
+        const beside = path.resolve(path.dirname(real), rel)
+        if (existsSync(beside)) return beside
+      } catch {}
+    }
+  }
+  throw new Error("seedPublishedNpmPackage requires npm on PATH or CODENOMAD_FIXTURE_NPM_CLI")
+}
+
 export async function seedPublishedNpmPackage(root, env, name, release) {
-  const npm = process.env.CODENOMAD_FIXTURE_NPM_CLI ??
-    path.resolve(path.dirname(process.execPath), windows ? "node_modules/npm/bin/npm-cli.js" : "../lib/node_modules/npm/bin/npm-cli.js")
-  await command(process.execPath, [npm, "install", "--global", "--ignore-scripts", `${name}@${release}`], root, env)
+  const npm = resolveFixtureNpmCli()
+  const npmEnv = typeof globalThis.Bun !== "undefined" ? { ...env, BUN_BE_BUN: "1" } : env
+  await command(process.execPath, [npm, "install", "--global", "--ignore-scripts", `${name}@${release}`], root, npmEnv)
   const directory = path.join(installation(root).modules, name)
   const manifest = JSON.parse(await readFile(path.join(directory, "package.json"), "utf8"))
   assert.equal(manifest.name, name)
@@ -87,7 +113,7 @@ export async function seedPublishedNpmPackage(root, env, name, release) {
   const postinstall = /^node (?:\.\/)?(postinstall\.m?js)$/.exec(manifest.scripts?.postinstall)?.[1]
   assert.ok(postinstall, "The published package declares a local Node postinstall")
   // Use the verified selector and the system tools it needs for AVX2 and musl.
-  const postinstallEnv = { ...env }
+  const postinstallEnv = { ...env, ...(typeof globalThis.Bun !== "undefined" ? { BUN_BE_BUN: "1" } : {}) }
   setFixtureToolPath(postinstallEnv)
   if (windows) postinstallEnv.PATH = path.dirname(env.SHELL) + path.delimiter + postinstallEnv.PATH
   await command(process.execPath, [path.join(directory, postinstall)], directory, postinstallEnv)

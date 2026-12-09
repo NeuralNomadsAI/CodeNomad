@@ -124,7 +124,7 @@ exercises the document reader adapters, including Mission completion/success
 and conversation event proofs, in an isolated daemon:
 
 ```text
-node --import tsx scripts/test-mission-event-readers-native.mjs <absolute-isolated-cli> <absolute-fresh-approved-scratch-child>
+bun scripts/test-mission-event-readers-native.mjs <absolute-isolated-cli> <absolute-fresh-approved-scratch-child>
 ```
 
 Pass a scratch path that does not exist, under `logic/` or `fix-logic/` within

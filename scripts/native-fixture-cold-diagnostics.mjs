@@ -40,6 +40,7 @@ export function fixtureRedactor(values) {
 export function coldDiagnosticWorkerEnv(sourceEnv = process.env) {
   return {
     ...Object.fromEntries(Object.entries(sourceEnv).filter(([key]) => /^(SystemRoot|WINDIR)$/i.test(key))),
+    ...(typeof globalThis.Bun !== "undefined" ? { BUN_BE_BUN: "1" } : {}),
     ...fixtureAttestationEnv(sourceEnv),
   }
 }

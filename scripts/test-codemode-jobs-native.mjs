@@ -1,5 +1,5 @@
 // Isolated native execute regression for upstream #54276. No real provider/data.
-// Usage: node --import tsx scripts/test-codemode-jobs-native.mjs <absolute-cli>
+// Usage: bun scripts/test-codemode-jobs-native.mjs <absolute-cli>
 import assert from "node:assert/strict"
 import { mkdir, writeFile } from "node:fs/promises"
 import path from "node:path"

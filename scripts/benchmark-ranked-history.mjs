@@ -4,14 +4,13 @@ import { readFileSync } from "node:fs"
 import { dirname, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { bundleWithBun } from "../packages/opencode-plugins/scripts/native-plugin-build.mjs"
-import { tsImport } from "tsx/esm/api"
 
 const root = fileURLToPath(new URL("..", import.meta.url))
 const source = "packages/opencode-plugins/src/opencode/session-pruning/history-ranked-store.ts"
 const baseline = process.argv[2] ?? "HEAD"
 // A revision older than the plugin workspace keeps the file under packages/server.
 const showAt = (revision, file) => { try { return execFileSync("git", ["show", `${revision}:${file}`], { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }) } catch { return execFileSync("git", ["show", `${revision}:${file.replace("packages/opencode-plugins/", "packages/server/")}`], { cwd: root, encoding: "utf8" }) } }
-const { rankedBenchmarkDatabase, instrumentRankedScan } = await tsImport("../packages/opencode-plugins/src/opencode/session-pruning/history-ranked-benchmark-fixture.ts", import.meta.url)
+const { rankedBenchmarkDatabase, instrumentRankedScan } = await import("../packages/opencode-plugins/src/opencode/session-pruning/history-ranked-benchmark-fixture.ts")
 const db = rankedBenchmarkDatabase(Number(process.env.RANKED_BENCHMARK_ROWS ?? 40_000))
 try {
   for (const [name, contents] of [[baseline, showAt(baseline, source)],

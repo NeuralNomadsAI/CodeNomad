@@ -6,7 +6,7 @@ import os from "node:os"
 import { runNativeFixture, fixtureChildState, observeFixtureReload } from "./native-fixture-diagnostics.mjs"
 import { channel } from "node:diagnostics_channel"
 
-for (const mode of ["complete", "early-zero", "early-seven", "throw", "unsettled-import"]) {
+for (const mode of ["complete", "early-zero", "early-seven", "throw", ...(typeof globalThis.Bun === "undefined" ? ["unsettled-import"] : [])]) {
   test(`native runner retains status, stage and output for ${mode}`, async () => {
     const directory = await mkdtemp(path.join(os.tmpdir(), "native-diagnostics-test-"))
     try {
@@ -47,7 +47,7 @@ test("failure before fixture creation is captured instead of reported as success
     const result = await runNativeFixture(path.join(directory, "missing.mjs"), [], { directory })
     assert.equal(result.completed, false)
     assert.notEqual(result.exitCode, 0)
-    assert.match(await readFile(path.join(result.root, "stderr.log"), "utf8"), /MODULE_NOT_FOUND/)
+    assert.match(await readFile(path.join(result.root, "stderr.log"), "utf8"), /MODULE_NOT_FOUND|Module not found/)
   } finally { await rm(directory, { recursive: true, force: true }) }
 })
 

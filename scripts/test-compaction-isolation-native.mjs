@@ -13,7 +13,6 @@ import { setTimeout as delay } from "node:timers/promises"
 import { fileURLToPath } from "node:url"
 import { OpenCode } from "@opencode/client"
 import { bundleWithBun } from "../packages/opencode-plugins/scripts/native-plugin-build.mjs"
-import { tsImport } from "tsx/esm/api"
 
 const cli = process.argv[2]
 if (!cli || !path.isAbsolute(cli)) throw new Error("Pass an absolute isolated CLI executable")
@@ -34,7 +33,7 @@ const env = prepareFixtureDaemonEnvironment(cli, root, {
 }, root)
 const runtimeVersion = execFileSync(cli, ["--version"], { cwd: root, env, encoding: "utf8", windowsHide: true }).trim().replace(/^opencode2? v/, "")
 // Follows the technical minimum: any published release at or above it, patches included.
-const { MINIMUM_OPENCODE_VERSION, isBelowOpenCodeMinimum } = await tsImport("../packages/opencode-plugins/src/opencode/runtime-support.ts", import.meta.url)
+const { MINIMUM_OPENCODE_VERSION, isBelowOpenCodeMinimum } = await import("../packages/opencode-plugins/src/opencode/runtime-support.ts")
 assert.ok(/^\d+\.\d+\.\d+$/.test(runtimeVersion) && !isBelowOpenCodeMinimum(runtimeVersion),
   `This fixture qualifies published OpenCode ${MINIMUM_OPENCODE_VERSION} or newer, not ${runtimeVersion}`)
 await Promise.all(["config", "plugin", "pruning"].map(name => mkdir(path.join(root, name), { recursive: true })))

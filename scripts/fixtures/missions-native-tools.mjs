@@ -2,12 +2,11 @@ import assert from "node:assert/strict"
 import { randomUUID } from "node:crypto"
 import { mkdtemp, readFile, readdir, rename, writeFile } from "node:fs/promises"
 import path from "node:path"
-import { tsImport } from "tsx/esm/api"
 import { fixturePath } from "../native-fixture-location.mjs"
 import { missionRpc as CODENOMAD_MISSIONS_RPC, missionToolsFixture, withMissions, writeProviderHook } from "./missions-native.mjs"
 
-export const { compactMissionMap } = await tsImport(
-  "../../packages/opencode-plugins/src/missions/mission-compact-map.ts", import.meta.url)
+export const { compactMissionMap } = await import(
+  "../../packages/opencode-plugins/src/missions/mission-compact-map.ts")
 
 export const invocation = {
   id: missionToolsFixture,

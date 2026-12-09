@@ -145,7 +145,10 @@ test('runAndroidNativeServe closes the synthetic listener if launch throws synch
     },
   }),/synchronous launch failure/)
   assert(upstream)
-  await assert.rejects(fetch(upstream,{signal:AbortSignal.timeout(1000)}),error=>error.cause?.code==='ECONNREFUSED')
+  await assert.rejects(
+    fetch(upstream,{signal:AbortSignal.timeout(1000)}),
+    error=>error?.cause?.code==='ECONNREFUSED'||error?.code==='ConnectionRefused'||/ECONNREFUSED|ConnectionRefused/.test(String(error?.message??'')),
+  )
 })
 
 test('runAndroidNativeServe reads origin from stdout only and rejects mismatched port before login',async t=>{
@@ -329,7 +332,8 @@ await runAndroidNativeServe({
   argv:['--port','18999','--minutes','1'],
   env:{RUNE_SERVER_EXE:process.execPath,RUNE_FIXTURE_ARTIFACTS:${JSON.stringify(dir)}},
   spawnChild:(_bin,_args,opts)=>{
-    const child=spawn(process.execPath,[${JSON.stringify(childScript)}],opts)
+    const childEnv=typeof globalThis.Bun!=='undefined'?{...opts.env,BUN_BE_BUN:'1'}:opts.env
+    const child=spawn(process.execPath,[${JSON.stringify(childScript)}],{...opts,env:childEnv})
     child.stdout.once('data',()=>{throw new Error('simulated crash outside try')})
     return child
   },

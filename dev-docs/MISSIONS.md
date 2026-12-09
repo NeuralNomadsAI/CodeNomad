@@ -1236,11 +1236,11 @@ Use private fixtures:
   ([private fixture setup](NATIVE_FIXTURES.md#plugins-integrations-and-settings)).
   Locally, set `CODENOMAD_NATIVE_FIXTURE_PARENT` to a directory outside your
   home with no project configuration along its ancestor chain.
-- `node --import tsx --test packages/opencode-plugins/src/missions/native-wire-schema.test.ts`
+- `bun test ./packages/opencode-plugins/src/missions/native-wire-schema.test.ts`
   checks the native RPC wire schemas.
-- `node scripts/test-mission-journal-head-native.mjs <absolute-isolated-opencode-cli>`
+- `bun scripts/test-mission-journal-head-native.mjs <absolute-isolated-opencode-cli>`
   exercises the journal head with synthetic rows in a private database.
-- After building the plugin, `node --import tsx scripts/test-mission-calendar-run-e2e.mjs <absolute-isolated-opencode-cli>`
+- After building the plugin, `bun scripts/test-mission-calendar-run-e2e.mjs <absolute-isolated-opencode-cli>`
   exercises unattended calendar launches, replacement, independent reports,
   branch-event admission and OpenCode restart.
 - [`scripts/rune/web-smoke.mjs`](../scripts/rune/web-smoke.mjs) `--missions`

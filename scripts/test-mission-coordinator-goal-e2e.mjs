@@ -9,7 +9,7 @@
 //    the persistent Code Mode watchdog fires unattended inside OpenCode and resumes the
 //    restart-paused `/goal` (adopting the new daemon's `boot`).
 // 5. Restoring presence and deleting the mission clears `/goal` and removes the watchdog cleanly.
-// Usage: node --import tsx scripts/test-mission-coordinator-goal-e2e.mjs <absolute-opencode-cli>
+// Usage: bun scripts/test-mission-coordinator-goal-e2e.mjs <absolute-opencode-cli>
 import assert from "node:assert/strict"
 import { randomUUID } from "node:crypto"
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises"
