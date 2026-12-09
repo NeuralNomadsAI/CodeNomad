@@ -719,6 +719,7 @@ fn body(s: &State) -> El {
         t("sessionPreview.forward"),
         t("sidecars.refresh"),
         t("sidecars.go"),
+        t("sessionList.status.clear"),
         |s: &mut State, tx: &mut Tx| step(s, false, tx),
         |s: &mut State, tx: &mut Tx| step(s, true, tx),
         reload,

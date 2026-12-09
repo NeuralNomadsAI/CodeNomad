@@ -15,7 +15,7 @@ use codenomad_client::settings::speech::{
 };
 use rune::{El, TextEdit, col, text};
 use rune_theme_codenomad::{
-    Space, TextRole, catalogue, field_kit,
+    Space, TextRole, catalogue, info_trigger,
     layout::{self, Layout},
     settings as chrome,
 };
@@ -180,7 +180,7 @@ impl Speech {
         let status = self.dictation_status(checked);
         let title = t(toggle.title_key());
         let info_text = t("settings.behavior.promptVoiceInput.subtitle");
-        let info = chrome::info_tip(
+        let info = info_trigger::tip(
             title,
             info_text,
             self.info_open == Some(InfoTip::PromptVoiceInput),
@@ -192,13 +192,15 @@ impl Speech {
         )
         .key("speech-info-promptVoiceInput");
         let owner = shared.clone();
-        let control =
-            chrome::setting_switch(title, checked, config_unavailable, move |_: &mut S| {
+        let control = rune_theme_codenomad::selection_controls::Switch::new(title, checked)
+            .disabled(config_unavailable)
+            .on_toggle(move |_: &mut S| {
                 let mut prefs = owner.borrow_mut();
                 if let Some(current) = prefs.general_toggle(toggle) {
                     prefs.set_general_toggle(toggle, !current);
                 }
             })
+            .build()
             .busy(pending)
             .key("behavior-showPromptVoiceInput");
 
@@ -554,7 +556,7 @@ impl Speech {
             }),
             layers,
         );
-        let mode_info = chrome::info_tip(
+        let mode_info = info_trigger::tip(
             t("settings.speech.playbackMode.title"),
             t("settings.speech.playbackMode.subtitle"),
             self.info_open == Some(InfoTip::PlaybackMode),
@@ -566,13 +568,13 @@ impl Speech {
         )
         .key("speech-info-playbackMode");
 
-        let voice_field = text_field(
+        let voice_field = chrome::tracked_text_field(
             &self.drafts.tts_voice.edit,
+            "speech-tts-voice",
             t("settings.speech.ttsVoice.title"),
             None,
             false,
             fields_disabled,
-            "speech-tts-voice",
             move |s| &mut access(s).drafts.tts_voice.edit,
             move |s| access(s).drafts.on_text_change(TextField::TtsVoice),
         );
@@ -639,7 +641,7 @@ impl Speech {
         } else {
             "settings.speech.save.action"
         });
-        let test_playback_info = chrome::info_tip(
+        let test_playback_info = info_trigger::tip(
             t("settings.speech.testPlayback.action"),
             t("settings.speech.testPlayback.note"),
             self.info_open == Some(InfoTip::TestPlayback),
@@ -781,10 +783,13 @@ impl Speech {
             let label = t("settings.speech.separateProviders.title");
             body = body.child(chrome::setting_row(
                 label,
-                chrome::setting_switch(label, separate, disabled, move |s: &mut S| {
-                    access(s).drafts.separate_providers = Some(!separate);
-                })
-                .key("speech-separate-providers"),
+                rune_theme_codenomad::selection_controls::Switch::new(label, separate)
+                    .disabled(disabled)
+                    .on_toggle(move |s: &mut S| {
+                        access(s).drafts.separate_providers = Some(!separate);
+                    })
+                    .build()
+                    .key("speech-separate-providers"),
             ));
         }
 
@@ -820,13 +825,13 @@ impl Speech {
             access,
         );
 
-        let shared_tts_model = text_field(
+        let shared_tts_model = chrome::tracked_text_field(
             &self.drafts.tts_model.edit,
+            "speech-shared-tts-model",
             t("settings.speech.ttsModel.title"),
             None,
             false,
             disabled,
-            "speech-shared-tts-model",
             move |s| &mut access(s).drafts.tts_model.edit,
             move |s| access(s).drafts.on_text_change(TextField::TtsModel),
         );
@@ -927,7 +932,7 @@ impl Speech {
         let show_saved = spec.has_api_key && !spec.clear_key;
         let key_info = show_saved.then(|| {
             let tip = spec.key_tip;
-            chrome::info_tip(
+            info_trigger::tip(
                 spec.api_key_label,
                 spec.stored_note,
                 self.info_open == Some(tip),
@@ -939,13 +944,13 @@ impl Speech {
             .key(format!("{}-key-info", spec.key_prefix))
         });
         let key_placeholder = show_saved.then(|| t("settings.voice.conversation.keySaved"));
-        let key_field = text_field(
+        let key_field = chrome::tracked_text_field(
             spec.api_key_edit,
+            &format!("{}-api-key", spec.key_prefix),
             spec.api_key_label,
             key_placeholder,
             true,
             disabled,
-            &format!("{}-api-key", spec.key_prefix),
             edit_key,
             change_key,
         );
@@ -965,7 +970,7 @@ impl Speech {
         }
 
         let url_tip = spec.url_tip;
-        let url_info = chrome::info_tip(
+        let url_info = info_trigger::tip(
             spec.base_url_label,
             spec.base_url_info,
             self.info_open == Some(url_tip),
@@ -975,13 +980,13 @@ impl Speech {
             },
         )
         .key(format!("{}-url-info", spec.key_prefix));
-        let url_field = text_field(
+        let url_field = chrome::tracked_text_field(
             spec.base_url_edit,
+            &format!("{}-base-url", spec.key_prefix),
             spec.base_url_label,
             Some(spec.base_url_placeholder),
             false,
             disabled,
-            &format!("{}-base-url", spec.key_prefix),
             edit_url,
             change_url,
         );
@@ -991,13 +996,13 @@ impl Speech {
             url_field,
         ));
 
-        let model_field = text_field(
+        let model_field = chrome::tracked_text_field(
             spec.model_edit,
+            &format!("{}-model", spec.key_prefix),
             spec.model_label,
             None,
             false,
             disabled,
-            &format!("{}-model", spec.key_prefix),
             edit_model,
             change_model,
         );
@@ -1056,33 +1061,6 @@ fn streaming_format_warning(android: bool) -> String {
 
 fn card_header(title: &'static str, status: &'static str) -> El {
     chrome::card_header(title, Some(status))
-}
-
-#[allow(clippy::too_many_arguments)]
-fn text_field<S: 'static>(
-    edit: &TextEdit,
-    label: &str,
-    placeholder: Option<&str>,
-    secret: bool,
-    disabled: bool,
-    key: &str,
-    on_edit: impl Fn(&mut S) -> &mut TextEdit + 'static,
-    on_change: impl Fn(&mut S) + 'static,
-) -> El {
-    let input = match placeholder {
-        Some(hint) => layout::hinted_field(edit, hint),
-        None => layout::field(edit),
-    }
-    .label(label)
-    .disabled(disabled)
-    .on_edit(on_edit)
-    .on_change(move |s, _| on_change(s));
-    let input = if secret {
-        input.secure().revealed(false)
-    } else {
-        input
-    };
-    input.build(&field_kit(layout::dark())).key(key)
 }
 
 #[cfg(test)]

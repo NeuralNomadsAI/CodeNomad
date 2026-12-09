@@ -1,8 +1,7 @@
 use super::{
     Offer, TRASH_2, compact_ghost_button, compact_ghost_danger_button,
     customize::{
-        FILE_ARCHIVE, customize_action, customize_check, customize_font, customize_paragraph,
-        customize_text,
+        FILE_ARCHIVE, customize_action, customize_font, customize_paragraph, customize_text,
     },
 };
 use crate::{
@@ -180,8 +179,6 @@ pub fn extension_review<S: 'static>(
     let t = tokens(layout::dark());
     let sm = t.space(Space::Sm).px();
     let xs = t.space(Space::Xs).px();
-    let trust = Rc::new(on_trust);
-    let trust_press = trust.clone();
     let details_toggle = Rc::new(on_details);
     let details_press = details_toggle.clone();
     let marker =
@@ -258,23 +255,13 @@ pub fn extension_review<S: 'static>(
         .child(col().w_full().gap(xs).pl(xs).children(bullets))
         .child(customize_paragraph(warning, "text-primary"))
         .child(
-            row()
-                .key("panel-extension-trust")
-                .w_full()
-                .gap(xs)
-                .role("checkbox")
-                .checked(trusted)
-                .label(trust_label)
-                .focusable(true)
-                .focus_ring(1.0, 2.0, t.color("focus-ring-color"))
-                .on_press_tx(move |s, tx| trust_press(s, tx))
-                .on_key(enter_action(trust))
-                .child(customize_check(trusted).mt(2.0))
-                .child(
-                    customize_paragraph(trust_label, "text-primary")
-                        .grow(1.0)
-                        .shrink(),
-                ),
+            crate::selection_controls::Checkbox::new(trust_label, trusted)
+                .primary_label()
+                .wrapping_label()
+                .top_aligned()
+                .on_toggle_tx(on_trust)
+                .build()
+                .key("panel-extension-trust"),
         )
         .child(
             row()

@@ -32,10 +32,13 @@ fn ba54_session_row_tooltip_shows_only_when_truncated_and_search_controls_match_
                         )
                         .key("toggle-closed"),
                     )
-                    .child(search_input(
-                        crate::layout::hinted_field(edit, "Filter sessions..."),
-                        "session-search",
-                    ))
+                    .child(
+                        crate::search_field::SearchField::boxed(
+                            crate::layout::hinted_field(edit, "Filter sessions..."),
+                            "session-search",
+                        )
+                        .build(),
+                    )
                     .child(filter_select(
                         "sort",
                         &sort_labels,

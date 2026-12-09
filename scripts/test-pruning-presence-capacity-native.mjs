@@ -9,12 +9,12 @@ import { withProductRuntime } from "./native-product-fixture.mjs"
 const { installPruningPresence } = await import("../packages/opencode-plugins/src/opencode/pruning-installation.ts")
 const { awaitNativePlugin } = await import("../packages/opencode-plugins/src/opencode/plugin-activation.ts")
 const { locationRequestOptions } = await import("../packages/opencode-plugins/src/opencode/compatibility/location.ts")
-const bundle = await readFile(new URL("../packages/opencode-plugins/dist/plugins/session-pruning/plugin.mjs", import.meta.url))
+const bundle = await readFile(new URL("../packages/opencode-plugins/dist/plugins/codenomad/plugin.mjs", import.meta.url))
 let presence, directory, sentinel
 try {
   await withProductRuntime(process.argv[2], async ({ root, configDirectory }) => {
     const data = path.join(root, "codenomad")
-    directory = path.join(data, "session-pruning", "presence")
+    directory = path.join(data, "codenomad", "presence")
     await mkdir(directory, { recursive: true })
     for (let i = 0; i < 445; i++) {
       const file = path.join(directory, `${randomUUID()}.lease`)
@@ -27,10 +27,10 @@ try {
   }, async ({ root, client, requests }) => {
     const location = { directory: root }, options = locationRequestOptions(location)
     const signal = AbortSignal.timeout(5_000)
-    await awaitNativePlugin(client, "codenomad-session-pruning", location, signal)
+    await awaitNativePlugin(client, "codenomad", location, signal)
     await presence.prepare(root, signal, () => {})
     const catalogue = await client.plugin.list({ location }, options)
-    assert.equal(catalogue.data.find(item => item.id === "codenomad-session-pruning")?.state.status, "active")
+    assert.equal(catalogue.data.find(item => item.id === "codenomad")?.state.status, "active")
     const session = await client.session.create({ title: "Presence capacity fixture", location }, options)
     const outline = (await client.rpc.call({ rpcID: "codenomad.session-pruning", method: "outlineLayout",
       input: { sessionID: session.id }, location }, options)).output

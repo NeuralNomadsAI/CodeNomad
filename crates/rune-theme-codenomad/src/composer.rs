@@ -59,12 +59,6 @@ pub mod icons {
         r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 15 6 6"/><path d="m15 9 6-6"/><path d="M21 16v5h-5"/><path d="M21 8V3h-5"/><path d="M3 16v5h5"/><path d="m3 21 6-6"/><path d="M3 8V3h5"/><path d="M9 9 3 3"/></g>"#,
     );
 
-    pub const MORE_HORIZONTAL: Icon = Icon {
-        name: "composer-more-horizontal",
-        view: 24.0,
-        body: r#"<g fill="currentColor" stroke="none"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></g>"#,
-    };
-
     pub const SCROLL_TO_FIRST: Icon = Icon {
         name: "composer-scroll-first",
         view: 10.0,
@@ -550,65 +544,25 @@ pub fn selector_trigger_with_keys<S: 'static>(
     press: impl Fn(&mut S, &mut Tx) + 'static,
     on_key: impl Fn(&mut S, &KeyEvent, &mut Tx) -> bool + 'static,
 ) -> El {
-    let dark = layout::dark();
-    let t = tokens(dark);
-    let kit = &*crate::kit(dark);
-    let h = bar_height();
-    let pad_x = t
-        .space(if props.compact { Space::Xs } else { Space::Sm })
-        .px();
-    let style = xs_regular();
-    let value_ink = if props.disabled {
-        t.color("text-muted")
-    } else {
-        t.color("text-primary")
-    };
-    let mut trigger = row()
-        .key(props.key)
-        .role(props.role)
-        .label(props.aria_label)
-        .help(props.help)
-        .expanded(props.open)
-        .disabled(props.disabled)
-        .focusable(!props.disabled)
-        .grow(props.weight)
-        .shrink()
-        .min_w(0.0)
-        .h(h)
-        .px(pad_x)
-        .separate(Space::Xs)
-        .center_y()
-        .motion(rune::Spring::NONE);
-    if props.show_prefix && !props.prefix.is_empty() {
-        trigger = trigger.child(
-            text(props.prefix)
-                .key(format!("{}:prefix", props.key))
-                .font(style.clone())
-                .color(t.color("text-muted"))
-                .a11y_hidden(),
-        );
-    }
-    trigger = trigger
-        .child(
-            text(props.value)
-                .key(format!("{}:value", props.key))
-                .font(style)
-                .color(value_ink)
-                .grow(1.0)
-                .shrink()
-                .truncate()
-                .a11y_hidden(),
-        )
-        .child(crate::disclosure::selector_chevron(props.open, 12.0).color(t.color("text-muted")));
-    if props.disabled {
-        trigger = trigger.opacity(disabled_opacity());
-    } else {
-        trigger = trigger
-            .hover(t.color("surface-interactive-hover"))
-            .on_press_tx(press)
-            .on_key(on_key);
-    }
-    trigger.focus_ring(1.0, -1.0, kit.c.border_focus)
+    crate::select::inline_trigger_with_keys(
+        crate::select::InlineTrigger {
+            key: props.key,
+            role: props.role,
+            aria_label: props.aria_label,
+            help: props.help,
+            prefix: props.prefix,
+            value: props.value,
+            show_prefix: props.show_prefix,
+            open: props.open,
+            disabled: props.disabled,
+            weight: props.weight,
+            compact: props.compact,
+            height: bar_height(),
+            font: xs_regular(),
+        },
+        press,
+        on_key,
+    )
 }
 
 /// Compact inline button-style selector cell in the composer footer (Enter / Space toggle).
@@ -622,14 +576,13 @@ pub fn selector_trigger<S: 'static>(
 }
 
 /// Flush `…` overflow trigger for the composer footer (32×28, transparent, hover overlay).
-pub fn more_trigger(label: &str) -> El {
+pub fn more_trigger(label: &str) -> crate::action_menu::MenuTrigger {
     let t = tokens(layout::dark());
     let h = bar_height();
-    IconButton::<()>::action(&icons::MORE_HORIZONTAL, label)
+    crate::action_menu::MenuTrigger::compact(label)
         .dimensions(h + t.space(Space::Xs).px(), h)
         .icon_size(15.0)
-        .build()
-        .motion(rune::Spring::NONE)
+        .no_motion()
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -1002,38 +955,6 @@ pub fn send_button<S: 'static>(
     button.focus_ring(1.0, -1.0, kit.c.border_focus)
 }
 
-/// Anchored popup list for the Thinking / Variant selector.
-pub fn thinking_menu<S: 'static>(
-    anchor: &str,
-    label: &str,
-    active: Option<usize>,
-    items: impl IntoIterator<Item = (String, String)>,
-) -> rune_kit::PopupList<S> {
-    rune_kit::PopupList::new("composer-thinking-menu", anchor)
-        .label(label)
-        .active(active)
-        .items(
-            items
-                .into_iter()
-                .map(|(id, name)| rune_kit::PopupItem::new(id, name)),
-        )
-}
-
-/// Compact section heading for model picker groups (Recents / Models).
-pub fn model_section_heading(label: &str) -> El {
-    let t = tokens(layout::dark());
-    row()
-        .w_full()
-        .px(t.space(Space::Xs).px())
-        .pt(t.space(Space::Xs).px())
-        .child(
-            text(label)
-                .font(xs_regular())
-                .color(t.color("text-muted"))
-                .truncate(),
-        )
-}
-
 /// Flat inline worktree trigger matching the composer footer strip (`CO3`/`CO4`).
 pub(crate) fn worktree_bar_trigger<S: 'static>(
     ctx: &WorktreeBarContext,
@@ -1047,9 +968,6 @@ pub(crate) fn worktree_bar_trigger<S: 'static>(
     choose: impl Fn(&mut S, &str, &mut Tx) + Clone + 'static,
     overlays: &mut Vec<El>,
 ) -> El {
-    let dark = layout::dark();
-    let t = tokens(dark);
-    let kit = &*crate::kit(dark);
     let h = bar_height();
     let display_value = if ctx.is_root && current.is_some() {
         ctx.workspace_label.as_str()
@@ -1061,35 +979,33 @@ pub(crate) fn worktree_bar_trigger<S: 'static>(
     } else {
         format!("{} {display_value}", ctx.prefix)
     };
-    let toggle_action: Action<S> = Rc::new(move |s, _| toggle(s));
+    let focus_target = (!open && !labels.is_empty()).then(|| {
+        let idx = current
+            .and_then(|cur| labels.iter().position(|raw| raw.as_str() == cur))
+            .unwrap_or(0);
+        format!("option{idx}")
+    });
+    let toggle_action: Action<S> = Rc::new(move |s, tx| {
+        toggle(s);
+        if let Some(target) = &focus_target {
+            tx.focus(target.clone(), tx.focus_visible() || tx.by_keys());
+        }
+    });
     let click = toggle_action.clone();
     let trigger = if ctx.compact_icon_only {
-        let mut cell = el()
-            .key("session-worktree-trigger")
-            .role("combobox")
-            .label(aria_label.clone())
-            .help(aria_label)
-            .expanded(open)
-            .disabled(disabled)
-            .focusable(!disabled)
-            .w(h)
-            .h(h)
-            .center()
-            .motion(rune::Spring::NONE)
-            .child(crate::disclosure::selector_chevron(open, 12.0).color(t.color("text-muted")));
-        if disabled {
-            cell = cell.opacity(disabled_opacity());
-        } else {
-            cell = cell
-                .hover(t.color("surface-interactive-hover"))
-                .on_press_tx(move |s, tx| click(s, tx))
-                .on_key(icon_action_key(toggle_action));
-        }
-        cell.focus_ring(1.0, -1.0, kit.c.border_focus)
+        crate::select::inline_icon_trigger(
+            WORKTREE_TRIGGER,
+            aria_label,
+            h,
+            open,
+            disabled,
+            move |s, tx| click(s, tx),
+            icon_action_key(toggle_action),
+        )
     } else {
         selector_trigger(
             Selector {
-                key: "session-worktree-trigger",
+                key: WORKTREE_TRIGGER,
                 role: "combobox",
                 aria_label: aria_label.clone(),
                 help: &aria_label,
@@ -1105,26 +1021,31 @@ pub(crate) fn worktree_bar_trigger<S: 'static>(
         )
     };
     if open && !disabled {
-        let active = current.and_then(|cur| labels.iter().position(|entry| entry == cur));
-        let items = labels.iter().map(|raw| {
-            let shown = if ctx.is_root && current == Some(raw.as_str()) {
-                ctx.workspace_label.clone()
-            } else {
-                raw.clone()
-            };
-            rune_kit::PopupItem::new(raw.clone(), shown)
-        });
-        rune_kit::PopupList::new("session-worktree-menu", "session-worktree-trigger")
+        let items: Vec<crate::select::SelectOption> = labels
+            .iter()
+            .map(|raw| {
+                let shown = if ctx.is_root && current == Some(raw.as_str()) {
+                    ctx.workspace_label.clone()
+                } else {
+                    raw.clone()
+                };
+                crate::select::SelectOption::new(raw.clone(), shown)
+            })
+            .collect();
+        crate::select::Select::options("session-worktree", items)
+            .trigger_key(WORKTREE_TRIGGER)
+            .popover_key(WORKTREE_MENU)
             .label(if ctx.prefix.is_empty() {
                 display_value
             } else {
                 &ctx.prefix
             })
-            .active(active)
-            .items(items)
+            .current(current)
+            .placement(rune_kit::Placement::TopStart)
+            .open(true)
             .on_close(close)
-            .on_choose(move |s, id, tx| choose(s, &id, tx))
-            .build(kit, overlays);
+            .on_choose(choose)
+            .build_overlay(overlays);
     }
     trigger
 }
@@ -1171,7 +1092,7 @@ mod tests {
                     VoiceButtonAction::Press(Rc::new(|_: &mut Demo, _| {}))
                 },
             )),
-            more_trigger("More"),
+            more_trigger("More").build(false, None),
             stop_button(
                 "Stop",
                 "Stop session",
@@ -1273,7 +1194,7 @@ mod tests {
                             true
                         })),
                     )),
-                    more_trigger("More"),
+                    more_trigger("More").build(false, None),
                     stop_button("Stop", "Stop", "Stop", true, |_: &mut VoiceDemo, _| {}),
                     send_button(
                         "Send",

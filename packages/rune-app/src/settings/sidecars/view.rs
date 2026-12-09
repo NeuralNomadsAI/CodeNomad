@@ -6,7 +6,7 @@ use crate::{
 use codenomad_client::sidecars::{self, PrefixMode};
 use rune::{El, col};
 use rune_theme_codenomad::{
-    Space,
+    Space, info_trigger,
     layout::{self, Layout},
     settings as chrome, web_preview as theme,
 };
@@ -120,7 +120,7 @@ impl SideCarsSection {
             t("sidecars.form.prefixMode.strip"),
             t("sidecars.form.prefixMode.preserve"),
         ];
-        let prefix_info = chrome::info_tip(
+        let prefix_info = info_trigger::tip(
             t("sidecars.form.prefixMode"),
             t("sidecars.form.prefixMode.help"),
             self.prefix_help_open,
@@ -410,7 +410,7 @@ impl SideCarsSection {
             let checked = prefs.sidecars_over_direct_https();
             let pending = prefs.sidecars_over_direct_https_pending();
             let toggle_shared = shared.clone();
-            let info = chrome::info_tip(
+            let info = info_trigger::tip(
                 t("sidecars.directHttps.title"),
                 t("sidecars.directHttps.info"),
                 self.direct_https_help_open,
@@ -420,16 +420,17 @@ impl SideCarsSection {
                 },
             )
             .key("sidecars-direct-https-help");
-            let switch = chrome::setting_switch(
+            let switch = rune_theme_codenomad::selection_controls::Switch::new(
                 t("sidecars.directHttps.title"),
                 checked,
-                pending || !prefs.can_retry(),
-                move |_: &mut S| {
-                    toggle_shared
-                        .borrow_mut()
-                        .set_sidecars_over_direct_https(!checked);
-                },
             )
+            .disabled(pending || !prefs.can_retry())
+            .on_toggle(move |_: &mut S| {
+                toggle_shared
+                    .borrow_mut()
+                    .set_sidecars_over_direct_https(!checked);
+            })
+            .build()
             .key("sidecars-direct-https-switch");
             stack = stack.child(chrome::card(chrome::setting_row_with_info(
                 t("sidecars.directHttps.title"),

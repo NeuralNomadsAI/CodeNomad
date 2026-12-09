@@ -6,7 +6,7 @@ use codenomad_client::{
 };
 use rune::{El, col, text};
 use rune_theme_codenomad::{
-    Space, TextRole,
+    Space, TextRole, info_trigger,
     layout::{self, Layout},
     output_window, settings as chrome,
 };
@@ -145,7 +145,7 @@ impl State {
         .key("opencode-logs-open")
         .expanded(self.open)
         .controls("opencode-logs-window");
-        let info = chrome::info_tip(
+        let info = info_trigger::tip(
             t("settings.opencode.logs.info"),
             t("settings.opencode.logs.info"),
             self.info_open,

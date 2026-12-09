@@ -10,6 +10,7 @@ use rune::{El, KeyEvent, Tx};
 use rune_theme_codenomad::{
     catalogue, git_panel,
     layout::hinted_field,
+    search_field::SearchField,
     shell::notices::sidebar::{self as theme, SelectAllState},
 };
 use std::{collections::HashSet, rc::Rc};
@@ -58,15 +59,6 @@ pub(super) fn filter_bar(
     } else {
         SelectAllState::Partial
     };
-    let search_input = theme::search_input(
-        hinted_field(&l.search, t("sessionList.filter.placeholder"))
-            .label(name)
-            .input_mode(rune::InputMode::Search)
-            .autofill(rune::Autofill::Off)
-            .on_edit(screen::edit(scope, Editor::Search))
-            .on_key(editor_keys),
-        "session-search",
-    );
     let toggle_all_ids = all_selectable_ids.clone();
     let select_all_btn = theme::select_all_button(
         "session-select-all",
@@ -78,6 +70,28 @@ pub(super) fn filter_bar(
             session_actions::toggle_select_all(s, toggle_all_ids.clone(), tx)
         }),
     );
+    let search_row = SearchField::boxed(
+        hinted_field(&l.search, t("sessionList.filter.placeholder"))
+            .label(name)
+            .input_mode(rune::InputMode::Search)
+            .autofill(rune::Autofill::Off)
+            .on_edit(screen::edit(scope, Editor::Search))
+            .on_key(editor_keys),
+        "session-search",
+    )
+    .clear_button(
+        !l.search.text.is_empty(),
+        t("sessionList.status.clear"),
+        screen::action_tx(scope, |s, tx| {
+            if let Some(l) = s.screen.launcher_mut() {
+                l.search = rune::edit::TextEdit::new("");
+            }
+            tx.focus("session-search", tx.focus_visible());
+            tx.instant();
+        }),
+    )
+    .filter_toggle(select_all_btn)
+    .build();
     let (pair_w, pair_menu_w) = theme::filter_select_pair_widths(width);
     let sort_activity_label = t("sessionList.sort.activity").to_owned();
     let sort_name_label = t("sessionList.sort.name").to_owned();
@@ -194,18 +208,26 @@ pub(super) fn filter_bar(
         },
         filter_overlays,
     );
-    let main_checkbox = theme::filter_checkbox(
-        "session-filter-main",
+    let main_checkbox = rune_theme_codenomad::selection_controls::Checkbox::compact(
         t("sessionList.filter.includeMainSessions"),
         active_include_main,
-        screen::action_tx(scope, session_actions::toggle_include_main_sessions),
-    );
-    let subsessions_checkbox = theme::filter_checkbox(
-        "session-filter-subsessions",
+    )
+    .on_toggle_tx(screen::action_tx(
+        scope,
+        session_actions::toggle_include_main_sessions,
+    ))
+    .build()
+    .key("session-filter-main");
+    let subsessions_checkbox = rune_theme_codenomad::selection_controls::Checkbox::compact(
         t("sessionList.filter.includeSubsessions"),
         active_include_sub,
-        screen::action_tx(scope, session_actions::toggle_include_subsessions),
-    );
+    )
+    .on_toggle_tx(screen::action_tx(
+        scope,
+        session_actions::toggle_include_subsessions,
+    ))
+    .build()
+    .key("session-filter-subsessions");
     let favorites_toggle = theme::filter_favorites_toggle(
         "session-filter-favorites-only",
         t("sessionList.favorite.only"),
@@ -284,7 +306,7 @@ pub(super) fn filter_bar(
         .key("session-search-bar")
         .role("group")
         .label(name)
-        .child(theme::search_input_row(search_input, select_all_btn))
+        .child(search_row)
         .child(theme::filter_select_row(sort_select, worktree_select))
         .child(archive_select)
         .child(theme::filter_scope_row(main_checkbox, subsessions_checkbox))

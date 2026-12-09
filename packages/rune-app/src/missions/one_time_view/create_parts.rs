@@ -13,10 +13,7 @@ use codenomad_client::{
 };
 use rune::El;
 use rune_theme_codenomad::{
-    git_panel::{
-        self as theme,
-        ButtonLook::{Flat, Submit},
-    },
+    git_panel::{self as theme, ButtonLook::Flat},
     layout::{self, Layout},
     missions::{self as mtheme, CalloutTone},
     settings as chrome,
@@ -30,37 +27,41 @@ pub(super) fn coordinator_picker<S: 'static>(
 ) -> El {
     let label = t("missions.scheduling.coordinatorMode");
     let mut group = mtheme::column().child(mtheme::editor_field_label(label));
-    let mut actions = layout::action_row().role("radiogroup").label(label);
-    for (existing, key) in [
+    let choices = [
         (false, "missions.scheduling.coordinatorNew"),
         (true, "missions.scheduling.coordinatorExisting"),
-    ] {
-        let owner = owner.clone();
-        let selected = existing == choice.existing;
-        actions = actions.child(
-            theme::button(
-                t(key),
-                if selected { Submit } else { Flat },
-                locked,
-                move |state, tx| {
-                    if let Some(panel) = owner.get(state).0
-                        && let Some(choice) = panel.coordinator_choice()
-                    {
-                        let changed = choice.existing != existing;
-                        choice.use_existing(existing);
-                        if changed && existing && choice.rows.is_empty() {
-                            panel.load_calendar_coordinators();
-                        }
-                        tx.instant();
-                    }
-                },
-            )
-            .role("radio")
-            .checked(selected)
-            .focus_selected(selected)
-            .key(key),
-        );
-    }
+    ];
+    let radio_owner = owner.clone();
+    let actions = rune_theme_codenomad::selection_controls::RadioGroup::new(
+        "mission-calendar-coordinator-mode",
+        label,
+    )
+    .horizontal()
+    .disabled(locked)
+    .items(choices.into_iter().map(|(existing, key)| {
+        rune_theme_codenomad::selection_controls::Radio::new(
+            key,
+            t(key),
+            existing == choice.existing,
+        )
+        .key(key)
+    }))
+    .on_select_tx(move |state: &mut S, index, _, tx| {
+        let Some((existing, _)) = choices.get(index).copied() else {
+            return;
+        };
+        if let Some(panel) = radio_owner.get(state).0
+            && let Some(choice) = panel.coordinator_choice()
+        {
+            let changed = choice.existing != existing;
+            choice.use_existing(existing);
+            if changed && existing && choice.rows.is_empty() {
+                panel.load_calendar_coordinators();
+            }
+            tx.instant();
+        }
+    })
+    .build();
     group = group.child(actions);
     if !choice.existing {
         return group;
@@ -146,13 +147,14 @@ pub(super) fn followed_sources<S: 'static>(
     let choice = |row: &codenomad_client::catalog::Session, selected: bool| {
         let owner = owner.clone();
         let id = row.id.clone();
-        chrome::checkbox_cell(
-            row.title.clone(),
-            selected,
-            locked
-                || (!selected
-                    && (sources.loading() || sources.selected.len() >= MAX_WATCHED_CONVERSATIONS)),
-            move |state: &mut S| {
+        rune_theme_codenomad::selection_controls::Checkbox::cell(row.title.clone(), selected)
+            .disabled(
+                locked
+                    || (!selected
+                        && (sources.loading()
+                            || sources.selected.len() >= MAX_WATCHED_CONVERSATIONS)),
+            )
+            .on_toggle(move |state: &mut S| {
                 if let Some(panel) = owner.get(state).0
                     && !panel.one_time.busy
                     && let Some(Mode::Create(draft)) = &mut panel.one_time.mode
@@ -161,9 +163,9 @@ pub(super) fn followed_sources<S: 'static>(
                     draft.followed.toggle(&id, &panel.backend, &panel.wake);
                     draft.validation_error = None;
                 }
-            },
-        )
-        .key(format!("mission-followed-{}", row.id))
+            })
+            .build()
+            .key(format!("mission-followed-{}", row.id))
     };
     for row in &sources.selected {
         group = group.child(choice(row, true));

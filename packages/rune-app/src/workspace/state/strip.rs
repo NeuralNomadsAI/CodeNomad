@@ -142,7 +142,6 @@ pub fn strip(s: &State, touch: bool, skip_tab: bool) -> El {
     let interaction = rune_theme_codenomad::tabs::StripInteraction {
         state: &s.shell.tab_strip,
         state_mut: |s: &mut State| &mut s.shell.tab_strip,
-        wake: Some(s.wake.clone()),
         can_reorder: !touch && !busy(s) && ui.entries.len() > 1,
         on_move: std::rc::Rc::new(|s: &mut State, tab_id, target_id, after, tx| {
             super::tabs::move_tab(s, tab_id, target_id, after, tx);

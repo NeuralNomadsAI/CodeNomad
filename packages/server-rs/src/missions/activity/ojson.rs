@@ -1,3 +1,4 @@
+#![allow(dead_code)]
 //! Insertion-ordered JSON with `JSON.stringify` output, UTF-16 measures, the
 //! reference `contentDigest` and `missionPanelPage` (reference
 //! `missions/content-digest.ts`, `missions/mission-panel-page.ts`). The crate's
@@ -300,11 +301,7 @@ pub fn panel_page(header: &[(String, J)], values: &[J], cursor: Option<&Cursor>)
             let lone = slice.last().is_some_and(|u| high(*u));
             let shown = if lone { &slice[..slice.len() - 1] } else { slice };
             let size = bytes(&answer(&[piece(index, offset, shown)], index, end)) + if lone { 6 } else { 0 };
-            if size <= PAGE_BYTES {
-                low = end
-            } else {
-                high_end = end - 1
-            }
+            if size <= PAGE_BYTES { low = end } else { high_end = end - 1 }
         }
         if low < text.len() && low > 0 && high(text[low - 1]) {
             low -= 1;
@@ -395,7 +392,9 @@ mod tests {
         let small = panel_page(&header(), &rows, None).unwrap();
         assert_eq!(
             small.stringify(),
-            format!(r#"{{"available":true,"version":1,"projectID":"p","source":"activity","page":{{"digest":"{digest}","total":1,"pieces":[{{"index":0,"offset":0,"characters":3,"text":"\"x\""}}]}}}}"#)
+            format!(
+                r#"{{"available":true,"version":1,"projectID":"p","source":"activity","page":{{"digest":"{digest}","total":1,"pieces":[{{"index":0,"offset":0,"characters":3,"text":"\"x\""}}]}}}}"#
+            )
         );
     }
 }

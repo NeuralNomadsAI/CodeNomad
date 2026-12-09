@@ -1,11 +1,50 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import { clickAt, dragBetween, pressKeys } from "./input"
-import type { PageSession } from "./protocol"
-import { cdpSession } from "./cdp-driver"
+import { operationDriver } from "./driver"
+import type { PageChannel, PageSession } from "./protocol"
 import { performAction } from "./actions"
-import { declaration } from "./functions"
+import { declaration, ELEMENT_FUNCTIONS, GLOBAL_FUNCTIONS, handleResult } from "./functions"
 import { PageDriverUnsupportedError, PageTargetChangedError } from "./protocol"
+
+function cdpSession(channel: PageChannel, checkpoint: () => Promise<void>, markAutomation: boolean): PageSession {
+  const driver = operationDriver("cdp", async operation => {
+    const optional = (key: string, value: unknown): Record<string, unknown> => value === undefined ? {} : { [key]: value }
+    switch (operation.op) {
+      case "resolve": return optional("handle", ((await channel.send("DOM.resolveNode", { backendNodeId: operation.node })).object as { objectId?: string })?.objectId)
+      case "call": {
+        const id = operation.function
+        const result = Object.hasOwn(ELEMENT_FUNCTIONS, id)
+          ? await channel.send("Runtime.callFunctionOn", { objectId: operation.handle,
+              functionDeclaration: declaration(id as keyof typeof ELEMENT_FUNCTIONS, markAutomation),
+              arguments: operation.args.map(value => value && typeof value === "object" && Object.hasOwn(value, "handle") ? { objectId: (value as { handle: string }).handle } : { value }) })
+          : await channel.send("Runtime.evaluate", { expression: GLOBAL_FUNCTIONS[id as keyof typeof GLOBAL_FUNCTIONS] })
+        const failure = result.exceptionDetails as { exception?: { description?: unknown }; text?: unknown } | undefined
+        if (failure) return { exception: String(failure.exception?.description ?? failure.text ?? "") }
+        const value = result.result as { value?: unknown; objectId?: string } | undefined
+        return handleResult(id) ? optional("handle", value?.objectId) : optional("value", value?.value)
+      }
+      case "scroll-into-view": return channel.send("DOM.scrollIntoViewIfNeeded", { backendNodeId: operation.node })
+      case "geometry": return channel.send("DOM.getContentQuads", { backendNodeId: operation.node })
+      case "viewport": {
+        const metrics = await channel.send("Page.getLayoutMetrics")
+        const vp = (metrics.cssLayoutViewport ?? metrics.layoutViewport) as { clientWidth?: number; clientHeight?: number } | undefined
+        return { ...optional("width", vp?.clientWidth), ...optional("height", vp?.clientHeight) }
+      }
+      case "hit-test": {
+        const metrics = await channel.send("Page.getLayoutMetrics")
+        const scroll = (metrics.cssLayoutViewport ?? metrics.layoutViewport) as { pageX?: number; pageY?: number } | undefined
+        const result = await channel.send("DOM.getNodeForLocation", { x: operation.x + Math.floor(scroll?.pageX ?? 0), y: operation.y + Math.floor(scroll?.pageY ?? 0) })
+        return optional("node", result.backendNodeId)
+      }
+      case "pointer": case "wheel": return channel.send("Input.dispatchMouseEvent", operation.event as unknown as Record<string, unknown>)
+      case "keyboard": return channel.send("Input.dispatchKeyEvent", operation.event as unknown as Record<string, unknown>)
+      case "insert-text": return channel.send("Input.insertText", { text: operation.text })
+      default: return {}
+    }
+  }, checkpoint, markAutomation)
+  return { driver, checkpoint, markAutomation }
+}
 
 const click = { kind: "click", ref: "e1", backendNodeId: 1 } as const
 

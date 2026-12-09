@@ -511,20 +511,21 @@ pub(super) fn view(s: &State) -> Option<El> {
                     shell::service_row(
                         Some(rune_theme_codenomad::status_dot::service(dot)),
                         &server.name,
-                        [shell::compact_switch(
-                            &aria,
-                            running,
-                            disabled,
-                            screen::action(&s.input_scope, move |s| {
-                                let wake = s.wake.clone();
-                                s.status_services.mcp.toggle_server(
-                                    server_name.clone(),
-                                    next_connect,
-                                    &wake,
-                                );
-                            }),
-                        )
-                        .key(format!("mcp-switch-{}", server.name))],
+                        [
+                            rune_theme_codenomad::selection_controls::Switch::new(&aria, running)
+                                .compact()
+                                .disabled(disabled)
+                                .on_toggle(screen::action(&s.input_scope, move |s| {
+                                    let wake = s.wake.clone();
+                                    s.status_services.mcp.toggle_server(
+                                        server_name.clone(),
+                                        next_connect,
+                                        &wake,
+                                    );
+                                }))
+                                .build()
+                                .key(format!("mcp-switch-{}", server.name)),
+                        ],
                     ),
                 );
                 if let McpState::Error(err) = &server.status {

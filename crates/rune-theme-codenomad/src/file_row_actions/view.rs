@@ -122,19 +122,46 @@ pub fn view<S: 'static>(
     } else {
         inline
     };
-    let mut trigger_item = Item::new("trigger", &actions.menu.label, |_, _| {});
-    trigger_item.icon = Some(Rc::new(move || {
-        rune::icon(&MORE, t.metric("fileRowActionGlyph", "width").px())
-    }));
-    let trigger = button(
-        state,
-        at,
-        key,
-        format!("{key}:trigger"),
-        Rc::new(trigger_item),
-    );
+    let trigger_key = format!("{key}:trigger");
+    let menu_key = format!("{key}:menu");
+    let trigger_hover = state.hovered.as_deref() == Some(trigger_key.as_str());
+    let trigger_focus =
+        state.focused.as_deref() == Some(trigger_key.as_str()) && state.focus_visible;
+    let trigger_alpha = if open || trigger_hover || trigger_focus {
+        1.0
+    } else {
+        t.metric("fileRowAction", "opacity").px()
+    };
+    let hover_owner = key.to_owned();
+    let hover_key = trigger_key.clone();
+    let trigger = action_menu::MenuTrigger::compact(&actions.menu.label)
+        .dimensions(
+            t.metric("fileRowAction", "minWidth").px(),
+            t.metric("fileRowAction", "minHeight").px(),
+        )
+        .icon_size(t.metric("fileRowActionGlyph", "width").px())
+        .radius(0.0)
+        .no_focus_ring()
+        .no_motion()
+        .build(open, Some(&menu_key))
+        .padding(t.metric("fileRowAction", "paddingLeft").px())
+        .opacity(trigger_alpha)
+        .focus_ring(
+            t.metric("fileRowActionFocus", "outlineWidth").px(),
+            t.metric("fileRowActionFocus", "outlineOffset").px(),
+            t.color("accent-primary"),
+        )
+        .on_hover_change(move |s, inside, _| {
+            if let Some(state) = at(s, &hover_owner) {
+                if inside {
+                    state.hovered = Some(hover_key.clone());
+                } else if state.hovered.as_deref() == Some(hover_key.as_str()) {
+                    state.hovered = None;
+                }
+            }
+        });
     let (trigger, popup) =
-        action_menu::view(menus, menu_at, actions.menu.clone(), trigger, viewport);
+        action_menu::view_el(menus, menu_at, actions.menu.clone(), trigger, viewport);
     let has_menu = actions.menu.items.len() >= actions.menu.min_items;
     let trigger = if compact && has_menu {
         trigger

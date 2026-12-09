@@ -1,4 +1,4 @@
-use super::{bordered_control, changes};
+use super::changes;
 use crate::{
     Space, TextRole,
     layout::{Layout, dark},
@@ -325,26 +325,4 @@ pub fn filter_bar(input: El) -> El {
         .px(t.space(Space::Md).px())
         .py(t.space(Space::Sm).px())
         .child(input)
-}
-
-pub fn filter_input<S: 'static>(
-    value: &rune::edit::TextEdit,
-    label: &str,
-    edit: impl for<'a> Fn(&'a mut S) -> &'a mut rune::edit::TextEdit + 'static,
-) -> El {
-    let dark = dark();
-    let t = tokens(dark);
-    let small = t.text(TextRole::Small);
-    let height = small.line_px() + 2.0 * t.space(Space::Xs).px();
-    bordered_control(
-        crate::layout::hinted_field(value, label)
-            .label(label)
-            .text_style(small)
-            .height(height)
-            .input_mode(rune::InputMode::Search)
-            .autofill(rune::Autofill::Off)
-            .on_edit(edit)
-            .build(&crate::field_kit(dark)),
-    )
-    .key("git-filter")
 }

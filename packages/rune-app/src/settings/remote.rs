@@ -6,7 +6,7 @@ use codenomad_client::{
 };
 use rune::{El, Waker, col, text};
 use rune_theme_codenomad::{
-    Space, TextRole,
+    Space, TextRole, info_trigger,
     layout::{self, Layout},
     settings as chrome,
 };
@@ -1230,7 +1230,7 @@ impl Remote {
                 display_state.i18n_key()
             };
             let disabled_info = status.disabled_by_administrator.then(|| {
-                chrome::info_tip(
+                info_trigger::tip(
                     t("remoteControl.state.disabled"),
                     t("remoteControl.disabled.info"),
                     self.disabled_info_open,
@@ -1367,7 +1367,7 @@ impl Remote {
 
                 let previews_next = !status.previews;
                 let previews_shared = shared.clone();
-                let previews_info = chrome::info_tip(
+                let previews_info = info_trigger::tip(
                     t("remoteControl.previews.title"),
                     t("remoteControl.previews.info"),
                     self.previews_info_open,
@@ -1378,21 +1378,23 @@ impl Remote {
                     },
                 )
                 .key("remote-control-previews-info");
-                let previews_switch = chrome::setting_switch(
+                let previews_switch = rune_theme_codenomad::selection_controls::Switch::new(
                     t("remoteControl.previews.title"),
                     status.previews,
-                    !available || busy || starting || self.needs_read || !self.snapshot_verified,
-                    move |s: &mut S| {
-                        let Some(state) = access(s) else { return };
-                        let prefs = previews_shared.borrow();
-                        if let Some(backend) = prefs.backend.as_ref().filter(|_| prefs.can_retry())
-                            && let Some(wake) =
-                                prefs.window_wake.as_ref().or(prefs.main_wake.as_ref())
-                        {
-                            state.start(&prefs, backend, wake, Action::SetPreviews(previews_next));
-                        }
-                    },
                 )
+                .disabled(
+                    !available || busy || starting || self.needs_read || !self.snapshot_verified,
+                )
+                .on_toggle(move |s: &mut S| {
+                    let Some(state) = access(s) else { return };
+                    let prefs = previews_shared.borrow();
+                    if let Some(backend) = prefs.backend.as_ref().filter(|_| prefs.can_retry())
+                        && let Some(wake) = prefs.window_wake.as_ref().or(prefs.main_wake.as_ref())
+                    {
+                        state.start(&prefs, backend, wake, Action::SetPreviews(previews_next));
+                    }
+                })
+                .build()
                 .key("remote-control-previews-switch");
                 rc = rc.child(chrome::setting_row_with_info(
                     t("remoteControl.previews.title"),

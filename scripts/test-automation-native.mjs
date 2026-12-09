@@ -10,7 +10,7 @@ import { jsonResponse } from "./fixtures/native-product-http.mjs"
 
 const tools = ["codenomad_act", "codenomad_inspect", "codenomad_screenshot"]
 let project, config, setupLog
-await withCodenomadRs({ cli: process.argv[2], plugins: "automation,session-pruning",
+await withCodenomadRs({ cli: process.argv[2], plugins: "codenomad",
   deferBackend: true, distinctBackendConfig: true, projectConfig: true,
   async prepare({ root, configDirectory }) {
     config = configDirectory
@@ -40,19 +40,19 @@ export default { id: "fixture.automation-setup", async setup(ctx) {
     `native model tools: ${expected.join(", ") || "none"}`, 45_000, signal)
   assert.deepEqual(await sample(), [])
 
-  const start = async options => {
+  const start = async (options = { stoppedDeveloper: true }) => {
     const backend = await fixture.startBackend(options)
     await backend.openWorkspace(project)
     return backend
   }
   const first = await start({ stoppedDeveloper: true })
-  await activePlugins(fixture, location, ["codenomad.automation", "codenomad-session-pruning", "fixture.automation-setup"])
+  await activePlugins(fixture, location, ["codenomad", "fixture.automation-setup"])
   await visible(tools)
   assert.equal(await readFile(path.join(config, "opencode.json"), "utf8"), "{}\n")
   for (const key of ["OPENCODE_CONFIG_DIR", "XDG_CONFIG_HOME", "XDG_DATA_HOME"])
-    await assert.rejects(readFile(path.join(fixture.root, `backend-${key}`, "plugins", "codenomad-automation.ts")), { code: "ENOENT" })
+    await assert.rejects(readFile(path.join(fixture.root, `backend-${key}`, "plugins", "codenomad.ts")), { code: "ENOENT" })
 
-  const presence = await pluginLeaseDirectory(path.join(config, "plugins", "codenomad-automation.ts"))
+  const presence = await pluginLeaseDirectory(path.join(config, "plugins", "codenomad.ts"))
   const liveLeases = async () => (await readdir(presence)).filter(name => name.endsWith(".lease")).sort()
   const firstLeases = await liveLeases()
   assert.equal(firstLeases.length, 1)

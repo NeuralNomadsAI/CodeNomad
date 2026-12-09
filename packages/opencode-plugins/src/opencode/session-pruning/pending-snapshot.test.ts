@@ -9,8 +9,8 @@ import { setTimeout as delay } from "node:timers/promises"
 import { Cause, Context, Deferred, Effect, Exit, Fiber, Layer, LayerMap, RcMap, Schema, Scope } from "effect"
 import { Location, type Plugin } from "@opencode/plugin/effect"
 import { PendingSnapshotRpc, readPendingSnapshot, registerPendingSnapshot } from "./pending-snapshot"
-import { desktopPlugin } from "./desktop-plugin"
-import { PRESENCE_EXPIRY_MS, PRESENCE_INTERVAL_MS } from "./presence"
+import { desktopPlugin } from "../codenomad/plugin"
+import { PRESENCE_EXPIRY_MS, PRESENCE_INTERVAL_MS } from "../desktop-plugin-presence"
 
 const mapTag = Context.Service<never, unknown>("@opencode/example/LocationServiceMap")
 class locationTag extends Context.Service<locationTag, unknown>()("@opencode/Location") {}
@@ -219,7 +219,7 @@ test("production entry shares one presence lifecycle for old/new RPCs, never dou
     yield* Effect.addFinalizer(() => dispose)
     return { dispose, events: { emit: () => Effect.void } }
   })
-  const tool = { transform: (transform: (editor: any) => void) => Effect.gen(function* () {
+  const tool = { reload: () => Effect.void, transform: (transform: (editor: any) => void) => Effect.gen(function* () {
     const entry = { closed: false }
     transform({ add: (definition: any) => {
       assert.equal(definition.name, "session_search")
@@ -230,14 +230,15 @@ test("production entry shares one presence lifecycle for old/new RPCs, never dou
     yield* Effect.addFinalizer(() => dispose)
     return { dispose }
   }) }
-  // Unrelated native domains reject calls; presence owns RPCs and the search tool.
+  // Unrelated native domains reject calls; presence owns RPCs, hooks and tools.
   const unused: any = new Proxy(() => { throw new Error("Unexpected native API or hook") }, { get: () => unused })
   const rpc = Object.assign(() => {}, { register })
+  const session = new Proxy({ hook: () => Effect.sync(() => ({ dispose: Effect.void })) }, { get: (target, property) => Reflect.get(target, property) ?? unused })
   // The Design transforms register at load, outside presence; no lease here requests Design.
   const designTransforms: string[] = []
   const designDomain = (name: string) => ({ reload: () => Effect.die(new Error("Unexpected Design reload")),
     transform: () => Effect.sync(() => { designTransforms.push(name); return { dispose: Effect.void } }) })
-  const ctx = new Proxy({ app: { version: "2.0.22" }, rpc, tool, agent: designDomain("agent"), skill: designDomain("skill"), location: origin, options: {} }, {
+  const ctx = new Proxy({ app: { version: "2.0.22" }, rpc, tool, session, agent: designDomain("agent"), skill: designDomain("skill"), location: origin, options: {} }, {
     get: (target, property) => Reflect.get(target, property) ?? unused,
   }) as unknown as Plugin.Context
   const scope = await Effect.runPromise(Scope.make())
@@ -259,7 +260,7 @@ test("production entry shares one presence lifecycle for old/new RPCs, never dou
     "outline", "outlineLayout", "outlinePreview", "preview", "prune", "pruneBatch", "sessionAttachment", "window", "windowFilteredV1", "windowUserFilesV1"])
   assert.deepEqual(entries[1].methods, ["snapshot"])
   assert.deepEqual(entries[2].methods, ["list"])
-  assert.equal(tools.length, 1)
+  assert.equal(tools.length, 2)
   await fs.writeFile(b, "")
   await fs.unlink(a)
   await tick(() => completedWrites.has(`${b}.ready`))
@@ -275,7 +276,7 @@ test("production entry shares one presence lifecycle for old/new RPCs, never dou
   await tick(() => true)
   await delay(20)
   assert.equal(entries.length, 6, "Stable presence must not double-register")
-  assert.equal(tools.length, 2)
+  assert.equal(tools.length, 4)
   await close()
   assert(entries.every(entry => entry.closed))
   assert(tools.every(entry => entry.closed))

@@ -6,23 +6,16 @@
   "license": "MIT",
   "type": "module",
   "scripts": {
-    "build": "bun run build:pruning && bun run build:automation && bun run build:missions && bun run build:memory",
-    "build:pruning": "bun ./scripts/build-session-pruning.mjs",
-    "build:automation": "bun ./scripts/build-automation-plugin.mjs",
-    "build:missions": "bun ./scripts/build-missions-plugin.mjs",
-    "build:memory": "bun ./scripts/build-memory-plugin.mjs",
+    "build": "bun ./scripts/build-codenomad-plugin.mjs",
     "typecheck": "tsc --noEmit -p tsconfig.json"
   },
   "dependencies": {
     "@opencode/client": "2.4.6",
     "@opencode/schema": "2.4.6",
-    "effect": "4.1.0",
-    "npm-package-arg": "^13.0.2",
-    "zod": "^4.6.6"
+    "effect": "4.1.0"
   },
   "devDependencies": {
     "@opencode/plugin": "2.4.6",
-    "@types/npm-package-arg": "^6.1.4",
     "ajv": "^6.12.6",
     "dom-accessibility-api": "0.7.1",
     "jsonc-parser": "^3.3.1",

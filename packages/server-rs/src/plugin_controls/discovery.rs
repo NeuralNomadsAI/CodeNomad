@@ -199,7 +199,7 @@ pub(super) fn discovery_loaders(
             };
             let mut ids = BTreeSet::new();
             let service_child = style.join(folder, &name);
-            if let Some(m) = managed_desktop_plugin_for_source(managed, &service_child, style) {
+            for m in managed_desktop_plugins_for_source(managed, &service_child, style) {
                 for id in &m.ids {
                     ids.insert(id.clone());
                 }
@@ -269,11 +269,20 @@ pub(super) fn file_url_to_path(raw: &str, style: Style) -> Option<String> {
     Some(path.to_string_lossy().into_owned())
 }
 
-pub(super) fn managed_desktop_plugin_for_source<'a>(
-    installations: &'a [ManagedDesktopPlugin],
-    source: &str,
-    style: Style,
-) -> Option<&'a ManagedDesktopPlugin> {
+#[derive(Clone, Debug)]
+pub(super) enum ManagedSourceMatch<'a> {
+    None,
+    Entry(&'a ManagedDesktopPlugin),
+    Plugins(Vec<&'a ManagedDesktopPlugin>),
+}
+
+impl ManagedSourceMatch<'_> {
+    pub(super) fn is_match(&self) -> bool {
+        !matches!(self, Self::None)
+    }
+}
+
+fn managed_source_identity(source: &str, style: Style) -> Option<String> {
     let local = if source.as_bytes().get(..5).is_some_and(|p| p.eq_ignore_ascii_case(b"file:")) {
         file_url_to_path(source, style)?
     } else {
@@ -282,23 +291,55 @@ pub(super) fn managed_desktop_plugin_for_source<'a>(
     if !style.valid_absolute(&local) {
         return None;
     }
-    let identity = style.fold(&style.normalize(&local));
-    installations.iter().find(|entry| {
-        style.fold(&style.normalize(&entry.entry)) == identity
-            || style.fold(&style.normalize(&entry.plugin)) == identity
-    })
+    Some(style.fold(&style.normalize(&local)))
+}
+
+pub(super) fn match_managed_desktop_plugins<'a>(
+    installations: &'a [ManagedDesktopPlugin],
+    source: &str,
+    style: Style,
+) -> ManagedSourceMatch<'a> {
+    let Some(identity) = managed_source_identity(source, style) else {
+        return ManagedSourceMatch::None;
+    };
+    if let Some(entry) = installations.iter().find(|entry| style.fold(&style.normalize(&entry.entry)) == identity) {
+        return ManagedSourceMatch::Entry(entry);
+    }
+    let plugins: Vec<&'a ManagedDesktopPlugin> =
+        installations.iter().filter(|entry| style.fold(&style.normalize(&entry.plugin)) == identity).collect();
+    if plugins.is_empty() { ManagedSourceMatch::None } else { ManagedSourceMatch::Plugins(plugins) }
+}
+
+pub(super) fn managed_desktop_plugins_for_source<'a>(
+    installations: &'a [ManagedDesktopPlugin],
+    source: &str,
+    style: Style,
+) -> Vec<&'a ManagedDesktopPlugin> {
+    match match_managed_desktop_plugins(installations, source, style) {
+        ManagedSourceMatch::None => Vec::new(),
+        ManagedSourceMatch::Entry(entry) => vec![entry],
+        ManagedSourceMatch::Plugins(plugins) => plugins,
+    }
 }
 
 fn is_sha256_hex(s: &str) -> bool {
     s.len() == 64 && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
-fn parse_managed_desktop_plugin_entry(feature: &str, source: &str, style: Style) -> Option<String> {
+fn parse_managed_desktop_plugin_entry(feature: &str, source: &str, style: Style) -> Option<(String, &'static str)> {
     let marker = format!("// Managed by CodeNomad: {} lifecycle v1\n", feature.replace('-', " "));
     let body = source.strip_prefix(&marker)?;
     let (import_line, export_line) = body.split_once('\n')?;
-    let spec_json = import_line.strip_prefix("import { desktopPlugin } from ")?;
-    let rest = export_line.strip_prefix("export default desktopPlugin(")?.strip_suffix(")\n")?;
+    let (export_name, spec_json, rest) = if let Some(spec) = import_line.strip_prefix("import { desktopPlugin } from ")
+    {
+        ("desktopPlugin", spec, export_line.strip_prefix("export default desktopPlugin(")?.strip_suffix(")\n")?)
+    } else if feature == "missions"
+        && let Some(spec) = import_line.strip_prefix("import { missionsPlugin } from ")
+    {
+        ("missionsPlugin", spec, export_line.strip_prefix("export default missionsPlugin(")?.strip_suffix(")\n")?)
+    } else {
+        return None;
+    };
 
     let url_str: String = serde_json::from_str(spec_json).ok()?;
     let args: Vec<Value> = serde_json::from_str(&format!("[{rest}]")).ok()?;
@@ -324,10 +365,14 @@ fn parse_managed_desktop_plugin_entry(feature: &str, source: &str, style: Style)
         return None;
     }
     let native_dir = style.dirname(presence_dirs[0]);
+    let shared_bundle_dir = (feature == "missions" && export_name == "missionsPlugin")
+        .then(|| style.join(&style.dirname(&native_dir), "codenomad"));
     let plugin = file_url_to_path(&url_str, style)?;
     let plugin_base = style.basename(&plugin);
     let plugin_hash = plugin_base.strip_suffix(".mjs")?;
-    if style.dirname(&plugin) != native_dir || !is_sha256_hex(plugin_hash) {
+    let plugin_dir = style.dirname(&plugin);
+    let valid_dir = plugin_dir == native_dir || shared_bundle_dir.as_deref() == Some(plugin_dir.as_str());
+    if !valid_dir || !is_sha256_hex(plugin_hash) {
         return None;
     }
     if args.len() == 2 {
@@ -347,7 +392,7 @@ fn parse_managed_desktop_plugin_entry(feature: &str, source: &str, style: Style)
             }
             let file = art.get("file")?.as_str()?;
             let sha = art.get("sha256")?.as_str()?;
-            if !is_sha256_hex(sha) || style.dirname(file) != native_dir {
+            if !is_sha256_hex(sha) || (role == "provider" && style.dirname(file) != native_dir) {
                 return None;
             }
             let expected_name = if role == "provider" { format!("{sha}.provider.mjs") } else { format!("{sha}.mjs") };
@@ -356,7 +401,7 @@ fn parse_managed_desktop_plugin_entry(feature: &str, source: &str, style: Style)
             }
         }
     }
-    Some(plugin)
+    Some((plugin, export_name))
 }
 
 fn desktop_plugin_ids(bundle: &[u8]) -> Vec<String> {
@@ -382,6 +427,26 @@ fn desktop_plugin_ids(bundle: &[u8]) -> Vec<String> {
     out
 }
 
+fn shim_plugin_ids(feature: &str, export_name: &str, bundle_ids: Vec<String>) -> Vec<String> {
+    match (feature, export_name) {
+        ("codenomad", "desktopPlugin") => {
+            if bundle_ids.iter().any(|id| id == "codenomad") {
+                vec!["codenomad".to_owned()]
+            } else {
+                Vec::new()
+            }
+        }
+        ("missions", "missionsPlugin") => {
+            if bundle_ids.iter().any(|id| id == "codenomad.missions") {
+                vec!["codenomad.missions".to_owned()]
+            } else {
+                Vec::new()
+            }
+        }
+        _ => bundle_ids,
+    }
+}
+
 /// `readManagedDesktopPlugins` (`desktop-plugin-managed.ts:79`) on the host filesystem.
 pub(super) fn read_managed_desktop_plugins(global_dir: &str, style: Style) -> Vec<ManagedDesktopPlugin> {
     let directory = style.join(global_dir, "plugins");
@@ -389,18 +454,25 @@ pub(super) fn read_managed_desktop_plugins(global_dir: &str, style: Style) -> Ve
     let mut result = Vec::new();
     for entry in entries.flatten() {
         let Some(name) = entry.file_name().to_str().map(str::to_owned) else { continue };
-        let Some(feature) = name.strip_prefix("codenomad-").and_then(|s| s.strip_suffix(".ts")) else { continue };
-        if feature.is_empty()
-            || !feature.as_bytes()[0].is_ascii_lowercase()
-            || !feature.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
-        {
-            continue;
-        }
+        let feature = if name == "codenomad.ts" {
+            "codenomad"
+        } else {
+            let Some(feature) = name.strip_prefix("codenomad-").and_then(|s| s.strip_suffix(".ts")) else { continue };
+            if feature.is_empty()
+                || !feature.as_bytes()[0].is_ascii_lowercase()
+                || !feature.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+            {
+                continue;
+            }
+            feature
+        };
         let Some(source_bytes) = artifact::read_regular_nofollow(&Path::new(&directory).join(&name), 64 * 1024) else {
             continue;
         };
         let Ok(source_text) = std::str::from_utf8(&source_bytes) else { continue };
-        let Some(plugin) = parse_managed_desktop_plugin_entry(feature, source_text, style) else { continue };
+        let Some((plugin, export_name)) = parse_managed_desktop_plugin_entry(feature, source_text, style) else {
+            continue;
+        };
         let plugin_base = style.basename(&plugin);
         let Some(expected_hash) = plugin_base.strip_suffix(".mjs") else { continue };
         let Some(bundle) = artifact::read_regular_nofollow(Path::new(&plugin), 32 * 1024 * 1024) else { continue };
@@ -411,7 +483,7 @@ pub(super) fn read_managed_desktop_plugins(global_dir: &str, style: Style) -> Ve
         result.push(ManagedDesktopPlugin {
             entry: style.join(&directory, &name),
             plugin,
-            ids: desktop_plugin_ids(&bundle),
+            ids: shim_plugin_ids(feature, export_name, desktop_plugin_ids(&bundle)),
         });
     }
     result

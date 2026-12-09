@@ -1,15 +1,13 @@
 use super::{Picker, WebSearch};
-use crate::{
-    settings::providers::{Catalog, attach_picker_keys},
-    strings::t,
-};
+use crate::{settings::providers::Catalog, strings::t};
 use codenomad_client::settings::websearch::{
     self, Scope, SearchConnection, SearchIntegration, Selection,
 };
 use rune::{El, Key, TextEdit, col, text};
 use rune_theme_codenomad::{
-    Space, TextRole, field_kit,
+    Space, TextRole, field_kit, info_trigger,
     layout::{self, Layout},
+    select::SelectOption,
     settings as chrome,
 };
 use std::{cell::RefCell, rc::Rc};
@@ -27,6 +25,7 @@ pub(in crate::settings::providers) fn view<S: 'static>(
     state_rc: &Rc<RefCell<WebSearch>>,
     available: bool,
     field: Option<KeyField<'_, S>>,
+    layers: &mut Vec<El>,
 ) -> El {
     let state = state_rc.borrow();
     let expanded = state.expanded;
@@ -64,6 +63,7 @@ pub(in crate::settings::providers) fn view<S: 'static>(
                 locked,
                 connections_writable,
                 field.as_ref(),
+                layers,
             ));
 
             if let (Some(active), Some(field)) = (state.active_integration(), field)
@@ -79,7 +79,9 @@ pub(in crate::settings::providers) fn view<S: 'static>(
             ));
 
             if let Some(defaults) = state.snapshot.as_ref().and_then(|s| s.defaults.as_ref()) {
-                body = body.child(defaults_section::<S>(&state, defaults, state_rc, locked));
+                body = body.child(defaults_section::<S>(
+                    &state, defaults, state_rc, locked, layers,
+                ));
             }
         }
     }
@@ -101,128 +103,91 @@ fn connections_bar<S: 'static>(
     locked: bool,
     connections_writable: bool,
     field: Option<&KeyField<'_, S>>,
+    layers: &mut Vec<El>,
 ) -> El {
     let selected = state.selected_integration();
-    let trigger_label = selected
-        .map(|item| format!("{} ({})", item.name, item.id))
-        .unwrap_or_else(|| t("settings.providers.selectProvider").to_owned());
+    let current_display = selected.map(|item| format!("{} ({})", item.name, item.id));
     let picker_open = state.open_picker == Some(Picker::Provider);
     let can_connect =
         field.is_some() && connections_writable && selected.is_some_and(|item| item.supports_key);
-    let has_options = state
+    let integrations = state
         .snapshot
         .as_ref()
-        .is_some_and(|s| !s.integrations.is_empty());
-    let first_focus = selected.map(|item| format!("websearch-provider-opt-{}", item.id));
+        .map(|s| s.integrations.as_slice())
+        .unwrap_or(&[]);
+    let has_options = !integrations.is_empty();
+    let select_options: Vec<SelectOption> = integrations
+        .iter()
+        .map(|item| {
+            SelectOption::new(&item.id, format!("{} · {}", item.name, item.id))
+                .key(format!("websearch-provider-opt-{}", item.id))
+        })
+        .collect();
 
-    let picker_rc = state_rc.clone();
+    let toggle_rc = state_rc.clone();
+    let close_rc = state_rc.clone();
+    let pick_rc = state_rc.clone();
     let connect_rc = state_rc.clone();
     let refresh_rc = state_rc.clone();
     let edit = field.map(|field| (field.access, field.permit));
 
-    let mut group = col().full_width().separate(Space::Xs).child(
-        layout::action_row()
-            .child(
-                layout::button_tx(
-                    &trigger_label,
-                    locked || !has_options,
-                    move |_: &mut S, tx| {
-                        let mut ws = picker_rc.borrow_mut();
-                        if ws.open_picker == Some(Picker::Provider) {
-                            ws.open_picker = None;
-                        } else {
-                            ws.open_picker = Some(Picker::Provider);
-                            if let Some(key) = &first_focus {
-                                tx.focus(key.clone(), true);
-                            }
-                        }
-                    },
-                )
-                .label(format!(
-                    "{}: {trigger_label}",
-                    t("toolCall.websearch.provider")
-                ))
-                .expanded(picker_open)
-                .key("websearch-provider-picker"),
-            )
-            .child(
-                chrome::primary_action(
-                    t("settings.providers.actions.connect"),
-                    locked || !can_connect,
-                    move |s: &mut S| {
-                        let Some((access, _)) = edit.filter(|(_, permit)| permit(s)) else {
-                            return;
-                        };
-                        let mut ws = connect_rc.borrow_mut();
-                        if let Some(id) = ws.selected_integration().map(|i| i.id.clone()) {
-                            ws.active_id = id;
-                            ws.open_picker = None;
-                            access(s).websearch_key = TextEdit::new("");
-                        }
-                    },
-                )
-                .key("websearch-connect-open"),
-            )
-            .child(
-                chrome::secondary_action(
-                    t("settings.providers.refresh"),
-                    busy,
-                    move |_: &mut S| {
-                        refresh_rc.borrow_mut().request_refresh();
-                    },
-                )
-                .key("websearch-refresh"),
-            ),
+    let picker = chrome::build_picker(
+        chrome::wide_options_picker(
+            "websearch-provider",
+            t("toolCall.websearch.provider"),
+            select_options,
+        )
+        .trigger_key("websearch-provider-picker")
+        .hint(t("settings.providers.selectProvider"))
+        .current(selected.map(|item| item.id.as_str()))
+        .current_label(current_display)
+        .open(picker_open)
+        .disabled(locked || !has_options)
+        .on_toggle(move |_: &mut S| {
+            let mut ws = toggle_rc.borrow_mut();
+            ws.open_picker = if ws.open_picker == Some(Picker::Provider) {
+                None
+            } else {
+                Some(Picker::Provider)
+            };
+        })
+        .on_close(move |_: &mut S| {
+            close_rc.borrow_mut().open_picker = None;
+        })
+        .on_choose(move |_: &mut S, id, _| {
+            let mut ws = pick_rc.borrow_mut();
+            ws.selected_id = id.to_owned();
+            ws.open_picker = None;
+        }),
+        layers,
     );
 
-    if picker_open
-        && !locked
-        && let Some(snapshot) = &state.snapshot
-    {
-        let mut option_keys = Vec::with_capacity(snapshot.integrations.len());
-        let mut list = col()
-            .full_width()
-            .separate(Space::Xs)
-            .role("listbox")
-            .label(t("toolCall.websearch.provider"));
-        for item in &snapshot.integrations {
-            let item_id = item.id.clone();
-            let chosen = selected.is_some_and(|s| s.id == item.id);
-            let opt_key = format!("websearch-provider-opt-{}", item.id);
-            option_keys.push(opt_key.clone());
-            let pick_rc = state_rc.clone();
-            list = list.child(
-                layout::option_button_tx(
-                    &format!("{} · {}", item.name, item.id),
-                    chosen,
-                    move |_: &mut S, tx| {
-                        let mut ws = pick_rc.borrow_mut();
-                        ws.selected_id = item_id.clone();
+    layout::action_row()
+        .child(picker)
+        .child(
+            chrome::primary_action(
+                t("settings.providers.actions.connect"),
+                locked || !can_connect,
+                move |s: &mut S| {
+                    let Some((access, _)) = edit.filter(|(_, permit)| permit(s)) else {
+                        return;
+                    };
+                    let mut ws = connect_rc.borrow_mut();
+                    if let Some(id) = ws.selected_integration().map(|i| i.id.clone()) {
+                        ws.active_id = id;
                         ws.open_picker = None;
-                        tx.focus("websearch-provider-picker", true);
-                    },
-                )
-                .key(opt_key),
-            );
-        }
-        let close_rc = state_rc.clone();
-        group = group.child(attach_picker_keys(
-            list,
-            "websearch-provider-picker".into(),
-            option_keys,
-            move |_: &mut S| close_rc.borrow_mut().open_picker = None,
-        ));
-        let esc_rc = state_rc.clone();
-        group = group.on_key(move |_: &mut S, event, tx| {
-            if event.key == Key::Escape && event.mods == rune::Mods::default() {
-                esc_rc.borrow_mut().open_picker = None;
-                tx.focus("websearch-provider-picker", true);
-                return true;
-            }
-            false
-        });
-    }
-    group
+                        access(s).websearch_key = TextEdit::new("");
+                    }
+                },
+            )
+            .key("websearch-connect-open"),
+        )
+        .child(
+            chrome::secondary_action(t("settings.providers.refresh"), busy, move |_: &mut S| {
+                refresh_rc.borrow_mut().request_refresh();
+            })
+            .key("websearch-refresh"),
+        )
 }
 
 fn connect_panel<S: 'static>(
@@ -441,6 +406,7 @@ fn defaults_section<S: 'static>(
     defaults: &websearch::DefaultsSnapshot,
     state_rc: &Rc<RefCell<WebSearch>>,
     locked: bool,
+    layers: &mut Vec<El>,
 ) -> El {
     let mut section = col().full_width().separate(Space::Sm);
     let providers = state
@@ -455,15 +421,22 @@ fn defaults_section<S: 'static>(
         let picker_open = state.open_picker == Some(Picker::Scope(scope));
         let trigger_key = format!("websearch-scope-{}", scope.as_str());
         let options = scope_options(entry, providers);
-        let first_focus = options
+        let selected_index = options
             .iter()
-            .find(|(choice, _, _)| *choice == entry.selection)
-            .or_else(|| options.first())
-            .map(|(_, _, suffix)| format!("websearch-scope-{}-{suffix}", scope.as_str()));
+            .position(|(choice, _, _)| *choice == entry.selection);
+        let select_options: Vec<SelectOption> = options
+            .iter()
+            .map(|(_, label, suffix)| {
+                SelectOption::new(suffix, label)
+                    .key(format!("websearch-scope-{}-{suffix}", scope.as_str()))
+            })
+            .collect();
+        let choices: Vec<Selection> = options.into_iter().map(|(choice, _, _)| choice).collect();
+        let current_selection = entry.selection.clone();
 
         let info = (scope == Scope::Global).then(|| {
             let info_rc = state_rc.clone();
-            chrome::info_tip(
+            info_trigger::tip(
                 t("settings.websearch.global"),
                 t("settings.websearch.defaultHint"),
                 state.global_info_open,
@@ -475,29 +448,46 @@ fn defaults_section<S: 'static>(
             .key("websearch-global-info")
         });
 
-        let trigger_rc = state_rc.clone();
-        let mut trigger = layout::button_tx(&current_label, locked, move |_: &mut S, tx| {
-            let mut ws = trigger_rc.borrow_mut();
-            if ws.open_picker == Some(Picker::Scope(scope)) {
-                ws.open_picker = None;
-            } else {
-                ws.open_picker = Some(Picker::Scope(scope));
-                if let Some(key) = &first_focus {
-                    tx.focus(key.clone(), true);
-                }
-            }
-        })
-        .label(format!("{}: {current_label}", t(scope.i18n_key())))
-        .expanded(picker_open)
-        .key(trigger_key.clone());
+        let toggle_rc = state_rc.clone();
+        let close_rc = state_rc.clone();
+        let save_rc = state_rc.clone();
+        let mut picker =
+            chrome::wide_options_picker(&trigger_key, t(scope.i18n_key()), select_options)
+                .trigger_key(trigger_key)
+                .selected_index(selected_index)
+                .current_label(Some(current_label))
+                .open(picker_open)
+                .disabled(locked)
+                .on_toggle(move |_: &mut S| {
+                    let mut ws = toggle_rc.borrow_mut();
+                    ws.open_picker = if ws.open_picker == Some(Picker::Scope(scope)) {
+                        None
+                    } else {
+                        Some(Picker::Scope(scope))
+                    };
+                })
+                .on_close(move |_: &mut S| {
+                    close_rc.borrow_mut().open_picker = None;
+                })
+                .on_choose_index(move |_: &mut S, index, _, _| {
+                    if let Some(choice) = choices.get(index) {
+                        let mut ws = save_rc.borrow_mut();
+                        if *choice == current_selection {
+                            ws.open_picker = None;
+                        } else {
+                            ws.save_scope(scope, choice.clone());
+                        }
+                    }
+                });
 
         if scope == Scope::Project {
             let effective = state.selection_label(&defaults.effective);
             let effective_help =
                 t("settings.websearch.effective").replace("{provider}", &effective);
-            trigger = trigger.help(&effective_help).description(effective_help);
+            picker = picker.help(&effective_help).description(effective_help);
         }
 
+        let trigger = chrome::build_stacked_picker(picker, layers);
         let mut setting_row = chrome::setting_row_with_info(t(scope.i18n_key()), info, trigger)
             .role("group")
             .label(t(scope.i18n_key()));
@@ -505,53 +495,7 @@ fn defaults_section<S: 'static>(
             setting_row = setting_row.help(&entry.path).description(&entry.path);
         }
 
-        let mut row = col().full_width().separate(Space::Xs).child(setting_row);
-
-        if picker_open && !locked {
-            let mut option_keys = Vec::with_capacity(options.len());
-            let mut list = col()
-                .full_width()
-                .separate(Space::Xs)
-                .role("listbox")
-                .label(t(scope.i18n_key()));
-            for (choice, label, suffix) in options {
-                let selected = entry.selection == choice;
-                let opt_key = format!("websearch-scope-{}-{suffix}", scope.as_str());
-                option_keys.push(opt_key.clone());
-                let save_rc = state_rc.clone();
-                let focus_back = trigger_key.clone();
-                list = list.child(
-                    layout::option_button_tx(&label, selected, move |_: &mut S, tx| {
-                        if selected {
-                            save_rc.borrow_mut().open_picker = None;
-                        } else {
-                            save_rc.borrow_mut().save_scope(scope, choice.clone());
-                        }
-                        tx.focus(focus_back.clone(), true);
-                    })
-                    .key(opt_key),
-                );
-            }
-            let close_rc = state_rc.clone();
-            let esc_rc = state_rc.clone();
-            let esc_trigger = trigger_key.clone();
-            row = row
-                .child(attach_picker_keys(
-                    list,
-                    trigger_key,
-                    option_keys,
-                    move |_: &mut S| close_rc.borrow_mut().open_picker = None,
-                ))
-                .on_key(move |_: &mut S, event, tx| {
-                    if event.key == Key::Escape && event.mods == rune::Mods::default() {
-                        esc_rc.borrow_mut().open_picker = None;
-                        tx.focus(esc_trigger.clone(), true);
-                        return true;
-                    }
-                    false
-                });
-        }
-        section = section.child(row);
+        section = section.child(setting_row);
     }
     section
 }

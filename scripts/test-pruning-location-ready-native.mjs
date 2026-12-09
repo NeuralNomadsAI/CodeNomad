@@ -10,7 +10,7 @@ const imagesRequests = []
 const imagesStatuses = []
 let imagesDirectory
 await withCodenomadRs({
-  cli: process.argv[2], git: false, plugins: "session-pruning", routeTrace: true,
+  cli: process.argv[2], git: false, plugins: "codenomad", routeTrace: true,
   async prepare({ root, env }) {
     const project = path.join(root, "pruning-project")
     await mkdir(project)

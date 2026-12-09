@@ -403,7 +403,7 @@ async fn prepare_pruning(
         let rows = catalogue["data"].as_array().ok_or(())?;
         let status = rows
             .iter()
-            .find(|p| p["id"] == super::pending::SESSION_PRUNING_PLUGIN)
+            .find(|p| p["id"] == super::pending::CODENOMAD_PLUGIN)
             .and_then(|p| p["state"]["status"].as_str());
         match status {
             Some("active") => break,

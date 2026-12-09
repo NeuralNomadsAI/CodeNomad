@@ -726,6 +726,7 @@ impl Controls {
         let mode = t("settings.appearance.palette.mode");
         let mode_shared = shared.clone();
         let segments = chrome::theme_segments(
+            "theme-mode",
             mode,
             &MODES.map(|(_, label)| t(label)),
             MODES.iter().position(|(id, _)| *id == prefs.mode_display()),

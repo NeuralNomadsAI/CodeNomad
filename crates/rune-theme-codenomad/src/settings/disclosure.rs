@@ -143,25 +143,7 @@ pub fn profile_entry_row<S: 'static>(
     on_select: impl Fn(&mut S) + 'static,
     remove: Option<(String, String, bool, impl Fn(&mut S) + 'static)>,
 ) -> El {
-    let dark = layout::dark();
-    let t = tokens(dark);
-    let kit = &*crate::kit(dark);
-    let accent = t.color("accent-primary");
-    let dot = el()
-        .size(14.0, 14.0)
-        .radius(7.0)
-        .center()
-        .border(
-            1.5,
-            if selected {
-                accent
-            } else {
-                t.color("border-base")
-            },
-        )
-        .fill(t.color("surface-field"))
-        .children(selected.then(|| el().size(6.0, 6.0).radius(3.0).fill(accent)))
-        .a11y_hidden();
+    let t = tokens(layout::dark());
     let title_line = row()
         .center_y()
         .flex_wrap()
@@ -193,32 +175,13 @@ pub fn profile_entry_row<S: 'static>(
                 .wrap()
                 .a11y_hidden(),
         );
-    let select_rc = std::rc::Rc::new(move |s: &mut S, _: &mut rune::Tx| on_select(s));
-    let click = select_rc.clone();
-    let mut choice = row()
-        .key(row_key)
-        .role("radio")
-        .label(label)
-        .description(details)
-        .checked(selected)
-        .disabled(disabled)
-        .focusable(!disabled)
-        .grow(1.0)
-        .shrink()
-        .min_w(0.0)
-        .center_y()
-        .separate(Space::Sm)
-        .py(4.0)
-        .px(4.0)
-        .child(dot)
-        .child(body);
-    if !disabled {
-        choice = choice
-            .hover(t.color("surface-hover-overlay"))
-            .on_press_tx(move |s, tx| click(s, tx))
-            .on_key(layout::enter_action(select_rc));
-    }
-    let choice = choice.focus_ring(1.0, 0.0, kit.c.border_focus);
+    let choice =
+        crate::selection_controls::Radio::custom_content(row_key.clone(), label, selected, body)
+            .key(row_key)
+            .description(details)
+            .disabled(disabled)
+            .on_select(on_select)
+            .build();
     let mut line = row()
         .full_width()
         .min_w(0.0)

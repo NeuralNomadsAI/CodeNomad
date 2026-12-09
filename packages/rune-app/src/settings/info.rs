@@ -6,7 +6,7 @@ use crate::{
 use codenomad_client::{Receiver, Sender, bounded, settings::info::metadata};
 use rune::{El, Waker, col, text};
 use rune_theme_codenomad::{
-    Space, TextRole,
+    Space, TextRole, info_trigger,
     layout::{self, Layout},
     settings as chrome,
 };
@@ -643,7 +643,7 @@ impl Info {
                     t("settings.info.updates.feed.alpha"),
                 ];
                 let feed_disabled = busy || self.failed;
-                let feed_info = chrome::info_link(
+                let feed_info = info_trigger::link(
                     t("settings.info.updates.feed.help"),
                     move |s: &mut S, tx| {
                         if let Some(info) = access(s) {

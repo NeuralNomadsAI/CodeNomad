@@ -138,6 +138,33 @@ pub fn text_field<S: 'static>(
         .key(key)
 }
 
+#[allow(clippy::too_many_arguments)]
+pub fn tracked_text_field<S: 'static>(
+    edit: &rune::edit::TextEdit,
+    key: &str,
+    label: &str,
+    placeholder: Option<&str>,
+    secret: bool,
+    disabled: bool,
+    on_edit: impl Fn(&mut S) -> &mut rune::edit::TextEdit + 'static,
+    on_change: impl Fn(&mut S) + 'static,
+) -> El {
+    let input = match placeholder {
+        Some(hint) => layout::hinted_field(edit, hint),
+        None => layout::field(edit),
+    }
+    .label(label)
+    .disabled(disabled)
+    .on_edit(on_edit)
+    .on_change(move |s, _| on_change(s));
+    let input = if secret {
+        input.secure().revealed(false)
+    } else {
+        input
+    };
+    input.build(&crate::field_kit(layout::dark())).key(key)
+}
+
 pub fn label_with_info(label: El, info: El) -> El {
     row()
         .full_width()

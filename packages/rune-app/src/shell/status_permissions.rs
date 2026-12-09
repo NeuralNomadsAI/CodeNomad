@@ -5,7 +5,7 @@ use codenomad_client::{
 };
 use rune::{El, col};
 use rune_theme_codenomad::{
-    Space,
+    Space, info_trigger,
     layout::{self, Layout},
     status_panel,
 };
@@ -411,7 +411,7 @@ pub(super) fn view_in_panel(s: &State, _show_empty: bool) -> Option<El> {
         (label(Mode::Supervised), t("permissions.info.supervised")),
         ("", t("permissions.info.scope")),
     ];
-    let info_button = status_panel::info_tip(
+    let info_button = info_trigger::structured_tip(
         info,
         &help,
         owner.info,
