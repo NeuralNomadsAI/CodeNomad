@@ -42,7 +42,9 @@ pub use plugins::{
     plugins_header_row, success_switch,
 };
 use plugins::{compact_ghost_button, compact_ghost_danger_button};
-pub use section_drag::section_drag_preview;
+pub use section_drag::{
+    STATUS_SECTIONS_SCROLL_KEY, SectionDragState, section_drag_preview, status_sections_viewport,
+};
 pub use sections::{
     SectionDrag, empty_state_note, mcp_server_card, permissions_toggle, status_section_drag_ghost,
     status_section_drop_indicator, status_section_header, status_section_header_with_extra,
