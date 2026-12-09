@@ -750,6 +750,105 @@ fn settings_passive_reads_never_retry_unconfirmed_writes_but_the_retry_action_do
     }
 }
 
+#[test]
+fn remote_server_mutations_fence_in_flight_pre_mutation_state_gets_and_stale_owners() {
+    let (listener, mut prefs) = platform::block_on(fixture());
+    let added = json!({
+        "id": "srv-new",
+        "name": "Studio",
+        "baseUrl": "https://studio.example:9899",
+        "skipTlsVerify": false
+    });
+    let paired = json!({
+        "id": "srv-paired",
+        "name": "Paired",
+        "baseUrl": "https://paired.example:9899",
+        "skipTlsVerify": false
+    });
+
+    platform::block_on(async {
+        // 1. Start a UI-state GET and hold it in flight before the remote-server mutation completes.
+        prefs.state.invalidate();
+        assert!(prefs.poll());
+        let stale_get = request(&listener).await;
+        assert!(stale_get.first.starts_with("GET /api/storage/state/ui"));
+
+        // 2. While the pre-mutation GET is in flight, apply the acknowledged mutation snapshot.
+        prefs.apply_remote_servers_snapshot(json!({ "remoteServers": [added] }));
+        assert_eq!(prefs.remote_servers().len(), 1);
+        assert_eq!(prefs.remote_servers()[0].id, "srv-new");
+
+        // 3. The pre-mutation GET returns stale empty remoteServers: it must be fenced from
+        // publishing over the acknowledged snapshot, and a fresh coalesced GET must follow.
+        stale_get.reply(200, json!({ "remoteServers": [] })).await;
+        wait_until(|| prefs.poll()).await;
+        assert_eq!(
+            prefs.remote_servers().len(),
+            1,
+            "in-flight pre-mutation GET must not overwrite acknowledged remoteServers snapshot"
+        );
+        assert_eq!(prefs.remote_servers()[0].id, "srv-new");
+
+        let fresh_get = request(&listener).await;
+        assert!(fresh_get.first.starts_with("GET /api/storage/state/ui"));
+        fresh_get
+            .reply(200, json!({ "remoteServers": [added] }))
+            .await;
+        wait_until(|| {
+            prefs.poll();
+            !prefs.state.refreshing()
+        })
+        .await;
+        assert_eq!(prefs.remote_servers().len(), 1);
+        assert_eq!(prefs.remote_servers()[0].id, "srv-new");
+
+        // 4. Paired completion (`invalidate_remote_servers`) also fences an in-flight pre-mutation
+        // GET and triggers a fresh authoritative GET that surfaces the paired profile.
+        prefs.state.invalidate();
+        assert!(prefs.poll());
+        let stale_paired_get = request(&listener).await;
+        assert!(
+            stale_paired_get
+                .first
+                .starts_with("GET /api/storage/state/ui")
+        );
+        prefs.invalidate_remote_servers();
+        stale_paired_get
+            .reply(200, json!({ "remoteServers": [] }))
+            .await;
+        wait_until(|| prefs.poll()).await;
+        assert_eq!(
+            prefs.remote_servers().len(),
+            1,
+            "paired invalidation must fence pre-mutation GET from overwriting state"
+        );
+
+        let fresh_paired_get = request(&listener).await;
+        assert!(
+            fresh_paired_get
+                .first
+                .starts_with("GET /api/storage/state/ui")
+        );
+        fresh_paired_get
+            .reply(200, json!({ "remoteServers": [added, paired] }))
+            .await;
+        wait_until(|| {
+            prefs.poll();
+            !prefs.state.refreshing()
+        })
+        .await;
+        assert_eq!(prefs.remote_servers().len(), 2);
+        assert_eq!(prefs.remote_servers()[1].id, "srv-paired");
+
+        // 5. A completion from a different backend owner must be ignored.
+        prefs.apply_remote_servers_snapshot_for_owner(
+            "stale-other-owner",
+            json!({ "remoteServers": [] }),
+        );
+        assert_eq!(prefs.remote_servers().len(), 2);
+    });
+}
+
 #[cfg(not(mobile))]
 #[test]
 fn settings_window_close_waits_and_warns_only_if_the_choice_is_unconfirmed() {

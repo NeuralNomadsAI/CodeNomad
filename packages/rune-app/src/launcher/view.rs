@@ -353,14 +353,27 @@ fn saved_servers_supported(s: &State, l: &launcher::Launcher) -> bool {
     l.saved_server.is_none()
         && !l.authentication_required
         && settings::multi_backend(s)
+        && launcher::saved_server::has_restorable_home(l)
         && l.connection.as_ref().is_some_and(|backend| {
-            backend.client.server_identity().is_none()
-                || backend.client.supports("saved-profile-open")
+            settings::ServerOwner::backend_verified(backend)
+                && (backend.client.server_identity().is_none()
+                    || backend.client.supports("saved-profile-open"))
         })
-        && l.version_meta.as_ref().map_or_else(
-            || !launcher::remote_client(l),
-            launcher::VersionMeta::allows_servers,
-        )
+        && l.version_meta
+            .as_ref()
+            .is_some_and(launcher::VersionMeta::allows_saved_profile_open)
+}
+
+fn server_add_supported(s: &State, l: &launcher::Launcher) -> bool {
+    l.saved_server.is_none()
+        && !l.authentication_required
+        && settings::multi_backend(s)
+        && l.connection
+            .as_ref()
+            .is_some_and(settings::ServerOwner::backend_verified)
+        && l.version_meta
+            .as_ref()
+            .is_some_and(launcher::VersionMeta::allows_server_add)
 }
 
 pub fn view(s: &State, cx: &mut Cx<State>) -> El {
@@ -670,13 +683,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
             }),
         ));
     }
-    let allows_server_add = l.saved_server.is_none()
-        && !l.authentication_required
-        && settings::multi_backend(s)
-        && l.version_meta.as_ref().map_or_else(
-            || !launcher::remote_client(l),
-            launcher::VersionMeta::allows_server_add,
-        );
+    let allows_server_add = server_add_supported(s, l);
     let stacked_metrics = theme::measure_stacked(
         cx,
         stacked,

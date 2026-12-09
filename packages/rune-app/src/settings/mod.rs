@@ -271,11 +271,22 @@ pub(crate) fn apply_recent_folders_snapshot(s: &mut crate::State, value: &serde_
         .apply_recent_folders_snapshot(value);
 }
 
-pub(crate) fn apply_remote_servers_snapshot(s: &mut crate::State, value: serde_json::Value) {
+pub(crate) fn apply_remote_servers_snapshot_for_owner(
+    s: &mut crate::State,
+    owner: &str,
+    value: serde_json::Value,
+) {
     s.settings
         .shared
         .borrow_mut()
-        .apply_remote_servers_snapshot(value);
+        .apply_remote_servers_snapshot_for_owner(owner, value);
+}
+
+pub(crate) fn invalidate_remote_servers_for_owner(s: &mut crate::State, owner: &str) {
+    s.settings
+        .shared
+        .borrow_mut()
+        .invalidate_remote_servers_for_owner(owner);
 }
 
 pub(crate) fn invalidate_state_snapshot(s: &mut crate::State) {

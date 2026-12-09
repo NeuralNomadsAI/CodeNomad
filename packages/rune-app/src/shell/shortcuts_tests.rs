@@ -618,6 +618,7 @@ fn browse_folder_wins_on_home_outside_inputs_and_defers_to_new_instance_otherwis
     s.workspace = Some(ui);
     let mut l = crate::launcher::Launcher::fixture();
     l.connection = Some(Backend::unauthenticated("http://127.0.0.1:9/").unwrap());
+    l.version_meta = Some(crate::launcher::VersionMeta::fixture_local_servers());
     s.screen = Screen::Launcher(Box::new(l));
     let mut rt = project_runtime(s);
 

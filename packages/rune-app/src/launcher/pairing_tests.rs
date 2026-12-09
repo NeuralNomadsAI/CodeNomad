@@ -525,6 +525,7 @@ fn saved_device_approval_browse_saves_only_the_address_and_connects_with_the_gra
     let mut launcher = Launcher::fixture();
     launcher.connection = Some(Backend::unauthenticated(&home.base).unwrap());
     launcher.version_meta = Some(VersionMeta {
+        servers_usable: Some(true),
         servers_manageable: Some(true),
         secret_entry_allowed: Some(true),
         ..Default::default()

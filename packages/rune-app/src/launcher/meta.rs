@@ -63,6 +63,40 @@ pub(super) fn sync(s: &mut State) -> bool {
     false
 }
 
+fn next_refresh_delay_ms(
+    next: Option<&VersionMeta>,
+    missing_meta: bool,
+    retry_count: &mut usize,
+) -> Option<u64> {
+    match next {
+        Some(next) if next.update_pending => {
+            let i = *retry_count;
+            *retry_count = (i + 1).min(STARTUP_RETRY_MS.len());
+            Some(
+                STARTUP_RETRY_MS
+                    .get(i)
+                    .copied()
+                    .unwrap_or(REFRESH_INTERVAL_MS),
+            )
+        }
+        Some(next) => {
+            *retry_count = 0;
+            (next.update_feed.is_some() || next.update.is_some()).then_some(REFRESH_INTERVAL_MS)
+        }
+        None if missing_meta => {
+            let i = *retry_count;
+            *retry_count = (i + 1).min(STARTUP_RETRY_MS.len());
+            Some(
+                STARTUP_RETRY_MS
+                    .get(i)
+                    .copied()
+                    .unwrap_or(REFRESH_INTERVAL_MS),
+            )
+        }
+        None => Some(REFRESH_INTERVAL_MS),
+    }
+}
+
 pub(super) fn poll(s: &mut State) -> bool {
     if sync(s) {
         return true;
@@ -83,23 +117,15 @@ pub(super) fn poll(s: &mut State) -> bool {
     );
     #[cfg(target_arch = "wasm32")]
     let feed_changed = false;
-    let delay = match &next {
-        Some(next) if next.update_pending => {
-            let i = s.version_refresh.retry_count;
-            s.version_refresh.retry_count = (i + 1).min(STARTUP_RETRY_MS.len());
-            Some(
-                STARTUP_RETRY_MS
-                    .get(i)
-                    .copied()
-                    .unwrap_or(REFRESH_INTERVAL_MS),
-            )
-        }
-        Some(next) => {
-            s.version_refresh.retry_count = 0;
-            (next.update_feed.is_some() || next.update.is_some()).then_some(REFRESH_INTERVAL_MS)
-        }
-        None => Some(REFRESH_INTERVAL_MS),
+    let missing_meta = match s.screen.launcher() {
+        Some(l) => l.version_meta.is_none(),
+        None => s.version_refresh.direct.is_none(),
     };
+    let delay = next_refresh_delay_ms(
+        next.as_ref(),
+        missing_meta,
+        &mut s.version_refresh.retry_count,
+    );
     if let Some(delay) = delay
         && let Some(backend) = update_backend(s)
     {
@@ -135,4 +161,33 @@ pub(super) fn fixture_reply(s: &mut State, value: Option<serde_json::Value>) {
     send.try_send(value.as_ref().and_then(VersionMeta::from_json))
         .unwrap();
     s.version_refresh.flight = Some((cancel, reply));
+}
+
+#[cfg(test)]
+#[test]
+fn missing_initial_meta_retries_with_bounded_startup_backoff_and_resets_on_success() {
+    let mut retries = 0;
+    assert_eq!(next_refresh_delay_ms(None, true, &mut retries), Some(2_000));
+    assert_eq!(next_refresh_delay_ms(None, true, &mut retries), Some(4_000));
+    assert_eq!(next_refresh_delay_ms(None, true, &mut retries), Some(8_000));
+    assert_eq!(
+        next_refresh_delay_ms(None, true, &mut retries),
+        Some(16_000)
+    );
+    assert_eq!(
+        next_refresh_delay_ms(None, true, &mut retries),
+        Some(REFRESH_INTERVAL_MS)
+    );
+    assert_eq!(retries, STARTUP_RETRY_MS.len());
+
+    let loaded = VersionMeta::fixture_local_servers();
+    assert_eq!(
+        next_refresh_delay_ms(Some(&loaded), false, &mut retries),
+        None
+    );
+    assert_eq!(retries, 0);
+    assert_eq!(
+        next_refresh_delay_ms(None, false, &mut retries),
+        Some(REFRESH_INTERVAL_MS)
+    );
 }

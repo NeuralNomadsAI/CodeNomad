@@ -61,6 +61,14 @@ impl Connection {
     }
 }
 
+pub(crate) fn has_restorable_home(l: &Launcher) -> bool {
+    if l.saved_server.is_some() {
+        l.home_server.is_some()
+    } else {
+        l.connection.is_some() && l.server_id.is_some()
+    }
+}
+
 pub(crate) fn host(l: &Launcher) -> Option<&Backend> {
     if l.saved_server.is_some() {
         l.home_server.as_ref().map(|connection| &connection.backend)
@@ -177,13 +185,17 @@ pub(crate) fn select(
     allow_secrets: bool,
     tx: &mut Tx,
 ) -> bool {
-    if s.screen.launcher().and_then(host).is_none() || !crate::workspace::server_browse_slot(s, tx)
+    if !s.screen.launcher().is_some_and(has_restorable_home)
+        || !crate::workspace::server_browse_slot(s, tx)
     {
         return false;
     }
     let Some(l) = s.screen.launcher_mut() else {
         return false;
     };
+    if !has_restorable_home(l) {
+        return false;
+    }
     if l.saved_server
         .as_ref()
         .is_some_and(|selected| same_destination(&selected.profile, &profile))
