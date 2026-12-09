@@ -453,7 +453,7 @@ pub fn view(s: &State, cx: &Cx<State>, layout_viewport_height: Option<f32>) -> E
                 .key("pending-navigation")
                 .separate(Space::Sm)
                 .child(
-                    git_panel::icon_button(
+                    git_panel::icon_button_mirrored(
                         &shell::icons::BACK,
                         t("interruption.previous"),
                         i == 0,
@@ -472,7 +472,7 @@ pub fn view(s: &State, cx: &Cx<State>, layout_viewport_height: Option<f32>) -> E
                         .key("pending-position"),
                 )
                 .child(
-                    git_panel::icon_button(
+                    git_panel::icon_button_mirrored(
                         &shell::icons::FORWARD,
                         t("interruption.next"),
                         i + 1 == ids.len(),

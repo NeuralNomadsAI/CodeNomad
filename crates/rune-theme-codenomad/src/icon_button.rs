@@ -121,6 +121,92 @@ impl IconButtonSurface {
     }
 }
 
+/// Shared sizing, surface, and interaction profiles for comparable icon buttons.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum IconButtonProfile {
+    /// Inline 20×20 / 12 px row action (session rows, worktree picker actions).
+    RowInline,
+    /// Compact 24×24 / 14 px ghost action (Status panel, Background Shells, notice header);
+    /// expands to `TouchTarget` when touch controls are active.
+    Compact,
+    /// Compact 24×24 / 14 px bordered control action (`surface-control`, 1 px border;
+    /// Plugins and Integrations toolbars, sidebar select-all); expands to `TouchTarget` in touch mode.
+    CompactBordered,
+    /// Standard 26×26 / 14 px ghost toolbar icon (`ControlSize::Small`; Missions toolbars,
+    /// Transcript message/tool actions, Git/Agent inline actions, Settings row removals).
+    Toolbar,
+    /// Standard 26×26 / 14 px bordered canvas toolbar icon (`surface-canvas`, 1 px border;
+    /// Document reader toolbar, Git diff header toolbar, Git panel refresh).
+    CanvasToolbar,
+    /// Control-height bordered tool button (`surface-control`, 1 px border, 16 px glyph;
+    /// Settings toolbars, Saved servers, Data profiles, Web Preview navigation, Launcher connect).
+    ControlToolbar,
+    /// Panel or session header ghost button (`ControlSize::Regular` on desktop,
+    /// `ControlSize::Large` on touch).
+    Header { touch: bool },
+    /// Floating utility window top-toolbar button (`windowIcon` on desktop, `TouchTarget` on touch),
+    /// matching `window_control::close_button(CloseKind::Window)`.
+    Window,
+}
+
+impl IconButtonProfile {
+    /// Resolves `(width, height, icon_size, radius)` for this profile under `dark` and current
+    /// touch-control state.
+    pub fn metrics(self, dark: bool) -> (f32, f32, f32, f32) {
+        let t = tokens(dark);
+        match self {
+            Self::RowInline => (20.0, 20.0, 12.0, 0.0),
+            Self::Compact | Self::CompactBordered => {
+                let side = if layout::touch_controls() {
+                    t.length(Length::TouchTarget).px()
+                } else {
+                    t.length(Length::ControlSmall).px()
+                };
+                (side, side, t.length(Length::Icon).px(), 0.0)
+            }
+            Self::Toolbar | Self::CanvasToolbar => {
+                let side = t.length(Length::IconButton).px();
+                (side, side, t.length(Length::Icon).px(), 0.0)
+            }
+            Self::ControlToolbar => {
+                let side = t.length(Length::Control).px();
+                (side, side, t.space(Space::Lg).px(), 0.0)
+            }
+            Self::Header { touch } => {
+                let k = kit(dark);
+                let metrics = k
+                    .metrics
+                    .icon_button
+                    .as_ref()
+                    .expect("theme kit icon_button metrics");
+                let m = if touch {
+                    metrics.large
+                } else {
+                    metrics.regular
+                };
+                (m.size, m.size, m.icon, m.radius)
+            }
+            Self::Window => {
+                let (w, h) = if layout::touch_controls() {
+                    let side = t.length(Length::TouchTarget).px();
+                    (side, side)
+                } else {
+                    (
+                        t.metric("windowIcon", "width").px(),
+                        t.metric("windowIcon", "height").px(),
+                    )
+                };
+                (
+                    w,
+                    h,
+                    t.metric("windowIconGlyph", "width").px(),
+                    t.metric("windowIcon", "borderRadius").px(),
+                )
+            }
+        }
+    }
+}
+
 /// Shared procedural builder for icon-only buttons across CodeNomad Rune.
 pub struct IconButton<S: 'static> {
     glyph: &'static Icon,
@@ -132,6 +218,7 @@ pub struct IconButton<S: 'static> {
     intent: ButtonIntent,
     template: IconButtonTemplate,
     surface: IconButtonSurface,
+    profile: Option<IconButtonProfile>,
     control_size: Option<ControlSize>,
     dimensions: Option<(f32, f32)>,
     icon_size: Option<f32>,
@@ -192,6 +279,7 @@ impl<S: 'static> IconButton<S> {
             intent: ButtonIntent::Action,
             template,
             surface: IconButtonSurface::Ghost,
+            profile: None,
             control_size: Some(ControlSize::Small),
             dimensions: None,
             icon_size: None,
@@ -209,6 +297,79 @@ impl<S: 'static> IconButton<S> {
             key: None,
             press: None,
         }
+    }
+
+    /// Applies a shared sizing, surface, and interaction profile. Explicit setters called after
+    /// `profile(...)` override the profile defaults.
+    pub fn profile(mut self, profile: IconButtonProfile) -> Self {
+        self.profile = Some(profile);
+        self.dimensions = None;
+        self.custom_focus_ring = None;
+        match profile {
+            IconButtonProfile::RowInline => {
+                self.control_size = None;
+                self.surface = IconButtonSurface::Ghost;
+                self.disabled_opacity = 0.3;
+                self.custom_focus_ring = Some("accent-primary");
+                self.activate_on_space = false;
+            }
+            IconButtonProfile::Compact => {
+                self.control_size = None;
+                self.surface = IconButtonSurface::Ghost;
+                self.disabled_opacity = 0.5;
+                self.activate_on_space = true;
+            }
+            IconButtonProfile::CompactBordered => {
+                self.control_size = None;
+                self.surface = IconButtonSurface::Bordered {
+                    fill_role: "surface-control",
+                    border_width: 1.0,
+                };
+                self.disabled_opacity = 0.5;
+                self.activate_on_space = true;
+            }
+            IconButtonProfile::Toolbar => {
+                self.control_size = Some(ControlSize::Small);
+                self.surface = IconButtonSurface::Ghost;
+                self.disabled_opacity = 0.5;
+                self.activate_on_space = true;
+            }
+            IconButtonProfile::CanvasToolbar => {
+                self.control_size = None;
+                self.surface = IconButtonSurface::Bordered {
+                    fill_role: "surface-canvas",
+                    border_width: 1.0,
+                };
+                self.disabled_opacity = 0.55;
+                self.activate_on_space = false;
+            }
+            IconButtonProfile::ControlToolbar => {
+                self.control_size = None;
+                self.surface = IconButtonSurface::Bordered {
+                    fill_role: "surface-control",
+                    border_width: 1.0,
+                };
+                self.disabled_opacity = 0.55;
+                self.activate_on_space = false;
+            }
+            IconButtonProfile::Header { touch } => {
+                self.control_size = Some(if touch {
+                    ControlSize::Large
+                } else {
+                    ControlSize::Regular
+                });
+                self.surface = IconButtonSurface::Ghost;
+                self.disabled_opacity = 0.5;
+                self.activate_on_space = true;
+            }
+            IconButtonProfile::Window => {
+                self.control_size = None;
+                self.surface = IconButtonSurface::Ghost;
+                self.disabled_opacity = 0.5;
+                self.activate_on_space = false;
+            }
+        }
+        self
     }
 
     pub fn control_size(mut self, size: ControlSize) -> Self {
@@ -362,6 +523,13 @@ impl<S: 'static> IconButton<S> {
     pub fn build_for(self, dark: bool) -> El {
         let t = tokens(dark);
         let k = kit(dark);
+        let (profile_w, profile_h, profile_icon, profile_radius) = match self.profile {
+            Some(profile) => profile.metrics(dark),
+            None => {
+                let s = t.length(Length::IconButton).px();
+                (s, s, t.length(Length::Icon).px(), 0.0)
+            }
+        };
         let (width, height, default_icon, default_radius) = match self.control_size {
             Some(size) => {
                 let metrics = k
@@ -380,11 +548,8 @@ impl<S: 'static> IconButton<S> {
                 (m.size, m.size, m.icon, m.radius)
             }
             None => {
-                let (w, h) = self.dimensions.unwrap_or_else(|| {
-                    let s = t.length(Length::IconButton).px();
-                    (s, s)
-                });
-                (w, h, t.length(Length::Icon).px(), 0.0)
+                let (w, h) = self.dimensions.unwrap_or((profile_w, profile_h));
+                (w, h, profile_icon, profile_radius)
             }
         };
         let icon_size = self.icon_size.unwrap_or(default_icon);
@@ -456,9 +621,12 @@ impl<S: 'static> IconButton<S> {
             .center()
             .radius(radius)
             .label(self.label.clone())
-            .disabled(self.disabled)
-            .focusable(!self.disabled || self.focusable_when_disabled)
             .fill(rest_fill);
+        btn = if self.disabled && self.focusable_when_disabled {
+            btn.focusable(true).aria_disabled(true)
+        } else {
+            btn.disabled(self.disabled).focusable(!self.disabled)
+        };
         btn = if self.caption.is_some() {
             btn.h(height)
                 .min_w(width)
@@ -522,274 +690,5 @@ impl<S: 'static> IconButton<S> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::icons::PLUS;
-    use rune::{Cx, Env, Runtime, col};
-
-    #[test]
-    fn intents_expose_only_their_own_accessible_state() {
-        fn find<'a>(node: &'a serde_json::Value, key: &str) -> Option<&'a serde_json::Value> {
-            if node["key"] == key {
-                return Some(node);
-            }
-            node["children"]
-                .as_array()?
-                .iter()
-                .find_map(|child| find(child, key))
-        }
-
-        const CASES: [(&str, ButtonIntent, Option<&str>); 7] = [
-            ("command", ButtonIntent::Action, None),
-            (
-                "value",
-                ButtonIntent::Toggle(ToggleKind::Value(true)),
-                Some("checked"),
-            ),
-            (
-                "favorite",
-                ButtonIntent::Toggle(ToggleKind::Favorite(false)),
-                Some("unchecked"),
-            ),
-            (
-                "collapsed",
-                ButtonIntent::Toggle(ToggleKind::Disclosure(false)),
-                Some("collapsed"),
-            ),
-            (
-                "expanded",
-                ButtonIntent::Toggle(ToggleKind::Disclosure(true)),
-                Some("expanded"),
-            ),
-            (
-                "selected",
-                ButtonIntent::Selection(SelectionRole::Option, true),
-                Some("selected"),
-            ),
-            (
-                "unselected",
-                ButtonIntent::Selection(SelectionRole::Option, false),
-                Some("unselected"),
-            ),
-        ];
-        let mut rt = Runtime::new(
-            (),
-            |_, _| {
-                col().children(CASES.iter().map(|&(key, intent, _)| {
-                    let mut button = IconButton::new(&PLUS, key, intent)
-                        .key(key)
-                        .on_press_tx(|_: &mut (), _| {});
-                    if intent == ButtonIntent::Action {
-                        button = button.accent_treatment(true);
-                    }
-                    button.build_for(true)
-                }))
-            },
-            (240.0, 360.0),
-            Env::new(true, 1.0),
-        );
-        rt.frame(0.0);
-        let tree = rt.accessibility_json();
-        for (key, _, expected) in CASES {
-            let node = find(&tree, key).unwrap_or_else(|| panic!("missing {key}: {tree}"));
-            let states: Vec<_> = node["states"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(|state| state.as_str())
-                .filter(|state| {
-                    matches!(
-                        *state,
-                        "checked"
-                            | "unchecked"
-                            | "collapsed"
-                            | "expanded"
-                            | "selected"
-                            | "unselected"
-                    )
-                })
-                .collect();
-            assert_eq!(
-                states,
-                expected.into_iter().collect::<Vec<_>>(),
-                "{key}: {node}"
-            );
-        }
-    }
-
-    fn icon_color(rt: &Runtime<()>, button_key: &str) -> Color {
-        let elements = rt.elements();
-        let parent = elements
-            .iter()
-            .find(|el| el.key.as_deref() == Some(button_key))
-            .unwrap_or_else(|| panic!("button {button_key} not found"));
-        let prefix = format!("{}/", parent.path);
-        elements
-            .iter()
-            .find(|el| el.key.as_deref() == Some("icon") && el.path.starts_with(&prefix))
-            .and_then(|el| el.text_color)
-            .unwrap_or_else(|| panic!("icon under {button_key} not found"))
-    }
-
-    fn center(rt: &Runtime<()>, key: &str) -> (f32, f32) {
-        let elements = rt.elements();
-        let [x, y, w, h] = elements
-            .iter()
-            .find(|el| el.key.as_deref() == Some(key))
-            .unwrap()
-            .visible;
-        (x + w * 0.5, y + h * 0.5)
-    }
-
-    fn assert_color_eq(actual: Color, expected: Color, context: &str) {
-        assert!(
-            (actual.r - expected.r).abs() < 1e-4
-                && (actual.g - expected.g).abs() < 1e-4
-                && (actual.b - expected.b).abs() < 1e-4
-                && (actual.a - expected.a).abs() < 1e-4,
-            "{context}: expected {expected:?}, got {actual:?}"
-        );
-    }
-
-    #[test]
-    fn action_toggle_and_danger_templates_follow_rollover_and_press_contract() {
-        fn view(_: &(), _: &mut Cx<()>) -> El {
-            col()
-                .padding(8.0)
-                .gap(8.0)
-                .child(
-                    IconButton::action(&PLUS, "Action")
-                        .key("btn-action")
-                        .on_press_tx(|_: &mut (), _| {})
-                        .build_for(true),
-                )
-                .child(
-                    IconButton::toggle(&PLUS, "Toggle off", false)
-                        .key("btn-toggle-off")
-                        .on_press_tx(|_: &mut (), _| {})
-                        .build_for(true),
-                )
-                .child(
-                    IconButton::toggle(&PLUS, "Toggle on", true)
-                        .key("btn-toggle-on")
-                        .on_press_tx(|_: &mut (), _| {})
-                        .build_for(true),
-                )
-                .child(
-                    IconButton::danger(&PLUS, "Delete")
-                        .key("btn-danger")
-                        .on_press_tx(|_: &mut (), _| {})
-                        .build_for(true),
-                )
-                .child(
-                    row()
-                        .key("hover-row")
-                        .w(160.0)
-                        .h(32.0)
-                        .hover_group()
-                        .child(rune::el().w(80.0).h(32.0))
-                        .child(
-                            IconButton::action(&PLUS, "Row action")
-                                .key("btn-in-row")
-                                .on_press_tx(|_: &mut (), _| {})
-                                .build_for(true),
-                        ),
-                )
-        }
-
-        let k = kit(true);
-        let mut rt = Runtime::new((), view, (240.0, 260.0), Env::new(true, 1.0));
-        rt.frame(0.0);
-
-        // Rest colors
-        assert_color_eq(icon_color(&rt, "btn-action"), k.c.icon_muted, "action rest");
-        assert_color_eq(
-            icon_color(&rt, "btn-toggle-off"),
-            k.c.icon_muted,
-            "toggle off rest",
-        );
-        assert_color_eq(
-            icon_color(&rt, "btn-toggle-on"),
-            k.c.icon_base,
-            "toggle on rest",
-        );
-        assert_color_eq(icon_color(&rt, "btn-danger"), k.c.icon_muted, "danger rest");
-
-        // Action hover + press -> icon_base
-        let (ax, ay) = center(&rt, "btn-action");
-        rt.pointer_move(ax, ay);
-        rt.frame(0.3);
-        assert_color_eq(icon_color(&rt, "btn-action"), k.c.icon_base, "action hover");
-        rt.pointer_down(ax, ay);
-        rt.frame(0.3);
-        assert_color_eq(icon_color(&rt, "btn-action"), k.c.icon_base, "action press");
-        rt.pointer_up(ax, ay);
-        rt.frame(0.3);
-
-        // Toggle off hover + press -> icon_accent
-        let (tx, ty) = center(&rt, "btn-toggle-off");
-        rt.pointer_move(tx, ty);
-        rt.frame(0.3);
-        assert_color_eq(
-            icon_color(&rt, "btn-toggle-off"),
-            k.c.icon_accent,
-            "toggle off hover",
-        );
-        rt.pointer_down(tx, ty);
-        rt.frame(0.3);
-        assert_color_eq(
-            icon_color(&rt, "btn-toggle-off"),
-            k.c.icon_accent,
-            "toggle off press",
-        );
-        rt.pointer_up(tx, ty);
-        rt.frame(0.3);
-
-        let (dx, dy) = center(&rt, "btn-danger");
-        let [_, _, danger_ink] = crate::tokens::danger_icon_colors();
-        rt.pointer_move(dx, dy);
-        rt.frame(0.3);
-        assert_color_eq(icon_color(&rt, "btn-danger"), danger_ink, "danger hover");
-        // The hover/press overlay draws over an unchanged transparent fill.
-        let danger = |rt: &Runtime<()>| {
-            rt.elements()
-                .into_iter()
-                .find(|el| el.key.as_deref() == Some("btn-danger"))
-                .unwrap()
-        };
-        let hovered = danger(&rt);
-        assert!(hovered.hover > 0.0, "danger hover overlay applies");
-        assert_color_eq(hovered.fill, Color::TRANSPARENT, "danger hover fill");
-        rt.pointer_down(dx, dy);
-        rt.frame(0.3);
-        assert_color_eq(icon_color(&rt, "btn-danger"), danger_ink, "danger press");
-        let pressed = danger(&rt);
-        assert!(pressed.press > 0.0, "danger press overlay applies");
-        assert_color_eq(pressed.fill, Color::TRANSPARENT, "danger press fill");
-        rt.pointer_up(dx, dy);
-        rt.frame(0.3);
-
-        // Enclosing hover_group row must NOT light button icon when hovering row outside button
-        let [rx, ry, _, rh] = rt
-            .elements()
-            .iter()
-            .find(|el| el.key.as_deref() == Some("hover-row"))
-            .unwrap()
-            .visible;
-        rt.pointer_move(rx + 10.0, ry + rh * 0.5);
-        rt.frame(0.3);
-        assert_color_eq(
-            icon_color(&rt, "btn-in-row"),
-            k.c.icon_muted,
-            "row hover outside the button keeps the icon muted",
-        );
-        let (bx, by) = center(&rt, "btn-in-row");
-        rt.pointer_move(bx, by);
-        rt.frame(0.3);
-        assert_color_eq(
-            icon_color(&rt, "btn-in-row"),
-            k.c.icon_base,
-            "hovering the button itself inside a hover_group row lights its icon",
-        );
-    }
-}
+#[path = "icon_button_tests.rs"]
+mod tests;

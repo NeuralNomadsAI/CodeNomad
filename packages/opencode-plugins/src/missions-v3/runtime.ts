@@ -9,6 +9,7 @@ import {
   formatUpwardNotice, mapMissionStatusToNodeStatus, mapReportToNodeStatus, renderMissionContext,
   stripScheduleServerFields, type MissionScheduleInput,
 } from "./runtime-helpers"
+import { withMissionLifecycleLock } from "./runtime-locks"
 import { runScheduleTick, type ScheduleTickResult } from "./runtime-schedule"
 import {
   MISSION_OBJECTIVE_MAX, MISSION_SUMMARY_MAX, MISSION_TITLE_MAX, MISSION_V3_VERSION,
@@ -81,12 +82,41 @@ export interface MissionRuntimeOptions {
   readonly eventDeps?: EventEvaluatorDeps
   readonly runShell?: (command: string, cwd: string) => Promise<{ exitCode: number; output: string }>
   readonly now?: () => number
+  readonly signal?: AbortSignal
+}
+
+export interface ReconcileStartupOptions {
+  readonly missionIDs?: readonly string[]
+  readonly retryDelayMs?: number
+  readonly maxUnavailableRetries?: number
+}
+
+const DEFAULT_RECONCILE_RETRY_DELAY_MS = 200
+const DEFAULT_RECONCILE_UNAVAILABLE_RETRIES = 2
+
+function sleepWithSignal(ms: number, signal?: AbortSignal): Promise<boolean> {
+  if (signal?.aborted) return Promise.resolve(false)
+  if (ms <= 0) return Promise.resolve(true)
+  return new Promise<boolean>(resolve => {
+    const onAbort = () => {
+      clearTimeout(timer)
+      resolve(false)
+    }
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort)
+      resolve(!signal?.aborted)
+    }, ms)
+    timer.unref?.()
+    signal?.addEventListener("abort", onAbort, { once: true })
+  })
 }
 
 export class MissionRuntimeV3 {
   private readonly now: () => number
   private readonly runShell: (command: string, cwd: string) => Promise<{ exitCode: number; output: string }>
   private readonly native: MissionNativeBridge
+  private readonly signal?: AbortSignal
+  private readonly armedInThisProcess = new Set<string>()
 
   constructor(
     private readonly ctx: Plugin.Context,
@@ -95,7 +125,12 @@ export class MissionRuntimeV3 {
   ) {
     this.now = options.now ?? Date.now
     this.runShell = options.runShell ?? defaultRunShell
-    this.native = new MissionNativeBridge(ctx, store, this.now)
+    this.signal = options.signal
+    this.native = new MissionNativeBridge(ctx, store, this.now, this.signal)
+  }
+
+  private isAborted(): boolean {
+    return this.signal?.aborted === true
   }
 
   private emit(doc: Pick<MissionDocV3, "id" | "rootID" | "revision">): void {
@@ -160,70 +195,79 @@ export class MissionRuntimeV3 {
       ? [{ id: makeId("run"), trigger: parent ? "parent" : "manual", status: "running", startedAt: ts }]
       : []
 
-    let doc = await this.store.create({
-      version: MISSION_V3_VERSION, id, projectID: this.store.projectID, projectCanonical: this.store.projectCanonical,
-      parentID, rootID, title, objective, ...(input.notes ? { notes: input.notes } : {}),
-      template: input.template ?? "custom", status: initialStatus, sessionID,
-      autoReport: input.autoReport ?? (parentID !== null),
-      nodes: [], schedules, runs, reports: [], revision: 1, createdAt: ts, updatedAt: ts,
+    const created = await withMissionLifecycleLock(this.store.projectToken, id, async () => {
+      let doc = await this.store.create({
+        version: MISSION_V3_VERSION, id, projectID: this.store.projectID, projectCanonical: this.store.projectCanonical,
+        parentID, rootID, title, objective, ...(input.notes ? { notes: input.notes } : {}),
+        template: input.template ?? "custom", status: initialStatus, sessionID,
+        autoReport: input.autoReport ?? (parentID !== null),
+        nodes: [], schedules, runs, reports: [], revision: 1, createdAt: ts, updatedAt: ts,
+      })
+
+      if (parent) {
+        this.emit(await this.store.update(parent.id, undefined, cur => ({
+          ...cur,
+          nodes: [...cur.nodes, {
+            id: makeId("nod"), key: `sub_${doc.id.slice(-8)}`, kind: "mission", title: doc.title,
+            brief: trimText(doc.objective, 240), status: shouldStart ? "running" : "pending", blockedBy: [],
+            childMissionID: doc.id, ...(doc.sessionID ? { sessionID: doc.sessionID } : {}), createdAt: ts, updatedAt: ts,
+          }],
+        })))
+      }
+
+      doc = await this.native.syncAutomations(doc)
+      if (shouldStart) {
+        const armed = await this.native.armGoal(doc)
+        doc = armed.mission
+        if (armed.armed) this.armedInThisProcess.add(doc.id)
+      }
+      this.emit(doc)
+      return doc
     })
-
-    if (parent) {
-      this.emit(await this.store.update(parent.id, undefined, cur => ({
-        ...cur,
-        nodes: [...cur.nodes, {
-          id: makeId("nod"), key: `sub_${doc.id.slice(-8)}`, kind: "mission", title: doc.title,
-          brief: trimText(doc.objective, 240), status: shouldStart ? "running" : "pending", blockedBy: [],
-          childMissionID: doc.id, ...(doc.sessionID ? { sessionID: doc.sessionID } : {}), createdAt: ts, updatedAt: ts,
-        }],
-      })))
+    if (shouldStart && created.sessionID) {
+      await this.native.promptSession(created.sessionID, buildOpeningPrompt(created))
     }
-
-    doc = await this.native.syncAutomations(doc)
-    if (shouldStart) {
-      doc = await this.native.armGoal(doc)
-      if (doc.sessionID) await this.native.promptSession(doc.sessionID, buildOpeningPrompt(doc))
-    }
-    this.emit(doc)
-    return doc
+    return created
   }
 
   async updateMission(input: UpdateMissionInput): Promise<MissionDocV3> {
-    let previousSchedules: readonly MissionScheduleV3[] = []
-    let doc = await this.store.update(input.missionID, input.expectedRevision, cur => {
-      previousSchedules = cur.schedules
-      let nextSchedules = cur.schedules
-      if (input.schedules !== undefined) {
-        const prevById = new Map(cur.schedules.map(s => [s.id, s]))
-        nextSchedules = input.schedules.map(raw => {
-          const clean = stripScheduleServerFields(raw)
-          const id = clean.id || makeId("sch")
-          const prev = prevById.get(id)
-          if (!prev) return { ...clean, id }
-          const conditionsChanged = JSON.stringify(prev.conditions ?? []) !== JSON.stringify(clean.conditions ?? [])
-          return {
-            ...clean,
-            id,
-            ...(prev.automationID ? { automationID: prev.automationID } : {}),
-            ...(!conditionsChanged && prev.checkpoints ? { checkpoints: prev.checkpoints } : {}),
-            ...(prev.lastTickAt !== undefined ? { lastTickAt: prev.lastTickAt } : {}),
-            ...(prev.lastRunID !== undefined ? { lastRunID: prev.lastRunID } : {}),
-            ...(prev.lastOutcome !== undefined ? { lastOutcome: prev.lastOutcome } : {}),
-          }
-        })
-      }
-      return {
-        ...cur,
-        ...(input.title !== undefined ? { title: trimText(input.title, MISSION_TITLE_MAX) } : {}),
-        ...(input.objective !== undefined ? { objective: trimText(input.objective, MISSION_OBJECTIVE_MAX) } : {}),
-        ...(input.notes !== undefined ? { notes: input.notes } : {}),
-        ...(input.template !== undefined ? { template: input.template } : {}),
-        ...(input.schedules !== undefined ? { schedules: nextSchedules } : {}),
-      }
+    return withMissionLifecycleLock(this.store.projectToken, input.missionID, async () => {
+      let previousSchedules: readonly MissionScheduleV3[] = []
+      let doc = await this.store.update(input.missionID, input.expectedRevision, cur => {
+        previousSchedules = cur.schedules
+        let nextSchedules = cur.schedules
+        if (input.schedules !== undefined) {
+          const prevById = new Map(cur.schedules.map(s => [s.id, s]))
+          nextSchedules = input.schedules.map(raw => {
+            const clean = stripScheduleServerFields(raw)
+            const id = clean.id || makeId("sch")
+            const prev = prevById.get(id)
+            if (!prev) return { ...clean, id }
+            const conditionsChanged = JSON.stringify(prev.conditions ?? []) !== JSON.stringify(clean.conditions ?? [])
+            return {
+              ...clean,
+              id,
+              ...(prev.automationID ? { automationID: prev.automationID } : {}),
+              ...(!conditionsChanged && prev.checkpoints ? { checkpoints: prev.checkpoints } : {}),
+              ...(prev.lastTickAt !== undefined ? { lastTickAt: prev.lastTickAt } : {}),
+              ...(prev.lastRunID !== undefined ? { lastRunID: prev.lastRunID } : {}),
+              ...(prev.lastOutcome !== undefined ? { lastOutcome: prev.lastOutcome } : {}),
+            }
+          })
+        }
+        return {
+          ...cur,
+          ...(input.title !== undefined ? { title: trimText(input.title, MISSION_TITLE_MAX) } : {}),
+          ...(input.objective !== undefined ? { objective: trimText(input.objective, MISSION_OBJECTIVE_MAX) } : {}),
+          ...(input.notes !== undefined ? { notes: input.notes } : {}),
+          ...(input.template !== undefined ? { template: input.template } : {}),
+          ...(input.schedules !== undefined ? { schedules: nextSchedules } : {}),
+        }
+      })
+      doc = await this.native.syncAutomations(doc, previousSchedules)
+      this.emit(doc)
+      return doc
     })
-    doc = await this.native.syncAutomations(doc, previousSchedules)
-    this.emit(doc)
-    return doc
   }
 
   async manageTask(input: TaskManageInput): Promise<MissionDocV3> {
@@ -318,24 +362,30 @@ export class MissionRuntimeV3 {
       return { mission: updated, report: reportEntry, notifiedParent: notify }
     }
 
-    const isFinal = input.outcome === "completed" || input.outcome === "failed"
-    const hasSchedules = targetMission.schedules.some(s => s.enabled)
-    const nextStatus: MissionStatus = !isFinal ? targetMission.status : input.outcome === "completed" && hasSchedules ? "idle" : input.outcome
+    const updated = await withMissionLifecycleLock(this.store.projectToken, targetMission.id, async () => {
+      const fresh = await this.store.get(targetMission.id)
+      if (!fresh) throw new MissionStoreError("not-found", `Mission ${targetMission.id} not found`)
+      const isFinal = input.outcome === "completed" || input.outcome === "failed"
+      const hasSchedules = fresh.schedules.some(s => s.enabled)
+      const nextStatus: MissionStatus = !isFinal ? fresh.status : input.outcome === "completed" && hasSchedules ? "idle" : input.outcome
 
-    let updated = await this.store.update(targetMission.id, targetMission.revision, cur => ({
-      ...cur, status: nextStatus, summary: reportEntry.summary,
-      runs: isFinal ? cur.runs.map((run, idx) =>
-        idx === cur.runs.length - 1 && run.status === "running"
-          ? { ...run, status: input.outcome === "completed" ? "completed" : "failed", endedAt: ts, summary: reportEntry.summary }
-          : run,
-      ) : cur.runs,
-      reports: [...cur.reports, reportEntry],
-    }))
-    if (isFinal) {
-      await this.native.clearGoal(updated)
-      if (isTerminalMissionStatus(nextStatus)) updated = await this.native.syncAutomations(updated)
-    }
-    this.emit(updated)
+      let next = await this.store.update(fresh.id, fresh.revision, cur => ({
+        ...cur, status: nextStatus, summary: reportEntry.summary,
+        runs: isFinal ? cur.runs.map((run, idx) =>
+          idx === cur.runs.length - 1 && run.status === "running"
+            ? { ...run, status: input.outcome === "completed" ? "completed" : "failed", endedAt: ts, summary: reportEntry.summary }
+            : run,
+        ) : cur.runs,
+        reports: [...cur.reports, reportEntry],
+      }))
+      if (isFinal) {
+        this.armedInThisProcess.delete(next.id)
+        await this.native.clearGoal(next)
+        if (isTerminalMissionStatus(nextStatus)) next = await this.native.syncAutomations(next)
+      }
+      this.emit(next)
+      return next
+    })
 
     let notifiedParent = false
     if (updated.parentID && updated.autoReport) {
@@ -360,7 +410,9 @@ export class MissionRuntimeV3 {
   handleScheduleTick(missionID: string, scheduleID: string): Promise<ScheduleTickResult> {
     return runScheduleTick({
       directory: this.ctx.location.directory, store: this.store, native: this.native,
-      now: this.now, emit: doc => this.emit(doc), eventDeps: this.options.eventDeps, runShell: this.runShell,
+      now: this.now, emit: doc => this.emit(doc),
+      onGoalArmed: id => { this.armedInThisProcess.add(id) },
+      eventDeps: this.options.eventDeps, runShell: this.runShell,
     }, missionID, scheduleID)
   }
 
@@ -390,17 +442,22 @@ export class MissionRuntimeV3 {
       )
       const cleanedSessions = new Set<string>()
       for (const node of bottomUp) {
-        for (const sch of node.schedules) {
-          if (sch.automationID) await this.native.runSafe(this.ctx.experimental.automation.delete({ automationID: Automation.ID.make(sch.automationID) }), undefined)
-        }
-        if (node.sessionID && !survivingSessions.has(node.sessionID) && !cleanedSessions.has(node.sessionID)) {
-          cleanedSessions.add(node.sessionID)
-          await this.native.clearGoal(node)
-          await this.native.interruptSession(node.sessionID)
-          if (deleteSessions) await this.native.removeSession(node.sessionID)
-        }
-        await this.store.remove(node.id)
-        this.emit({ id: node.id, rootID: node.rootID, revision: node.revision + 1 })
+        await withMissionLifecycleLock(this.store.projectToken, node.id, async () => {
+          const latest = await this.store.get(node.id)
+          if (!latest) return
+          for (const sch of latest.schedules) {
+            if (sch.automationID) await this.native.runSafe(this.ctx.experimental.automation.delete({ automationID: Automation.ID.make(sch.automationID) }), undefined)
+          }
+          if (latest.sessionID && !survivingSessions.has(latest.sessionID) && !cleanedSessions.has(latest.sessionID)) {
+            cleanedSessions.add(latest.sessionID)
+            await this.native.clearGoal(latest)
+            await this.native.interruptSession(latest.sessionID)
+            if (deleteSessions) await this.native.removeSession(latest.sessionID)
+          }
+          await this.store.remove(latest.id)
+          this.armedInThisProcess.delete(latest.id)
+          this.emit({ id: latest.id, rootID: latest.rootID, revision: latest.revision + 1 })
+        })
       }
       if (target.parentID) {
         const parent = await this.store.get(target.parentID)
@@ -415,77 +472,116 @@ export class MissionRuntimeV3 {
 
     if (action === "pause" || action === "stop") {
       for (const node of treeTopDown) {
-        if (isTerminalMissionStatus(node.status) || (action === "pause" && node.status === "paused")) continue
-        const runningTaskSessions = node.nodes
-          .filter(n => n.kind === "task" && n.status === "running" && n.sessionID)
-          .map(n => n.sessionID!)
-        let updated = await this.store.update(node.id, undefined, cur => ({
-          ...cur,
-          status: action === "pause" ? "paused" : "stopped",
-          ...(action === "stop"
-            ? {
-                runs: cur.runs.map(r => (r.status === "running" ? { ...r, status: "stopped" as const, endedAt: ts } : r)),
-                nodes: cur.nodes.map(n => (n.kind === "task" && n.status === "running" ? { ...n, status: "cancelled" as const, updatedAt: ts } : n)),
-              }
-            : {}),
-        }))
-        updated = await this.native.syncAutomations(updated)
-        if (action === "pause") await this.native.pauseGoal(updated)
-        else await this.native.clearGoal(updated)
-        for (const sid of runningTaskSessions) await this.native.interruptSession(sid)
-        if (updated.sessionID) await this.native.interruptSession(updated.sessionID)
-        await this.syncParentNode(updated, ts)
-        this.emit(updated)
+        await withMissionLifecycleLock(this.store.projectToken, node.id, async () => {
+          const latest = await this.store.get(node.id)
+          if (!latest || isTerminalMissionStatus(latest.status) || (action === "pause" && latest.status === "paused")) return
+          const runningTaskSessions = latest.nodes
+            .filter(n => n.kind === "task" && n.status === "running" && n.sessionID)
+            .map(n => n.sessionID!)
+          let updated = await this.store.update(latest.id, undefined, cur => ({
+            ...cur,
+            status: action === "pause" ? "paused" : "stopped",
+            ...(action === "stop"
+              ? {
+                  runs: cur.runs.map(r => (r.status === "running" ? { ...r, status: "stopped" as const, endedAt: ts } : r)),
+                  nodes: cur.nodes.map(n => (n.kind === "task" && n.status === "running" ? { ...n, status: "cancelled" as const, updatedAt: ts } : n)),
+                }
+              : {}),
+          }))
+          this.armedInThisProcess.delete(updated.id)
+          updated = await this.native.syncAutomations(updated)
+          if (action === "pause") await this.native.pauseGoal(updated)
+          else await this.native.clearGoal(updated)
+          for (const sid of runningTaskSessions) await this.native.interruptSession(sid)
+          if (updated.sessionID) await this.native.interruptSession(updated.sessionID)
+          await this.syncParentNode(updated, ts)
+          this.emit(updated)
+        })
       }
       return { affectedIDs: treeTopDown.map(d => d.id), mission: await this.store.get(missionID) }
     }
 
     if (action === "resume") {
       for (const node of treeTopDown) {
-        if (node.status !== "paused") continue
-        const nextStatus: MissionStatus = !node.runs.some(r => r.status === "running") && node.schedules.some(s => s.enabled) ? "idle" : "running"
-        let updated = await this.store.update(node.id, undefined, cur => ({ ...cur, status: nextStatus }))
-        updated = await this.native.syncAutomations(updated)
-        if (nextStatus === "running") updated = await this.native.armGoal(updated)
-        await this.syncParentNode(updated, ts)
-        this.emit(updated)
+        await withMissionLifecycleLock(this.store.projectToken, node.id, async () => {
+          const latest = await this.store.get(node.id)
+          if (!latest || latest.status !== "paused") return
+          const nextStatus: MissionStatus = !latest.runs.some(r => r.status === "running") && latest.schedules.some(s => s.enabled) ? "idle" : "running"
+          let updated = await this.store.update(latest.id, undefined, cur => ({ ...cur, status: nextStatus }))
+          updated = await this.native.syncAutomations(updated)
+          if (nextStatus === "running") {
+            const armed = await this.native.armGoal(updated)
+            updated = armed.mission
+            if (armed.armed) this.armedInThisProcess.add(updated.id)
+          }
+          await this.syncParentNode(updated, ts)
+          this.emit(updated)
+        })
       }
       return { affectedIDs: treeTopDown.map(d => d.id), mission: await this.store.get(missionID) }
     }
 
-    if (target.status === "running") {
-      return { affectedIDs: [], mission: target }
+    const startResult = await withMissionLifecycleLock(this.store.projectToken, missionID, async () => {
+      const current = await this.store.get(missionID)
+      if (!current) throw new MissionStoreError("not-found", `Mission ${missionID} not found`)
+      if (current.status === "running") {
+        return { started: false as const, mission: current }
+      }
+      let sessionID = current.sessionID
+      if (!sessionID) {
+        const parent = current.parentID ? await this.store.get(current.parentID) : undefined
+        sessionID = await this.createMissionSession(current.id, current.rootID, current.parentID, current.title, parent?.sessionID)
+      }
+      let started = await this.store.update(current.id, current.revision, cur => ({
+        ...cur,
+        status: "running",
+        sessionID,
+        ...(cur.goal ? { goal: { ...cur.goal, restartResumes: 0, updatedAt: ts } } : {}),
+        runs: [...cur.runs, { id: makeId("run"), trigger: "manual", status: "running", startedAt: ts }],
+      }))
+      started = await this.native.syncAutomations(started)
+      const armed = await this.native.armGoal(started)
+      started = armed.mission
+      if (armed.armed) this.armedInThisProcess.add(started.id)
+      await this.syncParentNode(started, ts)
+      this.emit(started)
+      return { started: true as const, mission: started }
+    })
+    if (!startResult.started) {
+      return { affectedIDs: [], mission: startResult.mission }
     }
-    let sessionID = target.sessionID
-    if (!sessionID) {
-      const parent = target.parentID ? await this.store.get(target.parentID) : undefined
-      sessionID = await this.createMissionSession(target.id, target.rootID, target.parentID, target.title, parent?.sessionID)
+    if (startResult.mission.sessionID) {
+      await this.native.promptSession(startResult.mission.sessionID, buildOpeningPrompt(startResult.mission))
     }
-    let started = await this.store.update(target.id, target.revision, cur => ({
-      ...cur,
-      status: "running",
-      sessionID,
-      ...(cur.goal ? { goal: { ...cur.goal, restartResumes: 0, updatedAt: ts } } : {}),
-      runs: [...cur.runs, { id: makeId("run"), trigger: "manual", status: "running", startedAt: ts }],
-    }))
-    started = await this.native.syncAutomations(started)
-    started = await this.native.armGoal(started)
-    if (started.sessionID) await this.native.promptSession(started.sessionID, buildOpeningPrompt(started))
-    await this.syncParentNode(started, ts)
-    this.emit(started)
-    return { affectedIDs: [started.id], mission: started }
+    return { affectedIDs: [startResult.mission.id], mission: startResult.mission }
   }
 
   async handleGoalChanged(sessionID: string, goal: Goal.State | null): Promise<void> {
+    if (this.isAborted()) return
     const owner = await this.store.findOwnerBySessionID(sessionID)
-    if (!owner || owner.node) return
-    const mission = owner.mission, ts = this.now()
+    if (!owner || owner.node || this.isAborted()) return
+    await withMissionLifecycleLock(this.store.projectToken, owner.mission.id, () =>
+      this.applyGoalChangeLocked(owner.mission.id, sessionID, goal),
+    )
+  }
+
+  private async applyGoalChangeLocked(
+    missionID: string,
+    sessionID: string,
+    goal: Goal.State | null,
+    prefetchedMission?: MissionDocV3,
+  ): Promise<boolean> {
+    if (this.isAborted()) return false
+    const mission = prefetchedMission ?? await this.store.get(missionID)
+    if (!mission || mission.sessionID !== sessionID || this.isAborted()) return false
+    const ts = this.now()
     const shouldResumeRestart =
       mission.status === "running" && goal?.status === "paused" && goal.reason === MISSION_GOAL_RESTART_REASON
       && (mission.goal?.restartResumes ?? 0) < MISSION_MAX_RESTART_RESUMES && mission.goal?.lastResumedBoot !== goal.boot
 
     if (shouldResumeRestart && goal) {
       const sent = await this.native.sendGoalCommand(sessionID, "resume")
+      if (this.isAborted()) return false
       if (sent) {
         this.emit(await this.store.update(mission.id, undefined, cur => ({
           ...cur,
@@ -494,9 +590,18 @@ export class MissionRuntimeV3 {
             lastResumedBoot: goal.boot, updatedAt: ts,
           },
         })))
-        return
+        return true
       }
     }
+    if (
+      mission.goal
+      && mission.goal.armingAt === undefined
+      && mission.goal.goalID === goal?.id
+      && mission.goal.status === goal?.status
+    ) {
+      return false
+    }
+    if (this.isAborted()) return false
     this.emit(await this.store.update(mission.id, undefined, cur => ({
       ...cur,
       goal: {
@@ -505,25 +610,98 @@ export class MissionRuntimeV3 {
         ...(cur.goal?.lastResumedBoot ? { lastResumedBoot: cur.goal.lastResumedBoot } : {}), updatedAt: ts,
       },
     })))
+    return false
   }
 
-  async reconcileStartup(): Promise<number> {
-    let reconciled = 0
-    for (const doc of await this.store.list()) {
-      const current = await this.native.syncAutomations(doc)
-      if (current.status === "running" && current.sessionID) {
-        const live = await this.native.readGoal(current.sessionID)
-        if (live === "unavailable") continue
-        if (live === null || live.status === "complete") { await this.native.armGoal(current); reconciled++ }
-        else if (live.status === "paused" && live.reason === MISSION_GOAL_RESTART_REASON
-          && (current.goal?.restartResumes ?? 0) < MISSION_MAX_RESTART_RESUMES && current.goal?.lastResumedBoot !== live.boot) {
-          await this.handleGoalChanged(current.sessionID, live); reconciled++
+  /**
+   * Reconciles stored Missions (all stored Missions by default) until aborted.
+   * Each Mission is isolated and reconciled under `withMissionLifecycleLock`, with bounded retries
+   * when storage listing or `opencode.goal` RPC is transiently unavailable during startup.
+   */
+  async reconcileStartup(options: ReconcileStartupOptions = {}): Promise<number> {
+    const retryDelayMs = options.retryDelayMs ?? DEFAULT_RECONCILE_RETRY_DELAY_MS
+    const maxUnavailableRetries = options.maxUnavailableRetries ?? DEFAULT_RECONCILE_UNAVAILABLE_RETRIES
+
+    let ids: readonly string[]
+    if (options.missionIDs) {
+      ids = options.missionIDs
+    } else {
+      let listed: MissionDocV3[] | undefined
+      for (let attempt = 0; attempt <= 1; attempt++) {
+        if (this.isAborted()) return 0
+        try {
+          listed = await this.store.list()
+          break
+        } catch {
+          if (attempt === 1 || !(await sleepWithSignal(retryDelayMs, this.signal))) return 0
         }
-      } else if (current.status === "idle" && current.sessionID) {
-        await this.native.clearGoal(current)
       }
+      ids = (listed ?? []).map(doc => doc.id)
+    }
+
+    let reconciled = 0
+    let pending: readonly string[] = ids
+    for (let pass = 0; pass <= maxUnavailableRetries && pending.length > 0; pass++) {
+      if (pass > 0 && !(await sleepWithSignal(retryDelayMs, this.signal))) break
+      const unavailable: string[] = []
+      for (const id of pending) {
+        if (this.isAborted()) return reconciled
+        try {
+          const outcome = await withMissionLifecycleLock(this.store.projectToken, id, () =>
+            this.reconcileMissionLocked(id),
+          )
+          if (outcome === "reconciled") reconciled++
+          else if (outcome === "unavailable") unavailable.push(id)
+        } catch {
+          // Isolate per-Mission failures so remaining Missions still reconcile.
+        }
+      }
+      pending = unavailable
     }
     return reconciled
+  }
+
+  private async reconcileMissionLocked(missionID: string): Promise<"reconciled" | "noop" | "unavailable"> {
+    if (this.isAborted()) return "noop"
+    const doc = await this.store.get(missionID)
+    if (!doc || this.isAborted()) return "noop"
+    const current = await this.native.syncAutomations(doc)
+    if (current.revision !== doc.revision) this.emit(current)
+    if (this.isAborted()) return "noop"
+
+    if (current.status === "running" && current.sessionID) {
+      const live = await this.native.readGoal(current.sessionID)
+      if (this.isAborted()) return "noop"
+      if (live === "unavailable") return "unavailable"
+      if (live === null || live.status === "complete") {
+        if (live === null && this.armedInThisProcess.has(current.id)) return "noop"
+        const result = await this.native.armGoal(current, live)
+        if (result.changed) this.emit(result.mission)
+        if (result.armed) {
+          this.armedInThisProcess.add(current.id)
+          return "reconciled"
+        }
+        return "noop"
+      }
+      if (live.status === "paused") {
+        const resumed = await this.applyGoalChangeLocked(current.id, current.sessionID, live, current)
+        return resumed ? "reconciled" : "noop"
+      }
+      const synced = await this.native.armGoal(current, live)
+      if (synced.changed) this.emit(synced.mission)
+      return "noop"
+    }
+
+    if (current.status === "idle" && current.sessionID) {
+      const live = await this.native.readGoal(current.sessionID)
+      if (this.isAborted()) return "noop"
+      if (live === "unavailable") return "unavailable"
+      if (live !== null && live.status !== "complete") {
+        const cleared = await this.native.sendGoalCommand(current.sessionID, "clear")
+        return cleared ? "reconciled" : "noop"
+      }
+    }
+    return "noop"
   }
 
   async buildContextInjection(sessionID: string): Promise<string | undefined> {
@@ -532,9 +710,9 @@ export class MissionRuntimeV3 {
   }
 
   async handleSessionIdle(sessionID: string, backgroundCount: number): Promise<void> {
-    if (backgroundCount > 0) return
+    if (backgroundCount > 0 || this.isAborted()) return
     const owner = await this.store.findOwnerBySessionID(sessionID)
-    if (!owner) return
+    if (!owner || this.isAborted()) return
     const ts = this.now()
     if (owner.node && owner.node.kind === "task" && owner.node.status === "running") {
       const summary = "Worker session became idle without calling mission_report."
@@ -545,18 +723,25 @@ export class MissionRuntimeV3 {
       if (updated.sessionID && updated.sessionID !== sessionID) await this.native.promptSession(updated.sessionID, `[Task · ${owner.node.title}]\n\n${summary}`)
       return
     }
-    if (!owner.node && owner.mission.status === "running" && owner.mission.schedules.some(s => s.enabled)) {
-      const armingAt = owner.mission.goal?.armingAt
-      const live = await this.native.readGoal(sessionID)
-      if (live === null && armingAt !== undefined && ts - armingAt < MISSION_GOAL_ARMING_GRACE_MS) return
-      if (live === null || (live !== "unavailable" && live.status === "complete")) {
-        const updated = await this.store.update(owner.mission.id, undefined, cur => ({
-          ...cur, status: "idle",
-          runs: cur.runs.map((r, idx) => (idx === cur.runs.length - 1 && r.status === "running" ? { ...r, status: "completed", endedAt: ts } : r)),
-        }))
-        await this.native.clearGoal(updated)
-        this.emit(updated)
-      }
+    if (!owner.node) {
+      await withMissionLifecycleLock(this.store.projectToken, owner.mission.id, async () => {
+        if (this.isAborted()) return
+        const mission = await this.store.get(owner.mission.id)
+        if (!mission || mission.sessionID !== sessionID || mission.status !== "running" || !mission.schedules.some(s => s.enabled)) return
+        const armingAt = mission.goal?.armingAt
+        const live = await this.native.readGoal(sessionID)
+        if (this.isAborted()) return
+        if (live === null && armingAt !== undefined && ts - armingAt < MISSION_GOAL_ARMING_GRACE_MS) return
+        if (live === null || (live !== "unavailable" && live.status === "complete")) {
+          const updated = await this.store.update(mission.id, undefined, cur => ({
+            ...cur, status: "idle",
+            runs: cur.runs.map((r, idx) => (idx === cur.runs.length - 1 && r.status === "running" ? { ...r, status: "completed", endedAt: ts } : r)),
+          }))
+          this.armedInThisProcess.delete(updated.id)
+          await this.native.clearGoal(updated)
+          this.emit(updated)
+        }
+      })
     }
   }
 

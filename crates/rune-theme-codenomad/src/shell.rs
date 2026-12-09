@@ -24,7 +24,7 @@ pub use header_tabs::{
 };
 pub use popup_fallback::{PopupMenuRequest, popup_fallback};
 use rune::{App, AppSpec, Cx, El, Icon, Tx, col, el, row, text};
-use rune_kit::{ControlSize, IconButton, IconButtonVariant, SidebarRow, WindowTitlebar};
+use rune_kit::{ControlSize, SidebarRow, WindowTitlebar};
 pub use titlebar_menu::{
     TitlebarMenuEntry, focused_titlebar_editor, titlebar_menu_button, titlebar_menu_popover,
 };
@@ -590,24 +590,13 @@ pub fn header_two_row(
         )
 }
 
-pub fn control(icon: &'static Icon, label: &'static str, touch: bool) -> IconButton {
-    IconButton::new(icon)
-        .label(label)
-        .variant(IconButtonVariant::GhostMuted)
-        .control_size(if touch {
-            ControlSize::Large
-        } else {
-            ControlSize::Regular
-        })
-}
-
 pub fn older_button<S: 'static>(
     label: &'static str,
     busy: bool,
     activate: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
     crate::icon_button::IconButton::action(&icons::UP, label)
-        .control_size(ControlSize::Regular)
+        .profile(crate::icon_button::IconButtonProfile::Header { touch: false })
         .disabled(busy)
         .key("older")
         .on_press_tx(activate)
@@ -650,12 +639,8 @@ pub fn toggle<S: 'static>(
     let side = t.space(Space::Xs).px();
     let top = t.number("panel-header-action-center").px() - control_size(touch) / 2.0;
     let button = crate::icon_button::IconButton::disclosure(icon, label, open)
+        .profile(crate::icon_button::IconButtonProfile::Header { touch })
         .no_help()
-        .control_size(if touch {
-            ControlSize::Large
-        } else {
-            ControlSize::Regular
-        })
         .activate_on_space(false)
         .key(key)
         .on_press_tx(activate)

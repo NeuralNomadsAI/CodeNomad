@@ -64,6 +64,7 @@ pub struct Previews {
     pub owners: backend::Owners,
     remote: remote::Remote,
     remote_streams: Mutex<CancellationToken>,
+    tunnel_streams: Mutex<CancellationToken>,
 }
 pub(super) struct CancelOnDrop(CancellationToken);
 impl Drop for CancelOnDrop {
@@ -93,14 +94,24 @@ impl Previews {
     fn remote_stream_token(&self) -> CancellationToken {
         self.remote_streams.lock().unwrap().clone()
     }
+    fn tunnel_stream_token(&self) -> CancellationToken {
+        self.tunnel_streams.lock().unwrap().clone()
+    }
     fn disconnect_remote_streams(&self) {
         let mut guard = self.remote_streams.lock().unwrap();
         let previous = std::mem::replace(&mut *guard, CancellationToken::new());
         drop(guard);
         previous.cancel();
     }
+    fn disconnect_tunnel_streams(&self) {
+        let mut guard = self.tunnel_streams.lock().unwrap();
+        let previous = std::mem::replace(&mut *guard, CancellationToken::new());
+        drop(guard);
+        previous.cancel();
+    }
     pub async fn close(&self) -> bool {
         self.disconnect_remote_streams();
+        self.disconnect_tunnel_streams();
         self.remote.close();
         for preview in self.live.lock().unwrap().values() {
             preview.until.cancel();
@@ -120,7 +131,7 @@ impl Previews {
         });
     }
     pub fn revoke_tunnel_devices(&self) {
-        self.disconnect_remote_streams();
+        self.disconnect_tunnel_streams();
         self.remote.revoke_tunnel_devices();
         self.live.lock().unwrap().retain(|_, p| {
             if p.source_device.as_ref().is_some_and(|s| s.0.is_cancelled()) {
@@ -423,6 +434,7 @@ pub async fn admit_remote(app: &Shared, req: Request) -> Response {
     // `PUT /api/remote-control/previews { enabled: false }` either persists `false` before our
     // check (refusing admission) or cancels this exact token after swapping it.
     let remote_gate = app.previews.remote_stream_token();
+    let tunnel_gate = channel.ingress.then(|| app.previews.tunnel_stream_token());
     let Some(preview) = lookup(app, token).filter(|p| !p.until.is_cancelled()) else {
         return not_found();
     };
@@ -431,12 +443,12 @@ pub async fn admit_remote(app: &Shared, req: Request) -> Response {
     if !device_allowed(app) || !safe_request(&req, Some(&channel.origin)) {
         return not_found();
     }
-    // Bind ingress relays (including upgraded WebSockets) to the preview's own lifetime, the
-    // remote preview switch and the ingress socket, without cancelling local viewers. Direct
-    // content follows the preview only: the direct listener ends its socket token once an
-    // upgrade hands the stream over, and the shared cutoff also fires when Remote Control stops.
-    let (socket, remote_gate) = if channel.ingress {
-        (channel.socket.clone(), remote_gate)
+    // Bind remote relays (including upgraded WebSockets) to the preview's own lifetime and the
+    // remote preview switch (`remote_gate`) without cancelling local viewers. Ingress relays also
+    // end when Remote Control stops (`tunnel_gate`) or the ingress socket closes; direct HTTPS
+    // relays survive tunnel stop and keep running after the direct listener hands off an upgrade.
+    let (socket, tunnel_gate) = if let Some(tunnel_gate) = tunnel_gate {
+        (channel.socket.clone(), tunnel_gate)
     } else {
         (CancellationToken::new(), CancellationToken::new())
     };
@@ -448,6 +460,7 @@ pub async fn admit_remote(app: &Shared, req: Request) -> Response {
             _ = combined_link.cancelled() => return,
             _ = preview_until.cancelled() => {},
             _ = remote_gate.cancelled() => {},
+            _ = tunnel_gate.cancelled() => {},
             _ = socket.cancelled() => {},
         }
         combined_link.cancel();

@@ -161,6 +161,18 @@ fn remote_writes_cannot_flip_host_only_settings() {
     }
     assert!(host_only(&lan, &doc(json!({"server": {"listeningMode": "all", "x": 1}}))).is_ok());
 
+    let id_a = doc(json!({"server": {"serverId": "srv-a"}}));
+    let id_b = doc(json!({"server": {"serverId": "srv-b", "logLevel": "WARN"}}));
+    for (before, after) in [
+        (&off, &id_a),
+        (&id_a, &id_b),
+        (&id_a, &doc(json!({"server": {"logLevel": "WARN"}}))),
+        (&id_a, &doc(json!({}))),
+    ] {
+        assert!(matches!(host_only(before, after), Err(Failure::HostOnly)));
+    }
+    assert!(host_only(&id_a, &doc(json!({"server": {"serverId": "srv-a", "logLevel": "WARN"}}))).is_ok());
+
     let enabled = doc(json!({"ui": {"settings": {"multiBackend": true}}}));
     for replacement in [json!({"multiBackend": false}), json!({"locale": "fr"}), Value::Null] {
         let changed = doc(json!({"ui": {"settings": replacement}}));

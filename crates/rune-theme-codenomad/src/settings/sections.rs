@@ -80,11 +80,8 @@ pub fn binary_row_item<S: 'static>(
         .build()
         .px(t.space(Space::Sm).px())
         .py(t.space(Space::Sm).px());
-    let fill = if selected {
-        t.color("selection-neutral-strong-bg")
-    } else {
-        rune::Color::TRANSPARENT
-    };
+    let (fill, _, _) =
+        crate::list_row::RowSelection::NeutralStrong.resolve(layout::dark(), selected);
     let mut line = row()
         .full_width()
         .min_w(0.0)
@@ -93,7 +90,7 @@ pub fn binary_row_item<S: 'static>(
         .child(content_btn);
     if let Some((remove_key, remove_label, on_remove)) = remove {
         let rm_btn = crate::icon_button::IconButton::danger(&icons::TRASH_2, remove_label)
-            .control_size(rune_kit::ControlSize::Small)
+            .profile(crate::icon_button::IconButtonProfile::Toolbar)
             .disabled(disabled)
             .activate_on_space(false)
             .key(remove_key)

@@ -207,53 +207,59 @@ pub fn recent_row<S: 'static>(
         )
         .child(path_row);
 
-    let mut primary = row()
-        .key(key)
-        .role("button")
-        .label(a11y_label)
-        .help(help)
-        .disabled(disabled)
-        .grow(1.0)
-        .shrink()
-        .min_w(0.0)
-        .center_y()
-        .separate(Space::Sm)
-        .px(pad_x)
-        .py(pad_y)
-        .child(
-            icon(glyph, icon_size)
-                .color(t.color("text-muted"))
-                .a11y_hidden(),
-        )
-        .child(details);
+    let mut primary = crate::list_row::apply_focus_ring(
+        row()
+            .key(key)
+            .role("button")
+            .label(a11y_label)
+            .help(help)
+            .disabled(disabled)
+            .grow(1.0)
+            .shrink()
+            .min_w(0.0)
+            .center_y()
+            .separate(Space::Sm)
+            .px(pad_x)
+            .py(pad_y),
+        dark,
+        crate::list_row::RowFocusRing::Default,
+    )
+    .child(
+        icon(glyph, icon_size)
+            .color(t.color("text-muted"))
+            .a11y_hidden(),
+    )
+    .child(details);
 
-    if selected {
-        primary = primary.fill(t.color("menu-item-selected-bg"));
+    let (selected_fill, hover_fill, _) =
+        crate::list_row::RowSelection::Menu.resolve(dark, selected);
+    if selected_fill != rune::Color::TRANSPARENT {
+        primary = primary.fill(selected_fill);
     }
     if !disabled {
         let action = Rc::new(on_select);
         let press = action.clone();
+        if let Some(hover) = hover_fill {
+            primary = primary.hover(hover);
+        }
         primary = primary
-            .hover(if selected {
-                t.color("menu-item-selected-bg")
-            } else {
-                t.color("menu-item-hover-bg")
-            })
             .on_hover_change(on_hover)
             .on_pointer_move(move |s, p| on_pointer_move(s, (p.x, p.y)))
             .on_press_tx(move |s, tx| press(s, tx))
             .on_key(layout::enter_action(action));
     }
 
-    let mut line = row()
-        .role("listitem")
-        .full_width()
-        .center_y()
-        .border_sides([0.0, 0.0, 1.0, 0.0], t.color("border-row"))
-        .border_layout()
-        .child(primary);
-    if selected {
-        line = line.fill(t.color("menu-item-selected-bg"));
+    let mut line = crate::list_row::apply_divider(
+        row()
+            .role("listitem")
+            .full_width()
+            .center_y()
+            .child(primary),
+        dark,
+        crate::list_row::RowDivider::Subtle,
+    );
+    if selected_fill != rune::Color::TRANSPARENT {
+        line = line.fill(selected_fill);
     }
     if let Some(trailing) = trailing {
         line = line

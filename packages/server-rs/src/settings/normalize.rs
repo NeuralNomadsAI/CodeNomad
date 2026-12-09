@@ -169,6 +169,7 @@ pub(super) fn host_only(before: &Doc, after: &Doc) -> Result<(), Failure> {
         server.and_then(|s| s.get("sidecarsOverDirectHttps")).and_then(Value::as_bool) == Some(true)
     };
     match before.and_then(|s| s.get("listeningMode")) == after.and_then(|s| s.get("listeningMode"))
+        && before.and_then(|s| s.get("serverId")) == after.and_then(|s| s.get("serverId"))
         && sidecars(before) == sidecars(after)
     {
         true => Ok(()),

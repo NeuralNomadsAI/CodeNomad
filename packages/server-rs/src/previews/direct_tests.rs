@@ -6,6 +6,7 @@ use axum::{
     extract::{OriginalUri, State},
     http::{HeaderMap, StatusCode as Status, header},
     middleware::from_fn_with_state,
+    response::IntoResponse,
     routing::get,
 };
 use serde_json::{Value, json};
@@ -220,4 +221,82 @@ async fn paired_browser_on_alias_can_use_saved_server_with_current_relay_proof()
 
     server.abort();
     saved_server.abort();
+}
+
+#[tokio::test]
+async fn disabling_previews_disconnects_live_direct_https_stream_while_tunnel_stop_keeps_it() {
+    let (_dir, tls, app, client) = direct_alias().await;
+    let base = tls.origin.clone();
+    let own_host = base.strip_prefix("https://").unwrap();
+    let (chunk_tx, chunk_rx) = tokio::sync::mpsc::channel::<&'static str>(4);
+    let chunk_rx = Arc::new(tokio::sync::Mutex::new(Some(chunk_rx)));
+    let target = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let target_port = target.local_addr().unwrap().port();
+    let page = axum::Router::new().fallback({
+        let chunk_rx = chunk_rx.clone();
+        move || {
+            let chunk_rx = chunk_rx.clone();
+            async move {
+                let Some(mut rx) = chunk_rx.lock().await.take() else {
+                    return (Status::OK, "local ok").into_response();
+                };
+                let stream = async_stream::stream! {
+                    while let Some(part) = rx.recv().await {
+                        yield Ok::<_, std::io::Error>(axum::body::Bytes::from_static(part.as_bytes()));
+                    }
+                };
+                (Status::OK, [(header::CONTENT_TYPE, "text/event-stream")], axum::body::Body::from_stream(stream))
+                    .into_response()
+            }
+        }
+    });
+    let target_server = tokio::spawn(async move { axum::serve(target, page).await.unwrap() });
+    let local = axum::http::Request::builder()
+        .method(axum::http::Method::POST)
+        .uri("/api/previews")
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(axum::body::Body::from(format!(
+            r#"{{"sessionId":"ses_direct_stream","url":"http://127.0.0.1:{target_port}/events"}}"#
+        )))
+        .unwrap();
+    let created = crate::previews::create(State(app.clone()), local).await.unwrap().0;
+    let proxy_url = created["proxyUrl"].as_str().unwrap().to_owned();
+
+    let router = auth::routes()
+        .merge(auth::remote_routes())
+        .merge(crate::previews::routes())
+        .layer(from_fn_with_state((app.clone(), None), remote::admit))
+        .with_state(app.clone());
+    let server = tokio::spawn(tls.serve(router, CancellationToken::new()));
+
+    chunk_tx.send("data: first\n\n").await.unwrap();
+    let mut response = client.get(format!("{base}{proxy_url}")).header(header::HOST, own_host).send().await.unwrap();
+    assert_eq!(response.status(), Status::OK);
+    let first = tokio::time::timeout(Duration::from_secs(5), response.chunk()).await.unwrap().unwrap().unwrap();
+    assert_eq!(&first[..], b"data: first\n\n");
+
+    // Tunnel stop revokes only ingress transfers; direct HTTPS keeps streaming.
+    app.previews.revoke_tunnel_devices();
+    chunk_tx.send("data: after-tunnel-stop\n\n").await.unwrap();
+    let second = tokio::time::timeout(Duration::from_secs(5), response.chunk()).await.unwrap().unwrap().unwrap();
+    assert_eq!(&second[..], b"data: after-tunnel-stop\n\n");
+
+    // Disabling Web previews must disconnect the live direct HTTPS transfer of a local preview.
+    let disabled =
+        devices::set_previews(State(app.clone()), axum::body::Bytes::from_static(br#"{"enabled":false}"#)).await;
+    assert_eq!(disabled.status(), Status::OK);
+    let ended = tokio::time::timeout(Duration::from_secs(2), response.chunk()).await;
+    assert!(
+        matches!(ended, Ok(Ok(None)) | Ok(Err(_))),
+        "expected direct HTTPS preview stream to close when Web previews are disabled, got {ended:?}"
+    );
+
+    // Local preview token remains usable for local viewers.
+    let local_req = axum::http::Request::builder().uri(proxy_url.as_str()).body(axum::body::Body::empty()).unwrap();
+    let local_res = super::content(State(app.clone()), local_req).await;
+    assert_eq!(local_res.status(), Status::OK);
+
+    drop(chunk_tx);
+    server.abort();
+    target_server.abort();
 }

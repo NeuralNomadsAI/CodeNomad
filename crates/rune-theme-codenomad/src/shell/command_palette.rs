@@ -6,7 +6,7 @@ use crate::{
     search_field::SearchField,
     tokens,
 };
-use rune::{Color, El, KeyEvent, ScrollSpec, TextStyle, Tx, col, row, text};
+use rune::{El, KeyEvent, ScrollSpec, TextStyle, Tx, col, row, text};
 
 pub const TRIGGER: &str = "command-palette-toggle";
 pub const LIST: &str = "command-palette-list";
@@ -39,12 +39,8 @@ pub fn trigger<S: 'static>(
     invoke: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
     crate::icon_button::IconButton::disclosure(&super::icons::COMMAND, label, open)
+        .profile(crate::icon_button::IconButtonProfile::Header { touch })
         .help(help)
-        .control_size(if touch {
-            rune_kit::ControlSize::Large
-        } else {
-            rune_kit::ControlSize::Regular
-        })
         .key(TRIGGER)
         .activate_on_space(false)
         .on_press_tx(invoke)
@@ -186,32 +182,21 @@ pub fn command_row<S: 'static>(
         Some(binding) => format!("{label} ({binding})"),
         None => label.to_owned(),
     };
-    let mut item = row()
+    crate::list_row::ListRow::option(accessible, selected)
         .key(key)
-        .role("option")
-        .label(accessible)
         .help(help)
-        .full_width()
-        .center_y()
-        .px(t.space(Space::Md).px())
-        .py(t.space(Space::Sm).px())
+        .selection(crate::list_row::RowSelection::Palette)
+        .focus_ring(crate::list_row::RowFocusRing::None)
+        .activation(crate::list_row::RowActivation::None)
+        .focusable(false)
+        .padding(t.space(Space::Md).px(), t.space(Space::Sm).px())
         .gap(t.space(Space::Sm).px())
-        .focus_selected(selected)
-        .fill(if selected {
-            t.color("selection-highlight-bg")
-        } else {
-            Color::TRANSPARENT
-        })
-        .child(details);
-    if disabled {
-        item = item.opacity(0.5).disabled(true);
-    } else {
-        item = item
-            .hover(t.color("menu-item-hover-bg"))
-            .on_hover_change(on_hover)
-            .on_press_tx(on_press);
-    }
-    item
+        .disabled(disabled)
+        .disabled_opacity(0.5)
+        .child(details)
+        .on_hover_change(on_hover)
+        .on_press_tx(on_press)
+        .build()
 }
 
 pub const PRUNE_DIALOG: &str = "command-palette-prune-dialog";

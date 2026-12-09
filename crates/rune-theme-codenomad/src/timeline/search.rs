@@ -203,36 +203,41 @@ pub fn excerpt(text: &str, terms: &[String], ranked: bool) -> El {
 }
 
 pub fn result_button(kind: &str, text: &str, terms: &[String], ranked: bool, selected: bool) -> El {
-    let t = tokens(layout::dark());
+    let dark = layout::dark();
+    let t = tokens(dark);
     let normalized = normalize_excerpt(text);
     let label = if normalized.is_empty() {
         kind.to_owned()
     } else {
         format!("{kind} {normalized}")
     };
-    rune::col()
-        .w_full()
-        .min_w(0.0)
-        .pad(Space::Sm)
-        .gap(t.space(Space::Xs).px())
-        .hover(t.color("surface-hover-overlay"))
-        .fill(if selected {
-            t.color("surface-hover-overlay")
-        } else {
-            rune::Color::TRANSPARENT
-        })
-        .role("button")
-        .focusable(true)
-        .label(label)
-        .child(
-            rune::text(kind)
-                .w_full()
-                .min_w(0.0)
-                .text_role(crate::TextRole::Small)
-                .color(t.color("text-muted"))
-                .a11y_hidden(),
-        )
-        .child(excerpt(&normalized, terms, ranked).a11y_hidden())
+    let (fill, hover, _) = crate::list_row::RowSelection::Search.resolve(dark, selected);
+    let mut item = crate::list_row::apply_focus_ring(
+        rune::col()
+            .w_full()
+            .min_w(0.0)
+            .pad(Space::Sm)
+            .gap(t.space(Space::Xs).px())
+            .fill(fill)
+            .role("button")
+            .focusable(true)
+            .label(label),
+        dark,
+        crate::list_row::RowFocusRing::Default,
+    )
+    .child(
+        rune::text(kind)
+            .w_full()
+            .min_w(0.0)
+            .text_role(crate::TextRole::Small)
+            .color(t.color("text-muted"))
+            .a11y_hidden(),
+    )
+    .child(excerpt(&normalized, terms, ranked).a11y_hidden());
+    if let Some(hover) = hover {
+        item = item.hover(hover);
+    }
+    item
 }
 
 const POPOVER_MAX_WIDTH: f32 = 608.0; // Solid message-section.css:297 max-width: 38rem.
