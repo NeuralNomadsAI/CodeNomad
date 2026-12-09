@@ -253,7 +253,7 @@ impl Editor {
             "https://codenomad.neuralnomadsai.org/{}/opencode.html#session-environment",
             crate::strings::locale()
         );
-        let info = info_trigger::link(help, move |s: &mut S, tx| {
+        let info = info_trigger::link(title, help, move |s: &mut S, tx| {
             edit(s)
                 .help
                 .open(&url, tx, move |s| Some(&mut edit(s).help));

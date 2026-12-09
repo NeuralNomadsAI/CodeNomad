@@ -146,7 +146,7 @@ impl State {
         .expanded(self.open)
         .controls("opencode-logs-window");
         let info = info_trigger::tip(
-            t("settings.opencode.logs.info"),
+            t("settings.opencode.logs.title"),
             t("settings.opencode.logs.info"),
             self.info_open,
             move |s: &mut S| {
