@@ -2223,6 +2223,8 @@
   "sessionList.childActivity.compacting.other": "{count} उप-सत्रहरू संकुचन हुँदैछन्",
   "sessionList.childActivity.idle.one": "{count} उप-सत्र निष्क्रिय छ",
   "sessionList.childActivity.idle.other": "{count} उप-सत्रहरू निष्क्रिय छन्",
+  "sessionList.childActivity.interrupted.one": "{count} उप-सत्र अवरुद्ध छ",
+  "sessionList.childActivity.interrupted.other": "{count} उप-सत्रहरू अवरुद्ध छन्",
   "sessionList.childActivity.permission.one": "{count} उप-सत्रलाई इनपुट चाहिन्छ",
   "sessionList.childActivity.permission.other": "{count} उप-सत्रहरूलाई इनपुट चाहिन्छ",
   "sessionList.childActivity.working.one": "{count} उप-सत्र काम गर्दैछ",

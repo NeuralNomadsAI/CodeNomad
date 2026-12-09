@@ -2223,6 +2223,8 @@
   "sessionList.childActivity.compacting.other": "{count} alt oturum sıkıştırılıyor",
   "sessionList.childActivity.idle.one": "{count} alt oturum boşta",
   "sessionList.childActivity.idle.other": "{count} alt oturum boşta",
+  "sessionList.childActivity.interrupted.one": "{count} alt oturum kesildi",
+  "sessionList.childActivity.interrupted.other": "{count} alt oturum kesildi",
   "sessionList.childActivity.permission.one": "{count} alt oturum yanıt bekliyor",
   "sessionList.childActivity.permission.other": "{count} alt oturum yanıt bekliyor",
   "sessionList.childActivity.working.one": "{count} alt oturum çalışıyor",

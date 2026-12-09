@@ -2223,6 +2223,8 @@
   "sessionList.childActivity.compacting.other": "{count} 件のサブセッションを圧縮中",
   "sessionList.childActivity.idle.one": "{count} 件のサブセッションが待機中",
   "sessionList.childActivity.idle.other": "{count} 件のサブセッションが待機中",
+  "sessionList.childActivity.interrupted.one": "{count} 件のサブセッションが中断",
+  "sessionList.childActivity.interrupted.other": "{count} 件のサブセッションが中断",
   "sessionList.childActivity.permission.one": "{count} 件のサブセッションが入力待ち",
   "sessionList.childActivity.permission.other": "{count} 件のサブセッションが入力待ち",
   "sessionList.childActivity.working.one": "{count} 件のサブセッションが実行中",

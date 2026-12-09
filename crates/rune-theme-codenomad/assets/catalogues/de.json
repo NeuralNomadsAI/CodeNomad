@@ -2223,6 +2223,8 @@
   "sessionList.childActivity.compacting.other": "{count} Untersitzungen werden komprimiert",
   "sessionList.childActivity.idle.one": "{count} Untersitzung inaktiv",
   "sessionList.childActivity.idle.other": "{count} Untersitzungen inaktiv",
+  "sessionList.childActivity.interrupted.one": "{count} Untersitzung unterbrochen",
+  "sessionList.childActivity.interrupted.other": "{count} Untersitzungen unterbrochen",
   "sessionList.childActivity.permission.one": "{count} Untersitzung wartet auf Eingabe",
   "sessionList.childActivity.permission.other": "{count} Untersitzungen warten auf Eingabe",
   "sessionList.childActivity.working.one": "{count} Untersitzung arbeitet",

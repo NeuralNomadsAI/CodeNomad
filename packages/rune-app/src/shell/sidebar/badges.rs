@@ -155,6 +155,7 @@ pub(super) struct DescendantActivity {
     permission: usize,
     working: usize,
     compacting: usize,
+    interrupted: usize,
     idle: usize,
 }
 
@@ -166,6 +167,8 @@ impl DescendantActivity {
             Some(SessionBadgeKind::Working)
         } else if self.compacting > 0 {
             Some(SessionBadgeKind::Compacting)
+        } else if self.interrupted > 0 {
+            Some(SessionBadgeKind::Interrupted)
         } else if self.idle > 0 {
             Some(SessionBadgeKind::Idle)
         } else {
@@ -201,6 +204,11 @@ impl DescendantActivity {
             "sessionList.childActivity.compacting.other",
         );
         push_part(
+            self.interrupted,
+            "sessionList.childActivity.interrupted.one",
+            "sessionList.childActivity.interrupted.other",
+        );
+        push_part(
             self.idle,
             "sessionList.childActivity.idle.one",
             "sessionList.childActivity.idle.other",
@@ -231,9 +239,60 @@ pub(super) fn descendant_activity(
             }
             Some(SessionRowStatus::Compacting) => activity.compacting += 1,
             _ if active_working => activity.working += 1,
+            Some(SessionRowStatus::Interrupted) if !archived => activity.interrupted += 1,
             Some(SessionRowStatus::Idle) if !archived => activity.idle += 1,
             Some(SessionRowStatus::Idle | SessionRowStatus::Interrupted) | None => {}
         }
     }
     activity
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn descendant_activity_tracks_interrupted_children_and_respects_archive() {
+        let mut s = crate::init();
+        crate::gallery::shell::fixture(&mut s);
+        let project = crate::catalog::Project {
+            id: "ws-desc".into(),
+            path: "/repo".into(),
+            temporary: false,
+        };
+        let mut ui = workspace::Ui::new();
+        ui.fixture_ready();
+        s.workspace = Some(ui);
+        if let Some(l) = s.screen.launcher_mut() {
+            l.project = Some(project.clone());
+        }
+        workspace::opened(&mut s, &project);
+        workspace::fixture_session_marker(
+            &mut s,
+            "child-int",
+            Some("root"),
+            SessionRowStatus::Interrupted,
+        );
+        workspace::fixture_session_marker(
+            &mut s,
+            "child-idle",
+            Some("root"),
+            SessionRowStatus::Idle,
+        );
+
+        let activity = descendant_activity(
+            &s,
+            false,
+            &[("child-int".into(), false), ("child-idle".into(), false)],
+        );
+        assert_eq!(activity.highest_kind(), Some(SessionBadgeKind::Interrupted));
+        assert_eq!(
+            activity.summary("en").as_deref(),
+            Some("1 subsession interrupted, 1 subsession idle")
+        );
+
+        let archived_activity = descendant_activity(&s, false, &[("child-int".into(), true)]);
+        assert_eq!(archived_activity.highest_kind(), None);
+        assert_eq!(archived_activity.summary("en"), None);
+    }
 }

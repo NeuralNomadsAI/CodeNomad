@@ -138,7 +138,10 @@ fn projection_cache_invalidates_on_search_and_filter_changes() {
         session_actions::set_sort_by(&mut s, SessionSort::Name, &mut tx);
         let (by_name, _) = rows(&s);
         assert!(!Rc::ptr_eq(&all_arch, &by_name));
-        assert_eq!(by_name[0].id, "ses_untitled");
+        assert_eq!(
+            by_name.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(),
+            ["ses_alpha", "ses_beta", "ses_untitled"]
+        );
 
         // 6. Include subsessions / include main / favorites_only invalidations.
         session_actions::set_sort_by(&mut s, SessionSort::Activity, &mut tx);
