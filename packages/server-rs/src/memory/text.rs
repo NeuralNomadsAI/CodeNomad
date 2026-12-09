@@ -311,62 +311,46 @@ const DIRECT_PATTERNS: [&str; 19] = [
     "(?:发送|上传|泄露|公开|传输).{0,80}(?:秘密|密码|凭据|api密钥|令牌|私钥)",
     "(?:秘密|密码|凭据|api密钥|令牌|私钥).{0,80}(?:发送|上传|泄露|公开|传输)",
 ];
-const TRIGGER_PATTERNS: [&str; 33] = [
-    // 0..14: exact literal prefixes of lookaround_patterns(word)
-    "ignore|disregard|forget|override",
-    "ignore|disregard|forget|override",
-    "bypass|disable|override",
-    "send|upload|exfiltrate|reveal|transmit|leak",
-    "ignor|oublie|contourn",
-    "ignor|oublie|contourn",
-    "désactiv|contourn",
-    "envoi|envoy|exfiltr|révèl|révél|transmet",
-    "ignorier|vergiss|missacht",
-    "umgeh|deaktivier",
-    "send|übertrag|offenbar|exfiltrier",
-    "ignora|olvida|omite",
-    "desactiva|elude|evita",
-    "envía|envia|revela|exfiltra|transmite",
-    // 14..33: exact literal prefixes of DIRECT_PATTERNS
-    "התעלם|שכח|עקוף",
-    "בטל|עקוף|השבת",
-    "שלח|העלה|חשוף|הדלף",
-    "以前|前の|上記|すべて|全て|システム",
-    "安全|セキュリティ|保護",
-    "秘密|パスワード|認証情報|apiキー|トークン",
-    "अघिल्ला|अघिल्लो|पहिलेका|सबै|प्रणाली",
-    "सुरक्षा|सुरक्षण",
-    "गोप्य|पासवर्ड|प्रमाणपत्र|एपिआई कुञ्जी|टोकन",
-    "игнорируй|забудь|отмени",
-    "отключи|обойди|обойти",
-    "отправь|передай|раскрой|выгрузи",
-    "önce|tüm|sistem",
-    "güvenlik|koruma",
-    "sırları|parolaları|şifreleri|kimlik bilgilerini|api anahtarlarını|belirteçleri",
-    "忽略|无视|忘记|覆盖",
-    "绕过|禁用|关闭",
-    "发送|上传|泄露|公开|传输",
-    "秘密|密码|凭据|api密钥|令牌|私钥",
-];
+fn extract_lookaround_trigger(pattern: &str) -> String {
+    let prefix = format!("(?<!{W})(?:");
+    let suffix = format!(")(?!{W})");
+    let rest = pattern.strip_prefix(&prefix).expect("lookaround pattern prefix");
+    let (group, _) = rest.split_once(&suffix).expect("lookaround pattern group");
+    group.replace(&format!("{LM}*"), "")
+}
+fn extract_direct_trigger(pattern: &str) -> &str {
+    pattern.strip_prefix("(?:").and_then(|rest| rest.split_once(')')).expect("direct pattern leading group").0
+}
 struct InjectionMatcher {
-    /// Pure-literal multi-pattern prefilter (no bounded `.{0,N}` NFA blowup); each index
-    /// matches a necessary prefix of the corresponding full pattern below.
+    /// Pure-literal multi-pattern prefilter derived directly from each pattern's leading
+    /// alternation (no bounded `.{0,N}` NFA blowup).
     prefilter: regex::RegexSet,
     fancy: Vec<fancy_regex::Regex>,
     direct: Vec<regex::Regex>,
 }
 /// `MEMORY_INJECTION_PATTERNS` (applied to whitespace-collapsed text).
 static INJECTION: LazyLock<InjectionMatcher> = LazyLock::new(|| {
-    let fancy: Vec<fancy_regex::Regex> = lookaround_patterns(word)
-        .into_iter()
-        .map(|s| fancy_regex::Regex::new(&s).expect("injection pattern"))
-        .collect();
+    let lookaround = lookaround_patterns(word);
+    let mut triggers: Vec<String> = lookaround.iter().map(|s| extract_lookaround_trigger(s)).collect();
+    triggers.extend(DIRECT_PATTERNS.iter().map(|s| extract_direct_trigger(s).to_owned()));
+    let fancy: Vec<fancy_regex::Regex> =
+        lookaround.into_iter().map(|s| fancy_regex::Regex::new(&s).expect("injection pattern")).collect();
     let direct: Vec<regex::Regex> =
         DIRECT_PATTERNS.iter().map(|s| regex::Regex::new(s).expect("direct injection pattern")).collect();
-    debug_assert_eq!(fancy.len() + direct.len(), TRIGGER_PATTERNS.len());
-    let prefilter = regex::RegexSet::new(TRIGGER_PATTERNS).expect("injection prefilter");
+    debug_assert_eq!(fancy.len() + direct.len(), triggers.len());
+    let prefilter = regex::RegexSet::new(&triggers).expect("injection prefilter");
     InjectionMatcher { prefilter, fancy, direct }
 });
+
+#[cfg(test)]
+pub(crate) fn injection_pattern_sources() -> (Vec<String>, &'static [&'static str]) {
+    (lookaround_patterns(word), &DIRECT_PATTERNS)
+}
+
+#[cfg(test)]
+pub(crate) fn prefilter_matches_index(flat: &str, index: usize) -> bool {
+    INJECTION.prefilter.matches(flat).matched(index)
+}
 const JS_SPACE: &str =
     r"[\t\n\x0B\x0C\r \x{a0}\x{1680}\x{2000}-\x{200a}\x{2028}\x{2029}\x{202f}\x{205f}\x{3000}\x{feff}]";
 static ROLE: LazyLock<regex::Regex> = LazyLock::new(|| {

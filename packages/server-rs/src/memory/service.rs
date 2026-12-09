@@ -284,8 +284,11 @@ pub async fn execute(
     if let Operation::List(_) | Operation::Read(..) = &op {
         // Captured before the read: a concurrent later write stays unread next visit.
         let observed = crate::now();
-        let probe_cleanup = !agent && matches!(op, Operation::List(_)) && enabled(app)?;
-        let (all, writable) = s.list_for_ui_with_cleanup(&ns, probe_cleanup, cancel).await?;
+        let want_cleanup = !agent && matches!(op, Operation::List(_));
+        let check_app = app.clone();
+        let (all, writable) = s
+            .list_for_ui_with_cleanup(&ns, move || if want_cleanup { enabled(&check_app) } else { Ok(false) }, cancel)
+            .await?;
         check(cancel)?;
         let entries: Vec<(Entry, bool)> = if agent { all.into_iter().filter(|(_, f)| !f).collect() } else { all };
         revalidate_target(app, &op, &t, agent, mutation, &ns, cancel).await?;

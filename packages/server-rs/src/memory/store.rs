@@ -220,14 +220,18 @@ impl Store {
         Ok(rules::for_agent(&self.list_stored(namespace, cancel).await?))
     }
 
-    /// Reads the UI review entries and, when requested and at least one safe entry exists,
-    /// probes cleanup writability under the same repository lock without re-reading disk.
-    pub async fn list_for_ui_with_cleanup(
+    /// Reads the UI review entries and, when `probe_cleanup` returns `Ok(true)` under the
+    /// repository lock and at least one safe entry exists, probes cleanup writability without
+    /// re-reading disk.
+    pub async fn list_for_ui_with_cleanup<F>(
         &self,
         namespace: &Namespace,
-        probe_cleanup: bool,
+        probe_cleanup: F,
         cancel: Option<&CancellationToken>,
-    ) -> Result<(Vec<(Entry, bool)>, bool)> {
+    ) -> Result<(Vec<(Entry, bool)>, bool)>
+    where
+        F: FnOnce() -> Result<bool> + Send + 'static,
+    {
         check(cancel)?;
         Self::scope_path(namespace)?;
         // The data and memory folders stay absent for a pristine empty read.
@@ -244,7 +248,7 @@ impl Store {
                     (entry, is_flagged)
                 })
                 .collect();
-            let writable = if probe_cleanup && flagged.iter().any(|(_, f)| !f) {
+            let writable = if probe_cleanup()? && flagged.iter().any(|(_, f)| !f) {
                 store
                     .probe_cleanup_writable(&ns, flagged.iter().map(|(e, _)| e.id.as_str()), cancel.as_ref())
                     .await
@@ -258,7 +262,7 @@ impl Store {
     }
 
     /// Reads safe agent entries for multiple scopes under one repository lock and journal check.
-    /// Unreadable scopes are omitted while a repository-wide lock/recovery error propagates.
+    /// Unreadable scopes are omitted while cancellation and repository-wide lock/recovery errors propagate.
     pub async fn list_agent_scopes(
         &self,
         namespaces: Vec<(super::model::Scope, Namespace)>,
@@ -277,8 +281,11 @@ impl Store {
         self.locked(cancel, move |store, cancel| async move {
             let mut out = Vec::with_capacity(namespaces.len());
             for (scope, ns) in namespaces {
-                if let Ok(entries) = store.read_scope(&ns, cancel.as_ref()) {
-                    out.push((scope, rules::for_agent(&entries)));
+                check(cancel.as_ref())?;
+                match store.read_scope(&ns, cancel.as_ref()) {
+                    Ok(entries) => out.push((scope, rules::for_agent(&entries))),
+                    Err(err) if cancel.as_ref().is_some_and(|c| c.is_cancelled()) => return Err(err),
+                    Err(_) => {}
                 }
             }
             Ok(out)
