@@ -335,17 +335,11 @@ pub fn transcript_popup<S: 'static>(
 ) -> El {
     let dark = layout::dark();
     let theme = tokens(dark);
-    let body = col()
+    let body = crate::window_frame::WindowFrame::new(label)
         .key("transcript-filters")
-        .role("dialog")
-        .label(label)
-        .focus_return(trigger)
-        .modal_tx(true, dismiss)
         // transcript-filters.css: width 18rem, an independently scrolling list.
-        .w(288.0)
-        .fill(theme.color("surface-overlay"))
-        .border(1.0, theme.color("border-base"))
-        .child(heading(label))
+        .width_px(288.0)
+        .header(heading(label))
         .child(
             col()
                 .max_h(400.0)
@@ -354,7 +348,10 @@ pub fn transcript_popup<S: 'static>(
                     stick_bottom: false,
                 })
                 .child(content),
-        );
+        )
+        .build_surface_for(dark)
+        .focus_return(trigger)
+        .modal_tx(true, dismiss);
     rune_kit::popover::anchored(
         &crate::kit(dark),
         body,

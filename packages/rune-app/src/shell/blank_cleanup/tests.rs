@@ -1154,8 +1154,8 @@ fn sweep_pipelines_candidates_within_bounded_concurrency_and_delete_cap() {
     while rt.state.blank_cleanup.is_sweeping() && Instant::now() < deadline {
         if let Some(sweep) = rt.state.blank_cleanup.sweep.as_ref() {
             peak_in_flight = peak_in_flight.max(sweep.in_flight.len());
-            peak_in_flight_deletes = peak_in_flight_deletes
-                .max(sweep.in_flight.iter().filter(|a| a.deleting).count());
+            peak_in_flight_deletes =
+                peak_in_flight_deletes.max(sweep.in_flight.iter().filter(|a| a.deleting).count());
         }
         rt.update(|s, tx| {
             let _ = strings::with_locale("en", || poll(s, tx));

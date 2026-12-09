@@ -111,16 +111,12 @@ pub fn overlay<S: 'static>(
         on_drag,
     );
 
-    let header = row()
+    let header = crate::window_frame::UtilityHeader::custom_heading(drag_title)
         .key("composer-btw-header")
-        .w_full()
-        .min_w(0.0)
-        .px(t.space(Space::Md).px())
-        .py(t.space(Space::Sm).px())
-        .center_y()
-        .separate(Space::Sm)
-        .child(drag_title)
-        .child(close_btn);
+        .surface(crate::window_frame::HeaderSurface::Plain)
+        .pad_xy(Space::Md, Space::Sm)
+        .close_control(close_btn)
+        .build();
 
     let question_field = layout::textarea(props.question)
         .label(props.question_label)
@@ -237,19 +233,15 @@ pub fn overlay<S: 'static>(
     };
     let mut panel = floating
         .track_frame::<S>(
-            col()
+            crate::window_frame::WindowFrame::new(props.title)
                 .key("composer-btw-window")
-                .role("dialog")
-                .label(props.title)
                 .description(dialog_description)
-                .w(width)
-                .max_w(width)
-                .max_h(max_height)
-                .min_w(0.0)
-                .min_h(0.0)
-                .shrink()
-                .fill(t.color("surface-overlay"))
-                .border(1.0, t.color("border-base"))
+                .width_px(width)
+                .max_width_px(width)
+                .max_height_px(max_height)
+                .min_height_px(0.0)
+                .shrink_content()
+                .build_surface()
                 .on_press(|_: &mut S| {})
                 .on_key_preview(on_escape),
         )

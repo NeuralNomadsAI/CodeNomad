@@ -293,12 +293,14 @@ mod web_contrast;
 #[cfg(test)]
 mod web_tests;
 
-mod appearance;
+pub(crate) mod appearance;
 mod connection;
 mod delivery;
 pub(crate) mod shortcuts;
 mod window;
 
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use appearance::app_dark;
 use appearance::awaiting_appearance;
 #[cfg(test)]
 use appearance::effective_contrast;
@@ -498,7 +500,7 @@ pub(crate) fn apply_sidecar_event(
 use window::{launch_preferences, settle_close, warn_save_failed};
 
 use crate::{State, backend::Backend, strings};
-use preferences::Preferences;
+pub(crate) use preferences::Preferences;
 #[cfg(not(any(target_arch = "wasm32", mobile)))]
 use std::cell::Cell;
 use std::{cell::RefCell, rc::Rc};
@@ -610,7 +612,7 @@ impl Default for UnconfirmedStartupCheck {
 
 #[derive(Default)]
 pub(crate) struct Host {
-    shared: Rc<RefCell<Preferences>>,
+    pub(crate) shared: Rc<RefCell<Preferences>>,
     sidecar_host_support: host_support::HostSupport,
     #[cfg(not(any(target_arch = "wasm32", mobile)))]
     window: Option<(rune::WindowHandle, Rc<Cell<bool>>, Rc<view::CloseRequest>)>,

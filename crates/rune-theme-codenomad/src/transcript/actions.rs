@@ -11,7 +11,7 @@ use crate::{
     shell::icons as shell_icons,
     tokens,
 };
-use rune::{El, Icon, Tx, col, text};
+use rune::{El, Icon, Tx, text};
 use std::rc::Rc;
 
 fn bare_action_with_template<S: 'static>(
@@ -158,16 +158,11 @@ pub fn error_dialog<S: 'static>(
         })
         .build_for(dark);
     let enter = dismiss.clone();
-    let card = col()
-        .w_full()
-        .max_w(t.length(Length::TouchTarget).px() * 10.0)
-        .pad(Space::Lg)
+    let card = crate::window_frame::WindowFrame::new(title)
+        .alert()
+        .max_width_px(t.length(Length::TouchTarget).px() * 10.0)
+        .pad_style(crate::card::CardPadding::Comfortable)
         .separate(Space::Md)
-        .role("alertdialog")
-        .label(title)
-        .fill(t.color("surface-overlay"))
-        .border(1.0, t.color("border-base"))
-        .border_layout()
         .child(
             text(title)
                 .text_role(TextRole::Title)
@@ -177,6 +172,7 @@ pub fn error_dialog<S: 'static>(
         )
         .child(crate::feedback::inline_alert(message).key("message-action-error"))
         .child(crate::button::modal_footer([ok]))
+        .build_surface_for(dark)
         .on_key(move |s: &mut S, key, tx| {
             if key.key != rune::Key::Enter || key.mods != rune::Mods::default() {
                 return false;
@@ -187,11 +183,7 @@ pub fn error_dialog<S: 'static>(
             true
         })
         .modal_tx(true, move |s, tx| dismiss(s, tx));
-    col()
-        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-        .center()
-        .fill(t.color("overlay-scrim"))
-        .child(card)
+    crate::window_frame::centered_backdrop("message-action-error-backdrop", card)
 }
 
 /// Borderless message header TTS read-aloud toggle matching Solid `SpeechActionButton`.

@@ -157,56 +157,30 @@ pub fn past_runs_section(heading: &str, empty_label: &str, runs: &[String]) -> E
 }
 
 pub fn inset_box() -> El {
-    let t = tokens(dark());
-    col()
-        .full_width()
-        .min_w(0.0)
-        .pad(Space::Sm)
+    crate::card::Card::inset()
+        .frame_border(crate::card::CardBorder::Muted)
+        .pad_style(crate::card::CardPadding::Compact)
         .separate(Space::Xs)
-        .fill(t.color("surface-inset"))
-        .border(1.0, t.color("border-muted"))
+        .build()
 }
 
 /// Structured Briefing card on `--surface-inset`.
 pub fn briefing_card(heading: &str, stale_note: Option<&str>, sections: Vec<El>) -> El {
-    let t = tokens(dark());
-    let size = t.number("font-size-sm").px();
-    let style = TextStyle::new(size, t.number("font-weight-semibold").px())
-        .lh(size * t.number("line-height-tight").px());
-    let header = row()
-        .full_width()
-        .min_w(0.0)
-        .center_y()
-        .gap(t.space(Space::Xs).px())
-        .child(
-            icon(&FILE_TEXT, TASK_STATUS_ICON_SIZE)
-                .color(t.color("accent-primary"))
-                .a11y_hidden(),
-        )
-        .child(
-            text(heading)
-                .font(style)
-                .color(t.color("text-primary"))
-                .role("heading")
-                .wrap_anywhere()
-                .remaining()
-                .min_w(0.0),
-        );
-    let mut card = col()
-        .full_width()
-        .min_w(0.0)
-        .pad(Space::Sm)
+    let header = crate::section_header::SectionHeader::new(heading)
+        .scale(crate::section_header::HeaderScale::Compact)
+        .icon_colored(&FILE_TEXT, "accent-primary")
+        .icon_size_px(TASK_STATUS_ICON_SIZE)
+        .wrap_anywhere(true)
+        .wrap_row(false)
+        .separate(Space::Xs)
+        .build();
+    crate::card::Card::inset()
+        .pad_style(crate::card::CardPadding::Compact)
         .separate(Space::Sm)
-        .fill(t.color("surface-inset"))
-        .border(1.0, t.color("border-base"))
-        .child(header);
-    if let Some(stale) = stale_note {
-        card = card.child(callout(stale, CalloutTone::Warning, "status"));
-    }
-    for section in sections {
-        card = card.child(section);
-    }
-    card
+        .child(header)
+        .maybe_child(stale_note.map(|stale| callout(stale, CalloutTone::Warning, "status")))
+        .children(sections)
+        .build()
 }
 
 pub fn briefing_group(title: &str, glyph: &'static Icon, tone: StatusTone, body: El) -> El {

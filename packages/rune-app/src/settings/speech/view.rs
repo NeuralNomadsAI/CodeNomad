@@ -350,7 +350,10 @@ impl Speech {
             .label(t("settings.voice.dictation.title"))
             .full_width()
             .separate(Space::Sm)
-            .child(card_header(t("settings.voice.dictation.title"), status))
+            .child(chrome::card_header(
+                t("settings.voice.dictation.title"),
+                Some(status),
+            ))
             .child(chrome::divided_rows([
                 chrome::setting_row_with_info(title, Some(info), control),
                 engine_row,
@@ -719,9 +722,9 @@ impl Speech {
             .label(t("settings.voice.playback.title"))
             .full_width()
             .separate(Space::Sm)
-            .child(card_header(
+            .child(chrome::card_header(
                 t("settings.voice.playback.title"),
-                self.playback_status(saved, server_loaded, server_failed),
+                Some(self.playback_status(saved, server_loaded, server_failed)),
             ))
             .child(chrome::divided_rows([
                 chrome::setting_row(
@@ -1057,10 +1060,6 @@ fn streaming_format_warning(android: bool) -> String {
     } else {
         t("settings.speech.compatibility.browserStreamingUnavailable").to_owned()
     }
-}
-
-fn card_header(title: &'static str, status: &'static str) -> El {
-    chrome::card_header(title, Some(status))
 }
 
 #[cfg(test)]

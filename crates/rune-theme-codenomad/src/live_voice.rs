@@ -262,17 +262,11 @@ pub fn dock<S: 'static>(
         on_drag,
     );
 
-    let header = row()
+    let header = crate::window_frame::UtilityHeader::custom_heading(drag_title)
         .key("live-voice-header")
-        .w_full()
-        .min_w(0.0)
-        .px(t.space(Space::Md).px())
-        .py(t.space(Space::Xs).px())
-        .center_y()
-        .justify_between()
-        .separate(Space::Sm)
-        .child(drag_title)
-        .child(
+        .surface(crate::window_frame::HeaderSurface::Plain)
+        .pad_xy(Space::Md, Space::Xs)
+        .action(
             row()
                 .center_y()
                 .separate(Space::Xs)
@@ -295,7 +289,8 @@ pub fn dock<S: 'static>(
                     )
                     .key("live-voice-close"),
                 ),
-        );
+        )
+        .build();
 
     let mut status_row = row().center_y().separate(Space::Xs).min_w(0.0);
     if props.live && !props.muted {
@@ -441,18 +436,14 @@ pub fn dock<S: 'static>(
     let panel_escape = close_rc;
     let panel = floating
         .track_frame::<S>(
-            col()
+            crate::window_frame::WindowFrame::new(props.title)
                 .key("live-voice-conversation")
-                .role("dialog")
-                .label(props.title)
+                .width_px(width)
+                .max_width_px(width)
+                .max_height_px(max_height)
+                .min_height_px(0.0)
+                .build_surface()
                 .focus_return("composer-conversation")
-                .w(width)
-                .max_w(width)
-                .max_h(max_height)
-                .min_w(0.0)
-                .min_h(0.0)
-                .fill(t.color("surface-overlay"))
-                .border(1.0, t.color("border-base"))
                 .on_press(|_: &mut S| {})
                 .on_mount(|_: &mut S, tx| tx.focus("live-voice-close", tx.focus_visible()))
                 .on_key_preview(move |s: &mut S, event, tx| {
@@ -583,22 +574,14 @@ pub fn consent_dialog<S: 'static>(
     }
 
     let header = floating_window::drag_surface(
-        row()
+        crate::window_frame::UtilityHeader::new(props.title)
             .key("live-voice-consent-drag")
-            .w_full()
-            .min_w(0.0)
-            .min_h(28.0)
-            .px(t.space(Space::Md).px())
-            .py(t.space(Space::Xs).px())
-            .center_y()
-            .child(
-                text(props.title)
-                    .font(title_style())
-                    .color(t.color("text-primary"))
-                    .grow(1.0)
-                    .shrink()
-                    .truncate(),
-            ),
+            .surface(crate::window_frame::HeaderSurface::Plain)
+            .min_height_px(28.0)
+            .pad_xy(Space::Md, Space::Xs)
+            .title_style(title_style())
+            .heading_role(false)
+            .build(),
         on_drag,
     );
 
@@ -646,20 +629,16 @@ pub fn consent_dialog<S: 'static>(
     let max_height = (vh - 2.0 * margin).max(0.0);
     let panel = floating
         .track_frame::<S>(
-            col()
+            crate::window_frame::WindowFrame::new(props.title)
                 .key("live-voice-consent")
-                .role("dialog")
-                .label(props.title)
+                .width_px(width)
+                .max_width_px(width)
+                .max_height_px(max_height)
+                .min_height_px(0.0)
+                .shrink_content()
+                .build_surface()
                 .focus_return("composer-conversation")
                 .modal_tx(true, move |s: &mut S, tx| modal_cancel(s, tx))
-                .w(width)
-                .max_w(width)
-                .max_h(max_height)
-                .min_w(0.0)
-                .min_h(0.0)
-                .shrink()
-                .fill(t.color("surface-overlay"))
-                .border(1.0, t.color("border-base"))
                 .on_press(|_: &mut S| {})
                 .on_key_preview(move |s: &mut S, event, tx| {
                     if event.key == rune::Key::Escape && event.mods == rune::Mods::default() {

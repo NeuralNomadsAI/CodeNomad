@@ -1,8 +1,11 @@
 //! Worktree create/delete modal layouts.
 use crate::{
-    Space, TextRole, kit,
+    Space, TextRole,
     layout::{self, Layout, enter_action},
     tokens,
+    window_frame::{
+        HeaderSurface, UtilityHeader, WindowElevation, WindowFrame, clamped_modal_width,
+    },
 };
 use rune::{Color, El, KeyEvent, ScrollSpec, Tx, col, row, text};
 use std::rc::Rc;
@@ -55,32 +58,18 @@ pub fn create_dialog<S: 'static>(
 ) -> El {
     let dark = layout::dark();
     let t = tokens(dark);
-    let k = kit(dark);
-    let inset = t.space(Space::Md).px();
-    let vw = if viewport.0 > 0.0 { viewport.0 } else { 1400.0 };
-    let width = (vw - inset * 2.0).clamp(0.0, 440.0);
+    let width = clamped_modal_width(viewport.0, 440.0, 1400.0);
 
     let on_cancel = Rc::new(on_cancel);
     let cancel_press = on_cancel.clone();
     let dismiss_action = on_cancel;
 
-    let header = row()
-        .full_width()
-        .center_y()
-        .justify_between()
-        .pad(Space::Sm)
-        .separate(Space::Sm)
-        .fill(t.color("surface-chrome"))
-        .border_sides([0.0, 0.0, 1.0, 0.0], t.color("border-divider"))
-        .border_layout()
-        .child(
-            text(title)
-                .text_role(TextRole::Label)
-                .color(t.color("text-primary"))
-                .role("heading")
-                .truncate(),
-        )
-        .child(close_control);
+    let header = UtilityHeader::new(title)
+        .surface(HeaderSurface::Chrome)
+        .title_role(TextRole::Label)
+        .pad_uniform(Space::Sm)
+        .close_control(close_control)
+        .build_for(dark);
 
     let confirm_btn = crate::button::Button::primary(confirm_label)
         .disabled(confirm_disabled)
@@ -122,18 +111,13 @@ pub fn create_dialog<S: 'static>(
 
     let body = body.child(crate::button::confirm_footer(cancel_btn, confirm_btn));
 
-    let surface = col()
+    let card = WindowFrame::new(title)
         .key(CREATE_DIALOG)
-        .role("dialog")
-        .label(title)
-        .w(width)
-        .fill(t.color("surface-overlay"))
-        .border(1.0, t.color("border-base"))
-        .border_layout()
-        .child(header)
-        .child(body);
-    let card = k
-        .elevate(surface, &k.elevation.overlay)
+        .width_px(width)
+        .header(header)
+        .child(body)
+        .elevation(WindowElevation::Overlay)
+        .build_for(dark)
         .on_key(on_key)
         .modal_tx(true, move |s, tx| dismiss_action(s, tx));
     crate::shell::dialogs::centered_modal_backdrop(CREATE_DIALOG, card)
@@ -165,28 +149,14 @@ pub fn delete_dialog<S: 'static>(
 ) -> El {
     let dark = layout::dark();
     let t = tokens(dark);
-    let k = kit(dark);
-    let inset = t.space(Space::Md).px();
-    let vw = if viewport.0 > 0.0 { viewport.0 } else { 1400.0 };
-    let width = (vw - inset * 2.0).clamp(0.0, 480.0);
+    let width = clamped_modal_width(viewport.0, 480.0, 1400.0);
 
-    let header = row()
-        .full_width()
-        .center_y()
-        .justify_between()
-        .pad(Space::Sm)
-        .separate(Space::Sm)
-        .fill(t.color("surface-chrome"))
-        .border_sides([0.0, 0.0, 1.0, 0.0], t.color("border-divider"))
-        .border_layout()
-        .child(
-            text(title)
-                .text_role(TextRole::Label)
-                .color(t.color("text-primary"))
-                .role("heading")
-                .truncate(),
-        )
-        .child(close_control);
+    let header = UtilityHeader::new(title)
+        .surface(HeaderSurface::Chrome)
+        .title_role(TextRole::Label)
+        .pad_uniform(Space::Sm)
+        .close_control(close_control)
+        .build_for(dark);
 
     let mut body = col()
         .full_width()
@@ -340,18 +310,14 @@ pub fn delete_dialog<S: 'static>(
     let body = body.child(crate::button::confirm_footer(cancel_btn, confirm_btn));
 
     // Non-dismissible on outside click, matching Solid's destructive confirmation dialog.
-    let surface = col()
+    let card = WindowFrame::new(title)
+        .alert()
         .key(DELETE_DIALOG)
-        .role("alertdialog")
-        .label(title)
-        .w(width)
-        .fill(t.color("surface-overlay"))
-        .border(1.0, t.color("border-base"))
-        .border_layout()
-        .child(header)
-        .child(body);
-    let card = k
-        .elevate(surface, &k.elevation.overlay)
+        .width_px(width)
+        .header(header)
+        .child(body)
+        .elevation(WindowElevation::Overlay)
+        .build_for(dark)
         .on_key(on_key)
         .modal_tx(true, |_: &mut S, _: &mut Tx| {});
     crate::shell::dialogs::centered_modal_backdrop(DELETE_DIALOG, card)

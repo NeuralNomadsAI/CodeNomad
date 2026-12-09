@@ -46,11 +46,12 @@ fn build_button<S: 'static>(
         .build()
 }
 
-/// Pins Rune's shared tooltip to an info trigger while open.
+/// Pins Rune's shared anchored help tooltip to an info trigger's glyph while open.
 /// Enter and Space toggle the trigger; Escape and focus loss (including clicks outside) dismiss it.
-fn pin_help<S: 'static>(btn: El, help: &str, toggle: TxAction<S>) -> El {
+fn pin_help<S: 'static>(btn: El, help: &str, anchor_key: &str, toggle: TxAction<S>) -> El {
     let dismiss = toggle.clone();
     btn.help(help)
+        .help_anchor(anchor_key)
         .help_open(true)
         .on_key(enter_space_or_escape_action(toggle.clone(), Some(toggle)))
         .on_focus_change(move |s: &mut S, focused, tx| {
@@ -76,7 +77,7 @@ pub fn tip<S: 'static>(
     let toggle: TxAction<S> = Rc::new(move |s, _| toggle(s));
     let btn = build_button(label, help, Some(open), None, toggle.clone());
     if open {
-        pin_help(btn, help, toggle)
+        pin_help(btn, help, "icon", toggle)
     } else {
         btn
     }
@@ -122,7 +123,7 @@ pub fn structured_tip<S: 'static>(
         Some(hints) => {
             overlays::attach_info_popover(&anchor_key, button, &hints, paragraphs, open, activate)
         }
-        None if open => pin_help(button, &description, activate),
+        None if open => pin_help(button, &description, &anchor_key, activate),
         None => button,
     }
 }
@@ -359,5 +360,71 @@ mod tests {
             assert_eq!(btn.rect[2], touch_target, "{key} touch width");
             assert_eq!(btn.rect[3], touch_target, "{key} touch height");
         }
+    }
+
+    #[test]
+    fn pinned_tip_anchors_to_info_glyph_without_hover_tooltip_at_rest() {
+        #[derive(Default)]
+        struct State {
+            open: bool,
+        }
+
+        let mut rt = Runtime::new(
+            State::default(),
+            |s, cx| {
+                layout::render(cx, |_| {
+                    col().padding(32.0).child(
+                        tip(
+                            "Setting",
+                            "Explains the setting.",
+                            s.open,
+                            |s: &mut State| {
+                                s.open = !s.open;
+                            },
+                        )
+                        .key("info-tip"),
+                    )
+                })
+            },
+            (320.0, 240.0),
+            Env::new(true, 1.0),
+        );
+        rt.set_touch_controls(true);
+        rt.frame(0.0);
+
+        // Hovering a closed info trigger never opens a rollover tooltip.
+        let (x, y) = rt.find("info-tip").expect("info trigger");
+        rt.pointer_move(x, y);
+        rt.frame(rt.help_delay + 0.2);
+        assert!(
+            rt.help_tooltip().is_none(),
+            "closed info trigger must not show a rollover tooltip"
+        );
+
+        // Activating the trigger pins Rune's HelpLook tooltip anchored to the 12x12 INFO glyph.
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.02);
+        assert!(rt.state.open);
+
+        let elements = rt.elements();
+        let btn = elements
+            .iter()
+            .find(|el| el.key.as_deref() == Some("info-tip"))
+            .expect("info trigger");
+        let glyph_prefix = format!("{}/", btn.path);
+        let glyph = elements
+            .iter()
+            .find(|el| el.path.starts_with(&glyph_prefix) && el.rect[2] > 0.0)
+            .expect("info glyph");
+        let (tip_text, tip_rect) = rt.help_tooltip().expect("pinned tooltip draws");
+        assert_eq!(tip_text, "Explains the setting.");
+        let expected_top = glyph.rect[1] + glyph.rect[3] + 6.0;
+        assert!(
+            (tip_rect[1] - expected_top).abs() <= 0.5,
+            "pinned tip {tip_rect:?} must anchor to 12x12 glyph {:?} (expected y={expected_top}), not outer touch button {:?}",
+            glyph.rect,
+            btn.rect
+        );
     }
 }

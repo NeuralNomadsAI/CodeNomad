@@ -2,44 +2,27 @@
 //! Layout assembly remains subject to native/browser screenshot qualification.
 use crate::{Space, TextRole, kit, tokens};
 use rune::{El, GrowthSpec, edit::TextEdit};
-use std::{borrow::Cow, cell::Cell, rc::Rc};
+use std::{borrow::Cow, rc::Rc};
 
-thread_local! { static APPEARANCE: Cell<bool> = const { Cell::new(false) }; }
-thread_local! { static TOUCH_CONTROLS: Cell<bool> = const { Cell::new(false) }; }
 pub type DrawnRect = rune::Live<[f32; 4]>;
 
 pub fn touch_controls() -> bool {
-    TOUCH_CONTROLS.get()
+    crate::theme_context::touch_controls()
 }
 
 pub fn with_touch_controls<T>(touch: bool, render: impl FnOnce() -> T) -> T {
-    struct Restore(bool);
-    impl Drop for Restore {
-        fn drop(&mut self) {
-            TOUCH_CONTROLS.set(self.0);
-        }
-    }
-    let _restore = Restore(TOUCH_CONTROLS.replace(touch));
-    render()
+    crate::theme_context::with_touch_controls(touch, render)
 }
 
-thread_local! { static SOURCE_PALETTE: Cell<bool> = const { Cell::new(false) }; }
 pub(crate) fn source_palette() -> bool {
-    SOURCE_PALETTE.get()
+    crate::theme_context::source_palette()
 }
 /// Use Solid's product defaults where the app hasn't selected a palette.
 pub fn with_source_palette<T>(render: impl FnOnce() -> T) -> T {
-    struct Restore(bool);
-    impl Drop for Restore {
-        fn drop(&mut self) {
-            SOURCE_PALETTE.set(self.0);
-        }
-    }
-    let _restore = Restore(SOURCE_PALETTE.replace(true));
-    render()
+    crate::theme_context::with_source_palette(render)
 }
 pub fn dark() -> bool {
-    APPEARANCE.get()
+    crate::theme_context::dark()
 }
 pub fn appearance_key() -> (bool, bool, Option<crate::palettes::PaletteKey>) {
     let dark = dark();
@@ -68,26 +51,17 @@ pub(crate) fn render_with_dark<S, T>(
     dark: bool,
     build: impl FnOnce(&mut rune::Cx<S>) -> T,
 ) -> T {
-    let touch = cx.touch_controls() || cx.hover_none();
-    cx.web_focus();
-    cx.foreground(tokens(dark).color("text-primary"));
-    cx.help_look(tooltip_look(dark).on_focus(!touch));
-    with_touch_controls(touch, || with_appearance(dark, || build(cx)))
+    let palette = crate::palettes::current();
+    crate::theme_context::render_with_scope(cx, dark, palette, build)
 }
-/// Install Rune's inherited ink and shared keyboard focus mode for every render.
+/// Install Rune's subtree theme context, Kit theme, inherited ink, anchored help look and shared
+/// keyboard focus mode for every render.
 pub fn render<S, T>(cx: &mut rune::Cx<S>, build: impl FnOnce(&mut rune::Cx<S>) -> T) -> T {
     render_with_dark(cx, cx.system_dark(), build)
 }
 /// Bind one render's adapters to Rune's current system/CLI appearance.
 pub fn with_appearance<T>(dark: bool, render: impl FnOnce() -> T) -> T {
-    struct Restore(bool);
-    impl Drop for Restore {
-        fn drop(&mut self) {
-            APPEARANCE.set(self.0);
-        }
-    }
-    let _restore = Restore(APPEARANCE.replace(dark));
-    render()
+    crate::theme_context::with_dark(dark, render)
 }
 pub fn button<S: 'static>(label: &str, disabled: bool, press: impl Fn(&mut S) + 'static) -> El {
     button_tx(label, disabled, move |s, _| press(s))
@@ -204,28 +178,24 @@ pub fn dialog<S: 'static>(
     close_label: &str,
     on_close: impl Fn(&mut S) + Clone + 'static,
 ) -> rune_kit::Dialog {
-    use crate::window_control::{CloseKind, close_button};
+    use crate::window_control::CloseKind;
     let press = on_close.clone();
     rune_kit::Dialog::new(key, title)
         .header(false)
         .close_button(false)
         .on_close(on_close)
         .child(
-            rune::row()
+            crate::window_frame::UtilityHeader::new(title)
                 .key("header")
-                .full_width()
-                .center_y()
-                .pad(Space::Md)
-                .separate(Space::Sm)
-                .child(
-                    rune::text(title)
-                        .text_role(TextRole::Title)
-                        .role("heading")
-                        .grow(1.0),
+                .surface(crate::window_frame::HeaderSurface::Plain)
+                .pad_uniform(Space::Md)
+                .close_button(
+                    CloseKind::Window,
+                    close_label,
+                    Some("close"),
+                    move |s, _| press(s),
                 )
-                .child(
-                    close_button(CloseKind::Window, close_label, move |s, _| press(s)).key("close"),
-                ),
+                .build(),
         )
 }
 pub fn waiting_dialog(key: &str, title: &str) -> rune_kit::Dialog {
@@ -588,8 +558,7 @@ pub fn session_rows<S: 'static>(
     key: impl for<'a> Fn(&'a S, usize) -> Cow<'a, str> + 'static,
     build: impl Fn(&S, usize) -> El + 'static,
 ) -> El {
-    let appearance = dark();
-    let palette = crate::palettes::current();
+    let overrides = crate::theme_context::capture_overrides();
     rune::col()
         .w_full()
         .growth(GrowthSpec::default())
@@ -600,8 +569,8 @@ pub fn session_rows<S: 'static>(
             crate::shell::notices::sidebar::DESKTOP_ROW_MIN_HEIGHT,
             key,
             move |state, index| {
-                crate::palettes::with_resolved(palette.clone(), || {
-                    with_appearance(appearance, || build(state, index))
+                crate::theme_context::with_captured_overrides(overrides.as_ref(), || {
+                    build(state, index)
                 })
             },
         )
@@ -622,8 +591,7 @@ pub fn transcript_rows_with_mode<S: 'static>(
 ) -> El {
     // Solid virtual-follow-measurements.ts uses a 40px first-row fallback;
     // the matching CSS touch-target token keeps this estimate in the shared scale.
-    let appearance = dark();
-    let palette = crate::palettes::current();
+    let overrides = crate::theme_context::capture_overrides();
     let rows = rune::col()
         .w_full()
         .growth(GrowthSpec::default())
@@ -632,8 +600,8 @@ pub fn transcript_rows_with_mode<S: 'static>(
             tokens(dark()).length(crate::Length::TouchTarget).px(),
             key,
             move |state, index| {
-                crate::palettes::with_resolved(palette.clone(), || {
-                    with_appearance(appearance, || build(state, index))
+                crate::theme_context::with_captured_overrides(overrides.as_ref(), || {
+                    build(state, index)
                 })
             },
         );

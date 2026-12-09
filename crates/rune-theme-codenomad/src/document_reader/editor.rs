@@ -18,7 +18,7 @@ pub fn metrics(dark: bool) -> rune_kit::TextAreaMetrics {
 }
 fn drawing_width(dark: bool, text: &str, viewport_width: f32) -> f32 {
     let m = metrics(dark);
-    let lines = text.as_bytes().iter().filter(|&&c| c == b'\n').count() + 1;
+    let lines = line_count(text);
     (source_width(dark, viewport_width)
         - gutter_width(m.style, lines)
         - tokens(dark).space(Space::Lg).px()
@@ -106,7 +106,10 @@ pub(crate) fn build_code_kit(
     let mut kit = base.clone();
     let style = source_font(dark);
     kit.ty.ui = style;
+    kit.ty.mono = style;
     kit.c.bg_base = inset_bg;
+    kit.c.layer_01 = inset_bg;
+    kit.c.border_muted = rune::Color::TRANSPARENT;
     kit.metrics.text_area = Some(rune_kit::TextAreaMetrics {
         style,
         padding: tokens(dark).space(Space::Sm).px(),
@@ -275,20 +278,16 @@ fn confirmation_with_variant<S: 'static>(
         })
         .build_for(dark);
     let enter = decide.clone();
-    let mut card = rune::col()
-        .w_full()
-        .max_w(t.length(Length::TouchTarget).px() * 10.0)
-        .pad(Space::Lg)
+    let card = crate::window_frame::WindowFrame::new(message)
+        .alert()
+        .max_width_px(t.length(Length::TouchTarget).px() * 10.0)
+        .frame_border(crate::card::CardBorder::None)
+        .pad_style(crate::card::CardPadding::Comfortable)
         .separate(Space::Md)
-        .role("alertdialog")
-        .label(message)
-        .fill(t.color("surface-overlay"))
-        .child(rune::text(message).wrap());
-    for row in extra {
-        card = card.child(row);
-    }
-    let card = card
+        .child(rune::text(message).wrap())
+        .children(extra)
         .child(confirm_footer(cancel, confirm))
+        .build_surface_for(dark)
         .on_key(move |s: &mut S, key, tx| {
             if key.key != rune::Key::Enter || key.mods != rune::Mods::default() {
                 return false;
@@ -299,11 +298,7 @@ fn confirmation_with_variant<S: 'static>(
             true
         })
         .modal_tx(true, move |s, tx| decide(s, false, tx));
-    rune::col()
-        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-        .center()
-        .fill(t.color("overlay-scrim"))
-        .child(card)
+    crate::window_frame::centered_backdrop("file-decision-backdrop", card)
 }
 
 #[cfg(test)]
@@ -327,6 +322,9 @@ mod code_kit_tests {
         let (first_bg, first_fg) = with_palette(Some(first), || {
             let k = code_kit(true);
             assert!(k.metrics.text_area.is_some());
+            assert_eq!(k.ty.mono, source_font(true));
+            assert_eq!(k.c.layer_01, k.c.bg_base);
+            assert_eq!(k.c.border_muted, rune::Color::TRANSPARENT);
             (k.c.bg_base, k.c.text_base)
         });
         let (second_bg, second_fg) = with_palette(Some(second), || {

@@ -48,6 +48,7 @@ pub use remote::{
     server_scope_badge,
 };
 pub(crate) use rows::setting_label_style;
+use rows::stacked_row;
 pub use rows::{
     CONNECTIVITY_CARD_ICON, INFO_CARD_ICON, card, card_header, card_header_control, card_title,
     card_title_with_icon, divided_rows, end_aligned_actions, field_row, framed_panel, info_row,
@@ -55,7 +56,6 @@ pub use rows::{
     picker_row, setting_row, setting_row_with_info, setting_status_title, text_field,
     tracked_text_field, trailing_action_row,
 };
-use rows::{card_title_style, stacked_row};
 pub use sections::{
     binary_list, binary_row_item, code_editor, color_scheme, config_files_toolbar,
     contrast_controls, memory_badge, memory_tidy_group, memory_toolbar, startup_state_card,

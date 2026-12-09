@@ -1,8 +1,10 @@
-use super::{card_title, icons};
+use super::{card_title_with_icon, icons};
 use crate::{
     Space, TextRole,
+    card::{Card, CardBorder, CardPadding},
     layout::{self, Layout},
     tokens,
+    window_frame::{HeaderSurface, UtilityHeader, WindowFrame, centered_backdrop},
 };
 use rune::{AppSpec, Cx, El, ScrollSpec, col, el, row, text};
 
@@ -127,7 +129,6 @@ pub fn authentication_dialog_with_dismiss<S: 'static>(
     on_dismiss: Option<impl Fn(&mut S) + 'static>,
 ) -> El {
     let dark = layout::dark();
-    let tokens = tokens(dark);
     let body = col()
         .full_width()
         .pad(Space::Md)
@@ -136,30 +137,22 @@ pub fn authentication_dialog_with_dismiss<S: 'static>(
         .children(fields)
         .children(error)
         .child(crate::button::modal_footer(actions));
-    let kit = crate::kit(dark);
-    let modal = col()
+    let modal = WindowFrame::new(title)
         .key("direct-recovery-dialog")
-        .role("dialog")
-        .label(title)
-        .full_width()
-        .max_w(460.0)
-        .fill(tokens.color("surface-overlay"))
-        .child(heading(title))
-        .child(body);
+        .max_width_px(460.0)
+        .frame_border(CardBorder::None)
+        .header(heading(title))
+        .child(body)
+        .build_surface_for(dark);
     let modal = match on_dismiss {
         Some(dismiss) => modal.modal(true, dismiss).modal_click_outside(false),
         None => modal
             .modal(false, |_: &mut S| {})
             .modal_click_outside(false),
     };
+    let kit = crate::kit(dark);
     let dialog = kit.elevate(modal, &kit.elevation.overlay);
-    el().key("direct-recovery-layer")
-        .absolute(0.0, 0.0)
-        .full_width()
-        .full_height()
-        .center()
-        .fill(kit.c.scrim)
-        .child(dialog)
+    centered_backdrop("direct-recovery-layer", dialog)
 }
 
 pub fn modal_dialog<S: 'static>(
@@ -171,48 +164,31 @@ pub fn modal_dialog<S: 'static>(
     dismiss: impl Fn(&mut S, &mut rune::Tx) + 'static,
 ) -> El {
     let dark = layout::dark();
-    let theme = tokens(dark);
-    let header = row()
+    let header = UtilityHeader::new(title)
+        .surface(HeaderSurface::Chrome)
+        .chrome_height()
+        .close_control(close_button)
+        .build_for(dark);
+    let scroll_body = col()
         .full_width()
-        .center_y()
-        .h(theme.length(crate::Length::Chrome).px())
-        .fill(theme.color("surface-chrome"))
-        .px(theme.space(Space::Md).px())
-        .border_sides([0.0, 0.0, 1.0, 0.0], theme.color("border-divider"))
-        .child(
-            text(title)
-                .role("heading")
-                .text_role(TextRole::Title)
-                .grow(1.0)
-                .shrink()
-                .truncate(),
-        )
-        .child(close_button);
+        .min_h(0.0)
+        .shrink()
+        .max_h(560.0)
+        .scroll(ScrollSpec {
+            stick_bottom: false,
+        })
+        .pad(Space::Md)
+        .separate(Space::Sm)
+        .child(body);
     let kit = crate::kit(dark);
     let mut dialog = kit.elevate(
-        col()
+        WindowFrame::new(title)
             .key(key)
-            .role("dialog")
-            .label(title)
-            .full_width()
-            .min_h(0.0)
-            .max_w(520.0)
-            .fill(theme.color("surface-overlay"))
-            .border(1.0, theme.color("border-base"))
-            .child(header)
-            .child(
-                col()
-                    .full_width()
-                    .min_h(0.0)
-                    .shrink()
-                    .max_h(560.0)
-                    .scroll(ScrollSpec {
-                        stick_bottom: false,
-                    })
-                    .pad(Space::Md)
-                    .separate(Space::Sm)
-                    .child(body),
-            )
+            .min_height_px(0.0)
+            .max_width_px(520.0)
+            .header(header)
+            .child(scroll_body)
+            .build_surface_for(dark)
             .modal_tx(true, dismiss)
             .modal_click_outside(false),
         &kit.elevation.overlay,
@@ -220,14 +196,7 @@ pub fn modal_dialog<S: 'static>(
     if let Some(target) = focus_return {
         dialog = dialog.focus_return(target);
     }
-    el().key(format!("{key}-layer"))
-        .absolute(0.0, 0.0)
-        .full_width()
-        .full_height()
-        .pad(Space::Sm)
-        .center()
-        .fill(kit.c.scrim)
-        .child(dialog)
+    centered_backdrop(format!("{key}-layer"), dialog)
 }
 
 pub fn embedded_section<S: 'static>(
@@ -246,17 +215,11 @@ pub fn embedded_section<S: 'static>(
         .role("dialog")
         .label(title)
         .child(
-            row()
-                .full_width()
-                .center_y()
-                .pad(Space::Sm)
-                .child(
-                    text(title)
-                        .text_role(TextRole::Title)
-                        .role("heading")
-                        .grow(1.0),
-                )
-                .child(close_button),
+            UtilityHeader::new(title)
+                .surface(HeaderSurface::Plain)
+                .pad_uniform(Space::Sm)
+                .close_control(close_button)
+                .build(),
         )
         .child(
             col()
@@ -274,12 +237,10 @@ pub fn embedded_section<S: 'static>(
 }
 
 pub fn log_block(content: &str) -> El {
-    let t = tokens(layout::dark());
-    col()
-        .full_width()
-        .pad(Space::Sm)
-        .fill(t.color("surface-inset"))
-        .border(1.0, t.color("border-divider"))
+    Card::inset()
+        .frame_border(CardBorder::Divider)
+        .pad_style(CardPadding::Compact)
+        .no_gap()
         .child(
             text(content)
                 .text_role(TextRole::Mono)
@@ -287,6 +248,7 @@ pub fn log_block(content: &str) -> El {
                 .wrap()
                 .selectable(true),
         )
+        .build()
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -357,7 +319,7 @@ pub fn render<S, T>(
     palette: Option<crate::palettes::ResolvedPalette>,
     build: impl FnOnce(&mut Cx<S>) -> T,
 ) -> T {
-    crate::palettes::with_resolved(palette, || layout::render_with_dark(cx, dark, build))
+    crate::theme_context::render_with_scope(cx, dark, palette, build)
 }
 
 pub fn frame(sidebar: El, body: El, overlays: Vec<El>) -> El {
@@ -398,19 +360,11 @@ pub fn heading(title: &str) -> El {
             40.0,
         )
     };
-    row()
-        .full_width()
-        .center_y()
-        .h(h)
-        .fill(t.color("surface-chrome"))
-        .px(t.space(Space::Md).px())
-        .border_sides([0.0, 0.0, 1.0, 0.0], t.color("border-divider"))
-        .child(
-            text(title)
-                .role("heading")
-                .font(title_style)
-                .color(t.color("text-primary")),
-        )
+    UtilityHeader::new(title)
+        .surface(HeaderSurface::Chrome)
+        .height_px(h)
+        .title_style(title_style)
+        .build()
 }
 
 pub fn pane(section: &str, title: &str, children: impl IntoIterator<Item = El>) -> El {
@@ -446,22 +400,11 @@ pub fn with_caption(caption: El, frame: El) -> El {
 }
 
 pub fn heading_with_icon(icon_key: &str, title: &str) -> El {
-    let t = tokens(layout::dark());
     let glyph = match icon_key {
         "shield-check" => &icons::SHIELD_CHECK,
         "monitor-up" => &icons::MONITOR_UP,
         "server" => &icons::SERVER,
         _ => &icons::INFO,
     };
-    row()
-        .full_width()
-        .min_w(0.0)
-        .center_y()
-        .separate(Space::Sm)
-        .child(
-            rune::icon(glyph, 16.0)
-                .color(t.color("text-muted"))
-                .a11y_hidden(),
-        )
-        .child(card_title(title))
+    card_title_with_icon(title, glyph)
 }

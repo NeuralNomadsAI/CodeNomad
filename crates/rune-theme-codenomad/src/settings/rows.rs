@@ -1,20 +1,15 @@
 use super::{icons, legacy_scale, stacked_controls};
 use crate::{
-    Length, Space, TextRole,
+    Space,
+    card::{Card, CardPadding},
     layout::{self, Layout},
+    section_header::{HeaderScale, SectionHeader, heading_text},
     tokens,
 };
 use rune::{El, col, el, row, text};
 
 pub fn card(child: El) -> El {
-    let t = tokens(layout::dark());
-    col()
-        .full_width()
-        .py(14.0)
-        .separate(Space::Sm)
-        .border_sides([0.0, 0.0, 1.0, 0.0], t.color("border-divider"))
-        .motion(rune::Spring::NONE)
-        .child(child)
+    Card::section().child(child).build()
 }
 
 pub(crate) fn setting_label_style() -> rune::TextStyle {
@@ -28,41 +23,18 @@ pub(crate) fn setting_label_style() -> rune::TextStyle {
         .lh(size * t.number("line-height-normal").px())
 }
 
-pub(super) fn card_title_style() -> rune::TextStyle {
-    let t = tokens(layout::dark());
-    let size = if legacy_scale() {
-        15.0
-    } else {
-        t.number("font-size-base").px()
-    };
-    rune::TextStyle::new(size, t.number("font-weight-semibold").px())
-        .lh(size * t.number("line-height-tight").px())
-}
-
 /// Card heading one step above the 12px setting labels (Solid `.settings-card-title`).
 pub fn card_title(title: &str) -> El {
-    let t = tokens(layout::dark());
-    text(title)
-        .role("heading")
-        .font(card_title_style())
-        .color(t.color("text-primary"))
-        .shrink()
-        .wrap()
+    heading_text(title, HeaderScale::Card, legacy_scale())
 }
 
 pub fn card_title_with_icon(title: &str, icon: &'static rune::Icon) -> El {
-    let t = tokens(layout::dark());
-    row()
-        .full_width()
-        .min_w(0.0)
-        .center_y()
-        .separate(Space::Sm)
-        .child(
-            rune::icon(icon, t.length(Length::Icon).px())
-                .color(t.color("text-muted"))
-                .a11y_hidden(),
-        )
-        .child(card_title(title))
+    SectionHeader::new(title)
+        .scale(HeaderScale::Card)
+        .legacy_scale(legacy_scale())
+        .icon(icon)
+        .wrap_row(false)
+        .build()
 }
 
 pub const INFO_CARD_ICON: &rune::Icon = &icons::INFO;
@@ -80,25 +52,11 @@ pub fn setting_status_title(status: &str) -> El {
 }
 
 pub fn card_header(title: &str, status: Option<&str>) -> El {
-    let t = tokens(layout::dark());
-    let mut header = row()
-        .full_width()
-        .min_w(0.0)
-        .flex_wrap()
-        .center_y()
-        .justify_between()
-        .separate(Space::Sm)
-        .child(card_title(title));
-    if let Some(status) = status {
-        header = header.child(
-            text(status)
-                .text_role(TextRole::Small)
-                .color(t.color("text-muted"))
-                .role("status")
-                .wrap(),
-        );
-    }
-    header
+    SectionHeader::new(title)
+        .scale(HeaderScale::Card)
+        .legacy_scale(legacy_scale())
+        .maybe_status(status)
+        .build()
 }
 
 pub fn input_action_row(input: El, action: El) -> El {
@@ -176,15 +134,12 @@ pub fn label_with_info(label: El, info: El) -> El {
 }
 
 pub fn card_header_control(title: &str, control: El) -> El {
-    row()
-        .full_width()
-        .min_w(0.0)
-        .center_y()
-        .justify_between()
-        .flex_wrap()
+    SectionHeader::new(title)
+        .scale(HeaderScale::Card)
+        .legacy_scale(legacy_scale())
         .separate(Space::Md)
-        .child(card_title(title))
-        .child(control)
+        .trailing(control)
+        .build()
 }
 
 pub fn trailing_action_row() -> El {
@@ -332,12 +287,9 @@ fn info_row_styled(label: &str, value: &str, muted: bool, mono: bool) -> El {
 /// (`BA83`, e.g. OpenCode binary selector).
 pub fn framed_panel(header: El, body: El) -> El {
     let t = tokens(layout::dark());
-    col()
-        .full_width()
-        .min_w(0.0)
-        .fill(t.color("surface-secondary"))
-        .border(1.0, t.color("border-base"))
-        .border_layout()
+    Card::secondary()
+        .pad_style(CardPadding::None)
+        .no_gap()
         .child(
             el().full_width()
                 .px(t.space(Space::Md).px())
@@ -346,6 +298,7 @@ pub fn framed_panel(header: El, body: El) -> El {
                 .child(header),
         )
         .child(el().full_width().pad(Space::Md).child(body))
+        .build()
 }
 
 /// Bordered diagnostic/explanatory note box matching Solid `.settings-card-message` (`BA85`).

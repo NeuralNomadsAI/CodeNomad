@@ -79,14 +79,17 @@ pub(super) fn awaiting_appearance(s: &State, prefs: &Preferences) -> bool {
                     && s.phase == crate::Phase::Loading)
 }
 
-pub(super) fn render_with<S>(
+pub(crate) fn render_with<S>(
     cx: &mut Cx<S>,
     prefs: &Preferences,
     system_more: bool,
     include_preview: bool,
     view: impl FnOnce(&mut Cx<S>) -> El,
 ) -> El {
-    let dark = prefs.dark(cx.system_dark());
+    let system_dark = cx.system_dark();
+    #[cfg(not(target_arch = "wasm32"))]
+    prefs.note_system_dark(system_dark);
+    let dark = prefs.dark(system_dark);
     let locale = prefs.locale().unwrap_or_else(strings::locale);
     use rune_theme_codenomad::layout::Layout;
     let more = effective_contrast(prefs.contrast(), system_more);
@@ -106,4 +109,9 @@ pub(crate) fn app_locale(s: &State) -> &'static str {
         .borrow()
         .locale()
         .unwrap_or_else(strings::locale)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn app_dark(s: &State) -> bool {
+    s.settings.shared.borrow().resolved_dark()
 }

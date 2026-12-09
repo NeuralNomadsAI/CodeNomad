@@ -1,10 +1,10 @@
 use super::{
-    card_title, card_title_style, icons, setting_label_style, setting_row_with_info,
-    stacked_controls, stacked_row,
+    icons, legacy_scale, setting_label_style, setting_row_with_info, stacked_controls, stacked_row,
 };
 use crate::{
     Space, TextRole,
     layout::{self, Layout},
+    section_header::{HeaderScale, SectionHeader},
     selection_controls::Checkbox,
     tokens,
 };
@@ -12,31 +12,13 @@ use rune::{El, ScrollSpec, col, el, row, text};
 
 /// Provider card header row: name + info icon on the left, optional "Manage models" button on the right.
 pub fn provider_card_header(title: &str, info: El, manage_btn: Option<El>) -> El {
-    let t = tokens(layout::dark());
-    row()
-        .full_width()
-        .min_w(0.0)
-        .flex_wrap()
-        .center_y()
-        .justify_between()
-        .separate(Space::Sm)
-        .child(
-            row()
-                .grow(1.0)
-                .shrink()
-                .min_w(0.0)
-                .center_y()
-                .separate(Space::Xs)
-                .child(
-                    text(title)
-                        .font(card_title_style())
-                        .color(t.color("text-primary"))
-                        .wrap_anywhere()
-                        .role("heading"),
-                )
-                .child(info),
-        )
-        .children(manage_btn)
+    SectionHeader::new(title)
+        .scale(HeaderScale::Card)
+        .legacy_scale(legacy_scale())
+        .wrap_anywhere(true)
+        .inline_after_title(info)
+        .maybe_trailing(manage_btn)
+        .build()
 }
 
 /// Provider "Active account" row: label on left, dropdown + compact icon buttons inline.
@@ -114,23 +96,12 @@ pub fn account_env_badge(label: &str) -> El {
 
 /// Model visibility manager header.
 pub fn model_visibility_header(back_btn: El, title: &str, info: El) -> El {
-    row()
-        .full_width()
-        .min_w(0.0)
-        .flex_wrap()
-        .center_y()
-        .separate(Space::Sm)
-        .child(back_btn)
-        .child(
-            row()
-                .grow(1.0)
-                .shrink()
-                .min_w(0.0)
-                .center_y()
-                .separate(Space::Xs)
-                .child(card_title(title))
-                .child(info),
-        )
+    SectionHeader::new(title)
+        .scale(HeaderScale::Card)
+        .legacy_scale(legacy_scale())
+        .leading(back_btn)
+        .inline_after_title(info)
+        .build()
 }
 
 /// Model visibility manager toolbar: search input + visible count + Show all / Hide all.

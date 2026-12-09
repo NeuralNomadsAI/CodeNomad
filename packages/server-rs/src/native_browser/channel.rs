@@ -9,7 +9,7 @@ use std::{
 
 use axum::{
     Extension, Json, Router,
-    extract::{Path, State},
+    extract::{DefaultBodyLimit, Path, State},
     response::{IntoResponse, Response},
     routing::get,
 };
@@ -25,6 +25,8 @@ use axum::http::StatusCode as Status;
 
 pub(super) const HEADER: &str = "x-codenomad-preview-channel";
 pub(super) const POLL: Duration = Duration::from_secs(10);
+// Accommodates 5 MiB base64 PNG screenshots (~6.7 MiB) and 8 MiB page snapshots plus JSON framing.
+const MAX_REPLY_BYTES: usize = 16 * 1024 * 1024;
 static ACTIVITY: AtomicU64 = AtomicU64::new(1);
 
 #[derive(Default)]
@@ -162,7 +164,10 @@ impl Drop for Remove<'_> {
 }
 
 pub(super) fn routes() -> Router<Shared> {
-    Router::new().route("/api/native-browser/holds/{hold_id}/channel", get(next).post(answer))
+    Router::new().route(
+        "/api/native-browser/holds/{hold_id}/channel",
+        get(next).post(answer).layer(DefaultBodyLimit::max(MAX_REPLY_BYTES)),
+    )
 }
 
 fn window(app: &Shared, caller: Option<Extension<BrowserHoldCaller>>, id: &str) -> Result<Arc<Window>, Error> {

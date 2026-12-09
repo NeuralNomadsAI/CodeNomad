@@ -694,20 +694,13 @@ pub fn service_header(trailing: impl IntoIterator<Item = El>) -> El {
 }
 
 pub fn service_heading_row(title: &str, trailing: impl IntoIterator<Item = El>) -> El {
-    row()
-        .full_width()
-        .center_y()
+    crate::section_header::SectionHeader::new(title)
+        .scale(crate::section_header::HeaderScale::Service)
+        .truncate_title(true)
+        .wrap_row(false)
         .separate(Space::Xs)
-        .child(
-            text(title)
-                .text_role(TextRole::Button)
-                .role("heading")
-                .truncate()
-                .min_w(0.0)
-                .grow(1.0)
-                .shrink(),
-        )
-        .children(trailing)
+        .trailing_items(trailing)
+        .build()
 }
 
 #[cfg(test)]

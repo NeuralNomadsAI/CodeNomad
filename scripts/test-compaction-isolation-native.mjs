@@ -126,7 +126,7 @@ child.stderr.on("data", data => { output += data })
 const streams = new AbortController(), events = [], measurements = []
 let phase = "setup"
 const report = { runtimeVersion, root, pid: await fixtureChildPid(child), contextMiB, skipOutline, measurements, requests, outline: undefined,
-  pruningBundleSha256: createHash("sha256").update(bundle.outputFiles[0].contents).digest("hex") }
+  pruningBundleSha256: createHash("sha256").update(bundle.text).digest("hex") }
 let observer, client, releaseA, releaseB
 const options = () => ({ signal: AbortSignal.timeout(15_000) })
 async function until(predicate, timeout = 30_000) {

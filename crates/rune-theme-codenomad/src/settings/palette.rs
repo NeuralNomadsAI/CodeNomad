@@ -1,9 +1,12 @@
 //! Palette swatch strip, responsive workbench layout, and interactive color editor chrome.
 use crate::{
     Space, TextRole,
+    card::{CardBorder, CardPadding},
     layout::{self, Layout},
     palettes::parse_rgb,
     tokens,
+    window_control::CloseKind,
+    window_frame::{HeaderSurface, UtilityHeader, WindowFrame, centered_backdrop},
 };
 use rune::{Color, El, TextEdit, col, el, row, text};
 use rune_kit::Slider;
@@ -214,47 +217,31 @@ pub fn color_editor<S: 'static>(
             )
             .child(text(format!("{value:3}")).text_role(TextRole::Mono).w(28.0))
     });
-    el().key("palette-color-editor-layer")
-        .absolute(0.0, 0.0)
-        .full_width()
-        .full_height()
-        .center()
-        .fill(kit.c.scrim)
-        .child(
-            col()
-                .key("palette-color-editor")
-                .role("dialog")
-                .label(title)
-                .w(EDITOR_WIDTH)
-                .fill(t.color("surface-overlay"))
-                .border(1.0, t.color("border-strong"))
-                .pad(Space::Md)
-                .separate(Space::Sm)
-                .child(
-                    row()
-                        .full_width()
-                        .center_y()
-                        .separate(Space::Xs)
-                        .child(preview)
-                        .child(
-                            text(title)
-                                .text_role(TextRole::Button)
-                                .grow(1.0)
-                                .shrink()
-                                .truncate(),
-                        )
-                        .child(text(hex).text_role(TextRole::Mono))
-                        .child(crate::window_control::close_button(
-                            crate::window_control::CloseKind::Window,
-                            close_label,
-                            move |s, _| close_btn(s),
-                        )),
-                )
-                .child(hex_field)
-                .children(channels)
-                .modal(true, close_modal)
-                .modal_click_outside(true),
-        )
+    let header = UtilityHeader::new(title)
+        .surface(HeaderSurface::Plain)
+        .no_pad()
+        .separate(Space::Xs)
+        .title_role(TextRole::Button)
+        .heading_role(false)
+        .leading(preview)
+        .action(text(hex).text_role(TextRole::Mono))
+        .close_button(CloseKind::Window, close_label, None, move |s, _| {
+            close_btn(s)
+        })
+        .build_for(dark);
+    let dialog = WindowFrame::new(title)
+        .key("palette-color-editor")
+        .width_px(EDITOR_WIDTH)
+        .frame_border(CardBorder::Strong)
+        .pad_style(CardPadding::Regular)
+        .separate(Space::Sm)
+        .header(header)
+        .child(hex_field)
+        .children(channels)
+        .build_surface_for(dark)
+        .modal(true, close_modal)
+        .modal_click_outside(true);
+    centered_backdrop("palette-color-editor-layer", dialog)
 }
 
 pub fn name_editor<S: 'static>(

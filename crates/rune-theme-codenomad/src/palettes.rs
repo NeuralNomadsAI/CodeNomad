@@ -368,26 +368,16 @@ fn light_builtin_palette_resolves_white_surfaces_and_blue_accent() {
     });
 }
 
-thread_local! { static ACTIVE: RefCell<Option<ResolvedPalette>> = const { RefCell::new(None) }; }
-
 pub(crate) fn active(dark: bool) -> Option<ResolvedPalette> {
     current().filter(|palette| palette.dark() == dark)
 }
 
 pub(crate) fn current() -> Option<ResolvedPalette> {
-    ACTIVE.with(|cell| cell.borrow().clone())
+    crate::theme_context::current_palette()
 }
 
 pub fn with_resolved<T>(palette: Option<ResolvedPalette>, render: impl FnOnce() -> T) -> T {
-    struct Restore(Option<ResolvedPalette>);
-    impl Drop for Restore {
-        fn drop(&mut self) {
-            ACTIVE.with(|cell| *cell.borrow_mut() = self.0.take());
-        }
-    }
-    let previous = ACTIVE.with(|cell| std::mem::replace(&mut *cell.borrow_mut(), palette));
-    let _restore = Restore(previous);
-    render()
+    crate::theme_context::with_palette(palette, render)
 }
 
 pub fn with_palette<T>(palette: Option<&'static Palette>, render: impl FnOnce() -> T) -> T {

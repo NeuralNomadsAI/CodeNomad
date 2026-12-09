@@ -120,17 +120,18 @@ pub fn rows<S: 'static>(
     key: impl for<'a> Fn(&'a S, usize) -> std::borrow::Cow<'a, str> + 'static,
     build: impl Fn(&S, usize) -> El + 'static,
 ) -> El {
-    let appearance = crate::layout::dark();
-    let palette = crate::palettes::current();
-    let estimated_height = tokens(appearance).metric("workspaceRow", "minHeight").px();
+    let overrides = crate::theme_context::capture_overrides();
+    let estimated_height = tokens(crate::layout::dark())
+        .metric("workspaceRow", "minHeight")
+        .px();
     rune::col()
         .w_full()
         .growth(rune::GrowthSpec::default())
         .no_scroll_anchor()
         .instant_changes()
         .virtual_rows(count, estimated_height, key, move |state, index| {
-            crate::palettes::with_resolved(palette.clone(), || {
-                crate::layout::with_appearance(appearance, || build(state, index))
+            crate::theme_context::with_captured_overrides(overrides.as_ref(), || {
+                build(state, index)
             })
         })
 }

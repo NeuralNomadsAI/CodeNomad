@@ -89,14 +89,10 @@ pub fn modal<S: 'static>(
     let toolbar = floating_window::drag_surface(search_row, on_drag);
     let surface = floating
         .track_frame::<S>(
-            col()
+            crate::window_frame::WindowFrame::new(title)
                 .key("command-palette")
-                .role("dialog")
-                .label(title)
-                .w(width)
-                .fill(t.color("surface-overlay"))
-                .border(1.0, t.color("border-base"))
-                .border_layout(),
+                .width_px(width)
+                .build_surface(),
         )
         .child(toolbar)
         .child(list);
@@ -127,23 +123,15 @@ pub fn list(title: &str, viewport_height: f32, rows: impl IntoIterator<Item = El
 
 pub fn category_heading(label: &str) -> El {
     let t = tokens(layout::dark());
-    let base = t.text(TextRole::Small);
-    let style = TextStyle {
-        weight: 600.0,
-        tracking: 0.3,
-        ..base
-    };
     row()
         .full_width()
         .px(t.space(Space::Md).px())
         .py(t.space(Space::Sm).px())
-        .child(
-            text(label.to_uppercase())
-                .font(style)
-                .color(t.color("text-muted"))
-                .role("heading")
-                .label(label),
-        )
+        .child(crate::section_header::heading_text(
+            label,
+            crate::section_header::HeaderScale::Category,
+            false,
+        ))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -248,10 +236,7 @@ pub fn prune_confirm_dialog<S: 'static>(
 ) -> El {
     let dark = layout::dark();
     let t = tokens(dark);
-    let k = crate::kit(dark);
-    let inset = t.space(Space::Md).px();
-    let vw = if viewport.0 > 0.0 { viewport.0 } else { 1400.0 };
-    let width = (vw - inset * 2.0).clamp(0.0, 440.0);
+    let width = crate::window_frame::clamped_modal_width(viewport.0, 440.0, 1400.0);
     let cancel_btn = crate::button::Button::secondary(cancel_label)
         .disabled(submitting)
         .key(PRUNE_CANCEL)
@@ -263,22 +248,11 @@ pub fn prune_confirm_dialog<S: 'static>(
         .key(PRUNE_CONFIRM)
         .on_press_tx(on_confirm)
         .build();
-    let header = row()
-        .full_width()
-        .center_y()
-        .justify_between()
-        .pad(Space::Sm)
-        .separate(Space::Sm)
-        .fill(t.color("surface-chrome"))
-        .border_sides([0.0, 0.0, 1.0, 0.0], t.color("border-divider"))
-        .border_layout()
-        .child(
-            text(title)
-                .text_role(TextRole::Label)
-                .color(t.color("text-primary"))
-                .role("heading")
-                .truncate(),
-        );
+    let header = crate::window_frame::UtilityHeader::new(title)
+        .surface(crate::window_frame::HeaderSurface::Chrome)
+        .title_role(TextRole::Label)
+        .pad_uniform(Space::Sm)
+        .build();
     let body = col()
         .full_width()
         .pad(Space::Md)
@@ -290,18 +264,14 @@ pub fn prune_confirm_dialog<S: 'static>(
                 .wrap(),
         )
         .child(crate::button::confirm_footer(cancel_btn, confirm_btn));
-    let surface = col()
+    let card = crate::window_frame::WindowFrame::new(title)
+        .alert()
         .key(PRUNE_DIALOG)
-        .role("alertdialog")
-        .label(title)
-        .w(width)
-        .fill(t.color("surface-overlay"))
-        .border(1.0, t.color("border-base"))
-        .border_layout()
-        .child(header)
-        .child(body);
-    let card = k
-        .elevate(surface, &k.elevation.overlay)
+        .width_px(width)
+        .header(header)
+        .child(body)
+        .elevation(crate::window_frame::WindowElevation::Overlay)
+        .build()
         .on_key(on_key)
         .modal_tx(true, |_: &mut S, _: &mut Tx| {});
     super::dialogs::centered_modal_backdrop(PRUNE_DIALOG, card)

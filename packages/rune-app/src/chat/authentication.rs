@@ -1,7 +1,7 @@
 //! Native direct-launch login recovery. Browser pairing stays in the web platform.
 use crate::{State, backend::Backend, platform, strings::t};
 use codenomad_client::{Receiver, bounded, transport::Authentication};
-use rune::{El, edit::TextEdit, text};
+use rune::{El, edit::TextEdit};
 use rune_theme_codenomad::{
     field_kit,
     layout::{self, literal_field},
