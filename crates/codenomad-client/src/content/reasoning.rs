@@ -12,6 +12,7 @@ pub struct Reasoning {
     pub units: usize,
     pub retained_units: usize,
     pub provenance: TextProvenance,
+    pub bounded: bool,
     pub created: Option<u64>,
     pub completed: Option<u64>,
 }
@@ -84,6 +85,7 @@ fn apply(row: &mut Message, event: &ReasoningEvent, capacity: usize) -> TextFit 
                 units: 0,
                 retained_units: 0,
                 provenance: TextProvenance::Live,
+                bounded: false,
                 created: Some(*at),
                 completed: None,
             }));
@@ -113,6 +115,9 @@ fn apply(row: &mut Message, event: &ReasoningEvent, capacity: usize) -> TextFit 
     }
     match event {
         ReasoningEvent::Delta { text, .. } => {
+            if part.bounded {
+                return TextFit::Drop;
+            }
             if part.retained_units == part.units {
                 let cut = text
                     .floor_char_boundary(text.len().min(budget.saturating_sub(part.text.len())));
@@ -129,6 +134,7 @@ fn apply(row: &mut Message, event: &ReasoningEvent, capacity: usize) -> TextFit 
             part.units = text.encode_utf16().count();
             part.completed = Some(*at);
             part.provenance = TextProvenance::Closed;
+            part.bounded = false;
         }
         _ => return TextFit::Repair,
     }
@@ -157,6 +163,7 @@ pub(super) fn decode(part: &Value, ordinal: usize, index: usize, row_completed: 
         } else {
             TextProvenance::Partial
         },
+        bounded: false,
         created,
         completed,
     }

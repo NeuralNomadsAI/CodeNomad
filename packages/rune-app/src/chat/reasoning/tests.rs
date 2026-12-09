@@ -792,6 +792,7 @@ fn standalone_and_title_only_reasoning_cards_match_solid_summary_rules() {
         units: 1015,
         retained_units: 15,
         provenance: TextProvenance::Closed,
+        bounded: false,
         created: None,
         completed: None,
     };
@@ -912,6 +913,7 @@ fn reasoning_card_claims_single_search_anchor_and_stops_live_timer_when_ready() 
                 units: 22,
                 retained_units: 22,
                 provenance: TextProvenance::Closed,
+                bounded: false,
                 created: None,
                 completed: None,
             };
@@ -1199,6 +1201,7 @@ fn completed_message_unthrottles_long_non_closed_reasoning() {
                 units,
                 retained_units: units,
                 provenance: TextProvenance::Partial,
+                bounded: false,
                 created: Some(1_000),
                 completed: None,
             })],

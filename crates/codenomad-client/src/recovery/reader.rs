@@ -76,6 +76,22 @@ impl Reader {
         self.anchored == Some(demand::Target::JumpLatest)
     }
 
+    pub(super) fn request_latest_resync(&mut self) {
+        if self.resident.len() <= 1 || self.repairs >= 3 {
+            return;
+        }
+        let soon = Instant::now() + Duration::from_millis(100);
+        let was_reconcile = std::mem::take(&mut self.streaming_reconcile);
+        self.first = None;
+        if !self.dirty || self.quiet > soon {
+            self.quiet = soon;
+        }
+        if !self.dirty || was_reconcile {
+            self.repairs += 1;
+            self.dirty = true;
+        }
+    }
+
     pub(super) fn new() -> Self {
         Self {
             active_reader: true,

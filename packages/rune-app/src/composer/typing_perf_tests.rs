@@ -114,6 +114,7 @@ fn build_long_session_rows(count: usize) -> Vec<Row> {
                     } else {
                         TextProvenance::Closed
                     },
+                    bounded: false,
                     created: Some(1_700_000_000_000 + (i as u64) * 1000),
                     completed: (!is_last).then_some(1_700_000_000_500 + (i as u64) * 1000),
                 }),
