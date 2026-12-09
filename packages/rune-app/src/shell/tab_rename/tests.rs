@@ -573,3 +573,75 @@ fn rename_field_disables_autofill_and_preserves_focus_and_editing() {
     send_key(&mut rt, Key::Text("Renamed Tab".into()), Mods::default());
     assert_eq!(rt.state.tab_rename.input.text, "Renamed Tab");
 }
+
+#[test]
+fn renaming_tab_from_other_backend_does_not_mutate_active_backend_recents() {
+    let mut rt = runtime(workspace_state(1));
+    let shared_project = rt.state.screen.launcher().unwrap().project.clone().unwrap();
+    let shared_folder = shared_project.path.clone();
+
+    // Name the active primary-backend tab first.
+    rt.update(|s, tx| {
+        assert!(open_for_tab(s, "tab-0", tx));
+        s.tab_rename.input = TextEdit::new("Local Repo");
+        commit(s, tx);
+    });
+    settle(&mut rt);
+
+    // Open a second tab backed by a saved remote server pointing at the same path string,
+    // then return to tab-0 on the primary backend.
+    rt.update(|s, tx| {
+        workspace::new_tab(s, tx);
+        if let Some(l) = s.screen.launcher_mut() {
+            let remote_backend = Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
+            l.saved_server = Some(crate::launcher::saved_server::Selection::fixture_connected(
+                codenomad_client::settings::servers::RemoteServerProfile {
+                    id: "saved-remote".into(),
+                    name: "Saved Remote".into(),
+                    base_url: "https://saved-remote.example:9898".into(),
+                    skip_tls_verify: false,
+                    tls_pin: None,
+                    ssh: None,
+                    extra: Default::default(),
+                },
+                remote_backend,
+                "srv-remote".into(),
+            ));
+            l.server_id = Some("srv-remote".into());
+            l.project = Some(shared_project.clone());
+        }
+        workspace::opened(s, &shared_project);
+        if let Some(l) = s.screen.launcher_mut() {
+            l.saved_server = None;
+            l.server_id = None;
+        }
+        workspace::select(s, "tab-0", tx);
+    });
+    settle(&mut rt);
+
+    assert!(workspace::tab_matches_active_backend(&rt.state, "tab-0"));
+    assert!(!workspace::tab_matches_active_backend(&rt.state, "tab-1"));
+
+    rt.update(|s, tx| {
+        assert!(open_for_tab(s, "tab-1", tx));
+        s.tab_rename.input = TextEdit::new("Remote Renamed");
+        commit(s, tx);
+    });
+    settle(&mut rt);
+
+    assert_eq!(
+        workspace::tab_rename_seed(&rt.state, "tab-1").as_deref(),
+        Some("Remote Renamed"),
+        "target remote tab must still be renamed"
+    );
+    assert_eq!(
+        workspace::tab_rename_seed(&rt.state, "tab-0").as_deref(),
+        Some("Local Repo"),
+        "local tab with same path must not be affected"
+    );
+    assert_eq!(
+        rt.state.screen.launcher().unwrap().custom_names,
+        vec![(shared_folder, "Local Repo".to_owned())],
+        "renaming a tab from another backend must not overwrite active backend custom_names"
+    );
+}

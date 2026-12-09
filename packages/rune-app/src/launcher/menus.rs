@@ -167,6 +167,67 @@ pub(crate) fn current_recent_rows(s: &State) -> Option<Vec<serde_json::Value>> {
         })
 }
 
+fn merge_recent_folders_diff(
+    expected: &[serde_json::Value],
+    next_rows: &[serde_json::Value],
+    mut current: Vec<serde_json::Value>,
+) -> Vec<serde_json::Value> {
+    fn row_path(row: &serde_json::Value) -> Option<&str> {
+        row.get("path").and_then(serde_json::Value::as_str)
+    }
+    // 1. Propagate removals (present in expected, absent in next_rows).
+    for old in expected {
+        let Some(old_path) = row_path(old) else {
+            continue;
+        };
+        let still_present = next_rows.iter().any(|row| {
+            row_path(row).is_some_and(|p| codenomad_client::same_server_path(p, old_path))
+        });
+        if !still_present {
+            current.retain(|row| {
+                !row_path(row).is_some_and(|p| codenomad_client::same_server_path(p, old_path))
+            });
+        }
+    }
+    // 2. Propagate projectName edits and newly added rows.
+    for next in next_rows {
+        let Some(next_path) = row_path(next) else {
+            continue;
+        };
+        let prev = expected.iter().find(|row| {
+            row_path(row).is_some_and(|p| codenomad_client::same_server_path(p, next_path))
+        });
+        match prev {
+            Some(old) => {
+                if old.get("projectName") != next.get("projectName")
+                    && let Some(target) = current.iter_mut().find(|row| {
+                        row_path(row)
+                            .is_some_and(|p| codenomad_client::same_server_path(p, next_path))
+                    })
+                    && let Some(obj) = target.as_object_mut()
+                {
+                    match next.get("projectName") {
+                        Some(name) => {
+                            obj.insert("projectName".into(), name.clone());
+                        }
+                        None => {
+                            obj.remove("projectName");
+                        }
+                    }
+                }
+            }
+            None => {
+                if !current.iter().any(|row| {
+                    row_path(row).is_some_and(|p| codenomad_client::same_server_path(p, next_path))
+                }) {
+                    current.insert(0, next.clone());
+                }
+            }
+        }
+    }
+    current
+}
+
 fn spawn_recent_folders_patch(s: &mut State, next_rows: Vec<serde_json::Value>) {
     let Some(l) = s.screen.launcher_mut() else {
         return;
@@ -187,16 +248,19 @@ fn spawn_recent_folders_patch(s: &mut State, next_rows: Vec<serde_json::Value>) 
         let owner = codenomad_client::settings::Owner::State;
         let outcome = if let Some(expected) = remote_rows {
             match owner.read(&backend).await {
-                Ok(current)
-                    if current["recentFolders"]
+                Ok(current) => {
+                    let current_rows = current["recentFolders"]
                         .as_array()
                         .cloned()
-                        .unwrap_or_default()
-                        != expected =>
-                {
-                    codenomad_client::settings::PatchOutcome::Applied(current)
+                        .unwrap_or_default();
+                    if current_rows != expected {
+                        let merged = merge_recent_folders_diff(&expected, &next_rows, current_rows);
+                        let merged_patch = serde_json::json!({ "recentFolders": merged });
+                        owner.patch(&backend, &merged_patch, false).await
+                    } else {
+                        owner.patch(&backend, &patch, false).await
+                    }
                 }
-                Ok(_) => owner.patch(&backend, &patch, false).await,
                 Err(_) => codenomad_client::settings::PatchOutcome::Uncertain,
             }
         } else {
@@ -663,4 +727,35 @@ pub(super) fn poll_recent_save(s: &mut State) -> bool {
         }
     }
     save_changed
+}
+
+#[cfg(test)]
+mod tests {
+    use super::merge_recent_folders_diff;
+    use serde_json::json;
+
+    #[test]
+    fn merge_recent_folders_diff_preserves_concurrent_remote_edits_and_applies_local_changes() {
+        let expected = vec![
+            json!({"path": "/srv/alpha", "lastAccessed": 100}),
+            json!({"path": "/srv/beta", "lastAccessed": 90}),
+        ];
+        // Local user renamed alpha and removed beta.
+        let next =
+            vec![json!({"path": "/srv/alpha", "lastAccessed": 100, "projectName": "Alpha Prime"})];
+        // Concurrently, another client opened gamma on the same saved server.
+        let current = vec![
+            json!({"path": "/srv/gamma", "lastAccessed": 200}),
+            json!({"path": "/srv/alpha", "lastAccessed": 100}),
+            json!({"path": "/srv/beta", "lastAccessed": 90}),
+        ];
+        let merged = merge_recent_folders_diff(&expected, &next, current);
+        assert_eq!(
+            merged,
+            vec![
+                json!({"path": "/srv/gamma", "lastAccessed": 200}),
+                json!({"path": "/srv/alpha", "lastAccessed": 100, "projectName": "Alpha Prime"}),
+            ]
+        );
+    }
 }
