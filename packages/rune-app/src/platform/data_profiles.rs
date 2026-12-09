@@ -863,6 +863,7 @@ pub(crate) fn delete_profile(id: &str) -> DeleteOutcome {
 
 struct Relaunch {
     executable: PathBuf,
+    appimage: bool,
     expected: String,
 }
 
@@ -873,6 +874,81 @@ pub(super) fn cancel_relaunch() {
     if let Ok(mut pending) = RELAUNCH.lock() {
         pending.take();
     }
+}
+
+#[cfg(target_os = "linux")]
+fn has_only_plain_components(path: &Path) -> bool {
+    use std::path::Component;
+    if !path.is_absolute() {
+        return false;
+    }
+    let mut cursor = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::ParentDir => return false,
+            Component::CurDir => continue,
+            Component::RootDir | Component::Prefix(_) => cursor.push(component.as_os_str()),
+            Component::Normal(part) => {
+                cursor.push(part);
+                let Ok(meta) = fs::symlink_metadata(&cursor) else {
+                    return false;
+                };
+                if linked(&meta) {
+                    return false;
+                }
+            }
+        }
+    }
+    true
+}
+
+#[cfg(target_os = "linux")]
+fn validated_appimage_executable(
+    current_exe: &Path,
+    appimage: Option<&std::ffi::OsStr>,
+    appdir: Option<&std::ffi::OsStr>,
+) -> Option<PathBuf> {
+    use std::{os::unix::fs::PermissionsExt, path::Component};
+
+    let appdir = PathBuf::from(appdir.filter(|value| !value.is_empty())?);
+    if !appdir.is_absolute()
+        || appdir
+            .components()
+            .any(|component| matches!(component, Component::ParentDir))
+    {
+        return None;
+    }
+    let canonical_appdir = fs::canonicalize(&appdir).ok()?;
+    if !fs::metadata(&canonical_appdir).is_ok_and(|meta| meta.is_dir()) {
+        return None;
+    }
+    let canonical_exe = fs::canonicalize(current_exe).ok()?;
+    if !canonical_exe.starts_with(&canonical_appdir) {
+        return None;
+    }
+
+    let appimage = PathBuf::from(appimage.filter(|value| !value.is_empty())?);
+    if !has_only_plain_components(&appimage) {
+        return None;
+    }
+    let meta = fs::symlink_metadata(&appimage).ok()?;
+    let executable = meta.permissions().mode() & 0o111 != 0;
+    (meta.is_file() && !linked(&meta) && executable).then_some(appimage)
+}
+
+#[cfg(not(mobile))]
+fn resolve_relaunch_executable(
+    current_exe: PathBuf,
+    #[cfg_attr(not(target_os = "linux"), allow(unused_variables))] appimage: Option<
+        &std::ffi::OsStr,
+    >,
+    #[cfg_attr(not(target_os = "linux"), allow(unused_variables))] appdir: Option<&std::ffi::OsStr>,
+) -> (PathBuf, bool) {
+    #[cfg(target_os = "linux")]
+    if let Some(path) = validated_appimage_executable(&current_exe, appimage, appdir) {
+        return (path, true);
+    }
+    (current_exe, false)
 }
 
 #[cfg(not(mobile))]
@@ -893,14 +969,45 @@ pub(crate) fn relaunch(expected: &str) -> bool {
     let Ok(exe) = std::env::current_exe() else {
         return false;
     };
+    let (executable, appimage) = resolve_relaunch_executable(
+        exe,
+        std::env::var_os("APPIMAGE").as_deref(),
+        std::env::var_os("APPDIR").as_deref(),
+    );
     let Ok(mut pending) = RELAUNCH.lock() else {
         return false;
     };
     *pending = Some(Relaunch {
-        executable: exe,
+        executable,
+        appimage,
         expected: expected.to_owned(),
     });
     true
+}
+
+fn relaunch_command(
+    executable: &Path,
+    config_file: &Path,
+    appimage: bool,
+) -> std::process::Command {
+    use std::process::{Command, Stdio};
+    let mut command = Command::new(executable);
+    command
+        .env("CLI_CONFIG", config_file)
+        .env_remove("RUNE_RESTORE_PROFILE")
+        .env_remove("RUNE_AUTOMATION_PROFILE")
+        .env_remove("CODENOMAD_AUTOMATION_RELAUNCH")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    if appimage {
+        command
+            .env_remove("APPIMAGE")
+            .env_remove("APPDIR")
+            .env_remove("ARGV0")
+            .env_remove("OWD");
+    }
+    command
 }
 
 pub(crate) fn finish_relaunch() {
@@ -913,13 +1020,7 @@ pub(crate) fn finish_relaunch() {
             .remembered()
             .is_some_and(|key| key != profile.key && display_key(&key) == plan.expected)
     {
-        use std::process::{Command, Stdio};
-        let mut command = Command::new(plan.executable);
-        command
-            .env("CLI_CONFIG", &profile.config_file)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null());
+        let mut command = relaunch_command(&plan.executable, &profile.config_file, plan.appimage);
         if let Err(error) = codenomad_host_process::spawn_detached(&mut command) {
             eprintln!("Failed to relaunch CodeNomad Rune: {error}");
         }
@@ -1165,6 +1266,199 @@ mod tests {
             assert_eq!(local, custom_local);
             assert_eq!(tauri_parent, custom_roaming);
         }
+    }
+
+    #[test]
+    fn relaunch_command_clears_handoff_and_appimage_env_while_preserving_config() {
+        let exe = Path::new("/opt/codenomad/codenomad-rune");
+        let config = Path::new("/home/alice/.config/codenomad/config.yaml");
+        let envs_of = |appimage| {
+            let command = relaunch_command(exe, config, appimage);
+            assert_eq!(command.get_program(), exe.as_os_str());
+            command
+                .get_envs()
+                .map(|(k, v)| {
+                    (
+                        k.to_string_lossy().into_owned(),
+                        v.map(|s| s.to_os_string()),
+                    )
+                })
+                .collect::<BTreeMap<_, _>>()
+        };
+
+        let appimage_envs = envs_of(true);
+        assert_eq!(
+            appimage_envs.get("CLI_CONFIG"),
+            Some(&Some(config.as_os_str().to_os_string()))
+        );
+        for key in [
+            "RUNE_RESTORE_PROFILE",
+            "RUNE_AUTOMATION_PROFILE",
+            "CODENOMAD_AUTOMATION_RELAUNCH",
+            "APPIMAGE",
+            "APPDIR",
+            "ARGV0",
+            "OWD",
+        ] {
+            assert_eq!(
+                appimage_envs.get(key),
+                Some(&None),
+                "{key} must be explicitly removed from AppImage relaunch environment"
+            );
+        }
+
+        let plain_envs = envs_of(false);
+        assert_eq!(
+            plain_envs.get("CLI_CONFIG"),
+            Some(&Some(config.as_os_str().to_os_string()))
+        );
+        for key in [
+            "RUNE_RESTORE_PROFILE",
+            "RUNE_AUTOMATION_PROFILE",
+            "CODENOMAD_AUTOMATION_RELAUNCH",
+        ] {
+            assert_eq!(
+                plain_envs.get(key),
+                Some(&None),
+                "{key} must be explicitly removed from non-AppImage relaunch environment"
+            );
+        }
+        for key in ["APPIMAGE", "APPDIR", "ARGV0", "OWD"] {
+            assert_eq!(
+                plain_envs.get(key),
+                None,
+                "{key} must not be removed for non-AppImage relaunch"
+            );
+        }
+    }
+
+    #[cfg(all(not(mobile), not(target_os = "linux")))]
+    #[test]
+    fn non_linux_relaunch_ignores_appimage_env() {
+        let exe = PathBuf::from(r"C:\Apps\CodeNomad\codenomad-rune.exe");
+        let (resolved, appimage) = resolve_relaunch_executable(
+            exe.clone(),
+            Some(std::ffi::OsStr::new("/opt/CodeNomad.AppImage")),
+            Some(std::ffi::OsStr::new("/tmp/.mount_CodeNo")),
+        );
+        assert_eq!(resolved, exe);
+        assert!(!appimage);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_appimage_relaunch_validates_appdir_containment_paths_and_execute_bits() {
+        use std::{
+            ffi::OsStr,
+            os::unix::fs::{PermissionsExt, symlink},
+        };
+
+        let base = fs::canonicalize(std::env::temp_dir()).unwrap();
+        let root = base.join(format!(
+            "rune-appimage-relaunch-{}",
+            codenomad_client::http::client_id().unwrap()
+        ));
+        let appdir = root.join("mount");
+        let bin_dir = appdir.join("usr/bin");
+        let outside_dir = root.join("outside");
+        let bundle_dir = root.join("bundle");
+        let nested_dir = bundle_dir.join("sub");
+        fs::create_dir_all(&bin_dir).unwrap();
+        fs::create_dir_all(&outside_dir).unwrap();
+        fs::create_dir_all(&nested_dir).unwrap();
+
+        let inside_exe = bin_dir.join("codenomad-rune");
+        let outside_exe = outside_dir.join("codenomad-rune");
+        let valid_appimage = bundle_dir.join("CodeNomad.AppImage");
+        let non_exec_appimage = bundle_dir.join("CodeNomad-noexec.AppImage");
+        for path in [
+            &inside_exe,
+            &outside_exe,
+            &valid_appimage,
+            &non_exec_appimage,
+        ] {
+            fs::write(path, b"#!/bin/sh\n").unwrap();
+        }
+        fs::set_permissions(&valid_appimage, fs::Permissions::from_mode(0o755)).unwrap();
+        fs::set_permissions(&non_exec_appimage, fs::Permissions::from_mode(0o644)).unwrap();
+
+        let symlink_file = bundle_dir.join("link.AppImage");
+        symlink(&valid_appimage, &symlink_file).unwrap();
+        let symlink_parent = root.join("link-bundle");
+        symlink(&bundle_dir, &symlink_parent).unwrap();
+        let through_symlink_parent = symlink_parent.join("CodeNomad.AppImage");
+        let with_parent_dir = nested_dir.join("../CodeNomad.AppImage");
+        let dir_as_appimage = bundle_dir.join("dir.AppImage");
+        fs::create_dir_all(&dir_as_appimage).unwrap();
+
+        // Valid AppImage: APPDIR set, current_exe inside APPDIR, plain executable regular file.
+        assert_eq!(
+            resolve_relaunch_executable(
+                inside_exe.clone(),
+                Some(valid_appimage.as_os_str()),
+                Some(appdir.as_os_str()),
+            ),
+            (valid_appimage.clone(), true)
+        );
+
+        // Missing or empty APPDIR -> rejected.
+        for bad_appdir in [
+            None,
+            Some(OsStr::new("")),
+            Some(OsStr::new("relative/mount")),
+        ] {
+            assert_eq!(
+                resolve_relaunch_executable(
+                    inside_exe.clone(),
+                    Some(valid_appimage.as_os_str()),
+                    bad_appdir,
+                ),
+                (inside_exe.clone(), false)
+            );
+        }
+        let appdir_with_dotdot = root.join("bundle/../mount");
+        assert_eq!(
+            resolve_relaunch_executable(
+                inside_exe.clone(),
+                Some(valid_appimage.as_os_str()),
+                Some(appdir_with_dotdot.as_os_str()),
+            ),
+            (inside_exe.clone(), false)
+        );
+
+        // Non-AppImage binary outside APPDIR (e.g. started from an AppImage terminal) -> rejected.
+        assert_eq!(
+            resolve_relaunch_executable(
+                outside_exe.clone(),
+                Some(valid_appimage.as_os_str()),
+                Some(appdir.as_os_str()),
+            ),
+            (outside_exe.clone(), false)
+        );
+
+        // Relative, '..', symlink file, symlink parent, directory, non-executable -> all rejected.
+        let relative_appimage = PathBuf::from("CodeNomad.AppImage");
+        for bad_appimage in [
+            &relative_appimage,
+            &with_parent_dir,
+            &symlink_file,
+            &through_symlink_parent,
+            &dir_as_appimage,
+            &non_exec_appimage,
+        ] {
+            assert_eq!(
+                resolve_relaunch_executable(
+                    inside_exe.clone(),
+                    Some(bad_appimage.as_os_str()),
+                    Some(appdir.as_os_str()),
+                ),
+                (inside_exe.clone(), false),
+                "expected rejection for {}",
+                bad_appimage.display()
+            );
+        }
+
+        let _ = fs::remove_dir_all(root);
     }
 
     #[test]
