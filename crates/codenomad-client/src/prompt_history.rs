@@ -123,8 +123,7 @@ impl Document {
     pub fn agent_models(&self) -> std::collections::BTreeMap<String, (String, String)> {
         let mut out = std::collections::BTreeMap::new();
         for (agent, value) in &self.agent_model_selections {
-            let agent = agent.trim();
-            if agent.is_empty() {
+            if agent.trim().is_empty() {
                 continue;
             }
             let Some(provider) = value
@@ -143,7 +142,7 @@ impl Document {
             else {
                 continue;
             };
-            out.insert(agent.to_owned(), (provider.to_owned(), model.to_owned()));
+            out.insert(agent.clone(), (provider.to_owned(), model.to_owned()));
         }
         out
     }
@@ -154,20 +153,19 @@ impl Document {
         provider_id: String,
         model_id: String,
     ) -> bool {
-        let agent = agent.trim();
         let provider_id = provider_id.trim();
         let model_id = model_id.trim();
-        if agent.is_empty() || provider_id.is_empty() || model_id.is_empty() {
+        if agent.trim().is_empty() || provider_id.is_empty() || model_id.is_empty() {
             return false;
         }
         let next = serde_json::json!({
             "providerId": provider_id,
             "modelId": model_id,
         });
-        if self.agent_model_selections.get(agent) == Some(&next) {
+        if self.agent_model_selections.get(&agent) == Some(&next) {
             return false;
         }
-        self.agent_model_selections.insert(agent.to_owned(), next);
+        self.agent_model_selections.insert(agent, next);
         true
     }
 
@@ -337,27 +335,44 @@ mod tests {
     }
 
     #[test]
-    fn whitespace_only_agent_model_fields_are_rejected_consistently() {
+    fn whitespace_only_agent_model_fields_are_rejected_and_raw_keys_do_not_collide() {
         let mut doc = Document::default();
         assert!(!doc.set_agent_model("   ".into(), "openai".into(), "gpt-5".into()));
         assert!(!doc.set_agent_model("build".into(), " \t ".into(), "gpt-5".into()));
         assert!(!doc.set_agent_model("build".into(), "openai".into(), "\n ".into()));
-        assert!(doc.set_agent_model(" build ".into(), " openai ".into(), " gpt-5 ".into()));
+        assert!(doc.set_agent_model("build".into(), " openai ".into(), " gpt-5 ".into()));
         assert!(!doc.set_agent_model("build".into(), "openai".into(), "gpt-5".into()));
 
-        let raw: Document = serde_json::from_value(json!({
+        // A loaded raw key with trailing whitespace must not collide with or overwrite "plan".
+        let mut loaded: Document = serde_json::from_value(json!({
             "messageHistory": [],
             "agentModelSelections": {
                 "   ": { "providerId": "openai", "modelId": "gpt-5" },
-                " plan ": { "providerId": " anthropic ", "modelId": " claude " }
+                "plan ": { "providerId": "legacy", "modelId": "old-model" }
             }
         }))
         .unwrap();
-        let models = raw.agent_models();
-        assert_eq!(models.len(), 1);
+        assert!(loaded.set_agent_model("plan".into(), "anthropic".into(), "claude-sonnet".into(),));
+        let models = loaded.agent_models();
+        assert_eq!(models.len(), 2);
         assert_eq!(
             models.get("plan"),
-            Some(&("anthropic".to_owned(), "claude".to_owned()))
+            Some(&("anthropic".to_owned(), "claude-sonnet".to_owned()))
+        );
+        assert_eq!(
+            models.get("plan "),
+            Some(&("legacy".to_owned(), "old-model".to_owned()))
+        );
+
+        let body = loaded.encode_bounded().unwrap().unwrap();
+        let parsed: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(
+            parsed["agentModelSelections"]["plan"],
+            json!({ "providerId": "anthropic", "modelId": "claude-sonnet" })
+        );
+        assert_eq!(
+            parsed["agentModelSelections"]["plan "],
+            json!({ "providerId": "legacy", "modelId": "old-model" })
         );
     }
 
