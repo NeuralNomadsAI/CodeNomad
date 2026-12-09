@@ -11,12 +11,12 @@ use std::time::{Duration, Instant};
 
 const LOCAL_TRIGGER: &str = "plugin-actions-ctrl:gpt6-long-context";
 const LOCAL_MENU: &str = "plugin-menu-ctrl:gpt6-long-context-menu";
-const HOST_TRIGGER: &str = "plugin-actions-ctrl:blender-plugin";
+pub(super) const HOST_TRIGGER: &str = "plugin-actions-ctrl:blender-plugin";
 const HOST_MENU: &str = "plugin-menu-ctrl:blender-plugin-menu";
-const HOST_ACTION: &str = "plugin-host-ctrl:blender-plugin";
+pub(super) const HOST_ACTION: &str = "plugin-host-ctrl:blender-plugin";
 const CATALOG: &str = "integration-catalog-dialog";
 const CONFIRM: &str = "integration-install-dialog";
-const ACCEPT: &str = "integration-confirm-install";
+pub(super) const ACCEPT: &str = "integration-confirm-install";
 
 fn render(s: &State, cx: &mut Cx<State>) -> El {
     layout::render(cx, |_| {
@@ -36,14 +36,14 @@ fn render(s: &State, cx: &mut Cx<State>) -> El {
     })
 }
 
-fn poll(rt: &mut Runtime<State>, now: f64) {
+pub(super) fn poll(rt: &mut Runtime<State>, now: f64) {
     rt.update(|s, tx| {
         s.status_services.plugins.poll(now, &s.reads, &s.wake, tx);
     });
     rt.frame(now);
 }
 
-fn until(rt: &mut Runtime<State>, now: f64, ready: impl Fn(&State) -> bool) {
+pub(super) fn until(rt: &mut Runtime<State>, now: f64, ready: impl Fn(&State) -> bool) {
     let deadline = Instant::now() + Duration::from_secs(3);
     while !ready(&rt.state) {
         assert!(Instant::now() < deadline, "Status Plugins did not settle");
@@ -52,7 +52,7 @@ fn until(rt: &mut Runtime<State>, now: f64, ready: impl Fn(&State) -> bool) {
     }
 }
 
-fn controls() -> Value {
+pub(super) fn controls() -> Value {
     let revision = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
     let local = json!({
         "key":"local", "id":"gpt6-long-context",
@@ -80,7 +80,7 @@ fn controls() -> Value {
     })
 }
 
-fn catalog() -> Value {
+pub(super) fn catalog() -> Value {
     json!({
         "location":{"directory":"/repo"},"catalog":{"state":"fresh"},
         "integrations":[
@@ -96,7 +96,7 @@ fn catalog() -> Value {
     })
 }
 
-async fn setup(http: &Http) -> Runtime<State> {
+pub(super) async fn setup(http: &Http) -> Runtime<State> {
     let mut backend = http.backend.clone();
     backend.session_directory = Some("/repo".into());
     let attestation = {
@@ -183,7 +183,7 @@ fn press(rt: &mut Runtime<State>, key: Key, now: f64) {
     rt.frame(now);
 }
 
-fn click(rt: &mut Runtime<State>, key: &str, now: f64) {
+pub(super) fn click(rt: &mut Runtime<State>, key: &str, now: f64) {
     let (x, y) = rt
         .find(key)
         .unwrap_or_else(|| panic!("{key}: {}", rt.accessibility_json()));
@@ -207,7 +207,7 @@ fn plugins_heading_focused(rt: &Runtime<State>) -> bool {
     })
 }
 
-fn open_menu(rt: &mut Runtime<State>, trigger: &str, now: f64) {
+pub(super) fn open_menu(rt: &mut Runtime<State>, trigger: &str, now: f64) {
     rt.update(|_, tx: &mut Tx| tx.focus(trigger, true));
     rt.frame(now);
     press(rt, Key::Enter, now);
@@ -846,120 +846,6 @@ fn toggle_activation_refreshes_integrations_without_flicker_and_recovers_after_r
             "post-toggle integrations refresh must correlate REV_B and eliminate duplicate Not confirmed row"
         );
         assert_ne!(rev_a, rev_b);
-        http.quiet().await;
-    });
-}
-
-#[test]
-fn host_install_holds_back_sse_integration_refresh_until_settled() {
-    crate::platform::block_on(async {
-        let http = Http::new().await;
-        let mut rt = setup(&http).await;
-
-        open_menu(&mut rt, HOST_TRIGGER, 1.0);
-        click(&mut rt, HOST_ACTION, 1.0);
-        poll(&mut rt, 1.7);
-        click(&mut rt, ACCEPT, 1.7);
-
-        let install_req = http.accept().await;
-        assert!(install_req.header.starts_with(
-            "POST /api/workspaces/owned/integrations/blender/install-host?directory=%2Frepo "
-        ));
-
-        // An SSE status/hosts change while install-host is unresolved must NOT trigger a premature GET /integrations.
-        rt.update(|s, _| {
-            s.status_services
-                .event(&WorkspaceEvent::IntegrationsChanged {
-                    workspace_id: "owned".into(),
-                    session_id: None,
-                    directory: Some("/repo".into()),
-                });
-        });
-        poll(&mut rt, 1.8);
-        assert!(
-            !rt.state.status_services.plugins.catalog_reading(),
-            "must hold back integrations refresh while host install is in flight"
-        );
-        http.quiet().await;
-
-        install_req
-            .reply(200, json!({"outcome": "installed"}))
-            .await;
-        until(&mut rt, 1.9, |s| {
-            s.status_services.plugins.catalog_reading()
-        });
-        let reading = http.accept().await;
-        assert!(
-            reading
-                .header
-                .starts_with("GET /api/workspaces/owned/integrations?")
-        );
-        let mut updated = catalog();
-        updated["integrations"][0]["status"]["host"] = json!({"state": "ok"});
-        reading.reply(200, updated).await;
-        until(&mut rt, 1.9, |s| {
-            s.status_services.plugins.integrations_writable()
-        });
-        http.quiet().await;
-    });
-}
-
-#[test]
-fn open_catalog_recovers_unavailable_catalog_and_refresh_clears_unconfirmed_state() {
-    use codenomad_client::settings::integrations::CatalogState;
-
-    crate::platform::block_on(async {
-        let http = Http::new().await;
-        let mut rt = setup(&http).await;
-
-        // Part A: opening the catalog when the last snapshot had CatalogState::Unavailable
-        // triggers a demand-driven refresh without requiring a manual Refresh click.
-        rt.update(|s, _| {
-            let panel = &mut s.status_services.plugins;
-            panel.integrations.as_mut().unwrap().catalog_state = CatalogState::Unavailable;
-        });
-        open_menu(&mut rt, ADD_TRIGGER, 1.0);
-        click(&mut rt, "plugins-add-integration", 1.0);
-        poll(&mut rt, 1.1);
-        assert!(
-            rt.state.status_services.plugins.catalog_reading(),
-            "opening catalog in Unavailable state must trigger a refresh"
-        );
-        let reading = http.accept().await;
-        assert!(
-            reading
-                .header
-                .starts_with("GET /api/workspaces/owned/integrations?")
-        );
-        reading.reply(200, catalog()).await;
-        until(&mut rt, 1.2, |s| {
-            s.status_services.plugins.catalog_writable()
-        });
-
-        // Part B: when write_unconfirmed is set (with failed == false), refresh_catalog must
-        // re-read plugin-controls first rather than leaving /integrations blocked.
-        rt.update(|s, _| {
-            let panel = &mut s.status_services.plugins;
-            panel.write_unconfirmed = true;
-            panel.failed = false;
-            panel.refresh_catalog();
-        });
-        poll(&mut rt, 2.0);
-        let ctrl = http.accept().await;
-        assert!(
-            ctrl.header.contains("/plugin-controls?"),
-            "refresh_catalog must re-read plugin-controls when write_unconfirmed is set"
-        );
-        ctrl.reply(200, controls()).await;
-        until(&mut rt, 2.1, |s| {
-            s.status_services.plugins.catalog_reading()
-        });
-        let ints = http.accept().await;
-        assert!(ints.header.contains("/integrations?"));
-        ints.reply(200, catalog()).await;
-        until(&mut rt, 2.1, |s| {
-            s.status_services.plugins.catalog_writable()
-        });
         http.quiet().await;
     });
 }

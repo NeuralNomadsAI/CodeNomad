@@ -23,7 +23,7 @@ use std::collections::{HashMap, HashSet};
 pub(super) const CONSENT_DELAY_S: f64 = 0.6;
 pub(super) const CONSENT_EXPIRY_S: f64 = 120.0;
 pub(super) const INSTALL_PENDING_S: f64 = 120.0;
-const REVISION_RETRY_DELAYS_S: &[f64] = &[0.5, 1.0, 1.5, 2.0, 2.5, 2.5];
+pub(super) const REVISION_RETRY_DELAYS_S: &[f64] = &[0.5, 1.0, 1.5, 2.0, 2.5, 2.5];
 const MAX_PENDING_INSTALLS: usize = 64;
 
 enum ReadOutcome {
@@ -607,6 +607,29 @@ impl PluginsPanel {
 
     pub(in crate::shell) fn reading(&self) -> bool {
         self.read.is_some()
+    }
+
+    #[cfg(test)]
+    pub(super) fn dirty(&self) -> bool {
+        self.dirty
+    }
+
+    #[cfg(test)]
+    pub(super) fn unconfirmed_revision_scope(&self) -> Option<Scope> {
+        self.unconfirmed_revision_scope
+    }
+
+    #[cfg(test)]
+    pub(super) fn revision_retry_at(&self) -> Option<f64> {
+        self.revision_retry_at
+    }
+
+    #[cfg(test)]
+    pub(super) fn inject_stale_integrations_read(&mut self, snap: Option<IntegrationsSnapshot>) {
+        let (cancel, _cancelled) = bounded(1);
+        let (out, rx) = bounded(1);
+        let _ = out.try_send(snap);
+        self.integrations_read = Some((cancel, rx));
     }
 
     pub(super) fn mutations_locked(&self) -> bool {

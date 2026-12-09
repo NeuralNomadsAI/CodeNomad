@@ -188,15 +188,20 @@ impl PluginsPanel {
     }
 
     pub(in crate::shell) fn refresh_catalog(&mut self) {
-        if self.failed
-            || self.snapshot.is_none()
-            || self.write_unconfirmed
-            || self.location_unconfirmed
-        {
+        if !self.online {
+            return;
+        }
+        if self.reading() || (self.write_unconfirmed && !self.failed) {
+            self.integrations_dirty = true;
+            self.integrations_wait_for_catalog = true;
+            self.integration_actions.revoke();
+            return;
+        }
+        if self.failed || self.snapshot.is_none() || self.location_unconfirmed {
             self.request_refresh();
             return;
         }
-        if self.online && !self.catalog_reading() {
+        if !self.catalog_reading() {
             self.integrations_dirty = true;
             self.integrations_wait_for_catalog = true;
             self.integration_actions.revoke();
