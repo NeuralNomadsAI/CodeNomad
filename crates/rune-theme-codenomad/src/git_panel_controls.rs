@@ -1,13 +1,16 @@
 use crate::{
-    Space,
+    Space, TextRole,
     icon_button::{ButtonIntent, IconButton as ThemeIconButton, IconButtonSurface},
     kit,
     layout::{self, Layout, dark},
+    select::{
+        self, DISABLED_OPTION_OPACITY, Select, anchor_overlay, option_row_colors, overlay_surface,
+    },
     tokens,
 };
 pub use rune::Icon as Glyph;
-use rune::{Color, El, Phase, ScrollSpec, TextStyle, Tx, col, el, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize, SegmentedControl, Select, SelectAppearance};
+use rune::{El, Phase, ScrollSpec, TextStyle, Tx, col, el, row, text};
+use rune_kit::{Button, ButtonVariant, ControlSize, SegmentedControl};
 use std::rc::Rc;
 
 pub enum ButtonLook {
@@ -306,27 +309,27 @@ pub fn worktree_picker<S: 'static>(
     choose: impl Fn(&mut S, &str, &mut Tx) + Clone + 'static,
     overlay: &mut Vec<El>,
 ) -> El {
+    let t = tokens(dark());
     let selector_w = super::selector_width(width);
-    let trigger = crate::disclosure::field_select(
-        "git-worktree",
-        labels,
-        current,
-        name,
-        selector_w,
-        None,
-        selector_w,
-        "text-muted",
-        open,
-        disabled,
-        toggle,
-        close,
-        choose,
-        overlay,
-    );
-    match directory {
-        Some(directory) => trigger.help(directory).description(directory),
-        None => trigger,
+    let mut select = Select::new("git-worktree", labels)
+        .label(name)
+        .current(current)
+        .width(selector_w)
+        .height(28.0)
+        .menu_width(selector_w)
+        .menu_max_height(220.0)
+        .value_role("text-muted")
+        .trigger_font(t.text(TextRole::Small))
+        .open(open)
+        .disabled(disabled)
+        .step_closed(true)
+        .on_toggle(toggle)
+        .on_close(close)
+        .on_choose(choose);
+    if let Some(directory) = directory {
+        select = select.help(directory).description(directory);
     }
+    select.build(overlay)
 }
 
 pub fn session_worktree_picker<S: 'static>(
@@ -355,19 +358,20 @@ pub fn session_worktree_picker<S: 'static>(
             overlays,
         );
     }
-    let picker = Select::new("session-worktree", labels)
+    Select::new("session-worktree", labels)
         .label(name)
         .placeholder(unavailable)
         .current(current)
-        .appearance(SelectAppearance::Field)
         .width(160.0)
+        .height(28.0)
         .open(open)
         .disabled(disabled)
         .step_closed(true)
         .on_toggle(toggle)
         .on_close(close)
-        .on_choose(choose);
-    crate::settings::build_picker(picker, overlays).shrink()
+        .on_choose(choose)
+        .build(overlays)
+        .shrink()
 }
 
 /// Entry rendered in the rich session worktree menu (`session_worktree_bar`).
@@ -424,15 +428,16 @@ pub fn session_worktree_bar<S: 'static>(
     let toggle_action = Rc::new(move |s: &mut S, _: &mut Tx| toggle(s));
     let click = toggle_action.clone();
     let trigger = if ctx.compact_icon_only {
-        crate::disclosure::selector_button(&aria_label, props.open, 12.0)
-            .key(crate::composer::WORKTREE_TRIGGER)
-            .size(h)
-            .disabled(props.disabled)
-            .activate_on_space(false)
-            .on_press_rc(toggle_action)
-            .build()
-            .role("combobox")
-            .motion(rune::Spring::NONE)
+        let press = toggle_action.clone();
+        select::inline_icon_trigger(
+            crate::composer::WORKTREE_TRIGGER,
+            aria_label,
+            h,
+            props.open,
+            props.disabled,
+            move |s, tx| press(s, tx),
+            layout::enter_action(toggle_action),
+        )
     } else {
         crate::composer::selector_trigger(
             crate::composer::Selector {
@@ -491,7 +496,7 @@ pub fn session_worktree_bar<S: 'static>(
                     .a11y_hidden(),
             );
         if props.create_disabled {
-            create_row = create_row.opacity(0.5);
+            create_row = create_row.opacity(DISABLED_OPTION_OPACITY);
         } else {
             create_row = create_row
                 .hover(t.color("menu-item-hover-bg"))
@@ -559,7 +564,7 @@ pub fn session_worktree_bar<S: 'static>(
                     .on_press_tx(move |s, tx| choose_click(s, tx))
                     .on_key(layout::enter_action(choose_action));
             } else if !entry.selected {
-                label_col = label_col.opacity(0.5);
+                label_col = label_col.opacity(DISABLED_OPTION_OPACITY);
             }
 
             let mut actions_col = col().items_end().justify_between().gap(4.0);
@@ -613,6 +618,7 @@ pub fn session_worktree_bar<S: 'static>(
                 actions_col = actions_col.child(bottom_actions);
             }
 
+            let (bg, hover) = option_row_colors(dark_mode, entry.selected, false, false);
             let mut item_row = row()
                 .key(format!("session-worktree-row-{}", entry.slug))
                 .w_full()
@@ -622,17 +628,11 @@ pub fn session_worktree_bar<S: 'static>(
                 .py(10.0)
                 .items_center()
                 .gap(t.space(Space::Sm).px())
-                .fill(if entry.selected {
-                    t.color("menu-item-selected-bg")
-                } else {
-                    Color::TRANSPARENT
-                })
-                .hover(if entry.selected {
-                    t.color("menu-item-selected-bg")
-                } else {
-                    t.color("menu-item-hover-bg")
-                })
+                .fill(bg)
                 .child(label_col);
+            if let Some(hover) = hover {
+                item_row = item_row.hover(hover);
+            }
             if idx + 1 < entry_count {
                 item_row = item_row
                     .border_sides([0.0, 0.0, 1.0, 0.0], t.color("border-base"))
@@ -656,10 +656,7 @@ pub fn session_worktree_bar<S: 'static>(
             520.0
         };
         let min_width = max_width.min(440.0);
-        let surface = col()
-            .key(crate::composer::WORKTREE_MENU)
-            .role("listbox")
-            .label(menu_label)
+        let surface = overlay_surface(crate::composer::WORKTREE_MENU, menu_label)
             .focus_group()
             .focusable(true)
             .tab_index(-1)
@@ -667,22 +664,18 @@ pub fn session_worktree_bar<S: 'static>(
             .modal_tx(true, move |s, _| close(s))
             .min_w(min_width)
             .max_w(max_width)
-            .fill(t.color("surface-overlay"))
-            .border(1.0, t.color("border-base"))
             .border_layout()
             .child(create_row)
             .child(el().w_full().h(1.0).fill(t.color("border-divider")))
             .child(list);
-        let surface = k.elevate(surface, &k.elevation.floating);
-        let anchored = rune_kit::popover::anchored(
-            &k,
+        overlays.push(anchor_overlay(
             surface,
             crate::composer::WORKTREE_TRIGGER,
             rune_kit::Placement::TopStart,
             crate::tokens::POPOVER_ATTACHED_GAP,
-        )
-        .transition(rune::Transition::none());
-        overlays.push(anchored);
+            None,
+            true,
+        ));
     }
 
     Some(trigger)

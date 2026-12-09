@@ -376,16 +376,16 @@ pub fn floating(panel: El, position: Option<[f32; 2]>, host: [f32; 4], height: f
         .unmirrored()
 }
 
-pub fn scope_picker(key: &str, options: &[&str], label: String) -> rune_kit::Select {
-    rune_kit::Select::new(key, options)
+pub fn scope_picker(key: &str, options: &[&str], label: String) -> crate::select::Select {
+    crate::select::Select::new(key, options)
         .label(label)
-        .appearance(rune_kit::SelectAppearance::Field)
         .width(184.0)
+        .height(28.0)
         .step_closed(true)
 }
 
-pub fn build_scope(picker: rune_kit::Select, layer: &mut Vec<El>) -> El {
-    crate::settings::build_picker(picker, layer).shrink()
+pub fn build_scope(picker: crate::select::Select, layer: &mut Vec<El>) -> El {
+    picker.build(layer).shrink()
 }
 
 pub enum WindowDrag {

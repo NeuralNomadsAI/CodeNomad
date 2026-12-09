@@ -116,16 +116,6 @@ pub fn disclosure_button_tx<S: 'static>(
     button_tx(label, disabled, press).expanded(open)
 }
 
-pub fn option_button_tx<S: 'static>(
-    label: &str,
-    selected: bool,
-    press: impl Fn(&mut S, &mut rune::Tx) + 'static,
-) -> El {
-    crate::icon_button::SelectionRole::Option
-        .apply(button_tx(label, false, press), selected)
-        .focus_selected(selected)
-}
-
 pub fn primary_button_tx<S: 'static>(
     label: &str,
     disabled: bool,
@@ -259,6 +249,7 @@ pub fn dialog<S: 'static>(
 pub fn waiting_dialog(key: &str, title: &str) -> rune_kit::Dialog {
     rune_kit::Dialog::new(key, title).close_button(false)
 }
+pub use crate::select::Combobox;
 pub use rune_kit::{ComboboxOption, ComboboxState};
 
 pub fn combobox<S: 'static>(
@@ -268,11 +259,8 @@ pub fn combobox<S: 'static>(
     state: &rune_kit::ComboboxState,
     options: &[rune_kit::ComboboxOption],
     access: impl for<'a> Fn(&'a mut S) -> &'a mut rune_kit::ComboboxState + 'static,
-) -> rune_kit::Combobox<S> {
-    rune_kit::Combobox::new(key, state, options, access)
-        .label(label)
-        .search_label(search_label)
-        .search_placeholder(search_label)
+) -> crate::select::Combobox<S> {
+    crate::select::combobox(key, label, search_label, state, options, access)
 }
 pub fn composer_input(edit: &TextEdit, placeholder: &str) -> El {
     base_editor(edit).hint(placeholder)
@@ -536,27 +524,6 @@ pub fn announce_alert(tx: &mut rune::Tx, message: &str) {
     tx.announce(message, rune::LiveRegion::Assertive);
 }
 
-pub fn suggestion_list<S: 'static>(
-    key: &str,
-    anchor: &str,
-    label: &str,
-    empty: &str,
-    active: usize,
-    items: impl IntoIterator<Item = (String, String)>,
-) -> rune_kit::PopupList<S> {
-    rune_kit::PopupList::new(key, anchor)
-        .label(label)
-        .empty_message(empty)
-        .active(Some(active))
-        .items(
-            items
-                .into_iter()
-                .enumerate()
-                .map(|(index, (name, description))| {
-                    rune_kit::PopupItem::new(index.to_string(), name).description(description)
-                }),
-        )
-}
 pub fn with_overlays(base: El, layers: Vec<El>) -> El {
     rune_kit::root(base, layers)
 }

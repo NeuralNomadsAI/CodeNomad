@@ -41,6 +41,7 @@ pub(crate) mod primitives;
 pub mod provider_usage;
 pub mod question_receipt;
 pub mod search_field;
+pub mod select;
 pub mod selection_controls;
 pub mod settings;
 pub mod shell;

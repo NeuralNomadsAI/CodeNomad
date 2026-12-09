@@ -383,16 +383,16 @@ pub fn viewport_picker<S: 'static>(
     let t = tokens(dark);
     let kit = crate::kit(dark);
     if let Some(overlays) = overlays.filter(|_| open) {
-        // Keep the Kit listbox anchored to the toolbar's icon-only trigger.
-        let _ = rune_kit::Select::new(VIEWPORT_PICKER, labels)
+        // Keep the shared listbox anchored to the toolbar's icon-only trigger.
+        crate::select::Select::new(VIEWPORT_PICKER, labels)
             .label(label)
             .current(Some(selected))
             .open(true)
+            .placement(rune_kit::Placement::BottomEnd)
             .menu_width(t.space(Space::Lg).px() * 16.0)
-            .surface_fill(t.color("surface-overlay"))
             .on_close_tx(dismiss)
             .on_choose(choose)
-            .build(&kit, overlays);
+            .build_overlay(overlays);
     }
     let selected_option = labels
         .iter()

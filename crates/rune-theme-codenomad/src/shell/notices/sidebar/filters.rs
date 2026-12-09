@@ -82,22 +82,21 @@ pub fn filter_select<S: 'static>(
     choose: impl Fn(&mut S, &str, &mut Tx) + Clone + 'static,
     overlays: &mut Vec<El>,
 ) -> El {
-    crate::disclosure::field_select(
-        id,
-        labels,
-        current,
-        aria_label,
-        selector_w,
-        Some(33.0),
-        menu_w,
-        "text-secondary",
-        open,
-        false,
-        toggle,
-        close,
-        choose,
-        overlays,
-    )
+    let t = tokens(layout::dark());
+    crate::select::Select::new(id, labels)
+        .label(aria_label)
+        .current(current)
+        .width(selector_w)
+        .height(33.0)
+        .menu_width(menu_w)
+        .value_role("text-secondary")
+        .trigger_font(t.text(TextRole::Small))
+        .open(open)
+        .step_closed(true)
+        .on_toggle(toggle)
+        .on_close(close)
+        .on_choose(choose)
+        .build(overlays)
 }
 
 /// Computes `(trigger_width, menu_width)` for two side-by-side filter selects (Sort + Worktree).
