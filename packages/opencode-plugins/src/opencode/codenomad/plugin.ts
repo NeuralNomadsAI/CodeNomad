@@ -36,6 +36,18 @@ function createUnifiedPromisePlugin(
       let disposed = false
       const memoryRequest = observeMemoryRequest(presenceDirectory)
       const automationRequest = observeAutomationRequest(presenceDirectory)
+      const teardown = async () => {
+        const guide = disposeBrowserGuide
+        disposeBrowserGuide = undefined
+        memoryRequest.release()
+        automationRequest.release()
+        return Promise.allSettled([
+          Promise.resolve().then(() => guide?.()),
+          Promise.resolve().then(() => memoryHook?.dispose()),
+          Promise.resolve().then(() => tools?.dispose()),
+          Promise.resolve().then(() => pruningCleanup?.()),
+        ])
+      }
       try {
         memoryHook = await registerMemoryPromptHook(ctx)
         const follows = typeof ctx.tool.reload === "function"
@@ -58,13 +70,22 @@ function createUnifiedPromisePlugin(
           if (disposed) return
           if (nextAutomation !== automationEnabled) {
             if (nextAutomation) {
-              disposeBrowserGuide ??= await registerBrowserGuide(ctx)
+              if (!disposeBrowserGuide) {
+                const registeredGuide = await registerBrowserGuide(ctx)
+                if (disposed) {
+                  await registeredGuide()
+                  return
+                }
+                disposeBrowserGuide = registeredGuide
+              }
             } else {
               const guide = disposeBrowserGuide
               disposeBrowserGuide = undefined
               await guide?.()
+              if (disposed) return
             }
           }
+          if (disposed) return
           const changed = nextMemory !== memoryEnabled || nextAutomation !== automationEnabled
           if (!changed && !stale) return
           memoryEnabled = nextMemory
@@ -81,23 +102,14 @@ function createUnifiedPromisePlugin(
           disposed = true
           clearInterval(timer)
           await pending
-          memoryRequest.release()
-          automationRequest.release()
-          await disposeBrowserGuide?.()
-          disposeBrowserGuide = undefined
-          await memoryHook?.dispose()
-          await tools?.dispose()
-          await pruningCleanup?.()
+          const results = await teardown()
+          const failed = results.find((result): result is PromiseRejectedResult => result.status === "rejected")
+          if (failed) throw failed.reason
         }
       } catch (error) {
         disposed = true
         clearInterval(timer)
-        memoryRequest.release()
-        automationRequest.release()
-        await disposeBrowserGuide?.()
-        await memoryHook?.dispose()
-        await tools?.dispose()
-        await pruningCleanup?.()
+        await teardown()
         throw error
       }
     },
@@ -134,7 +146,7 @@ export function desktopPlugin(presenceDirectory: string | readonly string[]) {
           await run(registerPendingSnapshot(ctx))
           await run(registerPluginPackageVersions(ctx))
         } catch (error) {
-          await close()
+          await close().catch(() => {})
           throw error
         }
         return close

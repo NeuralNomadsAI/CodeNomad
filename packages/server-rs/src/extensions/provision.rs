@@ -104,7 +104,8 @@ fn parse_entry(feature: &str, source: &str) -> Result<Option<Storage>, String> {
     )
     .expect("static entry pattern");
     let Some(m) = shape.captures(rest) else { return invalid("entry") };
-    if &m[1] != &m[3] || (&m[1] == "missionsPlugin" && feature != "missions") {
+    let export_name = &m[1];
+    if export_name != &m[3] || (export_name == "missionsPlugin" && feature != "missions") {
         return invalid("entry");
     }
     let url: String = serde_json::from_str(&m[2]).map_err(|_| "Invalid managed CodeNomad plugin entry")?;
@@ -132,7 +133,9 @@ fn parse_entry(feature: &str, source: &str) -> Result<Option<Storage>, String> {
         return invalid("presence");
     }
     let directory = presence[0].parent().expect("checked").to_path_buf();
-    let shared_bundle_dir = (feature == "missions").then(|| directory.parent().map(|p| p.join("codenomad"))).flatten();
+    let shared_bundle_dir = (feature == "missions" && export_name == "missionsPlugin")
+        .then(|| directory.parent().map(|p| p.join("codenomad")))
+        .flatten();
     let parsed = reqwest::Url::parse(&url).map_err(|_| "Invalid managed CodeNomad plugin storage")?;
     let plugin = (parsed.scheme() == "file"
         && parsed.query().is_none()
@@ -249,19 +252,14 @@ fn retire_legacy_shims(paths: &Paths) -> io::Result<()> {
     for legacy in RETIRED_FEATURES {
         let path = plugins_dir.join(format!("codenomad-{legacy}.ts"));
         crate::bench::checked_fixture_path(&path)?;
-        let meta = match fs::symlink_metadata(&path) {
-            Ok(meta) => meta,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
-            Err(_) => continue,
-        };
-        if !meta.file_type().is_file() {
-            continue;
-        }
-        let Ok(Some(content)) = read_regular_shim(&path) else {
+        let Some(bytes) = artifact::read_regular_nofollow(&path, 256 * 1024) else {
             continue;
         };
-        let managed = matches!(parse_entry(legacy, &content), Ok(Some(_)))
-            || (legacy == "automation" && legacy_automation(&content));
+        let Ok(content) = std::str::from_utf8(&bytes) else {
+            continue;
+        };
+        let managed = matches!(parse_entry(legacy, content), Ok(Some(_)))
+            || (legacy == "automation" && legacy_automation(content));
         if managed
             && let Err(e) = fs::remove_file(&path)
             && e.kind() != io::ErrorKind::NotFound

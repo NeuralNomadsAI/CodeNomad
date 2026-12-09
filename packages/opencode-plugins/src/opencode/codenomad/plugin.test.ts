@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
 import test from "node:test"
-import { Effect, Exit, Scope } from "effect"
+import { Effect, Exit, Queue, Scope, Stream } from "effect"
 import { desktopPlugin, missionsPlugin } from "./plugin"
 import { observeAutomationRequest, observeMemoryRequest } from "../desktop-plugin-presence"
 import { PRUNING_PLUGIN_ID } from "../session-pruning/claim-fence"
@@ -16,11 +16,19 @@ async function until(predicate: () => boolean, label: string) {
   }
 }
 
-function createFakeEffectContext(directory: string) {
+interface FakeContextOptions {
+  onContextHook?: () => Promise<void> | void
+  onToolTransform?: () => Promise<void> | void
+  onPromptHookDispose?: () => void
+}
+
+function createFakeEffectContext(directory: string, options: FakeContextOptions = {}) {
   const rpcs = new Map<string, unknown>()
   const toolTransforms = new Set<(editor: { add(def: { name: string }): void }) => void>()
   const tools = new Set<string>()
   const hooks = new Map<string, Set<unknown>>()
+  const instructionPuts: Array<{ sessionID: string; key: string; value: string }> = []
+  const eventListeners = new Set<(event: unknown) => void>()
   const designTransforms: string[] = []
   let reloads = 0
 
@@ -49,6 +57,9 @@ function createFakeEffectContext(directory: string) {
   })
   const tool = {
     transform: (cb: (editor: { add(def: { name: string }): void }) => void) => Effect.gen(function* () {
+      if (options.onToolTransform) {
+        yield* Effect.tryPromise({ try: () => Promise.resolve(options.onToolTransform!()), catch: cause => cause })
+      }
       toolTransforms.add(cb)
       rebuildTools()
       const dispose = Effect.sync(() => {
@@ -65,26 +76,37 @@ function createFakeEffectContext(directory: string) {
   }
   const session = new Proxy({
     hook: (kind: string, cb: unknown) => Effect.gen(function* () {
+      if (kind === "context" && options.onContextHook) {
+        yield* Effect.tryPromise({ try: () => Promise.resolve(options.onContextHook!()), catch: cause => cause })
+      }
       const set = hooks.get(kind) ?? new Set()
       set.add(cb)
       hooks.set(kind, set)
-      const dispose = Effect.sync(() => { hooks.get(kind)?.delete(cb) })
+      const dispose = Effect.sync(() => {
+        hooks.get(kind)?.delete(cb)
+        if (kind === "prompt") options.onPromptHookDispose?.()
+      })
       yield* Effect.addFinalizer(() => dispose)
       return { dispose }
     }),
     instructions: {
       entry: {
-        put: () => Effect.void,
+        put: (entry: { sessionID: string; key: string; value: string }) => Effect.sync(() => {
+          instructionPuts.push(entry)
+        }),
         remove: () => Effect.void,
       },
     },
   }, { get: (target, property) => Reflect.get(target, property) ?? unused })
   const event = new Proxy({
-    subscribe: () => ({
-      [Symbol.asyncIterator]: () => ({
-        next: () => new Promise(() => {}),
+    subscribe: () => Stream.callback<unknown>(queue => Effect.acquireRelease(
+      Effect.sync(() => {
+        const listener = (item: unknown) => { Queue.offerUnsafe(queue, item) }
+        eventListeners.add(listener)
+        return listener
       }),
-    }),
+      listener => Effect.sync(() => { eventListeners.delete(listener) }),
+    )),
   }, { get: (target, property) => Reflect.get(target, property) ?? unused })
   const ctx = new Proxy({
     location: { directory, project: { id: "prj_unified" }, workspaceID: undefined },
@@ -98,7 +120,19 @@ function createFakeEffectContext(directory: string) {
     event,
   }, { get: (target, property) => Reflect.get(target, property) ?? unused })
 
-  return { ctx, rpcs, tools, hooks, designTransforms, reloads: () => reloads }
+  return {
+    ctx,
+    rpcs,
+    tools,
+    hooks,
+    instructionPuts,
+    eventListeners,
+    emitEvent: (item: unknown) => {
+      for (const listener of eventListeners) listener(item)
+    },
+    designTransforms,
+    reloads: () => reloads,
+  }
 }
 
 test("unified bundle exports desktopPlugin (codenomad) and missionsPlugin (codenomad.missions)", () => {
@@ -128,7 +162,7 @@ test("unified lease >256 bytes carrying opencode agents also activates memory an
   assert.equal(await auto.read(), true)
 })
 
-test("unified desktopPlugin gates memory and automation dynamically under one presence loop", async t => {
+test("unified desktopPlugin gates memory and automation dynamically under one presence loop", { timeout: 15_000 }, async t => {
   const root = await mkdtemp(path.join(os.tmpdir(), "codenomad-unified-plugin-"))
   t.after(() => rm(root, { recursive: true, force: true }))
   const presence = path.join(root, "presence")
@@ -168,10 +202,29 @@ test("unified desktopPlugin gates memory and automation dynamically under one pr
   assert(spy.tools.has("screenshot"))
   assert(spy.reloads() >= 1)
 
+  // Real Effect Stream subscription delivers `session.created` to `registerBrowserGuide`.
+  await until(() => spy.eventListeners.size === 1, "browser guide subscribes to session.created stream")
+  spy.emitEvent({
+    id: "evt_browser_guide",
+    created: Date.now(),
+    type: "session.created",
+    durable: { aggregateID: "ses_browser_guide", seq: 1, version: 1 },
+    data: {
+      sessionID: "ses_browser_guide",
+      projectID: "prj_unified",
+      location: { directory: root },
+      slug: "browser-guide",
+      version: "2.4.6",
+    },
+  })
+  await until(() => spy.instructionPuts.some(entry => entry.sessionID === "ses_browser_guide" && entry.key === "codenomad.browser"),
+    "session.created publishes browser guide instructions")
+
   // Disable automation while keeping memory enabled.
   await writeFile(lease, JSON.stringify({ version: 1, memory: true }))
   await until(() => !spy.tools.has("inspect") && (spy.hooks.get("context")?.size ?? 0) === 0,
     "automation tools and browser context hook dispose when automation flag drops")
+  await until(() => spy.eventListeners.size === 0, "browser guide closes event stream on disposal")
   assert(spy.tools.has("memory"))
   assert(spy.tools.has("session_search"))
 
@@ -181,4 +234,79 @@ test("unified desktopPlugin gates memory and automation dynamically under one pr
     "presence disposal tears down all unified registrations")
   assert.equal(spy.hooks.get("prompt")?.size ?? 0, 0)
   assert.equal(spy.hooks.get("context")?.size ?? 0, 0)
+})
+
+test("teardown during in-flight browser guide registration disposes the guide and skips tool reload", async t => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "codenomad-unified-teardown-"))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const presence = path.join(root, "presence")
+  await mkdir(presence, { recursive: true })
+  const lease = path.join(presence, `${randomUUID()}.lease`)
+  await writeFile(lease, "")
+
+  let contextHookEntered!: () => void
+  const entered = new Promise<void>(resolve => { contextHookEntered = resolve })
+  let releaseContextHook!: () => void
+  const gate = new Promise<void>(resolve => { releaseContextHook = resolve })
+  t.after(() => releaseContextHook())
+
+  const spy = createFakeEffectContext(root, {
+    onContextHook: async () => {
+      contextHookEntered()
+      await gate
+    },
+  })
+  const scope = await Effect.runPromise(Scope.make())
+  t.after(() => Effect.runPromise(Scope.close(scope, Exit.void)))
+
+  await Effect.runPromise(
+    desktopPlugin(presence).effect(spy.ctx as never).pipe(Effect.provideService(Scope.Scope, scope)),
+  )
+
+  await writeFile(lease, JSON.stringify({ version: 1, automation: true }))
+  await entered
+
+  const reloadsBefore = spy.reloads()
+  const closing = Effect.runPromise(Scope.close(scope, Exit.void))
+  // Let teardown set `disposed = true` and start awaiting `pending` before unblocking guide registration.
+  await new Promise(resolve => setTimeout(resolve, 25))
+  releaseContextHook()
+  await closing
+
+  assert.equal(spy.reloads(), reloadsBefore, "ctx.tool.reload must never fire during teardown")
+  assert.equal(spy.hooks.get("context")?.size ?? 0, 0, "mid-flight browser guide must be disposed immediately")
+  assert.equal(spy.eventListeners.size, 0, "mid-flight browser guide event stream must be closed")
+})
+
+test("partial setup failure runs all disposers without masking the original setup error", async t => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "codenomad-unified-partial-"))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const presence = path.join(root, "presence")
+  await mkdir(presence, { recursive: true })
+  const lease = path.join(presence, `${randomUUID()}.lease`)
+  await writeFile(lease, "")
+
+  let transformCalls = 0
+  let promptDisposed = false
+  const spy = createFakeEffectContext(root, {
+    onToolTransform: () => {
+      if (++transformCalls === 2) throw new Error("boom transform")
+    },
+    onPromptHookDispose: () => {
+      promptDisposed = true
+      throw new Error("secondary dispose failure")
+    },
+  })
+  const scope = await Effect.runPromise(Scope.make())
+  t.after(() => Effect.runPromise(Scope.close(scope, Exit.void)))
+
+  await assert.rejects(
+    Effect.runPromise(
+      desktopPlugin(presence).effect(spy.ctx as never).pipe(Effect.provideService(Scope.Scope, scope)),
+    ),
+    /boom transform/,
+  )
+  assert.equal(promptDisposed, true, "memory prompt hook disposer ran")
+  assert.equal(spy.rpcs.size, 0, "pruning cleanup ran even though memory prompt hook disposal threw")
+  assert.equal(spy.tools.size, 0, "pruning tool transform disposed cleanly")
 })

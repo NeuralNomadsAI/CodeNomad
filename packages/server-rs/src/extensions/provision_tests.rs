@@ -197,6 +197,19 @@ fn codenomad_and_missions_share_one_bundle_and_missions_retains_outside_storage(
         )
         .is_err()
     );
+    // Legacy `desktopPlugin` import for `missions` must never accept the shared `codenomad` bundle dir.
+    assert!(
+        parse_entry(
+            "missions",
+            &format!(
+                "{}import {{ desktopPlugin }} from {}\nexport default desktopPlugin({})\n",
+                marker("missions"),
+                json!(shared_url.as_str()),
+                json!(missions_folder.join("presence"))
+            )
+        )
+        .is_err()
+    );
     dispose(&[desktop, missions, kept]);
     fs::remove_dir_all(dir).unwrap();
 }

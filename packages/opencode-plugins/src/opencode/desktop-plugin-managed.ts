@@ -30,7 +30,9 @@ export function parseManagedDesktopPluginEntry(feature: string, source: string, 
       && !directory.includes("\0") && paths.basename(directory) === "presence"
       && paths.basename(paths.dirname(directory)) === feature)) throw new Error("Invalid managed CodeNomad plugin presence")
   const nativeDirectory = paths.dirname(presenceDirectories[0] as string)
-  const sharedDirectory = feature === "missions" ? paths.join(paths.dirname(nativeDirectory), "codenomad") : undefined
+  const sharedDirectory = feature === "missions" && exportName === "missionsPlugin"
+    ? paths.join(paths.dirname(nativeDirectory), "codenomad")
+    : undefined
   const plugin = fileURLToPath(url, { windows: paths === path.win32 })
   const pluginDir = paths.dirname(plugin)
   if (url.protocol !== "file:" || url.search || url.hash || (paths === path.posix && url.hostname)
@@ -72,15 +74,31 @@ function desktopPluginIds(bundle: Uint8Array): readonly string[] {
   } catch { return [] }
 }
 
-export function managedDesktopPluginForSource(installations: readonly ManagedDesktopPlugin[], source: string, paths: path.PlatformPath) {
+export function managedDesktopPluginsForSource(
+  installations: readonly ManagedDesktopPlugin[],
+  source: string,
+  paths: path.PlatformPath,
+): ManagedDesktopPlugin[] {
   try {
     const local = /^file:/i.test(source) ? fileURLToPath(source, { windows: paths === path.win32 }) : source
-    if (!paths.isAbsolute(local) || /[\x00-\x1f\x7f]/.test(local)) return undefined
+    if (!paths.isAbsolute(local) || /[\x00-\x1f\x7f]/.test(local)) return []
     const normalize = (value: string) => paths === path.win32 ? paths.normalize(value).toLowerCase() : paths.normalize(value)
     const identity = normalize(local)
-    return installations.find(entry => normalize(entry.entry) === identity)
-      ?? installations.find(entry => normalize(entry.plugin) === identity)
-  } catch { return undefined }
+    const byEntry = installations.filter(entry => normalize(entry.entry) === identity)
+    if (byEntry.length > 0) return byEntry
+    return installations.filter(entry => normalize(entry.plugin) === identity)
+  } catch { return [] }
+}
+
+export function managedDesktopPluginForSource(installations: readonly ManagedDesktopPlugin[], source: string, paths: path.PlatformPath) {
+  const matches = managedDesktopPluginsForSource(installations, source, paths)
+  if (matches.length === 0) return undefined
+  if (matches.length === 1) return matches[0]
+  return {
+    entry: matches[0].entry,
+    plugin: matches[0].plugin,
+    ids: [...new Set(matches.flatMap(entry => entry.ids))],
+  }
 }
 
 function shimPluginIds(feature: string, exportName: "desktopPlugin" | "missionsPlugin", bundleIds: readonly string[]): readonly string[] {

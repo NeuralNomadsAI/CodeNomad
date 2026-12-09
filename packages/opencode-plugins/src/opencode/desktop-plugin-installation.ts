@@ -87,7 +87,8 @@ export async function installDesktopPluginPresence(
     ? pathToFileURL(`${nativeDirectory}/${hash}.mjs`, { windows: false }).href
     : pathToFileURL(plugin).href
   const presenceDirectories = [...new Set([nativeLeases, ...(storage?.presenceDirectories ?? [])])]
-  const source = `${marker}import { desktopPlugin } from ${JSON.stringify(pluginUrl)}\nexport default desktopPlugin(${JSON.stringify(presenceDirectories.length === 1 ? nativeLeases : presenceDirectories)})\n`
+  const exportName = feature === "missions" ? "missionsPlugin" : "desktopPlugin"
+  const source = `${marker}import { ${exportName} } from ${JSON.stringify(pluginUrl)}\nexport default ${exportName}(${JSON.stringify(presenceDirectories.length === 1 ? nativeLeases : presenceDirectories)})\n`
   await fs.mkdir(leases, { recursive: true })
   assertCurrent()
   await fs.mkdir(path.dirname(entry), { recursive: true })

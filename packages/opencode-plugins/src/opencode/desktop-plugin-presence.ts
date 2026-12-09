@@ -91,37 +91,33 @@ export async function hasPresence(directory: string, now = Date.now()): Promise<
   return (await activeLeases(directory, now)).length > 0
 }
 
-// Feature requests carried in lease content (agent memory) have their own
-// shared observations, so the presence snapshot above, and its readiness
-// acknowledgement, stay shared with older bundle copies. Each request keeps its
-// own versioned key and snapshot shape for the same reason.
-type RequestSnapshot = { users: number; checkedAt: number; requested: boolean; pending?: Promise<boolean> }
-type RequestKind = { key: symbol; matches: (content: string) => boolean }
-const requestScope = globalThis as typeof globalThis & { [key: symbol]: Map<string, RequestSnapshot> | undefined }
-const MEMORY: RequestKind = { key: Symbol.for("codenomad.desktop-plugin-presence.memory.v1"), matches: leaseRequestsMemory }
-const AUTOMATION: RequestKind = {
-  key: Symbol.for("codenomad.desktop-plugin-presence.automation.v1"),
-  matches: content => leaseRequests(content, "automation"),
-}
+// Feature requests and extension agents carried in lease content share one bounded
+// per-directory scan per interval, while the presence snapshot above stays separate
+// for cross-bundle readiness acknowledgement compatibility.
+type LeaseState = { memory: boolean; automation: boolean; agents: AgentFiles }
+type LeaseStateSnapshot = { users: number; checkedAt: number; state: LeaseState; pending?: Promise<LeaseState> }
+const LEASE_STATE = Symbol.for("codenomad.desktop-plugin-presence.lease-state.v1")
+const leaseStateScope = globalThis as typeof globalThis & { [LEASE_STATE]?: Map<string, LeaseStateSnapshot> }
+const EMPTY_LEASE_STATE: LeaseState = { memory: false, automation: false, agents: {} }
 
-function acquireRequestSnapshot(kind: RequestKind, directory: string) {
-  const snapshots = requestScope[kind.key] ??= new Map<string, RequestSnapshot>()
+function acquireLeaseState(directory: string) {
+  const snapshots = leaseStateScope[LEASE_STATE] ??= new Map<string, LeaseStateSnapshot>()
   let snapshot = snapshots.get(directory)
   if (!snapshot) {
-    snapshot = { users: 0, checkedAt: Number.NEGATIVE_INFINITY, requested: false }
+    snapshot = { users: 0, checkedAt: Number.NEGATIVE_INFINITY, state: EMPTY_LEASE_STATE }
     snapshots.set(directory, snapshot)
   }
   const entry = snapshot
   entry.users++
   return {
-    read(): Promise<boolean> {
+    read(): Promise<LeaseState> {
       if (entry.pending) return entry.pending
       const checkedAt = performance.now()
-      if (checkedAt - entry.checkedAt < PRESENCE_INTERVAL_MS) return Promise.resolve(entry.requested)
-      entry.pending = leasesRequest(directory, kind.matches).then(requested => {
+      if (checkedAt - entry.checkedAt < PRESENCE_INTERVAL_MS) return Promise.resolve(entry.state)
+      entry.pending = readLeaseState(directory).then(state => {
         entry.checkedAt = checkedAt
-        entry.requested = requested
-        return requested
+        entry.state = state
+        return state
       }).finally(() => { entry.pending = undefined })
       return entry.pending
     },
@@ -131,39 +127,61 @@ function acquireRequestSnapshot(kind: RequestKind, directory: string) {
   }
 }
 
-async function leasesRequest(directory: string, matches: RequestKind["matches"], now = Date.now()): Promise<boolean> {
-  const names = await fs.readdir(directory).catch(() => [])
-  const requests = await Promise.all(names.filter(name => LEASE.test(name)).map(async name => {
-    const file = path.join(directory, name)
-    const entry = await fs.stat(file).catch(() => undefined)
-    return Boolean(entry?.isFile() && now - entry.mtimeMs < PRESENCE_EXPIRY_MS
-      && entry.size > 0 && entry.size <= AGENTS_LEASE_MAX_BYTES && await leaseFileRequests(file, matches))
-  }))
-  return requests.some(Boolean)
-}
-
-// Bounded read: an unreadable, oversized or unknown lease requests nothing.
-async function leaseFileRequests(file: string, matches: RequestKind["matches"]): Promise<boolean> {
+// Bounded read: an unreadable, non-regular or oversized lease carries nothing.
+async function readBoundedLeaseFile(file: string): Promise<string | undefined> {
   const handle = await fs.open(file, "r").catch(() => undefined)
-  if (!handle) return false
+  if (!handle) return undefined
   try {
-    const size = (await handle.stat()).size
-    if (size <= 0 || size > AGENTS_LEASE_MAX_BYTES) return false
-    const buffer = Buffer.alloc(Math.min(size + 1, AGENTS_LEASE_MAX_BYTES + 1))
-    const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0)
-    return bytesRead <= AGENTS_LEASE_MAX_BYTES && matches(buffer.toString("utf8", 0, bytesRead))
+    const stat = await handle.stat()
+    if (!stat.isFile() || stat.size <= 0 || stat.size > AGENTS_LEASE_MAX_BYTES) return undefined
+    const chunks: Buffer[] = []
+    let total = 0
+    while (total <= AGENTS_LEASE_MAX_BYTES) {
+      const size = Math.min(AGENTS_LEASE_MAX_BYTES + 1 - total, Math.max(stat.size + 1 - total, 4096), 64 * 1024)
+      const chunk = Buffer.allocUnsafe(size)
+      const { bytesRead } = await handle.read(chunk, 0, chunk.length, total)
+      if (bytesRead === 0) break
+      total += bytesRead
+      if (total > AGENTS_LEASE_MAX_BYTES) return undefined
+      chunks.push(chunk.subarray(0, bytesRead))
+    }
+    if (total === 0) return undefined
+    return (chunks.length === 1 ? chunks[0] : Buffer.concat(chunks, total)).toString("utf8")
   } catch {
-    return false
+    return undefined
   } finally {
     await handle.close().catch(() => {})
   }
 }
 
-function observeRequest(kind: RequestKind, directory: string | readonly string[]) {
-  const readers = [...new Set(typeof directory === "string" ? [directory] : directory)].map(entry => acquireRequestSnapshot(kind, entry))
+// Live leases in name order; the first file of a path wins for extension agents.
+async function readLeaseState(directory: string, now = Date.now()): Promise<LeaseState> {
+  const names = (await fs.readdir(directory).catch(() => [])).filter(name => LEASE.test(name)).sort()
+  const contents = await Promise.all(names.map(async name => {
+    const file = path.join(directory, name)
+    const entry = await fs.stat(file).catch(() => undefined)
+    if (!entry?.isFile() || now - entry.mtimeMs >= PRESENCE_EXPIRY_MS || entry.size <= 0 || entry.size > AGENTS_LEASE_MAX_BYTES) {
+      return undefined
+    }
+    return readBoundedLeaseFile(file)
+  }))
+  let memory = false
+  let automation = false
+  const agents: Record<string, string> = {}
+  for (const content of contents) {
+    if (content === undefined) continue
+    if (!memory && leaseRequestsMemory(content)) memory = true
+    if (!automation && leaseRequests(content, "automation")) automation = true
+    for (const [file, text] of Object.entries(leaseAgentFiles(content))) agents[file] ??= text
+  }
+  return { memory, automation, agents }
+}
+
+function observeFlag(flag: "memory" | "automation", directory: string | readonly string[]) {
+  const readers = [...new Set(typeof directory === "string" ? [directory] : directory)].map(acquireLeaseState)
   let released = false
   return {
-    read: async () => (await Promise.all(readers.map(reader => reader.read()))).some(Boolean),
+    read: async () => (await Promise.all(readers.map(reader => reader.read()))).some(state => state[flag]),
     release() {
       if (released) return
       released = true
@@ -176,71 +194,23 @@ function observeRequest(kind: RequestKind, directory: string | readonly string[]
  * Whether any live lease of these memory presence directories requests agent memory, from the
  * shared per-process observation. `read` reuses a scan younger than one interval.
  */
-export const observeMemoryRequest = (directory: string | readonly string[]) => observeRequest(MEMORY, directory)
+export const observeMemoryRequest = (directory: string | readonly string[]) => observeFlag("memory", directory)
 
 /**
  * Whether any live lease of these presence directories requests desktop automation, from the
  * shared per-process observation. `read` reuses a scan younger than one interval.
  */
-export const observeAutomationRequest = (directory: string | readonly string[]) => observeRequest(AUTOMATION, directory)
-
-// The extension agents the live leases carry, with their own shared observation like requests.
-type AgentsSnapshot = { users: number; checkedAt: number; files: AgentFiles; pending?: Promise<AgentFiles> }
-const AGENTS = Symbol.for("codenomad.desktop-plugin-presence.agents.v1")
-const agentsScope = globalThis as typeof globalThis & { [AGENTS]?: Map<string, AgentsSnapshot> }
-
-function acquireAgentsSnapshot(directory: string) {
-  const snapshots = agentsScope[AGENTS] ??= new Map<string, AgentsSnapshot>()
-  let snapshot = snapshots.get(directory)
-  if (!snapshot) {
-    snapshot = { users: 0, checkedAt: Number.NEGATIVE_INFINITY, files: {} }
-    snapshots.set(directory, snapshot)
-  }
-  const entry = snapshot
-  entry.users++
-  return {
-    read(): Promise<AgentFiles> {
-      if (entry.pending) return entry.pending
-      const checkedAt = performance.now()
-      if (checkedAt - entry.checkedAt < PRESENCE_INTERVAL_MS) return Promise.resolve(entry.files)
-      entry.pending = leasesAgentFiles(directory).then(files => {
-        entry.checkedAt = checkedAt
-        entry.files = files
-        return files
-      }).finally(() => { entry.pending = undefined })
-      return entry.pending
-    },
-    release() {
-      if (--entry.users === 0 && snapshots.get(directory) === entry) snapshots.delete(directory)
-    },
-  }
-}
-
-// Live leases in name order; the first file of a path wins. An unreadable, oversized or
-// unknown lease carries nothing.
-async function leasesAgentFiles(directory: string, now = Date.now()): Promise<AgentFiles> {
-  const names = (await fs.readdir(directory).catch(() => [])).filter(name => LEASE.test(name)).sort()
-  const leases = await Promise.all(names.map(async name => {
-    const file = path.join(directory, name)
-    const entry = await fs.stat(file).catch(() => undefined)
-    if (!entry?.isFile() || now - entry.mtimeMs >= PRESENCE_EXPIRY_MS || !entry.size || entry.size > AGENTS_LEASE_MAX_BYTES) return {}
-    const content = await fs.readFile(file, "utf8").catch(() => "")
-    return Buffer.byteLength(content) <= AGENTS_LEASE_MAX_BYTES ? leaseAgentFiles(content) : {}
-  }))
-  const files: Record<string, string> = {}
-  for (const lease of leases) for (const [file, text] of Object.entries(lease)) files[file] ??= text
-  return files
-}
+export const observeAutomationRequest = (directory: string | readonly string[]) => observeFlag("automation", directory)
 
 /** The agent and skill files every live lease of these directories carries, merged in order. */
 export function observeAgentsRequest(directory: string | readonly string[]) {
-  const readers = [...new Set(typeof directory === "string" ? [directory] : directory)].map(acquireAgentsSnapshot)
+  const readers = [...new Set(typeof directory === "string" ? [directory] : directory)].map(acquireLeaseState)
   let released = false
   return {
     read: async (): Promise<AgentFiles> => {
       const files: Record<string, string> = {}
       for (const observed of await Promise.all(readers.map(reader => reader.read()))) {
-        for (const [file, text] of Object.entries(observed)) files[file] ??= text
+        for (const [file, text] of Object.entries(observed.agents)) files[file] ??= text
       }
       return files
     },

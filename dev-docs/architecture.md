@@ -15,7 +15,7 @@ Rune runs on desktop, in the browser as WebAssembly, and on Android and iOS. It 
 | Right-panel scripts and theme style enforcement | `crates/codenomad-panel-script/`, `crates/rune-style-policy/` |
 | Bundled OpenCode plugins and page automation scripts | `packages/opencode-plugins/` |
 
-`packages/server-rs/src/extensions/{lifecycle,provision}.rs` provisions session-pruning, Missions and memory on daemon connection in `serve` mode, and adds automation when a native desktop parent is available. The daemon loads the bundles through its native plugin discovery. See [pruning](SESSION_PRUNING_RPC.md), [Missions](MISSIONS.md), [memory](AGENT_MEMORY.md) and [automation](BROWSER_AUTOMATION.md).
+`packages/server-rs/src/extensions/{lifecycle,provision}.rs` provisions the unified `codenomad` plugin (covering session pruning, agent memory, extension agents and desktop/browser automation via its lease) and `missions` on daemon connection in `serve` mode, using one shared content-addressed bundle. The daemon loads the shims through its native plugin discovery. See [pruning](SESSION_PRUNING_RPC.md), [Missions](MISSIONS.md), [memory](AGENT_MEMORY.md) and [automation](BROWSER_AUTOMATION.md).
 
 ## Shared Service And Locations
 
