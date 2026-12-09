@@ -361,7 +361,11 @@ impl Preferences {
 
     pub(in crate::settings) fn apply_remote_servers_snapshot(&mut self, value: serde_json::Value) {
         self.state.snapshot = Some(value);
+        self.revision += 1;
         self.invalidate_from_sse(Owner::State);
+        for wake in [&self.main_wake, &self.window_wake].into_iter().flatten() {
+            wake();
+        }
     }
 
     pub(in crate::settings) fn invalidate_remote_servers(&mut self) {

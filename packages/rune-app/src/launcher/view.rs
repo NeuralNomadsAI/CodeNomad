@@ -349,6 +349,20 @@ fn source_display(l: &launcher::Launcher) -> (&'static theme::SourceIcon, &str) 
     }
 }
 
+fn saved_servers_supported(s: &State, l: &launcher::Launcher) -> bool {
+    l.saved_server.is_none()
+        && !l.authentication_required
+        && settings::multi_backend(s)
+        && l.connection.as_ref().is_some_and(|backend| {
+            backend.client.server_identity().is_none()
+                || backend.client.supports("saved-profile-open")
+        })
+        && l.version_meta.as_ref().map_or_else(
+            || !launcher::remote_client(l),
+            launcher::VersionMeta::allows_servers,
+        )
+}
+
 pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let Some(l) = s.screen.launcher() else {
         return rune::el();
@@ -494,8 +508,13 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let top_actions = (temp_action.is_some() || clone_action.is_some())
         .then(|| theme::top_actions(temp_action, clone_action));
 
-    // Left card: Browse (This computer + SideCars + + New SideCar + bottom server-add field
-    // matching Solid BrowseMenu).
+    // Left card: Browse (This computer + saved servers + SideCars + + New SideCar + bottom
+    // server-add field matching Solid BrowseMenu).
+    let saved_servers = if saved_servers_supported(s, l) {
+        settings::remote_servers_snapshot(s)
+    } else {
+        Vec::new()
+    };
     let sidecars_supported = l.saved_server.is_none()
         && !l.authentication_required
         && l.connection
@@ -517,7 +536,8 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         })
         .unwrap_or_default();
     let (source_icon, source_label) = source_display(l);
-    let browse_count = recent::format_item_count(1 + sidecars.len() + remote_sidecars.len());
+    let browse_count =
+        recent::format_item_count(1 + saved_servers.len() + sidecars.len() + remote_sidecars.len());
     let browse_help = (crate::platform::folder_picker_available() || launcher::remote_host(l))
         .then(|| settings::with_shortcut_label(s, source_label, "browse-folder"));
     let folder_rows = launcher::folders::rows(l, &scope, l.pending || waiting);
@@ -562,6 +582,40 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         browse_body = browse_body.child(theme::section_padding(
             col().full_width().separate(Space::Sm).children(folder_rows),
         ));
+    }
+    for profile in &saved_servers {
+        let name = codenomad_client::settings::servers::display_name(profile, &saved_servers);
+        let a11y_label = rune_theme_codenomad::catalogue::format(
+            locale(),
+            "folderSelection.remoteProject.openProject",
+            &[("name", name.as_str())],
+        );
+        let row_key = format!("launcher-saved-server-{}", profile.id);
+        let target = profile.clone();
+        browse_body = browse_body.child(
+            theme::browse_row(
+                &row_key,
+                &theme::SERVER,
+                &name,
+                None,
+                Some(profile.base_url.clone()),
+                l.pending || waiting,
+                screen::action_tx(&scope, move |s, tx| {
+                    let Some((allow_secrets, allowed)) = s.screen.launcher().map(|l| {
+                        (
+                            launcher::server_add::secret_entry_allowed(l),
+                            saved_servers_supported(s, l),
+                        )
+                    }) else {
+                        return;
+                    };
+                    if allowed {
+                        launcher::saved_server::select(s, target.clone(), allow_secrets, tx);
+                    }
+                }),
+            )
+            .label(a11y_label),
+        );
     }
     let sidecar_rows = sidecars.into_iter().map(|sidecar| (sidecar, None)).chain(
         remote_sidecars
@@ -616,10 +670,13 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
             }),
         ));
     }
-    let allows_server_add = l
-        .version_meta
-        .as_ref()
-        .is_none_or(launcher::VersionMeta::allows_server_add);
+    let allows_server_add = l.saved_server.is_none()
+        && !l.authentication_required
+        && settings::multi_backend(s)
+        && l.version_meta.as_ref().map_or_else(
+            || !launcher::remote_client(l),
+            launcher::VersionMeta::allows_server_add,
+        );
     let stacked_metrics = theme::measure_stacked(
         cx,
         stacked,

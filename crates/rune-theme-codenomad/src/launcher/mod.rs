@@ -2,6 +2,7 @@
 pub mod dialogs;
 mod icons;
 mod stacked;
+pub use crate::settings::icons::SERVER;
 pub use crate::shell::icons::GLOBE;
 pub use icons::{
     BRAND_LOGO, BRAND_LOGO_BACKING, DISCORD, FOLDER, GIT_BRANCH, GITHUB, HEART, LAPTOP,

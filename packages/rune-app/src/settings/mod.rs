@@ -271,6 +271,13 @@ pub(crate) fn apply_recent_folders_snapshot(s: &mut crate::State, value: &serde_
         .apply_recent_folders_snapshot(value);
 }
 
+pub(crate) fn apply_remote_servers_snapshot(s: &mut crate::State, value: serde_json::Value) {
+    s.settings
+        .shared
+        .borrow_mut()
+        .apply_remote_servers_snapshot(value);
+}
+
 pub(crate) fn invalidate_state_snapshot(s: &mut crate::State) {
     s.settings
         .shared
@@ -443,6 +450,16 @@ pub(crate) fn reread_stale_sidecars(s: &State) {
     if !prefs.authentication_required() && prefs.sidecars.stale_for(host) {
         prefs.sidecars.request_fresh_load(Some(host), Some(&s.wake));
     }
+}
+
+pub(crate) fn multi_backend(s: &State) -> bool {
+    s.settings.shared.borrow().multi_backend()
+}
+
+pub(crate) fn remote_servers_snapshot(
+    s: &State,
+) -> Vec<codenomad_client::settings::servers::RemoteServerProfile> {
+    s.settings.shared.borrow().remote_servers()
 }
 
 pub(crate) fn sidecars_snapshot(s: &State) -> Vec<codenomad_client::sidecars::SideCar> {

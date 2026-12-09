@@ -16,6 +16,10 @@ pub(crate) struct Selection {
 
 #[cfg(test)]
 impl Selection {
+    pub(crate) fn allows_secrets(&self) -> bool {
+        self.allow_secrets
+    }
+
     pub(crate) fn fixture_connected(
         profile: RemoteServerProfile,
         backend: Backend,
@@ -27,6 +31,7 @@ impl Selection {
                 backend,
                 server: server.clone(),
                 projects: Vec::new(),
+                version_meta: None,
             }),
             allow_secrets: false,
             expected_server: Some(server),
@@ -42,6 +47,7 @@ pub(super) struct Connection {
     backend: Backend,
     server: String,
     projects: Vec<Project>,
+    version_meta: Option<super::VersionMeta>,
 }
 
 impl Connection {
@@ -50,6 +56,7 @@ impl Connection {
             backend: l.connection.clone()?,
             server: l.server_id.clone()?,
             projects: l.projects.clone(),
+            version_meta: l.version_meta.clone(),
         })
     }
 }
@@ -133,6 +140,7 @@ pub(crate) fn activate(l: &mut Launcher, selected: Option<Selection>) -> bool {
     }
     l.connection = connection.as_ref().map(|c| c.backend.clone());
     l.server_id = connection.as_ref().map(|c| c.server.clone());
+    l.version_meta = connection.as_ref().and_then(|c| c.version_meta.clone());
     l.projects = connection.map_or_else(Vec::new, |c| c.projects);
     l.address = TextEdit::new(
         display
@@ -142,7 +150,6 @@ pub(crate) fn activate(l: &mut Launcher, selected: Option<Selection>) -> bool {
     l.password = TextEdit::default();
     l.password_required = false;
     l.authentication_required = false;
-    l.version_meta = None;
     l.catalogue_watch = None;
     l.workspace_stream_generation = 0;
     l.detached_reconcile = None;

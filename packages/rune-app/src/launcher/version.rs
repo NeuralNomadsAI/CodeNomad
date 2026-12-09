@@ -42,6 +42,7 @@ pub(crate) struct VersionMeta {
     pub update: Option<UpdateOffer>,
     pub update_feed: Option<String>,
     pub update_pending: bool,
+    pub servers_usable: Option<bool>,
     pub servers_manageable: Option<bool>,
     pub secret_entry_allowed: Option<bool>,
     /// The server saw this client on its own machine (`localRequest`).
@@ -49,12 +50,16 @@ pub(crate) struct VersionMeta {
 }
 
 impl VersionMeta {
+    pub(crate) fn allows_servers(&self) -> bool {
+        self.servers_usable.unwrap_or(true)
+    }
+
     pub(crate) fn allows_server_add(&self) -> bool {
         self.servers_manageable.unwrap_or(true)
     }
 
     pub(crate) fn allows_secret_entry(&self) -> bool {
-        self.secret_entry_allowed.unwrap_or(false)
+        self.allows_servers() && self.secret_entry_allowed.unwrap_or(false)
     }
 
     pub(super) fn from_json(value: &serde_json::Value) -> Option<Self> {
@@ -118,6 +123,7 @@ impl VersionMeta {
             update,
             update_feed,
             update_pending,
+            servers_usable,
             servers_manageable,
             secret_entry_allowed,
             local_request: local,
@@ -193,5 +199,41 @@ mod tests {
         }))
         .expect("meta parses without non-Rune offer");
         assert_eq!(tauri_stable.update, None);
+    }
+
+    #[test]
+    fn from_json_tracks_servers_usable_and_secret_entry_policy() {
+        let read_only = VersionMeta::from_json(&json!({
+            "serverVersion": "1.2.0",
+            "localRequest": false,
+            "serversUsable": true,
+            "serversManageable": false,
+            "secretEntryAllowed": false
+        }))
+        .unwrap();
+        assert!(read_only.allows_servers());
+        assert!(!read_only.allows_server_add());
+        assert!(!read_only.allows_secret_entry());
+
+        let disabled = VersionMeta::from_json(&json!({
+            "serverVersion": "1.2.0",
+            "localRequest": false,
+            "serversUsable": false,
+            "serversManageable": true,
+            "secretEntryAllowed": true
+        }))
+        .unwrap();
+        assert!(!disabled.allows_servers());
+        assert!(!disabled.allows_server_add());
+        assert!(!disabled.allows_secret_entry());
+
+        let remote_legacy = VersionMeta::from_json(&json!({
+            "serverVersion": "1.2.0",
+            "localRequest": false
+        }))
+        .unwrap();
+        assert!(!remote_legacy.allows_servers());
+        assert!(!remote_legacy.allows_server_add());
+        assert!(!remote_legacy.allows_secret_entry());
     }
 }
