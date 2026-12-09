@@ -265,9 +265,11 @@ pub fn scroll_button<S: 'static>(
         .on_press_tx(press)
         .build_for(dark)
         .border(1.0, t.color("border-base"))
+        .wheel_passes_below()
         .motion(rune::Spring::NONE);
     crate::kit(dark)
         .elevate(inner, &t.shadows("scroll-elevation-shadow"))
+        .wheel_passes_below()
         .motion(rune::Spring::NONE)
 }
 

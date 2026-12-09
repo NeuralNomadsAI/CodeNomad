@@ -414,3 +414,89 @@ fn rail_arrival_does_not_overwrite_queued_transcript_wheel() {
         head_body[1] - hist_jump[1]
     );
 }
+
+#[test]
+fn non_overflowing_rail_forwards_wheel_to_transcript_smoothly() {
+    let mut s = crate::init();
+    let long_body = (0..30)
+        .map(|i| format!("Paragraph {i} with enough words to overflow the transcript viewport."))
+        .collect::<Vec<_>>()
+        .join("\n\n");
+    s.messages = (0..4)
+        .map(|i| {
+            crate::history::decode_message(&json!({
+                "id": format!("short-{i}"),
+                "type": "user",
+                "text": long_body,
+            }))
+            .unwrap()
+            .into()
+        })
+        .collect();
+    owner(&mut s).width = 800.0;
+    let mut rt = Runtime::new(s, view, (800.0, 400.0), Env::new(false, 1.0));
+    rt.set_system_reduced_motion(false);
+    rt.set_wheel_glide(true);
+    rt.poll = Some(crate::poll);
+    for _ in 0..10 {
+        rt.frame(0.016);
+    }
+    let rail_rect = rt.presented("timeline").expect("timeline presented").0;
+    let sc = owner(&mut rt.state).scroll.get();
+    assert!(
+        sc.at.viewport[1] > 0.0 && sc.at.max[1] <= 0.5 && sc.viewport.max[1] > 200.0,
+        "precondition: rail fits ({:?}) while history overflows ({:?})",
+        sc.at,
+        sc.viewport
+    );
+    let hist_before = sc.viewport.offset[1];
+    assert!(hist_before > 120.0);
+
+    // Horizontal-only wheel on a non-overflowing rail leaves transcript and browse untouched.
+    rt.wheel_event(
+        rune_theme_codenomad::timeline::WheelEvent::new(40.0, 0.0)
+            .at(
+                rail_rect[0] + rail_rect[2] / 2.0,
+                rail_rect[1] + rail_rect[3] / 2.0,
+            )
+            .notch(true),
+    );
+    for _ in 0..10 {
+        rt.frame(0.016);
+    }
+    assert!(
+        (owner(&mut rt.state).scroll.get().viewport.offset[1] - hist_before).abs() <= 0.5
+            && !owner(&mut rt.state).jump.is_browsing(),
+        "horizontal wheel on non-overflowing rail must not scroll history or enter browse"
+    );
+
+    // Notched vertical wheel on a non-overflowing rail forwards via `Tx::forward_wheel_to("history")`
+    // with native Rune notch glide and detaches live bottom follow.
+    rt.wheel_event(
+        rune_theme_codenomad::timeline::WheelEvent::new(0.0, 120.0)
+            .at(
+                rail_rect[0] + rail_rect[2] / 2.0,
+                rail_rect[1] + rail_rect[3] / 2.0,
+            )
+            .notch(true),
+    );
+    let animating = rt.frame(0.016);
+    rt.frame(0.016);
+    let mid = owner(&mut rt.state).scroll.get().viewport.offset[1];
+    assert!(
+        animating && mid < hist_before && mid > hist_before - 120.0,
+        "forwarded notch on non-overflowing rail must glide smoothly on history: before={hist_before}, mid={mid}, animating={animating}"
+    );
+    for _ in 0..60 {
+        if !rt.frame(0.016) {
+            break;
+        }
+    }
+    let settled = owner(&mut rt.state).scroll.get().viewport.offset[1];
+    assert!(
+        ((hist_before - settled) - 120.0).abs() <= 2.0
+            && !owner(&mut rt.state).jump.is_browsing()
+            && rt.scroll_at_bottom("history") == Some(false),
+        "forwarded notch must settle 120px higher on history without rail browse: before={hist_before}, settled={settled}"
+    );
+}

@@ -27,9 +27,7 @@ impl Default for PreviewBounds {
 }
 
 #[derive(Clone, Default)]
-struct PreviewScroll(
-    std::rc::Rc<std::cell::Cell<(rune_theme_codenomad::timeline::ScrollPosition, Option<f32>)>>,
-);
+struct PreviewScroll(std::rc::Rc<std::cell::Cell<rune_theme_codenomad::timeline::ScrollPosition>>);
 
 #[derive(Default)]
 pub(super) struct Previews {
@@ -514,20 +512,14 @@ fn preview_text<'a>(s: &'a State, marker: &Marker) -> Option<Cow<'a, str>> {
     (!text.is_empty()).then_some(text)
 }
 
+#[cfg(test)]
 pub(super) fn is_shown(s: &State) -> bool {
     s.transcript_display.timeline.previews.target.is_some()
 }
 
 #[cfg(test)]
 pub(super) fn scroll_offset(s: &State) -> f32 {
-    s.transcript_display
-        .timeline
-        .previews
-        .scroll
-        .0
-        .get()
-        .0
-        .offset[1]
+    s.transcript_display.timeline.previews.scroll.0.get().offset[1]
 }
 
 pub(super) fn covers_point(s: &State, x: f32, y: f32) -> bool {
@@ -550,20 +542,6 @@ pub(super) fn covers_point(s: &State, x: f32, y: f32) -> bool {
     rw > 0.0 && rh > 0.0 && x >= rx && x <= rx + rw && y >= ry && y <= ry + rh
 }
 
-pub(super) fn forward_wheel(s: &State, x: f32, y: f32, dy: f32, tx: &mut Tx) -> bool {
-    if !covers_point(s, x, y) {
-        return false;
-    }
-    let scroll = &s.transcript_display.timeline.previews.scroll.0;
-    let (pos, target) = scroll.get();
-    if dy != 0.0 && pos.max[1] > 0.0 {
-        let next = (target.unwrap_or(pos.offset[1]) - dy).clamp(0.0, pos.max[1].max(0.0));
-        scroll.set((pos, Some(next)));
-        tx.scroll_to_instant(theme::KEY, pos.offset[0], next);
-    }
-    true
-}
-
 pub(crate) fn overlay(s: &State) -> Option<El> {
     if !super::demanded(s) {
         return None;
@@ -579,7 +557,7 @@ pub(crate) fn overlay(s: &State) -> Option<El> {
     let scroll = t.previews.scroll.0.clone();
     Some(
         rune_theme_codenomad::timeline::preview::surface(&id, &text, s.window_size, move |at| {
-            scroll.set((at, None));
+            scroll.set(at);
         })?
         .drawn_rect_into(&t.previews.bounds.0)
         .on_hover_change(move |s: &mut State, inside, _| {

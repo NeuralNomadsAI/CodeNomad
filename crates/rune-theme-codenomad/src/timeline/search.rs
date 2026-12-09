@@ -250,7 +250,8 @@ pub fn panel() -> El {
             .w_full()
             .max_w(POPOVER_MAX_WIDTH)
             .fill(t.color("surface-overlay"))
-            .border(1.0, t.color("border-base")),
+            .border(1.0, t.color("border-base"))
+            .hit(),
         &k.elevation.md,
     )
 }

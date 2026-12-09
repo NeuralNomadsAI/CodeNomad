@@ -102,6 +102,46 @@ pub(crate) fn inner_diff_scroller(el: El, can_x: bool, can_y: bool) -> El {
     })
 }
 
+fn watching_wheel(s: &State) -> bool {
+    s.transcript_display.reading().resize_anchor.is_some()
+        || s.transcript_display
+            .reading()
+            .frame_restore
+            .as_ref()
+            .is_some_and(|fr| fr.checked.get() != Some(None))
+        || s.reader
+            .as_ref()
+            .is_some_and(|r| r.defers_scroll() || r.has_sync_undo())
+}
+
+pub(crate) fn handle_forwarded_history_wheel(
+    s: &mut State,
+    ev: &rune::WheelEvent,
+    tx: &mut Tx,
+) -> bool {
+    if s.screen.is_launcher() {
+        return false;
+    }
+    let scope = s.transcript_display.reading().scope();
+    if ev.phase == rune_theme_codenomad::timeline::GesturePhase::Began {
+        s.transcript_display.reading_mut().begin_wheel_gesture();
+    }
+    let handled = if watching_wheel(s) {
+        handle_reading_wheel(s, &scope, ev, (false, false), tx)
+    } else {
+        false
+    };
+    let (dx, dy) = effective_wheel_delta(ev);
+    if dy.abs() > dx.abs().max(0.5) {
+        s.transcript_display.reading_mut().reply_input_clock = Some(tx.clock());
+        release_long_reply(s);
+    }
+    if ev.phase == rune_theme_codenomad::timeline::GesturePhase::Ended {
+        s.transcript_display.reading_mut().end_wheel_gesture();
+    }
+    handled
+}
+
 pub(crate) fn viewport(s: &State, history: El, scroll_stack: bool) -> El {
     let reading_scope = s.transcript_display.reading().scope();
     let wheel_scope = reading_scope.clone();
@@ -111,15 +151,7 @@ pub(crate) fn viewport(s: &State, history: El, scroll_stack: bool) -> El {
     let scroll_state = s.transcript_display.reading().scroll_state();
     let timeline_scroll = crate::timeline::observe_history_scroll(s);
     let layout_scope = s.input_scope.clone();
-    let watch_wheel = s.transcript_display.reading().resize_anchor.is_some()
-        || s.transcript_display
-            .reading()
-            .frame_restore
-            .as_ref()
-            .is_some_and(|fr| fr.checked.get() != Some(None))
-        || s.reader
-            .as_ref()
-            .is_some_and(|r| r.defers_scroll() || r.has_sync_undo());
+    let watch_wheel = watching_wheel(s);
     let history = history
         .on_scroll_offset(move |at| {
             let prev = scroll_state.get();
