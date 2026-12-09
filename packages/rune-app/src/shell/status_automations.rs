@@ -1175,7 +1175,8 @@ pub(super) fn view(s: &State) -> Option<El> {
         }
 
         if let Some(err) = &panel.error {
-            children.push(settings::palette::save_error(err).key("automations-error"));
+            children
+                .push(rune_theme_codenomad::feedback::inline_error(err).key("automations-error"));
         }
 
         if let Some(confirm_id) = &panel.confirm_delete_id

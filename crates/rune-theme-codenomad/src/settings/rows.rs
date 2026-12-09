@@ -17,7 +17,7 @@ pub fn card(child: El) -> El {
         .child(child)
 }
 
-pub(super) fn setting_label_style() -> rune::TextStyle {
+pub(crate) fn setting_label_style() -> rune::TextStyle {
     let t = tokens(layout::dark());
     let size = if legacy_scale() {
         14.0
@@ -350,34 +350,7 @@ pub fn framed_panel(header: El, body: El) -> El {
 
 /// Bordered diagnostic/explanatory note box matching Solid `.settings-card-message` (`BA85`).
 pub fn note_box(message: &str) -> El {
-    let t = tokens(layout::dark());
-    el().full_width()
-        .min_w(0.0)
-        .pad(Space::Md)
-        .border(1.0, t.color("border-base"))
-        .border_layout()
-        .child(
-            text(message)
-                .text_role(TextRole::Small)
-                .color(t.color("text-muted"))
-                .wrap(),
-        )
-}
-
-pub fn empty_box(message: &str) -> El {
-    let t = tokens(layout::dark());
-    el().full_width()
-        .min_w(0.0)
-        .pad(Space::Md)
-        .fill(t.color("surface-inset"))
-        .border(1.0, t.color("border-base"))
-        .child(
-            text(message)
-                .text_role(TextRole::Small)
-                .color(t.color("text-muted"))
-                .wrap()
-                .role("status"),
-        )
+    crate::feedback::note_box(message)
 }
 
 pub fn setting_row_with_info(label: &str, info: Option<El>, control: El) -> El {

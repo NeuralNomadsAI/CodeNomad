@@ -39,26 +39,12 @@ pub fn change_section_button<S: 'static>(
 ) -> El {
     let t = tokens(dark());
     let title = |property| t.metric("gitSectionTitle", property).px();
-    let chip = |property| t.metric("gitSectionCount", property).px();
     let title_font =
         rune::TextStyle::new(title("fontSize"), title("fontWeight")).lh(title("lineHeight"));
     let focus_width = t.metric("windowIconFocus", "outlineWidth").px();
     let label = format!("{name} · {count}");
     let ink = t.color("text-secondary");
-    let counter = text(count.to_string())
-        .font(
-            rune::TextStyle::new(chip("fontSize"), t.number("font-weight-regular").px())
-                .lh(chip("lineHeight")),
-        )
-        .color(t.color("text-muted"))
-        .fill(t.color("surface-inset"))
-        .radius(t.number("chip-radius").px())
-        .opacity(chip("opacity"))
-        .px(chip("paddingLeft"))
-        .py(chip("paddingTop"))
-        .border(chip("borderTopWidth"), t.color("border-base"))
-        .border_layout()
-        .a11y_hidden();
+    let counter = crate::chip::section_counter(count, true);
     let press = Rc::new(press);
     let key_press = press.clone();
     row()

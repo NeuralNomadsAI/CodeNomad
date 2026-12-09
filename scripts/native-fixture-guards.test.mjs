@@ -233,7 +233,7 @@ test("Missions native fixtures stop their owned serve with bounded escalation", 
   const launcherSource = fs.readFileSync(new URL("native-fixture-job.mjs", import.meta.url), "utf8")
   assert.match(launcherSource, /required = process\.platform === "win32" \|\| process\.platform === "darwin"/,
     "native codenomad-fixture-job supervisor must be required on Windows and macOS")
-  for (const script of ["test-mission-calendar-run-e2e.mjs", "test-mission-coordinator-goal-e2e.mjs", "test-mission-goal-restart-native.mjs", "test-missions-terminal-native.mjs"]) {
+  for (const script of ["test-missions-v3-native.mjs", "test-mission-goal-restart-native.mjs"]) {
     const source = fs.readFileSync(new URL(script, import.meta.url), "utf8")
     assert.match(source, /await stopFixtureChild\(child, stopped\)/, script)
     assert.doesNotMatch(source, /child\?\.kill\(\)/, `${script} must not await an unbounded close`)

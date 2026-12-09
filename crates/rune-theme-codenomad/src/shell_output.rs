@@ -9,7 +9,7 @@ use crate::{
     layout::{self, Layout, enter_action},
     output_window, status_panel, tokens,
 };
-use rune::{Cursor, El, ScrollSpec, TextStyle, Tx, col, el, icon, row, text};
+use rune::{Cursor, El, ScrollSpec, TextStyle, Tx, col, icon, row, text};
 use std::rc::Rc;
 
 const ROW_HEIGHT: f32 = 28.0;
@@ -71,12 +71,12 @@ pub fn background_shell_row<S: 'static>(
     let t = tokens(layout::dark());
 
     let indicator = match state {
-        ShellRowState::Running => el()
-            .w(6.0)
-            .h(6.0)
-            .radius(3.0)
-            .fill(t.color("status-ready-fg"))
-            .mx(2.0),
+        ShellRowState::Running => {
+            crate::status_dot::StatusDot::new(crate::status_dot::DotTone::Ready)
+                .compact()
+                .build()
+                .mx(2.0)
+        }
         ShellRowState::Killed => icon(&MINUS, 10.0).color(t.color("text-muted")),
         ShellRowState::Failed | ShellRowState::Timeout => {
             icon(&X_MARK, 10.0).color(t.color("status-error-fg"))
@@ -274,11 +274,9 @@ pub fn shell_output_dialog<S: 'static>(
 
     if let Some(msg) = loading_notice {
         body = body.child(
-            text(msg)
-                .text_role(TextRole::Small)
-                .color(t.color("text-secondary"))
-                .role("status")
-                .key("shell-output-loading"),
+            crate::feedback::Feedback::inline(crate::feedback::FeedbackTone::Info, msg)
+                .key("shell-output-loading")
+                .build(),
         );
     }
     if let Some(msg) = truncated_notice {
@@ -307,12 +305,10 @@ pub fn shell_output_dialog<S: 'static>(
     }
     if let Some(err) = error_notice {
         body = body.child(
-            text(err)
-                .text_role(TextRole::Small)
+            crate::feedback::Feedback::inline(crate::feedback::FeedbackTone::Error, err)
                 .color(t.color("status-error-fg"))
-                .role("alert")
-                .wrap()
-                .key("shell-output-error"),
+                .key("shell-output-error")
+                .build(),
         );
     }
 

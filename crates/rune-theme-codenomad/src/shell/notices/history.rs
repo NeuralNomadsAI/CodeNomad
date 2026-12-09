@@ -413,23 +413,17 @@ pub fn empty_state(message: &str, key: &'static str) -> El {
     // so the message renders at inherited `--font-size-base`.
     let font_size = t.number("font-size-base").px();
     let font_lh = (font_size * t.number("line-height-normal").px()).ceil();
-    col()
+    crate::feedback::EmptyState::panel(message)
         .key(key)
-        .full_width()
-        .pad(Space::Lg)
-        .center()
-        .gap(t.space(Space::Sm).px())
-        .child(
-            icon(&super::super::icons::BELL, EMPTY_ICON_SIZE)
-                .color(t.color("text-secondary").alpha(0.4))
-                .a11y_hidden(),
+        .icon(
+            &super::super::icons::BELL,
+            EMPTY_ICON_SIZE,
+            t.color("text-secondary").alpha(0.4),
         )
-        .child(
-            text(message)
-                .font(TextStyle::new(font_size, 400.0).lh(font_lh))
-                .color(t.color("text-secondary"))
-                .wrap_anywhere(),
-        )
+        .font(TextStyle::new(font_size, 400.0).lh(font_lh))
+        .title_color(t.color("text-secondary"))
+        .live_status(false)
+        .build()
 }
 
 pub fn group_section(

@@ -23,7 +23,7 @@ pub struct Metric<'a> {
 }
 
 pub fn metric(label: &str, value: &str, full: &str) -> El {
-    crate::status_panel::token_metric_chip(label, value, full)
+    crate::chip::metric(label, value, full)
 }
 
 fn metrics_caption(items: &[Metric<'_>]) -> String {

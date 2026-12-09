@@ -112,6 +112,8 @@ pub static LIST_FILTER: Icon = Icon {
     body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M7 12h10"/><path d="M10 18h4"/></g>"#,
 };
 
+pub static LOADER_CIRCLE: Icon = lucide_24("lucide-loader-circle", svg::LOADER_CIRCLE);
+
 pub static LOCK: Icon = Icon {
     name: "lucide-lock",
     view: 24.0,
@@ -195,7 +197,7 @@ mod tests {
 
     #[test]
     fn shared_catalogue_icons_have_unique_names_and_valid_geometry() {
-        let all: [&Icon; 61] = [
+        let all: [&Icon; 62] = [
             &ARROW_LEFT,
             &BOOK_OPEN,
             &BOT,
@@ -230,6 +232,7 @@ mod tests {
             &LAYOUT_GRID,
             &LINK_2,
             &LIST_FILTER,
+            &LOADER_CIRCLE,
             &LOCK,
             &LOG_IN,
             &MESSAGE_CIRCLE_QUESTION,

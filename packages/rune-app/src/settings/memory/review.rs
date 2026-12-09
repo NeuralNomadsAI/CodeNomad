@@ -1,4 +1,4 @@
-use super::{El, Layout, chrome, col, layout, t, text};
+use super::{El, Layout, chrome, col, layout, t};
 use crate::{
     platform,
     settings::{ServerOwner, providers::Target},
@@ -9,6 +9,7 @@ use codenomad_client::{
     bounded,
     settings::memory::{self, Entry, List, Scope},
 };
+use rune::text;
 use rune_theme_codenomad::{Space, TextRole, info_trigger};
 use std::sync::{
     Arc,
@@ -1035,8 +1036,9 @@ impl Review {
                 ),
             ))
             .children(
-                (self.tidy_state[scope_slot(scope)] == TidyState::Failed)
-                    .then(|| chrome::palette::save_error(t("settings.memory.tidyFailed"))),
+                (self.tidy_state[scope_slot(scope)] == TidyState::Failed).then(|| {
+                    rune_theme_codenomad::feedback::inline_error(t("settings.memory.tidyFailed"))
+                }),
             );
         if scope == Scope::Project {
             match project {
@@ -1061,7 +1063,7 @@ impl Review {
             let retry = act.clone();
             panel = panel.child(
                 layout::action_row()
-                    .child(chrome::palette::save_error(t(error)))
+                    .child(rune_theme_codenomad::feedback::inline_error(t(error)))
                     .child(layout::button(
                         t("settings.memory.retry"),
                         self.flight.is_some(),

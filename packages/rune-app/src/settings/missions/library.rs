@@ -610,7 +610,9 @@ impl State {
         let invalid_loaded = loaded && !valid;
         if invalid_loaded {
             card = card
-                .child(text(t("missions.models.invalid")).wrap().role("alert"))
+                .child(rune_theme_codenomad::feedback::inline_error(t(
+                    "missions.models.invalid",
+                )))
                 .child(
                     layout::action_row()
                         .child(
@@ -649,14 +651,14 @@ impl State {
             card = card.child(text(t(label)).role("status"));
         }
         if self.failed {
-            card = card.child(text(t("missions.models.error")).wrap().role("alert"));
+            card = card.child(rune_theme_codenomad::feedback::inline_error(t(
+                "missions.models.error",
+            )));
         }
         if self.reconciliation_pending {
-            card = card.child(
-                text(t("missions.defaults.reconciliationPending"))
-                    .wrap()
-                    .role("alert"),
-            );
+            card = card.child(rune_theme_codenomad::feedback::inline_error(t(
+                "missions.defaults.reconciliationPending",
+            )));
         }
         if (self.failed || self.needs_reload || self.reconciliation_pending) && !invalid_loaded {
             card = card.child(

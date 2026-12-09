@@ -148,10 +148,9 @@ pub(super) fn view<S: 'static>(
             },
         )))
         .child(text(&expires).text_role(TextRole::Small).wrap())
-        .children(
-            copy.failed(&pairing.url)
-                .then(|| chrome::palette::save_error(t("messageSection.quote.copyFailed"))),
-        )
+        .children(copy.failed(&pairing.url).then(|| {
+            rune_theme_codenomad::feedback::inline_error(t("messageSection.quote.copyFailed"))
+        }))
 }
 
 #[cfg(not(target_arch = "wasm32"))]

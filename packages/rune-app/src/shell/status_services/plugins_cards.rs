@@ -113,9 +113,13 @@ fn system_attention_row(
         );
     }
 
-    shell::service_row(Some(shell::status_dot(dot)), &label, trailing)
-        .help(&details)
-        .key(format!("plugin-sys-{}", entry.key))
+    shell::service_row(
+        Some(rune_theme_codenomad::status_dot::service(dot)),
+        &label,
+        trailing,
+    )
+    .help(&details)
+    .key(format!("plugin-sys-{}", entry.key))
 }
 
 fn system_attention_details(entry: &SystemAttentionEntry) -> String {
@@ -278,7 +282,8 @@ pub(super) fn add_source_panel(s: &State, panel: &PluginsPanel, locked: bool) ->
             .build(),
         );
     if let Some(err) = &panel.add_error {
-        form = form.child(settings::palette::save_error(err).key("plugins-add-error"));
+        form =
+            form.child(rune_theme_codenomad::feedback::inline_error(err).key("plugins-add-error"));
     }
     let submit_label = if panel.write_active {
         t("instanceServiceStatus.plugins.sources.adding")

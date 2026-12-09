@@ -76,7 +76,7 @@ pub fn status_notice<S: 'static>(
 
 /// Compact left-aligned bordered alert matching the timeline status surface role.
 pub fn filtered_notice(key: &'static str, message: &str) -> El {
-    use crate::{Space, TextRole, layout::Layout};
+    use crate::{Space, TextRole};
     let t = tokens(layout::dark());
     let border = t.metric("gitContext", "borderBottomWidth").px();
     rune::row()
@@ -85,19 +85,17 @@ pub fn filtered_notice(key: &'static str, message: &str) -> El {
         .px(t.space(Space::Sm).px())
         .pt(t.space(Space::Xxs).px())
         .child(
-            rune::text(message)
+            crate::feedback::Feedback::inline(crate::feedback::FeedbackTone::Error, message)
                 .key(key)
-                .role("alert")
                 .text_role(TextRole::Label)
-                .color(t.color("status-error"))
+                .build()
                 .fill(t.color("surface-secondary"))
                 .px(t.space(Space::Sm).px())
                 .py(t.space(Space::Xxs).px())
                 .border(border, t.color("border-base"))
                 .border_layout()
                 .shrink()
-                .min_w(0.0)
-                .wrap(),
+                .min_w(0.0),
         )
 }
 

@@ -110,8 +110,15 @@ fn chrome_branch_section_and_diff_notice_follow_light_and_dark_tokens() {
             .iter()
             .find(|el| el.key.as_deref() == Some("notice"))
             .expect("diff_notice element");
+        let notice_text = elements
+            .iter()
+            .find(|el| {
+                el.text.as_deref() == Some("Whitespace only")
+                    && el.path.starts_with(&notice_el.path)
+            })
+            .expect("diff_notice text element");
         assert_eq!(t.text(TextRole::Label).size, t.number("font-size-sm").px());
-        assert_eq!(notice_el.text_color, Some(t.color("text-secondary")));
+        assert_eq!(notice_text.text_color, Some(t.color("text-secondary")));
         assert_eq!(notice_el.border_color, Some(t.color("border-base")));
         let expected_notice_min_h =
             t.text(TextRole::Label).line_px() + 2.0 * t.space(Space::Sm).px();

@@ -203,24 +203,11 @@ pub fn section_button<S: 'static>(
 ) -> El {
     let t = crate::tokens(dark());
     let title = |property| t.metric("gitSectionTitle", property).px();
-    let chip = |property| t.metric("gitSectionCount", property).px();
     let title_font =
         rune::TextStyle::new(title("fontSize"), title("fontWeight")).lh(title("lineHeight"));
     let label = format!("{name} · {count}");
     let name = name.to_owned();
-    let counter = text(count.to_string())
-        .font(
-            rune::TextStyle::new(chip("fontSize"), t.number("font-weight-regular").px())
-                .lh(chip("lineHeight")),
-        )
-        .color(t.color("text-muted"))
-        .fill(t.color("surface-inset"))
-        .radius(t.number("chip-radius").px())
-        .opacity(chip("opacity"))
-        .px(chip("paddingLeft"))
-        .py(chip("paddingTop"))
-        .border(chip("borderTopWidth"), t.color("border-base"))
-        .border_layout();
+    let counter = crate::chip::section_counter(count, false);
     ThemeButton::ghost(label)
         .muted(true)
         .control_size(ControlSize::Regular)

@@ -432,7 +432,8 @@ impl State {
         }
         if let Some(failure) = self.failure {
             let mut row = layout::action_row().child(
-                chrome::palette::save_error(t(failure.key())).key("opencode-login-start-error"),
+                rune_theme_codenomad::feedback::inline_error(t(failure.key()))
+                    .key("opencode-login-start-error"),
             );
             if failure == Failure::Read {
                 let retry_shared = shared.clone();

@@ -36,7 +36,7 @@ pub(super) fn view<S: 'static>(
     let mut body = col().full_width().separate(Space::Sm);
 
     if let Some(err) = &flow.error {
-        body = body.child(text(err.as_str()).wrap().role("alert"));
+        body = body.child(rune_theme_codenomad::feedback::inline_error(err.as_str()));
     }
 
     if methods.len() > 1 {
@@ -331,11 +331,9 @@ fn oauth_link_actions<S: 'static>(
             ),
     );
     if blocked {
-        box_el = box_el.child(
-            text(t("settings.providers.oauth.popupBlocked"))
-                .wrap()
-                .role("alert"),
-        );
+        box_el = box_el.child(rune_theme_codenomad::feedback::inline_error(t(
+            "settings.providers.oauth.popupBlocked",
+        )));
     }
     box_el
 }

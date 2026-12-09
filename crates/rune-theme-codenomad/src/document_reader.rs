@@ -383,10 +383,9 @@ pub fn mermaid_error(dark: bool, message: &str, source: &str) -> El {
     let t = tokens(dark);
     rune::col()
         .child(
-            rune::text(message)
+            crate::feedback::Feedback::inline(crate::feedback::FeedbackTone::Info, message)
                 .role("alert")
-                .font(t.text(TextRole::Small))
-                .color(t.color("text-secondary")),
+                .build_for(dark),
         )
         .child(
             rune::text(source)

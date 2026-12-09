@@ -19,9 +19,9 @@ use codenomad_client::{
 };
 use rune::{El, Tx, col, row};
 use rune_theme_codenomad::{
-    Space, attachment, git_panel,
+    Space, git_panel,
     layout::Layout,
-    settings, shell,
+    shell,
     status_panel::{self, PluginStateTone},
 };
 
@@ -88,12 +88,16 @@ pub(super) fn view(s: &State) -> Option<El> {
         body = body.child(header_row(s, panel, reading, locked, controls_available));
 
         if let Some(err) = &panel.feedback_error {
-            body = body.child(settings::palette::save_error(err).key("plugins-feedback-error"));
+            body = body.child(
+                rune_theme_codenomad::feedback::inline_error(err).key("plugins-feedback-error"),
+            );
         }
         if panel.failed && panel.snapshot.is_some() {
             body = body.child(
-                settings::palette::save_error(t("instanceServiceStatus.plugins.errors.refresh"))
-                    .key("plugins-refresh-error"),
+                rune_theme_codenomad::feedback::inline_error(t(
+                    "instanceServiceStatus.plugins.errors.refresh",
+                ))
+                .key("plugins-refresh-error"),
             );
         }
 
@@ -119,8 +123,10 @@ pub(super) fn view(s: &State) -> Option<El> {
         if panel.snapshot.is_none() {
             if panel.failed && !reading {
                 body = body.child(
-                    settings::palette::save_error(t("instanceServiceStatus.plugins.errors.load"))
-                        .key("plugins-load-error"),
+                    rune_theme_codenomad::feedback::inline_error(t(
+                        "instanceServiceStatus.plugins.errors.load",
+                    ))
+                    .key("plugins-load-error"),
                 );
             }
         } else if let Some(snap) = &panel.snapshot {
@@ -311,9 +317,13 @@ fn control_row(
         )
     });
 
-    let leading = failed.then(|| shell::status_dot(shell::ServiceDot::Error));
-    let badge = failed
-        .then(|| settings::palette::save_error(t("instanceServiceStatus.plugins.runtime.failed")));
+    let leading =
+        failed.then(|| rune_theme_codenomad::status_dot::service(shell::ServiceDot::Error));
+    let badge = failed.then(|| {
+        rune_theme_codenomad::feedback::inline_error(t(
+            "instanceServiceStatus.plugins.runtime.failed",
+        ))
+    });
 
     status_panel::plugin_control_row(
         format!("plugin-row-{}", control.id),
@@ -376,9 +386,13 @@ fn runtime_row(
         locked,
     );
     let state_line = integration.map(integration_state_line);
-    let leading = failed.then(|| shell::status_dot(shell::ServiceDot::Error));
-    let badge = failed
-        .then(|| settings::palette::save_error(t("instanceServiceStatus.plugins.runtime.failed")));
+    let leading =
+        failed.then(|| rune_theme_codenomad::status_dot::service(shell::ServiceDot::Error));
+    let badge = failed.then(|| {
+        rune_theme_codenomad::feedback::inline_error(t(
+            "instanceServiceStatus.plugins.runtime.failed",
+        ))
+    });
 
     status_panel::plugin_control_row(
         format!("plugin-rt-{}", entry.key),
@@ -439,7 +453,7 @@ fn source_row(
     } else {
         "instanceServiceStatus.plugins.sources.unconfirmedLabel"
     };
-    let badge = Some(attachment::status_badge(t(status_key)));
+    let badge = Some(rune_theme_codenomad::chip::status_badge(t(status_key)));
     let overflow_key = format!("src:{target}");
     let overflow_trigger = menu::button(
         s,

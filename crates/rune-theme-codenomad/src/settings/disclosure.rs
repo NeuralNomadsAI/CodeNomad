@@ -1,6 +1,7 @@
-use super::{blend, memory_badge, server_action_icon_button, setting_label_style};
+use super::{memory_badge, server_action_icon_button, setting_label_style};
 use crate::{
-    Length, Space, TextRole,
+    Space, TextRole,
+    chip::{Chip, ChipTone},
     layout::{self, Layout},
     tokens,
 };
@@ -8,28 +9,15 @@ use rune::{El, col, el, row, text};
 
 /// Compact muted pill tag for profile badges (`Ouvert`, `Suivant`).
 pub fn profile_tag(label: &str, accent: bool) -> El {
-    let dark = layout::dark();
-    let t = tokens(dark);
-    let tone = if accent {
-        t.color("accent-primary")
-    } else {
-        t.color("text-secondary")
-    };
-    let fill = if accent {
-        blend(
-            tone,
-            t.color("surface-inset"),
-            if dark { 0.14 } else { 0.12 },
-        )
-    } else {
-        t.color("surface-inset")
-    };
-    el().px(6.0)
-        .py(1.0)
-        .radius(t.length(Length::ChipRadius).px())
-        .fill(fill)
-        .border(1.0, t.color("border-base"))
-        .child(text(label).text_role(TextRole::Small).color(tone))
+    Chip::new(label)
+        .tone(if accent {
+            ChipTone::AccentInset
+        } else {
+            ChipTone::InsetBordered
+        })
+        .padding(6.0, 1.0)
+        .text_role(TextRole::Small)
+        .build()
 }
 
 /// Disclosure whose accessible name differs from its visible summary (e.g. `sr-only` "Entries "

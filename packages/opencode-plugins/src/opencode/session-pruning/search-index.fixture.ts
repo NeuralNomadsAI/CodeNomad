@@ -1,7 +1,28 @@
-import { journalHeadSQL } from "../missions/native-journal-head"
-
 // OpenCode's session search index as a real database stores it (verbatim from sqlite_schema),
-// and the Missions journal head.
+// and the legacy Missions journal head fixture table for SQLite trigger coexistence tests.
+function legacyJournalHeadDDL(root: string): string[] {
+  const table = "codenomad_mission_head_v1"
+  const projectSeparator = root.length + 24 + 1
+  const missionSeparator = (key: string) => `instr(substr(${key},${projectSeparator + 1}),'/')`
+  const range = (key: string) => `substr(${key},1,${missionSeparator(key)}+${projectSeparator})`
+  const accepts = (key: string) => `substr(${key},1,${root.length})='${root}' AND substr(${key},${projectSeparator},1)='/' AND ${missionSeparator(key)}>0`
+  const track = (key: string, where = "") => `INSERT INTO ${table}(range,stamp,prior,tail)
+    SELECT ${range(key)},randomblob(24),NULL,${key} ${where ? `WHERE ${where}` : ""}
+    ON CONFLICT(range) DO UPDATE SET prior=${table}.stamp,stamp=excluded.stamp,tail=excluded.tail;`
+  const invalidate = (key: string, where = "") => `INSERT INTO ${table}(range,stamp,prior,tail)
+    SELECT ${range(key)},randomblob(24),NULL,NULL WHERE ${where || "1"}
+    ON CONFLICT(range) DO UPDATE SET prior=NULL,stamp=excluded.stamp,tail=NULL;`
+  return [
+    `CREATE TABLE ${table}(range TEXT PRIMARY KEY,stamp BLOB NOT NULL,prior BLOB,tail TEXT,schema_cookie INTEGER) WITHOUT ROWID`,
+    `CREATE TRIGGER ${table}_insert BEFORE INSERT ON kv WHEN ${accepts("NEW.key")} BEGIN
+      ${track("NEW.key", "NOT EXISTS(SELECT 1 FROM kv WHERE key=NEW.key)")}
+      ${invalidate("NEW.key", "EXISTS(SELECT 1 FROM kv WHERE key=NEW.key)")} END`,
+    `CREATE TRIGGER ${table}_update AFTER UPDATE ON kv WHEN ${accepts("OLD.key")} OR ${accepts("NEW.key")} BEGIN
+      ${invalidate("OLD.key", accepts("OLD.key"))}
+      ${invalidate("NEW.key", `OLD.key<>NEW.key AND ${accepts("NEW.key")}`)} END`,
+    `CREATE TRIGGER ${table}_delete AFTER DELETE ON kv WHEN ${accepts("OLD.key")} BEGIN ${invalidate("OLD.key")} END`,
+  ]
+}
 const SEARCH_TRIGGERS = `CREATE TRIGGER session_search_message_delete AFTER DELETE ON session_message WHEN OLD.type IN ('user', 'assistant', 'compaction') BEGIN DELETE FROM session_search WHERE rowid = (SELECT id FROM session_search_document WHERE source_id = OLD.id);
        DELETE FROM session_search_document WHERE source_id = OLD.id; END;
 CREATE TRIGGER session_search_message_insert AFTER INSERT ON session_message WHEN NEW.type IN ('user', 'assistant', 'compaction') AND (NEW.type <> 'assistant' OR NOT json_valid(NEW.data) OR json_extract(NEW.data, '$.time.completed') IS NOT NULL) BEGIN DELETE FROM session_search WHERE rowid = (SELECT id FROM session_search_document WHERE source_id = NEW.id);
@@ -102,7 +123,7 @@ const TEXT_LAYOUT = [
   "CREATE TRIGGER session_search_session_delete AFTER DELETE ON session_v2 BEGIN DELETE FROM session_search_document WHERE source_id = OLD.id; END"
 ].map(sql => `${sql};`).join("\n")
 const SOURCE_VIEW = SEARCH_TABLES.slice(SEARCH_TABLES.indexOf("CREATE VIEW"))
-const head = journalHeadSQL(missionsRoot).schema.map(sql => `${sql};`)
+const head = legacyJournalHeadDDL(missionsRoot).map(sql => `${sql};`)
 
 /** The derived index in either OpenCode layout, with the journal head, for a pruning fixture. */
 export const searchIndexAndJournalHead = (layout: "compact" | "text") =>

@@ -414,7 +414,9 @@ impl Visibility {
         if self.load_failed {
             section = section.child(
                 layout::action_row()
-                    .child(text(t("rune.connect_error")).role("alert").wrap())
+                    .child(rune_theme_codenomad::feedback::inline_error(t(
+                        "rune.connect_error",
+                    )))
                     .child(
                         layout::button(
                             t("sessionList.loadError.retry"),
@@ -435,7 +437,7 @@ impl Visibility {
         }
 
         if self.save_failed {
-            section = section.child(chrome::palette::save_error(t(
+            section = section.child(rune_theme_codenomad::feedback::inline_error(t(
                 "settings.providers.modelVisibility.save.failed",
             )));
         }

@@ -613,19 +613,9 @@ pub fn context_meter(
 
 pub fn connection_indicator(state: ServiceDot, label: &str, show_label: bool) -> El {
     let t = tokens(layout::dark());
-    let dot_size = t.space(Space::Sm).px();
-    let dot_color = match state {
-        ServiceDot::Ready => t.color("status-success"),
-        ServiceDot::Pending => t.color("status-warning"),
-        ServiceDot::Error => t.color("status-error"),
-        ServiceDot::Stopped => t.color("text-muted"),
-    };
-    let dot = el()
+    let dot = crate::status_dot::StatusDot::connection(state)
         .key("connection-status-dot")
-        .size(dot_size, dot_size)
-        .radius(dot_size * 0.5)
-        .fill(dot_color)
-        .a11y_hidden();
+        .build();
     row()
         .key("connection-status")
         .center_y()

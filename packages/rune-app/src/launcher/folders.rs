@@ -114,11 +114,15 @@ pub(super) fn rows(l: &Launcher, scope: &Rc<()>, busy: bool) -> Vec<El> {
     };
     let mut rows = vec![title.text_role(TextRole::Title).key("folder-current")];
     if browser.failed {
-        rows.push(text(t("directoryBrowser.load.errorFallback")));
+        rows.push(rune_theme_codenomad::feedback::inline_error(t(
+            "directoryBrowser.load.errorFallback",
+        )));
     }
     let Some(listing) = &browser.listing else {
         if browser.load.is_some() {
-            rows.push(text(t("directoryBrowser.loadingFolders")));
+            rows.push(rune_theme_codenomad::loading::status(t(
+                "directoryBrowser.loadingFolders",
+            )));
         }
         return rows;
     };
@@ -137,7 +141,10 @@ pub(super) fn rows(l: &Launcher, scope: &Rc<()>, busy: bool) -> Vec<El> {
         rows.push(go("folder-home", t("directoryBrowser.goToHome"), home));
     }
     if listing.folders.is_empty() {
-        rows.push(text(t("directoryBrowser.noFolders")));
+        rows.push(
+            rune_theme_codenomad::feedback::EmptyState::row(t("directoryBrowser.noFolders"))
+                .build(),
+        );
     }
     for (index, folder) in listing.folders.iter().enumerate() {
         rows.push(go(&format!("folder-{index}"), &folder.name, &folder.path).literal_direction());

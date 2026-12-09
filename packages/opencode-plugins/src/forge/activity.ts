@@ -2,8 +2,19 @@ import { Schema, SchemaTransformation } from "effect"
 import { contractSchema, isoDateTimeOffset, positiveInt, strRange, type ContractOutput } from "../schema-contract"
 import { forgeWebUrl } from "./open-repository"
 import type { ForgeResponse } from "./transport"
-import type { MissionRepositoryCondition } from "../missions/mission-repository-condition"
-import { truncateMissionText } from "../missions/truncate-text"
+
+export interface ForgeActivityCondition {
+  readonly provider: "github" | "gitlab" | "gitea"
+  readonly host: string
+  readonly repository: string
+  readonly event: "issue-created" | "pull-request-opened" | "pull-request-merged"
+  readonly author?: string
+}
+
+function truncateText(value: string, max: number): string {
+  const trimmed = value.trim()
+  return trimmed.length <= max ? trimmed : `${trimmed.slice(0, Math.max(1, max - 1)).trimEnd()}…`
+}
 
 export const ACTIVITY_PAGE_SIZE = 50
 const timestamp = isoDateTimeOffset.pipe(Schema.decodeTo(Schema.String, SchemaTransformation.transform({
@@ -13,7 +24,7 @@ const timestamp = isoDateTimeOffset.pipe(Schema.decodeTo(Schema.String, SchemaTr
 const timestampSchema = contractSchema(timestamp)
 const common = {
   title: strRange(1, 4096).pipe(Schema.decodeTo(Schema.String, SchemaTransformation.transform({
-    decode: value => truncateMissionText(value, 240),
+    decode: value => truncateText(value, 240),
     encode: value => value,
   }))),
   created_at: timestamp,
@@ -38,7 +49,7 @@ const gitea = contractSchema(Schema.Struct({
 }), apiOptions)
 
 /** Activity queries include closed work and retain timestamps; Contribute's open-item pages remain independent. */
-export function forgeActivityPath(condition: MissionRepositoryCondition, page: number, since?: string) {
+export function forgeActivityPath(condition: ForgeActivityCondition, page: number, since?: string) {
   const { provider, repository, event } = condition, issue = event === "issue-created"
   const query = new URLSearchParams({ page: String(page), state: "all" })
   let endpoint: string
@@ -63,7 +74,7 @@ export function forgeActivityPath(condition: MissionRepositoryCondition, page: n
   return `${endpoint}?${query}`
 }
 
-export function forgeActivityPage(response: ForgeResponse, condition: MissionRepositoryCondition, seen = 0) {
+export function forgeActivityPage(response: ForgeResponse, condition: ForgeActivityCondition, seen = 0) {
   const { provider, event, repository, host } = condition, issue = event === "issue-created"
   const values = valuesSchema.parse(JSON.parse(response.body))
   const rows = values.map(value => {

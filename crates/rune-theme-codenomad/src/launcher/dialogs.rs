@@ -158,13 +158,7 @@ pub fn clone_dialog<S: 'static>(
         .child(cleanup_row);
 
     if let Some(err) = error {
-        content = content.child(
-            text(err)
-                .text_role(TextRole::Small)
-                .color(t.color("status-error"))
-                .role("alert")
-                .wrap(),
-        );
+        content = content.child(crate::feedback::inline_error(err));
     }
 
     content = content.child(confirm_footer(cancel_btn, submit_btn));

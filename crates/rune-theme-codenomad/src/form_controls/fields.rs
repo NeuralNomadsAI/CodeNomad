@@ -90,15 +90,15 @@ pub fn form_error(message: &str) -> El {
 
 pub fn field_error(key: &str, message: &str) -> El {
     let t = tokens(layout::dark());
-    text(message)
-        .key(key.to_string())
-        .role("alert")
+    crate::feedback::Feedback::inline(crate::feedback::FeedbackTone::Error, message)
+        .key(key)
         .text_role(TextRole::Label)
         .color(surface_text_color(
             t,
             &["status-error", "text-primary", "text-secondary"],
         ))
         .wrap_anywhere()
+        .build()
 }
 
 pub fn field_container(

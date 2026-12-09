@@ -1,5 +1,5 @@
 use super::{Section, Window, chrome, layout, t, view};
-use rune::{AppSpec, Cx, El, col, text};
+use rune::{AppSpec, Cx, El, col};
 use rune_theme_codenomad::layout::Layout;
 
 #[cfg(all(feature = "test-support", not(target_arch = "wasm32")))]
@@ -472,7 +472,7 @@ fn settings_warning(locale: &&'static str, cx: &mut Cx<&'static str>, key: &str)
                 .reading_surface()
                 .pad(Space::Lg)
                 .separate(Space::Md)
-                .child(text(t(key)).role("alert"))
+                .child(rune_theme_codenomad::feedback::inline_alert(t(key)))
                 .child(layout::button_tx(
                     t("alertDialog.actions.ok"),
                     false,

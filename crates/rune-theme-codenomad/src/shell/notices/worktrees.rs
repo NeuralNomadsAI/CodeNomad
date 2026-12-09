@@ -117,13 +117,7 @@ pub fn create_dialog<S: 'static>(
         .child(input);
 
     if let Some(err) = error.filter(|e| !e.is_empty()) {
-        body = body.child(
-            text(err)
-                .text_role(TextRole::Small)
-                .color(t.color("status-error"))
-                .role("alert")
-                .wrap(),
-        );
+        body = body.child(crate::feedback::inline_error(err));
     }
 
     let body = body.child(crate::button::confirm_footer(cancel_btn, confirm_btn));
@@ -289,11 +283,9 @@ pub fn delete_dialog<S: 'static>(
             .border(1.0, t.color("status-error").alpha(0.45))
             .border_layout()
             .child(
-                text(err.title)
+                crate::feedback::Feedback::inline(crate::feedback::FeedbackTone::Error, err.title)
                     .text_role(TextRole::Label)
-                    .color(t.color("status-error"))
-                    .role("alert")
-                    .wrap(),
+                    .build(),
             )
             .child(
                 text(format!("{} {}", err.cause_label, err.cause))

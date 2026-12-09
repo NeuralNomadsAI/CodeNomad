@@ -511,7 +511,8 @@ impl State {
             }
         };
         let message = if is_error {
-            chrome::palette::save_error(t(message_key)).key("opencode-remote-status")
+            rune_theme_codenomad::feedback::inline_error(t(message_key))
+                .key("opencode-remote-status")
         } else {
             text(t(message_key))
                 .text_role(TextRole::Small)

@@ -303,7 +303,9 @@ pub(super) fn view<S: 'static>(
         }
     }
     if let Some(error) = state.error {
-        list = list.child(chrome::palette::save_error(t(error.message_key())));
+        list = list.child(rune_theme_codenomad::feedback::inline_error(t(
+            error.message_key()
+        )));
     }
     Some(chrome::card(list))
 }

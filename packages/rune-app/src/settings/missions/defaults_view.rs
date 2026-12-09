@@ -106,7 +106,9 @@ impl Missions {
         if loaded && !valid && !writing {
             let shared_repair = shared.clone();
             defaults_card = defaults_card
-                .child(text(t("missions.defaults.invalid")).wrap().role("alert"))
+                .child(rune_theme_codenomad::feedback::inline_error(t(
+                    "missions.defaults.invalid",
+                )))
                 .child(
                     layout::action_row()
                         .child(
@@ -330,8 +332,9 @@ impl Missions {
         ));
 
         if prefs.missions.defaults.failed {
-            defaults_card =
-                defaults_card.child(text(t("missions.defaults.error")).wrap().role("alert"));
+            defaults_card = defaults_card.child(rune_theme_codenomad::feedback::inline_error(t(
+                "missions.defaults.error",
+            )));
         }
         if needs_reload && valid {
             defaults_card = defaults_card.child(
@@ -367,11 +370,9 @@ impl Missions {
             .key("mission-delete-sessions"),
         );
         if prefs.missions.defaults.delete_failed {
-            defaults_card = defaults_card.child(
-                text(t("settings.preferenceSaveFailed"))
-                    .wrap()
-                    .role("alert"),
-            );
+            defaults_card = defaults_card.child(rune_theme_codenomad::feedback::inline_error(t(
+                "settings.preferenceSaveFailed",
+            )));
         }
 
         chrome::card(defaults_card)
