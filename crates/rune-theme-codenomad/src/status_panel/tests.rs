@@ -491,12 +491,13 @@ fn touch_controls_expand_status_panel_and_window_controls_to_touch_target() {
                         "en",
                         |_: &mut (), _| {},
                     ))
-                    .child(crate::shell::header_overflow_item(
-                        "overflow-item",
-                        &PLUS,
-                        "Command",
-                        false,
-                        |_: &mut (), _| {},
+                    .child(crate::action_menu::item_row(
+                        "overflow-item".into(),
+                        &crate::action_menu::Item::new(
+                            "overflow-item",
+                            "Command",
+                            |_: &mut (), _| {},
+                        ),
                     ))
             })
         },

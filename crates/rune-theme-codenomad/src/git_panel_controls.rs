@@ -146,13 +146,6 @@ pub fn tertiary_button<S: 'static>(
     )
 }
 
-pub fn overflow_trigger(label: &str) -> El {
-    ThemeIconButton::<()>::action(&super::MORE_HORIZONTAL, label)
-        .control_size(ControlSize::Small)
-        .no_help()
-        .build()
-}
-
 pub fn file_row_budget(label: &str, counts: Option<(u64, u64)>) -> f32 {
     let t = crate::tokens(dark());
     let small = t.text(crate::TextRole::Small);

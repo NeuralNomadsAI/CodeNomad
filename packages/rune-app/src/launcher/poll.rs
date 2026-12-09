@@ -44,7 +44,7 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
         .is_some_and(|l| super::remote_sidecars::poll(l, sidecars_visible, &wake, tx));
     let menu_changed = meta_changed
         | remote_sidecars_changed
-        | rune_theme_codenomad::launcher::menu::poll(s, menus::recent_menu_state, tx)
+        | rune_theme_codenomad::action_menu::poll(s, menus::recent_menu_state, tx)
         | clone::poll(s, tx)
         | disconnected::poll(s, tx)
         | sidecars_started;

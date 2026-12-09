@@ -1,6 +1,7 @@
 use super::*;
+use crate::{kit, layout};
 use rune::{Cx, Env, Key, KeyEvent, Mods, Runtime};
-use rune_kit::{Button, ButtonVariant};
+use rune_kit::Button;
 
 #[derive(Default)]
 struct App {
@@ -60,10 +61,13 @@ fn view_app(s: &App, cx: &mut Cx<App>) -> El {
         if s.owner_removed {
             return rune::el();
         }
-        let trigger = Button::new("Actions")
-            .variant(ButtonVariant::Ghost)
-            .build(&kit(layout::dark()));
-        let (trigger, surface) = view(&s.menu, at, descriptor(s), trigger, 500.0);
+        let (trigger, surface) = view(
+            &s.menu,
+            at,
+            descriptor(s),
+            MenuTrigger::compact("Actions"),
+            500.0,
+        );
         let mut layers: Vec<_> = surface.into_iter().collect();
         if s.dialog {
             layers.push(
@@ -440,4 +444,64 @@ fn removing_visible_owner_preserves_the_admitted_selection() {
     deliver(&mut rt);
     assert!(rt.state.events.iter().any(|e| e.starts_with("select:")));
     assert!(rt.state.events.iter().any(|e| e.starts_with("restored:")));
+}
+
+#[test]
+fn menu_trigger_exposes_haspopup_expanded_and_controls_in_native_and_web_a11y() {
+    let mut rt = runtime();
+    let closed_tree = rt.accessibility_json();
+    let find_node = |tree: &serde_json::Value, key: &str| {
+        fn walk<'a>(node: &'a serde_json::Value, key: &str) -> Option<&'a serde_json::Value> {
+            if node["key"] == key {
+                return Some(node);
+            }
+            node["children"]
+                .as_array()?
+                .iter()
+                .find_map(|child| walk(child, key))
+        }
+        walk(tree, key)
+    };
+    let closed_trigger = find_node(&closed_tree, "actions:trigger").expect("trigger");
+    assert_eq!(closed_trigger["role"], "button");
+    assert_eq!(closed_trigger["hasPopup"], "menu");
+    assert!(
+        closed_trigger["states"]
+            .as_array()
+            .is_some_and(|states| states.iter().any(|s| s == "collapsed")),
+        "{closed_trigger}"
+    );
+    let closed_mirror: Vec<serde_json::Value> = serde_json::from_str(&rt.a11y_json()).unwrap();
+    assert!(
+        closed_mirror
+            .iter()
+            .any(|e| e["t"] == "Actions" && e["hp"] == "menu" && e["x"] == false),
+        "{}",
+        rt.a11y_json()
+    );
+
+    tap(&mut rt, "actions:trigger");
+    let open_tree = rt.accessibility_json();
+    let open_trigger = find_node(&open_tree, "actions:trigger").expect("open trigger");
+    assert_eq!(open_trigger["hasPopup"], "menu");
+    assert!(
+        open_trigger["states"]
+            .as_array()
+            .is_some_and(|states| states.iter().any(|s| s == "expanded")),
+        "{open_trigger}"
+    );
+    assert!(
+        open_trigger["controls"]
+            .as_array()
+            .is_some_and(|ids| ids.iter().any(|id| id == "actions:menu")),
+        "{open_trigger}"
+    );
+    let open_mirror: Vec<serde_json::Value> = serde_json::from_str(&rt.a11y_json()).unwrap();
+    assert!(
+        open_mirror
+            .iter()
+            .any(|e| e["t"] == "Actions" && e["hp"] == "menu" && e["x"] == true),
+        "{}",
+        rt.a11y_json()
+    );
 }
