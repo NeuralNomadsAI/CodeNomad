@@ -69,8 +69,13 @@ function parseLegacyCondition(raw: unknown): MissionEventConditionV3 | undefined
   }
   if (kind === "repository-activity" && str(raw.host) && str(raw.repository)) {
     const provider = raw.provider === "gitlab" || raw.provider === "gitea" ? raw.provider : "github"
-    const activity = raw.activity === "issues" || raw.activity === "pull-requests" || raw.activity === "releases" ? raw.activity : "all"
-    return { kind: "repository-activity", provider, host: str(raw.host)!, repository: str(raw.repository)!, activity, ...(str(raw.author) ? { author: str(raw.author) } : {}) }
+    const identity = { kind, provider, host: str(raw.host)!, repository: str(raw.repository)!, ...(str(raw.author) ? { author: str(raw.author)!.toLowerCase() } : {}) } as const
+    const event = raw.event === "pull-request-created" ? "pull-request-opened" : raw.event
+    if (event === "issue-created" || event === "pull-request-opened" || event === "pull-request-merged") return { ...identity, event }
+    if (raw.event !== undefined) return undefined
+    if (raw.activity === "issues" || raw.activity === "pull-requests" || raw.activity === "releases" || raw.activity === "all") {
+      return { ...identity, activity: raw.activity }
+    }
   }
   if (kind === "github-issue" || kind === "github-pull-request" || kind === "github-security-alert" || kind === "github-notification") {
     return { kind, ...(str(raw.repository) ? { repository: str(raw.repository) } : {}), ...(str(raw.author) ? { author: str(raw.author) } : {}) }
@@ -87,8 +92,9 @@ function readLegacyCalendars(
   projectID: string,
   automations: readonly LegacyAutomation[],
   slots: ReadonlyMap<string, JsonObj>,
+  tombstoned: ReadonlySet<string>,
 ) {
-  const calendars = new Map<string, { args: JsonObj; slot?: JsonObj; schedules: MissionScheduleV3[] }>()
+  const calendars = new Map<string, { directory: string; args: JsonObj; slot?: JsonObj; schedules: MissionScheduleV3[] }>()
   for (const { id, projectID: owner, sessionID, directory, name, trigger, tz, status, action } of automations) {
     if (owner !== projectID || status === "done" || action.type !== "code"
       || action.code !== LEGACY_CALENDAR_CODE || !isObj(action.args)) continue
@@ -100,14 +106,15 @@ function readLegacyCalendars(
     const calendarID = legacyCalendarID(args.calendar) ?? id
     const slot = slots.get(calendarID)
     const launched = isObj(slot?.launched) ? legacyCalendarID(slot.launched.missionID) : undefined
-    const missionID = launched ?? legacyCalendarID(args.prepared) ?? `msn_cal_${stableToken(calendarID)}`
+    const linked = launched ?? legacyCalendarID(args.prepared)
+    const missionID = linked && !tombstoned.has(linked) ? linked : `msn_cal_${stableToken(calendarID)}`
     const conditions = Array.isArray(args.when)
       ? args.when.map(parseLegacyCondition).filter(condition => condition !== undefined)
       : []
     // An unsupported condition must never turn a conditional launch into an unconditional one.
     if (Array.isArray(args.when) && conditions.length !== args.when.length) continue
 
-    const calendar = calendars.get(missionID) ?? { args, ...(slot ? { slot } : {}), schedules: [] }
+    const calendar = calendars.get(missionID) ?? { directory, args, ...(slot ? { slot } : {}), schedules: [] }
     if (calendar.schedules.length >= MISSION_MAX_SCHEDULES) continue
     calendar.schedules.push({
       id: calendar.schedules.length ? `sch_${stableToken(id)}` : `cal:${calendarID}`,
@@ -128,9 +135,13 @@ function extractSchedules(missionID: string, title: string, launch: unknown, ena
   const conditions: MissionEventConditionV3[] = []
   if (Array.isArray(launch.when)) {
     for (const item of launch.when) {
-      if (!isObj(item)) continue
+      if (!isObj(item)) return []
       if (item.kind === "cron" && str(item.expression)) triggers.push({ type: "cron", cron: str(item.expression)!, tz: str(item.zone) ?? "UTC" })
-      else { const cond = parseLegacyCondition(item); if (cond) conditions.push(cond) }
+      else {
+        const condition = parseLegacyCondition(item)
+        if (!condition) return []
+        conditions.push(condition)
+      }
     }
     if (triggers.length === 0 && conditions.length > 0) triggers.push({ type: "every", every: "15 minutes" })
   } else if (isObj(launch.timing)) {
@@ -146,8 +157,11 @@ function extractSchedules(missionID: string, title: string, launch: unknown, ena
         if (isObj(cal) && str(cal.expression)) triggers.push({ type: "cron", cron: str(cal.expression)!, tz: str(cal.zone) ?? "UTC" })
       }
     }
-    const cond = parseLegacyCondition(launch.condition)
-    if (cond) conditions.push(cond)
+    if (launch.condition != null) {
+      const condition = parseLegacyCondition(launch.condition)
+      if (!condition) return []
+      conditions.push(condition)
+    }
   }
   return triggers.slice(0, MISSION_MAX_SCHEDULES).map((trigger, i) => ({
     id: `sch_${stableToken(`${missionID}\0${i}\0${JSON.stringify(trigger)}`, 16)}`,
@@ -318,7 +332,7 @@ export async function migrateLegacyMissionsV2ToV3(
     if (launched && str(launched.missionID)) calendarByMission.set(str(launched.missionID)!, entry.value)
     if (str(entry.value.coordinatorSessionID)) calendarBySession.set(str(entry.value.coordinatorSessionID)!, entry.value)
   }
-  const nativeCalendars = readLegacyCalendars(projectID, automations, calendarSlots)
+  const nativeCalendars = readLegacyCalendars(projectID, automations, calendarSlots, tombstoned)
 
   const goalByMission = new Map<string, MissionGoalStateV3>()
   for (const entry of goalEntries) {
@@ -411,6 +425,7 @@ export async function migrateLegacyMissionsV2ToV3(
       title: safeTitle, objective: safeObjective, ...(notes ? { notes } : {}),
       template: toTemplate(calendar?.args.template ?? cfg?.template ?? journal?.template),
       status, ...(sessionID ? { sessionID } : {}), autoReport: false,
+      ...(calendar ? { migrationCalendarDirectory: calendar.directory } : {}),
       nodes: safeNodes,
       schedules: schedules.slice(0, MISSION_MAX_SCHEDULES), runs: runs.slice(-MISSION_MAX_RUNS), reports: (journal?.reports ?? []).slice(-MISSION_MAX_REPORTS),
       ...(goal ? { goal } : {}), ...(journal?.summary ? { summary: journal.summary } : {}),

@@ -5,6 +5,7 @@
 //    get (full subtree), update (optimistic revision check), control (cascading pause/resume/stop), delete.
 // Usage: bun scripts/test-missions-v3-native.mjs <absolute-opencode-cli>
 import assert from "node:assert/strict"
+import { execFileSync } from "node:child_process"
 import { createHash, randomUUID } from "node:crypto"
 import { mkdir, readFile, writeFile } from "node:fs/promises"
 import { DatabaseSync } from "node:sqlite"
@@ -36,6 +37,12 @@ const env = await fixtureEnvironment(root, {
   OPENCODE_DISABLE_FFF: "1",
   OPENCODE_SERVER_PASSWORD: password,
 })
+const linkedDir = path.join(root, "linked")
+const git = (...args) => execFileSync("git", args, { cwd: projectDir, env, windowsHide: true })
+git("init", "--quiet", "--template=")
+git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "add", "calendar-input.txt")
+git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "--quiet", "-m", "Fixture")
+git("worktree", "add", "--quiet", "--detach", linkedDir)
 
 const pluginDir = path.join(env.OPENCODE_CONFIG_DIR, "plugins", "codenomad-missions")
 await mkdir(pluginDir, { recursive: true })
@@ -55,10 +62,10 @@ env.OPENCODE_CONFIG_CONTENT = JSON.stringify({
   plugins: [pluginDir],
 })
 
-async function startDaemon(label) {
+async function startDaemon(label, cwd = projectDir) {
   let output = "", spawnError
   const child = spawnFixtureChild(cli, ["serve", "--service", "--hostname", "127.0.0.1", "--port", "0", "--print-logs"], {
-    cwd: projectDir,
+    cwd,
     env,
     fixtureRoot: root,
     windowsHide: true,
@@ -88,7 +95,7 @@ async function startDaemon(label) {
   const client = OpenCode.make({ baseUrl: endpoint.url, headers })
   const rpc = async (method, input = {}) => {
     const url = new URL(`/api/rpc/codenomad.missions/${method}`, endpoint.url)
-    url.searchParams.set("location[directory]", projectDir)
+    url.searchParams.set("location[directory]", cwd)
     const response = await fetch(url, {
       method: "POST",
       headers: { "content-type": "application/json", ...headers },
@@ -162,10 +169,10 @@ try {
         coordinatorSessionID: coordinator.id,
       }), now, now)
       const carrier = `ses_cn_schedule_calendar_${createHash("sha256").update(`${projectID}\0${projectDir}`).digest("hex").slice(0, 24)}`
-      db.prepare(`INSERT INTO automation
+      const insert = db.prepare(`INSERT INTO automation
         (id, project_id, session_id, directory, name, trigger, tz, action, next_due_at, time_created, time_updated)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-        .run("aut_legacy_admin", projectID, carrier, projectDir, legacyDoc.configuration.title,
+      insert.run("aut_legacy_admin", projectID, carrier, projectDir, legacyDoc.configuration.title,
           JSON.stringify({ type: "cron", cron: "0 9 * * *", tz: "Europe/Paris" }), "Europe/Paris",
           JSON.stringify({
             type: "code", code: "return { state: { last: await tools.codenomad.mission_calendar_run(args) } }",
@@ -174,17 +181,34 @@ try {
               when: [{ kind: "files-changed", paths: ["calendar-input.txt"] }],
             },
           }), now + 86_400_000, now, now)
+      put.run(`${prefix}codenomad-missions/documents-v1/project/${token}/tombstones`, JSON.stringify({
+        entries: [{ id: "msn_deleted_launch" }],
+      }), now, now)
+      put.run(`${prefix}codenomad-missions/calendar-v1/${token}/cal_deleted_launch`, JSON.stringify({
+        version: 1, launched: { automationID: "aut_legacy_deleted", missionID: "msn_deleted_launch", run: 1, at: now - 5_000, outcome: "removed" },
+      }), now, now)
+      insert.run("aut_legacy_deleted", projectID, carrier, projectDir, "Surviving Calendar",
+        JSON.stringify({ type: "cron", cron: "0 10 * * *", tz: "Europe/Paris" }), "Europe/Paris",
+        JSON.stringify({
+          type: "code", code: "return { state: { last: await tools.codenomad.mission_calendar_run(args) } }",
+          args: {
+            calendar: "cal_deleted_launch", title: "Surviving Calendar",
+            when: [{ kind: "repository-activity", provider: "github", host: "github.com", repository: "fixture/synthetic", event: "pull-request-created" }],
+          },
+        }), now + 86_400_000, now, now)
     } finally {
       db.close()
     }
   }
 
   // Boot 2: plugin loads, migrates legacy doc, and serves full recursive RPC lifecycle.
-  daemon = await startDaemon("boot-2")
-  await daemon.client.location.get({ location })
+  daemon = await startDaemon("boot-2", linkedDir)
+  const linked = { directory: linkedDir }
+  const linkedProject = (await daemon.client.location.get({ location: linked })).project
+  assert.equal(linkedProject.id, projectID)
   const deadline2 = Date.now() + 15_000
   while (Date.now() < deadline2) {
-    const p = (await daemon.client.plugin.list({ location })).data.find(item => item.id === "codenomad.missions")
+    const p = (await daemon.client.plugin.list({ location: linked })).data.find(item => item.id === "codenomad.missions")
     if (p?.state.status === "failed") throw new Error(JSON.stringify(p))
     if (p?.state.status === "active") break
     await delay(50)
@@ -200,19 +224,28 @@ try {
   assert.equal(migrated.mission.schedules[0].id, "cal:cal_legacy_admin")
   assert.deepEqual(migrated.mission.schedules[0].trigger, { type: "cron", cron: "0 9 * * *", tz: "Europe/Paris" })
   assert.equal(migrated.mission.status, "idle")
+  const surviving = afterBoot.body.output.missions.find(m => m.mission.schedules[0]?.id === "cal:cal_deleted_launch")
+  assert(surviving && surviving.mission.id !== "msn_deleted_launch")
+  assert.equal(surviving.mission.schedules[0].conditions[0].event, "pull-request-opened")
+  assert(!afterBoot.body.output.missions.some(m => m.mission.id === "msn_deleted_launch"))
   let replacement
+  let survivingRule
   while (Date.now() < deadline2) {
     const listed = await daemon.client.experimental.automation.list({ directory: projectDir })
     replacement = listed.find(({ action }) => action.type === "code"
       && action.args?.missionID === migrated.mission.id
       && action.args?.scheduleID === "cal:cal_legacy_admin")
-    if (replacement) break
+    survivingRule = listed.find(({ action }) => action.type === "code" && action.args?.missionID === surviving.mission.id)
+    if (replacement && survivingRule) break
     await delay(50)
   }
   assert(replacement, "OpenCode must arm the converted rule without CodeNomad running")
   assert.equal(replacement.status, "active")
   assert.equal(replacement.sessionID, coordinator.id)
   assert.deepEqual(replacement.trigger, migrated.mission.schedules[0].trigger)
+  assert(survivingRule?.sessionID, "The calendar whose last Mission was deleted must get a new coordinator")
+  assert.equal(survivingRule.status, "active")
+  assert.equal(path.normalize(survivingRule.directory), path.normalize(projectDir))
   const api = await daemon.openapi()
   if (api.paths["/api/experimental/automation/{automationID}/run"]?.post) {
     const ticked = await daemon.client.experimental.automation.run({ automationID: replacement.id })

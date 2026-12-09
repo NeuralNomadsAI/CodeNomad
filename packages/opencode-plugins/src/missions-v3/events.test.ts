@@ -108,6 +108,12 @@ describe("missions-v3 event condition security & forge filtering", () => {
       assert.equal(valid.status, "unchanged")
       assert.equal(gitCalls.length, 1)
       assert.deepEqual(gitCalls[0]!.args, ["rev-parse", "--verify", "--end-of-options", "refs/heads/main"])
+      const legacy = await evaluateConditions(
+        [{ kind: "branch-commits", ref: "refs/heads/main", directory: root }],
+        root, [], { runGit },
+      )
+      assert.equal(legacy.status, "unchanged")
+      assert.equal(gitCalls[1]?.dir, root)
     } finally {
       await fs.rm(base, { recursive: true, force: true })
     }
@@ -177,6 +183,42 @@ describe("missions-v3 event condition security & forge filtering", () => {
     )
     assert.equal(goodHostCase.status, "unchanged")
     assert.equal(requests.length, 1)
+  })
+
+  it("only wakes a migrated merge rule for a newly merged pull request", async () => {
+    const term = { kind: "repository-activity", provider: "github", host: "github.com", repository: "org/repo", event: "pull-request-merged" } as const
+    const before = "2026-01-01T10:00:00Z"
+    const after = "2026-01-01T11:00:00Z"
+    const pull = {
+      number: 2, title: "A change", html_url: "https://github.com/org/repo/pull/2",
+      user: { login: "alice" }, created_at: before, updated_at: before,
+      pull_request: { merged_at: null as string | null },
+    }
+    let responseDate = before
+    const forge = {
+      openRepository: async () => ({
+        status: "ok" as const,
+        repository: { provider: "github" as const, host: "github.com", path: "org/repo", webUrl: "https://github.com/org/repo", access: "cli" as const },
+        transport: {
+          access: "cli" as const,
+          request: async () => ({
+            status: 200, headers: new Map([["date", responseDate]]),
+            body: JSON.stringify([pull, { ...pull, number: 1, html_url: "https://github.com/org/repo/issues/1", pull_request: undefined }]),
+          }),
+        },
+      }),
+    }
+    const baseline = await evaluateConditions([term], "/repo", [], { forge })
+    assert.equal(baseline.status, "unchanged")
+    responseDate = after
+    pull.updated_at = after
+    const edit = await evaluateConditions([term], "/repo", baseline.checkpoints, { forge })
+    assert.equal(edit.status, "unchanged")
+    pull.pull_request.merged_at = after
+    const merge = await evaluateConditions([term], "/repo", edit.checkpoints, { forge })
+    assert.equal(merge.status, "changed")
+    const replay = await evaluateConditions([term], "/repo", merge.checkpoints, { forge })
+    assert.equal(replay.status, "unchanged")
   })
 
   it("queries /pulls for github-pull-request and honors author filtering in repository-activity and github-pull-request", async () => {
