@@ -396,21 +396,7 @@ async fn discard_owned(app: Shared, id: String, only_if_empty: bool) -> Result<S
         .into());
     }
 
-    let deadline = tokio::time::Instant::now() + daemon::TIMEOUT;
-    let endpoint =
-        app.native.acquire(deadline).await.map_err(|r| error(Status::SERVICE_UNAVAILABLE, &r.to_string()))?;
-    crate::extensions::lifecycle::prepare(&app, &endpoint).await;
-
-    let inventory = list_sessions(&app, &endpoint, &service_directory).await?;
     if only_if_empty {
-        if !inventory.in_folder.is_empty() {
-            return Err(TempError::new(
-                "temporary_has_conversations",
-                "This temporary instance has conversations",
-                Status::CONFLICT,
-            )
-            .into());
-        }
         let app_check = app.clone();
         let name_check = name.clone();
         let folder_check = folder.clone();
@@ -430,6 +416,21 @@ async fn discard_owned(app: Shared, id: String, only_if_empty: bool) -> Result<S
                 TempError::new("temporary_not_empty", "This temporary folder is not empty", Status::CONFLICT).into()
             );
         }
+    }
+
+    let deadline = tokio::time::Instant::now() + daemon::TIMEOUT;
+    let endpoint =
+        app.native.acquire(deadline).await.map_err(|r| error(Status::SERVICE_UNAVAILABLE, &r.to_string()))?;
+    crate::extensions::lifecycle::prepare(&app, &endpoint).await;
+
+    let inventory = list_sessions(&app, &endpoint, &service_directory).await?;
+    if only_if_empty && !inventory.in_folder.is_empty() {
+        return Err(TempError::new(
+            "temporary_has_conversations",
+            "This temporary instance has conversations",
+            Status::CONFLICT,
+        )
+        .into());
     }
 
     let active = active_sessions(&app, &endpoint).await?;
