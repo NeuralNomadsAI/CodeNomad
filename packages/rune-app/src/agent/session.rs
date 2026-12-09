@@ -333,23 +333,31 @@ impl Ui {
                     self.queue_forms_read(self.forms_lane.generation);
                 }
             }
-        } else if needs_form
-            && self.reconcile_form_owner.is_some()
-            && self.reconcile_retry_attempts >= MAX_RECOVERY_ATTEMPTS
-        {
-            // Bounded fallback: after MAX_RECOVERY_ATTEMPTS failed targeted owner reads,
-            // release the external-form lock (keeping the form visible as pending and the
-            // error shown) so a persistently failing or truncated scope never locks forever.
-            self.reconcile_form_owner = None;
-            self.forms_lane.reconciling = false;
-            if self.forms_lane.known && !self.session_forms_reading {
-                self.confirmed_forms_generation = self.forms_lane.generation;
+        } else if self.reconcile_retry_attempts >= MAX_RECOVERY_ATTEMPTS {
+            if needs_perm && self.reconcile_permission_session.is_some() {
+                // Bounded fallback: after MAX_RECOVERY_ATTEMPTS failed external owner reads,
+                // release the external-permission lock back to dev's active-session read path
+                // so an unreachable or moved external session never locks the app forever.
+                self.reconcile_permission_session = None;
+                self.permissions_lane.reconciling = false;
+                self.dispatch_permissions_read(self.permissions_lane.generation);
+                self.refresh_forms();
             }
-            if !self.permissions_lane.reconciling {
+            if needs_form && self.reconcile_form_owner.is_some() {
+                // Bounded fallback: after MAX_RECOVERY_ATTEMPTS failed targeted owner reads,
+                // release the external-form lock (keeping the form visible as pending and the
+                // error shown) so a persistently failing or truncated scope never locks forever.
+                self.reconcile_form_owner = None;
+                self.forms_lane.reconciling = false;
+                if self.forms_lane.known && !self.session_forms_reading {
+                    self.confirmed_forms_generation = self.forms_lane.generation;
+                }
+                self.queue_forms_read(self.forms_lane.generation);
+            }
+            if !self.permissions_lane.reconciling && !self.forms_lane.reconciling {
                 self.reconcile_retry_attempts = 0;
                 self.reconcile_retry_at = None;
             }
-            self.queue_forms_read(self.forms_lane.generation);
         }
         // A failed plain read retries on its own budget; it locks nothing meanwhile.
         let lane = &mut self.permissions_lane;

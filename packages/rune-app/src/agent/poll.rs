@@ -99,19 +99,20 @@ impl Ui {
                     self.permissions_lane.reading = false;
                     if !self.scope_missing && generation == self.permissions_lane.generation {
                         let own_ok = own_permissions.is_some();
-                        let target_ok = target_permissions.is_some();
                         self.permissions_lane.settle_read(own_ok);
                         self.apply_permissions(own_permissions);
                         if let Some(target_perms) = target_permissions {
                             self.reconcile_permission_session = None;
                             self.permissions_lane.reconciling = false;
+                            self.permissions_lane.error = !own_ok;
                             self.apply_external_session_permissions(
                                 &target_session,
                                 target_perms,
                                 None,
                             );
+                        } else {
+                            self.permissions_lane.error = true;
                         }
-                        self.permissions_lane.error |= !target_ok;
                         self.sync_error();
                     }
                 }

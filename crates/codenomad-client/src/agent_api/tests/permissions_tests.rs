@@ -576,6 +576,13 @@ fn permissions_snapshot_for_reads_target_session_treats_404_as_empty_and_rejects
                 )
             } else if line.contains("/session/ses_deleted/permission") {
                 ("404 Not Found", r#"{"error":"session not found"}"#.into())
+            } else if line.contains("/session/ses_moved/permission") {
+                (
+                    "403 Forbidden",
+                    r#"{"error":"Session does not belong to workspace","reason":"session_located_elsewhere"}"#.into(),
+                )
+            } else if line.contains("/session/ses_forbidden/permission") {
+                ("403 Forbidden", r#"{"error":"Forbidden"}"#.into())
             } else {
                 (
                     "500 Internal Server Error",
@@ -616,6 +623,17 @@ fn permissions_snapshot_for_reads_target_session_treats_404_as_empty_and_rejects
         .expect("HTTP 404 on deleted external session must confirm empty permissions");
     assert!(gone.is_empty());
 
+    let moved = rt
+        .block_on(backend.permissions_snapshot_for("ses_moved"))
+        .expect("HTTP 403 session_located_elsewhere must confirm empty permissions");
+    assert!(moved.is_empty());
+
+    assert!(
+        rt.block_on(backend.permissions_snapshot_for("ses_forbidden"))
+            .is_none(),
+        "generic/auth HTTP 403 without session_located_elsewhere must fail closed as None"
+    );
+
     assert!(
         rt.block_on(backend.permissions_snapshot_for("ses_broken"))
             .is_none(),
@@ -623,10 +641,12 @@ fn permissions_snapshot_for_reads_target_session_treats_404_as_empty_and_rejects
     );
 
     let reqs = seen.lock().unwrap().clone();
-    assert_eq!(reqs.len(), 3);
+    assert_eq!(reqs.len(), 5);
     assert!(reqs[0].contains("/session/ses_other/permission"));
     assert!(reqs[1].contains("/session/ses_deleted/permission"));
-    assert!(reqs[2].contains("/session/ses_broken/permission"));
+    assert!(reqs[2].contains("/session/ses_moved/permission"));
+    assert!(reqs[3].contains("/session/ses_forbidden/permission"));
+    assert!(reqs[4].contains("/session/ses_broken/permission"));
 
     stop.store(true, Ordering::SeqCst);
     let _ = TcpStream::connect(addr);
