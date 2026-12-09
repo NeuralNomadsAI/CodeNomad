@@ -11,12 +11,12 @@ use std::time::{Duration, Instant};
 
 const LOCAL_TRIGGER: &str = "plugin-actions-ctrl:gpt6-long-context";
 const LOCAL_MENU: &str = "plugin-menu-ctrl:gpt6-long-context-menu";
-const HOST_TRIGGER: &str = "plugin-actions-ctrl:blender-plugin";
+pub(super) const HOST_TRIGGER: &str = "plugin-actions-ctrl:blender-plugin";
 const HOST_MENU: &str = "plugin-menu-ctrl:blender-plugin-menu";
-const HOST_ACTION: &str = "plugin-host-ctrl:blender-plugin";
+pub(super) const HOST_ACTION: &str = "plugin-host-ctrl:blender-plugin";
 const CATALOG: &str = "integration-catalog-dialog";
 const CONFIRM: &str = "integration-install-dialog";
-const ACCEPT: &str = "integration-confirm-install";
+pub(super) const ACCEPT: &str = "integration-confirm-install";
 
 fn render(s: &State, cx: &mut Cx<State>) -> El {
     layout::render(cx, |_| {
@@ -36,14 +36,14 @@ fn render(s: &State, cx: &mut Cx<State>) -> El {
     })
 }
 
-fn poll(rt: &mut Runtime<State>, now: f64) {
+pub(super) fn poll(rt: &mut Runtime<State>, now: f64) {
     rt.update(|s, tx| {
         s.status_services.plugins.poll(now, &s.reads, &s.wake, tx);
     });
     rt.frame(now);
 }
 
-fn until(rt: &mut Runtime<State>, now: f64, ready: impl Fn(&State) -> bool) {
+pub(super) fn until(rt: &mut Runtime<State>, now: f64, ready: impl Fn(&State) -> bool) {
     let deadline = Instant::now() + Duration::from_secs(3);
     while !ready(&rt.state) {
         assert!(Instant::now() < deadline, "Status Plugins did not settle");
@@ -52,7 +52,7 @@ fn until(rt: &mut Runtime<State>, now: f64, ready: impl Fn(&State) -> bool) {
     }
 }
 
-fn controls() -> Value {
+pub(super) fn controls() -> Value {
     let revision = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
     let local = json!({
         "key":"local", "id":"gpt6-long-context",
@@ -80,7 +80,7 @@ fn controls() -> Value {
     })
 }
 
-fn catalog() -> Value {
+pub(super) fn catalog() -> Value {
     json!({
         "location":{"directory":"/repo"},"catalog":{"state":"fresh"},
         "integrations":[
@@ -96,7 +96,7 @@ fn catalog() -> Value {
     })
 }
 
-async fn setup(http: &Http) -> Runtime<State> {
+pub(super) async fn setup(http: &Http) -> Runtime<State> {
     let mut backend = http.backend.clone();
     backend.session_directory = Some("/repo".into());
     let attestation = {
@@ -183,7 +183,7 @@ fn press(rt: &mut Runtime<State>, key: Key, now: f64) {
     rt.frame(now);
 }
 
-fn click(rt: &mut Runtime<State>, key: &str, now: f64) {
+pub(super) fn click(rt: &mut Runtime<State>, key: &str, now: f64) {
     let (x, y) = rt
         .find(key)
         .unwrap_or_else(|| panic!("{key}: {}", rt.accessibility_json()));
@@ -207,7 +207,7 @@ fn plugins_heading_focused(rt: &Runtime<State>) -> bool {
     })
 }
 
-fn open_menu(rt: &mut Runtime<State>, trigger: &str, now: f64) {
+pub(super) fn open_menu(rt: &mut Runtime<State>, trigger: &str, now: f64) {
     rt.update(|_, tx: &mut Tx| tx.focus(trigger, true));
     rt.frame(now);
     press(rt, Key::Enter, now);

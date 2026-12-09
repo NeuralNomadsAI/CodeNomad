@@ -82,6 +82,10 @@ impl IntegrationActions {
         self.consent.is_some()
     }
 
+    pub(super) fn in_flight(&self) -> bool {
+        self.flight.is_some()
+    }
+
     pub(in crate::shell) fn confirmation(&self) -> Option<(&Install, bool)> {
         self.consent
             .as_ref()
@@ -105,6 +109,14 @@ impl PluginsPanel {
         self.open_overflow_key = None;
         self.add_open = false;
         self.integration_actions.catalog_open = true;
+        if self.integrations_failed
+            || self
+                .integrations
+                .as_ref()
+                .is_none_or(|s| s.catalog_state == CatalogState::Unavailable)
+        {
+            self.refresh_catalog();
+        }
         tx.focus(CATALOG_CLOSE, tx.focus_visible());
     }
 
@@ -176,11 +188,20 @@ impl PluginsPanel {
     }
 
     pub(in crate::shell) fn refresh_catalog(&mut self) {
-        if self.failed {
+        if !self.online {
+            return;
+        }
+        if self.reading() || (self.write_unconfirmed && !self.failed) {
+            self.integrations_dirty = true;
+            self.integrations_wait_for_catalog = true;
+            self.integration_actions.revoke();
+            return;
+        }
+        if self.failed || self.snapshot.is_none() || self.location_unconfirmed {
             self.request_refresh();
             return;
         }
-        if self.online && !self.catalog_reading() {
+        if !self.catalog_reading() {
             self.integrations_dirty = true;
             self.integrations_wait_for_catalog = true;
             self.integration_actions.revoke();
@@ -301,9 +322,13 @@ impl PluginsPanel {
             };
             self.integration_actions.close();
             self.write_active = true;
+            self.read = None;
+            self.dirty = false;
+            self.pause_integrations_read();
             tx.return_focus(ADD_TRIGGER, tx.focus_visible());
             Some(guard)
         } else {
+            self.pause_integrations_read();
             tx.return_focus(consent.return_focus, tx.focus_visible());
             None
         };

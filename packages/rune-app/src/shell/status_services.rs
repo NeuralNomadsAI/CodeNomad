@@ -10,6 +10,8 @@ mod plugins_cards;
 mod plugins_view;
 pub(super) use plugins_view::catalog::layers as integration_layers;
 #[cfg(all(test, not(target_arch = "wasm32")))]
+mod integration_recovery_tests;
+#[cfg(all(test, not(target_arch = "wasm32")))]
 mod integration_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests;
