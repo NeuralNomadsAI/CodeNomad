@@ -82,7 +82,10 @@ function resolveFixtureNpmCli() {
   const rel = windows ? "node_modules/npm/bin/npm-cli.js" : "../lib/node_modules/npm/bin/npm-cli.js"
   const sibling = path.resolve(path.dirname(process.execPath), rel)
   if (existsSync(sibling)) return sibling
-  const pathEntries = (process.env.PATH || process.env.Path || "").split(path.delimiter).filter(Boolean)
+  const pathEntries = (process.env.PATH || process.env.Path || "")
+    .split(path.delimiter)
+    .map(entry => entry.trim().replace(/^"+|"+$/g, ""))
+    .filter(Boolean)
   const names = windows ? ["npm.cmd", "node.exe"] : ["npm", "node"]
   for (const dir of pathEntries) {
     for (const name of names) {
