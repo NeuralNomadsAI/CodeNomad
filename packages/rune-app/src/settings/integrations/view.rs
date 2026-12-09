@@ -30,25 +30,27 @@ pub(in crate::settings) fn view<S: 'static>(
             Some((t("integrations.connection.unsupported").to_owned(), false))
         }
         LoadState::Error => Some((t("integrations.catalogUnavailable").to_owned(), true)),
-        LoadState::Ready(snapshot) => match snapshot.catalog_state {
-            CatalogState::Unavailable => {
-                Some((t("integrations.catalogUnavailable").to_owned(), true))
-            }
-            CatalogState::Stale => Some((
-                catalog_date(snapshot.fetched_at.as_deref()).map_or_else(
-                    || t("integrations.catalogUnavailable").to_owned(),
-                    |date| format_template("integrations.catalogStale", &[("date", date)]),
-                ),
-                false,
-            )),
-            CatalogState::Fresh if panel.refresh_error => {
+        LoadState::Ready(snapshot) => {
+            if panel.refresh_error {
                 Some((t("integrations.error.retry").to_owned(), true))
-            }
-            CatalogState::Fresh if panel.reading() || panel.stale => {
+            } else if panel.reading() || panel.stale {
                 Some((t("rune.loading").to_owned(), false))
+            } else {
+                match snapshot.catalog_state {
+                    CatalogState::Unavailable => {
+                        Some((t("integrations.catalogUnavailable").to_owned(), true))
+                    }
+                    CatalogState::Stale => Some((
+                        catalog_date(snapshot.fetched_at.as_deref()).map_or_else(
+                            || t("integrations.catalogUnavailable").to_owned(),
+                            |date| format_template("integrations.catalogStale", &[("date", date)]),
+                        ),
+                        false,
+                    )),
+                    CatalogState::Fresh => None,
+                }
             }
-            CatalogState::Fresh => None,
-        },
+        }
     };
     body = body.child(chrome::card(
         layout::action_row()
@@ -62,7 +64,7 @@ pub(in crate::settings) fn view<S: 'static>(
                         }
                     },
                 )
-                .key("integrations-refresh"),
+                .key("integrations-panel-refresh"),
             )
             .children(header_status.map(|(label, alert)| {
                 if alert {

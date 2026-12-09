@@ -1,6 +1,8 @@
 //! Integration catalog and application actions.
 mod catalog;
 mod catalog_receipt;
+#[cfg(test)]
+mod catalog_tests;
 mod installation;
 mod state;
 #[cfg(test)]

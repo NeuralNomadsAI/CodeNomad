@@ -6,7 +6,7 @@ use codenomad_client::{
         CatalogState, IntegrationFamily, IntegrationScope, IntegrationsSnapshot,
     },
 };
-use rune::{El, Tx, col, text};
+use rune::{El, Tx, col, el, row, text};
 use rune_theme_codenomad::{
     Space, TextRole, git_panel,
     layout::{self, Layout},
@@ -104,15 +104,17 @@ pub(crate) fn catalog_body<S: 'static>(
         let id = &entry.id;
         let name = &entry.display_name;
         let summary = localized_summary(entry, locale());
-        let info_id = id.clone();
-        let toggle_info = toggle_info.clone();
-        let info = settings::info_tip(
-            &format_template("integrations.info", &[("name", name)]),
-            summary,
-            view.open_info == Some(id),
-            move |s: &mut S| toggle_info(s, &info_id),
-        )
-        .key(format!("integration-info-{id}"));
+        let info = (!summary.is_empty()).then(|| {
+            let info_id = id.clone();
+            let toggle_info = toggle_info.clone();
+            settings::info_tip(
+                &format_template("integrations.info", &[("name", name)]),
+                summary,
+                view.open_info == Some(id),
+                move |s: &mut S| toggle_info(s, &info_id),
+            )
+            .key(format!("integration-info-{id}"))
+        });
         let docs = entry.docs.clone().map(|docs| {
             status_panel::compact_icon_action(
                 &BOOK_OPEN,
@@ -130,6 +132,8 @@ pub(crate) fn catalog_body<S: 'static>(
         let scope = if entry.family == IntegrationFamily::Native {
             let reason = t("integrations.section.scopeGlobalOnly");
             layout::button(global, false, |_: &mut S| {})
+                .w(112.0)
+                .opacity(0.65)
                 .role("combobox")
                 .aria_disabled(true)
                 .label(&scope_label)
@@ -170,30 +174,46 @@ pub(crate) fn catalog_body<S: 'static>(
                 layers,
             )
         };
+        let identity = row()
+            .flex_wrap()
+            .items_center()
+            .separate(Space::Xs)
+            .grow(1.0)
+            .shrink()
+            .min_w(160.0)
+            .child(
+                text(name)
+                    .text_role(TextRole::Button)
+                    .literal_direction()
+                    .wrap()
+                    .shrink()
+                    .min_w(0.0),
+            )
+            .child(el().child(rune_theme_codenomad::attachment::status_badge(
+                family_label(entry.family),
+            )))
+            .children(info)
+            .children(docs);
+        let controls = row()
+            .flex_wrap()
+            .items_center()
+            .separate(Space::Xs)
+            .child(scope)
+            .child(
+                settings::secondary_action_tx(
+                    t("integrations.catalog.install"),
+                    !view.writable,
+                    move |s: &mut S, tx| install(s, &install_id, tx),
+                )
+                .label(format!("{} — {name}", t("integrations.catalog.install")))
+                .key(format!("integration-install-{id}")),
+            );
         list = list.child(
             layout::action_row()
+                .justify_between()
                 .separate(Space::Xs)
-                .child(
-                    text(name)
-                        .text_role(TextRole::Button)
-                        .literal_direction()
-                        .wrap(),
-                )
-                .child(rune_theme_codenomad::attachment::status_badge(
-                    family_label(entry.family),
-                ))
-                .child(info)
-                .children(docs)
-                .child(scope)
-                .child(
-                    settings::secondary_action_tx(
-                        t("integrations.catalog.install"),
-                        !view.writable,
-                        move |s: &mut S, tx| install(s, &install_id, tx),
-                    )
-                    .label(format!("{} — {name}", t("integrations.catalog.install")))
-                    .key(format!("integration-install-{id}")),
-                )
+                .child(identity)
+                .child(controls)
                 .key(format!("integration-catalog-{id}")),
         );
     }
