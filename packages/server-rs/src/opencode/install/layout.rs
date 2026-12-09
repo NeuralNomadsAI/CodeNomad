@@ -350,6 +350,35 @@ pub(super) fn sh(target: &str) -> String {
     )
 }
 
+fn powershell_single_quoted(text: &str) -> Result<String, String> {
+    if text.contains(['\0', '\r', '\n']) {
+        return Err("Could not register the user terminal PATH".into());
+    }
+    let mut output = String::from("'");
+    for c in text.chars() {
+        output.push(c);
+        if matches!(c, '\'' | '\u{2018}' | '\u{2019}' | '\u{201a}' | '\u{201b}') {
+            output.push(c);
+        }
+    }
+    output.push('\'');
+    Ok(output)
+}
+
+fn windows_path_script(bin: &Path) -> Result<String, String> {
+    let bin_text = bin.to_string_lossy();
+    let quoted = powershell_single_quoted(&bin_text)?;
+    Ok(format!(
+        "$ErrorActionPreference = 'Stop'\n$bin = {quoted}\n$key = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey('Environment')\ntry {{\n\
+         \x20 $raw = $key.GetValue('Path', '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)\n\
+         \x20 $kind = if ($key.GetValueNames() -contains 'Path') {{ $key.GetValueKind('Path') }} else {{ [Microsoft.Win32.RegistryValueKind]::ExpandString }}\n\
+         \x20 $found = @($raw -split ';' | Where-Object {{ [Environment]::ExpandEnvironmentVariables($_).TrimEnd('\\\\') -ieq $bin.TrimEnd('\\\\') }}).Count -gt 0\n\
+         \x20 if (-not $found) {{ $key.SetValue('Path', (($raw.TrimEnd(';') + ';' + $bin).TrimStart(';')), $kind) }}\n}} finally {{ $key.Dispose() }}\n\
+         Add-Type -Namespace CodeNomad -Name EnvironmentBroadcast -MemberDefinition '[System.Runtime.InteropServices.DllImport(\"user32.dll\", CharSet=System.Runtime.InteropServices.CharSet.Unicode)] public static extern System.IntPtr SendMessageTimeout(System.IntPtr h, uint m, System.UIntPtr w, string l, uint f, uint t, out System.UIntPtr r);'\n\
+         $result = [UIntPtr]::Zero\n[void][CodeNomad.EnvironmentBroadcast]::SendMessageTimeout([IntPtr]0xffff, 0x1a, [UIntPtr]::Zero, 'Environment', 2, 2000, [ref]$result)\n"
+    ))
+}
+
 /// `registerUserPath`: the user PATH (Windows registry, kept unexpanded, then a settings broadcast)
 /// or the shell profiles.
 pub async fn register_path(bin: &Path) -> Result<(), String> {
@@ -358,17 +387,7 @@ pub async fn register_path(bin: &Path) -> Result<(), String> {
     }
     let bin = bin.to_path_buf();
     if cfg!(windows) {
-        let bin_text = bin.to_string_lossy().into_owned();
-        let script = format!(
-            "$ErrorActionPreference = 'Stop'\n$bin = '{}'\n$key = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey('Environment')\ntry {{\n\
-             \x20 $raw = $key.GetValue('Path', '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)\n\
-             \x20 $kind = if ($key.GetValueNames() -contains 'Path') {{ $key.GetValueKind('Path') }} else {{ [Microsoft.Win32.RegistryValueKind]::ExpandString }}\n\
-             \x20 $found = @($raw -split ';' | Where-Object {{ [Environment]::ExpandEnvironmentVariables($_).TrimEnd('\\\\') -ieq $bin.TrimEnd('\\\\') }}).Count -gt 0\n\
-             \x20 if (-not $found) {{ $key.SetValue('Path', (($raw.TrimEnd(';') + ';' + $bin).TrimStart(';')), $kind) }}\n}} finally {{ $key.Dispose() }}\n\
-             Add-Type -Namespace CodeNomad -Name EnvironmentBroadcast -MemberDefinition '[System.Runtime.InteropServices.DllImport(\"user32.dll\", CharSet=System.Runtime.InteropServices.CharSet.Unicode)] public static extern System.IntPtr SendMessageTimeout(System.IntPtr h, uint m, System.UIntPtr w, string l, uint f, uint t, out System.UIntPtr r);'\n\
-             $result = [UIntPtr]::Zero\n[void][CodeNomad.EnvironmentBroadcast]::SendMessageTimeout([IntPtr]0xffff, 0x1a, [UIntPtr]::Zero, 'Environment', 2, 2000, [ref]$result)\n",
-            bin_text.replace('\'', "''")
-        );
+        let script = windows_path_script(&bin)?;
         use base64::Engine;
         let utf16: Vec<u8> = script.encode_utf16().flat_map(u16::to_le_bytes).collect();
         let root = std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".into());
@@ -401,6 +420,9 @@ pub async fn register_path(bin: &Path) -> Result<(), String> {
 
 fn register_path_unix(bin: &Path) -> Result<(), String> {
     let bin_text = bin.to_string_lossy().into_owned();
+    if bin_text.contains(['\0', '\r', '\n']) {
+        return Err("Register the OpenCode installation directory in this shell's PATH manually".into());
+    }
     let home = PathBuf::from(
         std::env::var_os("HOME").ok_or("Register the OpenCode installation directory in this shell's PATH manually")?,
     );
@@ -507,5 +529,20 @@ mod tests {
         drop(held);
         drop(lock(&prefix).unwrap());
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn path_registration_escapes_powershell_unicode_quotes_and_rejects_control_chars() {
+        let smart_quotes = Path::new("C:\\Users\\O'’‘‚‛Connor\\AppData\\Roaming\\npm");
+        let script = windows_path_script(smart_quotes).unwrap();
+        let expected_line = "$bin = 'C:\\Users\\O''’’‘‘‚‚‛‛Connor\\AppData\\Roaming\\npm'";
+        assert!(
+            script.lines().any(|line| line == expected_line),
+            "expected all five PowerShell single-quote delimiters to be doubled:\n{script}"
+        );
+        for bad in ["C:\\bin\nWrite-Host pwn", "C:\\bin\rfoo", "C:\\bin\0foo"] {
+            assert!(windows_path_script(Path::new(bad)).is_err(), "windows script must reject {bad:?}");
+            assert!(register_path_unix(Path::new(bad)).is_err(), "unix path registration must reject {bad:?}");
+        }
     }
 }
