@@ -159,6 +159,16 @@ describe("missions-v3 event condition security & forge filtering", () => {
     assert.match(wrongHost.error ?? "", /Forge mismatch/i)
     assert.equal(requests.length, 0)
 
+    for (const badRef of ["..", "refs/heads/..", "refs/heads/.", "refs/heads/"]) {
+      const res = await evaluateConditions(
+        [{ kind: "remote-branch-commits", provider: "github", host: "github.com", repository: "org/repo", ref: badRef }],
+        "/repo",
+        [],
+        { forge: makeForge("github", "github.com") },
+      )
+      assert.equal(res.status, "unread", `expected rejection for ref: ${badRef}`)
+    }
+
     const goodHostCase = await evaluateConditions(
       [{ kind: "remote-branch-commits", provider: "github", host: "GitHub.com", repository: "org/repo", ref: "main" }],
       "/repo",

@@ -187,6 +187,9 @@ async function readRemoteBranch(
   if (conn.status !== "ok") throw new Error(`Forge unavailable: ${conn.reason}`)
   assertForgeMatches(conn.repository, condition)
   const branch = condition.ref.replace(/^refs\/heads\//, "")
+  if (!branch || branch === "." || branch === "..") {
+    throw new Error(`Invalid remote branch ref: ${condition.ref}`)
+  }
   const encoded = encodeURIComponent(branch)
   const endpoint = condition.provider === "gitlab"
     ? `projects/${encodeURIComponent(repoSlug)}/repository/branches/${encoded}`

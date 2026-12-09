@@ -380,7 +380,12 @@ export class MissionRuntimeV3 {
       const survivingSessions = new Set(
         (await this.store.list())
           .filter(d => !deletingIDs.has(d.id))
-          .flatMap(d => [d.sessionID, ...d.nodes.map(n => n.sessionID)])
+          .flatMap(d => [
+            d.sessionID,
+            ...d.nodes
+              .filter(n => !(n.kind === "mission" && n.childMissionID !== undefined && deletingIDs.has(n.childMissionID)))
+              .map(n => n.sessionID),
+          ])
           .filter((sid): sid is string => Boolean(sid)),
       )
       const cleanedSessions = new Set<string>()
@@ -542,8 +547,8 @@ export class MissionRuntimeV3 {
     }
     if (!owner.node && owner.mission.status === "running" && owner.mission.schedules.some(s => s.enabled)) {
       const armingAt = owner.mission.goal?.armingAt
-      if (armingAt !== undefined && ts - armingAt < MISSION_GOAL_ARMING_GRACE_MS) return
       const live = await this.native.readGoal(sessionID)
+      if (live === null && armingAt !== undefined && ts - armingAt < MISSION_GOAL_ARMING_GRACE_MS) return
       if (live === null || (live !== "unavailable" && live.status === "complete")) {
         const updated = await this.store.update(owner.mission.id, undefined, cur => ({
           ...cur, status: "idle",

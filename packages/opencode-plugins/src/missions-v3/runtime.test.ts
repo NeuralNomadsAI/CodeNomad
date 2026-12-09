@@ -902,6 +902,14 @@ describe("MissionRuntimeV3 & missionsV3Plugin", () => {
       const parentAfterStop = (await h.callRpc("get", { missionID: root.id })).mission
       assert.equal(parentAfterStop.nodes.find((n: any) => n.childMissionID === child.id).status, "cancelled")
 
+      // Deleting a child sub-Mission individually must clear/interrupt/remove child.sessionID while leaving root.sessionID intact
+      await h.callRpc("delete", { missionID: child.id, deleteSessions: true })
+      assert.equal(h.interruptedSessions.includes(child.sessionID!), true)
+      assert.equal(h.removedSessions.includes(child.sessionID!), true)
+      assert.equal(h.removedSessions.includes(root.sessionID!), false)
+      const parentAfterChildDelete = (await h.callRpc("get", { missionID: root.id })).mission
+      assert.equal(parentAfterChildDelete.nodes.some((n: any) => n.childMissionID === child.id), false)
+
       // Shared sessionID is NOT removed if another surviving Mission uses it
       const sharedA: MissionDocV3 = await h.callRpc("create", {
         title: "Shared A",
