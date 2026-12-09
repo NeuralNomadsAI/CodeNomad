@@ -401,3 +401,366 @@ async fn a_package_this_version_cannot_read_neither_blocks_the_others_nor_is_los
     let stored: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
     assert!(stored["records"].as_array().unwrap().contains(&unreadable), "{stored}");
 }
+
+impl Profile {
+    fn app_with_opencode(&self, addr: std::net::SocketAddr) -> (Shared, String) {
+        let auth = auth::Auth::new(auth::Settings {
+            username: "test".into(),
+            password: None,
+            file: None,
+            cookie: "script_test".into(),
+            token: false,
+            managed_local: false,
+            skip: true,
+            idle: Duration::from_secs(60),
+            absolute: Duration::from_secs(60),
+        })
+        .unwrap();
+        let settings = settings::Settings::new(settings::document::Location::resolve(
+            self.0.join("config.yaml").to_str().unwrap(),
+        ));
+        let (tx, _) = tokio::sync::mpsc::channel(1);
+        let app = Arc::new(App::new(
+            auth,
+            0,
+            self.0.clone(),
+            self.0.clone(),
+            false,
+            settings,
+            Value::Null,
+            opencode::Native::test_connection(addr),
+            PathBuf::new(),
+            None,
+            Watches::new(tx),
+        ));
+        let ws_id = uuid::Uuid::new_v4();
+        let now = crate::now();
+        app.inner.lock().unwrap().workspaces.push(Workspace {
+            id: ws_id,
+            request_id: None,
+            path: self.0.clone(),
+            name: None,
+            status: "ready",
+            proxy_path: format!("/workspaces/{ws_id}/instance"),
+            binary_id: PathBuf::new(),
+            binary_label: String::new(),
+            created_at: now.clone(),
+            updated_at: now,
+            location: json!({ "directory": self.0.to_string_lossy() }),
+            temporary: None,
+        });
+        (app, ws_id.to_string())
+    }
+}
+
+#[tokio::test]
+async fn notes_open_on_unnoted_session_skips_opencode_lookup() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let hits = Arc::new(AtomicUsize::new(0));
+    let hits_clone = hits.clone();
+    let opencode_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let opencode_addr = opencode_listener.local_addr().unwrap();
+    let opencode_router = Router::new().route(
+        "/api/session/{id}",
+        get(move |Path(_id): Path<String>| {
+            let hits = hits_clone.clone();
+            async move {
+                hits.fetch_add(1, Ordering::SeqCst);
+                Status::NOT_FOUND
+            }
+        }),
+    );
+    let _opencode_task = tokio::spawn(async move { axum::serve(opencode_listener, opencode_router).await.unwrap() });
+
+    let profile = Profile::new();
+    let (app, ws_id) = profile.app_with_opencode(opencode_addr);
+    let server = TestServer::start(vetted(routes(), app.clone())).await;
+    let url = format!("{}/api/panel-scripts", server.address);
+    let client = Client::new();
+
+    let bytes = zip(&[
+        ("manifest.json", &manifest(r#"["session.context","panel.notes"]"#)),
+        ("init.js", "module.exports = {};"),
+    ]);
+    let exact = format!("{:x}", Sha256::digest(&bytes));
+    reply(
+        client.post(&url).json(&json!({
+            "archiveBase64": STANDARD.encode(&bytes),
+            "digest": exact,
+            "installed": null,
+            "acknowledged": true,
+        })),
+        Status::OK,
+    )
+    .await;
+    reply(
+        client.patch(format!("{url}/neuralnomads.design")).json(&json!({"digest": exact, "enabled": true})),
+        Status::OK,
+    )
+    .await;
+
+    let res = reply(
+        client.post(format!("{url}/neuralnomads.design/call")).json(&json!({
+            "instanceId": ws_id,
+            "digest": exact,
+            "method": "notes.open",
+            "input": "ses_unnoted",
+        })),
+        Status::OK,
+    )
+    .await;
+    assert_eq!(res, json!({"opened": false}));
+    assert_eq!(hits.load(Ordering::SeqCst), 0, "unnoted session should not trigger an OpenCode lookup");
+}
+
+#[tokio::test]
+async fn notes_list_checks_orphans_concurrently_in_order() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let in_flight = Arc::new(AtomicUsize::new(0));
+    let max_in_flight = Arc::new(AtomicUsize::new(0));
+    let in_flight_clone = in_flight.clone();
+    let max_clone = max_in_flight.clone();
+
+    let profile = Profile::new();
+    let dir_str = profile.0.to_string_lossy().into_owned();
+    let opencode_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let opencode_addr = opencode_listener.local_addr().unwrap();
+    let opencode_router = Router::new().route(
+        "/api/session/{id}",
+        get(move |Path(id): Path<String>| {
+            let in_flight = in_flight_clone.clone();
+            let max_in_flight = max_clone.clone();
+            let dir_str = dir_str.clone();
+            async move {
+                let current = in_flight.fetch_add(1, Ordering::SeqCst) + 1;
+                max_in_flight.fetch_max(current, Ordering::SeqCst);
+                tokio::time::sleep(Duration::from_millis(40)).await;
+                in_flight.fetch_sub(1, Ordering::SeqCst);
+                let odd =
+                    id.strip_prefix("ses_note_").and_then(|s| s.parse::<usize>().ok()).is_some_and(|n| n % 2 == 1);
+                if odd {
+                    (
+                        Status::NOT_FOUND,
+                        Json(json!({"_tag": "SessionNotFoundError", "sessionID": id, "message": "Session not found"})),
+                    )
+                        .into_response()
+                } else {
+                    Json(json!({"id": id, "title": "T", "location": {"directory": dir_str}})).into_response()
+                }
+            }
+        }),
+    );
+    let _opencode_task = tokio::spawn(async move { axum::serve(opencode_listener, opencode_router).await.unwrap() });
+
+    let (app, ws_id) = profile.app_with_opencode(opencode_addr);
+    let server = TestServer::start(vetted(routes(), app.clone())).await;
+    let url = format!("{}/api/panel-scripts", server.address);
+    let client = Client::new();
+
+    let bytes = zip(&[
+        ("manifest.json", &manifest(r#"["session.context","panel.notes"]"#)),
+        ("init.js", "module.exports = {};"),
+    ]);
+    let exact = format!("{:x}", Sha256::digest(&bytes));
+    reply(
+        client.post(&url).json(&json!({
+            "archiveBase64": STANDARD.encode(&bytes),
+            "digest": exact,
+            "installed": null,
+            "acknowledged": true,
+        })),
+        Status::OK,
+    )
+    .await;
+    reply(
+        client.patch(format!("{url}/neuralnomads.design")).json(&json!({"digest": exact, "enabled": true})),
+        Status::OK,
+    )
+    .await;
+
+    let project = crate::memory::identity::resolve(&profile.0.to_string_lossy()).await.unwrap();
+    let folder = crate::extensions::script_notes::folder(&app, "neuralnomads.design");
+    fs::create_dir_all(&folder).unwrap();
+    let notes_entries: Vec<Value> = (0..8usize)
+        .map(|i| {
+            json!({
+                "sessionID": format!("ses_note_{i}"),
+                "title": format!("Title {i}"),
+                "text": format!("Body {i}"),
+                "revision": i + 1,
+                "updated": 1000 + i,
+            })
+        })
+        .collect();
+    fs::write(
+        folder.join(format!("{project}.json")),
+        json!({"version": 1, "revision": 8, "notes": notes_entries}).to_string(),
+    )
+    .unwrap();
+
+    let res = reply(
+        client.post(format!("{url}/neuralnomads.design/call")).json(&json!({
+            "instanceId": ws_id,
+            "digest": exact,
+            "method": "notes.list",
+        })),
+        Status::OK,
+    )
+    .await;
+    let listed = res["notes"].as_array().unwrap();
+    assert_eq!(listed.len(), 8);
+    for (idx, item) in listed.iter().enumerate() {
+        let expected_n = 7 - idx;
+        assert_eq!(item["sessionID"], format!("ses_note_{expected_n}"));
+        assert_eq!(item["orphan"], expected_n % 2 == 1);
+    }
+    assert!(
+        max_in_flight.load(Ordering::SeqCst) >= 2,
+        "notes.list should probe orphan status concurrently, saw max_in_flight={}",
+        max_in_flight.load(Ordering::SeqCst)
+    );
+}
+
+#[tokio::test]
+async fn integration_install_times_out_when_bundle_body_stalls() {
+    use axum::routing::post;
+    let (headers_tx, headers_rx) = tokio::sync::oneshot::channel::<()>();
+    let headers_tx = Arc::new(std::sync::Mutex::new(Some(headers_tx)));
+
+    let opencode_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let opencode_addr = opencode_listener.local_addr().unwrap();
+    let opencode_router = Router::new().route(
+        "/api/rpc/neuralnomads.stall/panelBundle",
+        post(move || {
+            let headers_tx = headers_tx.clone();
+            async move {
+                let stream = async_stream::stream! {
+                    yield Ok::<_, std::io::Error>(bytes::Bytes::from_static(b"{"));
+                    if let Some(tx) = headers_tx.lock().unwrap().take() {
+                        let _ = tx.send(());
+                    }
+                    std::future::pending::<()>().await;
+                };
+                axum::response::Response::builder()
+                    .status(Status::OK)
+                    .header("content-type", "application/json")
+                    .body(axum::body::Body::from_stream(stream))
+                    .unwrap()
+            }
+        }),
+    );
+    let _opencode_task = tokio::spawn(async move { axum::serve(opencode_listener, opencode_router).await.unwrap() });
+
+    let profile = Profile::new();
+    let (app, ws_id) = profile.app_with_opencode(opencode_addr);
+    let manifest_val: Value = serde_json::from_str(&manifest(r#"["session.context"]"#)).unwrap();
+    let body = json!({
+        "instanceId": ws_id,
+        "integrationId": "stall",
+        "id": "neuralnomads.design",
+        "digest": "a".repeat(64),
+        "manifest": manifest_val,
+        "installed": null,
+        "acknowledged": true,
+    });
+    let req = Request::builder()
+        .method(Method::POST)
+        .header("content-type", "application/json")
+        .body(axum::body::Body::from(body.to_string()))
+        .unwrap();
+
+    let started = std::time::Instant::now();
+    let install_task = tokio::spawn(crate::extensions::scripts_integration::integration_install_with_timeout(
+        app,
+        Principal(CancellationToken::new()),
+        req,
+        Duration::from_millis(150),
+    ));
+    headers_rx.await.unwrap();
+    let resp = tokio::time::timeout(Duration::from_secs(2), install_task)
+        .await
+        .expect("integration_install must time out when response body stalls")
+        .unwrap();
+    assert_eq!(resp.status(), Status::SERVICE_UNAVAILABLE);
+    assert!(started.elapsed() >= Duration::from_millis(120), "timed out after headers, not before");
+}
+
+#[tokio::test]
+async fn store_lock_waits_briefly_for_concurrent_writer_and_cache_sees_in_place_disk_edits() {
+    let profile = Profile::new();
+    let app = profile.app();
+    let server = TestServer::start(vetted(routes(), app.clone())).await;
+    let url = format!("{}/api/panel-scripts", server.address);
+    let client = Client::new();
+
+    let bytes = zip(&[
+        ("manifest.json", &manifest(r#"["session.context","panel.preferences"]"#)),
+        ("init.js", "module.exports = {};"),
+    ]);
+    let exact = format!("{:x}", Sha256::digest(&bytes));
+    reply(
+        client.post(&url).json(&json!({
+            "archiveBase64": STANDARD.encode(&bytes),
+            "digest": exact,
+            "installed": null,
+            "acknowledged": true,
+        })),
+        Status::OK,
+    )
+    .await;
+
+    // Hold panel-scripts.lock for 120ms on a background thread while PATCH enables the panel.
+    // Because locked mutations run on `spawn_blocking`, a concurrent GET must complete immediately
+    // while PATCH is waiting on the lock, rather than stalling the single-threaded Tokio reactor.
+    let lock_path = profile.0.join(STORE_LOCK);
+    let lock_file = OpenOptions::new().read(true).write(true).create(true).truncate(false).open(&lock_path).unwrap();
+    lock_file.lock().unwrap();
+    let released = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let released_clone = released.clone();
+    let releaser = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(120));
+        released_clone.store(true, std::sync::atomic::Ordering::SeqCst);
+        drop(lock_file);
+    });
+    let patch_task = tokio::spawn({
+        let client = client.clone();
+        let patch_url = format!("{url}/neuralnomads.design");
+        let exact = exact.clone();
+        async move {
+            reply(client.patch(patch_url).json(&json!({"digest": exact, "enabled": true})), Status::OK).await;
+        }
+    });
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    let listed = reply(client.get(&url), Status::OK).await;
+    assert_eq!(listed.as_array().unwrap().len(), 1);
+    assert!(
+        !released.load(std::sync::atomic::Ordering::SeqCst),
+        "GET must complete on the async thread before the contended PATCH lock is released"
+    );
+    patch_task.await.unwrap();
+    releaser.join().unwrap();
+
+    // Populate the read cache via preferences.get.
+    let get_prefs = json!({"instanceId": "any", "digest": exact, "method": "preferences.get"});
+    assert_eq!(
+        reply(client.post(format!("{url}/neuralnomads.design/call")).json(&get_prefs), Status::OK).await,
+        json!({})
+    );
+
+    // Mutate panel-scripts.json directly in-place on disk, then verify the next call sees it immediately.
+    let store_path = profile.0.join(STORE);
+    let content = fs::read_to_string(&store_path).unwrap();
+    let disabled = content.replacen("\"enabled\":true", "\"enabled\":false", 1);
+    assert_ne!(content, disabled);
+    fs::write(&store_path, disabled).unwrap();
+
+    reply(client.post(format!("{url}/neuralnomads.design/call")).json(&get_prefs), Status::FORBIDDEN).await;
+
+    // Deleting panel-scripts.json must evict the stale entry from STORE_CACHE.
+    fs::remove_file(&store_path).unwrap();
+    assert_eq!(reply(client.get(&url), Status::OK).await, json!([]));
+    assert!(
+        !STORE_CACHE.lock().unwrap().iter().any(|entry| entry.path == store_path),
+        "deleting panel-scripts.json must invalidate its STORE_CACHE entry"
+    );
+}
