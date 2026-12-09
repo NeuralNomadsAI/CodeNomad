@@ -55,6 +55,18 @@ impl Panel {
         (self.wake)();
     }
 
+    pub(in crate::missions) fn open_create_sub_mission(&mut self, parent_id: &str) {
+        self.overflow_menu_open = false;
+        self.briefs.close();
+        self.one_time.open_create_with_parent(
+            &self.backend,
+            &self.reads,
+            &self.wake,
+            Some(parent_id.to_owned()),
+        );
+        (self.wake)();
+    }
+
     pub(in crate::missions) fn schedule_new_mission(&mut self) {
         if self.one_time.busy || self.calendars.unavailable {
             return;
@@ -285,19 +297,6 @@ impl Panel {
     pub(in crate::missions) fn ensure_one_time_catalog(&mut self) {
         self.one_time
             .ensure_catalog(&self.backend, &self.reads, &self.wake);
-    }
-
-    pub(in crate::missions) fn load_followed_sources(&mut self, more: bool) {
-        if self.one_time.busy {
-            return;
-        }
-        if let Some(one_time::Mode::Create(draft)) = &mut self.one_time.mode
-            && draft.uncertain_request.is_none()
-        {
-            draft
-                .followed
-                .load(&self.backend, self.project.as_deref(), &self.wake, more);
-        }
     }
 
     pub(in crate::missions) fn submit_one_time(&mut self) {

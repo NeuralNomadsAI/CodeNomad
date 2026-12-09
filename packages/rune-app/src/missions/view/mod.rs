@@ -83,9 +83,11 @@ pub(crate) fn panel_body<S: 'static>(
         .key("missions-list")
         .role("tree")
         .label(heading);
+    let filter_active = !ui.filter.text.trim().is_empty();
     let mut shown = false;
     let mut selected_mounted = false;
-    for item in ui.shown_rows() {
+    for node in ui.visible_mission_tree() {
+        let item = node.summary;
         shown = true;
         let id = item.id.clone();
         let expand_id = item.id.clone();
@@ -98,8 +100,8 @@ pub(crate) fn panel_body<S: 'static>(
                 .as_ref()
                 .is_none_or(|st| st.mission_id != id);
         let (_mark, row_status, row_tone, row_flag, programming) = mission_row_state(ui, item);
-        let leaf = item.task_count == Some(0) && programming.is_none();
-        let expanded = ui.is_mission_expanded(&id);
+        let leaf = item.task_count == Some(0) && programming.is_none() && !node.has_children;
+        let expanded = ui.is_mission_expanded(&id) || (filter_active && node.has_children);
         let scoped_row = scoped.clone();
         let open_row_question = open_question.clone();
         let scoped_expand = scoped.clone();
@@ -163,9 +165,10 @@ pub(crate) fn panel_body<S: 'static>(
             )
         });
         let desc = row_description(row_status, item, programming);
-        list = list.child(mtheme::mission_row(
+        list = list.child(mtheme::mission_row_indented(
             format!("mission-row-container-{}", item.id),
             format!("mission-row-{}", item.id),
+            node.depth,
             row_highlighted,
             chevron,
             row_flag,
@@ -492,6 +495,8 @@ mod tests {
         let now_ms = crate::launcher::recent::now_epoch_ms();
         let make_summary = |updated_at: f64| Summary {
             id: "mis_1".into(),
+            parent_id: None,
+            root_id: None,
             title: None,
             objective: "Check".into(),
             status: Status::Completed,

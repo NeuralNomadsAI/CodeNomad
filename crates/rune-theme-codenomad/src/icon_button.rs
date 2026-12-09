@@ -138,7 +138,6 @@ pub struct IconButton<S: 'static> {
     radius: Option<f32>,
     disabled: bool,
     disabled_opacity: f32,
-    force_hovered: bool,
     rest_ink: Option<Color>,
     fixed_ink: Option<Color>,
     caption: Option<El>,
@@ -199,7 +198,6 @@ impl<S: 'static> IconButton<S> {
             radius: None,
             disabled: false,
             disabled_opacity: 0.5,
-            force_hovered: false,
             rest_ink: None,
             fixed_ink: None,
             caption: None,
@@ -295,11 +293,6 @@ impl<S: 'static> IconButton<S> {
 
     pub fn disabled_opacity(mut self, opacity: f32) -> Self {
         self.disabled_opacity = opacity;
-        self
-    }
-
-    pub(crate) fn force_hovered(mut self, hovered: bool) -> Self {
-        self.force_hovered = hovered;
         self
     }
 
@@ -439,11 +432,6 @@ impl<S: 'static> IconButton<S> {
             }))
             .unwrap_or(rest_ink);
         let lit_ink = self.fixed_ink.unwrap_or(lit_ink);
-        let (rest_fill, rest_ink) = if self.force_hovered && !self.disabled {
-            (hover_fill, lit_ink)
-        } else {
-            (rest_fill, rest_ink)
-        };
 
         let mut glyph_el = match self.custom_glyph {
             Some(custom) => custom.color(rest_ink),

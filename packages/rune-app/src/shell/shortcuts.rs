@@ -154,7 +154,6 @@ fn user_message_jump_allowed(s: &State, tx: &Tx) -> bool {
     if !crate::timeline::conversation_shown(s)
         || composer_popup_open(s)
         || tx.focus_within("file-editor")
-        || tx.focus_within("mission-followed-picker")
         || tx.focus_within("session-sort-filter")
         || tx.focus_within("session-worktree-filter")
         || tx.focus_within("session-archive-filter")

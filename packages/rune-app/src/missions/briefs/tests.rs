@@ -194,6 +194,8 @@ fn selected_mission_saves_recorded_fields_and_reconciles_a_lost_acknowledgement(
     });
     let summary = |id: &str| Summary {
         id: id.into(),
+        parent_id: None,
+        root_id: None,
         title: None,
         objective: "Short excerpt".into(),
         status: Status::Active,

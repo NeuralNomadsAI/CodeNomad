@@ -540,20 +540,24 @@ mod tests {
     fn boxed_search_field_uses_surface_field_shared_border_leading_icon_and_clear_button() {
         for dark in [false, true] {
             let mut rt = Runtime::new(
-                TextEdit::new("needle"),
-                |edit, _| {
-                    layout::with_appearance(dark, || {
+                (TextEdit::new("needle"), dark),
+                |(edit, dark), _| {
+                    layout::with_appearance(*dark, || {
                         col().w(320.0).child(
                             SearchField::boxed(
                                 layout::hinted_field(edit, "Search...")
                                     .label("Search")
                                     .input_mode(rune::InputMode::Search)
-                                    .on_edit(|s: &mut TextEdit| s),
+                                    .on_edit(|s: &mut (TextEdit, bool)| &mut s.0),
                                 "sample-search",
                             )
-                            .clear_button(!edit.text.is_empty(), "Clear", |s: &mut TextEdit, _| {
-                                *s = TextEdit::new("");
-                            })
+                            .clear_button(
+                                !edit.text.is_empty(),
+                                "Clear",
+                                |s: &mut (TextEdit, bool), _| {
+                                    s.0 = TextEdit::new("");
+                                },
+                            )
                             .build(),
                         )
                     })
@@ -597,22 +601,26 @@ mod tests {
     fn row_search_field_renders_borderless_input_inside_surface_field_row() {
         for dark in [false, true] {
             let mut rt = Runtime::new(
-                TextEdit::new("query"),
-                |edit, _| {
-                    layout::with_appearance(dark, || {
+                (TextEdit::new("query"), dark),
+                |(edit, dark), _| {
+                    layout::with_appearance(*dark, || {
                         col().w(480.0).child(
                             SearchField::row(
                                 layout::hinted_field(edit, "Find...")
                                     .label("Find")
                                     .input_mode(rune::InputMode::Search)
-                                    .on_edit(|s: &mut TextEdit| s),
+                                    .on_edit(|s: &mut (TextEdit, bool)| &mut s.0),
                                 "row-query",
                             )
                             .row_key("sample-search-row")
                             .field_size(FieldSize::Prominent)
-                            .clear_button(!edit.text.is_empty(), "Clear", |s: &mut TextEdit, _| {
-                                *s = TextEdit::new("");
-                            })
+                            .clear_button(
+                                !edit.text.is_empty(),
+                                "Clear",
+                                |s: &mut (TextEdit, bool), _| {
+                                    s.0 = TextEdit::new("");
+                                },
+                            )
                             .match_count("sample-count", "1/3")
                             .bottom_border("border-base")
                             .build(),
@@ -645,38 +653,51 @@ mod tests {
 
     #[test]
     fn search_field_keeps_stable_height_when_clear_button_toggles() {
+        struct MeasureState {
+            edit: TextEdit,
+            chrome: SearchChrome,
+            size: FieldSize,
+            touch: bool,
+        }
         for touch in [false, true] {
             for size in [FieldSize::Compact, FieldSize::Regular, FieldSize::Prominent] {
                 let measure = |chrome: SearchChrome, query: &str| {
                     let mut rt = Runtime::new(
-                        TextEdit::new(query),
-                        move |edit, _| {
-                            layout::with_touch_controls(touch, || {
+                        MeasureState {
+                            edit: TextEdit::new(query),
+                            chrome,
+                            size,
+                            touch,
+                        },
+                        |state, _| {
+                            layout::with_touch_controls(state.touch, || {
                                 layout::with_appearance(true, || {
-                                    let field = match chrome {
+                                    let field = match state.chrome {
                                         SearchChrome::Boxed => SearchField::boxed(
-                                            layout::hinted_field(edit, "Search...")
+                                            layout::hinted_field(&state.edit, "Search...")
                                                 .label("Search")
-                                                .on_edit(|s: &mut TextEdit| s),
+                                                .on_edit(|s: &mut MeasureState| &mut s.edit),
                                             "q",
                                         )
                                         .box_key("target"),
                                         SearchChrome::Row => SearchField::row(
-                                            layout::hinted_field(edit, "Search...")
+                                            layout::hinted_field(&state.edit, "Search...")
                                                 .label("Search")
-                                                .on_edit(|s: &mut TextEdit| s),
+                                                .on_edit(|s: &mut MeasureState| &mut s.edit),
                                             "q",
                                         )
                                         .row_key("target"),
                                     };
                                     col().w(360.0).child(
                                         field
-                                            .field_size(size)
-                                            .touch(touch)
+                                            .field_size(state.size)
+                                            .touch(state.touch)
                                             .clear_button(
-                                                !edit.text.is_empty(),
+                                                !state.edit.text.is_empty(),
                                                 "Clear",
-                                                |s: &mut TextEdit, _| *s = TextEdit::new(""),
+                                                |s: &mut MeasureState, _| {
+                                                    s.edit = TextEdit::new("");
+                                                },
                                             )
                                             .build(),
                                     )

@@ -11,12 +11,13 @@ fn select_trigger_uses_surface_control_inset_ring_and_rotating_chevron() {
     #[derive(Default)]
     struct State {
         open: bool,
+        dark: bool,
     }
     for dark in [false, true] {
         let mut rt = Runtime::new(
-            State::default(),
+            State { open: false, dark },
             |s, cx| {
-                layout::render_with_dark(cx, dark, |_| {
+                layout::render_with_dark(cx, s.dark, |_| {
                     let mut layers = Vec::new();
                     let trigger = Select::new("demo", &["Alpha", "Beta"])
                         .label("Demo")

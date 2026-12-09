@@ -943,7 +943,7 @@ fn mission_reader_markdown_links_share_transcript_external_filter() {
 
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
-fn overview_renders_coordinator_goal_line_only_when_coordinator_goal_enabled() {
+fn overview_always_renders_coordinator_goal_line() {
     crate::platform::block_on(async {
         let http = Http::new().await;
         let mut backend = http.backend.clone();
@@ -971,26 +971,29 @@ fn overview_renders_coordinator_goal_line_only_when_coordinator_goal_enabled() {
         });
         let mut panel = Panel::new(backend, Some("project".into()), Reads::default(), wake);
 
-        let build_snapshot = |coordinator_goal: bool| {
+        let build_snapshot = |legacy_goal_false: bool| {
             let descriptor = json!({"characters":0,"digest":"0".repeat(43),"total":0,"array":true});
+            let mut root = json!({
+                "version": 1,
+                "id": "msn_goal",
+                "projectID": "project",
+                "projectCanonical": "/fixture",
+                "title": "Goal Mission",
+                "excerpt": "Keep coordinating until complete",
+                "template": "custom",
+                "status": "active",
+                "coordinatorSessionId": "ses_coord_goal",
+                "revision": 1,
+                "createdAt": 1,
+                "updatedAt": 1,
+                "historyTruncated": false,
+                "bodies": {},
+            });
+            if legacy_goal_false {
+                root["coordinatorGoal"] = json!(false);
+            }
             let header: MapHeader = serde_json::from_value(json!({
-                "root": {
-                    "version": 1,
-                    "id": "msn_goal",
-                    "projectID": "project",
-                    "projectCanonical": "/fixture",
-                    "title": "Goal Mission",
-                    "excerpt": "Keep coordinating until complete",
-                    "template": "custom",
-                    "status": "active",
-                    "coordinatorSessionId": "ses_coord_goal",
-                    "coordinatorGoal": coordinator_goal,
-                    "revision": 1,
-                    "createdAt": 1,
-                    "updatedAt": 1,
-                    "historyTruncated": false,
-                    "bodies": {},
-                },
+                "root": root,
                 "collections": {
                     "actors": descriptor,
                     "history": descriptor,
@@ -1020,8 +1023,9 @@ fn overview_renders_coordinator_goal_line_only_when_coordinator_goal_enabled() {
             }
         };
 
-        // 1. With coordinatorGoal: false, no goal fetch occurs and no goal line renders.
-        panel.detail.snapshot = Some(build_snapshot(false));
+        // 1. Even if a legacy header carries `coordinatorGoal: false`, overview still fetches
+        // the coordinator session goal and renders SessionGoalLine.
+        panel.detail.snapshot = Some(build_snapshot(true));
         panel.reader.open_overview("msn_goal".into());
         panel.reader.poll(
             &panel.backend,
@@ -1030,7 +1034,6 @@ fn overview_renders_coordinator_goal_line_only_when_coordinator_goal_enabled() {
             &panel.reads,
             &panel.wake,
         );
-        http.quiet().await;
         let mut rt = Runtime::new(
             panel,
             |p: &Panel, _| {
@@ -1041,23 +1044,6 @@ fn overview_renders_coordinator_goal_line_only_when_coordinator_goal_enabled() {
             (720.0, 600.0),
             Env::new(true, 1.0),
         );
-        rt.frame(0.02);
-        assert!(
-            rt.find("mission-reader-goal-line").is_none(),
-            "goal line must stay hidden when coordinatorGoal is false"
-        );
-
-        // 2. With coordinatorGoal: true, overview fetches coordinator session goal and renders SessionGoalLine.
-        rt.update(|p, _| {
-            p.detail.snapshot = Some(build_snapshot(true));
-            p.reader.poll(
-                &p.backend,
-                Some("project"),
-                p.detail.snapshot.as_ref(),
-                &p.reads,
-                &p.wake,
-            );
-        });
         let req = http.accept().await;
         assert!(
             req.header
@@ -1096,14 +1082,15 @@ fn overview_renders_coordinator_goal_line_only_when_coordinator_goal_enabled() {
 
         assert!(
             rt.find("mission-reader-goal-line").is_some(),
-            "goal line must render in overview when coordinatorGoal is true"
+            "goal line must always render in overview"
         );
         let a11y = rt.accessibility_json().to_string();
         assert!(a11y.contains("Finish all mission tasks cleanly"));
         assert!(a11y.contains("Round 2 of 20"));
 
-        // 3. Live SessionGoalChanged event updates the goal line immediately (Active -> Paused).
+        // 2. Snapshot without coordinatorGoal keeps rendering the goal line and updates live on SessionGoalChanged.
         rt.update(|p, _| {
+            p.detail.snapshot = Some(build_snapshot(false));
             p.on_goal_changed(
                 "ws_1",
                 "ses_coord_goal",
@@ -1169,7 +1156,6 @@ fn coordinator_goal_commands_omit_unrelated_chat_session_directory_and_surface_e
                 "template": "custom",
                 "status": "active",
                 "coordinatorSessionId": "ses_coord_goal",
-                "coordinatorGoal": true,
                 "revision": 1,
                 "createdAt": 1,
                 "updatedAt": 1,
@@ -1361,7 +1347,6 @@ fn coordinator_goal_recovers_after_suspend_unavailable_and_cancels_read_on_rebin
                 "template": "custom",
                 "status": "active",
                 "coordinatorSessionId": "ses_coord_goal",
-                "coordinatorGoal": true,
                 "revision": 1,
                 "createdAt": 1,
                 "updatedAt": 1,

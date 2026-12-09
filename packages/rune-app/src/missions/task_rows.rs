@@ -236,6 +236,10 @@ impl TaskRows {
             Some(note) => format!("{} · {note}", meta.label),
             None => meta.label.to_owned(),
         };
+        if task.is_sub_mission() {
+            description.push_str(" · ");
+            description.push_str(t("missions.node.subMission"));
+        }
         if asked {
             description.push_str(" · ");
             description.push_str(t("missionsPanel.task.answer"));

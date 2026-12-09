@@ -569,6 +569,8 @@ fn summaries(rows: &[String]) -> Result<Vec<Summary>> {
             let row: Summary = serde_json::from_str(text)?;
             if !panel_id(&row.id)
                 || !panel_id(&row.coordinator_session_id)
+                || row.parent_id.as_deref().is_some_and(|id| !panel_id(id))
+                || row.root_id.as_deref().is_some_and(|id| !panel_id(id))
                 || !ids.insert(row.id.clone())
                 || row.objective.encode_utf16().count() > 1004
                 || row

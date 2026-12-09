@@ -27,6 +27,42 @@ pub(super) fn detail<S: 'static>(
         .role("region")
         .label(t("missions.control.overview"));
     if let Some(selected_id) = ui.selected.as_deref()
+        && let Some(parent_id) = ui
+            .summaries
+            .iter()
+            .find(|row| row.id == selected_id)
+            .and_then(|row| row.parent_id.as_deref())
+            .filter(|&pid| pid != selected_id)
+    {
+        let label = match ui.summaries.iter().find(|row| row.id == parent_id) {
+            Some(parent) => format!(
+                "{} · {}",
+                t("missions.nav.parentMission"),
+                display_row_title(parent)
+            ),
+            None => format!("{} · {}", t("missions.nav.parentMission"), parent_id),
+        };
+        let target_id = parent_id.to_owned();
+        let nav_owner = owner.clone();
+        result = result.child(
+            mtheme::action_bar().child(
+                theme::button(&label, Flat, false, move |s, tx| {
+                    if let Some(panel) = nav_owner.get(s).0 {
+                        let on_page = panel.summaries.iter().any(|row| row.id == target_id);
+                        panel.select_mission(&target_id);
+                        panel.ensure_ancestors_expanded(&target_id);
+                        if !on_page {
+                            panel.refresh();
+                        }
+                        tx.instant();
+                    }
+                })
+                .key("mission-parent-nav")
+                .description(t("missions.nav.parentMission")),
+            ),
+        );
+    }
+    if let Some(selected_id) = ui.selected.as_deref()
         && let Some(calendar) = ui
             .calendars
             .entries
@@ -119,7 +155,9 @@ pub(super) fn detail<S: 'static>(
             move |s: &mut S, task_id: String, task_key: String, tx: &mut Tx| {
                 if let Some(panel) = task_owner.get(s).0 {
                     let followed = panel.select_task(&mission_id, &task_id, &task_key);
-                    let question = panel.selected_question();
+                    let question = (panel.selected.as_deref() == Some(mission_id.as_str()))
+                        .then(|| panel.selected_question())
+                        .flatten();
                     if followed {
                         on_reader_open(s, tx);
                     }

@@ -50,14 +50,6 @@ pub fn editor_body() -> El {
         .fill(t.color("surface-overlay"))
 }
 
-pub fn followed_source_list() -> El {
-    let t = tokens(dark());
-    crate::git_panel::scroll()
-        .h(4.0 * t.number("control-height").px())
-        .fill(t.color("surface-overlay"))
-        .border(1.0, t.color("border-base"))
-}
-
 /// Compare mission verdict card (`MissionComparisonVerdict` parity).
 pub fn compare_verdict_card(heading: &str, verdict_text: &str, model_a: &str, model_b: &str) -> El {
     let t = tokens(dark());

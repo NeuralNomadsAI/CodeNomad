@@ -27,6 +27,8 @@ fn custom_profiles() -> Profiles {
 fn sample_summary(id: &str, status: Status, run_state: Option<RunState>) -> Summary {
     Summary {
         id: id.into(),
+        parent_id: None,
+        root_id: None,
         title: Some("Daily review".into()),
         objective: "Review open changes".into(),
         status,
@@ -48,9 +50,8 @@ fn sample_configuration(when: Vec<LaunchCriterion>) -> CalendarConfiguration {
         template: Template::Custom,
         profiles: Some(custom_profiles()),
         task_mode: TaskMode::Native,
-        watched_conversation_ids: Vec::new(),
         coordinator_session_id: None,
-        coordinator_goal: Some(true),
+        parent_id: None,
         launch: LaunchPolicy { when },
     }
 }
@@ -176,7 +177,7 @@ fn launch_policy_structure_duplicates_limits_and_calendar_support_match_server()
     );
     assert!(structure.has_fallback);
     assert_eq!(
-        policy.calendar_unsupported_reason(&[]),
+        policy.calendar_unsupported_reason(),
         Some(CalendarUnsupportedReason::FallbackSchedule)
     );
 
@@ -198,11 +199,7 @@ fn launch_policy_structure_duplicates_limits_and_calendar_support_match_server()
         event_only.structure().roles,
         vec![CriterionRole::Trigger, CriterionRole::Trigger]
     );
-    assert_eq!(event_only.calendar_unsupported_reason(&[]), None);
-    assert_eq!(
-        event_only.calendar_unsupported_reason(&["ses_watched".into()]),
-        Some(CalendarUnsupportedReason::FollowedConversations)
-    );
+    assert_eq!(event_only.calendar_unsupported_reason(), None);
 
     // One-time policies (empty or sole `now`).
     for one_time in [
@@ -214,7 +211,7 @@ fn launch_policy_structure_duplicates_limits_and_calendar_support_match_server()
         one_time.validate().unwrap();
         assert!(!one_time.requires_calendar());
         assert_eq!(
-            one_time.calendar_unsupported_reason(&[]),
+            one_time.calendar_unsupported_reason(),
             Some(CalendarUnsupportedReason::OneTime)
         );
     }
@@ -227,7 +224,7 @@ fn launch_policy_structure_duplicates_limits_and_calendar_support_match_server()
     };
     internal_event.validate().unwrap();
     assert_eq!(
-        internal_event.calendar_unsupported_reason(&[]),
+        internal_event.calendar_unsupported_reason(),
         Some(CalendarUnsupportedReason::Event)
     );
 
@@ -285,14 +282,14 @@ fn launch_policy_structure_duplicates_limits_and_calendar_support_match_server()
 }
 
 #[test]
-fn calendar_configuration_validates_profiles_coordinator_and_goal_serialization() {
+fn calendar_configuration_validates_profiles_and_coordinator_serialization() {
     let mut cfg = sample_configuration(vec![cron("0 9 * * *", "UTC")]);
     cfg.validate().unwrap();
     let encoded = serde_json::to_value(&cfg).unwrap();
-    assert_eq!(encoded["coordinatorGoal"], json!(true));
+    assert!(encoded.get("coordinatorGoal").is_none());
     assert!(encoded.get("notes").is_none());
     assert!(encoded.get("coordinatorSessionID").is_none());
-    assert_eq!(encoded["watchedConversationIDs"], json!([]));
+    assert!(encoded.get("watchedConversationIDs").is_none());
 
     // Reserved carrier session IDs are rejected.
     for reserved in ["ses_cn_schedule_calendar_abc", "ses_cn_goal_proj"] {
@@ -300,11 +297,7 @@ fn calendar_configuration_validates_profiles_coordinator_and_goal_serialization(
         assert!(cfg.validate().is_err(), "{reserved}");
     }
 
-    // Coordinator cannot also be a watched conversation.
     cfg.coordinator_session_id = Some("ses_coord".into());
-    cfg.watched_conversation_ids = vec!["ses_coord".into()];
-    assert!(cfg.validate().is_err());
-    cfg.watched_conversation_ids.clear();
     cfg.validate().unwrap();
 
     // Missing explicit role profile for calendar criteria fails closed.
@@ -391,7 +384,6 @@ fn calendar_view_models_pre_first_launch_and_repeated_passages_and_optional_fiel
     assert!(!view.is_awaiting_first_launch(&other_summary));
     assert_eq!(view.current_mission_id(), Some("msn_prepared_1"));
     assert!(view.launch_policy().is_some());
-    assert!(view.coordinator_goal());
     assert!(view.history().is_empty());
 
     // Editing a calendar after its first launch replaces the Automation rows (clearing `last`)
@@ -461,7 +453,6 @@ fn calendar_view_models_pre_first_launch_and_repeated_passages_and_optional_fiel
         Status::Active,
         Some(RunState::Prepared),
     )));
-    assert!(!views[0].coordinator_goal());
     assert!(views[0].launch.is_none());
     assert!(views[0].launch_policy().is_none());
 
@@ -586,17 +577,6 @@ fn calendar_view_models_pre_first_launch_and_repeated_passages_and_optional_fiel
         }]
     });
     assert!(settle_calendar(StatusCode::OK, too_much_history).is_err());
-
-    let non_bool_goal = json!({
-        "calendars": [{
-            "id": "cal_review",
-            "title": "Daily review",
-            "paused": false,
-            "mission": {"coordinatorGoal": "true"},
-            "rules": [{"automationID": "aut_1", "trigger": {"type": "every", "every": "15 minutes"}, "tz": "UTC", "runCount": 0}]
-        }]
-    });
-    assert!(settle_calendar(StatusCode::OK, non_bool_goal).is_err());
 }
 
 #[test]
@@ -662,6 +642,50 @@ fn settle_calendar_maps_all_error_codes_and_rejects_malformed_errors() {
             CalendarOutcome::RouteUnavailable
         );
     }
+}
+
+#[test]
+fn calendar_configuration_and_view_round_trip_optional_parent_id() {
+    let mut cfg = sample_configuration(vec![cron("0 9 * * *", "UTC")]);
+    cfg.parent_id = Some("msn_root".into());
+    cfg.validate().unwrap();
+    let wire = serde_json::to_value(&cfg).unwrap();
+    assert_eq!(wire["parentID"], "msn_root");
+    let back: CalendarConfiguration = serde_json::from_value(wire).unwrap();
+    assert_eq!(back.parent_id.as_deref(), Some("msn_root"));
+
+    cfg.parent_id = Some(String::new());
+    assert!(cfg.validate().is_err());
+
+    let CalendarOutcome::Ok(views) = settle_calendar(
+        StatusCode::OK,
+        json!({
+            "calendars": [{
+                "id": "msn_child",
+                "title": "Child UI Mission",
+                "paused": false,
+                "missionID": "msn_child",
+                "mission": {
+                    "title": "Child UI Mission",
+                    "objective": "Build tree navigation",
+                    "notes": null,
+                    "template": "custom",
+                    "taskMode": "native",
+                    "parentID": "msn_root"
+                },
+                "rules": [{
+                    "automationID": "aut_child_0",
+                    "trigger": {"type": "cron", "cron": "0 9 * * *", "tz": "UTC"},
+                    "tz": "UTC",
+                    "runCount": 0
+                }]
+            }]
+        }),
+    )
+    .unwrap() else {
+        panic!("expected ok");
+    };
+    assert_eq!(views[0].mission.parent_id.as_deref(), Some("msn_root"));
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -795,7 +819,7 @@ mod http_tests {
                     }
                     ("PUT", "/api/workspaces/ws_1/missions/calendars/cal_review") => {
                         let parsed: Value = serde_json::from_str(&req.body).unwrap();
-                        assert_eq!(parsed["configuration"]["coordinatorGoal"], json!(true));
+                        assert!(parsed["configuration"].get("coordinatorGoal").is_none());
                         assert_eq!(parsed["directory"], json!("D:/repo with space"));
                         guard.0 = true;
                         (
@@ -906,7 +930,6 @@ mod http_tests {
                 Some(RunState::Prepared),
             )));
             assert_eq!(saved[0].current_mission_id(), Some("msn_prepared"));
-            assert!(saved[0].coordinator_goal());
 
             // Pause & resume with directory query parameter.
             let CalendarOutcome::Ok(paused) = backend

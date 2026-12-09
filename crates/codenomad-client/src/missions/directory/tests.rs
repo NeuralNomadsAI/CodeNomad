@@ -257,3 +257,18 @@ fn http_follows_the_exact_cursor_and_keeps_the_window_order() {
         });
     worker.join().unwrap();
 }
+
+#[test]
+fn summary_decodes_optional_parent_and_root_ids() {
+    let root: Summary = serde_json::from_str(ROW).unwrap();
+    assert_eq!(root.parent_id, None);
+    assert_eq!(root.root_id, None);
+
+    let child_json = r#"{"id":"msn_child","parentID":"msn_root","rootID":"msn_root","objective":"Sub","status":"active","coordinatorSessionId":"ses_two","actorCount":1,"updatedAt":3,"revision":1}"#;
+    let parsed = summaries(&[child_json.to_owned()]).unwrap();
+    assert_eq!(parsed[0].parent_id.as_deref(), Some("msn_root"));
+    assert_eq!(parsed[0].root_id.as_deref(), Some("msn_root"));
+
+    let empty_parent = r#"{"id":"msn_bad","parentID":"","objective":"Sub","status":"active","coordinatorSessionId":"ses_two","actorCount":1,"updatedAt":3,"revision":1}"#;
+    assert!(summaries(&[empty_parent.to_owned()]).is_err());
+}

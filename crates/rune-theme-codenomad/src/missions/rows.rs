@@ -10,6 +10,9 @@ use std::rc::Rc;
 const EMPTY_STATE_MIN_HEIGHT: f32 = 160.0;
 const EMPTY_STATE_ICON_SIZE: f32 = 24.0;
 const MISSION_ROW_HEIGHT: f32 = 37.0;
+const MISSION_ROW_PAD_X: f32 = 6.0;
+const MISSION_ROW_INDENT_STEP: f32 = 14.0;
+const MISSION_ROW_MAX_INDENT_DEPTH: usize = 6;
 
 /// Centered empty state matching `.mission-control-state`.
 pub fn empty_state(title: &str, detail: Option<&str>) -> El {
@@ -33,6 +36,40 @@ pub fn empty_state(title: &str, detail: Option<&str>) -> El {
 pub fn mission_row<S: 'static>(
     container_key: String,
     select_key: String,
+    selected: bool,
+    chevron: Option<El>,
+    flag_glyph: &'static Icon,
+    title: &str,
+    description: &str,
+    help_text: Option<&str>,
+    status_tone: StatusTone,
+    eye_button: Option<El>,
+    on_select: impl Fn(&mut S, &mut Tx) + 'static,
+) -> El {
+    mission_row_indented(
+        container_key,
+        select_key,
+        0,
+        selected,
+        chevron,
+        flag_glyph,
+        title,
+        description,
+        help_text,
+        status_tone,
+        eye_button,
+        on_select,
+    )
+}
+
+/// Indented variant of [`mission_row`] for recursive sub-Mission trees.
+/// Depth 0 matches `mission_row` pixel-for-pixel; deeper rows indent by `14px` per level,
+/// clamped at depth 6 so narrow panels stay readable.
+#[allow(clippy::too_many_arguments)]
+pub fn mission_row_indented<S: 'static>(
+    container_key: String,
+    select_key: String,
+    depth: usize,
     selected: bool,
     chevron: Option<El>,
     flag_glyph: &'static Icon,
@@ -81,12 +118,14 @@ pub fn mission_row<S: 'static>(
     if let Some(tip) = help_text {
         select_btn = select_btn.help(tip);
     }
+    let indent = (depth.min(MISSION_ROW_MAX_INDENT_DEPTH) as f32) * MISSION_ROW_INDENT_STEP;
     let mut line = row()
         .full_width()
         .min_w(0.0)
         .min_h(MISSION_ROW_HEIGHT)
         .center_y()
-        .px(6.0)
+        .pl(MISSION_ROW_PAD_X + indent)
+        .pr(MISSION_ROW_PAD_X)
         .py(4.0)
         .gap(t.space(Space::Xxs).px())
         .hover(t.color("surface-hover-overlay"))

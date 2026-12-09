@@ -23,7 +23,7 @@ impl OneTimeController {
         self.status_note = None;
         match &mut self.mode {
             Some(Mode::Create(draft)) => {
-                if draft.uncertain_request.is_some() || draft.followed.loading() {
+                if draft.uncertain_request.is_some() {
                     return;
                 }
                 draft.validation_error = None;
@@ -286,11 +286,10 @@ impl OneTimeController {
 
     pub(in crate::missions) fn poll(&mut self, backend: &Backend) -> (bool, PollEffect) {
         let mut changed = false;
-        if let Some(Mode::Create(draft)) = &mut self.mode {
-            if let Some(calendar) = draft.calendar.as_mut() {
-                changed |= calendar.coordinator.poll();
-            }
-            changed |= draft.followed.poll();
+        if let Some(Mode::Create(draft)) = &mut self.mode
+            && let Some(calendar) = draft.calendar.as_mut()
+        {
+            changed |= calendar.coordinator.poll();
         }
         let mut effect = PollEffect::None;
         while let Ok(ev) = self.incoming.try_recv() {
@@ -396,9 +395,15 @@ impl OneTimeController {
                     changed = true;
                     match outcome {
                         CreateMissionOutcome::Created(created) => {
-                            self.mode = None;
+                            let parent_id = match self.mode.take() {
+                                Some(Mode::Create(draft)) => draft.parent_id,
+                                _ => None,
+                            };
                             self.error = None;
-                            effect = PollEffect::Created(created.id);
+                            effect = PollEffect::Created {
+                                id: created.id,
+                                parent_id,
+                            };
                         }
                         CreateMissionOutcome::Rejected { code } => {
                             self.error = Some(create_error_key(code.as_deref()));
@@ -425,10 +430,19 @@ impl OneTimeController {
                     changed = true;
                     match outcome {
                         CreationReceipt::Created(created) => {
-                            self.mode = None;
+                            let parent_id = match self.mode.take() {
+                                Some(Mode::Create(draft)) => draft.parent_id,
+                                _ => self
+                                    .held_creation
+                                    .as_deref()
+                                    .and_then(|draft| draft.parent_id.clone()),
+                            };
                             self.held_creation = None;
                             self.error = None;
-                            effect = PollEffect::Created(created.id);
+                            effect = PollEffect::Created {
+                                id: created.id,
+                                parent_id,
+                            };
                         }
                         CreationReceipt::Rejected => {
                             self.held_creation = None;

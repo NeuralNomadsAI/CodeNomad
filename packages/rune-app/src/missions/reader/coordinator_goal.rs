@@ -1,5 +1,5 @@
 //! Tracks and controls the coordinator session's `/goal` while the Mission Reader
-//! displays an overview of a Mission with `coordinatorGoal: true` (#1788).
+//! displays a Mission overview.
 use super::{
     super::detail::{CancelToken, Snapshot},
     ReaderTarget,
@@ -135,7 +135,6 @@ impl CoordinatorGoal {
         let wanted = match (target, snapshot) {
             (Some(ReaderTarget::Overview { mission_id }), Some(snap))
                 if snap.header.root.id == *mission_id
-                    && snap.header.root.coordinator_goal()
                     && !backend.workspace.is_empty()
                     && !backend.client.server_identity_mismatch()
                     && backend.client.supports(CAPABILITY) =>

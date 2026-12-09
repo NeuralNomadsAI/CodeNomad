@@ -13,11 +13,15 @@ use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     sync::{Mutex, OnceLock},
+    time::{SystemTime, UNIX_EPOCH},
 };
 
 const NATIVE_PLAYBOOKS: &str = include_str!("../../contracts/mission-playbooks-native.json");
+const PANEL_PAGE_LIMIT: usize = 50;
+const ACTOR_PAGE_LIMIT: usize = 160;
+const JS_MAX: u64 = (1 << 53) - 1;
 
 static RECEIPTS: OnceLock<Mutex<HashMap<(String, String, String), Value>>> = OnceLock::new();
 
@@ -36,7 +40,7 @@ pub fn routes() -> Router<Shared> {
     Router::new()
         .route("/api/missions/playbooks", get(playbooks))
         .route("/api/workspaces/{id}/missions", get(list).post(create))
-        .route("/api/workspaces/{id}/missions/calendars", get(calendars_list))
+        .route("/api/workspaces/{id}/missions/calendars", get(calendars_list).post(calendars_create))
         .route("/api/workspaces/{id}/missions/calendars/{calendar}", put(calendars_save).delete(calendars_delete))
         .route("/api/workspaces/{id}/missions/calendars/{calendar}/{action}", post(calendars_action))
         .route("/api/workspaces/{id}/missions/creation/{request}", get(creation_receipt))
@@ -60,8 +64,57 @@ async fn playbooks(RawQuery(raw): RawQuery) -> Result<Response, Error> {
     Ok(([(axum::http::header::CONTENT_TYPE, "application/json")], NATIVE_PLAYBOOKS).into_response())
 }
 
-fn digest43(text: &str) -> String {
-    URL_SAFE_NO_PAD.encode(Sha256::digest(text.as_bytes()))
+fn truncate_utf16(text: &str, max_units: usize) -> String {
+    let mut out = String::new();
+    let mut used = 0;
+    for ch in text.chars() {
+        let len = ch.len_utf16();
+        if used + len > max_units {
+            break;
+        }
+        used += len;
+        out.push(ch);
+    }
+    out
+}
+
+fn utf16_digest(text: &str) -> String {
+    let mut hash = Sha256::new();
+    let mut buffer = [0u8; 2048];
+    let mut written = 0;
+    for unit in text.encode_utf16() {
+        buffer[written..written + 2].copy_from_slice(&unit.to_le_bytes());
+        written += 2;
+        if written == buffer.len() {
+            hash.update(buffer);
+            written = 0;
+        }
+    }
+    hash.update(&buffer[..written]);
+    URL_SAFE_NO_PAD.encode(hash.finalize())
+}
+
+fn rows_digest(rows: &[String]) -> String {
+    let mut hash = Sha256::new();
+    let mut buffer = [0u8; 2048];
+    hash.update([b'[', 0]);
+    for (index, row) in rows.iter().enumerate() {
+        if index != 0 {
+            hash.update([b',', 0]);
+        }
+        let mut written = 0;
+        for unit in row.encode_utf16() {
+            buffer[written..written + 2].copy_from_slice(&unit.to_le_bytes());
+            written += 2;
+            if written == buffer.len() {
+                hash.update(buffer);
+                written = 0;
+            }
+        }
+        hash.update(&buffer[..written]);
+    }
+    hash.update([b']', 0]);
+    URL_SAFE_NO_PAD.encode(hash.finalize())
 }
 
 fn map_status_and_run_state(v3_status: &str) -> (&'static str, &'static str) {
@@ -89,56 +142,351 @@ fn map_node_status(v3_status: &str) -> &'static str {
     }
 }
 
+fn normalize_template(raw: Option<&str>) -> &'static str {
+    match raw.unwrap_or("custom") {
+        "debug" => "debug",
+        "wayfinder" => "wayfinder",
+        "delivery" => "delivery",
+        "compare" => "compare",
+        _ => "custom",
+    }
+}
+
+fn coordinator_session_id(doc: &Value) -> String {
+    if let Some(sid) = doc["sessionID"].as_str().filter(|s| valid_id(s, 240)) {
+        return sid.to_owned();
+    }
+    let id = doc["id"].as_str().filter(|s| !s.is_empty()).unwrap_or("draft");
+    truncate_utf16(&format!("pending:{id}"), 240)
+}
+
+fn actor_count(doc: &Value) -> u64 {
+    let mut seen: HashSet<&str> = HashSet::new();
+    if let Some(sid) = doc["sessionID"].as_str().filter(|s| valid_id(s, 240)) {
+        seen.insert(sid);
+    }
+    if let Some(nodes) = doc["nodes"].as_array() {
+        for node in nodes {
+            if let Some(sid) = node["sessionID"].as_str().filter(|s| valid_id(s, 240)) {
+                seen.insert(sid);
+            }
+        }
+    }
+    seen.len() as u64
+}
+
 fn project_summary(doc: &Value) -> Value {
     let (status, run_state) = map_status_and_run_state(doc["status"].as_str().unwrap_or("running"));
     let nodes = doc["nodes"].as_array().map(Vec::as_slice).unwrap_or(&[]);
-    let excerpt: String = doc["objective"].as_str().unwrap_or_default().chars().take(160).collect();
+    let title = doc["title"].as_str().map(str::trim).filter(|s| !s.is_empty()).map(|s| truncate_utf16(s, 60));
+    let objective = truncate_utf16(doc["objective"].as_str().unwrap_or_default(), 1004);
+    let updated_at = doc["updatedAt"].as_f64().filter(|v| v.is_finite()).unwrap_or(0.0);
+    let revision = doc["revision"].as_u64().unwrap_or(1).min(JS_MAX);
+    let mut map = serde_json::Map::new();
+    map.insert("id".into(), json!(doc["id"].as_str().unwrap_or_default()));
+    if let Some(parent_id) = doc["parentID"].as_str().filter(|s| valid_id(s, 240)) {
+        map.insert("parentID".into(), json!(parent_id));
+    }
+    if let Some(root_id) = doc["rootID"].as_str().filter(|s| valid_id(s, 240)) {
+        map.insert("rootID".into(), json!(root_id));
+    }
+    map.insert("title".into(), title.map_or(Value::Null, Value::String));
+    map.insert("objective".into(), Value::String(objective));
+    map.insert("status".into(), json!(status));
+    map.insert("runState".into(), json!(run_state));
+    map.insert("coordinatorSessionId".into(), json!(coordinator_session_id(doc)));
+    map.insert("actorCount".into(), json!(actor_count(doc)));
+    map.insert("updatedAt".into(), json!(updated_at));
+    map.insert("revision".into(), json!(revision));
+    map.insert("finishSequence".into(), Value::Null);
+    map.insert("taskCount".into(), json!(nodes.len() as u64));
+    Value::Object(map)
+}
+
+fn project_created_mission(doc: &Value, project: &str, canonical: &str, dir: &str) -> Value {
+    let coord_sid = coordinator_session_id(doc);
+    let mut mission = project_summary(doc);
+    if let Some(obj) = mission.as_object_mut() {
+        obj.insert("projectID".into(), json!(project));
+        obj.insert("projectCanonical".into(), json!(doc["projectCanonical"].as_str().unwrap_or(canonical)));
+        obj.insert(
+            "actors".into(),
+            json!([{
+                "kind": "coordinator",
+                "sessionId": coord_sid,
+                "location": { "directory": dir },
+            }]),
+        );
+    }
+    mission
+}
+
+fn body_descriptor(text: &str) -> Value {
     json!({
-        "id": doc["id"],
-        "projectID": doc["projectID"],
-        "projectCanonical": doc["projectCanonical"],
-        "parentID": doc["parentID"],
-        "rootID": doc["rootID"],
-        "title": doc["title"],
-        "excerpt": excerpt,
-        "template": doc["template"],
-        "status": status,
-        "runState": run_state,
-        "taskMode": "native",
-        "revision": doc["revision"],
-        "createdAt": doc["createdAt"],
-        "updatedAt": doc["updatedAt"],
-        "taskCount": nodes.len(),
-        "coordinatorSessionID": doc["sessionID"],
-        "coordinator": { "sessionID": doc["sessionID"] },
+        "characters": text.encode_utf16().count() as u64,
+        "digest": utf16_digest(text),
     })
 }
 
-fn project_task(node: &Value, index: usize) -> Value {
+fn project_task_with_context(
+    node: &Value,
+    index: usize,
+    dependents: u64,
+    coord_sid: &str,
+) -> (Value, Option<Value>, &'static str) {
     let status = map_node_status(node["status"].as_str().unwrap_or("ready"));
+    let id =
+        node["id"].as_str().filter(|s| valid_id(s, 240)).map(str::to_owned).unwrap_or_else(|| format!("node-{index}"));
+    let key =
+        node["key"].as_str().filter(|s| valid_id(s, 64)).map(str::to_owned).unwrap_or_else(|| truncate_utf16(&id, 64));
+    let title = truncate_utf16(node["title"].as_str().filter(|s| !s.is_empty()).unwrap_or(&key), 240);
+    let blocked_by: Vec<Value> = node["blockedBy"]
+        .as_array()
+        .map(|arr| {
+            arr.iter().filter_map(|v| v.as_str().filter(|s| valid_id(s, 240)).map(|s| json!(s))).take(24).collect()
+        })
+        .unwrap_or_default();
+    let role = node["role"].as_str().filter(|s| valid_id(s, 240)).unwrap_or("worker");
+    let created_at = node["createdAt"].as_u64().unwrap_or(0).min(JS_MAX);
+    let updated_at = node["updatedAt"].as_u64().unwrap_or(created_at).min(JS_MAX);
+    let mut bodies = serde_json::Map::new();
+    if let Some(brief) = node["brief"].as_str().filter(|s| !s.is_empty()) {
+        bodies.insert("brief".into(), body_descriptor(brief));
+    }
+    let report = node["summary"].as_str().filter(|s| !s.is_empty()).map(|summary_text| {
+        let outcome = match status {
+            "failed" => "failed",
+            "needs-input" => "blocked",
+            _ => "completed",
+        };
+        let session_id = node["sessionID"].as_str().filter(|s| valid_id(s, 240)).unwrap_or(coord_sid);
+        json!({
+            "id": truncate_utf16(&format!("rep-{id}"), 240),
+            "taskKey": key,
+            "sessionId": session_id,
+            "outcome": outcome,
+            "createdAt": updated_at,
+            "excerpt": truncate_utf16(summary_text, 482),
+        })
+    });
     let mut row = json!({
-        "id": node["id"],
-        "key": node["key"],
-        "kind": node["kind"],
-        "title": node["title"],
+        "id": id,
+        "key": key,
+        "kind": node["kind"].as_str().unwrap_or("task"),
+        "title": title,
         "status": status,
-        "blockedBy": node["blockedBy"],
+        "blockedBy": blocked_by,
         "order": index as u64,
-        "reportCount": if node["summary"].is_string() { 1 } else { 0 },
-        "role": node["role"].as_str().unwrap_or("worker"),
-        "createdAt": node["createdAt"],
-        "updatedAt": node["updatedAt"],
-        "dependents": 0,
+        "reportCount": if report.is_some() { 1 } else { 0 },
+        "role": role,
+        "createdAt": created_at,
+        "updatedAt": updated_at,
+        "dependents": dependents,
         "outstandingExecution": status == "dispatching",
         "lateReports": [],
+        "bodies": bodies,
     });
-    if let Some(child_id) = node["childMissionID"].as_str() {
+    if let Some(ref rep) = report {
+        row["report"] = rep.clone();
+    }
+    if let Some(child_id) = node["childMissionID"].as_str().filter(|s| valid_id(s, 240)) {
         row["childMissionID"] = json!(child_id);
     }
-    if let Some(sid) = node["sessionID"].as_str() {
-        row["actorSessionID"] = json!(sid);
+    if let Some(sid) = node["sessionID"].as_str().filter(|s| valid_id(s, 240)) {
+        row["actorSessionId"] = json!(sid);
     }
-    row
+    (row, report, status)
+}
+
+fn project_task(node: &Value, index: usize) -> Value {
+    project_task_with_context(node, index, 0, "pending:task").0
+}
+
+fn project_tasks_and_reports(doc: &Value) -> (Vec<Value>, Vec<Value>, serde_json::Map<String, Value>, String) {
+    let nodes = doc["nodes"].as_array().map(Vec::as_slice).unwrap_or(&[]);
+    let coord_sid = coordinator_session_id(doc);
+    let mut dep_counts: HashMap<&str, u64> = HashMap::new();
+    for node in nodes {
+        if let Some(blocked) = node["blockedBy"].as_array() {
+            for dep in blocked.iter().filter_map(Value::as_str) {
+                *dep_counts.entry(dep).or_insert(0) += 1;
+            }
+        }
+    }
+    let mut tasks = Vec::with_capacity(nodes.len());
+    let mut reports = Vec::new();
+    let mut counts: HashMap<&'static str, u64> = HashMap::new();
+    let mut task_rows = Vec::with_capacity(nodes.len());
+    for (index, node) in nodes.iter().enumerate() {
+        let key = node["key"].as_str().unwrap_or_default();
+        let dependents = dep_counts.get(key).copied().unwrap_or(0).min(nodes.len() as u64);
+        let (task, report, status) = project_task_with_context(node, index, dependents, &coord_sid);
+        *counts.entry(status).or_insert(0) += 1;
+        if let Some(rep) = report {
+            reports.push(rep);
+        }
+        task_rows.push(task.to_string());
+        tasks.push(task);
+    }
+    let order = rows_digest(&task_rows);
+    let mut count_map = serde_json::Map::new();
+    for (status, count) in counts {
+        count_map.insert(status.into(), json!(count));
+    }
+    (tasks, reports, count_map, order)
+}
+
+fn project_map_header(doc: &Value, project: &str, canonical: &str, dir: &str) -> Value {
+    let (status, run_state) = map_status_and_run_state(doc["status"].as_str().unwrap_or("running"));
+    let coord_sid = coordinator_session_id(doc);
+    let title = doc["title"].as_str().map(str::trim).filter(|s| !s.is_empty()).map(|s| truncate_utf16(s, 60));
+    let objective = doc["objective"].as_str().unwrap_or_default();
+    let excerpt = truncate_utf16(objective, 1004);
+    let revision = doc["revision"].as_u64().unwrap_or(1).min(JS_MAX);
+    let created_at = doc["createdAt"].as_f64().filter(|v| v.is_finite()).unwrap_or(0.0);
+    let updated_at = doc["updatedAt"].as_f64().filter(|v| v.is_finite()).unwrap_or(created_at);
+    let raw_canonical = doc["projectCanonical"].as_str().filter(|s| !s.is_empty()).unwrap_or(canonical);
+    let project_canonical =
+        if raw_canonical.is_empty() { "/".to_owned() } else { truncate_utf16(raw_canonical, 20_000) };
+    let mut bodies = serde_json::Map::new();
+    if !objective.is_empty() {
+        bodies.insert("objective".into(), body_descriptor(objective));
+    }
+    if let Some(notes) = doc["notes"].as_str().filter(|s| !s.is_empty()) {
+        bodies.insert("notes".into(), body_descriptor(notes));
+    }
+    if let Some(summary) = doc["summary"].as_str().filter(|s| !s.is_empty()) {
+        bodies.insert("summary".into(), body_descriptor(summary));
+    }
+    let (tasks, reports, counts, order) = project_tasks_and_reports(doc);
+    let total = tasks.len() as u64;
+    let end = total.min(PANEL_PAGE_LIMIT as u64);
+    let report_rows: Vec<String> = reports.iter().map(Value::to_string).collect();
+    let empty_digest = rows_digest(&[]);
+    let reports_digest = rows_digest(&report_rows);
+    json!({
+        "root": {
+            "id": doc["id"].as_str().unwrap_or_default(),
+            "title": title,
+            "excerpt": excerpt,
+            "status": status,
+            "runState": run_state,
+            "revision": revision,
+            "projectID": project,
+            "projectCanonical": project_canonical,
+            "coordinatorSessionId": coord_sid,
+            "version": 1,
+            "template": normalize_template(doc["template"].as_str()),
+            "taskMode": "native",
+            "createdAt": created_at,
+            "updatedAt": updated_at,
+            "historyTruncated": false,
+            "bodies": bodies,
+        },
+        "tasks": {
+            "page": {
+                "order": order,
+                "offset": 0,
+                "end": end,
+                "total": total,
+                "counts": counts,
+                "reports": reports.len() as u64,
+                "attention": Value::Null,
+            },
+            "pins": [],
+            "reportPins": [],
+            "version": order,
+        },
+        "collections": {
+            "actors": {
+                "characters": 2,
+                "digest": empty_digest,
+                "total": actor_count(doc),
+                "array": true,
+                "order": Value::Null,
+            },
+            "history": {
+                "characters": 2,
+                "digest": empty_digest,
+                "total": 0,
+                "array": true,
+                "order": Value::Null,
+            },
+            "reports": {
+                "characters": 2,
+                "digest": reports_digest,
+                "total": reports.len() as u64,
+                "array": true,
+                "order": Value::Null,
+            },
+        },
+        "coordinator": {
+            "kind": "coordinator",
+            "sessionId": coord_sid,
+            "location": { "directory": dir },
+        },
+        "control": Value::Null,
+    })
+}
+
+fn project_task_window(doc: &Value, task_req: &Value) -> Option<Value> {
+    let (all_tasks, all_reports, counts, order) = project_tasks_and_reports(doc);
+    if let Some(req_order) = task_req["order"].as_str()
+        && req_order != order
+    {
+        return None;
+    }
+    let total = all_tasks.len() as u64;
+    let total_reports = all_reports.len() as u64;
+    let ids: Option<HashSet<&str>> =
+        task_req.get("ids").and_then(Value::as_array).map(|arr| arr.iter().filter_map(Value::as_str).collect());
+    let keys: Option<HashSet<&str>> =
+        task_req.get("keys").and_then(Value::as_array).map(|arr| arr.iter().filter_map(Value::as_str).collect());
+    let report_ids: HashSet<&str> = task_req
+        .get("reportIds")
+        .and_then(Value::as_array)
+        .map(|arr| arr.iter().filter_map(Value::as_str).collect())
+        .unwrap_or_default();
+    let named = ids.is_some() || keys.is_some() || task_req.get("attention").is_some();
+    let (offset, end, selected_tasks): (u64, u64, Vec<Value>) = if named {
+        let matched = all_tasks
+            .into_iter()
+            .filter(|t| {
+                let id_ok = ids.as_ref().is_some_and(|set| t["id"].as_str().is_some_and(|id| set.contains(id)));
+                let key_ok = keys.as_ref().is_some_and(|set| t["key"].as_str().is_some_and(|k| set.contains(k)));
+                id_ok || key_ok
+            })
+            .take(PANEL_PAGE_LIMIT)
+            .collect();
+        (0, 0, matched)
+    } else {
+        let req_offset = task_req["offset"].as_u64().unwrap_or(0);
+        let start = req_offset.min(total);
+        let stop = (start + PANEL_PAGE_LIMIT as u64).min(total);
+        (start, stop, all_tasks[start as usize..stop as usize].to_vec())
+    };
+    let selected_keys: HashSet<&str> = selected_tasks.iter().filter_map(|t| t["key"].as_str()).collect();
+    let selected_reports: Vec<Value> = all_reports
+        .into_iter()
+        .filter(|r| {
+            r["taskKey"].as_str().is_some_and(|k| selected_keys.contains(k))
+                || r["id"].as_str().is_some_and(|id| report_ids.contains(id))
+        })
+        .take(200)
+        .collect();
+    Some(json!({
+        "taskPage": {
+            "order": order,
+            "offset": offset,
+            "end": end,
+            "total": total,
+            "counts": counts,
+            "reports": total_reports,
+            "attention": Value::Null,
+        },
+        "tasks": selected_tasks,
+        "reports": selected_reports,
+    }))
 }
 
 async fn list(State(app): State<Shared>, Path(wid): Path<String>) -> Result<Json<Value>, Error> {
@@ -192,11 +540,7 @@ async fn create(
     if !opened.owns_doc(&doc) {
         return Err(error(Status::BAD_GATEWAY, "Mission ownership mismatch"));
     }
-    let response = json!({
-        "mission": project_summary(&doc),
-        "missionID": doc["id"],
-        "coordinatorSessionID": doc["sessionID"],
-    });
+    let response = build_create_response(&doc, &opened.project, &opened.canonical, &opened.dir);
     if let Some(req_id) = raw["requestId"].as_str().filter(|s| valid_id(s, 128)) {
         let mut guard = receipts().lock().unwrap();
         if guard.len() > 256 {
@@ -205,6 +549,16 @@ async fn create(
         guard.insert((wid, opened.initial, req_id.to_owned()), response.clone());
     }
     Ok(Json(response))
+}
+
+fn build_create_response(doc: &Value, project: &str, canonical: &str, dir: &str) -> Value {
+    let coord_sid = coordinator_session_id(doc);
+    json!({
+        "mission": project_created_mission(doc, project, canonical, dir),
+        "missionID": doc["id"],
+        "coordinatorSessionId": coord_sid,
+        "acknowledgement": "fresh",
+    })
 }
 
 async fn creation_receipt(
@@ -216,9 +570,15 @@ async fn creation_receipt(
     }
     let opened = open_workspace(&app, &wid).await?;
     opened.verify_fence(&app, &wid)?;
-    let found = receipts().lock().unwrap().get(&(wid, opened.initial.clone(), request_id)).cloned();
+    let found = receipts().lock().unwrap().get(&(wid, opened.initial.clone(), request_id.clone())).cloned();
     match found {
-        Some(value) if opened.owns_doc(&value["mission"]) => Ok(Json(json!({ "status": "created", "result": value }))),
+        Some(mut value) if opened.owns_doc(&value["mission"]) => {
+            if let Some(obj) = value.as_object_mut() {
+                obj.insert("requestId".into(), json!(request_id));
+                obj.insert("state".into(), json!("created"));
+            }
+            Ok(Json(value))
+        }
         _ => Err(error(Status::NOT_FOUND, "Creation receipt not found")),
     }
 }
@@ -359,7 +719,7 @@ async fn content(
         "missionID": mission_id,
         "field": field,
         "text": text,
-        "digest": digest43(text),
+        "digest": utf16_digest(text),
         "characters": text.encode_utf16().count(),
     })))
 }
@@ -386,13 +746,259 @@ async fn tasks(
     })))
 }
 
+fn page_pieces(rows: &[String]) -> Vec<Value> {
+    rows.iter()
+        .enumerate()
+        .map(|(index, text)| json!({ "index": index, "offset": 0, "characters": text.encode_utf16().count(), "text": text }))
+        .collect()
+}
+
+fn build_list_page_envelope(source: &str, project: &str, all_rows: &[String], req: &Value) -> Value {
+    let order = rows_digest(all_rows);
+    if let Some(expected_order) = req["window"]["order"].as_str()
+        && expected_order != order
+    {
+        return json!({ "available": false, "reason": "changed" });
+    }
+    let total = all_rows.len() as u64;
+    let req_offset = req["window"]["offset"].as_u64().unwrap_or(0);
+    let start = req_offset.min(total);
+    let end = (start + PANEL_PAGE_LIMIT as u64).min(total);
+    let slice = &all_rows[start as usize..end as usize];
+    let page_digest = rows_digest(slice);
+    let finish_high_water =
+        if source == "summaries" && req["initial"].as_bool() == Some(true) && req.get("cursor").is_none() {
+            json!(0)
+        } else {
+            Value::Null
+        };
+    json!({
+        "available": true,
+        "version": 1,
+        "projectID": project,
+        "source": source,
+        "finishHighWater": finish_high_water,
+        "discardedEvents": 0,
+        "controlUnavailable": false,
+        "notificationUnavailable": false,
+        "cleanupUnavailable": false,
+        "window": { "offset": start, "end": end, "total": total, "order": order },
+        "missionID": Value::Null,
+        "revision": Value::Null,
+        "header": Value::Null,
+        "field": Value::Null,
+        "part": Value::Null,
+        "phase": Value::Null,
+        "observedAt": Value::Null,
+        "taskMarksThrough": Value::Null,
+        "page": { "digest": page_digest, "total": slice.len(), "pieces": page_pieces(slice), "next": Value::Null },
+    })
+}
+
+fn build_mission_header_envelope(project: &str, canonical: &str, dir: &str, mission_id: &str, doc: &Value) -> Value {
+    let rev = doc["revision"].as_u64().unwrap_or(1).min(JS_MAX);
+    let rows = vec![project_map_header(doc, project, canonical, dir).to_string()];
+    let digest = rows_digest(&rows);
+    json!({
+        "available": true,
+        "version": 1,
+        "projectID": project,
+        "source": "mission",
+        "finishHighWater": Value::Null,
+        "discardedEvents": 0,
+        "controlUnavailable": false,
+        "notificationUnavailable": false,
+        "cleanupUnavailable": false,
+        "window": Value::Null,
+        "missionID": mission_id,
+        "revision": rev,
+        "header": true,
+        "field": Value::Null,
+        "part": Value::Null,
+        "phase": Value::Null,
+        "observedAt": Value::Null,
+        "taskMarksThrough": Value::Null,
+        "page": { "digest": digest, "total": 1, "pieces": page_pieces(&rows), "next": Value::Null },
+    })
+}
+
+fn build_tasks_envelope(project: &str, mission_id: &str, doc: &Value, task_req: &Value) -> Value {
+    let Some(window_obj) = project_task_window(doc, task_req) else {
+        return json!({ "available": false, "reason": "changed" });
+    };
+    let rev = doc["revision"].as_u64().unwrap_or(1).min(JS_MAX);
+    let rows = vec![window_obj.to_string()];
+    let digest = rows_digest(&rows);
+    json!({
+        "available": true,
+        "version": 1,
+        "projectID": project,
+        "source": "tasks",
+        "finishHighWater": Value::Null,
+        "discardedEvents": 0,
+        "controlUnavailable": false,
+        "notificationUnavailable": false,
+        "cleanupUnavailable": false,
+        "window": Value::Null,
+        "missionID": mission_id,
+        "revision": rev,
+        "header": Value::Null,
+        "field": Value::Null,
+        "part": Value::Null,
+        "phase": Value::Null,
+        "observedAt": Value::Null,
+        "taskMarksThrough": Value::Null,
+        "page": { "digest": digest, "total": 1, "pieces": page_pieces(&rows), "next": Value::Null },
+    })
+}
+
+fn build_task_marks_envelope(project: &str, mission_id: &str, doc: &Value, req: &Value) -> Value {
+    let rev = doc["revision"].as_u64().unwrap_or(1).min(JS_MAX);
+    let nodes = doc["nodes"].as_array().map(Vec::as_slice).unwrap_or(&[]);
+    let mut marks: Vec<(bool, f64, String)> = Vec::with_capacity(nodes.len());
+    let mut through = doc["updatedAt"].as_f64().filter(|v| v.is_finite() && *v >= 0.0).unwrap_or(0.0);
+    for (index, node) in nodes.iter().enumerate() {
+        let status = map_node_status(node["status"].as_str().unwrap_or("ready"));
+        let id = node["id"]
+            .as_str()
+            .filter(|s| valid_id(s, 240))
+            .map(str::to_owned)
+            .unwrap_or_else(|| format!("node-{index}"));
+        let key = node["key"]
+            .as_str()
+            .filter(|s| valid_id(s, 64))
+            .map(str::to_owned)
+            .unwrap_or_else(|| truncate_utf16(&id, 64));
+        let updated_at = node["updatedAt"].as_f64().filter(|v| v.is_finite() && *v >= 0.0).unwrap_or(0.0);
+        if updated_at > through {
+            through = updated_at;
+        }
+        let sid = node["sessionID"].as_str().filter(|s| valid_id(s, 240));
+        let live = !matches!(status, "completed" | "failed" | "withdrawn");
+        let row = json!({
+            "id": id,
+            "key": key,
+            "status": status,
+            "updatedAt": updated_at,
+            "actorSessionId": sid,
+            "replacedByTaskKey": Value::Null,
+        });
+        marks.push((live, updated_at, row.to_string()));
+    }
+    marks.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.total_cmp(&a.1)));
+    let all_rows: Vec<String> = marks.into_iter().map(|(_, _, r)| r).collect();
+    let order = rows_digest(&all_rows);
+    if let Some(expected_order) = req["window"]["order"].as_str()
+        && expected_order != order
+    {
+        return json!({ "available": false, "reason": "changed" });
+    }
+    let total = all_rows.len() as u64;
+    let start = req["window"]["offset"].as_u64().unwrap_or(0).min(total);
+    let end = (start + PANEL_PAGE_LIMIT as u64).min(total);
+    let slice = &all_rows[start as usize..end as usize];
+    json!({
+        "available": true,
+        "version": 1,
+        "projectID": project,
+        "source": "task-marks",
+        "finishHighWater": Value::Null,
+        "discardedEvents": 0,
+        "controlUnavailable": false,
+        "notificationUnavailable": false,
+        "cleanupUnavailable": false,
+        "window": { "offset": start, "end": end, "total": total, "order": order },
+        "missionID": mission_id,
+        "revision": rev,
+        "header": Value::Null,
+        "field": Value::Null,
+        "part": Value::Null,
+        "phase": Value::Null,
+        "observedAt": Value::Null,
+        "taskMarksThrough": through,
+        "page": { "digest": rows_digest(slice), "total": slice.len(), "pieces": page_pieces(slice), "next": Value::Null },
+    })
+}
+
+fn build_activity_envelope(project: &str, dir: &str, mission_id: &str, doc: &Value, req: &Value) -> Value {
+    let rev = doc["revision"].as_u64().unwrap_or(1).min(JS_MAX);
+    let (status, run_state) = map_status_and_run_state(doc["status"].as_str().unwrap_or("running"));
+    let coord_sid = coordinator_session_id(doc);
+    let title = doc["title"].as_str().filter(|s| !s.is_empty()).unwrap_or("Coordinator");
+    let all_actors = vec![json!({
+        "sessionId": coord_sid,
+        "title": title,
+        "location": { "directory": dir },
+        "reportOwed": false,
+        "callOpen": false,
+        "taskContext": Value::Null,
+    })];
+    let actor_rows: Vec<String> = all_actors.iter().map(Value::to_string).collect();
+    let actor_order = rows_digest(&actor_rows);
+    if let Some(expected_order) = req["actorOrder"].as_str()
+        && expected_order != actor_order
+    {
+        return json!({ "available": false, "reason": "changed" });
+    }
+    let total = all_actors.len() as u64;
+    let offset = req["actorOffset"].as_u64().unwrap_or(0).min(total);
+    let end = (offset + ACTOR_PAGE_LIMIT as u64).min(total);
+    let slice = all_actors[offset as usize..end as usize].to_vec();
+    let observed_at = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as f64).unwrap_or(0.0);
+    let obs = json!({
+        "context": {
+            "id": mission_id,
+            "projectID": project,
+            "revision": rev,
+            "status": status,
+            "runState": run_state,
+            "coordinatorSessionId": coord_sid,
+            "actors": slice,
+            "actorPage": { "order": actor_order, "offset": offset, "end": end, "total": total },
+            "discardedEvents": 0,
+            "controlUnavailable": false,
+            "notificationUnavailable": false,
+            "cleanupUnavailable": false,
+            "control": Value::Null,
+        },
+        "coverage": "observed",
+        "requests": { "state": "observed", "items": [] },
+        "activity": {
+            "actors": [],
+            "family": { "state": "observed", "members": [] },
+        },
+    });
+    let rows = vec![obs.to_string()];
+    json!({
+        "available": true,
+        "version": 1,
+        "projectID": project,
+        "source": "activity",
+        "finishHighWater": Value::Null,
+        "discardedEvents": 0,
+        "controlUnavailable": false,
+        "notificationUnavailable": false,
+        "cleanupUnavailable": false,
+        "window": Value::Null,
+        "missionID": mission_id,
+        "revision": rev,
+        "header": Value::Null,
+        "field": Value::Null,
+        "part": Value::Null,
+        "phase": "observed",
+        "observedAt": observed_at,
+        "taskMarksThrough": Value::Null,
+        "page": { "digest": rows_digest(&rows), "total": 1, "pieces": page_pieces(&rows), "next": Value::Null },
+    })
+}
+
 async fn panel_page(
     State(app): State<Shared>,
     Path(wid): Path<String>,
     Json(req): Json<Value>,
 ) -> Result<Json<Value>, Error> {
     let source = req["source"].as_str().unwrap_or("summaries");
-    let (project, revision, rows): (String, Option<u64>, Vec<String>) = match source {
+    match source {
         "summaries" => {
             let (opened, out) = call_rpc(&app, &wid, "list", json!({}), false).await?;
             let list: Vec<String> = out["missions"]
@@ -405,64 +1011,162 @@ async fn panel_page(
                         .collect()
                 })
                 .unwrap_or_default();
-            (opened.project, None, list)
+            Ok(Json(build_list_page_envelope("summaries", &opened.project, &list, &req)))
         }
-        "mission" | "tasks" => {
+        "cleanups" => {
+            let opened = open_workspace(&app, &wid).await?;
+            opened.verify_fence(&app, &wid)?;
+            Ok(Json(build_list_page_envelope("cleanups", &opened.project, &[], &req)))
+        }
+        "mission" | "tasks" | "task-marks" | "activity" => {
             let mission_id = req["missionID"]
                 .as_str()
+                .or_else(|| req["task"]["missionID"].as_str())
                 .filter(|s| valid_id(s, 240))
                 .ok_or_else(|| error(Status::BAD_REQUEST, "Missing missionID"))?;
             let (opened, out) = call_rpc(&app, &wid, "get", json!({ "missionID": mission_id }), false).await?;
             let doc = &out["mission"];
             ensure_owned(&opened, doc)?;
-            let rev = doc["revision"].as_u64();
-            let list = if source == "mission" {
-                vec![project_summary(doc).to_string()]
-            } else {
-                doc["nodes"]
-                    .as_array()
-                    .map(|arr| arr.iter().enumerate().map(|(i, n)| project_task(n, i).to_string()).collect())
-                    .unwrap_or_default()
+            let envelope = match source {
+                "mission" => {
+                    build_mission_header_envelope(&opened.project, &opened.canonical, &opened.dir, mission_id, doc)
+                }
+                "tasks" => build_tasks_envelope(&opened.project, mission_id, doc, &req["task"]),
+                "task-marks" => build_task_marks_envelope(&opened.project, mission_id, doc, &req),
+                "activity" => build_activity_envelope(&opened.project, &opened.dir, mission_id, doc, &req),
+                _ => unreachable!(),
             };
-            (opened.project, rev, list)
+            Ok(Json(envelope))
         }
-        _ => {
-            let (opened, _) = call_rpc(&app, &wid, "list", json!({}), false).await?;
-            (opened.project, None, Vec::new())
-        }
-    };
-    let joined = rows.join("\n");
-    let digest = digest43(&joined);
-    let pieces: Vec<Value> = rows
-        .iter()
-        .enumerate()
-        .map(|(index, text)| json!({ "index": index, "offset": 0, "characters": text.encode_utf16().count(), "text": text }))
-        .collect();
-    Ok(Json(json!({
-        "available": true,
-        "version": 1,
-        "projectID": project,
-        "source": source,
-        "finishHighWater": Value::Null,
-        "discardedEvents": 0,
-        "controlUnavailable": false,
-        "notificationUnavailable": false,
-        "cleanupUnavailable": false,
-        "window": { "offset": 0, "end": rows.len(), "total": rows.len(), "order": digest },
-        "missionID": req.get("missionID").cloned().unwrap_or(Value::Null),
-        "revision": revision,
-        "header": Value::Null,
-        "field": Value::Null,
-        "part": Value::Null,
-        "phase": Value::Null,
-        "observedAt": Value::Null,
-        "taskMarksThrough": Value::Null,
-        "page": { "digest": digest, "total": rows.len(), "pieces": pieces, "next": Value::Null },
-    })))
+        _ => Err(error(Status::BAD_REQUEST, "Unsupported panel-page source")),
+    }
 }
 
-async fn calendars_list(State(app): State<Shared>, Path(wid): Path<String>) -> Result<Json<Value>, Error> {
-    let (opened, out) = call_rpc(&app, &wid, "list", json!({}), false).await?;
+const CAL_ID_PREFIX: &str = "cal:";
+
+fn calendar_view_id(doc: &Value) -> Option<&str> {
+    let mission_id = doc["id"].as_str().filter(|s| valid_id(s, 240))?;
+    let tagged = doc["schedules"]
+        .as_array()
+        .and_then(|arr| arr.first())
+        .and_then(|s| s["id"].as_str())
+        .and_then(|s| s.strip_prefix(CAL_ID_PREFIX))
+        .filter(|s| valid_id(s, 240));
+    Some(tagged.unwrap_or(mission_id))
+}
+
+fn calendar_unsupported_event() -> Error {
+    (
+        Status::UNPROCESSABLE_ENTITY,
+        Json(json!({
+            "error": "Mission calendar requires a cron schedule",
+            "code": "calendar-unsupported",
+            "reason": "event",
+        })),
+    )
+}
+
+fn project_calendar_view(doc: &Value) -> Option<Value> {
+    let schedules = doc["schedules"].as_array()?;
+    if schedules.is_empty() {
+        return None;
+    }
+    let mission_id = doc["id"].as_str().filter(|s| valid_id(s, 240))?;
+    let view_id = calendar_view_id(doc)?;
+    let title = doc["title"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .or_else(|| doc["objective"].as_str().map(str::trim).filter(|s| !s.is_empty()))
+        .unwrap_or(mission_id);
+    let mut launch_when = Vec::new();
+    let rules: Vec<Value> = schedules
+        .iter()
+        .enumerate()
+        .filter_map(|(index, sched)| {
+            let trigger = sched.get("trigger").filter(|v| v.is_object())?;
+            let automation_id = sched["automationID"]
+                .as_str()
+                .or_else(|| sched["id"].as_str())
+                .filter(|s| valid_id(s, 240))
+                .map(str::to_owned)
+                .unwrap_or_else(|| format!("aut_{mission_id}_{index}"));
+            let tz = trigger["tz"].as_str().filter(|s| !s.trim().is_empty()).unwrap_or("UTC");
+            if trigger["type"].as_str() == Some("cron")
+                && let Some(expr) = trigger["cron"].as_str().map(str::trim).filter(|s| !s.is_empty())
+            {
+                launch_when.push(json!({
+                    "kind": "cron",
+                    "expression": expr,
+                    "zone": tz,
+                }));
+            }
+            let mut rule = json!({
+                "automationID": automation_id,
+                "trigger": trigger,
+                "tz": tz,
+                "runCount": 0,
+            });
+            if let Some(last_run) = sched["lastTickAt"].as_u64() {
+                rule["lastRunAt"] = json!(last_run.min(JS_MAX));
+            }
+            if let Some(outcome) = sched["lastOutcome"].as_str().filter(|s| !s.is_empty()) {
+                rule["lastOutcome"] = json!(outcome);
+            }
+            Some(rule)
+        })
+        .collect();
+    if rules.is_empty() {
+        return None;
+    }
+    let mut mission = json!({
+        "title": doc["title"],
+        "objective": doc["objective"],
+        "notes": doc["notes"],
+        "template": normalize_template(doc["template"].as_str()),
+        "taskMode": "native",
+    });
+    if let Some(sid) = doc["sessionID"].as_str().filter(|s| valid_id(s, 240)) {
+        mission["coordinatorSessionID"] = json!(sid);
+    }
+    if let Some(parent_id) = doc["parentID"].as_str().filter(|s| valid_id(s, 240)) {
+        mission["parentID"] = json!(parent_id);
+    }
+    let mut view = json!({
+        "id": view_id,
+        "title": truncate_utf16(title, 240),
+        "paused": doc["status"] == "paused",
+        "missionID": mission_id,
+        "mission": mission,
+        "rules": rules,
+    });
+    if !launch_when.is_empty() {
+        view["launch"] = json!({ "when": launch_when });
+    }
+    Some(view)
+}
+
+async fn resolve_calendar_mission_id(app: &Shared, wid: &str, calendar_id: &str) -> Result<Option<String>, Error> {
+    let (opened, out) = call_rpc(app, wid, "list", json!({}), false).await?;
+    let found = out["missions"].as_array().and_then(|items| {
+        items.iter().find_map(|item| {
+            let doc = &item["mission"];
+            if !opened.owns_doc(doc) {
+                return None;
+            }
+            let mission_id = doc["id"].as_str()?;
+            if mission_id == calendar_id || calendar_view_id(doc) == Some(calendar_id) {
+                Some(mission_id.to_owned())
+            } else {
+                None
+            }
+        })
+    });
+    Ok(found)
+}
+
+async fn list_calendars_response(app: &Shared, wid: &str) -> Result<Json<Value>, Error> {
+    let (opened, out) = call_rpc(app, wid, "list", json!({}), false).await?;
     let calendars: Vec<Value> = out["missions"]
         .as_array()
         .map(|items| {
@@ -470,43 +1174,140 @@ async fn calendars_list(State(app): State<Shared>, Path(wid): Path<String>) -> R
                 .iter()
                 .filter_map(|item| {
                     let doc = &item["mission"];
-                    if !opened.owns_doc(doc) {
-                        return None;
-                    }
-                    let schedules = doc["schedules"].as_array()?;
-                    if schedules.is_empty() {
-                        return None;
-                    }
-                    Some(json!({
-                        "id": doc["id"],
-                        "state": if doc["status"] == "paused" { "paused" } else { "active" },
-                        "revision": doc["revision"],
-                        "mission": {
-                            "title": doc["title"],
-                            "objective": doc["objective"],
-                            "notes": doc["notes"],
-                            "template": doc["template"],
-                            "coordinatorSessionID": doc["sessionID"],
-                        },
-                        "schedules": schedules,
-                    }))
+                    opened.owns_doc(doc).then(|| project_calendar_view(doc)).flatten()
                 })
                 .collect()
         })
         .unwrap_or_default();
-    Ok(Json(json!({ "available": true, "calendars": calendars })))
+    Ok(Json(json!({ "calendars": calendars })))
 }
 
-fn build_calendar_save_input(calendar_id: &str, raw: &Value) -> Result<Value, Error> {
+async fn calendars_list(State(app): State<Shared>, Path(wid): Path<String>) -> Result<Json<Value>, Error> {
+    list_calendars_response(&app, &wid).await
+}
+
+fn tag_calendar_schedules(mut schedules: Vec<Value>, calendar_id: Option<&str>) -> Vec<Value> {
+    if let (Some(cid), Some(first)) = (calendar_id, schedules.first_mut())
+        && let Some(obj) = first.as_object_mut()
+    {
+        obj.insert("id".into(), json!(format!("{CAL_ID_PREFIX}{cid}")));
+    }
+    schedules
+}
+
+fn schedules_from_launch_when(when: &[Value], calendar_id: Option<&str>) -> Vec<Value> {
+    let schedules: Vec<Value> = when
+        .iter()
+        .enumerate()
+        .filter_map(|(index, item)| {
+            if item["kind"].as_str() != Some("cron") {
+                return None;
+            }
+            let cron = item["expression"].as_str().map(str::trim).filter(|s| !s.is_empty())?;
+            let tz = item["zone"].as_str().map(str::trim).filter(|s| !s.is_empty()).unwrap_or("UTC");
+            Some(json!({
+                "id": format!("sch_{index}"),
+                "name": format!("Schedule {}", index + 1),
+                "kind": "mission",
+                "enabled": true,
+                "trigger": { "type": "cron", "cron": cron, "tz": tz },
+            }))
+        })
+        .collect();
+    tag_calendar_schedules(schedules, calendar_id)
+}
+
+fn extract_calendar_schedules(raw: &Value, cfg: &Value, calendar_id: Option<&str>) -> Result<Option<Value>, Error> {
+    if let Some(arr) = raw.get("schedules").and_then(Value::as_array) {
+        return Ok(Some(Value::Array(tag_calendar_schedules(arr.clone(), calendar_id))));
+    }
+    if let Some(arr) = cfg.get("schedules").and_then(Value::as_array) {
+        return Ok(Some(Value::Array(tag_calendar_schedules(arr.clone(), calendar_id))));
+    }
+    if let Some(when) = cfg.get("launch").and_then(|l| l.get("when")).and_then(Value::as_array) {
+        let list = schedules_from_launch_when(when, calendar_id);
+        if list.is_empty() {
+            return Err(calendar_unsupported_event());
+        }
+        return Ok(Some(Value::Array(list)));
+    }
+    Ok(None)
+}
+
+fn build_calendar_create_input(raw: &Value, calendar_id: Option<&str>) -> Result<Value, Error> {
     let Some(obj) = raw.as_object() else {
+        return Err(error(Status::BAD_REQUEST, "Invalid calendar creation payload"));
+    };
+    let cfg = obj.get("configuration").filter(|v| v.is_object()).unwrap_or(raw);
+    let objective = cfg["objective"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| error(Status::BAD_REQUEST, "Calendar objective is required"))?;
+    let title = cfg["title"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .unwrap_or_else(|| truncate_utf16(objective, 80));
+    let paused = obj.get("paused").and_then(Value::as_bool).unwrap_or(false);
+    let schedules = extract_calendar_schedules(raw, cfg, calendar_id)?
+        .filter(|v| v.as_array().is_some_and(|arr| !arr.is_empty()))
+        .ok_or_else(calendar_unsupported_event)?;
+    let mut input = json!({
+        "title": title,
+        "objective": objective,
+        "template": normalize_template(cfg["template"].as_str()),
+        "start": !paused,
+        "schedules": schedules,
+    });
+    if let Some(notes) = cfg["notes"].as_str().filter(|s| !s.is_empty()) {
+        input["notes"] = json!(notes);
+    }
+    if let Some(parent_id) = cfg["parentID"].as_str().or_else(|| raw["parentID"].as_str()).filter(|s| valid_id(s, 240))
+    {
+        input["parentID"] = json!(parent_id);
+    }
+    if let Some(sid) = cfg["coordinatorSessionID"]
+        .as_str()
+        .or_else(|| cfg["coordinatorSessionId"].as_str())
+        .or_else(|| raw["coordinatorSessionID"].as_str())
+        .or_else(|| raw["coordinatorSessionId"].as_str())
+        .filter(|s| valid_id(s, 240))
+    {
+        input["sessionID"] = json!(sid);
+    }
+    Ok(input)
+}
+
+async fn calendars_create(
+    State(app): State<Shared>,
+    Path(wid): Path<String>,
+    Json(raw): Json<Value>,
+) -> Result<Json<Value>, Error> {
+    let input = build_calendar_create_input(&raw, None)?;
+    let (opened, doc) = call_rpc(&app, &wid, "create", input, true).await?;
+    ensure_owned(&opened, &doc)?;
+    list_calendars_response(&app, &wid).await
+}
+
+fn build_calendar_save_input(mission_id: &str, calendar_id: &str, raw: &Value) -> Result<Value, Error> {
+    let Some(root) = raw.as_object() else {
+        return Err(error(Status::BAD_REQUEST, "Invalid calendar update payload"));
+    };
+    let cfg = root.get("configuration").filter(|v| v.is_object()).unwrap_or(raw);
+    let Some(obj) = cfg.as_object() else {
         return Err(error(Status::BAD_REQUEST, "Invalid calendar update payload"));
     };
     let mut input = serde_json::Map::new();
-    input.insert("missionID".into(), json!(calendar_id));
-    for key in ["title", "objective", "notes", "schedules"] {
+    input.insert("missionID".into(), json!(mission_id));
+    for key in ["title", "objective", "notes", "template"] {
         if let Some(v) = obj.get(key).filter(|v| !v.is_null()) {
             input.insert(key.into(), v.clone());
         }
+    }
+    if let Some(schedules) = extract_calendar_schedules(raw, cfg, Some(calendar_id))? {
+        input.insert("schedules".into(), schedules);
     }
     if input.len() <= 1 {
         return Err(error(Status::BAD_REQUEST, "Empty calendar update payload"));
@@ -522,10 +1323,18 @@ async fn calendars_save(
     if !valid_id(&calendar_id, 240) {
         return Err(error(Status::BAD_REQUEST, "Invalid calendar ID"));
     }
-    let input = build_calendar_save_input(&calendar_id, &raw)?;
-    let (opened, doc) = call_rpc(&app, &wid, "update", input, true).await?;
-    ensure_owned(&opened, &doc)?;
-    Ok(Json(json!({ "calendar": doc })))
+    if let Some(mission_id) = resolve_calendar_mission_id(&app, &wid, &calendar_id).await? {
+        let input = build_calendar_save_input(&mission_id, &calendar_id, &raw)?;
+        let (opened, doc) = call_rpc(&app, &wid, "update", input, true).await?;
+        ensure_owned(&opened, &doc)?;
+    } else if raw.get("configuration").is_some() {
+        let create_input = build_calendar_create_input(&raw, Some(&calendar_id))?;
+        let (opened, doc) = call_rpc(&app, &wid, "create", create_input, true).await?;
+        ensure_owned(&opened, &doc)?;
+    } else {
+        return Err(error(Status::NOT_FOUND, "Calendar not found"));
+    }
+    list_calendars_response(&app, &wid).await
 }
 
 async fn calendars_delete(
@@ -535,8 +1344,11 @@ async fn calendars_delete(
     if !valid_id(&calendar_id, 240) {
         return Err(error(Status::BAD_REQUEST, "Invalid calendar ID"));
     }
-    let (_opened, out) = call_rpc(&app, &wid, "delete", json!({ "missionID": calendar_id }), true).await?;
-    Ok(Json(out))
+    let mission_id = resolve_calendar_mission_id(&app, &wid, &calendar_id)
+        .await?
+        .ok_or_else(|| error(Status::NOT_FOUND, "Calendar not found"))?;
+    let _ = call_rpc(&app, &wid, "delete", json!({ "missionID": mission_id }), true).await?;
+    list_calendars_response(&app, &wid).await
 }
 
 async fn calendars_action(
@@ -546,36 +1358,17 @@ async fn calendars_action(
     if !valid_id(&calendar_id, 240) || !matches!(action.as_str(), "pause" | "resume") {
         return Err(error(Status::BAD_REQUEST, "Invalid calendar action"));
     }
+    let mission_id = resolve_calendar_mission_id(&app, &wid, &calendar_id)
+        .await?
+        .ok_or_else(|| error(Status::NOT_FOUND, "Calendar not found"))?;
     let (opened, out) =
-        call_rpc(&app, &wid, "control", json!({ "missionID": calendar_id, "action": action }), true).await?;
+        call_rpc(&app, &wid, "control", json!({ "missionID": mission_id, "action": action }), true).await?;
     if let Some(mission) = out.get("mission").filter(|v| v.is_object()) {
         ensure_owned(&opened, mission)?;
     }
-    Ok(Json(out))
+    list_calendars_response(&app, &wid).await
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn calendars_save_omits_missing_and_null_fields() {
-        let payload = json!({
-            "title": "Morning Sync",
-            "notes": Value::Null,
-        });
-        let input = build_calendar_save_input("msn_cal_1", &payload).unwrap();
-        let obj = input.as_object().unwrap();
-        assert_eq!(obj.get("missionID"), Some(&json!("msn_cal_1")));
-        assert_eq!(obj.get("title"), Some(&json!("Morning Sync")));
-        assert!(!obj.contains_key("objective"));
-        assert!(!obj.contains_key("notes"));
-        assert!(!obj.contains_key("schedules"));
-    }
-
-    #[test]
-    fn calendars_save_rejects_all_null_or_empty_payload() {
-        let err = build_calendar_save_input("msn_cal_1", &json!({ "title": Value::Null })).unwrap_err();
-        assert_eq!(err.0, Status::BAD_REQUEST);
-    }
-}
+#[path = "v2_compat_tests.rs"]
+mod tests;

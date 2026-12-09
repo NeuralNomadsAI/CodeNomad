@@ -16,9 +16,7 @@ use rune_theme_codenomad::{
         self as theme,
         ButtonLook::{Flat, Submit, WithIcon},
     },
-    info_trigger,
     layout::{self, Layout},
-    settings as chrome,
 };
 
 pub(super) fn editor_view<S: 'static>(editor: &CalendarEditor, busy: bool, owner: Scoped<S>) -> El {
@@ -28,7 +26,6 @@ pub(super) fn editor_view<S: 'static>(editor: &CalendarEditor, busy: bool, owner
     let objective_submit = owner.clone();
     let notes_owner = owner.clone();
     let notes_submit = owner.clone();
-    let goal_owner = owner.clone();
     let brief_target = BriefEditor::Calendar(editor.calendar_id.clone());
 
     let title_field = layout::hinted_field(&editor.title, t("missions.create.title"))
@@ -82,37 +79,6 @@ pub(super) fn editor_view<S: 'static>(editor: &CalendarEditor, busy: bool, owner
         .build(&field_kit(dark))
         .key("mission-calendar-edit-notes");
 
-    let goal_label = t("missions.scheduling.coordinatorGoal");
-    let goal_checkbox = rune_theme_codenomad::selection_controls::Checkbox::cell(
-        goal_label,
-        editor.coordinator_goal,
-    )
-    .disabled(busy)
-    .on_toggle(move |state: &mut S| {
-        if let Some(panel) = goal_owner.get(state).0
-            && let Some(ed) = panel.calendars.editor.as_mut()
-        {
-            ed.coordinator_goal = !ed.coordinator_goal;
-        }
-    })
-    .build()
-    .key("mission-calendar-edit-goal");
-
-    let goal_hint_owner = owner.clone();
-    let goal_info = info_trigger::tip(
-        goal_label,
-        t("missions.scheduling.coordinatorGoalHint"),
-        editor.coordinator_goal_hint_open,
-        move |state: &mut S| {
-            if let Some(panel) = goal_hint_owner.get(state).0
-                && let Some(ed) = panel.calendars.editor.as_mut()
-            {
-                ed.coordinator_goal_hint_open = !ed.coordinator_goal_hint_open;
-            }
-        },
-    )
-    .key("mission-calendar-edit-goal-info");
-
     let mut form = col()
         .full_width()
         .pad(Space::Sm)
@@ -128,11 +94,6 @@ pub(super) fn editor_view<S: 'static>(editor: &CalendarEditor, busy: bool, owner
         .child(title_field)
         .child(objective_field)
         .child(notes_field)
-        .child(chrome::setting_row_with_info(
-            goal_label,
-            Some(goal_info),
-            goal_checkbox,
-        ))
         .child(schedule_view(&editor.schedule, busy, owner.clone()));
 
     if let Some(error_key) = editor.validation_error {

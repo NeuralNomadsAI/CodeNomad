@@ -105,6 +105,10 @@ impl Panel {
             calendar.last_request = None;
         }
         if let Some((calendar_id, mission_id)) = cal_created {
+            let parent_id = self
+                .one_time
+                .create_draft_mut()
+                .and_then(|draft| draft.parent_id.clone());
             if self.one_time.settle_calendar_creation(&calendar_id)
                 && let Some(id) = mission_id
             {
@@ -113,6 +117,10 @@ impl Panel {
                     cancel.cancel();
                 }
                 lane.owed = false;
+                if let Some(pid) = parent_id {
+                    self.expanded_missions.insert(pid.clone());
+                    self.ensure_ancestors_expanded(&pid);
+                }
                 self.select_mission(&id);
                 self.expanded_missions.insert(id);
             }
@@ -151,7 +159,11 @@ impl Panel {
         changed |= self.briefs.poll();
         match one_time_effect {
             one_time::PollEffect::None => {}
-            one_time::PollEffect::Created(id) => {
+            one_time::PollEffect::Created { id, parent_id } => {
+                if let Some(pid) = parent_id {
+                    self.expanded_missions.insert(pid.clone());
+                    self.ensure_ancestors_expanded(&pid);
+                }
                 self.selected = Some(id.clone());
                 self.expanded_missions.insert(id);
                 self.refresh();

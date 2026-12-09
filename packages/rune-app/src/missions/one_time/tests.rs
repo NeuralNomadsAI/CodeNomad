@@ -30,6 +30,8 @@ fn make_panel(http: &Http) -> Panel {
 fn summary(id: &str, title: &str, revision: u64) -> Summary {
     Summary {
         id: id.into(),
+        parent_id: None,
+        root_id: None,
         title: Some(title.into()),
         objective: "Ship parity".into(),
         status: Status::Active,
@@ -269,54 +271,11 @@ fn uncertain_creation_reconciles_via_creation_receipt() {
             draft.objective = TextEdit::new("Recover uncertain creation");
             draft.start_on_creation = false;
         }
-        panel.load_followed_sources(false);
-        let location = http.accept().await;
-        assert!(location.header.starts_with("GET /workspaces/fixture/instance/api/location "));
-        location.reply(200, json!({"directory":"/repo","project":{"id":"project"}})).await;
-        let sources = http.accept().await;
-        assert!(sources.header.contains("/instance/api/session?directory=%2Frepo"));
-        sources.reply(200, json!({"data":[
-            {"id":"ses_a","projectID":"project","title":"A","location":{"directory":"/repo"}},
-            {"id":"ses_b","projectID":"project","title":"B","location":{"directory":"/repo"}},
-            {"id":"ses_denied","parentID":"ses_child","projectID":"project","title":"Denied","location":{"directory":"/repo"}}
-        ],"cursor":null})).await;
-        poll_until(&mut panel, |p| {
-            matches!(&p.one_time.mode, Some(Mode::Create(d)) if d.followed.page.is_some())
-        }).await;
-        for id in ["ses_a", "ses_b", "ses_denied"] {
-            if let Some(Mode::Create(draft)) = &mut panel.one_time.mode {
-                draft.followed.toggle(id, &panel.backend, &panel.wake);
-            }
-            let point = http.accept().await;
-            assert!(point.header.contains(&format!("/instance/api/session/{id} ")));
-            let parent = (id == "ses_denied").then_some("ses_child");
-            point.reply(200, json!({"data":{
-                "id":id,"parentID":parent,"projectID":"project","location":{"directory":"/repo"}
-            }})).await;
-            if id == "ses_denied" {
-                let ancestor = http.accept().await;
-                assert!(ancestor.header.contains("/instance/api/session/ses_child "));
-                ancestor.reply(200, json!({"data":{
-                    "id":"ses_child","parentID":"ses_cn_schedule_private","projectID":"project",
-                    "location":{"directory":"/repo"}
-                }})).await;
-            }
-            poll_until(&mut panel, |p| {
-                matches!(&p.one_time.mode, Some(Mode::Create(d)) if !d.followed.loading())
-            }).await;
-        }
-        if let Some(Mode::Create(draft)) = &mut panel.one_time.mode {
-            assert!(draft.followed.failed);
-            assert_eq!(draft.followed.selected.len(), 2);
-            assert!(!draft.followed.page.as_ref().unwrap().rows.iter().any(|row| row.id == "ses_denied"));
-            draft.followed.toggle("ses_a", &panel.backend, &panel.wake);
-            draft.followed.toggle("ses_foreign", &panel.backend, &panel.wake);
-        }
         panel.submit_one_time();
 
         let create_req = http.accept().await;
-        assert_eq!(create_req.body["watchedConversationIDs"], json!(["ses_b"]));
-        assert_eq!(create_req.body["directory"], "/repo");
+        assert!(create_req.body.get("watchedConversationIDs").is_none());
+        assert!(create_req.body.get("coordinatorGoal").is_none());
         let req_id = create_req.body["requestId"].as_str().unwrap().to_owned();
         // Server returns 409 {"code": "creation-uncertain"} when dispatch outcome is unproven.
         create_req
@@ -385,7 +344,7 @@ fn uncertain_creation_reconciles_via_creation_receipt() {
         // Re-submit -> 502 uncertain -> receipt returns "created" with matching requestId.
         panel.submit_one_time();
         let retry_create = http.accept().await;
-        assert_eq!(retry_create.body["watchedConversationIDs"], json!(["ses_b"]));
+        assert!(retry_create.body.get("watchedConversationIDs").is_none());
         let retry_req_id = retry_create.body["requestId"].as_str().unwrap().to_owned();
         assert_ne!(retry_req_id, req_id);
         retry_create.reply(502, json!({ "error": "gateway" })).await;

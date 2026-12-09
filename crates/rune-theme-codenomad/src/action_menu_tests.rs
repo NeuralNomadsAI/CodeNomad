@@ -450,18 +450,15 @@ fn removing_visible_owner_preserves_the_admitted_selection() {
 fn menu_trigger_exposes_haspopup_expanded_and_controls_in_native_and_web_a11y() {
     let mut rt = runtime();
     let closed_tree = rt.accessibility_json();
-    let find_node = |tree: &serde_json::Value, key: &str| {
-        fn walk<'a>(node: &'a serde_json::Value, key: &str) -> Option<&'a serde_json::Value> {
-            if node["key"] == key {
-                return Some(node);
-            }
-            node["children"]
-                .as_array()?
-                .iter()
-                .find_map(|child| walk(child, key))
+    fn find_node<'a>(node: &'a serde_json::Value, key: &str) -> Option<&'a serde_json::Value> {
+        if node["key"] == key {
+            return Some(node);
         }
-        walk(tree, key)
-    };
+        node["children"]
+            .as_array()?
+            .iter()
+            .find_map(|child| find_node(child, key))
+    }
     let closed_trigger = find_node(&closed_tree, "actions:trigger").expect("trigger");
     assert_eq!(closed_trigger["role"], "button");
     assert_eq!(closed_trigger["hasPopup"], "menu");
