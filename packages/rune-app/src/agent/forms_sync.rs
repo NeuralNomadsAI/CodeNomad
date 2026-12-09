@@ -112,6 +112,9 @@ impl Ui {
         };
         if self.handle.forms.try_send(job).is_ok() {
             self.forms_lane.reading = true;
+            if generation == self.forms_lane.generation {
+                self.forms_lane.trailing = false;
+            }
             self.forms_lane.started = started;
             self.forms_lane.hint_during_job = false;
         }
@@ -135,6 +138,9 @@ impl Ui {
         let started = codenomad_client::stream::pending_observation();
         if tx.try_send(generation).is_ok() {
             self.session_forms_reading = true;
+            if generation == self.forms_lane.generation {
+                self.session_forms_trailing = false;
+            }
             self.session_forms_started = started;
             self.forms_lane.hint_during_job = false;
         }
