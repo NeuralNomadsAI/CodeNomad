@@ -31,7 +31,12 @@ pub(super) async fn prepare_relay(
         IntakeOutcome::Early(response) => return Ok(PreparedRelay::Response(response)),
     };
     let session_list = req.route == "/api/session" && req.head.method == Method::GET;
-    let cursor = if session_list { session_list::prepare_intake(&app, &mut req).await? } else { None };
+    let (cursor, session_list_git_available) = if session_list {
+        let intake = session_list::prepare_intake(&app, &mut req).await?;
+        (intake.cursor, intake.git_available)
+    } else {
+        (None, None)
+    };
     let has_cursor = cursor.is_some();
     let enforce_proof_budget = req.session.is_some() && !req.message_list;
     let admission = Box::pin(admission::admit_location_and_session(&app, &mut req, &proof_budget));
@@ -269,6 +274,7 @@ pub(super) async fn prepare_relay(
             opened: &opened,
             directory: &directory,
             cursor: cursor.as_ref(),
+            git_available: session_list_git_available,
             project: project.as_deref(),
             subpath: subpath.as_deref(),
             seen_directory,
