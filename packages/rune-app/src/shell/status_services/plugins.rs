@@ -80,6 +80,7 @@ struct PendingAdd {
 struct PendingRemove {
     base: String,
     id: u64,
+    location_epoch: u64,
     directory: String,
     removal: RemovalTarget,
 }
@@ -87,6 +88,7 @@ struct PendingRemove {
 struct PendingPackage {
     base: String,
     id: u64,
+    location_epoch: u64,
     target: String,
 }
 
@@ -855,6 +857,7 @@ impl PluginsPanel {
         self.pending_remove = Some(PendingRemove {
             base: backend.base.clone(),
             id: guard.id(),
+            location_epoch: self.location_epoch,
             directory: directory.clone(),
             removal: removal.clone(),
         });
@@ -900,6 +903,7 @@ impl PluginsPanel {
         self.pending_packages.push(PendingPackage {
             base: backend.base.clone(),
             id: guard.id(),
+            location_epoch: self.location_epoch,
             target: target.clone(),
         });
         platform::spawn(async move {
@@ -1470,18 +1474,26 @@ impl PluginsPanel {
             && let Some(outcome) = barrier::result(&Kind::Plugins, &pending.base, pending.id)
         {
             let pending = self.pending_remove.take().unwrap();
-            self.pending_installs.retain(|item| {
-                !(plugins::location_matches(&item.directory, &pending.directory)
-                    && item.scope == pending.removal.scope
-                    && item.spec == pending.removal.target)
-            });
-            if let Err(err) = outcome {
-                let scope_label = t(pending.removal.scope.i18n_key());
-                self.feedback_error = Some(
-                    t(err.remove_source_i18n_key())
-                        .replace("{name}", &pending.removal.target)
-                        .replace("{scope}", scope_label),
-                );
+            let stale_location =
+                pending.location_epoch != self.location_epoch || self.location_unconfirmed;
+            match outcome {
+                Ok(()) => {
+                    self.pending_installs.retain(|item| {
+                        !(plugins::location_matches(&item.directory, &pending.directory)
+                            && item.scope == pending.removal.scope
+                            && item.spec == pending.removal.target)
+                    });
+                }
+                Err(err) => {
+                    if !stale_location {
+                        let scope_label = t(pending.removal.scope.i18n_key());
+                        self.feedback_error = Some(
+                            t(err.remove_source_i18n_key())
+                                .replace("{name}", &pending.removal.target)
+                                .replace("{scope}", scope_label),
+                        );
+                    }
+                }
             }
             self.write_unconfirmed = true;
             self.dirty = true;
@@ -1495,7 +1507,9 @@ impl PluginsPanel {
             let _ = barrier::observe(&kind, &p.base, self.observer, wake);
             if let Some(outcome) = barrier::result(&kind, &p.base, p.id) {
                 let p = self.pending_packages.remove(i);
-                if outcome.is_err() {
+                let stale_location =
+                    p.location_epoch != self.location_epoch || self.location_unconfirmed;
+                if outcome.is_err() && !stale_location {
                     self.feedback_error =
                         Some(t("settings.pluginPackages.error").replace("{target}", &p.target));
                 }

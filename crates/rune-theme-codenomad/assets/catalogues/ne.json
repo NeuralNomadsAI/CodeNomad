@@ -548,6 +548,7 @@
   "instanceServiceStatus.plugins.sources.commit": "कमिट {commit}",
   "instanceServiceStatus.plugins.sources.errors.add": "प्लगइन थप्न सकिएन।",
   "instanceServiceStatus.plugins.sources.errors.conflict": "सेभ गर्दा {scope} कन्फिगरेसन बदलियो। फेरि प्रयास गर्नुहोस्।",
+  "instanceServiceStatus.plugins.sources.errors.dependentRule": "अर्को OpenCode कन्फिगरेसनले अझै {name} लाई सन्दर्भ गरिरहेकाले यसलाई {scope} बाट हटाउन सकिँदैन।",
   "instanceServiceStatus.plugins.sources.errors.duplicate": "यो प्याकेज यहाँ लागू हुने OpenCode कन्फिगरेसनमा पहिल्यै घोषणा गरिएको छ।",
   "instanceServiceStatus.plugins.sources.errors.forbidden": "यो कार्यक्षेत्रलाई {scope} कन्फिगरेसन बदल्ने अनुमति छैन।",
   "instanceServiceStatus.plugins.sources.errors.globalOnly": "यो एकीकरण {global} कन्फिगरेसनबाट मात्र काम गर्छ। {global} छान्नुहोस्।",

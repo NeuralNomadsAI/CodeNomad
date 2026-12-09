@@ -548,6 +548,7 @@
   "instanceServiceStatus.plugins.sources.commit": "קומיט {commit}",
   "instanceServiceStatus.plugins.sources.errors.add": "לא ניתן היה להוסיף את התוסף.",
   "instanceServiceStatus.plugins.sources.errors.conflict": "תצורת {scope} השתנתה בזמן השמירה. נסו שוב.",
+  "instanceServiceStatus.plugins.sources.errors.dependentRule": "לא ניתן להסיר את {name} מ-{scope} כל עוד תצורת OpenCode אחרת עדיין מפנה אליו.",
   "instanceServiceStatus.plugins.sources.errors.duplicate": "החבילה הזו כבר מוגדרת בתצורת OpenCode שחלה כאן.",
   "instanceServiceStatus.plugins.sources.errors.forbidden": "לסביבת העבודה הזו אין הרשאה לשנות את תצורת {scope}.",
   "instanceServiceStatus.plugins.sources.errors.globalOnly": "השילוב הזה פועל רק מתצורת {global}. בחרו {global}.",

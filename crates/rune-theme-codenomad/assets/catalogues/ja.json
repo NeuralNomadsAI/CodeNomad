@@ -548,6 +548,7 @@
   "instanceServiceStatus.plugins.sources.commit": "コミット {commit}",
   "instanceServiceStatus.plugins.sources.errors.add": "プラグインを追加できませんでした。",
   "instanceServiceStatus.plugins.sources.errors.conflict": "保存中に {scope} の設定が変更されました。もう一度お試しください。",
+  "instanceServiceStatus.plugins.sources.errors.dependentRule": "別の OpenCode 設定が {name} を参照しているため、{scope} から削除できません。",
   "instanceServiceStatus.plugins.sources.errors.duplicate": "このパッケージは、ここに適用される OpenCode 設定ですでに宣言されています。",
   "instanceServiceStatus.plugins.sources.errors.forbidden": "このワークスペースは {scope} の設定を変更できません。",
   "instanceServiceStatus.plugins.sources.errors.globalOnly": "この統合は {global} 設定からのみ動作します。{global} を選択してください。",

@@ -347,3 +347,20 @@ fn add_source_timeout_exceeds_server_budget_and_turns_queued_hang_into_uncertain
         let _ = server.await;
     });
 }
+
+#[test]
+fn dependent_rule_removal_error_maps_to_specific_i18n_key() {
+    assert_eq!(
+        ActionError::Code("dependent-rule".into()).remove_source_i18n_key(),
+        "instanceServiceStatus.plugins.sources.errors.dependentRule"
+    );
+    assert_eq!(
+        ActionError::Code("stale".into()).remove_source_i18n_key(),
+        "instanceServiceStatus.plugins.sources.errors.removeStale"
+    );
+    assert_eq!(
+        ActionError::Conflict.remove_source_i18n_key(),
+        "instanceServiceStatus.plugins.sources.errors.removeStale"
+    );
+    assert!(super::PACKAGE_ACTION_TIMEOUT >= std::time::Duration::from_secs(60));
+}
