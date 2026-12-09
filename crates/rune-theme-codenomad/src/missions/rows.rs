@@ -203,6 +203,7 @@ pub fn task_row<S: 'static>(
         crate::list_row::RowDivider::BaseOverlay,
         false,
     )
+    .items_stretch()
     .min_h(MISSION_ROW_HEIGHT)
     .key(container_key)
     .role("group")
