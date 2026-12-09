@@ -1,4 +1,4 @@
-use super::{El, Layout, chrome, col, layout, t, text};
+use super::{El, Layout, chrome, col, layout, t};
 use crate::{
     platform,
     settings::{ServerOwner, providers::Target},
@@ -9,6 +9,7 @@ use codenomad_client::{
     bounded,
     settings::memory::{self, Entry, List, Scope},
 };
+use rune::text;
 use rune_theme_codenomad::{Space, TextRole};
 use std::sync::{
     Arc,

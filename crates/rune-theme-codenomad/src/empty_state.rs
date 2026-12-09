@@ -334,7 +334,7 @@ impl EmptyState {
         match self.variant {
             EmptyVariant::Boxed => {
                 let mut msg = text(self.title)
-                    .text_role(self.text_role.unwrap_or(TextRole::Small))
+                    .font(t.text(self.text_role.unwrap_or(TextRole::Small)))
                     .color(t.color("text-muted"))
                     .wrap();
                 if self.live_status {
@@ -343,7 +343,7 @@ impl EmptyState {
                 let mut box_el = el()
                     .full_width()
                     .min_w(0.0)
-                    .pad(self.pad.unwrap_or(Space::Md))
+                    .p(t.space(self.pad.unwrap_or(Space::Md)).px())
                     .fill(t.color("surface-inset"))
                     .border(1.0, t.color("border-base"))
                     .child(msg);
@@ -374,26 +374,27 @@ impl EmptyState {
                 let mut msg = text(self.title)
                     .color(t.color("text-muted"))
                     .shrink()
-                    .min_w(0.0);
+                    .min_w(0.0)
+                    .wrap();
                 if let Some(font) = self.font {
                     msg = msg.font(font);
                 } else {
-                    msg = msg.text_role(self.text_role.unwrap_or(TextRole::Small));
-                }
-                if self.live_status {
-                    msg = msg.role("status");
+                    msg = msg.font(t.text(self.text_role.unwrap_or(TextRole::Small)));
                 }
                 if self.centered {
-                    msg = msg.wrap().align(Align::Center);
+                    msg = msg.align(Align::Center);
                 }
                 let mut container = row().full_width().min_w(0.0);
                 if let Some((px, py)) = self.padding_xy {
                     container = container.px(t.space(px).px()).py(t.space(py).px());
                 } else if let Some(pad) = self.pad {
-                    container = container.pad(pad);
+                    container = container.p(t.space(pad).px());
                 }
                 if self.centered {
                     container = container.center();
+                }
+                if self.live_status {
+                    container = container.role("status");
                 }
                 if let Some(key) = self.key {
                     container = container.key(key);
@@ -413,9 +414,9 @@ impl EmptyState {
                 let mut block = col()
                     .full_width()
                     .min_w(0.0)
-                    .pad(self.pad.unwrap_or(Space::Lg))
+                    .p(t.space(self.pad.unwrap_or(Space::Lg)).px())
                     .center()
-                    .separate(Space::Sm);
+                    .gap(t.space(Space::Sm).px());
                 if let Some(min_h) = self.min_height {
                     block = block.min_h(min_h);
                 }
@@ -446,7 +447,7 @@ impl EmptyState {
                 } else if has_detail_or_primary {
                     title_el = title_el.font(default_title_style);
                 } else {
-                    title_el = title_el.text_role(self.text_role.unwrap_or(TextRole::Small));
+                    title_el = title_el.font(t.text(self.text_role.unwrap_or(TextRole::Small)));
                 }
                 block = block.child(title_el);
                 if let Some(detail) = self.detail {

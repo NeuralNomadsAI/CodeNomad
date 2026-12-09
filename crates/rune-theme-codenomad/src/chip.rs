@@ -1,7 +1,7 @@
 //! Shared pill chip, semantic status badge, counter and metric chip family.
 use crate::{
     Length, Space, TextRole, Tokens,
-    layout::{self, Layout, enter_action},
+    layout::{self, enter_action},
     tokens,
 };
 use rune::{Color, Direction, El, Icon, TextStyle, Tx, icon, row, text};
@@ -343,7 +343,7 @@ impl Chip {
         if let Some(font) = self.font {
             label_el = label_el.font(font);
         } else if let Some(role) = self.text_role {
-            label_el = label_el.text_role(role);
+            label_el = label_el.font(t.text(role));
         } else {
             let size = t.number("font-size-xs").px();
             label_el = label_el.font(TextStyle::new(size, t.number("font-weight-medium").px()));

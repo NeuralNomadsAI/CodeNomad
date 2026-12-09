@@ -142,7 +142,7 @@ impl Feedback {
                     FeedbackTone::Error => t.color("status-error"),
                 });
                 let mut msg = text(self.message)
-                    .text_role(self.text_role)
+                    .font(t.text(self.text_role))
                     .color(ink)
                     .role(self.role);
                 msg = if self.wrap_anywhere {
@@ -151,7 +151,7 @@ impl Feedback {
                     msg.wrap()
                 };
                 if let Some(pad) = self.pad {
-                    msg = msg.full_width().pad(pad);
+                    msg = msg.full_width().p(t.space(pad).px());
                 }
                 if let Some(my) = self.my {
                     msg = msg.my(t.space(my).px());
@@ -180,7 +180,7 @@ impl Feedback {
                     ),
                 };
                 let mut msg = text(self.message)
-                    .text_role(self.text_role)
+                    .font(t.text(self.text_role))
                     .color(self.color_override.unwrap_or(fg))
                     .remaining()
                     .min_w(0.0);
@@ -211,7 +211,7 @@ impl Feedback {
                     FeedbackTone::Error => t.color("status-error"),
                 });
                 let mut msg = text(self.message)
-                    .text_role(self.text_role)
+                    .font(t.text(self.text_role))
                     .color(ink)
                     .remaining()
                     .min_w(0.0);
@@ -273,7 +273,7 @@ pub fn error_banner(key: &str, message: impl Into<String>) -> El {
 /// Wrapping inline error message paired with a retry action control.
 pub fn retry_row(message: impl Into<String>, retry: El) -> El {
     layout::action_row()
-        .child(inline_error(message))
+        .child(inline_error(message).shrink().min_w(0.0))
         .child(retry)
 }
 

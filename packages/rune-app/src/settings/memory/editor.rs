@@ -1,10 +1,10 @@
 use super::{
     El, Layout, chrome, col, layout,
     review::{Action, Edit, Fields, Review},
-    t, text,
+    t,
 };
 use codenomad_client::settings::memory::{Kind, valid_title};
-use rune::edit::TextEdit;
+use rune::{edit::TextEdit, text};
 use rune_theme_codenomad::{Space, TextRole, field_kit};
 
 #[derive(Default)]

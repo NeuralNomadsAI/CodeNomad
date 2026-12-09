@@ -216,7 +216,7 @@ pub fn row(dark: bool, rtl: bool, row: Row<'_>) -> El {
                 .seconds(m("spinSeconds") as f64)
                 .color(muted)
                 .key("busy")
-                .build(),
+                .build_for(dark),
         );
     }
     e.children(row.actions)
