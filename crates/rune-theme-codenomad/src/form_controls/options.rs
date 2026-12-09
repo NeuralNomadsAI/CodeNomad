@@ -8,11 +8,15 @@ use super::{
     non_empty,
 };
 use crate::{
-    Space, TextRole, kit,
+    Space, TextRole,
     layout::{self, Layout},
+    selection_controls::{
+        IndicatorColors, checkbox_indicator_colored, radio_indicator_colored, wire_checkbox_card,
+        wire_radio_card,
+    },
     tokens,
 };
-use rune::{Color, El, col, el, icon, row, text};
+use rune::{Color, El, col, row, text};
 
 pub fn radio_group(
     key: &str,
@@ -101,18 +105,13 @@ fn option_copy(label: &str, desc: Option<&str>, label_color: Color, desc_color: 
 }
 
 #[allow(clippy::too_many_arguments)]
-fn option_card<S: 'static>(
-    key: &str,
-    role: &'static str,
+fn option_card_visual(
     label: &str,
     desc: Option<&str>,
-    a11y_note: Option<&str>,
     selected: bool,
     disabled: bool,
-    invalid: bool,
     full_width: bool,
     indicator: El,
-    press: impl Fn(&mut S) + 'static,
 ) -> El {
     let t = tokens(layout::dark());
     let card_fill = card_fill(t, selected, disabled);
@@ -127,13 +126,6 @@ fn option_card<S: 'static>(
     let focus_color = card_focus_ring_color(t, selected, card_fill, hover_fill);
     let (label_color, desc_color) = card_text_colors(t, selected, disabled, card_fill, hover_fill);
     let mut item = row()
-        .key(key.to_string())
-        .role(role)
-        .label(label)
-        .checked(selected)
-        .focusable(!disabled)
-        .disabled(disabled)
-        .invalid(invalid)
         .focus_return(FORM_FOCUS_ANCHOR)
         .min_h(t.metric("button", "minHeight").px())
         .padding(t.space(Space::Sm).px())
@@ -153,23 +145,8 @@ fn option_card<S: 'static>(
     if full_width {
         item = item.w_full();
     }
-    if let Some(d) = join_a11y_description(desc, a11y_note) {
-        item = item.description(d);
-    }
     if !disabled && !selected {
         item = item.hover(hover_fill);
-    }
-    if !disabled {
-        let action = std::rc::Rc::new(press);
-        let click = action.clone();
-        let focus_key = key.to_string();
-        let key_action = std::rc::Rc::new(move |s: &mut S, _: &mut rune::Tx| action(s));
-        item = item
-            .on_press_tx(move |s: &mut S, tx: &mut rune::Tx| {
-                tx.focus(focus_key.clone(), tx.focus_visible());
-                click(s);
-            })
-            .on_key(layout::enter_action(key_action));
     }
     item
 }
@@ -190,7 +167,7 @@ pub fn radio_option<S: 'static>(
     let desc = non_empty(description);
     let card_fill = card_fill(t, selected, disabled);
     let hover_fill = card_hover_fill(t, card_fill);
-    let (indicator_fill, indicator_border, mark_color) = if disabled {
+    let (fill, border, mark) = if disabled {
         disabled_indicator_colors(t, card_fill)
     } else if selected {
         checked_radio_colors(t, card_fill)
@@ -198,28 +175,18 @@ pub fn radio_option<S: 'static>(
         let (fill, border) = unchecked_indicator_colors(t, card_fill, hover_fill);
         (fill, border, border)
     };
-    let indicator = el()
-        .key("indicator")
-        .size(16.0, 16.0)
-        .center()
-        .radius(8.0)
-        .fill(indicator_fill)
-        .border(1.0, indicator_border)
-        .child(
-            el().key("mark")
-                .size(8.0, 8.0)
-                .radius(4.0)
-                .fill(mark_color)
-                .opacity(if selected { 1.0 } else { 0.0 }),
-        )
-        .a11y_hidden();
-
-    option_card(
-        key, "radio", label, desc, a11y_note, selected, disabled, false, full_width, indicator,
+    let indicator = radio_indicator_colored(selected, IndicatorColors { fill, border, mark });
+    let visual = option_card_visual(label, desc, selected, disabled, full_width, indicator);
+    wire_radio_card(
+        visual,
+        key.to_string(),
+        label,
+        join_a11y_description(desc, a11y_note),
+        selected,
+        disabled,
+        position,
         press,
     )
-    .focus_selected(selected)
-    .position_in_set(position.0, position.1)
 }
 
 pub fn checkbox_group(key: &str, label: &str, description: Option<&str>, items: Vec<El>) -> El {
@@ -247,13 +214,11 @@ pub fn checkbox_option<S: 'static>(
     invalid: bool,
     toggle: impl Fn(&mut S) + 'static,
 ) -> El {
-    let dark = layout::dark();
-    let t = tokens(dark);
-    let k = kit(dark);
+    let t = tokens(layout::dark());
     let desc = non_empty(description);
     let card_fill = card_fill(t, checked, disabled);
     let hover_fill = card_hover_fill(t, card_fill);
-    let (indicator_fill, indicator_border, mark_color) = if disabled {
+    let (fill, border, mark) = if disabled {
         disabled_indicator_colors(t, card_fill)
     } else if checked {
         checked_checkbox_colors(t, card_fill)
@@ -261,23 +226,17 @@ pub fn checkbox_option<S: 'static>(
         let (fill, border) = unchecked_indicator_colors(t, card_fill, hover_fill);
         (fill, border, t.color("text-on-accent"))
     };
-    let indicator = el()
-        .key("indicator")
-        .size(16.0, 16.0)
-        .center()
-        .radius(0.0)
-        .fill(indicator_fill)
-        .border(1.0, indicator_border)
-        .child(
-            icon(k.glyph.check, 10.0)
-                .key("mark")
-                .color(mark_color)
-                .opacity(if checked { 1.0 } else { 0.0 }),
-        )
-        .a11y_hidden();
-
-    option_card(
-        key, "checkbox", label, desc, a11y_note, checked, disabled, invalid, true, indicator,
+    let indicator =
+        checkbox_indicator_colored(checked, false, IndicatorColors { fill, border, mark });
+    let visual = option_card_visual(label, desc, checked, disabled, true, indicator);
+    wire_checkbox_card(
+        visual,
+        key.to_string(),
+        label,
+        join_a11y_description(desc, a11y_note),
+        checked,
+        disabled,
+        invalid,
         toggle,
     )
 }

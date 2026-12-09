@@ -76,16 +76,14 @@ fn status_panel_controls_expose_accessible_labels_and_roles() {
                         [token_metric_chip("Entrée", "669K", "669 000").key("chip-in")],
                     ))
                     .child(
-                        success_switch(
-                            "Plugin — Global",
-                            *checked,
-                            false,
-                            false,
-                            |state: &mut bool| {
+                        crate::selection_controls::Switch::new("Plugin — Global", *checked)
+                            .compact()
+                            .tone(crate::selection_controls::SwitchTone::Success)
+                            .on_toggle(|state: &mut bool| {
                                 *state = !*state;
-                            },
-                        )
-                        .key("green-switch"),
+                            })
+                            .build()
+                            .key("green-switch"),
                     )
             })
         },
@@ -115,6 +113,7 @@ fn status_panel_controls_expose_accessible_labels_and_roles() {
 
 #[test]
 fn activation_switch_uses_blue_for_integrations_green_for_plugins_and_toggles() {
+    use crate::selection_controls::{Switch, SwitchTone};
     let mut rt = Runtime::new(
         true,
         |checked, _| {
@@ -123,26 +122,20 @@ fn activation_switch_uses_blue_for_integrations_green_for_plugins_and_toggles() 
                     .w_full()
                     .h_full()
                     .child(
-                        activation_switch(
-                            "Blender — Global",
-                            *checked,
-                            false,
-                            false,
-                            SwitchTone::Accent,
-                            |state: &mut bool| *state = !*state,
-                        )
-                        .key("integration-switch"),
+                        Switch::new("Blender — Global", *checked)
+                            .compact()
+                            .tone(SwitchTone::Accent)
+                            .on_toggle(|state: &mut bool| *state = !*state)
+                            .build()
+                            .key("integration-switch"),
                     )
                     .child(
-                        activation_switch(
-                            "Plugin — Global",
-                            *checked,
-                            false,
-                            false,
-                            SwitchTone::Success,
-                            |state: &mut bool| *state = !*state,
-                        )
-                        .key("plugin-switch"),
+                        Switch::new("Plugin — Global", *checked)
+                            .compact()
+                            .tone(SwitchTone::Success)
+                            .on_toggle(|state: &mut bool| *state = !*state)
+                            .build()
+                            .key("plugin-switch"),
                     )
             })
         },
@@ -151,7 +144,7 @@ fn activation_switch_uses_blue_for_integrations_green_for_plugins_and_toggles() 
     );
     rt.frame(0.0);
     let elements = rt.elements();
-    let thumb_fill = |key: &str| {
+    let track_fill = |key: &str| {
         let sw = elements
             .iter()
             .find(|el| el.key.as_deref() == Some(key))
@@ -159,29 +152,25 @@ fn activation_switch_uses_blue_for_integrations_green_for_plugins_and_toggles() 
         let prefix = format!("{}/", sw.path);
         elements
             .iter()
-            .find(|el| {
-                el.path.starts_with(&prefix)
-                    && (el.rect[2] - 14.0).abs() <= 0.5
-                    && (el.rect[3] - 14.0).abs() <= 0.5
-            })
-            .expect("14px thumb")
+            .find(|el| el.path.starts_with(&prefix) && el.key.as_deref() == Some("control"))
+            .expect("switch control track")
             .fill
     };
-    let accent_thumb = thumb_fill("integration-switch");
-    let success_thumb = thumb_fill("plugin-switch");
+    let accent_track = track_fill("integration-switch");
+    let success_track = track_fill("plugin-switch");
     assert!(
-        accent_thumb.b > accent_thumb.g && accent_thumb.b > accent_thumb.r,
-        "integration switch must be blue: {accent_thumb:?}"
+        accent_track.b > accent_track.g && accent_track.b > accent_track.r,
+        "integration switch must be blue: {accent_track:?}"
     );
     assert!(
-        success_thumb.g > success_thumb.r && success_thumb.g > success_thumb.b,
-        "plain plugin switch must be green: {success_thumb:?}"
+        success_track.g > success_track.r && success_track.g > success_track.b,
+        "plain plugin switch must be green: {success_track:?}"
     );
     let (x, y) = rt.find("integration-switch").unwrap();
     rt.pointer_down(x, y);
     rt.pointer_up(x, y);
     rt.frame(0.02);
-    assert!(!rt.state, "clicking activation_switch must toggle state");
+    assert!(!rt.state, "clicking activation switch must toggle state");
 }
 
 #[test]
@@ -277,20 +266,20 @@ fn status_panel_ba36_ba26_and_mcp_empty_note_parity() {
                         None,
                         None,
                         compact_icon_action(&MORE_HORIZONTAL, "Details", false, |_: &mut (), _| {}),
-                        Some(success_switch(
-                            "Global",
-                            true,
-                            false,
-                            false,
-                            |_: &mut ()| {},
-                        )),
-                        Some(success_switch(
-                            "Project",
-                            false,
-                            false,
-                            false,
-                            |_: &mut ()| {},
-                        )),
+                        Some(
+                            crate::selection_controls::Switch::new("Global", true)
+                                .compact()
+                                .tone(crate::selection_controls::SwitchTone::Success)
+                                .on_toggle(|_: &mut ()| {})
+                                .build(),
+                        ),
+                        Some(
+                            crate::selection_controls::Switch::new("Project", false)
+                                .compact()
+                                .tone(crate::selection_controls::SwitchTone::Success)
+                                .on_toggle(|_: &mut ()| {})
+                                .build(),
+                        ),
                         None,
                     ))
                     .child(empty_state_note("Aucun serveur MCP détecté.").key("mcp-empty"))
@@ -468,15 +457,12 @@ fn touch_controls_expand_status_panel_and_window_controls_to_touch_target() {
                         .key("compact-ghost"),
                     )
                     .child(
-                        activation_switch(
-                            "Global",
-                            true,
-                            false,
-                            false,
-                            SwitchTone::Accent,
-                            |_: &mut ()| {},
-                        )
-                        .key("touch-switch"),
+                        crate::selection_controls::Switch::new("Global", true)
+                            .compact()
+                            .tone(crate::selection_controls::SwitchTone::Accent)
+                            .on_toggle(|_: &mut ()| {})
+                            .build()
+                            .key("touch-switch"),
                     )
                     .child(status_section_header(
                         "plugins",

@@ -7,7 +7,7 @@ use crate::strings::t;
 use codenomad_client::settings::provider_auth::{Connection, ListedProvider};
 use rune::{El, col, text};
 use rune_theme_codenomad::{
-    Space, field_kit,
+    Space, field_kit, info_trigger,
     layout::{self, Layout},
     settings as chrome,
 };
@@ -28,7 +28,7 @@ pub(super) fn card<S: 'static>(
     let summary = provider_summary(provider);
     let info_key = format!("provider:{}", provider.id);
     let info_key_toggle = info_key.clone();
-    let info_btn = chrome::info_tip(
+    let info_btn = info_trigger::tip(
         &provider.name,
         &summary,
         mgr.open_info_key.as_deref() == Some(info_key.as_str()),
@@ -270,26 +270,27 @@ fn accounts_controls<S: 'static>(
         let prov_auto = provider.id.clone();
         let info_auto_key = format!("auto:{}", provider.id);
         let info_auto_toggle = info_auto_key.clone();
-        let auto_info = chrome::info_tip(
+        let auto_info = info_trigger::tip(
             t("settings.accounts.autoSelect"),
             t("settings.accounts.autoSelectHint"),
             mgr.open_info_key.as_deref() == Some(info_auto_key.as_str()),
             move |s: &mut S| access(s).manager.toggle_info(info_auto_toggle.clone()),
         )
         .key(format!("provider-account-auto-info-{}", provider.id));
-        let switch = chrome::setting_switch(
+        let switch = rune_theme_codenomad::selection_controls::Switch::new(
             t("settings.accounts.autoSelect"),
             enabled,
-            busy,
-            move |s: &mut S| {
-                access(s)
-                    .manager
-                    .queue_account_action(AccountAction::AutoSelect {
-                        integration_id: prov_auto.clone(),
-                        enabled: !enabled,
-                    });
-            },
         )
+        .disabled(busy)
+        .on_toggle(move |s: &mut S| {
+            access(s)
+                .manager
+                .queue_account_action(AccountAction::AutoSelect {
+                    integration_id: prov_auto.clone(),
+                    enabled: !enabled,
+                });
+        })
+        .build()
         .key(format!("provider-account-auto-{}", provider.id));
         section = section.child(chrome::setting_row_with_info(
             t("settings.accounts.autoSelect"),

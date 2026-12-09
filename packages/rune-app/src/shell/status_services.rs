@@ -261,7 +261,7 @@ impl Services {
         if !visible {
             self.goal.hide();
             self.open_info = None;
-            self.customize.dragging_section = None;
+            self.customize.section_drag.cancel();
         }
     }
 

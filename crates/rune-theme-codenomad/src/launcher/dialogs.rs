@@ -1,7 +1,8 @@
 //! Modal dialogs owned by the launcher: Clone repository (A6) and Instance disconnected.
 use crate::{
-    Length, Space, TextRole, kit,
+    Space, TextRole, kit,
     layout::{self, Layout, dark},
+    selection_controls::Checkbox,
     tokens,
 };
 use rune::{El, KeyEvent, TextStyle, Tx, col, row, text};
@@ -110,59 +111,12 @@ pub fn clone_dialog<S: 'static>(
         }
     };
 
-    let cleanup_action = Rc::new(on_toggle_cleanup);
-    let cleanup_press = cleanup_action.clone();
-    let box_size = t.length(Length::Icon).px();
-    let check_box = row()
-        .size(box_size, box_size)
-        .center()
-        .fill(if cleanup_checked {
-            t.color("accent-primary")
-        } else {
-            t.color("surface-field")
-        })
-        .border(
-            1.0,
-            if cleanup_checked {
-                t.color("accent-primary")
-            } else {
-                t.color("border-base")
-            },
-        )
-        .border_layout()
-        .child(if cleanup_checked {
-            text("✓")
-                .text_role(TextRole::Small)
-                .color(t.color("text-inverted"))
-        } else {
-            rune::el()
-        });
-    let mut cleanup_row = row()
-        .full_width()
-        .center_y()
-        .separate(Space::Sm)
-        .py(t.space(Space::Xxs).px())
-        .role("checkbox")
-        .label(cleanup_label)
-        .checked(cleanup_checked)
+    let cleanup_row = Checkbox::new(cleanup_label, cleanup_checked)
+        .wrapping_label()
         .disabled(busy)
-        .focusable(!busy)
-        .key(CLONE_CLEANUP_CHECKBOX)
-        .child(check_box)
-        .child(
-            text(cleanup_label)
-                .text_role(TextRole::Small)
-                .color(t.color("text-secondary"))
-                .wrap()
-                .grow(1.0)
-                .shrink()
-                .min_w(0.0),
-        );
-    if !busy {
-        cleanup_row = cleanup_row
-            .on_press_tx(move |s, tx| cleanup_press(s, tx))
-            .on_key(layout::enter_action(cleanup_action));
-    }
+        .on_toggle_tx(on_toggle_cleanup)
+        .build()
+        .key(CLONE_CLEANUP_CHECKBOX);
 
     let cancel_action = Rc::new(on_cancel);
     let cancel_press = cancel_action.clone();

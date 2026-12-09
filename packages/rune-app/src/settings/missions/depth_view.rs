@@ -6,7 +6,7 @@ use super::{
 use crate::strings::{locale, t};
 use rune::{El, col, text};
 use rune_theme_codenomad::{
-    Space, catalogue,
+    Space, catalogue, info_trigger,
     layout::{self, Layout},
     settings as chrome,
 };
@@ -159,7 +159,7 @@ impl State {
         let picker = chrome::build_stacked_picker(picker, layers).busy(locked);
 
         let details = self.details();
-        let info = chrome::info_tip(
+        let info = info_trigger::tip(
             t("missions.depth.label"),
             &details,
             info_open == Some(InfoTip::Depth),

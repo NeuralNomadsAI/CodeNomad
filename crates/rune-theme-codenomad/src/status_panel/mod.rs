@@ -35,14 +35,15 @@ pub use extensions::{
 pub use goal::{
     GoalLine, goal_collapsed_summary, goal_line, goal_line_with_prefix, goal_section_row,
 };
-pub use overlays::{Hints, collect_overlays, info_tip};
+pub use overlays::{Hints, collect_overlays};
 pub use plugins::{
-    PluginMenuTrigger, PluginStateTone, SwitchTone, activation_switch, compact_icon_action,
-    plugin_action, plugin_actions, plugin_confirmation, plugin_control_row, plugin_dialog,
-    plugins_header_row, success_switch,
+    PluginMenuTrigger, PluginStateTone, compact_icon_action, plugin_action, plugin_actions,
+    plugin_confirmation, plugin_control_row, plugin_dialog, plugins_header_row,
 };
 use plugins::{compact_ghost_button, compact_ghost_danger_button};
-pub use section_drag::section_drag_preview;
+pub use section_drag::{
+    STATUS_SECTIONS_SCROLL_KEY, SectionDragState, section_drag_preview, status_sections_viewport,
+};
 pub use sections::{
     SectionDrag, empty_state_note, mcp_server_card, permissions_toggle, status_section_drag_ghost,
     status_section_drop_indicator, status_section_header, status_section_header_with_extra,

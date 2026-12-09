@@ -10,7 +10,7 @@ import { crc32, deflateRawSync, inflateRawSync } from "node:zlib"
 
 const REPO_ROOT = fileURLToPath(new URL("../../", import.meta.url))
 export const REQUIRED_EXECUTABLES = ["codenomad-rune.exe", "codenomad-rs.exe"]
-export const REQUIRED_PLUGIN_FEATURES = ["automation", "memory", "missions", "session-pruning"]
+export const REQUIRED_PLUGIN_FEATURES = ["codenomad"]
 const OPTIONAL_PLUGIN_FILES = new Map([["missions", new Set(["provider.mjs"])]])
 const FORBIDDEN_CRT_IMPORT = /^(vcruntime140|msvcp140|ucrtbased|vccorlib140|concrt140|msvcr1[0-4]0)/i
 const FORBIDDEN_EXTENSIONS = new Set([
@@ -232,15 +232,23 @@ async function copyPublicTree(sourceDir, destDir, rel = "") {
 async function stagePlugins(pluginsDir, destPluginsDir) {
   await assertPlainDirectory(pluginsDir, "plugins")
   const topEntries = await readdir(pluginsDir, { withFileTypes: true })
-  const allowedFeatures = new Set(REQUIRED_PLUGIN_FEATURES)
+  const requiredFeatures = new Set(REQUIRED_PLUGIN_FEATURES)
+  const allowedFeatures = new Set([...REQUIRED_PLUGIN_FEATURES, ...OPTIONAL_PLUGIN_FILES.keys()])
+  const presentOptional = new Set()
   for (const entry of topEntries) {
     if (entry.isSymbolicLink()) throw new Error(`Symlink not allowed in plugins/: ${entry.name}`)
     if (isForbiddenEntryName(entry.name) || !entry.isDirectory() || !allowedFeatures.has(entry.name)) {
       throw new Error(`Unexpected entry in plugins/: ${entry.name}`)
     }
+    if (!requiredFeatures.has(entry.name)) presentOptional.add(entry.name)
   }
+  const featuresToStage = [
+    ...REQUIRED_PLUGIN_FEATURES,
+    ...[...presentOptional].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
+  ]
   const staged = []
-  for (const feature of REQUIRED_PLUGIN_FEATURES) {
+  for (const feature of featuresToStage) {
+    const required = requiredFeatures.has(feature)
     const srcFeatureDir = path.join(pluginsDir, feature)
     await assertPlainDirectory(srcFeatureDir, `plugins/${feature}`)
     const files = (await readdir(srcFeatureDir, { withFileTypes: true })).sort((a, b) =>
@@ -257,7 +265,7 @@ async function stagePlugins(pluginsDir, destPluginsDir) {
       if (!entry.isFile() || isForbiddenEntryName(entry.name)) {
         throw new Error(`Forbidden entry in plugins/${feature}: ${entry.name}`)
       }
-      if (entry.name !== "plugin.mjs" && !optionalSet.has(entry.name)) {
+      if ((!required || entry.name !== "plugin.mjs") && !optionalSet.has(entry.name)) {
         throw new Error(`Unexpected file in plugins/${feature}: ${entry.name}`)
       }
       const srcFile = path.join(srcFeatureDir, entry.name)
@@ -266,7 +274,7 @@ async function stagePlugins(pluginsDir, destPluginsDir) {
       staged.push(`plugins/${feature}/${entry.name}`)
       if (entry.name === "plugin.mjs") sawPlugin = true
     }
-    if (!sawPlugin) {
+    if (required && !sawPlugin) {
       throw new Error(`Missing required plugin payload: plugins/${feature}/plugin.mjs`)
     }
   }

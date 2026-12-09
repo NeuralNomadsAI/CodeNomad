@@ -1,7 +1,7 @@
 use crate::{
-    Space, TextRole, attachment, catalogue, composer, document_reader, git_panel, kit, layout,
-    live_voice, markdown, missions, settings, shell, status_panel, tabs, timeline, tokens,
-    transcript, web_preview,
+    Space, TextRole, attachment, catalogue, composer, document_reader, git_panel, info_trigger,
+    kit, layout, live_voice, markdown, missions, settings, shell, status_panel, tabs, timeline,
+    tokens, transcript, web_preview,
 };
 use rune::{
     Color, Env, Family, Runtime, col, el,
@@ -856,14 +856,14 @@ fn chrome_controls_and_geometry_match_solid() {
                         None,
                     )
                     .key("plain-header");
-                    let info = status_panel::info_tip::<usize>(
+                    let info = info_trigger::structured_tip::<usize>(
                         "Tokens",
                         &[("Tokens", "Token counts")],
                         false,
                         |_| {},
                     )
                     .key("status-info-btn");
-                    let info_open = status_panel::info_tip::<usize>(
+                    let info_open = info_trigger::structured_tip::<usize>(
                         "Usage",
                         &[("Usage", "Usage details")],
                         true,

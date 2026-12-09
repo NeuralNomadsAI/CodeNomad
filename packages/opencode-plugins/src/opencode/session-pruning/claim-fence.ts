@@ -4,7 +4,7 @@ import { hasUnknownTrigger } from "./derived-triggers"
 
 // This is an internal storage contract, NOT a public OpenCode lock API.
 // Validate the actual storage/claim state; runtime version labels are not gates.
-export const PRUNING_PLUGIN_ID = "codenomad-session-pruning"
+export const PRUNING_PLUGIN_ID = "codenomad"
 export const storageKey = (key: string) => `plugin:${Array.from(PRUNING_PLUGIN_ID)
   .map(char => char.charCodeAt(0).toString(16).padStart(4, "0")).join("")}:${key}`
 

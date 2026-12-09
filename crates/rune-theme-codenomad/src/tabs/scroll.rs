@@ -1,12 +1,16 @@
-//! Horizontal tab-strip overlay scrolling and pointer drag-to-reorder state.
+//! Horizontal tab-strip overlay scrolling, keyboard navigation, and pointer drag-to-reorder state.
 //! Shared by both project tabs and right-panel tabs.
 use crate::{kit, layout::DrawnRect, tokens};
-use rune::{Anim, Curve, Easing, Phase, ScrollPos, Tx, WheelEvent};
+use rune::{Anim, Curve, Direction, Easing, El, Key, KeyEvent, Mods, Phase, ScrollPos, Tx};
+use rune_kit::{
+    AutoScrollConfig, RovingFocus, RovingOutcome, ScrollBar,
+    headless::tab_strip::landing_slot_along,
+    sortable::{can_auto_scroll_axis, compute_auto_scroll_axis},
+};
 use std::{
     cell::{Cell, RefCell},
     collections::BTreeMap,
     rc::Rc,
-    sync::Arc,
 };
 
 pub const SCROLL_KEY: &str = "project-tabs-scroll";
@@ -16,11 +20,157 @@ pub const DRAGGED_TAB_PAINT_ORDER: i16 = 20;
 const DRAG_THRESHOLD: f32 = 6.0;
 const SCROLL_EPSILON: f32 = 0.5;
 const EDGE_AUTOSCROLL_ZONE: f32 = 28.0;
-const EDGE_AUTOSCROLL_STEP: f32 = 16.0;
+const EDGE_AUTOSCROLL_MIN_SPEED: f32 = 320.0;
+const EDGE_AUTOSCROLL_MAX_SPEED: f32 = 960.0;
+const MAX_AUTO_SCROLL_DT: f32 = 0.05;
 const SIBLING_SLIDE_SECS: f32 = 0.14;
 
-pub(crate) fn sibling_slide_anim() -> Anim {
+fn auto_scroll_config() -> AutoScrollConfig {
+    AutoScrollConfig::new()
+        .edge_zone(EDGE_AUTOSCROLL_ZONE)
+        .min_speed(EDGE_AUTOSCROLL_MIN_SPEED)
+        .max_speed(EDGE_AUTOSCROLL_MAX_SPEED)
+}
+
+fn sibling_slide_anim() -> Anim {
     Curve::tween(SIBLING_SLIDE_SECS, Easing::EASE).into()
+}
+
+/// Applies the shared live horizontal drag-reorder offset, opacity, and paint order to a tab.
+pub(crate) fn apply_drag_transform(el: El, dragging: bool, offset_x: f32) -> El {
+    let mut el = el.offset(offset_x, 0.0).offset_motion(if dragging {
+        Anim::INSTANT
+    } else {
+        sibling_slide_anim()
+    });
+    if dragging {
+        el = el
+            .opacity(DRAGGED_TAB_OPACITY)
+            .paint_order(DRAGGED_TAB_PAINT_ORDER);
+    }
+    el
+}
+
+/// Shared keyboard action resolved for horizontal tab strips (project tabs and right-panel tabs).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum TabKeyAction {
+    None,
+    CancelDrag,
+    Consume,
+    Move {
+        from: usize,
+        target: usize,
+        after: bool,
+    },
+    Select {
+        index: usize,
+        focus: bool,
+    },
+}
+
+/// Resolves horizontal tab-strip keyboard navigation (`RovingFocus`), `Escape` drag cancellation,
+/// and `Alt+Shift+Arrow` reordering in both LTR and RTL.
+pub(crate) fn resolve_tab_key(
+    event: &KeyEvent,
+    current: usize,
+    count: usize,
+    rtl: bool,
+    can_reorder: bool,
+    activate_enter_space: bool,
+) -> TabKeyAction {
+    if count == 0 {
+        return TabKeyAction::None;
+    }
+    if event.mods.alt
+        && event.mods.shift
+        && !event.mods.ctrl
+        && !event.mods.cmd
+        && !event.mods.logo
+        && count > 1
+        && can_reorder
+        && matches!(event.key, Key::Left | Key::Right)
+    {
+        let move_forward = (event.key == Key::Right) != rtl;
+        return if move_forward && current + 1 < count {
+            TabKeyAction::Move {
+                from: current,
+                target: current + 1,
+                after: true,
+            }
+        } else if !move_forward && current > 0 {
+            TabKeyAction::Move {
+                from: current,
+                target: current - 1,
+                after: false,
+            }
+        } else {
+            TabKeyAction::Consume
+        };
+    }
+    if event.mods != Mods::default()
+        || matches!(event.key, Key::PageUp | Key::PageDown)
+        || (count <= 1 && matches!(event.key, Key::Left | Key::Right))
+    {
+        return TabKeyAction::None;
+    }
+    let dir = if rtl { Direction::Rtl } else { Direction::Ltr };
+    let mut roving = RovingFocus::horizontal()
+        .active(Some(current))
+        .type_ahead_enabled(false)
+        .space_activates(activate_enter_space);
+    match roving.handle_key(event, dir, 0.0, count, |_| "", |_| false) {
+        RovingOutcome::Escape => TabKeyAction::CancelDrag,
+        RovingOutcome::Moved(index) => TabKeyAction::Select { index, focus: true },
+        RovingOutcome::Activate(index) if activate_enter_space => TabKeyAction::Select {
+            index,
+            focus: false,
+        },
+        _ => TabKeyAction::None,
+    }
+}
+
+/// Shared horizontal tab-strip scroller using Rune's native vertical-to-horizontal wheel
+/// translation (`scroll_x_wheel`) and top overlay scrollbar lane.
+pub(crate) fn horizontal_scroller<S: 'static>(
+    dark: bool,
+    rtl: bool,
+    tab_height: f32,
+    scroll_key: &'static str,
+    mut list: El,
+    interaction: Option<(&TabStripState, fn(&mut S) -> &mut TabStripState)>,
+) -> El {
+    let scroller_height = tab_height + scrollbar_lane(dark);
+    let dir = if rtl { Direction::Rtl } else { Direction::Ltr };
+    let base = rune::row()
+        .key(scroll_key)
+        .dir(dir)
+        .shrink()
+        .min_w(0.0)
+        .h(scroller_height)
+        .items_end()
+        .scroll_x()
+        .scroll_x_wheel(true);
+    let scroller = if let Some((state, state_mut)) = interaction {
+        list =
+            list.drawn_rect_into(state.content_rect())
+                .on_layout_tx(move |s: &mut S, rect, tx| {
+                    if !(state_mut)(s).note_content_layout(rect, tx) {
+                        tx.live_only();
+                    }
+                });
+        let live = state.live_scroll_handle();
+        base.drawn_rect_into(state.viewport_rect())
+            .on_scroll_offset(move |at| live.set(at))
+            .on_layout_tx(move |s: &mut S, rect, tx| {
+                if !(state_mut)(s).note_viewport_layout(rect, tx) {
+                    tx.live_only();
+                }
+            })
+            .child(list)
+    } else {
+        base.child(list)
+    };
+    scroller.scroll_bar_styled(overlay_scrollbar_style(dark, tab_height))
 }
 
 /// Live horizontal drag-reorder transform matching Solid's sortable tab strips:
@@ -74,6 +224,7 @@ struct ActiveDrag {
     grab_offset_x: f32,
     pointer: [f32; 2],
     tab_width: f32,
+    auto_scroll_clock: Option<f64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -152,7 +303,7 @@ impl TabStripState {
         self.scroll_max() > SCROLL_EPSILON
     }
 
-    pub(crate) fn live_scroll_handle(&self) -> Rc<Cell<ScrollPos>> {
+    fn live_scroll_handle(&self) -> Rc<Cell<ScrollPos>> {
         self.live_scroll.clone()
     }
 
@@ -160,11 +311,11 @@ impl TabStripState {
         &self.bar_rect
     }
 
-    pub(crate) fn viewport_rect(&self) -> &DrawnRect {
+    fn viewport_rect(&self) -> &DrawnRect {
         &self.viewport_rect
     }
 
-    pub(crate) fn content_rect(&self) -> &DrawnRect {
+    fn content_rect(&self) -> &DrawnRect {
         &self.content_rect
     }
 
@@ -193,41 +344,37 @@ impl TabStripState {
             .retain(|key, _| ids.contains(&key.as_str()));
     }
 
-    /// Computes each tab's un-offset `[left, width]` in window coordinates from `content_rect`
+    /// Collects un-offset tab widths and the strip's physical left origin from `content_rect`
     /// plus measured widths, keeping hit-testing and drag offsets immune to in-flight sibling
     /// animations and synced with mid-drag scrolling in both LTR and RTL.
-    fn base_tab_spans(&self, tab_ids: &[String], rtl: bool) -> Vec<(usize, f32, f32)> {
+    fn measured_layout(&self, tab_ids: &[String]) -> (f32, Vec<f32>) {
         let rects = self.tab_rects.borrow();
-        let widths: Vec<(usize, f32)> = tab_ids
+        let pitches: Vec<f32> = tab_ids
             .iter()
-            .enumerate()
-            .filter_map(|(idx, id)| {
-                let w = rects.get(id).map(DrawnRect::get)?[2];
-                (w > 0.0).then_some((idx, w))
+            .map(|id| {
+                rects
+                    .get(id)
+                    .map(DrawnRect::get)
+                    .map_or(0.0, |r| r[2].max(0.0))
             })
             .collect();
-        if widths.is_empty() {
-            return Vec::new();
-        }
         let ct = self.content_rect.get();
         let origin_x = if ct[2] > 0.0 {
             ct[0]
         } else {
-            widths
+            tab_ids
                 .iter()
-                .filter_map(|&(idx, _)| rects.get(&tab_ids[idx]).map(|r| r.get()[0]))
+                .filter_map(|id| {
+                    rects
+                        .get(id)
+                        .map(DrawnRect::get)
+                        .filter(|r| r[2] > 0.0)
+                        .map(|r| r[0])
+                })
                 .reduce(f32::min)
                 .unwrap_or(0.0)
         };
-        let total_w: f32 = widths.iter().map(|(_, w)| *w).sum();
-        let mut cursor = 0.0;
-        let mut out = Vec::with_capacity(widths.len());
-        for (idx, w) in widths {
-            let local_x = if rtl { total_w - cursor - w } else { cursor };
-            out.push((idx, origin_x + local_x, w));
-            cursor += w;
-        }
-        out
+        (origin_x, pitches)
     }
 
     /// Re-evaluates the drag preview against the latest base tab layout (including after any
@@ -242,11 +389,19 @@ impl TabStripState {
             return None;
         }
         let from_index = tab_ids.iter().position(|id| id == &active.tab_id)?;
-        let spans = self.base_tab_spans(tab_ids, rtl);
-        let base_left = spans
-            .iter()
-            .find(|(idx, _, _)| *idx == from_index)
-            .map(|(_, x, _)| *x)?;
+        let (origin_x, pitches) = self.measured_layout(tab_ids);
+        let from_w = pitches.get(from_index).copied().unwrap_or(0.0);
+        if from_w <= 0.0 {
+            return None;
+        }
+        let total_w: f32 = pitches.iter().sum();
+        let prefix_w: f32 = pitches[..from_index].iter().sum();
+        let base_left = origin_x
+            + if rtl {
+                total_w - prefix_w - from_w
+            } else {
+                prefix_w
+            };
         let drop_slot = self.resolve_drop_slot(&active.tab_id, active.pointer, tab_ids, rtl);
         let target_index = drop_slot.map(|slot| if slot > from_index { slot - 1 } else { slot });
         let ct = self.content_rect.get();
@@ -326,68 +481,79 @@ impl TabStripState {
         (offset, max_x, vp_w)
     }
 
-    pub(crate) fn note_viewport_layout(&mut self, rect: [f32; 4], tx: &mut Tx) -> bool {
+    fn note_viewport_layout(&mut self, rect: [f32; 4], tx: &mut Tx) -> bool {
         self.viewport_layout_w = rect[2];
         self.sync_scroll(Some(tx))
     }
 
-    pub(crate) fn note_content_layout(&mut self, rect: [f32; 4], rtl: bool, tx: &mut Tx) -> bool {
+    fn note_content_layout(&mut self, rect: [f32; 4], tx: &mut Tx) -> bool {
         self.content_layout_w = rect[2];
         let changed = self.sync_scroll(Some(tx));
-        if self.drag.as_ref().is_some_and(|d| d.activated) {
-            // Continue edge auto-scrolling while the pointer stays near an overflow edge, and
-            // re-run view so drag_preview_for recomputes against fresh post-scroll base positions.
-            let _ = self.step_edge_autoscroll(rtl, tx);
-            return true;
+        // Re-run view during an active drag so `drag_preview_for` recomputes against fresh
+        // post-scroll base positions (after wheel scroll or edge auto-scroll).
+        changed || self.is_dragging()
+    }
+
+    fn clear_auto_scroll_clock(&mut self) {
+        if let Some(active) = self.drag.as_mut() {
+            active.auto_scroll_clock = None;
         }
-        changed
     }
 
     fn step_edge_autoscroll(&mut self, rtl: bool, tx: &mut Tx) -> bool {
-        let Some(active) = self.drag.as_ref().filter(|d| d.activated) else {
+        let Some(point) = self
+            .drag
+            .as_ref()
+            .filter(|d| d.activated)
+            .map(|d| d.pointer)
+        else {
             return false;
         };
-        let point = active.pointer;
-        if !self.in_drop_zone(point) {
-            return false;
-        }
         let vp = self.viewport_rect.get();
-        let (offset, max_x, _) = self.effective_scroll();
-        if max_x <= SCROLL_EPSILON || vp[2] <= EDGE_AUTOSCROLL_ZONE * 2.0 {
+        let (offset, max_x, vp_w) = self.effective_scroll();
+        if !self.in_drop_zone(point) || max_x <= SCROLL_EPSILON || vp[2] <= 0.0 {
+            self.clear_auto_scroll_clock();
             return false;
         }
-        let delta = if point[0] < vp[0] + EDGE_AUTOSCROLL_ZONE {
-            Some(if rtl {
-                EDGE_AUTOSCROLL_STEP
-            } else {
-                -EDGE_AUTOSCROLL_STEP
-            })
-        } else if point[0] > vp[0] + vp[2] - EDGE_AUTOSCROLL_ZONE {
-            Some(if rtl {
-                -EDGE_AUTOSCROLL_STEP
-            } else {
-                EDGE_AUTOSCROLL_STEP
-            })
+        let (ptr_along, vp_start) = if rtl {
+            ((vp[0] + vp[2]) - point[0], 0.0)
         } else {
-            None
+            (point[0], vp[0])
         };
-        let Some(d) = delta else {
-            return false;
-        };
-        let next = (offset + d).clamp(0.0, max_x);
-        if (next - offset).abs() <= 0.1 {
+        let cfg = auto_scroll_config();
+        if !can_auto_scroll_axis(&cfg, ptr_along, vp_start, vp[2], offset, max_x) {
+            self.clear_auto_scroll_clock();
             return false;
         }
-        tx.scroll_to_instant(self.scroll_key, next, 0.0);
+        let now = tx.clock();
+        let prev = self
+            .drag
+            .as_mut()
+            .and_then(|d| d.auto_scroll_clock.replace(now));
+        let dt = match prev {
+            Some(prev) if now > prev => ((now - prev) as f32).clamp(0.0, MAX_AUTO_SCROLL_DT),
+            _ => {
+                tx.drag_repeat_after(cfg.interval);
+                return false;
+            }
+        };
+        let Some(step) =
+            compute_auto_scroll_axis(&cfg, ptr_along, vp_start, vp[2], offset, max_x, dt)
+        else {
+            return false;
+        };
+        tx.scroll_to_instant(self.scroll_key, step.next_offset, 0.0);
         let mut pos = self.live_scroll.get();
-        pos.offset[0] = next;
+        pos.offset[0] = step.next_offset;
         pos.max[0] = max_x;
         if pos.viewport[0] <= 0.0 {
-            pos.viewport[0] = vp[2];
+            pos.viewport[0] = vp_w.max(vp[2]);
         }
         self.live_scroll.set(pos);
-        self.known_offset = next;
-        tx.wake_after(std::time::Duration::from_millis(16));
+        self.known_offset = step.next_offset;
+        if can_auto_scroll_axis(&cfg, ptr_along, vp_start, vp[2], step.next_offset, max_x) {
+            tx.drag_repeat_after(step.repeat_after);
+        }
         true
     }
 
@@ -415,33 +581,6 @@ impl TabStripState {
             tx.instant();
         }
         changed
-    }
-
-    /// Converts vertical mouse-wheel movement over an overflowing tab strip into horizontal scroll.
-    pub(crate) fn handle_wheel(&mut self, ev: WheelEvent, tx: &mut Tx) -> bool {
-        if ev.touch || ev.dx.abs() > ev.dy.abs() || ev.dy == 0.0 {
-            return false;
-        }
-        let (offset, max_x, vp_w) = self.effective_scroll();
-        if max_x <= SCROLL_EPSILON {
-            return false;
-        }
-        let next = (offset - ev.dy).clamp(0.0, max_x);
-        if (next - offset).abs() > 0.01 {
-            tx.scroll_to_instant(self.scroll_key, next, 0.0);
-            let mut pos = self.live_scroll.get();
-            pos.offset[0] = next;
-            pos.max[0] = max_x;
-            if pos.viewport[0] <= 0.0 {
-                pos.viewport[0] = vp_w;
-            }
-            self.live_scroll.set(pos);
-            self.known_offset = next;
-            if self.drag.as_ref().is_some_and(|d| d.activated) {
-                tx.wake_after(std::time::Duration::ZERO);
-            }
-        }
-        true
     }
 
     /// Processes a pointer drag gesture on a tab and returns either a sub-threshold click
@@ -487,6 +626,7 @@ impl TabStripState {
                     grab_offset_x,
                     pointer: point,
                     tab_width,
+                    auto_scroll_clock: None,
                 });
                 tx.live_only();
                 TabDragOutcome::None
@@ -611,44 +751,28 @@ impl TabStripState {
         tab_ids: &[String],
         rtl: bool,
     ) -> Option<usize> {
-        let spans = self.base_tab_spans(tab_ids, rtl);
-        if spans.len() < 2 {
+        let (origin_x, pitches) = self.measured_layout(tab_ids);
+        if pitches.iter().filter(|&&w| w > 0.0).count() < 2 {
             return None;
         }
-        let mut slot = spans[0].0;
-        for &(idx, left, width) in &spans {
-            let cx = left + width * 0.5;
-            let passed = if rtl { px < cx } else { px > cx };
-            if passed {
-                slot = idx + 1;
-            }
-        }
-        let slot = slot.min(tab_ids.len());
+        let total_w: f32 = pitches.iter().sum();
+        let along = if rtl {
+            (origin_x + total_w) - px
+        } else {
+            px - origin_x
+        };
+        let slot = landing_slot_along(&pitches, &[], 0, along).min(tab_ids.len());
         (slot != from_idx && slot != from_idx + 1).then_some(slot)
     }
 
-    fn in_drop_zone(&self, [px, py]: [f32; 2]) -> bool {
+    fn in_drop_zone(&self, point: [f32; 2]) -> bool {
         let vp = self.viewport_rect.get();
         let rect = if vp[2] > 0.0 && vp[3] > 0.0 {
             vp
         } else {
             self.bar_rect.get()
         };
-        rect[2] > 0.0
-            && rect[3] > 0.0
-            && px >= rect[0]
-            && px < rect[0] + rect[2]
-            && py >= rect[1]
-            && py < rect[1] + rect[3]
-    }
-}
-
-pub(crate) fn observe_scroll(
-    live: Rc<Cell<ScrollPos>>,
-    _wake: Option<Arc<dyn Fn() + Send + Sync>>,
-) -> impl Fn(ScrollPos) + 'static {
-    move |at| {
-        live.set(at);
+        contains(rect, point)
     }
 }
 
@@ -659,7 +783,7 @@ pub(crate) fn scrollbar_lane(dark: bool) -> f32 {
 
 /// Shared transparent overlay horizontal scrollbar placed in the top lane directly above a tab
 /// strip of height `tab_height`, capturing drags only on the thumb itself.
-pub(crate) fn overlay_scrollbar_style(dark: bool, tab_height: f32) -> rune_kit::ScrollBarStyle {
+fn overlay_scrollbar_style(dark: bool, tab_height: f32) -> rune_kit::ScrollBarStyle {
     let k = kit(dark);
     let lane = scrollbar_lane(dark);
     rune_kit::ScrollBarStyle::scroll_view(&k)

@@ -1,11 +1,10 @@
 import { execFile as nodeExecFile } from "node:child_process"
 import { Service, type Endpoint } from "@opencode/client/service"
 
-import { OPENCODE_V2_REQUIRED_ERROR_CODE } from "../api-types"
 import { assertLoopbackServiceUrl } from "./service-state"
 import { isOpenCodeServiceCommandUnavailable } from "./opencode-cli-compatibility"
 import type { OpenCodeServiceLifecycle } from "./opencode-service"
-import type { SpawnSpec } from "./spawn"
+import { OPENCODE_V2_REQUIRED_ERROR_CODE, type SpawnSpec } from "./spawn"
 import { rememberRuntime, runtimeIdentity } from "../opencode/compatibility/runtime"
 import { readNativeServiceRegistration } from "./native-service-registration"
 import { isConnectionRefused } from "../opencode/connection-errors"

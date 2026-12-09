@@ -16,6 +16,7 @@ use rune_theme_codenomad::{
         self as theme,
         ButtonLook::{Flat, Submit, WithIcon},
     },
+    info_trigger,
     layout::{self, Layout},
     settings as chrome,
 };
@@ -85,22 +86,23 @@ pub(super) fn editor_view<S: 'static>(editor: &CalendarEditor, busy: bool, owner
             .key("mission-calendar-edit-notes");
 
     let goal_label = t("missions.scheduling.coordinatorGoal");
-    let goal_checkbox = chrome::checkbox_cell(
-        goal_label.into(),
+    let goal_checkbox = rune_theme_codenomad::selection_controls::Checkbox::cell(
+        goal_label,
         editor.coordinator_goal,
-        busy,
-        move |state: &mut S| {
-            if let Some(panel) = goal_owner.get(state).0
-                && let Some(ed) = panel.calendars.editor.as_mut()
-            {
-                ed.coordinator_goal = !ed.coordinator_goal;
-            }
-        },
     )
+    .disabled(busy)
+    .on_toggle(move |state: &mut S| {
+        if let Some(panel) = goal_owner.get(state).0
+            && let Some(ed) = panel.calendars.editor.as_mut()
+        {
+            ed.coordinator_goal = !ed.coordinator_goal;
+        }
+    })
+    .build()
     .key("mission-calendar-edit-goal");
 
     let goal_hint_owner = owner.clone();
-    let goal_info = chrome::info_tip(
+    let goal_info = info_trigger::tip(
         goal_label,
         t("missions.scheduling.coordinatorGoalHint"),
         editor.coordinator_goal_hint_open,

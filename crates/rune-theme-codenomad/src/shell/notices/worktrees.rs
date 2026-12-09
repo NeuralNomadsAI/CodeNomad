@@ -277,11 +277,11 @@ pub fn delete_dialog<S: 'static>(
     }
 
     if can_force {
-        let force_checkbox = rune_kit::Checkbox::new(force)
-            .label(force_label)
+        let force_checkbox = crate::selection_controls::Checkbox::new(force_label, force)
+            .primary_label()
             .disabled(submitting)
             .on_toggle(on_toggle_force)
-            .build(&k)
+            .build()
             .key(DELETE_FORCE);
         body = body.child(force_checkbox);
     } else {

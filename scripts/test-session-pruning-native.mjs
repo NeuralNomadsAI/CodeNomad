@@ -46,11 +46,11 @@ let openPresence
 if (bundled) {
   const { installPruningPresence } = await import("../packages/opencode-plugins/src/opencode/pruning-installation.ts")
   const { readFile } = await import("node:fs/promises")
-  const bundle = await readFile(new URL("../packages/opencode-plugins/dist/plugins/session-pruning/plugin.mjs", import.meta.url))
+  const bundle = await readFile(new URL("../packages/opencode-plugins/dist/plugins/codenomad/plugin.mjs", import.meta.url))
   openPresence = () => installPruningPresence(bundle, { config: env.OPENCODE_CONFIG_DIR, data: path.join(root, "codenomad") })
 } else {
   await mkdir(path.join(env.OPENCODE_CONFIG_DIR, "plugins"))
-  await writeFile(path.join(env.OPENCODE_CONFIG_DIR, "plugins", "codenomad-session-pruning.ts"),
+  await writeFile(path.join(env.OPENCODE_CONFIG_DIR, "plugins", "codenomad.ts"),
     `export { default } from ${JSON.stringify(pathToFileURL(path.join(pluginDirectory, "index.ts")).href)}\n`)
 }
 await mkdir(path.join(root, "plugin"))
@@ -184,7 +184,7 @@ try {
   // Install after the daemon and location exist: desktop startup must not need a restart.
   if (bundled) {
     const beforeInstallation = (await client.plugin.list({ location }, locationOptions)).data
-    assert(!beforeInstallation.some(item => item.id === "codenomad-session-pruning"), "Bundled plugin must be absent before late installation")
+    assert(!beforeInstallation.some(item => item.id === "codenomad"), "Bundled plugin must be absent before late installation")
     closePresence = await openPresence()
   }
   try {
@@ -369,7 +369,7 @@ try {
     await until(async () => { try { await preview(); return true } catch { return false } })
     await closePresence()
     const { writeFile, rm } = await import("node:fs/promises")
-    const crashLease = path.join(root, "codenomad", "session-pruning", "presence", "dead.lease")
+    const crashLease = path.join(root, "codenomad", "codenomad", "presence", "dead.lease")
     await writeFile(crashLease, "") // A crashed backend leaves a lease with no heartbeat.
     await preview()
     await until(async () => { try { await preview(); return false } catch { return true } })

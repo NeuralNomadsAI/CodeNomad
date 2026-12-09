@@ -603,11 +603,11 @@ fn fit_modes_exposes_radio_checked_state_and_activates_on_enter_and_space() {
             .is_some_and(|states| states.iter().any(|s| s == "checked"))
     };
     let tree = rt.accessibility_json();
-    assert!(is_checked(&tree, "segment0"));
-    assert!(!is_checked(&tree, "segment1"));
+    assert!(is_checked(&tree, "git-mode-segment0"));
+    assert!(!is_checked(&tree, "git-mode-segment1"));
 
-    // Focus segment1 and activate with Space.
-    rt.update(|_, tx| tx.focus("segment1", true));
+    // Focus git-mode-segment1 and activate with Space.
+    rt.update(|_, tx| tx.focus("git-mode-segment1", true));
     rt.frame(0.016);
     rt.key(rune::KeyEvent {
         key: rune::Key::Text(" ".into()),
@@ -616,11 +616,11 @@ fn fit_modes_exposes_radio_checked_state_and_activates_on_enter_and_space() {
     rt.frame(0.016);
     assert_eq!(rt.state, 1, "Space must activate focused fit_modes radio");
     let tree_after = rt.accessibility_json();
-    assert!(is_checked(&tree_after, "segment1"));
-    assert!(!is_checked(&tree_after, "segment0"));
+    assert!(is_checked(&tree_after, "git-mode-segment1"));
+    assert!(!is_checked(&tree_after, "git-mode-segment0"));
 
-    // Focus segment2 and activate with Enter.
-    rt.update(|_, tx| tx.focus("segment2", true));
+    // Focus git-mode-segment2 and activate with Enter.
+    rt.update(|_, tx| tx.focus("git-mode-segment2", true));
     rt.frame(0.016);
     rt.key(rune::KeyEvent {
         key: rune::Key::Enter,

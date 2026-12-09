@@ -69,7 +69,6 @@ fn view(s: &StripApp, cx: &mut Cx<StripApp>) -> El {
                 on_new_context: None,
                 state: &s.strip,
                 state_mut: |s: &mut StripApp| &mut s.strip,
-                wake: None,
                 can_reorder: !s.touch && descriptors.len() > 1,
                 on_move: Rc::new(|s: &mut StripApp, from, target, after, tx| {
                     let Some(from_idx) = s.tabs.iter().position(|(id, _)| id == from) else {
