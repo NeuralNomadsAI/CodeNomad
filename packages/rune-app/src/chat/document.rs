@@ -78,12 +78,12 @@ pub(super) fn bounded_prose_matches(
     query: rune_theme_codenomad::timeline::search::Query<'_>,
 ) -> bool {
     let budget = limit.saturating_add(STEP.saturating_mul(s.transcript_display.steps(key)));
-    let (shown, _, _, _) = prefix_measured(&[source], budget, units(source));
+    let shown = prefix_only(source, budget);
     let truncated = shown.len() < source.len();
-    let local = local_images::prepare(s, key, &shown, truncated, conversation);
+    let local = local_images::prepare(s, key, shown, truncated, conversation);
     let fallback = local.fallback_label();
     let image_search = local.image_search_text();
-    markdown::prose_has_match_with_images(&shown, truncated, query, &fallback, &image_search)
+    markdown::prose_has_match_with_images(shown, truncated, query, &fallback, &image_search)
 }
 
 pub(super) fn bounded_prose_highlights_for(
@@ -98,12 +98,12 @@ pub(super) fn bounded_prose_highlights_for(
     let revealed = query.active || s.transcript_display.search_revealed(card_key);
     let limit = base_limit + if revealed { STEP } else { 0 };
     let budget = limit.saturating_add(STEP.saturating_mul(s.transcript_display.steps(key)));
-    let (shown, _, _, _) = prefix_measured(&[source], budget, units(source));
+    let shown = prefix_only(source, budget);
     let truncated = shown.len() < source.len();
-    let local = local_images::prepare(s, key, &shown, truncated, conversation);
+    let local = local_images::prepare(s, key, shown, truncated, conversation);
     let fallback = local.fallback_label();
     let image_search = local.image_search_text();
-    markdown::prose_has_highlight_with_images(&shown, truncated, query, &fallback, &image_search)
+    markdown::prose_has_highlight_with_images(shown, truncated, query, &fallback, &image_search)
 }
 
 pub(super) fn skill_prose_matches(
@@ -486,13 +486,13 @@ pub(super) fn window_with_total(
         || parts.iter().map(|part| units(part)).sum(),
         |(retained, _)| retained,
     );
-    let (shown, units, hidden, more) = prefix_measured(parts, budget, retained);
-    let hidden = hidden.max(total.map_or(0, |(_, total)| total).saturating_sub(units));
+    let (shown, units, retained_hidden, more) = prefix_measured(parts, budget, retained);
+    let hidden = retained_hidden.max(total.map_or(0, |(_, total)| total).saturating_sub(units));
     let content_key = format!("{key}-content");
     let mut body = col().full_width().separate(Space::Sm).child(
         render(&shown, units)
             .key(content_key.clone())
-            .focusable(steps > 0 && hidden == 0)
+            .focusable(steps > 0 && retained_hidden == 0)
             .tab_index(-1),
     );
     if hidden > 0 {
@@ -516,6 +516,7 @@ pub(super) fn window_with_total(
         };
         let notice = format!("{key}-notice");
         let target = key.clone();
+        let final_reveal = more == retained_hidden;
         body = body.child(
             layout::action_row()
                 .child(text(status).key(notice.clone()))
@@ -525,7 +526,7 @@ pub(super) fn window_with_total(
                         false,
                         screen::action_tx(&s.input_scope, move |s, tx| {
                             tx.keep_on_screen(&content_key);
-                            if more == hidden && tx.by_keys() {
+                            if final_reveal && tx.by_keys() {
                                 tx.focus(&content_key, true);
                             }
                             Display::reveal_next(s, &target);
@@ -557,6 +558,29 @@ pub(super) fn exceeds_units(s: &str, limit: usize) -> bool {
     s.encode_utf16().nth(limit).is_some()
 }
 
+fn ascii_line_cut(s: &str, budget: usize) -> usize {
+    let limit = budget.min(s.len());
+    if limit == s.len() {
+        return limit;
+    }
+    let min = budget - budget / 10;
+    s.as_bytes()[min..limit]
+        .iter()
+        .rposition(|&b| b == b'\n')
+        .map_or(limit, |rel| min + rel + 1)
+}
+
+fn prefix_only(source: &str, budget: usize) -> &str {
+    if source.len() <= budget {
+        return source;
+    }
+    if source.is_ascii() {
+        return &source[..ascii_line_cut(source, budget)];
+    }
+    let (bytes, _) = end(&[source], budget);
+    &source[..bytes]
+}
+
 // Offsets match Solid's UTF-16 counts; Rust slicing always lands on UTF-8 boundaries.
 fn end(parts: &[&str], budget: usize) -> (usize, usize) {
     let mut bytes = 0;
@@ -566,7 +590,7 @@ fn end(parts: &[&str], budget: usize) -> (usize, usize) {
     for c in parts.iter().flat_map(|s| s.chars()) {
         let next = count + c.len_utf16();
         if next > budget {
-            break;
+            return line.unwrap_or((bytes, count));
         }
         count = next;
         bytes += c.len_utf8();
@@ -574,7 +598,40 @@ fn end(parts: &[&str], budget: usize) -> (usize, usize) {
             line = Some((bytes, count));
         }
     }
-    line.unwrap_or((bytes, count))
+    (bytes, count)
+}
+
+fn end_pair(parts: &[&str], budget: usize, next_budget: usize) -> ((usize, usize), usize) {
+    let min_first = budget - budget / 10;
+    let min_next = next_budget - next_budget / 10;
+    let mut bytes = 0;
+    let mut count = 0;
+    let mut first: Option<(usize, usize)> = None;
+    let mut first_line = None;
+    let mut next_line = None;
+    for c in parts.iter().flat_map(|s| s.chars()) {
+        let step = count + c.len_utf16();
+        if first.is_none() && step > budget {
+            first = Some(first_line.unwrap_or((bytes, count)));
+        }
+        if step > next_budget {
+            return (
+                first.unwrap_or_else(|| first_line.unwrap_or((bytes, count))),
+                next_line.unwrap_or(count),
+            );
+        }
+        count = step;
+        bytes += c.len_utf8();
+        if c == '\n' {
+            if first.is_none() && count > min_first {
+                first_line = Some((bytes, count));
+            }
+            if count > min_next {
+                next_line = Some(count);
+            }
+        }
+    }
+    (first.unwrap_or((bytes, count)), count)
 }
 
 fn prefix_measured<'a>(
@@ -582,16 +639,23 @@ fn prefix_measured<'a>(
     budget: usize,
     total: usize,
 ) -> (Cow<'a, str>, usize, usize, usize) {
-    let (bytes, count) = if total <= budget {
-        (parts.iter().map(|s| s.len()).sum(), total)
-    } else {
-        end(parts, budget)
-    };
     let next_budget = budget.saturating_add(STEP);
-    let next = if total <= next_budget {
-        total
+    let ((bytes, count), next) = if total <= budget {
+        ((parts.iter().map(|s| s.len()).sum(), total), total)
+    } else if let [one] = parts
+        && one.is_ascii()
+    {
+        let cut = ascii_line_cut(one, budget);
+        let next = if total <= next_budget {
+            total
+        } else {
+            ascii_line_cut(one, next_budget)
+        };
+        ((cut, cut), next)
+    } else if total <= next_budget {
+        (end(parts, budget), total)
     } else {
-        end(parts, next_budget).1
+        end_pair(parts, budget, next_budget)
     };
     let shown = match parts {
         [one] => Cow::Borrowed(&one[..bytes]),
@@ -661,5 +725,88 @@ mod tests {
             !code_block_has_rounded,
             "markdown code/diff cards must have square corners (radius 0.0)"
         );
+    }
+
+    #[test]
+    fn final_keyboard_reveal_focuses_content_even_when_unretained_tail_remains() {
+        use rune::{Env, Key, Runtime};
+        fn view(s: &State, _: &mut rune::Cx<State>) -> El {
+            static SOURCE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+            let source = SOURCE.get_or_init(|| "a".repeat(20_000));
+            crate::strings::with_locale("en", || {
+                window_with_total(
+                    s,
+                    "partial".into(),
+                    &[source.as_str()],
+                    10_000,
+                    Some((source.len(), 100_000)),
+                    |shown, _| text(shown),
+                )
+            })
+        }
+        let s = crate::init();
+        let mut rt = Runtime::new(s, view, (800.0, 500.0), Env::new(false, 1.0));
+        rt.frame(0.016);
+        assert!(rt.find("reveal-partial").is_some());
+        rt.update(|_, tx| tx.focus("reveal-partial", true));
+        rt.frame(0.016);
+        rt.update(|_, tx| assert_eq!(tx.focused(), Some("reveal-partial")));
+        rt.key(Key::Enter.into());
+        rt.frame(0.016);
+        rt.frame(0.016);
+        assert!(
+            rt.find("reveal-partial").is_none(),
+            "reveal button must disappear once all retained text is shown"
+        );
+        rt.update(|_, tx| {
+            assert_eq!(
+                tx.focused(),
+                Some("partial-content"),
+                "keyboard focus must move to content_key on final retained reveal even when unretained units remain"
+            );
+        });
+    }
+
+    #[test]
+    fn fast_prefix_paths_match_reference_end_for_ascii_non_ascii_and_multipart() {
+        // ASCII single part with newline inside [min, budget) and inside [min_next, next_budget)
+        let ascii = format!(
+            "{}\n{}\n{}\n{}",
+            "a".repeat(94),
+            "b".repeat(250_000),
+            "c".repeat(10),
+            "d".repeat(50_000)
+        );
+        let budget = 100;
+        let next_budget = budget + STEP;
+        assert_eq!(ascii_line_cut(&ascii, budget), end(&[&ascii], budget).0);
+        assert_eq!(
+            ascii_line_cut(&ascii, next_budget),
+            end(&[&ascii], next_budget).0
+        );
+        assert_eq!(
+            prefix_only(&ascii, budget),
+            &ascii[..end(&[&ascii], budget).0]
+        );
+        let (shown, count, hidden, more) = prefix(&[&ascii], budget);
+        let ref_first = end(&[&ascii], budget);
+        let ref_next = end(&[&ascii], next_budget);
+        assert_eq!(shown.as_ref(), &ascii[..ref_first.0]);
+        assert_eq!(count, ref_first.1);
+        assert_eq!(hidden, units(&ascii) - ref_first.1);
+        assert_eq!(more, ref_next.1 - ref_first.1);
+
+        // Non-ASCII where UTF-8 byte length > budget but UTF-16 unit length <= budget, with a newline > min.
+        let cjk = format!("{}\n{}", "漢".repeat(92), "字".repeat(5));
+        assert!(cjk.len() > budget && units(&cjk) <= budget);
+        assert_eq!(prefix_only(&cjk, budget), cjk.as_str());
+
+        // Non-ASCII multi-part exceeding next_budget: end_pair must match two independent end() calls.
+        let p1 = format!("{}🦀\n{}", "é".repeat(91), "x".repeat(120_000));
+        let p2 = format!("{}🦀\n{}", "y".repeat(129_950), "z".repeat(40_000));
+        let parts = [p1.as_str(), p2.as_str()];
+        let (pair_first, pair_next) = end_pair(&parts, budget, next_budget);
+        assert_eq!(pair_first, end(&parts, budget));
+        assert_eq!(pair_next, end(&parts, next_budget).1);
     }
 }
