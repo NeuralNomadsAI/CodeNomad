@@ -169,30 +169,28 @@ pub(crate) fn append_overlay(s: &State, layer: &mut Vec<El>) {
         if let Some(err) = &browser.create_error {
             panel = panel.child(rune_theme_codenomad::feedback::inline_error(err.as_str()));
         }
-        panel.child(
-            layout::action_row()
-                .separate(Space::Sm)
-                .child(button_tx(
-                    NEW_FOLDER_CANCEL,
-                    t("directoryBrowser.createFolder.cancelLabel"),
-                    creating,
-                    screen::action_tx(&scope, move |s, tx| {
-                        with_locale(render_locale, || cancel_create_folder(s, tx));
-                    }),
-                ))
-                .child(button_tx(
-                    NEW_FOLDER_CONFIRM,
-                    if creating {
-                        t("directoryBrowser.creating")
-                    } else {
-                        t("directoryBrowser.createFolder.confirmLabel")
-                    },
-                    creating || browser.create_name.text.trim().is_empty(),
-                    screen::action_tx(&scope, move |s, tx| {
-                        with_locale(render_locale, || submit_create_folder(s, tx));
-                    }),
-                )),
-        )
+        panel.child(rune_theme_codenomad::button::confirm_footer(
+            button_tx(
+                NEW_FOLDER_CANCEL,
+                t("directoryBrowser.createFolder.cancelLabel"),
+                creating,
+                screen::action_tx(&scope, move |s, tx| {
+                    with_locale(render_locale, || cancel_create_folder(s, tx));
+                }),
+            ),
+            layout::primary_button_tx(
+                if creating {
+                    t("directoryBrowser.creating")
+                } else {
+                    t("directoryBrowser.createFolder.confirmLabel")
+                },
+                creating || browser.create_name.text.trim().is_empty(),
+                screen::action_tx(&scope, move |s, tx| {
+                    with_locale(render_locale, || submit_create_folder(s, tx));
+                }),
+            )
+            .key(NEW_FOLDER_CONFIRM),
+        ))
     });
 
     let mut rows: Vec<El> = Vec::new();
