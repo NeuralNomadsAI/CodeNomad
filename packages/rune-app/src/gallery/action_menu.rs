@@ -7,7 +7,6 @@ struct Gallery {
     menu: menu::State<Gallery>,
     locale: &'static str,
     case: String,
-    highlighted: bool,
     dialog: bool,
     checked: bool,
 }
@@ -29,7 +28,6 @@ fn init() -> Gallery {
             .find(|locale| Some(*locale) == std::env::var("RUNE_MENU_LOCALE").ok().as_deref())
             .unwrap_or("en"),
         case: std::env::var("RUNE_MENU_CASE").unwrap_or_else(|_| "standard".into()),
-        highlighted: false,
         dialog: false,
         checked: true,
     }
@@ -91,11 +89,9 @@ fn view(s: &Gallery, cx: &mut Cx<Gallery>) -> El {
             let width = cx
                 .window_layout("menu-scene")
                 .map_or(layout::initial_window().0, |r| r[2]);
-            let trigger =
-                scene::trigger(s.highlighted).on_hover_change(|s: &mut Gallery, inside, _| {
-                    s.highlighted = inside;
-                });
-            let (trigger, surface) = menu::view(&s.menu, at, descriptor(s), trigger, width);
+            let desc = descriptor(s);
+            let trigger = scene::trigger(&desc.label);
+            let (trigger, surface) = menu::view(&s.menu, at, desc, trigger, width);
             let mut layers: Vec<_> = surface.into_iter().collect();
             if s.dialog {
                 let cancel = layout::button_tx(

@@ -26,6 +26,6 @@ pub use filters::{
 };
 pub use row::{
     MarkTreeRead, SessionRowSlots, favorite_indicator, header_center, infer_status_tone,
-    menu_favorite, menu_icon, overflow_trigger, row_action, row_expander, row_expander_spacer,
-    row_favorite, session_row, session_row_with_tone, title,
+    menu_favorite, overflow_trigger, row_action, row_expander, row_expander_spacer, row_favorite,
+    session_row, session_row_with_tone, title,
 };

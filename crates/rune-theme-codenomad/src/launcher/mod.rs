@@ -1,7 +1,6 @@
 //! Theme primitives for the CodeNomad New tab / Home launcher view.
 pub mod dialogs;
 mod icons;
-pub mod menu;
 mod stacked;
 pub use crate::shell::icons::GLOBE;
 pub use icons::{
@@ -54,12 +53,6 @@ pub fn is_stacked(viewport_width: f32) -> bool {
 
 pub fn uses_corner_actions(viewport_width: f32) -> bool {
     viewport_width <= 0.0 || viewport_width >= CORNER_ACTIONS_BREAKPOINT
-}
-
-pub fn menu_icon(glyph: &'static Icon) -> El {
-    let t = tokens(dark());
-    let size = t.length(Length::Icon).px();
-    icon(glyph, size).color(t.color("text-secondary"))
 }
 
 pub fn menu_viewport_width(width: f32) -> f32 {

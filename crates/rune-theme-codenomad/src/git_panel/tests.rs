@@ -768,9 +768,9 @@ fn compact_file_actions_uses_shaped_width_across_scripts_counts_and_zoom() {
             cx.zoom(*zoom);
             crate::layout::render_with_dark(cx, true, |_| {
                 let actions = file_row_actions(true)
-                    .child(overflow_trigger("Preview"))
-                    .child(overflow_trigger("Stage"))
-                    .child(overflow_trigger("More"));
+                    .child(crate::action_menu::MenuTrigger::compact("Preview").build(false, None))
+                    .child(crate::action_menu::MenuTrigger::compact("Stage").build(false, None))
+                    .child(crate::action_menu::MenuTrigger::compact("More").build(false, None));
                 let item = file_item(
                     path.clone(),
                     "M".into(),

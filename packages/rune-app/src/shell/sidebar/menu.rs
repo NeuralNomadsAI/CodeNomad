@@ -134,7 +134,7 @@ pub(super) fn build_session_menu(
             )
         }),
     );
-    rename_item.icon = Some(Rc::new(|| theme::menu_icon(&PENCIL)));
+    rename_item.icon = Some(Rc::new(|| action_menu::item_icon(&PENCIL)));
     rename_item.disabled = rename_disabled;
     rename_item.select_before_close = false;
 
@@ -144,7 +144,7 @@ pub(super) fn build_session_menu(
         labels.copy,
         screen::action_tx(scope, move |s, tx| copy_session_id(s, &copy_id, tx)),
     );
-    copy_item.icon = Some(Rc::new(|| theme::menu_icon(&COPY)));
+    copy_item.icon = Some(Rc::new(|| action_menu::item_icon(&COPY)));
     copy_item.select_before_close = true;
 
     let reload_id = session_id.to_owned();
@@ -155,7 +155,7 @@ pub(super) fn build_session_menu(
             launcher::reload_session(s, reload_id.clone(), tx)
         }),
     );
-    reload_item.icon = Some(Rc::new(|| theme::menu_icon(&ROTATE_CW)));
+    reload_item.icon = Some(Rc::new(|| action_menu::item_icon(&ROTATE_CW)));
     reload_item.disabled = reload_disabled;
     reload_item.select_before_close = true;
 
@@ -172,7 +172,7 @@ pub(super) fn build_session_menu(
         }),
     );
     archive_item.icon = Some(Rc::new(move || {
-        theme::menu_icon(if archived { &ARCHIVE_RESTORE } else { &ARCHIVE })
+        action_menu::item_icon(if archived { &ARCHIVE_RESTORE } else { &ARCHIVE })
     }));
     archive_item.disabled = archive_disabled;
     archive_item.select_before_close = true;
@@ -193,7 +193,7 @@ pub(super) fn build_session_menu(
             )
         }),
     );
-    delete_item.icon = Some(Rc::new(|| theme::menu_icon(&TRASH)));
+    delete_item.icon = Some(Rc::new(|| action_menu::item_icon(&TRASH)));
     delete_item.disabled = delete_disabled;
     delete_item.select_before_close = false;
 

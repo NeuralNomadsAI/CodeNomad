@@ -1,7 +1,14 @@
-//! Shared overflow rows; callers supply their trigger surface and translated labels.
-use crate::{kit, layout, tokens};
-use rune::{El, Tx};
-use rune_kit::{Placement, popover};
+//! Shared in-window action menus and `…` overflow triggers.
+mod surface;
+mod trigger;
+
+pub use surface::{
+    COMPACT_OVERLAY_MIN_WIDTH, HEADER_MIN_WIDTH, SurfaceOptions, WIDE_MIN_WIDTH, controlled_rows,
+    item_icon, item_icon_active, item_row, item_row_with, surface,
+};
+pub use trigger::{MenuTrigger, TriggerSize, trigger_view, wire_trigger};
+
+use rune::{El, HasPopup, Tx};
 use std::{collections::HashMap, rc::Rc, time::Duration};
 
 pub type Action<S> = Rc<dyn Fn(&mut S, &mut Tx)>;
@@ -15,6 +22,7 @@ pub struct Item<S> {
     pub icon: Option<Rc<dyn Fn() -> El>>,
     pub disabled: bool,
     pub muted_label: bool,
+    pub selected: bool,
     pub checked: Option<bool>,
     pub select_before_close: bool,
     pub focus_after_select: Option<Focus<S>>,
@@ -31,6 +39,7 @@ impl<S> Item<S> {
             icon: None,
             disabled: false,
             muted_label: false,
+            selected: false,
             checked: None,
             select_before_close: false,
             focus_after_select: None,
@@ -72,6 +81,8 @@ pub struct Menu<S> {
     pub label: String,
     pub items: Vec<Rc<Item<S>>>,
     pub min_items: usize,
+    pub min_width: Option<f32>,
+    pub single_line_labels: bool,
     pub on_open_change: Option<Rc<dyn Fn(&mut S, bool, &mut Tx)>>,
     pub on_focus_restored: Option<Action<S>>,
 }
@@ -82,11 +93,14 @@ impl<S> Menu<S> {
             label: label.into(),
             items,
             min_items: 1,
+            min_width: None,
+            single_line_labels: false,
             on_open_change: None,
             on_focus_restored: None,
         }
     }
 }
+
 fn clear_hover<S>(s: &mut S, at: StateAt<S>, key: &str, tx: &mut Tx) {
     let leave = at(s)
         .and_then(|m| m.menus.get_mut(key))
@@ -226,184 +240,31 @@ pub fn sync<S>(s: &mut S, at: StateAt<S>, menu: &Menu<S>, tx: &mut Tx) {
         clear_hover(s, at, &menu.key, tx);
     }
 }
-pub(crate) fn item_row<S>(key: String, item: &Item<S>) -> El {
-    let t = tokens(layout::dark());
-    let metric = |name| t.metric("actionMenuItem", name).px();
-    let mut slot = rune::row()
-        .size(
-            t.metric("actionMenuIcon", "width").px(),
-            t.metric("actionMenuIcon", "height").px(),
-        )
-        .center()
-        .a11y_hidden();
-    if let Some(icon) = &item.icon {
-        slot = slot.child(icon());
-    }
-    let label = rune::text(&item.label)
-        .font(
-            rune::TextStyle::new(metric("fontSize"), metric("fontWeight")).lh(metric("lineHeight")),
-        )
-        .color(t.color(if item.muted_label {
-            "text-muted"
-        } else {
-            "text-primary"
-        }))
-        .wrap_anywhere()
-        .shrink()
-        .min_w(0.0);
-    let mut row = rune::row()
-        .key(key)
-        .w_full()
-        .min_h(metric("minHeight"))
-        .px(metric("paddingLeft"))
-        .py(metric("paddingTop"))
-        .gap(metric("columnGap"))
-        .items_center()
-        .radius(metric("borderRadius"))
-        .role("menuitem")
-        .label(&item.label)
-        .aria_disabled(item.disabled)
-        .focusable(true)
-        .no_focus_ring()
-        .focus_highlight(t.color("menu-item-hover-bg"))
-        .child(slot)
-        .child(label);
-    if let Some(checked) = item.checked {
-        row = row.role("menuitemcheckbox").checked(checked);
-    }
-    if let Some(description) = &item.description {
-        row = row.description(description).help(description);
-    }
-    if item.disabled {
-        row = row.opacity(t.metric("actionMenuDisabled", "opacity").px());
-    }
-    row
-}
 
-pub(crate) fn surface<S: 'static>(
-    key: String,
-    label: &str,
-    trigger_key: &str,
-    placement: Placement,
-    viewport_width: Option<f32>,
-    touch: bool,
-    rows: impl IntoIterator<Item = El>,
-    dismiss: impl Fn(&mut S, &mut Tx) + 'static,
-) -> El {
-    let t = tokens(layout::dark());
-    let k = kit(layout::dark());
-    let content = rune::col()
-        .key(key)
-        .role("menu")
-        .label(label)
-        .focus_group()
-        .focusable(true)
-        .tab_index(-1)
-        .focus_return(trigger_key)
-        .min_w(t.metric("actionMenu", "minWidth").px())
-        .px(t.metric("actionMenu", "paddingLeft").px())
-        .py(t.metric("actionMenu", "paddingTop").px())
-        .border(
-            t.metric("actionMenu", "borderTopWidth").px(),
-            t.color("border-base"),
-        )
-        .border_layout()
-        .radius(t.metric("actionMenu", "borderRadius").px())
-        .fill(t.color("surface-overlay"));
-    let content = match viewport_width {
-        Some(width) => content
-            .max_w((width - t.metric("actionMenu", "viewportInset").px()).max(0.0))
-            .children(rows),
-        None => content
-            .min_h(0.0)
-            .child(popover::fit_scroll(rune::col().children(rows))),
-    };
-    let content = if touch {
-        // The list must remain a touch target even before the outside press is dispatched.
-        let dismiss = Rc::new(dismiss);
-        let outside = dismiss.clone();
-        let anchor = trigger_key.to_owned();
-        content
-            .autofocus()
-            .on_any_press(move |_: &mut S, _, point, tx| {
-                if !(0.0..point.w).contains(&point.x) || !(0.0..point.h).contains(&point.y) {
-                    let outside = outside.clone();
-                    tx.element_at_in(
-                        &anchor,
-                        point.window_x,
-                        point.window_y,
-                        move |s: &mut S, hit, tx| {
-                            if hit.is_none() {
-                                outside(s, tx);
-                            }
-                        },
-                    );
-                }
-            })
-            .on_key(move |s, event, tx| {
-                if event.key == rune::Key::Escape && event.mods == rune::Mods::default() {
-                    dismiss(s, tx);
-                    return true;
-                }
-                false
-            })
-    } else {
-        content
-            .modal_tx(true, dismiss)
-            .modal_wheel_outside(viewport_width.is_none())
-    };
-    popover::anchored(
-        &k,
-        k.elevate(content, &k.elevation.floating),
-        trigger_key,
-        placement,
-        t.popover_gap(),
-    )
-    .transition(rune::Transition::identity())
-}
-
-pub(crate) fn trigger<S: 'static>(
-    control: El,
-    first: Option<String>,
-    last: Option<String>,
-    change: impl Fn(&mut S, bool, &mut Tx) -> bool + 'static,
-) -> El {
-    let change = Rc::new(change);
-    let press = change.clone();
-    let pressed_first = first.clone();
-    control
-        .on_press_tx(move |s, tx| {
-            if press(s, true, tx)
-                && (tx.by_keys() || tx.press_point().is_none())
-                && let Some(first) = &pressed_first
-            {
-                tx.focus(first, true);
-                tx.scroll_into_view(first);
-            }
-        })
-        .on_key(move |s, event, tx| {
-            let target = match event.key {
-                rune::Key::Down | rune::Key::Enter => &first,
-                rune::Key::Up => &last,
-                _ => return false,
-            };
-            if event.mods != rune::Mods::default() {
-                return false;
-            }
-            if !tx.key_repeat()
-                && change(s, false, tx)
-                && let Some(target) = target
-            {
-                tx.focus(target, true);
-                tx.scroll_into_view(target);
-            }
-            true
-        })
-}
-
-/// Place the optional surface in rune-kit::root's layer. Trigger geometry belongs to its
-/// real caller (FileRowActions supplies its compact icon control).
+/// Place the optional surface in rune-kit::root's layer. Builds the trigger via [`MenuTrigger`]
+/// so disclosure state, `HasPopup::Menu`, `aria-controls`, and open tint stay consistent.
 pub fn view<S: 'static>(
+    state: &State<S>,
+    at: StateAt<S>,
+    menu: Rc<Menu<S>>,
+    trigger: MenuTrigger,
+    viewport_width: f32,
+) -> (El, Option<El>) {
+    if menu.items.len() < menu.min_items {
+        return (rune::el(), None);
+    }
+    let open = state.is_open(&menu.key);
+    let menu_key = format!("{}:menu", menu.key);
+    view_el(
+        state,
+        at,
+        menu,
+        trigger.build(open, Some(&menu_key)),
+        viewport_width,
+    )
+}
+
+pub(crate) fn view_el<S: 'static>(
     state: &State<S>,
     at: StateAt<S>,
     menu: Rc<Menu<S>>,
@@ -413,16 +274,18 @@ pub fn view<S: 'static>(
     if menu.items.len() < menu.min_items {
         return (rune::el(), None);
     }
+    let open_now = state.is_open(&menu.key);
     let trigger_key = format!("{}:trigger", menu.key);
+    let menu_key = format!("{}:menu", menu.key);
     let items = unique_items(&menu);
     let item_key = |item: &Rc<Item<S>>| format!("{}:item:{}", menu.key, item.key);
     let action = menu.clone();
-    let control = self::trigger(
+    let control = wire_trigger(
         trigger
             .key(&trigger_key)
-            .label(&menu.label)
-            .help(&menu.label)
-            .expanded(state.is_open(&menu.key)),
+            .has_popup(HasPopup::Menu)
+            .controls(&menu_key)
+            .expanded(open_now),
         items.first().map(item_key),
         items.last().map(item_key),
         move |s, toggle, tx| {
@@ -436,12 +299,13 @@ pub fn view<S: 'static>(
             }
         },
     );
-    if !state.is_open(&menu.key) {
+    if !open_now {
         return (control, None);
     }
+    let single_line = menu.single_line_labels;
     let rows = items.into_iter().map(|item| {
         let key = format!("{}:item:{}", menu.key, item.key);
-        let mut row = item_row(key, &item);
+        let mut row = item_row_with(key, &item, single_line);
         if item.disabled {
             return row;
         }
@@ -478,12 +342,14 @@ pub fn view<S: 'static>(
     });
     let dismiss = menu.clone();
     let surface = surface(
-        format!("{}:menu", menu.key),
+        menu_key,
         &menu.label,
         &trigger_key,
-        Placement::BottomEnd,
-        Some(viewport_width),
-        false,
+        SurfaceOptions {
+            viewport_width: Some(viewport_width),
+            min_width: menu.min_width,
+            ..Default::default()
+        },
         rows,
         move |s, tx| close(s, at, &dismiss, None, None, tx),
     );
@@ -491,5 +357,5 @@ pub fn view<S: 'static>(
 }
 
 #[cfg(test)]
-#[path = "action_menu_tests.rs"]
+#[path = "../action_menu_tests.rs"]
 mod tests;

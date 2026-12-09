@@ -31,14 +31,6 @@ pub fn compact_icon_action<S: 'static>(
         .build()
 }
 
-fn compact_icon_trigger(glyph: &'static Icon, label: &str, disabled: bool, expanded: bool) -> El {
-    compact_bordered(
-        IconButton::<()>::disclosure(glyph, label, expanded),
-        disabled,
-    )
-    .build()
-}
-
 fn compact_bordered<S: 'static>(button: IconButton<S>, disabled: bool) -> IconButton<S> {
     button
         .surface(IconButtonSurface::Bordered {
@@ -340,12 +332,9 @@ pub fn plugin_action<S: 'static>(
     disabled: bool,
     select: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> action_menu::Item<S> {
-    let t = tokens(layout::dark());
     let mut item = action_menu::Item::new(key, label, select);
     item.disabled = disabled;
-    item.icon = Some(Rc::new(move || {
-        icon(glyph, t.metric("actionMenuIcon", "width").px()).color(t.color("text-muted"))
-    }));
+    item.icon = Some(Rc::new(move || action_menu::item_icon(glyph)));
     item
 }
 
@@ -457,19 +446,21 @@ pub fn plugin_actions<S: 'static>(
     if items.is_empty() && connection.is_none() {
         return el();
     }
-    if disabled {
-        return compact_icon_trigger(glyph, label, true, false).key(trigger_key);
-    }
-    let trigger = action_menu::trigger(
-        compact_icon_trigger(glyph, label, false, open)
-            .key(trigger_key)
-            .has_popup(rune::HasPopup::Menu)
-            .controls(&menu_key),
+    let trigger = action_menu::trigger_view(
+        action_menu::MenuTrigger::compact(label)
+            .glyph(glyph)
+            .bordered()
+            .size(compact_button_side())
+            .icon_size(14.0)
+            .disabled(disabled),
+        open,
+        trigger_key,
+        &menu_key,
         items.first().map(|item| item.key.clone()),
         items.last().map(|item| item.key.clone()),
         change,
     );
-    if !open {
+    if disabled || !open {
         return trigger;
     }
     let t = tokens(layout::dark());
@@ -493,22 +484,18 @@ pub fn plugin_actions<S: 'static>(
                     .shrink(),
             )
     });
-    let rows = items.into_iter().map(|item| {
-        let row = action_menu::item_row(item.key.clone(), &item);
-        if item.disabled {
-            row
-        } else {
-            row.on_press_tx(move |s, tx| (item.on_select)(s, tx))
-        }
-    });
     overlays::push(action_menu::surface(
         menu_key,
         label,
         trigger_key,
-        placement,
-        None,
-        touch,
-        connection.into_iter().chain(rows),
+        action_menu::SurfaceOptions {
+            placement,
+            touch,
+            ..Default::default()
+        },
+        connection
+            .into_iter()
+            .chain(action_menu::controlled_rows(items, false)),
         close,
     ));
     trigger

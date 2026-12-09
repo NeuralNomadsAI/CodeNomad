@@ -186,7 +186,7 @@ pub struct Launcher {
     recent_save_job: Option<(u64, Receiver<codenomad_client::settings::PatchOutcome>)>,
     pending_recent_save: Option<Vec<serde_json::Value>>,
     last_patched_recents: Option<Vec<serde_json::Value>>,
-    pub(crate) recent_menu: rune_theme_codenomad::launcher::menu::State<State>,
+    pub(crate) recent_menu: rune_theme_codenomad::action_menu::State<State>,
     pub(crate) open_recent_menu: Option<String>,
     pub(crate) clone: clone::CloneState,
     pub(crate) disconnected: disconnected::DisconnectedState,

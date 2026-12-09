@@ -60,12 +60,6 @@ pub mod icons {
         r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 15 6 6"/><path d="m15 9 6-6"/><path d="M21 16v5h-5"/><path d="M21 8V3h-5"/><path d="M3 16v5h5"/><path d="m3 21 6-6"/><path d="M3 8V3h5"/><path d="M9 9 3 3"/></g>"#,
     );
 
-    pub const MORE_HORIZONTAL: Icon = Icon {
-        name: "composer-more-horizontal",
-        view: 24.0,
-        body: r#"<g fill="currentColor" stroke="none"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></g>"#,
-    };
-
     pub const SCROLL_TO_FIRST: Icon = Icon {
         name: "composer-scroll-first",
         view: 10.0,
@@ -623,14 +617,13 @@ pub fn selector_trigger<S: 'static>(
 }
 
 /// Flush `…` overflow trigger for the composer footer (32×28, transparent, hover overlay).
-pub fn more_trigger(label: &str) -> El {
+pub fn more_trigger(label: &str) -> crate::action_menu::MenuTrigger {
     let t = tokens(layout::dark());
     let h = bar_height();
-    IconButton::<()>::action(&icons::MORE_HORIZONTAL, label)
+    crate::action_menu::MenuTrigger::compact(label)
         .dimensions(h + t.space(Space::Xs).px(), h)
         .icon_size(15.0)
-        .build()
-        .motion(rune::Spring::NONE)
+        .no_motion()
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -1172,7 +1165,7 @@ mod tests {
                     VoiceButtonAction::Press(Rc::new(|_: &mut Demo, _| {}))
                 },
             )),
-            more_trigger("More"),
+            more_trigger("More").build(false, None),
             stop_button(
                 "Stop",
                 "Stop session",
@@ -1274,7 +1267,7 @@ mod tests {
                             true
                         })),
                     )),
-                    more_trigger("More"),
+                    more_trigger("More").build(false, None),
                     stop_button("Stop", "Stop", "Stop", true, |_: &mut VoiceDemo, _| {}),
                     send_button(
                         "Send",
