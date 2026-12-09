@@ -30,8 +30,8 @@ use choices::{LANGUAGE_PICKER_WIDTH, table_width};
 pub use choices::{
     build_picker, build_stacked_picker, committing_segments, full_picker, language_picker,
     palette_picker, picker, preset_buttons, preset_columns, segments, stepping_picker,
-    table_picker, theme_segments, transcript_popup, transcript_preset_picker, wide_picker,
-    wide_stepping_picker,
+    table_picker, theme_segments, transcript_popup, transcript_preset_picker, wide_options_picker,
+    wide_picker, wide_stepping_picker,
 };
 pub use disclosure::{
     disclosure, disclosure_with_badges, disclosure_with_meta, profile_entry_row, profile_tag,

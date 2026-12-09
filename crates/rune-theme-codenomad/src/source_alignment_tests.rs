@@ -7,7 +7,6 @@ use rune::{
     Color, Env, Family, Runtime, col, el,
     render::{KIND_INSET, KIND_RECT, KIND_SHADOW},
 };
-use rune_kit::Select;
 
 #[test]
 fn typography_roles_match_solid_scale() {
@@ -667,7 +666,7 @@ fn dropdown_pickers_share_bordered_field_chrome() {
                 layout::render(cx, |_| {
                     let mut layers = Vec::new();
                     let raw_select = settings::build_picker(
-                        Select::new("raw-select", &["One", "Two"])
+                        crate::select::Select::new("raw-select", &["One", "Two"])
                             .label("Raw")
                             .current(Some("One")),
                         &mut layers,

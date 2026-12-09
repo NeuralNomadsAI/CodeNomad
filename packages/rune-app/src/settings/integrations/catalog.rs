@@ -130,17 +130,13 @@ pub(crate) fn catalog_body<S: 'static>(
         let install = install.clone();
         let scope_label = format!("{} — {name}", t("integrations.catalog.scope"));
         let scope = if entry.family == IntegrationFamily::Native {
-            let reason = t("integrations.section.scopeGlobalOnly");
-            layout::button(global, false, |_: &mut S| {})
-                .w(112.0)
-                .opacity(0.65)
-                .role("combobox")
-                .aria_disabled(true)
-                .label(&scope_label)
-                .a11y_value(global)
-                .description(reason)
-                .help(reason)
-                .key(format!("integration-scope-{id}"))
+            settings::build_picker(
+                settings::picker(&format!("integration-scope-{id}"), &scope_label, &[global])
+                    .width(112.0)
+                    .current(Some(global))
+                    .disabled_reason(t("integrations.section.scopeGlobalOnly")),
+                layers,
+            )
         } else {
             let (on_toggle, on_close, on_choose) = (picker.clone(), picker.clone(), picker.clone());
             let current = match view.choices.get(entry, view.project_available) {

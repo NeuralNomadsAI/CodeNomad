@@ -551,65 +551,25 @@ pub fn selector_trigger_with_keys<S: 'static>(
     press: impl Fn(&mut S, &mut Tx) + 'static,
     on_key: impl Fn(&mut S, &KeyEvent, &mut Tx) -> bool + 'static,
 ) -> El {
-    let dark = layout::dark();
-    let t = tokens(dark);
-    let kit = &*crate::kit(dark);
-    let h = bar_height();
-    let pad_x = t
-        .space(if props.compact { Space::Xs } else { Space::Sm })
-        .px();
-    let style = xs_regular();
-    let value_ink = if props.disabled {
-        t.color("text-muted")
-    } else {
-        t.color("text-primary")
-    };
-    let mut trigger = row()
-        .key(props.key)
-        .role(props.role)
-        .label(props.aria_label)
-        .help(props.help)
-        .expanded(props.open)
-        .disabled(props.disabled)
-        .focusable(!props.disabled)
-        .grow(props.weight)
-        .shrink()
-        .min_w(0.0)
-        .h(h)
-        .px(pad_x)
-        .separate(Space::Xs)
-        .center_y()
-        .motion(rune::Spring::NONE);
-    if props.show_prefix && !props.prefix.is_empty() {
-        trigger = trigger.child(
-            text(props.prefix)
-                .key(format!("{}:prefix", props.key))
-                .font(style.clone())
-                .color(t.color("text-muted"))
-                .a11y_hidden(),
-        );
-    }
-    trigger = trigger
-        .child(
-            text(props.value)
-                .key(format!("{}:value", props.key))
-                .font(style)
-                .color(value_ink)
-                .grow(1.0)
-                .shrink()
-                .truncate()
-                .a11y_hidden(),
-        )
-        .child(crate::disclosure::selector_chevron(props.open, 12.0).color(t.color("text-muted")));
-    if props.disabled {
-        trigger = trigger.opacity(disabled_opacity());
-    } else {
-        trigger = trigger
-            .hover(t.color("surface-interactive-hover"))
-            .on_press_tx(press)
-            .on_key(on_key);
-    }
-    trigger.focus_ring(1.0, -1.0, kit.c.border_focus)
+    crate::select::inline_trigger_with_keys(
+        crate::select::InlineTrigger {
+            key: props.key,
+            role: props.role,
+            aria_label: props.aria_label,
+            help: props.help,
+            prefix: props.prefix,
+            value: props.value,
+            show_prefix: props.show_prefix,
+            open: props.open,
+            disabled: props.disabled,
+            weight: props.weight,
+            compact: props.compact,
+            height: bar_height(),
+            font: xs_regular(),
+        },
+        press,
+        on_key,
+    )
 }
 
 /// Compact inline button-style selector cell in the composer footer (Enter / Space toggle).
@@ -1048,9 +1008,6 @@ pub(crate) fn worktree_bar_trigger<S: 'static>(
     choose: impl Fn(&mut S, &str, &mut Tx) + Clone + 'static,
     overlays: &mut Vec<El>,
 ) -> El {
-    let dark = layout::dark();
-    let t = tokens(dark);
-    let kit = &*crate::kit(dark);
     let h = bar_height();
     let display_value = if ctx.is_root && current.is_some() {
         ctx.workspace_label.as_str()
@@ -1065,32 +1022,19 @@ pub(crate) fn worktree_bar_trigger<S: 'static>(
     let toggle_action: Action<S> = Rc::new(move |s, _| toggle(s));
     let click = toggle_action.clone();
     let trigger = if ctx.compact_icon_only {
-        let mut cell = el()
-            .key("session-worktree-trigger")
-            .role("combobox")
-            .label(aria_label.clone())
-            .help(aria_label)
-            .expanded(open)
-            .disabled(disabled)
-            .focusable(!disabled)
-            .w(h)
-            .h(h)
-            .center()
-            .motion(rune::Spring::NONE)
-            .child(crate::disclosure::selector_chevron(open, 12.0).color(t.color("text-muted")));
-        if disabled {
-            cell = cell.opacity(disabled_opacity());
-        } else {
-            cell = cell
-                .hover(t.color("surface-interactive-hover"))
-                .on_press_tx(move |s, tx| click(s, tx))
-                .on_key(icon_action_key(toggle_action));
-        }
-        cell.focus_ring(1.0, -1.0, kit.c.border_focus)
+        crate::select::inline_icon_trigger(
+            WORKTREE_TRIGGER,
+            aria_label,
+            h,
+            open,
+            disabled,
+            move |s, tx| click(s, tx),
+            icon_action_key(toggle_action),
+        )
     } else {
         selector_trigger(
             Selector {
-                key: "session-worktree-trigger",
+                key: WORKTREE_TRIGGER,
                 role: "combobox",
                 aria_label: aria_label.clone(),
                 help: &aria_label,
@@ -1106,26 +1050,31 @@ pub(crate) fn worktree_bar_trigger<S: 'static>(
         )
     };
     if open && !disabled {
-        let active = current.and_then(|cur| labels.iter().position(|entry| entry == cur));
-        let items = labels.iter().map(|raw| {
-            let shown = if ctx.is_root && current == Some(raw.as_str()) {
-                ctx.workspace_label.clone()
-            } else {
-                raw.clone()
-            };
-            rune_kit::PopupItem::new(raw.clone(), shown)
-        });
-        rune_kit::PopupList::new("session-worktree-menu", "session-worktree-trigger")
+        let items: Vec<crate::select::SelectOption> = labels
+            .iter()
+            .map(|raw| {
+                let shown = if ctx.is_root && current == Some(raw.as_str()) {
+                    ctx.workspace_label.clone()
+                } else {
+                    raw.clone()
+                };
+                crate::select::SelectOption::new(raw.clone(), shown)
+            })
+            .collect();
+        crate::select::Select::options("session-worktree", items)
+            .trigger_key(WORKTREE_TRIGGER)
+            .popover_key(WORKTREE_MENU)
             .label(if ctx.prefix.is_empty() {
                 display_value
             } else {
                 &ctx.prefix
             })
-            .active(active)
-            .items(items)
+            .current(current)
+            .placement(rune_kit::Placement::TopStart)
+            .open(true)
             .on_close(close)
-            .on_choose(move |s, id, tx| choose(s, &id, tx))
-            .build(kit, overlays);
+            .on_choose(choose)
+            .build_overlay(overlays);
     }
     trigger
 }

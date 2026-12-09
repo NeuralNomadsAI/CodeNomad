@@ -5,7 +5,7 @@ use crate::{
     tokens,
 };
 use rune::{El, ScrollSpec, col, el, row, text};
-use rune_kit::{SegmentedControl, Select, SelectAppearance};
+use rune_kit::SegmentedControl;
 
 pub fn preset_columns(viewport_width: f32) -> usize {
     // BA79: match Solid `@container chat-settings (min-width: 42rem)` (672 px) where all 5 preset
@@ -286,7 +286,10 @@ pub fn committing_segments<S: 'static>(
 }
 
 fn sized_picker(key: &str, label: &str, options: &[&str], width: f32) -> SettingsSelect {
-    SettingsSelect::new(key, options).label(label).width(width)
+    SettingsSelect::new(key, options)
+        .label(label)
+        .width(width)
+        .height(30.0)
 }
 
 pub fn picker(key: &str, label: &str, options: &[&str]) -> SettingsSelect {
@@ -297,14 +300,29 @@ pub fn wide_picker(key: &str, label: &str, options: &[&str]) -> SettingsSelect {
     sized_picker(key, label, options, WIDE_PICKER_WIDTH)
 }
 
+pub fn wide_options_picker(
+    key: &str,
+    label: &str,
+    options: impl IntoIterator<Item = crate::select::SelectOption>,
+) -> SettingsSelect {
+    SettingsSelect::options(key, options)
+        .label(label)
+        .width(WIDE_PICKER_WIDTH)
+        .height(30.0)
+}
+
 pub fn full_picker(key: &str, label: &str, options: &[&str]) -> SettingsSelect {
-    SettingsSelect::new(key, options).label(label).fill()
+    SettingsSelect::new(key, options)
+        .label(label)
+        .height(30.0)
+        .fill()
 }
 
 pub fn language_picker(key: &str, label: &str, options: &[&str]) -> SettingsSelect {
     SettingsSelect::new(key, options)
         .label(label)
         .width(LANGUAGE_PICKER_WIDTH)
+        .height(30.0)
 }
 
 pub fn palette_picker(key: &str, label: &str, options: &[&str]) -> SettingsSelect {
@@ -327,6 +345,7 @@ pub fn table_picker(key: &str, label: &str, options: &[&str], compact: bool) -> 
     SettingsSelect::new(key, options)
         .label(label)
         .width(table_width(compact))
+        .height(30.0)
 }
 
 pub fn build_picker(control: impl SettingsPicker, layers: &mut Vec<El>) -> El {
@@ -377,9 +396,9 @@ pub fn transcript_popup<S: 'static>(
     )
 }
 
-pub fn transcript_preset_picker(key: &str, label: &str, options: &[&str]) -> Select {
-    Select::new(key, options)
+pub fn transcript_preset_picker(key: &str, label: &str, options: &[&str]) -> SettingsSelect {
+    SettingsSelect::new(key, options)
         .label(label)
         .width(272.0)
-        .appearance(SelectAppearance::Field)
+        .height(28.0)
 }
