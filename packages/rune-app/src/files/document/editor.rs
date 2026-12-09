@@ -349,6 +349,10 @@ impl Editor {
         let written = *lock(&self.writes);
         std::mem::replace(&mut self.written, written) != written
     }
+    #[cfg(test)]
+    pub(crate) fn mark_written_for_test(&mut self) {
+        *lock(&self.writes) += 1;
+    }
     pub fn error(&self) -> Option<Error> {
         self.draft
             .as_ref()

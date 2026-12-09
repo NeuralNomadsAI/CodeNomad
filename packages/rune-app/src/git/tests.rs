@@ -2284,3 +2284,149 @@ fn changes_panel_keyboard_shift_enter_and_escape_manage_bulk_selection() {
         "Changes row must expose More actions menu trigger"
     );
 }
+
+#[test]
+fn file_write_invalidates_changes_and_local_preview_immediately() {
+    let mut ui = ui();
+    ui.mode = Mode::Changes;
+    ui.shown = true;
+    ui.online = true;
+    let row = change("src/lib.rs", true, false, 1);
+    statuses(&mut ui, vec![row.clone()]);
+    ui.changes.draft = TextEdit::new("commit msg");
+    assert!(ui.can_commit());
+    let selected = ui
+        .changes
+        .find(ui.changes.current.as_ref().unwrap())
+        .unwrap();
+    ui.replace_preview(Preview::local(selected));
+    ui.requests.slot_mut(Lane::Changes).dirty = true;
+    ui.requests.slot_mut(Lane::History).dirty = false;
+    ui.requests.slot_mut(Lane::Preview).dirty = false;
+    // Start a pre-save in-flight Changes read before the save completes.
+    ui.demand();
+    assert!(ui.requests.slot(Lane::Changes).busy());
+
+    // Even inside the 5s passive cooldown, an explicit in-app save clears the delayed timer,
+    // carries over Lane::History invalidation, records last_passive to suppress the SSE echo,
+    // cancels/fences the stale in-flight Changes read, and refreshes an open local diff.
+    ui.clock = 10.0;
+    ui.last_passive = Some(9.5);
+    ui.filesystem_hint();
+    assert!(ui.passive_due.is_some());
+    let prev_revision = ui.index_revision;
+
+    ui.observe_file_write();
+    assert!(ui.passive_due.is_none());
+    assert!(ui.passive_started.is_none());
+    assert_eq!(ui.last_passive, Some(10.0));
+    assert_ne!(ui.index_revision, prev_revision);
+    assert!(ui.requests.slot(Lane::History).dirty);
+    assert!(ui.requests.slot(Lane::Changes).busy() || ui.requests.slot(Lane::Changes).dirty);
+    assert!(ui.requests.slot(Lane::Preview).busy() || ui.requests.slot(Lane::Preview).dirty);
+
+    // A stale Changes reply captured at prev_revision must not restore commit authority.
+    ui.accept(
+        Lane::Changes,
+        Value::Changes(vec![row.clone()], None, prev_revision),
+    );
+    assert!(!ui.can_commit());
+
+    // An immediate SSE echo right after the save respects the 5s cooldown instead of running at +0.1s.
+    ui.clock = 10.1;
+    ui.filesystem_hint();
+    assert_eq!(ui.passive_due, Some(15.0));
+
+    // When no passive cooldown was pending, observe_file_write must not dirty Lane::History.
+    ui.passive_due = None;
+    ui.passive_started = None;
+    ui.requests.slot_mut(Lane::History).dirty = false;
+    ui.observe_file_write();
+    assert!(!ui.requests.slot(Lane::History).dirty);
+
+    // Commit history previews are immutable and must not be dirtied or re-fetched by working-tree saves
+    // even while online with populated content.
+    ui.replace_preview(Preview {
+        source: Source::Commit {
+            id: "a".repeat(40),
+            subject: "init".into(),
+        },
+        path: "src/lib.rs".into(),
+        original_path: None,
+    });
+    ui.accept(
+        Lane::Preview,
+        Value::Preview(codenomad_client::git::Diff::Binary),
+    );
+    ui.requests.slot_mut(Lane::Preview).cancel();
+    ui.requests.slot_mut(Lane::Preview).dirty = false;
+    assert!(ui.reader.content.is_some());
+    assert!(!ui.requests.slot(Lane::Preview).busy());
+    ui.observe_file_write();
+    assert!(!ui.requests.slot(Lane::Preview).dirty);
+    assert!(!ui.requests.slot(Lane::Preview).busy());
+}
+
+#[test]
+fn observe_file_write_respects_workspace_and_connection_fences_and_poll_notices_wiring() {
+    let mut s = crate::init();
+    let mut owner = ui();
+    owner.mode = Mode::Workspace;
+    owner.shown = true;
+    owner.online = true;
+    owner.requests.slot_mut(Lane::Changes).dirty = false;
+    let matching_backend = owner.backend.clone();
+    let initial_rev = owner.index_revision;
+    s.git.owner = Some(owner);
+
+    // Mismatched workspace ID must not invalidate git::Ui.
+    let mut other_ws = matching_backend.clone();
+    other_ws.workspace = "other-workspace".into();
+    crate::git::observe_file_write(&mut s, &other_ws);
+    assert_eq!(s.git.owner.as_ref().unwrap().index_revision, initial_rev);
+    assert!(
+        !s.git
+            .owner
+            .as_ref()
+            .unwrap()
+            .requests
+            .slot(Lane::Changes)
+            .dirty
+    );
+
+    // Mismatched HTTP connection must not invalidate git::Ui.
+    let mut other_conn = matching_backend.clone();
+    other_conn.client = codenomad_client::http::Http::new().unwrap();
+    crate::git::observe_file_write(&mut s, &other_conn);
+    assert_eq!(s.git.owner.as_ref().unwrap().index_revision, initial_rev);
+    assert!(
+        !s.git
+            .owner
+            .as_ref()
+            .unwrap()
+            .requests
+            .slot(Lane::Changes)
+            .dirty
+    );
+
+    // End-to-end wiring through files::poll_notices with matching backend invalidates git::Ui.
+    let mut files_ui = crate::files::Ui::new(
+        matching_backend,
+        "D:/repo".into(),
+        Reads::default(),
+        std::sync::Arc::new(|| {}),
+    );
+    files_ui.fixture_mark_written();
+    s.files = Some(files_ui);
+    assert!(crate::files::poll_notices(&mut s));
+    assert_ne!(s.git.owner.as_ref().unwrap().index_revision, initial_rev);
+    assert!(
+        s.git
+            .owner
+            .as_ref()
+            .unwrap()
+            .requests
+            .slot(Lane::Changes)
+            .dirty
+    );
+}

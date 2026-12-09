@@ -476,6 +476,11 @@ pub async fn put(
     };
     app.workspace(&id)?;
     let tag = version(body.contents.as_bytes());
+    let emit_app = app.clone();
+    let emit_id = w.id;
+    let emit_dir = w.path.clone();
+    let emit_parent =
+        p.rsplit_once('/').map_or(".", |(parent, _)| if parent.is_empty() { "." } else { parent }).to_owned();
     tokio::task::spawn_blocking(move || {
         let (_write, _aliases, _admitted) = (write, aliases, admitted);
         let current = || {
@@ -495,6 +500,16 @@ pub async fn put(
     })
     .await
     .map_err(|_| unavailable())??;
+    {
+        let live = emit_app.inner.lock().unwrap();
+        if live.workspaces.iter().any(|w| w.id == emit_id) {
+            emit_app.emit(json!({
+                "type": "workspace.filesChanged",
+                "workspaceId": emit_id,
+                "changes": [{"directory": emit_dir, "path": emit_parent}],
+            }));
+        }
+    }
     Ok((Status::NO_CONTENT, [(axum::http::header::ETAG, tag)]).into_response())
 }
 
@@ -1062,6 +1077,206 @@ mod tests {
         .unwrap_err();
         assert_eq!(git_preview.0, Status::BAD_REQUEST);
 
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn put_emits_files_changed_for_unwatched_subdirectory() {
+        use axum::{Router, extract::Request, http::Method, routing::any};
+        use std::sync::Arc;
+
+        let _serial = crate::git::test_git_serial().await;
+        let dir = crate::shared::test_dir("files-put-emit");
+        let root_dir = dunce::canonicalize(&dir).unwrap();
+        let ws_dir = root_dir.join("repo");
+        let linked_dir = root_dir.join("wt-feature");
+        std::fs::create_dir_all(ws_dir.join("unwatched").join("nested")).unwrap();
+        std::fs::write(ws_dir.join("root.txt"), "r1\n").unwrap();
+        std::fs::write(ws_dir.join("unwatched").join("nested").join("note.txt"), "v1\n").unwrap();
+
+        let git = |cwd: &Path, args: &[&str]| {
+            let cwd = cwd.to_path_buf();
+            let args: Vec<String> = args.iter().map(|s| (*s).to_owned()).collect();
+            async move {
+                let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+                let out = crate::git::command(&cwd, &refs).output().await.unwrap();
+                assert!(out.status.success(), "{args:?}: {}", String::from_utf8_lossy(&out.stderr));
+            }
+        };
+        git(&ws_dir, &["init", "-b", "main"]).await;
+        git(&ws_dir, &["config", "user.email", "test@example.com"]).await;
+        git(&ws_dir, &["config", "user.name", "Test"]).await;
+        git(&ws_dir, &["add", "."]).await;
+        git(&ws_dir, &["commit", "-m", "init"]).await;
+        git(&ws_dir, &["worktree", "add", "-b", "feature", linked_dir.to_str().unwrap()]).await;
+        let linked_dir = dunce::canonicalize(&linked_dir).unwrap();
+        std::fs::create_dir_all(linked_dir.join("sub")).unwrap();
+        std::fs::write(linked_dir.join("sub").join("wt.txt"), "w1\n").unwrap();
+
+        #[derive(Clone)]
+        struct NativeFixture {
+            repo: PathBuf,
+            linked: PathBuf,
+        }
+        async fn fake_native(State(f): State<NativeFixture>, req: Request) -> Response {
+            match (req.method().clone(), req.uri().path()) {
+                (Method::GET, "/api/location") => Json(json!({
+                    "directory": f.repo,
+                    "project": { "id": "prj_put_wt", "directory": f.repo, "canonical": f.repo }
+                }))
+                .into_response(),
+                (Method::GET, "/api/worktree") => {
+                    Json(json!([{ "directory": f.repo }, { "directory": f.linked }])).into_response()
+                }
+                (Method::POST, "/api/worktree/refresh") => Status::NO_CONTENT.into_response(),
+                _ => Status::NOT_FOUND.into_response(),
+            }
+        }
+        let native_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let native_addr = native_listener.local_addr().unwrap();
+        let native_fixture = NativeFixture { repo: ws_dir.clone(), linked: linked_dir.clone() };
+        let native_server = tokio::spawn(async move {
+            let router = Router::new().fallback(any(fake_native)).with_state(native_fixture);
+            let _ = axum::serve(native_listener, router).await;
+        });
+
+        let (tx, _rx) = tokio::sync::mpsc::channel(1);
+        let auth = crate::auth::Auth::new(crate::auth::Settings {
+            username: "codenomad".into(),
+            password: None,
+            file: None,
+            cookie: "fixture".into(),
+            token: false,
+            managed_local: false,
+            skip: true,
+            idle: std::time::Duration::from_secs(60),
+            absolute: std::time::Duration::from_secs(60),
+        })
+        .unwrap();
+        let settings = crate::settings::Settings::new(crate::settings::document::Location::resolve(
+            dir.join("config.yaml").to_str().unwrap(),
+        ));
+        let app = Arc::new(crate::App::new(
+            auth,
+            0,
+            root_dir.clone(),
+            root_dir.clone(),
+            false,
+            settings,
+            Value::Null,
+            crate::opencode::Native::test_connection(native_addr),
+            PathBuf::new(),
+            None,
+            watch::Watches::new(tx),
+        ));
+        let ws_id = uuid::Uuid::new_v4();
+        app.inner.lock().unwrap().workspaces.push(Workspace {
+            id: ws_id,
+            request_id: None,
+            path: ws_dir.clone(),
+            name: None,
+            status: "running",
+            proxy_path: format!("/workspaces/{ws_id}/instance"),
+            binary_id: PathBuf::new(),
+            binary_label: String::new(),
+            created_at: String::new(),
+            updated_at: String::new(),
+            location: json!({ "directory": ws_dir }),
+            temporary: None,
+        });
+
+        let linked_slug = crate::worktrees::linked::http_read(
+            &app,
+            &app.workspace(&ws_id.to_string()).unwrap(),
+            crate::worktrees::linked::ReadMode::Fresh,
+        )
+        .await
+        .unwrap()
+        .snapshot
+        .catalogue()
+        .unwrap()
+        .by_directory(linked_dir.to_str().unwrap())
+        .unwrap()
+        .slug
+        .clone();
+
+        let sub = app.events.subscribe();
+        let drain_changes = |app: &Shared, sub: &crate::events::Sub| -> Vec<Value> {
+            let mut out = Vec::new();
+            while let crate::events::Next::Frame(frame) = app.events.pop(sub) {
+                if let Ok(event) = serde_json::from_str::<Value>(&frame)
+                    && event["type"] == "workspace.filesChanged"
+                    && event["workspaceId"] == ws_id.to_string()
+                {
+                    out.push(event["changes"].clone());
+                }
+            }
+            out
+        };
+
+        // 1. Root-level save emits path "." for the workspace root.
+        let resp = put(
+            State(app.clone()),
+            Route(ws_id.to_string()),
+            Query(Input { path: Some("root.txt".into()), directory: None, worktree: None }),
+            HeaderMap::new(),
+            Json(Save { contents: "r2\n".into(), expected_version: None }),
+        )
+        .await
+        .unwrap();
+        assert_eq!(resp.status(), Status::NO_CONTENT);
+        assert_eq!(drain_changes(&app, &sub), vec![json!([{"directory": ws_dir, "path": "."}])]);
+
+        // 2. Unwatched nested subdirectory save emits its parent relative path.
+        let resp = put(
+            State(app.clone()),
+            Route(ws_id.to_string()),
+            Query(Input { path: Some("unwatched/nested/note.txt".into()), directory: None, worktree: None }),
+            HeaderMap::new(),
+            Json(Save { contents: "v2\n".into(), expected_version: None }),
+        )
+        .await
+        .unwrap();
+        assert_eq!(resp.status(), Status::NO_CONTENT);
+        assert_eq!(drain_changes(&app, &sub), vec![json!([{"directory": ws_dir, "path": "unwatched/nested"}])]);
+
+        // 3. Linked-worktree save emits workspace.filesChanged targeting the linked checkout dir.
+        let resp = put(
+            State(app.clone()),
+            Route(ws_id.to_string()),
+            Query(Input { path: Some("sub/wt.txt".into()), directory: None, worktree: Some(linked_slug) }),
+            HeaderMap::new(),
+            Json(Save { contents: "w2\n".into(), expected_version: None }),
+        )
+        .await
+        .unwrap();
+        assert_eq!(resp.status(), Status::NO_CONTENT);
+        assert_eq!(drain_changes(&app, &sub), vec![json!([{"directory": linked_dir, "path": "sub"}])]);
+
+        // 4. Failed puts (version conflict or invalid path) must not emit workspace.filesChanged.
+        let conflict = put(
+            State(app.clone()),
+            Route(ws_id.to_string()),
+            Query(Input { path: Some("root.txt".into()), directory: None, worktree: None }),
+            HeaderMap::new(),
+            Json(Save { contents: "r3\n".into(), expected_version: Some("stale-version".into()) }),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(conflict.0, Status::CONFLICT);
+        let invalid_req = put(
+            State(app.clone()),
+            Route(ws_id.to_string()),
+            Query(Input { path: Some("../outside.txt".into()), directory: None, worktree: None }),
+            HeaderMap::new(),
+            Json(Save { contents: "bad\n".into(), expected_version: None }),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(invalid_req.0, Status::BAD_REQUEST);
+        assert!(drain_changes(&app, &sub).is_empty(), "failed puts must never emit workspace.filesChanged");
+
+        native_server.abort();
         let _ = std::fs::remove_dir_all(dir);
     }
 }

@@ -45,8 +45,12 @@ pub(crate) fn modal_open(s: &crate::State) -> bool {
 }
 
 pub(crate) fn poll_notices(s: &mut crate::State) -> bool {
-    let saved = s.files.as_mut().is_some_and(Ui::observe_document_write);
-    if saved {
+    let saved = s
+        .files
+        .as_mut()
+        .and_then(|ui| ui.observe_document_write().then(|| ui.backend.clone()));
+    if let Some(backend) = &saved {
+        crate::git::observe_file_write(s, backend);
         crate::shell::notifications::emit(
             s,
             crate::shell::notifications::Category::Files,
@@ -54,7 +58,7 @@ pub(crate) fn poll_notices(s: &mut crate::State) -> bool {
             crate::strings::t("instanceShell.rightPanel.toast.saveSuccess"),
         );
     }
-    saved | view::poll_notices(s)
+    saved.is_some() | view::poll_notices(s)
 }
 
 pub(crate) fn open_session_path(

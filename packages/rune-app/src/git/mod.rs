@@ -17,10 +17,10 @@ pub(crate) use binding::{
     Binding, PlacementHold, SessionDirectory, can_open_worktree_menu, can_place, close_preview,
     connected, connected_placed, conversation_checkout, defer_panel_reads, detach_session,
     diff_preferences, dismiss_panel_overlays, event, file_link_scope, files_checkout, has_preview,
-    hold_placement, is_composing, mode, online, overlay_open, panel_overlay_open, placeable,
-    placement, placement_hold, placement_unconfirmed, poll, project_opened, release_placement,
-    restore_reading_if_closed, session_directory, set_diff_preferences, set_mode, show,
-    worktrees_inventory,
+    hold_placement, is_composing, mode, observe_file_write, online, overlay_open,
+    panel_overlay_open, placeable, placement, placement_hold, placement_unconfirmed, poll,
+    project_opened, release_placement, restore_reading_if_closed, session_directory,
+    set_diff_preferences, set_mode, show, worktrees_inventory,
 };
 #[cfg(test)]
 pub(crate) use binding::{
