@@ -173,6 +173,12 @@ export async function defaultRunShell(command: string, cwd: string): Promise<{ e
 
 const createGoalRpc = (ctx: Plugin.Context) => ctx.rpc(Goal.Definition)
 
+export interface ArmGoalResult {
+  readonly mission: MissionDocV3
+  readonly armed: boolean
+  readonly changed: boolean
+}
+
 export class MissionNativeBridge {
   private readonly goalRpc: ReturnType<typeof createGoalRpc>
 
@@ -180,16 +186,21 @@ export class MissionNativeBridge {
     private readonly ctx: Plugin.Context,
     private readonly store: MissionStoreV3,
     private readonly now: () => number,
+    private readonly signal?: AbortSignal,
   ) {
     this.goalRpc = createGoalRpc(ctx)
   }
 
   run<A>(effect: Effect.Effect<A, unknown>): Promise<A> {
-    return Effect.runPromise(effect)
+    return Effect.runPromise(effect, this.signal ? { signal: this.signal } : undefined)
   }
 
   runSafe<A>(effect: Effect.Effect<A, unknown>, fallback: A): Promise<A> {
-    return Effect.runPromise(effect.pipe(Effect.catch(() => Effect.succeed(fallback))))
+    if (this.signal?.aborted) return Promise.resolve(fallback)
+    return Effect.runPromise(
+      effect.pipe(Effect.catch(() => Effect.succeed(fallback))),
+      this.signal ? { signal: this.signal } : undefined,
+    ).catch(() => fallback)
   }
 
   readGoal(sessionID: string): Promise<Goal.State | null | "unavailable"> {
@@ -206,23 +217,34 @@ export class MissionNativeBridge {
     )
   }
 
-  async armGoal(mission: MissionDocV3): Promise<MissionDocV3> {
-    if (!mission.sessionID) return mission
-    const live = await this.readGoal(mission.sessionID)
-    if (live === "unavailable") return mission
+  async armGoal(
+    mission: MissionDocV3,
+    prefetchedLive?: Goal.State | null | "unavailable",
+  ): Promise<ArmGoalResult> {
+    if (!mission.sessionID || this.signal?.aborted) return { mission, armed: false, changed: false }
+    const live = prefetchedLive !== undefined ? prefetchedLive : await this.readGoal(mission.sessionID)
+    if (live === "unavailable" || this.signal?.aborted) return { mission, armed: false, changed: false }
     const ts = this.now()
     if (live && live.status === "active") {
-      return this.store.update(mission.id, undefined, cur => ({
+      if (
+        mission.goal?.goalID === live.id
+        && mission.goal?.status === "active"
+        && mission.goal?.armingAt === undefined
+      ) {
+        return { mission, armed: false, changed: false }
+      }
+      const updated = await this.store.update(mission.id, undefined, cur => ({
         ...cur,
         goal: {
           goalID: live.id, status: "active", restartResumes: cur.goal?.restartResumes ?? 0,
           ...(cur.goal?.lastResumedBoot ? { lastResumedBoot: cur.goal.lastResumedBoot } : {}), updatedAt: ts,
         },
       }))
+      return { mission: updated, armed: false, changed: true }
     }
     const sent = await this.sendGoalCommand(mission.sessionID, live?.status === "paused" ? "resume" : buildGoalObjective(mission))
-    if (!sent) return mission
-    return this.store.update(mission.id, undefined, cur => ({
+    if (!sent || this.signal?.aborted) return { mission, armed: false, changed: false }
+    const updated = await this.store.update(mission.id, undefined, cur => ({
       ...cur,
       goal: {
         ...(live?.id ? { goalID: live.id } : {}), status: "active", armingAt: ts,
@@ -230,6 +252,7 @@ export class MissionNativeBridge {
         ...(cur.goal?.lastResumedBoot ? { lastResumedBoot: cur.goal.lastResumedBoot } : {}), updatedAt: ts,
       },
     }))
+    return { mission: updated, armed: true, changed: true }
   }
 
   async pauseGoal(mission: MissionDocV3): Promise<void> {
@@ -281,6 +304,7 @@ export class MissionNativeBridge {
     const automationUpdates = new Map<string, string | undefined>()
 
     for (const schedule of mission.schedules) {
+      if (this.signal?.aborted) return mission
       const want = allowActive && schedule.enabled && Boolean(mission.sessionID)
       const prev = prevById.get(schedule.id)
       const specChanged = Boolean(
@@ -304,7 +328,7 @@ export class MissionNativeBridge {
       }
     }
 
-    if (!changed) return mission
+    if (!changed || this.signal?.aborted) return mission
     return this.store.update(mission.id, undefined, cur => ({
       ...cur,
       schedules: cur.schedules.map(s => {

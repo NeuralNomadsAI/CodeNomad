@@ -1,6 +1,6 @@
 import { Plugin } from "@opencode/plugin/effect"
 import { Goal } from "@opencode/schema/goal"
-import { Effect, Fiber, Stream } from "effect"
+import { Effect, Stream } from "effect"
 import { migrateLegacyMissionsV2ToV3 } from "./migrate"
 import { emitMissionChanged, registerMissionsV3Rpc } from "./rpc"
 import { MissionRuntimeV3, type MissionChangedEvent, type MissionRuntimeOptions } from "./runtime"
@@ -16,9 +16,10 @@ function createStorageAdapter(ctx: Plugin.Context): MissionStorageAdapter {
   }
 }
 
-export interface MissionsV3PluginOptions extends Omit<MissionRuntimeOptions, "onChanged"> {
+export interface MissionsV3PluginOptions extends Omit<MissionRuntimeOptions, "onChanged" | "signal"> {
   readonly onChanged?: (event: MissionChangedEvent) => void
   readonly skipStartupReconcile?: boolean
+  readonly reconcileRetryDelayMs?: number
 }
 
 export function missionsV3Plugin(options: MissionsV3PluginOptions = {}) {
@@ -26,8 +27,9 @@ export function missionsV3Plugin(options: MissionsV3PluginOptions = {}) {
     id: "codenomad.missions",
     effect: ctx =>
       Effect.gen(function* () {
-        let active = true
-        yield* Effect.addFinalizer(() => Effect.sync(() => { active = false }))
+        const controller = new AbortController()
+        const abort = Effect.sync(() => { controller.abort() })
+        yield* Effect.addFinalizer(() => abort)
 
         const storage = createStorageAdapter(ctx)
         const store = new MissionStoreV3(
@@ -50,7 +52,9 @@ export function missionsV3Plugin(options: MissionsV3PluginOptions = {}) {
         let emitRpc: ((event: MissionChangedEvent) => void) | undefined
         const runtime = new MissionRuntimeV3(ctx, store, {
           ...options,
+          signal: controller.signal,
           onChanged: event => {
+            if (controller.signal.aborted) return
             emitRpc?.(event)
             options.onChanged?.(event)
           },
@@ -64,7 +68,7 @@ export function missionsV3Plugin(options: MissionsV3PluginOptions = {}) {
         // Inject compact `<mission-context>` (< 2 KB) for Mission & Task sessions only.
         yield* ctx.session.hook("context", event =>
           Effect.promise(async () => {
-            if (!active) return
+            if (controller.signal.aborted) return
             const snippet = await runtime.buildContextInjection(event.sessionID).catch(() => undefined)
             if (!snippet) return
             event.system.push({ type: "text", text: snippet })
@@ -74,41 +78,59 @@ export function missionsV3Plugin(options: MissionsV3PluginOptions = {}) {
         // Auto-finalize idle scheduled Missions and detect silently idle worker tasks.
         yield* ctx.session.hook("experimental.idle", event =>
           Effect.promise(async () => {
-            if (!active) return
+            if (controller.signal.aborted) return
             await runtime.handleSessionIdle(event.sessionID, event.background.length).catch(() => undefined)
           }),
         )
 
         // React to `rpc.opencode.goal.changed` events (no 1-minute watchdog polling).
+        // Dispatch through a per-session FIFO chain so one Mission never head-of-line blocks others.
         const goalRpc = ctx.rpc(Goal.Definition)
-        const goalFiber = yield* Effect.forkScoped(
+        const goalQueues = new Map<string, Promise<void>>()
+        const enqueueGoalChanged = (sessionID: string, goal: Goal.State | null) => {
+          const previous = goalQueues.get(sessionID) ?? Promise.resolve()
+          const next = previous
+            .catch(() => undefined)
+            .then(() => {
+              if (controller.signal.aborted) return
+              return runtime.handleGoalChanged(sessionID, goal)
+            })
+            .catch(() => undefined)
+            .finally(() => {
+              if (goalQueues.get(sessionID) === next) goalQueues.delete(sessionID)
+            })
+          goalQueues.set(sessionID, next)
+        }
+        yield* Effect.forkScoped(
           goalRpc.events.subscribe("changed").pipe(
             Stream.runForEach(event =>
-              Effect.promise(async () => {
-                if (!active) return
+              Effect.sync(() => {
+                if (controller.signal.aborted) return
                 const data = event?.data
                 if (!data || typeof data.sessionID !== "string") return
-                await runtime.handleGoalChanged(data.sessionID, data.goal).catch(() => undefined)
+                enqueueGoalChanged(data.sessionID, data.goal)
               }),
             ),
             Effect.catch(() => Effect.void),
           ),
         )
-        yield* Effect.addFinalizer(() => Fiber.interrupt(goalFiber).pipe(Effect.ignore))
 
-        // One-shot startup reconciliation for goals and enabled schedules of the Missions stored at
-        // startup. It runs in the plugin scope without being awaited: the `/goal` commands it sends
-        // wait for every plugin of this Location to finish activating, this one included, so
-        // awaiting it here deadlocks the Location whenever a stored Mission needs its goal armed,
-        // resumed or cleared. It stops once this plugin instance is disposed.
+        // One-shot startup reconciliation runs in a scoped fiber without being awaited during
+        // plugin setup: `/goal` commands wait on `Plugin.awaitActivation`, so awaiting them in
+        // setup deadlocks the Location. Disposing the scope aborts `controller.signal` first (LIFO)
+        // so any in-flight command waiting on activation is immediately interrupted.
         if (!options.skipStartupReconcile) {
-          const startupMissionIDs = yield* Effect.promise(() =>
-            store.list().then(docs => docs.map(doc => doc.id), () => []),
-          )
           yield* Effect.forkScoped(
-            Effect.promise(() => runtime.reconcileStartup(startupMissionIDs, () => active).catch(() => undefined)),
+            Effect.promise(() =>
+              runtime.reconcileStartup({
+                ...(options.reconcileRetryDelayMs !== undefined ? { retryDelayMs: options.reconcileRetryDelayMs } : {}),
+              }).catch(() => undefined),
+            ),
           )
         }
+
+        // Register abort again last so LIFO finalization cancels in-flight Effects before fiber teardown.
+        yield* Effect.addFinalizer(() => abort)
       }),
   })
 }
