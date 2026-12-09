@@ -406,7 +406,7 @@ impl State {
             .build()
             .key("opencode-login-start-switch");
         let info = info_trigger::tip(
-            t("settings.loginStart.info"),
+            title,
             t("settings.loginStart.info"),
             self.info_open,
             move |s: &mut S| {

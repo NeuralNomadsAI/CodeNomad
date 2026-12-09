@@ -129,8 +129,8 @@ pub fn structured_tip<S: 'static>(
 }
 
 /// Info (`i`) trigger that opens the relevant help section on click, Enter or Space.
-pub fn link<S: 'static>(help: &str, open: impl Fn(&mut S, &mut Tx) + 'static) -> El {
-    build_button(help, help, None, None, Rc::new(open))
+pub fn link<S: 'static>(label: &str, help: &str, open: impl Fn(&mut S, &mut Tx) + 'static) -> El {
+    build_button(label, help, None, None, Rc::new(open))
 }
 
 #[cfg(test)]
@@ -209,8 +209,12 @@ mod tests {
                                 .key("info-structured"),
                             )
                             .child(
-                                link("Open docs", |s: &mut State, _| s.link_hits += 1)
-                                    .key("info-link"),
+                                link(
+                                    "Open docs",
+                                    "Opens documentation for this setting.",
+                                    |s: &mut State, _| s.link_hits += 1,
+                                )
+                                .key("info-link"),
                             )
                             .child(layout::button("Other", false, |_: &mut State| {}).key("other"))
                     })
@@ -261,7 +265,9 @@ mod tests {
         assert!(tip_states.contains(&"collapsed"));
         let structured_states = a11y_states(find_a11y(&tree, "info-structured").unwrap());
         assert!(structured_states.contains(&"collapsed"));
-        let link_states = a11y_states(find_a11y(&tree, "info-link").unwrap());
+        let link_node = find_a11y(&tree, "info-link").unwrap();
+        assert_eq!(link_node["name"], "Open docs");
+        let link_states = a11y_states(link_node);
         assert!(
             !link_states
                 .iter()

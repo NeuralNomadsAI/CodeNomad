@@ -37,7 +37,7 @@ impl General {
             let pending = prefs.general_toggle_pending(toggle);
             let info = toggle.help().map(|(info_key, page)| {
                 let url = format!("https://codenomad.neuralnomadsai.org/{}/{page}", locale());
-                info_trigger::link(t(info_key), move |s: &mut S, tx| {
+                info_trigger::link(title, t(info_key), move |s: &mut S, tx| {
                     access(s)
                         .help_open
                         .open(&url, tx, move |s| Some(&mut access(s).help_open));
@@ -67,7 +67,7 @@ impl General {
             "https://codenomad.neuralnomadsai.org/{}/permissions.html#conversation-mode",
             locale()
         );
-        let info = info_trigger::link(hint, move |s: &mut S, tx| {
+        let info = info_trigger::link(title, hint, move |s: &mut S, tx| {
             access(s)
                 .help_open
                 .open(&help, tx, move |s| Some(&mut access(s).help_open));

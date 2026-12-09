@@ -647,6 +647,7 @@ impl Info {
                 ];
                 let feed_disabled = busy || self.failed;
                 let feed_info = info_trigger::link(
+                    t("settings.info.updates.feed"),
                     t("settings.info.updates.feed.help"),
                     move |s: &mut S, tx| {
                         if let Some(info) = access(s) {
@@ -658,7 +659,8 @@ impl Info {
                                 .open(&url, tx, move |s| access(s).map(|i| &mut i.release_open));
                         }
                     },
-                );
+                )
+                .key("info-update-feed-info");
                 let feed_picker = chrome::build_stacked_picker(
                     chrome::stepping_picker(
                         "info-update-feed",

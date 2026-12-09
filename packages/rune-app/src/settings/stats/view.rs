@@ -84,11 +84,12 @@ pub(in crate::settings) fn view<S: 'static>(
     }
     if let Some(snapshot) = &stats.snapshot {
         let hint = t("settings.usage.costHint");
-        let help = info_trigger::tip(hint, hint, stats.help, move |s| {
+        let help = info_trigger::tip(t("settings.usage.cost"), hint, stats.help, move |s| {
             if let Some(stats) = access(s) {
                 stats.help = !stats.help;
             }
-        });
+        })
+        .key("stats-cost-info");
         body = body.children(contents(
             &snapshot.stats,
             stats.zone.as_deref().unwrap_or("UTC"),

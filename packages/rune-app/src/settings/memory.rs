@@ -486,11 +486,12 @@ pub(super) fn view<S: 'static>(
         "https://codenomad.neuralnomadsai.org/{}/settings.html#agent-memory",
         locale()
     );
-    let info = info_trigger::link(hint, move |s, tx| {
+    let info = info_trigger::link(title, hint, move |s, tx| {
         if let Some(link) = help_link(s) {
             link.open(&url, tx, help_link);
         }
-    });
+    })
+    .key("memory-info");
     let next = !setting.current.unwrap_or(false);
     let set = apply.clone();
     let verified = prefs.can_retry()

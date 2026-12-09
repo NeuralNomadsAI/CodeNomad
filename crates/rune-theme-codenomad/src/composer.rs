@@ -312,6 +312,7 @@ pub fn editor_slot_focusable<S: 'static>(
         .content_direction()
         .motion(rune::Spring::NONE)
         .on_press_tx(on_press)
+        .role("none")
         .child(editor);
     if shell_mode || focused {
         slot = slot.border(1.0, border_color).border_layout();
