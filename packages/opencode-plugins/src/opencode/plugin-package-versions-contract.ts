@@ -11,7 +11,7 @@ const HEX_REVISION = /^(?:[a-f\d]{40}|[a-f\d]{64})$/i
 const CONTROL_OR_SPACE = /[\s\x00-\x1f\x7f]/
 const SEGMENT = /^[a-zA-Z0-9_.-]+$/
 const HOSTED_GIT_HOSTS = new Set(["github.com", "gitlab.com", "bitbucket.org", "gist.github.com"])
-const NAMED_SPEC = /^(?:@[a-z0-9-~][a-z0-9-._~]*\/)?[a-z0-9-~][a-z0-9-._~]*@(.+)$/
+const PKG_PART = /^[a-zA-Z0-9!~*'()_-][a-zA-Z0-9.!~*'()_-]*$/
 const SCP_GIT_URL = /^([a-zA-Z0-9._-]+)@([a-zA-Z0-9.-]+):(.+)$/
 
 function validSegment(value: string): boolean {
@@ -19,7 +19,7 @@ function validSegment(value: string): boolean {
 }
 
 function isTarballPath(pathname: string): boolean {
-  return /\.(?:tgz|tar\.gz|tar)$/i.test(pathname) || /(?:^|\/)(?:archive|tarball)\//i.test(pathname)
+  return /\.(?:tgz|tar\.gz|tar)$/i.test(pathname)
 }
 
 function stripFragment(value: string): string {
@@ -27,15 +27,35 @@ function stripFragment(value: string): string {
   return hash === -1 ? value : value.slice(0, hash)
 }
 
+function validPackageName(name: string): boolean {
+  if (!name || name.startsWith(".") || name.startsWith("-") || name.startsWith("_")) return false
+  if (name.toLowerCase() === "node_modules" || name.toLowerCase() === "favicon.ico") return false
+  if (name.startsWith("@")) {
+    const slash = name.indexOf("/")
+    if (slash <= 1 || slash !== name.lastIndexOf("/")) return false
+    const scope = name.slice(1, slash)
+    const pkg = name.slice(slash + 1)
+    return PKG_PART.test(scope) && PKG_PART.test(pkg) && !pkg.startsWith(".")
+  }
+  return PKG_PART.test(name)
+}
+
+function stripNamedPrefix(spec: string): string {
+  const at = spec.indexOf("@", 1)
+  if (at === -1) return spec
+  const name = spec.slice(0, at)
+  const rest = spec.slice(at + 1)
+  return rest && validPackageName(name) ? rest : spec
+}
+
 function isScpGitUrl(spec: string): boolean {
   const match = SCP_GIT_URL.exec(spec)
   if (!match) return false
   const [, , host, rawPath] = match
-  if (!host || host.startsWith(".") || host.endsWith(".") || host.startsWith("-") || host.endsWith("-")) return false
+  if (!host || !host.includes(".") || host.startsWith(".") || host.endsWith(".") || host.startsWith("-") || host.endsWith("-")) return false
   const pathPart = stripFragment(rawPath!).replace(/\/+$/, "")
   if (!pathPart || pathPart.startsWith("//") || /^\d+$/.test(pathPart) || isTarballPath(pathPart)) return false
   const isDotGit = /\.git$/i.test(pathPart)
-  if (!host.includes(".") && !isDotGit) return false
   const stripped = isDotGit ? pathPart.slice(0, -4) : pathPart
   return stripped.length > 0 && !stripped.endsWith("/")
 }
@@ -45,9 +65,25 @@ function isHostedRepoPath(host: string, pathname: string): boolean {
   if (!normalized || isTarballPath(normalized)) return false
   const parts = normalized.split("/")
   if (parts.some(part => !validSegment(part))) return false
-  if (host === "gist.github.com") return parts.length === 1 || parts.length === 2
-  if (host === "gitlab.com") return parts.length >= 2 && !parts.includes("-")
-  return parts.length === 2
+  if (host === "gist.github.com") {
+    return (parts.length === 1 || parts.length === 2) && parts[parts.length - 1]!.toLowerCase() !== ".git"
+  }
+  if (host === "gitlab.com") {
+    const dash = parts.indexOf("-")
+    if (dash !== -1) {
+      return dash >= 2 && parts[dash - 1]!.toLowerCase() !== ".git" && parts[dash + 1] === "tree" && parts.length >= dash + 3
+    }
+    return parts.length >= 2 && parts[parts.length - 1]!.toLowerCase() !== ".git"
+  }
+  if (parts.length < 2 || parts[1]!.toLowerCase() === ".git") return false
+  return parts.length === 2 || (parts.length >= 4 && parts[2] === "tree")
+}
+
+const HOSTED_PROVIDER_HOST: Record<string, string> = {
+  github: "github.com",
+  gitlab: "gitlab.com",
+  bitbucket: "bitbucket.org",
+  gist: "gist.github.com",
 }
 
 /** Classifies npm/OpenCode Git plugin specifiers without external parser dependencies. */
@@ -55,13 +91,14 @@ export function isGitPluginTarget(target: string): boolean {
   if (!target || target.length > 4096 || CONTROL_OR_SPACE.test(target)) return false
   let spec = target
   if (!/^(?:git\+)?[a-z][a-z0-9+.-]*:/i.test(spec) && !isScpGitUrl(spec)) {
-    const named = NAMED_SPEC.exec(spec)
-    if (named?.[1]) spec = named[1]
+    spec = stripNamedPrefix(spec)
   }
   const lower = spec.toLowerCase()
 
-  if (lower.startsWith("git+file://")) {
-    return stripFragment(spec.slice("git+file://".length)).length > 0
+  if (lower.startsWith("git+file:")) {
+    const raw = stripFragment(spec.slice("git+file:".length))
+    const pathPart = raw.startsWith("//") ? raw.slice(2) : raw
+    return pathPart.length > 0
   }
   if (lower.startsWith("git+ssh://")) {
     const rest = spec.slice("git+ssh://".length)
@@ -72,14 +109,18 @@ export function isGitPluginTarget(target: string): boolean {
       return url.hostname.length > 0 && url.pathname.length > 1
     } catch { return false }
   }
-  if (lower.startsWith("git://") || lower.startsWith("git+http://") || lower.startsWith("git+https://")) {
-    const normalized = lower.startsWith("git+") ? spec.slice(4) : `https://${spec.slice(6)}`
+  if (lower.startsWith("git://") || lower.startsWith("git+http://") || lower.startsWith("git+https://")
+    || lower.startsWith("git+ftp://") || lower.startsWith("git+rsync://")) {
+    const normalized = `https://${spec.slice(spec.indexOf("://") + 3)}`
     try {
       const url = new URL(normalized)
       return url.hostname.length > 0 && url.pathname.length > 1
     } catch { return false }
   }
   if (lower.startsWith("ssh://")) {
+    const rest = spec.slice("ssh://".length)
+    if (!rest) return false
+    if (isScpGitUrl(rest)) return true
     try {
       const url = new URL(spec)
       const host = url.hostname.toLowerCase().replace(/^www\./, "")
@@ -92,14 +133,10 @@ export function isGitPluginTarget(target: string): boolean {
 
   const hosted = /^(github|gitlab|bitbucket|gist):(.+)$/i.exec(spec)
   if (hosted) {
-    const provider = hosted[1]!.toLowerCase()
+    const host = HOSTED_PROVIDER_HOST[hosted[1]!.toLowerCase()]!
     const pathPart = stripFragment(hosted[2]!)
-    if (!pathPart || pathPart.startsWith("/") || pathPart.endsWith("/") || isTarballPath(pathPart)) return false
-    const parts = pathPart.split("/")
-    if (parts.some(part => !validSegment(part))) return false
-    if (provider === "gist") return parts.length === 1 || parts.length === 2
-    if (provider === "gitlab") return parts.length >= 2
-    return parts.length === 2 && parts[1]!.toLowerCase() !== ".git"
+    if (!pathPart || pathPart.startsWith("/") || pathPart.endsWith("/")) return false
+    return isHostedRepoPath(host, pathPart)
   }
 
   if (isScpGitUrl(spec)) return true
