@@ -6,7 +6,7 @@ import path from "node:path"
 import { createHash } from "node:crypto"
 import { execFileSync } from "node:child_process"
 import { fileURLToPath, pathToFileURL } from "node:url"
-import { build } from "esbuild"
+import { bundleWithBun } from "../packages/opencode-plugins/scripts/native-plugin-build.mjs"
 
 const [study, output] = process.argv.slice(2)
 assert(study && output && path.isAbsolute(study) && path.isAbsolute(output), "Supply absolute private package and fresh output directories")
@@ -32,18 +32,17 @@ for (const entry of sourceReceipt.published) {
   assert.equal(createHash("sha256").update(content).digest("hex"), entry.sha256, `Published implementation changed: ${entry.file}`)
 }
 const bundle = path.join(output, "plugin.mjs")
-await build({
-  entryPoints: [path.join(repository, "packages/opencode-plugins/src/opencode/session-pruning/desktop-plugin.ts")],
-  outfile: bundle, bundle: true, platform: "node", format: "esm", target: "node22",
+await bundleWithBun({
+  entryPoint: path.join(repository, "packages/opencode-plugins/src/opencode/session-pruning/desktop-plugin.ts"),
+  outfile: bundle, target: "node", format: "esm",
   // The entry embeds the Design content files as text, like the shared native plugin build.
   loader: { ".md": "text" },
-  banner: { js: 'import { createRequire as __createRequire } from "node:module"; const require = __createRequire(import.meta.url);' },
-    // Use verified isolated native packages; no install or shared service discovery.
-  plugins: [{ name: "exact-existing-native-packages", setup(build) {
-    build.onResolve({ filter: /^(?:@opencode\/|effect(?:\/|$))/ }, async args => {
-      if (args.pluginData?.exactNative) return
-      return build.resolve(args.path, { resolveDir: study, kind: args.kind, pluginData: { exactNative: true } })
-    })
+  banner: 'import { createRequire as __createRequire } from "node:module"; const require = __createRequire(import.meta.url);',
+  // Use verified isolated native packages; no install or shared service discovery.
+  plugins: [{ name: "exact-existing-native-packages", setup(plugin) {
+    plugin.onResolve({ filter: /^(?:@opencode\/|effect(?:\/|$))/ }, args => ({
+      path: Bun.resolveSync(args.path, study),
+    }))
   } }],
 })
 const localPlugin = path.join(output, "config", "plugins")

@@ -18,7 +18,13 @@ on:
       - 'vendor/**'
       - '.github/workflows/rune-native.yml'
       - '.github/workflows/rune-alpha-release.yml'
-      - 'package*.json'
+      - 'package.json'
+      - 'packages/opencode-plugins/package.json'
+      - 'bun.lock'
+      - 'bunfig.toml'
+      - '.opencode-bun'
+      - '.github/actions/setup-opencode-bun/**'
+      - 'scripts/setup-opencode-bun.sh'
   push:
     branches: [dev, 'rune/*']
 
@@ -55,7 +61,7 @@ jobs:
       - uses: actions/setup-node@v7.1.0
         with:
           node-version-file: .node-version
-          cache: npm
+      - uses: ./.github/actions/setup-opencode-bun
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: '1.99.1'
@@ -79,10 +85,10 @@ jobs:
         if: runner.os == 'macOS'
         run: |
           if [[ "$(uname -m)" == x86_64 ]] && ! command -v nasm >/dev/null; then brew install nasm; fi
-      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: bun install --frozen-lockfile --ignore-scripts
       - name: Install Chromium for web checks
         id: setup_env
-        run: npx playwright install --with-deps chromium
+        run: bun ./node_modules/playwright/cli.js install --with-deps chromium
       - name: Restore trusted Cargo downloads
         id: cargo_cache
         if: ${{ hashFiles('.github/actions/download-cache/action.yml') != '' }}

@@ -6,11 +6,11 @@
   "license": "MIT",
   "type": "module",
   "scripts": {
-    "build": "npm run build:pruning && npm run build:automation && npm run build:missions && npm run build:memory",
-    "build:pruning": "node ./scripts/build-session-pruning.mjs",
-    "build:automation": "node ./scripts/build-automation-plugin.mjs",
-    "build:missions": "node ./scripts/build-missions-plugin.mjs",
-    "build:memory": "node ./scripts/build-memory-plugin.mjs",
+    "build": "bun run build:pruning && bun run build:automation && bun run build:missions && bun run build:memory",
+    "build:pruning": "bun ./scripts/build-session-pruning.mjs",
+    "build:automation": "bun ./scripts/build-automation-plugin.mjs",
+    "build:missions": "bun ./scripts/build-missions-plugin.mjs",
+    "build:memory": "bun ./scripts/build-memory-plugin.mjs",
     "typecheck": "tsc --noEmit -p tsconfig.json"
   },
   "dependencies": {
@@ -26,7 +26,6 @@
     "@opencode/plugin": "2.4.6",
     "@types/npm-package-arg": "^6.1.4",
     "ajv": "^6.12.6",
-    "esbuild": "^0.28.2",
     "fastify": "^5.12.8",
     "pino": "^9.4.0",
     "tsx": "^4.23.15",

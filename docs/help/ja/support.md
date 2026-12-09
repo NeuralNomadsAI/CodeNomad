@@ -34,7 +34,8 @@ Windows では Visual Studio Build Tools と MSVC C++ ツールチェーンを�
 ```sh
 git clone --branch dev https://github.com/NeuralNomadsAI/CodeNomad.git
 cd CodeNomad
-npm ci --ignore-scripts
+export PATH="$(bash scripts/setup-opencode-bun.sh):$PATH"
+bun install --frozen-lockfile --ignore-scripts
 cargo build --locked -p codenomad-rune-app --bin codenomad-rune
 cargo build --locked --manifest-path packages/server-rs/Cargo.toml
 ```
@@ -56,8 +57,8 @@ cargo build --locked --manifest-path packages/server-rs/Cargo.toml
 | `cargo fmt --all -- --check` | Rust ワークスペースの書式を確認（サーバーは `--manifest-path packages/server-rs/Cargo.toml`）。 |
 | `cargo clippy --locked --workspace --all-targets -- -D clippy::correctness -D clippy::suspicious` | Clippy の正確性および疑わしいコードのリントを実行。 |
 | `cargo run --locked -p rune-style-policy` | テーマトークンとスタイル規約の適合性を検証。 |
-| `npm run test:help` | 公開ヘルプの全言語とリンクを検証。 |
-| `npm run build:help` | スタンドアロンの公開ヘルプを `dist/help` にビルド。 |
+| `bun run test:help` | 公開ヘルプの全言語とリンクを検証。 |
+| `bun run build:help` | スタンドアロンの公開ヘルプを `dist/help` にビルド。 |
 
 ヘルプのビルドに、稼働中の CodeNomad や OpenCode サービスは不要です。パッケージ化の詳細は [BUILD.md](../../../BUILD.md)、対象を絞った検証と PR の規約は [CONTRIBUTING.md](../../../CONTRIBUTING.md) を参照してください。
 

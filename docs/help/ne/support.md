@@ -34,7 +34,8 @@ Windows मा MSVC C++ टुलचेनसहित Visual Studio Build Tools
 ```sh
 git clone --branch dev https://github.com/NeuralNomadsAI/CodeNomad.git
 cd CodeNomad
-npm ci --ignore-scripts
+export PATH="$(bash scripts/setup-opencode-bun.sh):$PATH"
+bun install --frozen-lockfile --ignore-scripts
 cargo build --locked -p codenomad-rune-app --bin codenomad-rune
 cargo build --locked --manifest-path packages/server-rs/Cargo.toml
 ```
@@ -56,8 +57,8 @@ native packaging लाई उचित target tool चाहिन्छ; targe
 | `cargo fmt --all -- --check` | Rust workspace ढाँचा जाँच (सर्भरका लागि `--manifest-path packages/server-rs/Cargo.toml`)। |
 | `cargo clippy --locked --workspace --all-targets -- -D clippy::correctness -D clippy::suspicious` | Clippy शुद्धता र शङ्कास्पद कोड जाँच। |
 | `cargo run --locked -p rune-style-policy` | थिम टोकन र शैली नीति पालना प्रमाणीकरण। |
-| `npm run test:help` | सबै public-help locale र link validation। |
-| `npm run build:help` | standalone public help `dist/help` मा build। |
+| `bun run test:help` | सबै public-help locale र link validation। |
+| `bun run build:help` | standalone public help `dist/help` मा build। |
 
 help build लाई running CodeNomad वा OpenCode service चाहिँदैन। packaging विवरणका लागि [BUILD.md](../../../BUILD.md), scoped validation र PR convention का लागि [CONTRIBUTING.md](../../../CONTRIBUTING.md) हेर्नुहोस्।
 

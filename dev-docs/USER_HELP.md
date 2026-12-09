@@ -149,12 +149,12 @@ structure. `--locale en` checks English alone while translation is pending.
 ## Build and check
 
 ```sh
-npm ci --ignore-scripts
-npm run test:help -- --locale en
-npm run test:help
-npm run build:help
+bun install --frozen-lockfile --ignore-scripts
+bun run test:help -- --locale en
+bun run test:help
+bun run build:help
 # Optional browser checks: install Chromium or set CODENOMAD_BROWSER_PATH.
-npx playwright install chromium
+bun ./node_modules/playwright/cli.js install chromium
 node scripts/test-help-browser.mjs
 ```
 
@@ -262,7 +262,7 @@ and the Pages workflow itself are in the push and pull-request path filters.
   resolution, build and deployment for every `main` / release run without cancelling the one in
   progress. Pull requests use per-PR groups that cancel superseded runs; rejected
   release events use a per-run group, leaving a pending production run in place.
-- Pull requests run `npm run test:help` and build without release data, skipping
+- Pull requests run `bun run test:help` and build without release data, skipping
   resolution and deployment.
 
 Every other admitted run calls `scripts/resolve-help-release.mjs "$RUNNER_TEMP/help-release.json"`

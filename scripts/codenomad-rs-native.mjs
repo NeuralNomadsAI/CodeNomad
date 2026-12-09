@@ -77,7 +77,7 @@ export async function withCodenomadRs({
   const provision = plugins === true ? "1" : plugins
   if (provision && !fixturePluginAssets) {
     await access(bundles).catch(cause => {
-      throw Error("Build plugin assets with `npm run build --workspace @codenomad/opencode-plugins`", { cause })
+      throw Error("Build plugin assets with `bun run --cwd packages/opencode-plugins build`", { cause })
     })
   }
   let callback, handlerFailure, backendCleanup

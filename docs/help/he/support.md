@@ -34,7 +34,8 @@
 ```sh
 git clone --branch dev https://github.com/NeuralNomadsAI/CodeNomad.git
 cd CodeNomad
-npm ci --ignore-scripts
+export PATH="$(bash scripts/setup-opencode-bun.sh):$PATH"
+bun install --frozen-lockfile --ignore-scripts
 cargo build --locked -p codenomad-rune-app --bin codenomad-rune
 cargo build --locked --manifest-path packages/server-rs/Cargo.toml
 ```
@@ -56,8 +57,8 @@ cargo build --locked --manifest-path packages/server-rs/Cargo.toml
 | `cargo fmt --all -- --check` | בדיקת עיצוב קוד ב־workspace של Rust (`--manifest-path packages/server-rs/Cargo.toml` לשרת). |
 | `cargo clippy --locked --workspace --all-targets -- -D clippy::correctness -D clippy::suspicious` | הרצת בדיקות Clippy לתקינות ולקוד חשוד. |
 | `cargo run --locked -p rune-style-policy` | אימות עמידה באסימוני ערכת העיצוב ובמדיניות הסגנון. |
-| `npm run test:help` | אימות כל שפות העזרה הציבורית והקישורים. |
-| `npm run build:help` | בניית העזרה הציבורית העצמאית אל `dist/help`. |
+| `bun run test:help` | אימות כל שפות העזרה הציבורית והקישורים. |
+| `bun run build:help` | בניית העזרה הציבורית העצמאית אל `dist/help`. |
 
 בניית העזרה אינה דורשת שירות CodeNomad או OpenCode פועל. ראו [BUILD.md](../../../BUILD.md) לפרטי אריזה ו־[CONTRIBUTING.md](../../../CONTRIBUTING.md) לאימות ממוקד ולנוהלי PR.
 

@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process"
 import { readFileSync } from "node:fs"
 import { dirname, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
-import { build } from "esbuild"
+import { bundleWithBun } from "../packages/opencode-plugins/scripts/native-plugin-build.mjs"
 import { tsImport } from "tsx/esm/api"
 
 const root = fileURLToPath(new URL("..", import.meta.url))
@@ -16,8 +16,8 @@ const db = rankedBenchmarkDatabase(Number(process.env.RANKED_BENCHMARK_ROWS ?? 4
 try {
   for (const [name, contents] of [[baseline, showAt(baseline, source)],
     ["working tree", readFileSync(resolve(root, source), "utf8")]]) {
-    const built = await build({ stdin: { contents, resolveDir: dirname(resolve(root, source)), loader: "ts" }, bundle: true, write: false, format: "esm", platform: "node" })
-    const { queryRankedHistory } = await import(`data:text/javascript;base64,${Buffer.from(built.outputFiles[0].text).toString("base64")}`)
+    const built = await bundleWithBun({ stdin: { contents, resolveDir: dirname(resolve(root, source)), loader: "ts" }, write: false, format: "esm", target: "node" })
+    const { queryRankedHistory } = await import(`data:text/javascript;base64,${Buffer.from(built.text).toString("base64")}`)
     for (let run = 1; run <= 3; run++) {
       const measurement = instrumentRankedScan(db)
       const started = performance.now(); measurement.start()

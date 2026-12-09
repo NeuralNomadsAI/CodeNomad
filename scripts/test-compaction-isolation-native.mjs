@@ -12,7 +12,7 @@ import path from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
 import { fileURLToPath } from "node:url"
 import { OpenCode } from "@opencode/client"
-import { build } from "esbuild"
+import { bundleWithBun } from "../packages/opencode-plugins/scripts/native-plugin-build.mjs"
 import { tsImport } from "tsx/esm/api"
 
 const cli = process.argv[2]
@@ -38,12 +38,12 @@ const { MINIMUM_OPENCODE_VERSION, isBelowOpenCodeMinimum } = await tsImport("../
 assert.ok(/^\d+\.\d+\.\d+$/.test(runtimeVersion) && !isBelowOpenCodeMinimum(runtimeVersion),
   `This fixture qualifies published OpenCode ${MINIMUM_OPENCODE_VERSION} or newer, not ${runtimeVersion}`)
 await Promise.all(["config", "plugin", "pruning"].map(name => mkdir(path.join(root, name), { recursive: true })))
-const bundle = await build({
-  entryPoints: [fileURLToPath(new URL("../packages/opencode-plugins/src/opencode/session-pruning/plugin.ts", import.meta.url))],
-  bundle: true, platform: "node", format: "esm", target: "node22", write: false,
-  banner: { js: 'import { createRequire as __createRequire } from "node:module"; const require = __createRequire(import.meta.url);' },
+const bundle = await bundleWithBun({
+  entryPoint: fileURLToPath(new URL("../packages/opencode-plugins/src/opencode/session-pruning/plugin.ts", import.meta.url)),
+  target: "node", format: "esm", write: false,
+  banner: 'import { createRequire as __createRequire } from "node:module"; const require = __createRequire(import.meta.url);',
 })
-await writeFile(path.join(root, "pruning", "index.mjs"), bundle.outputFiles[0].contents)
+await writeFile(path.join(root, "pruning", "index.mjs"), bundle.text)
 await writeFile(path.join(root, "plugin", "index.ts"), `
 export default { id:'private-compaction-fixture', async setup(ctx) {
   await ctx.session.hook('http.request', event => {

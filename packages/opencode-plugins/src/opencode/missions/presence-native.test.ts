@@ -7,7 +7,7 @@ import os from "node:os"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
 import { setTimeout as delay } from "node:timers/promises"
-import { build } from "esbuild"
+import { bundleWithBun } from "../../../scripts/native-plugin-build.mjs"
 import { OpenCode } from "@opencode/client"
 import { CODENOMAD_MISSIONS_RPC, CODENOMAD_MISSIONS_RPC_ID } from "../../missions/rpc"
 
@@ -109,8 +109,8 @@ export default { ...desktop, async setup(ctx) {
   });
   return dispose;
 } };`
-  await build({ stdin: { contents: entry, resolveDir: path.dirname(source), loader: "ts" },
-    bundle: true, platform: "node", format: "esm", outfile: path.join(plugin, "index.js") })
+  await bundleWithBun({ stdin: { contents: entry, resolveDir: path.dirname(source), loader: "ts" },
+    target: "node", format: "esm", outfile: path.join(plugin, "index.js") })
   await new Promise<void>(resolve => provider.listen(0, "127.0.0.1", resolve))
   const address = provider.address()
   assert(address && typeof address === "object")

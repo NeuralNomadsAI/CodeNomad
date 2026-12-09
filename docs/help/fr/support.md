@@ -34,7 +34,8 @@ Sous Windows, installez Visual Studio Build Tools et la chaîne C++ MSVC. Sur ma
 ```sh
 git clone --branch dev https://github.com/NeuralNomadsAI/CodeNomad.git
 cd CodeNomad
-npm ci --ignore-scripts
+export PATH="$(bash scripts/setup-opencode-bun.sh):$PATH"
+bun install --frozen-lockfile --ignore-scripts
 cargo build --locked -p codenomad-rune-app --bin codenomad-rune
 cargo build --locked --manifest-path packages/server-rs/Cargo.toml
 ```
@@ -56,8 +57,8 @@ La création de paquets natifs nécessite les outils de cible appropriés ; priv
 | `cargo fmt --all -- --check` | Vérifier le formatage de l’espace de travail Rust (`--manifest-path packages/server-rs/Cargo.toml` pour le serveur). |
 | `cargo clippy --locked --workspace --all-targets -- -D clippy::correctness -D clippy::suspicious` | Exécuter les vérifications Clippy de justesse et de code suspect. |
 | `cargo run --locked -p rune-style-policy` | Vérifier la conformité aux jetons de thème et à la politique de style. |
-| `npm run test:help` | Valider toutes les langues et tous les liens de l’aide publique. |
-| `npm run build:help` | Compiler l’aide publique autonome dans `dist/help`. |
+| `bun run test:help` | Valider toutes les langues et tous les liens de l’aide publique. |
+| `bun run build:help` | Compiler l’aide publique autonome dans `dist/help`. |
 
 La compilation de l’aide ne nécessite pas de service CodeNomad ou OpenCode actif. Voir [BUILD.md](../../../BUILD.md) pour les détails de création des paquets et [CONTRIBUTING.md](../../../CONTRIBUTING.md) pour la validation ciblée et les conventions de PR.
 

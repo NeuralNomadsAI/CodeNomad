@@ -1023,7 +1023,9 @@ jobs:
         uses: actions/setup-node@v7.1.0
         with:
           node-version-file: .node-version
-          cache: npm
+
+      - name: Setup pinned OpenCode Bun
+        uses: ./.github/actions/setup-opencode-bun
 
       - name: Setup Rust 1.99.1
         uses: dtolnay/rust-toolchain@master
@@ -1043,9 +1045,9 @@ jobs:
           set -Eeuo pipefail
           release_step_error() { local c=${4//%/%25}; c=${c//$'\r'/%0D}; c=${c//$'\n'/%0A}; printf '::error::exit %s at line %s: %s (pipeline statuses: %s)\n' "$1" "$2" "$c" "$3" >&2; }
           trap 'release_step_error "$?" "$LINENO" "${PIPESTATUS[*]}" "$BASH_COMMAND"' ERR
-          npm ci --ignore-scripts --no-audit --no-fund
+          bun install --frozen-lockfile --ignore-scripts
           for script in pruning automation missions memory; do
-            npm run "build:$script" --workspace @codenomad/opencode-plugins
+            bun run --cwd packages/opencode-plugins "build:$script"
           done
 
       - name: Build Rune Web/WASM bundle

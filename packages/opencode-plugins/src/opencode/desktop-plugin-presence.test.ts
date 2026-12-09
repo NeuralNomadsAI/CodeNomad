@@ -7,7 +7,7 @@ import { fileURLToPath, pathToFileURL } from "node:url"
 import os from "node:os"
 import path from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
-import { build } from "esbuild"
+import { bundleWithBun } from "../../scripts/native-plugin-build.mjs"
 import { followPresence, hasPresence, PRESENCE_EXPIRY_MS, PRESENCE_INTERVAL_MS } from "./desktop-plugin-presence"
 
 async function fixture(t: TestContext) {
@@ -126,7 +126,7 @@ test("independently bundled plugins share scans in the same native process", asy
   const f = await fixture(t)
   const source = fileURLToPath(new URL("./desktop-plugin-presence.ts", import.meta.url))
   const outputs = [path.join(f.directory, "one.mjs"), path.join(f.directory, "two.mjs")]
-  await Promise.all(outputs.map(outfile => build({ entryPoints: [source], outfile, bundle: true, platform: "node", format: "esm" })))
+  await Promise.all(outputs.map(outfile => bundleWithBun({ entryPoint: source, outfile, target: "node", format: "esm" })))
   const [one, two] = await Promise.all(outputs.map(file => import(pathToFileURL(file).href)))
   const cleanups = await Promise.all([one.followPresence(f.directory, async () => () => {}), two.followPresence(f.directory, async () => () => {})])
   assert.equal(f.scans(), 1)
@@ -257,7 +257,7 @@ test("separate bundles retain overlapping readers and evict only finally unsubsc
   t.mock.method(performance, "now", () => monotonic)
   const source = fileURLToPath(new URL("./desktop-plugin-presence.ts", import.meta.url))
   const outputs = [path.join(first.directory, "overlap-one.mjs"), path.join(first.directory, "overlap-two.mjs")]
-  await Promise.all(outputs.map(outfile => build({ entryPoints: [source], outfile, bundle: true, platform: "node", format: "esm" })))
+  await Promise.all(outputs.map(outfile => bundleWithBun({ entryPoint: source, outfile, target: "node", format: "esm" })))
   const [one, two] = await Promise.all(outputs.map(file => import(pathToFileURL(file).href)))
   const cleanups: Array<() => Promise<void>> = []
   t.after(() => Promise.all(cleanups.map(cleanup => cleanup())))
