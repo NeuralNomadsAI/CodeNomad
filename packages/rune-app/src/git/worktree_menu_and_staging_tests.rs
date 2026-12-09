@@ -310,6 +310,96 @@ fn opening_files_worktree_picker_revalidates_its_inventory() {
 }
 
 #[test]
+fn worktrees_changed_uses_cached_inventory_while_explicit_refresh_stays_fresh() {
+    crate::platform::block_on(async {
+        let http = crate::files::test_http::Http::new().await;
+        let mut owner = sample_owner(
+            vec![Worktree {
+                slug: "root".into(),
+                label: None,
+                directory: "D:/CodeNomad".into(),
+                service_directory: None,
+                branch: Some("before".into()),
+                head: None,
+                missing: false,
+            }],
+            vec![],
+        );
+        owner.mode = Mode::Workspace;
+        owner.backend = http.backend.clone();
+        let (wake, ready) = codenomad_client::bounded(4);
+        owner.requests = super::Requests::new(
+            http.backend.clone(),
+            Reads::default(),
+            Arc::new(move || {
+                let _ = wake.try_send(());
+            }),
+        );
+        owner.requests.slot_mut(Lane::Worktrees).dirty = false;
+        owner.worktrees_fresh = false;
+
+        // 1. Passive WorktreesChanged must request cached /worktrees (no ?fresh=true).
+        owner.event(
+            &codenomad_client::transport::WorkspaceEvent::WorktreesChanged {
+                workspace_id: http.backend.workspace.clone(),
+            },
+        );
+        owner.demand();
+        let req = http.accept().await;
+        assert!(
+            req.header.contains("/worktrees?fresh=false ") && !req.header.contains("fresh=true"),
+            "WorktreesChanged should use cached inventory read: {}",
+            req.header
+        );
+        req.reply(
+            200,
+            serde_json::json!({
+                "isGitRepo": true,
+                "worktrees": [{"slug":"root","directory":"D:/CodeNomad","branch":"after"}]
+            }),
+        )
+        .await;
+        crate::files::test_http::wait(ready.recv()).await.unwrap();
+        assert!(owner.poll_results());
+        assert_eq!(owner.tree().unwrap().branch.as_deref(), Some("after"));
+
+        // 2. Explicit refresh() still sends ?fresh=true, and canceling it mid-flight via
+        // fence_older_worktree_read must preserve ?fresh=true on the replacement read.
+        let mut state = crate::init();
+        state.git.owner = Some(owner);
+        state.git.owner.as_mut().unwrap().refresh();
+        let first_fresh = http.accept().await;
+        assert!(
+            first_fresh.header.contains("/worktrees?fresh=true "),
+            "explicit refresh must request fresh=true: {}",
+            first_fresh.header
+        );
+        crate::git::fence_older_worktree_read(&mut state, &http.backend);
+        state.git.owner.as_mut().unwrap().demand();
+        let replacement = http.accept().await;
+        assert!(
+            replacement.header.contains("/worktrees?fresh=true "),
+            "fencing an in-flight fresh read must preserve fresh=true: {}",
+            replacement.header
+        );
+        drop(first_fresh);
+        replacement
+            .reply(
+                200,
+                serde_json::json!({
+                    "isGitRepo": true,
+                    "worktrees": [{"slug":"root","directory":"D:/CodeNomad","branch":"refreshed"}]
+                }),
+            )
+            .await;
+        crate::files::test_http::wait(ready.recv()).await.unwrap();
+        let owner = state.git.owner.as_mut().unwrap();
+        assert!(owner.poll_results());
+        assert_eq!(owner.tree().unwrap().branch.as_deref(), Some("refreshed"));
+    });
+}
+
+#[test]
 fn stage_buttons_stay_enabled_during_background_refreshes_and_after_row_click() {
     let mut s = crate::init();
     let owner = sample_owner(

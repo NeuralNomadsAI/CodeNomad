@@ -41,6 +41,12 @@ impl Ui {
     }
 
     pub(super) fn read_failed(&mut self, lane: Lane, error: Error) {
+        if lane == Lane::Worktrees {
+            if self.worktrees_fresh_inflight {
+                self.worktrees_fresh = true;
+            }
+            self.worktrees_fresh_inflight = false;
+        }
         if lane == Lane::Changes {
             self.index_checked = None;
         }
@@ -52,6 +58,7 @@ impl Ui {
             Value::Preferences(hide) => self.set_hide_whitespace(hide),
             Value::InitSessions(sessions) => self.init_sessions = Some(sessions),
             Value::Worktrees(inventory) => {
+                self.worktrees_fresh_inflight = false;
                 let previous = self.tree().cloned();
                 let repository = self.repository();
                 self.inventory = Some(inventory);

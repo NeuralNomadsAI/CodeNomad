@@ -708,8 +708,8 @@ pub(crate) fn fence_older_worktree_read(s: &mut State, backend: &Backend) {
         && owner.backend.workspace == backend.workspace
         && owner.backend.client.same_connection(&backend.client)
     {
-        owner.requests.slot_mut(super::Lane::Worktrees).cancel();
-        owner.dirty(&[super::Lane::Worktrees]);
+        owner.cancel_worktree_read();
+        owner.dirty_worktrees_cached();
     }
 }
 

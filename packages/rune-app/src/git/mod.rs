@@ -214,6 +214,8 @@ pub(crate) struct Ui {
     root: Option<String>,
     inventory: Option<Worktrees>,
     inventory_revision: u64,
+    worktrees_fresh: bool,
+    worktrees_fresh_inflight: bool,
     choices_cache: std::cell::RefCell<Option<CachedChoices>>,
     slug: String,
     session_slug: String,
@@ -262,6 +264,22 @@ pub(crate) struct Ui {
 }
 
 impl Ui {
+    #[cfg(test)]
+    pub(crate) fn clear_worktrees_dirty_for_test(&mut self) {
+        self.requests.slot_mut(Lane::Worktrees).dirty = false;
+        self.worktrees_fresh = false;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn worktrees_dirty_for_test(&self) -> bool {
+        self.requests.slot(Lane::Worktrees).dirty
+    }
+
+    #[cfg(test)]
+    pub(crate) fn worktrees_fresh_for_test(&self) -> bool {
+        self.worktrees_fresh
+    }
+
     pub(crate) fn new(backend: Backend, root: Option<String>, reads: Reads, wake: Wake) -> Self {
         Self {
             requests: Requests::new(backend.clone(), reads, wake.clone()),
@@ -270,6 +288,8 @@ impl Ui {
             root,
             inventory: None,
             inventory_revision: 0,
+            worktrees_fresh: false,
+            worktrees_fresh_inflight: false,
             choices_cache: std::cell::RefCell::new(None),
             slug: "root".into(),
             session_slug: "root".into(),
