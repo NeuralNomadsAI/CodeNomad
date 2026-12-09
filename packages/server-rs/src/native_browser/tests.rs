@@ -866,3 +866,60 @@ async fn same_url_open_and_navigate_advance_generation_and_missing_params_fail_o
         )
         .await;
 }
+
+#[tokio::test]
+async fn channel_accepts_large_screenshot_reply_above_default_body_limit() {
+    let dir = std::env::temp_dir().join(format!("cn-nb-channel-limit-{}", Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let app = app(&dir, addr.port(), ([127, 0, 0, 1], 9).into());
+    let server_app = app.clone();
+    let server = tokio::spawn(async move {
+        let routes = routes().layer(from_fn_with_state(server_app.clone(), crate::auth::admit)).with_state(server_app);
+        axum::serve(listener, routes.into_make_service_with_connect_info::<std::net::SocketAddr>()).await.unwrap();
+    });
+
+    let http = reqwest::Client::builder().no_proxy().timeout(Duration::from_secs(10)).build().unwrap();
+    let hold_id = Uuid::new_v4();
+    let hold = format!("http://{addr}{PREFIX}{hold_id}");
+    assert_eq!(
+        http.put(&hold)
+            .header(channel::HEADER, "1")
+            .json(&json!({"workspaceId":"w-large","sessionId":"ses_large"}))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        Status::NO_CONTENT,
+    );
+    let channel_url = format!("{hold}/channel");
+    let window = app.native_browser.channel(hold_id).unwrap();
+    // Simulate a ~3 MiB base64 PNG reply (> Axum's 2 MiB default limit, well under the 5 MiB PNG / 8 MiB snapshot limits).
+    let large_payload = "A".repeat(3 * 1024 * 1024);
+    let expected_len = large_payload.len();
+    let responder = async {
+        let request: Value = http.get(&channel_url).send().await.unwrap().json().await.unwrap();
+        let response = http
+            .post(&channel_url)
+            .json(&json!({
+                "id": request["id"],
+                "reply": { "type": "ok", "value": { "data": large_payload } }
+            }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), Status::NO_CONTENT, "expected large channel reply to succeed");
+    };
+    let caller = async {
+        let reply = window
+            .call("browser.execute", json!({"command": {"action": "screenshot"}}), Duration::from_secs(5))
+            .await
+            .unwrap();
+        assert_eq!(reply["data"].as_str().map(str::len), Some(expected_len));
+    };
+    tokio::join!(responder, caller);
+
+    server.abort();
+    let _ = std::fs::remove_dir_all(&dir);
+}
