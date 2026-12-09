@@ -16,6 +16,7 @@ pub(crate) use shortcuts::{
     global_blocked as shortcut_blocked, occludes_preview, open_sponsor_page,
 };
 mod sidebar;
+pub(crate) use sidebar::row_has_compact_desktop_trigger as sidebar_row_has_compact_desktop_trigger;
 #[cfg(test)]
 mod sidebar_filters_tests;
 pub(crate) mod status_automations;

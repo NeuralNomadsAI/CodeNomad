@@ -262,3 +262,132 @@ fn retrying_countdown_formats_minutes_and_hours_readably() {
         "Nouvelle tentative dans 2h 15m"
     );
 }
+
+#[test]
+fn pointer_sweep_clears_idle_and_interrupted_badges_and_hides_orphaned_desktop_menu() {
+    let mut s = ready_project_state();
+    let project = s.screen.launcher().unwrap().project.clone().unwrap();
+    if let Some(l) = s.screen.launcher_mut() {
+        l.connection = Some(Backend::unauthenticated("http://127.0.0.1:9/").unwrap());
+        l.sessions = vec![
+            Session {
+                id: "ses_idle".into(),
+                title: "Idle Session".into(),
+            },
+            Session {
+                id: "ses_int".into(),
+                title: "Interrupted Session".into(),
+            },
+            Session {
+                id: "ses_work".into(),
+                title: "Working Session".into(),
+            },
+        ];
+    }
+    workspace::opened(&mut s, &project);
+    workspace::fixture_session_marker(&mut s, "ses_idle", None, workspace::SessionRowStatus::Idle);
+    workspace::fixture_session_marker(
+        &mut s,
+        "ses_int",
+        None,
+        workspace::SessionRowStatus::Interrupted,
+    );
+    workspace::fixture_session_marker(
+        &mut s,
+        "ses_work",
+        None,
+        workspace::SessionRowStatus::Working,
+    );
+
+    let mut rt = Runtime::new(s, english, (1280.0, 800.0), Env::new(true, 1.0));
+    settle(&mut rt);
+
+    // Sweep pointer from Idle pill across Interrupted and Working pills.
+    let (x0, y0) = rt.find("session-status-ses_idle").expect("idle pill");
+    let (x1, y1) = rt.find("session-status-ses_int").expect("interrupted pill");
+    let (x2, y2) = rt.find("session-status-ses_work").expect("working pill");
+    rt.pointer_move(x0, y0);
+    rt.frame(1.0 / 60.0);
+    rt.pointer_down(x0, y0);
+    rt.frame(1.0 / 60.0);
+    rt.pointer_move(x1, y1);
+    rt.frame(1.0 / 60.0);
+    rt.pointer_move(x2, y2);
+    rt.frame(1.0 / 60.0);
+    rt.pointer_up(x2, y2);
+    settle(&mut rt);
+
+    assert!(
+        rt.find("session-status-ses_idle").is_none(),
+        "pointer sweep must clear starting Idle badge"
+    );
+    assert!(
+        rt.find("session-status-ses_int").is_none(),
+        "pointer sweep must clear swept Interrupted badge"
+    );
+    assert!(
+        rt.find("session-status-ses_work").is_some(),
+        "pointer sweep must preserve active Working badge"
+    );
+
+    // Desktop row with badge uses compact overflow trigger; if the badge clears while that menu
+    // is open, the orphaned menu overlay and state must close rather than stay mounted or reopen.
+    rt.update(|s, _| {
+        workspace::fixture_session_marker(s, "ses_idle", None, workspace::SessionRowStatus::Idle);
+    });
+    settle(&mut rt);
+    let (rx, ry) = rt.find("session-ses_idle").expect("idle session row");
+    rt.pointer_move(rx, ry);
+    settle(&mut rt);
+    let trigger_key = "session-actions-ses_idle:trigger";
+    let menu_key = "session-actions-ses_idle:menu";
+    assert!(
+        rt.find(trigger_key).is_some(),
+        "desktop row with status badge should render compact overflow trigger"
+    );
+    let (tx, ty) = rt.find(trigger_key).expect("overflow trigger");
+    rt.pointer_down(tx, ty);
+    rt.pointer_up(tx, ty);
+    settle(&mut rt);
+    assert!(
+        rt.find(menu_key).is_some(),
+        "clicking overflow trigger should open session action menu"
+    );
+    rt.update(|s, _| {
+        assert!(workspace::clear_session_badge(s, "ses_idle"));
+    });
+    settle(&mut rt);
+    assert!(
+        rt.find(trigger_key).is_none(),
+        "clearing the badge returns the desktop row to inline actions"
+    );
+    assert!(
+        rt.find(menu_key).is_none(),
+        "clearing the badge must not leave an orphaned session menu overlay mounted"
+    );
+    rt.update(|s, tx| {
+        crate::launcher::poll(s, tx);
+    });
+    settle(&mut rt);
+    assert!(
+        rt.state
+            .screen
+            .launcher()
+            .is_some_and(|l| l.open_session_menu.is_none()),
+        "poll must clear open_session_menu when the compact trigger disappears"
+    );
+    // Re-appearing badge later must not ghost-reopen the dismissed menu.
+    rt.update(|s, _| {
+        workspace::fixture_session_marker(
+            s,
+            "ses_idle",
+            None,
+            workspace::SessionRowStatus::Working,
+        );
+    });
+    settle(&mut rt);
+    assert!(
+        rt.find(menu_key).is_none(),
+        "a subsequent badge on the same row must not reopen the dismissed menu"
+    );
+}

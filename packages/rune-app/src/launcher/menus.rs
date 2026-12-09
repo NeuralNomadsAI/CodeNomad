@@ -109,8 +109,9 @@ pub(super) fn poll_session_menu(s: &mut State, tx: &mut Tx) -> bool {
         .launcher()
         .and_then(|l| l.open_session_menu.clone());
     if let Some((id, opened_on_touch, opened_row_compact)) = open {
-        let compact =
-            opened_on_touch || opened_row_compact || s.shell.floating_sessions().is_some();
+        let row_compact =
+            opened_row_compact && crate::shell::sidebar_row_has_compact_desktop_trigger(s, &id);
+        let compact = opened_on_touch || row_compact || s.shell.floating_sessions().is_some();
         let keep = s.shell.visible(0)
             && compact
             && s.screen.launcher().is_some_and(|l| {

@@ -93,6 +93,11 @@ pub fn session_status_pill<S: 'static>(
     }
 }
 
+/// Dim a clearable session status pill while a pointer sweep previews clearing it.
+pub fn dim_session_status_pill(pill: El) -> El {
+    pill.opacity(0.35)
+}
+
 /// Styled uppercase pill badge matching Solid `.status-indicator.session-status-list` for archived sessions.
 pub fn session_archived_pill(key: &str, label: &str, selected: bool) -> El {
     let t = tokens(layout::dark());
