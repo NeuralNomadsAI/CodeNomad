@@ -41,6 +41,12 @@ pub enum WindowElevation {
 
 /// Single-row utility header with title (or custom heading), trailing actions, and optional
 /// upper-right [`window_control::close_button`].
+#[derive(Clone, Copy)]
+enum HeaderHeight {
+    Fixed(f32),
+    Chrome,
+}
+
 pub struct UtilityHeader {
     key: Option<String>,
     surface: HeaderSurface,
@@ -53,7 +59,7 @@ pub struct UtilityHeader {
     heading_role: bool,
     wrap_title: bool,
     leading: Option<El>,
-    height: Option<f32>,
+    height: Option<HeaderHeight>,
     min_height: Option<f32>,
     padding: Option<Option<(Space, Space)>>,
     gap: Space,
@@ -151,7 +157,7 @@ impl UtilityHeader {
     }
 
     pub fn height_px(mut self, height: f32) -> Self {
-        self.height = Some(height);
+        self.height = Some(HeaderHeight::Fixed(height));
         self
     }
 
@@ -161,7 +167,7 @@ impl UtilityHeader {
     }
 
     pub fn chrome_height(mut self) -> Self {
-        self.height = Some(tokens(dark()).length(Length::Chrome).px());
+        self.height = Some(HeaderHeight::Chrome);
         self
     }
 
@@ -231,7 +237,11 @@ impl UtilityHeader {
             bar = bar.key(key);
         }
         if let Some(height) = self.height {
-            bar = bar.h(height);
+            let px = match height {
+                HeaderHeight::Fixed(px) => px,
+                HeaderHeight::Chrome => t.length(Length::Chrome).px(),
+            };
+            bar = bar.h(px);
         }
         if let Some(min_height) = self.min_height {
             bar = bar.min_h(min_height);
@@ -490,7 +500,12 @@ impl WindowFrame {
 
 /// Full-viewport `overlay-scrim` backdrop centering a modal dialog horizontally and vertically.
 pub fn centered_backdrop(key: impl Into<String>, content: El) -> El {
-    let t = tokens(dark());
+    centered_backdrop_for(key, content, dark())
+}
+
+/// Full-viewport `overlay-scrim` backdrop using an explicit `is_dark` theme flag.
+pub fn centered_backdrop_for(key: impl Into<String>, content: El, is_dark: bool) -> El {
+    let t = tokens(is_dark);
     col()
         .key(key.into())
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))

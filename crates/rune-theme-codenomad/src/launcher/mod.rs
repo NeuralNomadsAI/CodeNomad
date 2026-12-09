@@ -15,7 +15,7 @@ pub type SourceIcon = rune::Icon;
 use crate::{
     Length, Space, TextRole,
     button::{Button, ControlSize},
-    icon_button::{IconButton, IconButtonSurface},
+    icon_button::{IconButton, IconButtonProfile},
     layout::{self, Layout, dark},
     tokens,
 };
@@ -292,14 +292,12 @@ pub fn link_button<S: 'static>(
             LinkGlyph::Stars => crate::favorite_star::action(a11y_label),
         };
         return button
+            .profile(IconButtonProfile::ControlToolbar)
             .key(key)
             .help(tooltip)
-            .surface(IconButtonSurface::Bordered {
-                fill_role: "surface-control",
-                border_width: 1.0,
-            })
             .size(LINK_BUTTON_HEIGHT)
             .icon_size(LINK_ICON_SIZE)
+            .activate_on_space(true)
             .on_press_tx(press)
             .build();
     };

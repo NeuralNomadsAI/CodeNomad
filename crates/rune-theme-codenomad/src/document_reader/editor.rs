@@ -298,7 +298,7 @@ fn confirmation_with_variant<S: 'static>(
             true
         })
         .modal_tx(true, move |s, tx| decide(s, false, tx));
-    crate::window_frame::centered_backdrop("file-decision-backdrop", card)
+    crate::window_frame::centered_backdrop_for("file-decision-backdrop", card, dark)
 }
 
 #[cfg(test)]
