@@ -5,7 +5,7 @@ use crate::{
 use codenomad_client::{Receiver, Sender};
 use rune::edit::TextEdit;
 
-pub(super) struct Cache {
+pub(crate) struct Cache {
     agent: Option<agent::Ui>,
     files: Option<crate::files::Ui>,
     attachments: Box<crate::chat::attachments::Reader>,
@@ -627,8 +627,17 @@ impl Cache {
     pub(super) fn has_wake_lock_eligible_work(&self) -> bool {
         has_wake_lock_eligible_work(&self.phase, self.agent.as_ref())
     }
+    #[cfg(test)]
+    pub(crate) fn has_detached_panel_scripts_for_test(&self) -> bool {
+        self.panel_scripts.has_floating()
+    }
+    #[cfg(test)]
+    pub(crate) fn park_for_test(s: &mut State) -> Self {
+        Self::park(s)
+    }
     pub fn take(s: &mut State) -> Self {
         s.panel_scripts.forget_pending();
+        s.panel_scripts.close_detached();
         Self::park(s)
     }
     pub(super) fn park(s: &mut State) -> Self {

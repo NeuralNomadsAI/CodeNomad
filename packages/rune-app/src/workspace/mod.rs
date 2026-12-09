@@ -13,6 +13,8 @@ mod state;
 #[cfg(not(any(target_arch = "wasm32", mobile)))]
 mod tauri_import;
 #[cfg(test)]
+pub(crate) use cache::Cache;
+#[cfg(test)]
 pub(crate) use memory_budget::enforce as enforce_memory_budget;
 pub(crate) use memory_budget::enforce_for_poll as enforce_memory_budget_for_poll;
 pub(crate) use persistence::finish;

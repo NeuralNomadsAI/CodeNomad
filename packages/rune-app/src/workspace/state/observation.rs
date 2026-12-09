@@ -445,4 +445,59 @@ mod tests {
             assert!(s.panel_scripts.removal.is_none());
         });
     }
+
+    #[test]
+    fn poll_cached_preserves_active_detached_panel_while_cache_take_closes_it() {
+        let mut s = crate::init();
+        let mut backend =
+            crate::backend::Backend::unauthenticated("http://127.0.0.1:9898/").unwrap();
+        backend.workspace = "ws-1".into();
+        backend.session = "ses-1".into();
+        s.panel_scripts.attach(Some(&backend));
+
+        let mut pkg = fixture_package();
+        pkg.enabled = true;
+        pkg.permissions = vec!["session.context".into()];
+        let modules = vec![(
+            "init.js".to_owned(),
+            "const ui = require('@rune/ui'); module.exports = { render() { return ui.text('ok'); } };"
+                .to_owned(),
+        )];
+        s.panel_scripts.start_for_test(&pkg, modules, &s.wake);
+        s.panel_scripts.active = Some(pkg.id.clone());
+
+        let mut tx = Tx::default();
+        panel_scripts::detach_active(&mut s, &mut tx);
+        assert!(s.panel_scripts.is_detached(&pkg.id));
+
+        // Add a cached inactive tab and run both `poll_cached` and `drain_inactive_for_close`.
+        let mut inactive = crate::init();
+        let mut ui = Ui::new();
+        ui.ready = true;
+        let mut second = entry("tab-1".into(), Tab::Blank);
+        second.cache = Some(Cache::take(&mut inactive));
+        ui.entries.push(second);
+        s.workspace = Some(ui);
+
+        {
+            let mut ui = s.workspace.take().unwrap();
+            let _ = poll_cached(&mut s, &mut ui, Some(1.0), &mut tx);
+            s.workspace = Some(ui);
+        }
+        assert!(
+            s.panel_scripts.is_detached(&pkg.id),
+            "poll_cached must not close the active tab's detached panel window"
+        );
+        let _ = drain_inactive_for_close(&mut s, 1);
+        assert!(
+            s.panel_scripts.is_detached(&pkg.id),
+            "drain_inactive_for_close must not close the active tab's detached panel window"
+        );
+
+        // Switching away via `Cache::take` closes detached windows cleanly.
+        let taken = Cache::take(&mut s);
+        assert!(!taken.has_detached_panel_scripts_for_test());
+        taken.apply(&mut s);
+        assert!(!s.panel_scripts.is_detached(&pkg.id));
+    }
 }
