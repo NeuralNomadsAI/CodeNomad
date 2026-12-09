@@ -166,7 +166,6 @@ impl Setting {
         self.pending.is_some() || matches!(self.flight, Some((_, Some(_), _)))
     }
 
-    #[cfg(any(target_arch = "wasm32", mobile, test))]
     pub fn has_pending_entry_write(&self) -> bool {
         self.review.writing()
     }
@@ -245,6 +244,14 @@ impl Setting {
     #[cfg(test)]
     pub(super) fn review_writable(&self, edit: &review::Edit) -> bool {
         self.review.writable(edit)
+    }
+
+    #[cfg(test)]
+    pub(super) fn review_write_result(
+        &self,
+        edit: &review::Edit,
+    ) -> Option<Result<(), &'static str>> {
+        self.review.write_result(edit)
     }
 
     pub fn poll_editor(&self, backend: Option<&Backend>, editor: &mut editor::Editor) -> bool {

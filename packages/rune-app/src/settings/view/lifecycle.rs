@@ -113,7 +113,8 @@ pub(in crate::settings) fn spec() -> AppSpec<Window> {
                     Some(super::CloseConfirm::ConfigFiles) if !s.config_files.dirty()
                 ) || matches!(
                     s.confirm_close,
-                    Some(super::CloseConfirm::Memory) if !s.memory_editor.has_unsaved()
+                    Some(super::CloseConfirm::Memory)
+                        if !s.memory_editor.has_unsaved() || s.memory_editor.busy()
                 ) {
                     s.confirm_close = None;
                 }
