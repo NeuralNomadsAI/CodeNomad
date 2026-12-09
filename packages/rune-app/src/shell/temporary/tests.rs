@@ -67,6 +67,7 @@ impl MockServer {
         let mut queue = VecDeque::from(replies);
         let handle = thread::spawn(move || {
             let mut event_streams = Vec::new();
+            let mut ui_state = serde_json::json!({});
             while !stop_flag.load(Ordering::SeqCst) {
                 let Ok((mut stream, _)) = listener.accept() else {
                     break;
@@ -198,10 +199,18 @@ impl MockServer {
                         seen.lock()
                             .unwrap()
                             .push((request_line.clone(), body.clone()));
+                        if let Ok(serde_json::Value::Object(patch)) =
+                            serde_json::from_str::<serde_json::Value>(&body)
+                            && let Some(obj) = ui_state.as_object_mut()
+                        {
+                            for (k, v) in patch {
+                                obj.insert(k, v);
+                            }
+                        }
                     }
                     MockReply {
                         status: "200 OK",
-                        body: r#"{"state":{}}"#.into(),
+                        body: ui_state.to_string(),
                     }
                 } else if path.contains("/worktrees") {
                     MockReply {
@@ -2317,13 +2326,25 @@ fn failed_restore_for_unopened_temporary_tab_clears_pending_close() {
 
 #[test]
 fn finish_discarded_cleans_up_session_snapshots_and_recall() {
-    let server = MockServer::start(vec![MockReply {
-        status: "200 OK",
-        body: r#"{"ok":true}"#.into(),
-    }]);
+    let server = MockServer::start(vec![
+        MockReply {
+            status: "200 OK",
+            body: r#"{"ok":true}"#.into(),
+        },
+        MockReply {
+            status: "200 OK",
+            body: r#"{"ok":true}"#.into(),
+        },
+    ]);
     let mut rt = connected_runtime(server.backend.clone());
     open_fixture_tab(&mut rt, "ws-temp-cleanup", "/tmp/cn-cleanup", true, vec![]);
-    let temp_key = rt.state.workspace.as_ref().unwrap().active_key().to_owned();
+    let first_key = rt.state.workspace.as_ref().unwrap().active_key().to_owned();
+    rt.update(|s, tx| {
+        workspace::new_tab(s, tx);
+    });
+    open_fixture_tab(&mut rt, "ws-temp-cleanup", "/tmp/cn-cleanup", true, vec![]);
+    let second_key = rt.state.workspace.as_ref().unwrap().active_key().to_owned();
+    assert_ne!(first_key, second_key);
     let row: crate::history::Row = crate::history::decode_message(&json!({
         "id": "m-1",
         "type": "assistant",
@@ -2339,25 +2360,37 @@ fn finish_discarded_cleans_up_session_snapshots_and_recall() {
             text: std::sync::Arc::from("pasted recall payload"),
         });
         s.prompt_history
-            .fixture_push_with_draft(&temp_key, "ses-1", String::new(), draft);
+            .fixture_push_with_draft(&first_key, "ses-1", String::new(), draft);
         s.session_snapshots
             .fixture_save_warm("ws-temp-cleanup", "ses-1", &[row]);
     });
     assert!(rt.state.session_snapshots.retained_bytes() > 0);
     assert!(rt.state.prompt_history.retained_bytes() > 0);
+
+    // Discarding the first tab forgets its recall entry while keeping snapshots for its sibling.
     rt.update(|s, tx| {
-        strings::with_locale("en", || workspace::close(s, &temp_key, tx));
+        strings::with_locale("en", || workspace::close(s, &first_key, tx));
+    });
+    wait_until(&mut rt, |s| !s.temporary.in_flight());
+    assert_eq!(
+        rt.state.prompt_history.retained_bytes(),
+        0,
+        "finish_discarded must forget composer recall entries for the discarded tab"
+    );
+    assert!(
+        rt.state.session_snapshots.retained_bytes() > 0,
+        "finish_discarded must keep session snapshots while a sibling tab still references the workspace"
+    );
+
+    // Discarding the last tab for that workspace removes its cached session snapshots.
+    rt.update(|s, tx| {
+        strings::with_locale("en", || workspace::close(s, &second_key, tx));
     });
     wait_until(&mut rt, |s| !s.temporary.in_flight());
     assert_eq!(
         rt.state.session_snapshots.retained_bytes(),
         0,
-        "finish_discarded must remove cached session snapshots for the discarded workspace"
-    );
-    assert_eq!(
-        rt.state.prompt_history.retained_bytes(),
-        0,
-        "finish_discarded must forget composer recall entries for the discarded tab"
+        "finish_discarded must remove cached session snapshots once the last tab for the workspace closes"
     );
 }
 
@@ -2365,12 +2398,17 @@ fn finish_discarded_cleans_up_session_snapshots_and_recall() {
 fn keeping_primary_host_temp_tab_while_saved_server_active_patches_primary_and_not_temporary_skips_patch()
  {
     let server = MockServer::start(vec![
-        // 1. Keep succeeds while saved-server tab is active -> patches primary host recentFolders.
+        // 1. First Keep succeeds while saved-server tab is active -> patches primary host recentFolders.
         MockReply {
             status: "200 OK",
             body: r#"{"ok":true}"#.into(),
         },
-        // 2. Keep returns 409 temporary_not_temporary -> clears mark without overwriting recentFolders.
+        // 2. Second Keep in a row while saved-server tab is active -> chains on optimistic snapshot.
+        MockReply {
+            status: "200 OK",
+            body: r#"{"ok":true}"#.into(),
+        },
+        // 3. Keep returns 409 temporary_not_temporary -> clears mark without overwriting recentFolders.
         MockReply {
             status: "409 Conflict",
             body: r#"{"error":"temporary_not_temporary"}"#.into(),
@@ -2389,12 +2427,35 @@ fn keeping_primary_host_temp_tab_while_saved_server_active_patches_primary_and_n
     );
     let temp_key = rt.state.workspace.as_ref().unwrap().active_key().to_owned();
     rt.update(|s, tx| {
+        workspace::new_tab(s, tx);
+    });
+    open_fixture_tab(
+        &mut rt,
+        "ws-temp-primary-bg-2",
+        "/tmp/cn-primary-bg-2",
+        true,
+        vec![Session {
+            id: "s-2".into(),
+            title: "Work 2".into(),
+        }],
+    );
+    let temp_key_2 = rt.state.workspace.as_ref().unwrap().active_key().to_owned();
+    rt.update(|s, tx| {
         crate::settings::fixture_state(
             s,
-            serde_json::json!({ "locale": "en", "recentFolders": [] }),
+            serde_json::json!({
+                "locale": "en",
+                "recentFolders": [],
+                "remoteServers": [{
+                    "id": "srv-remote",
+                    "name": "Remote",
+                    "baseUrl": "http://127.0.0.1:9999"
+                }]
+            }),
         );
         workspace::rename_tab(s, &temp_key, "BG Kept");
-        // Switch launcher to a saved server while keeping the primary-host temp tab open.
+        workspace::rename_tab(s, &temp_key_2, "BG Kept 2");
+        // Switch launcher to a saved server while keeping both primary-host temp tabs open.
         workspace::new_tab(s, tx);
         if let Some(l) = s.screen.launcher_mut() {
             let profile = codenomad_client::settings::servers::RemoteServerProfile {
@@ -2425,16 +2486,62 @@ fn keeping_primary_host_temp_tab_while_saved_server_active_patches_primary_and_n
             && server
                 .requests()
                 .iter()
-                .any(|(req, _)| req == "PATCH /api/storage/state/ui HTTP/1.1")
+                .filter(|(req, _)| req == "PATCH /api/storage/state/ui HTTP/1.1")
+                .count()
+                == 1
     });
-    let patches_after_first = server
-        .requests()
-        .iter()
-        .filter(|(req, _)| req == "PATCH /api/storage/state/ui HTTP/1.1")
-        .count();
-    assert_eq!(patches_after_first, 1);
+    assert!(
+        rt.state
+            .screen
+            .launcher()
+            .is_some_and(|l| l.saved_server.is_some()),
+        "saved server selection must remain active during primary-host Keep"
+    );
+    assert!(
+        crate::settings::recent_folders(&rt.state)
+            .iter()
+            .any(|(path, _, name)| path == "/tmp/cn-primary-bg"
+                && name.as_deref() == Some("BG Kept")),
+        "remember_kept_recent must update local settings snapshot so chained Keeps do not overwrite earlier recents"
+    );
 
-    // Second Keep returns temporary_not_temporary: must NOT emit a second recentFolders PATCH.
+    // Second Keep while saved-server is still active must preserve the first kept folder.
+    rt.update(|s, tx| {
+        strings::with_locale("en", || {
+            assert!(keep_tab(s, &temp_key_2, tx));
+        });
+    });
+    wait_until(&mut rt, |s| {
+        !s.temporary.in_flight()
+            && server
+                .requests()
+                .iter()
+                .filter(|(req, _)| req == "PATCH /api/storage/state/ui HTTP/1.1")
+                .count()
+                == 2
+    });
+    let second_patch = server
+        .requests()
+        .into_iter()
+        .filter(|(req, _)| req == "PATCH /api/storage/state/ui HTTP/1.1")
+        .nth(1)
+        .map(|(_, body)| body)
+        .expect("expected second recentFolders PATCH");
+    assert!(
+        second_patch.contains("/tmp/cn-primary-bg")
+            && second_patch.contains("BG Kept")
+            && second_patch.contains("/tmp/cn-primary-bg-2")
+            && second_patch.contains("BG Kept 2"),
+        "chained Keep while saved-server active must retain earlier kept recent: {second_patch}"
+    );
+
+    // Switch back to the primary host before opening key2 so keep_tab actually reaches the
+    // primary-host server and exercises the 409 temporary_not_temporary response path.
+    rt.update(|s, _| {
+        if let Some(l) = s.screen.launcher_mut() {
+            crate::launcher::saved_server::activate(l, None);
+        }
+    });
     open_fixture_tab(
         &mut rt,
         "ws-temp-already-not-temp",
@@ -2443,19 +2550,31 @@ fn keeping_primary_host_temp_tab_while_saved_server_active_patches_primary_and_n
         vec![],
     );
     let key2 = rt.state.workspace.as_ref().unwrap().active_key().to_owned();
+    assert!(workspace::temporary_tab_info(&rt.state, &key2).is_some());
     rt.update(|s, tx| {
         strings::with_locale("en", || {
             assert!(keep_tab(s, &key2, tx));
         });
     });
     wait_until(&mut rt, |s| !s.temporary.in_flight());
-    let patches_after_second = server
+    assert!(
+        server
+            .requests()
+            .iter()
+            .any(|(req, _)| req == "POST /api/workspaces/ws-temp-already-not-temp/keep HTTP/1.1"),
+        "second Keep must actually hit the primary-host mock server"
+    );
+    assert!(
+        workspace::temporary_tab_info(&rt.state, &key2).is_none(),
+        "409 temporary_not_temporary Keep response must still clear the tab's temporary mark"
+    );
+    let patches_after_third = server
         .requests()
         .iter()
         .filter(|(req, _)| req == "PATCH /api/storage/state/ui HTTP/1.1")
         .count();
     assert_eq!(
-        patches_after_second, 1,
+        patches_after_third, 2,
         "temporary_not_temporary Keep response must not overwrite or re-add recentFolders"
     );
 }

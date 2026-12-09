@@ -301,6 +301,7 @@ pub(crate) fn remember_kept_recent(
     let next_rows = upsert_recent_row(rows, folder, now_ms, custom_name);
     let backend = backend.clone();
     let patch = serde_json::json!({ "recentFolders": next_rows });
+    crate::settings::update_recent_folders_optimistic(s, &patch);
     crate::platform::spawn(async move {
         let _ = codenomad_client::settings::Owner::State
             .patch(&backend, &patch, false)

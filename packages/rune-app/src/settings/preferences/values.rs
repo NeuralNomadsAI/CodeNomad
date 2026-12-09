@@ -333,13 +333,17 @@ impl Preferences {
         }
     }
 
-    pub(in crate::settings) fn apply_recent_folders_snapshot(&mut self, value: &Value) {
+    pub(in crate::settings) fn update_recent_folders_optimistic(&mut self, value: &Value) {
         if let Some(recents) = value.get("recentFolders").filter(|v| v.is_array())
             && let Some(state) = self.state.snapshot.as_mut().and_then(Value::as_object_mut)
         {
             state.insert("recentFolders".into(), recents.clone());
             self.revision += 1;
         }
+    }
+
+    pub(in crate::settings) fn apply_recent_folders_snapshot(&mut self, value: &Value) {
+        self.update_recent_folders_optimistic(value);
         self.invalidate_from_sse(Owner::State);
     }
 
