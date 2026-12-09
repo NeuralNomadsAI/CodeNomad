@@ -517,27 +517,6 @@ pub fn announce_alert(tx: &mut rune::Tx, message: &str) {
     tx.announce(message, rune::LiveRegion::Assertive);
 }
 
-pub fn suggestion_list<S: 'static>(
-    key: &str,
-    anchor: &str,
-    label: &str,
-    empty: &str,
-    active: usize,
-    items: impl IntoIterator<Item = (String, String)>,
-) -> rune_kit::PopupList<S> {
-    rune_kit::PopupList::new(key, anchor)
-        .label(label)
-        .empty_message(empty)
-        .active(Some(active))
-        .items(
-            items
-                .into_iter()
-                .enumerate()
-                .map(|(index, (name, description))| {
-                    rune_kit::PopupItem::new(index.to_string(), name).description(description)
-                }),
-        )
-}
 pub fn with_overlays(base: El, layers: Vec<El>) -> El {
     rune_kit::root(base, layers)
 }

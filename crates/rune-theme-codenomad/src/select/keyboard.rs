@@ -108,21 +108,12 @@ pub(super) fn make_close_handlers<S: 'static>(
     let close_nav: CloseNavFn = Box::new(move |el, trigger_key, keys| {
         let close = f.clone();
         el.on_key(move |s: &mut S, event, tx| {
-            if event.key == Key::Tab
-                && !event.mods.ctrl
-                && !event.mods.alt
-                && !event.mods.cmd
-                && !event.mods.logo
-            {
-                close(s, tx);
-                return false;
-            }
             if event.mods != Mods::default() {
                 return false;
             }
             if event.key == Key::Escape {
                 close(s, tx);
-                tx.focus(trigger_key.clone(), true);
+                tx.return_focus(trigger_key.clone(), true);
                 return true;
             }
             if keys.is_empty() {
@@ -166,7 +157,7 @@ pub(super) fn make_choose_handlers<S: 'static>(
             let key_focus = trigger_key.clone();
             el.on_press_tx(move |s: &mut S, tx| {
                 click(s, index, &click_val, tx);
-                tx.focus(click_focus.clone(), tx.focus_visible());
+                tx.return_focus(click_focus.clone(), tx.focus_visible());
             })
             .on_key(move |s: &mut S, event, tx| {
                 if event.mods != Mods::default() {
@@ -176,14 +167,14 @@ pub(super) fn make_choose_handlers<S: 'static>(
                     Key::Enter => {
                         if !tx.key_repeat() {
                             key(s, index, &key_val, tx);
-                            tx.focus(key_focus.clone(), true);
+                            tx.return_focus(key_focus.clone(), true);
                         }
                         true
                     }
                     Key::Text(ref ch) if ch == " " => {
                         if !tx.key_repeat() {
                             key(s, index, &key_val, tx);
-                            tx.focus(key_focus.clone(), true);
+                            tx.return_focus(key_focus.clone(), true);
                         }
                         true
                     }
