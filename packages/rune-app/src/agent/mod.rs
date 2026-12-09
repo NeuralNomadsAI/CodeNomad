@@ -28,6 +28,8 @@ pub use worker::{Handle, start};
 #[cfg(test)]
 mod external_form_reconcile_tests;
 #[cfg(test)]
+mod form_reply_dedup_tests;
+#[cfg(test)]
 mod tests;
 pub(crate) mod view;
 #[cfg(test)]
