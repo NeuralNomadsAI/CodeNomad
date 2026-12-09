@@ -231,6 +231,27 @@ pub(crate) fn publish_icon_status(s: &mut State) {
     s.notifications.set_session_status(status);
 }
 
+pub(crate) fn forget_deleted_session_markers(s: &mut State, ids: &[String]) {
+    let Some(ui) = &mut s.workspace else {
+        return;
+    };
+    let Some(entry) = ui.entries.get_mut(ui.active) else {
+        return;
+    };
+    let mut seen_changed = false;
+    for id in ids {
+        entry.idle_markers.remove(id);
+        if let Tab::Workspace(w) = &mut entry.saved
+            && w.view.seen_interruptions.remove(id).is_some()
+        {
+            seen_changed = true;
+        }
+    }
+    if seen_changed {
+        ui.changed();
+    }
+}
+
 pub(crate) fn clear_session_badge(s: &mut State, session_id: &str) -> bool {
     let boundary = s
         .workspace

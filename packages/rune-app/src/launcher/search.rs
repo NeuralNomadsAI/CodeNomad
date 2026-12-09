@@ -210,6 +210,19 @@ impl Search {
         self.children.remove(id);
         self.invalidate();
     }
+
+    pub fn forget_sessions(&mut self, ids: &[String], invalidate: bool) {
+        if ids.is_empty() {
+            return;
+        }
+        self.rows.retain(|row| !ids.iter().any(|id| id == &row.id));
+        for id in ids {
+            self.children.remove(id);
+        }
+        if invalidate {
+            self.invalidate();
+        }
+    }
 }
 
 #[cfg(test)]

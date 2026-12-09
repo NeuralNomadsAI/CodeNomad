@@ -180,6 +180,13 @@ struct ExpandAttemptKey {
     children_version: u64,
 }
 
+pub(super) enum DeleteOutcome {
+    Deleted,
+    Failed,
+    Unauthorized,
+    Aborted,
+}
+
 #[derive(Default)]
 pub(crate) struct Host {
     scope_key: Option<(String, String, u64)>,
@@ -211,7 +218,7 @@ pub(crate) struct Host {
         Option<String>,
         bool,
         Backend,
-        Receiver<Result<(), bool>>,
+        Receiver<DeleteOutcome>,
     )>,
     rename: Option<Box<RenameDialog>>,
     delete_confirm: Option<Box<DeleteDialog>>,

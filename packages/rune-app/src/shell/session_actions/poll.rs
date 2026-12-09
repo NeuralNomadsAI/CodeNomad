@@ -316,23 +316,27 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     let del_writes = std::mem::take(&mut s.session_actions.delete_writes);
     for (id, return_focus, is_bulk, backend, rx) in del_writes {
         match rx.try_recv() {
-            Ok(Ok(())) => {
+            Ok(super::DeleteOutcome::Deleted) => {
                 s.session_actions.deleting.remove(&id);
                 deleted_ids.push((id, return_focus));
                 changed = true;
             }
-            Ok(Err(true)) => {
+            Ok(super::DeleteOutcome::Unauthorized) => {
                 s.session_actions.deleting.remove(&id);
                 unauthorized_backend = unauthorized_backend.or(Some(backend));
                 changed = true;
             }
-            Ok(Err(false)) | Err(TryRecvError::Closed) => {
+            Ok(super::DeleteOutcome::Failed) | Err(TryRecvError::Closed) => {
                 s.session_actions.deleting.remove(&id);
                 if is_bulk {
                     bulk_delete_failed += 1;
                 } else {
                     single_delete_failed = true;
                 }
+                changed = true;
+            }
+            Ok(super::DeleteOutcome::Aborted) => {
+                s.session_actions.deleting.remove(&id);
                 changed = true;
             }
             Err(TryRecvError::Empty) => {

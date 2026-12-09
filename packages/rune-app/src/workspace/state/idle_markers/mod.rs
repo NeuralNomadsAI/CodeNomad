@@ -11,9 +11,10 @@ mod tests;
 mod tracker;
 
 pub(crate) use api::{
-    active_has_clearable_badges, clear_session_badge, publish_icon_status, session_badge_state,
-    session_children_ids, session_live_ids, session_parent_id, session_parent_version,
-    session_pending_input_ids, session_status_version, viewed_session,
+    active_has_clearable_badges, clear_session_badge, forget_deleted_session_markers,
+    publish_icon_status, session_badge_state, session_children_ids, session_live_ids,
+    session_parent_id, session_parent_version, session_pending_input_ids, session_status_version,
+    viewed_session,
 };
 #[cfg(test)]
 pub(crate) use api::{fixture_confirm_session_absent, fixture_session_marker};

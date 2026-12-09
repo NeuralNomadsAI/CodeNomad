@@ -1124,3 +1124,259 @@ fn catalogue_watch_storage_state_changed_drives_poll_and_coalesces_mid_flight_re
         );
     }
 }
+
+#[test]
+fn deleting_parent_with_active_subsession_detaches_forgets_visits_and_skips_deleting_neighbors() {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
+    use std::thread;
+    use std::time::{Duration, Instant};
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = format!("http://{}/", listener.local_addr().unwrap());
+    listener.set_nonblocking(true).unwrap();
+    let stop = Arc::new(AtomicBool::new(false));
+    let stop_srv = stop.clone();
+    let worker = thread::spawn(move || {
+        while !stop_srv.load(Ordering::Relaxed) {
+            match listener.accept() {
+                Ok((mut stream, _)) => {
+                    let _ = stream.set_nonblocking(false);
+                    let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+                    let mut buf = [0u8; 4096];
+                    let n = stream.read(&mut buf).unwrap_or(0);
+                    let req = String::from_utf8_lossy(&buf[..n]);
+                    let line = req.lines().next().unwrap_or("");
+                    let payload = if line.contains("/instance/api/session/ses_survivor") {
+                        br#"{"data":{"id":"ses_survivor","title":"Survivor","location":{"directory":"/repo"},"listWorktreeSlug":"root"}}"#.to_vec()
+                    } else {
+                        br#"{"data":[]}"#.to_vec()
+                    };
+                    let resp = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        payload.len()
+                    );
+                    let _ = stream.write_all(resp.as_bytes());
+                    let _ = stream.write_all(&payload);
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                    thread::sleep(Duration::from_millis(2));
+                }
+                Err(_) => break,
+            }
+        }
+    });
+
+    let mut rt = rune::Runtime::new(
+        crate::init(),
+        |_, _| rune::el(),
+        (800.0, 600.0),
+        rune::Env::new(true, 1.0),
+    );
+    let backend = Backend::unauthenticated(&addr).unwrap();
+    let project = crate::catalog::Project {
+        id: "ws-del-tree".into(),
+        path: "/repo".into(),
+        temporary: false,
+    };
+    backend.client.record_session_children(
+        &project.id,
+        [codenomad_client::http::ChildSession {
+            id: "ses_child".into(),
+            title: "Child".into(),
+            parent_id: "ses_parent".into(),
+            updated: 20,
+        }],
+    );
+
+    rt.update(|s, _| {
+        crate::gallery::shell::fixture(s);
+        let mut ui = workspace::Ui::new();
+        ui.fixture_ready();
+        s.workspace = Some(ui);
+        if let Some(l) = s.screen.launcher_mut() {
+            l.connection = Some(backend.clone());
+            l.project = Some(project.clone());
+            l.sessions = vec![
+                codenomad_client::catalog::Session {
+                    id: "ses_parent".into(),
+                    title: "Parent".into(),
+                },
+                codenomad_client::catalog::Session {
+                    id: "ses_deleting".into(),
+                    title: "Also Deleting".into(),
+                },
+                codenomad_client::catalog::Session {
+                    id: "ses_survivor".into(),
+                    title: "Survivor".into(),
+                },
+            ];
+            l.visits.record("ses_parent", None, true);
+            l.visits.record("ses_child", None, true);
+        }
+        workspace::opened(s, &project);
+        let mut bound = backend.clone();
+        bound.workspace = project.id.clone();
+        bound.session = "ses_child".into();
+        let _ = workspace::bound(s, &bound);
+        s.screen.show_chat();
+        s.phase = crate::Phase::Ready;
+        s.session_actions.favorites.insert("ses_child".into());
+        s.session_actions.expanded.insert("ses_parent".into());
+        // Mark `ses_deleting` as still in-flight in a bulk delete batch so fallback skips it.
+        s.session_actions.deleting.insert("ses_deleting".into());
+    });
+
+    rt.update(|s, tx| {
+        super::actions::apply_deleted_session(s, "ses_parent", None, tx);
+    });
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < deadline {
+        rt.update(|s, tx| {
+            let _ = crate::launcher::poll(s, tx);
+            let _ = poll(s, tx);
+        });
+        rt.frame(1.0 / 60.0);
+        if workspace::active_session(&rt.state) == Some("ses_survivor") {
+            break;
+        }
+        thread::sleep(Duration::from_millis(5));
+    }
+    stop.store(true, Ordering::Relaxed);
+    worker.join().unwrap();
+
+    assert_eq!(
+        workspace::active_session(&rt.state),
+        Some("ses_survivor"),
+        "deleting parent of active subsession must switch away and skip neighbors that are also being deleted"
+    );
+    assert!(
+        !rt.state.session_actions.favorites.contains("ses_child"),
+        "deleting parent must purge descendant from favorites"
+    );
+    assert!(
+        !rt.state.session_actions.expanded.contains("ses_parent"),
+        "deleting parent must clear expanded state"
+    );
+    let l = rt.state.screen.launcher().unwrap();
+    let visits: Vec<&str> = l
+        .visits
+        .current()
+        .into_iter()
+        .chain(l.visits.steps(true, None).map(|(_, id)| id))
+        .chain(l.visits.steps(false, None).map(|(_, id)| id))
+        .collect();
+    assert!(
+        !visits.contains(&"ses_parent") && !visits.contains(&"ses_child"),
+        "deleted parent and descendant must be forgotten from Back/Forward visit history: {visits:?}"
+    );
+
+    // When no surviving neighbor exists, deleting the parent must detach the active subsession.
+    rt.update(|s, tx| {
+        if let Some(l) = s.screen.launcher_mut() {
+            l.pending = false;
+            l.sessions.clear();
+            l.sessions.push(codenomad_client::catalog::Session {
+                id: "ses_lone_parent".into(),
+                title: "Lone Parent".into(),
+            });
+            l.connection
+                .as_ref()
+                .unwrap()
+                .client
+                .record_session_children(
+                    &project.id,
+                    [codenomad_client::http::ChildSession {
+                        id: "ses_lone_child".into(),
+                        title: "Lone Child".into(),
+                        parent_id: "ses_lone_parent".into(),
+                        updated: 30,
+                    }],
+                );
+        }
+        let mut bound = backend.clone();
+        bound.workspace = project.id.clone();
+        bound.session = "ses_lone_child".into();
+        let _ = workspace::bound(s, &bound);
+        s.screen.show_chat();
+        s.phase = crate::Phase::Ready;
+        s.session_actions.deleting.clear();
+        super::actions::apply_deleted_session(s, "ses_lone_parent", None, tx);
+    });
+    assert_eq!(
+        workspace::active_session(&rt.state),
+        None,
+        "deleting the last parent must detach its active subsession"
+    );
+}
+
+#[test]
+fn bulk_delete_abort_clears_remaining_without_inflating_error_count() {
+    let mut rt = rune::Runtime::new(
+        crate::init(),
+        |_, _| rune::el(),
+        (800.0, 600.0),
+        rune::Env::new(true, 1.0),
+    );
+    let backend = Backend::unauthenticated("http://127.0.0.1:9999").unwrap();
+    rt.update(|s, tx| {
+        crate::gallery::shell::fixture(s);
+        if let Some(l) = s.screen.launcher_mut() {
+            l.connection = Some(backend.clone());
+        }
+        let (tx1, rx1) = codenomad_client::bounded(1);
+        let (tx2, rx2) = codenomad_client::bounded(1);
+        let (tx3, rx3) = codenomad_client::bounded(1);
+        s.session_actions.deleting.insert("ses_1".into());
+        s.session_actions.deleting.insert("ses_2".into());
+        s.session_actions.deleting.insert("ses_3".into());
+        s.session_actions
+            .delete_writes
+            .push(("ses_1".into(), None, true, backend.clone(), rx1));
+        s.session_actions
+            .delete_writes
+            .push(("ses_2".into(), None, true, backend.clone(), rx2));
+        s.session_actions
+            .delete_writes
+            .push(("ses_3".into(), None, true, backend.clone(), rx3));
+        let _ = tx1.try_send(super::DeleteOutcome::Unauthorized);
+        let _ = tx2.try_send(super::DeleteOutcome::Aborted);
+        let _ = tx3.try_send(super::DeleteOutcome::Aborted);
+        let _ = poll(s, tx);
+        assert!(
+            s.session_actions.deleting.is_empty(),
+            "aborted bulk delete siblings must clear deleting markers"
+        );
+        assert!(
+            s.notifications.queued_messages().is_empty(),
+            "unauthorized bulk delete abort must not emit a spurious bulk-delete error notification"
+        );
+
+        // A non-auth failure aborting subsequent items must report only the single failed item.
+        let (tx4, rx4) = codenomad_client::bounded(1);
+        let (tx5, rx5) = codenomad_client::bounded(1);
+        s.session_actions.deleting.insert("ses_4".into());
+        s.session_actions.deleting.insert("ses_5".into());
+        s.session_actions
+            .delete_writes
+            .push(("ses_4".into(), None, true, backend.clone(), rx4));
+        s.session_actions
+            .delete_writes
+            .push(("ses_5".into(), None, true, backend.clone(), rx5));
+        let _ = tx4.try_send(super::DeleteOutcome::Failed);
+        let _ = tx5.try_send(super::DeleteOutcome::Aborted);
+        let _ = poll(s, tx);
+        assert!(s.session_actions.deleting.is_empty());
+        let msgs = s.notifications.queued_messages();
+        assert_eq!(msgs.len(), 1);
+        assert!(
+            msgs[0].1.contains('1') && !msgs[0].1.contains('2'),
+            "aborted sibling must not inflate bulk delete failure count: {:?}",
+            msgs[0].1
+        );
+    });
+}

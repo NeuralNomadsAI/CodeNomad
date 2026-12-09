@@ -380,6 +380,7 @@ pub(super) fn apply_hints(
                             l.sessions.retain(|row| row.id != hint.session);
                             l.linked.rows.retain(|row| row.id != hint.session);
                             l.listed_sessions.remove(&hint.session);
+                            l.visits.forget(std::slice::from_ref(&hint.session));
                             catalogue_changed = true;
                         }
                         if let Some(conn) = &l.connection {
