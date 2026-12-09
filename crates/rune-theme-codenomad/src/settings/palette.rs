@@ -6,7 +6,7 @@ use crate::{
     tokens,
 };
 use rune::{Color, El, TextEdit, col, el, row, text};
-use rune_kit::{Slider, TextInput};
+use rune_kit::Slider;
 
 const PICKER_WIDTH: f32 = 160.0;
 const SWATCH_COUNT: f32 = 13.0;
@@ -185,9 +185,8 @@ pub fn color_editor<S: 'static>(
         .border(1.0, t.color("border-base"));
     let close_modal = on_close.clone();
     let close_btn = on_close;
-    let hex_field = TextInput::new(hex_input)
+    let hex_field = layout::hinted_literal_field(hex_input, "#RRGGBB")
         .label(title)
-        .placeholder("#RRGGBB")
         .on_edit(on_hex_edit)
         .on_change(move |s: &mut S, _| on_hex_change(s))
         .build(&field_kit)
@@ -274,7 +273,7 @@ pub fn name_editor<S: 'static>(
         .child(text(label).text_role(TextRole::Label))
         .child(
             el().grow(1.0).shrink().child(
-                TextInput::new(edit)
+                layout::field(edit)
                     .label(label)
                     .disabled(disabled)
                     .on_edit(on_edit)

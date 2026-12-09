@@ -1,4 +1,4 @@
-use super::{card_title, icons, setting_row_with_info, settings_kit};
+use super::{card_title, icons, setting_row_with_info};
 use crate::{
     Length, Space, TextRole,
     layout::{self, Layout},
@@ -272,7 +272,7 @@ pub fn config_files_toolbar(picker: El, status: Option<El>, save_btn: El, reload
         )
 }
 
-/// Multi-line scrollable monospace code editor for Config Files.
+/// Multi-line scrollable monospace code editor for Config Files on shared `code_kit`.
 /// Never clamps to 1 line (`auto_grow(1, 1)` is never applied here).
 pub fn code_editor<S: 'static>(
     edit: &rune::TextEdit,
@@ -282,22 +282,7 @@ pub fn code_editor<S: 'static>(
     on_edit: impl for<'a> Fn(&'a mut S) -> &'a mut rune::TextEdit + 'static,
     on_change: impl Fn(&mut S, &mut rune::Tx) + 'static,
 ) -> El {
-    let dark = layout::dark();
-    let t = tokens(dark);
-    let mut kit = settings_kit(dark);
-    let mono = rune::TextStyle::new(13.0, t.number("font-weight-regular").px())
-        .lh(19.5)
-        .mono();
-    kit.ty.ui = mono;
-    kit.ty.ui_compact = mono;
-    kit.c.bg_base = t.color("surface-canvas");
-    kit.c.border_muted = t.color("border-base");
-    kit.elevation = kit.elevation.with_input(vec![rune::Shadow {
-        inset: true,
-        spread: 1.0,
-        color: t.color("border-base"),
-        ..Default::default()
-    }]);
+    let kit = crate::document_reader::editor::code_kit(layout::dark());
     rune_kit::TextArea::new(edit)
         .label(label)
         .placeholder(placeholder)

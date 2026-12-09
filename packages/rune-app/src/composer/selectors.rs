@@ -511,12 +511,21 @@ pub(super) fn agent_overlay(s: &State, layer: &mut Vec<El>) {
         }
     };
 
+    let clear_scope = scope.clone();
     model_picker::agent_picker_popover(
         "composer-agent-selector",
         &label,
         &s.composer.agent_search,
         t("agentSelector.placeholder"),
+        t("sessionList.status.clear"),
         screen::edit(&scope, screen::Editor::Agent),
+        move |s: &mut State, tx| {
+            if s.current_scope(&clear_scope) {
+                s.composer.agent_search = TextEdit::new("");
+                s.composer.agent_picker = Some(0);
+                tx.focus("agent-search", tx.focus_visible());
+            }
+        },
         on_key_preview,
         move |s: &mut State, tx| {
             if s.current_scope(&dismiss_scope) {

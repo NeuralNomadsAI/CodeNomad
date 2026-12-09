@@ -180,10 +180,3 @@ pub fn playbook_chip<S: 'static>(
         .on_key(crate::layout::enter_action(action))
         .child(text(label).font(style).color(t.color("accent-primary")))
 }
-
-/// Multi-line text area with placeholder hint for Mission editor fields.
-pub fn hinted_textarea(edit: &rune::edit::TextEdit, hint: &str) -> rune_kit::TextArea {
-    crate::layout::textarea(edit)
-        .placeholder(hint)
-        .auto_grow(1, 6)
-}

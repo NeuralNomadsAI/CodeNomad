@@ -86,6 +86,12 @@ pub fn field_kit(dark: bool) -> KitRef {
         kit
     }))
 }
+pub(crate) fn field_metrics(dark: bool) -> FieldMetrics {
+    field_kit(dark)
+        .metrics
+        .field
+        .expect("field_kit defines field metrics")
+}
 pub(crate) fn build(dark: bool) -> Kit {
     let t = tokens(dark);
     let shadows = if crate::layout::source_palette() {

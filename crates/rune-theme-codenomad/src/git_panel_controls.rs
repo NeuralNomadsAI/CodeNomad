@@ -1,12 +1,12 @@
 use crate::{
-    Space, field_kit,
+    Space,
     icon_button::{ButtonIntent, IconButton as ThemeIconButton, IconButtonSurface},
     kit,
     layout::{self, Layout, dark},
     tokens,
 };
 pub use rune::Icon as Glyph;
-use rune::{Color, El, Phase, ScrollSpec, TextStyle, Tx, col, edit::TextEdit, el, row, text};
+use rune::{Color, El, Phase, ScrollSpec, TextStyle, Tx, col, el, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, SegmentedControl, Select, SelectAppearance};
 use std::rc::Rc;
 
@@ -701,19 +701,6 @@ pub fn session_worktree_bar<S: 'static>(
     }
 
     Some(trigger)
-}
-
-pub fn commit_message<S: 'static>(
-    text: &TextEdit,
-    label: &str,
-    edit: impl Fn(&mut S) -> &mut TextEdit + 'static,
-) -> El {
-    layout::textarea(text)
-        .label(label)
-        .placeholder(label)
-        .on_edit(edit)
-        .build(&field_kit(dark()))
-        .remaining()
 }
 
 pub fn file<S: 'static>(

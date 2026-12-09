@@ -11,6 +11,7 @@ use rune::{Cx, El, Tx, col, text};
 use rune_theme_codenomad::{
     Space, field_kit, git_panel, launcher as theme,
     layout::{self, Layout, literal_field},
+    search_field::SearchField,
     shell::icons,
 };
 use std::rc::Rc;
@@ -664,7 +665,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let recent_header_right = Some(theme::recent_header_right(retry, source_icon, source_label));
 
     let recent_filter = has_recents.then(|| {
-        let field =
+        let field = SearchField::boxed(
             layout::hinted_field(&l.recent_query, t("newInstanceLauncher.searchPlaceholder"))
                 .label(t("newInstanceLauncher.searchLabel"))
                 .input_mode(rune::InputMode::Search)
@@ -680,9 +681,20 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                             &mut s.rejected_edit
                         }
                     }
-                })
-                .build(&field_kit(layout::dark()))
-                .key("recent-filter");
+                }),
+            "recent-filter",
+        )
+        .clear_button(
+            !l.recent_query.text.is_empty(),
+            t("sessionList.status.clear"),
+            screen::action_tx(&scope, |s, tx| {
+                if let Some(l) = s.screen.launcher_mut() {
+                    l.recent_query = rune::TextEdit::new("");
+                }
+                tx.focus("recent-filter", tx.focus_visible());
+            }),
+        )
+        .build();
         theme::section_padding(field)
     });
     let recent_body = if !has_recents {
