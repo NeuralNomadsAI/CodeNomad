@@ -1,7 +1,6 @@
 use super::{ARROW_UP_RIGHT, META_ICON_SIZE, StatusTone, TOOLBAR_ICON_SIZE, status_badge};
 use crate::{
-    Space, TextRole,
-    icon_button::IconButton,
+    Space, TextRole, info_trigger,
     layout::{self, Layout, dark},
     tokens,
 };
@@ -21,26 +20,12 @@ pub fn reader_column(content: El) -> El {
     )
 }
 
-/// Standalone info icon row rendered below the Mission Reader header band. Like every "i", it
-/// shows its tip on click only.
+/// Standalone info icon row rendered below the Mission Reader header band.
 pub fn reader_info_row<S: 'static>(tip: &str, open: bool, toggle: impl Fn(&mut S) + 'static) -> El {
-    let toggle: crate::primitives::TxAction<S> = std::rc::Rc::new(move |s, _| toggle(s));
-    let button = IconButton::disclosure(&crate::timeline::icons::INFO, tip, open)
-        .neutral_treatment()
-        .key("mission-reader-info")
-        .size(20.0)
-        .icon_size(14.0)
-        .no_help()
-        .description(tip)
-        .activate_on_space(false)
-        .on_press_rc(toggle.clone())
-        .build();
-    let button = if open {
-        crate::settings::pinned_info(button, tip, toggle)
-    } else {
-        button
-    };
-    row().full_width().center_y().child(button)
+    row()
+        .full_width()
+        .center_y()
+        .child(info_trigger::tip(tip, tip, open, toggle).key("mission-reader-info"))
 }
 
 /// Section heading inside the Mission Reader body, rendered in white body text.

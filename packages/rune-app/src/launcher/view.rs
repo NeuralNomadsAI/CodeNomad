@@ -9,8 +9,11 @@ use crate::{
 };
 use rune::{Cx, El, Tx, col, text};
 use rune_theme_codenomad::{
-    Space, field_kit, git_panel, launcher as theme,
+    Space,
+    action_menu::{self, MenuTrigger},
+    field_kit, launcher as theme,
     layout::{self, Layout, literal_field},
+    search_field::SearchField,
     shell::icons,
 };
 use std::rc::Rc;
@@ -40,7 +43,7 @@ fn build_recent_menu(s: &State, entry: &recent::RecentEntry, disabled: bool) -> 
     let rename_tab_key = entry.open_tab_key.clone();
     let rename_seed = entry.display_name.clone();
     let rename_return = trigger_key.clone();
-    let mut rename_item = theme::menu::Item::new(
+    let mut rename_item = action_menu::Item::new(
         "rename",
         t("folderSelection.recent.rename"),
         screen::action_tx(&scope, move |s: &mut State, tx: &mut Tx| {
@@ -64,25 +67,27 @@ fn build_recent_menu(s: &State, entry: &recent::RecentEntry, disabled: bool) -> 
             }
         }),
     );
-    rename_item.icon = Some(Rc::new(|| theme::menu_icon(&icons::PENCIL)));
+    rename_item.icon = Some(Rc::new(|| action_menu::item_icon(&icons::PENCIL)));
     rename_item.disabled = disabled;
 
     let remove_path = entry.path.clone();
-    let mut remove_item = theme::menu::Item::new(
+    let mut remove_item = action_menu::Item::new(
         "remove",
         t("folderSelection.recent.remove"),
         screen::action_tx(&scope, move |s: &mut State, tx: &mut Tx| {
             launcher::remove_recent(s, &remove_path, tx);
         }),
     );
-    remove_item.icon = Some(Rc::new(|| theme::menu_icon(&theme::TRASH)));
+    remove_item.icon = Some(Rc::new(|| action_menu::item_icon(&theme::TRASH)));
     remove_item.disabled = disabled;
 
-    let mut menu = theme::menu::Menu::new(
+    let mut menu = action_menu::Menu::new(
         &key,
         &label,
         vec![Rc::new(rename_item), Rc::new(remove_item)],
     );
+    menu.min_width = Some(action_menu::WIDE_MIN_WIDTH);
+    menu.single_line_labels = true;
     let open_key = key.clone();
     let open_scope = scope;
     menu.on_open_change = Some(Rc::new(move |s: &mut State, open, _| {
@@ -96,11 +101,11 @@ fn build_recent_menu(s: &State, entry: &recent::RecentEntry, disabled: bool) -> 
             }
         }
     }));
-    theme::menu::view(
+    action_menu::view(
         &l.recent_menu,
         launcher::recent_menu_state,
         Rc::new(menu),
-        git_panel::overflow_trigger(&label),
+        MenuTrigger::compact(&label),
         theme::menu_viewport_width(s.shell.width()),
     )
 }
@@ -664,7 +669,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let recent_header_right = Some(theme::recent_header_right(retry, source_icon, source_label));
 
     let recent_filter = has_recents.then(|| {
-        let field =
+        let field = SearchField::boxed(
             layout::hinted_field(&l.recent_query, t("newInstanceLauncher.searchPlaceholder"))
                 .label(t("newInstanceLauncher.searchLabel"))
                 .input_mode(rune::InputMode::Search)
@@ -680,9 +685,20 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                             &mut s.rejected_edit
                         }
                     }
-                })
-                .build(&field_kit(layout::dark()))
-                .key("recent-filter");
+                }),
+            "recent-filter",
+        )
+        .clear_button(
+            !l.recent_query.text.is_empty(),
+            t("sessionList.status.clear"),
+            screen::action_tx(&scope, |s, tx| {
+                if let Some(l) = s.screen.launcher_mut() {
+                    l.recent_query = rune::TextEdit::new("");
+                }
+                tx.focus("recent-filter", tx.focus_visible());
+            }),
+        )
+        .build();
         theme::section_padding(field)
     });
     let recent_body = if !has_recents {

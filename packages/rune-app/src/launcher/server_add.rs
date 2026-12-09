@@ -426,7 +426,7 @@ pub(crate) fn view(s: &State, disabled: bool, stacked_browse_height: Option<f32>
     let scope = s.input_scope.clone();
     let field_disabled = disabled || state.busy;
     let placeholder = t("folderSelection.browseMenu.addField");
-    let input = theme::hinted_literal_field(&state.input, placeholder)
+    let input = layout::hinted_literal_field(&state.input, placeholder)
         .plain()
         .disabled(field_disabled)
         .label(placeholder)
@@ -450,9 +450,7 @@ pub(crate) fn view(s: &State, disabled: bool, stacked_browse_height: Option<f32>
                 l.server_add.on_input_changed(allowed);
             }
         }))
-        .on_submit(screen::action_tx(&scope, submit))
-        .build(&theme::server_add_input_kit(layout::dark()))
-        .key(INPUT_KEY);
+        .on_submit(screen::action_tx(&scope, submit));
 
     let error_msg = state.error.map(|key| {
         let name = state.error_server.as_deref().unwrap_or_default();
@@ -464,17 +462,18 @@ pub(crate) fn view(s: &State, disabled: bool, stacked_browse_height: Option<f32>
         }
     });
     let skip_tls_el = state.tls_failed_for.is_some().then(|| {
-        theme::server_add_skip_tls(
-            SKIP_TLS_KEY,
+        rune_theme_codenomad::selection_controls::Checkbox::compact(
             t("folderSelection.browseMenu.skipTls"),
             state.skip_tls,
-            field_disabled,
-            screen::action_tx(&scope, |s, _| {
-                if let Some(l) = s.screen.launcher_mut() {
-                    l.server_add.skip_tls = !l.server_add.skip_tls;
-                }
-            }),
         )
+        .disabled(field_disabled)
+        .on_toggle_tx(screen::action_tx(&scope, |s, _| {
+            if let Some(l) = s.screen.launcher_mut() {
+                l.server_add.skip_tls = !l.server_add.skip_tls;
+            }
+        }))
+        .build()
+        .key(SKIP_TLS_KEY)
     });
     let submit_disabled = field_disabled || state.input.text.trim().is_empty();
     let on_submit_hold: Option<Box<dyn Fn(&mut State, bool, &mut Tx) + 'static>> =
@@ -496,6 +495,7 @@ pub(crate) fn view(s: &State, disabled: bool, stacked_browse_height: Option<f32>
         });
     let field = theme::server_add_field(
         input,
+        INPUT_KEY,
         state.input.focused,
         SUBMIT_KEY,
         t("folderSelection.browseMenu.add"),

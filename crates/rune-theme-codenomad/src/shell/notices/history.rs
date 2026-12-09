@@ -345,10 +345,8 @@ pub fn filter_bar<S: 'static>(
     let focus_o = t.metric("windowIconFocus", "outlineOffset").px();
 
     let filter_px = (xs + 2.0).min(sm);
-    row()
+    let container = row()
         .key("notification-filter-bar")
-        .role("radiogroup")
-        .label(group_label)
         .full_width()
         .min_h(control_h)
         .px(md)
@@ -357,52 +355,56 @@ pub fn filter_bar<S: 'static>(
         .gap(xs)
         .wrap()
         .fill(t.color("surface-subtle"))
-        .border_sides([0.0, 0.0, 1.0, 0.0], t.color("border-divider"))
-        .children(labels.into_iter().map(|(filter, label)| {
-            let is_active = filter == active;
-            let select_press = select.clone();
-            let select_key = select.clone();
-            let act = Rc::new(move |s: &mut S, tx: &mut Tx| select_key(s, filter, tx));
-            row()
-                .key(format!("notification-filter-{}", filter.key_suffix()))
-                .role("radio")
-                .focusable(true)
-                .checked(is_active)
-                .label(label)
-                .min_h(btn_h)
-                .px(filter_px)
-                .center()
-                .fill(if is_active {
-                    t.color("selection-neutral-strong-bg")
+        .border_sides([0.0, 0.0, 1.0, 0.0], t.color("border-divider"));
+    let filters = labels.map(|(f, _)| f);
+    let items = labels.into_iter().map(|(filter, label)| {
+        let is_active = filter == active;
+        let key = format!("notification-filter-{}", filter.key_suffix());
+        let chip = row()
+            .min_h(btn_h)
+            .px(filter_px)
+            .center()
+            .fill(if is_active {
+                t.color("selection-neutral-strong-bg")
+            } else {
+                Color::TRANSPARENT
+            })
+            .hover(if is_active {
+                t.color("selection-neutral-strong-bg")
+            } else {
+                t.color("surface-interactive-hover")
+            })
+            .border(
+                1.0,
+                t.color(if is_active {
+                    "border-divider"
                 } else {
-                    Color::TRANSPARENT
-                })
-                .hover(if is_active {
-                    t.color("selection-neutral-strong-bg")
-                } else {
-                    t.color("surface-interactive-hover")
-                })
-                .border(
-                    1.0,
-                    t.color(if is_active {
-                        "border-divider"
+                    "border-base"
+                }),
+            )
+            .focus_ring(focus_w, focus_o, t.color("focus-ring-color"))
+            .child(
+                text(label)
+                    .font(TextStyle::new(font_size, 500.0).lh(font_lh))
+                    .color(t.color(if is_active {
+                        "text-primary"
                     } else {
-                        "border-base"
-                    }),
-                )
-                .focus_ring(focus_w, focus_o, t.color("focus-ring-color"))
-                .on_press_tx(move |s, tx| select_press(s, filter, tx))
-                .on_key(enter_action(act))
-                .child(
-                    text(label)
-                        .font(TextStyle::new(font_size, 500.0).lh(font_lh))
-                        .color(t.color(if is_active {
-                            "text-primary"
-                        } else {
-                            "text-secondary"
-                        })),
-                )
-        }))
+                        "text-secondary"
+                    }))
+                    .a11y_hidden(),
+            );
+        crate::selection_controls::Radio::custom(key.clone(), label, is_active, chip).key(key)
+    });
+    crate::selection_controls::RadioGroup::new("notification-filter-bar", group_label)
+        .horizontal()
+        .container(container)
+        .items(items)
+        .on_select_tx(move |s: &mut S, index, _, tx| {
+            if let Some(&filter) = filters.get(index) {
+                select(s, filter, tx);
+            }
+        })
+        .build()
 }
 
 pub fn empty_state(message: &str, key: &'static str) -> El {

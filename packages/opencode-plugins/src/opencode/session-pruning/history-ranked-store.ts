@@ -1,6 +1,7 @@
 import type { DatabaseSync } from "node:sqlite"
 import { setImmediate as yieldTurn } from "node:timers/promises"
-import { z } from "zod"
+import { Schema } from "effect"
+import { contractSchema, nonNegativeInt, strExact, type ContractOutput } from "../../schema-contract"
 import { createHash } from "node:crypto"
 import { decodeRankedCursor, encodeRankedCursor, RankedHistoryRestartError } from "./history-ranked-cursor"
 import type { HistoryScope } from "./history-store"
@@ -15,8 +16,12 @@ import { BEFORE_SESSION_REVERT, hasRevertSeq } from "./navigation-scope"
 export const RANKED_LIMITS = { chunk: 128, messages: 16_384, candidates: 30_000, sessions: 600, judged: 600, prefilterBytes: 64 * 1024, scanMs: 1500, totalMs: 2000 } as const
 interface Candidate { position: number; messageID: string; sessionID: string; createdAt: number; flags?: boolean[]; score: number }
 type Judged = Rank & { hit: HistoryRankedPage["hits"][number] }
-const continuationSchema = z.object({ through: z.number().int().nonnegative().safe(), before: z.number().int().nonnegative().safe(),
-  examined: z.number().int().nonnegative().safe(), sentinel: z.string().length(64) }).strict()
+const continuationSchema = contractSchema(Schema.Struct({
+  through: nonNegativeInt,
+  before: nonNegativeInt,
+  examined: nonNegativeInt,
+  sentinel: strExact(64),
+}))
 const messageIdentity = (id: unknown) => createHash("sha256").update(String(id)).digest("hex")
 
 export async function queryRankedHistory(db: DatabaseSync, scope: HistoryScope, input: HistoryRankedInput, signal: AbortSignal,
@@ -29,7 +34,7 @@ export async function queryRankedHistory(db: DatabaseSync, scope: HistoryScope, 
     matchedSessions: 0, prefilterBypassed: 0, capped: false, caps: [], exclusions: [], hits: [], sessions: [], examinedBefore: 0, cursor: null }
   const binding = ["ranked-native-1", scope.directory, scope.projectID, scope.workspaceID, scope.sessionID,
     input.query, input.includeTechnical, input.since, input.until, input.limit]
-  let continuation: z.infer<typeof continuationSchema> | undefined
+  let continuation: ContractOutput<typeof continuationSchema> | undefined
   if (input.cursor) {
     try {
       continuation = continuationSchema.parse(decodeRankedCursor(binding, input.cursor))

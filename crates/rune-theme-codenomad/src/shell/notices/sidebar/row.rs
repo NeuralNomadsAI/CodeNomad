@@ -121,14 +121,6 @@ pub fn title(label: &str) -> El {
         .label(label)
 }
 
-/// Icon rendered inside `action_menu::Item` entries for session row actions.
-pub fn menu_icon(icon: &'static Icon) -> El {
-    let t = tokens(layout::dark());
-    rune::icon(icon, MENU_ITEM_GLYPH)
-        .color(t.color("text-secondary"))
-        .a11y_hidden()
-}
-
 pub fn menu_favorite(favorite: bool) -> El {
     crate::favorite_star::mark(favorite, MENU_ITEM_GLYPH)
 }
@@ -185,7 +177,7 @@ fn inline_action<S: 'static>(
 
 /// Visible `…` trigger for the session row overflow action menu on phone / floating drawers
 /// or compact docked desktop rows (e.g. badged rows, matching Solid `useSessionRowOverflow`).
-pub fn overflow_trigger(label: &str, comfortable: bool) -> El {
+pub fn overflow_trigger(label: &str, comfortable: bool) -> crate::action_menu::MenuTrigger {
     let t = tokens(layout::dark());
     let (side, glyph) = if comfortable {
         (
@@ -195,11 +187,10 @@ pub fn overflow_trigger(label: &str, comfortable: bool) -> El {
     } else {
         (INLINE_ACTION_TARGET, MENU_ITEM_GLYPH)
     };
-    crate::icon_button::IconButton::<()>::action(&icons::MORE_HORIZONTAL, label)
+    crate::action_menu::MenuTrigger::compact(label)
         .size(side)
         .icon_size(glyph)
         .focus_ring_role("accent-primary")
-        .build()
 }
 
 #[derive(Default)]

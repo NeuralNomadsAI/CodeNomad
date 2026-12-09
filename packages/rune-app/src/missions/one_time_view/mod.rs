@@ -22,6 +22,7 @@ use rune_theme_codenomad::{
         self as theme,
         ButtonLook::{Flat, Submit},
     },
+    info_trigger,
     layout::{self, Layout},
     missions::{self as mtheme, ActionTone, CalloutTone},
     settings as chrome,
@@ -68,11 +69,14 @@ pub(crate) fn delete_confirmation<S: 'static>(
         extra.push(theme::note(t(err_key), "alert").key("mission-delete-error"));
     }
     extra.push(
-        rune_kit::Checkbox::new(draft.dont_ask_again)
-            .label(t("missions.control.dontAskAgain"))
-            .on_toggle(toggle_dont_ask)
-            .build(&rune_theme_codenomad::kit(dark))
-            .key("mission-delete-dont-ask"),
+        rune_theme_codenomad::selection_controls::Checkbox::new(
+            t("missions.control.dontAskAgain"),
+            draft.dont_ask_again,
+        )
+        .primary_label()
+        .on_toggle(toggle_dont_ask)
+        .build()
+        .key("mission-delete-dont-ask"),
     );
     Some(
         rune_theme_codenomad::document_reader::editor::confirmation_with_danger(
@@ -121,7 +125,7 @@ fn create_view<S: 'static>(
 
     let obj_owner = owner.clone();
     let objective_field =
-        mtheme::hinted_textarea(&draft.objective, t("missions.create.objectivePlaceholder"))
+        layout::hinted_textarea(&draft.objective, t("missions.create.objectivePlaceholder"))
             .label(t("missions.create.objective"))
             .disabled(locked)
             .on_edit(move |state: &mut S| {
@@ -168,36 +172,38 @@ fn create_view<S: 'static>(
         .build(&field_kit(dark))
         .key("mission-one-time-notes");
 
-    let mut template_row = mtheme::action_bar()
-        .role("radiogroup")
-        .label(t("missions.control.template"));
-    for tpl in ALL_TEMPLATES {
-        let active = draft.template == tpl;
-        let tpl_owner = owner.clone();
-        template_row = template_row.child(
-            theme::button(
-                template_label(tpl),
-                if active { Submit } else { Flat },
-                locked,
-                move |state: &mut S, tx| {
-                    if let Some(panel) = tpl_owner.get(state).0 {
-                        let prefs = panel.one_time.prefs.clone();
-                        if let Some(Mode::Create(d)) = &mut panel.one_time.mode {
-                            d.set_template(tpl, &prefs);
-                        }
-                        if tpl == Template::Compare {
-                            panel.ensure_one_time_catalog();
-                        }
-                        tx.instant();
-                    }
-                },
-            )
-            .role("radio")
-            .checked(active)
-            .focus_selected(active)
-            .key(format!("mission-one-time-template-{tpl:?}")),
-        );
-    }
+    let tpl_owner = owner.clone();
+    let template_row = rune_theme_codenomad::selection_controls::RadioGroup::new(
+        "mission-one-time-templates",
+        t("missions.control.template"),
+    )
+    .horizontal()
+    .disabled(locked)
+    .items(ALL_TEMPLATES.into_iter().map(|tpl| {
+        let key = format!("mission-one-time-template-{tpl:?}");
+        rune_theme_codenomad::selection_controls::Radio::new(
+            key.clone(),
+            template_label(tpl),
+            draft.template == tpl,
+        )
+        .key(key)
+    }))
+    .on_select_tx(move |state: &mut S, index, _, tx| {
+        let Some(&tpl) = ALL_TEMPLATES.get(index) else {
+            return;
+        };
+        if let Some(panel) = tpl_owner.get(state).0 {
+            let prefs = panel.one_time.prefs.clone();
+            if let Some(Mode::Create(d)) = &mut panel.one_time.mode {
+                d.set_template(tpl, &prefs);
+            }
+            if tpl == Template::Compare {
+                panel.ensure_one_time_catalog();
+            }
+            tx.instant();
+        }
+    })
+    .build();
 
     let playbook_owner = owner.clone();
     let pb_tpl = draft.template;
@@ -219,35 +225,38 @@ fn create_view<S: 'static>(
     )
     .key("mission-editor-playbook");
 
-    let mut mode_row = mtheme::action_bar()
-        .role("radiogroup")
-        .label(t("missions.taskMode.label"));
-    for (mode, key) in [
+    let task_modes = [
         (TaskMode::Native, "missions.taskMode.native"),
         (TaskMode::Independent, "missions.taskMode.independent"),
-    ] {
-        let active = draft.task_mode == mode;
-        let mode_owner = owner.clone();
-        mode_row = mode_row.child(
-            theme::button(
-                t(key),
-                if active { Submit } else { Flat },
-                locked,
-                move |state: &mut S, tx| {
-                    if let Some(panel) = mode_owner.get(state).0
-                        && let Some(Mode::Create(d)) = &mut panel.one_time.mode
-                    {
-                        d.set_task_mode(mode);
-                        tx.instant();
-                    }
-                },
-            )
-            .role("radio")
-            .checked(active)
-            .focus_selected(active)
-            .key(format!("mission-one-time-task-mode-{mode:?}")),
-        );
-    }
+    ];
+    let mode_owner = owner.clone();
+    let mode_row = rune_theme_codenomad::selection_controls::RadioGroup::new(
+        "mission-one-time-task-modes",
+        t("missions.taskMode.label"),
+    )
+    .horizontal()
+    .disabled(locked)
+    .items(task_modes.into_iter().map(|(mode, key)| {
+        let item_key = format!("mission-one-time-task-mode-{mode:?}");
+        rune_theme_codenomad::selection_controls::Radio::new(
+            item_key.clone(),
+            t(key),
+            draft.task_mode == mode,
+        )
+        .key(item_key)
+    }))
+    .on_select_tx(move |state: &mut S, index, _, tx| {
+        let Some((mode, _)) = task_modes.get(index).copied() else {
+            return;
+        };
+        if let Some(panel) = mode_owner.get(state).0
+            && let Some(Mode::Create(d)) = &mut panel.one_time.mode
+        {
+            d.set_task_mode(mode);
+            tx.instant();
+        }
+    })
+    .build();
 
     let profiles_toggle_owner = owner.clone();
     let profiles_toggle = theme::button(
@@ -275,38 +284,40 @@ fn create_view<S: 'static>(
 
     let start_owner = owner.clone();
     let start_label = t("missions.scheduling.startOnCreation");
-    let start_checkbox = chrome::checkbox_cell(
-        start_label.into(),
+    let start_checkbox = rune_theme_codenomad::selection_controls::Checkbox::cell(
+        start_label,
         draft.start_on_creation,
-        locked,
-        move |state: &mut S| {
-            if let Some(panel) = start_owner.get(state).0
-                && let Some(Mode::Create(d)) = &mut panel.one_time.mode
-            {
-                d.start_on_creation = !d.start_on_creation;
-            }
-        },
     )
+    .disabled(locked)
+    .on_toggle(move |state: &mut S| {
+        if let Some(panel) = start_owner.get(state).0
+            && let Some(Mode::Create(d)) = &mut panel.one_time.mode
+        {
+            d.start_on_creation = !d.start_on_creation;
+        }
+    })
+    .build()
     .key("mission-one-time-start");
 
     let goal_owner = owner.clone();
     let goal_label = t("missions.scheduling.coordinatorGoal");
-    let goal_checkbox = chrome::checkbox_cell(
-        goal_label.into(),
+    let goal_checkbox = rune_theme_codenomad::selection_controls::Checkbox::cell(
+        goal_label,
         draft.coordinator_goal,
-        locked,
-        move |state: &mut S| {
-            if let Some(panel) = goal_owner.get(state).0
-                && let Some(Mode::Create(d)) = &mut panel.one_time.mode
-            {
-                d.coordinator_goal = !d.coordinator_goal;
-            }
-        },
     )
+    .disabled(locked)
+    .on_toggle(move |state: &mut S| {
+        if let Some(panel) = goal_owner.get(state).0
+            && let Some(Mode::Create(d)) = &mut panel.one_time.mode
+        {
+            d.coordinator_goal = !d.coordinator_goal;
+        }
+    })
+    .build()
     .key("mission-one-time-goal");
 
     let goal_hint_owner = owner.clone();
-    let goal_info = chrome::info_tip(
+    let goal_info = info_trigger::tip(
         goal_label,
         t("missions.scheduling.coordinatorGoalHint"),
         draft.coordinator_goal_hint_open,

@@ -1,36 +1,37 @@
-import { z } from "zod"
+import { Schema } from "effect"
+import { contractSchema, hex64, intRange, nonNegativeInt, passthroughStruct, safeInt, strExact, strMax, strRange, type ContractOutput } from "../../schema-contract"
 import { pruningBlockedSchema } from "./contract"
 import { USER_FILES_REFERENCE, USER_FILE_BASE64, USER_FILE_COUNT } from "./user-file-contract"
 
-const id = z.string().min(1).max(256)
-export const navigationTargetSchema = z.discriminatedUnion("kind", [
-  z.object({ kind: z.literal("latest") }).strict(),
-  z.object({ kind: z.literal("oldest") }).strict(),
-  z.object({ kind: z.literal("around"), messageID: id }).strict(),
-  z.object({ kind: z.literal("before"), messageID: id }).strict(),
-  z.object({ kind: z.literal("after"), messageID: id }).strict(),
-])
-export type NavigationTarget = z.infer<typeof navigationTargetSchema>
-export const navigationWindowInputSchema = z.object({ sessionID: id, target: navigationTargetSchema }).strict()
+const id = strRange(1, 256)
+export const navigationTargetSchema = contractSchema(Schema.Union([
+  Schema.Struct({ kind: Schema.Literal("latest") }),
+  Schema.Struct({ kind: Schema.Literal("oldest") }),
+  Schema.Struct({ kind: Schema.Literal("around"), messageID: id }),
+  Schema.Struct({ kind: Schema.Literal("before"), messageID: id }),
+  Schema.Struct({ kind: Schema.Literal("after"), messageID: id }),
+]))
+export type NavigationTarget = ContractOutput<typeof navigationTargetSchema>
+export const navigationWindowInputSchema = contractSchema(Schema.Struct({ sessionID: id, target: navigationTargetSchema.schema }))
 export const WINDOW_FILTER_TOOLS = [
   "bash", "read", "write", "edit", "patch", "webfetch", "websearch",
   "glob", "grep", "task", "execute", "skill", "question", "invalid", "other",
 ] as const
 export type WindowFilterTool = typeof WINDOW_FILTER_TOOLS[number]
 const windowFilterToolSet = new Set<string>(WINDOW_FILTER_TOOLS)
-export const windowFilterSchema = z.object({
-  hideAllTools: z.boolean().optional(),
-  hideTools: z.array(z.enum(WINDOW_FILTER_TOOLS)).max(WINDOW_FILTER_TOOLS.length).optional(),
-  hideReasoning: z.boolean().optional(),
-  hideSystem: z.boolean().optional(),
-}).strict()
-export type WindowFilter = z.infer<typeof windowFilterSchema>
-export const navigationWindowFilteredInputSchema = z.object({
+export const windowFilterSchema = contractSchema(Schema.Struct({
+  hideAllTools: Schema.optional(Schema.Boolean),
+  hideTools: Schema.optional(Schema.Array(Schema.Literals(WINDOW_FILTER_TOOLS)).check(Schema.isMaxLength(WINDOW_FILTER_TOOLS.length))),
+  hideReasoning: Schema.optional(Schema.Boolean),
+  hideSystem: Schema.optional(Schema.Boolean),
+}))
+export type WindowFilter = ContractOutput<typeof windowFilterSchema>
+export const navigationWindowFilteredInputSchema = contractSchema(Schema.Struct({
   sessionID: id,
-  target: navigationTargetSchema,
-  referenceFiles: z.boolean().optional(),
-  filter: windowFilterSchema,
-}).strict()
+  target: navigationTargetSchema.schema,
+  referenceFiles: Schema.optional(Schema.Boolean),
+  filter: windowFilterSchema.schema,
+}))
 export const WINDOW_FILTER_HEADER = "x-codenomad-window-filter"
 export function parseWindowFilterHeader(raw: unknown): WindowFilter | undefined {
   if (typeof raw !== "string" || raw.length === 0 || raw.length > 256 || /\s/.test(raw)) return undefined
@@ -67,33 +68,42 @@ export function parseWindowFilterHeader(raw: unknown): WindowFilter | undefined 
   }
   return (filter.hideAllTools || filter.hideTools?.length || filter.hideReasoning || filter.hideSystem) ? filter : undefined
 }
-export const sessionAttachmentInputSchema = z.object({
-  sessionID: id, messageID: id, fileIndex: z.number().int().min(0).max(USER_FILE_COUNT - 1), sha256: z.string().length(64),
-  confirm: z.literal(true).optional(),
-}).strict()
-export const sessionAttachmentResultSchema = z.union([
-  pruningBlockedSchema, z.object({ status: z.enum(["missing", "too_large", "current"]) }).strict(),
-  z.object({ status: z.literal("file"), data: z.string().max(USER_FILE_BASE64) }).strict(),
-])
-const outlineCursorSchema = z.object({ after: z.number().int().nonnegative(), through: z.number().int().nonnegative() }).strict()
-export const outlineCheckpointSchema = z.object({ after: z.number().int().min(-1), through: z.number().int().nonnegative(),
-  digest: z.string().regex(/^[a-f0-9]{64}$/) }).strict()
-export type OutlineCheckpoint = z.infer<typeof outlineCheckpointSchema>
-export const outlineInputSchema = z.object({ sessionID: id,
-  cursor: outlineCursorSchema.optional(),
-  after: z.number().int().min(-1).optional(),
-  known: z.array(outlineCheckpointSchema).max(512).optional(),
-}).strict()
-const messageType = z.enum(["user", "assistant", "system", "synthetic", "skill", "shell", "compaction", "idle", "agent-switched", "model-switched", "location-switched"])
-const count = z.number().int().nonnegative()
+export const sessionAttachmentInputSchema = contractSchema(Schema.Struct({
+  sessionID: id,
+  messageID: id,
+  fileIndex: intRange(0, USER_FILE_COUNT - 1),
+  sha256: strExact(64),
+  confirm: Schema.optional(Schema.Literal(true)),
+}))
+export const sessionAttachmentResultSchema = contractSchema(Schema.Union([
+  pruningBlockedSchema.schema,
+  Schema.Struct({ status: Schema.Literals(["missing", "too_large", "current"]) }),
+  Schema.Struct({ status: Schema.Literal("file"), data: strMax(USER_FILE_BASE64) }),
+]))
+const outlineCursorSchema = Schema.Struct({ after: nonNegativeInt, through: nonNegativeInt })
+const outlineCheckpointFields = {
+  after: safeInt.check(Schema.isGreaterThanOrEqualTo(-1)),
+  through: nonNegativeInt,
+  digest: hex64,
+}
+export const outlineCheckpointSchema = contractSchema(Schema.Struct(outlineCheckpointFields))
+export type OutlineCheckpoint = ContractOutput<typeof outlineCheckpointSchema>
+export const outlineInputSchema = contractSchema(Schema.Struct({
+  sessionID: id,
+  cursor: Schema.optional(outlineCursorSchema),
+  after: Schema.optional(safeInt.check(Schema.isGreaterThanOrEqualTo(-1))),
+  known: Schema.optional(Schema.Array(outlineCheckpointSchema.schema).check(Schema.isMaxLength(512))),
+}))
+const messageType = Schema.Literals(["user", "assistant", "system", "synthetic", "skill", "shell", "compaction", "idle", "agent-switched", "model-switched", "location-switched"])
+const count = nonNegativeInt
 const outlineEntryShape = {
   id, seq: count, type: messageType, tools: count, reasoning: count,
   // Non-blank visible text parts; absent from older plugin copies, so unknown.
-  text: count.optional(),
-  toolName: z.string().max(256).optional(),
+  text: Schema.optional(count),
+  toolName: Schema.optional(strMax(256)),
 }
 /** The `outline` method's entries. Backends validate them strictly: never extend this shape. */
-export const outlineEntrySchema = z.object(outlineEntryShape).strict()
+export const outlineEntrySchema = contractSchema(Schema.Struct(outlineEntryShape))
 /**
  * The parts a transcript message shows before any reveal: all of them up to
  * the limit, otherwise its first and last halves around the omitted parts
@@ -111,29 +121,55 @@ export const OUTLINE_LAYOUT_PATTERN = new RegExp(`^(?:[RTX]{0,${MESSAGE_DISPLAY_
  * `tools`), and whether the first displayed run after them `continues` the
  * native run before them, so the markers after them keep native ordinals.
  */
-export const outlineLayoutEntrySchema = z.object({ ...outlineEntryShape,
-  layout: z.string().regex(OUTLINE_LAYOUT_PATTERN).optional(),
-  omitted: z.object({ reasoning: count, text: count, continues: z.boolean() }).strict().optional(),
-}).strict().refine(entry => (entry.omitted !== undefined) === Boolean(entry.layout?.includes("-")), "omitted runs accompany exactly a layout around omitted parts")
-export type OutlineEntry = z.infer<typeof outlineLayoutEntrySchema>
-const outlinePageSchema = <T extends z.ZodTypeAny>(entry: T) => z.union([pruningBlockedSchema, z.object({
-  status: z.literal("outline"), entries: z.array(entry).max(16384),
-  total: count, cursor: outlineCursorSchema.nullable(),
-  checkpoints: z.array(outlineCheckpointSchema.extend({ changed: z.boolean() })).max(512),
-}).strict()])
-export const outlineResultSchema = outlinePageSchema(outlineEntrySchema)
-export const outlineLayoutResultSchema = outlinePageSchema(outlineLayoutEntrySchema)
-export type OutlineResult = z.infer<typeof outlineLayoutResultSchema>
-export const outlinePreviewInputSchema = z.object({ sessionID: id, messageIDs: z.array(id).min(1).max(12) }).strict()
-export const outlinePreviewResultSchema = z.union([pruningBlockedSchema, z.object({
-  status: z.literal("previews"), entries: z.array(z.object({ id, text: z.string().max(4096), tools: z.string().max(4096) }).strict()).max(12),
-}).strict()])
-export type OutlinePreviewResult = z.infer<typeof outlinePreviewResultSchema>
-export const navigationWindowResultSchema = z.union([pruningBlockedSchema,
-  z.object({ status: z.literal("blocked"), reason: z.literal("anchor_missing") }).strict(), z.object({
-  status: z.literal("window"),
-  messages: z.array(z.object({ id, type: messageType, time: z.object({ created: z.number() }).passthrough() }).passthrough()).max(200),
-  older: navigationTargetSchema.nullable(), newer: navigationTargetSchema.nullable(),
-  resume: navigationTargetSchema, latest: z.boolean(), userFiles: z.literal(USER_FILES_REFERENCE).optional(),
-}).strict()])
-export type NavigationWindowResult = z.infer<typeof navigationWindowResultSchema>
+export const outlineLayoutEntrySchema = contractSchema(Schema.Struct({
+  ...outlineEntryShape,
+  layout: Schema.optional(Schema.String.check(Schema.isPattern(OUTLINE_LAYOUT_PATTERN))),
+  omitted: Schema.optional(Schema.Struct({ reasoning: count, text: count, continues: Schema.Boolean })),
+}).check(Schema.makeFilter(
+  entry => (entry.omitted !== undefined) === Boolean(entry.layout?.includes("-")),
+  { expected: "omitted runs accompany exactly a layout around omitted parts" },
+)))
+export type OutlineEntry = ContractOutput<typeof outlineLayoutEntrySchema>
+const outlinePageSchema = <S extends Schema.Codec<any, any>>(entry: S) => contractSchema(Schema.Union([
+  pruningBlockedSchema.schema,
+  Schema.Struct({
+    status: Schema.Literal("outline"),
+    entries: Schema.Array(entry).check(Schema.isMaxLength(16384)),
+    total: count,
+    cursor: Schema.NullOr(outlineCursorSchema),
+    checkpoints: Schema.Array(Schema.Struct({ ...outlineCheckpointFields, changed: Schema.Boolean })).check(Schema.isMaxLength(512)),
+  }),
+]))
+export const outlineResultSchema = outlinePageSchema(outlineEntrySchema.schema)
+export const outlineLayoutResultSchema = outlinePageSchema(outlineLayoutEntrySchema.schema)
+export type OutlineResult = ContractOutput<typeof outlineLayoutResultSchema>
+export const outlinePreviewInputSchema = contractSchema(Schema.Struct({
+  sessionID: id,
+  messageIDs: Schema.Array(id).check(Schema.isMinLength(1), Schema.isMaxLength(12)),
+}))
+export const outlinePreviewResultSchema = contractSchema(Schema.Union([
+  pruningBlockedSchema.schema,
+  Schema.Struct({
+    status: Schema.Literal("previews"),
+    entries: Schema.Array(Schema.Struct({ id, text: strMax(4096), tools: strMax(4096) })).check(Schema.isMaxLength(12)),
+  }),
+]))
+export type OutlinePreviewResult = ContractOutput<typeof outlinePreviewResultSchema>
+export const navigationWindowResultSchema = contractSchema(Schema.Union([
+  pruningBlockedSchema.schema,
+  Schema.Struct({ status: Schema.Literal("blocked"), reason: Schema.Literal("anchor_missing") }),
+  Schema.Struct({
+    status: Schema.Literal("window"),
+    messages: Schema.Array(passthroughStruct({
+      id,
+      type: messageType,
+      time: passthroughStruct({ created: Schema.Finite }),
+    })).check(Schema.isMaxLength(200)),
+    older: Schema.NullOr(navigationTargetSchema.schema),
+    newer: Schema.NullOr(navigationTargetSchema.schema),
+    resume: navigationTargetSchema.schema,
+    latest: Schema.Boolean,
+    userFiles: Schema.optional(Schema.Literal(USER_FILES_REFERENCE)),
+  }),
+]))
+export type NavigationWindowResult = ContractOutput<typeof navigationWindowResultSchema>

@@ -25,6 +25,7 @@ pub(super) fn view<S: 'static>(
         info.into()
     };
     let controls = chrome::theme_segments(
+        "contrast-mode",
         name,
         &[
             t("settings.appearance.palette.auto"),
@@ -39,11 +40,5 @@ pub(super) fn view<S: 'static>(
             }
         },
     );
-    chrome::contrast_controls(
-        name,
-        &help,
-        help_open,
-        controls.key("contrast-mode"),
-        toggle_help,
-    )
+    chrome::contrast_controls(name, &help, help_open, controls, toggle_help)
 }

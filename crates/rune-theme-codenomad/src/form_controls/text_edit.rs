@@ -361,24 +361,23 @@ fn form_text_field_inner<S: 'static>(
                 clamp_text_edit_utf16(change_access(s), max_utf16);
             });
     }
+    let fm = crate::kit::field_metrics(dark);
     let viewport = rune::auto_grow(input, 1, 1);
     let mut box_el = col()
         .key(key.to_string())
         .w_full()
         .role("textbox")
-        .radius(0.0)
+        .radius(fm.radius)
         .fill(fill)
         .border(1.0, border)
         .child(viewport);
     box_el = if compact {
-        box_el
-            .px(t.space(Space::Sm).px())
-            .py(t.space(Space::Xs).px())
+        box_el.px(fm.padding_x).py(t.space(Space::Xs).px())
     } else {
         box_el.padding(metrics.padding)
     };
     if !disabled && edit.focused {
-        box_el = box_el.outline(2.0, -2.0, focus_color);
+        box_el = box_el.outline(fm.focus_width, fm.focus_offset, focus_color);
     }
     box_el
 }

@@ -127,16 +127,9 @@ fn header_band_has_no_title_heading_and_danger_toolbar_icon_is_neutral_at_rest()
                         .key("trash-btn"),
                     )
                     .child(
-                        toolbar_icon_button::<()>(
-                            &MORE_HORIZONTAL,
-                            "More",
-                            ActionTone::Neutral,
-                            false,
-                            false,
-                            None,
-                            |_, _| {},
-                        )
-                        .key("more-btn"),
+                        toolbar_menu_trigger("More")
+                            .build(false, None)
+                            .key("more-btn"),
                     );
                 header_band(
                     "Actions",

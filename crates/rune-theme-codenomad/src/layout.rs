@@ -118,16 +118,6 @@ pub fn disclosure_button_tx<S: 'static>(
     button_tx(label, disabled, press).expanded(open)
 }
 
-pub fn option_button_tx<S: 'static>(
-    label: &str,
-    selected: bool,
-    press: impl Fn(&mut S, &mut rune::Tx) + 'static,
-) -> El {
-    crate::icon_button::SelectionRole::Option
-        .apply(button_tx(label, false, press), selected)
-        .focus_selected(selected)
-}
-
 pub fn primary_button_tx<S: 'static>(
     label: &str,
     disabled: bool,
@@ -199,8 +189,14 @@ pub fn literal_field(edit: &TextEdit) -> rune_kit::TextInput {
 pub fn hinted_field(edit: &TextEdit, hint: &str) -> rune_kit::TextInput {
     field(edit).placeholder(hint)
 }
+pub fn hinted_literal_field(edit: &TextEdit, hint: &str) -> rune_kit::TextInput {
+    literal_field(edit).placeholder(hint)
+}
 pub fn textarea(edit: &TextEdit) -> rune_kit::TextArea {
     rune_kit::TextArea::new(edit).width(None).auto_grow(1, 1)
+}
+pub fn hinted_textarea(edit: &TextEdit, hint: &str) -> rune_kit::TextArea {
+    textarea(edit).placeholder(hint).auto_grow(1, 6)
 }
 pub fn dialog<S: 'static>(
     key: &str,
@@ -235,6 +231,7 @@ pub fn dialog<S: 'static>(
 pub fn waiting_dialog(key: &str, title: &str) -> rune_kit::Dialog {
     rune_kit::Dialog::new(key, title).close_button(false)
 }
+pub use crate::select::Combobox;
 pub use rune_kit::{ComboboxOption, ComboboxState};
 
 pub fn combobox<S: 'static>(
@@ -244,11 +241,8 @@ pub fn combobox<S: 'static>(
     state: &rune_kit::ComboboxState,
     options: &[rune_kit::ComboboxOption],
     access: impl for<'a> Fn(&'a mut S) -> &'a mut rune_kit::ComboboxState + 'static,
-) -> rune_kit::Combobox<S> {
-    rune_kit::Combobox::new(key, state, options, access)
-        .label(label)
-        .search_label(search_label)
-        .search_placeholder(search_label)
+) -> crate::select::Combobox<S> {
+    crate::select::combobox(key, label, search_label, state, options, access)
 }
 pub fn composer_input(edit: &TextEdit, placeholder: &str) -> El {
     base_editor(edit).hint(placeholder)
@@ -474,12 +468,13 @@ pub fn composer_field_with_status(
                 ),
         );
     }
+    let fm = crate::kit::field_metrics(dark());
     if shell_mode && focused {
         box_el.outline(2.0, -2.0, t.color("status-success-ring"))
     } else if shell_mode {
         box_el.outline(1.0, -1.0, t.color("status-success-ring"))
     } else if focused {
-        box_el.outline(1.0, -1.0, t.color("focus-ring-color"))
+        box_el.outline(fm.focus_width, fm.focus_offset, t.color("focus-ring-color"))
     } else {
         box_el
     }
@@ -504,27 +499,6 @@ pub fn announce_alert(tx: &mut rune::Tx, message: &str) {
     tx.announce(message, rune::LiveRegion::Assertive);
 }
 
-pub fn suggestion_list<S: 'static>(
-    key: &str,
-    anchor: &str,
-    label: &str,
-    empty: &str,
-    active: usize,
-    items: impl IntoIterator<Item = (String, String)>,
-) -> rune_kit::PopupList<S> {
-    rune_kit::PopupList::new(key, anchor)
-        .label(label)
-        .empty_message(empty)
-        .active(Some(active))
-        .items(
-            items
-                .into_iter()
-                .enumerate()
-                .map(|(index, (name, description))| {
-                    rune_kit::PopupItem::new(index.to_string(), name).description(description)
-                }),
-        )
-}
 pub fn with_overlays(base: El, layers: Vec<El>) -> El {
     rune_kit::root(base, layers)
 }

@@ -581,19 +581,19 @@ async fn injected_opencode_refuses_storage_from_a_copied_managed_plugin_shim() {
     let scratch = Scratch(scratch("escaped-plugin"));
     let root = scratch.0.join("fixture");
     let config = root.join("native-config");
-    let foreign = scratch.0.join("foreign/session-pruning");
+    let foreign = scratch.0.join("foreign/codenomad");
     let assets = root.join("assets");
     fs::create_dir_all(config.join("plugins")).unwrap();
     fs::create_dir_all(&foreign).unwrap();
-    fs::create_dir_all(assets.join("session-pruning")).unwrap();
-    fs::write(assets.join("session-pruning/plugin.mjs"), "test bundle").unwrap();
+    fs::create_dir_all(assets.join("codenomad")).unwrap();
+    fs::write(assets.join("codenomad/plugin.mjs"), "test bundle").unwrap();
     let old = reqwest::Url::from_file_path(foreign.join(format!("{}.mjs", "a".repeat(64)))).unwrap();
     let shim = format!(
-        "// Managed by CodeNomad: session pruning lifecycle v1\nimport {{ desktopPlugin }} from {}\nexport default desktopPlugin({})\n",
+        "// Managed by CodeNomad: codenomad lifecycle v1\nimport {{ desktopPlugin }} from {}\nexport default desktopPlugin({})\n",
         json!(old.as_str()),
         json!(foreign.join("presence"))
     );
-    let entry = config.join("plugins/codenomad-session-pruning.ts");
+    let entry = config.join("plugins/codenomad.ts");
     fs::write(&entry, &shim).unwrap();
     let discovery = config.clone();
     let stub = axum::Router::new().route(
@@ -611,7 +611,7 @@ async fn injected_opencode_refuses_storage_from_a_copied_managed_plugin_shim() {
             .env("CNRS_FIXTURE_STDIN_STOP", "1")
             .env("CNRS_PLUGIN_PROFILE_ROOT", &root)
             .env("CNRS_PLUGIN_ASSETS", &assets)
-            .env("CNRS_PROVISION_PLUGINS", "session-pruning");
+            .env("CNRS_PROVISION_PLUGINS", "codenomad");
     });
     assert!(server.line().await.starts_with("http://127.0.0.1:"));
     let status_file = identity.with_extension("data").join("plugin-provision.json");

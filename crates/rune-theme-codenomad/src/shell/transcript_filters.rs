@@ -3,10 +3,11 @@ use crate::{
     Length, Space, TextRole,
     icon_button::IconButton,
     layout::{self, Layout},
+    select::Select,
     tokens,
 };
 use rune::{El, Icon, ScrollSpec, TextStyle, Tx, col, icon, row, text};
-use rune_kit::{ControlSize, Placement, Select, SelectAppearance};
+use rune_kit::{ControlSize, Placement};
 use std::rc::Rc;
 
 pub const POPOVER_WIDTH: f32 = 288.0;
@@ -129,27 +130,14 @@ pub fn preset_picker(key: &str, label: &str, options: &[&str], popup_width: f32)
     let width = (popup_width - t.space(Space::Sm).px() * 2.0).max(160.0);
     Select::new(key, options)
         .label(label)
-        .appearance(SelectAppearance::Field)
         .width(width)
+        .height(28.0)
+        .trigger_font(TextStyle::new(11.5, t.number("font-weight-regular").px()).lh(16.0))
 }
 
 /// Builds the Message content preset selector with compact 11.5px trigger text matching Solid.
 pub fn build_preset_picker(control: Select, layers: &mut Vec<El>) -> El {
-    let dark = layout::dark();
-    let t = tokens(dark);
-    let mut k = crate::kit(dark).clone();
-    k.c.bg_base = t.color("surface-control");
-    k.c.layer_01 = t.color("surface-overlay");
-    k.ty.ui_compact = TextStyle::new(11.5, t.number("font-weight-regular").px()).lh(16.0);
-    k.elevation = k.elevation.with_input(vec![rune::Shadow {
-        inset: true,
-        spread: 1.0,
-        color: t.color("border-base"),
-        ..Default::default()
-    }]);
-    control
-        .appearance(SelectAppearance::Field)
-        .build(&k, layers)
+    control.build(layers)
 }
 
 pub fn preset_section(picker: El) -> El {

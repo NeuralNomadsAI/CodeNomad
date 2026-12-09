@@ -7,7 +7,7 @@ use codenomad_client::plugins::{
 };
 use rune::{El, col, text};
 use rune_theme_codenomad::{
-    Space, TextRole, field_kit,
+    Space, TextRole, field_kit, info_trigger,
     layout::{self, Layout},
     settings, shell,
 };
@@ -69,7 +69,7 @@ fn system_attention_row(
     let info_key_toggle = info_key.clone();
     let info_label =
         t("instanceServiceStatus.plugins.system.details").replace("{name}", &entry.name);
-    let info = settings::info_tip(
+    let info = info_trigger::tip(
         &info_label,
         &details,
         panel.open_info_key.as_deref() == Some(info_key.as_str()),
@@ -179,7 +179,7 @@ pub(super) fn add_source_panel(s: &State, panel: &PluginsPanel, locked: bool) ->
     } else {
         t("instanceServiceStatus.plugins.sources.trust").to_owned()
     };
-    let info = settings::info_tip(
+    let info = info_trigger::tip(
         t("instanceServiceStatus.plugins.sources.addTitle"),
         &scope_help,
         panel.add_info_open,
@@ -238,33 +238,44 @@ pub(super) fn add_source_panel(s: &State, panel: &PluginsPanel, locked: bool) ->
             "instanceServiceStatus.plugins.sources.scope",
         )))
         .child(
-            layout::action_row()
-                .role("radiogroup")
-                .label(t("instanceServiceStatus.plugins.sources.scope"))
-                .child(
-                    layout::button(
-                        t(Scope::Global.i18n_key()),
-                        locked,
-                        screen::action(&s.input_scope, |s| {
-                            s.status_services.plugins.set_add_scope(Scope::Global);
-                        }),
-                    )
-                    .role("radio")
-                    .checked(panel.add_scope == Scope::Global)
-                    .key("plugins-add-scope-global"),
+            rune_theme_codenomad::selection_controls::RadioGroup::new(
+                "plugins-add-scope",
+                t("instanceServiceStatus.plugins.sources.scope"),
+            )
+            .horizontal()
+            .disabled(locked)
+            .item(
+                rune_theme_codenomad::selection_controls::Radio::new(
+                    "global",
+                    t(Scope::Global.i18n_key()),
+                    panel.add_scope == Scope::Global,
                 )
-                .child(
-                    layout::button(
-                        t(Scope::Project.i18n_key()),
-                        locked || !project_available,
-                        screen::action(&s.input_scope, |s| {
-                            s.status_services.plugins.set_add_scope(Scope::Project);
-                        }),
-                    )
-                    .role("radio")
-                    .checked(panel.add_scope == Scope::Project)
-                    .key("plugins-add-scope-project"),
-                ),
+                .key("plugins-add-scope-global"),
+            )
+            .item(
+                rune_theme_codenomad::selection_controls::Radio::new(
+                    "project",
+                    t(Scope::Project.i18n_key()),
+                    panel.add_scope == Scope::Project,
+                )
+                .disabled(!project_available)
+                .key("plugins-add-scope-project"),
+            )
+            .on_select({
+                let scope = s.input_scope.clone();
+                move |s: &mut State, index, _| {
+                    if !s.current_scope(&scope) {
+                        return;
+                    }
+                    let next = if index == 0 {
+                        Scope::Global
+                    } else {
+                        Scope::Project
+                    };
+                    s.status_services.plugins.set_add_scope(next);
+                }
+            })
+            .build(),
         );
     if let Some(err) = &panel.add_error {
         form = form.child(settings::palette::save_error(err).key("plugins-add-error"));

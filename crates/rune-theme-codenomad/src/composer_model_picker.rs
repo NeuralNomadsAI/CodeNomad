@@ -1,6 +1,14 @@
 //! Floating anchored model, agent, and thinking picker popovers matching Solid selectors.
-use crate::{Space, TextRole, field_kit, kit, layout, tokens};
-use rune::{Color, El, Icon, KeyEvent, TextStyle, Tx, col, el, row, text};
+use crate::{
+    Space, TextRole, kit, layout,
+    search_field::SearchField,
+    select::{
+        DISABLED_OPTION_OPACITY, anchor_overlay, empty_row, option_check_slot, option_row_colors,
+        overlay_surface, section_heading,
+    },
+    tokens,
+};
+use rune::{El, Icon, KeyEvent, TextStyle, Tx, col, el, row, text};
 use rune_kit::{Placement, popover, scrim_tx};
 
 const POPOVER_WIDTH: f32 = 340.0;
@@ -8,7 +16,6 @@ const POPOVER_MIN_WIDTH: f32 = 260.0;
 const POPOVER_MAX_WIDTH: f32 = 400.0;
 const LIST_MAX_HEIGHT: f32 = 320.0;
 const ROW_MIN_HEIGHT: f32 = 40.0;
-const CHECK_SLOT_WIDTH: f32 = 16.0;
 
 pub const PLUG_ZAP: Icon = crate::icons::lucide_24("picker-plug-zap", crate::icons::svg::PLUG_ZAP);
 
@@ -22,7 +29,9 @@ fn searchable_picker_popover<S: 'static>(
     label: &str,
     search: &rune::TextEdit,
     placeholder: &str,
+    clear_label: &str,
     on_edit: impl Fn(&mut S) -> &mut rune::TextEdit + 'static,
+    on_clear: impl Fn(&mut S, &mut Tx) + 'static,
     on_key_preview: impl Fn(&mut S, &KeyEvent, &mut Tx) -> bool + 'static,
     on_dismiss: impl Fn(&mut S, &mut Tx) + 'static,
     search_trailing: Option<El>,
@@ -32,26 +41,18 @@ fn searchable_picker_popover<S: 'static>(
 ) {
     let dark = layout::dark();
     let t = tokens(dark);
-    let k = kit(dark);
 
-    let search_input = layout::hinted_field(search, placeholder)
-        .label(placeholder)
-        .input_mode(rune::InputMode::Search)
-        .on_edit(on_edit)
-        .build(&field_kit(dark))
-        .key(search_key)
-        .grow(1.0)
-        .shrink()
-        .min_w(0.0);
-
-    let mut search_row = row()
-        .w_full()
-        .items_center()
-        .gap(t.space(Space::Xs).px())
-        .child(search_input);
-    if let Some(trailing) = search_trailing {
-        search_row = search_row.child(trailing);
-    }
+    let search_row = SearchField::boxed(
+        layout::hinted_field(search, placeholder)
+            .label(placeholder)
+            .input_mode(rune::InputMode::Search)
+            .autofill(rune::Autofill::Off)
+            .on_edit(on_edit),
+        search_key,
+    )
+    .clear_button(!search.text.is_empty(), clear_label, on_clear)
+    .filter_toggle_opt(search_trailing)
+    .build();
 
     let search_header = el()
         .w_full()
@@ -66,17 +67,11 @@ fn searchable_picker_popover<S: 'static>(
         .min_h(0.0)
         .child(popover::fit_scroll(list).key(list_key));
 
-    let mut surface = col()
-        .key(menu_key)
-        .role("listbox")
-        .label(label)
+    let mut surface = overlay_surface(menu_key, label)
         .on_key_preview(on_key_preview)
         .w(POPOVER_WIDTH)
         .min_w(POPOVER_MIN_WIDTH)
         .max_w(POPOVER_MAX_WIDTH)
-        .radius(0.0)
-        .fill(t.color("surface-overlay"))
-        .border(1.0, t.color("border-base"))
         .preserve_focus_on_press(true)
         .on_press(|_: &mut S| {})
         .child(search_header)
@@ -86,17 +81,14 @@ fn searchable_picker_popover<S: 'static>(
     }
 
     layer.push(scrim_tx(scrim_key, on_dismiss));
-    let elevated = k.elevate(surface, &k.elevation.md);
-    layer.push(
-        popover::anchored(
-            &k,
-            elevated,
-            anchor,
-            Placement::TopStart,
-            crate::tokens::POPOVER_ATTACHED_GAP,
-        )
-        .transition(rune::Transition::none()),
-    );
+    layer.push(anchor_overlay(
+        surface,
+        anchor,
+        Placement::TopStart,
+        crate::tokens::POPOVER_ATTACHED_GAP,
+        None,
+        true,
+    ));
 }
 
 /// Square star toggle next to the model search input.
@@ -173,26 +165,7 @@ pub fn manage_providers_footer<S: 'static>(
 
 /// Provider group header matching Solid `.selector-section` / `.selector-section-title`.
 pub fn provider_section_heading(key: String, label: &str) -> El {
-    let t = tokens(layout::dark());
-    let style = TextStyle::new(
-        t.number("font-size-xs").px(),
-        t.number("font-weight-medium").px(),
-    )
-    .lh((t.number("font-size-xs").px() * t.number("line-height-normal").px()).ceil());
-    row()
-        .key(key)
-        .w_full()
-        .px(t.space(Space::Md).px())
-        .py(t.space(Space::Xs).px())
-        .fill(t.color("surface-secondary"))
-        .border_sides([0.0, 0.0, 1.0, 0.0], t.color("border-base"))
-        .border_layout()
-        .child(
-            text(label)
-                .font(style)
-                .color(t.color("text-muted"))
-                .truncate(),
-        )
+    section_heading(key, label, false, false)
 }
 
 /// Floating popover anchored to `"composer-model-selector"` with search input, favorites-only
@@ -203,7 +176,9 @@ pub fn model_picker_popover<S: 'static>(
     label: &str,
     search: &rune::TextEdit,
     placeholder: &str,
+    clear_label: &str,
     on_edit: impl Fn(&mut S) -> &mut rune::TextEdit + 'static,
+    on_clear: impl Fn(&mut S, &mut Tx) + 'static,
     on_key_preview: impl Fn(&mut S, &KeyEvent, &mut Tx) -> bool + 'static,
     on_dismiss: impl Fn(&mut S, &mut Tx) + 'static,
     search_trailing: Option<El>,
@@ -220,7 +195,9 @@ pub fn model_picker_popover<S: 'static>(
         label,
         search,
         placeholder,
+        clear_label,
         on_edit,
+        on_clear,
         on_key_preview,
         on_dismiss,
         search_trailing,
@@ -238,7 +215,9 @@ pub fn agent_picker_popover<S: 'static>(
     label: &str,
     search: &rune::TextEdit,
     placeholder: &str,
+    clear_label: &str,
     on_edit: impl Fn(&mut S) -> &mut rune::TextEdit + 'static,
+    on_clear: impl Fn(&mut S, &mut Tx) + 'static,
     on_key_preview: impl Fn(&mut S, &KeyEvent, &mut Tx) -> bool + 'static,
     on_dismiss: impl Fn(&mut S, &mut Tx) + 'static,
     list: El,
@@ -253,7 +232,9 @@ pub fn agent_picker_popover<S: 'static>(
         label,
         search,
         placeholder,
+        clear_label,
         on_edit,
+        on_clear,
         on_key_preview,
         on_dismiss,
         None,
@@ -274,9 +255,7 @@ pub fn thinking_picker_popover<S: 'static>(
     list: El,
     layer: &mut Vec<El>,
 ) {
-    let dark = layout::dark();
-    let t = tokens(dark);
-    let k = kit(dark);
+    let t = tokens(layout::dark());
 
     let scroll = col()
         .w_full()
@@ -285,31 +264,22 @@ pub fn thinking_picker_popover<S: 'static>(
         .padding(t.space(Space::Xs).px())
         .child(popover::fit_scroll(list).key("thinking-list"));
 
-    let surface = col()
-        .key("composer-thinking-menu")
-        .role("listbox")
-        .label(label)
+    let surface = overlay_surface("composer-thinking-menu", label)
         .on_key_preview(on_key_preview)
         .min_w(200.0)
         .max_w(320.0)
-        .radius(0.0)
-        .fill(t.color("surface-overlay"))
-        .border(1.0, t.color("border-base"))
         .on_press(|_: &mut S| {})
         .child(scroll);
 
     layer.push(scrim_tx("composer-thinking-menu-scrim", on_dismiss));
-    let elevated = k.elevate(surface, &k.elevation.md);
-    layer.push(
-        popover::anchored(
-            &k,
-            elevated,
-            anchor,
-            Placement::TopStart,
-            crate::tokens::POPOVER_ATTACHED_GAP,
-        )
-        .transition(rune::Transition::none()),
-    );
+    layer.push(anchor_overlay(
+        surface,
+        anchor,
+        Placement::TopStart,
+        crate::tokens::POPOVER_ATTACHED_GAP,
+        None,
+        true,
+    ));
 }
 
 /// Inline star button for toggling a model as favorite without closing the picker.
@@ -345,7 +315,6 @@ fn model_picker_row_inner<S: 'static>(
 ) -> El {
     let dark = layout::dark();
     let t = tokens(dark);
-    let k = kit(dark);
 
     let title = if let Some(badge_text) = badge.filter(|s| !s.trim().is_empty()) {
         let badge_style = TextStyle::new(
@@ -405,22 +374,8 @@ fn model_picker_row_inner<S: 'static>(
         );
     }
 
-    let check = el()
-        .w(CHECK_SLOT_WIDTH)
-        .h(CHECK_SLOT_WIDTH)
-        .center()
-        .a11y_hidden()
-        .children(
-            selected.then(|| rune::icon(k.glyph.check, 14.0).color(t.color("accent-primary"))),
-        );
-
-    let bg = if selected {
-        t.color("menu-item-selected-bg")
-    } else if highlighted {
-        t.color("menu-item-hover-bg")
-    } else {
-        Color::TRANSPARENT
-    };
+    let check = option_check_slot(dark, selected, true);
+    let (bg, hover) = option_row_colors(dark, selected, highlighted, disabled);
 
     let option_label = if let Some(badge_text) = badge.filter(|s| !s.trim().is_empty()) {
         format!("{name}, {badge_text}")
@@ -455,7 +410,7 @@ fn model_picker_row_inner<S: 'static>(
         .child(check);
 
     if disabled {
-        option = option.opacity(0.45);
+        option = option.opacity(DISABLED_OPTION_OPACITY);
     } else {
         option = option
             .cursor(rune::Cursor::Pointer)
@@ -472,22 +427,14 @@ fn model_picker_row_inner<S: 'static>(
             .fill(bg)
             .child(option)
             .child(trailing_el);
-        if !disabled {
-            container = container.hover(if selected {
-                t.color("menu-item-selected-bg")
-            } else {
-                t.color("menu-item-hover-bg")
-            });
+        if let Some(hover) = hover {
+            container = container.hover(hover);
         }
         container
     } else {
         let mut option = option.w_full().fill(bg);
-        if !disabled {
-            option = option.hover(if selected {
-                t.color("menu-item-selected-bg")
-            } else {
-                t.color("menu-item-hover-bg")
-            });
+        if let Some(hover) = hover {
+            option = option.hover(hover);
         }
         option
     }
@@ -575,15 +522,5 @@ pub fn model_picker_row<S: 'static>(
 
 /// Empty-state row shown when the search filter matches no models.
 pub fn model_picker_empty(message: &str) -> El {
-    let t = tokens(layout::dark());
-    row()
-        .key("model-picker-empty")
-        .w_full()
-        .px(t.space(Space::Md).px())
-        .py(t.space(Space::Sm).px())
-        .child(
-            text(message)
-                .font(t.text(TextRole::Small))
-                .color(t.color("text-muted")),
-        )
+    empty_row("model-picker-empty", message, false)
 }

@@ -61,7 +61,6 @@ pub fn permissions_toggle<S: 'static>(
         };
         let on_pick = choose.clone();
         let mut segment = row()
-            .key(format!("segment{index}"))
             .grow(1.0)
             .min_w(0.0)
             .shrink()
@@ -74,12 +73,6 @@ pub fn permissions_toggle<S: 'static>(
             .fill(fill)
             .border_sides(borders, border)
             .border_layout()
-            .role("radio")
-            .label(*option)
-            .position_in_set(index + 1, 2)
-            .checked(active)
-            .focusable(true)
-            .focus_selected(active)
             .focus_ring(2.0, 2.0, k.c.border_focus)
             .child(
                 icon(icons[index], 14.0)
@@ -97,13 +90,18 @@ pub fn permissions_toggle<S: 'static>(
                     .a11y_hidden(),
             );
         if !disabled {
-            segment = segment
-                .hover(hover_fill)
-                .on_press(move |s: &mut S| on_pick(s, index));
+            segment = segment.hover(hover_fill);
         } else {
             segment = segment.opacity(0.65);
         }
-        group = group.child(segment);
+        let key = format!("segment{index}");
+        let radio = crate::selection_controls::Radio::custom(key.clone(), *option, active, segment)
+            .key(key)
+            .position(index + 1, 2)
+            .aria_disabled_focusable(disabled)
+            .on_select(move |s: &mut S| on_pick(s, index))
+            .build();
+        group = group.child(radio);
     }
 
     let on_commit = choose;

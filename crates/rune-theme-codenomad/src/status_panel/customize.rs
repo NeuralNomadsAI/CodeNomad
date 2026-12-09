@@ -194,11 +194,6 @@ pub(super) fn customize_paragraph(message: &str, color: &str) -> El {
         .min_w(0.0)
 }
 
-/// The app's own checkbox, as in Settings, rather than the browser's that Solid shows here.
-pub(super) fn customize_check(checked: bool) -> El {
-    crate::settings::checkbox_box(checked, false).a11y_hidden()
-}
-
 /// Small bordered text button for right-panel customization actions.
 pub(super) fn customize_action<S: 'static>(
     key: &str,
@@ -422,39 +417,24 @@ pub fn customization_item_row<S: 'static>(
 ) -> El {
     let t = tokens(layout::dark());
     let key_for_touch = key.clone();
-    let item = row()
-        .key(key)
-        .w_full()
-        .items_center()
-        .gap(t.space(Space::Sm).px())
-        .py(t.space(Space::Xs).px())
-        .pl(if indented { CUSTOMIZE_INDENT } else { 0.0 })
-        .role("checkbox")
-        .checked(checked)
-        .label(label)
-        .disabled(disabled)
-        .focusable(!disabled)
-        .child(customize_check(checked))
-        .child(customize_text(label));
+    let mut item =
+        crate::selection_controls::Checkbox::custom(label, checked, customize_text(label))
+            .disabled(disabled)
+            .locked(locked)
+            .on_toggle_tx(on_toggle)
+            .build()
+            .key(key)
+            .py(t.space(Space::Xs).px())
+            .pl(if indented { CUSTOMIZE_INDENT } else { 0.0 });
     if disabled {
-        return item.opacity(0.55);
+        return item;
     }
-    // A locked box cannot be unchecked, yet it keeps the focus: its row still moves.
-    let mut item = item.aria_disabled(locked);
     if on_move.is_some() {
         item = item.shortcut_hint("ArrowUp ArrowDown");
     }
     let touch_move = on_move.clone();
-    let toggle = Rc::new(on_toggle);
-    let press = toggle.clone();
-    let trigger = item
-        .focus_ring(1.0, 2.0, t.color("focus-ring-color"))
-        .on_press_tx(move |s, tx| {
-            if !locked {
-                press(s, tx);
-            }
-        })
-        .on_key(move |s: &mut S, key, tx| {
+    let trigger = if let Some(on_move) = on_move {
+        item.on_key(move |s: &mut S, key, tx| {
             if key.mods != rune::Mods::default() {
                 return false;
             }
@@ -463,23 +443,15 @@ pub fn customization_item_row<S: 'static>(
                 rune::Key::Down => 1,
                 _ => 0,
             };
-            if step != 0 {
-                let Some(on_move) = &on_move else {
-                    return false;
-                };
-                on_move(s, step, tx);
-                return true;
-            }
-            let activate =
-                key.key == rune::Key::Enter || matches!(&key.key, rune::Key::Text(ch) if ch == " ");
-            if !activate {
+            if step == 0 {
                 return false;
             }
-            if !locked && !tx.key_repeat() {
-                toggle(s, tx);
-            }
+            on_move(s, step, tx);
             true
-        });
+        })
+    } else {
+        item
+    };
     if let Some(on_move) = touch_move
         && layout::touch_controls()
     {

@@ -5,7 +5,7 @@ import path from "node:path"
 import { test, type TestContext } from "node:test"
 import { pathToFileURL } from "node:url"
 import { installDesktopPluginPresence, type DesktopPluginFeature } from "./desktop-plugin-installation"
-import { managedDesktopPluginForSource, parseManagedDesktopPluginEntry, readManagedDesktopPlugins } from "./desktop-plugin-managed"
+import { managedDesktopPluginForSource, managedDesktopPluginsForSource, parseManagedDesktopPluginEntry, readManagedDesktopPlugins } from "./desktop-plugin-managed"
 
 const nativePaths = process.platform === "win32" ? path.win32 : path.posix
 const bundleFor = (ids: string[]) => Buffer.from(`// CodeNomad plugin IDs: ${JSON.stringify(ids)}\nthrow new Error("discovery must never execute this bundle")\n`)
@@ -157,6 +157,50 @@ test("fences publication when the connection retires during path translation", a
   }), /connection retired/)
 })
 
+test("recognizes unified codenomad.ts and codenomad-missions.ts sharing one content-addressed bundle", async t => {
+  const fixture = await createFixture(t)
+  const bundle = bundleFor(["codenomad", "codenomad.missions"])
+  const stop = await installDesktopPluginPresence("codenomad", bundle, fixture.paths)
+  await stop()
+  const codenomadEntry = path.join(fixture.paths.config, "plugins", "codenomad.ts")
+  const codenomadParsed = parseManagedDesktopPluginEntry("codenomad", await fs.readFile(codenomadEntry, "utf8"), nativePaths)!
+  const missionsPresence = path.join(fixture.paths.data, "missions", "presence")
+  await fs.mkdir(missionsPresence, { recursive: true })
+  const missionsEntry = path.join(fixture.paths.config, "plugins", "codenomad-missions.ts")
+  const sharedUrl = pathToFileURL(codenomadParsed.plugin).href
+  await fs.writeFile(missionsEntry,
+    `// Managed by CodeNomad: missions lifecycle v1\nimport { missionsPlugin } from ${JSON.stringify(sharedUrl)}\nexport default missionsPlugin(${JSON.stringify(missionsPresence)})\n`)
+  const found = await fixture.read()
+  assert.equal(found.length, 2)
+  const desktop = found.find(entry => entry.entry === codenomadEntry)!
+  const missions = found.find(entry => entry.entry === missionsEntry)!
+  assert.deepEqual(desktop.ids, ["codenomad"])
+  assert.deepEqual(missions.ids, ["codenomad.missions"])
+  assert.equal(desktop.plugin, missions.plugin)
+
+  // Shared bundle lookup handles both installation orders without dropping the second shim's IDs.
+  for (const ordered of [[desktop, missions], [missions, desktop]] as const) {
+    assert.deepEqual(managedDesktopPluginsForSource(ordered, codenomadEntry, nativePaths), [desktop])
+    assert.deepEqual(managedDesktopPluginsForSource(ordered, missionsEntry, nativePaths), [missions])
+    assert.equal(managedDesktopPluginForSource(ordered, codenomadEntry, nativePaths), desktop)
+    assert.equal(managedDesktopPluginForSource(ordered, missionsEntry, nativePaths), missions)
+    for (const sharedSource of [desktop.plugin, sharedUrl]) {
+      assert.deepEqual(managedDesktopPluginsForSource(ordered, sharedSource, nativePaths), [...ordered])
+      const combined = managedDesktopPluginForSource(ordered, sharedSource, nativePaths)
+      assert.ok(combined)
+      assert.deepEqual([...combined.ids].sort(), ["codenomad", "codenomad.missions"])
+    }
+  }
+
+  // Legacy `desktopPlugin` import for `missions` must never accept the shared `codenomad` bundle directory.
+  const badMissionsShim = `// Managed by CodeNomad: missions lifecycle v1\nimport { desktopPlugin } from ${JSON.stringify(sharedUrl)}\nexport default desktopPlugin(${JSON.stringify(missionsPresence)})\n`
+  assert.throws(() => parseManagedDesktopPluginEntry("missions", badMissionsShim, nativePaths), /Invalid managed CodeNomad plugin storage/)
+  await fs.writeFile(missionsEntry, badMissionsShim)
+  const afterBad = await fixture.read()
+  assert.equal(afterBad.length, 1)
+  assert.equal(afterBad[0].entry, codenomadEntry)
+})
+
 async function createFixture(t: TestContext, dataName = "data") {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "codenomad-managed-plugin-"))
   t.after(() => fs.rm(root, { recursive: true, force: true }))
@@ -167,7 +211,7 @@ async function createFixture(t: TestContext, dataName = "data") {
     install: async (feature: DesktopPluginFeature, ids: string[]) => {
       const stop = await installDesktopPluginPresence(feature, bundleFor(ids), paths)
       await stop()
-      const entry = path.join(paths.config, "plugins", `codenomad-${feature}.ts`)
+      const entry = path.join(paths.config, "plugins", feature === "codenomad" ? "codenomad.ts" : `codenomad-${feature}.ts`)
       const source = await fs.readFile(entry, "utf8")
       const parsed = parseManagedDesktopPluginEntry(feature, source, nativePaths)!
       return { entry, source, plugin: parsed.plugin }

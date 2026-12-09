@@ -1,7 +1,7 @@
 //! Pure unit tests for plugin spec validation, package identity, activation order,
 //! JSONC plugins array editing, and discovery loader proofs.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use serde_json::{Value, json};
 
@@ -12,11 +12,12 @@ use crate::{
 
 use super::{
     discovery::{
-        declared_entrypoint_of, discovery_entrypoint_of, discovery_entrypoint_shape, escapes, file_url_to_path,
-        managed_desktop_plugin_for_source, selected_entrypoint,
+        ManagedDesktopPlugin, declared_entrypoint_of, discovery_entrypoint_of, discovery_entrypoint_shape, escapes,
+        file_url_to_path, managed_desktop_plugins_for_source, selected_entrypoint,
     },
     doc::{append_plugin_control_rule, remove_plugin_source_entry, replace_plugin_control_rules},
     order::{AppliedEntry, AppliedSequence, defined_before, enabled_through, matches_selector},
+    snapshot::{ControlLocation, EvalContext, RuntimeState, evaluate_documents, snapshot_base},
     spec::{
         SpecErrorCode, git_plugin_revision, plugin_package_identities, registry_package_name,
         validate_plugin_source_spec,
@@ -245,7 +246,7 @@ fn jsonc_plugin_edits_preserve_comments_bom_crlf_and_compact_arrays() {
 #[test]
 fn utf8_prefix_file_url_and_prepared_lock_reverify_guards() {
     // Non-ASCII 5-byte boundary (`abcdé` has byte 5 inside `é`) must never panic.
-    assert!(managed_desktop_plugin_for_source(&[], "abcdé", Style::Posix).is_none());
+    assert!(managed_desktop_plugins_for_source(&[], "abcdé", Style::Posix).is_empty());
 
     // Node `fileURLToPath` refuses encoded path separators (`%2F`, and `%5C` on Win32) and malformed `%`.
     assert!(file_url_to_path("file:///tmp/a%2Fb", Style::Posix).is_none());
@@ -373,4 +374,153 @@ fn discovery_entrypoint_selection_handles_server_before_index_and_ambiguity() {
     assert!(escapes(Style::Posix, "../outside"));
 
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn read_managed_desktop_plugins_recognizes_unified_codenomad_and_missions_shims() {
+    let dir = crate::shared::test_dir("managed-disc");
+    let config = dir.join("profile").join("opencode");
+    std::fs::create_dir_all(&config).unwrap();
+    let paths = crate::extensions::provision::namespace(config.to_str().unwrap()).unwrap();
+    let bundle = b"// CodeNomad plugin IDs: [\"codenomad\",\"codenomad.missions\"]\nexport const desktopPlugin = () => ({})\nexport const missionsPlugin = () => ({})\n";
+
+    let desktop = crate::extensions::provision::install("codenomad", bundle, None, &paths, "").unwrap();
+    let missions = crate::extensions::provision::install("missions", bundle, Some(b"provider"), &paths, "").unwrap();
+
+    let style = Style::host();
+    let found = super::discovery::read_managed_desktop_plugins(config.to_str().unwrap(), style);
+    assert_eq!(found.len(), 2);
+
+    let desktop_entry = desktop.entry.to_string_lossy().into_owned();
+    let missions_entry = missions.entry.to_string_lossy().into_owned();
+    let desktop_matches = managed_desktop_plugins_for_source(&found, &desktop_entry, style);
+    let missions_matches = managed_desktop_plugins_for_source(&found, &missions_entry, style);
+    assert_eq!(desktop_matches.len(), 1);
+    assert_eq!(missions_matches.len(), 1);
+    let desktop_found = desktop_matches[0];
+    let missions_found = missions_matches[0];
+    assert_eq!(desktop_found.ids, vec!["codenomad"]);
+    assert_eq!(missions_found.ids, vec!["codenomad.missions"]);
+    assert_eq!(desktop_found.plugin, missions_found.plugin);
+    let shared_matches = managed_desktop_plugins_for_source(&found, &desktop_found.plugin, style);
+    assert_eq!(shared_matches.len(), 2);
+
+    // Reject a bundle whose header omits the shim's plugin ID.
+    let bad_bundle = b"// CodeNomad plugin IDs: [\"codenomad\"]\nexport const missionsPlugin = () => ({})\n";
+    let bad_missions = crate::extensions::provision::install("missions", bad_bundle, None, &paths, "").unwrap();
+    let found_after = super::discovery::read_managed_desktop_plugins(config.to_str().unwrap(), style);
+    let missions_after = managed_desktop_plugins_for_source(&found_after, &missions_entry, style);
+    assert_eq!(missions_after.len(), 1);
+    assert!(missions_after[0].ids.is_empty());
+
+    // Reject `codenomad-missions.ts` importing `desktopPlugin` from the shared `codenomad` bundle dir.
+    let shared_url = reqwest::Url::from_file_path(&desktop_found.plugin).unwrap();
+    let missions_presence = paths.data.join("missions").join("presence");
+    std::fs::write(
+        &missions.entry,
+        format!(
+            "// Managed by CodeNomad: missions lifecycle v1\nimport {{ desktopPlugin }} from {}\nexport default desktopPlugin({})\n",
+            json!(shared_url.as_str()),
+            json!(missions_presence)
+        ),
+    )
+    .unwrap();
+    let rejected = super::discovery::read_managed_desktop_plugins(config.to_str().unwrap(), style);
+    assert_eq!(rejected.len(), 1);
+    assert_eq!(rejected[0].entry, desktop_entry);
+
+    crate::extensions::provision::dispose(&[desktop, missions, bad_missions]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn shared_bundle_lookup_distinguishes_shims_and_matches_failed_entries_in_both_orders() {
+    let style = Style::Posix;
+    let global_dir = "/cfg/opencode";
+    let desktop_entry = "/cfg/opencode/plugins/codenomad.ts".to_owned();
+    let missions_entry = "/cfg/opencode/plugins/codenomad-missions.ts".to_owned();
+    let shared_bundle = format!("/cfg/.codenomad/hash/codenomad/{}.mjs", "a".repeat(64));
+
+    let desktop_shim = ManagedDesktopPlugin {
+        entry: desktop_entry.clone(),
+        plugin: shared_bundle.clone(),
+        ids: vec!["codenomad".to_owned()],
+    };
+    let missions_shim = ManagedDesktopPlugin {
+        entry: missions_entry.clone(),
+        plugin: shared_bundle.clone(),
+        ids: vec!["codenomad.missions".to_owned()],
+    };
+
+    let location = ControlLocation::new("/proj".to_owned(), None);
+    let empty_pkg_versions = HashMap::new();
+    let empty_local_identities = HashMap::new();
+    let entries = vec![json!({
+        "type": "document",
+        "path": "/cfg/opencode/opencode.jsonc",
+        "info": {
+            "plugins": [missions_entry, desktop_entry, shared_bundle]
+        }
+    })];
+
+    for managed_plugins in
+        [vec![desktop_shim.clone(), missions_shim.clone()], vec![missions_shim.clone(), desktop_shim.clone()]]
+    {
+        // 1. Both runtime entries report the shared `.mjs` bundle path.
+        let runtime = vec![
+            json!({
+                "id": "codenomad",
+                "source": { "type": "local", "path": shared_bundle },
+                "features": { "server": true },
+                "state": { "status": "active" }
+            }),
+            json!({
+                "id": "codenomad.missions",
+                "source": { "type": "local", "path": shared_bundle },
+                "features": { "server": true },
+                "state": { "status": "active" }
+            }),
+        ];
+        let ctx = EvalContext {
+            location: &location,
+            entries: &entries,
+            runtime: &runtime,
+            style,
+            global_dir,
+            targets: &[],
+            managed_plugins: &managed_plugins,
+            package_versions: &empty_pkg_versions,
+            existing_entrypoints: None,
+            discovery_loaders: None,
+            local_identities: &empty_local_identities,
+        };
+        let base = snapshot_base(&ctx).unwrap();
+        let evaluated = evaluate_documents(&base, &ctx, None);
+        let source_for =
+            |target: &str| evaluated.snapshot.configured.sources.iter().find(|s| s.target == target).unwrap();
+        assert_eq!(source_for(&missions_entry).plugin_id.as_deref(), Some("codenomad.missions"));
+        assert_eq!(source_for(&missions_entry).managed_by, Some("codenomad"));
+        assert_eq!(source_for(&desktop_entry).plugin_id.as_deref(), Some("codenomad"));
+        assert_eq!(source_for(&desktop_entry).managed_by, Some("codenomad"));
+        assert_eq!(source_for(&shared_bundle).plugin_id, None);
+        assert_eq!(source_for(&shared_bundle).managed_by, Some("codenomad"));
+
+        // 2. An ID-less failed runtime entry pointing at the shared `.mjs` bundle matches both shims.
+        let failed_runtime = vec![json!({
+            "source": { "type": "local", "path": shared_bundle },
+            "features": { "server": true },
+            "state": { "status": "failed", "error": "load failure" }
+        })];
+        let failed_ctx = EvalContext { runtime: &failed_runtime, ..ctx };
+        let failed_base = snapshot_base(&failed_ctx).unwrap();
+        let failed_eval = evaluate_documents(&failed_base, &failed_ctx, None);
+        for expected_id in ["codenomad", "codenomad.missions"] {
+            let control = failed_eval.snapshot.controls.iter().find(|c| c.id == expected_id).unwrap();
+            assert_eq!(control.managed_by, Some("codenomad"));
+            assert!(matches!(
+                control.runtime.as_ref().map(|r| &r.state),
+                Some(RuntimeState::Failed { error, .. }) if error == "load failure"
+            ));
+        }
+    }
 }

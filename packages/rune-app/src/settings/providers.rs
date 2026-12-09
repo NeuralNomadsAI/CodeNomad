@@ -582,47 +582,9 @@ pub(super) fn content<S: 'static>(
                 access,
                 permit,
             }),
+            layers,
         ))
-        .child(images::view::<S>(&catalog.images, available))
-}
-
-pub(super) fn attach_picker_keys<S: 'static>(
-    list: El,
-    trigger_key: String,
-    option_keys: Vec<String>,
-    close: impl Fn(&mut S) + 'static,
-) -> El {
-    list.focus_group().on_key(move |s: &mut S, event, tx| {
-        if event.key == rune::Key::Tab && !event.mods.ctrl && !event.mods.alt && !event.mods.cmd {
-            close(s);
-            return false;
-        }
-        if event.mods != rune::Mods::default() || option_keys.is_empty() {
-            return false;
-        }
-        let current = tx
-            .focused()
-            .and_then(|focused| option_keys.iter().position(|key| key == focused));
-        let next = match event.key {
-            rune::Key::Down => Some(current.map_or(0, |index| (index + 1) % option_keys.len())),
-            rune::Key::Up => Some(current.map_or(option_keys.len() - 1, |index| {
-                (index + option_keys.len() - 1) % option_keys.len()
-            })),
-            rune::Key::Home => Some(0),
-            rune::Key::End => Some(option_keys.len() - 1),
-            rune::Key::Escape => {
-                close(s);
-                tx.focus(trigger_key.clone(), true);
-                return true;
-            }
-            _ => None,
-        };
-        if let Some(index) = next {
-            tx.focus(option_keys[index].clone(), true);
-            return true;
-        }
-        false
-    })
+        .child(images::view::<S>(&catalog.images, available, layers))
 }
 
 pub(super) mod write_barrier {

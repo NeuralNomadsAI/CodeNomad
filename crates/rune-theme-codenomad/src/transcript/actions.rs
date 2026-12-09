@@ -87,7 +87,7 @@ impl QueuedActionIcon {
     }
 
     pub fn menu_icon(self) -> El {
-        crate::launcher::menu_icon(self.glyph())
+        crate::action_menu::item_icon(self.glyph())
     }
 }
 
@@ -133,12 +133,10 @@ pub fn prune_action<S: 'static>(
     )
 }
 
-pub fn pruning_menu_trigger(label: &str, description: &str) -> El {
-    IconButton::<()>::action(&LOADER, label)
-        .control_size(ControlSize::Small)
-        .no_help()
+pub fn pruning_menu_trigger(label: &str, description: &str) -> crate::action_menu::MenuTrigger {
+    crate::action_menu::MenuTrigger::compact(label)
+        .glyph(&LOADER)
         .description(description)
-        .build()
 }
 
 /// Modal error alert dialog for failed message actions with accessible `alertdialog` role,

@@ -118,11 +118,13 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                     .role("group")
                     .focusable(true),
             );
-        let trigger = rune_kit::Button::new("Fixture menu")
-            .variant(rune_kit::ButtonVariant::Ghost)
-            .build(&rune_theme_codenomad::kit(cx.system_dark()));
-        let (trigger, menu_surface) =
-            action_menu::view(&s.menu, menu_at, menu_descriptor(), trigger, 1000.0);
+        let (trigger, menu_surface) = action_menu::view(
+            &s.menu,
+            menu_at,
+            menu_descriptor(),
+            action_menu::MenuTrigger::compact("Fixture menu"),
+            1000.0,
+        );
         root = root.child(trigger);
         let mut layers: Vec<El> = menu_surface.into_iter().collect();
         if s.modal {

@@ -1,19 +1,17 @@
 use super::{
-    ARROW_UP_RIGHT, ActionTone, EYE, MORE_HORIZONTAL, PLAY, SQUARE, TOOLBAR_BUTTON_SIZE,
-    TOOLBAR_ICON_SIZE, TRASH,
+    ARROW_UP_RIGHT, ActionTone, EYE, PLAY, SQUARE, TOOLBAR_BUTTON_SIZE, TOOLBAR_ICON_SIZE, TRASH,
 };
 use crate::{
-    Length, Space, TextRole,
+    Space,
+    action_menu::MenuTrigger,
     button::{Button, ButtonVariant, ControlSize},
     icon_button::{ButtonIntent, IconButton},
     kit,
     layout::{self, Layout, dark},
     tokens,
 };
-use rune::{El, Icon, Tx, col, icon, row, text};
+use rune::{El, Icon, Tx, col, row};
 use std::rc::Rc;
-
-const OVERFLOW_MENU_MIN_WIDTH: f32 = 200.0;
 
 /// Solid-parity Missions header (`MissionPanelHeader` in `mission-picker.tsx`):
 /// row 1 is the right-aligned panel-wide toolbar (Create, Preferences, Refresh);
@@ -82,18 +80,12 @@ pub fn toolbar_icon_button<S: 'static>(
     build_toolbar_icon(button, disabled, focusable_when_disabled, press)
 }
 
-pub fn toolbar_menu_button<S: 'static>(
-    label: &str,
-    open: bool,
-    press: impl Fn(&mut S, &mut Tx) + 'static,
-) -> El {
-    build_toolbar_icon(
-        IconButton::disclosure(&MORE_HORIZONTAL, label, open),
-        false,
-        false,
-        press,
-    )
-    .has_popup(rune::HasPopup::Menu)
+/// Shared `…` menu trigger sized for the Missions selection toolbar.
+pub fn toolbar_menu_trigger(label: &str) -> MenuTrigger {
+    MenuTrigger::compact(label)
+        .size(TOOLBAR_BUTTON_SIZE)
+        .icon_size(TOOLBAR_ICON_SIZE)
+        .disabled_opacity(0.35)
 }
 
 fn build_toolbar_icon<S: 'static>(
@@ -191,109 +183,11 @@ pub fn idle_action_bar<S: 'static>(
             .key("mission-toolbar-delete"),
         )
         .child(
-            toolbar_icon_button(
-                &MORE_HORIZONTAL,
-                more_label,
-                ActionTone::Neutral,
-                true,
-                false,
-                None,
-                noop,
-            )
-            .key("mission-toolbar-more"),
+            toolbar_menu_trigger(more_label)
+                .disabled(true)
+                .build(false, Some("mission-toolbar-more-menu"))
+                .key("mission-toolbar-more"),
         )
-}
-
-/// Anchored overflow menu popover for the Missions `…` More actions button.
-pub fn overflow_menu<S: 'static>(
-    anchor: &str,
-    bounds: &str,
-    label: &str,
-    items: Vec<El>,
-    dismiss: impl Fn(&mut S, &mut Tx) + 'static,
-) -> El {
-    let is_dark = dark();
-    let t = tokens(is_dark);
-    let body = col()
-        .key("mission-toolbar-more-menu")
-        .role("menu")
-        .label(label)
-        .focus_group()
-        .focusable(true)
-        .tab_index(-1)
-        .focus_return(anchor)
-        .modal_tx(true, dismiss)
-        .min_w(OVERFLOW_MENU_MIN_WIDTH)
-        .py(t.space(Space::Xxs).px())
-        .fill(t.color("surface-overlay"))
-        .border(1.0, t.color("border-base"))
-        .border_layout()
-        .children(items);
-    let k = kit(is_dark);
-    let body = k.elevate(body, &k.elevation.floating);
-    rune_kit::popover::anchored(
-        &k,
-        body,
-        anchor,
-        rune_kit::Placement::BottomEnd,
-        t.popover_gap(),
-    )
-    .anchored_in(bounds)
-}
-
-/// Single menu item inside the Missions `…` More actions popover.
-pub fn overflow_menu_item<S: 'static>(
-    key: &'static str,
-    glyph: &'static Icon,
-    label: &str,
-    help: Option<&str>,
-    disabled: bool,
-    press: impl Fn(&mut S, &mut Tx) + 'static,
-) -> El {
-    let t = tokens(dark());
-    let fg = if disabled {
-        t.color("text-muted")
-    } else {
-        t.color("text-primary")
-    };
-    let icon_fg = if disabled {
-        t.color("text-muted")
-    } else {
-        t.color("text-secondary")
-    };
-    let mut item = row()
-        .key(key)
-        .full_width()
-        .min_h(28.0)
-        .center_y()
-        .px(t.space(Space::Sm).px())
-        .py(t.space(Space::Xxs).px())
-        .gap(t.space(Space::Xs).px())
-        .role("menuitem")
-        .label(label)
-        .aria_disabled(disabled)
-        .focusable(true)
-        .child(icon(glyph, TOOLBAR_ICON_SIZE).color(icon_fg).a11y_hidden())
-        .child(
-            text(label)
-                .text_role(TextRole::Small)
-                .color(fg)
-                .truncate()
-                .remaining()
-                .min_w(0.0),
-        );
-    if let Some(tip) = help {
-        item = item.help(tip).description(tip);
-    }
-    if disabled {
-        return item.opacity(0.45);
-    }
-    let action = Rc::new(press);
-    let on_press = action.clone();
-    item.hover(t.color("menu-item-hover-bg"))
-        .focus_highlight(t.color("menu-item-hover-bg"))
-        .on_press_tx(move |s, tx| on_press(s, tx))
-        .on_key(layout::enter_action(action))
 }
 
 /// Horizontal wrapper for the live selection toolbar in the header.
@@ -337,16 +231,4 @@ pub fn action_button<S: 'static>(
         .focusable_when_disabled(focusable_when_disabled)
         .on_press_tx(press)
         .build()
-}
-
-/// Compact Missions filter field height matching Solid `.mission-picker-search`
-/// (`--control-height-sm`, rising to `--touch-target-size` on coarse pointers).
-pub fn search_field_height(touch: bool) -> f32 {
-    tokens(dark())
-        .length(if touch {
-            Length::TouchTarget
-        } else {
-            Length::ControlSmall
-        })
-        .px()
 }

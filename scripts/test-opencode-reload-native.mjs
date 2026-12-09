@@ -8,7 +8,7 @@ import { withCodenomadRs } from "./codenomad-rs-native.mjs"
 import { probeProcessIdentity } from "./native-fixture-http.mjs"
 import { fixturePath } from "./native-fixture-location.mjs"
 
-const ids = ["codenomad.automation", "codenomad-session-pruning", "codenomad.memory"]
+const ids = ["codenomad", "codenomad.missions"]
 const head = "Original prompt started. "
 const tail = "Original prompt completed after reload."
 const released = Promise.withResolvers()
@@ -17,7 +17,7 @@ const activePlugins = async (client, location, signal) =>
   (await client.plugin.list({ location }, { signal })).data.filter(plugin => plugin.state.status === "active").map(plugin => plugin.id)
 
 await withCodenomadRs({
-  cli: process.argv[2], plugins: "automation,session-pruning,memory",
+  cli: process.argv[2], plugins: "codenomad,missions",
   async prepare({ root }) {
     const plugin = path.join(root, "probe-plugin")
     await mkdir(plugin)
@@ -58,13 +58,13 @@ await withCodenomadRs({
       } catch (error) {
         if (error.code !== "ENOENT") throw error
       }
-    }, "Rust provisions the three bundled plugins", 30_000)
-    assert.deepEqual(provision.features.map(item => item.feature).sort(), ["automation", "memory", "session-pruning"])
+    }, "Rust provisions the bundled plugins", 30_000)
+    assert.deepEqual(provision.features.map(item => item.feature).sort(), ["codenomad", "missions"])
     const discovery = fixturePath(root, provision.discovery)
     const presenceRoot = path.join(path.dirname(discovery), ".codenomad")
     const leases = (await readdir(presenceRoot, { recursive: true }))
       .filter(file => /\.lease$/.test(file)).map(file => path.join(presenceRoot, file))
-    assert.equal(leases.length, 3)
+    assert.equal(leases.length, 2)
 
     const other = path.join(root, "pending-resources")
     await mkdir(other)

@@ -1,15 +1,28 @@
 use super::*;
+use rune_theme_codenomad::search_field::{FieldSize, SearchField};
 
 pub(super) fn view(s: &State, ui: &Ui) -> El {
     let name = t("gitPanel.filter");
-    let mut body = theme::saved_scroll::<State>("git-history-list", &ui.history_scroll).child(
-        theme::filter_bar(theme::filter_input(
-            &ui.filter,
-            name,
-            edit(s, |ui| &mut ui.filter),
-        ))
-        .key("git-filter-bar"),
-    );
+    let filter_input = SearchField::boxed(
+        layout::hinted_field(&ui.filter, name)
+            .label(name)
+            .input_mode(rune::InputMode::Search)
+            .autofill(rune::Autofill::Off)
+            .on_edit(edit(s, |ui| &mut ui.filter)),
+        "git-filter",
+    )
+    .field_size(FieldSize::Compact)
+    .clear_button(
+        !ui.filter.text.is_empty(),
+        t("sessionList.status.clear"),
+        handler(s, |ui, tx| {
+            ui.filter = rune::TextEdit::new("");
+            tx.focus("git-filter", tx.focus_visible());
+        }),
+    )
+    .build();
+    let mut body = theme::saved_scroll::<State>("git-history-list", &ui.history_scroll)
+        .child(theme::filter_bar(filter_input).key("git-filter-bar"));
     let filter = (!ui.filter.text.is_empty()).then(|| ui.filter.text.to_lowercase());
     let dates = ui.history.dates(locale());
     let matches = ui

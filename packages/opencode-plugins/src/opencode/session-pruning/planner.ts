@@ -1,14 +1,15 @@
 import { createHash } from "node:crypto"
 import { SessionLegacy } from "@opencode/schema/session-legacy"
-import { z } from "zod"
+import { Schema } from "effect"
+import { contractSchema, passthroughStruct } from "../../schema-contract"
 import { canonicalContent } from "./revision"
 import type { PruneRequest } from "./contract"
 
-const partSchema = z.object({ type: z.enum(["text", "tool", "reasoning"]) }).passthrough()
-export const assistantDataSchema = z.object({
-  time: z.object({ completed: z.number().finite().positive() }).passthrough(),
-  content: z.array(partSchema).max(100_001),
-}).passthrough()
+const partSchema = passthroughStruct({ type: Schema.Literals(["text", "tool", "reasoning"]) })
+export const assistantDataSchema = contractSchema(passthroughStruct({
+  time: passthroughStruct({ completed: Schema.Finite.check(Schema.isGreaterThan(0)) }),
+  content: Schema.Array(partSchema).check(Schema.isMaxLength(100_001)),
+}))
 
 // Rows written before 2.1 keep their stored shape, which OpenCode upgrades before
 // projecting (`state`/`providerState` -> `native`). Hash that projection, as the

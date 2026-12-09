@@ -13,8 +13,7 @@ use crate::{
 };
 use rune::{El, Tx};
 use rune_theme_codenomad::{
-    launcher as launcher_theme, layout,
-    shell::{command_palette, new_instance_launcher as popover_theme},
+    launcher as launcher_theme, layout, shell::new_instance_launcher as popover_theme,
 };
 
 pub(super) const QUERY_INPUT_MODE: rune::InputMode = rune::InputMode::Search;
@@ -33,8 +32,6 @@ pub(crate) fn append_overlay(s: &State, layer: &mut Vec<El>) {
     let highlighted = explicit_selection(&entries, menu.selected_key.as_deref());
     let active_descendant =
         resolved_selection(&entries, menu.selected_key.as_deref()).map(item_key);
-    let search_kit = command_palette::search_field_kit(layout::dark());
-
     let search_field =
         layout::hinted_field(&menu.query, t("newInstanceLauncher.searchPlaceholder"))
             .label(t("newInstanceLauncher.searchLabel"))
@@ -62,9 +59,8 @@ pub(crate) fn append_overlay(s: &State, layer: &mut Vec<El>) {
                     s.current_scope(&scope)
                         && with_locale(render_locale, || handle_key(s, event, tx))
                 }
-            })
-            .build(&search_kit)
-            .key(SEARCH_FIELD);
+            });
+    let clear_label = (!menu.query.text.is_empty()).then(|| t("sessionList.status.clear"));
 
     let now_ms = recent::now_epoch_ms();
     let source_prefix = format!("{} · ", t("folderSelection.browseMenu.thisComputer"));
@@ -198,6 +194,15 @@ pub(crate) fn append_overlay(s: &State, layer: &mut Vec<El>) {
         menu.viewport,
         header_action,
         search_field,
+        SEARCH_FIELD,
+        clear_label,
+        screen::action_tx(&scope, |s, tx| {
+            s.shell.new_instance_launcher.query = rune::TextEdit::new("");
+            s.shell.new_instance_launcher.selected_key = None;
+            s.shell.new_instance_launcher.ignore_pointer_hover = true;
+            tx.scroll_to_instant(LIST_KEY, 0.0, 0.0);
+            tx.focus(SEARCH_FIELD, tx.focus_visible());
+        }),
         LIST_KEY,
         rows,
         move |s: &mut State, event, tx| {

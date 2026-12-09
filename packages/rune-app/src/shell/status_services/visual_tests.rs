@@ -322,14 +322,27 @@ fn status_services_cards_surfaces_geometry_errors_and_tooltips_in_both_themes() 
                     .filter(|n| n.path.starts_with(&sw_prefix))
                     .collect();
                 assert!(
-                    sw_parts.iter().any(|n| (n.rect[2] - 14.0).abs() <= 0.5
-                        && (n.rect[3] - 14.0).abs() <= 0.5
-                        && n.radius >= 6.5
-                        && n.fill.g > n.fill.r),
-                    "ST19: active plain-plugin switch must render green 14px circular thumb: {:?}",
+                    sw_parts.iter().any(|n| n.key.as_deref() == Some("control")
+                        && (n.rect[2] - 32.0).abs() <= 0.5
+                        && (n.rect[3] - 20.0).abs() <= 0.5
+                        && (n.radius - 10.0).abs() <= 0.5
+                        && n.fill.g > n.fill.r
+                        && n.fill.g > n.fill.b),
+                    "ST19: active plain-plugin switch must render green 32×20 capsule track: {:?}",
                     sw_parts
                         .iter()
-                        .map(|n| (n.rect, n.radius, n.fill))
+                        .map(|n| (n.key.as_deref(), n.rect, n.radius, n.fill))
+                        .collect::<Vec<_>>()
+                );
+                assert!(
+                    sw_parts.iter().any(|n| n.key.as_deref() == Some("thumb")
+                        && (n.rect[2] - 16.0).abs() <= 0.5
+                        && (n.rect[3] - 16.0).abs() <= 0.5
+                        && (n.radius - 8.0).abs() <= 0.5),
+                    "ST19: active plain-plugin switch must render 16px circular thumb: {:?}",
+                    sw_parts
+                        .iter()
+                        .map(|n| (n.key.as_deref(), n.rect, n.radius, n.fill))
                         .collect::<Vec<_>>()
                 );
 

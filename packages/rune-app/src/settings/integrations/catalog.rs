@@ -8,7 +8,7 @@ use codenomad_client::{
 };
 use rune::{El, Tx, col, el, row, text};
 use rune_theme_codenomad::{
-    Space, TextRole, git_panel,
+    Space, TextRole, git_panel, info_trigger,
     layout::{self, Layout},
     missions::BOOK_OPEN,
     settings, status_panel,
@@ -107,7 +107,7 @@ pub(crate) fn catalog_body<S: 'static>(
         let info = (!summary.is_empty()).then(|| {
             let info_id = id.clone();
             let toggle_info = toggle_info.clone();
-            settings::info_tip(
+            info_trigger::tip(
                 &format_template("integrations.info", &[("name", name)]),
                 summary,
                 view.open_info == Some(id),
@@ -130,17 +130,13 @@ pub(crate) fn catalog_body<S: 'static>(
         let install = install.clone();
         let scope_label = format!("{} — {name}", t("integrations.catalog.scope"));
         let scope = if entry.family == IntegrationFamily::Native {
-            let reason = t("integrations.section.scopeGlobalOnly");
-            layout::button(global, false, |_: &mut S| {})
-                .w(112.0)
-                .opacity(0.65)
-                .role("combobox")
-                .aria_disabled(true)
-                .label(&scope_label)
-                .a11y_value(global)
-                .description(reason)
-                .help(reason)
-                .key(format!("integration-scope-{id}"))
+            settings::build_picker(
+                settings::picker(&format!("integration-scope-{id}"), &scope_label, &[global])
+                    .width(112.0)
+                    .current(Some(global))
+                    .disabled_reason(t("integrations.section.scopeGlobalOnly")),
+                layers,
+            )
         } else {
             let (on_toggle, on_close, on_choose) = (picker.clone(), picker.clone(), picker.clone());
             let current = match view.choices.get(entry, view.project_available) {

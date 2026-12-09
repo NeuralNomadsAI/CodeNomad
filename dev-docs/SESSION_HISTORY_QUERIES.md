@@ -12,7 +12,7 @@ See [bounded navigation](SESSION_HISTORY_NAVIGATION.md).
 
 Rune's `packages/rune-app/src/timeline/search/` uses `crates/codenomad-client/src/search/`.
 The fixed authenticated CodeNomad routes in `packages/server-rs/src/sessions/`
-call the bundled `codenomad-session-pruning` plugin:
+call the bundled `codenomad` plugin:
 
 - `POST /api/workspaces/:id/session-history/query` → `history`
 - `POST /api/workspaces/:id/session-history/ranked` → version-1 `historyRanked`

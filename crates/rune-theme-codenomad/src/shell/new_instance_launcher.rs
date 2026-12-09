@@ -3,6 +3,7 @@
 use crate::{
     Length, Space, TextRole, kit,
     layout::{self, Layout},
+    search_field::SearchField,
     tokens,
 };
 use rune::{El, Icon, KeyEvent, ScrollSpec, TextStyle, Tx, col, el, icon, row, text};
@@ -52,7 +53,10 @@ pub fn popover<S: 'static>(
     description: &str,
     viewport: (f32, f32),
     header_action: Option<El>,
-    search_field: El,
+    search_field: rune_kit::TextInput,
+    search_key: &str,
+    clear_label: Option<&str>,
+    on_clear: impl Fn(&mut S, &mut Tx) + 'static,
     list_key: &'static str,
     rows: Vec<El>,
     on_key: impl Fn(&mut S, &KeyEvent, &mut Tx) -> bool + 'static,
@@ -68,7 +72,6 @@ pub fn popover<S: 'static>(
     let list_max_height = (vh - 140.0).clamp(160.0, LIST_MAX_HEIGHT);
     let pad_x = t.space(Space::Md).px();
     let pad_y = t.space(Space::Sm).px();
-    let glyph = t.length(Length::Icon).px();
 
     let title_size = t.number("font-size-sm").px();
     let title_style = TextStyle::new(title_size, t.number("font-weight-semibold").px())
@@ -97,22 +100,15 @@ pub fn popover<S: 'static>(
         header = header.child(action);
     }
 
-    let search_row = row()
-        .key("new-instance-launcher-search-row")
-        .full_width()
-        .px(pad_x)
-        .py(pad_y)
-        .center_y()
-        .separate(Space::Sm)
-        .fill(t.color("surface-field"))
-        .border_sides([0.0, 0.0, 1.0, 0.0], t.color("border-row"))
-        .border_layout()
-        .child(
-            icon(&super::icons::SEARCH, glyph)
-                .color(t.color("text-muted"))
-                .a11y_hidden(),
+    let search_row = SearchField::row(search_field, search_key)
+        .row_key("new-instance-launcher-search-row")
+        .clear_button(
+            clear_label.is_some(),
+            clear_label.unwrap_or_default(),
+            on_clear,
         )
-        .child(search_field.remaining());
+        .bottom_border("border-row")
+        .build();
 
     let list = col()
         .key(list_key)
