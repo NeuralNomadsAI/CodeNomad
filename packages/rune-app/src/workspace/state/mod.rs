@@ -60,12 +60,12 @@ pub(crate) use drafts::bound;
 pub(crate) use drafts::{
     MAX_WINDOW_DEVICE_FILES, attachment_draft_admissible, bound_with_adopt, capture,
     check_restored_draft_sessions, confirm_unconfirmed, draft_changed, finish_saved_command,
-    has_unconfirmed, matches_saved_command, note_restored_draft_sessions_present,
-    note_session_deleted, note_unconfirmed, pasted_draft_admissible, pending_prompt_ids,
-    prompt_post_pending, prompt_receipts_full, reconcile_saved_shells,
-    recover_missing_session_draft, release_prompt, resume_restored_draft_checks,
-    session_deleted_hook, sync_no_session_draft, unconfirmed_drafts_full,
-    window_inline_usage_without_history,
+    has_saved_command, has_unconfirmed, matches_saved_command,
+    note_restored_draft_sessions_present, note_session_deleted, note_unconfirmed,
+    pasted_draft_admissible, pending_prompt_ids, prompt_post_pending, prompt_receipts_full,
+    reconcile_saved_shells, recover_missing_session_draft, release_prompt,
+    resume_restored_draft_checks, session_deleted_hook, sync_no_session_draft,
+    unconfirmed_drafts_full, window_inline_usage_without_history,
 };
 pub(super) use lifecycle::backend_scope;
 pub(crate) use lifecycle::busy;
