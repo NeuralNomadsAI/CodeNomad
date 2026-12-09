@@ -76,7 +76,7 @@ bun install --frozen-lockfile --ignore-scripts
 
 Theme tokens (`assets/theme.json`), palettes (`assets/palettes.json`), hotkey definitions (`assets/hotkeys.json`) and the ten locale catalogues (`assets/catalogues/`) are edited directly in `crates/rune-theme-codenomad`.
 
-Desktop packages and standalone user-service installs bundle the four OpenCode plugins (`session-pruning`, `automation`, `missions`, `memory`) into `packages/opencode-plugins/dist/plugins`:
+Desktop packages and standalone user-service installs bundle the unified OpenCode plugin payload (`codenomad/plugin.mjs`, exporting both `desktopPlugin` and `missionsPlugin`) into `packages/opencode-plugins/dist/plugins`:
 
 ```bash
 bun run --cwd packages/opencode-plugins build

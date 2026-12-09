@@ -2,7 +2,7 @@ use super::Preferences;
 use crate::platform::Desktop;
 use crate::strings::t;
 use rune::{El, col};
-use rune_theme_codenomad::{Space, layout::Layout, settings as chrome};
+use rune_theme_codenomad::{Space, info_trigger, layout::Layout, settings as chrome};
 pub(super) mod environment;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -130,7 +130,7 @@ pub(super) fn view<S: 'static>(
                             None
                         };
                         let info = explanation.map(|text| {
-                            chrome::info_tip(t(title), text, help_open == Some(choice), move |s| {
+                            info_trigger::tip(t(title), text, help_open == Some(choice), move |s| {
                                 info(s, choice)
                             })
                             .key(format!("advanced-help-{}", choice.key()))

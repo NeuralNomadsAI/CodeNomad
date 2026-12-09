@@ -6,8 +6,7 @@ import { Location } from "@opencode/schema/location"
 import { Session } from "@opencode/schema/session"
 import { SessionInbox } from "@opencode/schema/session-inbox"
 import { SessionMessage } from "@opencode/schema/session-message"
-import { acquireMissionNativeService, nativePassageMessageDigest } from "./native-service-adapter"
-import type { AutonomousMissionCommand } from "./autonomous-contract"
+import { acquireMissionNativeService, nativePassageMessageDigest, type AutonomousMissionCommand } from "./native-service-adapter"
 import { recurrenceInputBudget } from "../../missions/recurrence-read-budget"
 
 const sessionTag = Context.Service<never, unknown>("@opencode/Session")

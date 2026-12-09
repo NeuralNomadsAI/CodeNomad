@@ -12,7 +12,31 @@ import { matchesExecution } from "../../missions/execution"
 import { RECURRENCE_SOURCE_REFERENCE_RESERVE } from "../../missions/recurrence-read-budget"
 import { assertSynchronousAuthorityGuard } from "../../missions/authority-synchronous"
 import { acquireNativeSourceFence } from "./native-source-fence"
-import type { AutonomousMissionCommand } from "./autonomous-contract"
+
+export interface AutonomousMissionCommand {
+  kind: "prompt" | "synthetic"
+  input: {
+    sessionID: string
+    id: string
+    text: string
+    description?: string
+    metadata: {
+      "codenomad.mission": {
+        version: 1
+        missionID: string
+        kind: "assignment" | "report" | "recovery"
+        taskKey?: string
+        role?: string
+        reportID?: string
+        fromSessionID?: string
+        target?: "coordinator" | "report"
+        revision?: number
+      }
+    }
+    delivery: "queue" | "steer"
+    resume: true
+  }
+}
 
 // Same existing private graph lookup as session-pruning/pending-snapshot.ts.
 // No Core imports, HTTP/self-auth, credentials, database writer or version gate.

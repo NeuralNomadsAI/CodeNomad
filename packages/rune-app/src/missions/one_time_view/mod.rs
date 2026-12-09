@@ -22,6 +22,7 @@ use rune_theme_codenomad::{
         self as theme,
         ButtonLook::{Flat, Submit},
     },
+    info_trigger,
     layout::{self, Layout},
     missions::{self as mtheme, ActionTone, CalloutTone},
     settings as chrome,
@@ -316,7 +317,7 @@ fn create_view<S: 'static>(
     .key("mission-one-time-goal");
 
     let goal_hint_owner = owner.clone();
-    let goal_info = chrome::info_tip(
+    let goal_info = info_trigger::tip(
         goal_label,
         t("missions.scheduling.coordinatorGoalHint"),
         draft.coordinator_goal_hint_open,

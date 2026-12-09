@@ -1,8 +1,30 @@
-import type { MissionActor, MissionMap } from "./model"
+import type { MissionActor, MissionMap, MissionPanelMap } from "./model"
 import { missionActorEvidence } from "./mission-actor-evidence"
-import { missionFamilyTaskContexts, type MissionFamilyTaskContext } from "./mission-family-projection"
+import { missionTaskExecutionEvidence } from "./execution-evidence"
 import { contentDigest } from "./content-digest"
 import { missionTaskMarks, type MissionTaskMark } from "./mission-task-marks"
+
+/** Bounded per-actor task attribution, equivalent to scanning all its task candidates. */
+export interface MissionFamilyTaskContext { taskKey?: string; parentSessionID?: string; invalid: boolean }
+
+export function missionFamilyTaskContexts(tasks: MissionPanelMap["tasks"]): Record<string, MissionFamilyTaskContext> {
+  const actors = new Map<string, { active: number; known: number; activeKey?: string; knownKey?: string; parent?: string; invalid: boolean }>()
+  for (const task of tasks) {
+    if (!task.actorSessionId) continue
+    const value = actors.get(task.actorSessionId) ?? { active: 0, known: 0, invalid: false }
+    const evidence = missionTaskExecutionEvidence(task), parent = task.nativeExecution?.binding.parentSessionID
+    value.invalid ||= evidence.nativeCall === "unknown" || (parent !== undefined && value.parent !== undefined && parent !== value.parent)
+    if (parent !== undefined) value.parent = parent
+    if (evidence.nativeCall === "active") { value.active++; value.activeKey = task.key }
+    if (evidence.hasExecution) { value.known++; value.knownKey = task.key }
+    actors.set(task.actorSessionId, value)
+  }
+  return Object.fromEntries([...actors].map(([id, value]) => [id, { invalid: value.invalid,
+    ...(value.parent === undefined ? {} : { parentSessionID: value.parent }),
+    ...(!value.invalid && (value.active === 1 || value.active === 0 && value.known === 1)
+      ? { taskKey: value.active === 1 ? value.activeKey : value.knownKey } : {}),
+  }]))
+}
 
 export { MISSION_ACTIVITY_ACTORS } from "./mission-panel-map"
 export const MISSION_MARK_MISSIONS = 16

@@ -1,7 +1,20 @@
 import type { MissionEvent, MissionLocation, MissionMap } from "./model"
 import type { SessionInboxSynthetic, SessionInterruptResponse } from "@opencode/client"
 import { hasInvalidControlHistory, isControlReceipt } from "./receipt-identity"
-import { MAX_REPORTED_DESCENDANTS, type MissionDescendantControl } from "./native-family-interrupt"
+
+export const MAX_REPORTED_DESCENDANTS = 64
+/** Lifecycle control needs the whole native family, not the display cap. */
+export const MAX_CONTROL_FAMILY_SESSIONS = 4096
+
+/** Bounded per-target summary of the recursive part of a Pause/Stop. */
+export interface MissionDescendantControl {
+  observed: number
+  interrupted: number
+  cancelled: number
+  unconfirmed: number
+  complete: boolean
+  sessions: string[]
+}
 
 export type MissionAction = "start" | "pause" | "stop"
 export type MissionRunState = "prepared" | "running" | "paused" | "stopped"

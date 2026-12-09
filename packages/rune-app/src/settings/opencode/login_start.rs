@@ -10,7 +10,7 @@ use codenomad_client::{
 };
 use rune::{El, col, text};
 use rune_theme_codenomad::{
-    Space, TextRole,
+    Space, TextRole, info_trigger,
     layout::{self, Layout},
     settings as chrome,
 };
@@ -405,7 +405,7 @@ impl State {
             })
             .build()
             .key("opencode-login-start-switch");
-        let info = chrome::info_tip(
+        let info = info_trigger::tip(
             t("settings.loginStart.info"),
             t("settings.loginStart.info"),
             self.info_open,

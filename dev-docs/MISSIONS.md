@@ -17,7 +17,7 @@ the content-addressed plugin through
 `CNRS_PROVISION_PLUGINS=1` or a comma-separated selection containing `missions`
 selects the bundle. Separate fixture switches enable Mission reads
 (`CNRS_FIXTURE_MISSIONS_READ=1`) and the bridge (`CNRS_FIXTURE_MISSIONS_RUN=1`).
-Build it with `npm run build:missions --workspace @codenomad/opencode-plugins`.
+Build the shared bundle with `bun run --cwd packages/opencode-plugins build`.
 
 ## Backend routing
 

@@ -6,7 +6,7 @@ use crate::{
 use codenomad_client::sidecars::{self, PrefixMode};
 use rune::{El, col};
 use rune_theme_codenomad::{
-    Space,
+    Space, info_trigger,
     layout::{self, Layout},
     settings as chrome, web_preview as theme,
 };
@@ -120,7 +120,7 @@ impl SideCarsSection {
             t("sidecars.form.prefixMode.strip"),
             t("sidecars.form.prefixMode.preserve"),
         ];
-        let prefix_info = chrome::info_tip(
+        let prefix_info = info_trigger::tip(
             t("sidecars.form.prefixMode"),
             t("sidecars.form.prefixMode.help"),
             self.prefix_help_open,
@@ -406,7 +406,7 @@ impl SideCarsSection {
             let checked = prefs.sidecars_over_direct_https();
             let pending = prefs.sidecars_over_direct_https_pending();
             let toggle_shared = shared.clone();
-            let info = chrome::info_tip(
+            let info = info_trigger::tip(
                 t("sidecars.directHttps.title"),
                 t("sidecars.directHttps.info"),
                 self.direct_https_help_open,

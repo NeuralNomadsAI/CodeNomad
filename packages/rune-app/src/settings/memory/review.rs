@@ -9,7 +9,7 @@ use codenomad_client::{
     bounded,
     settings::memory::{self, Entry, List, Scope},
 };
-use rune_theme_codenomad::{Space, TextRole};
+use rune_theme_codenomad::{Space, TextRole, info_trigger};
 use std::sync::{
     Arc,
     atomic::{AtomicU64, Ordering},
@@ -1028,7 +1028,7 @@ impl Review {
                         move |s| tidy(s, Action::Tidy),
                     )
                     .key("memory-tidy-button"),
-                    chrome::info_tip(tidy_label, tidy_info, self.tidy_help_open, move |s| {
+                    info_trigger::tip(tidy_label, tidy_info, self.tidy_help_open, move |s| {
                         toggle_tidy_help(s, Action::ToggleTidyHelp)
                     })
                     .key("memory-tidy-info"),

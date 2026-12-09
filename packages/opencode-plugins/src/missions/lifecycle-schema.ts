@@ -1,10 +1,8 @@
 import { z } from "zod"
 import { isDeepStrictEqual } from "node:util"
-import type { MissionAction, MissionLifecycleInput, MissionNativeAcknowledgement } from "./lifecycle-model"
+import { MAX_CONTROL_FAMILY_SESSIONS, MAX_REPORTED_DESCENDANTS, type MissionAction, type MissionLifecycleInput, type MissionNativeAcknowledgement } from "./lifecycle-model"
 import { controlResumeAdmissionID, recurrenceMessageID } from "./receipt-identity"
 import { MISSION_LIFECYCLE_TEXT_LIMIT } from "./lifecycle-input"
-import { MAX_CONTROL_FAMILY_SESSIONS } from "./native-session-family"
-import { MAX_REPORTED_DESCENDANTS } from "./native-family-interrupt"
 
 const id = z.string().min(1).max(240)
 const identity = { missionID: id, operationID: id, sessionID: id }

@@ -107,6 +107,7 @@ async function createFakeSource(root, { includePublic = true, includeProvider = 
     await writeFile(path.join(pluginsDir, feature, "plugin.mjs"), `export const feature = "${feature}";\n`)
   }
   if (includeProvider) {
+    await mkdir(path.join(pluginsDir, "missions"), { recursive: true })
     await writeFile(path.join(pluginsDir, "missions", "provider.mjs"), "export const provider = true;\n")
   }
 
@@ -208,11 +209,8 @@ test("stages deterministic payload.zip with root layout, POSIX paths and reprodu
       [
         "codenomad-rs.exe",
         "codenomad-rune.exe",
-        "plugins/automation/plugin.mjs",
-        "plugins/memory/plugin.mjs",
-        "plugins/missions/plugin.mjs",
+        "plugins/codenomad/plugin.mjs",
         "plugins/missions/provider.mjs",
-        "plugins/session-pruning/plugin.mjs",
         "public/app_bg.wasm",
         "public/boot.js",
         "public/bundle-manifest.json",
@@ -220,8 +218,8 @@ test("stages deterministic payload.zip with root layout, POSIX paths and reprodu
         "public/snippets/glue.js",
       ],
     )
-    const missionsEntry = entries.find((e) => e.name === "plugins/missions/plugin.mjs")
-    assert.equal(missionsEntry.data.toString("utf8"), 'export const feature = "missions";\n')
+    const pluginEntry = entries.find((e) => e.name === "plugins/codenomad/plugin.mjs")
+    assert.equal(pluginEntry.data.toString("utf8"), 'export const feature = "codenomad";\n')
 
     // On Windows, verify real System32\tar.exe -xf - with a seekable file stdin
     // (the exact command codenomad-rune-setup/src/install.rs uses) extracts it cleanly.
@@ -242,8 +240,8 @@ test("stages deterministic payload.zip with root layout, POSIX paths and reprodu
       }
       assert.equal(tarRes.status, 0, `tar.exe -xf - failed: ${tarRes.stderr?.toString("utf8")}`)
       assert.equal(
-        await readFile(path.join(unpacked, "plugins", "missions", "plugin.mjs"), "utf8"),
-        'export const feature = "missions";\n',
+        await readFile(path.join(unpacked, "plugins", "codenomad", "plugin.mjs"), "utf8"),
+        'export const feature = "codenomad";\n',
       )
       assert.equal(
         await readFile(path.join(unpacked, "public", "index.html"), "utf8"),
@@ -299,10 +297,10 @@ test("rejects missing required binaries, missing plugins, forbidden junk/PDB fil
 
     // Missing required plugin
     const missingPlugin = await createFakeSource(path.join(root, "case-plugin"))
-    await rm(path.join(missingPlugin, "plugins", "memory", "plugin.mjs"))
+    await rm(path.join(missingPlugin, "plugins", "codenomad", "plugin.mjs"))
     await assert.rejects(
       () => packageWindowsInstaller({ fromDir: missingPlugin, out: path.join(root, "b.zip") }),
-      /Missing required plugin payload: plugins\/memory\/plugin\.mjs/,
+      /Missing required plugin payload: plugins\/codenomad\/plugin\.mjs/,
     )
 
     // Forbidden .pdb inside public/
@@ -315,10 +313,10 @@ test("rejects missing required binaries, missing plugins, forbidden junk/PDB fil
 
     // Unexpected stray file inside plugins/
     const dirtyPlugin = await createFakeSource(path.join(root, "case-stray-plugin"))
-    await writeFile(path.join(dirtyPlugin, "plugins", "automation", "extra.map"), "{}")
+    await writeFile(path.join(dirtyPlugin, "plugins", "codenomad", "extra.map"), "{}")
     await assert.rejects(
       () => packageWindowsInstaller({ fromDir: dirtyPlugin, out: path.join(root, "d.zip") }),
-      /Forbidden entry in plugins\/automation: extra\.map/,
+      /Forbidden entry in plugins\/codenomad: extra\.map/,
     )
 
     // Incomplete Rune web bundle (boot.js without app_bg.wasm)
@@ -366,7 +364,7 @@ test("CLI supports --stage-only, --no-public, and refuses to clobber non-empty s
     const summary = JSON.parse(stdout.trim())
     assert.equal(summary.payloadZip, null)
     assert.equal(summary.publicFiles, 0)
-    assert.equal(summary.files, 6) // 2 exes + 4 plugin.mjs
+    assert.equal(summary.files, 3) // 2 exes + 1 codenomad/plugin.mjs
 
     // Re-running on non-empty stageDir without --clean-stage fails closed.
     const failed = spawnSync(

@@ -1,7 +1,7 @@
 use super::{Preferences, t};
 use rune::{El, TextEdit, col, text};
 use rune_theme_codenomad::{
-    Space, TextRole, field_kit,
+    Space, TextRole, field_kit, info_trigger,
     layout::{self, Layout},
     settings as chrome,
 };
@@ -253,7 +253,7 @@ impl Editor {
             "https://codenomad.neuralnomadsai.org/{}/opencode.html#session-environment",
             crate::strings::locale()
         );
-        let info = chrome::info_link(help, move |s: &mut S, tx| {
+        let info = info_trigger::link(help, move |s: &mut S, tx| {
             edit(s)
                 .help
                 .open(&url, tx, move |s| Some(&mut edit(s).help));

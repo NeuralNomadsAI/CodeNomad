@@ -1,4 +1,128 @@
-use rune::ElementInfo;
+use super::{SectionDrag, status_section_drag_ghost, status_section_drop_indicator};
+use crate::layout::Layout;
+use rune::{DragAutoScroll, El, ElementInfo, ScrollSpec, col};
+
+pub const STATUS_SECTIONS_SCROLL_KEY: &str = "status-sections-scroll";
+
+const SECTION_EDGE_AUTOSCROLL_ZONE: f32 = 28.0;
+const SECTION_EDGE_AUTOSCROLL_MIN_SPEED: f32 = 60.0;
+const SECTION_EDGE_AUTOSCROLL_MAX_SPEED: f32 = 600.0;
+
+/// App-owned pointer drag state for the sortable Status sections column.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SectionDragState {
+    dragging: Option<&'static str>,
+    preview: Option<(Option<f32>, f32)>,
+    pointer: Option<[f32; 2]>,
+}
+
+impl SectionDragState {
+    pub fn dragging_id(&self) -> Option<&'static str> {
+        self.dragging
+    }
+
+    pub fn is_dragging(&self, section_id: &str) -> bool {
+        self.dragging == Some(section_id)
+    }
+
+    pub fn preview(&self) -> Option<(Option<f32>, f32)> {
+        self.preview
+    }
+
+    pub fn cancel(&mut self) {
+        self.dragging = None;
+        self.preview = None;
+        self.pointer = None;
+    }
+
+    pub fn handle(
+        &mut self,
+        section_id: &'static str,
+        drag: SectionDrag,
+        on_step: impl FnOnce(i8),
+    ) {
+        match drag {
+            SectionDrag::Start => {
+                self.dragging = Some(section_id);
+                self.preview = None;
+                self.pointer = None;
+            }
+            SectionDrag::Move {
+                indicator_y,
+                ghost_y,
+                pointer,
+            } => {
+                if self.dragging == Some(section_id) {
+                    self.preview = Some((indicator_y, ghost_y));
+                    self.pointer = Some(pointer);
+                }
+            }
+            SectionDrag::Step(dir) => on_step(dir),
+            SectionDrag::End => self.cancel(),
+        }
+    }
+}
+
+/// Scrollable Status sections host with out-of-flow insertion preview, floating header drag ghost,
+/// mid-drag scroll preview sync, and Rune's native vertical pointer-drag edge auto-scroll.
+pub fn status_sections_viewport<S: 'static>(
+    state: &SectionDragState,
+    state_mut: fn(&mut S) -> &mut SectionDragState,
+    dragging_label: Option<&str>,
+    sections: Vec<El>,
+    on_scroll: impl Fn(f32, f32) + 'static,
+) -> El {
+    let mut sections_col = col().full_width().children(sections);
+    if let (Some(section_id), Some(pointer)) = (state.dragging, state.pointer) {
+        sections_col = sections_col.on_layout_tx(move |_: &mut S, _, tx| {
+            tx.live_only();
+            tx.read_elements(move |s: &mut S, elements, tx| {
+                let drag = (state_mut)(s);
+                if drag.dragging == Some(section_id)
+                    && let Some(preview) = section_drag_preview(elements, section_id, pointer)
+                    && drag.preview != Some(preview)
+                {
+                    drag.preview = Some(preview);
+                    tx.instant();
+                } else {
+                    tx.live_only();
+                }
+            });
+        });
+    }
+    let mut scroller = col()
+        .key(STATUS_SECTIONS_SCROLL_KEY)
+        .full_width()
+        .full_height()
+        .scroll(ScrollSpec {
+            stick_bottom: false,
+        })
+        .on_scroll_offset(move |at| on_scroll(at.offset[1], at.max[1]))
+        .child(sections_col);
+    if state.dragging.is_some() {
+        scroller = scroller.scroll_drag_auto_scroll(
+            DragAutoScroll::new(
+                SECTION_EDGE_AUTOSCROLL_ZONE,
+                SECTION_EDGE_AUTOSCROLL_MAX_SPEED,
+            )
+            .min_speed(SECTION_EDGE_AUTOSCROLL_MIN_SPEED)
+            .on_pointer_drag(true),
+        );
+    }
+    let drop_indicator = state
+        .preview
+        .and_then(|(indicator_y, _)| indicator_y)
+        .map(status_section_drop_indicator);
+    let drag_ghost = dragging_label
+        .zip(state.preview)
+        .map(|(title, (_, ghost_y))| status_section_drag_ghost(title, ghost_y));
+    col()
+        .key("status-sections-viewport")
+        .full_width()
+        .child(scroller)
+        .children(drag_ghost)
+        .children(drop_indicator)
+}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct SectionDropPreview {
@@ -201,21 +325,20 @@ mod tests {
     #[test]
     fn drag_emits_live_drop_indicator_and_ghost_position_during_move() {
         use crate::status_panel::{
-            status_section_drag_ghost, status_section_drop_indicator, status_section_item_dragging,
+            STATUS_SECTIONS_SCROLL_KEY, SectionDragState, status_section_item_dragging,
+            status_sections_viewport,
         };
 
         struct DragState {
             order: Vec<usize>,
-            dragging: Option<usize>,
-            preview: Option<(Option<f32>, f32)>,
-            pointer: Option<[f32; 2]>,
+            drag: SectionDragState,
         }
 
         fn view(state: &DragState, _: &mut Cx<DragState>) -> El {
             let mut items = Vec::with_capacity(state.order.len());
             for &id in &state.order {
                 let (name, height) = ROWS[id];
-                let dragging = state.dragging == Some(id);
+                let dragging = state.drag.is_dragging(name);
                 let header = status_section_header(
                     name,
                     name,
@@ -226,30 +349,14 @@ mod tests {
                     "Reorder",
                     dragging,
                     |_, _| {},
-                    move |s: &mut DragState, drag, tx| match drag {
-                        SectionDrag::Start => {
-                            s.dragging = Some(id);
-                            s.preview = None;
-                            s.pointer = None;
-                        }
-                        SectionDrag::Move {
-                            indicator_y,
-                            ghost_y,
-                            pointer,
-                        } => {
-                            s.preview = Some((indicator_y, ghost_y));
-                            s.pointer = Some(pointer);
-                            tx.instant();
-                        }
-                        SectionDrag::Step(direction) => {
+                    move |s: &mut DragState, drag, tx| {
+                        let snap = matches!(drag, SectionDrag::Move { .. } | SectionDrag::End);
+                        s.drag.handle(name, drag, |direction| {
                             let index = s.order.iter().position(|&entry| entry == id).unwrap();
                             let next = index.checked_add_signed(isize::from(direction)).unwrap();
                             s.order.swap(index, next);
-                        }
-                        SectionDrag::End => {
-                            s.dragging = None;
-                            s.preview = None;
-                            s.pointer = None;
+                        });
+                        if snap {
                             tx.instant();
                         }
                     },
@@ -262,49 +369,14 @@ mod tests {
                     dragging,
                 ));
             }
-            let indicator = state
-                .preview
-                .and_then(|(y, _)| y)
-                .map(status_section_drop_indicator);
-            let ghost = state
-                .dragging
-                .zip(state.preview)
-                .map(|(id, (_, y))| status_section_drag_ghost(ROWS[id].0, y));
-            let mut sections_col = col().w_full().children(items);
-            if let (Some(id), Some(pointer)) = (state.dragging, state.pointer) {
-                let name = ROWS[id].0;
-                sections_col = sections_col.on_layout_tx(move |_: &mut DragState, _, tx| {
-                    tx.live_only();
-                    tx.read_elements(move |s: &mut DragState, elements, tx| {
-                        if s.dragging == Some(id)
-                            && let Some(preview) =
-                                super::section_drag_preview(elements, name, pointer)
-                            && s.preview != Some(preview)
-                        {
-                            s.preview = Some(preview);
-                            tx.instant();
-                        } else {
-                            tx.live_only();
-                        }
-                    });
-                });
-            }
-            col()
-                .key("status-sections-viewport")
-                .w_full()
-                .h_full()
-                .child(
-                    col()
-                        .key("status-sections-scroll")
-                        .w_full()
-                        .h_full()
-                        .scroll(rune::ScrollSpec {
-                            stick_bottom: false,
-                        })
-                        .child(sections_col),
-                )
-                .children(ghost)
-                .children(indicator)
+            status_sections_viewport(
+                &state.drag,
+                |s: &mut DragState| &mut s.drag,
+                state.drag.dragging_id(),
+                items,
+                |_, _| {},
+            )
+            .h_full()
         }
 
         // 1. Live indicator + ghost mount out of flow, boundary edge does not shift layout,
@@ -312,9 +384,7 @@ mod tests {
         let mut rt = Runtime::new(
             DragState {
                 order: vec![0, 1, 2],
-                dragging: None,
-                preview: None,
-                pointer: None,
+                drag: SectionDragState::default(),
             },
             view,
             (240.0, 360.0),
@@ -378,16 +448,14 @@ mod tests {
         let mut scrolled = Runtime::new(
             DragState {
                 order: vec![0, 1, 2],
-                dragging: None,
-                preview: None,
-                pointer: None,
+                drag: SectionDragState::default(),
             },
             view,
             (240.0, 200.0),
             Env::new(true, 1.0),
         );
         scrolled.frame(0.0);
-        scrolled.update(|_, tx| tx.scroll_to_instant("status-sections-scroll", 0.0, 52.0));
+        scrolled.update(|_, tx| tx.scroll_to_instant(STATUS_SECTIONS_SCROLL_KEY, 0.0, 52.0));
         scrolled.frame(0.01);
         let (gx, gy) = scrolled.find("status-grip-Usage").unwrap();
         let target_y = 156.0;
@@ -415,9 +483,7 @@ mod tests {
         let mut mid_wheel = Runtime::new(
             DragState {
                 order: vec![0, 1, 2],
-                dragging: None,
-                preview: None,
-                pointer: None,
+                drag: SectionDragState::default(),
             },
             view,
             (240.0, 200.0),
@@ -433,7 +499,12 @@ mod tests {
         mid_wheel.frame(0.01);
         mid_wheel.frame(0.01);
         assert!(
-            mid_wheel.state.preview.and_then(|(ind, _)| ind).is_none(),
+            mid_wheel
+                .state
+                .drag
+                .preview()
+                .and_then(|(ind, _)| ind)
+                .is_none(),
             "while over the source section before scrolling, drop indicator must be absent"
         );
         // Wheel down so Usage scrolls under the stationary pointer without any pointer_move.
@@ -442,7 +513,12 @@ mod tests {
             mid_wheel.frame(0.016);
         }
         assert!(
-            mid_wheel.state.preview.and_then(|(ind, _)| ind).is_some(),
+            mid_wheel
+                .state
+                .drag
+                .preview()
+                .and_then(|(ind, _)| ind)
+                .is_some(),
             "wheel-scrolling Usage under the stationary pointer must mount the drop indicator"
         );
         mid_wheel.pointer_up(px, hold_y);
@@ -452,6 +528,50 @@ mod tests {
             mid_wheel.state.order,
             [1, 0, 2],
             "releasing after mid-drag wheel scroll must commit the announced Usage destination"
+        );
+
+        // 4. Holding a dragged section near the bottom edge of a scrollable Status viewport
+        //    auto-scrolls via Rune's DragAutoScroll::on_pointer_drag and drops past the fold.
+        let mut edge_scroll = Runtime::new(
+            DragState {
+                order: vec![0, 1, 2],
+                drag: SectionDragState::default(),
+            },
+            view,
+            (240.0, 200.0),
+            Env::new(true, 1.0),
+        );
+        edge_scroll.frame(0.0);
+        let tokens_before = edge_scroll
+            .elements()
+            .iter()
+            .find(|el| el.key.as_deref() == Some("status-section-header-Tokens"))
+            .unwrap()
+            .rect[1];
+        let (px, py) = edge_scroll.find("status-grip-Permissions").unwrap();
+        edge_scroll.pointer_down(px, py);
+        edge_scroll.frame(0.01);
+        edge_scroll.pointer_move(px, 192.0);
+        for _ in 0..25 {
+            edge_scroll.frame(1.0 / 60.0);
+        }
+        let tokens_after = edge_scroll
+            .elements()
+            .iter()
+            .find(|el| el.key.as_deref() == Some("status-section-header-Tokens"))
+            .unwrap()
+            .rect[1];
+        assert!(
+            tokens_after < tokens_before - 20.0,
+            "holding dragged section near bottom edge must auto-scroll Status viewport ({tokens_before} -> {tokens_after})"
+        );
+        edge_scroll.pointer_up(px, 192.0);
+        edge_scroll.frame(0.01);
+        edge_scroll.frame(0.01);
+        assert_eq!(
+            edge_scroll.state.order,
+            [1, 2, 0],
+            "releasing after vertical edge auto-scroll must drop Permissions after Tokens"
         );
     }
 }

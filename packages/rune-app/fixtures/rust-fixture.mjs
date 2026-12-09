@@ -81,7 +81,7 @@ const upstream = fixtureEndpoint(async(req,res)=>{
     const limit=Number(url.searchParams.get('limit'));assert([1,200].includes(limit));
     return json({data:store.rows.slice(-limit),cursor:{}})
   }
-  if(url.pathname==='/api/plugin') return json({location:{directory:url.searchParams.get('location[directory]')??project},data:[{id:'codenomad-session-pruning',state:{status:'active'}}]})
+  if(url.pathname==='/api/plugin') return json({location:{directory:url.searchParams.get('location[directory]')??project},data:[{id:'codenomad',state:{status:'active'}}]})
   if(['/api/rpc/codenomad.session-pruning/window','/api/rpc/codenomad.session-pruning/windowUserFilesV1'].includes(url.pathname)) {
     assert.equal(JSON.parse(raw).input.sessionID,session)
     const window=store.window(JSON.parse(raw).input.target)

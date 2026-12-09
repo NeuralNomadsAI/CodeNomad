@@ -11,15 +11,13 @@ use crate::{
     tokens,
 };
 use rune::{Color, El, Tx};
-use rune_kit::ScrollBar;
-use std::{rc::Rc, sync::Arc};
+use std::rc::Rc;
 
 const COMPACT_BAR_WIDTH: f32 = 640.0;
 
 pub struct StripInteraction<'a, S> {
     pub state: &'a scroll::TabStripState,
     pub state_mut: fn(&mut S) -> &mut scroll::TabStripState,
-    pub wake: Option<Arc<dyn Fn() + Send + Sync>>,
     pub can_reorder: bool,
     pub on_move: Rc<dyn Fn(&mut S, &str, &str, bool, &mut Tx)>,
     pub on_tab_context: Option<(&'a [&'a str], TabContext<S>)>,
@@ -263,7 +261,7 @@ pub(super) fn strip_inner<S: 'static>(
         .filter(|ix| ix.can_reorder)
         .map(|ix| (ix.state_mut, ix.on_move.clone()));
     let key_cancel = interaction.as_ref().map(|ix| ix.state_mut);
-    let mut list = rune::row()
+    let list = rune::row()
         .key("project-tabs-list")
         .role("tablist")
         .label(word("instanceShell.rightPanel.customize.tabs"))
@@ -271,68 +269,47 @@ pub(super) fn strip_inner<S: 'static>(
         .items_center()
         .children(items)
         .on_key(move |s, event, tx| {
-            if ids.is_empty() {
-                return false;
-            }
-            if event.key == rune::Key::Escape
-                && event.mods == rune::Mods::default()
-                && let Some(state_mut) = key_cancel
-                && (state_mut)(s).cancel_drag()
-            {
-                return true;
-            }
-            if event.mods.alt
-                && event.mods.shift
-                && !event.mods.ctrl
-                && !event.mods.cmd
-                && !event.mods.logo
-                && ids.len() > 1
-                && matches!(event.key, rune::Key::Left | rune::Key::Right)
-                && let Some((_, ref on_move)) = key_reorder
-            {
-                let current_idx = tx
-                    .focused()
-                    .and_then(|key| key.strip_prefix("t-"))
-                    .and_then(|id| ids.iter().position(|entry| entry == id))
-                    .unwrap_or(active_index);
-                let move_forward = (event.key == rune::Key::Right) != rtl;
-                let moved = if move_forward && current_idx + 1 < ids.len() {
-                    let from = ids[current_idx].clone();
-                    let target = ids[current_idx + 1].clone();
-                    on_move(s, &from, &target, true, tx);
-                    Some(from)
-                } else if !move_forward && current_idx > 0 {
-                    let from = ids[current_idx].clone();
-                    let target = ids[current_idx - 1].clone();
-                    on_move(s, &from, &target, false, tx);
-                    Some(from)
-                } else {
-                    None
-                };
-                if let Some(moved_id) = moved {
-                    let key = format!("t-{moved_id}");
+            let current_idx = tx
+                .focused()
+                .and_then(|key| key.strip_prefix("t-"))
+                .and_then(|id| ids.iter().position(|entry| entry == id))
+                .unwrap_or(active_index);
+            match scroll::resolve_tab_key(
+                &event,
+                current_idx,
+                ids.len(),
+                rtl,
+                key_reorder.is_some(),
+                false,
+            ) {
+                scroll::TabKeyAction::None => false,
+                scroll::TabKeyAction::CancelDrag => {
+                    key_cancel.is_some_and(|state_mut| (state_mut)(s).cancel_drag())
+                }
+                scroll::TabKeyAction::Consume => true,
+                scroll::TabKeyAction::Move {
+                    from,
+                    target,
+                    after,
+                } => {
+                    if let Some((state_mut, ref on_move)) = key_reorder {
+                        (state_mut)(s).cancel_drag();
+                        let moved_id = ids[from].clone();
+                        on_move(s, &moved_id, &ids[target], after, tx);
+                        let key = format!("t-{moved_id}");
+                        tx.focus(key.clone(), true);
+                        tx.scroll_into_view_in(scroll::SCROLL_KEY, key);
+                    }
+                    true
+                }
+                scroll::TabKeyAction::Select { index, .. } => {
+                    select(s, &ids[index], tx);
+                    let key = format!("t-{}", ids[index]);
                     tx.focus(key.clone(), true);
                     tx.scroll_into_view_in(scroll::SCROLL_KEY, key);
+                    true
                 }
-                return true;
             }
-            if event.mods != rune::Mods::default() {
-                return false;
-            }
-            let index = match event.key {
-                rune::Key::Right => {
-                    (active_index + if rtl { ids.len() - 1 } else { 1 }) % ids.len()
-                }
-                rune::Key::Left => (active_index + if rtl { 1 } else { ids.len() - 1 }) % ids.len(),
-                rune::Key::Home => 0,
-                rune::Key::End => ids.len() - 1,
-                _ => return false,
-            };
-            select(s, &ids[index], tx);
-            let key = format!("t-{}", ids[index]);
-            tx.focus(key.clone(), true);
-            tx.scroll_into_view_in(scroll::SCROLL_KEY, key);
-            true
         });
     let baseline = t.metric("tabActive", "borderBottomWidth").px();
     let divider_height = if compact {
@@ -366,46 +343,14 @@ pub(super) fn strip_inner<S: 'static>(
     let bar_rect = interaction.as_ref().map(|ix| ix.state.bar_rect().clone());
     let lane = scroll::scrollbar_lane(dark);
     let scroller_height = strip_height + lane;
-    let scroller = if let Some(ix) = interaction {
-        let state_mut = ix.state_mut;
-        list = list.drawn_rect_into(ix.state.content_rect()).on_layout_tx(
-            move |s: &mut S, rect, tx| {
-                if !(state_mut)(s).note_content_layout(rect, rtl, tx) {
-                    tx.live_only();
-                }
-            },
-        );
-        rune::row()
-            .key(scroll::SCROLL_KEY)
-            .shrink()
-            .min_w(0.0)
-            .h(scroller_height)
-            .items_end()
-            .scroll_x()
-            .drawn_rect_into(ix.state.viewport_rect())
-            .on_scroll_offset(scroll::observe_scroll(
-                ix.state.live_scroll_handle(),
-                ix.wake,
-            ))
-            .on_layout_tx(move |s: &mut S, rect, tx| {
-                if !(state_mut)(s).note_viewport_layout(rect, tx) {
-                    tx.live_only();
-                }
-            })
-            .on_wheel(move |s: &mut S, ev, tx| (state_mut)(s).handle_wheel(ev, tx))
-            .child(list)
-            .scroll_bar_styled(scroll::overlay_scrollbar_style(dark, strip_height))
-    } else {
-        rune::row()
-            .key(scroll::SCROLL_KEY)
-            .shrink()
-            .min_w(0.0)
-            .h(scroller_height)
-            .items_end()
-            .scroll_x()
-            .child(list)
-            .scroll_bar_styled(scroll::overlay_scrollbar_style(dark, strip_height))
-    };
+    let scroller = scroll::horizontal_scroller(
+        dark,
+        rtl,
+        strip_height,
+        scroll::SCROLL_KEY,
+        list,
+        interaction.as_ref().map(|ix| (ix.state, ix.state_mut)),
+    );
     // Reserve only the thin scrollbar lane above the tabs (and matching inline-start margin).
     let bar_height = (t.length(Length::Chrome).px() + baseline + lane)
         .max(height + if compact { baseline } else { 0.0 })

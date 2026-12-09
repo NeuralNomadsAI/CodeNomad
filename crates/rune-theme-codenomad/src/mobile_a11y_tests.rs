@@ -1,4 +1,5 @@
 use crate::{
+    info_trigger,
     layout::{self, Layout},
     settings as chrome,
 };
@@ -151,7 +152,7 @@ fn controls_view(s: &ControlsState, cx: &mut Cx<ControlsState>) -> El {
                 .key("save-btn"),
             )
             .child(
-                chrome::info_tip(
+                info_trigger::tip(
                     "More info",
                     "Extra details",
                     s.tip_open,

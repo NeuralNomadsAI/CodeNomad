@@ -3,7 +3,7 @@ use crate::{settings::providers::attach_picker_keys, strings::t};
 use codenomad_client::settings::images::{self, GenerationSelection, Mutation};
 use rune::{El, col, text};
 use rune_theme_codenomad::{
-    Space, TextRole,
+    Space, TextRole, info_trigger,
     layout::{self, Layout},
     settings as chrome,
 };
@@ -168,7 +168,7 @@ fn generation_section<S: 'static>(
         .map(|(_, _, suffix)| format!("images-generation-{suffix}"));
 
     let info_rc = state_rc.clone();
-    let info = chrome::info_tip(
+    let info = info_trigger::tip(
         t("settings.images.generation.title"),
         t("settings.images.generation.info"),
         state.generation_info_open,
@@ -294,7 +294,7 @@ fn media_storage_section<S: 'static>(
     };
     let next = !checked;
     let info_rc = state_rc.clone();
-    let info = chrome::info_tip(
+    let info = info_trigger::tip(
         t("settings.images.storage.title"),
         t("settings.images.storage.info"),
         state.storage_info_open,

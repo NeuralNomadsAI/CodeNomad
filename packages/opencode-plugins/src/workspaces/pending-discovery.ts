@@ -1,7 +1,6 @@
 import type { OpenCodeEvent } from "@opencode/client"
 import type { ServiceConnection } from "./opencode-service"
-import { PENDING_RECONCILIATION_HEADER } from "../api-types"
-export { PENDING_RECONCILIATION_HEADER }
+export const PENDING_RECONCILIATION_HEADER = "x-codenomad-pending-reconciliation" as const
 
 type Compaction = { active: boolean; created: number; sequence?: number }
 type State = {

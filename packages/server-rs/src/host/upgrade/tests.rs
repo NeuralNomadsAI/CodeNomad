@@ -144,12 +144,12 @@ async fn end_to_end_loopback_upgrade_verifies_signatures_and_replaces_bundle() {
     let root = crate::shared::test_dir("upgrade-e2e");
     let install_dir = root.join("install");
     fs::create_dir_all(install_dir.join("public")).unwrap();
-    fs::create_dir_all(install_dir.join("plugins/session-pruning")).unwrap();
+    fs::create_dir_all(install_dir.join("plugins/codenomad")).unwrap();
     let bin_name = if cfg!(windows) { "codenomad-rs.exe" } else { "codenomad-rs" };
     let exe_path = install_dir.join(bin_name);
     fs::write(&exe_path, b"old-binary").unwrap();
     fs::write(install_dir.join("public/index.html"), b"old-ui").unwrap();
-    fs::write(install_dir.join("plugins/session-pruning/plugin.mjs"), b"old-plugin").unwrap();
+    fs::write(install_dir.join("plugins/codenomad/plugin.mjs"), b"old-plugin").unwrap();
 
     let (asset_name, archive_bytes) = if cfg!(windows) {
         (
@@ -157,7 +157,7 @@ async fn end_to_end_loopback_upgrade_verifies_signatures_and_replaces_bundle() {
             make_zip(&[
                 ("codenomad-rs.exe", b"new-binary-v1.3.0"),
                 ("public/index.html", b"new-ui-v1.3.0"),
-                ("plugins/session-pruning/plugin.mjs", b"new-plugin-v1.3.0"),
+                ("plugins/codenomad/plugin.mjs", b"new-plugin-v1.3.0"),
             ]),
         )
     } else {
@@ -166,7 +166,7 @@ async fn end_to_end_loopback_upgrade_verifies_signatures_and_replaces_bundle() {
             make_tar_gz(&[
                 ("codenomad-rs", b"new-binary-v1.3.0"),
                 ("public/index.html", b"new-ui-v1.3.0"),
-                ("plugins/session-pruning/plugin.mjs", b"new-plugin-v1.3.0"),
+                ("plugins/codenomad/plugin.mjs", b"new-plugin-v1.3.0"),
             ]),
         )
     };
@@ -257,7 +257,7 @@ async fn end_to_end_loopback_upgrade_verifies_signatures_and_replaces_bundle() {
     assert_eq!(upgraded, Outcome::Upgraded { from: "1.2.1".into(), to: "1.3.0".into(), tag: "v1.3.0".into() });
     assert_eq!(fs::read(&exe_path).unwrap(), b"new-binary-v1.3.0");
     assert_eq!(fs::read(install_dir.join("public/index.html")).unwrap(), b"new-ui-v1.3.0");
-    assert_eq!(fs::read(install_dir.join("plugins/session-pruning/plugin.mjs")).unwrap(), b"new-plugin-v1.3.0");
+    assert_eq!(fs::read(install_dir.join("plugins/codenomad/plugin.mjs")).unwrap(), b"new-plugin-v1.3.0");
 
     server.abort();
     let _ = fs::remove_dir_all(&root);
