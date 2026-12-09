@@ -29,16 +29,30 @@ use crate::{
     catalog::{Project, Sessions},
     shell::shortcuts,
 };
-use codenomad_client::{Receiver, Sender, session_actions::SessionFavoritesSnapshot};
+use codenomad_client::{
+    Receiver, Sender,
+    session_actions::{FavoritesReadError, SessionFavoritesSnapshot},
+};
 use rune::{Tx, edit::TextEdit};
 use std::{
     collections::{HashMap, HashSet, hash_map::DefaultHasher},
     hash::{Hash, Hasher},
     rc::Rc,
+    time::Duration,
 };
 
 const MAX_AUTO_PAGES: usize = 128;
 const MAX_AUTO_BYTES: usize = 16 * 1024 * 1024;
+pub(super) const FAVORITES_MAX_RETRY_ATTEMPTS: u8 = 4;
+const FAVORITES_RETRY_BASE_SECS: u64 = 2;
+const FAVORITES_RETRY_MAX_SECS: u64 = 30;
+
+pub(super) fn favorites_retry_delay(attempt: u8) -> Duration {
+    let secs = FAVORITES_RETRY_BASE_SECS
+        .saturating_mul(1u64 << attempt.min(4))
+        .min(FAVORITES_RETRY_MAX_SECS);
+    Duration::from_secs(secs)
+}
 
 type AutoPageFlight = (
     String,
@@ -173,10 +187,16 @@ pub(crate) struct Host {
     favorites_version: u64,
     favorites_ready: bool,
     favorites_attempted: bool,
+    favorites_refresh_needed: bool,
+    favorites_retry_after: Option<codenomad_client::runtime::Instant>,
+    favorites_retry_attempts: u8,
     favorites_source: Option<String>,
     favorites_revision: u64,
     favorites_retired_sources: HashSet<String>,
-    favorites_read: Option<(Backend, Receiver<Result<SessionFavoritesSnapshot, bool>>)>,
+    favorites_read: Option<(
+        Backend,
+        Receiver<Result<SessionFavoritesSnapshot, FavoritesReadError>>,
+    )>,
     favorites_pending: HashSet<String>,
     favorite_writes: Vec<(
         String,
@@ -241,6 +261,9 @@ impl Host {
         self.favorites_version = self.favorites_version.wrapping_add(1);
         self.favorites_ready = false;
         self.favorites_attempted = false;
+        self.favorites_refresh_needed = false;
+        self.favorites_retry_after = None;
+        self.favorites_retry_attempts = 0;
         self.favorites_source = None;
         self.favorites_revision = 0;
         self.favorites_retired_sources.clear();
@@ -292,6 +315,17 @@ impl Host {
         }
         self.favorites_ready = true;
         changed
+    }
+
+    pub(super) fn request_favorites_refresh(&mut self) {
+        self.favorites_refresh_needed = true;
+        self.favorites_retry_after = None;
+        self.favorites_retry_attempts = 0;
+    }
+
+    pub(super) fn reset_favorites_retry(&mut self) {
+        self.favorites_retry_after = None;
+        self.favorites_retry_attempts = 0;
     }
 
     pub(crate) fn focused_row(&self) -> Option<&str> {
