@@ -1118,7 +1118,7 @@ pub(super) fn dismiss_origin_panel(s: &mut State, origin: Option<u64>, tx: &mut 
     }
 }
 
-fn clear_conversation_only(s: &mut State) {
+fn clear_conversation_only(s: &mut State, forget_display: bool) {
     s.attachments.cancel();
     s.composer.picker.reset();
     s.composer.device.cancel();
@@ -1128,9 +1128,7 @@ fn clear_conversation_only(s: &mut State) {
     s.agent = None;
     s.attachments = Default::default();
     s.composer = Default::default();
-    s.transcript_display.messages = Default::default();
-    s.transcript_display.pictures.clear();
-    s.transcript_display.usage_family = Default::default();
+    s.transcript_display.clear_session(forget_display);
     s.status_permissions.attach(None);
     s.status_services.attach(None);
     s.status_usage.invalidate();
@@ -1186,7 +1184,7 @@ pub fn close_session(s: &mut State, tx: &mut Tx) -> bool {
     }
     s.notifications.supersede_navigation();
     crate::timeline::search::close(s);
-    clear_conversation_only(s);
+    clear_conversation_only(s, false);
     s.show_launcher();
     if let Some(files) = &mut s.files {
         files.close_reader();
@@ -1220,7 +1218,7 @@ pub(super) fn retire_session(s: &mut State, id: &str, recover_draft: bool) {
         s.saved_form_drafts.remove_session(&project_id, id);
     }
     clear_pending_warm_preview(s, Some(id));
-    clear_conversation_only(s);
+    clear_conversation_only(s, true);
     s.files = None;
     s.show_launcher();
     if let Some(l) = s.screen.launcher_mut() {
@@ -1948,5 +1946,64 @@ mod session_switch_tests {
         rt.update(|s, tx| bind(s, b_a, "Session A".into(), None, "root", tx));
         assert_eq!(rt.state.draft.text, "refused before rebind");
         assert!(rt.state.composer.unconfirmed_id().is_none());
+    }
+
+    #[test]
+    fn close_and_retire_session_clear_transcript_display_scope_and_transient_state() {
+        let (mut rt, b_a, _) = setup_workspace_state();
+        rt.state
+            .transcript_display
+            .bind(&b_a.base, &b_a.workspace, &b_a.session);
+        crate::transcript_state::Display::toggle(&mut rt.state, "tool-disclosure");
+        rt.state.transcript_display.search_highlight =
+            Some(crate::chat::search_hit::SearchHit::new(
+                &codenomad_client::search::Hit {
+                    session: b_a.session.clone(),
+                    message: "msg-1".into(),
+                    role: "assistant".into(),
+                    part: 0,
+                    kind: codenomad_client::search::Kind::Text,
+                    excerpt: "needle".into(),
+                },
+                "needle",
+                false,
+            ));
+        assert_eq!(
+            rt.state.transcript_display.scope(),
+            Some((
+                b_a.base.as_str(),
+                b_a.workspace.as_str(),
+                b_a.session.as_str()
+            ))
+        );
+
+        // close_session clears active transcript scope & transient state while preserving saved toggles.
+        rt.update(|s, tx| {
+            assert!(close_session(s, tx));
+        });
+        assert!(rt.state.transcript_display.scope().is_none());
+        assert!(rt.state.transcript_display.search_highlight.is_none());
+        assert!(!rt.state.transcript_display.toggled("tool-disclosure"));
+
+        // Reopening the same session re-enters Display::bind cleanly and restores saved toggles.
+        rt.update(|s, tx| bind(s, b_a.clone(), "Session A".into(), None, "root", tx));
+        assert_eq!(
+            rt.state.transcript_display.scope(),
+            Some((
+                b_a.base.as_str(),
+                b_a.workspace.as_str(),
+                b_a.session.as_str()
+            ))
+        );
+        assert!(rt.state.transcript_display.toggled("tool-disclosure"));
+        assert!(rt.state.transcript_display.search_highlight.is_none());
+
+        // retire_session forgets the deleted session's saved disclosure state as well.
+        rt.update(|s, _| retire_session(s, &b_a.session, false));
+        assert!(rt.state.transcript_display.scope().is_none());
+        rt.state
+            .transcript_display
+            .bind(&b_a.base, &b_a.workspace, &b_a.session);
+        assert!(!rt.state.transcript_display.toggled("tool-disclosure"));
     }
 }

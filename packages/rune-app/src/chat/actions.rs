@@ -296,6 +296,37 @@ impl Display {
             .map(|(server, workspace)| (server.as_str(), workspace.as_str(), self.session.as_str()))
     }
 
+    pub(crate) fn clear_session(&mut self, forget: bool) {
+        let previous = std::mem::take(&mut self.session);
+        let prev_active = std::mem::take(&mut self.active);
+        if !previous.is_empty() {
+            if forget {
+                self.saved.remove(&previous);
+            } else {
+                self.saved.insert(previous, prev_active);
+            }
+        }
+        self.messages = Default::default();
+        self.queue = Default::default();
+        self.timeline = Default::default();
+        self.search_highlight = None;
+        self.stream = StreamRender::default();
+        self.live_ansi.get_mut().clear();
+        self.children.clear();
+        self.task_deliveries.get_mut().clear();
+        self.tool_clock.reset();
+        self.usage_family = Default::default();
+        self.pictures.clear();
+        self.receipts.clear();
+        self.diffs = Default::default();
+        self.focused_key = None;
+        self.task_focus_pinned.set(false);
+        self.groups_cache.get_mut().take();
+        self.local_images_cache.get_mut().clear();
+        self.bare_paths.get_mut().clear();
+        self.session_candidates_revision = self.session_candidates_revision.wrapping_add(1);
+    }
+
     pub fn bind(&mut self, server: &str, workspace: &str, session: &str) {
         if !self
             .workspace
@@ -314,10 +345,11 @@ impl Display {
             self.search_highlight = None;
             let mut next = self.saved.remove(session).unwrap_or_default();
             next.reading.clear_row_guard();
-            self.saved.insert(
-                std::mem::replace(&mut self.session, session.into()),
-                std::mem::replace(&mut self.active, next),
-            );
+            let previous = std::mem::replace(&mut self.session, session.into());
+            let prev_active = std::mem::replace(&mut self.active, next);
+            if !previous.is_empty() {
+                self.saved.insert(previous, prev_active);
+            }
             self.stream = StreamRender::default();
             self.live_ansi.get_mut().clear();
             self.children.clear();
