@@ -323,7 +323,7 @@ test("retry hook delegates quota failures to the owning backend and fails open o
   assert.equal(f.quotaRetries.length, 1)
   assert.deepEqual(rotated.decision, { retry: true, delay: 250 })
 
-  f.setQuotaRetryResponse({ status: 200, body: { result: { decision: "stop", resumeAt: Date.now() + 600_000 } } })
+  f.setQuotaRetryResponse({ status: 200, body: { result: { decision: "stop" } } })
   const paused = {
     sessionID: "ses_retry",
     agent: "build",

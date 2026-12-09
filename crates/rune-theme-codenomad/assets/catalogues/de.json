@@ -2291,6 +2291,7 @@
   "sessionList.status.retryTooltip": "{message} (Versuch {attempt})",
   "sessionList.status.retrying": "Wiederholung",
   "sessionList.status.retryingIn": "Wiederholung in {seconds}s",
+  "sessionList.status.retryingInDuration": "Wiederholung in {duration}",
   "sessionList.status.working": "Arbeitet",
   "sessionList.worktree.tooltip": "Worktree: {worktree}",
   "sessionList.worktree.workspace": "Arbeitsbereich",

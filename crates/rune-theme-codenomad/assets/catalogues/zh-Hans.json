@@ -2291,6 +2291,7 @@
   "sessionList.status.retryTooltip": "{message}（第 {attempt} 次尝试）",
   "sessionList.status.retrying": "重试中",
   "sessionList.status.retryingIn": "{seconds} 秒后重试",
+  "sessionList.status.retryingInDuration": "{duration} 后重试",
   "sessionList.status.working": "工作中",
   "sessionList.worktree.tooltip": "工作树：{worktree}",
   "sessionList.worktree.workspace": "工作区",

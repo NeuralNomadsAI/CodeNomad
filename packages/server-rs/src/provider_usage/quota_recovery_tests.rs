@@ -1,7 +1,7 @@
 use super::{
     State as UsageState, google,
     quota_marks::parse_error_reset,
-    quota_recovery::{QUOTA_RESUME_PREFIX, decide_retry},
+    quota_recovery::{decide_retry, extract_reset_from_snapshot},
     selection::{ReadState, adapter, before_send, build_credential, quota_outcome},
     shared::{Fields, Usage, window},
 };
@@ -38,8 +38,7 @@ struct MockState {
     order: Vec<String>,
     entries: Vec<Value>,
     quota_responses: HashMap<String, (u16, Value)>,
-    automations: Vec<Value>,
-    deleted_automations: Vec<String>,
+    plugin_usage: Option<Value>,
 }
 
 fn google_entry(id: &str, method: &str, active: bool, project: Option<&str>, expired: bool) -> Value {
@@ -105,26 +104,12 @@ async fn fake_native(State(state): State<Arc<Mutex<MockState>>>, req: Request) -
             .find(|(k, _)| k == "location[directory]")
             .map(|(_, v)| v.into_owned())
     });
-    if method == Method::POST && path == "/api/experimental/automation" {
-        let bytes = axum::body::to_bytes(req.into_body(), 64 * 1024).await.unwrap();
-        let mut body: Value = serde_json::from_slice(&bytes).unwrap();
-        let mut s = state.lock().unwrap();
-        let id = format!("aut_resume_{}", s.automations.len() + 1);
-        body["id"] = json!(id);
-        body["status"] = json!("active");
-        s.automations.push(body.clone());
-        return (Status::OK, Json(json!({ "data": body }))).into_response();
-    }
-    if method == Method::DELETE && path.starts_with("/api/experimental/automation/") {
-        let id = path.trim_start_matches("/api/experimental/automation/").to_owned();
-        let mut s = state.lock().unwrap();
-        s.deleted_automations.push(id.clone());
-        s.automations.retain(|a| a["id"] != id);
-        return Status::NO_CONTENT.into_response();
-    }
-    if method == Method::GET && path == "/api/experimental/automation" {
-        let s = state.lock().unwrap();
-        return Json(json!({ "data": s.automations })).into_response();
+    if method == Method::POST && path.starts_with("/api/rpc/provider-usage.") && path.ends_with("/read") {
+        let output = state.lock().unwrap().plugin_usage.clone();
+        return match output {
+            Some(value) => Json(json!({ "output": value })).into_response(),
+            None => Status::NOT_FOUND.into_response(),
+        };
     }
     if method == Method::POST && path.starts_with("/api/credential/") && path.ends_with("/activate") {
         let mut s = state.lock().unwrap();
@@ -138,6 +123,12 @@ async fn fake_native(State(state): State<Arc<Mutex<MockState>>>, req: Request) -
     }
     let s = state.lock().unwrap();
     match (method, path.as_str()) {
+        (Method::GET, "/api/location") => Json(json!({
+            "directory": s.directory,
+            "project": { "id": "prj_test", "directory": s.directory, "canonical": s.directory }
+        }))
+        .into_response(),
+        (Method::GET, "/api/worktree") => Json(json!([{ "directory": s.directory }])).into_response(),
         (Method::GET, "/api/credential") => Json(json!({ "data": s.entries })).into_response(),
         (Method::GET, p) if p.starts_with("/api/session/") => Json(json!({
             "data": {
@@ -151,7 +142,7 @@ async fn fake_native(State(state): State<Arc<Mutex<MockState>>>, req: Request) -
         .into_response(),
         (Method::GET, p) if p.starts_with("/api/provider/") => Json(json!({
             "location": { "directory": s.directory },
-            "data": { "id": p.trim_start_matches("/api/provider/"), "integrationID": s.integration, "name": "Google" }
+            "data": { "id": p.trim_start_matches("/api/provider/"), "integrationID": s.integration, "name": "Fixture" }
         }))
         .into_response(),
         (Method::GET, p) if p.starts_with("/api/integration/") => {
@@ -171,7 +162,7 @@ async fn fake_native(State(state): State<Arc<Mutex<MockState>>>, req: Request) -
                 .collect();
             Json(json!({
                 "location": { "directory": query_dir.as_deref().unwrap_or(&s.directory) },
-                "data": { "id": iid, "name": "Google", "methods": [], "connections": connections }
+                "data": { "id": iid, "name": "Fixture", "methods": [], "connections": connections }
             }))
             .into_response()
         }
@@ -198,7 +189,7 @@ struct Harness {
 }
 
 impl Harness {
-    async fn new(model_id: &str, entries: Vec<Value>) -> Self {
+    async fn new(provider: &str, integration: &str, model_id: &str, entries: Vec<Value>) -> Self {
         let dir = TempDir(crate::shared::test_dir("quota-recovery"));
         let project = dir.0.join("project");
         std::fs::create_dir_all(&project).unwrap();
@@ -207,14 +198,13 @@ impl Harness {
         let order = entries.iter().map(|e| e["id"].as_str().unwrap().to_owned()).collect();
         let state = Arc::new(Mutex::new(MockState {
             directory: directory.clone(),
-            provider: "google".into(),
-            integration: "google".into(),
+            provider: provider.into(),
+            integration: integration.into(),
             model_id: model_id.into(),
             order,
             entries,
             quota_responses: HashMap::new(),
-            automations: Vec::new(),
-            deleted_automations: Vec::new(),
+            plugin_usage: None,
         }));
         let native_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let native_addr = native_listener.local_addr().unwrap();
@@ -306,7 +296,7 @@ impl Harness {
 }
 
 #[test]
-fn google_credential_eligibility_family_scoping_and_error_reset_parsing() {
+fn google_eligibility_snapshot_reset_extraction_and_error_reset_parsing() {
     let now = crate::shared::now_ms();
     let spec = adapter("google").expect("google adapter must be registered");
 
@@ -335,6 +325,17 @@ fn google_credential_eligibility_family_scoping_and_error_reset_parsing() {
     assert_eq!(claude_out.state, ReadState::Exhausted);
     assert_eq!(claude_out.reset_at, Some(now + 7_200_000));
 
+    // Universal snapshot extractor picks the 5h window when 5h is lagging at 96% and weekly is 22%.
+    let plugin_snapshot = json!({
+        "windows": {
+            "5h": { "usedPercent": 96.0, "remainingPercent": 4.0, "resetAt": (now + 3_600_000) as f64 },
+            "weekly": { "usedPercent": 22.0, "remainingPercent": 78.0, "resetAt": (now + 5 * 24 * 3_600_000) as f64 }
+        }
+    });
+    let lagging = extract_reset_from_snapshot(&plugin_snapshot, Some("gemini-4-neon"), true, now);
+    assert!(!lagging.exhausted);
+    assert_eq!(lagging.reset_at, Some(now + 3_600_000));
+
     // Error reset parser extracts RFC3339 timestamps and retryDelay durations safely.
     let future_iso = chrono::DateTime::<chrono::Utc>::from_timestamp_millis(now as i64 + 600_000).unwrap().to_rfc3339();
     let body = json!({ "error": { "details": [{ "retryDelay": "300s" }] } }).to_string();
@@ -344,8 +345,72 @@ fn google_credential_eligibility_family_scoping_and_error_reset_parsing() {
 }
 
 #[tokio::test]
-async fn google_antigravity_rotates_by_family_and_mid_turn_retry_switches_and_pauses_at_reset() {
+async fn plugin_provider_waits_for_five_hour_reset_and_stops_on_weekly_exhaustion() {
+    let h = Harness::new("agy-agent", "agy-agent", "gemini-4-neon", vec![]).await;
+    let now = crate::shared::now_ms();
+
+    // Antigravity Agent plugin reports 5h at 100% (resets in 2h 15m) and Weekly at 22% (resets in 6 days).
+    let reset_5h = now + 2 * 3_600_000 + 15 * 60_000;
+    let reset_weekly = now + 6 * 24 * 3_600_000;
+    h.state.lock().unwrap().plugin_usage = Some(json!({
+        "providerName": "Antigravity Agent",
+        "available": true,
+        "windows": {
+            "5h": { "usedPercent": 100.0, "remainingPercent": 0.0, "resetAt": reset_5h as f64 },
+            "weekly": { "usedPercent": 22.0, "remainingPercent": 78.0, "resetAt": reset_weekly as f64 }
+        }
+    }));
+
+    let decision = decide_retry(
+        &h.app,
+        &h.endpoint,
+        "ses_agy",
+        &h.session_record("ses_agy"),
+        &json!({
+            "model": { "providerID": "agy-agent", "id": "gemini-4-neon" },
+            "error": { "type": "provider.quota", "message": "Quota exhausted", "status": 429 },
+            "attempt": 1,
+            "proposed": { "retry": false }
+        }),
+        h.app.provider_usage.http(),
+    )
+    .await;
+    assert_eq!(decision["decision"], "retry");
+    let delay = decision["delayMs"].as_u64().unwrap();
+    let expected = 2 * 3_600_000 + 15 * 60_000 + 15_000;
+    assert!((expected - 5_000..=expected + 5_000).contains(&delay), "unexpected 5h retry delay: {delay}");
+
+    // When the binding exhausted window is Weekly (6 days > 26h cap), stop retries cleanly.
+    h.state.lock().unwrap().plugin_usage = Some(json!({
+        "providerName": "Antigravity Agent",
+        "available": true,
+        "windows": {
+            "5h": { "usedPercent": 100.0, "remainingPercent": 0.0, "resetAt": reset_5h as f64 },
+            "weekly": { "usedPercent": 100.0, "remainingPercent": 0.0, "resetAt": reset_weekly as f64 }
+        }
+    }));
+    let weekly_stop = decide_retry(
+        &h.app,
+        &h.endpoint,
+        "ses_agy",
+        &h.session_record("ses_agy"),
+        &json!({
+            "model": { "providerID": "agy-agent", "id": "gemini-4-neon" },
+            "error": { "type": "provider.quota", "message": "Weekly quota exhausted", "status": 429 },
+            "attempt": 1,
+            "proposed": { "retry": true, "delay": 4_000 }
+        }),
+        h.app.provider_usage.http(),
+    )
+    .await;
+    assert_eq!(weekly_stop["decision"], "stop");
+}
+
+#[tokio::test]
+async fn google_antigravity_rotates_mid_turn_guards_ping_pong_and_waits_for_earliest_reset() {
     let h = Harness::new(
+        "google",
+        "google",
         "gemini-4-neon",
         vec![
             google_entry("g1", "antigravity", true, Some("proj-1"), false),
@@ -355,7 +420,6 @@ async fn google_antigravity_rotates_by_family_and_mid_turn_retry_switches_and_pa
     .await;
     h.enable_google_auto_select();
 
-    // g1 has Gemini exhausted (reset in 2h) while Claude/GPT is free; g2 has Gemini free.
     {
         let mut s = h.state.lock().unwrap();
         s.quota_responses.insert("access-g1".into(), (200, antigravity_quota(0.0, 0.9, 7_200_000)));
@@ -381,20 +445,18 @@ async fn google_antigravity_rotates_by_family_and_mid_turn_retry_switches_and_pa
     assert_eq!(decision["delayMs"], 250);
     assert_eq!(h.state.lock().unwrap().order[0], "g2");
 
-    // Anti-ping-pong: even if a Claude/GPT session immediately runs on g2 (where Claude is 0%),
-    // it does not ping-pong back to g1 within the 15s cooldown window.
+    // Cross-family anti-ping-pong keeps g2 active within the 15s cooldown window.
     h.state.lock().unwrap().model_id = "claude-sonnet-5".into();
     before_send(&h.app, &h.endpoint, &h.principal, "ses_claude", |_| async { true }).await.unwrap();
     assert_eq!(h.state.lock().unwrap().order[0], "g2");
 
-    // Now both g1 (reset 2h) and g2 (reset 1h) are exhausted on Gemini -> stops retry and schedules
-    // a native session Automation at the earliest reset (g2: ~1h + 15s margin).
+    // Both g1 (2h) and g2 (1h) exhausted on Gemini -> native retry timer waits for earliest reset (g2: ~1h + 15s).
     {
         let mut s = h.state.lock().unwrap();
         s.model_id = "gemini-4-neon".into();
         s.quota_responses.insert("access-g2".into(), (200, antigravity_quota(0.0, 0.0, 3_600_000)));
     }
-    let paused = decide_retry(
+    let waiting = decide_retry(
         &h.app,
         &h.endpoint,
         "ses_mid",
@@ -408,29 +470,21 @@ async fn google_antigravity_rotates_by_family_and_mid_turn_retry_switches_and_pa
         h.app.provider_usage.http(),
     )
     .await;
-    assert_eq!(paused["decision"], "stop");
-    let aut_id = paused["automationId"].as_str().expect("automationId scheduled").to_owned();
-    assert!(paused["resumeAt"].as_u64().is_some());
-    {
-        let s = h.state.lock().unwrap();
-        assert_eq!(s.automations.len(), 1);
-        assert!(s.automations[0]["name"].as_str().unwrap().starts_with(QUOTA_RESUME_PREFIX));
-        assert_eq!(s.automations[0]["trigger"]["type"], "at");
-        assert_eq!(s.automations[0]["action"]["type"], "prompt");
-        assert_eq!(s.automations[0]["action"]["to"]["session"], "ses_mid");
-    }
-
-    // User sending a new prompt automatically cancels the pending quota-resume Automation.
-    before_send(&h.app, &h.endpoint, &h.principal, "ses_mid", |_| async { true }).await.unwrap();
-    tokio::time::sleep(Duration::from_millis(100)).await;
-    assert!(h.state.lock().unwrap().deleted_automations.contains(&aut_id));
+    assert_eq!(waiting["decision"], "retry");
+    let delay = waiting["delayMs"].as_u64().unwrap();
+    assert!((3_610_000..=3_620_000).contains(&delay), "unexpected earliest-reset delay: {delay}");
 }
 
 #[tokio::test]
-async fn short_reset_waits_in_place_and_weekly_reset_pauses_without_scheduling() {
-    let h = Harness::new("gemini-2.5-pro", vec![google_entry("cli1", "gemini-cli", true, Some("proj-1"), false)]).await;
+async fn short_reset_waits_with_two_second_margin() {
+    let h = Harness::new(
+        "google",
+        "google",
+        "gemini-2.5-pro",
+        vec![google_entry("cli1", "gemini-cli", true, Some("proj-1"), false)],
+    )
+    .await;
 
-    // Reset in 25s (< 60s): waits in-place instead of creating an Automation.
     h.state
         .lock()
         .unwrap()
@@ -453,29 +507,4 @@ async fn short_reset_waits_in_place_and_weekly_reset_pauses_without_scheduling()
     assert_eq!(short["decision"], "retry");
     let delay = short["delayMs"].as_u64().unwrap();
     assert!((20_000..=30_000).contains(&delay), "unexpected short wait delay: {delay}");
-    assert!(h.state.lock().unwrap().automations.is_empty());
-
-    // Reset in 5 days (> 26h): cleanly stops retry loop without scheduling a stale days-later prompt.
-    h.state
-        .lock()
-        .unwrap()
-        .quota_responses
-        .insert("access-cli1".into(), (200, gemini_cli_quota("gemini-2.5-pro", 0.0, 5 * 24 * 3_600_000)));
-    let weekly = decide_retry(
-        &h.app,
-        &h.endpoint,
-        "ses_cli",
-        &h.session_record("ses_cli"),
-        &json!({
-            "model": { "providerID": "google", "id": "gemini-2.5-pro" },
-            "error": { "type": "provider.quota", "message": "Weekly quota exhausted", "status": 429 },
-            "attempt": 1,
-            "proposed": { "retry": true, "delay": 2_000 }
-        }),
-        h.app.provider_usage.http(),
-    )
-    .await;
-    assert_eq!(weekly["decision"], "stop");
-    assert!(weekly.get("automationId").is_none());
-    assert!(h.state.lock().unwrap().automations.is_empty());
 }

@@ -802,11 +802,7 @@ fn header_status_pill(s: &State) -> Option<El> {
     }) = row_status
     {
         let text = if seconds > 0 {
-            std::borrow::Cow::Owned(catalogue::format(
-                render_locale,
-                "sessionList.status.retryingIn",
-                &[("seconds", &seconds.to_string())],
-            ))
+            std::borrow::Cow::Owned(super::sidebar::format_retrying_in(render_locale, seconds))
         } else {
             std::borrow::Cow::Borrowed(strings::t("sessionList.status.retrying"))
         };

@@ -2291,6 +2291,7 @@
   "sessionList.status.retryTooltip": "{message} (Deneme {attempt})",
   "sessionList.status.retrying": "Yeniden deneniyor",
   "sessionList.status.retryingIn": "{seconds} sn içinde yeniden denenecek",
+  "sessionList.status.retryingInDuration": "{duration} içinde yeniden denenecek",
   "sessionList.status.working": "Çalışıyor",
   "sessionList.worktree.tooltip": "Çalışma ağacı: {worktree}",
   "sessionList.worktree.workspace": "Çalışma alanı",

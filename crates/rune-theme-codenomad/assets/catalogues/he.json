@@ -2291,6 +2291,7 @@
   "sessionList.status.retryTooltip": "{message} (ניסיון {attempt})",
   "sessionList.status.retrying": "מנסה שוב",
   "sessionList.status.retryingIn": "מנסה שוב בעוד {seconds}ש׳",
+  "sessionList.status.retryingInDuration": "מנסה שוב בעוד {duration}",
   "sessionList.status.working": "עובד",
   "sessionList.worktree.tooltip": "Worktree: {worktree}",
   "sessionList.worktree.workspace": "סביבת עבודה",

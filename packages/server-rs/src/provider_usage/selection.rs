@@ -15,7 +15,6 @@ use tokio::sync::Mutex as AsyncMutex;
 use super::{
     Context, Endpoint, google, plans,
     quota_marks::{EventDedupe, MAX_PENDING, QuotaFailure, QuotaMarks, parse_quota_failure},
-    quota_recovery,
     shared::*,
     special, subscriptions,
 };
@@ -616,12 +615,7 @@ impl AccountService {
         let Some(kind) = event["type"].as_str() else { return };
         if !matches!(
             kind,
-            "credential.switched"
-                | "session.step.started"
-                | "session.step.failed"
-                | "session.execution.failed"
-                | "session.execution.succeeded"
-                | "session.deleted"
+            "credential.switched" | "session.step.started" | "session.step.failed" | "session.execution.failed"
         ) {
             return;
         }
@@ -644,27 +638,11 @@ impl AccountService {
             }
             return;
         }
-        if kind == "session.execution.succeeded" || kind == "session.deleted" {
-            if let Some(session_id) = event["data"]["sessionID"].as_str().or_else(|| event["data"]["id"].as_str()) {
-                let pending = state.inner.lock().unwrap().marks.take_pending_resume(session_id);
-                if let Some(resume) = pending {
-                    quota_recovery::spawn_cancel_resume(app.native.client.clone(), Arc::clone(endpoint), resume);
-                }
-            }
-            return;
-        }
         if kind == "session.step.started" {
             if let Some(session_id) = event["data"]["sessionID"].as_str() {
                 let provider_id = event["data"]["model"]["providerID"].as_str().map(str::to_owned);
                 let model_id = event["data"]["model"]["id"].as_str().map(str::to_owned);
-                let pending = {
-                    let mut inner = state.inner.lock().unwrap();
-                    inner.marks.step_started(session_id, created, provider_id, model_id);
-                    inner.marks.take_pending_resume_if_after(session_id, created)
-                };
-                if let Some(resume) = pending {
-                    quota_recovery::spawn_cancel_resume(app.native.client.clone(), Arc::clone(endpoint), resume);
-                }
+                state.inner.lock().unwrap().marks.step_started(session_id, created, provider_id, model_id);
             }
             return;
         }
@@ -837,13 +815,10 @@ where
     Fut: Future<Output = bool>,
 {
     let service = &app.provider_usage.accounts;
-    let state = service.connection_state(endpoint);
-    if let Some(resume) = state.inner.lock().unwrap().marks.take_pending_resume(session_id) {
-        quota_recovery::spawn_cancel_resume(app.native.client.clone(), Arc::clone(endpoint), resume);
-    }
     if !service.any_enabled(app) {
         return Ok(());
     }
+    let state = service.connection_state(endpoint);
     let activation_dispatched = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let dispatched_ref = Arc::clone(&activation_dispatched);
     let work = async {
@@ -1061,7 +1036,7 @@ where
     }
 }
 
-pub(super) async fn native_get(app: &App, endpoint: &Endpoint, url: reqwest::Url) -> Result<Value, ()> {
+async fn native_get(app: &App, endpoint: &Endpoint, url: reqwest::Url) -> Result<Value, ()> {
     let response =
         app.native.client.get(url).basic_auth("opencode", Some(&endpoint.password)).send().await.map_err(|_| ())?;
     if response.status() != Status::OK {

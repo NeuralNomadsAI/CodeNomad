@@ -36,7 +36,7 @@ Desteklenen entegrasyonda birden fazla kayıtlı kimlik bilgisi varsa **Hesabı 
 
 Geçişi yalnızca mevcut hesabın kotasının tamamen dolması tetikler; alternatif hesabın daha fazla kapasitesi olması yetmez. Codex, Copilot ve kodlama planlarında kullanılabilir olduğu gösterilebilen aday gerekir. Go, Console, Claude ve Google, yakın tarihli yerel kota hatasıyla tükenmiş işaretlenmeyen, kotası bilinmeyen adayı kullanabilir.
 
-Otomatik seçim gönderimden önce ve kota tükenmesi yeniden denemeleri sırasında yukarıdaki uygun kayıtlı kimlik bilgileri için geçerlidir. Hiçbir uygun hesapta kota kalmadığında CodeNomad döngüsel yeniden denemeleri durdurur; bilinen en yakın sıfırlama 26 saat içindeyse konuşma için tek seferlik bir **Quota resume** otomasyonu zamanlar (Durum altındaki otomasyonlarda görünür ve önce yeni bir mesaj gönderir veya devam ederseniz otomatik olarak iptal edilir). Bir hatadan sonra istemi, komutu veya başka bir işlemi yeniden göndermeden önce oturumun durumunu kontrol edin.
+Otomatik seçim gönderimden önce ve kota tükenmesi yeniden denemeleri sırasında yukarıdaki uygun kayıtlı kimlik bilgileri için geçerlidir. Hiçbir uygun hesapta kota kalmadığında CodeNomad, dolan pencerenin sıfırlama zamanını sağlayıcının kullanım bilgisinden (hem yerleşik hem de eklenti sağlayıcılar için) veya hata yanıtından okur: sıfırlama 26 saat içindeyse OpenCode'un yerel yeniden denemesini o zamana planlar (siz durdurana kadar mevcut tur korunur); aksi halde döngüsel yeniden denemeleri durdurur. Bir hatadan sonra istemi, komutu veya başka bir işlemi yeniden göndermeden önce oturumun durumunu kontrol edin.
 
 ## Model görünürlüğü, favoriler ve Düşünme {#models}
 

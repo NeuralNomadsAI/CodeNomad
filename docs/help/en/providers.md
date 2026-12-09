@@ -36,7 +36,7 @@ With multiple saved credentials on a supported integration, **Auto-select accoun
 
 Only a full current account triggers switching; merely having a fuller alternative does not. Codex, Copilot and coding plans require a demonstrably available candidate. Go, Console, Claude and Google may use an unknown-quota candidate unless a recent native quota failure marks it exhausted.
 
-Automatic selection applies before dispatch and during quota retries for the eligible saved credentials above. When no eligible account has remaining quota, CodeNomad stops looping retries; if the earliest known reset is within 26 hours, it schedules a one-shot **Quota resume** automation on the conversation (visible in **Automations** under Status and cancelled automatically if you send another message or resume first). After a failure, check the session's state before resending a prompt, command or other action.
+Automatic selection applies before dispatch and during quota retries for the eligible saved credentials above. When no eligible account has remaining quota, CodeNomad reads the reset time of the full window from the provider's Usage reading (for built-in and plugin providers alike) or the error response: if the reset is within 26 hours, it schedules OpenCode's native retry for that time (keeping the turn intact until you stop or resume); otherwise it stops looping retries. After a failure, check the session's state before resending a prompt, command or other action.
 
 ## Model visibility, favorites and Thinking {#models}
 

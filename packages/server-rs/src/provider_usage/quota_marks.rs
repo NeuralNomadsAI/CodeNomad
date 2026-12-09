@@ -8,7 +8,6 @@ use crate::shared::now_ms;
 const MAX_MARKS: usize = 256;
 const MAX_STEPS: usize = 512;
 const MAX_SEEN: usize = 1024;
-const MAX_RESUMES: usize = 256;
 pub(super) const MAX_PENDING: usize = 8;
 const FAILURE_DEDUPE_MS: f64 = 10_000.0;
 const HOUR_MS: u64 = 3_600_000;
@@ -51,13 +50,6 @@ struct StepRecord {
     at: f64,
     provider_id: Option<String>,
     model_id: Option<String>,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub(super) struct PendingResume {
-    pub automation_id: String,
-    pub directory: String,
-    pub created_at: f64,
 }
 
 /// OpenCode keeps no reset time for `provider.quota` failures. A rolling 5-hour
@@ -280,7 +272,6 @@ pub(super) struct QuotaMarks {
     switches: BoundedMap<String, SwitchRecord>,
     auto_switches: BoundedMap<String, AutoSwitchRecord>,
     steps: BoundedMap<String, StepRecord>,
-    resumes: BoundedMap<String, PendingResume>,
     manual_at: f64,
     manual_seq: u64,
     sequence: u64,
@@ -293,7 +284,6 @@ impl Default for QuotaMarks {
             switches: BoundedMap::default(),
             auto_switches: BoundedMap::default(),
             steps: BoundedMap::default(),
-            resumes: BoundedMap::default(),
             manual_at: f64::NEG_INFINITY,
             manual_seq: 0,
             sequence: 0,
@@ -467,28 +457,6 @@ impl QuotaMarks {
             return (step.at, step.provider_id.clone(), step.model_id.clone());
         }
         (failed_at - UNOBSERVED_STEP_MS, None, None)
-    }
-
-    pub(super) fn set_pending_resume(&mut self, session_id: &str, resume: PendingResume) {
-        self.resumes.insert(session_id.to_owned(), resume, MAX_RESUMES);
-    }
-
-    pub(super) fn take_pending_resume(&mut self, session_id: &str) -> Option<PendingResume> {
-        let key = session_id.to_owned();
-        let existing = self.resumes.get(&key).cloned()?;
-        self.resumes.remove(&key);
-        Some(existing)
-    }
-
-    pub(super) fn take_pending_resume_if_after(&mut self, session_id: &str, event_at: f64) -> Option<PendingResume> {
-        let key = session_id.to_owned();
-        let existing = self.resumes.get(&key)?;
-        if !event_at.is_finite() || event_at <= existing.created_at {
-            return None;
-        }
-        let cloned = existing.clone();
-        self.resumes.remove(&key);
-        Some(cloned)
     }
 }
 

@@ -742,7 +742,7 @@ export interface QuotaRetryRequest {
 export type QuotaRetryResponse =
   | { decision: "keep" }
   | { decision: "retry"; delayMs: number }
-  | { decision: "stop"; resumeAt?: number; automationId?: string }
+  | { decision: "stop" }
 
 /** Ask the single owning CodeNomad backend to rotate accounts or pause until quota reset. */
 export async function requestQuotaRetry(
@@ -781,13 +781,7 @@ export async function requestQuotaRetry(
     if (result.decision === "retry" && typeof result.delayMs === "number" && Number.isFinite(result.delayMs) && result.delayMs >= 0) {
       return { decision: "retry", delayMs: result.delayMs }
     }
-    if (result.decision === "stop") {
-      return {
-        decision: "stop",
-        ...(typeof result.resumeAt === "number" && Number.isFinite(result.resumeAt) ? { resumeAt: result.resumeAt } : {}),
-        ...(typeof result.automationId === "string" ? { automationId: result.automationId } : {}),
-      }
-    }
+    if (result.decision === "stop") return { decision: "stop" }
     if (result.decision === "keep") return { decision: "keep" }
     return undefined
   } catch {
