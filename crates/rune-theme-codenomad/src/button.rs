@@ -773,4 +773,70 @@ mod tests {
         assert!(cancel.rect[0] + cancel.rect[2] < confirm.rect[0]);
         assert!((confirm.rect[0] + confirm.rect[2] - 420.0).abs() <= 1.0);
     }
+
+    #[test]
+    fn focusable_disabled_button_stays_inert_and_still_handles_escape() {
+        #[derive(Default)]
+        struct EscState {
+            pressed: usize,
+            escaped: usize,
+        }
+        fn view(_: &EscState, cx: &mut rune::Cx<EscState>) -> El {
+            layout::render(cx, |_| {
+                Button::<EscState>::secondary("Locked")
+                    .key("locked")
+                    .disabled(true)
+                    .focusable_when_disabled(true)
+                    .on_press_tx(|s, _| s.pressed += 1)
+                    .on_escape_opt(Some(Rc::new(|s: &mut EscState, _| s.escaped += 1)))
+                    .build()
+            })
+        }
+        let mut rt = Runtime::new(
+            EscState::default(),
+            view,
+            (320.0, 100.0),
+            Env::new(true, 1.0),
+        );
+        rt.frame(0.0);
+        let els = rt.elements();
+        let locked = els
+            .iter()
+            .find(|e| e.key.as_deref() == Some("locked"))
+            .unwrap();
+        assert!(locked.focusable);
+        assert!(
+            rt.accessibility_tree()
+                .nodes
+                .iter()
+                .any(|(_, node)| node.label() == Some("Locked") && node.is_disabled())
+        );
+
+        let (x, y) = rt.find("locked").unwrap();
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.05);
+        assert_eq!(rt.state.pressed, 0);
+
+        rt.key_down(Key::Tab);
+        rt.key_up(Key::Tab);
+        rt.frame(0.05);
+        assert!(
+            rt.elements()
+                .iter()
+                .any(|e| e.key.as_deref() == Some("locked") && e.focused)
+        );
+
+        rt.key_down(Key::Enter);
+        rt.key_up(Key::Enter);
+        rt.key_down(Key::Text(" ".into()));
+        rt.key_up(Key::Text(" ".into()));
+        rt.frame(0.05);
+        assert_eq!(rt.state.pressed, 0);
+
+        rt.key_down(Key::Escape);
+        rt.key_up(Key::Escape);
+        rt.frame(0.05);
+        assert_eq!(rt.state.escaped, 1);
+    }
 }

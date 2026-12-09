@@ -1,10 +1,7 @@
 use super::{Tool, string};
 use crate::{State, screen, strings::t};
 use rune::{El, col, text};
-use rune_theme_codenomad::{
-    Space, TextRole,
-    layout::{self, Layout},
-};
+use rune_theme_codenomad::{Space, TextRole, button::Button, layout::Layout};
 
 pub(super) fn pattern(tool: &Tool) -> &str {
     string(&tool.input, &["pattern"]).trim()
@@ -93,13 +90,14 @@ pub(super) fn view(s: &State, output: &str) -> Option<El> {
                 col()
                     .role("listitem")
                     .full_width()
-                    .child(layout::button_tx(
-                        result.title,
-                        false,
-                        screen::action_tx(&s.input_scope, move |_, tx| {
-                            super::super::links::open_external(&result.url, tx);
-                        }),
-                    ))
+                    .child(
+                        Button::link(result.title)
+                            .navigation_link(true)
+                            .on_press_tx(screen::action_tx(&s.input_scope, move |_, tx| {
+                                super::super::links::open_external(&result.url, tx);
+                            }))
+                            .build(),
+                    )
                     .child(text(label).text_role(TextRole::Label))
                     .children(
                         (!result.snippet.trim().is_empty())
