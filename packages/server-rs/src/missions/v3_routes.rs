@@ -17,10 +17,7 @@ pub fn routes() -> Router<Shared> {
     Router::new()
         .route("/api/missions/v3/playbooks", get(playbooks))
         .route("/api/workspaces/{id}/missions/v3", get(list).post(create))
-        .route(
-            "/api/workspaces/{id}/missions/v3/{mission}",
-            get(get_one).patch(update).delete(delete_one),
-        )
+        .route("/api/workspaces/{id}/missions/v3/{mission}", get(get_one).patch(update).delete(delete_one))
         .route("/api/workspaces/{id}/missions/v3/{mission}/control", post(control))
 }
 
@@ -30,9 +27,7 @@ async fn playbooks() -> Response {
 
 async fn list(State(app): State<Shared>, Path(wid): Path<String>) -> Result<Json<Value>, Error> {
     let (opened, output) = call_rpc(&app, &wid, "list", json!({}), false).await?;
-    let items = output["missions"]
-        .as_array()
-        .ok_or_else(|| error(Status::BAD_GATEWAY, "Malformed Mission list"))?;
+    let items = output["missions"].as_array().ok_or_else(|| error(Status::BAD_GATEWAY, "Malformed Mission list"))?;
     if !items.iter().all(|item| opened.owns_doc(&item["mission"])) {
         return Err(error(Status::BAD_GATEWAY, "Mission ownership mismatch"));
     }
@@ -47,9 +42,7 @@ async fn get_one(
         return Err(error(Status::BAD_REQUEST, "Invalid Mission ID"));
     }
     let (opened, output) = call_rpc(&app, &wid, "get", json!({ "missionID": mission_id }), false).await?;
-    let tree_ok = output["tree"]
-        .as_array()
-        .is_some_and(|docs| docs.iter().all(|doc| opened.owns_doc(doc)));
+    let tree_ok = output["tree"].as_array().is_some_and(|docs| docs.iter().all(|doc| opened.owns_doc(doc)));
     if !opened.owns_doc(&output["mission"]) || !tree_ok {
         return Err(error(Status::BAD_GATEWAY, "Mission ownership mismatch"));
     }

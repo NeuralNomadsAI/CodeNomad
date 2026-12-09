@@ -16,6 +16,7 @@ mod one_time;
 mod playbooks;
 mod recovery;
 mod task_marks;
+pub mod v3;
 pub use activity::{
     Activity, Actor, ActorState, Coverage, MissionQuestion, NativeChild, RequestIdentity,
 };

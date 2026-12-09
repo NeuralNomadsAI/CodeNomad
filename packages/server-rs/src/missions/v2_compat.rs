@@ -30,10 +30,7 @@ pub fn routes() -> Router<Shared> {
         .route("/api/missions/playbooks", get(playbooks))
         .route("/api/workspaces/{id}/missions", get(list).post(create))
         .route("/api/workspaces/{id}/missions/calendars", get(calendars_list))
-        .route(
-            "/api/workspaces/{id}/missions/calendars/{calendar}",
-            put(calendars_save).delete(calendars_delete),
-        )
+        .route("/api/workspaces/{id}/missions/calendars/{calendar}", put(calendars_save).delete(calendars_delete))
         .route("/api/workspaces/{id}/missions/calendars/{calendar}/{action}", post(calendars_action))
         .route("/api/workspaces/{id}/missions/creation/{request}", get(creation_receipt))
         .route("/api/workspaces/{id}/missions/{mission}/control", post(control))
@@ -198,9 +195,7 @@ async fn create(
     Ok(Json(response))
 }
 
-async fn creation_receipt(
-    Path((wid, request_id)): Path<(String, String)>,
-) -> Result<Json<Value>, Error> {
+async fn creation_receipt(Path((wid, request_id)): Path<(String, String)>) -> Result<Json<Value>, Error> {
     if !valid_id(&request_id, 128) {
         return Err(error(Status::BAD_REQUEST, "Invalid creation request ID"));
     }
@@ -284,7 +279,8 @@ async fn control(
         .as_str()
         .filter(|a| matches!(*a, "start" | "pause" | "resume" | "stop"))
         .ok_or_else(|| error(Status::BAD_REQUEST, "Invalid Mission control action"))?;
-    let (_opened, out) = call_rpc(&app, &wid, "control", json!({ "missionID": mission_id, "action": action }), true).await?;
+    let (_opened, out) =
+        call_rpc(&app, &wid, "control", json!({ "missionID": mission_id, "action": action }), true).await?;
     Ok(Json(json!({ "ok": true, "affectedIDs": out["affectedIDs"], "mission": out["mission"] })))
 }
 
@@ -295,7 +291,8 @@ async fn recover(
     if !valid_id(&mission_id, 240) {
         return Err(error(Status::BAD_REQUEST, "Invalid Mission ID"));
     }
-    let (_opened, out) = call_rpc(&app, &wid, "control", json!({ "missionID": mission_id, "action": "resume" }), true).await?;
+    let (_opened, out) =
+        call_rpc(&app, &wid, "control", json!({ "missionID": mission_id, "action": "resume" }), true).await?;
     Ok(Json(json!({ "recovered": true, "affectedIDs": out["affectedIDs"] })))
 }
 
@@ -466,13 +463,20 @@ async fn calendars_save(
     if !valid_id(&calendar_id, 240) {
         return Err(error(Status::BAD_REQUEST, "Invalid calendar ID"));
     }
-    let (_opened, doc) = call_rpc(&app, &wid, "update", json!({
-        "missionID": calendar_id,
-        "title": raw["title"],
-        "objective": raw["objective"],
-        "notes": raw["notes"],
-        "schedules": raw["schedules"],
-    }), true).await?;
+    let (_opened, doc) = call_rpc(
+        &app,
+        &wid,
+        "update",
+        json!({
+            "missionID": calendar_id,
+            "title": raw["title"],
+            "objective": raw["objective"],
+            "notes": raw["notes"],
+            "schedules": raw["schedules"],
+        }),
+        true,
+    )
+    .await?;
     Ok(Json(json!({ "calendar": doc })))
 }
 

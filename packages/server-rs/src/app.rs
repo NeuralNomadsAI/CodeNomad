@@ -18,7 +18,7 @@ use tokio::sync::{Notify, Semaphore};
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
-use crate::{auth, events, files::watch, missions, opencode::Native, shared::panic_guard::Lock};
+use crate::{auth, events, files::watch, opencode::Native, shared::panic_guard::Lock};
 
 pub type Shared = Arc<App>;
 pub type Error = (Status, Json<Value>);
@@ -59,14 +59,10 @@ pub struct App {
     pub session_placement: Lock<SessionPlacementTracker>,
     pub session_placement_changed: Notify,
     pub active_cursors: Lock<std::collections::VecDeque<ActiveCursor>>,
-    pub mission_bridge: Option<String>,
-    /// The published automation bridge token: the Missions fixture's when it runs, else fresh.
+    /// The published automation bridge token.
     pub bridge_token: Option<String>,
-    pub human_answer: missions::human_answer::InFlight,
     pub automation_pins: crate::automation::Pins,
     pub mission_control_slot: Semaphore,
-    pub mission_creations: missions::creation_admission::Creations,
-    pub calendar_taken_over: missions::calendars::TakenOver,
     pub sidecars: Lock<Vec<crate::sidecars::SideCar>>,
     pub usage: crate::usage::Usage,
     pub provider_usage: Arc<crate::provider_usage::State>,
@@ -189,7 +185,6 @@ impl App {
         devices: Option<Arc<Lock<auth::devices::Devices>>>,
         watches: watch::Watches,
     ) -> Self {
-        let mission_bridge = missions::run::new_token();
         let remote_control = crate::remote_control::Manager::new(&data);
         let events = Arc::new(events::Hub::default());
         let integration_catalog = crate::plugin_controls::catalog::CatalogSource::new(
@@ -217,8 +212,7 @@ impl App {
             temporary_workspaces,
             service_activation: Default::default(),
             live_voice: Default::default(),
-            bridge_token: mission_bridge.clone().or_else(crate::automation::new_token),
-            human_answer: Default::default(),
+            bridge_token: crate::automation::new_token(),
             automation_pins: Default::default(),
             auth,
             port,
@@ -252,10 +246,7 @@ impl App {
             session_placement: Default::default(),
             session_placement_changed: Notify::new(),
             active_cursors: Default::default(),
-            mission_bridge,
             mission_control_slot: Semaphore::new(1),
-            mission_creations: Default::default(),
-            calendar_taken_over: Default::default(),
         }
     }
     pub fn workspace(&self, id: &str) -> Result<Workspace, Error> {

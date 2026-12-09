@@ -120,7 +120,11 @@ pub struct MissionScheduleV3 {
     pub prompt: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub command: Option<String>,
-    #[serde(rename = "automationID", default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "automationID",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
     pub automation_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub conditions: Option<Vec<Value>>,
@@ -137,7 +141,11 @@ pub struct MissionScheduleV3 {
 pub struct MissionRunV3 {
     pub id: String,
     pub trigger: String,
-    #[serde(rename = "scheduleID", default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "scheduleID",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
     pub schedule_id: Option<String>,
     pub status: String,
     pub started_at: u64,
@@ -282,13 +290,32 @@ pub struct ControlMissionV3Response {
     pub mission: Option<MissionDocV3>,
 }
 
-pub async fn list_missions_v3(backend: &Backend, workspace_id: &str) -> Result<MissionListResponseV3> {
+fn v3_url(backend: &Backend, workspace_id: &str, tail: &[&str]) -> Result<reqwest::Url> {
     if !valid_id(workspace_id) {
         return Err("invalid workspace id".into());
     }
-    let url = backend.url(&["api", "workspaces", workspace_id, "missions", "v3"])?;
-    let response = backend.get(url).timeout(READ_TIMEOUT).send().await?.error_for_status()?;
-    read_json_limited(response, RESPONSE_MAX).await
+    let mut url = reqwest::Url::parse(&backend.base)?.join("api/workspaces/")?;
+    url.path_segments_mut()
+        .map_err(|_| "invalid Mission backend URL")?
+        .pop_if_empty()
+        .extend([workspace_id, "missions", "v3"])
+        .extend(tail.iter().copied());
+    Ok(url)
+}
+
+async fn decode_response<T: serde::de::DeserializeOwned>(response: reqwest::Response) -> Result<T> {
+    let response = response.error_for_status()?;
+    let value = read_json_limited(response, RESPONSE_MAX).await?;
+    Ok(serde_json::from_value(value)?)
+}
+
+pub async fn list_missions_v3(
+    backend: &Backend,
+    workspace_id: &str,
+) -> Result<MissionListResponseV3> {
+    let url = v3_url(backend, workspace_id, &[])?;
+    let response = backend.client.get(url).timeout(READ_TIMEOUT).send().await?;
+    decode_response(response).await
 }
 
 pub async fn get_mission_v3(
@@ -296,12 +323,12 @@ pub async fn get_mission_v3(
     workspace_id: &str,
     mission_id: &str,
 ) -> Result<MissionTreeResponseV3> {
-    if !valid_id(workspace_id) || !valid_id(mission_id) {
+    if !valid_id(mission_id) {
         return Err("invalid mission id".into());
     }
-    let url = backend.url(&["api", "workspaces", workspace_id, "missions", "v3", mission_id])?;
-    let response = backend.get(url).timeout(READ_TIMEOUT).send().await?.error_for_status()?;
-    read_json_limited(response, RESPONSE_MAX).await
+    let url = v3_url(backend, workspace_id, &[mission_id])?;
+    let response = backend.client.get(url).timeout(READ_TIMEOUT).send().await?;
+    decode_response(response).await
 }
 
 pub async fn create_mission_v3(
@@ -309,12 +336,15 @@ pub async fn create_mission_v3(
     workspace_id: &str,
     body: &CreateMissionV3Request,
 ) -> Result<MissionDocV3> {
-    if !valid_id(workspace_id) {
-        return Err("invalid workspace id".into());
-    }
-    let url = backend.url(&["api", "workspaces", workspace_id, "missions", "v3"])?;
-    let response = backend.post(url).timeout(MUTATE_TIMEOUT).json(body).send().await?.error_for_status()?;
-    read_json_limited(response, RESPONSE_MAX).await
+    let url = v3_url(backend, workspace_id, &[])?;
+    let response = backend
+        .client
+        .post(url)
+        .timeout(MUTATE_TIMEOUT)
+        .json(body)
+        .send()
+        .await?;
+    decode_response(response).await
 }
 
 pub async fn update_mission_v3(
@@ -323,18 +353,18 @@ pub async fn update_mission_v3(
     mission_id: &str,
     body: &UpdateMissionV3Request,
 ) -> Result<MissionDocV3> {
-    if !valid_id(workspace_id) || !valid_id(mission_id) {
+    if !valid_id(mission_id) {
         return Err("invalid mission id".into());
     }
-    let url = backend.url(&["api", "workspaces", workspace_id, "missions", "v3", mission_id])?;
+    let url = v3_url(backend, workspace_id, &[mission_id])?;
     let response = backend
-        .request(reqwest::Method::PATCH, url)
+        .client
+        .patch(url)
         .timeout(MUTATE_TIMEOUT)
         .json(body)
         .send()
-        .await?
-        .error_for_status()?;
-    read_json_limited(response, RESPONSE_MAX).await
+        .await?;
+    decode_response(response).await
 }
 
 pub async fn control_mission_v3(
@@ -344,16 +374,22 @@ pub async fn control_mission_v3(
     action: MissionControlV3Action,
     delete_sessions: Option<bool>,
 ) -> Result<ControlMissionV3Response> {
-    if !valid_id(workspace_id) || !valid_id(mission_id) {
+    if !valid_id(mission_id) {
         return Err("invalid mission id".into());
     }
-    let url = backend.url(&["api", "workspaces", workspace_id, "missions", "v3", mission_id, "control"])?;
+    let url = v3_url(backend, workspace_id, &[mission_id, "control"])?;
     let mut payload = serde_json::json!({ "action": action });
     if let Some(ds) = delete_sessions {
         payload["deleteSessions"] = serde_json::json!(ds);
     }
-    let response = backend.post(url).timeout(MUTATE_TIMEOUT).json(&payload).send().await?.error_for_status()?;
-    read_json_limited(response, RESPONSE_MAX).await
+    let response = backend
+        .client
+        .post(url)
+        .timeout(MUTATE_TIMEOUT)
+        .json(&payload)
+        .send()
+        .await?;
+    decode_response(response).await
 }
 
 pub async fn delete_mission_v3(
@@ -362,18 +398,18 @@ pub async fn delete_mission_v3(
     mission_id: &str,
     delete_sessions: bool,
 ) -> Result<ControlMissionV3Response> {
-    if !valid_id(workspace_id) || !valid_id(mission_id) {
+    if !valid_id(mission_id) {
         return Err("invalid mission id".into());
     }
-    let mut url = backend.url(&["api", "workspaces", workspace_id, "missions", "v3", mission_id])?;
+    let mut url = v3_url(backend, workspace_id, &[mission_id])?;
     if delete_sessions {
         url.query_pairs_mut().append_pair("deleteSessions", "true");
     }
     let response = backend
-        .request(reqwest::Method::DELETE, url)
+        .client
+        .delete(url)
         .timeout(MUTATE_TIMEOUT)
         .send()
-        .await?
-        .error_for_status()?;
-    read_json_limited(response, RESPONSE_MAX).await
+        .await?;
+    decode_response(response).await
 }

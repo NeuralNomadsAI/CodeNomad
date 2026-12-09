@@ -98,7 +98,7 @@ async function startDaemon(label) {
     const text = await response.text()
     return { status: response.status, body: text ? JSON.parse(text) : null }
   }
-  return { child, stopped, client, rpc, stop: () => stopFixtureChild(child, stopped) }
+  return { child, stopped, client, rpc, stop: async () => { await stopFixtureChild(child, stopped) } }
 }
 
 const location = { directory: projectDir }

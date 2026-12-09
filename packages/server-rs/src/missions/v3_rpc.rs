@@ -245,10 +245,7 @@ pub(crate) async fn open_workspace(app: &App, workspace_id: &str) -> Result<Open
 
 fn map_rpc_error(status: Status, body: &Value) -> Error {
     let err_obj = body.get("error").unwrap_or(body);
-    let message = err_obj["message"]
-        .as_str()
-        .or_else(|| body["message"].as_str())
-        .unwrap_or("Mission RPC error");
+    let message = err_obj["message"].as_str().or_else(|| body["message"].as_str()).unwrap_or("Mission RPC error");
     let code = err_obj["data"]["code"].as_str().unwrap_or_default();
     let mapped = match code {
         "not-found" => Status::NOT_FOUND,
@@ -299,9 +296,7 @@ pub(crate) async fn call_rpc(
     if !status.is_success() || body.get("error").is_some() {
         return Err(map_rpc_error(status, &body));
     }
-    let output = body
-        .get("output")
-        .cloned()
-        .ok_or_else(|| error(Status::BAD_GATEWAY, "Malformed Mission RPC response"))?;
+    let output =
+        body.get("output").cloned().ok_or_else(|| error(Status::BAD_GATEWAY, "Malformed Mission RPC response"))?;
     Ok((opened, output))
 }
