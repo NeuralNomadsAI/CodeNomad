@@ -21,7 +21,7 @@ pub enum HeaderScale {
     Service,
     /// Quiet section label (`TextRole::Label`, `text-secondary` — tool/task sections).
     Label,
-    /// Launcher panel card heading (`15px` semibold).
+    /// Launcher panel card heading (`12.5px` semibold).
     Launcher,
     /// Uppercase category heading (`TextRole::Small` semibold muted — command palette groups).
     Category,
