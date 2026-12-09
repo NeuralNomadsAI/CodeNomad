@@ -517,8 +517,6 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         if !same_frame {
             scroll.wheel_pending_commit = None;
             scroll.rail_wheel.clear_frame();
-            scroll.transcript_wheel_target = None;
-            scroll.transcript_wheel_momentum = false;
             t.scroll.set(scroll);
         }
         same_frame

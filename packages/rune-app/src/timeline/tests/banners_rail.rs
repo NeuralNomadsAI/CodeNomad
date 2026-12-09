@@ -366,8 +366,8 @@ pub(super) fn check(mut rt: Runtime<State>, expected_offset: f32) -> Runtime<Sta
     );
     rt.frame(0.016);
     assert!(
-        owner(&mut rt.state).scroll.get().last_rail_wheel_taken,
-        "follow-up delta within WHEEL_IDLE must still be handled by RailWheelOverride"
+        !owner(&mut rt.state).scroll.get().last_rail_wheel_taken,
+        "follow-up delta after colliding frame commits must hand off to native Rune scrolling"
     );
     settle(&mut rt);
     let offset_after_wheel = owner(&mut rt.state).scroll.get().at.offset[1];

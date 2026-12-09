@@ -529,6 +529,7 @@ pub(super) fn check(
         45.0,
     );
     rt.frame(0.016);
+    rt.frame(0.016);
     assert!(
         after_cancelled.is_closed() && !rt.state.paging,
         "reversing forwarded wheel upward while Page(After) is in flight must revoke it"

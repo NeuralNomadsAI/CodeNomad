@@ -45,9 +45,7 @@ impl Default for Frame {
 }
 
 #[derive(Clone, Default)]
-struct BodyScroll(
-    std::rc::Rc<std::cell::Cell<(rune_theme_codenomad::timeline::ScrollPosition, Option<f32>)>>,
-);
+struct BodyScroll(std::rc::Rc<std::cell::Cell<rune_theme_codenomad::timeline::ScrollPosition>>);
 
 #[derive(Default)]
 struct MarkerIndex {
@@ -65,9 +63,7 @@ pub(super) struct Search {
     ranked: bool,
     scope_open: bool,
     frame: Frame,
-    body_frame: Frame,
     body_scroll: BodyScroll,
-    results_frame: Frame,
     results_scroll: BodyScroll,
     position: Option<[f32; 2]>,
     drag: Option<([f32; 2], Option<[f32; 2]>)>,
@@ -92,62 +88,6 @@ pub(super) fn covers_point(s: &State, x: f32, y: f32) -> bool {
     }
     let [rx, ry, rw, rh] = s.transcript_display.timeline.search.frame.0.get();
     rw > 0.0 && rh > 0.0 && x >= rx && x <= rx + rw && y >= ry && y <= ry + rh
-}
-
-fn scroll_rect(
-    rect: [f32; 4],
-    scroll: &BodyScroll,
-    key: &'static str,
-    x: f32,
-    y: f32,
-    dy: f32,
-    tx: &mut Tx,
-) -> bool {
-    let [bx, by, bw, bh] = rect;
-    let (pos, target) = scroll.0.get();
-    if dy != 0.0
-        && pos.max[1] > 0.0
-        && bw > 0.0
-        && bh > 0.0
-        && x >= bx
-        && x <= bx + bw
-        && y >= by
-        && y <= by + bh
-    {
-        let current = target.unwrap_or(pos.offset[1]);
-        let next = (current - dy).clamp(0.0, pos.max[1].max(0.0));
-        if (next - current).abs() > f32::EPSILON {
-            scroll.0.set((pos, Some(next)));
-            tx.scroll_to_instant(key, pos.offset[0], next);
-            return true;
-        }
-    }
-    false
-}
-
-fn clip_rect(inner: [f32; 4], outer: [f32; 4]) -> [f32; 4] {
-    let x0 = inner[0].max(outer[0]);
-    let y0 = inner[1].max(outer[1]);
-    let x1 = (inner[0] + inner[2]).min(outer[0] + outer[2]);
-    let y1 = (inner[1] + inner[3]).min(outer[1] + outer[3]);
-    if x1 > x0 && y1 > y0 {
-        [x0, y0, x1 - x0, y1 - y0]
-    } else {
-        [0.0; 4]
-    }
-}
-
-pub(super) fn forward_wheel(s: &State, x: f32, y: f32, dy: f32, tx: &mut Tx) -> bool {
-    if !covers_point(s, x, y) {
-        return false;
-    }
-    let model = &s.transcript_display.timeline.search;
-    let body = model.body_frame.0.get();
-    let results = clip_rect(model.results_frame.0.get(), body);
-    if !scroll_rect(results, &model.results_scroll, view::RESULTS, x, y, dy, tx) {
-        scroll_rect(body, &model.body_scroll, view::BODY, x, y, dy, tx);
-    }
-    true
 }
 
 const MARK_TEXT: u8 = 1 << 0;
@@ -400,7 +340,7 @@ pub(super) fn set_position(s: &mut State, pos: [f32; 2]) {
 #[cfg(test)]
 pub(super) fn body_scroll_offset(s: &State) -> f32 {
     let search = &s.transcript_display.timeline.search;
-    search.body_scroll.0.get().0.offset[1] + search.results_scroll.0.get().0.offset[1]
+    search.body_scroll.0.get().offset[1] + search.results_scroll.0.get().offset[1]
 }
 
 pub(crate) fn close(s: &mut State) {
@@ -549,7 +489,6 @@ impl Search {
     fn run(&mut self) {
         self.flight = None;
         self.results = None;
-        self.results_frame.0.set([0.0; 4]);
         self.results_scroll.0.set(Default::default());
         self.labels.update(Vec::new());
         self.preview = Default::default();

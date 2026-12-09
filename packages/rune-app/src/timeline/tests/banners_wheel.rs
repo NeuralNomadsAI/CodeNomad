@@ -7,9 +7,9 @@ pub(super) fn check(
     Runtime<State>,
     codenomad_client::Receiver<crate::transport::Command>,
 ) {
-    // Moving the pointer left into the transcript mid-owned-burst must stop scrolling the rail and
-    // forward deltas to the transcript (accumulating multiple deltas within the same frame), and
-    // returning to the rail in the same frame must keep accumulating onto the first rail delta.
+    // Moving the pointer left into the transcript mid-owned-burst releases wheel ownership via
+    // `Tx::release_wheel_owner()` so the transcript accumulates multiple same-frame deltas
+    // natively, and returning to the rail on the next frame scrolls the rail natively.
     rt.update(|s, _| owner(s).outline_error = false);
     settle(&mut rt);
     rt.update(|s, tx| navigation::select(s, "row-26:User:0:false", tx));
@@ -39,6 +39,7 @@ pub(super) fn check(
         0.0,
         35.0,
     );
+    rt.frame(0.016);
     rt.wheel_xy(
         rail_rect[0] + rail_rect[2] / 2.0,
         rail_rect[1] + rail_rect[3] / 2.0,
@@ -49,10 +50,10 @@ pub(super) fn check(
     let rail_after_same_frame = owner(&mut rt.state).scroll.get().at.offset[1];
     let hist_after_same_frame = owner(&mut rt.state).scroll.get().viewport.offset[1];
     assert!(
-        owner(&mut rt.state).scroll.get().last_rail_wheel_taken
+        !owner(&mut rt.state).scroll.get().last_rail_wheel_taken
             && ((rail_before_same_frame - rail_after_same_frame) - 65.0).abs() <= 2.0
             && ((hist_before_same_frame - hist_after_same_frame) - 80.0).abs() <= 2.0,
-        "same-frame rail -> multi-delta transcript -> rail must accumulate both rail (65px) and transcript (80px) deltas: rail={rail_before_same_frame}->{rail_after_same_frame}, hist={hist_before_same_frame}->{hist_after_same_frame}"
+        "rail -> multi-delta transcript -> rail must accumulate both rail (65px) and transcript (80px) deltas: rail={rail_before_same_frame}->{rail_after_same_frame}, hist={hist_before_same_frame}->{hist_after_same_frame}"
     );
 
     // Drifting from an owned rail burst over an open floating search window must NOT scroll the

@@ -68,8 +68,8 @@ fn button(s: &State, id: &str, label: &str, f: impl Fn(&mut State, &mut Tx) + 's
 
 pub(crate) const HOST: &str = "history-search-host";
 const WINDOW: &str = "history-search";
-pub(super) const BODY: &str = "history-search-body";
-pub(super) const RESULTS: &str = "history-search-results";
+const BODY: &str = "history-search-body";
+const RESULTS: &str = "history-search-results";
 
 fn drag(s: &mut State, gesture: search::WindowDrag, tx: &mut Tx) {
     let model = state(s);
@@ -280,9 +280,8 @@ fn panel(s: &State, host_width: f32, layers: &mut Vec<El>) -> Option<El> {
     let mut frame = crate::chat::reading::track_other_scroller_hover(
         search::body(has_body)
             .key(BODY)
-            .drawn_rect_into(&model.body_frame.0)
             .on_scroll_offset(move |at| {
-                body_scroll.set((at, None));
+                body_scroll.set(at);
             }),
         crate::chat::reading::HOVER_SEARCH_BODY,
     );
@@ -423,9 +422,8 @@ fn panel(s: &State, host_width: f32, layers: &mut Vec<El>) -> Option<El> {
                 frame = frame.child(
                     search::results()
                         .key(RESULTS)
-                        .drawn_rect_into(&model.results_frame.0)
                         .on_scroll_offset(move |at| {
-                            results_scroll.set((at, None));
+                            results_scroll.set(at);
                         })
                         .children(page.hits.iter().enumerate().flat_map(|(i, hit)| {
                             let group = format!("history-result-group-{}", groups[i]);

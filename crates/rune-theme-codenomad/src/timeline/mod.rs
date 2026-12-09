@@ -115,6 +115,7 @@ pub fn navigation_status(label: &'static str) -> El {
             .child(rune::text(label).text_role(TextRole::Label)),
         0.0,
     )
+    .wheel_passes_below()
     .anchored(
         "oldest",
         rune::Side::Top,
