@@ -350,16 +350,7 @@ pub(super) fn tab_with_interaction<S: 'static>(
         .key(format!("tab-slot-{}", tab.id))
         .locale_direction(locale);
     if let Some((dragging, offset_x)) = drag_transform {
-        wrapped = wrapped.offset(offset_x, 0.0).offset_motion(if dragging {
-            rune::Anim::INSTANT
-        } else {
-            super::scroll::sibling_slide_anim()
-        });
-        if dragging {
-            wrapped = wrapped
-                .opacity(super::scroll::DRAGGED_TAB_OPACITY)
-                .paint_order(super::scroll::DRAGGED_TAB_PAINT_ORDER);
-        }
+        wrapped = super::scroll::apply_drag_transform(wrapped, dragging, offset_x);
     }
     wrapped
 }

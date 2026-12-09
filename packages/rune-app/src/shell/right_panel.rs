@@ -68,7 +68,11 @@ pub(super) fn status_section_with_header(
     toggle: impl Fn(&mut State) + 'static,
 ) -> El {
     let section_id = section_id_from_key(section_key);
-    let dragging = s.status_services.customize.dragging_section == Some(section_id);
+    let dragging = s
+        .status_services
+        .customize
+        .section_drag
+        .is_dragging(section_id);
     let grip_label = t("instanceShell.rightPanel.customize.dragToReorder");
     let scope_drag = s.input_scope.clone();
     let scope_key = s.input_scope.clone();
@@ -202,7 +206,11 @@ fn tokens_section(s: &State) -> Option<El> {
         title,
         t("instanceShell.rightPanel.sections.tokens.tooltip"),
     );
-    let dragging = s.status_services.customize.dragging_section == Some(SECTION_TOKENS);
+    let dragging = s
+        .status_services
+        .customize
+        .section_drag
+        .is_dragging(SECTION_TOKENS);
     let grip_label = t("instanceShell.rightPanel.customize.dragToReorder");
     let scope_drag = s.input_scope.clone();
     let scope_key = s.input_scope.clone();
@@ -438,11 +446,6 @@ pub fn view(s: &State, width: f32, touch: bool, floating: bool) -> El {
                 (None, RightPanelTab::Status) => {
                     let status_scroll = s.tool_diff_preferences.right_panel_status_scroll.clone();
                     let ordered = config.ordered_visible_sections(&available_sections);
-                    let drag_preview = s
-                        .status_services
-                        .customize
-                        .dragging_section
-                        .zip(s.status_services.customize.dragging_section_preview);
                     let mut section_els = Vec::with_capacity(ordered.len());
                     for wanted in ordered {
                         let Some(pos) = sections.iter().position(|(id, _)| *id == wanted) else {
@@ -450,58 +453,20 @@ pub fn view(s: &State, width: f32, touch: bool, floating: bool) -> El {
                         };
                         section_els.push(sections.swap_remove(pos).1);
                     }
-                    let drop_indicator = drag_preview
-                        .and_then(|(_, (indicator_y, _))| indicator_y)
-                        .map(status_panel::status_section_drop_indicator);
-                    let drag_ghost = drag_preview.map(|(dragging_id, (_, ghost_y))| {
-                        status_panel::status_section_drag_ghost(
-                            right_panel_customize::section_label(dragging_id),
-                            ghost_y,
-                        )
-                    });
-                    let dragging_active = s
+                    let dragging_label = s
                         .status_services
                         .customize
-                        .dragging_section
-                        .zip(s.status_services.customize.dragging_section_pointer);
-                    let mut sections_col = col().full_width().children(section_els);
-                    if let Some((section_id, pointer)) = dragging_active {
-                        sections_col = sections_col.on_layout_tx(move |_: &mut State, _, tx| {
-                            tx.live_only();
-                            tx.read_elements(move |s: &mut State, elements, tx| {
-                                if s.status_services.customize.dragging_section == Some(section_id)
-                                    && let Some(preview) = status_panel::section_drag_preview(
-                                        elements, section_id, pointer,
-                                    )
-                                    && s.status_services.customize.dragging_section_preview
-                                        != Some(preview)
-                                {
-                                    s.status_services.customize.dragging_section_preview =
-                                        Some(preview);
-                                    tx.instant();
-                                } else {
-                                    tx.live_only();
-                                }
-                            });
-                        });
-                    }
-                    col()
-                        .key("status-sections-viewport")
-                        .remaining()
-                        .child(
-                            col()
-                                .full_width()
-                                .full_height()
-                                .scroll(rune::ScrollSpec {
-                                    stick_bottom: false,
-                                })
-                                .on_scroll_offset(move |at| {
-                                    status_scroll.set((at.offset[1], at.max[1]));
-                                })
-                                .child(sections_col),
-                        )
-                        .children(drag_ghost)
-                        .children(drop_indicator)
+                        .section_drag
+                        .dragging_id()
+                        .map(right_panel_customize::section_label);
+                    status_panel::status_sections_viewport(
+                        &s.status_services.customize.section_drag,
+                        |s: &mut State| &mut s.status_services.customize.section_drag,
+                        dragging_label,
+                        section_els,
+                        move |offset, max| status_scroll.set((offset, max)),
+                    )
+                    .remaining()
                 }
             })
             .children(popover),
