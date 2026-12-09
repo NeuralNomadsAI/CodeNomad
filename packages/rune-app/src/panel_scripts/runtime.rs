@@ -154,7 +154,7 @@ pub(super) struct Lent {
     backend: Backend,
     id: String,
     digest: String,
-    shared: Arc<Shared>,
+    pub(super) shared: Arc<Shared>,
     session: Rc<RefCell<Option<String>>>,
     cache: ImageCache,
     images: RefCell<DecodedImageCache>,
@@ -702,7 +702,45 @@ pub(super) struct Running {
     package: Package,
     modules: Vec<(String, String)>,
     pub(super) panel: Panel,
-    lent: Rc<Lent>,
+    pub(super) lent: Rc<Lent>,
+    suspended_worktrees_changed: Cell<bool>,
+    suspended_notes_changed: Cell<bool>,
+}
+
+impl Running {
+    /// Suspends the docked copy while a detached floating window owns execution: closes any
+    /// direct viewport streams, supersedes in-flight viewport RPCs, and drops pending requests.
+    pub(super) fn suspend(&self) {
+        let mut epochs = self.lent.shared.viewport_epochs.lock().unwrap();
+        for epoch in epochs.values_mut() {
+            *epoch += 1;
+        }
+        super::viewport_stream::reset(&self.lent.shared);
+        drop(epochs);
+        self.lent.viewport_images.borrow_mut().clear();
+        self.lent.shared.requests.lock().unwrap().clear();
+        *self.lent.shared.arrived.lock().unwrap() = false;
+    }
+
+    pub(super) fn note_suspended_worktrees_changed(&self) {
+        self.suspended_worktrees_changed.set(true);
+    }
+
+    pub(super) fn note_suspended_notes_changed(&self) {
+        self.suspended_notes_changed.set(true);
+    }
+
+    /// Resumes the docked copy after its floating window closes or reattaches, replaying any
+    /// signals that arrived while suspended.
+    pub(super) fn resume(&self) {
+        if self.suspended_worktrees_changed.replace(false) {
+            self.panel.worktrees_changed();
+        }
+        if self.suspended_notes_changed.replace(false) {
+            self.panel.notes_changed();
+        }
+        self.panel.redraw();
+    }
 }
 
 pub(super) fn build_panel<S: 'static>(
@@ -774,12 +812,15 @@ impl Host {
     }
 
     #[cfg(test)]
-    pub(super) fn start_for_test(
+    pub(crate) fn start_for_test(
         &mut self,
         package: &Package,
         modules: Vec<(String, String)>,
         wake: &codenomad_client::Wake,
     ) {
+        if !self.packages.iter().any(|p| p.id == package.id) {
+            self.packages.push(package.clone());
+        }
         self.start(package, modules, wake);
     }
 
@@ -808,6 +849,8 @@ impl Host {
                 modules,
                 panel,
                 lent,
+                suspended_worktrees_changed: Cell::new(false),
+                suspended_notes_changed: Cell::new(false),
             },
         );
     }
@@ -902,7 +945,10 @@ pub(super) fn poll_panels(
     let dark = rune_theme_codenomad::layout::dark();
     let wide = s.shell.right_panel_width() >= 560.0;
     let mut requests = Vec::new();
-    for running in host.panels.values() {
+    for (id, running) in &host.panels {
+        if host.detached.contains_key(id) {
+            continue;
+        }
         running.panel.set_context(Context {
             session_id: session.clone(),
             locale: locale.clone(),

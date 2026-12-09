@@ -32,6 +32,7 @@ struct Bridge {
     locale: &'static str,
     dark: bool,
     reattach: bool,
+    closed: bool,
     prefills: Vec<String>,
     shows: Vec<String>,
     worktrees_changed: bool,
@@ -75,9 +76,16 @@ impl DetachedWindow {
     }
 
     pub(super) fn close(&mut self) {
+        self.bridge.lock().unwrap().closed = true;
         if let Some(window) = self.window.take() {
             window.close();
         }
+    }
+}
+
+impl Drop for DetachedWindow {
+    fn drop(&mut self) {
+        self.close();
     }
 }
 
@@ -280,6 +288,9 @@ pub(crate) fn detach_active(s: &mut State, _tx: &mut Tx) {
     let Some((backend, package, modules)) = s.panel_scripts.detach_payload(&id) else {
         return;
     };
+    if let Some(running) = s.panel_scripts.panels.get(&id) {
+        running.suspend();
+    }
     let locale = crate::settings::app_locale(s);
     let dark = layout::dark();
     let session = s.panel_scripts.session.borrow().clone();
@@ -314,6 +325,7 @@ fn open_detached_window(
         locale,
         dark,
         reattach: false,
+        closed: false,
         prefills: Vec::new(),
         shows: Vec::new(),
         notes_changed: false,
@@ -417,13 +429,17 @@ pub(super) fn poll_detached(
 
     for id in dead_ids {
         s.panel_scripts.detached.remove(&id);
+        if let Some(running) = s.panel_scripts.panels.get(&id) {
+            running.resume();
+        }
         changed = true;
     }
     for id in reattach_ids {
         if let Some(mut entry) = s.panel_scripts.detached.remove(&id) {
             entry.close();
         }
-        if s.panel_scripts.panels.contains_key(&id) {
+        if let Some(running) = s.panel_scripts.panels.get(&id) {
+            running.resume();
             s.panel_scripts.active = Some(id);
         }
         changed = true;
@@ -523,5 +539,169 @@ mod tests {
         let changed = poll_detached(&mut s, Some("ses-1".into()), "fr", true, &mut tx);
         assert!(changed);
         assert!(!s.panel_scripts.is_detached("neuralnomads.usd"));
+    }
+
+    #[test]
+    fn attaching_another_workspace_closes_detached_windows_on_drop() {
+        let mut s = crate::init();
+        let mut backend = Backend::unauthenticated("http://127.0.0.1:9898/").unwrap();
+        backend.workspace = "ws-1".into();
+        backend.session = "ses-1".into();
+        s.panel_scripts.attach(Some(&backend));
+
+        let pkg = sample_package("neuralnomads.usd");
+        let modules = vec![(
+            "init.js".to_owned(),
+            "const ui = require('@rune/ui'); module.exports = { render() { return ui.text('USD'); } };".to_owned(),
+        )];
+        s.panel_scripts.packages.push(pkg.clone());
+        s.panel_scripts.start_for_test(&pkg, modules, &s.wake);
+        s.panel_scripts.active = Some(pkg.id.clone());
+
+        let mut tx = Tx::default();
+        detach_active(&mut s, &mut tx);
+        let bridge = s
+            .panel_scripts
+            .detached
+            .get("neuralnomads.usd")
+            .unwrap()
+            .bridge
+            .clone();
+        assert!(!bridge.lock().unwrap().closed);
+
+        // Switching workspaces replaces Host and drops DetachedWindow; its OS window must close.
+        let mut other = Backend::unauthenticated("http://127.0.0.1:9898/").unwrap();
+        other.workspace = "ws-2".into();
+        s.panel_scripts.attach(Some(&other));
+        assert!(
+            bridge.lock().unwrap().closed,
+            "dropping Host / DetachedWindow must close its floating window"
+        );
+    }
+
+    #[test]
+    fn detached_panel_suspends_docked_copy_until_reattach_and_replays_missed_signals() {
+        let mut s = crate::init();
+        let mut backend = Backend::unauthenticated("http://127.0.0.1:9898/").unwrap();
+        backend.workspace = "ws-1".into();
+        backend.session = "ses-1".into();
+        s.panel_scripts.attach(Some(&backend));
+
+        let mut pkg = sample_package("neuralnomads.usd");
+        pkg.permissions = vec![
+            "session.context".into(),
+            "integration.viewport".into(),
+            "panel.notes".into(),
+            "repository.worktrees.read".into(),
+        ];
+        let script = r#"
+            const ui = require('@rune/ui');
+            const cn = require('@codenomad');
+            let ticks = 0;
+            let notes = 0;
+            let worktrees = 0;
+            setInterval(() => { ticks += 1; }, 10);
+            cn.notes.changed.Connect(() => { notes += 1; });
+            cn.worktrees.changed.Connect(() => { worktrees += 1; });
+            module.exports = {
+                status() {
+                    return `ticks:${ticks} notes:${notes} worktrees:${worktrees}`;
+                },
+                render() {
+                    return ui.text(`ticks:${ticks} notes:${notes} worktrees:${worktrees}`);
+                }
+            };
+        "#;
+        let modules = vec![("init.js".to_owned(), script.to_owned())];
+        s.panel_scripts.packages.push(pkg.clone());
+        s.panel_scripts.start_for_test(&pkg, modules, &s.wake);
+        s.panel_scripts.active = Some(pkg.id.clone());
+
+        let read_status = |s: &State| -> String {
+            s.panel_scripts
+                .panels
+                .get("neuralnomads.usd")
+                .unwrap()
+                .panel
+                .script()
+                .query("status", [])
+                .unwrap()
+                .as_str()
+                .unwrap()
+                .to_owned()
+        };
+
+        let mut tx = Tx::default();
+        super::super::runtime::poll_panels(&mut s, Some("ses-1".into()), false, 0.0, &mut tx);
+        super::super::runtime::poll_panels(&mut s, Some("ses-1".into()), false, 0.05, &mut tx);
+        let before_detach = read_status(&s);
+        assert!(
+            before_detach.contains("ticks:1"),
+            "docked timer should run before detach, got {before_detach}"
+        );
+
+        // Seed docked viewport state so we can verify detach clears it.
+        s.panel_scripts
+            .panels
+            .get("neuralnomads.usd")
+            .unwrap()
+            .lent
+            .shared
+            .viewport_states
+            .lock()
+            .unwrap()
+            .insert("usd".into(), serde_json::json!({"status": "connected"}));
+
+        detach_active(&mut s, &mut tx);
+        assert!(
+            s.panel_scripts
+                .panels
+                .get("neuralnomads.usd")
+                .unwrap()
+                .lent
+                .shared
+                .viewport_states
+                .lock()
+                .unwrap()
+                .is_empty(),
+            "detaching must reset docked viewport state and streams"
+        );
+
+        // While detached, polling main window and firing signals must not run the docked copy.
+        super::super::runtime::poll_panels(&mut s, Some("ses-1".into()), false, 0.15, &mut tx);
+        super::super::runtime::poll_panels(&mut s, Some("ses-1".into()), false, 0.25, &mut tx);
+        s.panel_scripts.notes_changed("neuralnomads.usd");
+        s.panel_scripts.worktrees_changed("ws-1");
+        super::super::runtime::poll_panels(&mut s, Some("ses-1".into()), false, 0.35, &mut tx);
+        let while_detached = read_status(&s);
+        assert_eq!(
+            while_detached, "ticks:1 notes:0 worktrees:0",
+            "docked copy must stay suspended while detached"
+        );
+        {
+            let b = s
+                .panel_scripts
+                .detached
+                .get("neuralnomads.usd")
+                .unwrap()
+                .bridge
+                .lock()
+                .unwrap();
+            assert!(b.notes_changed && b.worktrees_changed);
+        }
+
+        // Reattaching resumes docked polling and replays missed signals.
+        request_reattach_for_test(s.panel_scripts.detached.get("neuralnomads.usd").unwrap());
+        poll_detached(&mut s, Some("ses-1".into()), "en", true, &mut tx);
+        super::super::runtime::poll_panels(&mut s, Some("ses-1".into()), false, 0.45, &mut tx);
+        let after_reattach = read_status(&s);
+        assert!(
+            after_reattach.contains("notes:1") && after_reattach.contains("worktrees:1"),
+            "reattaching must replay missed notes/worktrees signals, got {after_reattach}"
+        );
+        assert!(
+            !after_reattach.contains("ticks:1 "),
+            "docked timer must resume after reattach, got {after_reattach}"
+        );
     }
 }

@@ -168,8 +168,12 @@ impl Host {
             .as_ref()
             .is_some_and(|backend| backend.workspace == workspace_id)
         {
-            for panel in self.panels.values() {
-                panel.panel.worktrees_changed();
+            for (id, panel) in &self.panels {
+                if self.detached.contains_key(id) {
+                    panel.note_suspended_worktrees_changed();
+                } else {
+                    panel.panel.worktrees_changed();
+                }
             }
             for window in self.detached.values() {
                 window.worktrees_changed();
@@ -200,7 +204,11 @@ impl Host {
         #[cfg(not(target_arch = "wasm32"))]
         {
             if let Some(running) = self.panels.get(id) {
-                running.panel.notes_changed();
+                if self.detached.contains_key(id) {
+                    running.note_suspended_notes_changed();
+                } else {
+                    running.panel.notes_changed();
+                }
             }
             if let Some(window) = self.detached.get(id) {
                 window.notes_changed();

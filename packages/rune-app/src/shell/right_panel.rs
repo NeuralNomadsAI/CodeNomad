@@ -372,6 +372,7 @@ pub fn view(s: &State, width: f32, touch: bool, floating: bool) -> El {
                     }
                     #[cfg(not(target_arch = "wasm32"))]
                     Some(TabEntry::Script(id)) => {
+                        s.status_services.close_customization();
                         if crate::panel_scripts::focus_if_detached(s, id) {
                             tx.instant();
                             return;
