@@ -503,6 +503,7 @@ fn menu_trigger_exposes_haspopup_expanded_and_controls_in_native_and_web_a11y() 
     );
 }
 
+#[cfg(feature = "test-support")]
 #[test]
 fn no_motion_scene_trigger_settles_before_hover_capture_checkpoint() {
     fn scene_view(s: &App, cx: &mut Cx<App>) -> El {

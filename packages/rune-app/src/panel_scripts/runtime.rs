@@ -661,7 +661,6 @@ impl Lent {
         arrived || self.ready.replace(ready) != ready
     }
 
-    #[cfg(not(test))]
     pub(super) fn drain_requests(&self) -> Vec<Request> {
         std::mem::take(&mut *self.shared.requests.lock().unwrap())
     }
