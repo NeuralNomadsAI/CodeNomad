@@ -24,6 +24,7 @@ const pluginEntry = path.resolve("packages/opencode-plugins/src/missions-v3/plug
 const root = temporaryFixtureRoot(path.join(await fixtureParent(), "missions-v3-native-"))
 const projectDir = path.join(root, "repo")
 await mkdir(projectDir, { recursive: true })
+await writeFile(path.join(projectDir, "calendar-input.txt"), "unchanged")
 
 const password = randomUUID()
 const dbPath = path.join(root, "fixture.db")
@@ -83,22 +84,25 @@ async function startDaemon(label) {
     if (!endpoint) await delay(25)
   }
   assert(endpoint, `${label} did not register isolated service.json`)
-  const client = OpenCode.make({ baseUrl: endpoint.url, headers: Service.headers(endpoint) })
+  const headers = Service.headers(endpoint)
+  const client = OpenCode.make({ baseUrl: endpoint.url, headers })
   const rpc = async (method, input = {}) => {
     const url = new URL(`/api/rpc/codenomad.missions/${method}`, endpoint.url)
     url.searchParams.set("location[directory]", projectDir)
     const response = await fetch(url, {
       method: "POST",
-      headers: {
-        "content-type": "application/json",
-        ...Service.headers(endpoint),
-      },
+      headers: { "content-type": "application/json", ...headers },
       body: JSON.stringify({ input }),
     })
     const text = await response.text()
     return { status: response.status, body: text ? JSON.parse(text) : null }
   }
-  return { child, stopped, client, rpc, stop: async () => { await stopFixtureChild(child, stopped) } }
+  const openapi = async () => {
+    const response = await fetch(new URL("/openapi.json", endpoint.url), { headers })
+    assert(response.ok, `OpenAPI response: ${response.status}`)
+    return response.json()
+  }
+  return { child, stopped, client, rpc, openapi, stop: async () => { await stopFixtureChild(child, stopped) } }
 }
 
 const location = { directory: projectDir }
@@ -120,6 +124,7 @@ try {
     await delay(50)
   }
   assert.equal(activePlugin?.state.status, "active", "missions-v3 plugin must activate")
+  const coordinator = await daemon.client.session.create({ location, title: "Legacy Mission Coordinator" })
 
   // Stop daemon 1, seed legacy v2 doc + remove _migrated marker, restart daemon 2 to verify one-shot migration.
   await daemon.stop()
@@ -144,12 +149,31 @@ try {
           objective: "Coordinate legacy career workers",
           template: "custom",
           launch: {
-            timing: { kind: "cron", expression: "0 9 * * *", zone: "UTC" },
+            timing: { kind: "immediate" },
           },
         },
+        oneTime: { coordinatorSessionID: coordinator.id },
       }
-      db.prepare("INSERT OR REPLACE INTO kv (key, value, time_created, time_updated) VALUES (?, ?, ?, ?)")
-        .run(`${prefix}codenomad-missions/documents-v1/project/${token}/missions/msn_legacy_admin_1`, JSON.stringify(legacyDoc), now, now)
+      const put = db.prepare("INSERT OR REPLACE INTO kv (key, value, time_created, time_updated) VALUES (?, ?, ?, ?)")
+      put.run(`${prefix}codenomad-missions/documents-v1/project/${token}/missions/msn_legacy_admin_1`, JSON.stringify(legacyDoc), now, now)
+      put.run(`${prefix}codenomad-missions/calendar-v1/${token}/cal_legacy_admin`, JSON.stringify({
+        version: 1,
+        launched: { automationID: "aut_legacy_admin", missionID: legacyDoc.id, run: 1, at: now - 5_000, outcome: "completed" },
+        coordinatorSessionID: coordinator.id,
+      }), now, now)
+      const carrier = `ses_cn_schedule_calendar_${createHash("sha256").update(`${projectID}\0${projectDir}`).digest("hex").slice(0, 24)}`
+      db.prepare(`INSERT INTO automation
+        (id, project_id, session_id, directory, name, trigger, tz, action, next_due_at, time_created, time_updated)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+        .run("aut_legacy_admin", projectID, carrier, projectDir, legacyDoc.configuration.title,
+          JSON.stringify({ type: "cron", cron: "0 9 * * *", tz: "Europe/Paris" }), "Europe/Paris",
+          JSON.stringify({
+            type: "code", code: "return { state: { last: await tools.codenomad.mission_calendar_run(args) } }",
+            args: {
+              calendar: "cal_legacy_admin", title: legacyDoc.configuration.title,
+              when: [{ kind: "files-changed", paths: ["calendar-input.txt"] }],
+            },
+          }), now + 86_400_000, now, now)
     } finally {
       db.close()
     }
@@ -173,7 +197,30 @@ try {
   assert(migrated, "Legacy v2 mission must be migrated on startup")
   assert.equal(migrated.mission.title, "Legacy Admin Mission")
   assert.equal(migrated.mission.schedules.length, 1)
-  assert.equal(migrated.mission.schedules[0].trigger.type, "cron")
+  assert.equal(migrated.mission.schedules[0].id, "cal:cal_legacy_admin")
+  assert.deepEqual(migrated.mission.schedules[0].trigger, { type: "cron", cron: "0 9 * * *", tz: "Europe/Paris" })
+  assert.equal(migrated.mission.status, "idle")
+  let replacement
+  while (Date.now() < deadline2) {
+    const listed = await daemon.client.experimental.automation.list({ directory: projectDir })
+    replacement = listed.find(({ action }) => action.type === "code"
+      && action.args?.missionID === migrated.mission.id
+      && action.args?.scheduleID === "cal:cal_legacy_admin")
+    if (replacement) break
+    await delay(50)
+  }
+  assert(replacement, "OpenCode must arm the converted rule without CodeNomad running")
+  assert.equal(replacement.status, "active")
+  assert.equal(replacement.sessionID, coordinator.id)
+  assert.deepEqual(replacement.trigger, migrated.mission.schedules[0].trigger)
+  const api = await daemon.openapi()
+  if (api.paths["/api/experimental/automation/{automationID}/run"]?.post) {
+    const ticked = await daemon.client.experimental.automation.run({ automationID: replacement.id })
+    assert.equal(ticked.lastOutcome, "fired", ticked.lastOutput)
+    const afterTick = await daemon.rpc("get", { missionID: migrated.mission.id })
+    assert.equal(afterTick.body.output.mission.schedules[0].lastOutcome, "waiting")
+    console.log("PASS: OpenCode executed the converted rule without CodeNomad")
+  }
   console.log("PASS: one-shot v2 -> v3 migration loaded cleanly in real OpenCode")
 
   // 2. Playbooks RPC.
@@ -242,7 +289,7 @@ try {
 
   const afterDel = await daemon.rpc("list", {})
   assert(!afterDel.body.output.missions.some(m => m.mission.id === rootMission.id || m.mission.id === childMission.id))
-  console.log("PASS: cascading control + delete verified in real OpenCode 2.4.6")
+  console.log("PASS: cascading control + delete verified in real OpenCode")
 } finally {
   if (daemon) await daemon.stop().catch(() => {})
 }

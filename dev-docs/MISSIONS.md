@@ -9,7 +9,7 @@ Missions are recursive, headless orchestration documents managed by the `codenom
   - hierarchy links: `parentID` (`null` for root Missions) and `rootID`
   - plan graph: `nodes[]` containing `kind: "task"` (subagent tasks with `role`, `brief`, `blockedBy`, `sessionID`, `summary`) and `kind: "mission"` (linked child sub-Missions with `childMissionID`, `sessionID`, `summary`)
   - attached `schedules[]` (`kind: "mission" | "prompt" | "shell"`), bounded `runs[]` (last 30), bounded `reports[]` (last 50), and native `goal` state.
-- First-load migration (`migrate.ts`) converts existing `codenomad-missions/` records into `missions-v3/` once per project and records `missions-v3/<projectToken>/_migrated`.
+- First-load migration (`migrate.ts`) converts existing `codenomad-missions/` records and native calendar rules into `missions-v3/` once per project and records `missions-v3/<projectToken>/_migrated`. It reads each calendar's rules and pause state from its OpenCode Automations and resolves the Mission through the calendar's latest launch or prepared Mission ID.
 
 ## Playbooks
 Five lightweight instruction templates (`playbooks.ts`): `custom`, `debug`, `wayfinder`, `delivery`, and `compare`.

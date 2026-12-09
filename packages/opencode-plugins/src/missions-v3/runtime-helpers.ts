@@ -20,7 +20,7 @@ import type { MissionStoreV3 } from "./store"
 
 const execFileAsync = promisify(execFile)
 
-export const MISSION_TICK_CODE = "return await tools.codenomad.mission_tick(args)"
+export const MISSION_TICK_CODE = "return { state: { last: await tools.codenomad.mission_tick(args) } }"
 export const MISSION_GOAL_RESTART_REASON = "The server restarted while the goal was active"
 export const MISSION_MAX_RESTART_RESUMES = 3
 export const MISSION_GOAL_ARMING_GRACE_MS = 30_000
