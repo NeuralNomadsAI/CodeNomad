@@ -1038,7 +1038,7 @@ fn poll_preserves_received_401_even_if_session_becomes_protected() {
             .blank_cleanup
             .sweep
             .as_ref()
-            .and_then(|sweep| sweep.in_flight.as_ref())
+            .and_then(|sweep| sweep.in_flight.first())
             .is_some_and(|active| !active.rx.is_empty());
         if ready {
             break;
@@ -1067,5 +1067,122 @@ fn poll_preserves_received_401_even_if_session_becomes_protected() {
             .iter()
             .any(|req| req.contains("ses_never_called")),
         "sweep must stop on 401 instead of advancing to ses_never_called"
+    );
+}
+
+#[test]
+fn sweep_pipelines_candidates_within_bounded_concurrency_and_delete_cap() {
+    use std::sync::atomic::AtomicUsize;
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let stop = Arc::new(AtomicBool::new(false));
+    let stop_flag = stop.clone();
+    let active_deletes = Arc::new(AtomicUsize::new(0));
+    let peak_deletes = Arc::new(AtomicUsize::new(0));
+    let ad = active_deletes.clone();
+    let pd = peak_deletes.clone();
+    let server = thread::spawn(move || {
+        while !stop_flag.load(Ordering::SeqCst) {
+            let Ok((mut stream, _)) = listener.accept() else {
+                break;
+            };
+            if stop_flag.load(Ordering::SeqCst) {
+                break;
+            }
+            let ad = ad.clone();
+            let pd = pd.clone();
+            thread::spawn(move || {
+                let mut buf = [0u8; 4096];
+                let Ok(n) = stream.read(&mut buf) else {
+                    return;
+                };
+                let req = String::from_utf8_lossy(&buf[..n]);
+                let first = req.lines().next().unwrap_or("");
+                let is_delete = first.starts_with("POST /api/workspaces/ws-clean/session-cleanup/");
+                if is_delete {
+                    let cur = ad.fetch_add(1, Ordering::SeqCst) + 1;
+                    pd.fetch_max(cur, Ordering::SeqCst);
+                    thread::sleep(Duration::from_millis(30));
+                    ad.fetch_sub(1, Ordering::SeqCst);
+                } else {
+                    thread::sleep(Duration::from_millis(10));
+                }
+                let body = if is_delete {
+                    json!({"deleted": true})
+                } else if first.contains("/message?") || first.contains("parentID=") {
+                    json!({"data": [], "cursor": {}})
+                } else if first.contains("/inbox") {
+                    json!({"data": []})
+                } else if first.contains("/api/session/active") {
+                    json!({"data": {}})
+                } else if let Some(rest) =
+                    first.strip_prefix("GET /workspaces/ws-clean/instance/api/session/")
+                {
+                    let id = rest.split_whitespace().next().unwrap_or("");
+                    json!({"data": {"id": id, "projectID": "proj-1", "location": {"directory": "/repo"}, "time": {"updated": 1}}})
+                } else {
+                    json!({})
+                };
+                let text = body.to_string();
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{text}",
+                    text.len()
+                );
+                let _ = stream.write_all(resp.as_bytes());
+            });
+        }
+    });
+
+    let backend = Backend::unauthenticated(&format!("http://{addr}/")).unwrap();
+    let sessions: Vec<Session> = (0..12)
+        .map(|i| Session {
+            id: format!("ses_blank_{i}"),
+            title: format!("Blank {i}"),
+        })
+        .collect();
+    let mut rt = cleanup_runtime(backend, sessions, None);
+
+    let started = Instant::now();
+    rt.update(|s, tx| {
+        assert!(open_confirm(s, None, tx));
+        confirm(s, tx);
+    });
+    let mut peak_in_flight = 0usize;
+    let mut peak_in_flight_deletes = 0usize;
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while rt.state.blank_cleanup.is_sweeping() && Instant::now() < deadline {
+        if let Some(sweep) = rt.state.blank_cleanup.sweep.as_ref() {
+            peak_in_flight = peak_in_flight.max(sweep.in_flight.len());
+            peak_in_flight_deletes = peak_in_flight_deletes
+                .max(sweep.in_flight.iter().filter(|a| a.deleting).count());
+        }
+        rt.update(|s, tx| {
+            let _ = strings::with_locale("en", || poll(s, tx));
+        });
+        settle(&mut rt);
+        thread::sleep(Duration::from_millis(2));
+    }
+    let elapsed_ms = started.elapsed().as_millis();
+
+    stop.store(true, Ordering::SeqCst);
+    let _ = TcpStream::connect(addr);
+    let _ = server.join();
+
+    assert!(!rt.state.blank_cleanup.is_sweeping());
+    assert!(rt.state.screen.launcher().unwrap().sessions.is_empty());
+    assert!(
+        peak_in_flight > 1 && peak_in_flight <= MAX_IN_FLIGHT,
+        "expected bounded concurrency in 2..={MAX_IN_FLIGHT}, got {peak_in_flight} (elapsed {elapsed_ms} ms)"
+    );
+    assert!(
+        peak_in_flight_deletes <= MAX_IN_FLIGHT_DELETES
+            && peak_deletes.load(Ordering::SeqCst) <= MAX_IN_FLIGHT_DELETES,
+        "expected concurrent deletes <= {MAX_IN_FLIGHT_DELETES}, got client={peak_in_flight_deletes} server={}",
+        peak_deletes.load(Ordering::SeqCst)
+    );
+    eprintln!(
+        "bounded blank cleanup: 12 sessions in {elapsed_ms} ms (peak_in_flight={peak_in_flight}, peak_deletes={})",
+        peak_deletes.load(Ordering::SeqCst)
     );
 }
