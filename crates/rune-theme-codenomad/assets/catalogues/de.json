@@ -548,6 +548,7 @@
   "instanceServiceStatus.plugins.sources.commit": "Commit {commit}",
   "instanceServiceStatus.plugins.sources.errors.add": "Das Plugin konnte nicht hinzugefügt werden.",
   "instanceServiceStatus.plugins.sources.errors.conflict": "Die Konfiguration {scope} hat sich beim Speichern geändert. Versuchen Sie es erneut.",
+  "instanceServiceStatus.plugins.sources.errors.dependentRule": "{name} kann nicht aus {scope} entfernt werden, solange eine andere OpenCode-Konfiguration noch darauf verweist.",
   "instanceServiceStatus.plugins.sources.errors.duplicate": "Dieses Paket ist bereits in einer hier geltenden OpenCode-Konfiguration eingetragen.",
   "instanceServiceStatus.plugins.sources.errors.forbidden": "Dieser Arbeitsbereich darf die Konfiguration {scope} nicht ändern.",
   "instanceServiceStatus.plugins.sources.errors.globalOnly": "Diese Integration funktioniert nur aus der Konfiguration {global}. Wählen Sie {global}.",

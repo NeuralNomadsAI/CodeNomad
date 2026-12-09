@@ -424,7 +424,16 @@ fn source_row(
     } else {
         Vec::new()
     };
-    let details = t("instanceServiceStatus.plugins.source.package").replace("{source}", target);
+    let source_key = if is_local_source_target(target) {
+        "instanceServiceStatus.plugins.source.local"
+    } else {
+        "instanceServiceStatus.plugins.source.package"
+    };
+    let mut details = t(source_key).replace("{source}", target);
+    if !installing {
+        details.push('\n');
+        details.push_str(t("instanceServiceStatus.plugins.sources.unconfirmed"));
+    }
     let status_key = if installing {
         "instanceServiceStatus.plugins.sources.pendingLabel"
     } else {
@@ -730,4 +739,22 @@ fn runtime_detail_lines(entry: &RuntimeEntry) -> Vec<String> {
         }
     }
     lines
+}
+
+fn is_local_source_target(target: &str) -> bool {
+    let b = target.as_bytes();
+    target.starts_with("./")
+        || target.starts_with(".\\")
+        || target.starts_with("../")
+        || target.starts_with("..\\")
+        || target.starts_with('/')
+        || target.starts_with('\\')
+        || target.starts_with('~')
+        || (b.len() >= 3
+            && b[0].is_ascii_alphabetic()
+            && b[1] == b':'
+            && matches!(b[2], b'/' | b'\\'))
+        || b.get(..5).is_some_and(|p| p.eq_ignore_ascii_case(b"file:"))
+        || b.get(..9)
+            .is_some_and(|p| p.eq_ignore_ascii_case(b"git+file:"))
 }

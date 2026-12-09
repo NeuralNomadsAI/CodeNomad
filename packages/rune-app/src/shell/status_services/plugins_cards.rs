@@ -220,7 +220,7 @@ pub(super) fn add_source_panel(s: &State, panel: &PluginsPanel, locked: bool) ->
                 info,
                 layout::button(
                     t("settings.providers.actions.close"),
-                    locked,
+                    panel.write_active,
                     screen::action(&s.input_scope, |s| {
                         s.status_services.plugins.open_add();
                     }),

@@ -23,6 +23,8 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
 // Exceeds server PLUGIN_SOURCE_ADD_TIMEOUT_MS (20s) + PLUGIN_SOURCE_ABORT_GRACE_MS (5s)
 // with headroom for a request waiting behind one prior queued add turn.
 pub(crate) const ADD_SOURCE_TIMEOUT: Duration = Duration::from_secs(60);
+// Matches ADD_SOURCE_TIMEOUT (60s) within server proxy PROXY_IDLE (300s) for native npm check/update calls.
+pub(crate) const PACKAGE_ACTION_TIMEOUT: Duration = ADD_SOURCE_TIMEOUT;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Scope {
@@ -614,6 +616,9 @@ impl ActionError {
             Self::Conflict => "instanceServiceStatus.plugins.sources.errors.removeStale",
             Self::Code(code) if code == "stale" => {
                 "instanceServiceStatus.plugins.sources.errors.removeStale"
+            }
+            Self::Code(code) if code == "dependent-rule" => {
+                "instanceServiceStatus.plugins.sources.errors.dependentRule"
             }
             _ => "instanceServiceStatus.plugins.sources.errors.remove",
         }

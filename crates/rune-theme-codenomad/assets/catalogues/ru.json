@@ -548,6 +548,7 @@
   "instanceServiceStatus.plugins.sources.commit": "Коммит {commit}",
   "instanceServiceStatus.plugins.sources.errors.add": "Не удалось добавить плагин.",
   "instanceServiceStatus.plugins.sources.errors.conflict": "Конфигурация {scope} изменилась во время сохранения. Попробуйте ещё раз.",
+  "instanceServiceStatus.plugins.sources.errors.dependentRule": "{name} нельзя удалить из {scope}, пока на него ссылается другая конфигурация OpenCode.",
   "instanceServiceStatus.plugins.sources.errors.duplicate": "Этот пакет уже объявлен в конфигурации OpenCode, которая действует здесь.",
   "instanceServiceStatus.plugins.sources.errors.forbidden": "Этому рабочему пространству нельзя изменять конфигурацию {scope}.",
   "instanceServiceStatus.plugins.sources.errors.globalOnly": "Эта интеграция работает только из конфигурации {global}. Выберите {global}.",

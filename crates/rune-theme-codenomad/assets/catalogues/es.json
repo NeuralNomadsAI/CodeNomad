@@ -548,6 +548,7 @@
   "instanceServiceStatus.plugins.sources.commit": "Commit {commit}",
   "instanceServiceStatus.plugins.sources.errors.add": "No se pudo añadir el plugin.",
   "instanceServiceStatus.plugins.sources.errors.conflict": "La configuración {scope} cambió mientras se guardaba. Inténtalo de nuevo.",
+  "instanceServiceStatus.plugins.sources.errors.dependentRule": "{name} no se puede quitar de {scope} mientras otra configuración de OpenCode siga haciendo referencia a él.",
   "instanceServiceStatus.plugins.sources.errors.duplicate": "Este paquete ya está declarado en una configuración de OpenCode que se aplica aquí.",
   "instanceServiceStatus.plugins.sources.errors.forbidden": "Este espacio de trabajo no puede cambiar la configuración {scope}.",
   "instanceServiceStatus.plugins.sources.errors.globalOnly": "Esta integración solo funciona desde la configuración {global}. Elige {global}.",

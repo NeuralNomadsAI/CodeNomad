@@ -548,6 +548,7 @@
   "instanceServiceStatus.plugins.sources.commit": "Commit {commit}",
   "instanceServiceStatus.plugins.sources.errors.add": "Eklenti eklenemedi.",
   "instanceServiceStatus.plugins.sources.errors.conflict": "Kaydederken {scope} yapılandırması değişti. Yeniden deneyin.",
+  "instanceServiceStatus.plugins.sources.errors.dependentRule": "Başka bir OpenCode yapılandırması {name} öğesine hâlâ başvururken {scope} kapsamından kaldırılamaz.",
   "instanceServiceStatus.plugins.sources.errors.duplicate": "Bu paket, burada geçerli olan bir OpenCode yapılandırmasında zaten tanımlı.",
   "instanceServiceStatus.plugins.sources.errors.forbidden": "Bu çalışma alanının {scope} yapılandırmasını değiştirme izni yok.",
   "instanceServiceStatus.plugins.sources.errors.globalOnly": "Bu entegrasyon yalnızca {global} yapılandırmasından çalışır. {global} kapsamını seçin.",
