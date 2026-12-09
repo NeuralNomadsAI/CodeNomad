@@ -6,19 +6,15 @@ import {fileURLToPath} from 'node:url'
 import {createHash} from 'node:crypto'
 import {fixtureChildPid, spawnFixtureChild, stopFixtureChild} from '../native-fixture-guards.mjs'
 import {assertWorktreeModuleResolution,fixtureFetch,fixtureTarget,resolveWorktreePackage,withoutFixtureProxy,worktreeDependencyRoots} from '../native-fixture-http.mjs'
-import {registerFixtureChild} from '../../packages/rune-app/fixtures/fixture-host.mjs'
-import {fixtureSystemEnvironment} from '../../packages/rune-app/fixtures/private-profile.mjs'
-import {privatePath} from './isolation.mjs'
+import { registerFixtureChild } from '../../packages/rune-app/fixtures/fixture-host.mjs'
+import { fixtureSystemEnvironment } from '../../packages/rune-app/fixtures/private-profile.mjs'
+import { nativePluginBuild } from '../../packages/opencode-plugins/scripts/native-plugin-build.mjs'
+import { resolveOpencodeBun } from '../../packages/opencode-plugins/scripts/opencode-bun.mjs'
+import { privatePath } from './isolation.mjs'
 
 export async function preparePruning(root, config, buildEnv, { onBuilderSpawn } = {}) {
   const {repoRootReal,nodeModulesReal}=worktreeDependencyRoots()
-  const esbuildUrl = resolveWorktreePackage('esbuild')
-  const esbuildBinSpec = process.platform === 'win32'
-    ? `@esbuild/win32-${process.arch}/esbuild.exe`
-    : `@esbuild/${process.platform}-${process.arch}/bin/esbuild`
-  const esbuildBinaryPath = fileURLToPath(resolveWorktreePackage(esbuildBinSpec))
-  // Pin ESBUILD_BINARY_PATH in the caller process before loading tsx so tsImport never honors an inherited external binary.
-  process.env.ESBUILD_BINARY_PATH = esbuildBinaryPath
+  const bun = resolveOpencodeBun()
   const openCodeUrl = resolveWorktreePackage('@opencode/client')
   const tsxUrl = resolveWorktreePackage('tsx/esm/api')
   const navigationContractPath = fileURLToPath(new URL('../../packages/opencode-plugins/src/opencode/session-pruning/navigation-contract.ts', import.meta.url))
@@ -33,39 +29,18 @@ export async function preparePruning(root, config, buildEnv, { onBuilderSpawn } 
   await mkdir(folder,{recursive:true})
   const outfile=path.join(folder,'plugin.mjs')
   const entryPoint=fileURLToPath(new URL('../../packages/opencode-plugins/src/opencode/session-pruning/desktop-plugin.ts',import.meta.url))
-  const pluginBuildUrl=new URL('../../packages/opencode-plugins/scripts/native-plugin-build.mjs',import.meta.url).href
-  const buildScript=`
-    import { realpathSync } from 'node:fs'
-    import path from 'node:path'
-    const [esbuildUrl, pluginBuildUrl, entryPoint, outfile, repoRootReal, nodeModulesReal] = process.argv.slice(1)
-    const isWithin = (base, target) => {
-      const rel = path.relative(base, target)
-      return rel === '' || (Boolean(rel) && !path.isAbsolute(rel) && rel.split(path.sep)[0] !== '..')
-    }
-    const boundaryPlugin = {
-      name: 'codenomad-worktree-boundary',
-      setup(build) {
-        build.onLoad({ filter: /.*/, namespace: 'file' }, args => {
-          const resolved = realpathSync(args.path)
-          if (!isWithin(repoRootReal, resolved) && !isWithin(nodeModulesReal, resolved)) {
-            throw Error('Pruning bundle input resolved outside worktree boundary: ' + resolved)
-          }
-          return null
-        })
-      },
-    }
-    const [{ build }, { nativePluginBuild }] = await Promise.all([import(esbuildUrl), import(pluginBuildUrl)])
-    await build({
-      ...nativePluginBuild,
-      plugins: [...(nativePluginBuild.plugins ?? []), boundaryPlugin],
-      entryPoints: [entryPoint],
-      outfile,
-      banner: { js: '// CodeNomad plugin IDs: ["codenomad-session-pruning"]\\nimport { createRequire as __createRequire } from "node:module"; const require = __createRequire(import.meta.url);' },
-    })
-  `
+  const pluginBuildPath=fileURLToPath(new URL('../../packages/opencode-plugins/scripts/native-plugin-build.mjs',import.meta.url))
+  const buildSpecFile=path.join(folder,'bundle-spec.json')
+  await writeFile(buildSpecFile,JSON.stringify({
+    ...nativePluginBuild,
+    entryPoint,
+    outfile,
+    boundaryRoots:[repoRootReal,nodeModulesReal],
+    banner:'// CodeNomad plugin IDs: ["codenomad-session-pruning"]\nimport { createRequire as __createRequire } from "node:module"; const require = __createRequire(import.meta.url);',
+  }))
   const group = process.platform !== 'win32'
-  const isolatedBuildEnv = withoutFixtureProxy({ ...(buildEnv ?? fixtureSystemEnvironment()), ESBUILD_BINARY_PATH: esbuildBinaryPath })
-  const builder = spawnFixtureChild(process.execPath, ['--input-type=module', '-e', buildScript, esbuildUrl, pluginBuildUrl, entryPoint, outfile, repoRootReal, nodeModulesReal], {
+  const isolatedBuildEnv = withoutFixtureProxy({ ...(buildEnv ?? fixtureSystemEnvironment()), ...bun.env })
+  const builder = spawnFixtureChild(bun.command, [pluginBuildPath, '--bundle-file', buildSpecFile], {
     cwd: root, env: isolatedBuildEnv, detached: group, gate: true, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'],
   })
   const startedBy = new Date()

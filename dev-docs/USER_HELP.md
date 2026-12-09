@@ -149,7 +149,7 @@ structure. `--locale en` checks English alone while translation is pending.
 ## Build and check
 
 ```sh
-npm ci --ignore-scripts
+bun install --frozen-lockfile --ignore-scripts
 npm run test:help -- --locale en
 npm run test:help
 npm run build:help

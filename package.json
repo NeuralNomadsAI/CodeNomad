@@ -10,8 +10,8 @@
     ]
   },
   "scripts": {
-    "typecheck": "npm run typecheck --workspace @codenomad/opencode-plugins",
-    "bumpVersion": "node ./scripts/bump-version.js",
+    "typecheck": "bun run --cwd packages/opencode-plugins typecheck",
+    "bumpVersion": "bun ./scripts/bump-version.js",
     "build:help": "node scripts/build-help.mjs",
     "test:help": "node scripts/test-help.mjs",
     "test:missions-native": "node scripts/test-missions-native.mjs",
@@ -67,6 +67,7 @@
     "yaml": "^2.9.1"
   },
   "overrides": {
+    "@types/node": "24.19.2",
     "@opencode/util": {
       "glob": "14.0.7",
       "minimatch": "11.0.10",

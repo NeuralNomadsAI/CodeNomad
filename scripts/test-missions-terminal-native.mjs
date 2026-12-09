@@ -8,9 +8,8 @@ import { temporaryFixtureRoot } from "./native-fixture-root.mjs"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
 import { setTimeout as delay } from "node:timers/promises"
-import { build } from "esbuild"
 import { OpenCode } from "@opencode/client"
-import { nativePluginBuild } from "../packages/opencode-plugins/scripts/native-plugin-build.mjs"
+import { bundleWithBun, nativePluginBuild } from "../packages/opencode-plugins/scripts/native-plugin-build.mjs"
 import { fixtureChildPid, spawnFixtureChild as spawn, stopFixtureChild } from "./native-fixture-guards.mjs"
 import { createAttestedFetch, verifyLoopbackListenerOwner } from "./native-fixture-http.mjs"
 import { definition } from "./missions-terminal-native/definition.mjs"
@@ -21,7 +20,7 @@ await mkdir(evidenceRoot, { recursive: true })
 const root = temporaryFixtureRoot(path.join(evidenceRoot, "run-")), plugin = path.join(root, "plugin")
 await mkdir(plugin)
 const entry = fileURLToPath(new URL("./missions-terminal-native/plugin.ts", import.meta.url))
-await build({ ...nativePluginBuild, entryPoints: [entry], outfile: path.join(plugin, "index.mjs") })
+await bundleWithBun({ ...nativePluginBuild, entryPoint: entry, outfile: path.join(plugin, "index.mjs") })
 const env = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
   /^(SystemRoot|WINDIR|ComSpec|PATHEXT|OS|NUMBER_OF_PROCESSORS|PROCESSOR_ARCHITECTURE|PATH)$/i.test(key)))
 Object.assign(env, { HOME: root, USERPROFILE: root, APPDATA: root, LOCALAPPDATA: root, ProgramData: path.join(root, "program-data"),

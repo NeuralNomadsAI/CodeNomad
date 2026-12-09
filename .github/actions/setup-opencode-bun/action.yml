@@ -1,0 +1,84 @@
+name: Setup pinned OpenCode Bun
+description: >-
+  Install the pinned OpenCode CLI binary verified against .opencode-bun, expose
+  its embedded Bun (BUN_BE_BUN=1) on PATH, and optionally restore/save the Bun
+  package install cache.
+
+inputs:
+  cache:
+    description: Restore the Bun package install cache
+    required: false
+    default: "true"
+  save-cache:
+    description: Save cache entries on miss (only for trusted dev cache-seeding runs)
+    required: false
+    default: "false"
+
+outputs:
+  bun-cache-key:
+    description: Exact cache key for the Bun package install cache
+    value: ${{ steps.keys.outputs.pkg_key }}
+  bun-cache-path:
+    description: Path of the Bun package install cache
+    value: ${{ steps.keys.outputs.pkg_path }}
+  bun-cache-hit:
+    description: Whether the exact Bun package install cache key was restored
+    value: ${{ steps.pkg-cache.outputs.cache-hit }}
+
+runs:
+  using: composite
+  steps:
+    - name: Resolve cache paths and keys
+      id: keys
+      shell: bash
+      run: |
+        set -euo pipefail
+        OS_ID="${RUNNER_OS}-${RUNNER_ARCH}"
+        MANIFEST_HASH="${{ hashFiles('.opencode-bun') }}"
+        LOCK_HASH="${{ hashFiles('bun.lock') }}"
+        if [ -n "${RUNNER_TOOL_CACHE:-}" ]; then
+          BIN_PATH="${RUNNER_TOOL_CACHE}/codenomad-opencode-bun"
+        else
+          BIN_PATH="${HOME}/.cache/codenomad/opencode-bun"
+        fi
+        PKG_PATH="${RUNNER_TEMP}/bun-install-cache"
+        if [ "$RUNNER_OS" = "Windows" ]; then
+          PKG_ENV_PATH=$(cygpath -w "$PKG_PATH")
+        else
+          PKG_ENV_PATH="$PKG_PATH"
+        fi
+        {
+          echo "bin_key=opencode-bun-${OS_ID}-${MANIFEST_HASH}"
+          echo "bin_path=${BIN_PATH}"
+          echo "pkg_key=bun-pkg-${OS_ID}-${LOCK_HASH}"
+          echo "pkg_restore=bun-pkg-${OS_ID}-"
+          echo "pkg_path=${PKG_PATH}"
+        } >> "$GITHUB_OUTPUT"
+        echo "BUN_INSTALL_CACHE_DIR=${PKG_ENV_PATH}" >> "$GITHUB_ENV"
+
+    - name: Restore pinned OpenCode binary cache
+      id: bin-cache
+      uses: actions/cache/restore@v6.1.0
+      with:
+        key: ${{ steps.keys.outputs.bin_key }}
+        path: ${{ steps.keys.outputs.bin_path }}
+
+    - name: Install pinned OpenCode Bun shims
+      shell: bash
+      run: bash "$GITHUB_ACTION_PATH/../../../scripts/setup-opencode-bun.sh" --github-path --quiet
+
+    - name: Save pinned OpenCode binary cache
+      if: ${{ inputs.save-cache == 'true' && steps.bin-cache.outputs.cache-hit != 'true' }}
+      uses: actions/cache/save@v6.1.0
+      with:
+        key: ${{ steps.keys.outputs.bin_key }}
+        path: ${{ steps.keys.outputs.bin_path }}
+
+    - name: Restore Bun package cache
+      id: pkg-cache
+      if: ${{ inputs.cache == 'true' }}
+      uses: actions/cache/restore@v6.1.0
+      with:
+        key: ${{ steps.keys.outputs.pkg_key }}
+        path: ${{ steps.keys.outputs.pkg_path }}
+        restore-keys: ${{ inputs.save-cache == 'true' && '' || steps.keys.outputs.pkg_restore }}

@@ -7,6 +7,7 @@ import { setTimeout as delay } from "node:timers/promises"
 import { fileURLToPath } from "node:url"
 import { promisify } from "node:util"
 import { launchFixture, until } from "../packages/rune-app/fixtures/fixture-host.mjs"
+import { resolveOpencodeBun } from "../packages/opencode-plugins/scripts/opencode-bun.mjs"
 import { withCodenomadRs } from "./codenomad-rs-native.mjs"
 import { jsonRequest, jsonResponse } from "./fixtures/native-product-http.mjs"
 import { activePlugins, pluginLeaseDirectory, promptFixture, publishedBridge } from "./fixtures/native-plugin-presence.mjs"
@@ -27,8 +28,9 @@ await withCodenomadRs({ cli: process.argv[2], plugins: "memory", fixturePluginAs
     const env = await fixtureToolEnvironment(root)
     samplesFile = path.join(root, "memory-admission.jsonl")
     await writeFile(samplesFile, "")
-    const builder = launchFixture(process.execPath, [timingCompiler, path.join(root, fixturePluginAssets), samplesFile],
-      { cwd: root, env, fixtureRoot: root })
+    const bun = resolveOpencodeBun()
+    const builder = launchFixture(bun.command, [timingCompiler, path.join(root, fixturePluginAssets), samplesFile],
+      { cwd: root, env: { ...env, ...bun.env }, fixtureRoot: root })
     const deadline = new AbortController()
     try {
       const code = await Promise.race([builder.closed, delay(30_000, "timeout", {

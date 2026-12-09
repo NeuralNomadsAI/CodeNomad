@@ -8,11 +8,14 @@ on:
   push:
     branches: [dev]
     paths:
-      - package-lock.json
+      - bun.lock
+      - .opencode-bun
       - Cargo.lock
       - .github/actions/download-cache/**
+      - .github/actions/setup-opencode-bun/**
       - .github/scripts/download-cache.cjs
       - .github/workflows/download-cache.yml
+      - scripts/setup-opencode-bun.sh
   schedule:
     - cron: "41 4 * * 1,4"
   workflow_dispatch:
@@ -40,13 +43,24 @@ jobs:
         with:
           persist-credentials: false
 
-      # setup-node restores its npm cache, or saves it after `npm ci` on a miss.
       - uses: actions/setup-node@v7.1.0
         with:
           node-version-file: .node-version
-          cache: npm
 
-      - run: npm ci --ignore-scripts
+      - id: bun
+        uses: ./.github/actions/setup-opencode-bun
+        with:
+          save-cache: "true"
+
+      - id: bun-install
+        if: ${{ steps.bun.outputs.bun-cache-hit != 'true' }}
+        run: bun install --frozen-lockfile --ignore-scripts
+
+      - if: ${{ steps.bun.outputs.bun-cache-hit != 'true' && steps.bun-install.outcome == 'success' }}
+        uses: actions/cache/save@v6.1.0
+        with:
+          key: ${{ steps.bun.outputs.bun-cache-key }}
+          path: ${{ steps.bun.outputs.bun-cache-path }}
 
       # A failed download skips only its own cache; the next run retries.
       - uses: dtolnay/rust-toolchain@stable

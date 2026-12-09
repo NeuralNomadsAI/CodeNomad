@@ -8,9 +8,8 @@ import path from "node:path"
 import { fileURLToPath } from "node:url"
 import { createServer } from "node:http"
 import { setTimeout as delay } from "node:timers/promises"
-import { build } from "esbuild"
 import { OpenCode } from "@opencode/client"
-import { nativePluginBuild } from "../packages/opencode-plugins/scripts/native-plugin-build.mjs"
+import { bundleWithBun, nativePluginBuild } from "../packages/opencode-plugins/scripts/native-plugin-build.mjs"
 import { fixtureChildPid, spawnFixtureChild as spawn, stopFixtureChild } from "./native-fixture-guards.mjs"
 import { createFixtureRoot } from "./native-fixture-root.mjs"
 
@@ -22,7 +21,7 @@ await mkdir(path.dirname(root), { recursive: true })
 createFixtureRoot(root)
 const project = path.join(root, "project"), plugin = path.join(root, "plugin")
 await mkdir(project); await mkdir(plugin)
-await build({ ...nativePluginBuild, entryPoints: [fileURLToPath(new URL("./fixtures/mission-event-readers-plugin.ts", import.meta.url))], outfile: path.join(plugin, "index.mjs") })
+await bundleWithBun({ ...nativePluginBuild, entryPoint: fileURLToPath(new URL("./fixtures/mission-event-readers-plugin.ts", import.meta.url)), outfile: path.join(plugin, "index.mjs") })
 await writeFile(path.join(plugin, "package.json"), JSON.stringify({ name: "codenomad-event-readers-fixture", version: "1.0.0", type: "module", exports: "./index.mjs" }))
 const git = (...args) => execFileSync("git", ["-C", project, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim()
 git("init", "-b", "selected"); git("config", "user.name", "Fixture"); git("config", "user.email", "fixture@invalid")

@@ -127,7 +127,7 @@ discarding the profile and exiting.
   read and heartbeat traffic.
 
 Use the checkout's Node version (`.node-version`) and Git on `PATH`.
-Run `npm ci --ignore-scripts --no-audit --no-fund`, then build the server and,
+Run `bun install --frozen-lockfile --ignore-scripts`, then build the server and,
 on Windows and macOS, the owned-process launcher:
 
 ```sh

@@ -56,7 +56,7 @@ Install [`wasm-bindgen-cli` at the version locked in `Cargo.lock`](../BUILD.md#c
 
 ```powershell
 $env:CARGO_TARGET_DIR = Join-Path $PWD.Path 'target'
-npm ci --ignore-scripts --no-audit --no-fund
+bun install --frozen-lockfile --ignore-scripts
 cargo +1.99.1 build --locked --target wasm32-unknown-unknown --profile wasm-dist --no-default-features -p codenomad-rune-app
 rustup run 1.99.1 node scripts/rune/bundle-web.mjs --wasm "$env:CARGO_TARGET_DIR/wasm32-unknown-unknown/wasm-dist/codenomad-rune.wasm" --out target/rune-web-connected
 ```

@@ -3,7 +3,7 @@ import { performance } from "node:perf_hooks"
 import { setImmediate as turn } from "node:timers/promises"
 import { execFileSync } from "node:child_process"
 import { fileURLToPath } from "node:url"
-import { buildSync } from "esbuild"
+import { bundleWithBun } from "../packages/opencode-plugins/scripts/native-plugin-build.mjs"
 import { readSessionOutline as currentOutline } from "../packages/opencode-plugins/src/opencode/session-pruning/outline-index"
 
 const baseline = process.argv.includes("--baseline")
@@ -13,9 +13,9 @@ if (baseline) {
   const directory = fileURLToPath(new URL("../packages/opencode-plugins/src/opencode/session-pruning/", import.meta.url))
   const source = execFileSync("git", ["show", "366830f6:packages/server/src/opencode/session-pruning/outline-index.ts"],
     { cwd: directory, encoding: "utf8" })
-  const built = buildSync({ stdin: { contents: source, loader: "ts", resolveDir: directory }, bundle: true,
-    platform: "node", format: "esm", write: false })
-  readSessionOutline = (await import(`data:text/javascript;base64,${Buffer.from(built.outputFiles[0].text).toString("base64")}`)).readSessionOutline
+  const built = await bundleWithBun({ stdin: { contents: source, loader: "ts", resolveDir: directory },
+    target: "node", format: "esm", write: false })
+  readSessionOutline = (await import(`data:text/javascript;base64,${Buffer.from(built.text).toString("base64")}`)).readSessionOutline
 }
 
 // Synthetic memory-only database. Never discovers or opens an OpenCode database.

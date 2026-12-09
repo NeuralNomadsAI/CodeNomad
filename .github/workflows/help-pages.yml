@@ -11,7 +11,8 @@ on:
       - 'scripts/fixtures/help-*.json'
       - 'package.json'
       - 'packages/**/package.json'
-      - 'package-lock.json'
+      - 'bun.lock'
+      - '.opencode-bun'
       - '.node-version'
       - '.github/workflows/help-pages.yml'
   pull_request:
@@ -23,7 +24,8 @@ on:
       - 'scripts/fixtures/help-*.json'
       - 'package.json'
       - 'packages/**/package.json'
-      - 'package-lock.json'
+      - 'bun.lock'
+      - '.opencode-bun'
       - '.node-version'
       - '.github/workflows/help-pages.yml'
   workflow_dispatch:
@@ -66,9 +68,9 @@ jobs:
       - uses: actions/setup-node@v7.1.0
         with:
           node-version-file: .node-version
-          cache: npm
-      - run: npm ci --ignore-scripts
-      - run: npm run test:help
+      - uses: ./.github/actions/setup-opencode-bun
+      - run: bun install --frozen-lockfile --ignore-scripts
+      - run: bun run test:help
       - name: Resolve the latest complete stable release
         if: github.event_name != 'pull_request'
         env:

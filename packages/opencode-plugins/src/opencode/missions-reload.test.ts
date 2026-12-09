@@ -4,7 +4,7 @@ import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
-import { build } from "esbuild"
+import { bundleWithBun } from "../../scripts/native-plugin-build.mjs"
 import { setupMissionsPlugin } from "./missions-plugin"
 
 test("independent plugin bundles preserve project CAS exclusion across dispose/setup", async t => {
@@ -12,8 +12,8 @@ test("independent plugin bundles preserve project CAS exclusion across dispose/s
   t.after(() => rm(directory, { recursive: true, force: true }))
   const bundles = await Promise.all(["old", "new"].map(async name => {
     const outfile = join(directory, `${name}.mjs`)
-    await build({ entryPoints: [fileURLToPath(new URL("./missions-plugin.ts", import.meta.url))],
-      outfile, bundle: true, platform: "node", format: "esm" })
+    await bundleWithBun({ entryPoint: fileURLToPath(new URL("./missions-plugin.ts", import.meta.url)),
+      outfile, target: "node", format: "esm" })
     return import(pathToFileURL(outfile).href)
   }))
   const values = new Map<string, unknown>()
