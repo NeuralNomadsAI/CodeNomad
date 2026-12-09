@@ -18,8 +18,7 @@ import { waitNativePruningPlugin } from "./native-pruning-ready.mjs"
 
 const cli = process.argv[2]
 if (!cli || !path.isAbsolute(cli)) throw new Error("Pass an absolute path to the CLI executable to test in isolation")
-const probeEnv = { ...process.env }
-delete probeEnv.BUN_BE_BUN
+const probeEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^bun_be_bun$/i.test(key)))
 const runtimeVersion = execFileSync(cli, ["--version"], { env: probeEnv, encoding: "utf8", windowsHide: true }).trim().replace(/^opencode2? v/, "")
 const splitParts = process.argv.includes("--part-rows")
 // OpenCode's full-text index adds derived triggers on session rows that pruning must keep intact.

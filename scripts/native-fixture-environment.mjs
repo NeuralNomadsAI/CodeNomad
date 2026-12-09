@@ -231,6 +231,6 @@ export function prepareFixtureDaemonEnvironment(executable, cwd, supplied, direc
     env.PATH = bin + path.delimiter + env.PATH
   }
   prependFixtureForgeStubs(env, toolTemp)
-  delete env.BUN_BE_BUN
+  for (const key of Object.keys(env)) if (/^bun_be_bun$/i.test(key)) delete env[key]
   return env
 }

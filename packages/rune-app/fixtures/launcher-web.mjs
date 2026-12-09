@@ -87,7 +87,8 @@ export async function launchWeb({
   const safeClientEnv=stripFixtureServerSecrets(env)
   const attestationEnv=fixtureAttestationEnv(process.env,{includeServerRoots:true})
   const launch=(webMobile||webKeyboard)?spawn:spawnFixtureChild
-  const client=launch(process.execPath,[path.join(root,`scripts/rune/${runner}`),...args],{cwd:root,env:{...safeClientEnv,...androidEnv,...attestationEnv,RUNE_WEB_DIR:ui},windowsHide:true,stdio:['ignore','pipe','pipe',...(webMobile||webKeyboard?['ipc']:[])]})
+  const bunEnv=typeof globalThis.Bun!=='undefined'?{BUN_BE_BUN:'1'}:{}
+  const client=launch(process.execPath,[path.join(root,`scripts/rune/${runner}`),...args],{cwd:root,env:{...safeClientEnv,...androidEnv,...attestationEnv,...bunEnv,RUNE_WEB_DIR:ui},windowsHide:true,stdio:['ignore','pipe','pipe',...(webMobile||webKeyboard?['ipc']:[])]})
   state.client=client
   if(webKeyboard)client.on('message',action=>{
     if(action==='reset-keyboard'){

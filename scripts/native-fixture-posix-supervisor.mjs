@@ -16,8 +16,8 @@ const childEnv = {
   CODENOMAD_FIXTURE_GRACE_MS: String(Math.max(50, Math.floor(graceBudgetMs / 4))),
 }
 if (childBun !== undefined) {
+  for (const key of Object.keys(childEnv)) if (/^bun_be_bun$/i.test(key)) delete childEnv[key]
   if (childBun) childEnv.BUN_BE_BUN = childBun
-  else delete childEnv.BUN_BE_BUN
 }
 const rawArgs = process.argv.slice(2)
 let sameGroup = false

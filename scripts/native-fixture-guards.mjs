@@ -31,13 +31,17 @@ export function spawnFixtureChild(command, args, options) {
     ? prepareFixtureDaemonEnvironment(command, options?.cwd, options?.env, fixtureRoot, { noGit })
     : options?.env ?? process.env
   const env = { ...supplied, CODENOMAD_FIXTURE_PARENT_PID: String(process.pid) }
+  const stripBunBeBun = target => {
+    for (const key of Object.keys(target)) if (/^bun_be_bun$/i.test(key)) delete target[key]
+  }
+  const hasExplicitBunBeBun = Boolean(options?.env && Object.keys(options.env).some(key => /^bun_be_bun$/i.test(key)))
   if (typeof globalThis.Bun !== "undefined") {
     if (isDaemon) {
-      delete env.BUN_BE_BUN
+      stripBunBeBun(env)
     } else if (isCurrentRuntime) {
-      if (env.BUN_BE_BUN === undefined) env.BUN_BE_BUN = "1"
-    } else if (options?.env?.BUN_BE_BUN === undefined) {
-      delete env.BUN_BE_BUN
+      if (!Object.keys(env).some(key => /^bun_be_bun$/i.test(key))) env.BUN_BE_BUN = "1"
+    } else if (!hasExplicitBunBeBun) {
+      stripBunBeBun(env)
     }
   }
   const inheritedGrace = Number(process.env.CODENOMAD_FIXTURE_GRACE_MS || 0)

@@ -11,7 +11,7 @@ import { bundleWithBun } from "../../../scripts/native-plugin-build.mjs"
 import { OpenCode } from "@opencode/client"
 import { CODENOMAD_MISSIONS_RPC, CODENOMAD_MISSIONS_RPC_ID } from "../../missions/rpc"
 
-// Opt-in: MISSIONS_LIFETIME_NATIVE_CLI=<absolute isolated opencode CLI> npx tsx --test <this file>.
+// Opt-in: MISSIONS_LIFETIME_NATIVE_CLI=<absolute isolated opencode CLI> bun test <this file>.
 // Mission tools and their context hook load once with the plugin, independently of
 // presence (MISSIONS_RECURRING.md); presence gates the typed RPC and the ordinary route.
 const cli = process.env.MISSIONS_LIFETIME_NATIVE_CLI
@@ -116,7 +116,7 @@ export default { ...desktop, async setup(ctx) {
   assert(address && typeof address === "object")
   await writeFile(path.join(config, "opencode.json"), "{}\n")
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
-    !/^(OPENCODE_|XDG_|CODENOMAD_)/i.test(key)))
+    !/^(OPENCODE_|XDG_|CODENOMAD_|BUN_BE_BUN$)/i.test(key)))
   Object.assign(env, { HOME: root, USERPROFILE: root, LOCALAPPDATA: root,
     OPENCODE_TEST_HOME: root, OPENCODE_CONFIG_DIR: config, OPENCODE_DB: path.join(root, "fixture.db"),
     XDG_DATA_HOME: path.join(root, "data"), XDG_CONFIG_HOME: config,
