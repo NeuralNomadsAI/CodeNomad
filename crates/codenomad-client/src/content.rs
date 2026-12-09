@@ -268,6 +268,7 @@ pub(crate) fn apply_reasoning_checked(
                         .saturating_add(delta_units)
                         .max(retained_units.saturating_add(1));
                     part.provenance = TextProvenance::Partial;
+                    part.bounded = true;
                 }
             }
             Undo::Replace { index, mut part } => {
@@ -280,6 +281,7 @@ pub(crate) fn apply_reasoning_checked(
                     .max(end_units)
                     .max(part.retained_units.saturating_add(1));
                 part.provenance = TextProvenance::Partial;
+                part.bounded = true;
                 if index < row.parts.len() {
                     row.parts[index] = Part::Reasoning(part);
                 }
