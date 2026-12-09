@@ -459,14 +459,10 @@ pub fn viewport_shell<S: 'static>(
 /// Centered status card inside the viewport (ownership conflict, fallback, or occluded backdrop).
 pub fn status_card(title: &str, detail: Option<&str>, actions: Vec<El>) -> El {
     let t = tokens(layout::dark());
-    let mut card = col()
-        .full_width()
-        .min_w(0.0)
-        .max_w(480.0)
-        .pad(Space::Lg)
+    let mut card = crate::card::Card::inset()
+        .max_width_px(480.0)
+        .pad_style(crate::card::CardPadding::Comfortable)
         .separate(Space::Sm)
-        .fill(t.color("surface-inset"))
-        .border(1.0, t.color("border-base"))
         .child(
             text(title)
                 .role("status")
@@ -495,7 +491,7 @@ pub fn status_card(title: &str, detail: Option<&str>, actions: Vec<El>) -> El {
         .min_w(0.0)
         .center()
         .pad(Space::Lg)
-        .child(card)
+        .child(card.build())
 }
 
 /// Compact SideCar status badge (rounded pill via `--chip-radius` per AGENTS.md).

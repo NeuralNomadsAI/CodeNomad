@@ -362,40 +362,25 @@ pub fn card(
     let t = tokens(dark());
     let pad_x = t.space(Space::Md).px();
     let pad_y = t.space(Space::Sm).px();
-    let title_style = TextStyle::new(LAUNCHER_HEADING_SIZE, t.number("font-weight-semibold").px())
-        .lh(LAUNCHER_HEADING_SIZE * t.number("line-height-tight").px());
-    let mut title_block = col().shrink().min_w(0.0).separate(Space::Xxs).child(
-        text(title)
-            .key(format!("{key}-title"))
-            .font(title_style)
-            .color(t.color("text-primary"))
-            .role("heading")
-            .truncate(),
-    );
-    if let Some(count) = count {
-        title_block = title_block.child(
-            text(count)
-                .key(format!("{key}-count"))
-                .text_role(TextRole::Small)
-                .color(t.color("text-muted"))
-                .truncate(),
-        );
-    }
-    let mut header = row()
+    let header_content = crate::section_header::SectionHeader::new(title)
+        .scale(crate::section_header::HeaderScale::Launcher)
+        .title_key(format!("{key}-title"))
+        .maybe_subtitle(count)
+        .subtitle_key(format!("{key}-count"))
+        .truncate_title(true)
+        .wrap_row(false)
+        .maybe_trailing(header_right)
+        .build();
+    let header = row()
         .key(format!("{key}-header"))
         .full_width()
         .min_h(50.0)
         .center_y()
-        .justify_between()
         .px(pad_x)
         .py(pad_y)
-        .separate(Space::Sm)
         .fill(t.color("surface-secondary"))
         .border_sides([0.0, 0.0, 1.0, 0.0], t.color("border-base"))
-        .child(title_block);
-    if let Some(right) = header_right {
-        header = header.child(right);
-    }
+        .child(header_content);
     let body_wrap = if scrollable {
         crate::layout::thin_scroll_bar(
             col()
@@ -411,26 +396,23 @@ pub fn card(
     } else {
         col().full_width().min_h(0.0).child(body)
     };
-    let mut panel = col()
-        .key(key.to_owned())
-        .full_width()
-        .min_w(0.0)
-        .min_h(0.0)
-        .fill(t.color("surface-canvas"))
-        .border(1.0, t.color("border-base"))
+    let footer_el = footer.map(|footer| {
+        col()
+            .key(format!("{key}-footer"))
+            .full_width()
+            .child(footer)
+    });
+    crate::card::Card::canvas()
+        .key(key)
         .role("region")
         .label(aria_label)
+        .pad_style(crate::card::CardPadding::None)
+        .no_gap()
+        .min_height_px(0.0)
         .child(header)
-        .child(body_wrap);
-    if let Some(footer) = footer {
-        panel = panel.child(
-            col()
-                .key(format!("{key}-footer"))
-                .full_width()
-                .child(footer),
-        );
-    }
-    panel
+        .child(body_wrap)
+        .maybe_child(footer_el)
+        .build()
 }
 
 #[allow(clippy::too_many_arguments)]

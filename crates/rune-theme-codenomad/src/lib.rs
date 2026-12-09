@@ -10,6 +10,7 @@ pub mod automation;
 #[cfg(all(feature = "test-support", not(target_arch = "wasm32")))]
 pub mod automation_scene;
 pub mod button;
+pub mod card;
 pub mod catalogue;
 mod catalogue_locales;
 pub mod chip;
@@ -45,6 +46,7 @@ pub(crate) mod primitives;
 pub mod provider_usage;
 pub mod question_receipt;
 pub mod search_field;
+pub mod section_header;
 pub mod select;
 pub mod selection_controls;
 pub mod settings;
@@ -61,6 +63,7 @@ pub mod transcript;
 pub mod usage;
 pub mod web_preview;
 pub mod window_control;
+pub mod window_frame;
 pub mod workspace_tree;
 pub use kit::{KitRef, field_kit, kit};
 use rune::Theme;
@@ -125,6 +128,8 @@ pub fn qualification_gaps() -> &'static [Value] {
 mod mobile_a11y_tests;
 #[cfg(test)]
 mod source_alignment_tests;
+#[cfg(test)]
+mod surface_frame_tests;
 #[cfg(test)]
 mod tests {
     use super::*;

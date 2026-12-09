@@ -545,17 +545,13 @@ pub fn empty_state_note(message: &str) -> El {
 
 /// MCP server status card on `--surface-secondary` with a subtle border, matching Solid `InstanceServiceStatus`.
 pub fn mcp_server_card(help_text: &str, child: El) -> El {
-    let t = tokens(layout::dark());
-    col()
-        .full_width()
-        .fill(t.color("surface-secondary"))
-        .border(1.0, t.color("border-base").alpha(0.5))
-        .border_layout()
-        .px(t.space(Space::Sm).px())
-        .py(t.space(Space::Sm).px())
+    crate::card::Card::secondary()
+        .frame_border(crate::card::CardBorder::Subtle)
+        .pad_style(crate::card::CardPadding::Compact)
         .separate(Space::Xs)
         .help(help_text)
         .child(child)
+        .build()
 }
 
 /// Compact small-caps token metric chip matching Solid `usage-metrics.css`

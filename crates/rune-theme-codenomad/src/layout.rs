@@ -204,28 +204,24 @@ pub fn dialog<S: 'static>(
     close_label: &str,
     on_close: impl Fn(&mut S) + Clone + 'static,
 ) -> rune_kit::Dialog {
-    use crate::window_control::{CloseKind, close_button};
+    use crate::window_control::CloseKind;
     let press = on_close.clone();
     rune_kit::Dialog::new(key, title)
         .header(false)
         .close_button(false)
         .on_close(on_close)
         .child(
-            rune::row()
+            crate::window_frame::UtilityHeader::new(title)
                 .key("header")
-                .full_width()
-                .center_y()
-                .pad(Space::Md)
-                .separate(Space::Sm)
-                .child(
-                    rune::text(title)
-                        .text_role(TextRole::Title)
-                        .role("heading")
-                        .grow(1.0),
+                .surface(crate::window_frame::HeaderSurface::Plain)
+                .pad_uniform(Space::Md)
+                .close_button(
+                    CloseKind::Window,
+                    close_label,
+                    Some("close"),
+                    move |s, _| press(s),
                 )
-                .child(
-                    close_button(CloseKind::Window, close_label, move |s, _| press(s)).key("close"),
-                ),
+                .build(),
         )
 }
 pub fn waiting_dialog(key: &str, title: &str) -> rune_kit::Dialog {

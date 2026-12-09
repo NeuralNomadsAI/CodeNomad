@@ -113,14 +113,11 @@ pub fn tool_card(header: El, body: Option<El>, diagnostics: Option<El>) -> El {
                 .pr(t.space(Space::Md).px())
                 .pb(t.space(Space::Xs).px())
                 .child(
-                    col()
-                        .w_full()
-                        .fill(t.color("surface-code"))
-                        .border(1.0, t.color("border-base"))
-                        .border_layout()
-                        .pad(Space::Sm)
+                    crate::card::Card::code()
+                        .pad_style(crate::card::CardPadding::Compact)
                         .separate(Space::Sm)
-                        .child(body),
+                        .child(body)
+                        .build(),
                 ),
         )
     } else {
@@ -236,14 +233,12 @@ pub fn reasoning_card(header: El, body: Option<El>) -> El {
         let inset = t.space(Space::Md).px();
         card.child(
             col().w_full().px(inset).pb(inset).child(
-                col()
-                    .w_full()
-                    .fill(t.color("surface-code"))
-                    .border(1.0, t.color("border-strong"))
-                    .border_layout()
-                    .pad(Space::Md)
+                crate::card::Card::code()
+                    .frame_border(crate::card::CardBorder::Strong)
+                    .pad_style(crate::card::CardPadding::Regular)
                     .separate(Space::Sm)
-                    .child(body),
+                    .child(body)
+                    .build(),
             ),
         )
     } else {

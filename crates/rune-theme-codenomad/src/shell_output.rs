@@ -251,24 +251,22 @@ pub fn shell_output_dialog<S: 'static>(
 
     if !command.is_empty() {
         body = body.child(
-            col()
+            crate::card::Card::inset()
                 .key("shell-output-command")
-                .full_width()
-                .max_h(COMMAND_MAX_HEIGHT)
-                .scroll(ScrollSpec {
+                .max_height_px(COMMAND_MAX_HEIGHT)
+                .scrollable(ScrollSpec {
                     stick_bottom: false,
                 })
-                .inset_surface()
-                .border(1.0, t.color("border-base"))
-                .border_layout()
-                .pad(Space::Sm)
+                .pad_style(crate::card::CardPadding::Compact)
+                .no_gap()
                 .child(
                     text(command)
                         .text_role(TextRole::MonoSmall)
                         .color(t.color("text-primary"))
                         .literal_direction()
                         .wrap(),
-                ),
+                )
+                .build(),
         );
     }
 
@@ -292,15 +290,13 @@ pub fn shell_output_dialog<S: 'static>(
     if loading_notice.is_none() && (error_notice.is_none() || !output_text.is_empty()) {
         let code_body = ansi::code(output_text, true);
         body = body.child(
-            col()
+            crate::card::Card::inset()
                 .key("shell-output-content")
-                .full_width()
-                .min_h(120.0)
-                .inset_surface()
-                .border(1.0, t.color("border-base"))
-                .border_layout()
-                .pad(Space::Md)
-                .child(code_body),
+                .min_height_px(120.0)
+                .pad_style(crate::card::CardPadding::Regular)
+                .no_gap()
+                .child(code_body)
+                .build(),
         );
     }
     if let Some(err) = error_notice {

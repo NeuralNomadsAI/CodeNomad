@@ -107,6 +107,23 @@ pub fn picture_preview<S: 'static>(
 ) -> Option<El> {
     let preview = picture_pixels(image, label)?;
     let theme = tokens(layout::dark());
+    let header = crate::window_frame::UtilityHeader::new(label)
+        .surface(crate::window_frame::HeaderSurface::Plain)
+        .no_pad()
+        .heading_role(false)
+        .close_control(
+            crate::window_control::close_button(
+                crate::window_control::CloseKind::Window,
+                close_label,
+                {
+                    let close = close.clone();
+                    move |s: &mut S, _| close(s)
+                },
+            )
+            .key("close-attachment-preview")
+            .autofocus(),
+        )
+        .build();
     Some(
         rune::col()
             .key("attachment-preview")
@@ -117,26 +134,8 @@ pub fn picture_preview<S: 'static>(
             .fill(theme.color("surface-overlay"))
             .role("dialog")
             .label(label)
-            .child(
-                // Same top-right × as the other transcript-covering previews.
-                row()
-                    .full_width()
-                    .center_y()
-                    .child(text(label).text_role(crate::TextRole::Title).truncate())
-                    .child(rune::el().grow(1.0))
-                    .child(
-                        crate::window_control::close_button(
-                            crate::window_control::CloseKind::Window,
-                            close_label,
-                            {
-                                let close = close.clone();
-                                move |s: &mut S, _| close(s)
-                            },
-                        )
-                        .key("close-attachment-preview")
-                        .autofocus(),
-                    ),
-            )
+            // Same top-right × as the other transcript-covering previews.
+            .child(header)
             // The header stays at the top; only the image centers in the space below.
             .child(rune::col().full_width().remaining().center().child(preview))
             .focus_return(return_focus)

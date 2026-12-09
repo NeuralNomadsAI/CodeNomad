@@ -196,18 +196,13 @@ pub fn history<S: 'static>(
         );
     }
 
-    let header = row()
-        .full_width()
-        .min_h(chrome_h)
-        .px(md)
-        .py(xs)
-        .center_y()
-        .justify_between()
-        .gap(sm)
-        .fill(t.color("surface-chrome"))
-        .border_sides([0.0, 0.0, 1.0, 0.0], t.color("border-divider"))
-        .child(header_left)
-        .child(chrome.close_control);
+    let header =
+        crate::window_frame::UtilityHeader::custom_heading(header_left.grow(1.0).min_w(0.0))
+            .surface(crate::window_frame::HeaderSurface::Chrome)
+            .min_height_px(chrome_h)
+            .pad_xy(Space::Md, Space::Xs)
+            .close_control(chrome.close_control)
+            .build();
 
     let toolbar_rows = usize::from(chrome.actions_toolbar.is_some())
         + usize::from(chrome.filter_toolbar.is_some());
@@ -220,32 +215,23 @@ pub fn history<S: 'static>(
     };
     let list_max_h = (panel_max_h - chrome_overhead).max(120.0);
 
-    let mut panel = col()
+    let panel = crate::window_frame::WindowFrame::new(chrome.title)
         .key("notification-history")
-        .role("dialog")
-        .label(chrome.title)
-        .fill(t.color("surface-overlay"))
-        .border(1.0, t.color("border-base"))
-        .child(header);
-    if let Some(actions) = chrome.actions_toolbar {
-        panel = panel.child(actions);
-    }
-    if let Some(filters) = chrome.filter_toolbar {
-        panel = panel.child(filters);
-    }
-    panel = panel.child(
-        col()
-            .key("notification-history-list")
-            .full_width()
-            .max_h(list_max_h)
-            .scroll(ScrollSpec {
-                stick_bottom: false,
-            })
-            .children(body_items),
-    );
-
-    let k = crate::kit(layout::dark());
-    let panel = k.elevate(panel, &k.elevation.floating);
+        .header(header)
+        .maybe_child(chrome.actions_toolbar)
+        .maybe_child(chrome.filter_toolbar)
+        .child(
+            col()
+                .key("notification-history-list")
+                .full_width()
+                .max_h(list_max_h)
+                .scroll(ScrollSpec {
+                    stick_bottom: false,
+                })
+                .children(body_items),
+        )
+        .elevation(crate::window_frame::WindowElevation::Floating)
+        .build();
     if mobile {
         panel
             .w(viewport.0)

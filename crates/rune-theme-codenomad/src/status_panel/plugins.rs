@@ -2,7 +2,6 @@ use super::{COMPACT_ICON_BTN, MORE_HORIZONTAL, PLUS, SCOPE_COL_WIDTH, overlays};
 use crate::{
     Space, TextRole, action_menu,
     icon_button::{IconButton, IconButtonSurface},
-    kit,
     layout::{self, Layout},
     tokens,
 };
@@ -251,54 +250,38 @@ pub fn plugin_dialog<S: 'static>(
     body: El,
     dismiss: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
-    let t = tokens(layout::dark());
-    let k = kit(layout::dark());
     let confirming = close.is_none();
-    let card = col()
-        .key(key)
-        .role(if confirming { "alertdialog" } else { "dialog" })
-        .label(title)
-        .description(description.unwrap_or_default())
+    let header = crate::window_frame::UtilityHeader::new(title)
+        .surface(crate::window_frame::HeaderSurface::Plain)
+        .pad_uniform(Space::Sm)
+        .wrap_title(true)
+        .maybe_close_control(close)
+        .build();
+    let scroll_body = col()
         .full_width()
-        .max_w(if confirming { 480.0 } else { 544.0 })
         .shrink()
         .min_h(0.0)
-        .fill(t.color("surface-overlay"))
-        .border(1.0, t.color("border-base"))
-        .border_layout()
-        .modal_tx(true, dismiss)
-        .child(
-            row()
-                .full_width()
-                .items_center()
-                .pad(Space::Sm)
-                .child(
-                    text(title)
-                        .text_role(TextRole::Title)
-                        .role("heading")
-                        .grow(1.0)
-                        .shrink()
-                        .wrap(),
-                )
-                .children(close),
-        )
-        .child(
-            col()
-                .full_width()
-                .shrink()
-                .min_h(0.0)
-                .pad(Space::Md)
-                .scroll(rune::ScrollSpec {
-                    stick_bottom: false,
-                })
-                .child(body),
-        );
-    col()
-        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-        .padding(t.space(Space::Md).px())
-        .center()
-        .fill(t.color("overlay-scrim"))
-        .child(k.elevate(card, &k.elevation.overlay))
+        .pad(Space::Md)
+        .scroll(rune::ScrollSpec {
+            stick_bottom: false,
+        })
+        .child(body);
+    let mut frame = crate::window_frame::WindowFrame::new(title)
+        .key(key)
+        .description(description.unwrap_or_default())
+        .max_width_px(if confirming { 480.0 } else { 544.0 })
+        .shrink_content()
+        .min_height_px(0.0)
+        .header(header)
+        .child(scroll_body);
+    if confirming {
+        frame = frame.alert();
+    }
+    let card = frame
+        .elevation(crate::window_frame::WindowElevation::Overlay)
+        .build()
+        .modal_tx(true, dismiss);
+    crate::window_frame::centered_backdrop(format!("{key}-backdrop"), card)
 }
 
 #[derive(Clone, Copy)]

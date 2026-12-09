@@ -34,39 +34,30 @@ fn centered_modal<S: 'static>(
     let t = tokens(dark());
     let k = kit(dark());
     let inset = t.space(Space::Md).px();
-    let vw = if viewport.0 > 0.0 { viewport.0 } else { 1280.0 };
     let vh = if viewport.1 > 0.0 { viewport.1 } else { 800.0 };
-    let width = (vw - inset * 2.0).clamp(0.0, max_width);
+    let width = crate::window_frame::clamped_modal_width(viewport.0, max_width, 1280.0);
     let max_h = (vh - inset * 2.0).max(160.0);
 
-    let mut card = col()
-        .key(key.to_owned())
-        .w(width)
-        .max_h(max_h)
-        .pad(Space::Lg)
-        .separate(Space::Md)
-        .fill(t.color("surface-overlay"))
-        .border(1.0, t.color("border-base"))
-        .border_layout()
+    let card = crate::window_frame::WindowFrame::new(title)
+        .key(key)
         .role(role)
-        .label(title)
+        .width_px(width)
+        .max_height_px(max_h)
+        .pad_style(crate::card::CardPadding::Comfortable)
+        .separate(Space::Md)
+        .child(body)
+        .build_surface()
         .focus_group()
         .focusable(true)
         .tab_index(-1)
-        .on_key(on_key)
-        .child(body);
-    card = k.elevate(card, &k.elevation.floating);
+        .on_key(on_key);
+    let card = k.elevate(card, &k.elevation.floating);
     let card = if let Some(dismiss) = on_backdrop {
         card.modal_tx(true, move |s, tx| dismiss(s, tx))
     } else {
         card.modal_tx(true, |_: &mut S, _| {})
     };
-    col()
-        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-        .center()
-        .fill(t.color("overlay-scrim"))
-        .child(card)
-        .raise()
+    crate::window_frame::centered_backdrop(format!("{key}-backdrop"), card)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -200,13 +191,9 @@ pub fn disconnected_dialog<S: 'static>(
         .lh(small_size * t.number("line-height-normal").px())
         .mono();
 
-    let mut details = col()
-        .full_width()
-        .pad(Space::Md)
+    let mut details = crate::card::Card::secondary()
+        .pad_style(crate::card::CardPadding::Regular)
         .separate(Space::Xs)
-        .fill(t.color("surface-secondary"))
-        .border(1.0, t.color("border-base"))
-        .border_layout()
         .child(
             text(details_title)
                 .text_role(TextRole::Label)
@@ -237,6 +224,7 @@ pub fn disconnected_dialog<S: 'static>(
                 ),
         );
     }
+    let details = details.build();
 
     let close_btn = Button::primary(close_label)
         .key(DISCONNECTED_CLOSE_BUTTON)
