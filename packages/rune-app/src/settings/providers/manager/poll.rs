@@ -73,11 +73,15 @@ impl Manager {
             }
         }
 
-        if let Some(result) = self
+        let flight_result = self
             .flight
             .as_ref()
-            .and_then(|(_, reply)| reply.try_recv().ok())
-        {
+            .and_then(|(_, reply)| match reply.try_recv() {
+                Ok(result) => Some(result),
+                Err(codenomad_client::TryRecvError::Closed) => Some(Err(AuthError::Failed)),
+                Err(codenomad_client::TryRecvError::Empty) => None,
+            });
+        if let Some(result) = flight_result {
             self.flight = None;
             let expected = target.revision().wrapping_add(self.refresh_nonce);
             if self.seen == Some(expected) {
@@ -215,5 +219,114 @@ fn load_error_copy(err: AuthError) -> ErrorCopy {
         AuthError::Unsupported => ErrorCopy::Key("integrations.connection.unsupported"),
         AuthError::Message(msg) => ErrorCopy::Raw(msg),
         AuthError::Failed => ErrorCopy::Key("settings.providers.errors.loadFailed"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::settings::providers::manager::AccountAction;
+    use codenomad_client::backend::Backend;
+    use std::sync::Arc;
+
+    fn test_target() -> Target {
+        let mut backend = Backend::unauthenticated("http://127.0.0.1:1/").unwrap();
+        backend.workspace = "ws1".into();
+        backend.session = "ses1".into();
+        Target {
+            backend,
+            workspace: "ws1".into(),
+            session: Some("ses1".into()),
+            owned_tab: false,
+            revision: 0,
+            mission_catalog: 0,
+            location_epoch: 0,
+            observed: None,
+            observed_location_revision: 0,
+            observed_upstream_healthy: true,
+            authority: 0,
+            native_authority: 0,
+            online: true,
+            native_online: true,
+            stats: [0; 2],
+            stats_status: None,
+            integrations: 0,
+            integrations_session: 0,
+        }
+    }
+
+    #[test]
+    fn closed_catalog_flight_clears_loading_sets_error_and_allows_retry() {
+        let target = test_target();
+        let wake: Waker = Arc::new(|| {});
+        let mut tx = Tx::default();
+
+        // Case 1: in-flight catalog load's sender drops while waiting on current revision.
+        let mut manager = Manager::default();
+        manager.expanded = true;
+        manager.scope = Some((
+            target.backend().client_id.clone(),
+            "ws1".into(),
+            Some("ses1".into()),
+        ));
+        manager.authority = target.provider_authority();
+        manager.seen_location = Some(target.location_epoch());
+        manager.seen = Some(0);
+        let (cancel, _cancelled) = bounded(1);
+        let (out, reply) = bounded(1);
+        drop(out);
+        manager.flight = Some((cancel, reply));
+        manager.pending_account = Some(AccountAction::AutoSelect {
+            integration_id: "openai".into(),
+            enabled: true,
+        });
+
+        let changed = manager.poll(
+            Some(&target),
+            1.0,
+            Some(&wake),
+            &mut tx,
+            true,
+            |c: &mut Catalog| c,
+        );
+        assert!(changed, "closed flight channel must trigger state update");
+        assert!(
+            manager.flight.is_none(),
+            "closed flight channel must not leave catalog stuck loading"
+        );
+        assert!(
+            manager.load_error.is_some(),
+            "closed flight channel on current revision must surface load_error"
+        );
+        assert!(
+            manager.pending_account.is_none(),
+            "closed flight channel must clear queued account actions"
+        );
+
+        // Case 2: a refresh bumped refresh_nonce before the old flight channel closed.
+        manager.load_error = None;
+        manager.refresh_nonce = 1;
+        let (cancel, _cancelled) = bounded(1);
+        let (out, reply) = bounded(1);
+        drop(out);
+        manager.flight = Some((cancel, reply));
+
+        let changed = manager.poll(
+            Some(&target),
+            2.0,
+            Some(&wake),
+            &mut tx,
+            false,
+            |c: &mut Catalog| c,
+        );
+        assert!(changed);
+        assert!(
+            manager.flight.is_none(),
+            "closed stale flight channel must clear flight"
+        );
+        assert!(
+            manager.load_error.is_none(),
+            "stale closed flight must not record load_error for a newer revision"
+        );
     }
 }

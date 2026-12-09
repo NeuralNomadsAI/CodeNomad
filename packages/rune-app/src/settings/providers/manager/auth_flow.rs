@@ -193,17 +193,24 @@ impl Manager {
 
         #[cfg(target_arch = "wasm32")]
         {
-            if let Some((seq, rx)) = &self.copy_flight
-                && let Ok(copied) = rx.try_recv()
-            {
-                let seq = *seq;
-                self.copy_flight = None;
-                if let Some(flow) = &mut self.connect
-                    && flow.operation_seq == seq
-                {
-                    flow.link_copied = copied;
+            if let Some((seq, rx)) = &self.copy_flight {
+                match rx.try_recv() {
+                    Ok(copied) => {
+                        let seq = *seq;
+                        self.copy_flight = None;
+                        if let Some(flow) = &mut self.connect
+                            && flow.operation_seq == seq
+                        {
+                            flow.link_copied = copied;
+                        }
+                        changed = true;
+                    }
+                    Err(codenomad_client::TryRecvError::Closed) => {
+                        self.copy_flight = None;
+                        changed = true;
+                    }
+                    Err(codenomad_client::TryRecvError::Empty) => {}
                 }
-                changed = true;
             }
             if let Some(url) = self.pending_copy.take()
                 && let Some(flow) = &self.connect
