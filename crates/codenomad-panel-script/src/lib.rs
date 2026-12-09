@@ -528,11 +528,17 @@ impl Panel {
                         .role("img")
                         .label(args.string("label").unwrap_or_default().to_owned());
                     let ratio = width as f32 / height.max(1) as f32;
-                    Ok(match args.number("size") {
-                        Some(side) => picture.w(side as f32).h(side as f32),
-                        None if args.flag("contain") => picture.w_full().aspect_fit(ratio),
-                        None => picture.w_full().aspect_ratio(ratio),
-                    })
+                    Ok(
+                        match args
+                            .number("size")
+                            .map(|side| side as f32)
+                            .filter(|side| side.is_finite() && *side > 0.0)
+                        {
+                            Some(side) => picture.w(side).h(side),
+                            None if args.flag("contain") => picture.w_full().aspect_fit(ratio),
+                            None => picture.w_full().aspect_ratio(ratio),
+                        },
+                    )
                 })
                 .props(|name| {
                     matches!(name, "target" | "thumbnail" | "label" | "size" | "contain")
@@ -985,6 +991,7 @@ mod tests {
     #[derive(Default)]
     struct Lent {
         calls: RefCell<Vec<(Method, Data)>>,
+        image: RefCell<Option<rune::Image>>,
         viewport: RefCell<Option<ViewportSurface>>,
     }
 
@@ -994,7 +1001,7 @@ mod tests {
             done.complete(map([("cursor", Data::from("next"))]));
         }
         fn image(&self, _: &Data, _: bool) -> Option<rune::Image> {
-            None
+            self.image.borrow().clone()
         }
         fn viewport_frame(&self, _integration: &str) -> Option<ViewportSurface> {
             self.viewport.borrow().clone()
@@ -1537,5 +1544,85 @@ mod tests {
             Data::Bool(true)
         );
         assert!(lent.calls.borrow().is_empty());
+    }
+
+    #[test]
+    fn ui_image_ignores_non_finite_and_non_positive_size() {
+        // Minimal valid 1x1 RGBA PNG.
+        const PNG_1X1: &[u8] = &[
+            0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48,
+            0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00,
+            0x00, 0x1F, 0x15, 0xC4, 0x89, 0x00, 0x00, 0x00, 0x0A, 0x49, 0x44, 0x41, 0x54, 0x78,
+            0x9C, 0x63, 0x00, 0x01, 0x00, 0x00, 0x05, 0x00, 0x01, 0x0D, 0x0A, 0x2D, 0xB4, 0x00,
+            0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
+        ];
+        let cache = rune::ImageCache::new(std::sync::Arc::new(|| {}));
+        let image = cache.load(PNG_1X1.to_vec());
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        while !image.is_ready() && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(image.is_ready(), "1x1 PNG must decode for test");
+
+        let lent = Rc::new(Lent::default());
+        *lent.image.borrow_mut() = Some(image);
+        let src = r#"
+            const ui = require("@rune/ui");
+            module.exports = {
+                render() {
+                    return ui.col({}, [
+                        ui.image({ target: { digest: "a" }, label: "neg", size: -10 }),
+                        ui.image({ target: { digest: "a" }, label: "nan", size: NaN }),
+                        ui.image({ target: { digest: "a" }, label: "zero", size: 0 }),
+                        ui.image({ target: { digest: "a" }, label: "overflow", size: 1e308 }),
+                        ui.image({ target: { digest: "a" }, label: "underflow", size: 1e-50 }),
+                        ui.image({ target: { digest: "a" }, label: "valid", size: 64 }),
+                    ]);
+                },
+            };
+        "#;
+        let panel = Panel::new::<Panel>(
+            "img-size",
+            Sources::single(src),
+            &[Permission::SessionContext, Permission::SessionImagesRead],
+            Context {
+                session_id: Some("s1".into()),
+                locale: "en".into(),
+                dark: false,
+                ..Context::default()
+            },
+            lent,
+        );
+        let mut rt = Runtime::new(
+            panel,
+            |panel: &Panel, _: &mut Cx<Panel>| {
+                panel.script().render_uncached::<Panel>("render", false)
+            },
+            (200.0, 1400.0),
+            Env::new(false, 1.0),
+        );
+        rt.frame(0.0);
+        let elements = rt.elements();
+        let img_rect = |label: &str| {
+            elements
+                .iter()
+                .find(|el| el.role == "img" && el.label.as_deref() == Some(label))
+                .unwrap_or_else(|| panic!("missing img element labeled `{label}`"))
+                .rect
+        };
+        for invalid in ["neg", "nan", "zero", "overflow", "underflow"] {
+            let r = img_rect(invalid);
+            assert_eq!(
+                (r[2], r[3]),
+                (200.0, 200.0),
+                "invalid size `{invalid}` must fall back to full-width aspect-ratio layout, got {r:?}"
+            );
+        }
+        let valid = img_rect("valid");
+        assert_eq!(
+            (valid[2], valid[3]),
+            (64.0, 64.0),
+            "valid size must render at 64x64, got {valid:?}"
+        );
     }
 }

@@ -1,6 +1,6 @@
 use std::{
     cell::{Cell, RefCell},
-    collections::HashMap,
+    collections::{HashMap, VecDeque},
     rc::Rc,
     sync::{Arc, Mutex},
 };
@@ -37,6 +37,119 @@ pub(super) fn open_work_item(url: &str, done: Completer, tx: &mut Tx) {
     done.complete(status);
 }
 
+const MAX_CACHED_IMAGES: usize = 128;
+
+#[derive(Default)]
+struct ImageBytesCache {
+    entries: HashMap<String, Option<Arc<[u8]>>>,
+    /// LRU order of settled (`Some`) image byte entries; in-flight/failed `None` sentinels are
+    /// never evicted while a conversation is active so deduplication cannot storm.
+    settled_order: VecDeque<String>,
+}
+
+impl ImageBytesCache {
+    fn get_and_touch(&mut self, key: &str) -> Option<Option<Arc<[u8]>>> {
+        let entry = self.entries.get(key)?.clone();
+        if entry.is_some() && self.settled_order.back().map(String::as_str) != Some(key) {
+            self.settled_order.retain(|existing| existing != key);
+            self.settled_order.push_back(key.to_owned());
+        }
+        Some(entry)
+    }
+
+    fn insert_pending(&mut self, key: String) {
+        self.entries.entry(key).or_insert(None);
+    }
+
+    fn insert_settled(&mut self, key: String, bytes: Arc<[u8]>) {
+        self.settled_order.retain(|existing| existing != &key);
+        while self.settled_order.len() >= MAX_CACHED_IMAGES {
+            if let Some(oldest) = self.settled_order.pop_front()
+                && matches!(self.entries.get(&oldest), Some(Some(_)))
+            {
+                self.entries.remove(&oldest);
+            }
+        }
+        self.settled_order.push_back(key.clone());
+        self.entries.insert(key, Some(bytes));
+    }
+
+    fn clear(&mut self) {
+        self.entries.clear();
+        self.settled_order.clear();
+    }
+
+    #[cfg(test)]
+    fn is_empty(&self) -> bool {
+        self.entries.is_empty() && self.settled_order.is_empty()
+    }
+
+    #[cfg(test)]
+    fn settled_len(&self) -> usize {
+        self.settled_order.len()
+    }
+
+    #[cfg(test)]
+    fn contains_key(&self, key: &str) -> bool {
+        self.entries.contains_key(key)
+    }
+}
+
+#[derive(Default)]
+struct DecodedImageCache {
+    entries: HashMap<String, rune::Image>,
+    order: VecDeque<String>,
+}
+
+impl DecodedImageCache {
+    fn get(&mut self, key: &str) -> Option<rune::Image> {
+        let image = self.entries.get(key)?.clone();
+        if self.order.back().map(String::as_str) != Some(key) {
+            self.order.retain(|existing| existing != key);
+            self.order.push_back(key.to_owned());
+        }
+        Some(image)
+    }
+
+    fn insert(&mut self, key: String, image: rune::Image) {
+        self.order.retain(|existing| existing != &key);
+        while self.order.len() >= MAX_CACHED_IMAGES {
+            if let Some(oldest) = self.order.pop_front() {
+                self.entries.remove(&oldest);
+            }
+        }
+        self.order.push_back(key.clone());
+        self.entries.insert(key, image);
+    }
+
+    fn clear(&mut self) {
+        self.entries.clear();
+        self.order.clear();
+    }
+
+    fn ready_count(&self) -> usize {
+        self.entries
+            .values()
+            .filter(|image| image.is_ready())
+            .count()
+    }
+
+    #[cfg(test)]
+    fn is_empty(&self) -> bool {
+        self.entries.is_empty() && self.order.is_empty()
+    }
+
+    #[cfg(test)]
+    fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    #[cfg(test)]
+    fn contains_key(&self, key: &str) -> bool {
+        self.entries.contains_key(key)
+    }
+}
+
 pub(super) struct Lent {
     backend: Backend,
     id: String,
@@ -44,7 +157,7 @@ pub(super) struct Lent {
     shared: Arc<Shared>,
     session: Rc<RefCell<Option<String>>>,
     cache: ImageCache,
-    images: RefCell<HashMap<String, rune::Image>>,
+    images: RefCell<DecodedImageCache>,
     viewport_images: RefCell<HashMap<String, (Arc<[u8]>, rune::Image)>>,
     ready: Cell<usize>,
     wake: codenomad_client::Wake,
@@ -54,7 +167,7 @@ pub(super) struct Lent {
 #[derive(Default)]
 pub(super) struct Shared {
     /// An image's bytes by target digest; `None` while they are read or when they cannot be.
-    bytes: Mutex<HashMap<String, Option<Arc<[u8]>>>>,
+    bytes: Mutex<ImageBytesCache>,
     /// Persistent streaming RGBA surfaces for integration viewports (zero decode, atlas reuse).
     pub(super) viewport_rgba: Mutex<HashMap<String, (ViewportBuffer, [u32; 2], u64)>>,
     /// Fallback encoded frame bytes for integration viewports when raw RGBA is unavailable.
@@ -170,16 +283,28 @@ impl Services for Lent {
                 .unwrap_or("default")
                 .to_owned();
             let payload = input.to_json();
-            let sent_direct = shared
+            let outcome = shared
                 .direct_streams
                 .lock()
                 .unwrap()
                 .get(&key)
                 .filter(|stream| stream.serves(session.as_deref()))
-                .is_some_and(|stream| stream.send_input(&payload));
-            if sent_direct {
-                done.complete(data(&serde_json::json!({ "status": "ok", "direct": true })));
-                return;
+                .map_or(super::viewport_stream::SendInput::Fallback, |stream| {
+                    stream.send_input(&payload)
+                });
+            match outcome {
+                super::viewport_stream::SendInput::Sent => {
+                    done.complete(data(&serde_json::json!({ "status": "ok", "direct": true })));
+                    return;
+                }
+                super::viewport_stream::SendInput::Full => {
+                    // Backpressure: drop excess input without falling through to an HTTP RPC storm.
+                    done.complete(data(
+                        &serde_json::json!({ "status": "dropped", "direct": true }),
+                    ));
+                    return;
+                }
+                super::viewport_stream::SendInput::Fallback => {}
             }
         }
         if method == Method::ViewportFrame {
@@ -422,20 +547,21 @@ impl Services for Lent {
     }
 
     fn image(&self, target: &Data, _thumbnail: bool) -> Option<rune::Image> {
+        self.follow_session();
         let key = target.get("digest").as_str()?.to_owned();
-        if let Some(image) = self.images.borrow().get(&key) {
-            return Some(image.clone());
+        if let Some(image) = self.images.borrow_mut().get(&key) {
+            return Some(image);
         }
         let mut bytes = self.shared.bytes.lock().unwrap();
-        match bytes.get(&key) {
+        match bytes.get_and_touch(&key) {
             Some(Some(found)) => {
-                let image = self.cache.load(found.clone());
+                let image = self.cache.load(found);
                 self.images.borrow_mut().insert(key, image.clone());
                 Some(image)
             }
             Some(None) => None,
             None => {
-                bytes.insert(key.clone(), None);
+                bytes.insert_pending(key.clone());
                 let (backend, id, digest, shared) = (
                     self.backend.clone(),
                     self.id.clone(),
@@ -463,13 +589,19 @@ impl Services for Lent {
                                 .ok()
                         });
                     if let Some(decoded) = decoded {
-                        shared
-                            .bytes
-                            .lock()
-                            .unwrap()
-                            .insert(key, Some(Arc::from(decoded)));
-                        *shared.arrived.lock().unwrap() = true;
-                        wake();
+                        let current_session = shared.viewport_session.lock().unwrap();
+                        if *current_session == session
+                            && !shared.closed.load(std::sync::atomic::Ordering::SeqCst)
+                        {
+                            shared
+                                .bytes
+                                .lock()
+                                .unwrap()
+                                .insert_settled(key, Arc::from(decoded));
+                            drop(current_session);
+                            *shared.arrived.lock().unwrap() = true;
+                            wake();
+                        }
                     }
                 });
                 None
@@ -508,12 +640,7 @@ impl Lent {
     /// Whether a picture arrived or finished decoding since the last look.
     pub(super) fn changed(&self) -> bool {
         let arrived = std::mem::take(&mut *self.shared.arrived.lock().unwrap());
-        let ready = self
-            .images
-            .borrow()
-            .values()
-            .filter(|image| image.is_ready())
-            .count()
+        let ready = self.images.borrow().ready_count()
             + self
                 .viewport_images
                 .borrow()
@@ -551,17 +678,22 @@ impl Lent {
         }
         super::viewport_stream::reset(&self.shared);
         drop(epochs);
+        self.shared.bytes.lock().unwrap().clear();
+        self.images.borrow_mut().clear();
         self.viewport_images.borrow_mut().clear();
     }
 }
 
 impl Drop for Lent {
-    /// Stream tasks hold `Shared`, which holds the streams: close them when the panel goes away.
+    /// Stream tasks hold `Shared`, which holds the streams and cached image bytes: release them
+    /// when the panel goes away.
     fn drop(&mut self) {
         self.shared
             .closed
             .store(true, std::sync::atomic::Ordering::SeqCst);
         super::viewport_stream::reset(&self.shared);
+        let _session = self.shared.viewport_session.lock().unwrap();
+        self.shared.bytes.lock().unwrap().clear();
     }
 }
 
@@ -817,4 +949,229 @@ pub(crate) fn view(s: &State) -> Option<El> {
             .script()
             .render_uncached::<State>("render", rune_theme_codenomad::layout::dark()),
     )
+}
+
+#[cfg(test)]
+mod image_cache_tests {
+    use super::*;
+
+    #[test]
+    fn follow_session_clears_image_caches_and_lru_eviction_preserves_inflight_sentinels() {
+        let backend = Backend::unauthenticated("http://127.0.0.1:9898/").unwrap();
+        let session = Rc::new(RefCell::new(Some("ses-1".to_owned())));
+        let wake: codenomad_client::Wake = Arc::new(|| {});
+        let lent = Lent {
+            backend,
+            id: "test.design".into(),
+            digest: "d1".into(),
+            shared: Arc::default(),
+            session: session.clone(),
+            cache: ImageCache::new(wake.clone()),
+            images: RefCell::default(),
+            viewport_images: RefCell::default(),
+            ready: Cell::new(0),
+            wake,
+        };
+        lent.follow_session();
+
+        // Seed cached bytes and decoded image entries, including an in-flight (None) sentinel.
+        let sample = Arc::<[u8]>::from(vec![0u8; 8]);
+        {
+            let mut bytes = lent.shared.bytes.lock().unwrap();
+            bytes.insert_pending("inflight-img".into());
+            for i in 0..160 {
+                bytes.insert_settled(format!("img-{i}"), sample.clone());
+            }
+            assert_eq!(
+                bytes.settled_len(),
+                MAX_CACHED_IMAGES,
+                "settled byte cache must cap at MAX_CACHED_IMAGES via per-entry eviction"
+            );
+            assert!(
+                bytes.contains_key("inflight-img"),
+                "per-entry eviction must never wipe in-flight None deduplication sentinels"
+            );
+            assert!(
+                bytes.contains_key("img-159") && !bytes.contains_key("img-0"),
+                "oldest settled entries are evicted while recent ones stay cached"
+            );
+        }
+        lent.images
+            .borrow_mut()
+            .insert("img-159".into(), lent.cache.load(sample.clone()));
+
+        // Switching conversations must drop cached image bytes and decoded handles so neither
+        // RAM nor transient failed entries accumulate across sessions.
+        *session.borrow_mut() = Some("ses-2".to_owned());
+        lent.follow_session();
+        assert!(
+            lent.shared.bytes.lock().unwrap().is_empty(),
+            "follow_session must clear shared image byte cache on conversation switch"
+        );
+        assert!(
+            lent.images.borrow().is_empty(),
+            "follow_session must clear decoded image handles on conversation switch"
+        );
+
+        // Filling more than 128 cached image lookups evicts only the oldest decoded handles (LRU),
+        // keeping hot entries instead of wiping the whole cache.
+        {
+            let mut bytes = lent.shared.bytes.lock().unwrap();
+            bytes.insert_pending("sentinel-2".into());
+            for i in 0..128 {
+                bytes.insert_settled(format!("bounded-{i}"), sample.clone());
+            }
+        }
+        for i in 0..128 {
+            let target = data(&serde_json::json!({ "digest": format!("bounded-{i}") }));
+            assert!(lent.image(&target, false).is_some());
+        }
+        // Touch bounded-0 so it becomes most recently used before adding 12 more settled entries.
+        let hot = data(&serde_json::json!({ "digest": "bounded-0" }));
+        assert!(lent.image(&hot, false).is_some());
+        for i in 128..140 {
+            lent.shared
+                .bytes
+                .lock()
+                .unwrap()
+                .insert_settled(format!("bounded-{i}"), sample.clone());
+            let target = data(&serde_json::json!({ "digest": format!("bounded-{i}") }));
+            assert!(lent.image(&target, false).is_some());
+        }
+        {
+            let decoded = lent.images.borrow();
+            assert_eq!(
+                decoded.len(),
+                MAX_CACHED_IMAGES,
+                "LRU decoded cache must stay at 128 entries instead of clearing all handles"
+            );
+            assert!(
+                decoded.contains_key("bounded-0"),
+                "recently accessed image must remain cached under LRU eviction"
+            );
+            assert!(
+                !decoded.contains_key("bounded-1"),
+                "least recently used image must be evicted"
+            );
+        }
+        assert!(
+            lent.shared.bytes.lock().unwrap().contains_key("sentinel-2"),
+            "in-flight None sentinel must survive settled evictions"
+        );
+
+        // Dropping Lent releases shared cached bytes and sets closed.
+        let shared = lent.shared.clone();
+        drop(lent);
+        assert!(shared.closed.load(std::sync::atomic::Ordering::SeqCst));
+        assert!(
+            shared.bytes.lock().unwrap().is_empty(),
+            "Drop for Lent must clear shared image bytes"
+        );
+    }
+
+    #[test]
+    fn viewport_input_when_direct_stream_is_full_does_not_fall_back_to_http() {
+        use crate::files::test_http::Http;
+        use tokio::sync::mpsc;
+
+        crate::platform::block_on(async {
+            let http = Http::new().await;
+            let mut backend = http.backend.clone();
+            backend.workspace = "ws-1".into();
+            backend.session = "ses-1".into();
+            let session = Rc::new(RefCell::new(Some("ses-1".to_owned())));
+            let wake: codenomad_client::Wake = Arc::new(|| {});
+
+            let pkg = Package {
+                id: "neuralnomads.usd".into(),
+                name: "USD".into(),
+                version: "0.1.0".into(),
+                api_version: 1,
+                digest: "d1".into(),
+                author: "NeuralNomadsAI".into(),
+                license: "MIT".into(),
+                repository: "https://github.com/NeuralNomadsAI/opencode-integrations".into(),
+                description: String::new(),
+                permissions: vec!["session.context".into(), "integration.viewport".into()],
+                enabled: true,
+                integration_id: None,
+            };
+            let script = r#"
+                const ui = require('@rune/ui');
+                const cn = require('@codenomad');
+                let results = [];
+                module.exports = {
+                    sendInput() {
+                        cn.viewport.input({ integration: "usd", kind: "orbit", dx: 1 }).then((r) => {
+                            results.push(r ? `${r.status}:${Boolean(r.direct)}` : "null");
+                        });
+                    },
+                    results() { return results.join(","); },
+                    render() { return ui.text("vp"); }
+                };
+            "#;
+            let (panel, lent) = build_panel::<State>(
+                backend,
+                &pkg,
+                vec![("init.js".to_owned(), script.to_owned())],
+                session,
+                &wake,
+                |s: &mut State| &mut s.panel_scripts.fields,
+            );
+            lent.follow_session();
+
+            // Attach a direct stream with a 1-slot queue that is already full.
+            let (tx, rx) = mpsc::channel::<String>(1);
+            tx.try_send("{\"kind\":\"orbit\"}\n".into()).unwrap();
+            lent.shared.direct_streams.lock().unwrap().insert(
+                "usd".into(),
+                super::super::viewport_stream::DirectStream::test_stream(
+                    Some("ses-1".into()),
+                    tx,
+                    Some(vec!["orbit".into()]),
+                ),
+            );
+
+            let mut rune_tx = Tx::default();
+            panel.script().call("sendInput", []).unwrap();
+            panel.script().poll(0.01, &mut rune_tx);
+            assert_eq!(
+                panel.script().query("results", []).unwrap().as_str(),
+                Some("dropped:true"),
+                "full direct stream must complete as dropped without HTTP fallback"
+            );
+
+            // Confirm no HTTP call was spawned when the direct stream queue was full.
+            assert!(
+                tokio::time::timeout(std::time::Duration::from_millis(60), http.accept())
+                    .await
+                    .is_err(),
+                "full direct stream must never fall back to HTTP viewport.input"
+            );
+
+            // Dropping the receiver closes the stream; the next input must fall back to HTTP.
+            drop(rx);
+            panel.script().call("sendInput", []).unwrap();
+            let req = http.accept().await;
+            assert!(
+                req.header
+                    .starts_with("POST /api/panel-scripts/neuralnomads.usd/call ")
+            );
+            assert_eq!(req.body["method"], "viewport.input");
+            req.reply(200, serde_json::json!({ "status": "ok" })).await;
+            for _ in 0..40 {
+                panel.script().poll(0.05, &mut rune_tx);
+                if panel.script().query("results", []).unwrap().as_str()
+                    == Some("dropped:true,ok:false")
+                {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+            assert_eq!(
+                panel.script().query("results", []).unwrap().as_str(),
+                Some("dropped:true,ok:false")
+            );
+        });
+    }
 }
