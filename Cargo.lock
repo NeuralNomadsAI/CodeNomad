@@ -822,7 +822,6 @@ dependencies = [
  "codenomad-panel-script",
  "codenomad-windows-install",
  "codenomad-windows-notifications",
- "enumflags2",
  "futures-util",
  "icu_collator",
  "icu_locale_core",

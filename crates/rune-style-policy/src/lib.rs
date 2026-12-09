@@ -94,6 +94,8 @@ impl Policy {
                 "WindowHandle",
                 "WindowSpec",
                 "Taskbar",
+                "TaskbarProgress",
+                "taskbar",
                 "open_window",
                 "Env",
                 "Runtime",
@@ -555,7 +557,8 @@ mod tests {
     #[test]
     fn native_notification_apis_keep_the_style_boundary() {
         for source in [
-            "fn f() { rune::Taskbar::new().badge(2, description); }",
+            "fn f() { rune::Taskbar::new().badge(2, description).progress(rune::TaskbarProgress::Busy); }",
+            "fn f() { rune::taskbar::set_linux_multiprocess_aggregation(true); }",
             "objc2::declare_class!(struct Delegate;);",
             "fn f() { objc2::msg_send_id![super(delegate), init]; }",
             "std::thread_local!(static DELEGATE: OnceCell<Delegate> = OnceCell::new(););",

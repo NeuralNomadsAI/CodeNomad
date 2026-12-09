@@ -224,6 +224,8 @@ impl Host {
         #[cfg(any(target_os = "macos", all(unix, not(target_os = "macos"), not(mobile))))]
         if !rune_theme_codenomad::shell::is_headless() && !cfg!(any(test, feature = "test-support"))
         {
+            #[cfg(target_os = "linux")]
+            rune::taskbar::set_linux_multiprocess_aggregation(true);
             self.native = notifications_desktop::Delivery::new();
         }
         self.window = Some(window);
@@ -274,8 +276,12 @@ impl Host {
     fn publish_badge(&mut self) {
         #[cfg(target_arch = "wasm32")]
         self.favicon.set(self.badge.get() > 0);
-        #[cfg(target_os = "windows")]
-        if let Some(window) = &self.window {
+        #[cfg(any(target_os = "windows", target_os = "linux"))]
+        if let Some(window) = &self.window
+            && (!cfg!(target_os = "linux")
+                || (!rune_theme_codenomad::shell::is_headless()
+                    && !cfg!(any(test, feature = "test-support"))))
+        {
             let progress = match self.session_status {
                 Some(status) if status.waiting > 0 => rune::TaskbarProgress::Paused,
                 Some(status) if status.busy => rune::TaskbarProgress::Busy,
@@ -290,10 +296,6 @@ impl Host {
         #[cfg(target_os = "macos")]
         if self.window.is_some() && !rune_theme_codenomad::shell::is_headless() {
             notifications_desktop::set_badge(self.badge.label().as_deref());
-        }
-        #[cfg(all(unix, not(target_os = "macos"), not(mobile)))]
-        if let Some(delivery) = &self.native {
-            delivery.set_badge(self.badge.get());
         }
     }
 
