@@ -922,7 +922,38 @@ pub(super) fn close_with_uuid(
         return;
     }
     if super::temporary::temporary_tab_info(s, id).is_some() {
-        crate::shell::temporary::request_close(s, id, tx);
+        let _ = crate::shell::temporary::request_close(s, id, tx);
+        return;
+    }
+    let can_restore_unopened_temporary = s.workspace.as_ref().is_some_and(|ui| {
+        if ui.active == index {
+            return false;
+        }
+        let Some(entry) = ui.entries.get(index) else {
+            return false;
+        };
+        if entry.binding.is_some() || entry.project.is_some() || entry.cache.is_some() {
+            return false;
+        }
+        let Tab::Workspace(saved) = &entry.saved else {
+            return false;
+        };
+        if !saved.temporary || saved.folder.trim().is_empty() {
+            return false;
+        }
+        s.screen.launcher().is_some_and(|l| {
+            l.saved_server.is_none()
+                && !l.authentication_required
+                && l.connection.as_ref().is_some_and(|backend| {
+                    backend.client.supports("temporary-workspaces")
+                        && !(l.server_id.is_none() && backend.client.needs_capability_recheck())
+                })
+                && crate::launcher::matches_saved_backend(l, saved)
+        })
+    });
+    if can_restore_unopened_temporary {
+        select(s, id, tx);
+        crate::shell::temporary::queue_close_after_restore(s, id);
         return;
     }
     close_ordinary_with_uuid(s, id, tx, next_uuid);

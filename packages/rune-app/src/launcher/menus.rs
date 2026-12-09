@@ -224,15 +224,12 @@ fn queue_recent_folders_patch(s: &mut State, next_rows: Vec<serde_json::Value>) 
 /// Recent projects kept in the server's history; the launcher filter finds older ones.
 const MAX_RECENT_FOLDERS: usize = 200;
 
-/// Moves a folder opened on this connection to the front of its recent history, keeping its
-/// saved name. Saved-server opens are not recorded: their saves hold tab input while in flight.
-pub(crate) fn remember_recent(s: &mut State, folder: &str, now_ms: u64) {
-    if folder.trim().is_empty() || s.screen.launcher().is_none_or(|l| l.saved_server.is_some()) {
-        return;
-    }
-    let Some(mut rows) = current_recent_rows(s) else {
-        return;
-    };
+fn upsert_recent_row(
+    mut rows: Vec<serde_json::Value>,
+    folder: &str,
+    now_ms: u64,
+    custom_name: Option<&str>,
+) -> Vec<serde_json::Value> {
     let existing = rows.iter().position(|row| {
         row.get("path")
             .and_then(serde_json::Value::as_str)
@@ -244,13 +241,72 @@ pub(crate) fn remember_recent(s: &mut State, folder: &str, now_ms: u64) {
         .unwrap_or_else(|| serde_json::json!({}));
     row["path"] = folder.into();
     row["lastAccessed"] = now_ms.into();
+    if let Some(name) = custom_name.map(str::trim).filter(|name| !name.is_empty()) {
+        row["projectName"] = name.into();
+    }
     rows.insert(0, row);
     if rows.len() > MAX_RECENT_FOLDERS {
         // Stored order may differ from access order: drop the least recently opened.
         rows.sort_by_key(|row| std::cmp::Reverse(row["lastAccessed"].as_u64().unwrap_or(0)));
         rows.truncate(MAX_RECENT_FOLDERS);
     }
-    queue_recent_folders_patch(s, rows);
+    rows
+}
+
+/// Moves a folder opened on this connection to the front of its recent history, keeping its
+/// saved name (or applying `custom_name` when provided). Saved-server opens are not recorded:
+/// their saves hold tab input while in flight.
+pub(crate) fn remember_recent(s: &mut State, folder: &str, now_ms: u64) {
+    remember_recent_with_name(s, folder, now_ms, None);
+}
+
+pub(crate) fn remember_recent_with_name(
+    s: &mut State,
+    folder: &str,
+    now_ms: u64,
+    custom_name: Option<&str>,
+) {
+    if folder.trim().is_empty() || s.screen.launcher().is_none_or(|l| l.saved_server.is_some()) {
+        return;
+    }
+    let Some(rows) = current_recent_rows(s) else {
+        return;
+    };
+    queue_recent_folders_patch(s, upsert_recent_row(rows, folder, now_ms, custom_name));
+}
+
+/// Persists a kept primary-host temporary folder to `ui.recentFolders`, even when the user
+/// currently has a saved-server tab active (in which case it patches the primary host directly
+/// without disturbing the active saved server's recent list).
+pub(crate) fn remember_kept_recent(
+    s: &mut State,
+    backend: &crate::backend::Backend,
+    folder: &str,
+    now_ms: u64,
+    custom_name: Option<&str>,
+) {
+    if folder.trim().is_empty() {
+        return;
+    }
+    if s.screen
+        .launcher()
+        .is_some_and(|l| l.saved_server.is_none())
+    {
+        remember_recent_with_name(s, folder, now_ms, custom_name);
+        return;
+    }
+    let Some(rows) = crate::settings::recent_folders_raw(s) else {
+        return;
+    };
+    let next_rows = upsert_recent_row(rows, folder, now_ms, custom_name);
+    let backend = backend.clone();
+    let patch = serde_json::json!({ "recentFolders": next_rows });
+    crate::settings::update_recent_folders_optimistic(s, &patch);
+    crate::platform::spawn(async move {
+        let _ = codenomad_client::settings::Owner::State
+            .patch(&backend, &patch, false)
+            .await;
+    });
 }
 
 pub(crate) fn persist_recent_name(s: &mut State, folder: &str, custom_name: Option<&str>) {

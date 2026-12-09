@@ -166,7 +166,7 @@ pub(crate) fn has_wake_lock_eligible_work(s: &State) -> bool {
     })
 }
 
-pub(super) fn busy(s: &State) -> bool {
+pub(crate) fn busy(s: &State) -> bool {
     s.status_permissions.settling()
         || s.transcript_display.messages.pending()
         || s.temporary.in_flight()

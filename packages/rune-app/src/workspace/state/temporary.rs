@@ -7,6 +7,7 @@ use crate::platform;
 pub(crate) struct TemporaryTabInfo {
     pub tab_key: String,
     pub folder: String,
+    pub project_name: Option<String>,
     pub backend_id: Option<String>,
     pub server_id: Option<String>,
     pub backend: Backend,
@@ -139,6 +140,7 @@ pub(crate) fn temporary_tab_info(s: &State, tab_key: &str) -> Option<TemporaryTa
     Some(TemporaryTabInfo {
         tab_key: item.key.clone(),
         folder: saved.folder.clone(),
+        project_name: saved.project_name.clone(),
         backend_id: saved.backend_id.clone(),
         server_id: saved.server_id.clone(),
         backend,
@@ -355,10 +357,28 @@ pub(crate) fn finish_discarded(
     release_on_server: bool,
     tx: &mut Tx,
 ) {
+    crate::composer::recall::forget_tab(s, &stashed.tab_key);
     s.notifications.forget_tab(&stashed.tab_key);
     crate::preview::on_tab_closed(s, &stashed.tab_key);
+    if keep_drafts && let Some(cache) = &mut stashed.entry.cache {
+        cache.retain_confirmed_shell_on_close(&mut s.command_receipts);
+    }
     let mut propagate_to_active = None;
     if let Some(ui) = &mut s.workspace {
+        let workspace_id = stashed.project.id.clone();
+        if !ui.entries.iter().any(|entry| {
+            entry
+                .project
+                .as_ref()
+                .map(|p| p.id.as_str())
+                .or_else(|| match &entry.saved {
+                    Tab::Workspace(w) => w.workspace_id.as_deref(),
+                    _ => None,
+                })
+                == Some(workspace_id.as_str())
+        }) {
+            s.session_snapshots.remove_workspace(&workspace_id);
+        }
         let entry = std::mem::replace(&mut stashed.entry, super::entry(String::new(), Tab::Blank));
         if let Tab::Workspace(mut saved) = entry.saved.clone() {
             if keep_drafts {

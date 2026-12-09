@@ -23,6 +23,7 @@ pub(crate) use state::Tracker;
 pub(crate) use state::active_workspace;
 #[cfg(any(test, target_arch = "wasm32", feature = "test-support"))]
 pub(crate) use state::bound;
+pub(crate) use state::busy;
 pub(crate) use state::contains_project;
 #[cfg(test)]
 pub(crate) use state::conversation_stream_clients;
