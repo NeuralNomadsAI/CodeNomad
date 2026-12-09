@@ -1677,11 +1677,17 @@ mod tests {
         create_dir_link(&rune_link, &outside_rune);
         let wv_dir = roots_rune.webview_root.join("browser").join("shared-v1");
         fs::create_dir_all(&wv_dir).unwrap();
-        fs::write(wv_dir.join("cache.bin"), b"local-wv").unwrap();
+        let wv_file = wv_dir.join("cache.bin");
+        fs::write(&wv_file, b"local-wv").unwrap();
         let (sz, complete, created, last_used) = measure_default_profile(&roots_rune);
         assert_eq!(sz, 8);
         assert!(!complete);
-        assert!(created.is_some());
+        if fs::symlink_metadata(&wv_file)
+            .and_then(|meta| meta.created())
+            .is_ok()
+        {
+            assert!(created.is_some());
+        }
         assert!(last_used.is_some());
         remove_dir_link(&rune_link);
 
