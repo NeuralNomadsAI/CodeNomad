@@ -966,7 +966,7 @@ fn creating_sub_mission_under_collapsed_parent_expands_parent_and_shows_child() 
 fn lanes_clears_create_draft_parent_id_on_project_change_unless_uncertain() {
     use crate::missions::one_time::Mode;
 
-    // 1. Project transition clears parent_id when uncertain_request is None.
+    // 1. First project page clears parent_id unconditionally even on a paginated Summaries page.
     let mut state = Panel::new(
         Backend::unauthenticated("http://127.0.0.1:1/").unwrap(),
         None,
@@ -987,6 +987,35 @@ fn lanes_clears_create_draft_parent_id_on_project_change_unless_uncertain() {
         ),
     ));
     let Some(Mode::Create(draft)) = &state.one_time.mode else {
+        panic!("expected create draft");
+    };
+    assert_eq!(draft.parent_id, None);
+
+    // 1b. First project page arriving via Kind::Cleanups before Kind::Summaries also clears parent_id.
+    let mut cleanups_first = Panel::new(
+        Backend::unauthenticated("http://127.0.0.1:1/").unwrap(),
+        None,
+        Reads::default(),
+        Arc::new(|| {}),
+    );
+    cleanups_first.one_time.prefs_loaded = true;
+    cleanups_first.open_create_sub_mission("msn-old-parent");
+    assert!(cleanups_first.accept(
+        Kind::Cleanups,
+        Read::Refresh,
+        DirectoryPage {
+            project_id: "project-b".into(),
+            window: Window {
+                order: "order-b".into(),
+                offset: 0,
+                end: 0,
+                total: 0,
+            },
+            rows: DirectoryRows::Cleanups(Vec::new()),
+            finish_high_water: None,
+        },
+    ));
+    let Some(Mode::Create(draft)) = &cleanups_first.one_time.mode else {
         panic!("expected create draft");
     };
     assert_eq!(draft.parent_id, None);

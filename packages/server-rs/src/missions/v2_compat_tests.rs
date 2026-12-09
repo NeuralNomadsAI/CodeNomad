@@ -229,20 +229,39 @@ fn calendar_create_and_view_preserve_parent_id_and_match_client_schema() {
         },
         "paused": true
     });
-    let rpc_input = build_calendar_create_input(&create_req).unwrap();
+    let rpc_input = build_calendar_create_input(&create_req, Some("cal_client_9")).unwrap();
     assert_eq!(rpc_input["parentID"], "msn_root");
     assert_eq!(rpc_input["start"], false);
+    assert_eq!(rpc_input["schedules"][0]["id"], "cal:cal_client_9");
+    assert_eq!(rpc_input["schedules"][0]["kind"], "mission");
     assert_eq!(rpc_input["schedules"][0]["trigger"]["cron"], "0 9 * * *");
 
-    let view = project_calendar_view(&child_draft_doc()).unwrap();
-    assert_eq!(view["id"], "msn_child");
+    let mut tagged_doc = child_draft_doc();
+    tagged_doc["schedules"][0]["id"] = json!("cal:cal_client_9");
+    let view = project_calendar_view(&tagged_doc).unwrap();
+    assert_eq!(view["id"], "cal_client_9");
     assert_eq!(view["paused"], false);
     assert_eq!(view["missionID"], "msn_child");
     assert_eq!(view["mission"]["parentID"], "msn_root");
     assert_eq!(view["rules"][0]["automationID"], "aut_child_0");
     assert_eq!(view["rules"][0]["tz"], "UTC");
+    assert_eq!(view["launch"], json!({ "when": [{ "kind": "cron", "expression": "0 9 * * *", "zone": "UTC" }] }));
     assert!(view.get("available").is_none());
     assert!(view.get("state").is_none());
+
+    let event_only_req = json!({
+        "configuration": {
+            "title": "Event Only",
+            "objective": "Watch PRs",
+            "launch": {
+                "when": [{ "kind": "github-pull-request", "repository": "org/repo" }]
+            }
+        }
+    });
+    let err = build_calendar_create_input(&event_only_req, Some("cal_event")).unwrap_err();
+    assert_eq!(err.0, Status::UNPROCESSABLE_ENTITY);
+    assert_eq!(err.1.0["code"], "calendar-unsupported");
+    assert_eq!(err.1.0["reason"], "event");
 }
 
 #[test]
@@ -250,18 +269,23 @@ fn calendars_save_omits_missing_and_null_fields() {
     let payload = json!({
         "title": "Morning Sync",
         "notes": Value::Null,
+        "parentID": "msn_ignored",
     });
-    let input = build_calendar_save_input("msn_cal_1", &payload).unwrap();
+    let input = build_calendar_save_input("msn_cal_1", "cal_client_1", &payload).unwrap();
     let obj = input.as_object().unwrap();
     assert_eq!(obj.get("missionID"), Some(&json!("msn_cal_1")));
     assert_eq!(obj.get("title"), Some(&json!("Morning Sync")));
     assert!(!obj.contains_key("objective"));
     assert!(!obj.contains_key("notes"));
+    assert!(!obj.contains_key("parentID"));
     assert!(!obj.contains_key("schedules"));
 }
 
 #[test]
 fn calendars_save_rejects_all_null_or_empty_payload() {
-    let err = build_calendar_save_input("msn_cal_1", &json!({ "title": Value::Null })).unwrap_err();
+    let err = build_calendar_save_input("msn_cal_1", "cal_client_1", &json!({ "title": Value::Null })).unwrap_err();
     assert_eq!(err.0, Status::BAD_REQUEST);
+    let parent_only =
+        build_calendar_save_input("msn_cal_1", "cal_client_1", &json!({ "parentID": "msn_root" })).unwrap_err();
+    assert_eq!(parent_only.0, Status::BAD_REQUEST);
 }

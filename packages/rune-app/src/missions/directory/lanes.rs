@@ -236,10 +236,6 @@ impl Panel {
         if project_changed
             && let Some(draft) = self.one_time.create_draft_mut()
             && draft.uncertain_request.is_none()
-            && draft
-                .parent_id
-                .as_deref()
-                .is_some_and(|id| !self.summaries.iter().any(|row| row.id == id))
         {
             draft.parent_id = None;
         }
