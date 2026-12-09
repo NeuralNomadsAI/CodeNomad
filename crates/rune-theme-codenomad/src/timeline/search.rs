@@ -596,11 +596,13 @@ fn ba43_history_search_uses_14px_white_checkbox_borderless_input_and_two_rows() 
                 layout::with_appearance(true, || {
                     rune::col()
                         .w(600.0)
-                        .child(toolbar_row([technical(
-                            false,
+                        .child(toolbar_row([crate::selection_controls::Checkbox::compact(
                             "Include technical",
-                            |_: &mut rune::edit::TextEdit| {},
+                            false,
                         )
+                        .primary_label()
+                        .on_toggle(|_: &mut rune::edit::TextEdit| {})
+                        .build()
                         .key("cb")]))
                         .child(search_row(
                             [build_query(crate::layout::hinted_field(edit, "Search..."))
