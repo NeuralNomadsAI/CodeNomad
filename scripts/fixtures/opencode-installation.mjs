@@ -11,7 +11,7 @@ import { temporaryFixtureRoot } from "../native-fixture-root.mjs"
 import { startFakeNpmRegistry } from "./fake-npm-registry.mjs"
 
 export const windows = process.platform === "win32"
-export const recommended = "2.4.6"
+export const recommended = "2.5.0"
 const platform = windows ? "windows" : process.platform
 const registryOrigin = "https://registry.npmjs.org"
 const repository = path.resolve(import.meta.dirname, "../..")

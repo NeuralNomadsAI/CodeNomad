@@ -117,7 +117,7 @@ test("pruneBatch executes in one challenge/event, isolates per-message conflicts
       db.prepare("INSERT INTO session_message VALUES(?, 's', 'assistant', ?, ?)").run(`m-${i}`, i * 2 + 2, JSON.stringify(data))
     }
     const ctx: any = {
-      app: { version: "2.4.6" },
+      app: { version: "2.5.0" },
       options: { databasePath: filename },
       location: { directory: root, project: { id: "p" } },
       tool: { transform: async () => ({ dispose: async () => {} }) },

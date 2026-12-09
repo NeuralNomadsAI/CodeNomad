@@ -4,7 +4,7 @@ import { copyFile, mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, symlin
 import os from "node:os"
 import path from "node:path"
 import { test } from "node:test"
-import { prepareFixtureDaemonEnvironment, prepareRustFixtureLaunch } from "./native-fixture-environment.mjs"
+import { assertNoSystemOpenCodeConfig, prepareFixtureDaemonEnvironment, prepareRustFixtureLaunch, systemOpenCodeConfigPaths } from "./native-fixture-environment.mjs"
 import { fixtureJobExecutable } from "./native-fixture-job.mjs"
 import { fixtureOpenCodeFetch } from "./native-fixture-location.mjs"
 import { fixtureEndpoint } from "./native-fixture-proof.mjs"
@@ -297,5 +297,19 @@ test("daemon environment strips BUN_BE_BUN even when supplied or inherited", asy
     const root = createFixtureRoot(path.join(parent, "fixture"))
     const env = prepareFixtureDaemonEnvironment(process.execPath, root, { BUN_BE_BUN: "1" }, root)
     assert.equal(env.BUN_BE_BUN, undefined)
+  } finally { await rm(parent, { recursive: true, force: true, maxRetries: 5 }) }
+})
+
+test("system OpenCode config guard covers Windows OS-drive ProgramData and rejects non-empty folders", async () => {
+  assert.deepEqual(systemOpenCodeConfigPaths("win32", { SystemRoot: "D:\\Windows", ProgramData: "E:\\FakeData" }), ["D:\\ProgramData\\opencode"])
+  assert.deepEqual(systemOpenCodeConfigPaths("linux", {}), ["/etc/opencode"])
+  const parent = await mkdtemp(path.join(os.tmpdir(), "cn-sys-cfg-"))
+  try {
+    const dir = path.join(parent, "opencode")
+    assert.doesNotThrow(() => assertNoSystemOpenCodeConfig([dir]))
+    await mkdir(dir)
+    assert.doesNotThrow(() => assertNoSystemOpenCodeConfig([dir]))
+    await writeFile(path.join(dir, "opencode.json"), "{}")
+    assert.throws(() => assertNoSystemOpenCodeConfig([dir]), /Host system OpenCode config must be empty/)
   } finally { await rm(parent, { recursive: true, force: true, maxRetries: 5 }) }
 })
