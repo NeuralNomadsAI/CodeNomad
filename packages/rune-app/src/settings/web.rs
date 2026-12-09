@@ -687,7 +687,12 @@ fn open_section(s: &mut State, requested: Section) {
         (allowed, defer)
     };
     let target = resolve_requested_section(requested, allowed);
-    if target != panel.section && (panel.config_files.busy() || panel.memory_editor.busy()) {
+    if target != panel.section
+        && (panel.config_files.busy()
+            || panel.memory_editor.busy()
+            || panel.memory_editor.has_unsaved()
+            || s.settings.shared.borrow().memory.has_pending_entry_write())
+    {
         open_panel(s);
         return;
     }
@@ -1619,7 +1624,12 @@ fn select_web_section(s: &mut State, section: Section, tx: Option<&mut rune::Tx>
     {
         return;
     }
-    if section != panel.section && (panel.config_files.busy() || panel.memory_editor.busy()) {
+    if section != panel.section
+        && (panel.config_files.busy()
+            || panel.memory_editor.busy()
+            || panel.memory_editor.has_unsaved()
+            || prefs.memory.has_pending_entry_write())
+    {
         return;
     }
     panel.deferred_open = None;

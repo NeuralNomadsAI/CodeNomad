@@ -212,7 +212,8 @@ impl Window {
         if let Some(editor) = editor {
             self.memory_editor = Box::new(editor);
             self.narrow.close_picker();
-            self.confirm_close = Some(CloseConfirm::Memory);
+            self.confirm_close = (self.memory_editor.has_unsaved() && !self.memory_editor.busy())
+                .then_some(CloseConfirm::Memory);
         }
         if let Some(editor) = self
             .close_request
@@ -270,7 +271,12 @@ impl Window {
     }
 
     fn apply_requested_section(&mut self, requested: Section, tx: Option<&mut rune::Tx>) -> bool {
-        if self.config_files.busy() || self.confirm_close.is_some() || self.closing {
+        if self.config_files.busy()
+            || self.memory_editor.busy()
+            || self.shared.borrow().memory.has_pending_entry_write()
+            || self.confirm_close.is_some()
+            || self.closing
+        {
             return false;
         }
         self.narrow.close_picker();
@@ -279,6 +285,9 @@ impl Window {
             resolve_requested_section(requested, self.can_open_section(&prefs, requested))
         };
         if target != self.section {
+            if self.memory_editor.has_unsaved() {
+                return false;
+            }
             {
                 let prefs = self.shared.borrow();
                 if self.general.busy(&prefs) {
@@ -317,7 +326,12 @@ impl Window {
         } else {
             self.narrow.close_picker();
         }
-        if next != self.section && self.config_files.busy() {
+        if next != self.section
+            && (self.config_files.busy()
+                || self.memory_editor.busy()
+                || self.memory_editor.has_unsaved()
+                || self.shared.borrow().memory.has_pending_entry_write())
+        {
             return;
         }
         if next != self.section {
@@ -353,6 +367,9 @@ impl Window {
             *self.opencode = opencode::Status::default();
             self.logging.close();
             prefs.hide_opencode();
+        }
+        if self.section != Section::General && !self.memory_editor.has_unsaved() {
+            self.memory_editor.close();
         }
         prefs.memory.show(self.section == Section::General);
         self.memory_help.clear();
@@ -418,7 +435,11 @@ impl Window {
     }
 
     fn request_close(&mut self, tx: &mut rune::Tx) {
-        if self.config_files.busy() || self.sidecars.busy() {
+        if self.config_files.busy()
+            || self.memory_editor.busy()
+            || self.sidecars.busy()
+            || self.shared.borrow().memory.has_pending_entry_write()
+        {
             return;
         }
         {
@@ -479,6 +500,8 @@ impl Window {
         if let Some(request) = &self.close_request {
             let guarded = !self.closing
                 && (self.memory_editor.has_unsaved()
+                    || self.memory_editor.busy()
+                    || prefs.memory.has_pending_entry_write()
                     || self.config_files.dirty()
                     || self.config_files.busy()
                     || self.sidecars.busy()
@@ -495,6 +518,7 @@ impl Window {
             self.general.busy(&prefs)
         };
         if (!self.memory_editor.has_unsaved()
+            && !self.memory_editor.busy()
             && !self.config_files.dirty()
             && !self.config_files.busy()
             && !self.general.dirty()
@@ -506,7 +530,7 @@ impl Window {
         let Some(request) = &self.close_request else {
             return false;
         };
-        if self.memory_editor.has_unsaved() {
+        if self.memory_editor.has_unsaved() || self.memory_editor.busy() {
             *request.reopen.borrow_mut() = Some(std::mem::take(self.memory_editor.as_mut()));
         }
         if self.config_files.dirty() || self.config_files.busy() {
@@ -976,7 +1000,9 @@ pub(super) fn view(s: &Window, cx: &mut Cx<Window>) -> El {
             Some(CloseConfirm::Palette) if s.general.dirty() && !palette_saving => {
                 Some(CloseConfirm::Palette)
             }
-            Some(CloseConfirm::Memory) if s.memory_editor.has_unsaved() => {
+            Some(CloseConfirm::Memory)
+                if s.memory_editor.has_unsaved() && !s.memory_editor.busy() =>
+            {
                 Some(CloseConfirm::Memory)
             }
             _ => None,

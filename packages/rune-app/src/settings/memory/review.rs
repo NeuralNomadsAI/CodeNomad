@@ -767,7 +767,12 @@ impl Review {
                     window,
                 );
             } else {
-                self.write_result = Some((edit, Err("settings.memory.error.conflict")));
+                let error = if !self.is_current(&edit) {
+                    "settings.memory.error.conflict"
+                } else {
+                    self.failed.unwrap_or(UNAVAILABLE)
+                };
+                self.write_result = Some((edit, Err(error)));
             }
             return true;
         }

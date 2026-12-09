@@ -494,6 +494,94 @@ fn reauthentication_on_same_server_keeps_open_memory_edit_saveable_and_different
     });
 }
 
+#[test]
+fn failed_pre_write_refresh_surfaces_read_error_instead_of_false_conflict() {
+    use crate::settings::memory::{
+        editor::Editor,
+        review::{Action, Fields},
+        review_action,
+    };
+
+    platform::block_on(async {
+        let (listener, mut prefs) = fixture().await;
+        let rev = "a".repeat(64);
+        prefs.memory.show(true);
+        assert!(prefs.poll());
+        request(&listener)
+            .await
+            .reply(200, json!({"enabled": true}))
+            .await;
+        wait_until(|| prefs.poll()).await;
+
+        let list_req = request(&listener).await;
+        assert_eq!(list_req.body["operation"]["action"], "list");
+        list_req
+            .reply(
+                200,
+                json!({
+                    "scopeKey": "global",
+                    "observedAt": "2026-01-01T00:00:00Z",
+                    "entries": [{
+                        "id": "entry-1",
+                        "title": "Original",
+                        "type": "fact",
+                        "text": "Original text",
+                        "createdAt": "2026-01-01T00:00:00Z",
+                        "updatedAt": "2026-01-01T00:00:00Z",
+                        "revision": rev,
+                        "flagged": false
+                    }]
+                }),
+            )
+            .await;
+        wait_until(|| prefs.poll()).await;
+
+        let edit = prefs.memory.review_first_edit().expect("loaded edit");
+        let mut editor = Editor::default();
+        editor.open(edit.clone());
+        editor.edit_text("Updated text");
+        assert!(review_action(
+            &mut prefs,
+            Action::Write(
+                edit.clone(),
+                Some(Fields {
+                    title: "Original".into(),
+                    text: "Updated text".into(),
+                    kind: codenomad_client::settings::memory::Kind::Fact,
+                }),
+            ),
+        ));
+        editor.mark_submitted();
+
+        // An invalidation arriving before the pending write starts forces a refresh first.
+        prefs.memory.invalidate();
+        assert!(prefs.poll());
+        let mut saw_list = false;
+        while !saw_list {
+            let req = request(&listener).await;
+            if req.first == "GET /api/memory/settings HTTP/1.1" {
+                req.reply(200, json!({"enabled": true})).await;
+            } else {
+                assert_eq!(req.body["operation"]["action"], "list");
+                saw_list = true;
+                req.reply(503, json!({"code": "unreadable"})).await;
+            }
+        }
+        wait_until(|| {
+            prefs.poll();
+            prefs
+                .memory
+                .poll_editor(prefs.backend.as_ref(), &mut editor)
+        })
+        .await;
+        assert!(!editor.busy());
+        assert_eq!(
+            prefs.memory.review_write_result(&edit),
+            Some(Err("settings.memory.error.unreadable"))
+        );
+    });
+}
+
 fn find_name<'a>(tree: &'a Value, name: &str) -> Option<&'a Value> {
     if tree["name"] == name && matches!(tree["role"].as_str(), Some("switch" | "button" | "alert"))
     {

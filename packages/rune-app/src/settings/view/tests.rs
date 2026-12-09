@@ -844,6 +844,80 @@ fn native_preferences_close_requires_discard_consent_from_both_paths() {
 }
 
 #[test]
+fn native_preferences_guards_close_and_section_switch_for_memory_editor() {
+    let shared = Rc::new(RefCell::new(Preferences::default()));
+    shared.borrow_mut().fixture_locale("en");
+    let request = Rc::new(CloseRequest::default());
+    let mut state = Window::new(shared.clone(), Rc::new(Cell::new(false)))
+        .with_close_request(request.clone(), None);
+    // 1. Clean open editor with an in-flight Forget (busy, !has_unsaved) must block close and section switch.
+    state
+        .memory_editor
+        .open(super::super::memory::review::Edit::fixture());
+    state.memory_editor.mark_submitted();
+    assert!(!state.memory_editor.has_unsaved());
+    state.sync_close_guard(&shared.borrow());
+    assert!(
+        request.guard_close.get(),
+        "in-flight memory delete must keep native close guard armed"
+    );
+    let mut runtime = Runtime::new(state, view, chrome::WINDOW_SIZE, Env::new(false, 1.0));
+    request.requested.set(true);
+    runtime.update(|s, tx| {
+        spec().poll.unwrap()(s, 0.0, tx);
+    });
+    assert!(
+        !runtime.state.closing && runtime.state.confirm_close.is_none(),
+        "in-flight memory delete must neither close Preferences nor prompt Discard"
+    );
+    runtime
+        .state
+        .select_nav_section(Section::Conversation.nav_key(), None);
+    assert_eq!(
+        runtime.state.section,
+        Section::General,
+        "section switch must be blocked during in-flight memory write"
+    );
+    assert!(
+        !runtime
+            .state
+            .apply_requested_section(Section::Conversation, None),
+        "programmatic section switch must be refused during in-flight memory write"
+    );
+    assert!(
+        runtime.state.retain_editor_on_native_close(),
+        "OS close during in-flight memory write must retain the editor"
+    );
+    let retained = request.reopen.borrow_mut().take().unwrap();
+    let reopened = Window::new(shared.clone(), Rc::new(Cell::new(false)))
+        .with_close_request(request.clone(), Some(retained));
+    assert!(
+        reopened.confirm_close.is_none() && reopened.memory_editor.shown(),
+        "reopening a busy memory editor must not show Discard confirmation"
+    );
+
+    // 2. Unsaved memory draft must block section switch so review.suspend() cannot cause a false conflict.
+    let mut unsaved = Window::new(shared.clone(), Rc::new(Cell::new(false)));
+    unsaved.memory_editor.fixture_dirty();
+    unsaved.select_nav_section(Section::Conversation.nav_key(), None);
+    assert_eq!(unsaved.section, Section::General);
+    assert!(!unsaved.apply_requested_section(Section::Conversation, None));
+
+    // 3. Clean idle memory editor must close cleanly when switching away from General.
+    let mut clean = Window::new(shared, Rc::new(Cell::new(false)));
+    clean
+        .memory_editor
+        .open(super::super::memory::review::Edit::fixture());
+    assert!(clean.memory_editor.shown());
+    clean.select_nav_section(Section::Conversation.nav_key(), None);
+    assert_eq!(clean.section, Section::Conversation);
+    assert!(
+        !clean.memory_editor.shown(),
+        "clean memory editor must close when leaving General"
+    );
+}
+
+#[test]
 fn general_behavior_renders_seven_checkboxes_natively_and_hides_keep_awake_on_web() {
     let state = Window::default();
     {
