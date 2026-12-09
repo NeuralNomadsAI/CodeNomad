@@ -200,6 +200,7 @@ pub(crate) struct Reading {
     live_rows: Rc<RefCell<HashMap<String, (Weak<()>, DrawnRect)>>>,
     passage: Option<Passage>,
     jump: Option<String>,
+    jump_manual_seq: u64,
     lookup: Option<Jump>,
 }
 
@@ -248,6 +249,7 @@ impl Default for Reading {
             live_rows: Rc::new(RefCell::new(HashMap::new())),
             passage: None,
             jump: None,
+            jump_manual_seq: 0,
             lookup: None,
         }
     }
@@ -279,9 +281,20 @@ impl Reading {
         (cur.seq, cur.offset, cur.max)
     }
 
+    pub(super) fn set_jump(&mut self, id: String) {
+        self.jump = Some(id);
+        self.jump_manual_seq = self.scroll_state.get().manual_seq;
+    }
+
+    pub(super) fn active_jump(&self) -> Option<&str> {
+        self.jump
+            .as_deref()
+            .filter(|_| self.jump_manual_seq == self.scroll_state.get().manual_seq)
+    }
+
     #[cfg(test)]
     pub(crate) fn jump_target(&self) -> Option<&str> {
-        self.jump.as_deref()
+        self.active_jump()
     }
 
     #[cfg(test)]
@@ -450,6 +463,7 @@ impl Reading {
     pub(super) fn hold(&mut self, message: String) {
         self.following = false;
         self.top = Some((message, 0.0, 0.0));
+        self.jump = None;
         self.top_manual_seq = self.scroll_state.get().manual_seq;
         self.resize_anchor = None;
         self.frame_restore = None;

@@ -193,6 +193,14 @@ impl Timeline {
         self.previews.fixture_set_scope(scope, marker_id);
     }
 
+    pub(crate) fn outline(&self) -> Option<&Arc<Outline>> {
+        self.outline.as_ref()
+    }
+
+    pub(crate) fn outline_revision(&self) -> Arc<OutlineRevision> {
+        Arc::clone(&self.revision)
+    }
+
     pub(crate) fn outline_ptr(&self) -> Option<usize> {
         self.outline
             .as_ref()

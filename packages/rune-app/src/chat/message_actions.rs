@@ -250,6 +250,10 @@ impl Actions {
         })
     }
 
+    pub(super) fn boundary(&self) -> Option<&str> {
+        self.boundary.as_deref()
+    }
+
     pub(super) fn visible<'a>(&self, rows: &'a [crate::history::Row]) -> &'a [crate::history::Row] {
         match &self.boundary {
             Some(boundary) => {
