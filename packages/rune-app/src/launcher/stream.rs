@@ -182,10 +182,11 @@ pub(super) fn poll_catalogue_stream(s: &mut State, tx: &mut Tx) -> bool {
                             .map(|p| {
                                 (
                                     p.path.clone(),
-                                    crate::workspace::open_tab_for_workspace(s, workspace_id)
-                                        .or_else(|| {
-                                            crate::workspace::open_tab_for_folder(s, &p.path)
-                                        }),
+                                    crate::workspace::open_tab_for_workspace_or_unbound_folder(
+                                        s,
+                                        workspace_id,
+                                        Some(&p.path),
+                                    ),
                                 )
                             })
                     } else {

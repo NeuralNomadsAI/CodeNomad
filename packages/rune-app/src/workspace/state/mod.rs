@@ -3,8 +3,9 @@ use tabs::{activate, close_blocked};
 pub use tabs::{
     active_project_title, can_close_active, can_new, can_switch_tabs, close, close_ordinary,
     has_tab_key, hidden_temporary_recent_folders, local_temporary_recent_folder, new_tab,
-    open_tab_for_folder, open_tab_for_workspace, remove_closed_recent, rename_folder, rename_tab,
-    select, select_index, select_relative, tab_folder, tab_rename_seed, workspace_recent_folders,
+    open_tab_for_folder, open_tab_for_workspace, open_tab_for_workspace_or_unbound_folder,
+    remove_closed_recent, rename_folder, rename_tab, select, select_index, select_relative,
+    tab_folder, tab_rename_seed, workspace_recent_folders,
 };
 pub(crate) use tabs::{
     active_sidecar_tab_key, allows_active_sidecar, close_unlisted_sidecar_tabs,
