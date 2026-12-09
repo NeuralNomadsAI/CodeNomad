@@ -26,7 +26,11 @@ detect_target() {
   case "$uname_s" in
     Linux)
       os="linux"
-      if (ldd --version 2>&1 || true) | grep -qi musl || ls /lib/ld-musl-*.so.1 >/dev/null 2>&1; then
+      local ldd_out=""
+      ldd_out=$(ldd --version 2>&1 || true)
+      if printf '%s' "$ldd_out" | grep -qi musl; then
+        musl="-musl"
+      elif ! printf '%s' "$ldd_out" | grep -qiE 'glibc|gnu libc' && ls /lib/ld-musl-*.so.1 >/dev/null 2>&1; then
         musl="-musl"
       fi
       ;;
@@ -49,6 +53,9 @@ VERSION=""
 TARBALL_URL=""
 INTEGRITY=""
 while read -r key col2 col3 _; do
+  key="${key%$'\r'}"
+  col2="${col2%$'\r'}"
+  col3="${col3%$'\r'}"
   case "$key" in
     ""|\#*) continue ;;
     version) VERSION="$col2" ;;
@@ -90,32 +97,44 @@ INSTALL_DIR="$CACHE_ROOT/$VERSION/$TARGET"
 BIN_PATH="$INSTALL_DIR/$EXE_NAME"
 STAMP_PATH="$INSTALL_DIR/.integrity"
 
-write_shims() {
-  cat > "$INSTALL_DIR/bun" <<'EOF'
-#!/bin/sh
+write_atomic() {
+  local dest="$1" mode="$2" content="$3" tmp
+  tmp="$dest.tmp.$$"
+  printf '%s' "$content" > "$tmp"
+  if [ -n "$mode" ]; then chmod "$mode" "$tmp"; fi
+  mv -f "$tmp" "$dest"
+}
+
+ensure_shims() {
+  local bun_sh bunx_sh
+  bun_sh='#!/bin/sh
 dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 if [ -x "$dir/opencode.exe" ]; then
   exec env BUN_BE_BUN=1 "$dir/opencode.exe" "$@"
 fi
 exec env BUN_BE_BUN=1 "$dir/opencode" "$@"
-EOF
-  cat > "$INSTALL_DIR/bunx" <<'EOF'
-#!/bin/sh
+'
+  bunx_sh='#!/bin/sh
 dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 if [ -x "$dir/opencode.exe" ]; then
   exec env BUN_BE_BUN=1 "$dir/opencode.exe" x "$@"
 fi
 exec env BUN_BE_BUN=1 "$dir/opencode" x "$@"
-EOF
-  chmod +x "$INSTALL_DIR/bun" "$INSTALL_DIR/bunx"
+'
+  [ -x "$INSTALL_DIR/bun" ] || write_atomic "$INSTALL_DIR/bun" +x "$bun_sh"
+  [ -x "$INSTALL_DIR/bunx" ] || write_atomic "$INSTALL_DIR/bunx" +x "$bunx_sh"
   if [ "$IS_WINDOWS" = 1 ]; then
-    printf '@echo off\r\nsetlocal\r\nset "BUN_BE_BUN=1"\r\n"%%~dp0opencode.exe" %%*\r\n' > "$INSTALL_DIR/bun.cmd"
-    printf '@echo off\r\nsetlocal\r\nset "BUN_BE_BUN=1"\r\n"%%~dp0opencode.exe" x %%*\r\n' > "$INSTALL_DIR/bunx.cmd"
+    [ -f "$INSTALL_DIR/bun.cmd" ] || write_atomic "$INSTALL_DIR/bun.cmd" "" $'@echo off\r\nsetlocal\r\nset "BUN_BE_BUN=1"\r\n"%~dp0opencode.exe" %*\r\n'
+    [ -f "$INSTALL_DIR/bunx.cmd" ] || write_atomic "$INSTALL_DIR/bunx.cmd" "" $'@echo off\r\nsetlocal\r\nset "BUN_BE_BUN=1"\r\n"%~dp0opencode.exe" x %*\r\n'
   fi
 }
 
 mkdir -p "$INSTALL_DIR"
-if [ ! -f "$BIN_PATH" ] || [ ! -f "$STAMP_PATH" ] || [ "$(cat "$STAMP_PATH")" != "$INTEGRITY" ]; then
+CURRENT_STAMP=""
+if [ -f "$STAMP_PATH" ]; then
+  CURRENT_STAMP=$(tr -d '\r\n' < "$STAMP_PATH")
+fi
+if [ ! -f "$BIN_PATH" ] || [ "$CURRENT_STAMP" != "$INTEGRITY" ]; then
   TMP_DIR="$INSTALL_DIR/.tmp.$$"
   trap 'rm -rf "$TMP_DIR"' EXIT
   rm -rf "$TMP_DIR"
@@ -132,12 +151,12 @@ if [ ! -f "$BIN_PATH" ] || [ ! -f "$STAMP_PATH" ] || [ "$(cat "$STAMP_PATH")" !=
   tar -xzf "$TGZ" -C "$TMP_DIR" "package/bin/$EXE_NAME"
   chmod +x "$TMP_DIR/package/bin/$EXE_NAME"
   mv -f "$TMP_DIR/package/bin/$EXE_NAME" "$BIN_PATH"
-  printf '%s' "$INTEGRITY" > "$STAMP_PATH"
+  write_atomic "$STAMP_PATH" "" "$INTEGRITY"
   rm -rf "$TMP_DIR"
   trap - EXIT
 fi
 
-write_shims
+ensure_shims
 
 if [ "$ADD_GITHUB_PATH" = 1 ] && [ -n "${GITHUB_PATH:-}" ]; then
   if [ "$IS_WINDOWS" = 1 ] && command -v cygpath >/dev/null 2>&1; then

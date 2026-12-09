@@ -36,24 +36,33 @@ runs:
         OS_ID="${RUNNER_OS}-${RUNNER_ARCH}"
         MANIFEST_HASH="${{ hashFiles('.opencode-bun') }}"
         LOCK_HASH="${{ hashFiles('bun.lock') }}"
-        if [ -n "${RUNNER_TOOL_CACHE:-}" ]; then
+        if [ -n "${CODENOMAD_OPENCODE_BUN_CACHE:-}" ]; then
+          BIN_PATH="${CODENOMAD_OPENCODE_BUN_CACHE}"
+        elif [ -n "${RUNNER_TOOL_CACHE:-}" ]; then
           BIN_PATH="${RUNNER_TOOL_CACHE}/codenomad-opencode-bun"
+        elif [ -n "${XDG_CACHE_HOME:-}" ]; then
+          BIN_PATH="${XDG_CACHE_HOME}/codenomad/opencode-bun"
+        elif [ "$RUNNER_OS" = "Windows" ] && [ -n "${LOCALAPPDATA:-}" ]; then
+          BIN_PATH="${LOCALAPPDATA}/codenomad/opencode-bun"
         else
           BIN_PATH="${HOME}/.cache/codenomad/opencode-bun"
         fi
         PKG_PATH="${RUNNER_TEMP}/bun-install-cache"
         if [ "$RUNNER_OS" = "Windows" ]; then
           PKG_ENV_PATH=$(cygpath -w "$PKG_PATH")
+          BIN_ENV_PATH=$(cygpath -w "$BIN_PATH")
         else
           PKG_ENV_PATH="$PKG_PATH"
+          BIN_ENV_PATH="$BIN_PATH"
         fi
         {
           echo "bin_key=opencode-bun-${OS_ID}-${MANIFEST_HASH}"
-          echo "bin_path=${BIN_PATH}"
+          echo "bin_path=${BIN_ENV_PATH}"
           echo "pkg_key=bun-pkg-${OS_ID}-${LOCK_HASH}"
           echo "pkg_restore=bun-pkg-${OS_ID}-"
-          echo "pkg_path=${PKG_PATH}"
+          echo "pkg_path=${PKG_ENV_PATH}"
         } >> "$GITHUB_OUTPUT"
+        echo "CODENOMAD_OPENCODE_BUN_CACHE=${BIN_ENV_PATH}" >> "$GITHUB_ENV"
         echo "BUN_INSTALL_CACHE_DIR=${PKG_ENV_PATH}" >> "$GITHUB_ENV"
 
     - name: Restore pinned OpenCode binary cache
@@ -81,4 +90,4 @@ runs:
       with:
         key: ${{ steps.keys.outputs.pkg_key }}
         path: ${{ steps.keys.outputs.pkg_path }}
-        restore-keys: ${{ inputs.save-cache == 'true' && '' || steps.keys.outputs.pkg_restore }}
+        restore-keys: ${{ inputs.save-cache != 'true' && steps.keys.outputs.pkg_restore || '' }}

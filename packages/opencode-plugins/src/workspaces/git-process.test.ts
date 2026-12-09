@@ -19,7 +19,7 @@ test("bundled Git worker still runs Git after ESM bundling", async () => {
     const output = await bundleWithBun({ entryPoint: fileURLToPath(new URL("./git-process.ts", import.meta.url)),
       write: false, target: "node", format: "esm" })
     const bundle = path.join(root, "git-process.mjs")
-    await writeFile(bundle, output.text)
+    await writeFile(bundle, output.text!)
     const { runWorktreeGit } = await import(pathToFileURL(bundle).href) as typeof import("./git-process")
     const top = await runWorktreeGit(repo, ["rev-parse", "--show-toplevel"])
     assert.equal(await realpath(top), repo)

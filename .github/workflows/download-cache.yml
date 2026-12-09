@@ -9,6 +9,7 @@ on:
     branches: [dev]
     paths:
       - bun.lock
+      - bunfig.toml
       - .opencode-bun
       - Cargo.lock
       - .github/actions/download-cache/**

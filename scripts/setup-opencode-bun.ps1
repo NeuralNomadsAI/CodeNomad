@@ -32,6 +32,7 @@ if (-not $version -or -not $tarballUrl -or -not $integrity) {
 
 $cacheRoot = if ($env:CODENOMAD_OPENCODE_BUN_CACHE) { $env:CODENOMAD_OPENCODE_BUN_CACHE }
   elseif ($env:RUNNER_TOOL_CACHE) { Join-Path $env:RUNNER_TOOL_CACHE 'codenomad-opencode-bun' }
+  elseif ($env:XDG_CACHE_HOME) { Join-Path $env:XDG_CACHE_HOME 'codenomad\opencode-bun' }
   elseif ($env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA 'codenomad\opencode-bun' }
   else { Join-Path $HOME '.cache\codenomad\opencode-bun' }
 
@@ -39,6 +40,12 @@ $installDir = Join-Path $cacheRoot "$version\$target"
 $binPath = Join-Path $installDir 'opencode.exe'
 $stampPath = Join-Path $installDir '.integrity'
 New-Item -ItemType Directory -Force -Path $installDir | Out-Null
+
+function Write-AtomicFile([string]$dest, [string]$content, [Text.Encoding]$encoding) {
+  $tmp = "$dest.tmp.$PID"
+  [IO.File]::WriteAllText($tmp, $content, $encoding)
+  Move-Item -Force -LiteralPath $tmp -Destination $dest
+}
 
 $valid = (Test-Path -LiteralPath $binPath) -and (Test-Path -LiteralPath $stampPath) -and ((Get-Content -LiteralPath $stampPath -Raw).Trim() -eq $integrity)
 if (-not $valid) {
@@ -59,16 +66,25 @@ if (-not $valid) {
     & tar.exe -xzf $tgz -C $tmpDir 'package/bin/opencode.exe'
     if ($LASTEXITCODE -ne 0) { throw "tar extraction failed with exit code $LASTEXITCODE" }
     Move-Item -Force -LiteralPath (Join-Path $tmpDir 'package\bin\opencode.exe') -Destination $binPath
-    [IO.File]::WriteAllText($stampPath, $integrity, [Text.UTF8Encoding]::new($false))
+    Write-AtomicFile $stampPath $integrity ([Text.UTF8Encoding]::new($false))
   } finally {
     Remove-Item -Recurse -Force -ErrorAction SilentlyContinue -LiteralPath $tmpDir
   }
 }
 
-[IO.File]::WriteAllText((Join-Path $installDir 'bun.cmd'), "@echo off`r`nsetlocal`r`nset `"BUN_BE_BUN=1`"`r`n`"%~dp0opencode.exe`" %*`r`n", [Text.Encoding]::ASCII)
-[IO.File]::WriteAllText((Join-Path $installDir 'bunx.cmd'), "@echo off`r`nsetlocal`r`nset `"BUN_BE_BUN=1`"`r`n`"%~dp0opencode.exe`" x %*`r`n", [Text.Encoding]::ASCII)
-[IO.File]::WriteAllText((Join-Path $installDir 'bun'), "#!/bin/sh`ndir=`$(CDPATH= cd -- `"`$(dirname -- `"`$0`")`" && pwd)`nexec env BUN_BE_BUN=1 `"`$dir/opencode.exe`" `"`$@`"`n", [Text.Encoding]::ASCII)
-[IO.File]::WriteAllText((Join-Path $installDir 'bunx'), "#!/bin/sh`ndir=`$(CDPATH= cd -- `"`$(dirname -- `"`$0`")`" && pwd)`nexec env BUN_BE_BUN=1 `"`$dir/opencode.exe`" x `"`$@`"`n", [Text.Encoding]::ASCII)
+$ascii = [Text.Encoding]::ASCII
+if (-not (Test-Path -LiteralPath (Join-Path $installDir 'bun.cmd'))) {
+  Write-AtomicFile (Join-Path $installDir 'bun.cmd') "@echo off`r`nsetlocal`r`nset `"BUN_BE_BUN=1`"`r`n`"%~dp0opencode.exe`" %*`r`n" $ascii
+}
+if (-not (Test-Path -LiteralPath (Join-Path $installDir 'bunx.cmd'))) {
+  Write-AtomicFile (Join-Path $installDir 'bunx.cmd') "@echo off`r`nsetlocal`r`nset `"BUN_BE_BUN=1`"`r`n`"%~dp0opencode.exe`" x %*`r`n" $ascii
+}
+if (-not (Test-Path -LiteralPath (Join-Path $installDir 'bun'))) {
+  Write-AtomicFile (Join-Path $installDir 'bun') "#!/bin/sh`ndir=`$(CDPATH= cd -- `"`$(dirname -- `"`$0`")`" && pwd)`nexec env BUN_BE_BUN=1 `"`$dir/opencode.exe`" `"`$@`"`n" $ascii
+}
+if (-not (Test-Path -LiteralPath (Join-Path $installDir 'bunx'))) {
+  Write-AtomicFile (Join-Path $installDir 'bunx') "#!/bin/sh`ndir=`$(CDPATH= cd -- `"`$(dirname -- `"`$0`")`" && pwd)`nexec env BUN_BE_BUN=1 `"`$dir/opencode.exe`" x `"`$@`"`n" $ascii
+}
 
 if ($AddToPath) {
   $env:PATH = "$installDir;$env:PATH"

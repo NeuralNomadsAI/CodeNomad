@@ -12,7 +12,10 @@ function detectTarget() {
   if (process.platform === "win32") return `windows-${arch}`
   if (process.platform === "darwin") return `darwin-${arch}`
   if (process.platform === "linux") {
-    const isMusl = existsSync("/lib/ld-musl-x86_64.so.1") || existsSync("/lib/ld-musl-aarch64.so.1")
+    const glibc = typeof process.report?.getReport === "function"
+      ? process.report.getReport()?.header?.glibcVersionRuntime
+      : undefined
+    const isMusl = !glibc && (existsSync("/lib/ld-musl-x86_64.so.1") || existsSync("/lib/ld-musl-aarch64.so.1"))
     return `linux-${arch}${isMusl ? "-musl" : ""}`
   }
   throw new Error(`Unsupported platform: ${process.platform}-${process.arch}`)
@@ -61,14 +64,13 @@ export function resolveOpencodeBun(env = process.env) {
     }
   }
   const pathEntries = (env.PATH || env.Path || "").split(path.delimiter).filter(Boolean)
-  const names = process.platform === "win32" ? ["opencode.exe", "bun.exe"] : ["opencode", "bun"]
+  const exeName = process.platform === "win32" ? "opencode.exe" : "opencode"
   for (const dir of pathEntries) {
-    for (const name of names) {
-      const candidate = path.join(dir, name)
-      if (!existsSync(candidate)) continue
-      if (name.startsWith("opencode") && !existsSync(path.join(dir, ".integrity"))) continue
-      return { command: candidate, env: { BUN_BE_BUN: "1" } }
-    }
+    const candidate = path.join(dir, exeName)
+    const stamp = path.join(dir, ".integrity")
+    if (!existsSync(candidate) || !existsSync(stamp)) continue
+    if (spec && readFileSync(stamp, "utf8").trim() !== spec.integrity) continue
+    return { command: candidate, env: { BUN_BE_BUN: "1" } }
   }
   const setupHint = process.platform === "win32"
     ? "pwsh -NoProfile -File scripts/setup-opencode-bun.ps1"

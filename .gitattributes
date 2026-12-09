@@ -8,3 +8,5 @@ crates/rune-theme-codenomad/src/generated_*.rs text eol=lf
 crates/rune-theme-codenomad/src/git_panel_icons.rs text eol=lf
 crates/rune-theme-codenomad/src/workspace_tree_icons.rs text eol=lf
 .github/scripts/*.sh text eol=lf
+scripts/*.sh text eol=lf
+.opencode-bun text eol=lf

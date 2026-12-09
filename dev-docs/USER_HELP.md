@@ -150,11 +150,11 @@ structure. `--locale en` checks English alone while translation is pending.
 
 ```sh
 bun install --frozen-lockfile --ignore-scripts
-npm run test:help -- --locale en
-npm run test:help
-npm run build:help
+bun run test:help -- --locale en
+bun run test:help
+bun run build:help
 # Optional browser checks: install Chromium or set CODENOMAD_BROWSER_PATH.
-npx playwright install chromium
+bun ./node_modules/playwright/cli.js install chromium
 node scripts/test-help-browser.mjs
 ```
 

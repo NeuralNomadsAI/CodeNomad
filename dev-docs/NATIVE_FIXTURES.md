@@ -70,7 +70,7 @@ discarding the profile and exiting.
   options go to `withProductRuntime`. Rust's OpenCode installer uses the same loopback `registry`
   and requires it for update checks. Use `plugins: true` for the default bundled set,
   or pass a comma-separated selection (also accepted via `CNRS_PROVISION_PLUGINS`).
-  Build those assets first with `npm run build --workspace @codenomad/opencode-plugins`.
+  Build those assets first with `bun run --cwd packages/opencode-plugins build`.
   `fixturePluginAssets` selects assets prepared under the private fixture root.
   The synthetic `fixture` provider accepts additional models from
   `prepare`'s `providers.fixture.models`. `respond(request, kind, response)` can
@@ -261,7 +261,7 @@ swap and explicit restart from the admitted minimum and from OpenCode 2.0.15.
 
 ### Conversation scale
 
-Build the bundled plugins (`npm run build --workspace @codenomad/opencode-plugins`)
+Build the bundled plugins (`bun run --cwd packages/opencode-plugins build`)
 and the server in release mode (`cargo +1.99.1 build --release --locked --manifest-path
 packages/server-rs/Cargo.toml`). Set `RUNE_SERVER_EXE` to that server binary and
 leave the fixture-job launcher configured as above.

@@ -17,7 +17,7 @@ export interface BunBundleOptions {
 }
 
 export interface BunBundleResult {
-  text: string
+  text?: string
   inputs: string[]
 }
 

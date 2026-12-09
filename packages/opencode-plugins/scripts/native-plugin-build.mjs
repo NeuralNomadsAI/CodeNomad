@@ -141,7 +141,7 @@ export async function bundleWithBun(options) {
   })
 }
 
-if (process.argv[2] === "--bundle-stdin" || process.argv[2] === "--bundle-file") {
+if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(SCRIPT_PATH) && (process.argv[2] === "--bundle-stdin" || process.argv[2] === "--bundle-file")) {
   let raw
   if (process.argv[2] === "--bundle-file") {
     const { readFile } = await import("node:fs/promises")

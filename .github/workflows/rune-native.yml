@@ -21,7 +21,10 @@ on:
       - 'package.json'
       - 'packages/opencode-plugins/package.json'
       - 'bun.lock'
+      - 'bunfig.toml'
       - '.opencode-bun'
+      - '.github/actions/setup-opencode-bun/**'
+      - 'scripts/setup-opencode-bun.sh'
   push:
     branches: [dev, 'rune/*']
 
