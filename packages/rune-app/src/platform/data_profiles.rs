@@ -283,7 +283,8 @@ fn desktop_roots_with(
     home: &Path,
     #[cfg_attr(target_os = "macos", allow(unused_variables))] configured: impl Fn(
         &str,
-    ) -> Option<PathBuf>,
+    )
+        -> Option<PathBuf>,
 ) -> (PathBuf, PathBuf, PathBuf) {
     #[cfg(target_os = "windows")]
     {
@@ -334,6 +335,11 @@ fn system_time_ms(time: SystemTime) -> Option<u64> {
         .map(|d| d.as_millis().min(u128::from(u64::MAX)) as u64)
 }
 
+fn matches_entry_name(expected: &str, actual: &str) -> bool {
+    actual == expected
+        || (cfg!(any(windows, target_os = "macos")) && actual.eq_ignore_ascii_case(expected))
+}
+
 fn measure_dir(root: &Path) -> (u64, bool, Option<u64>, Option<u64>) {
     measure_dir_excluding(root, None)
 }
@@ -342,14 +348,22 @@ fn measure_dir_excluding(
     root: &Path,
     skip_top_child: Option<&str>,
 ) -> (u64, bool, Option<u64>, Option<u64>) {
-    let Ok(meta) = fs::symlink_metadata(root) else {
-        return (0, true, None, None);
+    let meta = match fs::symlink_metadata(root) {
+        Ok(meta) if linked(&meta) || !meta.is_dir() => return (0, false, None, None),
+        Ok(meta) => meta,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return (0, true, None, None),
+        Err(_) => return (0, false, None, None),
     };
-    if linked(&meta) || !meta.is_dir() {
-        return (0, false, None, None);
-    }
-    let created = meta.created().ok().and_then(system_time_ms);
-    let mut last_used = meta.modified().ok().and_then(system_time_ms);
+    let mut created = if skip_top_child.is_none() {
+        meta.created().ok().and_then(system_time_ms)
+    } else {
+        None
+    };
+    let mut last_used = if skip_top_child.is_none() {
+        meta.modified().ok().and_then(system_time_ms)
+    } else {
+        None
+    };
     let mut total: u64 = 0;
     let mut visited: usize = 0;
     let mut complete = true;
@@ -374,7 +388,9 @@ fn measure_dir_excluding(
                 continue;
             };
             if depth == 0
-                && skip_top_child.is_some_and(|skip| entry.file_name().to_string_lossy() == skip)
+                && skip_top_child.is_some_and(|skip| {
+                    matches_entry_name(skip, &entry.file_name().to_string_lossy())
+                })
             {
                 continue;
             }
@@ -385,6 +401,11 @@ fn measure_dir_excluding(
             };
             if linked(&m) {
                 continue;
+            }
+            if skip_top_child.is_some()
+                && let Some(c) = m.created().ok().and_then(system_time_ms)
+            {
+                created = Some(created.map_or(c, |prev| prev.min(c)));
             }
             if let Some(modified) = m.modified().ok().and_then(system_time_ms) {
                 last_used = Some(last_used.map_or(modified, |prev| prev.max(modified)));
@@ -397,6 +418,41 @@ fn measure_dir_excluding(
         }
     }
     (total, complete, created, last_used)
+}
+
+fn measure_default_rune_state(roots: &Roots) -> (u64, bool, Option<u64>, Option<u64>) {
+    let codenomad_dir = roots.webview_root.with_file_name("CodeNomad");
+    let rune_dir = codenomad_dir.join("rune");
+    for ancestor in [&codenomad_dir, &rune_dir] {
+        match fs::symlink_metadata(ancestor) {
+            Ok(meta) if linked(&meta) || !meta.is_dir() => return (0, false, None, None),
+            Ok(_) => {}
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                return (0, true, None, None);
+            }
+            Err(_) => return (0, false, None, None),
+        }
+    }
+    measure_dir(&rune_dir.join("default"))
+}
+
+fn measure_default_profile(roots: &Roots) -> (u64, bool, Option<u64>, Option<u64>) {
+    let (wv_sz, wv_comp, wv_cr, wv_lu) = measure_dir_excluding(&roots.webview_root, Some("scopes"));
+    let (rune_sz, rune_comp, rune_cr, rune_lu) = measure_default_rune_state(roots);
+    let created = match (wv_cr, rune_cr) {
+        (Some(a), Some(b)) => Some(a.min(b)),
+        (a, b) => a.or(b),
+    };
+    let last_used = match (wv_lu, rune_lu) {
+        (Some(a), Some(b)) => Some(a.max(b)),
+        (a, b) => a.or(b),
+    };
+    (
+        wv_sz.saturating_add(rune_sz),
+        wv_comp && rune_comp,
+        created,
+        last_used,
+    )
 }
 
 fn combine_status(left: ProfileStatus, right: ProfileStatus) -> ProfileStatus {
@@ -562,10 +618,7 @@ fn rune_scope_status(roots: &Roots, name: &str) -> ProfileStatus {
 }
 
 fn matches_scope(scope: Option<&str>, name: &str) -> bool {
-    scope.is_some_and(|scope| {
-        scope == name
-            || (cfg!(any(windows, target_os = "macos")) && scope.eq_ignore_ascii_case(name))
-    })
+    scope.is_some_and(|scope| matches_entry_name(scope, name))
 }
 
 fn rune_scope_recorded(root: &Path, name: &str) -> bool {
@@ -692,8 +745,8 @@ fn list_in_roots(
         }
     }
 
+    let (sz, comp, cr, lu) = measure_default_profile(roots);
     if current_scope.is_some() {
-        let (sz, comp, cr, lu) = measure_dir_excluding(&roots.webview_root, Some("scopes"));
         let status = combine_status(
             combine_status(
                 dir_in_use(&roots.electron_base),
@@ -714,6 +767,11 @@ fn list_in_roots(
             created_at_ms: cr,
             last_used_at_ms: lu,
         });
+    } else {
+        current_size = sz;
+        current_complete = comp;
+        current_created = cr;
+        current_last_used = lu;
     }
 
     others.sort_by_key(|a| std::cmp::Reverse(a.last_used_at_ms));
@@ -1242,7 +1300,10 @@ mod tests {
             );
             #[cfg(target_os = "windows")]
             {
-                assert_eq!(electron_base, home.join("AppData/Roaming").join("CodeNomad"));
+                assert_eq!(
+                    electron_base,
+                    home.join("AppData/Roaming").join("CodeNomad")
+                );
                 assert_eq!(local, home.join("AppData/Local"));
                 assert_eq!(tauri_parent, home.join("AppData/Roaming"));
             }
@@ -1257,11 +1318,12 @@ mod tests {
         {
             let custom_roaming = PathBuf::from(r"D:\Profiles\Roaming");
             let custom_local = PathBuf::from(r"D:\Profiles\Local");
-            let (electron_base, local, tauri_parent) = desktop_roots_with(&home, |name| match name {
-                "APPDATA" => Some(custom_roaming.clone()),
-                "LOCALAPPDATA" => Some(custom_local.clone()),
-                _ => None,
-            });
+            let (electron_base, local, tauri_parent) =
+                desktop_roots_with(&home, |name| match name {
+                    "APPDATA" => Some(custom_roaming.clone()),
+                    "LOCALAPPDATA" => Some(custom_local.clone()),
+                    _ => None,
+                });
             assert_eq!(electron_base, custom_roaming.join("CodeNomad"));
             assert_eq!(local, custom_local);
             assert_eq!(tauri_parent, custom_roaming);
@@ -1457,6 +1519,186 @@ mod tests {
                 bad_appimage.display()
             );
         }
+
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn default_profile_metrics_include_rune_state_whether_active_or_listed_as_other() {
+        let root = std::env::temp_dir().join(format!(
+            "rune-default-profile-metrics-{}",
+            codenomad_client::http::client_id().unwrap()
+        ));
+        let roots = Roots {
+            electron_base: root.join("electron"),
+            webview_root: root.join("local/ai.neuralnomads.codenomad.client-v2"),
+            tauri_data_parent: root.join("tauri-data"),
+        };
+        let selection = Selection::new(
+            None,
+            &root,
+            &root,
+            roots.electron_base.clone(),
+            &roots.tauri_data_parent,
+        );
+        // When webview_root contains only scopes/ and no default Rune state exists,
+        // scopes/ must not seed default profile size or timestamps.
+        let scoped_webview = roots
+            .webview_root
+            .join("scopes/dev-0123456789abcdef/browser/shared-v1");
+        fs::create_dir_all(&scoped_webview).unwrap();
+        fs::write(scoped_webview.join("cache.bin"), vec![b'x'; 4096]).unwrap();
+        assert_eq!(measure_default_profile(&roots), (0, true, None, None));
+
+        // On case-insensitive platforms, uppercase SCOPES/ is also skipped cleanly.
+        #[cfg(any(windows, target_os = "macos"))]
+        {
+            fs::remove_dir_all(roots.webview_root.join("scopes")).unwrap();
+            let upper_scoped = roots
+                .webview_root
+                .join("SCOPES/dev-0123456789abcdef/browser/shared-v1");
+            fs::create_dir_all(&upper_scoped).unwrap();
+            fs::write(upper_scoped.join("cache.bin"), vec![b'y'; 2048]).unwrap();
+            assert_eq!(measure_default_profile(&roots), (0, true, None, None));
+        }
+
+        let default_rune = roots.rune_state_root().join("default");
+        let default_webview = roots.webview_root.join("browser/shared-v1");
+        fs::create_dir_all(&default_rune).unwrap();
+        fs::create_dir_all(&default_webview).unwrap();
+        let rune_payload = b"{\"tabs\":[\"default-state\"]}";
+        let webview_payload = b"default-webview-data";
+        fs::write(default_rune.join("state.json"), rune_payload).unwrap();
+        fs::write(default_webview.join("cache.bin"), webview_payload).unwrap();
+
+        let expected_size = (rune_payload.len() + webview_payload.len()) as u64;
+
+        let active_default =
+            list_in_roots(&roots, &selection, DEFAULT_PROFILE_KEY, None, false, None);
+        assert_eq!(active_default.current.name, DEFAULT_PROFILE_NAME);
+        assert_eq!(active_default.current.size_bytes, expected_size);
+        assert!(active_default.current.size_complete);
+        assert!(active_default.current.last_used_at_ms.is_some());
+
+        let dev_scope = selection.scope_dir("dev").unwrap();
+        let other_default = list_in_roots(
+            &roots,
+            &selection,
+            "dev",
+            Some(dev_scope.as_str()),
+            false,
+            None,
+        );
+        let default_row = other_default
+            .profiles
+            .iter()
+            .find(|row| row.id == "default")
+            .expect("default profile listed in others");
+        assert_eq!(default_row.size_bytes, expected_size);
+        assert!(default_row.size_complete);
+        assert!(default_row.last_used_at_ms.is_some());
+
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn default_profile_metrics_reject_linked_rune_state_ancestors_and_leaf() {
+        fn create_dir_link(link: &Path, target: &Path) {
+            #[cfg(windows)]
+            {
+                use std::{
+                    os::windows::process::CommandExt,
+                    process::{Command, Stdio},
+                };
+                const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+                let output = Command::new("cmd.exe")
+                    .args(["/d", "/c", "mklink", "/J"])
+                    .arg(link)
+                    .arg(target)
+                    .creation_flags(CREATE_NO_WINDOW)
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::piped())
+                    .stderr(Stdio::piped())
+                    .output()
+                    .expect("run mklink /J");
+                assert!(
+                    output.status.success(),
+                    "mklink /J failed: {}",
+                    String::from_utf8_lossy(&output.stderr)
+                );
+            }
+            #[cfg(unix)]
+            {
+                std::os::unix::fs::symlink(target, link).expect("create dir symlink");
+            }
+        }
+
+        fn remove_dir_link(link: &Path) {
+            #[cfg(windows)]
+            let _ = fs::remove_dir(link);
+            #[cfg(unix)]
+            let _ = fs::remove_file(link);
+        }
+
+        let root = std::env::temp_dir().join(format!(
+            "rune-default-profile-links-{}",
+            codenomad_client::http::client_id().unwrap()
+        ));
+        let outside = root.join("outside");
+        let outside_rune = outside.join("rune");
+        let outside_default = outside_rune.join("default");
+        fs::create_dir_all(&outside_default).unwrap();
+        fs::write(outside_default.join("secret.bin"), vec![b's'; 512]).unwrap();
+
+        let make_roots = |case: &str| {
+            let local = root.join(case).join("local");
+            fs::create_dir_all(&local).unwrap();
+            Roots {
+                electron_base: root.join(case).join("electron"),
+                webview_root: local.join("ai.neuralnomads.codenomad.client-v2"),
+                tauri_data_parent: root.join(case).join("tauri-data"),
+            }
+        };
+
+        // 1. Intermediate `CodeNomad` is a symlink/junction pointing outside the profile.
+        let roots_codenomad = make_roots("linked-codenomad");
+        let codenomad_link = roots_codenomad.webview_root.with_file_name("CodeNomad");
+        create_dir_link(&codenomad_link, &outside);
+        assert_eq!(
+            measure_default_profile(&roots_codenomad),
+            (0, false, None, None)
+        );
+        remove_dir_link(&codenomad_link);
+
+        // 2. Intermediate `CodeNomad/rune` is a symlink/junction pointing outside the profile.
+        let roots_rune = make_roots("linked-rune");
+        let rune_link = roots_rune.rune_state_root();
+        fs::create_dir_all(rune_link.parent().unwrap()).unwrap();
+        create_dir_link(&rune_link, &outside_rune);
+        let wv_dir = roots_rune.webview_root.join("browser").join("shared-v1");
+        fs::create_dir_all(&wv_dir).unwrap();
+        let wv_file = wv_dir.join("cache.bin");
+        fs::write(&wv_file, b"local-wv").unwrap();
+        let (sz, complete, created, last_used) = measure_default_profile(&roots_rune);
+        assert_eq!(sz, 8);
+        assert!(!complete);
+        if fs::symlink_metadata(&wv_file)
+            .and_then(|meta| meta.created())
+            .is_ok()
+        {
+            assert!(created.is_some());
+        }
+        assert!(last_used.is_some());
+        remove_dir_link(&rune_link);
+
+        // 3. Leaf `CodeNomad/rune/default` is a symlink/junction pointing outside the profile.
+        let roots_leaf = make_roots("linked-leaf");
+        let rune_root = roots_leaf.rune_state_root();
+        fs::create_dir_all(&rune_root).unwrap();
+        let leaf_link = rune_root.join("default");
+        create_dir_link(&leaf_link, &outside_default);
+        assert_eq!(measure_default_profile(&roots_leaf), (0, false, None, None));
+        remove_dir_link(&leaf_link);
 
         let _ = fs::remove_dir_all(root);
     }
