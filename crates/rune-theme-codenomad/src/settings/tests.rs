@@ -309,7 +309,7 @@ fn picker_row_stacks_full_width_while_language_row_stays_horizontal() {
     );
     assert!(
         check_bounds[0] + check_bounds[2] <= 380.5 && check_bounds[3] > 28.0,
-        "long checkbox_leading must wrap onto multiple lines inside 380pt: {check_bounds:?}"
+        "long Checkbox::setting_row must wrap onto multiple lines inside 380pt: {check_bounds:?}"
     );
     assert!(
         wrap_tree.to_string().contains("\"checked\""),

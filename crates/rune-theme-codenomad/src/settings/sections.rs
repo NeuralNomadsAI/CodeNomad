@@ -47,7 +47,6 @@ pub fn binary_row_item<S: 'static>(
             text(label)
                 .text_role(TextRole::Body)
                 .color(t.color("text-primary"))
-                .grow(1.0)
                 .shrink()
                 .truncate()
                 .a11y_hidden(),

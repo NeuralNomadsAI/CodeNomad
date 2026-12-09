@@ -212,6 +212,9 @@ impl Radio {
                 if self.inset_ring {
                     r = k.focus_ring(r, 1.0, -1.0);
                 }
+                if touch {
+                    r = r.min_h(touch_side);
+                }
                 r
             }
             RadioVisual::CustomVisual(v) => v.cursor(if inactive {
