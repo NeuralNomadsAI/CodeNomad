@@ -111,9 +111,13 @@ async fn owned_shell_directory(
                         _ = wait_workspace_closed(app, workspace) => return Err(not_found()),
                         res = session_record_at(app, endpoint, session_id) => res?,
                     };
-                    let dir = match session["location"]["directory"].as_str() {
-                        Some(dir) if !dir.trim().is_empty() && !dir.contains('\0') => Some(dir.to_owned()),
-                        _ => None,
+                    let dir = if session["location"].get("workspaceID").is_some() {
+                        None
+                    } else {
+                        match session["location"]["directory"].as_str() {
+                            Some(dir) if !dir.trim().is_empty() && !dir.contains('\0') => Some(dir.to_owned()),
+                            _ => None,
+                        }
                     };
                     if let Some(c) = cache.as_deref_mut() {
                         c.session_dirs.insert(session_id.to_owned(), dir.clone());

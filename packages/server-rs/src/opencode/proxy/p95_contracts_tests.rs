@@ -101,6 +101,15 @@ async fn fake_native(State(f): State<Arc<FakeNative>>, request: Request) -> Resp
                 "ses_p95_carrier" => session(&f.root, "Mission schedule carrier"),
                 "ses_p95_linked" => session(&f.linked, id),
                 "ses_p95_foreign" => session(&f.foreign, id),
+                "ses_p95_foreign_ws" => ok(json!({
+                    "data": {
+                        "id": id,
+                        "projectID": "project_p95",
+                        "location": {"directory": f.root, "workspaceID": "ws_remote"},
+                        "title": id,
+                        "time": {"created": 1}
+                    }
+                })),
                 "ses_p95_no_dir" => ok(json!({
                     "data": {
                         "id": id,
@@ -180,6 +189,7 @@ async fn fake_native(State(f): State<Arc<FakeNative>>, request: Request) -> Resp
                 json!({"kind": "shell", "shellID": "sh_owned", "sessionID": "ses_p95_owned"}),
                 json!({"kind": "shell", "shellID": "sh_session_tmp"}),
                 json!({"kind": "shell", "shellID": "sh_foreign_session_in_root"}),
+                json!({"kind": "shell", "shellID": "sh_foreign_ws_session", "sessionID": "ses_p95_foreign_ws"}),
                 json!({"kind": "shell", "shellID": "sh_foreign"}),
             ];
             let extra = f.extra_owned_shells.load(Ordering::SeqCst);
@@ -244,6 +254,17 @@ async fn fake_native(State(f): State<Arc<FakeNative>>, request: Request) -> Resp
                     "status": "running",
                     "pid": 103,
                     "metadata": {"sessionID": "ses_p95_foreign"},
+                    "time": {"started": 13}
+                }),
+                json!({
+                    "id": "sh_foreign_ws_session",
+                    "command": "remote-ws",
+                    "cwd": f.root,
+                    "shell": "/bin/bash",
+                    "file": "/tmp/sh_foreign_ws.log",
+                    "status": "running",
+                    "pid": 104,
+                    "metadata": {"sessionID": "ses_p95_foreign_ws"},
                     "time": {"started": 13}
                 }),
                 json!({
@@ -619,7 +640,7 @@ async fn background_shells_filter_list_and_guard_output_and_delete() {
         send_proxy(&h, Method::GET, &format!("/api/shell?location%5Bdirectory%5D={enc_root}"), None).await;
     assert_eq!(status, Status::OK);
     let ids: Vec<&str> = list["data"].as_array().unwrap().iter().filter_map(|s| s["id"].as_str()).collect();
-    assert_eq!(ids, vec!["sh_owned", "sh_linked", "sh_foreign_session_in_root"]);
+    assert_eq!(ids, vec!["sh_owned", "sh_linked", "sh_foreign_session_in_root", "sh_foreign_ws_session"]);
 
     // Session-owned shell running in a foreign/temp cwd is authorized via metadata.sessionID.
     let (status, out) = send_proxy(
