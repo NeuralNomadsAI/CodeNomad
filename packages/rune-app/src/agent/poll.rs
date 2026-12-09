@@ -101,8 +101,10 @@ impl Ui {
                         self.forms_lane.settle_read(session_forms.is_some());
                         self.sync_error();
                         if let Some(mut fresh_session) = session_forms {
-                            self.forms_lane.reconciling = false;
-                            self.confirmed_forms_generation = self.forms_lane.generation;
+                            if self.reconcile_form_owner.is_none() {
+                                self.forms_lane.reconciling = false;
+                                self.confirmed_forms_generation = self.forms_lane.generation;
+                            }
                             let current_requests =
                                 !std::mem::take(&mut self.forms_lane.hint_during_job);
                             fresh_session.retain(|f| !self.settled_requests.contains(true, &f.id));
@@ -158,7 +160,36 @@ impl Ui {
                 Result::GlobalForms(snapshot, generation) => {
                     self.forms_lane.reading = false;
                     if !self.scope_missing && generation == self.forms_lane.generation {
+                        if self.reconcile_form_owner.is_some()
+                            && self.snapshot_covers_reconcile_form(&snapshot)
+                        {
+                            self.reconcile_form_owner = None;
+                            self.forms_lane.reconciling = false;
+                            if self.forms_lane.known && !self.session_forms_reading {
+                                self.confirmed_forms_generation = self.forms_lane.generation;
+                            }
+                            self.sync_error();
+                        }
                         self.apply_forms_with_authority(Some(snapshot), None, false);
+                    }
+                }
+                Result::FormOwnerReconcile(forms, generation) => {
+                    self.forms_lane.reading = false;
+                    if !self.scope_missing && generation == self.forms_lane.generation {
+                        if let Some(ref snapshot) = forms
+                            && self.snapshot_covers_reconcile_form(snapshot)
+                        {
+                            self.reconcile_form_owner = None;
+                            self.forms_lane.reconciling = false;
+                            self.forms_lane.settle_read(true);
+                            self.forms_lane.trailing = true;
+                        } else {
+                            self.forms_lane.error = true;
+                        }
+                        self.sync_error();
+                        if forms.is_some() {
+                            self.apply_forms(forms, None);
+                        }
                     }
                 }
                 #[cfg(test)]
@@ -167,7 +198,10 @@ impl Ui {
                     // so every `Result::Forms` releases it even when superseded mid-reconciliation.
                     self.forms_lane.reading = false;
                     if !self.scope_missing && generation == self.forms_lane.generation {
-                        if forms.is_some() {
+                        if let Some(ref snapshot) = forms
+                            && self.snapshot_covers_reconcile_form(snapshot)
+                        {
+                            self.reconcile_form_owner = None;
                             self.forms_lane.reconciling = false;
                         }
                         self.forms_lane.error |= forms.is_none();

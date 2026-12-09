@@ -26,6 +26,8 @@ pub(crate) use focus::{
 };
 pub use worker::{Handle, start};
 #[cfg(test)]
+mod external_form_reconcile_tests;
+#[cfg(test)]
 mod tests;
 pub(crate) mod view;
 #[cfg(test)]
@@ -46,6 +48,7 @@ pub(crate) enum Job {
 }
 enum PendingJob {
     Read(u64),
+    ReconcileFormOwner(crate::agent_api::FormOwner, u64),
     Act(Action, u64),
     PermissionDetail(Option<String>, String, u64),
 }
@@ -62,6 +65,7 @@ enum Result {
     PermissionDetail(String, u64, Option<Permission>),
     SessionForms(Option<Vec<Form>>, u64),
     GlobalForms(FormsSnapshot, u64),
+    FormOwnerReconcile(Option<FormsSnapshot>, u64),
     #[cfg(test)]
     Forms(Option<FormsSnapshot>, u64),
     Catalog(Option<Vec<Model>>, String, u64),
@@ -244,6 +248,8 @@ pub struct Ui {
     /// exclusively to the background `handle.forms` reader worker).
     forms_mutation_reading: bool,
     pending_form_mutation_id: Option<String>,
+    pending_form_mutation_owner: Option<crate::agent_api::FormOwner>,
+    reconcile_form_owner: Option<(String, crate::agent_api::FormOwner)>,
     forms_followup_pending: bool,
     forms_followup_attempts: u16,
     forms_followup_stalls: u8,
@@ -491,6 +497,8 @@ impl Ui {
             session_forms_started: 0,
             forms_mutation_reading: false,
             pending_form_mutation_id: None,
+            pending_form_mutation_owner: None,
+            reconcile_form_owner: None,
             forms_followup_pending: false,
             forms_followup_attempts: 0,
             forms_followup_stalls: 0,

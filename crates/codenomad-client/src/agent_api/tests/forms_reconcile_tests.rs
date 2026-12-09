@@ -697,3 +697,207 @@ fn legacy_form_fallback_preserves_cursor_across_repeated_unsupported_probes() {
     let _ = TcpStream::connect(addr);
     let _ = handle.join();
 }
+
+#[test]
+fn reconcile_form_owner_snapshot_returns_none_when_external_or_global_owner_read_fails() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let stop = Arc::new(AtomicBool::new(false));
+    let stop_srv = stop.clone();
+    let handle = std::thread::spawn(move || {
+        for incoming in listener.incoming() {
+            if stop_srv.load(Ordering::SeqCst) {
+                break;
+            }
+            let Ok(mut stream) = incoming else {
+                break;
+            };
+            let Some(head) = read_http_head(&mut stream) else {
+                continue;
+            };
+            let first_line = head.lines().next().unwrap_or("");
+            let (status_line, body) = if first_line.contains("/session/ses_active/form ") {
+                ("200 OK", r#"{"data":[]}"#.to_string())
+            } else if first_line.contains("/session/ses_moved/form ") {
+                (
+                    "403 Forbidden",
+                    r#"{"error":"Session does not belong to workspace","reason":"session_located_elsewhere"}"#.to_string(),
+                )
+            } else if first_line.contains("/session/ses_forbidden/form ") {
+                ("403 Forbidden", r#"{"error":"Forbidden"}"#.to_string())
+            } else {
+                (
+                    "500 Internal Server Error",
+                    r#"{"error":"upstream failed"}"#.to_string(),
+                )
+            };
+            let resp = format!(
+                "HTTP/1.1 {status_line}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = stream.write_all(resp.as_bytes());
+        }
+    });
+
+    let mut backend = Backend::unauthenticated(&format!("http://{addr}")).unwrap();
+    backend.workspace = "ws1".into();
+    backend.session = "ses_active".into();
+    backend.session_directory = Some("/repo".into());
+
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+
+    assert!(
+        rt.block_on(backend.reconcile_form_owner_snapshot(&Action::Cancel(
+            "frm_other".into(),
+            FormOwner::OtherSession("ses_other".into()),
+        )))
+        .is_none(),
+        "failed OtherSession owner read must return None instead of an unverified snapshot"
+    );
+    let moved = rt
+        .block_on(backend.reconcile_form_owner_snapshot(&Action::Cancel(
+            "frm_moved".into(),
+            FormOwner::OtherSession("ses_moved".into()),
+        )))
+        .expect("HTTP 403 session_located_elsewhere must confirm moved-out session absent");
+    assert_eq!(moved.scanned_other_sessions, vec!["ses_moved".to_string()]);
+    assert!(
+        rt.block_on(backend.reconcile_form_owner_snapshot(&Action::Cancel(
+            "frm_forbidden".into(),
+            FormOwner::OtherSession("ses_forbidden".into()),
+        )))
+        .is_none(),
+        "generic HTTP 403 without session_located_elsewhere must fail closed as None"
+    );
+    assert!(
+        rt.block_on(backend.reconcile_form_owner_snapshot(&Action::Cancel(
+            "frm_global_loc".into(),
+            FormOwner::Global(Some(FormLocation {
+                directory: "/repo".into(),
+                workspace_id: None,
+            })),
+        )))
+        .is_none(),
+        "failed Global(Some) owner read must return None instead of an unverified snapshot"
+    );
+    assert!(
+        rt.block_on(backend.reconcile_form_owner_snapshot(&Action::Cancel(
+            "frm_global_none".into(),
+            FormOwner::Global(None),
+        )))
+        .is_none(),
+        "failed Global(None) owner read must return None instead of an unverified snapshot"
+    );
+
+    stop.store(true, Ordering::SeqCst);
+    let _ = TcpStream::connect(addr);
+    let _ = handle.join();
+}
+
+#[test]
+fn reconcile_form_owner_workspace_id_fallback_succeeds_only_when_directory_is_covered() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let stop = Arc::new(AtomicBool::new(false));
+    let stop_srv = stop.clone();
+    let pending_ok = Arc::new(AtomicBool::new(false));
+    let pending_ok_srv = pending_ok.clone();
+    let handle = std::thread::spawn(move || {
+        for incoming in listener.incoming() {
+            if stop_srv.load(Ordering::SeqCst) {
+                break;
+            }
+            let Ok(mut stream) = incoming else {
+                break;
+            };
+            let Some(head) = read_http_head(&mut stream) else {
+                continue;
+            };
+            let first_line = head.lines().next().unwrap_or("");
+            let (status_line, body) = if first_line.contains("/session/ses_active/form ") {
+                ("200 OK", r#"{"data":[]}"#.to_string())
+            } else if first_line.contains("/instance/api/form") {
+                // Simulate /api/form returning 400/empty for workspaceID location so fallback runs.
+                (
+                    "400 Bad Request",
+                    r#"{"error":"Invalid location context"}"#.to_string(),
+                )
+            } else if first_line.contains("/api/workspaces/ws1/pending-requests?") {
+                if pending_ok_srv.load(Ordering::SeqCst) {
+                    (
+                        "200 OK",
+                        json!({
+                            "supported": true,
+                            "directories": [{
+                                "directory": "/repo/wt-legacy",
+                                "status": "ok",
+                                "locations": [{
+                                    "location": {"directory": "/repo/wt-legacy"},
+                                    "permissions": [],
+                                    "forms": []
+                                }]
+                            }]
+                        })
+                        .to_string(),
+                    )
+                } else {
+                    (
+                        "200 OK",
+                        json!({
+                            "supported": true,
+                            "directories": [{
+                                "directory": "/repo/wt-legacy",
+                                "status": "error",
+                                "reason": "unverified"
+                            }]
+                        })
+                        .to_string(),
+                    )
+                }
+            } else {
+                ("404 Not Found", r#"{"error":"unexpected"}"#.to_string())
+            };
+            let resp = format!(
+                "HTTP/1.1 {status_line}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = stream.write_all(resp.as_bytes());
+        }
+    });
+
+    let mut backend = Backend::unauthenticated(&format!("http://{addr}")).unwrap();
+    backend.workspace = "ws1".into();
+    backend.session = "ses_active".into();
+    backend.session_directory = Some("/repo".into());
+
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let owner = FormOwner::Global(Some(FormLocation {
+        directory: "/repo/wt-legacy".into(),
+        workspace_id: Some("ws-legacy".into()),
+    }));
+
+    assert!(
+        rt.block_on(backend.reconcile_form_owner(&owner)).is_none(),
+        "uncovered workspace_id fallback directory must return None"
+    );
+
+    pending_ok.store(true, Ordering::SeqCst);
+    let snap = rt
+        .block_on(backend.reconcile_form_owner(&owner))
+        .expect("covered workspace_id fallback directory must reconcile cleanly");
+    assert!(
+        snap.scanned_global_directories
+            .iter()
+            .any(|d| d == "/repo/wt-legacy")
+    );
+
+    stop.store(true, Ordering::SeqCst);
+    let _ = TcpStream::connect(addr);
+    let _ = handle.join();
+}
