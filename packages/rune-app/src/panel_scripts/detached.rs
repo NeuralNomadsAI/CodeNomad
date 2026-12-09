@@ -177,13 +177,12 @@ fn setup_floating(state: &mut FloatingState, wake: rune::Waker) {
 
 #[cfg(not(test))]
 fn render_floating(state: &FloatingState, cx: &mut Cx<FloatingState>) -> El {
-    let locale = {
+    let (locale, dark) = {
         let b = lock_bridge(&state.bridge);
-        if b.locale.is_empty() { "en" } else { b.locale }
+        (if b.locale.is_empty() { "en" } else { b.locale }, b.dark)
     };
     let title = state.title.clone();
-    layout::render(cx, |_| {
-        let dark = layout::dark();
+    settings::render(cx, dark, None, |_| {
         let reattach_label =
             strings::with_locale(locale, || strings::t("panelExtensions.reattach"));
         let reattach =

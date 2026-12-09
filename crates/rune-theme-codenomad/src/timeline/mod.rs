@@ -3,7 +3,7 @@ pub mod icons;
 pub mod preview;
 pub mod search;
 mod wheel;
-use crate::{catalogue, generated_layout::TIMELINE_MIN_WIDTH, layout, palettes, tokens};
+use crate::{catalogue, generated_layout::TIMELINE_MIN_WIDTH, layout, tokens};
 use rune::{El, GrowthSpec, Icon, ScrollSpec, Tx};
 use std::{borrow::Cow, cell::Cell, rc::Rc};
 
@@ -390,7 +390,7 @@ pub fn view<S: 'static>(
         return None;
     }
     let dark = layout::dark();
-    let palette = palettes::current();
+    let overrides = crate::theme_context::capture_overrides();
     let t = tokens(dark);
     let (height, gap) = geometry();
     let pitch = height + gap;
@@ -416,15 +416,15 @@ pub fn view<S: 'static>(
     let build = Rc::new(move |s: &S, first: usize, len: usize| {
         let last = first + len;
         let extent = len as f32 * pitch - if last == count { gap } else { 0.0 };
-        rune::col()
-            .w_full()
-            .h(extent)
-            .children((first..last).map(|i| {
-                let id = key(s, i).into_owned();
-                let enter = id.clone();
-                let on_enter = activate.clone();
-                let activate = activate.clone();
-                palettes::with_resolved(palette.clone(), || {
+        crate::theme_context::with_captured_overrides(overrides.as_ref(), || {
+            rune::col()
+                .w_full()
+                .h(extent)
+                .children((first..last).map(|i| {
+                    let id = key(s, i).into_owned();
+                    let enter = id.clone();
+                    let on_enter = activate.clone();
+                    let activate = activate.clone();
                     let button = button(dark, marker(s, i))
                         .key(id.clone())
                         .pin(Some(0.0), Some((i - first) as f32 * pitch), Some(0.0), None)
@@ -438,8 +438,8 @@ pub fn view<S: 'static>(
                             true
                         });
                     decorate(s, i, button)
-                })
-            }))
+                }))
+        })
     });
     let band_count = count.div_ceil(BAND);
     let expected = ((f64::from(height) + f64::from(gap)) * count as f64 - f64::from(gap)) as f32;

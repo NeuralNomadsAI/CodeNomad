@@ -53,6 +53,7 @@ pub mod shell_output;
 pub mod status_dot;
 pub mod status_panel;
 pub mod tabs;
+pub(crate) mod theme_context;
 pub mod timeline;
 pub mod toggle_sweep;
 mod tokens;
