@@ -3,34 +3,29 @@
 //! own resizable OS window (e.g. on a second monitor) and reattach back to the right panel in one
 //! click while sharing the active session, locale, appearance, and composer/navigation actions.
 
-#[cfg(not(test))]
-use std::cell::RefCell;
 use std::{
+    cell::RefCell,
     rc::Rc,
     sync::{Arc, Mutex},
 };
 
 use codenomad_client::panel_scripts::Package;
-#[cfg(not(test))]
 use codenomad_panel_script::{Context, Panel};
-use rune::Tx;
-#[cfg(not(test))]
-use rune::{Cx, El};
-use rune_theme_codenomad::layout;
-#[cfg(not(test))]
-use rune_theme_codenomad::{layout::Layout, settings, status_panel};
+use rune::{Cx, El, Tx};
+use rune_theme_codenomad::{
+    layout::{self, Layout},
+    settings, status_panel,
+};
 
-#[cfg(not(test))]
 use super::runtime::{Lent, Request, build_panel};
-#[cfg(not(test))]
-use crate::strings;
-use crate::{State, backend::Backend};
+use crate::{State, backend::Backend, strings};
 
 #[derive(Default)]
 struct Bridge {
     session: Option<String>,
     locale: &'static str,
     dark: bool,
+    prefs_revision: u64,
     reattach: bool,
     closed: bool,
     prefills: Vec<String>,
@@ -101,7 +96,6 @@ impl Drop for DetachedWindow {
     }
 }
 
-#[cfg(not(test))]
 struct FloatingState {
     title: String,
     pending: Option<(Backend, Package, Vec<(String, String)>)>,
@@ -110,12 +104,12 @@ struct FloatingState {
     session_cell: Rc<RefCell<Option<String>>>,
     fields: codenomad_panel_script::Fields,
     bridge: Arc<Mutex<Bridge>>,
+    shared: Option<Rc<RefCell<crate::settings::Preferences>>>,
     _lifetime: Option<Rc<()>>,
     main_wake: Option<codenomad_client::Wake>,
     confirmation: Option<super::confirmation::Pending>,
 }
 
-#[cfg(not(test))]
 impl Default for FloatingState {
     fn default() -> Self {
         Self {
@@ -126,6 +120,7 @@ impl Default for FloatingState {
             session_cell: Rc::new(RefCell::new(None)),
             fields: Default::default(),
             bridge: Arc::default(),
+            shared: None,
             _lifetime: None,
             main_wake: None,
             confirmation: None,
@@ -133,7 +128,6 @@ impl Default for FloatingState {
     }
 }
 
-#[cfg(not(test))]
 impl Drop for FloatingState {
     fn drop(&mut self) {
         // Release lifetime, panel (which holds an `Rc<Lent>` clone), and floating streams before
@@ -157,16 +151,20 @@ impl Drop for FloatingState {
     }
 }
 
-#[cfg(not(test))]
 fn setup_floating(state: &mut FloatingState, wake: rune::Waker) {
     let floating_wake: codenomad_client::Wake = Arc::new(move || wake());
-    lock_bridge(&state.bridge).window_wake = Some(floating_wake.clone());
+    let initial_dark = {
+        let mut b = lock_bridge(&state.bridge);
+        b.window_wake = Some(floating_wake.clone());
+        b.dark
+    };
     if let Some((backend, package, modules)) = state.pending.take() {
         let (panel, lent) = build_panel::<FloatingState>(
             backend,
             &package,
             modules,
             state.session_cell.clone(),
+            initial_dark,
             &floating_wake,
             |s: &mut FloatingState| &mut s.fields,
         );
@@ -175,14 +173,23 @@ fn setup_floating(state: &mut FloatingState, wake: rune::Waker) {
     }
 }
 
-#[cfg(not(test))]
 fn render_floating(state: &FloatingState, cx: &mut Cx<FloatingState>) -> El {
-    let (locale, dark) = {
+    let fallback_locale = {
         let b = lock_bridge(&state.bridge);
-        (if b.locale.is_empty() { "en" } else { b.locale }, b.dark)
+        if b.locale.is_empty() { "en" } else { b.locale }
     };
-    let title = state.title.clone();
-    settings::render(cx, dark, None, |_| {
+    let build = |locale: &'static str| {
+        let dark = layout::dark();
+        {
+            let mut b = lock_bridge(&state.bridge);
+            if b.dark != dark {
+                b.dark = dark;
+                if let Some(wake) = &b.window_wake {
+                    wake();
+                }
+            }
+        }
+        let title = state.title.clone();
         let reattach_label =
             strings::with_locale(locale, || strings::t("panelExtensions.reattach"));
         let reattach =
@@ -233,11 +240,19 @@ fn render_floating(state: &FloatingState, cx: &mut Cx<FloatingState>) -> El {
             })
         });
         layout::with_overlays(body, overlay.into_iter().collect())
-    })
-    .locale_direction(locale)
+    };
+    if let Some(shared) = &state.shared {
+        let prefs = shared.borrow();
+        let locale = prefs.locale().unwrap_or(fallback_locale);
+        let system_more = cx.system_increased_contrast();
+        crate::settings::appearance::render_with(cx, &prefs, system_more, false, |_| build(locale))
+    } else {
+        let system_dark = cx.system_dark();
+        settings::render(cx, system_dark, None, |_| build(fallback_locale))
+            .locale_direction(fallback_locale)
+    }
 }
 
-#[cfg(not(test))]
 fn poll_floating(state: &mut FloatingState, now: f64, tx: &mut Tx) -> bool {
     let (closed, session, locale, dark, worktrees_changed, notes_changed) = {
         let mut b = lock_bridge(&state.bridge);
@@ -363,10 +378,13 @@ pub(crate) fn detach_active(s: &mut State, _tx: &mut Tx) {
         running.suspend();
     }
     let locale = crate::settings::app_locale(s);
-    let dark = layout::dark();
+    let dark = crate::settings::app_dark(s);
     let session = s.panel_scripts.session.borrow().clone();
+    let shared = s.settings.shared.clone();
     let wake = s.wake.clone();
-    let detached = open_detached_window(backend, package, modules, session, locale, dark, wake);
+    let detached = open_detached_window(
+        backend, package, modules, session, locale, dark, shared, wake,
+    );
     s.panel_scripts.detached.insert(id, detached);
 }
 
@@ -381,6 +399,7 @@ pub(crate) fn focus_if_detached(s: &mut State, id: &str) -> bool {
     false
 }
 
+#[allow(clippy::too_many_arguments)]
 fn open_detached_window(
     backend: Backend,
     package: Package,
@@ -388,13 +407,16 @@ fn open_detached_window(
     session: Option<String>,
     locale: &'static str,
     dark: bool,
+    shared: Rc<RefCell<crate::settings::Preferences>>,
     main_wake: codenomad_client::Wake,
 ) -> DetachedWindow {
     let lifetime = Rc::new(());
+    let prefs_revision = shared.borrow().revision();
     let bridge = Arc::new(Mutex::new(Bridge {
         session: session.clone(),
         locale,
         dark,
+        prefs_revision,
         reattach: false,
         closed: false,
         prefills: Vec::new(),
@@ -407,7 +429,7 @@ fn open_detached_window(
     let digest = package.digest.clone();
     #[cfg(test)]
     let (window, test_lifetime) = {
-        let _ = (backend, package, modules, main_wake);
+        let _ = (backend, package, modules, shared, main_wake);
         // Keep one synthetic strong reference in tests so lifecycle tests exercise detach/reattach
         // and OS close (`is_alive() == false`) without opening a real OS window.
         (None, Some(lifetime.clone()))
@@ -425,6 +447,7 @@ fn open_detached_window(
             session_cell,
             fields: Default::default(),
             bridge: bridge.clone(),
+            shared: Some(shared),
             _lifetime: Some(lifetime.clone()),
             main_wake: Some(main_wake),
             confirmation: None,
@@ -462,6 +485,7 @@ pub(super) fn poll_detached(
     let mut dead_ids = Vec::new();
     let mut prefills = Vec::new();
     let mut shows = Vec::new();
+    let prefs_revision = s.settings.shared.borrow().revision();
 
     for (id, entry) in &s.panel_scripts.detached {
         let still_granted = s
@@ -475,10 +499,15 @@ pub(super) fn poll_detached(
         }
         let alive = entry.is_alive();
         let mut b = lock_bridge(&entry.bridge);
-        if b.session != session || b.locale != locale || b.dark != dark {
+        if b.session != session
+            || b.locale != locale
+            || b.dark != dark
+            || b.prefs_revision != prefs_revision
+        {
             b.session = session.clone();
             b.locale = locale;
             b.dark = dark;
+            b.prefs_revision = prefs_revision;
             if let Some(wake) = &b.window_wake {
                 wake();
             }
@@ -1241,5 +1270,167 @@ mod tests {
             .query("ticks", [])
             .unwrap();
         assert_ne!(ticks, codenomad_panel_script::Data::Number(1.0));
+    }
+
+    #[test]
+    fn detached_floating_window_follows_user_dark_preference_and_system_dark_auto() {
+        let mut s = crate::init();
+        let mut backend = Backend::unauthenticated("http://127.0.0.1:9898/").unwrap();
+        backend.workspace = "ws-1".into();
+        backend.session = "ses-1".into();
+        s.panel_scripts.attach(Some(&backend));
+        crate::settings::fixture_appearance(&mut s, "light", "classic", "auto");
+        crate::settings::fixture_state(
+            &mut s,
+            serde_json::json!({
+                "appearancePreferences": {
+                    "mode": "dark",
+                    "light": { "scheme": { "id": "light" } },
+                    "dark": { "scheme": { "id": "classic" } }
+                }
+            }),
+        );
+
+        let pkg = sample_package("neuralnomads.usd");
+        let script = r#"
+            const ui = require('@rune/ui');
+            const cn = require('@codenomad');
+            let lastRenderDark = null;
+            module.exports = {
+                status() {
+                    return `render:${lastRenderDark}|ctx:${cn.context().appearance}`;
+                },
+                render(view) {
+                    lastRenderDark = view.dark;
+                    return ui.text(`render:${view.dark}`);
+                }
+            };
+        "#;
+        let modules = vec![("init.js".to_owned(), script.to_owned())];
+        s.panel_scripts.packages.push(pkg.clone());
+        s.panel_scripts
+            .start_for_test(&pkg, modules.clone(), &s.wake);
+        s.panel_scripts.active = Some(pkg.id.clone());
+
+        let mut tx = Tx::default();
+        detach_active(&mut s, &mut tx);
+        let bridge = s
+            .panel_scripts
+            .detached
+            .get("neuralnomads.usd")
+            .unwrap()
+            .bridge
+            .clone();
+        assert!(
+            lock_bridge(&bridge).dark,
+            "detach_active must seed bridge dark state from resolved preferences"
+        );
+
+        // Polling the main window outside view() must preserve dark user preference on bridge.
+        super::super::poll(&mut s, 0.0, &mut tx);
+        assert!(
+            lock_bridge(&bridge).dark,
+            "main-window poll must not overwrite bridge.dark with false outside view()"
+        );
+
+        let mut floating = FloatingState {
+            title: pkg.name.clone(),
+            pending: Some((backend, pkg, modules)),
+            session_cell: Rc::new(RefCell::new(Some("ses-1".into()))),
+            bridge: bridge.clone(),
+            shared: Some(s.settings.shared.clone()),
+            ..FloatingState::default()
+        };
+        setup_floating(&mut floating, Arc::new(|| {}));
+
+        // Explicit dark user preference wins on a light OS (`Env::new(false, 1.0)`).
+        let mut rt = rune::Runtime::new(
+            floating,
+            render_floating,
+            (480.0, 360.0),
+            rune::Env::new(false, 1.0),
+        );
+        rt.frame(0.0);
+        assert!(lock_bridge(&bridge).dark);
+        poll_floating(&mut rt.state, 0.0, &mut tx);
+        let status = rt
+            .state
+            .panel
+            .as_ref()
+            .unwrap()
+            .script()
+            .query("status", [])
+            .unwrap()
+            .as_str()
+            .unwrap()
+            .to_owned();
+        assert_eq!(status, "render:true|ctx:dark");
+
+        // Main-window poll still keeps dark=true after floating render.
+        super::super::poll(&mut s, 0.05, &mut tx);
+        assert!(lock_bridge(&bridge).dark);
+
+        // Switching user preference to `system` (auto) follows light OS first, then dark OS.
+        crate::settings::fixture_state(
+            &mut s,
+            serde_json::json!({
+                "appearancePreferences": {
+                    "mode": "system",
+                    "light": { "scheme": { "id": "light" } },
+                    "dark": { "scheme": { "id": "classic" } }
+                }
+            }),
+        );
+        rt.invalidate();
+        rt.frame(0.1);
+        assert!(!lock_bridge(&bridge).dark);
+        poll_floating(&mut rt.state, 0.1, &mut tx);
+        let status = rt
+            .state
+            .panel
+            .as_ref()
+            .unwrap()
+            .script()
+            .query("status", [])
+            .unwrap()
+            .as_str()
+            .unwrap()
+            .to_owned();
+        assert_eq!(status, "render:false|ctx:light");
+
+        rt.set_system_dark(true);
+        rt.frame(0.2);
+        assert!(lock_bridge(&bridge).dark);
+        // Main-window poll outside view() must preserve OS dark mode noted during render_with.
+        super::super::poll(&mut s, 0.2, &mut tx);
+        assert!(lock_bridge(&bridge).dark);
+        poll_floating(&mut rt.state, 0.2, &mut tx);
+        let status = rt
+            .state
+            .panel
+            .as_ref()
+            .unwrap()
+            .script()
+            .query("status", [])
+            .unwrap()
+            .as_str()
+            .unwrap()
+            .to_owned();
+        assert_eq!(status, "render:true|ctx:dark");
+
+        // Fallback without shared preferences still follows OS dark mode.
+        let fallback = FloatingState {
+            title: "Fallback".into(),
+            ..FloatingState::default()
+        };
+        let fallback_bridge = fallback.bridge.clone();
+        let mut fallback_rt = rune::Runtime::new(
+            fallback,
+            render_floating,
+            (480.0, 360.0),
+            rune::Env::new(true, 1.0),
+        );
+        fallback_rt.frame(0.0);
+        assert!(lock_bridge(&fallback_bridge).dark);
     }
 }

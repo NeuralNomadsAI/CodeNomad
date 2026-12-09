@@ -134,9 +134,9 @@ pub(crate) fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     #[cfg(not(target_arch = "wasm32"))]
     {
         let locale = crate::settings::app_locale(s);
-        let dark = rune_theme_codenomad::layout::dark();
+        let dark = crate::settings::app_dark(s);
         changed |= super::detached::poll_detached(s, session.clone(), locale, dark, tx);
-        changed |= super::runtime::poll_panels(s, session, followed, now, tx);
+        changed |= super::runtime::poll_panels(s, session, followed, dark, now, tx);
     }
     changed
 }

@@ -137,10 +137,11 @@ pub(crate) fn with_captured_overrides<T>(
     overrides: Option<&LocalOverrides>,
     render: impl FnOnce() -> T,
 ) -> T {
-    let Some(overrides) = overrides else {
-        return render();
-    };
-    replace_overrides(overrides.clone(), render)
+    match overrides {
+        Some(overrides) => replace_overrides(overrides.clone(), render),
+        None if OVERRIDES.with_borrow(LocalOverrides::is_empty) => render(),
+        None => replace_overrides(LocalOverrides::default(), render),
+    }
 }
 
 fn cached_scope(scope: ThemeScope) -> CachedScope {
@@ -432,5 +433,14 @@ mod tests {
         }));
         assert!(caught.is_err());
         assert!(!crate::layout::dark());
+
+        // Deferred callbacks captured with no overrides must mask an active outer override.
+        with_dark(true, || {
+            assert!(dark());
+            with_captured_overrides(None, || {
+                assert!(!dark());
+            });
+            assert!(dark());
+        });
     }
 }
