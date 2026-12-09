@@ -34,7 +34,7 @@
 ```sh
 git clone --branch dev https://github.com/NeuralNomadsAI/CodeNomad.git
 cd CodeNomad
-npm ci --ignore-scripts
+bun install --frozen-lockfile --ignore-scripts
 cargo build --locked -p codenomad-rune-app --bin codenomad-rune
 cargo build --locked --manifest-path packages/server-rs/Cargo.toml
 ```
@@ -56,8 +56,8 @@ cargo build --locked --manifest-path packages/server-rs/Cargo.toml
 | `cargo fmt --all -- --check` | 检查 Rust 工作区代码格式（服务器使用 `--manifest-path packages/server-rs/Cargo.toml`）。 |
 | `cargo clippy --locked --workspace --all-targets -- -D clippy::correctness -D clippy::suspicious` | 运行 Clippy 正确性与可疑代码检查。 |
 | `cargo run --locked -p rune-style-policy` | 验证主题令牌与样式策略合规性。 |
-| `npm run test:help` | 验证所有公共帮助语言和链接。 |
-| `npm run build:help` | 将独立公共帮助构建到 `dist/help`。 |
+| `bun run test:help` | 验证所有公共帮助语言和链接。 |
+| `bun run build:help` | 将独立公共帮助构建到 `dist/help`。 |
 
 帮助构建不需要运行 CodeNomad 或 OpenCode 服务。打包详情参阅 [BUILD.md](../../../BUILD.md)，范围验证和 PR 约定参阅 [CONTRIBUTING.md](../../../CONTRIBUTING.md)。
 

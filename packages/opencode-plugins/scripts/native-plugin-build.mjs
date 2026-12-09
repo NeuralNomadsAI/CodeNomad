@@ -121,12 +121,14 @@ export async function bundleWithBun(options) {
       stdio: ["pipe", "pipe", "pipe"],
       windowsHide: true,
     })
-    let stdout = ""
-    let stderr = ""
-    child.stdout.on("data", chunk => { stdout += chunk })
-    child.stderr.on("data", chunk => { stderr += chunk })
+    const stdoutChunks = []
+    const stderrChunks = []
+    child.stdout.on("data", chunk => { stdoutChunks.push(Buffer.from(chunk)) })
+    child.stderr.on("data", chunk => { stderrChunks.push(Buffer.from(chunk)) })
     child.once("error", reject)
     child.once("close", code => {
+      const stdout = Buffer.concat(stdoutChunks).toString("utf8")
+      const stderr = Buffer.concat(stderrChunks).toString("utf8")
       if (code !== 0) {
         reject(new Error(`OpenCode Bun bundler exited ${code}: ${stderr.trim() || stdout.trim()}`))
         return

@@ -627,6 +627,7 @@ test('createAttestedTcpRelay rotates between valid targets, parseWindowsCommandL
   for(const dir of [wtA,wtB,wtSpoof,wtBadBacklink,wtOutsideMeta]){
     await mkdir(path.join(dir,'packages','opencode-plugins'),{recursive:true})
     await writeFile(path.join(dir,'bun.lock'),'{"lockfileVersion":3}\n')
+    await writeFile(path.join(dir,'bunfig.toml'),'[install]\nlinker = "hoisted"\n')
     await writeFile(path.join(dir,'package.json'),'{"name":"root"}\n')
     await writeFile(path.join(dir,'packages','opencode-plugins','package.json'),'{"name":"opencode-plugins"}\n')
   }

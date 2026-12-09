@@ -52,7 +52,7 @@ TARGET=$(detect_target)
 VERSION=""
 TARBALL_URL=""
 INTEGRITY=""
-while read -r key col2 col3 _; do
+while read -r key col2 col3 _ || [ -n "${key:-}" ]; do
   key="${key%$'\r'}"
   col2="${col2%$'\r'}"
   col3="${col3%$'\r'}"
@@ -156,6 +156,7 @@ if [ ! -f "$BIN_PATH" ] || [ "$CURRENT_STAMP" != "$INTEGRITY" ]; then
   trap - EXIT
 fi
 
+[ -x "$BIN_PATH" ] || chmod +x "$BIN_PATH"
 ensure_shims
 
 if [ "$ADD_GITHUB_PATH" = 1 ] && [ -n "${GITHUB_PATH:-}" ]; then

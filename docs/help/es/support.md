@@ -34,7 +34,7 @@ En Windows, instala Visual Studio Build Tools con la cadena de herramientas C++ 
 ```sh
 git clone --branch dev https://github.com/NeuralNomadsAI/CodeNomad.git
 cd CodeNomad
-npm ci --ignore-scripts
+bun install --frozen-lockfile --ignore-scripts
 cargo build --locked -p codenomad-rune-app --bin codenomad-rune
 cargo build --locked --manifest-path packages/server-rs/Cargo.toml
 ```
@@ -56,8 +56,8 @@ El empaquetado nativo necesita las herramientas adecuadas del destino; prefiere 
 | `cargo fmt --all -- --check` | Comprobar el formato del espacio de trabajo Rust (`--manifest-path packages/server-rs/Cargo.toml` para el servidor). |
 | `cargo clippy --locked --workspace --all-targets -- -D clippy::correctness -D clippy::suspicious` | Ejecutar los avisos de corrección y código sospechoso de Clippy. |
 | `cargo run --locked -p rune-style-policy` | Verificar el cumplimiento de tokens de tema y política de estilo. |
-| `npm run test:help` | Validar todos los idiomas y enlaces de la ayuda pública. |
-| `npm run build:help` | Compilar la ayuda pública independiente en `dist/help`. |
+| `bun run test:help` | Validar todos los idiomas y enlaces de la ayuda pública. |
+| `bun run build:help` | Compilar la ayuda pública independiente en `dist/help`. |
 
 La compilación de ayuda no necesita un servicio CodeNomad u OpenCode en ejecución. Consulta [BUILD.md](../../../BUILD.md) para detalles de empaquetado y [CONTRIBUTING.md](../../../CONTRIBUTING.md) para validación acotada y convenciones de PR.
 

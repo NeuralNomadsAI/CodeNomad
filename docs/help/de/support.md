@@ -34,7 +34,7 @@ Installieren Sie unter Windows Visual Studio Build Tools mit der MSVC-C++-Toolch
 ```sh
 git clone --branch dev https://github.com/NeuralNomadsAI/CodeNomad.git
 cd CodeNomad
-npm ci --ignore-scripts
+bun install --frozen-lockfile --ignore-scripts
 cargo build --locked -p codenomad-rune-app --bin codenomad-rune
 cargo build --locked --manifest-path packages/server-rs/Cargo.toml
 ```
@@ -56,8 +56,8 @@ Native Paketierung benötigt passende Zielwerkzeuge; bevorzugen Sie Builds auf d
 | `cargo fmt --all -- --check` | Formatierung des Rust-Workspace prüfen (`--manifest-path packages/server-rs/Cargo.toml` für den Server). |
 | `cargo clippy --locked --workspace --all-targets -- -D clippy::correctness -D clippy::suspicious` | Clippy-Prüfungen auf Korrektheit und verdächtigen Code ausführen. |
 | `cargo run --locked -p rune-style-policy` | Einhaltung von Theme-Tokens und Stilrichtlinien prüfen. |
-| `npm run test:help` | Alle öffentlichen Hilfesprachen und Links validieren. |
-| `npm run build:help` | Eigenständige öffentliche Hilfe nach `dist/help` bauen. |
+| `bun run test:help` | Alle öffentlichen Hilfesprachen und Links validieren. |
+| `bun run build:help` | Eigenständige öffentliche Hilfe nach `dist/help` bauen. |
 
 Der Hilfe-Build benötigt keinen laufenden CodeNomad- oder OpenCode-Dienst. Paketierungsdetails siehe [BUILD.md](../../../BUILD.md), gezielte Validierung und PR-Konventionen [CONTRIBUTING.md](../../../CONTRIBUTING.md).
 

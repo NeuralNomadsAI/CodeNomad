@@ -47,13 +47,24 @@ function Write-AtomicFile([string]$dest, [string]$content, [Text.Encoding]$encod
   Move-Item -Force -LiteralPath $tmp -Destination $dest
 }
 
-$valid = (Test-Path -LiteralPath $binPath) -and (Test-Path -LiteralPath $stampPath) -and ((Get-Content -LiteralPath $stampPath -Raw).Trim() -eq $integrity)
+$valid = (Test-Path -LiteralPath $binPath) -and (Test-Path -LiteralPath $stampPath) -and (([string](Get-Content -LiteralPath $stampPath -Raw)).Trim() -eq $integrity)
 if (-not $valid) {
   $tmpDir = Join-Path $installDir ".tmp.$PID"
   New-Item -ItemType Directory -Force -Path $tmpDir | Out-Null
   try {
     $tgz = Join-Path $tmpDir 'pkg.tgz'
-    Invoke-WebRequest -UseBasicParsing -Uri $tarballUrl -OutFile $tgz
+    $lastError = $null
+    for ($attempt = 1; $attempt -le 3; $attempt++) {
+      try {
+        Invoke-WebRequest -UseBasicParsing -Uri $tarballUrl -OutFile $tgz
+        $lastError = $null
+        break
+      } catch {
+        $lastError = $_
+        if ($attempt -lt 3) { Start-Sleep -Seconds 2 }
+      }
+    }
+    if ($lastError) { throw $lastError }
     $sha = [Security.Cryptography.SHA512]::Create()
     try {
       $stream = [IO.File]::OpenRead($tgz)

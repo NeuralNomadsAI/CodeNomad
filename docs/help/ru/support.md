@@ -34,7 +34,7 @@
 ```sh
 git clone --branch dev https://github.com/NeuralNomadsAI/CodeNomad.git
 cd CodeNomad
-npm ci --ignore-scripts
+bun install --frozen-lockfile --ignore-scripts
 cargo build --locked -p codenomad-rune-app --bin codenomad-rune
 cargo build --locked --manifest-path packages/server-rs/Cargo.toml
 ```
@@ -56,8 +56,8 @@ cargo build --locked --manifest-path packages/server-rs/Cargo.toml
 | `cargo fmt --all -- --check` | Проверить форматирование рабочего пространства Rust (`--manifest-path packages/server-rs/Cargo.toml` для сервера). |
 | `cargo clippy --locked --workspace --all-targets -- -D clippy::correctness -D clippy::suspicious` | Запустить проверки Clippy на корректность и подозрительный код. |
 | `cargo run --locked -p rune-style-policy` | Проверить соблюдение токенов темы и политики стилей. |
-| `npm run test:help` | Проверить все локали общедоступной справки и ссылки. |
-| `npm run build:help` | Собрать отдельную общедоступную справку в `dist/help`. |
+| `bun run test:help` | Проверить все локали общедоступной справки и ссылки. |
+| `bun run build:help` | Собрать отдельную общедоступную справку в `dist/help`. |
 
 Сборке справки не нужна работающая служба CodeNomad или OpenCode. Упаковка описана в [BUILD.md](../../../BUILD.md), проверки по областям и правила PR — в [CONTRIBUTING.md](../../../CONTRIBUTING.md).
 

@@ -29,9 +29,9 @@ function lockPackagePath(key) {
   return path.join('node_modules', segments.join('/node_modules/'))
 }
 const copies = name => Object.entries(lock.packages ?? {})
-  .filter(([key]) => key === name || key.endsWith('/' + name))
+  .filter(([, entry]) => Array.isArray(entry) && String(entry[0] ?? '').startsWith(name + '@'))
   .map(([key, entry]) => {
-    const id = Array.isArray(entry) ? String(entry[0] ?? '') : ''
+    const id = String(entry[0])
     const at = id.lastIndexOf('@')
     return [lockPackagePath(key), { version: at > 0 ? id.slice(at + 1) : '' }]
   })

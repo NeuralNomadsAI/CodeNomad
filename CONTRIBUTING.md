@@ -86,12 +86,12 @@ cargo +1.99.1 test --locked --workspace --no-fail-fast
 cargo +1.99.1 test --locked --manifest-path packages/server-rs/Cargo.toml
 cargo +1.99.1 build --locked --target wasm32-unknown-unknown -p codenomad-rune-app --bin codenomad-rune
 
-# Public help (install locked Node modules first)
-npm ci --ignore-scripts --no-audit --no-fund
-npm run test:help
+# Public help (install locked packages with pinned OpenCode Bun first)
+bun install --frozen-lockfile --ignore-scripts
+bun run test:help
 
 # Bundled OpenCode plugins
-npm run typecheck --workspace @codenomad/opencode-plugins
+bun run typecheck
 ```
 
 ### 4. Commit

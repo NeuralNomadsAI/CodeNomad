@@ -1,5 +1,5 @@
 // Resolve the pinned OpenCode CLI executable exposed as Bun via BUN_BE_BUN=1.
-import { existsSync, readFileSync } from "node:fs"
+import { existsSync, readFileSync, statSync } from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
@@ -49,7 +49,10 @@ export function resolveOpencodeBun(env = process.env) {
   if (typeof globalThis.Bun !== "undefined") {
     return { command: process.execPath, env: { BUN_BE_BUN: "1" } }
   }
-  if (env.CODENOMAD_OPENCODE_BUN && existsSync(env.CODENOMAD_OPENCODE_BUN)) {
+  if (env.CODENOMAD_OPENCODE_BUN) {
+    if (!existsSync(env.CODENOMAD_OPENCODE_BUN) || !statSync(env.CODENOMAD_OPENCODE_BUN).isFile()) {
+      throw new Error(`CODENOMAD_OPENCODE_BUN does not point to an executable file: ${env.CODENOMAD_OPENCODE_BUN}`)
+    }
     return { command: env.CODENOMAD_OPENCODE_BUN, env: { BUN_BE_BUN: "1" } }
   }
   const { version, targets } = readOpencodeBunManifest()
@@ -69,7 +72,7 @@ export function resolveOpencodeBun(env = process.env) {
     const candidate = path.join(dir, exeName)
     const stamp = path.join(dir, ".integrity")
     if (!existsSync(candidate) || !existsSync(stamp)) continue
-    if (spec && readFileSync(stamp, "utf8").trim() !== spec.integrity) continue
+    if (!spec || readFileSync(stamp, "utf8").trim() !== spec.integrity) continue
     return { command: candidate, env: { BUN_BE_BUN: "1" } }
   }
   const setupHint = process.platform === "win32"
