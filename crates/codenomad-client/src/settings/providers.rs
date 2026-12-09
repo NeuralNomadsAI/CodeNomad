@@ -188,18 +188,29 @@ pub async fn providers(
         &models["data"],
         &search["data"],
     )?;
-    if rows.iter().any(|row| {
-        row.active
-            .as_ref()
-            .is_some_and(|account| account.default_credential.is_some())
-    }) && accounts_available(backend).await
-    {
-        for row in &mut rows {
-            let Some(account) = &mut row.active else {
-                continue;
-            };
-            if let Some(id) = &account.default_credential
-                && let Some(email) = account_login(backend, workspace, &row.id, received, id).await
+    let pending: Vec<(usize, String, String)> = rows
+        .iter()
+        .enumerate()
+        .filter_map(|(idx, row)| {
+            let id = row.active.as_ref()?.default_credential.clone()?;
+            Some((idx, row.id.clone(), id))
+        })
+        .collect();
+    if !pending.is_empty() && accounts_available(backend).await {
+        let logins = run_bounded(
+            pending
+                .into_iter()
+                .map(|(idx, integration, cred_id)| async move {
+                    let email =
+                        account_login(backend, workspace, &integration, received, &cred_id).await;
+                    (idx, email)
+                }),
+            ACCOUNT_LOOKUP_CONCURRENCY,
+        )
+        .await;
+        for (idx, email) in logins {
+            if let Some(email) = email
+                && let Some(account) = &mut rows[idx].active
             {
                 account.label = email;
             }
@@ -208,7 +219,47 @@ pub async fn providers(
     Ok(rows)
 }
 
-async fn accounts_available(backend: &Backend) -> bool {
+pub(crate) const ACCOUNT_LOOKUP_CONCURRENCY: usize = 6;
+
+pub(crate) async fn run_bounded<T, F>(futures: impl Iterator<Item = F>, limit: usize) -> Vec<T>
+where
+    F: std::future::Future<Output = T>,
+{
+    let mut futures = futures.fuse();
+    let limit = limit.max(1);
+    let mut active = Vec::with_capacity(limit);
+    let mut results = Vec::new();
+    for fut in futures.by_ref().take(limit) {
+        active.push(Box::pin(fut));
+    }
+    std::future::poll_fn(|cx| {
+        let mut idx = 0;
+        while idx < active.len() {
+            if let std::task::Poll::Ready(val) = active[idx].as_mut().poll(cx) {
+                results.push(val);
+                if let Some(next) = futures.next() {
+                    active[idx] = Box::pin(next);
+                } else {
+                    active.swap_remove(idx);
+                }
+            } else {
+                idx += 1;
+            }
+        }
+        if active.is_empty() {
+            std::task::Poll::Ready(())
+        } else {
+            std::task::Poll::Pending
+        }
+    })
+    .await;
+    results
+}
+
+pub(crate) async fn accounts_available(backend: &Backend) -> bool {
+    if backend.client.server_identity().is_some() {
+        return backend.client.supports("integrations");
+    }
     let Ok(response) = backend
         .client
         .get(format!("{}api/meta", backend.base))
@@ -431,4 +482,194 @@ fn models_exclude_search_only_and_account_login_is_display_only() {
         Some("user@example.test")
     );
     assert!(email(&json!("user@example.test\nhidden")).is_none());
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[test]
+fn run_bounded_handles_limit_zero_fewer_items_out_of_order_and_non_fused_iterators() {
+    use std::future::Future;
+    use std::pin::Pin;
+    use std::sync::Arc;
+    use tokio::sync::Notify;
+
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    rt.block_on(async {
+        // limit == 0 is clamped to 1 and still completes all items.
+        let zero_limit = run_bounded((0..3usize).map(|i| async move { i * 10 }), 0).await;
+        assert_eq!(zero_limit, vec![0, 10, 20]);
+
+        // Empty and fewer-than-limit inputs complete cleanly.
+        let empty: Vec<usize> =
+            run_bounded(std::iter::empty::<std::future::Ready<usize>>(), 6).await;
+        assert!(empty.is_empty());
+        let fewer = run_bounded((0..2usize).map(|i| async move { i + 1 }), 6).await;
+        assert_eq!(fewer, vec![1, 2]);
+
+        // Out-of-order completion: task 0 waits until task 1 notifies it.
+        let release = Arc::new(Notify::new());
+        let release0 = Arc::clone(&release);
+        let release1 = Arc::clone(&release);
+        let tasks: Vec<Pin<Box<dyn Future<Output = usize>>>> = vec![
+            Box::pin(async move {
+                let res =
+                    tokio::time::timeout(std::time::Duration::from_secs(2), release0.notified())
+                        .await;
+                assert!(
+                    res.is_ok(),
+                    "task 1 should run concurrently and release task 0"
+                );
+                0
+            }),
+            Box::pin(async move {
+                release1.notify_one();
+                1
+            }),
+        ];
+        let out_of_order = run_bounded(tasks.into_iter(), 2).await;
+        assert_eq!(out_of_order, vec![1, 0]);
+
+        // Non-fused iterator: yields Some(1), None, then would yield Some(99) if polled again.
+        struct NonFused(u8);
+        impl Iterator for NonFused {
+            type Item = std::future::Ready<usize>;
+            fn next(&mut self) -> Option<Self::Item> {
+                let step = self.0;
+                self.0 += 1;
+                match step {
+                    0 => Some(std::future::ready(1)),
+                    1 => None,
+                    2 => Some(std::future::ready(99)),
+                    _ => None,
+                }
+            }
+        }
+        let fused_out = run_bounded(NonFused(0), 2).await;
+        assert_eq!(fused_out, vec![1]);
+    });
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[test]
+fn accounts_available_and_providers_handle_missing_capability_unattested_fallback_and_partial_errors()
+ {
+    use serde_json::json;
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    rt.block_on(async {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let meta_hits = Arc::new(AtomicUsize::new(0));
+        let account_hits = Arc::new(AtomicUsize::new(0));
+
+        let integrations_body = json!({
+            "location": { "directory": "/repo" },
+            "data": [
+                {
+                    "id": "prov-ok",
+                    "name": "Provider OK",
+                    "connections": [{ "type": "credential", "id": "cred-ok", "label": "default" }]
+                },
+                {
+                    "id": "prov-err",
+                    "name": "Provider Err",
+                    "connections": [{ "type": "credential", "id": "cred-err", "label": "default" }]
+                }
+            ]
+        })
+        .to_string();
+        let empty_body = json!({ "location": { "directory": "/repo" }, "data": [] }).to_string();
+
+        let mh = Arc::clone(&meta_hits);
+        let ah = Arc::clone(&account_hits);
+        let server = tokio::spawn(async move {
+            while let Ok((mut stream, _)) = listener.accept().await {
+                let mh = Arc::clone(&mh);
+                let ah = Arc::clone(&ah);
+                let integrations_body = integrations_body.clone();
+                let empty_body = empty_body.clone();
+                tokio::spawn(async move {
+                    let mut buf = [0u8; 2048];
+                    let Ok(n) = stream.read(&mut buf).await else {
+                        return;
+                    };
+                    let head = String::from_utf8_lossy(&buf[..n]);
+                    let path = head
+                        .lines()
+                        .next()
+                        .and_then(|l| l.split_whitespace().nth(1))
+                        .unwrap_or("");
+                    let (status, body) = if path.starts_with("/api/meta") {
+                        mh.fetch_add(1, Ordering::SeqCst);
+                        (
+                            "200 OK",
+                            json!({ "capabilities": ["integrations"] }).to_string(),
+                        )
+                    } else if path.starts_with("/workspaces/ws1/instance/api/integration") {
+                        ("200 OK", integrations_body)
+                    } else if path.starts_with("/workspaces/ws1/instance/api/") {
+                        ("200 OK", empty_body)
+                    } else if path.starts_with("/api/workspaces/ws1/provider-accounts/prov-err") {
+                        ah.fetch_add(1, Ordering::SeqCst);
+                        ("500 Internal Server Error", "{}".to_owned())
+                    } else if path.starts_with("/api/workspaces/ws1/provider-accounts/prov-ok") {
+                        ah.fetch_add(1, Ordering::SeqCst);
+                        (
+                            "200 OK",
+                            json!({ "logins": { "cred-ok": "ok@example.test" } }).to_string(),
+                        )
+                    } else {
+                        ("404 Not Found", "{}".to_owned())
+                    };
+                    let resp = format!(
+                        "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    );
+                    let _ = stream.write_all(resp.as_bytes()).await;
+                });
+            }
+        });
+
+        // 1. Attested client lacking "integrations" skips /api/meta and /provider-accounts.
+        let no_cap = Backend::unauthenticated(&format!("http://{addr}/")).unwrap();
+        assert!(no_cap.client.attest("srv-test", vec!["other".into()]));
+        assert!(!accounts_available(&no_cap).await);
+        let rows_no_cap = providers(&no_cap, "ws1", None).await.unwrap();
+        assert_eq!(rows_no_cap.len(), 2);
+        assert_eq!(meta_hits.load(Ordering::SeqCst), 0);
+        assert_eq!(account_hits.load(Ordering::SeqCst), 0);
+        assert_eq!(
+            rows_no_cap[0].active.as_ref().map(|a| a.label.as_str()),
+            Some("default")
+        );
+
+        // 2. Unattested client falls back to /api/meta; HTTP 500 on one provider keeps sibling login.
+        let unattested = Backend::unauthenticated(&format!("http://{addr}/")).unwrap();
+        assert!(accounts_available(&unattested).await);
+        assert_eq!(meta_hits.load(Ordering::SeqCst), 1);
+        let rows = providers(&unattested, "ws1", None).await.unwrap();
+        server.abort();
+        assert_eq!(meta_hits.load(Ordering::SeqCst), 2);
+        assert_eq!(account_hits.load(Ordering::SeqCst), 2);
+        let ok_row = rows.iter().find(|r| r.id == "prov-ok").unwrap();
+        let err_row = rows.iter().find(|r| r.id == "prov-err").unwrap();
+        assert_eq!(
+            ok_row.active.as_ref().map(|a| a.label.as_str()),
+            Some("ok@example.test")
+        );
+        assert_eq!(
+            err_row.active.as_ref().map(|a| a.label.as_str()),
+            Some("default")
+        );
+    });
 }
