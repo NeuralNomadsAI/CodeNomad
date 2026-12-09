@@ -1,11 +1,14 @@
-import { z } from "zod"
+import { Schema } from "effect"
+import { contractSchema, strRange, type ContractOutput } from "../schema-contract"
 
 export const PLUGIN_VERSIONS_RPC_ID = "codenomad.plugin-versions"
-export const pluginVersionsSchema = z.array(z.object({
-  target: z.string().min(1).max(4096),
-  revision: z.string().regex(/^(?:[a-f\d]{40}|[a-f\d]{64})$/i),
-  version: z.string().min(1).max(256).refine(value => value === value.trim() && !/[\x00-\x1f\x7f]/.test(value)),
-}).strict()).max(64)
+export const pluginVersionEntrySchema = contractSchema(Schema.Struct({
+  target: strRange(1, 4096),
+  revision: Schema.String.check(Schema.isPattern(/^(?:[a-f\d]{40}|[a-f\d]{64})$/i)),
+  version: strRange(1, 256).check(Schema.makeFilter(value => value === value.trim() && !/[\x00-\x1f\x7f]/.test(value))),
+}))
+export type PluginVersionEntry = ContractOutput<typeof pluginVersionEntrySchema>
+export const pluginVersionsSchema = contractSchema(Schema.Array(pluginVersionEntrySchema.schema).check(Schema.isMaxLength(64)))
 
 const HEX_REVISION = /^(?:[a-f\d]{40}|[a-f\d]{64})$/i
 const CONTROL_OR_SPACE = /[\s\x00-\x1f\x7f]/

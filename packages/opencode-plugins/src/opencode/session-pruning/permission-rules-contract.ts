@@ -1,7 +1,8 @@
-import { z } from "zod"
+import { Schema } from "effect"
+import { contractSchema } from "../../schema-contract"
 
-export const sessionPermissionRules = z.array(z.object({
-  action: z.string(),
-  resource: z.string(),
-  effect: z.enum(["allow", "ask", "deny"]),
-}).strict())
+export const sessionPermissionRules = contractSchema(Schema.Array(Schema.Struct({
+  action: Schema.String,
+  resource: Schema.String,
+  effect: Schema.Literals(["allow", "ask", "deny"]),
+})))
