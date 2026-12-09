@@ -1,78 +1,17 @@
-use super::{INLINE_ACTION_TARGET, MENU_ITEM_GLYPH};
+use super::MENU_ITEM_GLYPH;
 use crate::{
-    Length, Space, TextRole, kit,
+    Length, Space, TextRole,
     layout::{self, Layout},
     shell::icons,
     tokens,
 };
 use rune::{El, Tx, row, text};
-use std::rc::Rc;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SelectAllState {
     None,
     Partial,
     All,
-}
-
-/// Square row selection checkbox shown at the left of each session row when the filter bar is active.
-pub fn row_checkbox<S: 'static>(
-    key: &str,
-    checked: bool,
-    label: &str,
-    on_toggle: impl Fn(&mut S, &mut Tx) + 'static,
-) -> El {
-    let dark = layout::dark();
-    let t = tokens(dark);
-    let k = kit(dark);
-    let (box_fill, box_border) = if checked {
-        (t.color("accent-primary"), t.color("accent-primary"))
-    } else {
-        (t.color("surface-control"), t.color("border-base"))
-    };
-    let indicator = rune::el()
-        .size(14.0, 14.0)
-        .center()
-        .radius(0.0)
-        .fill(box_fill)
-        .border(1.0, box_border)
-        .border_layout()
-        .child(
-            rune::icon(k.glyph.check, 10.0)
-                .color(t.color("text-on-accent"))
-                .opacity(if checked { 1.0 } else { 0.0 }),
-        )
-        .a11y_hidden();
-    let toggle = Rc::new(on_toggle);
-    let key_toggle = toggle.clone();
-    row()
-        .key(key)
-        .role("checkbox")
-        .checked(checked)
-        .label(label)
-        .help(label)
-        .focusable(true)
-        .size(INLINE_ACTION_TARGET, INLINE_ACTION_TARGET)
-        .center()
-        .hover(t.color("surface-hover"))
-        .focus_ring(
-            t.metric("windowIconFocus", "outlineWidth").px(),
-            -1.0,
-            t.color("accent-primary"),
-        )
-        .child(indicator)
-        .on_press_tx(move |s, tx| toggle(s, tx))
-        .on_key(move |s: &mut S, key, tx| {
-            let activate =
-                key.key == rune::Key::Enter || matches!(&key.key, rune::Key::Text(ch) if ch == " ");
-            if !activate || key.mods != rune::Mods::default() {
-                return false;
-            }
-            if !tx.key_repeat() {
-                key_toggle(s, tx);
-            }
-            true
-        })
 }
 
 /// Square tertiary icon button toggling selection of all visible sessions (`Square`/`MinusSquare`/`CheckSquare`).
@@ -209,72 +148,6 @@ pub fn archive_filter_select<S: 'static>(
         choose,
         overlays,
     )
-}
-
-/// Square labeled filter checkbox (`Main sessions` / `Subsessions`) matching Solid scope toggles.
-pub fn filter_checkbox<S: 'static>(
-    key: &str,
-    label: &str,
-    checked: bool,
-    on_toggle: impl Fn(&mut S, &mut Tx) + 'static,
-) -> El {
-    let dark = layout::dark();
-    let t = tokens(dark);
-    let k = kit(dark);
-    let (box_fill, box_border) = if checked {
-        (t.color("accent-primary"), t.color("accent-primary"))
-    } else {
-        (t.color("surface-control"), t.color("border-base"))
-    };
-    let indicator = rune::el()
-        .size(14.0, 14.0)
-        .center()
-        .radius(0.0)
-        .fill(box_fill)
-        .border(1.0, box_border)
-        .border_layout()
-        .child(
-            rune::icon(k.glyph.check, 10.0)
-                .color(t.color("text-on-accent"))
-                .opacity(if checked { 1.0 } else { 0.0 }),
-        )
-        .a11y_hidden();
-    let toggle = Rc::new(on_toggle);
-    let key_toggle = toggle.clone();
-    row()
-        .key(key)
-        .role("checkbox")
-        .checked(checked)
-        .label(label)
-        .focusable(true)
-        .items_center()
-        .gap(t.space(Space::Xs).px())
-        .py(t.space(Space::Xxs).px())
-        .px(t.space(Space::Xxs).px())
-        .hover(t.color("surface-hover"))
-        .focus_ring(
-            t.metric("windowIconFocus", "outlineWidth").px(),
-            -1.0,
-            t.color("accent-primary"),
-        )
-        .child(indicator)
-        .child(
-            text(label)
-                .text_role(TextRole::Small)
-                .color(t.color("text-secondary")),
-        )
-        .on_press_tx(move |s, tx| toggle(s, tx))
-        .on_key(move |s: &mut S, key, tx| {
-            let activate =
-                key.key == rune::Key::Enter || matches!(&key.key, rune::Key::Text(ch) if ch == " ");
-            if !activate || key.mods != rune::Mods::default() {
-                return false;
-            }
-            if !tx.key_repeat() {
-                key_toggle(s, tx);
-            }
-            true
-        })
 }
 
 /// Wrapping row for `Main sessions` and `Subsessions` checkboxes.

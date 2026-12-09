@@ -8,8 +8,8 @@ use crate::{
 use rune::{Color, Spring};
 use rune_kit::{
     ButtonMetrics, BySize, CheckboxColors, Elevation, FieldMetrics, IconButtonMetrics, Kit,
-    Metrics, Motion, Palette, Radius, StateColors, SwitchMetrics, TextAreaMetrics, Type, css,
-    glyphs,
+    Metrics, Motion, Palette, Radius, StateColors, SwitchLook, SwitchMetrics, TextAreaMetrics,
+    Type, css, glyphs,
 };
 use std::{ops::Deref, rc::Rc, sync::OnceLock};
 
@@ -132,7 +132,12 @@ pub(crate) fn build_from(
         layer_01: c("surface-secondary"),
         layer_02: c("surface-overlay"),
         layer_03: c("surface-overlay"),
-        layer_04: c("surface-overlay"),
+        // Distinct off-track capsule surface for rune_kit::Switch across every palette.
+        layer_04: crate::palettes::mix_oklab_color(
+            c("text-muted"),
+            if dark { 0.34 } else { 0.28 },
+            c("surface-secondary"),
+        ),
         bg_inverse: c("text-primary"),
         bg_contrast: c("button-primary-bg"),
         bg_button_neutral: c("surface-control"),
@@ -168,7 +173,11 @@ pub(crate) fn build_from(
         depth_bottom: Color::TRANSPARENT,
         white: c("text-on-accent").alpha(1.0),
         black: c("overlay-scrim").alpha(1.0),
-        knob: c("surface-secondary"),
+        knob: if dark {
+            c("text-primary")
+        } else {
+            c("surface-field")
+        },
         knob_on: c("text-on-accent"),
         success: state("status-ready-bg", "status-ready-fg"),
         warning: state("status-starting-bg", "status-starting-fg"),
@@ -332,6 +341,13 @@ pub(crate) fn build_from(
             t.length(Length::TouchTarget).px() + t.space(Space::Sm).px(),
             t.length(Length::TouchCompact).px(),
         ),
+    });
+    metrics.switch_look = Some(SwitchLook {
+        sheen: false,
+        knob_depth: false,
+        track_border: 1.0,
+        track_border_off: c("border-base"),
+        track_border_on: c("accent-primary"),
     });
     // Keep the 1px inset focus ring so full-width fields inside scroll clips stay unclipped.
     metrics.field = Some(FieldMetrics {

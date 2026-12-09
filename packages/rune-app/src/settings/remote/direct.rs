@@ -744,9 +744,11 @@ impl DirectAccess {
         } else {
             ListeningMode::All
         };
-        let switch = chrome::setting_switch(
+        let switch = rune_theme_codenomad::selection_controls::Switch::new(
             t("remoteAccess.toggle.title"),
             allow_external,
+        )
+        .disabled(
             !available
                 || loading
                 || applying
@@ -754,14 +756,15 @@ impl DirectAccess {
                 || !local_request
                 || !self.meta_verified
                 || self.meta.is_none(),
-            move |s: &mut S| {
-                if let Some(state) = access(s) {
-                    state.direct.disclosure_override = Some(true);
-                    state.direct.mode_error = None;
-                    state.direct.confirm_mode = Some(next_mode);
-                }
-            },
         )
+        .on_toggle(move |s: &mut S| {
+            if let Some(state) = access(s) {
+                state.direct.disclosure_override = Some(true);
+                state.direct.mode_error = None;
+                state.direct.confirm_mode = Some(next_mode);
+            }
+        })
+        .build()
         .key("remote-listening-mode-switch");
 
         let mut card = col()

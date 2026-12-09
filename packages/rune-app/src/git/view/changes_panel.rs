@@ -175,12 +175,13 @@ fn commit_box(s: &State, ui: &Ui) -> El {
             !ui.can_amend()
         };
         group = group.child(
-            theme::amend_toggle(
+            rune_theme_codenomad::selection_controls::Checkbox::compact_row(
                 amend_label,
                 ui.changes.amend,
-                amend_disabled,
-                handler(s, |ui, _| ui.toggle_amend()),
             )
+            .disabled(amend_disabled)
+            .on_toggle_tx(handler(s, |ui, _| ui.toggle_amend()))
+            .build()
             .key("git-commit-amend"),
         );
     }

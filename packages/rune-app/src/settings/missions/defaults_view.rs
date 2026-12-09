@@ -351,18 +351,19 @@ impl Missions {
         let delete_checked = prefs.missions.defaults.delete_sessions_shown(snapshot);
         let shared_delete = shared.clone();
         defaults_card = defaults_card.child(
-            chrome::checkbox_leading(
+            rune_theme_codenomad::selection_controls::Checkbox::setting_row(
                 t("missions.preferences.deleteSessions"),
                 delete_checked,
-                !active || !loaded || prefs.missions.defaults.busy_delete(),
-                move |s: &mut S| {
-                    let Some(m) = access(s) else { return };
-                    let mut prefs = shared_delete.borrow_mut();
-                    if let Some(wake) = m.resolve_wake(&prefs) {
-                        prefs.toggle_mission_delete_sessions(!delete_checked, &wake);
-                    }
-                },
             )
+            .disabled(!active || !loaded || prefs.missions.defaults.busy_delete())
+            .on_toggle(move |s: &mut S| {
+                let Some(m) = access(s) else { return };
+                let mut prefs = shared_delete.borrow_mut();
+                if let Some(wake) = m.resolve_wake(&prefs) {
+                    prefs.toggle_mission_delete_sessions(!delete_checked, &wake);
+                }
+            })
+            .build()
             .key("mission-delete-sessions"),
         );
         if prefs.missions.defaults.delete_failed {

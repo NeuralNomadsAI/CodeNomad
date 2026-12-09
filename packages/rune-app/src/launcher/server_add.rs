@@ -462,17 +462,18 @@ pub(crate) fn view(s: &State, disabled: bool, stacked_browse_height: Option<f32>
         }
     });
     let skip_tls_el = state.tls_failed_for.is_some().then(|| {
-        theme::server_add_skip_tls(
-            SKIP_TLS_KEY,
+        rune_theme_codenomad::selection_controls::Checkbox::compact(
             t("folderSelection.browseMenu.skipTls"),
             state.skip_tls,
-            field_disabled,
-            screen::action_tx(&scope, |s, _| {
-                if let Some(l) = s.screen.launcher_mut() {
-                    l.server_add.skip_tls = !l.server_add.skip_tls;
-                }
-            }),
         )
+        .disabled(field_disabled)
+        .on_toggle_tx(screen::action_tx(&scope, |s, _| {
+            if let Some(l) = s.screen.launcher_mut() {
+                l.server_add.skip_tls = !l.server_add.skip_tls;
+            }
+        }))
+        .build()
+        .key(SKIP_TLS_KEY)
     });
     let submit_disabled = field_disabled || state.input.text.trim().is_empty();
     let on_submit_hold: Option<Box<dyn Fn(&mut State, bool, &mut Tx) + 'static>> =

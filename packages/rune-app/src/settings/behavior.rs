@@ -45,13 +45,15 @@ impl General {
                 .key(format!("behavior-help-{}", toggle.key()))
             });
             let owner = shared.clone();
-            let control =
-                chrome::checkbox_cell(title.into(), checked, unavailable, move |_: &mut S| {
+            let control = rune_theme_codenomad::selection_controls::Checkbox::cell(title, checked)
+                .disabled(unavailable)
+                .on_toggle(move |_: &mut S| {
                     let mut prefs = owner.borrow_mut();
                     if let Some(current) = prefs.general_toggle(toggle) {
                         prefs.set_general_toggle(toggle, !current);
                     }
                 })
+                .build()
                 .busy(pending)
                 .key(format!("behavior-{}", toggle.key()));
             chrome::setting_row_with_info(title, info, control)
@@ -73,17 +75,20 @@ impl General {
         .key("behavior-help-newConversationPermissions");
         let owner = shared.clone();
         let permissions_control =
-            chrome::checkbox_cell(title.into(), checked, unavailable, move |_: &mut S| {
-                let mut prefs = owner.borrow_mut();
-                let next = if prefs.new_conversation_permissions() == "autonomous" {
-                    "supervised"
-                } else {
-                    "autonomous"
-                };
-                prefs.set_new_conversation_permissions(next);
-            })
-            .busy(pending)
-            .key("behavior-newConversationPermissions");
+            rune_theme_codenomad::selection_controls::Checkbox::cell(title, checked)
+                .disabled(unavailable)
+                .on_toggle(move |_: &mut S| {
+                    let mut prefs = owner.borrow_mut();
+                    let next = if prefs.new_conversation_permissions() == "autonomous" {
+                        "supervised"
+                    } else {
+                        "autonomous"
+                    };
+                    prefs.set_new_conversation_permissions(next);
+                })
+                .build()
+                .busy(pending)
+                .key("behavior-newConversationPermissions");
         let mut rows: Vec<El> = BEFORE_PERMISSIONS.into_iter().map(&toggle_row).collect();
         rows.push(chrome::setting_row_with_info(
             title,

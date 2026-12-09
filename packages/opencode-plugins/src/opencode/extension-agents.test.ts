@@ -6,7 +6,7 @@ import path from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
 import { Effect, Exit, Scope } from "effect"
 import { observeAgentsRequest, PRESENCE_EXPIRY_MS } from "./desktop-plugin-presence"
-import { desktopPlugin } from "./session-pruning/desktop-plugin"
+import { desktopPlugin } from "./codenomad/plugin"
 import { leaseAgentFiles, parseExtensionAgents, registerExtensionAgents, type AgentFiles } from "./extension-agents"
 
 const AGENT = `---

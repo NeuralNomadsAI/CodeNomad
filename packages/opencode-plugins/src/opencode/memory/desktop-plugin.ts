@@ -1,21 +1,24 @@
 import type { Plugin } from "@opencode/plugin"
-import { z } from "zod"
+import { Schema } from "effect"
+import { contractSchema, hex64, strRange } from "../../schema-contract"
 import { MemoryError } from "../../memory/model"
 import type { MemoryOperation } from "../../memory/api"
 import { requestMemoryContext, sendMemoryInput } from "../automation-plugin"
 import { followPresence, observeMemoryRequest, PRESENCE_INTERVAL_MS } from "../desktop-plugin-presence"
 import { withMemoryContextBudget } from "../../memory/context-budget"
 
-const scope = z.enum(["global", "project"])
-const id = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/)
-const revision = z.string().regex(/^[a-f0-9]{64}$/)
-const inputSchema = z.discriminatedUnion("action", [
-  z.object({ action: z.literal("list"), scope }).strict(),
-  z.object({ action: z.literal("read"), scope, query: z.string().min(1).max(200) }).strict(),
-  z.object({ action: z.literal("save"), scope, title: z.string(), type: z.enum(["fact", "preference", "reference"]), text: z.string(),
-    id: id.optional(), revision: revision.optional() }).strict(),
-  z.object({ action: z.literal("delete"), scope, id, revision }).strict(),
-])
+const scope = Schema.Literals(["global", "project"])
+const id = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/))
+const inputSchema = contractSchema(Schema.Union([
+  Schema.Struct({ action: Schema.Literal("list"), scope }),
+  Schema.Struct({ action: Schema.Literal("read"), scope, query: strRange(1, 200) }),
+  Schema.Struct({
+    action: Schema.Literal("save"), scope, title: Schema.String,
+    type: Schema.Literals(["fact", "preference", "reference"]), text: Schema.String,
+    id: Schema.optional(id), revision: Schema.optional(hex64),
+  }),
+  Schema.Struct({ action: Schema.Literal("delete"), scope, id, revision: hex64 }),
+]))
 
 async function executeMemoryTool(sessionID: string, input: unknown, signal: AbortSignal) {
   signal.throwIfAborted()

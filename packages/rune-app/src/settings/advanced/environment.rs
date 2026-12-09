@@ -174,16 +174,17 @@ impl Editor {
                 )
                 .child(chrome::setting_row(
                     mask_title,
-                    chrome::setting_switch(
+                    rune_theme_codenomad::selection_controls::Switch::new(
                         mask_title,
                         !self.unmasked,
-                        !ready || !prefs.supports_atomic_settings_patches(),
-                        move |s| {
-                            let editor = edit(s);
-                            editor.unmasked = !editor.unmasked;
-                            editor.mask_changed = true;
-                        },
-                    ),
+                    )
+                    .disabled(!ready || !prefs.supports_atomic_settings_patches())
+                    .on_toggle(move |s| {
+                        let editor = edit(s);
+                        editor.unmasked = !editor.unmasked;
+                        editor.mask_changed = true;
+                    })
+                    .build(),
                 ))
                 .child(
                     layout::action_row()

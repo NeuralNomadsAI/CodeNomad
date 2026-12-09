@@ -507,7 +507,10 @@ pub(super) fn view<S: 'static>(
             .child(chrome::setting_row_with_info(
                 title,
                 Some(info),
-                chrome::setting_switch(title, !next, !enabled, move |s| set(s, Some(next))),
+                rune_theme_codenomad::selection_controls::Switch::new(title, !next)
+                    .disabled(!enabled)
+                    .on_toggle(move |s| set(s, Some(next)))
+                    .build(),
             ))
             .children(setting.failed.then(|| {
                 layout::action_row()

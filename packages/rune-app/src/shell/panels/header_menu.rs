@@ -1,12 +1,16 @@
 use crate::{State, screen, settings, strings::t};
 use rune::El;
-use rune_theme_codenomad::shell::{
-    self,
-    icons::{COMMAND, GLOBE, PENCIL, SEARCH},
-    transcript_filters::LIST_FILTER,
+use rune_theme_codenomad::{
+    action_menu::{self, Item, MenuTrigger, SurfaceOptions},
+    shell::{
+        icons::{COMMAND, GLOBE, PENCIL, SEARCH},
+        transcript_filters::LIST_FILTER,
+    },
 };
+use std::rc::Rc;
 
 pub(crate) const TRIGGER: &str = "session-header-actions-menu";
+const POPOVER: &str = "session-header-actions-popover";
 
 const ITEM_COMMAND_PALETTE: &str = "header-menu-command-palette";
 const ITEM_HISTORY_SEARCH: &str = "header-menu-history-search";
@@ -41,23 +45,28 @@ pub(super) fn trigger(s: &State, touch: bool) -> El {
     let open_now = s.shell.header_menu_open;
     let label = t("messageItem.actions.more");
     let last = last_item_key(s);
+    let change_scope = s.input_scope.clone();
     let focus_scope = s.input_scope.clone();
-    shell::header_overflow_trigger(
-        label,
+    action_menu::trigger_view(
+        MenuTrigger::toolbar(label, touch),
         open_now,
-        touch,
-        ITEM_COMMAND_PALETTE,
-        last,
-        screen::action_tx(&s.input_scope, |s, _| {
-            if s.shell.header_menu_open {
+        TRIGGER,
+        POPOVER,
+        Some(ITEM_COMMAND_PALETTE.to_owned()),
+        Some(last.to_owned()),
+        move |s: &mut State, toggle, _| {
+            if !s.current_scope(&change_scope) {
+                return false;
+            }
+            if toggle && s.shell.header_menu_open {
                 close(s);
+                false
             } else {
                 open(s);
+                true
             }
-        }),
-        screen::action_tx(&s.input_scope, |s, _| open(s)),
+        },
     )
-    .key(TRIGGER)
     .on_focus_change(move |s: &mut State, focused, tx| {
         if focused
             && s.current_scope(&focus_scope)
@@ -68,14 +77,29 @@ pub(super) fn trigger(s: &State, touch: bool) -> El {
     })
 }
 
+fn header_item(
+    key: &'static str,
+    glyph: &'static action_menu::Glyph,
+    label: &str,
+    active: bool,
+    press: impl Fn(&mut State, &mut rune::Tx) + 'static,
+) -> Item<State> {
+    let mut item = Item::new(key, label, press);
+    item.icon = Some(Rc::new(move || {
+        action_menu::item_icon_active(glyph, active)
+    }));
+    item.selected = active;
+    item
+}
+
 pub(super) fn overlay(s: &State, bounds: &str, overlays: &mut Vec<El>) {
     if !s.shell.header_menu_open {
         return;
     }
     let scope = s.input_scope.clone();
-    let mut items = Vec::with_capacity(4);
+    let mut items = Vec::with_capacity(5);
 
-    items.push(shell::header_overflow_item(
+    items.push(header_item(
         ITEM_COMMAND_PALETTE,
         &COMMAND,
         t("commandPalette.title"),
@@ -92,7 +116,7 @@ pub(super) fn overlay(s: &State, bounds: &str, overlays: &mut Vec<El>) {
     ));
 
     if crate::timeline::search::header_visible(s) {
-        items.push(shell::header_overflow_item(
+        items.push(header_item(
             ITEM_HISTORY_SEARCH,
             &SEARCH,
             t("messageSection.search.ariaLabel"),
@@ -110,7 +134,7 @@ pub(super) fn overlay(s: &State, bounds: &str, overlays: &mut Vec<El>) {
 
     if crate::preview::active_session_id(s).is_some() {
         let active = crate::preview::is_showing_for_active_session(s);
-        items.push(shell::header_overflow_item(
+        items.push(header_item(
             ITEM_WEB_PREVIEW,
             &GLOBE,
             t(if active {
@@ -127,7 +151,7 @@ pub(super) fn overlay(s: &State, bounds: &str, overlays: &mut Vec<El>) {
     }
 
     if settings::transcript_filters::available(s) {
-        items.push(shell::header_overflow_item(
+        items.push(header_item(
             ITEM_TRANSCRIPT_FILTERS,
             &LIST_FILTER,
             t("transcriptFilters.title"),
@@ -146,7 +170,7 @@ pub(super) fn overlay(s: &State, bounds: &str, overlays: &mut Vec<El>) {
     }
 
     if crate::shell::tab_rename::can_rename_active(s) {
-        items.push(shell::header_overflow_item(
+        items.push(header_item(
             ITEM_RENAME_TAB,
             &PENCIL,
             t("instanceTab.actions.rename"),
@@ -162,14 +186,16 @@ pub(super) fn overlay(s: &State, bounds: &str, overlays: &mut Vec<El>) {
         ));
     }
 
-    overlays.push(shell::header_overflow_menu(
-        TRIGGER,
-        bounds,
+    overlays.push(action_menu::surface(
+        POPOVER.into(),
         t("messageItem.actions.more"),
-        items,
-        screen::action_tx(&scope, |s, tx| {
-            close(s);
-            tx.focus(TRIGGER, true);
-        }),
+        TRIGGER,
+        SurfaceOptions {
+            bounds: Some(bounds),
+            min_width: Some(action_menu::HEADER_MIN_WIDTH),
+            ..Default::default()
+        },
+        action_menu::controlled_rows(items, true),
+        screen::action_tx(&scope, |s, _| close(s)),
     ));
 }

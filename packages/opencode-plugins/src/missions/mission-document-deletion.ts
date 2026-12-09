@@ -1,8 +1,25 @@
 import { MissionControlError } from "./control-error"
 import type { MissionDeleteInput } from "./control-types"
-import type { MissionDocument, MissionDocumentTombstone } from "./mission-document"
+import { missionDocumentDeletionIdentitySchema, type MissionDocument, type MissionDocumentTombstone } from "./mission-document"
 import type { MissionDocumentAccess } from "./mission-document-one-time"
-import { missionDeletionSynchronizationID, missionDocumentChanges } from "./mission-document-state"
+import { stableToken } from "./receipt-identity"
+
+export const missionDeletionSynchronizationID = (requestID: string) => `del_${stableToken(requestID, 40)}`
+
+export function requestMissionDocumentDeletion(
+  doc: MissionDocument,
+  requestID: string,
+  now: number,
+  input = { expectedRevision: doc.revision, deleteManagedSessions: false },
+) {
+  const identity = missionDocumentDeletionIdentitySchema.parse({ requestID, ...input })
+  if (doc.deletion && (doc.deletion.requestID !== requestID || doc.deletion.expectedRevision !== identity.expectedRevision
+    || doc.deletion.deleteManagedSessions !== identity.deleteManagedSessions)) throw new Error("Mission deletion conflict")
+  doc.state = "stopped"
+  doc.deletion ??= { ...identity, requestedAt: now }
+  // The native cleanup owner reconciles mappings before compaction.
+  doc.synchronization ??= { requestID: missionDeletionSynchronizationID(requestID), kind: "delete", retiredCalendars: [] }
+}
 
 function exact(input: MissionDeleteInput, saved: { requestID: string; expectedRevision: number; deleteManagedSessions: boolean }) {
   if (saved.requestID !== input.requestID || saved.expectedRevision !== input.expectedRevision
@@ -33,7 +50,7 @@ export async function prepareMissionDocumentDeletion(read: MissionDocumentAccess
       if (doc.preparation?.pending) throw pending()
       if (doc.deletion) exact(input, doc.deletion)
       await store.change(doc.id, doc.revision, current, next => {
-        missionDocumentChanges.requestDeletion(next, input.requestID, now, {
+        requestMissionDocumentDeletion(next, input.requestID, now, {
           expectedRevision: input.expectedRevision, deleteManagedSessions: input.deleteManagedSessions ?? false,
         })
         // Empty owned references are a complete local reconciliation. Preserve

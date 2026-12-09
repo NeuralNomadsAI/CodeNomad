@@ -1358,10 +1358,15 @@ fn anchored_popover_gaps_match_solid() {
                         el().size(120.0, 32.0),
                         &mut overlays,
                     );
-                    overlays.push(shell::header_overflow_menu::<layout::DrawnRect>(
-                        "anchor-gap4",
-                        "popover-bounds",
+                    overlays.push(crate::action_menu::surface::<layout::DrawnRect>(
+                        "session-header-actions-popover".into(),
                         "More",
+                        "anchor-gap4",
+                        crate::action_menu::SurfaceOptions {
+                            bounds: Some("popover-bounds"),
+                            min_width: Some(crate::action_menu::HEADER_MIN_WIDTH),
+                            ..Default::default()
+                        },
                         vec![el().size(120.0, 28.0)],
                         |_, _| {},
                     ));

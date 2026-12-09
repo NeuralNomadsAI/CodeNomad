@@ -208,18 +208,26 @@ pub(super) fn filter_bar(
         },
         filter_overlays,
     );
-    let main_checkbox = theme::filter_checkbox(
-        "session-filter-main",
+    let main_checkbox = rune_theme_codenomad::selection_controls::Checkbox::compact(
         t("sessionList.filter.includeMainSessions"),
         active_include_main,
-        screen::action_tx(scope, session_actions::toggle_include_main_sessions),
-    );
-    let subsessions_checkbox = theme::filter_checkbox(
-        "session-filter-subsessions",
+    )
+    .on_toggle_tx(screen::action_tx(
+        scope,
+        session_actions::toggle_include_main_sessions,
+    ))
+    .build()
+    .key("session-filter-main");
+    let subsessions_checkbox = rune_theme_codenomad::selection_controls::Checkbox::compact(
         t("sessionList.filter.includeSubsessions"),
         active_include_sub,
-        screen::action_tx(scope, session_actions::toggle_include_subsessions),
-    );
+    )
+    .on_toggle_tx(screen::action_tx(
+        scope,
+        session_actions::toggle_include_subsessions,
+    ))
+    .build()
+    .key("session-filter-subsessions");
     let favorites_toggle = theme::filter_favorites_toggle(
         "session-filter-favorites-only",
         t("sessionList.favorite.only"),

@@ -13,12 +13,10 @@
     "@opencode/client": "2.4.6",
     "@opencode/schema": "2.4.6",
     "effect": "4.1.0",
-    "npm-package-arg": "^13.0.2",
     "zod": "^4.6.6"
   },
   "devDependencies": {
     "@opencode/plugin": "2.4.6",
-    "@types/npm-package-arg": "^6.1.4",
     "ajv": "^6.12.6",
     "dom-accessibility-api": "0.7.1",
     "jsonc-parser": "^3.3.1",

@@ -1,8 +1,7 @@
 import assert from "node:assert/strict"
 import { setTimeout as delay } from "node:timers/promises"
 import { describe, it } from "node:test"
-import { probeBinaryVersion, probeOpenCodeBinary } from "../spawn"
-import { OPENCODE_V2_REQUIRED_ERROR_CODE } from "../../api-types"
+import { OPENCODE_V2_REQUIRED_ERROR_CODE, probeBinaryVersion, probeOpenCodeBinary } from "../spawn"
 import { binaryProbeFixture, legacyHelp, serviceHelp } from "./binary-probe-fixture"
 
 describe("bounded read-only binary validation", () => {

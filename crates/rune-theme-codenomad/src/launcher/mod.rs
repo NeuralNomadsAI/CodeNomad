@@ -1,7 +1,6 @@
 //! Theme primitives for the CodeNomad New tab / Home launcher view.
 pub mod dialogs;
 mod icons;
-pub mod menu;
 mod stacked;
 pub use crate::shell::icons::GLOBE;
 pub use icons::{
@@ -54,12 +53,6 @@ pub fn is_stacked(viewport_width: f32) -> bool {
 
 pub fn uses_corner_actions(viewport_width: f32) -> bool {
     viewport_width <= 0.0 || viewport_width >= CORNER_ACTIONS_BREAKPOINT
-}
-
-pub fn menu_icon(glyph: &'static Icon) -> El {
-    let t = tokens(dark());
-    let size = t.length(Length::Icon).px();
-    icon(glyph, size).color(t.color("text-secondary"))
 }
 
 pub fn menu_viewport_width(width: f32) -> f32 {
@@ -587,69 +580,6 @@ pub fn server_add_field<S: 'static>(
         );
     }
     root
-}
-
-pub fn server_add_skip_tls<S: 'static>(
-    key: &str,
-    label: &str,
-    checked: bool,
-    disabled: bool,
-    on_toggle: impl Fn(&mut S, &mut Tx) + 'static,
-) -> El {
-    let t = tokens(dark());
-    let focus_w = t.metric("windowIconFocus", "outlineWidth").px();
-    let focus_o = t.metric("windowIconFocus", "outlineOffset").px();
-    let indicator = rune::el()
-        .size(14.0, 14.0)
-        .radius(0.0)
-        .fill(if checked {
-            t.color("accent-primary")
-        } else {
-            t.color("surface-field")
-        })
-        .border(
-            1.0,
-            t.color(if checked {
-                "accent-primary"
-            } else {
-                "border-base"
-            }),
-        )
-        .a11y_hidden();
-    let mut item = row()
-        .key(key.to_owned())
-        .role("checkbox")
-        .checked(checked)
-        .label(label)
-        .disabled(disabled)
-        .focusable(!disabled)
-        .center_y()
-        .gap(t.space(Space::Sm).px())
-        .focus_ring(focus_w, focus_o, t.color("focus-ring-color"))
-        .child(indicator)
-        .child(
-            text(label)
-                .text_role(TextRole::Small)
-                .color(t.color("text-secondary")),
-        );
-    if !disabled {
-        let action = Rc::new(on_toggle);
-        let on_press = action.clone();
-        item = item
-            .on_press_tx(move |s, tx| on_press(s, tx))
-            .on_key(move |s, key, tx| {
-                let activate = matches!(key.key, rune::Key::Enter)
-                    || matches!(&key.key, rune::Key::Text(text) if text == " ");
-                if !activate || key.mods != rune::Mods::default() {
-                    return false;
-                }
-                if !tx.key_repeat() {
-                    action(s, tx);
-                }
-                true
-            });
-    }
-    item
 }
 
 pub fn source_indicator(glyph: &'static Icon, label: &str) -> El {

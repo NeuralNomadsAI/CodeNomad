@@ -652,7 +652,7 @@ fn tap_mode(rt: &mut Runtime<State>, index: usize) {
     tap_ready(
         rt,
         &format!("git-mode segment {index} focusable"),
-        &format!("git-mode/segment{index}"),
+        &format!("git-mode/git-mode-segment{index}"),
     );
 }
 

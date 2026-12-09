@@ -1,9 +1,8 @@
 import path from "node:path"
 import { Rpc, type Plugin } from "@opencode/plugin/effect"
 import { Cause, Context, Effect, Option, Predicate } from "effect"
-import { z } from "zod"
 import { readDesktopPluginFile } from "./desktop-plugin-artifact"
-import { gitPluginRevision, PLUGIN_VERSIONS_RPC_ID, pluginVersionsSchema } from "./plugin-package-versions-contract"
+import { gitPluginRevision, PLUGIN_VERSIONS_RPC_ID, pluginVersionEntrySchema, type PluginVersionEntry } from "./plugin-package-versions-contract"
 
 type Resolver = { resolve(target: string): Effect.Effect<unknown, unknown> }
 const npmTag = Context.Service<never, unknown>("@opencode/Npm")
@@ -21,17 +20,20 @@ export const readPluginPackageVersions = Effect.fn("readPluginPackageVersions")(
     if (revision) sources.set(entry.source.target, revision)
     if (sources.size > 64) return []
   }
-  const result: z.infer<typeof pluginVersionsSchema> = []
+  const result: PluginVersionEntry[] = []
   for (const [target, revision] of sources) {
     const value = yield* Effect.gen(function* () {
       const effect = resolver.resolve(target)
       if (!Effect.isEffect(effect)) return
-      const installed = z.object({ directory: z.string().refine(path.isAbsolute), version: z.literal(revision) }).safeParse(yield* effect)
-      if (!installed.success) return
-      const bytes = yield* Effect.tryPromise(() => readDesktopPluginFile(path.join(installed.data.directory, "package.json"), 64 * 1024))
+      const resolved = yield* effect
+      if (!Predicate.isObject(resolved) || !Predicate.hasProperty(resolved, "directory")
+        || !Predicate.hasProperty(resolved, "version")) return
+      const { directory, version } = resolved
+      if (typeof directory !== "string" || !path.isAbsolute(directory) || version !== revision) return
+      const bytes = yield* Effect.tryPromise(() => readDesktopPluginFile(path.join(directory, "package.json"), 64 * 1024))
       if (!bytes) return
       const manifest = yield* Effect.try(() => JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)))
-      const parsed = pluginVersionsSchema.element.safeParse({ target, revision, version: manifest?.version })
+      const parsed = pluginVersionEntrySchema.safeParse({ target, revision, version: manifest?.version })
       return parsed.success ? parsed.data : undefined
     }).pipe(Effect.catchCause(cause => Cause.hasInterruptsOnly(cause) ? Effect.interrupt : Effect.succeed(undefined)))
     if (value) result.push(value)

@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto"
 import type { DatabaseSync } from "node:sqlite"
 import { setImmediate as yieldTurn } from "node:timers/promises"
-import { z } from "zod"
+import { Schema } from "effect"
+import { contractSchema, nonNegativeInt } from "../../schema-contract"
 import { historyScopeSQL, historyContent, historyTexts, MAX_MESSAGE_BYTES, HISTORY_SLICE_MS, sliceUtf16Safe, textProjection } from "./history-content"
 import { previewContent } from "./planner"
 import { projectStoredMedia } from "./media-blob"
@@ -10,9 +11,11 @@ import { BEFORE_SESSION_REVERT, hasRevertSeq } from "./navigation-scope"
 import type { HistoryQuery, HistoryNativePage, HistoryHit } from "./history-contract"
 
 export interface HistoryScope { directory: string; workspaceID?: string; sessionID?: string; projectID?: string }
-const cursorSchema = z.object({
-  after: z.number().int().nonnegative(), through: z.number().int().nonnegative(), binding: z.string(),
-}).strict()
+const cursorSchema = contractSchema(Schema.Struct({
+  after: nonNegativeInt,
+  through: nonNegativeInt,
+  binding: Schema.String,
+}))
 
 function mapLowerOffset(text: string, lowerIndex: number): number {
   let lowerOffset = 0

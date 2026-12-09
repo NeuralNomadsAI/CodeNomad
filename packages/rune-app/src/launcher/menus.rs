@@ -137,7 +137,7 @@ pub(super) fn poll_session_menu(s: &mut State, tx: &mut Tx) -> bool {
 
 pub(crate) fn recent_menu_state(
     s: &mut State,
-) -> Option<&mut rune_theme_codenomad::launcher::menu::State<State>> {
+) -> Option<&mut rune_theme_codenomad::action_menu::State<State>> {
     s.screen.launcher_mut().map(|l| &mut l.recent_menu)
 }
 
@@ -150,7 +150,7 @@ pub(crate) fn recent_menu_open(s: &State) -> bool {
 pub(crate) fn dismiss_recent_menu(s: &mut State, tx: &mut Tx) {
     let open = s.screen.launcher().and_then(|l| l.open_recent_menu.clone());
     if let Some(key) = open {
-        rune_theme_codenomad::launcher::menu::clear(s, recent_menu_state, &key, tx);
+        rune_theme_codenomad::action_menu::clear(s, recent_menu_state, &key, tx);
         if let Some(l) = s.screen.launcher_mut() {
             l.open_recent_menu = None;
         }

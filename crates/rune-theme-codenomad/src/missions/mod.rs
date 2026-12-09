@@ -16,14 +16,14 @@ mod tests;
 
 pub use crate::file_row_actions::icons::TRASH;
 pub use crate::git_panel::PLUS;
-pub use crate::shell::icons::{CONVERSATION, MORE_HORIZONTAL, PENCIL, SETTINGS};
+pub use crate::shell::icons::{CONVERSATION, PENCIL, SETTINGS};
 pub use crate::workspace_tree::icons::{CHEVRON_DOWN, CHEVRON_RIGHT, EYE, REFRESH_CW};
 pub use badges::{
     ActionTone, CalloutTone, StatusTone, callout, chip, status_badge, status_icon, unseen_task_mark,
 };
 pub use chrome::{
-    action_bar, action_button, header_band, idle_action_bar, overflow_menu, overflow_menu_item,
-    selection_toolbar, toolbar_icon_button, toolbar_menu_button,
+    action_bar, action_button, header_band, idle_action_bar, selection_toolbar,
+    toolbar_icon_button, toolbar_menu_trigger,
 };
 pub use editor::{
     compare_verdict_card, editor_body, editor_card, editor_field_label, followed_source_list,

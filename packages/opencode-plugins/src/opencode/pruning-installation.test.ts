@@ -4,7 +4,7 @@ import { mkdtemp, mkdir, readFile, readdir, rm, utimes, writeFile } from "node:f
 import os from "node:os"
 import path from "node:path"
 import { installPruningPresence } from "./pruning-installation"
-import { followPresence, hasPresence, PRESENCE_EXPIRY_MS, PRESENCE_INTERVAL_MS } from "./session-pruning/presence"
+import { followPresence, hasPresence, PRESENCE_EXPIRY_MS, PRESENCE_INTERVAL_MS } from "./desktop-plugin-presence"
 import { setTimeout as delay } from "node:timers/promises"
 
 test("bundled installation supports two backends, clean close, crash expiry and reopening", async () => {
