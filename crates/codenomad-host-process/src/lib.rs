@@ -28,7 +28,6 @@ mod second_launch;
 mod unix;
 #[cfg(any(unix, test))]
 mod unix_signal;
-mod wake_lock;
 #[cfg(windows)]
 mod windows;
 #[cfg(windows)]
@@ -37,7 +36,6 @@ pub use date::{local_date_medium, local_date_time, local_date_time_medium, local
 pub use second_launch::{AttachProbe, AttachState, AttachTarget, LaunchCoordinator, SecondLaunch};
 #[cfg(unix)]
 use unix::Family;
-pub use wake_lock::WakeLock;
 #[cfg(windows)]
 use windows::Family;
 

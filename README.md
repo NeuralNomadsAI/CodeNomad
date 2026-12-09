@@ -191,7 +191,7 @@ CodeNomad is built primarily in Rust with supporting Node.js tooling for web bun
 | **[crates/codenomad-desktop-webview](crates/codenomad-desktop-webview)** | Native child webviews (Windows WebView2, macOS WKWebView, Linux WebKitGTK 4.1, Android WebView) |
 | **[crates/codenomad-panel-script](crates/codenomad-panel-script)** | Sandboxed JavaScript/TypeScript right-panel extension runtime (`rune-psychoscript`, native builds) |
 | **[crates/codenomad-desktop-updater](crates/codenomad-desktop-updater)** | Signed desktop and Android updater (`latest-rune.json` + minisign verification) |
-| **[crates/codenomad-host-process](crates/codenomad-host-process)** | Confined child-process supervision, wake locks, and second-launch coordination |
+| **[crates/codenomad-host-process](crates/codenomad-host-process)** | Confined child-process supervision and second-launch coordination |
 | **[crates/codenomad-rune-setup](crates/codenomad-rune-setup)** | Windows per-user installer and `codenomad-windows-{install,notifications,webview}` helpers |
 | **[crates/rune-style-policy](crates/rune-style-policy)** | AST checker for style literals in `packages/rune-app/src/` |
 | **[packages/opencode-plugins](packages/opencode-plugins)** | Bundled OpenCode plugin sources and Rune's page automation scripts |
