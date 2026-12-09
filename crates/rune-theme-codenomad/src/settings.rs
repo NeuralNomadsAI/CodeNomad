@@ -20,11 +20,9 @@ mod tables;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use actions::pinned_info;
 pub use actions::{
-    ActionIcon, icon_label_action, info_link, info_tip, primary_action, primary_action_icon,
-    primary_action_tx, secondary_action, secondary_action_icon, secondary_action_tx,
-    setting_switch, text_link_button,
+    ActionIcon, icon_label_action, primary_action, primary_action_icon, primary_action_tx,
+    secondary_action, secondary_action_icon, secondary_action_tx, setting_switch, text_link_button,
 };
 use choices::{LANGUAGE_PICKER_WIDTH, table_width};
 pub use choices::{
@@ -36,7 +34,6 @@ pub use choices::{
 pub use disclosure::{
     disclosure, disclosure_with_badges, disclosure_with_meta, profile_entry_row, profile_tag,
 };
-pub(crate) use icons::INFO as INFO_ICON;
 pub use language_picker::{build_language_picker, build_language_picker_in};
 #[cfg(target_os = "windows")]
 use navigation::header_icon_button;

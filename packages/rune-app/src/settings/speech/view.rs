@@ -15,7 +15,7 @@ use codenomad_client::settings::speech::{
 };
 use rune::{El, TextEdit, col, text};
 use rune_theme_codenomad::{
-    Space, TextRole, catalogue, field_kit,
+    Space, TextRole, catalogue, field_kit, info_trigger,
     layout::{self, Layout},
     settings as chrome,
 };
@@ -180,7 +180,7 @@ impl Speech {
         let status = self.dictation_status(checked);
         let title = t(toggle.title_key());
         let info_text = t("settings.behavior.promptVoiceInput.subtitle");
-        let info = chrome::info_tip(
+        let info = info_trigger::tip(
             title,
             info_text,
             self.info_open == Some(InfoTip::PromptVoiceInput),
@@ -568,7 +568,7 @@ impl Speech {
             }),
             layers,
         );
-        let mode_info = chrome::info_tip(
+        let mode_info = info_trigger::tip(
             t("settings.speech.playbackMode.title"),
             t("settings.speech.playbackMode.subtitle"),
             self.info_open == Some(InfoTip::PlaybackMode),
@@ -653,7 +653,7 @@ impl Speech {
         } else {
             "settings.speech.save.action"
         });
-        let test_playback_info = chrome::info_tip(
+        let test_playback_info = info_trigger::tip(
             t("settings.speech.testPlayback.action"),
             t("settings.speech.testPlayback.note"),
             self.info_open == Some(InfoTip::TestPlayback),
@@ -942,7 +942,7 @@ impl Speech {
         let show_saved = spec.has_api_key && !spec.clear_key;
         let key_info = show_saved.then(|| {
             let tip = spec.key_tip;
-            chrome::info_tip(
+            info_trigger::tip(
                 spec.api_key_label,
                 spec.stored_note,
                 self.info_open == Some(tip),
@@ -980,7 +980,7 @@ impl Speech {
         }
 
         let url_tip = spec.url_tip;
-        let url_info = chrome::info_tip(
+        let url_info = info_trigger::tip(
             spec.base_url_label,
             spec.base_url_info,
             self.info_open == Some(url_tip),

@@ -1,7 +1,7 @@
 use super::{Preferences, preferences::behavior::GeneralToggle};
 use crate::strings::{locale, t};
 use rune::{El, col};
-use rune_theme_codenomad::{Space, layout::Layout, settings as chrome};
+use rune_theme_codenomad::{Space, info_trigger, layout::Layout, settings as chrome};
 use std::{cell::RefCell, rc::Rc};
 
 const BEFORE_PERMISSIONS: [GeneralToggle; 4] = [
@@ -37,7 +37,7 @@ impl General {
             let pending = prefs.general_toggle_pending(toggle);
             let info = toggle.help().map(|(info_key, page)| {
                 let url = format!("https://codenomad.neuralnomadsai.org/{}/{page}", locale());
-                chrome::info_link(t(info_key), move |s: &mut S, tx| {
+                info_trigger::link(t(info_key), move |s: &mut S, tx| {
                     access(s)
                         .help_open
                         .open(&url, tx, move |s| Some(&mut access(s).help_open));
@@ -65,7 +65,7 @@ impl General {
             "https://codenomad.neuralnomadsai.org/{}/permissions.html#conversation-mode",
             locale()
         );
-        let info = chrome::info_link(hint, move |s: &mut S, tx| {
+        let info = info_trigger::link(hint, move |s: &mut S, tx| {
             access(s)
                 .help_open
                 .open(&help, tx, move |s| Some(&mut access(s).help_open));

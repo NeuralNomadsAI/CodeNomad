@@ -25,6 +25,7 @@ pub mod git_diff;
 pub mod git_panel;
 pub mod icon_button;
 pub mod icons;
+pub mod info_trigger;
 pub mod interruption;
 mod kit;
 pub mod launcher;

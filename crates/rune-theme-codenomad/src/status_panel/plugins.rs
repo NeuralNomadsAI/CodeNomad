@@ -481,7 +481,7 @@ pub fn plugin_actions<S: 'static>(
             .border_sides([0.0, 0.0, 1.0, 0.0], t.color("border-base"))
             .border_layout()
             .child(
-                icon(&crate::settings::INFO_ICON, 14.0)
+                icon(&crate::icons::INFO, 14.0)
                     .color(t.color("text-muted"))
                     .a11y_hidden(),
             )

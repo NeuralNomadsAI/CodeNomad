@@ -4,7 +4,7 @@ use crate::{
     workspace::{self, RightPanelTab},
 };
 use rune::{El, Tx, col};
-use rune_theme_codenomad::{layout::Layout, settings, shell, status_panel};
+use rune_theme_codenomad::{info_trigger, layout::Layout, shell, status_panel};
 
 use super::right_panel_customize::{
     self, CORE_STATUS_SECTION_IDS, SECTION_AUTOMATIONS, SECTION_BACKGROUND_PROCESSES, SECTION_GOAL,
@@ -20,7 +20,7 @@ pub(super) fn section_info_tip(
     label: &str,
     help: &str,
 ) -> El {
-    settings::info_tip(
+    info_trigger::tip(
         label,
         help,
         s.status_services.open_info == Some(info_id),

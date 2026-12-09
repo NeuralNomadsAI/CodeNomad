@@ -11,7 +11,7 @@ use codenomad_client::{
 };
 use rune::{El, TextEdit, col, text};
 use rune_theme_codenomad::{
-    Space, TextRole,
+    Space, TextRole, info_trigger,
     layout::{self, Layout},
     settings as chrome,
 };
@@ -1014,7 +1014,7 @@ impl Servers {
                         .separate(Space::Xxs)
                         .child(chrome::label_with_info(
                             text(t("settings.servers.dialog.url")).text_role(TextRole::Label),
-                            chrome::info_tip(
+                            info_trigger::tip(
                                 t("settings.servers.dialog.url"),
                                 t("folderSelection.servers.dialog.urlHint"),
                                 editor.url_help_open,
@@ -1061,7 +1061,7 @@ impl Servers {
                         .child(chrome::label_with_info(
                             text(t("folderSelection.servers.dialog.sshHost"))
                                 .text_role(TextRole::Label),
-                            chrome::info_tip(
+                            info_trigger::tip(
                                 t("folderSelection.servers.dialog.sshHost"),
                                 t("folderSelection.servers.dialog.sshHint"),
                                 editor.ssh_help_open,
@@ -1107,7 +1107,7 @@ impl Servers {
                             e.error = None;
                         },
                     ),
-                    chrome::info_tip(
+                    info_trigger::tip(
                         t("folderSelection.browseMenu.skipTls"),
                         t("settings.servers.dialog.skipTls"),
                         editor.tls_help_open,

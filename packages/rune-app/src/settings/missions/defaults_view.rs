@@ -10,7 +10,7 @@ use codenomad_client::settings::missions::{
 };
 use rune::{El, col, text};
 use rune_theme_codenomad::{
-    Space, TextRole, catalogue,
+    Space, TextRole, catalogue, info_trigger,
     layout::{self, Layout},
     settings as chrome,
 };
@@ -57,7 +57,7 @@ impl Missions {
                     .role("heading"),
             )
             .child(
-                chrome::info_tip(
+                info_trigger::tip(
                     t("missions.defaults.title"),
                     t("missions.defaults.hint"),
                     self.info_open == Some(InfoTip::Defaults),
@@ -234,7 +234,7 @@ impl Missions {
                 }
             }
         });
-        let task_mode_info = chrome::info_tip(
+        let task_mode_info = info_trigger::tip(
             t("missions.taskMode.label"),
             t("missions.taskMode.hint"),
             self.info_open == Some(InfoTip::TaskMode),

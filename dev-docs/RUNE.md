@@ -24,6 +24,8 @@ Shared menu and window primitives live under `crates/rune-theme-codenomad/src/` 
 
 Use `window_control::close_button` for an X. Choose the surface, toolbar, project-tab, field-clear or item-dismiss variant and pass its localized action label for both the accessible name and tooltip. Put utility and preview closes at the trailing edge of the top toolbar. Close and Danger icons use neutral ink at rest, light ink on dark-red hover and brighter red on press. Enter (including Shift+Enter) and Space activate the X; Escape belongs to the surface.
 
+Use `info_trigger` (`tip`, `structured_tip`, `link`) for Info (`i`) triggers everywhere (Settings, Status, Missions and Launcher). All variants share the 12 px `INFO` vector glyph, 20 px desktop / `TouchTarget` touch sizing, neutral ghost hover treatment without rollover tooltips, and Enter/Space activation; pinned tips expose disclosure state (`expanded`) with neutral fills and dismiss on Escape or focus loss, while help links use plain `Action`. Inside Status panel overlay scopes, pinned tips anchor a scrollable overlay outside the scroll clip; rich timeline preview tooltips stay separate (`timeline/preview.rs`).
+
 The main window registers a fallback for popup menus the native platform delegates (`packages/rune-app/src/platform/titlebar.rs`). `shell/render.rs` appends it to the shell overlays on Linux. On Android and iOS, `settings/appearance.rs` places it above Settings and sign-in, outside the safe-area wrapper so it uses window coordinates.
 
 ## Tests

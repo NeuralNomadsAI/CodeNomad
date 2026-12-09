@@ -1,4 +1,4 @@
-use super::{card_title, icons, info_tip, setting_row_with_info, settings_kit};
+use super::{card_title, icons, setting_row_with_info, settings_kit};
 use crate::{
     Length, Space, TextRole,
     layout::{self, Layout},
@@ -329,6 +329,6 @@ pub fn contrast_controls<S: 'static>(
                 .text_role(TextRole::Label)
                 .color(t.color("text-muted")),
         )
-        .child(info_tip(label, help, help_open, toggle).key("contrast-info"))
+        .child(crate::info_trigger::tip(label, help, help_open, toggle).key("contrast-info"))
         .child(controls)
 }

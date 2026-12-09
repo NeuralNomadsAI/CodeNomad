@@ -16,6 +16,7 @@ use rune_theme_codenomad::{
         self as theme,
         ButtonLook::{Flat, Submit, WithIcon},
     },
+    info_trigger,
     layout::{self, Layout},
     settings as chrome,
 };
@@ -100,7 +101,7 @@ pub(super) fn editor_view<S: 'static>(editor: &CalendarEditor, busy: bool, owner
     .key("mission-calendar-edit-goal");
 
     let goal_hint_owner = owner.clone();
-    let goal_info = chrome::info_tip(
+    let goal_info = info_trigger::tip(
         goal_label,
         t("missions.scheduling.coordinatorGoalHint"),
         editor.coordinator_goal_hint_open,
