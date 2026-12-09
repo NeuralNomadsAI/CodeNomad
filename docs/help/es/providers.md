@@ -30,12 +30,13 @@ Con varias credenciales guardadas en una integración compatible, **Seleccionar 
 | OpenAI / Codex | Cuentas de suscripción OAuth de Codex por navegador/dispositivo, no claves de pago por uso de OpenAI ni el método de inicio de sesión de ChatGPT cuyo uso OpenAI no proporciona. |
 | OpenCode Go | Clave Go o inicio de sesión/clave de OpenCode Console usados **solo para el proveedor Go**; los modelos de pago de Console siguen siendo manuales. |
 | Anthropic | Inicio de sesión OAuth de Claude Pro/Max de OpenCode, **no** el inicio de sesión de Claude Code. |
+| Google | Inicio de sesión OAuth `gemini-cli` o `antigravity` de OpenCode (Antigravity requiere un proyecto registrado); la cuota se evalúa por modelo o familia de modelos. |
 | GitHub Copilot | OAuth con cuota legible de solicitudes premium; las credenciales de endpoint empresarial no son candidatas legibles. |
 | Planes de programación | Basados en claves: `zai-coding-plan`, `zhipuai-coding-plan`, `kimi-for-coding`, `minimax-coding-plan`, `minimax-cn-coding-plan`. |
 
-Solo una cuenta actual con la cuota agotada provoca el cambio; tener una alternativa con más capacidad no basta. Codex, Copilot y los planes de programación requieren una candidata con disponibilidad demostrable. Go, Console y Claude pueden usar una candidata con cuota desconocida salvo que un fallo nativo reciente de cuota la marque como agotada.
+Solo una cuenta actual con la cuota agotada provoca el cambio; tener una alternativa con más capacidad no basta. Codex, Copilot y los planes de programación requieren una candidata con disponibilidad demostrable. Go, Console, Claude y Google pueden usar una candidata con cuota desconocida salvo que un fallo nativo reciente de cuota la marque como agotada.
 
-La selección automática actúa antes del envío y solo con las credenciales guardadas aptas indicadas arriba. Tras un fallo, comprueba el estado de la sesión antes de reenviar un mensaje o comando, o repetir otra acción.
+La selección automática actúa antes del envío y durante los reintentos por agotamiento de cuota con las credenciales guardadas aptas indicadas arriba. Cuando ninguna cuenta apta tiene cuota disponible, CodeNomad detiene los reintentos repetidos; si el siguiente restablecimiento conocido ocurre en menos de 26 horas, programa una automatización única **Quota resume** en la conversación (visible en las automatizaciones de Estado y cancelada automáticamente si envías otro mensaje o reanudas antes). Tras un fallo, comprueba el estado de la sesión antes de reenviar un mensaje o comando, o repetir otra acción.
 
 ## Visibilidad de modelos, favoritos y Razonamiento {#models}
 

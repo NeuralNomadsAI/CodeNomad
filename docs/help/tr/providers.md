@@ -30,12 +30,13 @@ Desteklenen entegrasyonda birden fazla kayıtlı kimlik bilgisi varsa **Hesabı 
 | OpenAI / Codex | Codex tarayıcı/cihaz OAuth abonelik hesapları; OpenAI kullandıkça öde anahtarları veya kullanım verisini OpenAI'ın sağlamadığı ChatGPT oturum açma yöntemi değil. |
 | OpenCode Go | Go anahtarı veya **yalnızca Go sağlayıcısı** için kullanılan OpenCode Console girişi/anahtarı; ücretli Console modelleri elle seçilir. |
 | Anthropic | OpenCode'un Claude Pro/Max OAuth girişi; Claude Code girişi **değil**. |
+| Google | OpenCode'un `gemini-cli` veya `antigravity` OAuth girişi (Antigravity kayıtlı bir proje gerektirir); kota model veya model ailesine göre kontrol edilir. |
 | GitHub Copilot | Okunabilir premium istek kotasına sahip OAuth; kurumsal uç nokta kimlik bilgileri okunabilir aday değildir. |
 | Kodlama planları | Anahtar tabanlı `zai-coding-plan`, `zhipuai-coding-plan`, `kimi-for-coding`, `minimax-coding-plan`, `minimax-cn-coding-plan`. |
 
-Geçişi yalnızca mevcut hesabın kotasının tamamen dolması tetikler; alternatif hesabın daha fazla kapasitesi olması yetmez. Codex, Copilot ve kodlama planlarında kullanılabilir olduğu gösterilebilen aday gerekir. Go, Console ve Claude, yakın tarihli yerel kota hatasıyla tükenmiş işaretlenmeyen, kotası bilinmeyen adayı kullanabilir.
+Geçişi yalnızca mevcut hesabın kotasının tamamen dolması tetikler; alternatif hesabın daha fazla kapasitesi olması yetmez. Codex, Copilot ve kodlama planlarında kullanılabilir olduğu gösterilebilen aday gerekir. Go, Console, Claude ve Google, yakın tarihli yerel kota hatasıyla tükenmiş işaretlenmeyen, kotası bilinmeyen adayı kullanabilir.
 
-Otomatik seçim gönderimden önce yapılır ve yalnızca yukarıdaki uygun kayıtlı kimlik bilgileri için geçerlidir. Bir hatadan sonra istemi, komutu veya başka bir işlemi yeniden göndermeden önce oturumun durumunu kontrol edin.
+Otomatik seçim gönderimden önce ve kota tükenmesi yeniden denemeleri sırasında yukarıdaki uygun kayıtlı kimlik bilgileri için geçerlidir. Hiçbir uygun hesapta kota kalmadığında CodeNomad döngüsel yeniden denemeleri durdurur; bilinen en yakın sıfırlama 26 saat içindeyse konuşma için tek seferlik bir **Quota resume** otomasyonu zamanlar (Durum altındaki otomasyonlarda görünür ve önce yeni bir mesaj gönderir veya devam ederseniz otomatik olarak iptal edilir). Bir hatadan sonra istemi, komutu veya başka bir işlemi yeniden göndermeden önce oturumun durumunu kontrol edin.
 
 ## Model görünürlüğü, favoriler ve Düşünme {#models}
 

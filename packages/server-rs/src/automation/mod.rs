@@ -139,7 +139,7 @@ async fn missions(app: Shared, parts: Parts, bytes: Bytes) -> Response {
 
 /// Modes of one OpenCode session owned by an open workspace.
 async fn session(app: Shared, parts: Parts, bytes: Bytes, body: Value) -> Response {
-    const MODES: [&str; 8] = [
+    const MODES: [&str; 10] = [
         "developer-probe",
         "developer-execute",
         "developer-restart",
@@ -148,6 +148,8 @@ async fn session(app: Shared, parts: Parts, bytes: Bytes, body: Value) -> Respon
         "browser-probe",
         "browser-execute",
         "mission-input",
+        "quota-probe",
+        "quota-retry",
     ];
     let mode = body["mode"].as_str().unwrap_or_default();
     let Some(id) = body["sessionID"].as_str().filter(|s| s.encode_utf16().count() <= 256 && MODES.contains(&mode))
@@ -230,6 +232,12 @@ async fn session(app: Shared, parts: Parts, bytes: Bytes, body: Value) -> Respon
         Some(true) => {}
         Some(false) => return not_owner("Session is not owned by this CodeNomad instance"),
         None => return preferences_unavailable(),
+    }
+    if mode == "quota-probe" {
+        return result(json!({ "available": true }));
+    }
+    if mode == "quota-retry" {
+        return crate::provider_usage::quota_recovery::handle_retry(&app, id, &record, &body).await;
     }
     if mode == "mission-input" || mission_claim {
         return missions(app, parts, bytes).await;

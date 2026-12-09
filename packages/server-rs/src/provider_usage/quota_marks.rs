@@ -8,12 +8,16 @@ use crate::shared::now_ms;
 const MAX_MARKS: usize = 256;
 const MAX_STEPS: usize = 512;
 const MAX_SEEN: usize = 1024;
+const MAX_RESUMES: usize = 256;
 pub(super) const MAX_PENDING: usize = 8;
 const FAILURE_DEDUPE_MS: f64 = 10_000.0;
 const HOUR_MS: u64 = 3_600_000;
+const MAX_MARK_TTL_MS: u64 = 24 * HOUR_MS;
+const AUTO_SWITCH_PING_PONG_MS: f64 = 15_000.0;
 /// Attribution window when the failing step's start was not observed (e.g. after reconnect).
 const UNOBSERVED_STEP_MS: f64 = 60_000.0;
 const MAX_BODY_UTF16: usize = 65_536;
+const MAX_MESSAGE_UTF16: usize = 4_096;
 
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct QuotaFailure {
@@ -22,6 +26,8 @@ pub(super) struct QuotaFailure {
     pub failed_at: f64,
     /// Go's `metadata.limitName`: "5 hour", "weekly" or "monthly".
     pub limit_name: Option<String>,
+    /// Optional provider-reported reset timestamp (epoch milliseconds).
+    pub reset_at: Option<u64>,
     /// Switch watermark captured when the failure was received from the relay.
     pub watermark: Option<u64>,
 }
@@ -34,9 +40,24 @@ struct SwitchRecord {
 }
 
 #[derive(Clone, Debug)]
+struct AutoSwitchRecord {
+    at: f64,
+    from_cred: String,
+    scope: String,
+}
+
+#[derive(Clone, Debug)]
 struct StepRecord {
     at: f64,
     provider_id: Option<String>,
+    model_id: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct PendingResume {
+    pub automation_id: String,
+    pub directory: String,
+    pub created_at: f64,
 }
 
 /// OpenCode keeps no reset time for `provider.quota` failures. A rolling 5-hour
@@ -71,18 +92,147 @@ pub(super) fn parse_quota_failure(event: &Value) -> Option<QuotaFailure> {
         return None;
     }
     let failed_at = event["created"].as_f64().filter(|v| v.is_finite() && *v >= 0.0).unwrap_or_else(|| now_ms() as f64);
-    let limit_name = parse_limit_name(error.get("response").and_then(|r| r.get("body")));
-    Some(QuotaFailure { session_id: session_id.to_owned(), failed_at, limit_name, watermark: None })
+    let body = error.get("response").and_then(|r| r.get("body")).and_then(Value::as_str);
+    let message = error.get("message").and_then(Value::as_str);
+    let limit_name = parse_limit_name(body);
+    let reset_at = parse_error_reset(body, message, now_ms());
+    Some(QuotaFailure { session_id: session_id.to_owned(), failed_at, limit_name, reset_at, watermark: None })
 }
 
-fn parse_limit_name(body: Option<&Value>) -> Option<String> {
-    let raw = body?.as_str()?;
+pub(super) fn parse_limit_name(raw: Option<&str>) -> Option<String> {
+    let raw = raw?;
     if raw.encode_utf16().count() > MAX_BODY_UTF16 {
         return None;
     }
     let parsed: Value = serde_json::from_str(raw).ok()?;
     let name = parsed["metadata"]["limitName"].as_str()?;
     (name.encode_utf16().count() <= 64).then(|| name.to_owned())
+}
+
+const MAX_RESET_HORIZON_MS: u64 = 31 * 24 * HOUR_MS;
+
+fn future_epoch_ms(candidate: f64, now: u64) -> Option<u64> {
+    if !candidate.is_finite() || candidate <= 0.0 {
+        return None;
+    }
+    let ms = if candidate < 10_000_000_000.0 { candidate * 1000.0 } else { candidate };
+    if !ms.is_finite() || ms <= now as f64 {
+        return None;
+    }
+    let ms = ms.round() as u64;
+    (ms > now && ms.saturating_sub(now) <= MAX_RESET_HORIZON_MS).then_some(ms)
+}
+
+fn parse_timestamp_value(value: &Value, now: u64) -> Option<u64> {
+    if let Some(n) = value.as_f64() {
+        return future_epoch_ms(n, now);
+    }
+    let text = value.as_str()?.trim();
+    if text.is_empty() || text.len() > 128 {
+        return None;
+    }
+    if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(text) {
+        return future_epoch_ms(dt.timestamp_millis() as f64, now);
+    }
+    if let Ok(n) = text.parse::<f64>() {
+        return future_epoch_ms(n, now);
+    }
+    None
+}
+
+fn parse_duration_ms(value: &Value, key: &str) -> Option<u64> {
+    if let Some(n) = value.as_f64() {
+        if !n.is_finite() || n <= 0.0 {
+            return None;
+        }
+        let ms = if key.ends_with("_ms") || key.ends_with("Ms") { n } else { n * 1000.0 };
+        let ms = ms.round() as u64;
+        return (ms > 0 && ms <= MAX_RESET_HORIZON_MS).then_some(ms);
+    }
+    let raw = value.as_str()?.trim();
+    if raw.is_empty() || raw.len() > 64 {
+        return None;
+    }
+    let lowered = raw.to_ascii_lowercase();
+    let (num_str, mult) = if let Some(s) = lowered.strip_suffix("ms") {
+        (s.trim(), 1.0)
+    } else if let Some(s) = lowered.strip_suffix('s') {
+        (s.trim(), 1_000.0)
+    } else if let Some(s) = lowered.strip_suffix('m') {
+        (s.trim(), 60_000.0)
+    } else if let Some(s) = lowered.strip_suffix('h') {
+        (s.trim(), 3_600_000.0)
+    } else {
+        (lowered.as_str(), if key.ends_with("_ms") || key.ends_with("Ms") { 1.0 } else { 1_000.0 })
+    };
+    let n = num_str.parse::<f64>().ok()?;
+    if !n.is_finite() || n <= 0.0 {
+        return None;
+    }
+    let ms = (n * mult).round() as u64;
+    (ms > 0 && ms <= MAX_RESET_HORIZON_MS).then_some(ms)
+}
+
+fn extract_json_reset(value: &Value, now: u64, depth: u8) -> Option<u64> {
+    if depth > 4 {
+        return None;
+    }
+    match value {
+        Value::Object(map) => {
+            for key in ["resetAt", "reset_at", "resetTime", "resets_at", "resetsAt", "quotaResetTimeStamp"] {
+                if let Some(v) = map.get(key)
+                    && let Some(ts) = parse_timestamp_value(v, now)
+                {
+                    return Some(ts);
+                }
+            }
+            for key in ["retryAfter", "retry_after", "retryAfterMs", "retry_after_ms", "retryDelay", "retry_delay"] {
+                if let Some(v) = map.get(key)
+                    && let Some(ms) = parse_duration_ms(v, key)
+                {
+                    return Some(now.saturating_add(ms));
+                }
+            }
+            for nested in ["error", "metadata", "rate_limit", "rateLimit", "details"] {
+                if let Some(child) = map.get(nested)
+                    && let Some(ts) = extract_json_reset(child, now, depth + 1)
+                {
+                    return Some(ts);
+                }
+            }
+            None
+        }
+        Value::Array(items) => {
+            for item in items.iter().take(16) {
+                if let Some(ts) = extract_json_reset(item, now, depth + 1) {
+                    return Some(ts);
+                }
+            }
+            None
+        }
+        _ => None,
+    }
+}
+
+pub(super) fn parse_error_reset(body: Option<&str>, message: Option<&str>, now: u64) -> Option<u64> {
+    if let Some(raw) = body.filter(|s| s.encode_utf16().count() <= MAX_BODY_UTF16)
+        && let Ok(parsed) = serde_json::from_str::<Value>(raw)
+        && let Some(ts) = extract_json_reset(&parsed, now, 0)
+    {
+        return Some(ts);
+    }
+    let text = message.filter(|s| s.encode_utf16().count() <= MAX_MESSAGE_UTF16)?;
+    for token in text.split_whitespace().take(128) {
+        let trimmed = token.trim_matches(|c: char| matches!(c, '(' | ')' | '[' | ']' | ',' | '.' | ';' | '"' | '\''));
+        if trimmed.len() >= 20
+            && trimmed.contains('T')
+            && let Ok(dt) = chrono::DateTime::parse_from_rfc3339(trimmed)
+            && let Some(ts) = future_epoch_ms(dt.timestamp_millis() as f64, now)
+        {
+            return Some(ts);
+        }
+    }
+    None
 }
 
 struct BoundedMap<K, V> {
@@ -126,9 +276,11 @@ impl<K: Eq + std::hash::Hash + Clone, V> BoundedMap<K, V> {
 }
 
 pub(super) struct QuotaMarks {
-    marks: BoundedMap<(String, String), u64>,
+    marks: BoundedMap<(String, String, String), u64>,
     switches: BoundedMap<String, SwitchRecord>,
+    auto_switches: BoundedMap<String, AutoSwitchRecord>,
     steps: BoundedMap<String, StepRecord>,
+    resumes: BoundedMap<String, PendingResume>,
     manual_at: f64,
     manual_seq: u64,
     sequence: u64,
@@ -139,7 +291,9 @@ impl Default for QuotaMarks {
         Self {
             marks: BoundedMap::default(),
             switches: BoundedMap::default(),
+            auto_switches: BoundedMap::default(),
             steps: BoundedMap::default(),
+            resumes: BoundedMap::default(),
             manual_at: f64::NEG_INFINITY,
             manual_seq: 0,
             sequence: 0,
@@ -148,13 +302,25 @@ impl Default for QuotaMarks {
 }
 
 impl QuotaMarks {
-    pub(super) fn mark(&mut self, integration_id: &str, credential_id: &str, limit_name: Option<&str>, now: u64) {
-        let key = (integration_id.to_owned(), credential_id.to_owned());
-        self.marks.insert(key, now.saturating_add(quota_mark_ttl(limit_name)), MAX_MARKS);
+    pub(super) fn mark_until(
+        &mut self,
+        integration_id: &str,
+        credential_id: &str,
+        scope: &str,
+        reset_at: Option<u64>,
+        limit_name: Option<&str>,
+        now: u64,
+    ) {
+        let expires_at = reset_at
+            .filter(|&ts| ts > now)
+            .map(|ts| ts.min(now.saturating_add(MAX_MARK_TTL_MS)))
+            .unwrap_or_else(|| now.saturating_add(quota_mark_ttl(limit_name)));
+        let key = (integration_id.to_owned(), credential_id.to_owned(), scope.to_owned());
+        self.marks.insert(key, expires_at, MAX_MARKS);
     }
 
-    pub(super) fn has(&mut self, integration_id: &str, credential_id: &str, now: u64) -> bool {
-        let key = (integration_id.to_owned(), credential_id.to_owned());
+    fn has_exact(&mut self, integration_id: &str, credential_id: &str, scope: &str, now: u64) -> bool {
+        let key = (integration_id.to_owned(), credential_id.to_owned(), scope.to_owned());
         let Some(&expires_at) = self.marks.get(&key) else {
             return false;
         };
@@ -165,13 +331,62 @@ impl QuotaMarks {
         false
     }
 
-    pub(super) fn clear(&mut self, integration_id: &str, credential_id: &str) {
-        let key = (integration_id.to_owned(), credential_id.to_owned());
+    pub(super) fn has(&mut self, integration_id: &str, credential_id: &str, scope: &str, now: u64) -> bool {
+        if self.has_exact(integration_id, credential_id, scope, now) {
+            return true;
+        }
+        !scope.is_empty() && self.has_exact(integration_id, credential_id, "", now)
+    }
+
+    pub(super) fn clear(&mut self, integration_id: &str, credential_id: &str, scope: &str) {
+        if scope.is_empty() {
+            let to_remove: Vec<_> = self
+                .marks
+                .entries
+                .keys()
+                .filter(|(i, c, _)| i == integration_id && c == credential_id)
+                .cloned()
+                .collect();
+            for key in to_remove {
+                self.marks.remove(&key);
+            }
+            return;
+        }
+        let key = (integration_id.to_owned(), credential_id.to_owned(), scope.to_owned());
         self.marks.remove(&key);
+    }
+
+    pub(super) fn record_auto_switch(&mut self, integration_id: &str, from_cred: &str, scope: &str, at: f64) {
+        if !at.is_finite() {
+            return;
+        }
+        self.auto_switches.insert(
+            integration_id.to_owned(),
+            AutoSwitchRecord { at, from_cred: from_cred.to_owned(), scope: scope.to_owned() },
+            MAX_MARKS,
+        );
+    }
+
+    /// Prevent cross-model/family ping-pong (e.g., Antigravity Gemini vs Claude/GPT fighting over
+    /// the global active account) without blocking same-scope rotation when a newly picked account
+    /// fails immediately.
+    pub(super) fn is_ping_pong(&self, integration_id: &str, candidate_id: &str, scope: &str, now: f64) -> bool {
+        if scope.is_empty() {
+            return false;
+        }
+        let Some(record) = self.auto_switches.get(&integration_id.to_owned()) else {
+            return false;
+        };
+        !record.scope.is_empty()
+            && record.scope != scope
+            && now >= record.at
+            && (now - record.at) < AUTO_SWITCH_PING_PONG_MS
+            && record.from_cred == candidate_id
     }
 
     pub(super) fn manual_change(&mut self, now: u64) {
         self.marks.clear();
+        self.auto_switches.clear();
         self.manual_at = now as f64;
         self.sequence = self.sequence.saturating_add(1);
         self.manual_seq = self.sequence;
@@ -232,20 +447,48 @@ impl QuotaMarks {
         if latest.at <= at { latest.credential_id.as_ref().map(|inner| inner.as_deref()) } else { None }
     }
 
-    pub(super) fn step_started(&mut self, session_id: &str, at: f64, provider_id: Option<String>) {
+    pub(super) fn step_started(
+        &mut self,
+        session_id: &str,
+        at: f64,
+        provider_id: Option<String>,
+        model_id: Option<String>,
+    ) {
         if !at.is_finite() {
             return;
         }
-        self.steps.insert(session_id.to_owned(), StepRecord { at, provider_id }, MAX_STEPS);
+        self.steps.insert(session_id.to_owned(), StepRecord { at, provider_id, model_id }, MAX_STEPS);
     }
 
-    pub(super) fn step_for(&self, session_id: &str, failed_at: f64) -> (f64, Option<String>) {
+    pub(super) fn step_for(&self, session_id: &str, failed_at: f64) -> (f64, Option<String>, Option<String>) {
         if let Some(step) = self.steps.get(&session_id.to_owned())
             && step.at <= failed_at
         {
-            return (step.at, step.provider_id.clone());
+            return (step.at, step.provider_id.clone(), step.model_id.clone());
         }
-        (failed_at - UNOBSERVED_STEP_MS, None)
+        (failed_at - UNOBSERVED_STEP_MS, None, None)
+    }
+
+    pub(super) fn set_pending_resume(&mut self, session_id: &str, resume: PendingResume) {
+        self.resumes.insert(session_id.to_owned(), resume, MAX_RESUMES);
+    }
+
+    pub(super) fn take_pending_resume(&mut self, session_id: &str) -> Option<PendingResume> {
+        let key = session_id.to_owned();
+        let existing = self.resumes.get(&key).cloned()?;
+        self.resumes.remove(&key);
+        Some(existing)
+    }
+
+    pub(super) fn take_pending_resume_if_after(&mut self, session_id: &str, event_at: f64) -> Option<PendingResume> {
+        let key = session_id.to_owned();
+        let existing = self.resumes.get(&key)?;
+        if !event_at.is_finite() || event_at <= existing.created_at {
+            return None;
+        }
+        let cloned = existing.clone();
+        self.resumes.remove(&key);
+        Some(cloned)
     }
 }
 

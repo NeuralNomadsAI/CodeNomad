@@ -2,9 +2,31 @@ import type { Plugin } from "@opencode/plugin"
 import { z } from "zod"
 import { MemoryError } from "../../memory/model"
 import type { MemoryOperation } from "../../memory/api"
-import { requestMemoryContext, sendMemoryInput } from "../automation-plugin"
+import { requestMemoryContext, requestQuotaRetry, sendMemoryInput } from "../automation-plugin"
 import { followPresence, observeMemoryRequest, PRESENCE_INTERVAL_MS } from "../desktop-plugin-presence"
 import { withMemoryContextBudget } from "../../memory/context-budget"
+
+const QUOTA_RETRY_BUDGET_MS = 18_000
+const MAX_RETRY_MESSAGE_CHARS = 2_048
+const MAX_RETRY_BODY_CHARS = 16_384
+const QUOTA_KEYWORDS = [
+  "quota",
+  "insufficient_quota",
+  "usage limit",
+  "usage_limit",
+  "limit reached",
+  "limit_reached",
+  "exhausted",
+  "out of credits",
+  "credit balance",
+]
+
+function isQuotaRetryCandidate(error: { type: string; message: string; status?: number; response?: { body: string } }): boolean {
+  if (error.type === "provider.quota") return true
+  if (error.status !== 429) return false
+  const sample = `${error.message.slice(0, MAX_RETRY_MESSAGE_CHARS)}\n${error.response?.body.slice(0, MAX_RETRY_BODY_CHARS) ?? ""}`.toLowerCase()
+  return QUOTA_KEYWORDS.some(keyword => sample.includes(keyword))
+}
 
 const scope = z.enum(["global", "project"])
 const id = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/)
@@ -44,6 +66,7 @@ export function desktopPlugin(presenceDirectory: string | readonly string[]): Pl
   return {
     id: "codenomad.memory",
     setup: ctx => followPresence(presenceDirectory, async () => {
+      const lifetime = new AbortController()
       const hook = typeof ctx.session?.hook === "function" && typeof ctx.session.instructions?.entry?.put === "function"
         && typeof ctx.session.instructions?.entry?.remove === "function"
         ? await ctx.session.hook("prompt", async event => {
@@ -73,6 +96,40 @@ export function desktopPlugin(presenceDirectory: string | readonly string[]): Pl
             console.warn(publishing ? "codenomad.memory: instruction publication timed out" : "codenomad.memory: context retrieval timed out")
           }
         }) : undefined
+      const retryHook = typeof ctx.session?.hook === "function"
+        ? await (async () => {
+          try {
+            return await ctx.session.hook("retry", async event => {
+              if (lifetime.signal.aborted || !isQuotaRetryCandidate(event.error)) return
+              const signal = AbortSignal.any([lifetime.signal, AbortSignal.timeout(QUOTA_RETRY_BUDGET_MS)])
+              try {
+                const outcome = await requestQuotaRetry(event.sessionID, {
+                  model: {
+                    providerID: event.model.providerID,
+                    id: event.model.id,
+                    ...(event.model.variant ? { variant: event.model.variant } : {}),
+                  },
+                  error: {
+                    type: event.error.type,
+                    message: event.error.message.slice(0, MAX_RETRY_MESSAGE_CHARS),
+                    ...(typeof event.error.status === "number" ? { status: event.error.status } : {}),
+                    ...(typeof event.error.response?.body === "string"
+                      ? { body: event.error.response.body.slice(0, MAX_RETRY_BODY_CHARS) }
+                      : {}),
+                  },
+                  attempt: event.attempt,
+                  proposed: event.decision,
+                }, signal)
+                if (!outcome || lifetime.signal.aborted) return
+                if (outcome.decision === "retry") {
+                  event.decision = { retry: true, delay: outcome.delayMs }
+                } else if (outcome.decision === "stop") {
+                  event.decision = { retry: false }
+                }
+              } catch { /* Fail open: preserve OpenCode's own retry policy. */ }
+            })
+          } catch { return undefined }
+        })() : undefined
       // The tool follows the backend's `server.memoryEnabled` request in its lease.
       // The prompt hook stays registered with presence, so disabling memory still
       // removes stale instructions. A runtime without tool reloads cannot follow the
@@ -119,13 +176,15 @@ export function desktopPlugin(presenceDirectory: string | readonly string[]): Pl
           timer.unref?.()
         }
         return async () => {
+          lifetime.abort()
           clearInterval(timer)
           await pending
           request.release()
-          hook?.dispose()
+          await retryHook?.dispose()
+          await hook?.dispose()
           await tools.dispose()
         }
-      } catch (error) { clearInterval(timer); request.release(); hook?.dispose(); throw error }
+      } catch (error) { lifetime.abort(); clearInterval(timer); request.release(); await retryHook?.dispose(); await hook?.dispose(); throw error }
     }),
   }
 }

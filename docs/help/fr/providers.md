@@ -30,12 +30,13 @@ Avec plusieurs identifiants enregistrés sur une intégration prise en charge, *
 | OpenAI / Codex | Comptes d’abonnement Codex OAuth par navigateur/appareil, pas les clés OpenAI à l’usage ni la méthode de connexion ChatGPT dont OpenAI ne fournit pas l’utilisation. |
 | OpenCode Go | Clé Go, ou connexion/clé OpenCode Console utilisée pour le **fournisseur Go uniquement** ; les modèles payants Console restent manuels. |
 | Anthropic | Connexion OAuth Claude Pro/Max d’OpenCode, **pas** la connexion Claude Code. |
+| Google | Connexion OAuth `gemini-cli` ou `antigravity` d’OpenCode (Antigravity exige un projet enregistré) ; le quota est vérifié par modèle ou famille de modèles. |
 | GitHub Copilot | OAuth avec quota de requêtes premium lisible ; les identifiants de points d’accès d’entreprise ne sont pas des candidats lisibles. |
 | Offres de codage | À clé : `zai-coding-plan`, `zhipuai-coding-plan`, `kimi-for-coding`, `minimax-coding-plan`, `minimax-cn-coding-plan`. |
 
-Seul un compte courant au quota saturé déclenche un changement ; une alternative disposant de plus de quota ne suffit pas. Codex, Copilot et les offres de codage exigent un candidat manifestement disponible. Go, Console et Claude peuvent utiliser un candidat au quota inconnu sauf si un échec natif récent de quota le marque comme épuisé.
+Seul un compte courant au quota saturé déclenche un changement ; une alternative disposant de plus de quota ne suffit pas. Codex, Copilot et les offres de codage exigent un candidat manifestement disponible. Go, Console, Claude et Google peuvent utiliser un candidat au quota inconnu sauf si un échec natif récent de quota le marque comme épuisé.
 
-La sélection automatique s’effectue avant l’envoi et s’applique uniquement aux identifiants enregistrés admissibles ci-dessus. Après un échec, vérifiez l’état de la session avant de renvoyer une demande ou une commande, ou de répéter une autre action.
+La sélection automatique s’applique avant l’envoi et lors des nouvelles tentatives après épuisement de quota pour les identifiants enregistrés admissibles ci-dessus. Lorsqu’aucun compte admissible n’a de quota disponible, CodeNomad arrête les tentatives répétées ; si la prochaine réinitialisation connue a lieu dans moins de 26 heures, il programme une automatisation ponctuelle **Quota resume** sur la conversation (visible dans les automatisations de l’onglet État et annulée automatiquement si vous envoyez un nouveau message ou reprenez avant). Après un échec, vérifiez l’état de la session avant de renvoyer une demande ou une commande, ou de répéter une autre action.
 
 ## Visibilité des modèles, favoris et Réflexion {#models}
 

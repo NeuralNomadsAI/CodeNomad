@@ -730,6 +730,71 @@ export async function requestMemoryContext(sessionID: string, signal?: AbortSign
   return sendMemoryBridge(sessionID, "memory-context", undefined, signal) as Promise<import("../memory/contract").MemoryInstructionContext>
 }
 
+const QUOTA_RETRY_TIMEOUT_MS = 18_000
+
+export interface QuotaRetryRequest {
+  model: { providerID: string; id: string; variant?: string }
+  error: { type: string; message: string; status?: number; body?: string }
+  attempt: number
+  proposed: { retry: false } | { retry: true; delay: number }
+}
+
+export type QuotaRetryResponse =
+  | { decision: "keep" }
+  | { decision: "retry"; delayMs: number }
+  | { decision: "stop"; resumeAt?: number; automationId?: string }
+
+/** Ask the single owning CodeNomad backend to rotate accounts or pause until quota reset. */
+export async function requestQuotaRetry(
+  sessionID: string,
+  payload: QuotaRetryRequest,
+  signal?: AbortSignal,
+): Promise<QuotaRetryResponse | undefined> {
+  signal?.throwIfAborted()
+  const active = await registrations({}, signal)
+  signal?.throwIfAborted()
+  if (!active.length) return undefined
+  let target: DiscoveredBridgeRegistration | undefined
+  if (active.length === 1) {
+    target = active[0]
+  } else {
+    const targets: DiscoveredBridgeRegistration[] = []
+    for (let index = 0; index < active.length && targets.length < 2; index += PROBE_CONCURRENCY) {
+      signal?.throwIfAborted()
+      const batch = await Promise.all(active.slice(index, index + PROBE_CONCURRENCY).map(async registration => {
+        try {
+          const response = await callBridge(registration, { mode: "quota-probe", sessionID }, PROBE_TIMEOUT_MS, signal)
+          return response.status === 200 ? registration : undefined
+        } catch { return undefined }
+      }))
+      targets.push(...batch.filter((value): value is DiscoveredBridgeRegistration => Boolean(value)))
+    }
+    if (targets.length !== 1) return undefined
+    target = targets[0]
+  }
+  if (!target) return undefined
+  try {
+    const response = await callBridge(target, { mode: "quota-retry", sessionID, ...payload }, QUOTA_RETRY_TIMEOUT_MS, signal)
+    if (response.status !== 200) return undefined
+    const result = response.body.result as Record<string, unknown> | undefined
+    if (!result || typeof result !== "object") return undefined
+    if (result.decision === "retry" && typeof result.delayMs === "number" && Number.isFinite(result.delayMs) && result.delayMs >= 0) {
+      return { decision: "retry", delayMs: result.delayMs }
+    }
+    if (result.decision === "stop") {
+      return {
+        decision: "stop",
+        ...(typeof result.resumeAt === "number" && Number.isFinite(result.resumeAt) ? { resumeAt: result.resumeAt } : {}),
+        ...(typeof result.automationId === "string" ? { automationId: result.automationId } : {}),
+      }
+    }
+    if (result.decision === "keep") return { decision: "keep" }
+    return undefined
+  } catch {
+    return undefined
+  }
+}
+
 async function sendMemoryBridge(sessionID: string, mode: "memory-input" | "memory-context", command?: MemoryOperation, signal?: AbortSignal): Promise<unknown> {
   signal?.throwIfAborted()
   const active = await registrations({}, signal)

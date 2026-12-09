@@ -30,12 +30,13 @@
 | OpenAI / Codex | Codex 浏览器/设备 OAuth 订阅账户，不包括 OpenAI 按量付费密钥，也不包括 OpenAI 不提供用量的 ChatGPT 登录方式。 |
 | OpenCode Go | Go 密钥，或**仅用于 Go 提供商**的 OpenCode Console 登录/密钥；Console 付费模型仍需手动选择。 |
 | Anthropic | OpenCode 的 Claude Pro/Max OAuth 登录，**不是** Claude Code 登录。 |
+| Google | OpenCode 的 `gemini-cli` 或 `antigravity` OAuth 登录（Antigravity 需要已记录的项目）；配额按模型或模型系列检查。 |
 | GitHub Copilot | 可读取高级请求配额的 OAuth；企业端点凭据不是可读取候选。 |
 | 编码计划 | 基于密钥的 `zai-coding-plan`、`zhipuai-coding-plan`、`kimi-for-coding`、`minimax-coding-plan`、`minimax-cn-coding-plan`。 |
 
-仅当前账户配额耗尽才触发切换；仅有额度更充足的替代账户不会触发。Codex、Copilot 和编码计划要求候选明确可用。Go、Console 和 Claude 可以使用配额未知的候选，除非近期原生配额失败将其标记为耗尽。
+仅当前账户配额耗尽才触发切换；仅有额度更充足的替代账户不会触发。Codex、Copilot 和编码计划要求候选明确可用。Go、Console、Claude 和 Google 可以使用配额未知的候选，除非近期原生配额失败将其标记为耗尽。
 
-自动选择在发送前进行，仅适用于上文列出的合格已保存凭据。失败后，请检查会话状态，再决定是否重新发送提示词、命令或其他操作。
+自动选择在发送前及配额耗尽重试期间适用于上文列出的合格已保存凭据。当没有可用配额的合格账户时，CodeNomad 会停止循环重试；如果已知最早重置时间在 26 小时以内，会在当前会话上安排一次性 **Quota resume** 自动化（显示在状态的自动化列表中，若您先发送新消息或继续会话则自动取消）。失败后，请检查会话状态，再决定是否重新发送提示词、命令或其他操作。
 
 ## 模型可见性、收藏和思考 {#models}
 

@@ -4,6 +4,9 @@ mod google;
 mod plans;
 mod plugin;
 mod quota_marks;
+pub(crate) mod quota_recovery;
+#[cfg(test)]
+mod quota_recovery_tests;
 pub(crate) mod selection;
 #[cfg(test)]
 mod selection_tests;

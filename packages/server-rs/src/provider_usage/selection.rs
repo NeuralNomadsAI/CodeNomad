@@ -13,15 +13,16 @@ use serde_json::{Value, json};
 use tokio::sync::Mutex as AsyncMutex;
 
 use super::{
-    Context, Endpoint, plans,
+    Context, Endpoint, google, plans,
     quota_marks::{EventDedupe, MAX_PENDING, QuotaFailure, QuotaMarks, parse_quota_failure},
+    quota_recovery,
     shared::*,
     special, subscriptions,
 };
 use crate::{App, Error, Shared, auth::Principal, error, shared::now_ms};
 
 const MAX_SECRET_UTF16: usize = 16_384;
-const PREFLIGHT_TIMEOUT: Duration = Duration::from_secs(15);
+pub(super) const PREFLIGHT_TIMEOUT: Duration = Duration::from_secs(15);
 const MARK_TIMEOUT: Duration = Duration::from_secs(10);
 const DEFAULT_MARK_SETTLE: Duration = Duration::from_millis(500);
 
@@ -43,6 +44,7 @@ const ADAPTERS: &[AdapterSpec] = &[
         reactive: true,
     },
     AdapterSpec { integration_id: "anthropic", providers: None, methods: &["oauth"], reactive: true },
+    AdapterSpec { integration_id: "google", providers: None, methods: &["oauth"], reactive: true },
     AdapterSpec { integration_id: "github-copilot", providers: None, methods: &["oauth"], reactive: false },
     AdapterSpec { integration_id: "zai-coding-plan", providers: None, methods: &["key"], reactive: false },
     AdapterSpec { integration_id: "zhipuai-coding-plan", providers: None, methods: &["key"], reactive: false },
@@ -83,12 +85,18 @@ pub(super) enum ReadState {
     Rejected,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct ReadOutcome {
+    pub state: ReadState,
+    pub reset_at: Option<u64>,
+}
+
 pub(super) fn definite_rejection(status: u16) -> bool {
     (400..500).contains(&status) && status != 408 && status != 429
 }
 
 /// Past reset snapshots and empty/non-numeric usage are not availability evidence.
-pub(super) fn quota_state(windows: &Fields, now: u64) -> ReadState {
+pub(super) fn quota_outcome(windows: &Fields, now: u64) -> ReadOutcome {
     let relevant: Vec<&Value> = windows
         .iter()
         .filter(|(label, window)| {
@@ -105,13 +113,28 @@ pub(super) fn quota_state(windows: &Fields, now: u64) -> ReadState {
             used.is_none_or(|n| !n.is_finite()) || reset.is_some_and(|r| !r.is_finite() || r <= now as f64)
         })
     {
-        return ReadState::Unknown;
+        return ReadOutcome { state: ReadState::Unknown, reset_at: None };
     }
-    if relevant.iter().any(|window| window["usedPercent"].as_f64().is_some_and(|n| n >= 100.0)) {
-        ReadState::Exhausted
+    let mut exhausted = false;
+    let mut latest_reset: Option<u64> = None;
+    for window in relevant {
+        if window["usedPercent"].as_f64().is_some_and(|n| n >= 100.0) {
+            exhausted = true;
+            if let Some(reset) = window["resetAt"].as_f64().filter(|r| r.is_finite() && *r > now as f64) {
+                let ts = reset.round() as u64;
+                latest_reset = Some(latest_reset.map_or(ts, |prev| prev.max(ts)));
+            }
+        }
+    }
+    if exhausted {
+        ReadOutcome { state: ReadState::Exhausted, reset_at: latest_reset }
     } else {
-        ReadState::Available
+        ReadOutcome { state: ReadState::Available, reset_at: None }
     }
+}
+
+pub(super) fn quota_state(windows: &Fields, now: u64) -> ReadState {
+    quota_outcome(windows, now).state
 }
 
 /// Strict Codex selection parser (`codex-selection-quota.ts`): rejects malformed declared
@@ -167,9 +190,19 @@ pub(super) struct SelectionCredential {
     kind: CredentialKind,
 }
 
+impl SelectionCredential {
+    pub(super) fn quota_scope(&self, model_id: Option<&str>) -> String {
+        match &self.kind {
+            CredentialKind::Google { method_id, .. } => google::quota_scope(Some(method_id.as_str()), model_id),
+            _ => String::new(),
+        }
+    }
+}
+
 enum CredentialKind {
     Codex { access: String, account_id: String },
     Go { projected: Value },
+    Google { method_id: String, projected: Value },
     Usage { integration_id: &'static str, projected: Value, readable: bool },
 }
 
@@ -277,6 +310,43 @@ pub(super) fn build_credential(spec: &AdapterSpec, entry: &Value, now: u64) -> O
         });
     }
 
+    if spec.integration_id == "google" {
+        if kind != "oauth" {
+            return None;
+        }
+        let method_id = value["methodID"].as_str()?;
+        if !matches!(method_id, "gemini-cli" | "antigravity") {
+            return None;
+        }
+        let access = text(&value["access"]);
+        let packed = text(&value["refresh"]).unwrap_or_default();
+        if access.is_some_and(|s| s.encode_utf16().count() > MAX_SECRET_UTF16)
+            || packed.encode_utf16().count() > MAX_SECRET_UTF16
+        {
+            return None;
+        }
+        let mut parts = packed.split('|');
+        let refresh = parts.next().map(str::trim).filter(|s| !s.is_empty());
+        let project = parts.next().map(str::trim).filter(|s| !s.is_empty());
+        let managed = parts.next().map(str::trim).filter(|s| !s.is_empty());
+        if method_id == "antigravity" && managed.or(project).is_none() {
+            return None;
+        }
+        let has_live_access = access.is_some()
+            && value["expires"].as_f64().is_some_and(|expires| expires.is_finite() && expires > now as f64);
+        if !has_live_access && refresh.is_none() {
+            return None;
+        }
+        let projected = project_one(entry)?;
+        let identity = hash(&json!([spec.integration_id, id, projected]));
+        let email = text(&value["metadata"]["email"]).filter(|e| display_email(e)).map(str::to_owned);
+        return Some(SelectionCredential {
+            identity,
+            login: email,
+            kind: CredentialKind::Google { method_id: method_id.to_owned(), projected },
+        });
+    }
+
     if kind == "key" {
         let key_str = value["key"].as_str()?;
         if key_str.encode_utf16().count() > MAX_SECRET_UTF16 || text(&value["key"]).is_none() {
@@ -314,8 +384,13 @@ pub(super) fn build_credential(spec: &AdapterSpec, entry: &Value, now: u64) -> O
     Some(SelectionCredential { identity, login: email, kind: cred_kind })
 }
 
-async fn read_credential_quota(cred: &SelectionCredential, http: &Http) -> ReadState {
-    let result: Quota = match &cred.kind {
+pub(super) async fn read_credential_quota(
+    state: &super::State,
+    cred: &SelectionCredential,
+    http: &Http,
+    model_id: Option<&str>,
+) -> ReadOutcome {
+    let result: Result<Fields, Failed> = match &cred.kind {
         CredentialKind::Codex { access, account_id } => {
             let auth = format!("Bearer {access}");
             match http
@@ -330,29 +405,32 @@ async fn read_credential_quota(cred: &SelectionCredential, http: &Http) -> ReadS
                 )
                 .await
             {
-                Ok(payload) => parse_codex_selection_quota(&payload, now_ms()),
+                Ok(payload) => parse_codex_selection_quota(&payload, now_ms()).map(|u| u.windows),
                 Err(err) => Err(err),
             }
         }
-        CredentialKind::Go { projected } => special::go_selection(projected, http, now_ms()).await,
+        CredentialKind::Go { projected } => special::go_selection(projected, http, now_ms()).await.map(|u| u.windows),
+        CredentialKind::Google { method_id, projected } => {
+            let auth = json!({ "google": projected });
+            google::read_with_http(state, http, &auth)
+                .await
+                .map(|usage| google::select_windows(&usage, Some(method_id.as_str()), model_id))
+        }
         CredentialKind::Usage { integration_id, projected, readable } => {
             if !readable {
                 Err(FAILED)
             } else {
-                read_usage_selection(integration_id, projected, http).await
+                read_usage_selection(integration_id, projected, http).await.map(|u| u.windows)
             }
         }
     };
     let after = now_ms();
     match result {
-        Ok(usage) => quota_state(&usage.windows, after),
-        Err(failed) => {
-            if failed.status.is_some_and(definite_rejection) {
-                ReadState::Rejected
-            } else {
-                ReadState::Unknown
-            }
-        }
+        Ok(windows) => quota_outcome(&windows, after),
+        Err(failed) => ReadOutcome {
+            state: if failed.status.is_some_and(definite_rejection) { ReadState::Rejected } else { ReadState::Unknown },
+            reset_at: None,
+        },
     }
 }
 
@@ -402,18 +480,18 @@ fn select_windows(
 }
 
 #[derive(Default)]
-struct ConnectionInner {
-    epoch: u64,
-    manual: usize,
-    marks: QuotaMarks,
+pub(super) struct ConnectionInner {
+    pub(super) epoch: u64,
+    pub(super) manual: usize,
+    pub(super) marks: QuotaMarks,
 }
 
 pub(crate) struct ConnectionState {
-    gate: Arc<AsyncMutex<()>>,
-    activate_gate: Arc<AsyncMutex<()>>,
+    pub(super) gate: Arc<AsyncMutex<()>>,
+    pub(super) activate_gate: Arc<AsyncMutex<()>>,
     observer_gate: Arc<AsyncMutex<()>>,
     observer_pending: AtomicUsize,
-    inner: Mutex<ConnectionInner>,
+    pub(super) inner: Mutex<ConnectionInner>,
 }
 
 impl Default for ConnectionState {
@@ -450,7 +528,7 @@ pub(crate) struct AccountService {
     connections: Mutex<Vec<(Weak<Endpoint>, Arc<ConnectionState>)>>,
     dedupe: Mutex<EventDedupe>,
     mark_settle: Duration,
-    preflight_timeout: Duration,
+    pub(super) preflight_timeout: Duration,
 }
 
 impl Default for AccountService {
@@ -476,7 +554,7 @@ impl AccountService {
         inner.marks.active_at(integration_id, at).map(|opt| opt.map(str::to_owned))
     }
 
-    fn connection_state(&self, endpoint: &Arc<Endpoint>) -> Arc<ConnectionState> {
+    pub(super) fn connection_state(&self, endpoint: &Arc<Endpoint>) -> Arc<ConnectionState> {
         let mut list = self.connections.lock().unwrap();
         list.retain(|(weak, _)| weak.strong_count() > 0);
         if let Some((_, existing)) =
@@ -538,7 +616,12 @@ impl AccountService {
         let Some(kind) = event["type"].as_str() else { return };
         if !matches!(
             kind,
-            "credential.switched" | "session.step.started" | "session.step.failed" | "session.execution.failed"
+            "credential.switched"
+                | "session.step.started"
+                | "session.step.failed"
+                | "session.execution.failed"
+                | "session.execution.succeeded"
+                | "session.deleted"
         ) {
             return;
         }
@@ -561,10 +644,27 @@ impl AccountService {
             }
             return;
         }
+        if kind == "session.execution.succeeded" || kind == "session.deleted" {
+            if let Some(session_id) = event["data"]["sessionID"].as_str().or_else(|| event["data"]["id"].as_str()) {
+                let pending = state.inner.lock().unwrap().marks.take_pending_resume(session_id);
+                if let Some(resume) = pending {
+                    quota_recovery::spawn_cancel_resume(app.native.client.clone(), Arc::clone(endpoint), resume);
+                }
+            }
+            return;
+        }
         if kind == "session.step.started" {
             if let Some(session_id) = event["data"]["sessionID"].as_str() {
                 let provider_id = event["data"]["model"]["providerID"].as_str().map(str::to_owned);
-                state.inner.lock().unwrap().marks.step_started(session_id, created, provider_id);
+                let model_id = event["data"]["model"]["id"].as_str().map(str::to_owned);
+                let pending = {
+                    let mut inner = state.inner.lock().unwrap();
+                    inner.marks.step_started(session_id, created, provider_id, model_id);
+                    inner.marks.take_pending_resume_if_after(session_id, created)
+                };
+                if let Some(resume) = pending {
+                    quota_recovery::spawn_cancel_resume(app.native.client.clone(), Arc::clone(endpoint), resume);
+                }
             }
             return;
         }
@@ -599,11 +699,11 @@ impl AccountService {
 
     pub(super) async fn mark_quota_failure(&self, app: &App, endpoint: &Arc<Endpoint>, failure: &QuotaFailure) -> bool {
         let state = self.connection_state(endpoint);
-        let (watermark, step_started_at, step_provider, epoch) = {
+        let (watermark, step_started_at, step_provider, step_model, epoch) = {
             let inner = state.inner.lock().unwrap();
             let watermark = failure.watermark.unwrap_or_else(|| inner.marks.watermark());
-            let (started, provider) = inner.marks.step_for(&failure.session_id, failure.failed_at);
-            (watermark, started, provider, inner.epoch)
+            let (started, provider, model) = inner.marks.step_for(&failure.session_id, failure.failed_at);
+            (watermark, started, provider, model, inner.epoch)
         };
         if !app.native.current(endpoint) {
             return false;
@@ -611,6 +711,7 @@ impl AccountService {
         let Ok(session) = native_session(app, endpoint, &failure.session_id).await else { return false };
         let provider_id = step_provider.as_deref().or_else(|| session["model"]["providerID"].as_str());
         let Some(provider_id) = provider_id else { return false };
+        let model_id = step_model.as_deref().or_else(|| session["model"]["id"].as_str());
         if session["location"].get("workspaceID").is_some() {
             return false;
         }
@@ -635,7 +736,9 @@ impl AccountService {
                 return false;
             }
         }
-        let Some(identity) = active_identity(app, endpoint, spec, selected_id).await else { return false };
+        let Some(active_cred) = active_credential(app, endpoint, spec, selected_id).await else { return false };
+        let identity = active_cred.identity;
+        let scope = active_cred.quota_scope(model_id);
         let is_fenced = || {
             let inner = state.inner.lock().unwrap();
             epoch != inner.epoch
@@ -668,15 +771,22 @@ impl AccountService {
         {
             return false;
         }
-        inner.marks.mark(integration_id, selected_id, failure.limit_name.as_deref(), now_ms());
+        inner.marks.mark_until(
+            integration_id,
+            selected_id,
+            &scope,
+            failure.reset_at,
+            failure.limit_name.as_deref(),
+            now_ms(),
+        );
         true
     }
 }
 
-struct ActivationGuard {
-    state: Arc<ConnectionState>,
-    integration_id: &'static str,
-    completed_ok: bool,
+pub(super) struct ActivationGuard {
+    pub(super) state: Arc<ConnectionState>,
+    pub(super) integration_id: &'static str,
+    pub(super) completed_ok: bool,
 }
 
 impl Drop for ActivationGuard {
@@ -727,10 +837,13 @@ where
     Fut: Future<Output = bool>,
 {
     let service = &app.provider_usage.accounts;
+    let state = service.connection_state(endpoint);
+    if let Some(resume) = state.inner.lock().unwrap().marks.take_pending_resume(session_id) {
+        quota_recovery::spawn_cancel_resume(app.native.client.clone(), Arc::clone(endpoint), resume);
+    }
     if !service.any_enabled(app) {
         return Ok(());
     }
-    let state = service.connection_state(endpoint);
     let activation_dispatched = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let dispatched_ref = Arc::clone(&activation_dispatched);
     let work = async {
@@ -781,13 +894,15 @@ where
             return Ok(());
         };
         let Some(current) = build_credential(spec, current_entry, now_ms()) else { return Ok(()) };
-        let current_read = read_credential_quota(&current, http).await;
-        if current_read == ReadState::Available {
-            state.inner.lock().unwrap().marks.clear(integration_id, selected_id);
+        let current_scope = current.quota_scope(Some(model_id));
+        let current_read = read_credential_quota(&app.provider_usage, &current, http, Some(model_id)).await;
+        if current_read.state == ReadState::Available {
+            state.inner.lock().unwrap().marks.clear(integration_id, selected_id, &current_scope);
             return Ok(());
         }
-        let current_marked = state.inner.lock().unwrap().marks.has(integration_id, selected_id, now_ms());
-        if current_read != ReadState::Exhausted && !current_marked {
+        let current_marked =
+            state.inner.lock().unwrap().marks.has(integration_id, selected_id, &current_scope, now_ms());
+        if current_read.state != ReadState::Exhausted && !current_marked {
             return Ok(());
         }
 
@@ -800,19 +915,28 @@ where
                 continue;
             }
             let Some(candidate_id) = candidate["id"].as_str() else { continue };
+            if state.inner.lock().unwrap().marks.is_ping_pong(
+                integration_id,
+                candidate_id,
+                &current_scope,
+                now_ms() as f64,
+            ) {
+                continue;
+            }
             let Some(entry) = entries.iter().find(|e| e["integrationID"] == integration_id && e["id"] == candidate_id)
             else {
                 continue;
             };
             let Some(cred) = build_credential(spec, entry, now_ms()) else { continue };
-            let read = read_credential_quota(&cred, http).await;
-            let acceptable = match read {
+            let candidate_scope = cred.quota_scope(Some(model_id));
+            let read = read_credential_quota(&app.provider_usage, &cred, http, Some(model_id)).await;
+            let acceptable = match read.state {
                 ReadState::Available => {
-                    state.inner.lock().unwrap().marks.clear(integration_id, candidate_id);
+                    state.inner.lock().unwrap().marks.clear(integration_id, candidate_id, &candidate_scope);
                     true
                 }
                 ReadState::Unknown if spec.reactive => {
-                    !state.inner.lock().unwrap().marks.has(integration_id, candidate_id, now_ms())
+                    !state.inner.lock().unwrap().marks.has(integration_id, candidate_id, &candidate_scope, now_ms())
                 }
                 _ => false,
             };
@@ -873,11 +997,14 @@ where
                     || inner.manual > 0
                     || policy_revision != service.policy_revision()
                     || !service.is_enabled(app, integration_id)
-                    || (read == ReadState::Unknown && inner.marks.has(integration_id, candidate_id, now_ms()))
+                    || (read.state == ReadState::Unknown
+                        && inner.marks.has(integration_id, candidate_id, &candidate_scope, now_ms()))
                 {
                     return Ok(());
                 }
-                inner.marks.switched(integration_id, now_ms() as f64, Some(Some(candidate_id.to_owned())));
+                let switched_at = now_ms() as f64;
+                inner.marks.switched(integration_id, switched_at, Some(Some(candidate_id.to_owned())));
+                inner.marks.record_auto_switch(integration_id, selected_id, &current_scope, switched_at);
             }
             let url = endpoint
                 .url
@@ -934,7 +1061,7 @@ where
     }
 }
 
-async fn native_get(app: &App, endpoint: &Endpoint, url: reqwest::Url) -> Result<Value, ()> {
+pub(super) async fn native_get(app: &App, endpoint: &Endpoint, url: reqwest::Url) -> Result<Value, ()> {
     let response =
         app.native.client.get(url).basic_auth("opencode", Some(&endpoint.password)).send().await.map_err(|_| ())?;
     if response.status() != Status::OK {
@@ -943,7 +1070,7 @@ async fn native_get(app: &App, endpoint: &Endpoint, url: reqwest::Url) -> Result
     crate::opencode::read_json(response, 8 * 1024 * 1024).await.map_err(|_| ())
 }
 
-async fn native_session(app: &App, endpoint: &Arc<Endpoint>, session_id: &str) -> Result<Value, ()> {
+pub(super) async fn native_session(app: &App, endpoint: &Arc<Endpoint>, session_id: &str) -> Result<Value, ()> {
     if matches!(session_id, "" | "." | "..") {
         return Err(());
     }
@@ -955,7 +1082,12 @@ async fn native_session(app: &App, endpoint: &Arc<Endpoint>, session_id: &str) -
     Ok(payload["data"].clone())
 }
 
-async fn native_provider(app: &App, endpoint: &Arc<Endpoint>, provider_id: &str, directory: &str) -> Result<Value, ()> {
+pub(super) async fn native_provider(
+    app: &App,
+    endpoint: &Arc<Endpoint>,
+    provider_id: &str,
+    directory: &str,
+) -> Result<Value, ()> {
     if matches!(provider_id, "" | "." | "..") {
         return Err(());
     }
@@ -972,7 +1104,7 @@ async fn native_provider(app: &App, endpoint: &Arc<Endpoint>, provider_id: &str,
     Ok(payload["data"].clone())
 }
 
-async fn native_integration(
+pub(super) async fn native_integration(
     app: &App,
     endpoint: &Arc<Endpoint>,
     integration_id: &str,
@@ -994,7 +1126,7 @@ async fn native_integration(
     Ok(payload["data"].clone())
 }
 
-async fn native_credentials(app: &App, endpoint: &Arc<Endpoint>) -> Result<Vec<Value>, ()> {
+pub(super) async fn native_credentials(app: &App, endpoint: &Arc<Endpoint>) -> Result<Vec<Value>, ()> {
     let url = endpoint.url.join("/api/credential").map_err(|_| ())?;
     let payload = native_get(app, endpoint, url).await?;
     if !app.native.current(endpoint) {
@@ -1003,15 +1135,24 @@ async fn native_credentials(app: &App, endpoint: &Arc<Endpoint>) -> Result<Vec<V
     payload["data"].as_array().cloned().ok_or(())
 }
 
-async fn active_identity(
+pub(super) async fn active_credential(
+    app: &App,
+    endpoint: &Arc<Endpoint>,
+    spec: &AdapterSpec,
+    credential_id: &str,
+) -> Option<SelectionCredential> {
+    let entries = native_credentials(app, endpoint).await.ok()?;
+    let entry = entries
+        .iter()
+        .find(|e| e["integrationID"] == spec.integration_id && e["id"] == credential_id && e["active"] == true)?;
+    build_credential(spec, entry, now_ms())
+}
+
+pub(super) async fn active_identity(
     app: &App,
     endpoint: &Arc<Endpoint>,
     spec: &AdapterSpec,
     credential_id: &str,
 ) -> Option<String> {
-    let entries = native_credentials(app, endpoint).await.ok()?;
-    let entry = entries
-        .iter()
-        .find(|e| e["integrationID"] == spec.integration_id && e["id"] == credential_id && e["active"] == true)?;
-    build_credential(spec, entry, now_ms()).map(|c| c.identity)
+    active_credential(app, endpoint, spec, credential_id).await.map(|c| c.identity)
 }

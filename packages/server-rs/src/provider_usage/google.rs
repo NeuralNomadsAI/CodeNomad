@@ -29,6 +29,76 @@ pub fn model(value: &str) -> Option<&str> {
     (value.len() <= 64 && FORM.is_match(value)).then_some(value)
 }
 
+pub(super) fn family(model_id: &str) -> Option<&'static str> {
+    let trimmed = model_id.trim();
+    if trimmed.is_empty() || trimmed.len() > 128 {
+        return None;
+    }
+    let lowered = trimmed.to_ascii_lowercase();
+    let stripped = ["google/", "antigravity/", "models/", "gemini-cli/", "gemini-cli-"]
+        .iter()
+        .find_map(|prefix| lowered.strip_prefix(prefix))
+        .unwrap_or(lowered.as_str());
+    if stripped.contains("gemini") {
+        Some("Gemini")
+    } else if stripped.contains("claude")
+        || stripped.contains("gpt")
+        || stripped.contains("codex")
+        || stripped.starts_with("o1")
+        || stripped.starts_with("o3")
+        || stripped.starts_with("o4")
+    {
+        Some("Claude/GPT")
+    } else {
+        None
+    }
+}
+
+pub(super) fn quota_scope(method_id: Option<&str>, model_id: Option<&str>) -> String {
+    match method_id {
+        Some("antigravity") => model_id.and_then(family).map(str::to_ascii_lowercase).unwrap_or_default(),
+        Some("gemini-cli") => model_id.and_then(model).map(str::to_owned).unwrap_or_default(),
+        _ => String::new(),
+    }
+}
+
+pub(super) fn select_windows(usage: &Usage, method_id: Option<&str>, model_id: Option<&str>) -> Fields {
+    match method_id {
+        Some("antigravity") => {
+            if let Some(fam) = model_id.and_then(family) {
+                let suffix = format!(":{fam}");
+                if usage.windows.keys().any(|key| key.ends_with(&suffix)) {
+                    return usage
+                        .windows
+                        .iter()
+                        .filter(|(key, _)| key.ends_with(&suffix) || !key.contains(':'))
+                        .map(|(key, val)| (key.clone(), val.clone()))
+                        .collect();
+                }
+            }
+            usage.windows.clone()
+        }
+        Some("gemini-cli") => {
+            let Some(canonical) = model_id.and_then(model) else {
+                return Fields::new();
+            };
+            let Some((_, source)) = usage.models.iter().find(|(name, _)| name == canonical) else {
+                return Fields::new();
+            };
+            let mut result = Fields::new();
+            for (label, entry) in source {
+                let mut cloned = entry.clone();
+                if !cloned["windowSeconds"].as_f64().is_some_and(|s| s.is_finite() && s > 0.0) {
+                    cloned["windowSeconds"] = json!(DAY);
+                }
+                result.insert(label.clone(), cloned);
+            }
+            result
+        }
+        _ => usage.windows.clone(),
+    }
+}
+
 fn remember(cache: &mut VecDeque<Token>, token: Token) {
     if cache.len() >= 32 {
         cache.pop_front();
@@ -36,6 +106,9 @@ fn remember(cache: &mut VecDeque<Token>, token: Token) {
     cache.push_back(token);
 }
 pub async fn read(state: &State, auth: &Value) -> Quota {
+    read_with_http(state, state.http(), auth).await
+}
+pub(super) async fn read_with_http(state: &State, http: &Http, auth: &Value) -> Quota {
     let e = &auth["google"];
     if !e.is_object() {
         return Err(MISSING);
@@ -65,7 +138,7 @@ pub async fn read(state: &State, auth: &Value) -> Quota {
         cache.iter().find(|token| token.identity == identity).map(|token| token.value.clone())
     };
     let installed = if anti { ANTIGRAVITY } else { GEMINI };
-    let (client, secret) = state.http().fixture_oauth().unwrap_or(installed);
+    let (client, secret) = http.fixture_oauth().unwrap_or(installed);
     let token =
         if let Some(access) = access.filter(|_| e["expires"].as_f64().is_some_and(|expires| expires > now as f64)) {
             access.to_owned()
@@ -83,8 +156,7 @@ pub async fn read(state: &State, auth: &Value) -> Quota {
                 ],
             )
             .map_err(|_| FAILED)?;
-            let data = state
-                .http()
+            let data = http
                 .send(
                     "https://oauth2.googleapis.com/token",
                     &[("Content-Type", "application/x-www-form-urlencoded")],
@@ -113,7 +185,6 @@ pub async fn read(state: &State, auth: &Value) -> Quota {
     let safe = |value: &str| !secrets.iter().any(|s| value.to_lowercase().contains(s));
     let auth = format!("Bearer {token}");
     let mut headers = vec![("Authorization", auth.as_str()), ("Content-Type", "application/json")];
-    let http = state.http();
     if anti {
         headers
             .push(("User-Agent", "antigravity/hub/2.24.0 (aidev_client; os_type=darwin; arch=arm64; cl=1000335682)"));
