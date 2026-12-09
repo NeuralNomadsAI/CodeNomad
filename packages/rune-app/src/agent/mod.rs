@@ -298,6 +298,7 @@ pub struct Ui {
     pub(crate) own_permissions_rev: u64,
     pub(crate) own_forms_rev: u64,
     pub(crate) external_requests_rev: u64,
+    pub(crate) pending_mutation_rev: u64,
     pub(crate) instance_id: u64,
 }
 
@@ -547,6 +548,7 @@ impl Ui {
             own_permissions_rev: 0,
             own_forms_rev: 0,
             external_requests_rev: 0,
+            pending_mutation_rev: 0,
             instance_id: NEXT_AGENT_INSTANCE_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             mission_question: None,
         };

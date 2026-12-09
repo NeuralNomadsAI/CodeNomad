@@ -103,6 +103,7 @@ pub(super) fn activate(s: &mut State, tx: &mut Tx) {
         l.listed_sessions = std::mem::take(&mut item.listed_sessions);
         l.next = item.next.take();
         l.linked = std::mem::take(&mut item.linked);
+        l.bump_sessions_revision();
         l.consumed_cursors = std::mem::take(&mut item.consumed_cursors);
         l.visits = std::mem::take(&mut item.visits);
         l.folder = TextEdit::new(match &item.saved {

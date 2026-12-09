@@ -202,6 +202,7 @@ pub struct Launcher {
     pub(crate) linked: linked::Linked,
     pub(crate) consumed_cursors: HashSet<u64>,
     pub(crate) listing_epoch: u64,
+    pub(crate) sessions_revision: u64,
     pub pending: bool,
     listing: bool,
     pub error: Option<&'static str>,
@@ -517,6 +518,7 @@ impl Launcher {
             linked: Default::default(),
             consumed_cursors: HashSet::new(),
             listing_epoch: 0,
+            sessions_revision: 0,
             pending: starting,
             listing: false,
             error: None,
@@ -565,6 +567,10 @@ impl Launcher {
         self.pending = false;
         self.result = None;
         self.cold_selection = None;
+    }
+
+    pub(crate) fn bump_sessions_revision(&mut self) {
+        self.sessions_revision = self.sessions_revision.wrapping_add(1);
     }
 
     pub(crate) fn renewing_managed_session(&self) -> bool {

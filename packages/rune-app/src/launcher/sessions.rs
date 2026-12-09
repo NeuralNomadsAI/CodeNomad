@@ -426,6 +426,7 @@ impl Launcher {
             self.project.as_ref(),
         );
         self.sessions = page.rows;
+        self.bump_sessions_revision();
         self.visits.observe_listing(&listed);
         let root_page = authoritative || !includes_linked;
         if root_page && (reset_cursor || self.next.is_none() && page.next.is_some() || complete) {
@@ -493,6 +494,7 @@ impl Launcher {
         }
         self.visits.observe_listing(&self.listed_sessions);
         self.next = page.next;
+        self.bump_sessions_revision();
     }
 
     pub(crate) fn apply_background_page(
@@ -1223,6 +1225,7 @@ pub(super) fn retire_session(s: &mut State, id: &str, recover_draft: bool) {
     s.show_launcher();
     if let Some(l) = s.screen.launcher_mut() {
         l.sessions.retain(|row| row.id != id);
+        l.bump_sessions_revision();
         l.error = Some("rune.open_error");
     }
 }
@@ -1365,6 +1368,7 @@ fn bind_at(
                 l.connection.as_ref(),
                 l.project.as_ref(),
             );
+            l.bump_sessions_revision();
         }
     }
     if !same_session

@@ -334,6 +334,7 @@ impl Tracker {
                     }
                 })
             });
+            self.bump_status_version();
         }
         changed
     }
@@ -431,6 +432,7 @@ impl Tracker {
                     }
                 })
             });
+            self.bump_status_version();
         }
         changed
     }

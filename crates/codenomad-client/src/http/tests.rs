@@ -388,3 +388,193 @@ fn session_meta_records_directory_and_updated_and_clears_on_remove() {
     assert_eq!(http.session_updated("ws", "root"), 0);
     assert!(http.session_directory("ws", "child").is_none());
 }
+
+#[cfg(test)]
+#[test]
+fn session_parent_index_tracks_reparent_rename_remove_and_filter_snapshot() {
+    let http = Http::new().unwrap();
+    let v0 = http.session_meta_version();
+    let iv0 = http.interrupted_sessions_version();
+    http.record_session_meta(
+        "ws",
+        [
+            ("p1".to_owned(), "D:/repo".to_owned(), 10),
+            ("c1".to_owned(), "D:/repo".to_owned(), 20),
+        ],
+    );
+    assert!(http.session_meta_version() > v0);
+    http.set_session_interrupted_boundary("ws", "c1", Some(42));
+    assert!(http.interrupted_sessions_version() > iv0);
+    assert!(http.has_interrupted_sessions("ws"));
+    assert_eq!(http.session_interrupted_boundary("ws", "c1"), Some(42));
+
+    http.record_session_children(
+        "ws",
+        [ChildSession {
+            id: "c1".into(),
+            title: "Original".into(),
+            parent_id: "p1".into(),
+            updated: 20,
+        }],
+    );
+    assert_eq!(http.session_parent_id("ws", "c1").as_deref(), Some("p1"));
+    assert!(http.has_session_node("ws", "c1"));
+    assert_eq!(
+        http.session_child_title("ws", "c1").as_deref(),
+        Some("Original")
+    );
+
+    // Reparent c1 from p1 to p2 and verify both parent_of and by_parent stay in sync.
+    http.record_session_children(
+        "ws",
+        [ChildSession {
+            id: "c1".into(),
+            title: "Moved".into(),
+            parent_id: "p2".into(),
+            updated: 30,
+        }],
+    );
+    assert_eq!(http.session_parent_id("ws", "c1").as_deref(), Some("p2"));
+    assert!(http.session_children("ws", "p1").is_empty());
+    assert_eq!(http.session_children("ws", "p2").len(), 1);
+    http.rename_session_node("ws", "c1", "Renamed");
+    assert_eq!(
+        http.session_child_title("ws", "c1").as_deref(),
+        Some("Renamed")
+    );
+
+    let (archived, children, meta) = http.project_session_filter_snapshot("ws");
+    assert!(archived.is_empty());
+    assert_eq!(children.get("p2").map(Vec::len), Some(1));
+    assert_eq!(meta.get("c1").map(|m| m.updated), Some(20));
+
+    http.remove_session_node("ws", "p2");
+    assert!(http.session_parent_id("ws", "c1").is_none());
+    assert!(!http.has_session_node("ws", "c1"));
+    assert!(!http.has_interrupted_sessions("ws"));
+}
+
+#[cfg(test)]
+#[test]
+fn replace_session_children_keeps_parent_of_in_sync() {
+    let http = Http::new().unwrap();
+    http.record_session_children(
+        "ws",
+        [
+            ChildSession {
+                id: "stale".into(),
+                title: "Stale".into(),
+                parent_id: "root-old".into(),
+                updated: 10,
+            },
+            ChildSession {
+                id: "kept".into(),
+                title: "Before".into(),
+                parent_id: "root-old".into(),
+                updated: 20,
+            },
+        ],
+    );
+    assert_eq!(
+        http.session_parent_id("ws", "stale").as_deref(),
+        Some("root-old")
+    );
+    assert_eq!(
+        http.session_parent_id("ws", "kept").as_deref(),
+        Some("root-old")
+    );
+
+    let v_before = http.session_children_version();
+    // Replace drops `stale`, reparents `kept`, and deduplicates a reparented `moved` inside one batch.
+    http.replace_session_children(
+        "ws",
+        [
+            ChildSession {
+                id: "kept".into(),
+                title: "After".into(),
+                parent_id: "root-new".into(),
+                updated: 30,
+            },
+            ChildSession {
+                id: "moved".into(),
+                title: "First parent".into(),
+                parent_id: "root-a".into(),
+                updated: 40,
+            },
+            ChildSession {
+                id: "moved".into(),
+                title: "Second parent".into(),
+                parent_id: "root-b".into(),
+                updated: 50,
+            },
+        ],
+    );
+    assert!(http.session_children_version() > v_before);
+    assert!(http.session_parent_id("ws", "stale").is_none());
+    assert!(!http.has_session_node("ws", "stale"));
+    assert_eq!(
+        http.session_parent_id("ws", "kept").as_deref(),
+        Some("root-new")
+    );
+    assert_eq!(
+        http.session_parent_id("ws", "moved").as_deref(),
+        Some("root-b")
+    );
+    assert!(http.session_children("ws", "root-old").is_empty());
+    assert!(http.session_children("ws", "root-a").is_empty());
+    assert_eq!(http.session_children("ws", "root-new").len(), 1);
+    assert_eq!(http.session_children("ws", "root-b").len(), 1);
+
+    // Replacing with an empty set clears project children and parent_of cleanly.
+    http.replace_session_children("ws", std::iter::empty());
+    assert!(http.session_parent_id("ws", "kept").is_none());
+    assert!(http.session_parent_id("ws", "moved").is_none());
+    assert!(http.session_children("ws", "root-new").is_empty());
+}
+
+#[cfg(test)]
+#[test]
+fn archived_sessions_total_flags_tracks_adds_duplicates_unarchives_and_removals() {
+    let http = Http::new().unwrap();
+    let read = http.begin_session_archive_read();
+    let total = || http.6.archived_sessions.lock().unwrap().total_flags();
+    let project_count = || http.6.archived_sessions.lock().unwrap().project_count();
+
+    assert_eq!(total(), 0);
+    assert_eq!(project_count(), 0);
+
+    http.record_archived_flags(
+        "ws-a",
+        &read,
+        [
+            ("s1".into(), true),
+            ("s2".into(), true),
+            ("s1".into(), true),
+        ],
+    );
+    assert_eq!(total(), 2);
+    assert_eq!(project_count(), 1);
+
+    // Duplicate across repeated call and unarchived entry for unknown id do not inflate total_flags.
+    http.set_session_archived_flag("ws-a", "s1", true);
+    http.set_session_archived_flag("ws-a", "never-archived", false);
+    assert_eq!(total(), 2);
+
+    // Second project adds independently.
+    http.set_session_archived_flag("ws-b", "s3", true);
+    assert_eq!(total(), 3);
+    assert_eq!(project_count(), 2);
+
+    // Unarchiving and removing decrement total_flags and drop empty project buckets.
+    http.set_session_archived_flag("ws-b", "s3", false);
+    assert_eq!(total(), 2);
+    assert_eq!(project_count(), 1);
+
+    http.remove_session_archived_flag("ws-a", "s1");
+    http.remove_session_archived_flag("ws-a", "s1");
+    assert_eq!(total(), 1);
+
+    http.remove_session_archived_flag("ws-a", "s2");
+    assert_eq!(total(), 0);
+    assert_eq!(project_count(), 0);
+}

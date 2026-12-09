@@ -50,6 +50,43 @@ impl Tracker {
         self.parent_version
     }
 
+    pub(in crate::workspace::state) fn status_version(&self) -> u64 {
+        self.status_version
+    }
+
+    pub(super) fn bump_status_version(&mut self) {
+        self.status_version = self.status_version.wrapping_add(1);
+    }
+
+    pub(in crate::workspace::state) fn has_any_clearable(&self) -> bool {
+        self.sessions.values().any(|marker| {
+            marker.interrupted
+                || (!marker.working && marker.retry.is_none() && marker.idle_since.is_some())
+        })
+    }
+
+    pub(in crate::workspace::state) fn collect_live_ids<'a>(
+        &'a self,
+        out: &mut std::collections::HashSet<&'a str>,
+    ) {
+        for (id, marker) in &self.sessions {
+            if marker.compacting || marker.has_live_activity() {
+                out.insert(id.as_str());
+            }
+        }
+    }
+
+    pub(in crate::workspace::state) fn collect_pending_input_ids<'a>(
+        &'a self,
+        out: &mut std::collections::HashSet<&'a str>,
+    ) {
+        for (id, marker) in &self.sessions {
+            if !marker.pending_permissions.is_empty() || !marker.pending_forms.is_empty() {
+                out.insert(id.as_str());
+            }
+        }
+    }
+
     pub(super) fn set_known_parent(&mut self, session_id: &str, parent: Option<String>) {
         let prev = self
             .sessions
@@ -82,16 +119,17 @@ impl Tracker {
     }
 
     pub(super) fn remove_session_marker(&mut self, session_id: &str) {
-        if let Some(removed) = self.sessions.remove(session_id)
-            && let Some(old_parent) = removed.parent_id.as_deref()
-        {
-            if let Some(children) = self.children_by_parent.get_mut(old_parent) {
-                children.retain(|id| id != session_id);
-                if children.is_empty() {
-                    self.children_by_parent.remove(old_parent);
+        if let Some(removed) = self.sessions.remove(session_id) {
+            if let Some(old_parent) = removed.parent_id.as_deref() {
+                if let Some(children) = self.children_by_parent.get_mut(old_parent) {
+                    children.retain(|id| id != session_id);
+                    if children.is_empty() {
+                        self.children_by_parent.remove(old_parent);
+                    }
                 }
+                self.parent_version = self.parent_version.wrapping_add(1);
             }
-            self.parent_version = self.parent_version.wrapping_add(1);
+            self.bump_status_version();
         }
     }
 
@@ -168,6 +206,7 @@ impl Tracker {
         self.reconciled_own_perms_rev = 0;
         self.reconciled_own_forms_rev = 0;
         self.reconciled_external_requests_rev = 0;
+        self.bump_status_version();
     }
 
     pub(in crate::workspace::state) fn remove(&mut self, session_id: &str) {
@@ -182,6 +221,7 @@ impl Tracker {
         {
             self.parent_lookup = None;
         }
+        self.bump_status_version();
     }
 
     pub(in crate::workspace::state) fn is_working(&self, session_id: &str) -> bool {
@@ -239,6 +279,7 @@ impl Tracker {
         if !entry.parent_known {
             self.queue_parent_lookup(session_id);
         }
+        self.bump_status_version();
     }
 
     pub(in crate::workspace::state) fn observe_working(
@@ -267,6 +308,7 @@ impl Tracker {
         if !entry.parent_known {
             self.queue_parent_lookup(session_id);
         }
+        self.bump_status_version();
     }
 
     pub(in crate::workspace::state) fn observe_compacting(
@@ -295,6 +337,7 @@ impl Tracker {
         if !entry.parent_known {
             self.queue_parent_lookup(session_id);
         }
+        self.bump_status_version();
     }
 
     pub(in crate::workspace::state) fn observe_interrupted(
@@ -322,6 +365,7 @@ impl Tracker {
         if !entry.parent_known {
             self.queue_parent_lookup(session_id);
         }
+        self.bump_status_version();
     }
 
     pub(in crate::workspace::state) fn observe_retrying(
@@ -360,6 +404,7 @@ impl Tracker {
         if !entry.parent_known {
             self.queue_parent_lookup(session_id);
         }
+        self.bump_status_version();
     }
 
     pub(crate) fn observe_permission_asked(
@@ -418,6 +463,7 @@ impl Tracker {
         if !entry.parent_known {
             self.queue_parent_lookup(session_id);
         }
+        self.bump_status_version();
     }
 
     pub(in crate::workspace::state) fn observe_permission_replied(
@@ -427,8 +473,10 @@ impl Tracker {
     ) {
         self.settled_requests.record(false, request_id);
         self.request_dirs.remove(&(false, request_id.to_owned()));
-        if let Some(entry) = self.sessions.get_mut(session_id) {
-            entry.pending_permissions.remove(request_id);
+        if let Some(entry) = self.sessions.get_mut(session_id)
+            && entry.pending_permissions.remove(request_id).is_some()
+        {
+            self.bump_status_version();
         }
     }
 
@@ -457,8 +505,10 @@ impl Tracker {
     ) {
         self.settled_requests.record(true, form_id);
         self.request_dirs.remove(&(true, form_id.to_owned()));
-        if let Some(entry) = self.sessions.get_mut(session_id) {
-            entry.pending_forms.remove(form_id);
+        if let Some(entry) = self.sessions.get_mut(session_id)
+            && entry.pending_forms.remove(form_id).is_some()
+        {
+            self.bump_status_version();
         }
     }
 
@@ -499,7 +549,7 @@ impl Tracker {
         let Some(entry) = self.sessions.get_mut(session_id) else {
             return;
         };
-        entry.retry = None;
+        let had_retry = entry.retry.take().is_some();
         entry.activity_observed = obs;
         if entry.working {
             entry.working = false;
@@ -508,6 +558,9 @@ impl Tracker {
             if !entry.parent_known {
                 self.queue_parent_lookup(session_id);
             }
+            self.bump_status_version();
+        } else if had_retry {
+            self.bump_status_version();
         }
     }
 
@@ -523,6 +576,9 @@ impl Tracker {
         if !marker.working && marker.retry.is_none() && marker.idle_since.is_some() {
             marker.idle_since = None;
             changed = true;
+        }
+        if changed {
+            self.bump_status_version();
         }
         changed
     }
@@ -605,6 +661,9 @@ impl Tracker {
         for id in prune {
             self.remove_session_marker(&id);
         }
+        if changed {
+            self.bump_status_version();
+        }
         (changed, earliest)
     }
 }
@@ -646,5 +705,60 @@ mod parent_index_tests {
         tracker.clear();
         assert!(tracker.parent_version() > v3);
         assert!(tracker.children_of("root-b").is_empty());
+    }
+
+    #[test]
+    fn descendant_ids_traverses_multi_level_bfs_and_handles_cycles() {
+        let mut tracker = Tracker::default();
+        tracker.set_known_parent("c1", Some("root".into()));
+        tracker.set_known_parent("c2", Some("root".into()));
+        tracker.set_known_parent("gc1", Some("c1".into()));
+        tracker.set_known_parent("gc2", Some("c2".into()));
+        tracker.set_known_parent("ggc1", Some("gc1".into()));
+
+        let ids = tracker.descendant_ids("root");
+        // BFS visits depth 1 before depth 2 before depth 3, never including root itself.
+        assert_eq!(ids, vec!["c1", "c2", "gc1", "gc2", "ggc1"]);
+
+        // Introduce a cycle (`root` -> `c1` -> `gc1` -> `ggc1` -> `root`, plus `c2` -> `c1`)
+        // directly in the adjacency index and verify BFS terminates without duplicates.
+        tracker
+            .children_by_parent
+            .entry("ggc1".into())
+            .or_default()
+            .push("root".into());
+        tracker
+            .children_by_parent
+            .entry("c2".into())
+            .or_default()
+            .push("c1".into());
+        let cyclic = tracker.descendant_ids("root");
+        assert_eq!(cyclic, vec!["c1", "c2", "gc1", "gc2", "ggc1"]);
+    }
+
+    #[test]
+    fn confirmed_absent_removes_marker_and_bumps_status_version() {
+        let mut tracker = Tracker::default();
+        tracker.observe_working("ses_gone", None, 1.0, true);
+        let before = tracker.status_version();
+        tracker.apply_parent_outcome(
+            "ses_gone",
+            super::super::ParentLookupOutcome::ConfirmedAbsent,
+            2.0,
+        );
+        assert!(
+            tracker.status_version() > before,
+            "ConfirmedAbsent removing a live marker must bump status_version"
+        );
+        assert!(!tracker.is_working("ses_gone"));
+
+        // Confirming an already-absent session is a no-op on status_version.
+        let after = tracker.status_version();
+        tracker.apply_parent_outcome(
+            "ses_gone",
+            super::super::ParentLookupOutcome::ConfirmedAbsent,
+            3.0,
+        );
+        assert_eq!(tracker.status_version(), after);
     }
 }

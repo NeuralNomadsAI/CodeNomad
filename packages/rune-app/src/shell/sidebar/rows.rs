@@ -53,6 +53,7 @@ pub(super) fn session_list_items(
     disabled: bool,
     navigation_blocked: bool,
     menu_viewport: f32,
+    any_clearable: bool,
 ) -> El {
     let count = rows.len();
     let row_keys_version = {
@@ -180,21 +181,22 @@ pub(super) fn session_list_items(
                         )
                     )
                 };
-                let mark_read = known_session_tree(s, &id)
-                    .any(|id| can_clear(s, &id))
-                    .then(|| {
-                        let root = id.clone();
-                        Rc::new(screen::action_tx(&s.input_scope, move |s, tx| {
-                            let ids: Vec<_> = known_session_tree(s, &root)
-                                .filter(|id| can_clear(s, id))
-                                .collect();
-                            for id in ids {
-                                if workspace::clear_session_badge(s, &id) {
-                                    tx.instant();
-                                }
+                let mark_read = (any_clearable
+                    && (can_clear(s, &id)
+                        || entry.descendants.iter().any(|(desc, _)| can_clear(s, desc))))
+                .then(|| {
+                    let root = id.clone();
+                    Rc::new(screen::action_tx(&s.input_scope, move |s, tx| {
+                        let ids: Vec<_> = known_session_tree(s, &root)
+                            .filter(|id| can_clear(s, id))
+                            .collect();
+                        for id in ids {
+                            if workspace::clear_session_badge(s, &id) {
+                                tx.instant();
                             }
-                        })) as Rc<dyn Fn(&mut State, &mut Tx)>
-                    });
+                        }
+                    })) as Rc<dyn Fn(&mut State, &mut Tx)>
+                });
                 let expand_id = id.clone();
                 Some(theme::row_expander(
                     &format!("session-expand-{id}"),

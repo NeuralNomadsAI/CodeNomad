@@ -1,0 +1,455 @@
+use super::{english, ready_agent, ready_project_state, settle, test_backend};
+use crate::{
+    agent_api::Permission,
+    catalog::Session,
+    shell::{
+        session_actions::{self, ArchiveFilter, SessionSort},
+        sidebar::projection::visible_rows_with_options,
+    },
+    strings, workspace,
+};
+use codenomad_client::http::ChildSession;
+use rune::{Env, Runtime, Tx, edit::TextEdit};
+use std::rc::Rc;
+
+#[test]
+fn projection_cache_invalidates_on_search_and_filter_changes() {
+    let mut s = ready_project_state();
+    let project = s.screen.launcher().unwrap().project.clone().unwrap();
+    let backend = test_backend(&project.id, "ses_alpha");
+    backend.client.record_session_meta(
+        &project.id,
+        [
+            ("ses_alpha".to_owned(), "/repo".to_owned(), 100),
+            ("ses_beta".to_owned(), "/repo".to_owned(), 200),
+            ("ses_untitled".to_owned(), "/repo".to_owned(), 50),
+            ("ses_child".to_owned(), "/repo".to_owned(), 150),
+        ],
+    );
+    backend.client.record_session_children(
+        &project.id,
+        [ChildSession {
+            id: "ses_child".into(),
+            title: "Child Work".into(),
+            parent_id: "ses_alpha".into(),
+            updated: 150,
+        }],
+    );
+    backend
+        .client
+        .set_session_archived_flag(&project.id, "ses_beta", true);
+    {
+        let l = s.screen.launcher_mut().unwrap();
+        l.connection = Some(backend.clone());
+        l.show_search = true;
+        l.sessions = vec![
+            Session {
+                id: "ses_alpha".into(),
+                title: "Alpha".into(),
+            },
+            Session {
+                id: "ses_beta".into(),
+                title: "Beta".into(),
+            },
+            Session {
+                id: "ses_untitled".into(),
+                title: "   ".into(),
+            },
+        ];
+    }
+
+    let rows = |s: &crate::State| visible_rows_with_options(s, s.screen.launcher().unwrap(), &[]);
+
+    strings::with_locale("fr", || {
+        // 1. Search text invalidation + `title_pass_only_complete` transition (true -> false
+        //    with identical empty `remote_rows` and `remote_complete == true`).
+        s.screen.launcher_mut().unwrap().search = TextEdit::new("Sans titre");
+        let (before_tp, _) = rows(&s);
+        assert_eq!(
+            before_tp.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(),
+            ["ses_untitled"]
+        );
+        let (hit, _) = rows(&s);
+        assert!(Rc::ptr_eq(&before_tp, &hit));
+
+        crate::launcher::search::receive_fixture_with_title_pass(&mut s, vec![], true);
+        let (during_tp, _) = rows(&s);
+        assert!(!Rc::ptr_eq(&before_tp, &during_tp));
+        assert_eq!(
+            during_tp.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(),
+            ["ses_untitled"]
+        );
+
+        // Finishing the full scan keeps `remote_rows` empty and `remote_complete == true`,
+        // flipping only `title_pass_only_complete` from true to false.
+        crate::launcher::search::advance_fixture_page(&mut s, vec![], None);
+        let (after_full, _) = rows(&s);
+        assert!(
+            !Rc::ptr_eq(&during_tp, &after_full),
+            "title_pass_only_complete transition must invalidate projection cache"
+        );
+        assert!(after_full.is_empty());
+
+        // 2. Remote rows change invalidates cache.
+        crate::launcher::search::receive_fixture(
+            &mut s,
+            vec![codenomad_client::catalog::Member {
+                session: Session {
+                    id: "ses_remote".into(),
+                    title: "Sans titre".into(),
+                },
+                directory: "/repo".into(),
+                parent: None,
+                updated: 300,
+                archived: false,
+                interrupted_idle: None,
+            }],
+        );
+        let (with_remote, _) = rows(&s);
+        assert!(!Rc::ptr_eq(&after_full, &with_remote));
+        assert_eq!(
+            with_remote
+                .iter()
+                .map(|r| r.id.as_str())
+                .collect::<Vec<_>>(),
+            ["ses_remote"]
+        );
+
+        // 3. Search text change invalidates cache.
+        s.screen.launcher_mut().unwrap().search = TextEdit::new("");
+        let (cleared, _) = rows(&s);
+        assert!(!Rc::ptr_eq(&with_remote, &cleared));
+        assert_eq!(
+            cleared.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(),
+            ["ses_alpha", "ses_untitled"]
+        );
+
+        // 4. Archive filter invalidation.
+        let mut tx = Tx::default();
+        session_actions::set_archive_filter(&mut s, ArchiveFilter::All, &mut tx);
+        let (all_arch, _) = rows(&s);
+        assert!(!Rc::ptr_eq(&cleared, &all_arch));
+        assert_eq!(
+            all_arch.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(),
+            ["ses_beta", "ses_alpha", "ses_untitled"]
+        );
+
+        // 5. Sort order invalidation.
+        session_actions::set_sort_by(&mut s, SessionSort::Name, &mut tx);
+        let (by_name, _) = rows(&s);
+        assert!(!Rc::ptr_eq(&all_arch, &by_name));
+        assert_eq!(by_name[0].id, "ses_untitled");
+
+        // 6. Include subsessions / include main / favorites_only invalidations.
+        session_actions::set_sort_by(&mut s, SessionSort::Activity, &mut tx);
+        session_actions::toggle_include_subsessions(&mut s, &mut tx);
+        let (with_sub, _) = rows(&s);
+        assert!(!Rc::ptr_eq(&by_name, &with_sub));
+        assert!(with_sub.iter().any(|r| r.id == "ses_child"));
+
+        session_actions::toggle_include_main_sessions(&mut s, &mut tx);
+        let (sub_only, _) = rows(&s);
+        assert!(!Rc::ptr_eq(&with_sub, &sub_only));
+        assert_eq!(
+            sub_only.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(),
+            ["ses_child"]
+        );
+        session_actions::toggle_include_main_sessions(&mut s, &mut tx);
+
+        session_actions::seed_favorites_for_test(&mut s, &["ses_alpha"]);
+        session_actions::toggle_favorites_only(&mut s, &mut tx);
+        let (favs_only, _) = rows(&s);
+        assert!(!Rc::ptr_eq(&sub_only, &favs_only));
+        assert_eq!(
+            favs_only.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(),
+            ["ses_alpha"]
+        );
+        session_actions::toggle_favorites_only(&mut s, &mut tx);
+
+        // 7. `meta_version` invalidation (`record_session_meta` changes activity ordering).
+        let (before_meta, _) = rows(&s);
+        backend.client.record_session_meta(
+            &project.id,
+            [("ses_untitled".to_owned(), "/repo".to_owned(), 999)],
+        );
+        let (after_meta, _) = rows(&s);
+        assert!(!Rc::ptr_eq(&before_meta, &after_meta));
+        assert_eq!(
+            after_meta[1].id, "ses_untitled",
+            "updated timestamp from record_session_meta must re-order rows"
+        );
+
+        // 8. Locale change invalidation (`Sans titre` matches in French, not in English).
+        s.screen
+            .launcher_mut()
+            .unwrap()
+            .search_results
+            .invalidate_catalogue();
+        s.screen.launcher_mut().unwrap().search = TextEdit::new("Sans titre");
+        let (fr_match, _) = rows(&s);
+        assert_eq!(
+            fr_match.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(),
+            ["ses_untitled"]
+        );
+        strings::with_locale("en", || {
+            let (en_match, _) = rows(&s);
+            assert!(!Rc::ptr_eq(&fr_match, &en_match));
+            assert!(en_match.is_empty());
+        });
+    });
+}
+
+#[test]
+fn projection_cache_invalidates_on_pending_forget_confirmed_absent_selection_rename_and_tab_switch()
+{
+    let mut s = ready_project_state();
+    let project = s.screen.launcher().unwrap().project.clone().unwrap();
+    let backend = test_backend(&project.id, "ses_main");
+    backend.client.record_session_children(
+        &project.id,
+        [ChildSession {
+            id: "ses_child".into(),
+            title: "Child Before".into(),
+            parent_id: "ses_main".into(),
+            updated: 10,
+        }],
+    );
+    backend
+        .client
+        .set_session_archived_flag(&project.id, "ses_arch", true);
+    backend
+        .client
+        .set_session_archived_flag(&project.id, "ses_arch_b", true);
+    let _ = workspace::bound(&mut s, &backend);
+    {
+        let l = s.screen.launcher_mut().unwrap();
+        l.connection = Some(backend.clone());
+        l.sessions = vec![
+            Session {
+                id: "ses_main".into(),
+                title: "Main".into(),
+            },
+            Session {
+                id: "ses_arch".into(),
+                title: "Archived A".into(),
+            },
+            Session {
+                id: "ses_arch_b".into(),
+                title: "Archived B".into(),
+            },
+        ];
+    }
+
+    let rows = |s: &crate::State| visible_rows_with_options(s, s.screen.launcher().unwrap(), &[]);
+
+    // 1. Child rename invalidates cache (`children_version`).
+    session_actions::toggle_expanded(&mut s, "ses_main".into());
+    let (before_rename, _) = rows(&s);
+    assert_eq!(before_rename[1].title, "Child Before");
+    backend
+        .client
+        .rename_session_node(&project.id, "ses_child", "Child After");
+    let (after_rename, _) = rows(&s);
+    assert!(!Rc::ptr_eq(&before_rename, &after_rename));
+    assert_eq!(after_rename[1].title, "Child After");
+
+    // 2. `selected_id` invalidation: selecting an archived session surfaces it immediately.
+    let mut arch_backend = backend.clone();
+    arch_backend.session = "ses_arch".into();
+    let _ = workspace::bound(&mut s, &arch_backend);
+    let (after_select, _) = rows(&s);
+    assert!(!Rc::ptr_eq(&after_rename, &after_select));
+    assert!(after_select.iter().any(|r| r.id == "ses_arch"));
+
+    // Restore selection to `ses_main`.
+    let _ = workspace::bound(&mut s, &backend);
+    let (back_to_main, _) = rows(&s);
+    assert!(!back_to_main.iter().any(|r| r.id == "ses_arch"));
+
+    // 3. `forget_pending_request` invalidates cache when removing a pending permission.
+    let mut agent = ready_agent(&s, &project.id, "ses_main");
+    agent.permissions.push(Permission {
+        tool: None,
+        diff: None,
+        id: "perm-arch".into(),
+        session_id: "ses_arch".into(),
+        action: "bash".into(),
+        resources: vec![],
+        message: String::new(),
+        supported: true,
+        can_save: true,
+    });
+    s.agent = Some(agent);
+    let (with_perm, _) = rows(&s);
+    assert!(
+        with_perm.iter().any(|r| r.id == "ses_arch"),
+        "pending permission keeps archived session live"
+    );
+    s.agent
+        .as_mut()
+        .unwrap()
+        .resolve_external_request(false, "perm-arch");
+    let (after_forget, _) = rows(&s);
+    assert!(
+        !Rc::ptr_eq(&with_perm, &after_forget),
+        "forget_pending_request must invalidate ProjectionKey.agent_rev"
+    );
+    assert!(!after_forget.iter().any(|r| r.id == "ses_arch"));
+    s.agent = None;
+
+    // 4. `ConfirmedAbsent` invalidates cache by bumping `status_version`.
+    workspace::fixture_session_marker(
+        &mut s,
+        "ses_arch",
+        None,
+        workspace::SessionRowStatus::Working,
+    );
+    let (with_working, _) = rows(&s);
+    assert!(with_working.iter().any(|r| r.id == "ses_arch"));
+    workspace::fixture_confirm_session_absent(&mut s, "ses_arch");
+    let (after_absent, _) = rows(&s);
+    assert!(
+        !Rc::ptr_eq(&with_working, &after_absent),
+        "ConfirmedAbsent must bump status_version and invalidate projection cache"
+    );
+    assert!(!after_absent.iter().any(|r| r.id == "ses_arch"));
+
+    // 5. Switching between two workspace tabs open on the SAME project on the SAME connection
+    //    must never collide in `ProjectionCache`, even when both tabs have identical
+    //    `status_version`, `scope`, `catalogue_hash`, and `selected_id`.
+    let mut tx = Tx::default();
+    let sessions_copy = s.screen.launcher().unwrap().sessions.clone();
+    // Tab 0: mark `ses_arch` working.
+    workspace::fixture_session_marker(
+        &mut s,
+        "ses_arch",
+        None,
+        workspace::SessionRowStatus::Working,
+    );
+    let tab0_status_v = workspace::session_status_version(&s);
+
+    // Create Tab 1 on the exact same project/connection/sessions and bump its status_version to
+    // match Tab 0 while marking a DIFFERENT archived session (`ses_arch_b`) working.
+    workspace::new_tab(&mut s, &mut tx);
+    workspace::opened(&mut s, &project);
+    let _ = workspace::bound(&mut s, &backend);
+    {
+        let l = s.screen.launcher_mut().unwrap();
+        l.connection = Some(backend.clone());
+        l.project = Some(project.clone());
+        l.sessions = sessions_copy;
+    }
+    while workspace::session_status_version(&s) + 1 < tab0_status_v {
+        workspace::fixture_session_marker(
+            &mut s,
+            "ses_main",
+            None,
+            workspace::SessionRowStatus::Working,
+        );
+    }
+    workspace::fixture_session_marker(
+        &mut s,
+        "ses_arch_b",
+        None,
+        workspace::SessionRowStatus::Working,
+    );
+    assert_eq!(
+        workspace::session_status_version(&s),
+        tab0_status_v,
+        "both tabs share the exact same status_version to exercise tab-key disambiguation"
+    );
+
+    let (tab1_rows, _) = rows(&s);
+    assert!(tab1_rows.iter().any(|r| r.id == "ses_arch_b"));
+    assert!(!tab1_rows.iter().any(|r| r.id == "ses_arch"));
+
+    workspace::select_index(&mut s, 0, &mut tx);
+    let (tab0_rows, _) = rows(&s);
+    assert!(
+        !Rc::ptr_eq(&tab1_rows, &tab0_rows),
+        "switching between two tabs on the same project must invalidate ProjectionCache"
+    );
+    assert!(tab0_rows.iter().any(|r| r.id == "ses_arch"));
+    assert!(!tab0_rows.iter().any(|r| r.id == "ses_arch_b"));
+}
+
+#[test]
+fn rows_mark_read_short_circuits_when_tree_has_no_clearable_badges() {
+    let mut state = ready_project_state();
+    let project = state.screen.launcher().unwrap().project.clone().unwrap();
+    let backend = test_backend(&project.id, "session");
+    backend.replace_session_children(
+        &project,
+        [ChildSession {
+            id: "child-clean".into(),
+            title: "Clean Child".into(),
+            parent_id: "session".into(),
+            updated: 1,
+        }],
+    );
+    state.screen.launcher_mut().unwrap().connection = Some(backend);
+
+    // 1. No clearable badges anywhere (`any_clearable == false`): right-click on parent expander
+    //    must NOT open an actionable `mark-read` popup (or keeps it disabled).
+    let mut rt = Runtime::new(state, english, (1280.0, 800.0), Env::new(true, 1.0));
+    settle(&mut rt);
+    let (x, y) = rt.find("session-expand-session").unwrap();
+    rt.secondary_down(x, y);
+    rt.secondary_up(x, y);
+    settle(&mut rt);
+    assert!(
+        rt.popup_menu().is_none() || rt.resolve_popup(Some("mark-read")).is_err(),
+        "mark-read must be disabled when no clearable badges exist"
+    );
+    let _ = rt.resolve_popup(None);
+    settle(&mut rt);
+
+    // 2. Unrelated sibling root (`second`) has an Idle badge (`any_clearable == true`), while
+    //    `session` and its descendants have none: `session` expander must still short-circuit.
+    rt.update(|s, _| {
+        workspace::fixture_session_marker(s, "second", None, workspace::SessionRowStatus::Idle);
+    });
+    settle(&mut rt);
+    assert!(workspace::active_has_clearable_badges(&rt.state));
+    let (x, y) = rt.find("session-expand-session").unwrap();
+    rt.secondary_down(x, y);
+    rt.secondary_up(x, y);
+    settle(&mut rt);
+    assert!(
+        rt.popup_menu().is_none() || rt.resolve_popup(Some("mark-read")).is_err(),
+        "mark-read must stay disabled when only an unrelated sibling has a clearable badge"
+    );
+    let _ = rt.resolve_popup(None);
+    settle(&mut rt);
+
+    // 3. Marking `child-clean` Idle enables `mark-read` on `session` and clears it on invoke.
+    rt.update(|s, _| {
+        workspace::fixture_session_marker(
+            s,
+            "child-clean",
+            Some("session"),
+            workspace::SessionRowStatus::Idle,
+        );
+    });
+    settle(&mut rt);
+    assert_eq!(
+        workspace::session_badge_state(&rt.state, "child-clean"),
+        Some(workspace::SessionRowStatus::Idle)
+    );
+    let (x, y) = rt.find("session-expand-session").unwrap();
+    rt.secondary_down(x, y);
+    rt.secondary_up(x, y);
+    settle(&mut rt);
+    assert!(rt.popup_menu().is_some());
+    rt.resolve_popup(Some("mark-read")).unwrap();
+    settle(&mut rt);
+    assert_eq!(
+        workspace::session_badge_state(&rt.state, "child-clean"),
+        None
+    );
+    assert_eq!(
+        workspace::session_badge_state(&rt.state, "second"),
+        Some(workspace::SessionRowStatus::Idle),
+        "unrelated sibling badge must remain untouched"
+    );
+}

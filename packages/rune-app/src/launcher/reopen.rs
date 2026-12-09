@@ -78,6 +78,7 @@ pub(super) fn apply(s: &mut State, opening: Opening, backend: Backend, title: St
     l.next = None;
     l.consumed_cursors.clear();
     l.listing_epoch = l.listing_epoch.wrapping_add(1);
+    l.bump_sessions_revision();
     workspace::capture(s);
     workspace::opened(s, &project);
     workspace::bound(s, &backend);

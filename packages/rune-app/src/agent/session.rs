@@ -136,6 +136,7 @@ impl Ui {
         self.own_permissions_rev = 0;
         self.own_forms_rev = 0;
         self.external_requests_rev = 0;
+        self.pending_mutation_rev = 0;
         self.external_request_dirs.clear();
         self.external_form_ids.clear();
         self.external_form_ids_known = false;

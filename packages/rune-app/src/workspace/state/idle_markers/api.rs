@@ -45,6 +45,115 @@ pub(crate) fn session_parent_version(s: &State) -> u64 {
         .map_or(0, |entry| entry.idle_markers.parent_version())
 }
 
+pub(crate) fn session_status_version(s: &State) -> u64 {
+    s.workspace
+        .as_ref()
+        .and_then(|ui| ui.entries.get(ui.active))
+        .map_or(0, |entry| entry.idle_markers.status_version())
+}
+
+pub(crate) fn active_has_clearable_badges(s: &State) -> bool {
+    let tracker_has = s
+        .workspace
+        .as_ref()
+        .and_then(|ui| ui.entries.get(ui.active))
+        .is_some_and(|entry| entry.idle_markers.has_any_clearable());
+    if tracker_has {
+        return true;
+    }
+    let Some(l) = s.screen.launcher() else {
+        return false;
+    };
+    let Some(conn) = l.connection.as_ref() else {
+        return false;
+    };
+    let project = s
+        .workspace
+        .as_ref()
+        .and_then(|ui| ui.entries.get(ui.active))
+        .and_then(|entry| entry.project.as_ref())
+        .or(l.project.as_ref());
+    project.is_some_and(|p| conn.has_interrupted_sessions(p))
+}
+
+pub(crate) fn session_live_ids<'a>(s: &'a State) -> std::collections::HashSet<&'a str> {
+    let mut out = std::collections::HashSet::new();
+    if let Some(entry) = s
+        .workspace
+        .as_ref()
+        .and_then(|ui| ui.entries.get(ui.active))
+    {
+        entry.idle_markers.collect_live_ids(&mut out);
+    }
+    if let Some(agent) = s.agent.as_ref() {
+        let own = agent.session_id();
+        for p in &agent.permissions {
+            let sid = p.target_session(own);
+            if !sid.is_empty() {
+                out.insert(sid);
+            }
+        }
+        for (sid, ids) in &agent.external_permission_ids {
+            if !sid.is_empty() && !ids.is_empty() {
+                out.insert(sid.as_str());
+            }
+        }
+        for f in &agent.forms {
+            if !matches!(f.owner, crate::agent_api::FormOwner::Global(_)) {
+                let sid = f.owner.session_id(own);
+                if !sid.is_empty() {
+                    out.insert(sid);
+                }
+            }
+        }
+        for (sid, ids) in &agent.external_form_ids {
+            if !sid.is_empty() && !ids.is_empty() {
+                out.insert(sid.as_str());
+            }
+        }
+    }
+    out
+}
+
+pub(crate) fn session_pending_input_ids<'a>(s: &'a State) -> std::collections::HashSet<&'a str> {
+    let mut out = std::collections::HashSet::new();
+    if let Some(entry) = s
+        .workspace
+        .as_ref()
+        .and_then(|ui| ui.entries.get(ui.active))
+    {
+        entry.idle_markers.collect_pending_input_ids(&mut out);
+    }
+    if let Some(agent) = s.agent.as_ref() {
+        let own = agent.session_id();
+        for p in &agent.permissions {
+            let sid = p.target_session(own);
+            if !sid.is_empty() {
+                out.insert(sid);
+            }
+        }
+        for (sid, ids) in &agent.external_permission_ids {
+            if !sid.is_empty() && !ids.is_empty() {
+                out.insert(sid.as_str());
+            }
+        }
+        for f in &agent.forms {
+            if !matches!(f.owner, crate::agent_api::FormOwner::Global(_)) {
+                let sid = f.owner.session_id(own);
+                if !sid.is_empty() {
+                    out.insert(sid);
+                }
+            }
+        }
+        for (sid, ids) in &agent.external_form_ids {
+            if !sid.is_empty() && !ids.is_empty() {
+                out.insert(sid.as_str());
+            }
+        }
+    }
+    out
+}
+
 pub(crate) fn session_badge_state(s: &State, session_id: &str) -> Option<SessionRowStatus> {
     let active_tab = s
         .workspace
@@ -147,6 +256,7 @@ pub(crate) fn clear_session_badge(s: &mut State, session_id: &str) -> bool {
             .idle_markers
             .seen_interrupted
             .insert(session_id.to_owned(), boundary);
+        entry.idle_markers.bump_status_version();
         if let Tab::Workspace(w) = &mut entry.saved {
             w.view
                 .seen_interruptions
@@ -249,4 +359,20 @@ pub(crate) fn fixture_session_marker(
                 .observe_idle(session_id, Some(parent_id), now);
         }
     }
+}
+
+#[cfg(test)]
+pub(crate) fn fixture_confirm_session_absent(s: &mut State, session_id: &str) {
+    let Some(ui) = &mut s.workspace else {
+        return;
+    };
+    let Some(entry) = ui.entries.get_mut(ui.active) else {
+        return;
+    };
+    let now = ui.clock;
+    entry.idle_markers.apply_parent_outcome(
+        session_id,
+        super::ParentLookupOutcome::ConfirmedAbsent,
+        now,
+    );
 }

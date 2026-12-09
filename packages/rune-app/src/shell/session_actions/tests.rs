@@ -399,3 +399,90 @@ fn switching_projects_keeps_each_projects_expanded_rows() {
     host.reset_scope(Some((b.0, b.1, 2)));
     assert_eq!(host.expanded, HashSet::from(["ses_other".to_owned()]));
 }
+
+#[test]
+fn expand_ancestors_retries_when_ancestor_arrives_on_more_page_or_linked_reload() {
+    let mut s = state_with_sessions("http://127.0.0.1:9");
+    let (backend, project) = {
+        let l = s.screen.launcher().unwrap();
+        (l.connection.clone().unwrap(), l.project.clone().unwrap())
+    };
+    backend.client.record_session_children(
+        &project.id,
+        [codenomad_client::http::ChildSession {
+            id: "deep-child".into(),
+            title: "Deep Child".into(),
+            parent_id: "root-page2".into(),
+            updated: 20,
+        }],
+    );
+    let mut child_backend = backend.clone();
+    child_backend.workspace = project.id.clone();
+    child_backend.session = "deep-child".into();
+    let _ = workspace::bound(&mut s, &child_backend);
+
+    // 1. First attempt fails because `root-page2` is not yet in `l.sessions` or `l.linked.rows`.
+    let epoch_before = s.screen.launcher().unwrap().listing_epoch;
+    assert!(!super::filters::expand_ancestors_for_active(&mut s));
+    assert!(!super::is_expanded(&s, "root-page2"));
+    assert!(s.session_actions.last_expand_attempt.is_some());
+
+    // 2. A `more == true` page adds `root-page2` without bumping `listing_epoch`.
+    s.screen.launcher_mut().unwrap().apply_background_page(
+        "cursor-page2",
+        crate::catalog::Sessions {
+            rows: vec![Session {
+                id: "root-page2".into(),
+                title: "Root on Page 2".into(),
+            }],
+            next: None,
+        },
+        Some("deep-child"),
+    );
+    assert_eq!(
+        s.screen.launcher().unwrap().listing_epoch,
+        epoch_before,
+        "more == true page preserves listing_epoch"
+    );
+    assert!(
+        super::filters::expand_ancestors_for_active(&mut s),
+        "expand_ancestors_for_active must retry and succeed after a more == true page"
+    );
+    assert!(super::is_expanded(&s, "root-page2"));
+
+    // 3. Equal-length linked reload with a new root also invalidates `last_expand_attempt`.
+    backend.client.record_session_children(
+        &project.id,
+        [codenomad_client::http::ChildSession {
+            id: "linked-child".into(),
+            title: "Linked Child".into(),
+            parent_id: "linked-root-b".into(),
+            updated: 30,
+        }],
+    );
+    child_backend.session = "linked-child".into();
+    let _ = workspace::bound(&mut s, &child_backend);
+    {
+        let l = s.screen.launcher_mut().unwrap();
+        l.linked.rows = vec![Session {
+            id: "linked-root-a".into(),
+            title: "Linked A".into(),
+        }];
+        l.bump_sessions_revision();
+    }
+    assert!(!super::filters::expand_ancestors_for_active(&mut s));
+    assert!(!super::is_expanded(&s, "linked-root-b"));
+    {
+        let l = s.screen.launcher_mut().unwrap();
+        l.linked.rows = vec![Session {
+            id: "linked-root-b".into(),
+            title: "Linked B".into(),
+        }];
+        l.bump_sessions_revision();
+    }
+    assert!(
+        super::filters::expand_ancestors_for_active(&mut s),
+        "equal-length linked reload must invalidate last_expand_attempt"
+    );
+    assert!(super::is_expanded(&s, "linked-root-b"));
+}

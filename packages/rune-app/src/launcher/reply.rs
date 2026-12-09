@@ -219,6 +219,7 @@ pub(super) fn apply(s: &mut State, result: Result<Reply>, ctx: ReplyContext, tx:
                             title,
                         },
                     );
+                    l.bump_sessions_revision();
                     l.search_results.invalidate();
                 }
             } else if stale_connection {
@@ -231,6 +232,7 @@ pub(super) fn apply(s: &mut State, result: Result<Reply>, ctx: ReplyContext, tx:
                             title,
                         },
                     );
+                    l.bump_sessions_revision();
                 }
                 l.search_results.invalidate();
                 l.rebind_after_send = None;
@@ -263,6 +265,7 @@ pub(super) fn apply(s: &mut State, result: Result<Reply>, ctx: ReplyContext, tx:
             if !stopped_in_flight {
                 if !l.sessions.iter().any(|row| row.id == session.id) {
                     l.sessions.insert(0, session);
+                    l.bump_sessions_revision();
                 }
                 l.search_results.invalidate();
             }
@@ -318,6 +321,9 @@ pub(super) fn apply(s: &mut State, result: Result<Reply>, ctx: ReplyContext, tx:
             l.linked
                 .rows
                 .retain(|row| !unavailable_ids.contains(&row.id));
+            if !unavailable_ids.is_empty() {
+                l.bump_sessions_revision();
+            }
             if let Some(pages) = &mut l.linked.pages {
                 pages.rows.retain(|row| !unavailable_ids.contains(&row.id));
             }
