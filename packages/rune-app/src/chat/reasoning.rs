@@ -504,7 +504,9 @@ fn reasoning_card(
 ) -> El {
     let display = &s.transcript_display;
     let streaming = !message_completed && s.phase == crate::Phase::Streaming;
-    let throttled = part.provenance != TextProvenance::Closed && part.units > document::TOOL_LIMIT;
+    let throttled = !message_completed
+        && part.provenance != TextProvenance::Closed
+        && part.units > document::TOOL_LIMIT;
     let live_tick = (part.created.is_some() && part.completed.is_none() && streaming)
         .then(|| (display.tool_clock.epoch(), display.tool_clock.generation()));
     let body_steps = display.steps(&format!("{fragment}-body"));
@@ -677,6 +679,7 @@ fn reasoning_card(
                     message,
                     fragment,
                     part,
+                    message_completed,
                     summary.body,
                     (retained, total),
                     query,
@@ -690,11 +693,13 @@ fn reasoning_card(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn body(
     s: &State,
     message: &str,
     key: &str,
     part: &Reasoning,
+    message_completed: bool,
     body_text: &str,
     totals: (usize, usize),
     query: Option<Query<'_>>,
@@ -717,7 +722,10 @@ fn body(
                                 .selectable(true),
                         )
                     };
-                    if part.provenance != TextProvenance::Closed && units > document::TOOL_LIMIT {
+                    if !message_completed
+                        && part.provenance != TextProvenance::Closed
+                        && units > document::TOOL_LIMIT
+                    {
                         markdown::hold_frame(
                             format!("{key}-stream"),
                             (

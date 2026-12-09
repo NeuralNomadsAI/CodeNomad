@@ -927,6 +927,7 @@ fn reasoning_card_claims_single_search_anchor_and_stops_live_timer_when_ready() 
                 "m1",
                 "reasoning-m1:0",
                 &part,
+                true,
                 "Plan details",
                 (12, 12),
                 Some(q),
@@ -1174,4 +1175,65 @@ fn run_anchor_honors_native_reasoning_run_ordinal_under_filtered_window() {
     assert_eq!(run_anchor(&msg, 0..0, 1, false), Some(block_key("step", 1)));
     assert_eq!(run_anchor(&msg, 0..0, 2, false), None);
     assert_eq!(run_anchor(&msg, 0..0, 3, false), Some(block_key("step", 3)));
+}
+
+#[test]
+fn completed_message_unthrottles_long_non_closed_reasoning() {
+    use rune::{Env, Runtime};
+
+    let make_row = |marker: &str| {
+        let mut text = format!("**Plan**\n\n{marker}\n");
+        text.push_str(&"x".repeat(document::TOOL_LIMIT + 512));
+        let units = text.encode_utf16().count();
+        crate::Message {
+            id: "m-done".into(),
+            role: "assistant".into(),
+            completed: true,
+            body: String::new(),
+            usage: None,
+            parts: vec![crate::content::Part::Reasoning(Reasoning {
+                part_index: Some(0),
+                run_ordinal: None,
+                ordinal: 0,
+                text,
+                units,
+                retained_units: units,
+                provenance: TextProvenance::Partial,
+                created: Some(1_000),
+                completed: None,
+            })],
+        }
+        .into()
+    };
+
+    let mut s = crate::init();
+    crate::settings::fixture_transcript(&mut s, serde_json::json!({"showThinkingBlocks": true}));
+    s.phase = crate::Phase::Ready;
+    s.messages = vec![make_row("INITIAL_TOKEN")];
+    Display::set_group_expanded(&mut s, &[block_key("m-done", 0)], true);
+
+    let mut rt = Runtime::new(
+        s,
+        |s, cx| crate::strings::with_locale("en", || crate::view(s, cx)),
+        (960.0, 820.0),
+        Env::new(false, 1.0),
+    );
+    settle(&mut rt);
+    assert!(
+        rt.accessibility_json()
+            .to_string()
+            .contains("INITIAL_TOKEN")
+    );
+
+    // Update the completed message's non-closed reasoning text without advancing stream_version.
+    rt.update(|s, _| {
+        s.messages = vec![make_row("UPDATED_FINAL_TOKEN")];
+        s.revision += 1;
+    });
+    settle(&mut rt);
+    let tree = rt.accessibility_json().to_string();
+    assert!(
+        tree.contains("UPDATED_FINAL_TOKEN"),
+        "completed message must not stay throttled on stream_version when reasoning provenance is non-Closed: {tree}"
+    );
 }

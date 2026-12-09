@@ -321,6 +321,7 @@ impl Display {
             self.stream = StreamRender::default();
             self.live_ansi.get_mut().clear();
             self.children.clear();
+            self.task_deliveries.get_mut().clear();
             self.tool_clock.reset();
             self.usage_family.close();
             self.pictures.clear();
@@ -716,20 +717,25 @@ impl Display {
             | clock;
         let dirty = timeline | focus_changed;
         if changed {
-            s.transcript_display.stream.pending = s.messages.last().is_some_and(|row| {
-                let index = s.messages.len() - 1;
-                !row.completed
-                    && row.parts.iter().enumerate().any(|(part_index, part)| {
-                        matches!(part, crate::content::Part::Text(t)
-                    if t.provenance != crate::content::TextProvenance::Closed
-                        && super::transcript::paints_part(s, index, part_index)
-                        && t.text.encode_utf16().nth(super::document::TOOL_LIMIT).is_some())
-                            || matches!(part, crate::content::Part::Reasoning(t)
+            s.transcript_display.stream.pending =
+                s.messages.iter().enumerate().rev().any(|(index, row)| {
+                    !row.completed
+                        && row.parts.iter().enumerate().any(|(part_index, part)| {
+                            matches!(part, crate::content::Part::Text(t)
                             if t.provenance != crate::content::TextProvenance::Closed
-                                && t.units > super::document::TOOL_LIMIT
-                                && super::transcript::reasoning_body_visible(s, index, part_index))
-                    })
-            });
+                                && super::transcript::paints_part(s, index, part_index)
+                                && super::document::exceeds_units(
+                                    &t.text,
+                                    super::document::TOOL_LIMIT,
+                                ))
+                                || matches!(part, crate::content::Part::Reasoning(t)
+                                if t.provenance != crate::content::TextProvenance::Closed
+                                    && t.units > super::document::TOOL_LIMIT
+                                    && super::transcript::reasoning_body_visible(
+                                        s, index, part_index,
+                                    ))
+                        })
+                });
         }
         let stream = &mut s.transcript_display.stream;
         if !stream.pending {
@@ -857,4 +863,92 @@ fn disclosure_survives_session_switch_and_never_crosses_workspaces() {
     assert!(s.transcript_display.toggled(key));
     s.transcript_display.bind("other", "project", "a");
     assert_eq!(s.transcript_display.steps(key), 0);
+}
+
+#[cfg(test)]
+#[test]
+fn stream_clock_ticks_when_trailing_row_follows_streaming_reply() {
+    use rune::{Env, Runtime};
+    use serde_json::json;
+
+    let mut s = crate::init();
+    s.phase = crate::Phase::Streaming;
+    let streaming_reply: crate::history::Row = crate::history::decode_message(&json!({
+        "id": "live-reply",
+        "type": "assistant",
+        "time": {"created": 1},
+        "content": [{"type": "text", "text": "a".repeat(super::document::TOOL_LIMIT + 64)}]
+    }))
+    .unwrap()
+    .into();
+    let steer: crate::history::Row = crate::history::decode_message(&json!({
+        "id": "steer-user",
+        "type": "user",
+        "time": {"created": 2},
+        "text": "Follow-up steer"
+    }))
+    .unwrap()
+    .into();
+    s.messages = vec![streaming_reply, steer];
+
+    let mut rt = Runtime::new(s, |_, _| rune::col(), (800.0, 600.0), Env::new(false, 1.0));
+    let before = rt.state.transcript_display.stream_version();
+    rt.update(|s, tx| {
+        Display::poll(s, true, 1.0, tx);
+        Display::poll(s, false, 1.0 + RENDER_INTERVAL + 0.05, tx);
+    });
+    assert!(
+        rt.state.transcript_display.stream_version() > before,
+        "200ms stream clock must tick when a trailing steer/report row follows a >10k streaming reply"
+    );
+}
+
+#[cfg(test)]
+#[test]
+fn bind_clears_task_deliveries_on_session_switch() {
+    use serde_json::json;
+
+    let mut s = crate::init();
+    s.transcript_display.bind("server", "project", "a");
+    let launch: crate::history::Row = crate::history::decode_message(&json!({
+        "id": "m-task",
+        "type": "assistant",
+        "time": {"created": 1, "completed": 2},
+        "content": [{
+            "type": "tool",
+            "id": "call-task",
+            "name": "task",
+            "time": {"ran": 1},
+            "state": {
+                "status": "completed",
+                "input": {"description": "child"},
+                "metadata": {"sessionId": "child-1", "status": "running"}
+            }
+        }]
+    }))
+    .unwrap()
+    .into();
+    let tool = match &launch.parts[0] {
+        crate::content::Part::Tool(t) => t.clone(),
+        _ => unreachable!(),
+    };
+    s.messages = vec![launch];
+    let _ = crate::strings::with_locale("en", || super::tools::view(&s, "m-task", &tool, false));
+    assert!(
+        s.transcript_display
+            .task_deliveries
+            .borrow()
+            .retained_bytes()
+            > 0,
+        "precondition: task_deliveries cache should be populated"
+    );
+    s.transcript_display.bind("server", "project", "b");
+    assert_eq!(
+        s.transcript_display
+            .task_deliveries
+            .borrow()
+            .retained_bytes(),
+        0,
+        "same-workspace session switch must clear task_deliveries cache"
+    );
 }
