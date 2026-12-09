@@ -1,15 +1,17 @@
-import { z } from "zod"
+import { Schema } from "effect"
+import { contractSchema, hex64, strRange, type ContractSchema } from "../schema-contract"
 import type { MemoryContext, MemoryOperation } from "./contract"
 export type { MemoryOperation, MemoryContext, MemorySettings, MemoryVersionedEntry, MemoryUIEntry, MemoryListEntry, MemoryUIListResult, MemoryResult, MemoryApiError } from "./contract"
 
-const scope = z.enum(["global", "project"])
-const id = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/)
-const revision = z.string().regex(/^[a-f0-9]{64}$/)
-const content = z.object({ title: z.string(), type: z.enum(["fact", "preference", "reference"]), text: z.string() }).strict()
-export const MemoryOperationSchema: z.ZodType<MemoryOperation> = z.discriminatedUnion("action", [
-  z.object({ action: z.literal("list"), scope }).strict(),
-  z.object({ action: z.literal("read"), scope, query: z.string().min(1).max(200) }).strict(),
-  z.object({ action: z.literal("save"), scope, content, id: id.optional(), revision: revision.optional() }).strict(),
-  z.object({ action: z.literal("delete"), scope, id, revision }).strict(),
-])
-export const MemoryContextSchema: z.ZodType<MemoryContext> = z.object({ workspaceId: z.string().min(1).max(200), directory: z.string().min(1).max(4096).optional() }).strict()
+const scope = Schema.Literals(["global", "project"])
+const id = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/))
+const content = Schema.Struct({ title: Schema.String, type: Schema.Literals(["fact", "preference", "reference"]), text: Schema.String })
+export const MemoryOperationSchema: ContractSchema<MemoryOperation> = contractSchema(Schema.Union([
+  Schema.Struct({ action: Schema.Literal("list"), scope }),
+  Schema.Struct({ action: Schema.Literal("read"), scope, query: strRange(1, 200) }),
+  Schema.Struct({ action: Schema.Literal("save"), scope, content, id: Schema.optional(id), revision: Schema.optional(hex64) }),
+  Schema.Struct({ action: Schema.Literal("delete"), scope, id, revision: hex64 }),
+]))
+export const MemoryContextSchema: ContractSchema<MemoryContext> = contractSchema(
+  Schema.Struct({ workspaceId: strRange(1, 200), directory: Schema.optional(strRange(1, 4096)) }),
+)

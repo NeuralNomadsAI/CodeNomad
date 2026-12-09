@@ -1,43 +1,92 @@
-import { z } from "zod"
+import { Schema } from "effect"
+import { contractSchema, hex64, intRange, nonNegativeInt, strMax, strRange, type ContractOutput } from "../../schema-contract"
 import { assetTargetSchema, assetReadResultSchema } from "./assets-contract"
 import { sessionPermissionRules } from "./permission-rules-contract"
 
 // Fixed gallery methods over image `read` parts of one session (dev-docs/SESSION_PRUNING_RPC.md#image-gallery).
-const Id = z.string().min(1).max(256)
-const Key = z.string().regex(/^[\w-]{22}$/)
+const Id = strRange(1, 256)
+const Key = Schema.String.check(Schema.isPattern(/^[\w-]{22}$/))
 export const GALLERY_RESPONSE_LIMIT = 1024 * 1024
-export const generationTargetSchema = z.object({ messageID: Id, part: z.number().int().min(0).max(100000),
-  call: z.number().int().min(0).max(100000).optional(), digest: z.string().regex(/^[a-f0-9]{64}$/) }).strict()
-export const imagesInputSchema = z.object({ sessionID: Id, cursor: z.string().max(4096).optional(), prompts: z.boolean().optional() }).strict()
-export const imageReadInputSchema = z.object({ sessionID: Id, target: assetTargetSchema }).strict()
-export const imageReferenceInputSchema = z.object({ sessionID: Id, target: z.union([assetTargetSchema, generationTargetSchema]) }).strict()
-export const imagesConversationInputSchema = z.object({ mode: z.enum(["lookup", "open", "new"]), title: z.string().min(1).max(256).optional(),
-  agent: z.string().min(1).max(256).optional(),
-  model: z.object({ providerID: Id, id: Id, variant: z.string().min(1).max(256).optional() }).strict().optional() }).strict()
-export const imagesConversationNativeInputSchema = imagesConversationInputSchema.extend({ permissions: sessionPermissionRules.optional() }).strict()
+export const generationTargetSchema = contractSchema(Schema.Struct({
+  messageID: Id,
+  part: intRange(0, 100000),
+  call: Schema.optional(intRange(0, 100000)),
+  digest: hex64,
+}))
+export const imagesInputSchema = contractSchema(Schema.Struct({
+  sessionID: Id,
+  cursor: Schema.optional(strMax(4096)),
+  prompts: Schema.optional(Schema.Boolean),
+}))
+export const imageReadInputSchema = contractSchema(Schema.Struct({ sessionID: Id, target: assetTargetSchema.schema }))
+export const imageReferenceInputSchema = contractSchema(Schema.Struct({
+  sessionID: Id,
+  target: Schema.Union([assetTargetSchema.schema, generationTargetSchema.schema]),
+}))
+const imagesConversationFields = {
+  mode: Schema.Literals(["lookup", "open", "new"]),
+  title: Schema.optional(strRange(1, 256)),
+  agent: Schema.optional(strRange(1, 256)),
+  model: Schema.optional(Schema.Struct({ providerID: Id, id: Id, variant: Schema.optional(strRange(1, 256)) })),
+}
+export const imagesConversationInputSchema = contractSchema(Schema.Struct(imagesConversationFields))
+export const imagesConversationNativeInputSchema = contractSchema(Schema.Struct({
+  ...imagesConversationFields,
+  permissions: Schema.optional(sessionPermissionRules.schema),
+}))
 
-const blocked = z.object({ status: z.literal("blocked"), reason: z.string().max(80) }).strict()
-const annotation = { prompt: z.string().max(8192).optional(), promptTruncated: z.literal(true).optional(), model: z.string().max(256).optional() }
-const common = { series: Key, time: z.number().nullable() }
-const imageEntry = z.object({ kind: z.literal("image"), target: assetTargetSchema, ...common, label: z.string().max(128).nullable(),
-  mime: z.string().max(128), origin: z.enum(["proven", "unverifiable"]), generationKey: Key.optional(),
-  parentKeys: z.array(Key).max(100000).optional(), otherRefs: z.number().int().min(0).optional(), ...annotation }).strict()
-const generationEntry = z.object({ kind: z.literal("generation"), target: generationTargetSchema, ...common, key: Key,
-  tool: z.enum(["streaming", "running", "completed", "error", "unknown"]),
-  outcome: z.enum(["none", "completed", "error", "cancelled", "unknown"]), ...annotation }).strict()
-export const imagesResultSchema = z.union([blocked, z.object({ status: z.literal("page"),
-  entries: z.array(z.union([imageEntry, generationEntry])).max(64), cursor: z.string().max(4096).nullable() }).strict()])
+const blocked = Schema.Struct({ status: Schema.Literal("blocked"), reason: strMax(80) })
+const annotation = {
+  prompt: Schema.optional(strMax(8192)),
+  promptTruncated: Schema.optional(Schema.Literal(true)),
+  model: Schema.optional(strMax(256)),
+}
+const common = { series: Key, time: Schema.NullOr(Schema.Finite) }
+const imageEntry = Schema.Struct({
+  kind: Schema.Literal("image"),
+  target: assetTargetSchema.schema,
+  ...common,
+  label: Schema.NullOr(strMax(128)),
+  mime: strMax(128),
+  origin: Schema.Literals(["proven", "unverifiable"]),
+  generationKey: Schema.optional(Key),
+  parentKeys: Schema.optional(Schema.Array(Key).check(Schema.isMaxLength(100000))),
+  otherRefs: Schema.optional(nonNegativeInt),
+  ...annotation,
+})
+const generationEntry = Schema.Struct({
+  kind: Schema.Literal("generation"),
+  target: generationTargetSchema.schema,
+  ...common,
+  key: Key,
+  tool: Schema.Literals(["streaming", "running", "completed", "error", "unknown"]),
+  outcome: Schema.Literals(["none", "completed", "error", "cancelled", "unknown"]),
+  ...annotation,
+})
+export const imagesResultSchema = contractSchema(Schema.Union([
+  blocked,
+  Schema.Struct({
+    status: Schema.Literal("page"),
+    entries: Schema.Array(Schema.Union([imageEntry, generationEntry])).check(Schema.isMaxLength(64)),
+    cursor: Schema.NullOr(strMax(4096)),
+  }),
+]))
 export const imageReadResultSchema = assetReadResultSchema
-export const imageReferenceResultSchema = z.union([blocked, z.object({ status: z.literal("path"), path: z.string().min(1).max(4096) }).strict(),
-  z.object({ status: z.literal("refused"), reason: z.enum(["unverifiable", "outside", "changed", "not-gallery", "missing"]) }).strict()])
-export const imagesConversationResultSchema = z.union([blocked,
-  z.object({ status: z.enum(["absent", "unknown"]) }).strict(),
-  z.object({ status: z.literal("found"), sessionID: Id, created: z.boolean() }).strict()])
+export const imageReferenceResultSchema = contractSchema(Schema.Union([
+  blocked,
+  Schema.Struct({ status: Schema.Literal("path"), path: strRange(1, 4096) }),
+  Schema.Struct({ status: Schema.Literal("refused"), reason: Schema.Literals(["unverifiable", "outside", "changed", "not-gallery", "missing"]) }),
+]))
+export const imagesConversationResultSchema = contractSchema(Schema.Union([
+  blocked,
+  Schema.Struct({ status: Schema.Literals(["absent", "unknown"]) }),
+  Schema.Struct({ status: Schema.Literal("found"), sessionID: Id, created: Schema.Boolean }),
+]))
 
-export type GenerationTarget = z.infer<typeof generationTargetSchema>
-export type ImagesResult = z.infer<typeof imagesResultSchema>
+export type GenerationTarget = ContractOutput<typeof generationTargetSchema>
+export type ImagesResult = ContractOutput<typeof imagesResultSchema>
 export type GalleryEntry = Extract<ImagesResult, { status: "page" }>["entries"][number]
-export type ImageReferenceResult = z.infer<typeof imageReferenceResultSchema>
-export type ImagesConversationInput = z.infer<typeof imagesConversationInputSchema>
-export type ImagesConversationNativeInput = z.infer<typeof imagesConversationNativeInputSchema>
-export type ImagesConversationResult = z.infer<typeof imagesConversationResultSchema>
+export type ImageReferenceResult = ContractOutput<typeof imageReferenceResultSchema>
+export type ImagesConversationInput = ContractOutput<typeof imagesConversationInputSchema>
+export type ImagesConversationNativeInput = ContractOutput<typeof imagesConversationNativeInputSchema>
+export type ImagesConversationResult = ContractOutput<typeof imagesConversationResultSchema>

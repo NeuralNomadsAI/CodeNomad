@@ -1,13 +1,12 @@
 import path from "node:path"
-import type { z } from "zod"
-import type { messageTargetSchema } from "./contract"
+import type { MessageTarget } from "./contract"
 import { storageDirectory } from "./storage-path"
 import type { LocationRef } from "@opencode/client"
 import { projectStoredMedia, type MediaProjection } from "./media-blob"
 import { messageStorage } from "./message-storage"
 
 export async function readPruningPreview(
-  filename: unknown, target: z.infer<typeof messageTargetSchema>, location: LocationRef, projectID: string,
+  filename: unknown, target: MessageTarget, location: LocationRef, projectID: string,
 ): Promise<MediaProjection | undefined> {
   // Deliberately no default ~/.local/share path or UI-supplied override.
   if (typeof filename !== "string" || !path.isAbsolute(filename)) return undefined
