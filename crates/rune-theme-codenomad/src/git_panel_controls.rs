@@ -92,10 +92,13 @@ pub fn tertiary_button<S: 'static>(
     disabled: bool,
     press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
-    ThemeButton::secondary(label)
+    let label = label.into();
+    let font = tokens(dark()).text(TextRole::Label);
+    ThemeButton::secondary(label.clone())
         .control_size(ControlSize::Mini)
         .muted(true)
         .surface(ButtonSurface::Outline)
+        .label_with(move |_, ink| text(label).font(font).color(ink))
         .disabled(disabled)
         .on_press_tx(press)
         .build()

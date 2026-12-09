@@ -877,29 +877,29 @@ impl Servers {
                     .full_width()
                     .separate(Space::Xs)
                     .child(rune_theme_codenomad::feedback::inline_alert(prompt))
-                    .child(
-                        layout::action_row()
-                            .child(chrome::secondary_action(
-                                t("folderSelection.servers.remove"),
-                                !interactive || !state_loaded || self.busy,
-                                move |s: &mut S| {
-                                    if !interactive {
-                                        return;
-                                    }
-                                    let prefs = remove_shared.borrow();
-                                    access(s).remove_server(
-                                        remove_profile.clone(),
-                                        &prefs,
-                                        remove_wake.clone(),
-                                    );
-                                },
-                            ))
-                            .child(chrome::secondary_action(
-                                t("folderSelection.servers.dialog.cancel"),
-                                !interactive || self.busy,
-                                move |s: &mut S| access(s).confirm_remove = None,
-                            )),
-                    ),
+                    .child(rune_theme_codenomad::button::confirm_footer(
+                        chrome::secondary_action(
+                            t("folderSelection.servers.dialog.cancel"),
+                            !interactive || self.busy,
+                            move |s: &mut S| access(s).confirm_remove = None,
+                        )
+                        .autofocus(),
+                        layout::danger_button(
+                            t("folderSelection.servers.remove"),
+                            !interactive || !state_loaded || self.busy,
+                            move |s: &mut S| {
+                                if !interactive {
+                                    return;
+                                }
+                                let prefs = remove_shared.borrow();
+                                access(s).remove_server(
+                                    remove_profile.clone(),
+                                    &prefs,
+                                    remove_wake.clone(),
+                                );
+                            },
+                        ),
+                    )),
             );
         }
 

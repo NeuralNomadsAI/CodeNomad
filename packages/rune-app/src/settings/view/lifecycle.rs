@@ -473,13 +473,15 @@ fn settings_warning(locale: &&'static str, cx: &mut Cx<&'static str>, key: &str)
                 .pad(Space::Lg)
                 .separate(Space::Md)
                 .child(rune_theme_codenomad::feedback::inline_alert(t(key)))
-                .child(layout::button_tx(
-                    t("alertDialog.actions.ok"),
-                    false,
-                    |_: &mut &str, tx| {
-                        tx.close_window();
-                    },
-                ))
+                .child(rune_theme_codenomad::button::modal_footer([
+                    layout::primary_button_tx(
+                        t("alertDialog.actions.ok"),
+                        false,
+                        |_: &mut &str, tx| {
+                            tx.close_window();
+                        },
+                    ),
+                ]))
         })
         .locale_direction(locale)
     })

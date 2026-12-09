@@ -336,7 +336,13 @@ impl<S: 'static> Button<S> {
         } else {
             btn = btn.disabled(self.disabled).focusable(!self.disabled);
         }
-        if !self.disabled {
+        if self.disabled {
+            if self.focusable_when_disabled
+                && let Some(escape) = self.on_escape
+            {
+                btn = btn.on_key(escape_only_action(escape));
+            }
+        } else {
             btn = btn.hover(t.color("surface-hover-overlay"));
             if let Some(action) = self.press {
                 let click = action.clone();
@@ -348,6 +354,8 @@ impl<S: 'static> Button<S> {
                 } else {
                     btn = btn.on_key(enter_or_space_action(action));
                 }
+            } else if let Some(escape) = self.on_escape {
+                btn = btn.on_key(escape_only_action(escape));
             }
         }
         btn = btn.focus_ring(2.0, 2.0, k.c.border_focus);
@@ -454,7 +462,11 @@ impl<S: 'static> Button<S> {
         let mut el = if self.disabled {
             let built = kb.disabled(true).build(k);
             if self.focusable_when_disabled {
-                built.disabled(false).focusable(true).aria_disabled(true)
+                let mut focusable = built.disabled(false).focusable(true).aria_disabled(true);
+                if let Some(escape) = self.on_escape {
+                    focusable = focusable.on_key(escape_only_action(escape));
+                }
+                focusable
             } else {
                 built
             }
@@ -469,7 +481,11 @@ impl<S: 'static> Button<S> {
                 built.on_key(enter_action(action))
             }
         } else {
-            kb.build(k)
+            let mut built = kb.build(k);
+            if let Some(escape) = self.on_escape {
+                built = built.on_key(escape_only_action(escape));
+            }
+            built
         };
 
         if self.navigation_link {
@@ -502,6 +518,20 @@ fn metric_icon_size(k: &Kit, size: ControlSize) -> f32 {
         ControlSize::Large => metrics.large.icon,
         ControlSize::ExtraLarge => metrics.extra_large.icon,
         _ => metrics.regular.icon,
+    }
+}
+
+fn escape_only_action<S: 'static>(
+    escape: TxAction<S>,
+) -> impl Fn(&mut S, &KeyEvent, &mut Tx) -> bool + 'static {
+    move |s, event, tx| {
+        if event.mods != Mods::default() || event.key != Key::Escape {
+            return false;
+        }
+        if !tx.key_repeat() {
+            escape(s, tx);
+        }
+        true
     }
 }
 

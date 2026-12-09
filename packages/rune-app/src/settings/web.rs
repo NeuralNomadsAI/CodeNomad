@@ -1488,10 +1488,10 @@ pub(super) fn view(
                     "settings.preferenceSaveFailed",
                 )))
                 .child(rune_theme_codenomad::button::modal_footer([
-                    layout::primary_button_tx(
+                    layout::primary_button(
                         t("alertDialog.actions.ok"),
                         false,
-                        move |s: &mut State, _| acknowledge_save_warning(s),
+                        acknowledge_save_warning,
                     )
                     .key("settings-save-warning-ok"),
                 ])),
