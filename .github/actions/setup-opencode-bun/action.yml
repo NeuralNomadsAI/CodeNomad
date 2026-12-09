@@ -34,7 +34,7 @@ runs:
       run: |
         set -euo pipefail
         OS_ID="${RUNNER_OS}-${RUNNER_ARCH}"
-        MANIFEST_HASH="${{ hashFiles('.opencode-bun') }}"
+        MANIFEST_HASH="${{ hashFiles('.opencode-bun', 'scripts/setup-opencode-bun.sh') }}"
         LOCK_HASH="${{ hashFiles('bun.lock') }}"
         if [ -n "${CODENOMAD_OPENCODE_BUN_CACHE:-}" ]; then
           BIN_PATH="${CODENOMAD_OPENCODE_BUN_CACHE}"

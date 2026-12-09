@@ -8,7 +8,7 @@ Everyone taking part in the project follows the [Code of Conduct](CODE_OF_CONDUC
 
 - **Rust `1.99.1`** (`rustup`) with `rustfmt` and `clippy`. Add the [target toolchains](BUILD.md#core-toolchain) for browser and mobile builds.
 - **Platform build tools**: `nasm` on x86_64 desktop and Linux; Linux also needs Vulkan, Wayland/X11, `libxkbcommon`, GTK 3, WebKitGTK 4.1, and `pkg-config` development packages (see [BUILD.md](BUILD.md#platform-dependencies)).
-- **Node.js** from [`.node-version`](.node-version) and npm for generator scripts, bundling, bundled OpenCode plugin builds, and public help checks.
+- **Pinned OpenCode Bun** from [`.opencode-bun`](.opencode-bun) (`scripts/setup-opencode-bun.sh` / `scripts/setup-opencode-bun.ps1`) for package installation (`bun.lock`) and bundled OpenCode plugin builds, and **Node.js** from [`.node-version`](.node-version) for helper/test scripts.
 - **Git** available in the backend's `PATH`.
 - **OpenCode V2 CLI** (`opencode`) in your `PATH` or selected in CodeNomad settings; see [Requirements](README.md#requirements) for minimum (`2.4.2`) and recommended (`2.4.6`) versions. CodeNomad connects to one shared native V2 service for all workspace locations.
 

@@ -74,7 +74,8 @@ if (-not $valid) {
     if ($actual -ne $integrity) {
       throw "Integrity mismatch for $tarballUrl (expected $integrity, got $actual)"
     }
-    & tar.exe -xzf $tgz -C $tmpDir 'package/bin/opencode.exe'
+    $winTar = Join-Path $env:SystemRoot 'System32\tar.exe'
+    & $winTar -xzf $tgz -C $tmpDir 'package/bin/opencode.exe'
     if ($LASTEXITCODE -ne 0) { throw "tar extraction failed with exit code $LASTEXITCODE" }
     Move-Item -Force -LiteralPath (Join-Path $tmpDir 'package\bin\opencode.exe') -Destination $binPath
     Write-AtomicFile $stampPath $integrity ([Text.UTF8Encoding]::new($false))
@@ -83,19 +84,16 @@ if (-not $valid) {
   }
 }
 
+function Ensure-File([string]$dest, [string]$content, [Text.Encoding]$encoding) {
+  if ((Test-Path -LiteralPath $dest) -and ([IO.File]::ReadAllText($dest, $encoding) -eq $content)) { return }
+  Write-AtomicFile $dest $content $encoding
+}
+
 $ascii = [Text.Encoding]::ASCII
-if (-not (Test-Path -LiteralPath (Join-Path $installDir 'bun.cmd'))) {
-  Write-AtomicFile (Join-Path $installDir 'bun.cmd') "@echo off`r`nsetlocal`r`nset `"BUN_BE_BUN=1`"`r`n`"%~dp0opencode.exe`" %*`r`n" $ascii
-}
-if (-not (Test-Path -LiteralPath (Join-Path $installDir 'bunx.cmd'))) {
-  Write-AtomicFile (Join-Path $installDir 'bunx.cmd') "@echo off`r`nsetlocal`r`nset `"BUN_BE_BUN=1`"`r`n`"%~dp0opencode.exe`" x %*`r`n" $ascii
-}
-if (-not (Test-Path -LiteralPath (Join-Path $installDir 'bun'))) {
-  Write-AtomicFile (Join-Path $installDir 'bun') "#!/bin/sh`ndir=`$(CDPATH= cd -- `"`$(dirname -- `"`$0`")`" && pwd)`nexec env BUN_BE_BUN=1 `"`$dir/opencode.exe`" `"`$@`"`n" $ascii
-}
-if (-not (Test-Path -LiteralPath (Join-Path $installDir 'bunx'))) {
-  Write-AtomicFile (Join-Path $installDir 'bunx') "#!/bin/sh`ndir=`$(CDPATH= cd -- `"`$(dirname -- `"`$0`")`" && pwd)`nexec env BUN_BE_BUN=1 `"`$dir/opencode.exe`" x `"`$@`"`n" $ascii
-}
+Ensure-File (Join-Path $installDir 'bun.cmd') "@echo off`r`nsetlocal`r`nset `"BUN_BE_BUN=1`"`r`n`"%~dp0opencode.exe`" %*`r`n" $ascii
+Ensure-File (Join-Path $installDir 'bunx.cmd') "@echo off`r`nsetlocal`r`nset `"BUN_BE_BUN=1`"`r`n`"%~dp0opencode.exe`" x %*`r`n" $ascii
+Ensure-File (Join-Path $installDir 'bun') "#!/bin/sh`ndir=`$(CDPATH= cd -- `"`$(dirname -- `"`$0`")`" && pwd)`nexec env BUN_BE_BUN=1 `"`$dir/opencode.exe`" `"`$@`"`n" $ascii
+Ensure-File (Join-Path $installDir 'bunx') "#!/bin/sh`ndir=`$(CDPATH= cd -- `"`$(dirname -- `"`$0`")`" && pwd)`nexec env BUN_BE_BUN=1 `"`$dir/opencode.exe`" x `"`$@`"`n" $ascii
 
 if ($AddToPath) {
   $env:PATH = "$installDir;$env:PATH"

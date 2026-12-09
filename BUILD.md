@@ -15,7 +15,7 @@ rustup target add --toolchain 1.99.1 aarch64-linux-android    # Android arm64 AP
 rustup target add --toolchain 1.99.1 aarch64-apple-ios aarch64-apple-ios-sim # macOS host
 ```
 
-- **Pinned OpenCode Bun** — Package installation (`bun.lock`) and bundled OpenCode plugin builds use the Bun runtime embedded in the OpenCode CLI pinned in [`.opencode-bun`](.opencode-bun) (`BUN_BE_BUN=1`). Run `bash scripts/setup-opencode-bun.sh` (POSIX/Git Bash) or `pwsh -NoProfile -File scripts/setup-opencode-bun.ps1` (Windows) to install the verified binary and its `bun`/`bunx` shims.
+- **Pinned OpenCode Bun** — Package installation (`bun.lock`) and bundled OpenCode plugin builds use the Bun runtime embedded in the OpenCode CLI pinned in [`.opencode-bun`](.opencode-bun) (`BUN_BE_BUN=1`). Prepend the verified shim directory to `PATH` with `export PATH="$(bash scripts/setup-opencode-bun.sh):$PATH"` (POSIX/Git Bash) or `$env:PATH = "$(pwsh -NoProfile -File scripts/setup-opencode-bun.ps1);$env:PATH"` (Windows PowerShell).
 - **Node.js** — Use [`.node-version`](.node-version) for helper scripts and tests that still invoke `node`. Desktop releases and standalone `codenomad-rs` binaries have no Node.js runtime dependency.
 - **Git** — Required in `PATH` for source checkouts and backend Git/worktree tests.
 - **`wasm-bindgen-cli`** *(WebAssembly bundle only)* — Must match the exact `wasm-bindgen` version pinned in `Cargo.lock`:

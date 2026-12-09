@@ -15,6 +15,8 @@ import { privatePath } from './isolation.mjs'
 export async function preparePruning(root, config, buildEnv, { onBuilderSpawn } = {}) {
   const {repoRootReal,nodeModulesReal}=worktreeDependencyRoots()
   const bun = resolveOpencodeBun()
+  // Prevent tsx from honoring an inherited external ESBUILD_BINARY_PATH outside the worktree.
+  delete process.env.ESBUILD_BINARY_PATH
   const openCodeUrl = resolveWorktreePackage('@opencode/client')
   const tsxUrl = resolveWorktreePackage('tsx/esm/api')
   const navigationContractPath = fileURLToPath(new URL('../../packages/opencode-plugins/src/opencode/session-pruning/navigation-contract.ts', import.meta.url))

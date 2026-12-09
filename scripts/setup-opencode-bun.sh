@@ -105,8 +105,17 @@ write_atomic() {
   mv -f "$tmp" "$dest"
 }
 
+ensure_file() {
+  local dest="$1" mode="$2" content="$3"
+  if [ -f "$dest" ] && [ "$(cat "$dest")" = "$content" ]; then
+    if [ -n "$mode" ] && [ ! -x "$dest" ]; then chmod "$mode" "$dest"; fi
+    return 0
+  fi
+  write_atomic "$dest" "$mode" "$content"
+}
+
 ensure_shims() {
-  local bun_sh bunx_sh
+  local bun_sh bunx_sh cmd_bun cmd_bunx
   bun_sh='#!/bin/sh
 dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 if [ -x "$dir/opencode.exe" ]; then
@@ -121,11 +130,13 @@ if [ -x "$dir/opencode.exe" ]; then
 fi
 exec env BUN_BE_BUN=1 "$dir/opencode" x "$@"
 '
-  [ -x "$INSTALL_DIR/bun" ] || write_atomic "$INSTALL_DIR/bun" +x "$bun_sh"
-  [ -x "$INSTALL_DIR/bunx" ] || write_atomic "$INSTALL_DIR/bunx" +x "$bunx_sh"
+  ensure_file "$INSTALL_DIR/bun" +x "$bun_sh"
+  ensure_file "$INSTALL_DIR/bunx" +x "$bunx_sh"
   if [ "$IS_WINDOWS" = 1 ]; then
-    [ -f "$INSTALL_DIR/bun.cmd" ] || write_atomic "$INSTALL_DIR/bun.cmd" "" $'@echo off\r\nsetlocal\r\nset "BUN_BE_BUN=1"\r\n"%~dp0opencode.exe" %*\r\n'
-    [ -f "$INSTALL_DIR/bunx.cmd" ] || write_atomic "$INSTALL_DIR/bunx.cmd" "" $'@echo off\r\nsetlocal\r\nset "BUN_BE_BUN=1"\r\n"%~dp0opencode.exe" x %*\r\n'
+    cmd_bun=$'@echo off\r\nsetlocal\r\nset "BUN_BE_BUN=1"\r\n"%~dp0opencode.exe" %*\r\n'
+    cmd_bunx=$'@echo off\r\nsetlocal\r\nset "BUN_BE_BUN=1"\r\n"%~dp0opencode.exe" x %*\r\n'
+    ensure_file "$INSTALL_DIR/bun.cmd" "" "$cmd_bun"
+    ensure_file "$INSTALL_DIR/bunx.cmd" "" "$cmd_bunx"
   fi
 }
 
@@ -134,7 +145,7 @@ CURRENT_STAMP=""
 if [ -f "$STAMP_PATH" ]; then
   CURRENT_STAMP=$(tr -d '\r\n' < "$STAMP_PATH")
 fi
-if [ ! -f "$BIN_PATH" ] || [ "$CURRENT_STAMP" != "$INTEGRITY" ]; then
+if [ ! -s "$BIN_PATH" ] || [ "$CURRENT_STAMP" != "$INTEGRITY" ]; then
   TMP_DIR="$INSTALL_DIR/.tmp.$$"
   trap 'rm -rf "$TMP_DIR"' EXIT
   rm -rf "$TMP_DIR"

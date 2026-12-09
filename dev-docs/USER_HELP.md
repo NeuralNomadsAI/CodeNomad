@@ -262,7 +262,7 @@ and the Pages workflow itself are in the push and pull-request path filters.
   resolution, build and deployment for every `main` / release run without cancelling the one in
   progress. Pull requests use per-PR groups that cancel superseded runs; rejected
   release events use a per-run group, leaving a pending production run in place.
-- Pull requests run `npm run test:help` and build without release data, skipping
+- Pull requests run `bun run test:help` and build without release data, skipping
   resolution and deployment.
 
 Every other admitted run calls `scripts/resolve-help-release.mjs "$RUNNER_TEMP/help-release.json"`

@@ -139,6 +139,7 @@ export async function bundleWithBun(options) {
         reject(new Error(`Invalid bundler response: ${error.message}\n${stderr}`))
       }
     })
+    child.stdin.on("error", () => {})
     child.stdin.end(payload)
   })
 }

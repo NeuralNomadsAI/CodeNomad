@@ -34,6 +34,7 @@ En Windows, instala Visual Studio Build Tools con la cadena de herramientas C++ 
 ```sh
 git clone --branch dev https://github.com/NeuralNomadsAI/CodeNomad.git
 cd CodeNomad
+export PATH="$(bash scripts/setup-opencode-bun.sh):$PATH"
 bun install --frozen-lockfile --ignore-scripts
 cargo build --locked -p codenomad-rune-app --bin codenomad-rune
 cargo build --locked --manifest-path packages/server-rs/Cargo.toml
