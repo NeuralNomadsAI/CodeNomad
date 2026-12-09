@@ -45,7 +45,8 @@ fn build_settings_action<S: 'static>(
         };
         btn = btn.icon(glyph);
     }
-    btn.build()
+    let el = btn.build();
+    if legacy_scale() { el.h(34.0) } else { el }
 }
 
 pub fn primary_action_icon<S: 'static>(
@@ -124,12 +125,13 @@ pub fn icon_label_action<S: 'static>(
         "back" => &icons::ARROW_LEFT,
         _ => &icons::INFO,
     };
-    Button::secondary(label)
+    let el = Button::secondary(label)
         .control_size(action_size())
         .icon(glyph)
         .icon_size(14.0)
         .mirror_icon_in_rtl(icon_kind == "back")
         .disabled(disabled)
         .on_press_tx(press)
-        .build()
+        .build();
+    if legacy_scale() { el.h(34.0) } else { el }
 }

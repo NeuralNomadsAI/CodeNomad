@@ -31,7 +31,6 @@ pub fn commit_input<S: 'static>(
     submit: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
     let dark = dark();
-    let t = tokens(dark);
     let submit_btn = bordered_control(
         crate::button::Button::secondary(submit_label)
             .control_size(crate::button::ControlSize::Small)

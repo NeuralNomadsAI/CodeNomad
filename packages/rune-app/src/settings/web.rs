@@ -1483,16 +1483,14 @@ pub(super) fn view(
                         .role("alert")
                         .wrap(),
                 )
-                .child(
-                    layout::action_row().child(
-                        layout::button(
-                            t("alertDialog.actions.ok"),
-                            false,
-                            acknowledge_save_warning,
-                        )
-                        .key("settings-save-warning-ok"),
-                    ),
-                ),
+                .child(rune_theme_codenomad::button::modal_footer([
+                    layout::primary_button_tx(
+                        t("alertDialog.actions.ok"),
+                        false,
+                        move |s: &mut State, _| acknowledge_save_warning(s),
+                    )
+                    .key("settings-save-warning-ok"),
+                ])),
         )
         .build(&rune_theme_codenomad::kit(layout::dark()), &mut layers);
     } else if let Some(next_section) = panel

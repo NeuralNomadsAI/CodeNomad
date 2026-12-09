@@ -311,7 +311,7 @@ impl<S: 'static> Button<S> {
                 .color(ink)
                 .a11y_hidden();
             if self.control_size == ControlSize::Mini {
-                el = el.wrap_anywhere();
+                el = el.wrap_anywhere().shrink().min_w(0.0);
             }
             el
         };
@@ -402,9 +402,7 @@ impl<S: 'static> Button<S> {
         let mut kb = KitButton::new(self.label.as_str())
             .variant(kit_variant)
             .control_size(self.control_size);
-        if let Some(leading) = self.leading {
-            kb = kb.leading(leading);
-        }
+        let mut leading = self.leading;
         if let Some(glyph) = self.icon {
             if !self.mirror_icon_in_rtl && self.icon_size.is_none() {
                 kb = kb.icon(glyph);
@@ -412,13 +410,30 @@ impl<S: 'static> Button<S> {
                 let side = self
                     .icon_size
                     .unwrap_or_else(|| metric_icon_size(k, self.control_size));
-                let ink = ButtonSkin::for_variant(k, kit_variant).icon;
-                let mut ic = icon(glyph, side).color(ink).a11y_hidden();
+                let ink = if kit_variant == KitVariant::GhostMuted
+                    && !self.disabled
+                    && (self.expanded == Some(true) || self.pressed == Some(true))
+                {
+                    k.c.icon_base
+                } else {
+                    ButtonSkin::for_variant(k, kit_variant).icon
+                };
+                let mut ic = icon(glyph, side).key("icon").color(ink).a11y_hidden();
                 if self.mirror_icon_in_rtl {
                     ic = ic.mirror_in_rtl();
                 }
-                kb = kb.leading(ic);
+                leading = Some(match leading {
+                    Some(prev) => row()
+                        .center_y()
+                        .gap(t.space(Space::Xs).px())
+                        .child(prev)
+                        .child(ic),
+                    None => ic,
+                });
             }
+        }
+        if let Some(leading) = leading {
+            kb = kb.leading(leading);
         }
         if let Some(trailing) = self.trailing {
             kb = kb.trailing(trailing);

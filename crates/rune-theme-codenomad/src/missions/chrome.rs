@@ -6,12 +6,10 @@ use crate::{
     action_menu::MenuTrigger,
     button::{Button, ButtonVariant, ControlSize},
     icon_button::{ButtonIntent, IconButton},
-    kit,
-    layout::{self, Layout, dark},
+    layout::{Layout, dark},
     tokens,
 };
 use rune::{El, Icon, Tx, col, row};
-use std::rc::Rc;
 
 /// Solid-parity Missions header (`MissionPanelHeader` in `mission-picker.tsx`):
 /// row 1 is the right-aligned panel-wide toolbar (Create, Preferences, Refresh);

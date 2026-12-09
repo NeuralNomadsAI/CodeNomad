@@ -16,7 +16,6 @@ use crate::{
     Length, Space, TextRole,
     button::{Button, ControlSize},
     icon_button::{IconButton, IconButtonSurface},
-    kit,
     layout::{self, Layout, dark},
     tokens,
 };

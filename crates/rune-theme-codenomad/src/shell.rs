@@ -15,7 +15,7 @@ pub use menu_bar::{MenuBar, MenuBarPick};
 pub mod transcript_filters;
 use crate::{
     Length, Space, TextRole, kit,
-    layout::{self, Layout, enter_action},
+    layout::{self, Layout},
     tokens,
 };
 pub use header_tabs::{
@@ -25,7 +25,6 @@ pub use header_tabs::{
 pub use popup_fallback::{PopupMenuRequest, popup_fallback};
 use rune::{App, AppSpec, Cx, El, Icon, Tx, col, el, row, text};
 use rune_kit::{ControlSize, IconButton, IconButtonVariant, SidebarRow, WindowTitlebar};
-use std::rc::Rc;
 pub use titlebar_menu::{
     TitlebarMenuEntry, focused_titlebar_editor, titlebar_menu_button, titlebar_menu_popover,
 };

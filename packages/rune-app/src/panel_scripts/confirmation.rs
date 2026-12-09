@@ -1,6 +1,6 @@
 use codenomad_client::Wake;
 use codenomad_panel_script::Completer;
-use rune::{El, Tx, col, row, text};
+use rune::{El, Tx, col, text};
 use rune_theme_codenomad::{
     Space, catalogue,
     layout::{self, Layout},
@@ -203,16 +203,11 @@ pub(super) fn dialog<S: 'static>(
         .separate(Space::Md)
         .child(text(details).literal_direction())
         .child(text(description))
-        .child(
-            row()
-                .full_width()
-                .separate(Space::Sm)
-                .child(
-                    layout::button_tx(t("panelExtensions.cancel"), false, cancel.clone())
-                        .key("panel-worktree-cancel"),
-                )
-                .child(layout::button_tx(action, false, approve).key("panel-worktree-confirm")),
-        );
+        .child(rune_theme_codenomad::button::confirm_footer(
+            layout::button_tx(t("panelExtensions.cancel"), false, cancel.clone())
+                .key("panel-worktree-cancel"),
+            layout::primary_button_tx(action, false, approve).key("panel-worktree-confirm"),
+        ));
     use rune_theme_codenomad::window_control::{CloseKind, close_button};
     shell::modal_dialog(
         "panel-worktree-dialog",

@@ -3,11 +3,11 @@ use crate::{
     Space, TextRole,
     button::{Button, confirm_footer, modal_footer},
     kit,
-    layout::{self, Layout, dark},
+    layout::{Layout, dark},
     selection_controls::Checkbox,
     tokens,
 };
-use rune::{El, KeyEvent, TextStyle, Tx, col, row, text};
+use rune::{El, KeyEvent, TextStyle, Tx, col, text};
 use std::rc::Rc;
 
 pub const CLONE_DIALOG: &str = "clone-repository-dialog";
