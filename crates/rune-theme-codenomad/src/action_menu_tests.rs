@@ -1,7 +1,7 @@
 use super::*;
 use crate::{kit, layout};
 use rune::{Cx, Env, Key, KeyEvent, Mods, Runtime};
-use rune_kit::{Button, ButtonVariant};
+use rune_kit::Button;
 
 #[derive(Default)]
 struct App {

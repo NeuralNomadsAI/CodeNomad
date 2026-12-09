@@ -2,6 +2,7 @@
 mod surface;
 mod trigger;
 
+pub use rune::Icon as Glyph;
 pub use surface::{
     COMPACT_OVERLAY_MIN_WIDTH, HEADER_MIN_WIDTH, SurfaceOptions, WIDE_MIN_WIDTH, controlled_rows,
     item_icon, item_icon_active, item_row, item_row_with, surface,
@@ -253,8 +254,16 @@ pub fn view<S: 'static>(
     if menu.items.len() < menu.min_items {
         return (rune::el(), None);
     }
-    let open = state.is_open(&menu.key);
     let menu_key = format!("{}:menu", menu.key);
+    if trigger.is_disabled() {
+        return (
+            trigger
+                .build(false, Some(&menu_key))
+                .key(format!("{}:trigger", menu.key)),
+            None,
+        );
+    }
+    let open = state.is_open(&menu.key);
     view_el(
         state,
         at,

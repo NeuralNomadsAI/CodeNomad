@@ -79,7 +79,7 @@ pub(super) fn trigger(s: &State, touch: bool) -> El {
 
 fn header_item(
     key: &'static str,
-    glyph: &'static rune::Icon,
+    glyph: &'static action_menu::Glyph,
     label: &str,
     active: bool,
     press: impl Fn(&mut State, &mut rune::Tx) + 'static,
@@ -196,9 +196,6 @@ pub(super) fn overlay(s: &State, bounds: &str, overlays: &mut Vec<El>) {
             ..Default::default()
         },
         action_menu::controlled_rows(items, true),
-        screen::action_tx(&scope, |s, tx| {
-            close(s);
-            tx.focus(TRIGGER, true);
-        }),
+        screen::action_tx(&scope, |s, _| close(s)),
     ));
 }
