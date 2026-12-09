@@ -502,3 +502,41 @@ fn menu_trigger_exposes_haspopup_expanded_and_controls_in_native_and_web_a11y() 
         rt.a11y_json()
     );
 }
+
+#[test]
+fn no_motion_scene_trigger_settles_before_hover_capture_checkpoint() {
+    fn scene_view(s: &App, cx: &mut Cx<App>) -> El {
+        layout::render(cx, |_| {
+            let desc = descriptor(s);
+            let (trigger, surface) = view(
+                &s.menu,
+                at,
+                desc,
+                crate::action_menu_scene::trigger("Actions"),
+                480.0,
+            );
+            crate::action_menu_scene::surface(trigger, surface.into_iter().collect())
+        })
+    }
+
+    let mut rt = Runtime::new(
+        App::default(),
+        scene_view,
+        (480.0, 360.0),
+        Env::new(false, 1.0),
+    );
+    rt.frame(0.0);
+    let (tx, ty) = rt.find("actions:trigger").expect("actions:trigger");
+    rt.pointer_move(tx, ty);
+    rt.pointer_down(tx, ty);
+    rt.frame(0.08);
+    rt.pointer_up(tx, ty);
+    rt.frame(0.12);
+    let (ix, iy) = rt.find("actions:item:open").expect("actions:item:open");
+    rt.pointer_move(ix, iy);
+    rt.frame(0.15);
+    assert!(
+        !rt.animating,
+        "no_motion trigger must settle before the 0.55s hover capture checkpoint"
+    );
+}

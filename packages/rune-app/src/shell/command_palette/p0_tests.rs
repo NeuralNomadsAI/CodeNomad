@@ -672,9 +672,7 @@ fn palette_enablement_matches_reading_selector_and_sidecars_guards() {
     assert!(item(&s, "open-sidecars").is_some());
 
     // 5. Localized French keywords match open-sidecars and open-web-preview.
-    let fr_items = strings::with_locale("fr", || {
-        commands::filter("aperçu", commands::collect(&s))
-    });
+    let fr_items = strings::with_locale("fr", || commands::filter("aperçu", commands::collect(&s)));
     let fr_ids: Vec<&str> = fr_items.iter().map(|i| i.id).collect();
     assert!(fr_ids.contains(&"open-sidecars"), "got {fr_ids:?}");
     assert!(fr_ids.contains(&"open-web-preview"), "got {fr_ids:?}");
