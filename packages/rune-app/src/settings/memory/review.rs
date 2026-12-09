@@ -125,6 +125,7 @@ pub(super) struct Review {
     expanded: bool,
     key: Option<Key>,
     snapshot: Option<List>,
+    entry_times: Vec<(Option<i64>, Option<i64>)>,
     flight: Option<(
         (u64, u64, u64),
         Sender<()>,
@@ -242,6 +243,7 @@ impl Review {
         self.tidy_help_open = false;
         self.key = None;
         self.snapshot = None;
+        self.entry_times.clear();
         self.flight = None;
         self.failed = None;
         if let Some((edit, _, _)) = self.pending.take() {
@@ -265,7 +267,7 @@ impl Review {
         });
         self.seen
             .seed_baseline(owner.seen_key(), "project:ws-bench", baseline);
-        self.snapshot = Some(List {
+        self.set_snapshot(List {
             scope_key: "project:ws-bench".into(),
             observed_at: "2026-06-05T00:00:00Z".into(),
             cleanup_directory: Some("D:/CodeNomad".into()),
@@ -303,6 +305,12 @@ impl Review {
                 },
             ],
         });
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    fn set_snapshot(&mut self, list: List) {
+        self.entry_times = parse_entry_times(&list);
+        self.snapshot = Some(list);
     }
 
     pub fn dismiss_overlay(&mut self) -> bool {
@@ -740,6 +748,7 @@ impl Review {
                             .observe(key.owner.seen_key(), &list, self.expanded);
                         self.unconfirmed_writes
                             .retain(|u| !u.confirmed_by(key, &list));
+                        self.entry_times = parse_entry_times(&list);
                         self.snapshot = Some(list);
                     }
                 } else {
@@ -1079,19 +1088,35 @@ impl Review {
             .replace("{limit}", &scope.limit().to_string());
         let mut a11y_label = format!("{} {count}", t("settings.memory.entries"));
         let mut badges: Vec<(&'static str, bool)> = Vec::new();
-        if let Some(key) = &self.key {
-            for (badge_key, warning) in [
-                ("settings.memory.new", false),
-                ("settings.memory.modified", false),
-                ("settings.memory.flagged", true),
-            ] {
-                if list.entries.iter().any(|entry| {
-                    if badge_key == "settings.memory.flagged" {
-                        entry.flagged
-                    } else {
-                        self.seen.badge(key.owner.seen_key(), list, entry) == Some(badge_key)
+        let baseline = self
+            .key
+            .as_ref()
+            .and_then(|key| self.seen.baseline(key.owner.seen_key(), &list.scope_key));
+        if self.key.is_some() {
+            let (mut has_new, mut has_modified, mut has_flagged) = (false, false, false);
+            for (index, entry) in list.entries.iter().enumerate() {
+                if !has_flagged && entry.flagged {
+                    has_flagged = true;
+                }
+                if !has_new || !has_modified {
+                    let (created, updated) =
+                        self.entry_times.get(index).copied().unwrap_or((None, None));
+                    match super::seen::Seen::badge_for_times(baseline, created, updated) {
+                        Some("settings.memory.new") => has_new = true,
+                        Some("settings.memory.modified") => has_modified = true,
+                        _ => {}
                     }
-                }) {
+                }
+                if has_new && has_modified && has_flagged {
+                    break;
+                }
+            }
+            for (present, badge_key, warning) in [
+                (has_new, "settings.memory.new", false),
+                (has_modified, "settings.memory.modified", false),
+                (has_flagged, "settings.memory.flagged", true),
+            ] {
+                if present {
                     let badge_text = t(badge_key);
                     badges.push((badge_text, warning));
                     a11y_label.push(' ');
@@ -1101,7 +1126,7 @@ impl Review {
         }
         let mut rows = col().full_width().separate(Space::Xs);
         if self.expanded {
-            for entry in &list.entries {
+            for (index, entry) in list.entries.iter().enumerate() {
                 let Some(key) = &self.key else { break };
                 let edit = Edit {
                     entry: entry.clone(),
@@ -1114,6 +1139,8 @@ impl Review {
                     memory::Kind::Preference => "settings.memory.type.preference",
                     memory::Kind::Reference => "settings.memory.type.reference",
                 });
+                let (created, updated) =
+                    self.entry_times.get(index).copied().unwrap_or((None, None));
                 rows = rows.child(
                     layout::action_row()
                         .key(&entry.id)
@@ -1125,8 +1152,7 @@ impl Review {
                         )
                         .child(text(kind).text_role(TextRole::Small))
                         .children(
-                            self.seen
-                                .badge(key.owner.seen_key(), list, entry)
+                            super::seen::Seen::badge_for_times(baseline, created, updated)
                                 .map(|badge| chrome::memory_badge(t(badge), false)),
                         )
                         .children(
@@ -1152,6 +1178,17 @@ impl Review {
 }
 
 const UNAVAILABLE: &str = "settings.memory.error.unavailable";
+fn parse_entry_times(list: &List) -> Vec<(Option<i64>, Option<i64>)> {
+    list.entries
+        .iter()
+        .map(|entry| {
+            (
+                memory::timestamp(&entry.created),
+                memory::timestamp(&entry.updated),
+            )
+        })
+        .collect()
+}
 fn error_key(error: codenomad_client::history::Error) -> &'static str {
     error
         .downcast_ref::<memory::Refused>()
@@ -1159,3 +1196,92 @@ fn error_key(error: codenomad_client::history::Error) -> &'static str {
 }
 
 use super::cleanup;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use codenomad_client::settings::memory::{Kind, timestamp};
+
+    fn seeded_200_review() -> Review {
+        let mut review = Review::default();
+        let owner = ServerOwner::fixture();
+        let baseline = timestamp("2026-06-01T00:00:00Z").unwrap();
+        let scope_key = "global".to_owned();
+        review.scope = Some(Scope::Global);
+        review.expanded = true;
+        review.key = Some(Key {
+            owner: owner.clone(),
+            scope: Scope::Global,
+            context: None,
+        });
+        review
+            .seen
+            .seed_baseline(owner.seen_key(), &scope_key, baseline);
+        let entries: Vec<Entry> = (0..200)
+            .map(|i| Entry {
+                id: format!("entry-{i:03}"),
+                title: format!("Project memory entry {i:03}"),
+                kind: match i % 3 {
+                    0 => Kind::Fact,
+                    1 => Kind::Preference,
+                    _ => Kind::Reference,
+                },
+                text: "Stored note body".into(),
+                created: if i == 199 {
+                    "2026-06-04T12:00:00Z".into()
+                } else {
+                    "2026-05-01T12:00:00Z".into()
+                },
+                updated: if i == 198 {
+                    "2026-06-03T12:00:00Z".into()
+                } else {
+                    "2026-05-02T12:00:00Z".into()
+                },
+                revision: "a".repeat(64),
+                flagged: i == 197,
+            })
+            .collect();
+        review.set_snapshot(List {
+            scope_key,
+            observed_at: "2026-06-05T00:00:00Z".into(),
+            cleanup_directory: Some("D:/CodeNomad".into()),
+            cleanup_writable: true,
+            entries,
+        });
+        review
+    }
+
+    #[test]
+    fn review_view_200_entries_badges_and_timing() {
+        let review = seeded_200_review();
+        let list = review.snapshot.as_ref().unwrap();
+        let server = review.key.as_ref().unwrap().owner.seen_key();
+        let baseline = review.seen.baseline(server, &list.scope_key);
+        // Cached timestamps must match Seen::badge for every entry.
+        for (index, entry) in list.entries.iter().enumerate() {
+            let (created, updated) = review.entry_times[index];
+            assert_eq!(
+                super::super::seen::Seen::badge_for_times(baseline, created, updated),
+                review.seen.badge(server, list, entry)
+            );
+        }
+        assert_eq!(review.seen.badge(server, list, &list.entries[0]), None);
+        assert_eq!(
+            review.seen.badge(server, list, &list.entries[198]),
+            Some("settings.memory.modified")
+        );
+        assert_eq!(
+            review.seen.badge(server, list, &list.entries[199]),
+            Some("settings.memory.new")
+        );
+        let t0 = std::time::Instant::now();
+        crate::strings::with_locale("en", || {
+            for _ in 0..100 {
+                let mut layers = Vec::new();
+                let _el = review.view::<()>(None, false, &mut layers, |_, _| {}, |_, _| {});
+            }
+        });
+        let ms = t0.elapsed().as_secs_f64() * 1000.0;
+        eprintln!("RUNE_MEMORY_VIEW_BENCH 100x200_entries={ms:.2}ms");
+    }
+}

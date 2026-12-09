@@ -1,4 +1,6 @@
-use codenomad_client::settings::memory::{Entry, List, timestamp};
+#[cfg(test)]
+use codenomad_client::settings::memory::Entry;
+use codenomad_client::settings::memory::{List, timestamp};
 use std::collections::BTreeMap;
 
 #[derive(Default)]
@@ -239,20 +241,37 @@ impl Seen {
         }
     }
 
-    pub fn badge(&self, server: &str, list: &List, entry: &Entry) -> Option<&'static str> {
+    pub fn baseline(&self, server: &str, scope_key: &str) -> Option<i64> {
         #[cfg(mobile)]
         if !self.baseline_ready {
             return None;
         }
-        let key = format!("{server}~{}", list.scope_key);
-        let baseline = self.scopes.get(&key).map_or(0, |(baseline, _)| *baseline);
-        if timestamp(&entry.created).is_some_and(|at| at > baseline) {
+        let key = format!("{server}~{scope_key}");
+        Some(self.scopes.get(&key).map_or(0, |(baseline, _)| *baseline))
+    }
+
+    pub fn badge_for_times(
+        baseline: Option<i64>,
+        created: Option<i64>,
+        updated: Option<i64>,
+    ) -> Option<&'static str> {
+        let baseline = baseline?;
+        if created.is_some_and(|at| at > baseline) {
             Some("settings.memory.new")
-        } else if timestamp(&entry.updated).is_some_and(|at| at > baseline) {
+        } else if updated.is_some_and(|at| at > baseline) {
             Some("settings.memory.modified")
         } else {
             None
         }
+    }
+
+    #[cfg(test)]
+    pub fn badge(&self, server: &str, list: &List, entry: &Entry) -> Option<&'static str> {
+        Self::badge_for_times(
+            self.baseline(server, &list.scope_key),
+            timestamp(&entry.created),
+            timestamp(&entry.updated),
+        )
     }
 
     #[cfg(any(test, feature = "test-support"))]
