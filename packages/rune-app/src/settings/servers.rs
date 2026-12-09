@@ -842,18 +842,21 @@ impl Servers {
                 content = content.child(chrome::palette::save_error(&message));
             }
             if self.tls_failed_for.is_some() {
-                content = content.child(chrome::checkbox_leading(
-                    t("folderSelection.browseMenu.skipTls"),
-                    self.add_skip_tls,
-                    !can_mutate,
-                    move |s: &mut S| {
+                content = content.child(
+                    rune_theme_codenomad::selection_controls::Checkbox::setting_row(
+                        t("folderSelection.browseMenu.skipTls"),
+                        self.add_skip_tls,
+                    )
+                    .disabled(!can_mutate)
+                    .on_toggle(move |s: &mut S| {
                         if !interactive {
                             return;
                         }
                         let servers = access(s);
                         servers.add_skip_tls = !servers.add_skip_tls;
-                    },
-                ));
+                    })
+                    .build(),
+                );
             }
         }
 
@@ -1088,25 +1091,28 @@ impl Servers {
                         .children(aliases),
                 )
                 .child(chrome::label_with_info(
-                    chrome::checkbox_leading(
+                    rune_theme_codenomad::selection_controls::Checkbox::setting_row(
                         t("folderSelection.browseMenu.skipTls"),
                         editor.skip_tls_verify,
+                    )
+                    .disabled(
                         !interactive
                             || self.busy
                             || editor
                                 .original
                                 .as_ref()
                                 .is_some_and(|p| p.tls_pin.is_some()),
-                        move |s: &mut S| {
-                            if !interactive {
-                                return;
-                            }
-                            let e = &mut access(s).editor;
-                            e.skip_tls_verify = !e.skip_tls_verify;
-                            e.confirm_change = false;
-                            e.error = None;
-                        },
-                    ),
+                    )
+                    .on_toggle(move |s: &mut S| {
+                        if !interactive {
+                            return;
+                        }
+                        let e = &mut access(s).editor;
+                        e.skip_tls_verify = !e.skip_tls_verify;
+                        e.confirm_change = false;
+                        e.error = None;
+                    })
+                    .build(),
                     chrome::info_tip(
                         t("folderSelection.browseMenu.skipTls"),
                         t("settings.servers.dialog.skipTls"),

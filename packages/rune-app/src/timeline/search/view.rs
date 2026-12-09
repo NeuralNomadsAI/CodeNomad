@@ -142,16 +142,18 @@ fn panel(s: &State, host_width: f32, layers: &mut Vec<El>) -> Option<El> {
     })
     .key("history-search-drag");
     let scope_control = search::build_scope(picker, layers);
-    let technical_control = search::technical(
-        model.technical,
+    let technical_control = rune_theme_codenomad::selection_controls::Checkbox::compact(
         t("history.technical"),
-        screen::action(&scope, |s| {
-            super::clear_selection(s);
-            let model = state(s);
-            model.technical = !model.technical;
-            model.reset_for_new_search();
-        }),
+        model.technical,
     )
+    .primary_label()
+    .on_toggle(screen::action(&scope, |s| {
+        super::clear_selection(s);
+        let model = state(s);
+        model.technical = !model.technical;
+        model.reset_for_new_search();
+    }))
+    .build()
     .key("history-search-technical");
     use rune_theme_codenomad::window_control::{CloseKind, close_button};
     let close_control = close_button(

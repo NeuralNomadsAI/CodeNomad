@@ -277,19 +277,20 @@ fn accounts_controls<S: 'static>(
             move |s: &mut S| access(s).manager.toggle_info(info_auto_toggle.clone()),
         )
         .key(format!("provider-account-auto-info-{}", provider.id));
-        let switch = chrome::setting_switch(
+        let switch = rune_theme_codenomad::selection_controls::Switch::new(
             t("settings.accounts.autoSelect"),
             enabled,
-            busy,
-            move |s: &mut S| {
-                access(s)
-                    .manager
-                    .queue_account_action(AccountAction::AutoSelect {
-                        integration_id: prov_auto.clone(),
-                        enabled: !enabled,
-                    });
-            },
         )
+        .disabled(busy)
+        .on_toggle(move |s: &mut S| {
+            access(s)
+                .manager
+                .queue_account_action(AccountAction::AutoSelect {
+                    integration_id: prov_auto.clone(),
+                    enabled: !enabled,
+                });
+        })
+        .build()
         .key(format!("provider-account-auto-{}", provider.id));
         section = section.child(chrome::setting_row_with_info(
             t("settings.accounts.autoSelect"),

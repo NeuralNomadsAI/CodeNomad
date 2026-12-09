@@ -16,8 +16,7 @@ pub use changes::{
     panel_more_button, stage_action_button,
 };
 pub use commit::{
-    DISCARD_CANCEL, DISCARD_CONFIRM, DISCARD_DIALOG, amend_toggle, commit_box, commit_input,
-    discard_confirmation,
+    DISCARD_CANCEL, DISCARD_CONFIRM, DISCARD_DIALOG, commit_box, commit_input, discard_confirmation,
 };
 pub use controls::*;
 pub use diff::{

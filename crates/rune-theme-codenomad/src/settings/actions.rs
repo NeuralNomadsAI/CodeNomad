@@ -1,4 +1,4 @@
-use super::{blend, icons, legacy_scale};
+use super::{icons, legacy_scale};
 use crate::{
     Space, TextRole,
     layout::{self, Layout},
@@ -118,111 +118,6 @@ pub fn info_tip<S: 'static>(
         return crate::status_panel::info_tip(label, &paragraphs, open, toggle);
     }
     discreet_info_button(label, help, Some(open), move |s, _| toggle(s))
-}
-
-pub fn setting_switch<S: 'static>(
-    label: &str,
-    checked: bool,
-    disabled: bool,
-    toggle: impl Fn(&mut S) + 'static,
-) -> El {
-    let dark = layout::dark();
-    let t = tokens(dark);
-    let kit = &*crate::kit(dark);
-    let accent = t.color("accent-primary");
-    let surface = t.color("surface-secondary");
-    let track_fill = if checked {
-        blend(accent, surface, if dark { 0.45 } else { 0.48 })
-    } else {
-        blend(
-            t.color("text-muted"),
-            surface,
-            if dark { 0.34 } else { 0.28 },
-        )
-    };
-    let thumb_fill = if checked {
-        accent
-    } else if dark {
-        t.color("text-primary")
-    } else {
-        t.color("surface-base")
-    };
-    let mut thumb = el()
-        .size(16.0, 16.0)
-        .radius(8.0)
-        .fill(thumb_fill)
-        .a11y_hidden();
-    if !checked {
-        thumb = thumb.border(1.0, t.color("border-base"));
-    }
-    let track = el()
-        .w(26.0)
-        .h(10.0)
-        .radius(5.0)
-        .fill(track_fill)
-        .a11y_hidden();
-    let thumb_slot = row()
-        .w(40.0)
-        .h(24.0)
-        .px(4.0)
-        .center_y()
-        .justify_end()
-        .a11y_hidden();
-    let thumb_overlay = if checked {
-        thumb_slot.child(thumb)
-    } else {
-        row()
-            .w(40.0)
-            .h(24.0)
-            .px(4.0)
-            .center_y()
-            .justify_start()
-            .a11y_hidden()
-            .child(thumb)
-    };
-    let mut sw = el()
-        .role("switch")
-        .label(label)
-        .checked(checked)
-        .disabled(disabled)
-        .focusable(!disabled)
-        .w(40.0)
-        .h(24.0)
-        .cursor(if disabled {
-            rune::Cursor::Default
-        } else {
-            rune::Cursor::Pointer
-        })
-        .child(el().w(40.0).h(24.0).center().a11y_hidden().child(track))
-        .child(thumb_overlay.absolute(0.0, 0.0))
-        .motion(rune::Spring::NONE);
-    if disabled {
-        sw = sw.opacity(0.5);
-    } else {
-        let toggle = std::rc::Rc::new(toggle);
-        let press = toggle.clone();
-        sw = sw.on_press(move |s| press(s)).on_key(move |s, event, tx| {
-            if event.mods != rune::Mods::default() {
-                return false;
-            }
-            match event.key {
-                rune::Key::Enter => {
-                    if !tx.key_repeat() {
-                        toggle(s);
-                    }
-                    true
-                }
-                rune::Key::Text(ref ch) if ch == " " => {
-                    if !tx.key_repeat() {
-                        toggle(s);
-                    }
-                    true
-                }
-                _ => false,
-            }
-        });
-    }
-    sw.focus_ring(2.0, 2.0, kit.c.border_focus)
 }
 
 #[derive(Clone, Copy)]

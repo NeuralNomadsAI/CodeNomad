@@ -416,16 +416,17 @@ impl SideCarsSection {
                 },
             )
             .key("sidecars-direct-https-help");
-            let switch = chrome::setting_switch(
+            let switch = rune_theme_codenomad::selection_controls::Switch::new(
                 t("sidecars.directHttps.title"),
                 checked,
-                pending || !prefs.can_retry(),
-                move |_: &mut S| {
-                    toggle_shared
-                        .borrow_mut()
-                        .set_sidecars_over_direct_https(!checked);
-                },
             )
+            .disabled(pending || !prefs.can_retry())
+            .on_toggle(move |_: &mut S| {
+                toggle_shared
+                    .borrow_mut()
+                    .set_sidecars_over_direct_https(!checked);
+            })
+            .build()
             .key("sidecars-direct-https-switch");
             stack = stack.child(chrome::card(chrome::setting_row_with_info(
                 t("sidecars.directHttps.title"),

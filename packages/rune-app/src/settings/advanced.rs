@@ -135,15 +135,18 @@ pub(super) fn view<S: 'static>(
                             })
                             .key(format!("advanced-help-{}", choice.key()))
                         });
-                        let checkbox = chrome::checkbox_cell(
-                            t(title).into(),
+                        let checkbox = rune_theme_codenomad::selection_controls::Checkbox::cell(
+                            t(title),
                             checked,
+                        )
+                        .disabled(
                             !choice.supported()
                                 || !prefs.can_retry()
                                 || value.is_none()
                                 || prefs.advanced_pending(choice),
-                            move |s| toggle(s, choice, !checked),
                         )
+                        .on_toggle(move |s| toggle(s, choice, !checked))
+                        .build()
                         .key(format!("advanced-switch-{}", choice.key()));
                         let checkbox = match explanation {
                             Some(text) => checkbox.description(text),

@@ -276,21 +276,22 @@ fn picker_row_stacks_full_width_while_language_row_stays_horizontal() {
                         .key("long-disc"),
                     )
                     .child(
-                        checkbox_leading(
+                        crate::selection_controls::Checkbox::setting_row(
                             "Supprimer une mission supprime aussi les conversations de ses tâches",
                             s.toggled % 2 == 0,
-                            false,
-                            |s: &mut WrapState| s.toggled += 1,
                         )
+                        .on_toggle(|s: &mut WrapState| s.toggled += 1)
+                        .build()
                         .key("long-check"),
                     )
                     .child(
-                        checkbox_leading(
+                        crate::selection_controls::Checkbox::setting_row(
                             "Disabled wrapping checkbox",
                             false,
-                            true,
-                            |s: &mut WrapState| s.disabled_toggled += 1,
                         )
+                        .disabled(true)
+                        .on_toggle(|s: &mut WrapState| s.disabled_toggled += 1)
+                        .build()
                         .key("disabled-check"),
                     )
             })

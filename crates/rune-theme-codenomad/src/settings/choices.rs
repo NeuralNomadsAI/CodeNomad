@@ -44,6 +44,7 @@ pub fn preset_buttons<S: 'static>(
     let subtitle_size = t.number("font-size-xs").px();
     let subtitle_font = rune::TextStyle::new(subtitle_size, t.number("font-weight-regular").px())
         .lh(subtitle_size * t.number("line-height-normal").px());
+    let count = options.len();
     col()
         .key("transcript-presets")
         .role("radiogroup")
@@ -55,17 +56,9 @@ pub fn preset_buttons<S: 'static>(
             let (option, subtitle) = option;
             let active = selected == Some(index);
             let choose = choose.clone();
-            let action = std::rc::Rc::new(move |s: &mut S, _: &mut rune::Tx| choose(s, index));
-            let press = action.clone();
             let fill = if active { selected_fill } else { control_bg };
             let border_color = if active { selected_border } else { border_base };
             let mut card = row()
-                .key(format!("transcript-preset-{index}"))
-                .role("radio")
-                .label(option)
-                .checked(active)
-                .disabled(disabled)
-                .focusable(!disabled)
                 .full_width()
                 .min_w(0.0)
                 .min_h(64.0)
@@ -95,31 +88,33 @@ pub fn preset_buttons<S: 'static>(
                                 .wrap_anywhere()
                                 .a11y_hidden(),
                         ),
-                );
+                )
+                .focus_ring(2.0, 2.0, kit.c.border_focus);
             if !disabled {
-                card = card
-                    .hover(t.color("surface-hover"))
-                    .on_press_tx(move |s, tx| press(s, tx))
-                    .on_key(layout::enter_action(action));
+                card = card.hover(t.color("surface-hover"));
             }
-            let button = card.focus_ring(2.0, 2.0, kit.c.border_focus);
             #[cfg(target_arch = "wasm32")]
-            let button = button.description(
-                [
-                    Some(subtitle),
-                    active.then_some(active_tag),
-                    disabled.then_some(disabled_tag),
-                ]
-                .into_iter()
-                .flatten()
-                .collect::<Vec<_>>()
-                .join(", "),
-            );
+            let desc = [
+                Some(subtitle),
+                active.then_some(active_tag),
+                disabled.then_some(disabled_tag),
+            ]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join(", ");
             #[cfg(not(target_arch = "wasm32"))]
             let _ = (active_tag, disabled_tag);
             #[cfg(not(target_arch = "wasm32"))]
-            let button = button.description(subtitle);
-            button
+            let desc = subtitle;
+            let key = format!("transcript-preset-{index}");
+            crate::selection_controls::Radio::custom(key.clone(), option, active, card)
+                .key(key)
+                .description(desc)
+                .disabled(disabled)
+                .position(index + 1, count)
+                .on_select(move |s: &mut S| choose(s, index))
+                .build()
         }))
 }
 
@@ -164,73 +159,45 @@ pub fn theme_segments<S: 'static>(
         t.number("font-weight-medium").px(),
     )
     .lh(16.0);
-    let count = options.len();
-    row()
-        .role("radiogroup")
-        .focus_group()
-        .label(label)
+    let container = row()
         .aria_disabled(disabled)
         .border(1.0, border)
         .border_layout()
         .gap(1.0)
-        .fill(border)
-        .children(options.iter().enumerate().map(|(index, &option)| {
-            let active = selected == Some(index);
-            let fill = if active { selected_bg } else { control_bg };
-            let hover_fill = blend(t.color("text-primary"), fill, 0.04);
-            let ink = if active {
-                t.color("text-primary")
-            } else {
-                t.color("text-secondary")
-            };
-            let pick_click = choose.clone();
-            let pick_key = choose.clone();
-            let mut segment = row()
-                .key(format!("segment{index}"))
-                .role("radio")
-                .label(option)
-                .position_in_set(index + 1, count)
-                .checked(active)
-                .disabled(disabled)
-                .focusable(!disabled)
-                .focus_selected(active)
-                .min_w(68.0)
-                .px(10.4)
-                .py(5.6)
-                .center()
-                .fill(fill)
-                .motion(rune::Spring::NONE)
-                .focus_ring(2.0, 1.0, kit.c.border_focus)
-                .child(text(option).font(font).color(ink).nowrap().a11y_hidden());
-            if disabled {
-                segment = segment.opacity(0.5);
-            } else {
-                segment = segment
-                    .hover(hover_fill)
-                    .on_press_tx(move |s: &mut S, _| pick_click(s, index))
-                    .on_key(move |s: &mut S, event, tx| {
-                        if event.mods != rune::Mods::default() {
-                            return false;
-                        }
-                        match event.key {
-                            rune::Key::Enter => {
-                                if !tx.key_repeat() {
-                                    pick_key(s, index);
-                                }
-                                true
-                            }
-                            rune::Key::Text(ref ch) if ch == " " => {
-                                if !tx.key_repeat() {
-                                    pick_key(s, index);
-                                }
-                                true
-                            }
-                            _ => false,
-                        }
-                    });
-            }
-            segment
-        }))
+        .fill(border);
+    let items = options.iter().enumerate().map(|(index, &option)| {
+        let active = selected == Some(index);
+        let fill = if active { selected_bg } else { control_bg };
+        let hover_fill = blend(t.color("text-primary"), fill, 0.04);
+        let ink = if active {
+            t.color("text-primary")
+        } else {
+            t.color("text-secondary")
+        };
+        let mut segment = row()
+            .min_w(68.0)
+            .px(10.4)
+            .py(5.6)
+            .center()
+            .fill(fill)
+            .motion(rune::Spring::NONE)
+            .focus_ring(2.0, 1.0, kit.c.border_focus)
+            .child(text(option).font(font).color(ink).nowrap().a11y_hidden());
+        if disabled {
+            segment = segment.opacity(0.5);
+        } else {
+            segment = segment.hover(hover_fill);
+        }
+        let key = format!("segment{index}");
+        crate::selection_controls::Radio::custom(key.clone(), option, active, segment).key(key)
+    });
+    crate::selection_controls::RadioGroup::new("", label)
+        .horizontal()
+        .disabled(disabled)
+        .container(container)
+        .items(items)
+        .on_select(move |s: &mut S, index, _| choose(s, index))
+        .build()
 }
 
 pub(super) const PICKER_WIDTH: f32 = 320.0;

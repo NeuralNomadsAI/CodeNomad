@@ -119,12 +119,13 @@ pub(super) fn view<S: 'static>(
                     let checked = owner.borrow().notification_route(category, destination);
                     set_route(s, vec![route], !checked);
                 };
-                let button = chrome::checkbox_cell(
+                let button = rune_theme_codenomad::selection_controls::Checkbox::cell(
                     format!("{category_label} · {}", label(destination)),
                     displayed,
-                    disabled,
-                    toggle.clone(),
                 )
+                .disabled(disabled)
+                .on_toggle(toggle.clone())
+                .build()
                 .key(format!("{}-{}", category.key(), destination.key()));
                 if let Some(sweep) = sweep.filter(|_| !disabled) {
                     let set_routes = set_routes.clone();
@@ -152,16 +153,17 @@ pub(super) fn view<S: 'static>(
     let icon_owner = shared.clone();
     let icon_row = chrome::setting_row(
         icon_title,
-        chrome::checkbox_cell(
-            icon_title.into(),
+        rune_theme_codenomad::selection_controls::Checkbox::cell(
+            icon_title,
             prefs.icon_session_status(),
-            !prefs.notification_ready(),
-            move |_: &mut S| {
-                let mut prefs = icon_owner.borrow_mut();
-                let enabled = !prefs.icon_session_status();
-                prefs.set_icon_session_status(enabled);
-            },
         )
+        .disabled(!prefs.notification_ready())
+        .on_toggle(move |_: &mut S| {
+            let mut prefs = icon_owner.borrow_mut();
+            let enabled = !prefs.icon_session_status();
+            prefs.set_icon_session_status(enabled);
+        })
+        .build()
         .key("notifications-icon-status"),
     );
     col()
@@ -202,16 +204,17 @@ pub(super) fn view<S: 'static>(
                 }))
                 .child(chrome::setting_row(
                     title,
-                    chrome::checkbox_cell(
-                        title.into(),
+                    rune_theme_codenomad::selection_controls::Checkbox::cell(
+                        title,
                         focused && !cfg!(mobile),
-                        !supported || !prefs.notification_ready(),
-                        move |_: &mut S| {
-                            let mut prefs = owner.borrow_mut();
-                            let enabled = !prefs.notifications_focused();
-                            prefs.set_notifications_focused(enabled);
-                        },
                     )
+                    .disabled(!supported || !prefs.notification_ready())
+                    .on_toggle(move |_: &mut S| {
+                        let mut prefs = owner.borrow_mut();
+                        let enabled = !prefs.notifications_focused();
+                        prefs.set_notifications_focused(enabled);
+                    })
+                    .build()
                     .key("notifications-allow-focused"),
                 ))
                 .children(match permission {

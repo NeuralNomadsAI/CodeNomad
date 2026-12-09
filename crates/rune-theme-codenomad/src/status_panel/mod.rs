@@ -37,9 +37,8 @@ pub use goal::{
 };
 pub use overlays::{Hints, collect_overlays, info_tip};
 pub use plugins::{
-    PluginMenuTrigger, PluginStateTone, SwitchTone, activation_switch, compact_icon_action,
-    plugin_action, plugin_actions, plugin_confirmation, plugin_control_row, plugin_dialog,
-    plugins_header_row, success_switch,
+    PluginMenuTrigger, PluginStateTone, compact_icon_action, plugin_action, plugin_actions,
+    plugin_confirmation, plugin_control_row, plugin_dialog, plugins_header_row,
 };
 use plugins::{compact_ghost_button, compact_ghost_danger_button};
 pub use section_drag::section_drag_preview;

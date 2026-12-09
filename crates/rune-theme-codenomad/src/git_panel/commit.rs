@@ -4,7 +4,7 @@ use crate::{
     layout::{Layout, dark},
     tokens,
 };
-use rune::{El, Tx, col, icon, row, text};
+use rune::{El, Tx, col, row, text};
 use std::rc::Rc;
 
 pub const DISCARD_DIALOG: &str = "git-discard-dialog";
@@ -60,92 +60,6 @@ pub fn commit_input<S: 'static>(
             .build(&area_kit),
     )
     .key("git-commit-message")
-}
-
-pub fn amend_toggle<S: 'static>(
-    label: impl Into<String>,
-    checked: bool,
-    disabled: bool,
-    toggle: impl Fn(&mut S, &mut Tx) + 'static,
-) -> El {
-    let is_dark = dark();
-    let t = tokens(is_dark);
-    let k = crate::kit(is_dark);
-    let border = t.metric("gitContext", "borderBottomWidth").px();
-    let focus_width = t.metric("windowIconFocus", "outlineWidth").px();
-    let label = label.into();
-    let (box_fill, box_border) = if disabled {
-        (t.color("surface-inset"), t.color("border-base"))
-    } else if checked {
-        (t.color("accent-primary"), t.color("accent-primary"))
-    } else {
-        (t.color("surface-control"), t.color("border-base"))
-    };
-    let indicator = rune::el()
-        .size(14.0, 14.0)
-        .center()
-        .radius(0.0)
-        .fill(box_fill)
-        .border(border, box_border)
-        .border_layout()
-        .child(
-            icon(k.glyph.check, 10.0)
-                .color(t.color("text-on-accent"))
-                .opacity(if checked { 1.0 } else { 0.0 }),
-        )
-        .a11y_hidden();
-    let text_color = if disabled {
-        t.color("text-muted")
-    } else if checked {
-        t.color("text-primary")
-    } else {
-        t.color("text-secondary")
-    };
-    let mut control = row()
-        .full_width()
-        .items_center()
-        .px(t.space(Space::Xs).px())
-        .py(t.space(Space::Xs).px())
-        .gap(t.space(Space::Sm).px())
-        .role("checkbox")
-        .label(label.clone())
-        .checked(checked)
-        .focusable(!disabled)
-        .disabled(disabled)
-        .focus_ring(focus_width, -focus_width, t.color("focus-ring-color"))
-        .child(indicator)
-        .child(
-            text(label)
-                .text_role(TextRole::Small)
-                .color(text_color)
-                .truncate()
-                .remaining()
-                .shrink()
-                .min_w(0.0)
-                .content_direction()
-                .a11y_hidden(),
-        );
-    if disabled {
-        control.opacity(0.55)
-    } else {
-        let toggle = Rc::new(toggle);
-        let key_toggle = toggle.clone();
-        control = control
-            .hover(t.color("surface-hover"))
-            .on_press_tx(move |s, tx| toggle(s, tx))
-            .on_key(move |s: &mut S, key, tx| {
-                let activate = key.key == rune::Key::Enter
-                    || matches!(&key.key, rune::Key::Text(ch) if ch == " ");
-                if !activate || key.mods != rune::Mods::default() {
-                    return false;
-                }
-                if !tx.key_repeat() {
-                    key_toggle(s, tx);
-                }
-                true
-            });
-        control
-    }
 }
 
 #[allow(clippy::too_many_arguments)]

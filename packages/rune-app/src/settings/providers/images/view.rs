@@ -306,14 +306,15 @@ fn media_storage_section<S: 'static>(
     .key("images-storage-info");
 
     let save_rc = state_rc.clone();
-    let switch = chrome::setting_switch(
+    let switch = rune_theme_codenomad::selection_controls::Switch::new(
         t("settings.images.storage.title"),
         checked,
-        disabled,
-        move |_: &mut S| {
-            save_rc.borrow_mut().save(Mutation::MediaStorage(next));
-        },
     )
+    .disabled(disabled)
+    .on_toggle(move |_: &mut S| {
+        save_rc.borrow_mut().save(Mutation::MediaStorage(next));
+    })
+    .build()
     .key("images-storage-switch");
 
     let mut section = col()

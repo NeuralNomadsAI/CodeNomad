@@ -3,10 +3,10 @@ use crate::{
     Space, TextRole, action_menu,
     icon_button::{IconButton, IconButtonSurface},
     kit,
-    layout::{self, Layout, enter_action},
+    layout::{self, Layout},
     tokens,
 };
-use rune::{Cursor, El, Icon, TextStyle, Tx, col, el, icon, row, text};
+use rune::{El, Icon, TextStyle, Tx, col, el, icon, row, text};
 use std::rc::Rc;
 
 fn compact_button_side() -> f32 {
@@ -76,123 +76,6 @@ pub(super) fn compact_ghost_danger_button<S: 'static>(
         .disabled(disabled)
         .on_press_tx(press)
         .build()
-}
-
-/// Semantic color variant for compact plugin/integration activation switches, matching Solid
-/// `PluginActivationSwitch` (`integration ? "primary" : "success"`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SwitchTone {
-    /// Recognized integrations use the theme accent (`--accent-primary`, blue).
-    Accent,
-    /// Plain plugins use the green status-success tint.
-    Success,
-}
-
-/// Compact rounded activation switch matching Solid `PluginActivationSwitch`
-/// (`Switch size="small"` + `styles/components/switches.css`): 26×12px capsule track,
-/// 14×14px circular thumb without dark outline, accent-blue for integrations and green for
-/// plain plugins when active, neutral gray when inactive.
-pub fn activation_switch<S: 'static>(
-    label: &str,
-    checked: bool,
-    disabled: bool,
-    locked: bool,
-    tone: SwitchTone,
-    toggle: impl Fn(&mut S) + 'static,
-) -> El {
-    let dark = layout::dark();
-    let t = tokens(dark);
-    let active_color = match tone {
-        SwitchTone::Accent => t.color("accent-primary"),
-        SwitchTone::Success => t.color("status-success"),
-    };
-    let track_bg = if checked {
-        rune::Color {
-            a: active_color.a * 0.45,
-            ..active_color
-        }
-    } else {
-        let base = t.color("text-muted");
-        rune::Color {
-            a: base.a * if dark { 0.42 } else { 0.35 },
-            ..base
-        }
-    };
-    let thumb_bg = if checked {
-        active_color
-    } else if dark {
-        t.color("text-secondary")
-    } else {
-        t.color("surface-canvas")
-    };
-    let (sw_w, sw_h) = if layout::touch_controls() {
-        let side = t.length(crate::Length::TouchTarget).px();
-        (side, side)
-    } else {
-        (32.0, 20.0)
-    };
-    let ox = (sw_w - 32.0) * 0.5;
-    let oy = (sw_h - 20.0) * 0.5;
-    let track = el()
-        .w(26.0)
-        .h(12.0)
-        .radius(6.0)
-        .fill(track_bg)
-        .pin(Some(ox + 3.0), Some(oy + 4.0), None, None)
-        .a11y_hidden();
-    let thumb_left = if checked { 16.0 } else { 2.0 };
-    let thumb = el()
-        .w(14.0)
-        .h(14.0)
-        .radius(7.0)
-        .fill(thumb_bg)
-        .pin(Some(ox + thumb_left), Some(oy + 3.0), None, None)
-        .a11y_hidden();
-
-    let inactive = disabled || locked;
-    let action = Rc::new(move |s: &mut S, _: &mut Tx| toggle(s));
-    let on_press = action.clone();
-    let mut sw = row()
-        .size(sw_w, sw_h)
-        .role("switch")
-        .label(label)
-        .checked(checked)
-        .disabled(inactive)
-        .focusable(!inactive)
-        .focus_ring(2.0, 1.0, t.color("focus-ring-color"))
-        .child(track)
-        .child(thumb);
-    if !inactive {
-        sw = sw
-            .cursor(Cursor::Pointer)
-            .on_press_tx(move |s, tx| on_press(s, tx))
-            .on_key(enter_action(action));
-    }
-    if locked {
-        sw.opacity(0.45)
-    } else if disabled {
-        sw.opacity(0.5)
-    } else {
-        sw
-    }
-}
-
-/// Green rounded activation switch delegating to [`activation_switch`].
-pub fn success_switch<S: 'static>(
-    label: &str,
-    checked: bool,
-    disabled: bool,
-    locked: bool,
-    toggle: impl Fn(&mut S) + 'static,
-) -> El {
-    activation_switch(
-        label,
-        checked,
-        disabled,
-        locked,
-        SwitchTone::Success,
-        toggle,
-    )
 }
 
 /// Plugins section header row (`[RefreshCw] [+]   GLOBAL   PROJECT`), matching `plugin-controls.css`.
