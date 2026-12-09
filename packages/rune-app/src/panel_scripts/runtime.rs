@@ -37,6 +37,17 @@ pub(super) fn open_work_item(url: &str, done: Completer, tx: &mut Tx) {
     done.complete(status);
 }
 
+fn cancel_requests(requests: Vec<Request>) {
+    for request in requests {
+        match request {
+            Request::Prefill(_, done) => done.complete("cancelled"),
+            Request::Show(_) => {}
+            Request::OpenWorkItem(_, done) => done.complete("unavailable"),
+            Request::ConfirmWorktree(pending) => pending.refuse("changed"),
+        }
+    }
+}
+
 const MAX_CACHED_IMAGES: usize = 128;
 
 #[derive(Default)]
@@ -660,6 +671,83 @@ impl Lent {
         std::mem::take(&mut *self.shared.pushed_states.lock().unwrap())
     }
 
+    /// Re-fetches `viewport.state` for `integration` so a docked copy returning from detach
+    /// reconnects its direct stream and refreshes its viewport state even when the script only
+    /// queries state on startup or context changes.
+    fn refresh_viewport(&self, integration: &str) {
+        self.follow_session();
+        let Some(session) = self.session.borrow().clone() else {
+            return;
+        };
+        let key = integration.to_owned();
+        let epoch = {
+            let mut epochs = self.shared.viewport_epochs.lock().unwrap();
+            let entry = epochs.entry(key.clone()).or_default();
+            *entry += 1;
+            *entry
+        };
+        let (backend, id, digest, shared, wake) = (
+            self.backend.clone(),
+            self.id.clone(),
+            self.digest.clone(),
+            self.shared.clone(),
+            self.wake.clone(),
+        );
+        platform::spawn(async move {
+            let answer = backend
+                .call_panel_script(
+                    &id,
+                    &digest,
+                    "viewport.state",
+                    Some(session.as_str()),
+                    serde_json::json!({ "integration": key }),
+                )
+                .await
+                .ok();
+            let mut epochs = shared.viewport_epochs.lock().unwrap();
+            if epochs.get(&key) == Some(&epoch)
+                && !shared.closed.load(std::sync::atomic::Ordering::SeqCst)
+            {
+                epochs.insert(key.clone(), epoch + 1);
+                match answer
+                    .as_ref()
+                    .and_then(super::viewport_stream::DirectEndpoint::from_state)
+                {
+                    Some(endpoint) => super::viewport_stream::ensure_connected(
+                        &shared,
+                        &key,
+                        endpoint,
+                        Some(session),
+                        wake.clone(),
+                    ),
+                    None => super::viewport_stream::close(
+                        &shared,
+                        &key,
+                        answer
+                            .as_ref()
+                            .is_some_and(|answer| answer["status"] == "unavailable"),
+                    ),
+                }
+                if let Some(state) = answer.filter(|state| state["status"] != "unavailable") {
+                    let mut pushed = shared.pushed_states.lock().unwrap();
+                    shared
+                        .viewport_states
+                        .lock()
+                        .unwrap()
+                        .insert(key.clone(), state.clone());
+                    if let Some(existing) = pushed.iter_mut().find(|(k, _)| k == &key) {
+                        existing.1 = state;
+                    } else {
+                        pushed.push((key, state));
+                    }
+                    drop(pushed);
+                    *shared.arrived.lock().unwrap() = true;
+                }
+                wake();
+            }
+        });
+    }
+
     /// On a conversation switch, drops the previous conversation's viewport streams, pictures and states and
     /// supersedes its in-flight state requests, so nothing of its host shows or acts in the new one.
     fn follow_session(&self) {
@@ -703,23 +791,53 @@ pub(super) struct Running {
     modules: Vec<(String, String)>,
     pub(super) panel: Panel,
     pub(super) lent: Rc<Lent>,
+    pending_resume: Cell<bool>,
     suspended_worktrees_changed: Cell<bool>,
     suspended_notes_changed: Cell<bool>,
+    suspended_viewports: RefCell<Vec<String>>,
 }
 
 impl Running {
     /// Suspends the docked copy while a detached floating window owns execution: closes any
-    /// direct viewport streams, supersedes in-flight viewport RPCs, and drops pending requests.
+    /// direct viewport streams, supersedes in-flight viewport RPCs, and cancels pending requests.
     pub(super) fn suspend(&self) {
+        self.pending_resume.set(false);
         let mut epochs = self.lent.shared.viewport_epochs.lock().unwrap();
+        let mut viewports = self.suspended_viewports.borrow_mut();
+        let mut record_key = |key: &String| {
+            if !viewports.iter().any(|existing| existing == key) {
+                viewports.push(key.clone());
+            }
+        };
+        for key in epochs.keys() {
+            record_key(key);
+        }
+        for key in self.lent.shared.direct_streams.lock().unwrap().keys() {
+            record_key(key);
+        }
+        for key in self.lent.shared.viewport_states.lock().unwrap().keys() {
+            record_key(key);
+        }
+        for key in self.lent.shared.viewport_rgba.lock().unwrap().keys() {
+            record_key(key);
+        }
+        for key in self.lent.shared.viewport_frames.lock().unwrap().keys() {
+            record_key(key);
+        }
+        drop(viewports);
         for epoch in epochs.values_mut() {
             *epoch += 1;
         }
         super::viewport_stream::reset(&self.lent.shared);
         drop(epochs);
         self.lent.viewport_images.borrow_mut().clear();
-        self.lent.shared.requests.lock().unwrap().clear();
+        self.drain_cancelled_requests();
         *self.lent.shared.arrived.lock().unwrap() = false;
+    }
+
+    pub(super) fn drain_cancelled_requests(&self) {
+        let pending = std::mem::take(&mut *self.lent.shared.requests.lock().unwrap());
+        cancel_requests(pending);
     }
 
     pub(super) fn note_suspended_worktrees_changed(&self) {
@@ -730,16 +848,33 @@ impl Running {
         self.suspended_notes_changed.set(true);
     }
 
-    /// Resumes the docked copy after its floating window closes or reattaches, replaying any
-    /// signals that arrived while suspended.
-    pub(super) fn resume(&self) {
+    /// Marks the docked copy to resume on the next `poll_panels` pass, after `set_context` updates
+    /// the displayed session.
+    pub(super) fn mark_resumed(&self) {
+        self.pending_resume.set(true);
+    }
+
+    /// Completes resume after `set_context` has updated the session: cancels any stale in-flight
+    /// requests pushed while detached, replays missed signals, and restores suspended viewports.
+    fn resume_after_context(&self) -> bool {
+        if !self.pending_resume.replace(false) {
+            return false;
+        }
+        self.drain_cancelled_requests();
+        self.lent.follow_session();
         if self.suspended_worktrees_changed.replace(false) {
             self.panel.worktrees_changed();
         }
         if self.suspended_notes_changed.replace(false) {
             self.panel.notes_changed();
         }
+        let viewports = std::mem::take(&mut *self.suspended_viewports.borrow_mut());
+        for integration in viewports {
+            self.lent.refresh_viewport(&integration);
+            self.panel.viewport_changed(&integration);
+        }
         self.panel.redraw();
+        true
     }
 }
 
@@ -849,8 +984,10 @@ impl Host {
                 modules,
                 panel,
                 lent,
+                pending_resume: Cell::new(false),
                 suspended_worktrees_changed: Cell::new(false),
                 suspended_notes_changed: Cell::new(false),
+                suspended_viewports: RefCell::new(Vec::new()),
             },
         );
     }
@@ -947,6 +1084,7 @@ pub(super) fn poll_panels(
     let mut requests = Vec::new();
     for (id, running) in &host.panels {
         if host.detached.contains_key(id) {
+            running.drain_cancelled_requests();
             continue;
         }
         running.panel.set_context(Context {
@@ -956,6 +1094,7 @@ pub(super) fn poll_panels(
             floating: false,
             wide,
         });
+        changed |= running.resume_after_context();
         for (integration, state) in running.lent.drain_pushed_states() {
             running
                 .panel

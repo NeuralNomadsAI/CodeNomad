@@ -265,12 +265,6 @@ pub fn view(s: &State, width: f32, touch: bool, floating: bool) -> El {
             .copied()
             .unwrap_or(RightPanelTab::Status)
     };
-    #[derive(Clone)]
-    enum TabEntry {
-        Core(RightPanelTab),
-        #[cfg(not(target_arch = "wasm32"))]
-        Script(String),
-    }
 
     let raw_entries: Vec<(String, (String, TabEntry))> = {
         let core = visible_tabs.iter().copied().map(|tab| {
@@ -361,25 +355,8 @@ pub fn view(s: &State, width: f32, touch: bool, floating: bool) -> El {
                 if !s.current_scope(&owner) {
                     return;
                 }
-                match entries_for_click.get(index) {
-                    Some(TabEntry::Core(tab)) => {
-                        #[cfg(not(target_arch = "wasm32"))]
-                        {
-                            s.panel_scripts.active = None;
-                        }
-                        s.status_services.close_customization();
-                        workspace::set_right_panel_tab(s, *tab);
-                    }
-                    #[cfg(not(target_arch = "wasm32"))]
-                    Some(TabEntry::Script(id)) => {
-                        s.status_services.close_customization();
-                        if crate::panel_scripts::focus_if_detached(s, id) {
-                            tx.instant();
-                            return;
-                        }
-                        s.panel_scripts.active = Some(id.clone());
-                    }
-                    None => {}
+                if let Some(entry) = entries_for_click.get(index) {
+                    select_tab(s, entry, tx);
                 }
                 tx.instant();
             }
@@ -530,6 +507,34 @@ pub fn view(s: &State, width: f32, touch: bool, floating: bool) -> El {
             .children(popover),
         crate::chat::reading::HOVER_RIGHT_PANEL,
     )
+}
+
+#[derive(Clone)]
+enum TabEntry {
+    Core(RightPanelTab),
+    #[cfg(not(target_arch = "wasm32"))]
+    Script(String),
+}
+
+fn select_tab(s: &mut State, entry: &TabEntry, _tx: &mut Tx) {
+    match entry {
+        TabEntry::Core(tab) => {
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                s.panel_scripts.active = None;
+            }
+            s.status_services.close_customization();
+            workspace::set_right_panel_tab(s, *tab);
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        TabEntry::Script(id) => {
+            s.status_services.close_customization();
+            if crate::panel_scripts::focus_if_detached(s, id) {
+                return;
+            }
+            s.panel_scripts.active = Some(id.clone());
+        }
+    }
 }
 
 fn status_sections(s: &State) -> Vec<(&'static str, El)> {
@@ -1405,5 +1410,53 @@ mod tests {
             }
             right_panel_customize::reset();
         });
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn selecting_script_tab_closes_customization_popover() {
+        let mut s = crate::init();
+        let mut backend =
+            crate::backend::Backend::unauthenticated("http://127.0.0.1:9898/").unwrap();
+        backend.workspace = "ws-1".into();
+        backend.session = "ses-1".into();
+        s.panel_scripts.attach(Some(&backend));
+        let pkg = codenomad_client::panel_scripts::Package {
+            id: "neuralnomads.audit".into(),
+            name: "Audit Panel".into(),
+            version: "0.1.0".into(),
+            api_version: 1,
+            digest: "d1".into(),
+            author: "NeuralNomadsAI".into(),
+            license: "MIT".into(),
+            repository: "https://github.com/NeuralNomadsAI/CodeNomad-Panels".into(),
+            description: String::new(),
+            permissions: vec!["session.context".into()],
+            enabled: true,
+            integration_id: None,
+        };
+        let modules = vec![(
+            "init.js".to_owned(),
+            "const ui = require('@rune/ui'); module.exports = { render() { return ui.text('Audit'); } };"
+                .to_owned(),
+        )];
+        s.panel_scripts.start_for_test(&pkg, modules, &s.wake);
+
+        let mut tx = Tx::default();
+        s.status_services.customize.popover_open = true;
+        select_tab(&mut s, &TabEntry::Script(pkg.id.clone()), &mut tx);
+        assert_eq!(
+            s.panel_scripts.active.as_deref(),
+            Some("neuralnomads.audit")
+        );
+        assert!(!s.status_services.customize.popover_open);
+
+        // Selecting a detached script tab also closes customization without stealing right-panel focus.
+        crate::panel_scripts::detach_active(&mut s, &mut tx);
+        assert_eq!(s.panel_scripts.active, None);
+        s.status_services.customize.popover_open = true;
+        select_tab(&mut s, &TabEntry::Script(pkg.id), &mut tx);
+        assert_eq!(s.panel_scripts.active, None);
+        assert!(!s.status_services.customize.popover_open);
     }
 }

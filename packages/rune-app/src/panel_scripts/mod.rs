@@ -194,6 +194,20 @@ impl Host {
         false
     }
 
+    /// Closes any floating detached panel windows and marks their docked copies to resume on the
+    /// next poll so switching tabs never orphans floating windows across parked tabs.
+    pub(crate) fn close_detached(&mut self) {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            for (id, mut entry) in self.detached.drain() {
+                entry.close();
+                if let Some(running) = self.panels.get(&id) {
+                    running.mark_resumed();
+                }
+            }
+        }
+    }
+
     #[cfg(all(test, not(target_arch = "wasm32")))]
     pub(crate) fn is_detached(&self, id: &str) -> bool {
         self.detached.contains_key(id)
