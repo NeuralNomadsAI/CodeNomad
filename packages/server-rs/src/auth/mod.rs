@@ -1,6 +1,8 @@
 //! The local password session (`/api/auth/*`, `/login`, `/auth/token`; loopback only) with the
 //! reference's `auth.json`, bootstrap token and named cookie, and the paired-device admission of
 //! the HTTPS listener (`devices`, `remote`, `tls`).
+#[cfg(test)]
+mod cookie_tests;
 pub mod devices;
 #[cfg(test)]
 mod logout_tests;
@@ -401,13 +403,6 @@ pub fn cookies(headers: &HeaderMap, session: &str) -> Result<(Option<String>, Op
         for field in value.to_str().map_err(|_| invalid_cookie())?.split(';') {
             let Some((name, value)) = field.split_once('=') else { continue };
             let name = name.trim();
-            let value = value.trim();
-            if value.as_bytes().iter().enumerate().any(|(i, b)| {
-                *b == b'%' && !value.as_bytes().get(i + 1..i + 3).is_some_and(|s| s.iter().all(u8::is_ascii_hexdigit))
-            }) {
-                return Err(invalid_cookie());
-            }
-            let value = percent_encoding::percent_decode_str(value).decode_utf8().map_err(|_| invalid_cookie())?;
             let slot = if name == devices::COOKIE {
                 &mut device
             } else if name == session {
@@ -415,6 +410,13 @@ pub fn cookies(headers: &HeaderMap, session: &str) -> Result<(Option<String>, Op
             } else {
                 continue;
             };
+            let value = value.trim();
+            if value.as_bytes().iter().enumerate().any(|(i, b)| {
+                *b == b'%' && !value.as_bytes().get(i + 1..i + 3).is_some_and(|s| s.iter().all(u8::is_ascii_hexdigit))
+            }) {
+                return Err(invalid_cookie());
+            }
+            let value = percent_encoding::percent_decode_str(value).decode_utf8().map_err(|_| invalid_cookie())?;
             if slot.replace(value.into_owned()).is_some() {
                 return Err(invalid_cookie());
             }
