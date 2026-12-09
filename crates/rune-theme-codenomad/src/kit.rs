@@ -129,8 +129,8 @@ pub(crate) fn build_from(
         // Distinct off-track capsule surface for rune_kit::Switch across every palette.
         layer_04: crate::palettes::mix_oklab_color(
             c("text-muted"),
-            c("surface-secondary"),
             if dark { 0.34 } else { 0.28 },
+            c("surface-secondary"),
         ),
         bg_inverse: c("text-primary"),
         bg_contrast: c("button-primary-bg"),

@@ -43,8 +43,8 @@ fn switch_enforces_capsule_geometry_tones_touch_target_and_space_enter() {
             compact_green: true,
             disabled_hits: 0,
         },
-        |s, _| {
-            layout::with_appearance(true, || {
+        |s, cx| {
+            layout::render_with_dark(cx, true, |_| {
                 col()
                     .w_full()
                     .h_full()

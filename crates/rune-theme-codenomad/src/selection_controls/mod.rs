@@ -42,8 +42,8 @@ pub(crate) fn unchecked_border(dark: bool) -> Color {
     let t = tokens(dark);
     crate::palettes::mix_oklab_color(
         t.color("text-secondary"),
-        t.color("border-strong"),
         if dark { 0.62 } else { 0.50 },
+        t.color("border-strong"),
     )
 }
 
@@ -53,7 +53,10 @@ pub fn checkbox_indicator(checked: bool, indeterminate: bool, disabled: bool) ->
     let t = tokens(dark);
     let k = kit(dark);
     let on = checked || indeterminate;
-    let checked_colors = k.checkbox_colors();
+    let checked_colors = k
+        .metrics
+        .checkbox
+        .unwrap_or_else(|| rune_kit::CheckboxColors::kit(&k));
     let colors = if on {
         IndicatorColors {
             fill: checked_colors.fill,
@@ -229,14 +232,11 @@ impl Switch {
             SwitchSize::Regular => ControlSize::Regular,
             SwitchSize::Compact => ControlSize::Small,
         };
-        let mut sw = rune_kit::Switch::new(self.checked)
+        let sw = rune_kit::Switch::new(self.checked)
             .control_size(control_size)
             .label(self.label)
             .hide_label()
             .disabled(self.disabled);
-        if let Some(desc) = self.description {
-            sw = sw.description(desc);
-        }
         let base_kit = kit(dark);
         let built = match self.tone {
             SwitchTone::Accent => sw.build(&base_kit),
@@ -259,6 +259,9 @@ impl Switch {
             } else {
                 Cursor::Pointer
             });
+        if let Some(desc) = self.description {
+            out = out.description(desc);
+        }
         if layout::touch_controls() {
             let side = t.length(Length::TouchTarget).px();
             out = out.min_w(side).min_h(side).center();
