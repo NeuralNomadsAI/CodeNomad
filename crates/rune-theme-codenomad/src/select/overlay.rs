@@ -1,7 +1,7 @@
 //! Shared overlay surfaces, scroll viewport, option row styling, and section headers for
 //! CodeNomad selects, comboboxes, and pickers.
 
-use crate::{Space, TextRole, kit, layout, tokens};
+use crate::{Space, kit, layout, tokens};
 use rune::{Color, El, TextStyle, Transition, col, el, icon, row, text};
 use rune_kit::{Kit, Placement, popover, scroll_bar};
 

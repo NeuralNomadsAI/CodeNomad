@@ -4,7 +4,7 @@ use crate::{
     layout::{self, Layout, dark},
     tokens,
 };
-use rune::{El, Icon, TextStyle, Tx, icon, row, text};
+use rune::{El, Icon, TextStyle, Tx, row, text};
 use std::rc::Rc;
 
 const EMPTY_STATE_MIN_HEIGHT: f32 = 160.0;

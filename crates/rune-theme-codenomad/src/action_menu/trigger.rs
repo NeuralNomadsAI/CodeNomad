@@ -192,7 +192,10 @@ impl MenuTrigger {
             el = el.controls(menu_key);
         }
         if self.no_motion {
-            el = el.motion(rune::Spring::NONE);
+            el = el
+                .motion(rune::Spring::NONE)
+                .hover_motion(rune::Anim::INSTANT, rune::Anim::INSTANT)
+                .press_motion(rune::Anim::INSTANT, rune::Anim::INSTANT);
         }
         el
     }

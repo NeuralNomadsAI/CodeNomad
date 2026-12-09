@@ -527,9 +527,7 @@ fn advance(s: &mut State, tx: &mut Tx) -> bool {
         spawned = true;
     }
 
-    if sweep.in_flight.is_empty()
-        && sweep.pending_deletes.is_empty()
-        && sweep.candidates.is_empty()
+    if sweep.in_flight.is_empty() && sweep.pending_deletes.is_empty() && sweep.candidates.is_empty()
     {
         finish_sweep(s, *sweep, None, tx);
         return true;
