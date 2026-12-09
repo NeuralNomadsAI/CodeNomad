@@ -4,7 +4,7 @@
 //! - `cn_sl_` HMAC continuation handles, multi-page `project=global` / `project=<owned>` / mixed
 //!   filtering, cross-workspace 403 fencing, and malformed/error response sanitization.
 
-use super::{TEST_GIT_AVAILABLE, host_git_available};
+use super::{TEST_GIT_AVAILABLE, TEST_GIT_PROBE_COUNT, host_git_available};
 use crate::{auth::Principal, opencode::Native};
 use axum::{
     Json, Router,
@@ -786,4 +786,36 @@ async fn malformed_queries_and_root_aliases_validate_before_admission() {
     assert!(!crate::worktrees::is_inventory_warm(&h.app, &h.ws), "rejected queries must leave inventory cold");
     assert_eq!(h.query_count(), 0);
     assert_eq!(h.project_request_count(), 0);
+}
+
+#[tokio::test]
+async fn non_root_session_list_requests_probe_host_git_once_per_request() {
+    let _git = crate::git::test_git_serial().await;
+    let h = Harness::new("session-list-git-probe-dedup").await;
+    let root = h.root.to_string_lossy().into_owned();
+    let linked = h.linked.to_string_lossy().into_owned();
+
+    let count_probes = |suffix: String| {
+        let h = &h;
+        async move {
+            let probes = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+            let (status, _) = TEST_GIT_PROBE_COUNT.scope(Arc::clone(&probes), h.get(&suffix, true)).await;
+            (status, probes.load(std::sync::atomic::Ordering::Relaxed))
+        }
+    };
+
+    let (status, probes) = count_probes(format!("/api/session?directory={}", enc(&root))).await;
+    assert_eq!(status, Status::OK);
+    assert_eq!(probes, 0, "exact root directory must not probe host git");
+
+    for suffix in [
+        format!("/api/session?directory={}", enc(&linked)),
+        format!("/api/session?project=global&directory={}", enc(&linked)),
+        format!("/api/session?project=proj_owned&directory={}", enc(&linked)),
+        "/api/session?project=proj_owned".to_owned(),
+    ] {
+        let (status, probes) = count_probes(suffix.clone()).await;
+        assert_eq!(status, Status::OK, "{suffix}");
+        assert_eq!(probes, 1, "each request must probe host git at most once: {suffix}");
+    }
 }

@@ -135,15 +135,17 @@ pub(super) fn allow_global_directory_session_list(
     project_id == "global" && seen_literal_directory && subpath.is_none() && !has_cursor
 }
 
+pub(super) struct PreparedSessionIntake {
+    pub cursor: Option<ParsedSessionCursor>,
+    pub git_available: Option<bool>,
+}
+
 /// Runs before location admission on `GET /api/session`: decodes `cn_sl_` or native
 /// cursors (stripping caller-supplied selectors), validates non-cursor query shape
 /// and statically forbidden `project` forms before probing Git or warming worktree
 /// admission, and enforces live Git availability for non-exact-root directory
 /// selectors so cold-cache `MissingGit` returns 403 rather than 502.
-pub(super) async fn prepare_intake(
-    app: &Shared,
-    req: &mut ParsedRequest,
-) -> Result<Option<ParsedSessionCursor>, Error> {
+pub(super) async fn prepare_intake(app: &Shared, req: &mut ParsedRequest) -> Result<PreparedSessionIntake, Error> {
     let pairs: Vec<(String, String)> = req.target.query_pairs().into_owned().collect();
     let mut cursors = pairs.iter().filter(|(k, _)| k == "cursor");
     if let Some((_, raw_cursor)) = cursors.next() {
@@ -172,7 +174,7 @@ pub(super) async fn prepare_intake(
         // directory selectors before admission so they cannot override or block the cursor.
         req.requested_dirs.clear();
         req.requested = None;
-        return Ok(Some(parsed));
+        return Ok(PreparedSessionIntake { cursor: Some(parsed), git_available: None });
     }
     let mut project: Option<&str> = None;
     let mut subpath: Option<&str> = None;
@@ -210,12 +212,15 @@ pub(super) async fn prepare_intake(
     if has_literal_dir && has_location_dir {
         return Err(foreign());
     }
-    if req.requested_dirs.iter().any(|req_dir| !is_exact_root_query_dir(&req.opened, req_dir))
-        && !host_git_available(app, &req.endpoint, &req.principal, &req.id, &req.workspace).await?
-    {
-        return Err(foreign());
-    }
-    Ok(None)
+    let git_available = if req.requested_dirs.iter().any(|req_dir| !is_exact_root_query_dir(&req.opened, req_dir)) {
+        if !host_git_available(app, &req.endpoint, &req.principal, &req.id, &req.workspace).await? {
+            return Err(foreign());
+        }
+        Some(true)
+    } else {
+        None
+    };
+    Ok(PreparedSessionIntake { cursor: None, git_available })
 }
 
 /// Matches `worktrees::owns_proof`'s Git-free fast path (`dir == opened`).
@@ -295,6 +300,7 @@ async fn owns_project_without_git(
 #[cfg(test)]
 tokio::task_local! {
     pub(super) static TEST_GIT_AVAILABLE: Option<bool>;
+    pub(super) static TEST_GIT_PROBE_COUNT: Arc<std::sync::atomic::AtomicUsize>;
 }
 
 pub(super) async fn host_git_available(
@@ -304,6 +310,8 @@ pub(super) async fn host_git_available(
     id: &str,
     workspace: &Workspace,
 ) -> Result<bool, Error> {
+    #[cfg(test)]
+    let _ = TEST_GIT_PROBE_COUNT.try_with(|count| count.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
     #[cfg(test)]
     if let Ok(Some(available)) = TEST_GIT_AVAILABLE.try_with(|v| *v) {
         return Ok(available);
@@ -379,12 +387,27 @@ pub(super) struct AuthorizeArgs<'a> {
     pub opened: &'a str,
     pub directory: &'a str,
     pub cursor: Option<&'a ParsedSessionCursor>,
+    pub git_available: Option<bool>,
     pub project: Option<&'a str>,
     pub subpath: Option<&'a str>,
     pub seen_directory: bool,
     pub seen_literal_directory: bool,
     pub explicit: bool,
     pub target: &'a mut Url,
+}
+
+async fn resolve_git_available(
+    prechecked: Option<bool>,
+    app: &Shared,
+    endpoint: &Arc<Endpoint>,
+    principal: &crate::auth::Principal,
+    id: &str,
+    workspace: &Workspace,
+) -> Result<bool, Error> {
+    match prechecked {
+        Some(available) => Ok(available),
+        None => host_git_available(app, endpoint, principal, id, workspace).await,
+    }
 }
 
 pub(super) async fn authorize(args: AuthorizeArgs<'_>) -> Result<SessionListAuth, Error> {
@@ -397,6 +420,7 @@ pub(super) async fn authorize(args: AuthorizeArgs<'_>) -> Result<SessionListAuth
         opened,
         directory,
         cursor,
+        git_available,
         project,
         subpath,
         seen_directory,
@@ -411,7 +435,9 @@ pub(super) async fn authorize(args: AuthorizeArgs<'_>) -> Result<SessionListAuth
         match &parsed.scope {
             CursorScope::Directory { directory: cursor_dir, global } => {
                 let requires_git = inherited.is_some_and(|c| c.filter.requires_git) || scope_requires_git;
-                if requires_git && !host_git_available(app, endpoint, principal, id, workspace).await? {
+                if requires_git
+                    && !resolve_git_available(git_available, app, endpoint, principal, id, workspace).await?
+                {
                     return Err(foreign());
                 }
                 if !matches_authorized_service_directory(app, workspace, opened, cursor_dir).await? {
@@ -429,7 +455,9 @@ pub(super) async fn authorize(args: AuthorizeArgs<'_>) -> Result<SessionListAuth
                 return Ok(SessionListAuth { filter, explicit: true });
             }
             CursorScope::Project(project_id) => {
-                if scope_requires_git && !host_git_available(app, endpoint, principal, id, workspace).await? {
+                if scope_requires_git
+                    && !resolve_git_available(git_available, app, endpoint, principal, id, workspace).await?
+                {
                     return Err(foreign());
                 }
                 if !crate::worktrees::native_project(app, workspace, project_id).await? {
@@ -451,7 +479,7 @@ pub(super) async fn authorize(args: AuthorizeArgs<'_>) -> Result<SessionListAuth
                 return Err(foreign());
             }
             let is_exact_root = is_exact_root_query_dir(opened, directory);
-            if !is_exact_root && !host_git_available(app, endpoint, principal, id, workspace).await? {
+            if !is_exact_root && !resolve_git_available(git_available, app, endpoint, principal, id, workspace).await? {
                 return Err(foreign());
             }
             return Ok(SessionListAuth {
@@ -466,7 +494,7 @@ pub(super) async fn authorize(args: AuthorizeArgs<'_>) -> Result<SessionListAuth
         if subpath.is_some_and(|p| !matches!(p, "" | ".")) || !crate::opencode::valid_id(project_id) {
             return Err(foreign());
         }
-        if !host_git_available(app, endpoint, principal, id, workspace).await? {
+        if !resolve_git_available(git_available, app, endpoint, principal, id, workspace).await? {
             if !owns_project_without_git(app, endpoint, principal, id, workspace, project_id).await? {
                 return Err(foreign());
             }
@@ -498,7 +526,7 @@ pub(super) async fn authorize(args: AuthorizeArgs<'_>) -> Result<SessionListAuth
 
     if seen_literal_directory
         && !is_exact_root_query_dir(opened, directory)
-        && !host_git_available(app, endpoint, principal, id, workspace).await?
+        && !resolve_git_available(git_available, app, endpoint, principal, id, workspace).await?
     {
         return Err(foreign());
     }
