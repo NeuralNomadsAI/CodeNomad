@@ -320,8 +320,6 @@ pub(crate) struct CalendarEditor {
     pub(crate) profiles: Option<Profiles>,
     pub(crate) task_mode: TaskMode,
     pub(crate) coordinator_session_id: Option<String>,
-    pub(crate) coordinator_goal: bool,
-    pub(crate) coordinator_goal_hint_open: bool,
     pub(crate) schedule: ScheduleDraft,
     pub(crate) validation_error: Option<&'static str>,
 }
@@ -382,9 +380,7 @@ impl NewCalendar {
                 template: draft.template,
                 profiles: draft.wire_profiles(),
                 task_mode: draft.task_mode,
-                watched_conversation_ids: Vec::new(),
                 coordinator_session_id: self.coordinator.selected_id().map(str::to_owned),
-                coordinator_goal: None,
                 launch: self.schedule.build_policy()?,
             },
             Some(!draft.start_on_creation),
@@ -452,8 +448,6 @@ impl CalendarEditor {
             profiles: view.mission.profiles.clone(),
             task_mode: view.mission.task_mode.unwrap_or(TaskMode::Native),
             coordinator_session_id: view.mission.coordinator_session_id.clone(),
-            coordinator_goal: view.coordinator_goal(),
-            coordinator_goal_hint_open: false,
             schedule: ScheduleDraft {
                 default_zone,
                 retained_opaque,
@@ -486,9 +480,7 @@ impl CalendarEditor {
                 template: self.template,
                 profiles: self.profiles.clone(),
                 task_mode: self.task_mode,
-                watched_conversation_ids: Vec::new(),
                 coordinator_session_id: self.coordinator_session_id.clone(),
-                coordinator_goal: self.coordinator_goal.then_some(true),
                 launch: self.schedule.build_policy()?,
             },
             None,
@@ -550,7 +542,7 @@ impl ScheduleDraft {
                 "missions.scheduling.error.source"
             });
         }
-        if let Some(reason) = launch.calendar_unsupported_reason(&[]) {
+        if let Some(reason) = launch.calendar_unsupported_reason() {
             return Err(unsupported_error_key(reason));
         }
         Ok(launch)
@@ -583,6 +575,5 @@ pub(crate) fn unsupported_error_key(reason: CalendarUnsupportedReason) -> &'stat
         CalendarUnsupportedReason::FallbackSchedule => "missions.scheduling.error.unsupported",
         CalendarUnsupportedReason::Ending => "missions.scheduling.error.unsupported",
         CalendarUnsupportedReason::Event => "missions.scheduling.error.source",
-        CalendarUnsupportedReason::FollowedConversations => "missions.scheduling.error.unsupported",
     }
 }

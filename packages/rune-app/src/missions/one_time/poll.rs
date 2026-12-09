@@ -23,7 +23,7 @@ impl OneTimeController {
         self.status_note = None;
         match &mut self.mode {
             Some(Mode::Create(draft)) => {
-                if draft.uncertain_request.is_some() || draft.followed.loading() {
+                if draft.uncertain_request.is_some() {
                     return;
                 }
                 draft.validation_error = None;
@@ -286,11 +286,10 @@ impl OneTimeController {
 
     pub(in crate::missions) fn poll(&mut self, backend: &Backend) -> (bool, PollEffect) {
         let mut changed = false;
-        if let Some(Mode::Create(draft)) = &mut self.mode {
-            if let Some(calendar) = draft.calendar.as_mut() {
-                changed |= calendar.coordinator.poll();
-            }
-            changed |= draft.followed.poll();
+        if let Some(Mode::Create(draft)) = &mut self.mode
+            && let Some(calendar) = draft.calendar.as_mut()
+        {
+            changed |= calendar.coordinator.poll();
         }
         let mut effect = PollEffect::None;
         while let Ok(ev) = self.incoming.try_recv() {

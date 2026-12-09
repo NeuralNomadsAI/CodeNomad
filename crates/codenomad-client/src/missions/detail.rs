@@ -192,8 +192,6 @@ pub struct Header {
     template: Template,
     #[serde(default)]
     task_mode: Option<TaskMode>,
-    #[serde(default)]
-    coordinator_goal: Option<bool>,
     created_at: f64,
     updated_at: f64,
     #[serde(rename = "historyTruncated")]
@@ -214,10 +212,6 @@ impl Header {
 
     pub fn task_mode(&self) -> Option<TaskMode> {
         self.task_mode
-    }
-
-    pub fn coordinator_goal(&self) -> bool {
-        self.coordinator_goal.unwrap_or(false)
     }
 
     pub fn body(&self, field: &str) -> Option<&BodyDescriptor> {

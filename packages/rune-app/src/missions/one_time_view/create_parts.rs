@@ -7,10 +7,7 @@ use crate::{
     },
     strings::t,
 };
-use codenomad_client::{
-    missions::MAX_WATCHED_CONVERSATIONS,
-    settings::missions::{MissionModelRef, legal_profile_agents},
-};
+use codenomad_client::settings::missions::{MissionModelRef, legal_profile_agents};
 use rune::El;
 use rune_theme_codenomad::{
     git_panel::{self as theme, ButtonLook::Flat},
@@ -129,115 +126,6 @@ pub(super) fn coordinator_picker<S: 'static>(
                 }
             },
         )));
-    }
-    group
-}
-
-pub(super) fn followed_sources<S: 'static>(
-    draft: &CreateDraft,
-    locked: bool,
-    owner: Scoped<S>,
-) -> El {
-    let sources = &draft.followed;
-    let toggle_owner = owner.clone();
-    let open = sources.open;
-    let mut group = rune::col()
-        .separate(rune_theme_codenomad::Space::Xs)
-        .child(mtheme::editor_field_label(t("missions.followed.title")));
-    let choice = |row: &codenomad_client::catalog::Session, selected: bool| {
-        let owner = owner.clone();
-        let id = row.id.clone();
-        rune_theme_codenomad::selection_controls::Checkbox::cell(row.title.clone(), selected)
-            .disabled(
-                locked
-                    || (!selected
-                        && (sources.loading()
-                            || sources.selected.len() >= MAX_WATCHED_CONVERSATIONS)),
-            )
-            .on_toggle(move |state: &mut S| {
-                if let Some(panel) = owner.get(state).0
-                    && !panel.one_time.busy
-                    && let Some(Mode::Create(draft)) = &mut panel.one_time.mode
-                    && draft.uncertain_request.is_none()
-                {
-                    draft.followed.toggle(&id, &panel.backend, &panel.wake);
-                    draft.validation_error = None;
-                }
-            })
-            .build()
-            .key(format!("mission-followed-{}", row.id))
-    };
-    for row in &sources.selected {
-        group = group.child(choice(row, true));
-    }
-    group = group.child(
-        theme::button(
-            t("missions.followed.add"),
-            Flat,
-            locked || (!open && sources.selected.len() >= MAX_WATCHED_CONVERSATIONS),
-            move |state: &mut S, tx| {
-                if let Some(panel) = toggle_owner.get(state).0
-                    && let Some(Mode::Create(draft)) = &mut panel.one_time.mode
-                {
-                    draft.followed.open = !open;
-                    if !open {
-                        panel.load_followed_sources(false);
-                    }
-                    tx.instant();
-                }
-            },
-        )
-        .expanded(open)
-        .key("mission-followed-picker"),
-    );
-    if !open {
-        return group;
-    }
-    if let Some(page) = &sources.page {
-        let mut rows = mtheme::followed_source_list().key("mission-followed-choices");
-        for row in page.rows.iter().filter(|row| {
-            !sources
-                .selected
-                .iter()
-                .any(|selected| selected.id == row.id)
-        }) {
-            rows = rows.child(choice(row, false));
-        }
-        group = group.child(rows);
-    }
-    if sources.failed {
-        group = group.child(mtheme::callout(
-            t("missions.scheduling.sourcesUnavailable"),
-            CalloutTone::Danger,
-            "alert",
-        ));
-    }
-    if sources.loading() {
-        group = group.child(theme::note(t("missions.control.reader.loading"), "status"));
-    } else if sources.failed
-        || sources
-            .page
-            .as_ref()
-            .is_some_and(|page| page.next.is_some())
-    {
-        let more = sources
-            .page
-            .as_ref()
-            .is_some_and(|page| page.next.is_some());
-        let label = if sources.failed {
-            "missionsPanel.reader.retry"
-        } else {
-            "missions.scheduling.moreSources"
-        };
-        group = group.child(
-            theme::button(t(label), Flat, locked, move |state: &mut S, tx| {
-                if let Some(panel) = owner.get(state).0 {
-                    panel.load_followed_sources(more);
-                    tx.instant();
-                }
-            })
-            .key("mission-followed-next"),
-        );
     }
     group
 }

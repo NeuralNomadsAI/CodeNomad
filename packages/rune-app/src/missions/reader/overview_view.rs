@@ -29,9 +29,7 @@ pub(super) fn overview_body<S: 'static>(
     scoped: &Scoped<S>,
 ) -> El {
     let root = &snapshot.header.root;
-    if root.coordinator_goal()
-        && let Some(goal_el) = coordinator_goal_line(panel, scoped)
-    {
+    if let Some(goal_el) = coordinator_goal_line(panel, scoped) {
         body = body.child(goal_el);
     }
     let has_summary = root.body("summary").is_some_and(|b| b.characters > 0);

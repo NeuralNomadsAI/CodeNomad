@@ -26,7 +26,7 @@ pub use chrome::{
     toolbar_icon_button, toolbar_menu_trigger,
 };
 pub use editor::{
-    compare_verdict_card, editor_body, editor_card, editor_field_label, followed_source_list,
+    compare_verdict_card, editor_body, editor_card, editor_field_label,
     playbook_chip, playbook_role_row, playbook_section,
 };
 pub use graph::{

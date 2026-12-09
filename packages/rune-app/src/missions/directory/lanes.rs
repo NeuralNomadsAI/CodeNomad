@@ -221,7 +221,6 @@ impl Panel {
             .as_ref()
             .is_some_and(|id| id != &page.project_id)
         {
-            self.one_time.reset_followed_scope();
             self.briefs.close();
         }
         self.project = Some(page.project_id);

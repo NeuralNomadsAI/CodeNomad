@@ -76,8 +76,7 @@ fn calendar_json(
             "objective": "Review open changes",
             "template": "custom",
             "taskMode": "native",
-            "profiles": explicit_profiles_json(),
-            "coordinatorGoal": true
+            "profiles": explicit_profiles_json()
         },
         "rules": [{
             "automationID": "aut_1",
@@ -223,7 +222,7 @@ fn display_status_distinguishes_pre_first_launch_hand_played_edit_after_launch_a
 }
 
 #[test]
-fn editor_validates_launch_when_opaque_replacement_and_coordinator_goal() {
+fn editor_validates_launch_when_and_opaque_replacement() {
     let cal = decode_calendar(calendar_json(
         "cal_edit",
         "Daily review",
@@ -234,7 +233,6 @@ fn editor_validates_launch_when_opaque_replacement_and_coordinator_goal() {
     ));
     let mut ed = CalendarEditor::from_view(&cal);
     assert!(!ed.schedule.retained_opaque);
-    assert!(ed.coordinator_goal);
     assert_eq!(ed.schedule.criteria.len(), 1);
 
     // Duplicate cron fails closed locally.
@@ -250,7 +248,6 @@ fn editor_validates_launch_when_opaque_replacement_and_coordinator_goal() {
     ed.schedule.criteria[1].primary = TextEdit::new("Cargo.toml\nsrc/lib.rs");
     let req = ed.build_request().unwrap();
     assert_eq!(req.configuration.launch.when.len(), 2);
-    assert_eq!(req.configuration.coordinator_goal, Some(true));
 
     // Reordering event before cron makes cron a fallback (`else`), which calendar rejects locally.
     ed.schedule.move_criterion(1, -1);
@@ -508,7 +505,7 @@ fn ui_renders_calendars_pre_first_launch_history_and_inline_editor() {
     assert!(rt.find("mission-calendar-editor").is_some());
     assert!(rt.find("mission-calendar-edit-title").is_some());
     assert!(rt.find("mission-calendar-edit-notes").is_some());
-    assert!(rt.find("mission-calendar-edit-goal").is_some());
+    assert!(rt.find("mission-calendar-edit-goal").is_none());
     assert!(rt.find("mission-calendar-save").is_some());
     let notes_h_before = rt
         .elements()
@@ -838,58 +835,4 @@ fn unread_last_outcome_renders_waiting_status_without_error() {
     let status = display_status(&calendar, &[done]);
     assert_eq!(status, DisplayStatus::Waiting);
     assert_eq!(status_text(status, "en"), "Waiting for scheduled run");
-}
-
-#[test]
-fn coordinator_goal_hint_tooltip_is_wired_in_create_and_calendar_editors() {
-    let mut panel = test_panel("http://127.0.0.1:1/");
-    panel.open_create_mission();
-    let expected_hint = crate::strings::with_locale("en", || {
-        crate::strings::t("missions.scheduling.coordinatorGoalHint").to_owned()
-    });
-    let mut rt = Runtime::new(
-        (panel, TextEdit::new("")),
-        |s, _| {
-            crate::strings::with_locale("en", || {
-                panel_view(&s.0, |s: &mut (Panel, TextEdit)| (Some(&mut s.0), &mut s.1))
-            })
-        },
-        (460.0, 760.0),
-        Env::new(true, 1.0),
-    );
-    rt.frame(0.02);
-    let tree = rt.accessibility_json();
-    let create_info = find_node(&tree, "mission-one-time-goal-info")
-        .expect("one-time create editor must render coordinator goal info tip");
-    assert!(
-        create_info.to_string().contains(&expected_hint),
-        "one-time goal info tip must expose coordinatorGoalHint, got: {create_info}"
-    );
-
-    // Switch to calendar editor and verify its info tip as well.
-    rt.update(|s, tx| {
-        s.0.one_time.close();
-        let cal = decode_calendar(calendar_json(
-            "cal_goal",
-            "Goal calendar",
-            false,
-            Some("msn_cal_goal"),
-            None,
-            None,
-        ));
-        s.0.summaries
-            .push(summary("msn_cal_goal", Status::Completed, None));
-        s.0.calendars.fixture_set_entries(vec![cal]);
-        s.0.toggle_mission_expanded("msn_cal_goal");
-        s.0.calendars.open_editor("cal_goal");
-        tx.instant();
-    });
-    rt.frame(0.02);
-    let tree = rt.accessibility_json();
-    let edit_info = find_node(&tree, "mission-calendar-edit-goal-info")
-        .expect("calendar editor must render coordinator goal info tip");
-    assert!(
-        edit_info.to_string().contains(&expected_hint),
-        "calendar editor goal info tip must expose coordinatorGoalHint, got: {edit_info}"
-    );
 }

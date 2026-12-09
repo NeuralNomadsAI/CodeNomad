@@ -287,19 +287,6 @@ impl Panel {
             .ensure_catalog(&self.backend, &self.reads, &self.wake);
     }
 
-    pub(in crate::missions) fn load_followed_sources(&mut self, more: bool) {
-        if self.one_time.busy {
-            return;
-        }
-        if let Some(one_time::Mode::Create(draft)) = &mut self.one_time.mode
-            && draft.uncertain_request.is_none()
-        {
-            draft
-                .followed
-                .load(&self.backend, self.project.as_deref(), &self.wake, more);
-        }
-    }
-
     pub(in crate::missions) fn submit_one_time(&mut self) {
         if self.briefs.mode.is_some() || self.calendars.busy_mutation() {
             return;

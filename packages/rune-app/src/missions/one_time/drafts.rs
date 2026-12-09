@@ -1,7 +1,4 @@
-use super::{
-    followed,
-    wire::{default_task_mode, from_wire_profiles, to_settings_template, to_wire_profiles},
-};
+use super::wire::{default_task_mode, from_wire_profiles, to_settings_template, to_wire_profiles};
 use crate::missions::briefs::DraftLibrary;
 use codenomad_client::{
     missions::{
@@ -26,9 +23,6 @@ pub(in crate::missions) struct CreateDraft {
     pub(in crate::missions) task_mode_custom: bool,
     pub(in crate::missions) profiles_open: bool,
     pub(in crate::missions) start_on_creation: bool,
-    pub(in crate::missions) coordinator_goal: bool,
-    pub(in crate::missions) coordinator_goal_hint_open: bool,
-    pub(in crate::missions) followed: followed::Followed,
     pub(in crate::missions) request_id: String,
     pub(in crate::missions) last_payload: Option<String>,
     pub(in crate::missions) uncertain_request: Option<String>,
@@ -56,9 +50,6 @@ impl CreateDraft {
             task_mode_custom: false,
             profiles_open: false,
             start_on_creation: false,
-            coordinator_goal: false,
-            coordinator_goal_hint_open: false,
-            followed: Default::default(),
             request_id: request_id().unwrap_or_else(|_| "req-create".into()),
             last_payload: None,
             uncertain_request: None,
@@ -234,28 +225,6 @@ impl CreateDraft {
             self.profiles_open = true;
             return Err(err);
         }
-        if self.followed.exceeds_budget(&objective) {
-            return Err("missions.recurrence.sourceInputTooLong");
-        }
-        let watched_conversation_ids: Vec<_> = self
-            .followed
-            .selected
-            .iter()
-            .map(|row| row.id.clone())
-            .collect();
-        let directory = if watched_conversation_ids.is_empty() {
-            None
-        } else {
-            Some(
-                self.followed
-                    .page
-                    .as_ref()
-                    .ok_or("missions.recurrence.sourceLocationUnavailable")?
-                    .scope
-                    .directory()
-                    .to_owned(),
-            )
-        };
         let profiles = self
             .wire_profiles()
             .or_else(|| self.profiles_custom.then(Profiles::default));
@@ -266,9 +235,6 @@ impl CreateDraft {
             "template": self.template,
             "profiles": &profiles,
             "taskMode": self.task_mode,
-            "coordinatorGoal": self.coordinator_goal,
-            "watchedConversationIDs": &watched_conversation_ids,
-            "directory": &directory,
         })
         .to_string();
         if self.last_payload.as_deref() != Some(payload_key.as_str()) {
@@ -287,9 +253,7 @@ impl CreateDraft {
             template: self.template,
             profiles,
             task_mode: Some(self.task_mode),
-            coordinator_goal: self.coordinator_goal.then_some(true),
-            watched_conversation_ids,
-            directory,
+            directory: None,
         };
         req.validate()
             .map_err(|_| "missions.control.mutation.error")?;
