@@ -507,9 +507,16 @@ export class MissionRuntimeV3 {
     })))
   }
 
-  async reconcileStartup(): Promise<number> {
+  /**
+   * Reconciles the given Missions (all stored Missions by default), each read again before acting,
+   * until `isActive` turns false.
+   */
+  async reconcileStartup(missionIDs?: readonly string[], isActive: () => boolean = () => true): Promise<number> {
     let reconciled = 0
-    for (const doc of await this.store.list()) {
+    for (const id of missionIDs ?? (await this.store.list()).map(doc => doc.id)) {
+      if (!isActive()) break
+      const doc = await this.store.get(id)
+      if (!doc) continue
       const current = await this.native.syncAutomations(doc)
       if (current.status === "running" && current.sessionID) {
         const live = await this.native.readGoal(current.sessionID)

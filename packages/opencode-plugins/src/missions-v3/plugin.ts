@@ -96,9 +96,18 @@ export function missionsV3Plugin(options: MissionsV3PluginOptions = {}) {
         )
         yield* Effect.addFinalizer(() => Fiber.interrupt(goalFiber).pipe(Effect.ignore))
 
-        // One-shot startup reconciliation for goals and enabled schedules.
+        // One-shot startup reconciliation for goals and enabled schedules of the Missions stored at
+        // startup. It runs in the plugin scope without being awaited: the `/goal` commands it sends
+        // wait for every plugin of this Location to finish activating, this one included, so
+        // awaiting it here deadlocks the Location whenever a stored Mission needs its goal armed,
+        // resumed or cleared. It stops once this plugin instance is disposed.
         if (!options.skipStartupReconcile) {
-          yield* Effect.promise(() => runtime.reconcileStartup().catch(() => undefined))
+          const startupMissionIDs = yield* Effect.promise(() =>
+            store.list().then(docs => docs.map(doc => doc.id), () => []),
+          )
+          yield* Effect.forkScoped(
+            Effect.promise(() => runtime.reconcileStartup(startupMissionIDs, () => active).catch(() => undefined)),
+          )
         }
       }),
   })

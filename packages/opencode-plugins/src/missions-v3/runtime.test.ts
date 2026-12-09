@@ -44,11 +44,14 @@ async function createMockPluginHarness(options: {
   now?: () => number
   deferGoalCommand?: boolean
   failGoalCommand?: () => boolean
+  storageData?: Map<string, Schema.Json>
+  /** Mirrors OpenCode's `Plugin.awaitActivation`: session commands and prompts wait for it. */
+  activation?: Promise<void>
 } = {}): Promise<MockHarness> {
   let clock = 1_760_000_000_000
   const getNow = options.now ?? (() => ++clock)
   let seq = 0
-  const storageData = new Map<string, Schema.Json>()
+  const storageData = options.storageData ?? new Map<string, Schema.Json>()
   const prompts: MockHarness["prompts"] = []
   const commands: MockHarness["commands"] = []
   const interruptedSessions: string[] = []
@@ -209,6 +212,15 @@ async function createMockPluginHarness(options: {
       },
     ),
   } as unknown as Plugin.Context
+
+  if (options.activation) {
+    const session = ctx.session as unknown as Record<"command" | "prompt", (input: unknown) => Effect.Effect<unknown, unknown>>
+    for (const name of ["command", "prompt"] as const) {
+      const call = session[name]
+      session[name] = input =>
+        Effect.promise(() => options.activation!).pipe(Effect.andThen(Effect.suspend(() => call(input))))
+    }
+  }
 
   const scope = await Effect.runPromise(Scope.make())
   const plugin = missionsV3Plugin({
@@ -946,5 +958,56 @@ describe("MissionRuntimeV3 & missionsV3Plugin", () => {
     } finally {
       await h.dispose()
     }
+  })
+
+  describe("startup reconciliation after a service restart", () => {
+    const settle = () => new Promise(resolve => setTimeout(resolve, 25))
+
+    // Stores running Missions with sessions, then starts the plugin again over that storage while
+    // session commands wait for plugin activation, as OpenCode's `Plugin.awaitActivation` does.
+    async function restartOverRunningMissions(titles: readonly string[]) {
+      const storageData = new Map<string, Schema.Json>()
+      const first = await createMockPluginHarness({ storageData })
+      const missions: MissionDocV3[] = []
+      try {
+        for (const title of titles) missions.push(await first.callRpc("create", { title, objective: title }))
+      } finally {
+        await first.dispose()
+      }
+      for (const mission of missions) assert.equal(mission.status, "running")
+      let activate!: () => void
+      const activation = new Promise<void>(resolve => { activate = resolve })
+      const started = createMockPluginHarness({ storageData, activation })
+      const setup = await Promise.race([
+        started.then(() => "finished" as const),
+        new Promise<"blocked">(resolve => setTimeout(() => resolve("blocked"), 500)),
+      ])
+      return { missions, setup, activate, harness: await (setup === "finished" ? started : (activate(), started)) }
+    }
+
+    const goalCommands = (h: MockHarness, sessionID: string | undefined) =>
+      h.commands.filter(c => c.sessionID === sessionID && c.name === "goal").length
+
+    it("finishes plugin setup before arming the goals of running Missions", async () => {
+      const { missions: [mission], setup, activate, harness } = await restartOverRunningMissions(["Restarted"])
+      try {
+        assert.equal(setup, "finished")
+        activate()
+        for (let i = 0; i < 40 && goalCommands(harness, mission!.sessionID) === 0; i++) await settle()
+        assert.equal(goalCommands(harness, mission!.sessionID), 1)
+      } finally {
+        await harness.dispose()
+      }
+    })
+
+    it("stops reconciling once the plugin instance is disposed", async () => {
+      const { missions: [, second], setup, activate, harness } = await restartOverRunningMissions(["First", "Second"])
+      assert.equal(setup, "finished")
+      await settle()
+      await harness.dispose()
+      activate()
+      for (let i = 0; i < 10; i++) await settle()
+      assert.equal(goalCommands(harness, second!.sessionID), 0)
+    })
   })
 })
