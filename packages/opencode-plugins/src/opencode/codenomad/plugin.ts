@@ -18,7 +18,11 @@ import { registerPluginPackageVersions } from "../plugin-package-versions"
 import { registerPendingSnapshot } from "../session-pruning/pending-snapshot"
 import pruningPlugin from "../session-pruning/plugin"
 
-export { desktopPlugin as missionsPlugin } from "../missions/managed-owner-plugin"
+import { missionsV3Plugin } from "../../missions-v3/plugin"
+
+export function missionsPlugin(_presenceDirectory?: string | readonly string[]) {
+  return missionsV3Plugin()
+}
 
 function createUnifiedPromisePlugin(
   presenceDirectory: string | readonly string[],

@@ -12,8 +12,7 @@
   "dependencies": {
     "@opencode/client": "2.4.6",
     "@opencode/schema": "2.4.6",
-    "effect": "4.1.0",
-    "zod": "^4.6.6"
+    "effect": "4.1.0"
   },
   "devDependencies": {
     "@opencode/plugin": "2.4.6",
