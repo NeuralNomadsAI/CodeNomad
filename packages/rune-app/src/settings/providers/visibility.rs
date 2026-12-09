@@ -42,7 +42,7 @@ pub(super) struct Visibility {
 impl Visibility {
     #[cfg(mobile)]
     pub(super) fn has_unresolved_write(&self) -> bool {
-        self.saving || self.unconfirmed_owner.is_some()
+        self.saving || self.pending_patch.is_some() || self.unconfirmed_owner.is_some()
     }
 
     pub(super) fn is_open(&self) -> bool {
@@ -98,6 +98,16 @@ impl Visibility {
             }
         }
         self.hidden = self.confirmed_hidden.clone();
+        if let Some(pending) = &self.pending_patch {
+            for (pid, ids) in pending {
+                if ids.is_empty() {
+                    self.hidden.remove(pid);
+                } else {
+                    self.hidden
+                        .insert(pid.clone(), ids.iter().cloned().collect());
+                }
+            }
+        }
         self.loaded = true;
         self.load_failed = false;
     }
@@ -121,7 +131,8 @@ impl Visibility {
         let Some(target) = target else {
             return false;
         };
-        if self.provider_id.is_none() {
+        let open = self.provider_id.is_some();
+        if !open && self.flight.is_none() && self.pending_patch.is_none() {
             return false;
         }
         let backend = target.backend();
@@ -233,7 +244,7 @@ impl Visibility {
                 }
             });
             changed = true;
-        } else if self.flight.is_none() && !self.loaded && !self.load_failed {
+        } else if open && self.flight.is_none() && !self.loaded && !self.load_failed {
             let (tx, rx) = bounded(1);
             self.flight = Some(rx);
             let backend = backend.clone();
@@ -307,29 +318,26 @@ impl Visibility {
         provider: &ListedProvider,
         access: fn(&mut S) -> &mut Catalog,
     ) -> El {
-        let mut models = provider.models.clone();
-        models.sort_by(|a, b| {
-            a.name
-                .to_lowercase()
-                .cmp(&b.name.to_lowercase())
-                .then_with(|| a.id.to_lowercase().cmp(&b.id.to_lowercase()))
-        });
-        let interactive = self.loaded && !self.load_failed;
-        let total = models.len();
-        let visible_count = models
+        let mut keyed: Vec<(&ProviderModel, String, String)> = provider
+            .models
             .iter()
-            .filter(|m| !self.is_hidden(&m.provider_id, &m.id))
+            .map(|m| (m, m.name.to_lowercase(), m.id.to_lowercase()))
+            .collect();
+        keyed.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| a.2.cmp(&b.2)));
+        let interactive = self.loaded && !self.load_failed;
+        let total = keyed.len();
+        let visible_count = keyed
+            .iter()
+            .filter(|(m, _, _)| !self.is_hidden(&m.provider_id, &m.id))
             .count();
         let query = self.search.text.trim().to_lowercase();
-        let filtered: Vec<ProviderModel> = if query.is_empty() {
-            models.clone()
+        let filtered: Vec<&ProviderModel> = if query.is_empty() {
+            keyed.iter().map(|(m, _, _)| *m).collect()
         } else {
-            models
+            keyed
                 .iter()
-                .filter(|m| {
-                    m.name.to_lowercase().contains(&query) || m.id.to_lowercase().contains(&query)
-                })
-                .cloned()
+                .filter(|(_, name, id)| name.contains(&query) || id.contains(&query))
+                .map(|(m, _, _)| *m)
                 .collect()
         };
 
@@ -364,22 +372,18 @@ impl Visibility {
         let count_text = t("settings.providers.modelVisibility.count.visible")
             .replace("{visible}", &visible_count.to_string())
             .replace("{total}", &total.to_string());
-        let all_models_show = models.clone();
+        let all_models: std::sync::Arc<[ProviderModel]> = provider.models.as_slice().into();
+        let all_models_show = std::sync::Arc::clone(&all_models);
         let show_all_btn = chrome::secondary_action(
             t("settings.providers.modelVisibility.actions.showAll"),
             total == 0 || !interactive,
             move |s: &mut S| access(s).visibility.set_all_visible(&all_models_show, true),
         )
         .key("provider-model-visibility-show-all");
-        let all_models_hide = models;
         let hide_all_btn = chrome::secondary_action(
             t("settings.providers.modelVisibility.actions.hideAll"),
             total == 0 || !interactive,
-            move |s: &mut S| {
-                access(s)
-                    .visibility
-                    .set_all_visible(&all_models_hide, false)
-            },
+            move |s: &mut S| access(s).visibility.set_all_visible(&all_models, false),
         )
         .key("provider-model-visibility-hide-all");
 
@@ -438,12 +442,12 @@ impl Visibility {
                 let pid = model.provider_id.clone();
                 let mid = model.id.clone();
                 let display_name = if model.name.is_empty() {
-                    model.id.clone()
+                    model.id.as_str()
                 } else {
-                    model.name.clone()
+                    model.name.as_str()
                 };
                 chrome::model_visibility_row(
-                    &display_name,
+                    display_name,
                     &model.id,
                     checked,
                     !interactive,
@@ -501,5 +505,143 @@ mod tests {
         assert!(vis.pending_patch.is_none());
         assert!(!vis.is_hidden("openai", "gpt-4o"));
         assert!(vis.is_hidden("openai", "gpt-3.5"));
+    }
+
+    #[test]
+    fn concurrent_toggle_during_inflight_save_is_preserved_across_confirmation() {
+        let mut vis = Visibility::default();
+        vis.open("openai".into());
+        vis.apply_config(&json!({ "settings": { "modelVisibility": {} } }));
+
+        // Toggle 1 starts an in-flight save for ["gpt-4o"].
+        vis.toggle_model("openai", "gpt-4o");
+        let _dispatched = vis.pending_patch.take();
+        vis.saving = true;
+
+        // While PATCH #1 is in flight, user toggles gpt-5 (queued in pending_patch).
+        vis.toggle_model("openai", "gpt-5");
+        assert!(vis.is_hidden("openai", "gpt-4o"));
+        assert!(vis.is_hidden("openai", "gpt-5"));
+
+        // PATCH #1 confirms with only ["gpt-4o"]. Queued gpt-5 must survive in optimistic state.
+        vis.apply_config(&json!({
+            "settings": { "modelVisibility": { "openai": { "hiddenModelIds": ["gpt-4o"] } } }
+        }));
+        assert!(
+            vis.is_hidden("openai", "gpt-5"),
+            "queued toggle for gpt-5 must not be clobbered by earlier patch confirmation"
+        );
+
+        // A third toggle while pending_patch is still queued must keep all three models.
+        vis.toggle_model("openai", "o3");
+        assert_eq!(
+            vis.pending_patch
+                .as_ref()
+                .and_then(|p| p.get("openai"))
+                .cloned(),
+            Some(vec!["gpt-4o".into(), "gpt-5".into(), "o3".into()])
+        );
+
+        // Cross-provider edit queued while PATCH #1 confirms must survive alongside confirmed state.
+        vis.pending_patch = Some(BTreeMap::from([(
+            "anthropic".to_owned(),
+            vec!["claude-4".to_owned()],
+        )]));
+        vis.apply_config(&json!({
+            "settings": { "modelVisibility": { "openai": { "hiddenModelIds": ["gpt-4o"] } } }
+        }));
+        assert!(vis.is_hidden("openai", "gpt-4o"));
+        assert!(vis.is_hidden("anthropic", "claude-4"));
+
+        // Un-hiding the last model (empty Vec) while earlier hide confirms must stay un-hidden.
+        vis.pending_patch = Some(BTreeMap::from([("openai".to_owned(), Vec::new())]));
+        vis.apply_config(&json!({
+            "settings": { "modelVisibility": { "openai": { "hiddenModelIds": ["gpt-4o"] } } }
+        }));
+        assert!(!vis.is_hidden("openai", "gpt-4o"));
+    }
+
+    #[test]
+    fn closing_visibility_flushes_pending_patch_and_drains_inflight_save() {
+        use crate::files::test_http::Http;
+        use std::time::{Duration, Instant};
+
+        platform::block_on(async {
+            let http = Http::new().await;
+            let mut backend = http.backend.clone();
+            backend.workspace = "ws1".into();
+            backend.session = "ses1".into();
+            let target = Target {
+                backend,
+                workspace: "ws1".into(),
+                session: Some("ses1".into()),
+                owned_tab: false,
+                revision: 0,
+                mission_catalog: 0,
+                location_epoch: 0,
+                observed: None,
+                observed_location_revision: 0,
+                observed_upstream_healthy: true,
+                authority: 0,
+                native_authority: 0,
+                online: true,
+                native_online: true,
+                stats: [0; 2],
+                stats_status: None,
+                integrations: 0,
+                integrations_session: 0,
+            };
+
+            let mut vis = Visibility::default();
+            vis.open("openai".into());
+            vis.owner = Some(target.backend().client_id.clone());
+            vis.apply_config(&json!({ "settings": { "modelVisibility": {} } }));
+
+            // User toggles a model and immediately clicks Back/Escape.
+            vis.toggle_model("openai", "gpt-4o");
+            vis.close();
+            assert!(!vis.is_open());
+
+            // Poll must still dispatch the queued PATCH even though the sub-view is closed.
+            assert!(
+                vis.poll(Some(&target), None),
+                "poll should dispatch queued patch after close"
+            );
+            assert!(vis.saving);
+            assert!(vis.pending_patch.is_none());
+
+            let req = http.accept().await;
+            assert!(
+                req.header.starts_with("PATCH /api/storage/config/ui "),
+                "unexpected request: {}",
+                req.header
+            );
+            assert_eq!(
+                req.body["settings"]["modelVisibility"]["openai"]["hiddenModelIds"],
+                json!(["gpt-4o"])
+            );
+            req.reply(
+                200,
+                json!({
+                    "settings": { "modelVisibility": { "openai": { "hiddenModelIds": ["gpt-4o"] } } }
+                }),
+            )
+            .await;
+
+            // Poll drains the in-flight save reply while closed.
+            let deadline = Instant::now() + Duration::from_secs(2);
+            while vis.flight.is_some() {
+                assert!(Instant::now() < deadline, "timed out draining save reply");
+                if !vis.poll(Some(&target), None) {
+                    std::thread::sleep(Duration::from_millis(2));
+                }
+            }
+            assert!(!vis.saving);
+            assert!(vis.confirmed_hidden["openai"].contains("gpt-4o"));
+            assert!(
+                !vis.poll(Some(&target), None),
+                "idle closed visibility should stop polling once flushed"
+            );
+        });
     }
 }
