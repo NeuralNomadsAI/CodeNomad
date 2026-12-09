@@ -219,6 +219,8 @@ impl SearchField {
             self.clear = Some(Box::new(move || {
                 close_button(CloseKind::Clear, &label, on_clear).key(key)
             }));
+        } else {
+            self.clear = None;
         }
         self
     }
@@ -448,9 +450,26 @@ impl SearchField {
     fn build_row(self) -> El {
         let t = tokens(self.dark);
         let k = embedded_field_kit(self.dark, true);
+        let clear_side = t
+            .length(if self.touch {
+                Length::TouchTarget
+            } else {
+                Length::ControlSmall
+            })
+            .px();
         let mut input = self.input;
-        if self.touch {
-            input = input.large();
+        match self.size {
+            FieldSize::Compact => {
+                let small = t.text(TextRole::Small);
+                input = input
+                    .text_style(small)
+                    .height(clear_side.max(small.line_px()));
+            }
+            FieldSize::Regular | FieldSize::Prominent => {
+                if self.touch {
+                    input = input.large().height(clear_side);
+                }
+            }
         }
         let mut built_input = input.build(&k).key(self.input_key.clone()).remaining();
         if let Some(help) = self.input_help {
@@ -621,6 +640,68 @@ mod tests {
             assert_eq!(input_el.border_color, None);
             assert_eq!(count_el.role, "status");
             assert!(row_el.rect[3] >= 52.0);
+        }
+    }
+
+    #[test]
+    fn search_field_keeps_stable_height_when_clear_button_toggles() {
+        for touch in [false, true] {
+            for size in [FieldSize::Compact, FieldSize::Regular, FieldSize::Prominent] {
+                let measure = |chrome: SearchChrome, query: &str| {
+                    let mut rt = Runtime::new(
+                        TextEdit::new(query),
+                        move |edit, _| {
+                            layout::with_touch_controls(touch, || {
+                                layout::with_appearance(true, || {
+                                    let field = match chrome {
+                                        SearchChrome::Boxed => SearchField::boxed(
+                                            layout::hinted_field(edit, "Search...")
+                                                .label("Search")
+                                                .on_edit(|s: &mut TextEdit| s),
+                                            "q",
+                                        )
+                                        .box_key("target"),
+                                        SearchChrome::Row => SearchField::row(
+                                            layout::hinted_field(edit, "Search...")
+                                                .label("Search")
+                                                .on_edit(|s: &mut TextEdit| s),
+                                            "q",
+                                        )
+                                        .row_key("target"),
+                                    };
+                                    col().w(360.0).child(
+                                        field
+                                            .field_size(size)
+                                            .touch(touch)
+                                            .clear_button(
+                                                !edit.text.is_empty(),
+                                                "Clear",
+                                                |s: &mut TextEdit, _| *s = TextEdit::new(""),
+                                            )
+                                            .build(),
+                                    )
+                                })
+                            })
+                        },
+                        (400.0, 120.0),
+                        Env::new(true, 1.0),
+                    );
+                    rt.frame(0.0);
+                    rt.elements()
+                        .into_iter()
+                        .find(|el| el.key.as_deref() == Some("target"))
+                        .expect("target")
+                        .rect[3]
+                };
+                for chrome in [SearchChrome::Boxed, SearchChrome::Row] {
+                    let empty_h = measure(chrome, "");
+                    let filled_h = measure(chrome, "needle");
+                    assert!(
+                        (empty_h - filled_h).abs() <= 0.5,
+                        "chrome={chrome:?} size={size:?} touch={touch}: empty={empty_h} filled={filled_h}"
+                    );
+                }
+            }
         }
     }
 }

@@ -89,6 +89,7 @@ pub(super) fn parse_row_focus(focused: &str) -> Option<(&str, RowFocus)> {
                     | "session-header-status"
                     | "session-stack"
             )
+            || focused.starts_with("session-search-")
             || focused.starts_with("session-row-")
             || focused.starts_with("session-status-")
             || focused.starts_with("session-actions-")

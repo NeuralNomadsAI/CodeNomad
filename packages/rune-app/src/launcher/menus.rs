@@ -42,6 +42,7 @@ pub(crate) fn parse_session_row_focus(focused: &str) -> Option<(&str, SessionRow
                     | "session-header"
                     | "session-stack"
             )
+            || focused.starts_with("session-search-")
             || focused.starts_with("session-row-")
             || focused.starts_with("session-status-")
             || focused.starts_with("session-archived-")
