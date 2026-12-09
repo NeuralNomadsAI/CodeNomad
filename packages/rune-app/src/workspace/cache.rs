@@ -631,12 +631,16 @@ impl Cache {
     pub(crate) fn has_detached_panel_scripts_for_test(&self) -> bool {
         self.panel_scripts.has_floating()
     }
+    #[cfg(test)]
+    pub(crate) fn park_for_test(s: &mut State) -> Self {
+        Self::park(s)
+    }
     pub fn take(s: &mut State) -> Self {
         s.panel_scripts.forget_pending();
+        s.panel_scripts.close_detached();
         Self::park(s)
     }
     pub(super) fn park(s: &mut State) -> Self {
-        s.panel_scripts.close_detached();
         Self {
             agent: s.agent.take(),
             files: s.files.take(),

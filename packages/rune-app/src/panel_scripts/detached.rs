@@ -136,12 +136,20 @@ impl Default for FloatingState {
 #[cfg(not(test))]
 impl Drop for FloatingState {
     fn drop(&mut self) {
-        // Release lifetime and floating streams before waking the main window so `is_alive()`
-        // observes the closed state immediately on the woken poll.
+        // Release lifetime, panel (which holds an `Rc<Lent>` clone), and floating streams before
+        // waking the main window so `is_alive()` is false and floating streams are closed
+        // immediately on the woken poll.
         self._lifetime = None;
         if let Some(pending) = self.confirmation.take() {
             pending.refuse("changed");
         }
+        if let Some(lent) = &self.lent {
+            lent.shared
+                .closed
+                .store(true, std::sync::atomic::Ordering::SeqCst);
+            super::viewport_stream::reset(&lent.shared);
+        }
+        drop(self.panel.take());
         drop(self.lent.take());
         if let Some(wake) = self.main_wake.take() {
             wake();
@@ -185,6 +193,9 @@ fn render_floating(state: &FloatingState, cx: &mut Cx<FloatingState>) -> El {
                     pending.refuse("changed");
                 }
                 if let Some(lent) = &s.lent {
+                    lent.shared
+                        .closed
+                        .store(true, std::sync::atomic::Ordering::SeqCst);
                     super::viewport_stream::reset(&lent.shared);
                 }
                 if let Some(wake) = &s.main_wake {
@@ -249,6 +260,9 @@ fn poll_floating(state: &mut FloatingState, now: f64, tx: &mut Tx) -> bool {
             pending.refuse("changed");
         }
         if let Some(lent) = &state.lent {
+            lent.shared
+                .closed
+                .store(true, std::sync::atomic::Ordering::SeqCst);
             super::viewport_stream::reset(&lent.shared);
         }
         return false;
@@ -1197,11 +1211,21 @@ mod tests {
             .clone();
         assert!(!lock_bridge(&bridge).closed);
 
-        // Parking the tab must close detached windows so they never orphan across tabs.
+        // Temporary observation parks (`Cache::park`) must preserve active detached windows.
+        let temp_parked = crate::workspace::Cache::park_for_test(&mut s);
+        assert!(
+            !lock_bridge(&bridge).closed,
+            "Cache::park must preserve detached panel windows during background tab observation"
+        );
+        assert!(temp_parked.has_detached_panel_scripts_for_test());
+        temp_parked.apply(&mut s);
+        assert!(s.panel_scripts.is_detached("neuralnomads.usd"));
+
+        // Actual tab switches (`Cache::take`) must close detached windows so they never orphan across tabs.
         let parked = crate::workspace::Cache::take(&mut s);
         assert!(
             lock_bridge(&bridge).closed,
-            "Cache::park must close detached panel windows"
+            "Cache::take must close detached panel windows"
         );
         assert!(!parked.has_detached_panel_scripts_for_test());
 
