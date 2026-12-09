@@ -714,6 +714,33 @@ pub(in crate::shell) fn visible_session_ids(s: &State) -> Vec<String> {
         .collect()
 }
 
+pub(in crate::shell) fn has_multiple_visible_sessions(s: &State) -> bool {
+    let Some(l) = s.screen.launcher() else {
+        return false;
+    };
+    if !l.show_search {
+        let backend = l.connection.as_ref();
+        let project = l.project.as_ref();
+        let mut first_visible: Option<&str> = None;
+        for row in l.sessions.iter().chain(&l.linked.rows) {
+            let id = row.id.as_str();
+            if first_visible == Some(id) {
+                continue;
+            }
+            let archived = backend
+                .zip(project)
+                .is_some_and(|(backend, project)| backend.is_session_archived(project, id));
+            if !archived {
+                if first_visible.is_some() {
+                    return true;
+                }
+                first_visible = Some(id);
+            }
+        }
+    }
+    visible_rows(s, l).0.len() > 1
+}
+
 pub(in crate::shell) fn visible_session_titles(
     s: &State,
 ) -> std::collections::HashMap<String, String> {
@@ -859,5 +886,83 @@ mod worktree_label_tests {
         let (search_first, _) = visible_rows_with_options(&s, s.screen.launcher().unwrap(), &[]);
         let (search_second, _) = visible_rows_with_options(&s, s.screen.launcher().unwrap(), &[]);
         assert!(Rc::ptr_eq(&search_first, &search_second));
+    }
+
+    #[test]
+    fn has_multiple_visible_sessions_matches_full_projection_and_exits_early() {
+        use codenomad_client::catalog::Session;
+        use std::time::Instant;
+
+        let mut s = crate::init();
+        crate::gallery::shell::fixture(&mut s);
+
+        // 0 and 1 sessions -> false, duplicate single ID -> false.
+        s.screen.launcher_mut().unwrap().sessions = Vec::new();
+        assert!(!has_multiple_visible_sessions(&s));
+        assert_eq!(
+            has_multiple_visible_sessions(&s),
+            visible_session_ids(&s).len() > 1
+        );
+
+        s.screen.launcher_mut().unwrap().sessions = vec![
+            Session {
+                id: "ses-only".into(),
+                title: "Only".into(),
+            },
+            Session {
+                id: "ses-only".into(),
+                title: "Only duplicate".into(),
+            },
+        ];
+        assert!(!has_multiple_visible_sessions(&s));
+        assert_eq!(
+            has_multiple_visible_sessions(&s),
+            visible_session_ids(&s).len() > 1
+        );
+
+        // 2 distinct unarchived sessions -> true via early exit.
+        s.screen.launcher_mut().unwrap().sessions = (0..1_000)
+            .map(|i| Session {
+                id: format!("ses-{i:04}"),
+                title: format!("Session {i}"),
+            })
+            .collect();
+        assert!(has_multiple_visible_sessions(&s));
+        assert_eq!(
+            has_multiple_visible_sessions(&s),
+            visible_session_ids(&s).len() > 1
+        );
+
+        // Search narrowing 1,000 sessions down to 1 -> false, matching full projection.
+        {
+            let l = s.screen.launcher_mut().unwrap();
+            l.show_search = true;
+            l.search = rune::edit::TextEdit::new("ses-0042");
+        }
+        crate::strings::with_locale("en", || {
+            assert!(!has_multiple_visible_sessions(&s));
+            assert_eq!(
+                has_multiple_visible_sessions(&s),
+                visible_session_ids(&s).len() > 1
+            );
+        });
+
+        // Measure 200 palette frames/keystrokes on 1,000 unsearched sessions: early exit vs full projection.
+        s.screen.launcher_mut().unwrap().show_search = false;
+        let full_start = Instant::now();
+        for _ in 0..200 {
+            assert!(visible_session_ids(&s).len() > 1);
+        }
+        let full_us = full_start.elapsed().as_micros();
+        let fast_start = Instant::now();
+        for _ in 0..200 {
+            assert!(has_multiple_visible_sessions(&s));
+        }
+        let fast_us = fast_start.elapsed().as_micros();
+        eprintln!("1000-session palette check x200: full={full_us} us, fast={fast_us} us");
+        assert!(
+            fast_us < full_us,
+            "expected early exit ({fast_us} us) to be faster than full projection ({full_us} us)"
+        );
     }
 }

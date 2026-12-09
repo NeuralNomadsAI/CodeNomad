@@ -9,5 +9,7 @@ mod tests;
 mod view;
 
 pub(super) use focus::parse_row_focus_id;
-pub(super) use projection::{ProjectionCache, visible_session_ids, visible_session_titles};
+pub(super) use projection::{
+    ProjectionCache, has_multiple_visible_sessions, visible_session_ids, visible_session_titles,
+};
 pub use view::view;

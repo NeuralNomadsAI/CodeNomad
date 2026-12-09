@@ -113,9 +113,7 @@ pub(super) fn collect(s: &State) -> Vec<CommandItem> {
     let launcher_pending = s.screen.launcher().is_some_and(|l| l.pending);
     let session_create_allowed = launcher::can_change_session(s) && !launcher_pending;
     let session_select_allowed = launcher::can_change_session(s)
-        && s.screen
-            .launcher()
-            .is_some_and(|l| l.can_select_session());
+        && s.screen.launcher().is_some_and(|l| l.can_select_session());
 
     // Instance commands (exact Solid order from packages/ui/src/lib/hooks/use-commands.ts)
     if has_workspace {
@@ -290,7 +288,7 @@ pub(super) fn collect(s: &State) -> Vec<CommandItem> {
             Some("cleanup-blank-sessions"),
             !super::super::blank_cleanup::can_start(s),
         ));
-        if sidebar::visible_session_ids(s).len() > 1 {
+        if sidebar::has_multiple_visible_sessions(s) {
             items.push(static_item(
                 "next-session",
                 t("commands.nextSession.label"),
