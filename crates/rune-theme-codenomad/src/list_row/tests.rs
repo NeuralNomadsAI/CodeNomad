@@ -377,3 +377,69 @@ fn icon_button_profiles_align_desktop_and_touch_targets() {
         t.length(Length::TouchCompact).px()
     );
 }
+
+#[test]
+fn mission_task_row_stretches_dependency_rail_to_full_row_height() {
+    fn view(_: &(), cx: &mut Cx<()>) -> El {
+        layout::render(cx, |_| {
+            let rail = crate::missions::RowRail {
+                width: crate::missions::MISSION_GRAPH_WIDTH,
+                lanes: vec![crate::missions::RailLane {
+                    x: crate::missions::FIRST_LANE,
+                    span: crate::missions::RailVertical::Through,
+                }],
+                horizontal_from: Some(crate::missions::FIRST_LANE),
+                omitted_up: false,
+                omitted_down: false,
+            };
+            let gutter = crate::missions::task_rail_gutter("task-rail".into(), &rail, false);
+            col().w(360.0).child(crate::missions::task_row(
+                "task-row".into(),
+                "task-select".into(),
+                false,
+                false,
+                &crate::missions::CHECK,
+                crate::missions::StatusTone::Completed,
+                "Task title",
+                "Completed",
+                Some(gutter),
+                None,
+                |_: &mut (), _| {},
+            ))
+        })
+    }
+
+    let mut rt = Runtime::new((), view, (360.0, 120.0), Env::new(true, 1.0));
+    rt.frame(0.0);
+    let els = rt.elements();
+    let row_el = els
+        .iter()
+        .find(|e| e.key.as_deref() == Some("task-row"))
+        .expect("task-row");
+    let rail_el = els
+        .iter()
+        .find(|e| e.key.as_deref() == Some("task-rail"))
+        .expect("task-rail");
+    assert!(
+        rail_el.rect[3] >= 37.0,
+        "task_rail_gutter must stretch to full row height, got {:?}",
+        rail_el.rect
+    );
+    assert!(
+        (rail_el.rect[1] - row_el.rect[1]).abs() <= 0.5
+            && (rail_el.rect[3] - row_el.rect[3]).abs() <= 0.5,
+        "rail must span exact row vertical bounds: row={:?} rail={:?}",
+        row_el.rect,
+        rail_el.rect
+    );
+    let rail_prefix = format!("{}/", rail_el.path);
+    let through = els
+        .iter()
+        .find(|e| e.path.starts_with(&rail_prefix) && e.rect[2] <= 1.5)
+        .expect("vertical Through lane segment");
+    assert!(
+        through.rect[3] >= 37.0,
+        "Through rail segment must span full row height, got {:?}",
+        through.rect
+    );
+}
