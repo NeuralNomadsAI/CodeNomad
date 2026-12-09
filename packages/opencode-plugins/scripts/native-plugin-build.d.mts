@@ -10,7 +10,6 @@ export interface BunBundleOptions {
   external?: string[]
   banner?: string | { js: string }
   metafile?: boolean
-  jsoncParserEsm?: boolean
   boundaryRoots?: string[]
   loader?: Record<string, string>
   plugins?: unknown[]

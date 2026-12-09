@@ -8,14 +8,11 @@ import { fileURLToPath } from "node:url"
 import { resolveOpencodeBun } from "./opencode-bun.mjs"
 
 const SCRIPT_PATH = fileURLToPath(import.meta.url)
-const PACKAGE_ROOT = fileURLToPath(new URL("..", import.meta.url))
 
 export const nativePluginBuild = {
   target: "node",
   format: "esm",
   external: ["effect", "@opencode/plugin"],
-  // The UMD entry hides its relative requires from bundlers; use the ESM entry.
-  jsoncParserEsm: true,
 }
 
 function isWithin(base, target) {
@@ -30,16 +27,6 @@ function normalizeBanner(banner) {
 
 function createPlugins(options) {
   const plugins = [...(options.plugins ?? [])]
-  if (options.jsoncParserEsm) {
-    plugins.push({
-      name: "jsonc-parser-esm",
-      setup(build) {
-        build.onResolve({ filter: /^jsonc-parser$/ }, () => ({
-          path: Bun.resolveSync("jsonc-parser/lib/esm/main.js", PACKAGE_ROOT),
-        }))
-      },
-    })
-  }
   if (Array.isArray(options.boundaryRoots) && options.boundaryRoots.length > 0) {
     const roots = options.boundaryRoots.map(root => realpathSync(root))
     plugins.push({

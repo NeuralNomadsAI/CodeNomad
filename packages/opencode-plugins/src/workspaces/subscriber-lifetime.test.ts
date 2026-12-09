@@ -1,23 +1,29 @@
 import assert from "node:assert/strict"
 import { test, type TestContext } from "node:test"
-import type { ServerResponse } from "node:http"
-import Fastify from "fastify"
+import http, { type ServerResponse } from "node:http"
+import type { AddressInfo } from "node:net"
 import type { OpenCodeEvent } from "@opencode/client"
 import { OpenCodeSharedService } from "./opencode-service"
 
 async function transport(t: TestContext) {
-  const upstream = Fastify()
   const streams: ServerResponse[] = []
-  upstream.get("/api/event", (_request, reply) => {
-    reply.raw.setHeader("Content-Type", "text/event-stream")
-    reply.raw.flushHeaders()
-    reply.hijack()
-    streams.push(reply.raw)
-    reply.raw.write(`data: ${JSON.stringify({ id: "connected", created: Date.now(), type: "server.connected", data: {} })}\n\n`)
+  const upstream = http.createServer((request, response) => {
+    if (request.method === "GET" && request.url === "/api/event") {
+      response.writeHead(200, { "Content-Type": "text/event-stream" })
+      streams.push(response)
+      response.write(`data: ${JSON.stringify({ id: "connected", created: Date.now(), type: "server.connected", data: {} })}\n\n`)
+      return
+    }
+    if (request.method === "GET" && request.url === "/api/info") {
+      response.writeHead(200, { "Content-Type": "application/json" })
+      response.end(JSON.stringify({ version: "fixture" }))
+      return
+    }
+    response.writeHead(404)
+    response.end()
   })
-  upstream.get("/api/info", async () => ({ version: "fixture" }))
-  await upstream.listen({ host: "127.0.0.1", port: 0 })
-  const endpoint = { url: `http://127.0.0.1:${(upstream.server.address() as { port: number }).port}` }
+  await new Promise<void>(resolve => upstream.listen(0, "127.0.0.1", resolve))
+  const endpoint = { url: `http://127.0.0.1:${(upstream.address() as AddressInfo).port}` }
   const service = new OpenCodeSharedService()
   // Only CLI lifecycle/upstream are fixtures. SDK sharing, cancellation, SSE
   // parsing and the CodeNomad connection fences remain real.
@@ -27,7 +33,8 @@ async function transport(t: TestContext) {
   t.after(async () => {
     await service.shutdown()
     for (const stream of streams) stream.destroy()
-    await upstream.close()
+    upstream.closeAllConnections()
+    await new Promise<void>(resolve => upstream.close(() => resolve()))
   })
   return { service, client, streams,
     send(event: OpenCodeEvent) { streams.at(-1)!.write(`data: ${JSON.stringify(event)}\n\n`) },
