@@ -24,11 +24,13 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use tokio::time::Instant;
 
+#[cfg(test)]
+use super::scripts::store;
 use super::{
     CONFLICT, DISABLED, Failure, INVALID, LIMIT, MISSING, Manifest, UNAVAILABLE, ZIP_LIMIT, digest, payload, response,
     scripts::{
-        CALL_TIMEOUT, MANIFEST, MODULE, MODULES, Record, granted, has_entry, store, valid_integration_id,
-        valid_manifest,
+        CALL_TIMEOUT, MANIFEST, MODULE, MODULES, Record, granted_check, granted_permission, has_entry, store_async,
+        valid_integration_id, valid_manifest,
     },
 };
 use crate::{
@@ -167,10 +169,7 @@ pub(super) async fn viewport_frame(
 ) -> Response {
     let work = async {
         let p: ViewportFrameRequest = payload(req, 16 * 1024).await?;
-        let record = granted(&app, &id, &p.digest)?;
-        if !record.manifest.permissions.iter().any(|held| held == "integration.viewport") {
-            return Err(DISABLED);
-        }
+        granted_permission(&app, &id, &p.digest, "integration.viewport")?;
         let Some(sid) = p.session_id.as_deref() else {
             return Ok(Status::NO_CONTENT.into_response());
         };
@@ -189,7 +188,7 @@ pub(super) async fn viewport_frame(
         let dir = crate::sessions::pruning::panel_session_directory(&app, &workspace, &endpoint, sid, deadline)
             .await
             .map_err(|()| UNAVAILABLE)?;
-        granted(&app, &id, &p.digest)?;
+        granted_check(&app, &id, &p.digest)?;
         let resp = tokio::time::timeout_at(deadline, app.native.rpc(&endpoint, &route, &dir, &rpc_input).send())
             .await
             .map_err(|_| UNAVAILABLE)?
@@ -244,7 +243,7 @@ pub(super) async fn viewport_frame(
                     && hdr_h <= MAX_FRAME_DIM
                     && expected == Some(bytes.len())
                 {
-                    granted(&app, &id, &p.digest)?;
+                    granted_check(&app, &id, &p.digest)?;
                     let mut out_resp = Response::new(Body::from(bytes));
                     let h = out_resp.headers_mut();
                     h.insert(header::CONTENT_TYPE, HeaderValue::from_static("application/octet-stream"));
@@ -270,7 +269,7 @@ pub(super) async fn viewport_frame(
                 Some("image/webp") => "image/webp",
                 _ => "application/octet-stream",
             };
-            granted(&app, &id, &p.digest)?;
+            granted_check(&app, &id, &p.digest)?;
             let mut out_resp = Response::new(Body::from(bytes));
             let h = out_resp.headers_mut();
             h.insert(header::CONTENT_TYPE, HeaderValue::from_static(mime));
@@ -522,6 +521,15 @@ pub(super) async fn integration_install(
     Extension(principal): Extension<Principal>,
     req: Request,
 ) -> Response {
+    integration_install_with_timeout(app, principal, req, CALL_TIMEOUT).await
+}
+
+pub(super) async fn integration_install_with_timeout(
+    app: Shared,
+    principal: Principal,
+    req: Request,
+    timeout: Duration,
+) -> Response {
     let work = async {
         let p: IntegrationInstall = payload(req, 16 * 1024).await?;
         if !p.acknowledged
@@ -532,7 +540,7 @@ pub(super) async fn integration_install(
             return Err(INVALID);
         }
         let workspace = app.workspace(&p.instance_id).map_err(|_| MISSING)?;
-        let deadline = Instant::now() + CALL_TIMEOUT;
+        let deadline = Instant::now() + timeout;
         let endpoint = app.native.acquire(deadline).await.map_err(|_| UNAVAILABLE)?;
         let dir = workspace.path.to_string_lossy();
         let (record, _description) = fetch_panel_bundle(&app, &endpoint, &p.integration_id, &dir, deadline).await?;
@@ -542,7 +550,7 @@ pub(super) async fn integration_install(
         if record.manifest.id != p.id || record.digest != p.digest || record.manifest != p.manifest {
             return Err(CONFLICT);
         }
-        store(&app, record, Some(p.installed.as_deref()))
+        store_async(&app, record, Some(p.installed)).await
     };
     tokio::select! {
         biased;

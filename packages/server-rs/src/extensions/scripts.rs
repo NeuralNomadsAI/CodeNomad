@@ -9,7 +9,8 @@ use std::{
     collections::BTreeMap,
     fs::{File, OpenOptions},
     io::{Cursor, Read},
-    sync::{Arc, LazyLock},
+    path::{Path as FsPath, PathBuf},
+    sync::{Arc, LazyLock, Mutex},
     time::Duration,
 };
 
@@ -284,12 +285,76 @@ fn agent_path(name: &str) -> Option<&str> {
     name.strip_prefix("opencode/").filter(|path| path.starts_with("agents/") || path.starts_with("skills/"))
 }
 
-fn read(app: &App) -> Result<Vec<Record>, Failure> {
-    let rows: Vec<Record> = stored(app)?.iter().filter_map(known).collect();
+struct CachedStore {
+    path: PathBuf,
+    raw: Vec<u8>,
+    records: Arc<Vec<Record>>,
+}
+
+static STORE_CACHE: LazyLock<Mutex<Vec<CachedStore>>> = LazyLock::new(|| Mutex::new(Vec::new()));
+const STORE_CACHE_CAP: usize = 8;
+const STORE_LOCK_WAIT: Duration = Duration::from_millis(250);
+const STORE_LOCK_POLL: Duration = Duration::from_millis(10);
+
+fn read_store_bytes(path: &FsPath) -> Result<Option<Vec<u8>>, Failure> {
+    match File::open(path) {
+        Ok(file) => {
+            let mut bytes = Vec::new();
+            file.take((STORE_LIMIT + 1) as u64).read_to_end(&mut bytes).map_err(|_| UNAVAILABLE)?;
+            if bytes.len() > STORE_LIMIT { Err(UNAVAILABLE) } else { Ok(Some(bytes)) }
+        }
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(_) => Err(UNAVAILABLE),
+    }
+}
+
+fn parse_store_bytes(bytes: &[u8]) -> Result<Vec<Record>, Failure> {
+    let data: Value = serde_json::from_slice(bytes).map_err(|_| UNAVAILABLE)?;
+    let raw_records = match (data["version"].as_u64(), data["records"].as_array()) {
+        (Some(1), Some(records)) if records.len() <= 32 => records,
+        _ => return Err(UNAVAILABLE),
+    };
+    let rows: Vec<Record> = raw_records.iter().filter_map(known).collect();
     let mut ids = std::collections::HashSet::new();
     let unique = rows.iter().all(|row| ids.insert(row.manifest.id.as_str()));
     drop(ids);
     if unique { Ok(rows) } else { Err(UNAVAILABLE) }
+}
+
+/// Reads and validates the store, reusing the parsed records when the exact on-disk bytes are
+/// unchanged so hot-path grant checks and reads do not re-parse megabytes of JSON per call.
+fn read_cached(app: &App) -> Result<Arc<Vec<Record>>, Failure> {
+    let path = app.data.join(STORE);
+    let Some(bytes) = read_store_bytes(&path)? else {
+        invalidate_store_cache(app);
+        return Ok(Arc::new(Vec::new()));
+    };
+    if let Ok(cache) = STORE_CACHE.lock()
+        && let Some(entry) = cache.iter().find(|entry| entry.path == path && entry.raw == bytes)
+    {
+        return Ok(Arc::clone(&entry.records));
+    }
+    let records = Arc::new(parse_store_bytes(&bytes)?);
+    if let Ok(mut cache) = STORE_CACHE.lock() {
+        if let Some(pos) = cache.iter().position(|entry| entry.path == path) {
+            cache.remove(pos);
+        } else if cache.len() >= STORE_CACHE_CAP {
+            cache.remove(0);
+        }
+        cache.push(CachedStore { path, raw: bytes, records: Arc::clone(&records) });
+    }
+    Ok(records)
+}
+
+fn invalidate_store_cache(app: &App) {
+    let path = app.data.join(STORE);
+    if let Ok(mut cache) = STORE_CACHE.lock() {
+        cache.retain(|entry| entry.path != path);
+    }
+}
+
+fn read(app: &App) -> Result<Vec<Record>, Failure> {
+    Ok((*read_cached(app)?).clone())
 }
 
 /// Writes `records` beside the stored ones this version cannot run, except one that a record of
@@ -306,11 +371,12 @@ fn persist(app: &App, records: &[Record]) -> Result<(), Failure> {
     if all.len() > 32 || value.to_string().len() > STORE_LIMIT {
         return Err(LIMIT);
     }
-    storage::write(&app.data.join(STORE), &value).map_err(|_| UNAVAILABLE)
+    storage::write(&app.data.join(STORE), &value).map_err(|_| UNAVAILABLE)?;
+    invalidate_store_cache(app);
+    Ok(())
 }
 
-// Keep the comparison and atomic write together even when backends share a profile.
-pub(super) fn lock_store(app: &App) -> Result<File, Failure> {
+fn try_lock_store(app: &App) -> Result<File, Failure> {
     let file = OpenOptions::new()
         .read(true)
         .write(true)
@@ -318,14 +384,32 @@ pub(super) fn lock_store(app: &App) -> Result<File, Failure> {
         .truncate(false)
         .open(app.data.join(STORE_LOCK))
         .map_err(|_| UNAVAILABLE)?;
-    file.try_lock().map_err(|_| UNAVAILABLE)?;
+    file.try_lock().map_err(|_| BUSY)?;
     Ok(file)
+}
+
+// Keep the comparison and atomic write together even when backends share a profile.
+pub(super) fn lock_store(app: &App) -> Result<File, Failure> {
+    let deadline = std::time::Instant::now() + STORE_LOCK_WAIT;
+    loop {
+        match try_lock_store(app) {
+            Ok(file) => return Ok(file),
+            Err(failure) if failure == BUSY => {
+                let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+                if remaining.is_zero() {
+                    return Err(UNAVAILABLE);
+                }
+                std::thread::sleep(remaining.min(STORE_LOCK_POLL));
+            }
+            Err(failure) => return Err(failure),
+        }
+    }
 }
 
 fn save(app: &App, records: &[Record]) -> Result<(), Failure> {
     persist(app, records)?;
     app.emit(json!({"type":"storage.stateChanged","owner":"panelScripts","value":{}}));
-    super::lifecycle::refresh_agents(app);
+    super::lifecycle::refresh_agents(agents_lease_for(records));
     Ok(())
 }
 
@@ -348,6 +432,22 @@ fn place(data: &mut Vec<Record>, mut record: Record, seen: Option<Option<&str>>)
     Ok(true)
 }
 
+/// Runs a locked panel-scripts store mutation on Tokio's blocking pool so lock contention waits
+/// and atomic fsync writes never block the single-threaded async reactor.
+pub(super) async fn with_store_lock<T: Send + 'static>(
+    app: &Shared,
+    f: impl FnOnce(&App) -> Result<T, Failure> + Send + 'static,
+) -> Result<T, Failure> {
+    let app = app.clone();
+    tokio::task::spawn_blocking(move || {
+        let _locked = lock_store(&app)?;
+        f(&app)
+    })
+    .await
+    .map_err(|_| UNAVAILABLE)?
+}
+
+#[cfg(test)]
 pub(super) fn store(app: &App, record: Record, seen: Option<Option<&str>>) -> Result<Value, Failure> {
     let _locked = lock_store(app)?;
     let mut data = read(app)?;
@@ -357,12 +457,23 @@ pub(super) fn store(app: &App, record: Record, seen: Option<Option<&str>>) -> Re
     Ok(json!({"installed":true}))
 }
 
+pub(super) async fn store_async(app: &Shared, record: Record, seen: Option<Option<String>>) -> Result<Value, Failure> {
+    with_store_lock(app, move |app| {
+        let mut data = read(app)?;
+        if place(&mut data, record, seen.as_ref().map(|seen| seen.as_deref()))? {
+            save(app, &data)?;
+        }
+        Ok(json!({"installed":true}))
+    })
+    .await
+}
+
 /// The store lock is held by another write: worth another try, unlike any other failure.
 pub(super) const BUSY: Failure = (axum::http::StatusCode::SERVICE_UNAVAILABLE, "busy");
 
 /// The installed packages this version runs.
-pub(super) fn installed(app: &App) -> Result<Vec<Record>, Failure> {
-    read(app)
+pub(super) fn installed(app: &App) -> Result<Arc<Vec<Record>>, Failure> {
+    read_cached(app)
 }
 
 /// Whether the store would run `record` once stored (an unrunnable one would hide the panel it replaces).
@@ -373,7 +484,7 @@ pub(super) fn runnable(record: &Record) -> bool {
 /// Replaces the installed package of `record`'s id, still at exactly `seen`, by `record` with its enabled
 /// state and preferences: an update the user already consented to (see `follow_integration_panels`).
 pub(super) fn follow(app: &App, record: Record, seen: &str) -> Result<(), Failure> {
-    let _locked = lock_store(app).map_err(|_| BUSY)?;
+    let _locked = try_lock_store(app)?;
     let mut data = read(app)?;
     let position =
         data.iter().position(|row| row.manifest.id == record.manifest.id && row.digest == seen).ok_or(CONFLICT)?;
@@ -445,10 +556,10 @@ pub(crate) fn follow_integrations(app: &Shared, principal: &Principal, target: F
         }
     });
 }
-fn listed(rows: Vec<Record>) -> Value {
+fn listed(rows: &[Record]) -> Value {
     json!(
-        rows.into_iter()
-            .map(|row| json!({"manifest":row.manifest,"digest":row.digest,"enabled":row.enabled}))
+        rows.iter()
+            .map(|row| json!({"manifest":&row.manifest,"digest":&row.digest,"enabled":row.enabled}))
             .collect::<Vec<_>>()
     )
 }
@@ -465,7 +576,7 @@ struct Install {
 async fn root(State(app): State<Shared>, Extension(principal): Extension<Principal>, req: Request) -> Response {
     let result = async {
         if req.method() == Method::GET {
-            return Ok(listed(read(&app)?));
+            return Ok(listed(&read_cached(&app)?));
         }
         let p: Install = payload(req, REQUEST_LIMIT).await?;
         if !p.acknowledged || !digest(&p.digest) || p.installed.as_deref().is_some_and(|value| !digest(value)) {
@@ -478,7 +589,7 @@ async fn root(State(app): State<Shared>, Extension(principal): Extension<Princip
         if record.digest != p.digest {
             return Err(CONFLICT);
         }
-        store(&app, record, Some(p.installed.as_deref()))
+        store_async(&app, record, Some(p.installed)).await
     }
     .await;
     response(result)
@@ -525,22 +636,24 @@ async fn change(
             if !digest(&p.digest) || p.enabled.is_some() == removal {
                 return Err(INVALID);
             }
-            let _locked = lock_store(&app)?;
-            let mut data = read(&app)?;
-            let position = data.iter().position(|row| row.manifest.id == id).ok_or(MISSING)?;
-            if data[position].digest != p.digest {
-                return Err(CONFLICT);
-            }
-            match p.enabled {
-                Some(enabled) => data[position].enabled = enabled,
-                None => _ = data.remove(position),
-            }
-            save(&app, &data)?;
-            if removal {
-                // Its notes go with it, best effort once the store no longer lists it.
-                let _ = std::fs::remove_dir_all(super::script_notes::folder(&app, &id));
-            }
-            Ok(json!({"changed":true}))
+            with_store_lock(&app, move |app| {
+                let mut data = read(app)?;
+                let position = data.iter().position(|row| row.manifest.id == id).ok_or(MISSING)?;
+                if data[position].digest != p.digest {
+                    return Err(CONFLICT);
+                }
+                match p.enabled {
+                    Some(enabled) => data[position].enabled = enabled,
+                    None => _ = data.remove(position),
+                }
+                save(app, &data)?;
+                if removal {
+                    // Its notes go with it, best effort once the store no longer lists it.
+                    let _ = std::fs::remove_dir_all(super::script_notes::folder(app, &id));
+                }
+                Ok(json!({"changed":true}))
+            })
+            .await
         }
         .await,
     )
@@ -552,16 +665,33 @@ struct Exact {
     digest: String,
 }
 
-/// The enabled package `id` at exactly `digest`.
-pub(super) fn granted(app: &App, id: &str, exact: &str) -> Result<Record, Failure> {
-    let record = read(app)?.into_iter().find(|row| row.manifest.id == id).ok_or(MISSING)?;
+fn with_granted<T>(
+    app: &App,
+    id: &str,
+    exact: &str,
+    f: impl FnOnce(&Record) -> Result<T, Failure>,
+) -> Result<T, Failure> {
+    let rows = read_cached(app)?;
+    let record = rows.iter().find(|row| row.manifest.id == id).ok_or(MISSING)?;
     if record.digest != exact {
         return Err(CONFLICT);
     }
     if !record.enabled {
         return Err(DISABLED);
     }
-    Ok(record)
+    f(record)
+}
+
+/// Verifies the enabled package `id` is still at exactly `exact`, without cloning its modules.
+pub(super) fn granted_check(app: &App, id: &str, exact: &str) -> Result<(), Failure> {
+    with_granted(app, id, exact, |_| Ok(()))
+}
+
+/// Verifies the enabled package `id` is at `exact` and holds `permission`, without cloning its modules.
+pub(super) fn granted_permission(app: &App, id: &str, exact: &str, permission: &str) -> Result<(), Failure> {
+    with_granted(app, id, exact, |record| {
+        if record.manifest.permissions.iter().any(|held| held == permission) { Ok(()) } else { Err(DISABLED) }
+    })
 }
 
 async fn sources(
@@ -572,8 +702,14 @@ async fn sources(
     response((|| {
         let Query(p) = query.map_err(|_| INVALID)?;
         // The script's own modules: OpenCode files are OpenCode's, never the panel's.
-        let files: BTreeMap<_, _> =
-            granted(&app, &id, &p.digest)?.files.into_iter().filter(|(name, _)| MODULE.is_match(name)).collect();
+        let files: BTreeMap<String, String> = with_granted(&app, &id, &p.digest, |record| {
+            Ok(record
+                .files
+                .iter()
+                .filter(|(name, _)| MODULE.is_match(name))
+                .map(|(name, text)| (name.clone(), text.clone()))
+                .collect())
+        })?;
         Ok(json!({"files": files}))
     })())
 }
@@ -626,13 +762,22 @@ async fn call(
         if bytes.len() > 16 * 1024 && p.method != "notes.set" {
             return Err(LIMIT);
         }
-        let record = granted(&app, &id, &p.digest)?;
-        let needed = permission(&p.method).ok_or(INVALID)?;
-        if !record.manifest.permissions.iter().any(|held| held == needed) {
-            return Err(DISABLED);
+        let (needed, prompts, cached_prefs) = with_granted(&app, &id, &p.digest, |record| {
+            let needed = permission(&p.method).ok_or(INVALID)?;
+            if !record.manifest.permissions.iter().any(|held| held == needed) {
+                return Err(DISABLED);
+            }
+            let prompts = p.method == "images.list"
+                && record.manifest.permissions.iter().any(|held| held == "session.images.prompts");
+            let prefs = (p.method == "preferences.get")
+                .then(|| if record.preferences.is_object() { record.preferences.clone() } else { json!({}) });
+            Ok((needed, prompts, prefs))
+        })?;
+        if let Some(prefs) = cached_prefs {
+            return Ok(prefs);
         }
-        if let Some(method) = p.method.strip_prefix("preferences.") {
-            return preferences(&app, &id, &p.digest, method == "set", p.input);
+        if p.method == "preferences.set" {
+            return preferences_set(&app, id, p.digest, p.input).await;
         }
         let workspace = app.workspace(&p.instance_id).map_err(|_| MISSING)?;
         let deadline = Instant::now() + CALL_TIMEOUT;
@@ -661,7 +806,6 @@ async fn call(
         let answer = match p.method.as_str() {
             "images.list" => {
                 let Some(session) = session else { return Ok(json!({"status":"page","entries":[],"cursor":null})) };
-                let prompts = record.manifest.permissions.iter().any(|held| held == "session.images.prompts");
                 let mut input = json!({"sessionID": session, "prompts": prompts});
                 if let Some(cursor) = p.input.as_str() {
                     input["cursor"] = json!(cursor);
@@ -707,10 +851,7 @@ async fn call(
                 json!({"paths": paths})
             }
             "conversation.status" => {
-                let retry_granted = || {
-                    granted(&app, &id, &p.digest)
-                        .is_ok_and(|record| record.manifest.permissions.iter().any(|held| held == needed))
-                };
+                let retry_granted = || granted_permission(&app, &id, &p.digest, needed).is_ok();
                 let found = crate::sessions::pruning::panel_images_lookup(
                     &app,
                     &workspace,
@@ -753,7 +894,7 @@ async fn call(
                 let dir = crate::sessions::pruning::panel_session_directory(&app, &workspace, &endpoint, sid, deadline)
                     .await
                     .map_err(|()| UNAVAILABLE)?;
-                granted(&app, &id, &p.digest)?;
+                granted_check(&app, &id, &p.digest)?;
                 let resp = tokio::time::timeout_at(deadline, app.native.rpc(&endpoint, &route, &dir, &payload).send())
                     .await
                     .map_err(|_| UNAVAILABLE)?
@@ -774,7 +915,7 @@ async fn call(
         };
         // The grant is checked again once the daemon has answered: a package disabled, replaced
         // or removed meanwhile gets nothing.
-        granted(&app, &id, &p.digest)?;
+        granted_check(&app, &id, &p.digest)?;
         Ok(answer)
     };
     tokio::select! {
@@ -866,9 +1007,11 @@ async fn confirm_worktree(
             return Err(INVALID);
         }
         let check_grant = move |app: &App| {
-            let record = granted(app, &id, &digest)
-                .map_err(|(status, _)| crate::error(status, "Panel worktree grant changed"))?;
-            if !record.manifest.permissions.iter().any(|permission| permission == "repository.worktrees.write") {
+            let has_perm = with_granted(app, &id, &digest, |record| {
+                Ok(record.manifest.permissions.iter().any(|permission| permission == "repository.worktrees.write"))
+            })
+            .map_err(|(status, _)| crate::error(status, "Panel worktree grant changed"))?;
+            if !has_perm {
                 return Err(crate::error(Status::FORBIDDEN, "Panel worktree permission is required"));
             }
             Ok(())
@@ -964,28 +1107,26 @@ async fn images_status(
     }))
 }
 
-fn preferences(app: &App, id: &str, exact: &str, write: bool, input: Value) -> Result<Value, Failure> {
-    let _locked = write.then(|| lock_store(app)).transpose()?;
-    let mut data = read(app)?;
-    let position = data.iter().position(|row| row.manifest.id == id && row.digest == exact).ok_or(MISSING)?;
-    if !data[position].enabled {
-        return Err(DISABLED);
-    }
-    if !write {
-        let stored = &data[position].preferences;
-        return Ok(if stored.is_object() { stored.clone() } else { json!({}) });
-    }
+async fn preferences_set(app: &Shared, id: String, exact: String, input: Value) -> Result<Value, Failure> {
     if !input.is_object() {
         return Ok(json!("invalid"));
     }
     if input.to_string().len() > PREFERENCES_LIMIT {
         return Ok(json!("too-large"));
     }
-    data[position].preferences = input;
-    match persist(app, &data) {
-        Err(failure) if failure == LIMIT => Ok(json!("too-large")),
-        result => result.map(|()| json!("saved")),
-    }
+    with_store_lock(app, move |app| {
+        let mut data = read(app)?;
+        let position = data.iter().position(|row| row.manifest.id == id && row.digest == exact).ok_or(MISSING)?;
+        if !data[position].enabled {
+            return Err(DISABLED);
+        }
+        data[position].preferences = input;
+        match persist(app, &data) {
+            Err(failure) if failure == LIMIT => Ok(json!("too-large")),
+            result => result.map(|()| json!("saved")),
+        }
+    })
+    .await
 }
 
 async fn fetch(url: &str, limit: usize) -> Result<Vec<u8>, Failure> {
@@ -1115,7 +1256,7 @@ async fn catalog_install(
             {
                 return Err(CONFLICT);
             }
-            store(&app, record, p.installed.as_ref().map(|seen| seen.as_deref()))
+            store_async(&app, record, p.installed).await
         }
         .await,
     )
@@ -1124,10 +1265,10 @@ async fn catalog_install(
 /// The session-pruning lease content carrying the agent and skill files of every enabled package
 /// holding `AGENTS` (`extension-agents.ts`), in store order: the first file of a path wins, and a
 /// package that would overflow the lease is left out. No such package, or an unreadable store: empty.
-pub(super) fn agents_lease(app: &App) -> String {
+fn agents_lease_for(rows: &[Record]) -> String {
     let lease = |files: &serde_json::Map<String, Value>| json!({"version":1,"opencode":files}).to_string();
     let mut files = serde_json::Map::new();
-    for row in read(app).unwrap_or_default() {
+    for row in rows {
         if !row.enabled || !row.manifest.permissions.iter().any(|p| p == AGENTS) {
             continue;
         }
@@ -1142,6 +1283,10 @@ pub(super) fn agents_lease(app: &App) -> String {
         }
     }
     if files.is_empty() { String::new() } else { lease(&files) }
+}
+
+pub(super) fn agents_lease(app: &App) -> String {
+    read_cached(app).map(|rows| agents_lease_for(&rows)).unwrap_or_default()
 }
 
 #[cfg(test)]

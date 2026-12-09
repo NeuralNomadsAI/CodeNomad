@@ -156,10 +156,10 @@ fn agents_lease(app: &App) -> String {
 /// The panel-script store changed: derive the lease again and write it into every
 /// retained session-pruning lease now. Serialized, so the last change's reading
 /// wins; an unchanged lease is left alone.
-pub fn refresh_agents(app: &App) {
+pub fn refresh_agents(lease: String) {
     {
         let mut agents = AGENTS.lock().unwrap();
-        *agents = Some(super::scripts::agents_lease(app));
+        *agents = Some(lease);
     }
     SYNC_NOW.notify_one();
 }
