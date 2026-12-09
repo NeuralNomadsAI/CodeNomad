@@ -10,11 +10,7 @@ use crate::{
 };
 use codenomad_client::{Receiver, bounded};
 use rune::{El, Key, KeyEvent, Mods, Tx, edit::TextEdit};
-use rune_theme_codenomad::{
-    field_kit,
-    launcher::{self as theme, dialogs},
-    layout,
-};
+use rune_theme_codenomad::{field_kit, launcher::dialogs, layout};
 use std::{rc::Rc, time::Duration};
 
 pub(crate) const CLONE_BUTTON_KEY: &str = "clone-repository";

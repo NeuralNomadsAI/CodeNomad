@@ -43,7 +43,7 @@ impl FieldSize {
                 .px(),
             Self::Regular => t
                 .length(if touch {
-                    Length::TouchCompact
+                    Length::TouchTarget
                 } else {
                     Length::Control
                 })
@@ -97,8 +97,9 @@ pub struct SearchField {
     dark: bool,
     leading_icon: Option<(&'static Icon, Option<f32>)>,
     leading_el: Option<El>,
-    clear: Option<El>,
+    clear: Option<Box<dyn FnOnce() -> El>>,
     status: Option<El>,
+    match_count: Option<(String, String)>,
     navigation: Option<(El, El)>,
     filter_toggles: Vec<El>,
     trailing: Vec<El>,
@@ -133,6 +134,7 @@ impl SearchField {
             leading_el: None,
             clear: None,
             status: None,
+            match_count: None,
             navigation: None,
             filter_toggles: Vec::new(),
             trailing: Vec::new(),
@@ -212,31 +214,30 @@ impl SearchField {
         on_clear: impl Fn(&mut S, &mut Tx) + 'static,
     ) -> Self {
         if visible {
-            self.clear = Some(close_button(CloseKind::Clear, label, on_clear).key(key.into()));
+            let key = key.into();
+            let label = label.to_owned();
+            self.clear = Some(Box::new(move || {
+                close_button(CloseKind::Clear, &label, on_clear).key(key)
+            }));
         }
         self
     }
 
     pub fn status(mut self, el: El) -> Self {
         self.status = Some(el);
+        self.match_count = None;
         self
     }
 
     pub fn status_opt(mut self, el: Option<El>) -> Self {
         self.status = el;
+        self.match_count = None;
         self
     }
 
     pub fn match_count(mut self, key: impl Into<String>, count: impl Into<String>) -> Self {
-        let t = tokens(self.dark);
-        self.status = Some(
-            rune::text(count.into())
-                .key(key.into())
-                .role("status")
-                .font(t.text(TextRole::Small))
-                .color(t.color("text-muted"))
-                .shrink(),
-        );
+        self.status = None;
+        self.match_count = Some((key.into(), count.into()));
         self
     }
 
@@ -301,25 +302,58 @@ impl SearchField {
         }
     }
 
+    fn build_clear(dark: bool, touch: bool, clear: Option<Box<dyn FnOnce() -> El>>) -> Option<El> {
+        clear.map(|build| {
+            layout::with_touch_controls(touch, || layout::with_appearance(dark, build))
+        })
+    }
+
+    fn build_status(
+        dark: bool,
+        status: Option<El>,
+        match_count: Option<(String, String)>,
+    ) -> Option<El> {
+        if let Some(el) = status {
+            return Some(el);
+        }
+        match_count.map(|(key, count)| {
+            let t = tokens(dark);
+            rune::text(count)
+                .key(key)
+                .role("status")
+                .font(t.text(TextRole::Small))
+                .color(t.color("text-muted"))
+                .shrink()
+        })
+    }
+
     fn build_boxed(self) -> El {
         let t = tokens(self.dark);
         let k = embedded_field_kit(self.dark, false);
         let fm = crate::kit::field_metrics(self.dark);
+        let clear_side = t
+            .length(if self.touch {
+                Length::TouchTarget
+            } else {
+                Length::ControlSmall
+            })
+            .px();
         let mut input = self.input;
         let target_h = match self.size {
             FieldSize::Compact => {
                 let small = t.text(TextRole::Small);
                 let h = self.size.height(self.dark, self.touch);
-                input = input
-                    .text_style(small)
-                    .height((h - 2.0).max(small.line_px()));
-                Some(h)
+                let inner_h = clear_side.max(h - 2.0).max(small.line_px());
+                input = input.text_style(small).height(inner_h);
+                Some(inner_h + 2.0)
             }
             FieldSize::Regular => {
                 if self.touch {
-                    input = input.large();
+                    input = input.large().height(clear_side);
+                    Some(clear_side + 2.0)
+                } else {
+                    None
                 }
-                None
             }
             FieldSize::Prominent => Some(self.size.height(self.dark, self.touch)),
         };
@@ -333,8 +367,10 @@ impl SearchField {
             built_input = built_input.help(help);
         }
 
+        let clear = Self::build_clear(self.dark, self.touch, self.clear);
+        let status = Self::build_status(self.dark, self.status, self.match_count);
         let has_leading = self.leading_icon.is_some() || self.leading_el.is_some();
-        let has_clear = self.clear.is_some();
+        let has_clear = clear.is_some();
         let box_key = self
             .box_key
             .unwrap_or_else(|| format!("{}-box", self.input_key));
@@ -374,11 +410,11 @@ impl SearchField {
             );
         }
         field_box = field_box.child(built_input);
-        if let Some(clear) = self.clear {
+        if let Some(clear) = clear {
             field_box = field_box.child(clear);
         }
 
-        let has_outer = self.status.is_some()
+        let has_outer = status.is_some()
             || self.navigation.is_some()
             || !self.filter_toggles.is_empty()
             || !self.trailing.is_empty();
@@ -394,7 +430,7 @@ impl SearchField {
         if let Some(key) = self.row_key {
             outer = outer.key(key);
         }
-        if let Some(status) = self.status {
+        if let Some(status) = status {
             outer = outer.child(status);
         }
         if let Some((prev, next)) = self.navigation {
@@ -452,10 +488,10 @@ impl SearchField {
             );
         }
         r = r.child(built_input);
-        if let Some(clear) = self.clear {
+        if let Some(clear) = Self::build_clear(self.dark, self.touch, self.clear) {
             r = r.child(clear);
         }
-        if let Some(status) = self.status {
+        if let Some(status) = Self::build_status(self.dark, self.status, self.match_count) {
             r = r.child(status);
         }
         if let Some((prev, next)) = self.navigation {

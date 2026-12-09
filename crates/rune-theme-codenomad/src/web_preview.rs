@@ -867,6 +867,7 @@ mod tests {
                         "Forward",
                         "Refresh",
                         "Go",
+                        "Clear",
                         |_, _| {},
                         |_, _| {},
                         |_, _| {},
