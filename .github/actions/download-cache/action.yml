@@ -34,7 +34,7 @@ runs:
       shell: bash
       env:
         GH_TOKEN: ${{ github.token }}
-      run: node "$GITHUB_ACTION_PATH/../../scripts/download-cache.cjs" spec "${{ inputs.kind }}" >> "$GITHUB_OUTPUT"
+      run: bun "$GITHUB_ACTION_PATH/../../scripts/download-cache.cjs" spec "${{ inputs.kind }}" >> "$GITHUB_OUTPUT"
 
     - name: Restore ${{ inputs.kind }} cache
       id: restore
@@ -51,4 +51,4 @@ runs:
       env:
         CACHE_KEY: ${{ steps.spec.outputs.key }}
         CACHE_PATH: ${{ steps.spec.outputs.path }}
-      run: node "$GITHUB_ACTION_PATH/../../scripts/download-cache.cjs" verify "${{ inputs.kind }}"
+      run: bun "$GITHUB_ACTION_PATH/../../scripts/download-cache.cjs" verify "${{ inputs.kind }}"

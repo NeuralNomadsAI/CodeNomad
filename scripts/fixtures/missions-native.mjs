@@ -1,15 +1,14 @@
 import assert from "node:assert/strict"
 import { mkdir, writeFile } from "node:fs/promises"
 import path from "node:path"
-import { tsImport } from "tsx/esm/api"
 import { until as waitFor } from "../../packages/rune-app/fixtures/fixture-host.mjs"
 import { withCodenomadRs } from "../codenomad-rs-native.mjs"
 import { fixturePaginationGuard } from "../native-fixture-guards.mjs"
 
 export const missionsPlugin = "codenomad.missions"
 export const missionToolsFixture = "missions.fixture"
-export const { CODENOMAD_MISSIONS_RPC: missionRpc } = await tsImport(
-  "../../packages/opencode-plugins/src/missions/rpc.ts", import.meta.url)
+export const { CODENOMAD_MISSIONS_RPC: missionRpc } = await import(
+  "../../packages/opencode-plugins/src/missions/rpc.ts")
 
 const mutationRPCs = new Set([
   ...["create", "update", "delete", "recover", "lifecycle", "retireLegacySchedule"]

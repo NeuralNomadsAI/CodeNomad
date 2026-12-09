@@ -170,7 +170,7 @@ Add SideCar as:
 
 - **[OpenCode V2](https://opencode.ai/v2/docs/)** — **2.4.2** minimum, **2.4.6** recommended. Install or select it through setup or provide a compatible CLI on the server host.
 - **[Git](https://git-scm.com/downloads)** — required in the CodeNomad backend's `PATH` for repository identity, Git operations, and worktrees. Git is not bundled with CodeNomad.
-- **Source build toolchain** *(source builds only)* — Rust `1.99.1`, Git, `nasm` (x86_64 desktop and Linux AVIF assembly), Linux graphics/WebKitGTK development libraries on Linux, and Node.js pinned in [`.node-version`](.node-version) for generator, bundling, plugin-build, and help scripts. Desktop releases and standalone `codenomad-rs` binaries require no Node.js installation at runtime.
+- **Source build toolchain** *(source builds only)* — Rust `1.99.1`, Git, `nasm` (x86_64 desktop and Linux AVIF assembly), Linux graphics/WebKitGTK development libraries on Linux, and the OpenCode embedded Bun pinned in [`.opencode-bun`](.opencode-bun) (`scripts/setup-opencode-bun.{sh,ps1}`) for generator, bundling, plugin-build, and help scripts. Desktop releases, standalone `codenomad-rs` binaries, and source builds require no Node.js installation.
 
 On Windows, install [Git for Windows](https://gitforwindows.org/) with the option to use Git from the command line and third-party software. A per-user installation is sufficient and requires no administrator rights; install into a user-writable directory and make Git available in the user `PATH`. On macOS or Linux, follow the [platform installation instructions](https://git-scm.com/downloads). Fully quit and restart CodeNomad after installation so its backend inherits the updated `PATH`. For a remote server, install Git on the server host for the account running `codenomad-rs` and restart that server process. A Git installation available only inside WSL does not satisfy a Windows backend's requirement.
 
@@ -180,7 +180,7 @@ On Windows, install [Git for Windows](https://gitforwindows.org/) with the optio
 
 ## Development
 
-CodeNomad is built primarily in Rust with supporting Node.js tooling for web bundling, bundled OpenCode plugins, and public help:
+CodeNomad is built primarily in Rust with supporting tooling on OpenCode's embedded Bun for web bundling, bundled OpenCode plugins, and public help:
 
 | Package / Crate | Description |
 | --- | --- |
@@ -207,7 +207,7 @@ cargo +1.99.1 build --locked --manifest-path packages/server-rs/Cargo.toml
 
 By default the binaries are in `target/debug/` and `packages/server-rs/target/debug/`. For desktop autolaunch, copy `codenomad-rs` beside `codenomad-rune` and set `CLI_CONFIG` to the absolute path of a separate directory such as `target/codenomad-dev-desktop` before starting Rune. For a separately launched server, set `RUNE_BACKEND` to its printed **Local Connection URL**. See [Contributing](CONTRIBUTING.md#quick-start) for the plugin assets and local sign-in.
 
-Use Rust `1.99.1`, Git, a compatible OpenCode V2 CLI, and Node.js from [`.node-version`](.node-version) for bundling and generator scripts. See [BUILD.md](BUILD.md) for desktop, WebAssembly and mobile packaging and [CONTRIBUTING.md](CONTRIBUTING.md) for the test and PR workflow.
+Use Rust `1.99.1`, Git, a compatible OpenCode V2 CLI, and OpenCode's embedded Bun pinned in [`.opencode-bun`](.opencode-bun) for bundling and generator scripts. See [BUILD.md](BUILD.md) for desktop, WebAssembly and mobile packaging and [CONTRIBUTING.md](CONTRIBUTING.md) for the test and PR workflow.
 
 ---
 

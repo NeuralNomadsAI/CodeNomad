@@ -8,7 +8,6 @@ import { temporaryFixtureRoot } from "./native-fixture-root.mjs"
 import path from "node:path"
 import os from "node:os"
 import { setTimeout as delay } from "node:timers/promises"
-import { tsImport } from "tsx/esm/api"
 import { OpenCode } from "@opencode/client"
 import { Service } from "@opencode/client/service"
 import { SessionLegacy } from "@opencode/schema/session-legacy"
@@ -228,8 +227,8 @@ await writeFile(path.join(root, "forms-restart-control.json"), JSON.stringify(fo
 const target = await start(newCli, migratedDb, "target")
 let shared
 try {
-  const { OpenCodeCliService } = await tsImport("../packages/opencode-plugins/src/workspaces/opencode-cli-service.ts", import.meta.url)
-  const { OpenCodeSharedService } = await tsImport("../packages/opencode-plugins/src/workspaces/opencode-service.ts", import.meta.url)
+  const { OpenCodeCliService } = await import("../packages/opencode-plugins/src/workspaces/opencode-cli-service.ts")
+  const { OpenCodeSharedService } = await import("../packages/opencode-plugins/src/workspaces/opencode-service.ts")
   const lifecycle = new OpenCodeCliService({ label: "Migration fixture", timeoutMs: 30_000, command: args => ({ command: newCli, args, options: {} }) },
     { execFile: async (_file, args) => ({ stdout: args.at(-1) === "password" ? password : target.baseUrl, stderr: "" }) })
   shared = new OpenCodeSharedService({ headers: Service.headers, makeClient: options => OpenCode.make({ ...options,

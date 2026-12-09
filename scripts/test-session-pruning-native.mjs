@@ -12,7 +12,6 @@ import { DatabaseSync } from "node:sqlite"
 import { setTimeout as delay } from "node:timers/promises"
 import { fileURLToPath, pathToFileURL } from "node:url"
 import { OpenCode } from "@opencode/client"
-import { tsImport } from "tsx/esm/api"
 import { createNativeFixtureReporter } from "./native-fixture-diagnostics.mjs"
 import { fixtureEnvironment } from "./native-product-fixture.mjs"
 import { waitNativePruningPlugin } from "./native-pruning-ready.mjs"
@@ -44,7 +43,7 @@ const bundled = !pluginArgument
 let closePresence
 let openPresence
 if (bundled) {
-  const { installPruningPresence } = await tsImport("../packages/opencode-plugins/src/opencode/pruning-installation.ts", import.meta.url)
+  const { installPruningPresence } = await import("../packages/opencode-plugins/src/opencode/pruning-installation.ts")
   const { readFile } = await import("node:fs/promises")
   const bundle = await readFile(new URL("../packages/opencode-plugins/dist/plugins/session-pruning/plugin.mjs", import.meta.url))
   openPresence = () => installPruningPresence(bundle, { config: env.OPENCODE_CONFIG_DIR, data: path.join(root, "codenomad") })
@@ -156,8 +155,8 @@ const ready = ({ client, location, locationOptions }) => waitNativePruningPlugin
 try {
   await until(() => /http:\/\/127\.0\.0\.1:\d+/.test(output))
   const baseUrl = output.match(/http:\/\/127\.0\.0\.1:\d+/)[0]
-  const { OpenCodeCliService } = await tsImport("../packages/opencode-plugins/src/workspaces/opencode-cli-service.ts", import.meta.url)
-  const { OpenCodeSharedService } = await tsImport("../packages/opencode-plugins/src/workspaces/opencode-service.ts", import.meta.url)
+  const { OpenCodeCliService } = await import("../packages/opencode-plugins/src/workspaces/opencode-cli-service.ts")
+  const { OpenCodeSharedService } = await import("../packages/opencode-plugins/src/workspaces/opencode-service.ts")
   const lifecycle = new OpenCodeCliService({ label: "Isolated native", timeoutMs: 5000,
     command: args => ({ command: cli, args, options: {} }),
   }, { execFile: async (_file, args) => ({ stdout: args.join(" ") === "service get password" ? "isolated-pruning-fixture" : baseUrl, stderr: "" }) })
@@ -166,9 +165,9 @@ try {
   const connection = await sharedService.acquire()
   const runtimeFetch = connection.fetch
   // Independently verify the authenticated schema even for the known minimum.
-  const { negotiateRuntime } = await tsImport("../packages/opencode-plugins/src/opencode/compatibility/negotiate.ts", import.meta.url)
-  const { rememberRuntime } = await tsImport("../packages/opencode-plugins/src/opencode/compatibility/runtime.ts", import.meta.url)
-  const { createRuntimeFetch } = await tsImport("../packages/opencode-plugins/src/opencode/compatibility/transport.ts", import.meta.url)
+  const { negotiateRuntime } = await import("../packages/opencode-plugins/src/opencode/compatibility/negotiate.ts")
+  const { rememberRuntime } = await import("../packages/opencode-plugins/src/opencode/compatibility/runtime.ts")
+  const { createRuntimeFetch } = await import("../packages/opencode-plugins/src/opencode/compatibility/transport.ts")
   assert.equal(await negotiateRuntime(connection.endpoint, fetch, AbortSignal.timeout(10_000)), "modern")
   const makeClient = () => OpenCode.make({ baseUrl, headers: {
     Authorization: `Basic ${Buffer.from("opencode:isolated-pruning-fixture").toString("base64")}`,
@@ -177,7 +176,7 @@ try {
   console.log(`Testing official runtime ${runtimeVersion}`)
   primaryCount = 0
   const location = { directory: root }
-  const { locationRequestOptions } = await tsImport("../packages/opencode-plugins/src/opencode/compatibility/location.ts", import.meta.url)
+  const { locationRequestOptions } = await import("../packages/opencode-plugins/src/opencode/compatibility/location.ts")
   const locationOptions = locationRequestOptions(location)
   const session = await client.session.create({ location }, locationOptions)
   assert.equal(session.location.workspaceID, location.workspaceID)

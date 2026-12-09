@@ -31,7 +31,7 @@ test("Windows fixture cleanup refuses an unowned process instead of enumerating 
 })
 
 const windows = { skip: process.platform !== "win32", timeout: 30_000 }
-const isolated = Object.fromEntries(Object.entries(process.env).filter(([key]) => /^(path|systemroot|windir)$/i.test(key)))
+const isolated = Object.fromEntries(Object.entries(process.env).filter(([key]) => /^(path|systemroot|windir|bun_be_bun)$/i.test(key)))
 const own = (source, ...args) => spawnFixtureChild(process.execPath, ["-e", source, ...args], {
   env: isolated, windowsHide: true, stdio: ["pipe", "pipe", "pipe"],
 })
@@ -177,8 +177,9 @@ test("fixture job terminates child and grandchild when parent dies and hides COD
     await fixtureChildPid(child)
     setInterval(() => {}, 1000)
   `
-  const parentEnv = Object.fromEntries(Object.entries(process.env).filter(([k]) => /^(path|systemroot|windir|cargo_target_dir|codenomad_fixture_job_exe)$/i.test(k)))
-  const parent = spawn(process.execPath, ["--input-type=module", "-e", parentScript], { env: parentEnv, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] })
+  const parentEnv = Object.fromEntries(Object.entries(process.env).filter(([k]) => /^(path|systemroot|windir|cargo_target_dir|codenomad_fixture_job_exe|bun_be_bun)$/i.test(k)))
+  const parentArgs = typeof globalThis.Bun !== "undefined" ? ["-e", parentScript] : ["--input-type=module", "-e", parentScript]
+  const parent = spawn(process.execPath, parentArgs, { env: parentEnv, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] })
   const parentStopped = once(parent, "close")
   let childPid, leafPid
   try {

@@ -22,10 +22,15 @@ export function spawnFixtureChild(command, args, options) {
     throw new Error("The fixture launcher accepts executable arguments and standard streams only")
   }
   const { fixtureRoot, noGit, ...childOptions } = options ?? {}
-  const supplied = args[0] === "serve" && args.some(arg => arg === "--hostname" || arg.startsWith("--hostname="))
+  const isDaemon = args[0] === "serve" && args.some(arg => arg === "--hostname" || arg.startsWith("--hostname="))
+  const supplied = isDaemon
     ? prepareFixtureDaemonEnvironment(command, options?.cwd, options?.env, fixtureRoot, { noGit })
     : options?.env ?? process.env
   const env = { ...supplied, CODENOMAD_FIXTURE_PARENT_PID: String(process.pid) }
+  if (typeof globalThis.Bun !== "undefined") {
+    if (isDaemon) delete env.BUN_BE_BUN
+    else if (command === process.execPath && env.BUN_BE_BUN === undefined) env.BUN_BE_BUN = "1"
+  }
   const inheritedGrace = Number(process.env.CODENOMAD_FIXTURE_GRACE_MS || 0)
   const requestedGrace = options?.graceMs != null ? Math.floor(options.graceMs / 2) : 0
   const graceCandidates = [inheritedGrace, requestedGrace].filter(v => Number.isFinite(v) && v >= 50 && v <= 2000)
@@ -45,10 +50,13 @@ export function spawnFixtureChild(command, args, options) {
     if (usePrivatePidFd) env.CODENOMAD_FIXTURE_PID_FD = "3"
   }
   const supervisorFlags = gate ? ["--gate-stdin"] : []
+  const supervisorEnv = !exe && typeof globalThis.Bun !== "undefined"
+    ? { ...env, CODENOMAD_SUPERVISOR_CHILD_BUN: env.BUN_BE_BUN ?? "", BUN_BE_BUN: "1" }
+    : env
   const supervisor = exe
     ? [exe, [...supervisorFlags, command, ...args]]
     : [process.execPath, [fileURLToPath(new URL("./native-fixture-posix-supervisor.mjs", import.meta.url)), ...supervisorFlags, command, ...args]]
-  const child = spawn(supervisor[0], supervisor[1], { ...restOptions, stdio, detached: false, env, windowsHide: true })
+  const child = spawn(supervisor[0], supervisor[1], { ...restOptions, stdio, detached: false, env: supervisorEnv, windowsHide: true })
   if (gate) {
     child.stdin?.on("error", () => {})
     let released = false

@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto"
-import { lstat, mkdir, open, opendir, rm, rmdir, writeFile, type FileHandle } from "node:fs/promises"
+import fs, { type FileHandle } from "node:fs/promises"
 import path from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
 
@@ -34,19 +34,19 @@ function request(value: unknown): value is Request {
 
 async function plainDirectory(directory: string, check: () => void) {
   check()
-  const info = await lstat(directory)
+  const info = await fs.lstat(directory)
   check()
   if (!info.isDirectory() || info.isSymbolicLink()) throw new Error("Invalid readiness directory")
 }
 
 // Open bounded regular single-link files; pathname/handle identity also rejects
-// a link swapped between lstat and open (Windows has no portable O_NOFOLLOW).
+// a link swapped between lstat and fs.open (Windows has no portable O_NOFOLLOW).
 async function read(file: string, check: () => void): Promise<unknown> {
   check()
-  const before = await lstat(file, { bigint: true }).catch(() => undefined)
+  const before = await fs.lstat(file, { bigint: true }).catch(() => undefined)
   check()
   if (!before?.isFile() || before.isSymbolicLink() || before.nlink !== 1n || before.size > BigInt(READINESS_MAX_BYTES)) return
-  const handle = await open(file, "r").catch(() => undefined)
+  const handle = await fs.open(file, "r").catch(() => undefined)
   if (!handle) { check(); return }
   try {
     check()
@@ -63,7 +63,7 @@ async function read(file: string, check: () => void): Promise<unknown> {
 
 async function liveLease(file: string, check: () => void) {
   check()
-  const info = await lstat(file).catch(() => undefined)
+  const info = await fs.lstat(file).catch(() => undefined)
   check()
   return Boolean(info?.isFile() && !info.isSymbolicLink() && info.nlink === 1
     && Date.now() - info.mtimeMs >= -1_000 && Date.now() - info.mtimeMs < 15_000)
@@ -71,7 +71,7 @@ async function liveLease(file: string, check: () => void) {
 
 async function names(directory: string, max: number, check: () => void) {
   check()
-  const stream = await opendir(directory).catch((error: NodeJS.ErrnoException) => {
+  const stream = await fs.opendir(directory).catch((error: NodeJS.ErrnoException) => {
     if (error.code !== "ENOENT") throw error
     return undefined
   })
@@ -94,17 +94,17 @@ type OwnedFile = { file: string; handle: FileHandle }
 async function removeOwned(owned: OwnedFile) {
   try {
     const expected = await owned.handle.stat({ bigint: true })
-    const actual = await lstat(owned.file, { bigint: true }).catch(() => undefined)
+    const actual = await fs.lstat(owned.file, { bigint: true }).catch(() => undefined)
     if (actual?.isFile() && !actual.isSymbolicLink() && actual.nlink === 1n
-      && actual.dev === expected.dev && actual.ino === expected.ino) await rm(owned.file, { force: true })
+      && actual.dev === expected.dev && actual.ino === expected.ino) await fs.rm(owned.file, { force: true })
   } finally { await owned.handle.close() }
 }
 
 async function createOwned(file: string, content: string, check: () => void): Promise<OwnedFile> {
   // EEXIST acquires nothing. Retain the handle, including across partial writes,
   // so a replacement at the same name never acquires our cleanup ownership.
-  const owned = { file, handle: await open(file, "wx") }
-  try { check(); await writeFile(owned.handle, content); return owned }
+  const owned = { file, handle: await fs.open(file, "wx") }
+  try { check(); await fs.writeFile(owned.handle, content); return owned }
   catch (error) { await removeOwned(owned); throw error }
 }
 
@@ -137,7 +137,7 @@ export function ownReadiness(lease: string) {
           check()
           await plainDirectory(path.dirname(lease), check)
           check()
-          await mkdir(directory).then(async () => { directoryIdentity = await lstat(directory, { bigint: true }) })
+          await fs.mkdir(directory).then(async () => { directoryIdentity = await fs.lstat(directory, { bigint: true }) })
             .catch((error: NodeJS.ErrnoException) => { if (error.code !== "EEXIST") throw error })
           check()
           await plainDirectory(directory, check)
@@ -174,10 +174,10 @@ export function ownReadiness(lease: string) {
     async close() {
       closed = true
       await Promise.allSettled([...pending])
-      const actual = await lstat(directory, { bigint: true }).catch(() => undefined)
+      const actual = await fs.lstat(directory, { bigint: true }).catch(() => undefined)
       if (directoryIdentity && actual?.isDirectory() && !actual.isSymbolicLink()
         && actual.dev === directoryIdentity.dev && actual.ino === directoryIdentity.ino) {
-        await rmdir(directory).catch((error: NodeJS.ErrnoException) => {
+        await fs.rmdir(directory).catch((error: NodeJS.ErrnoException) => {
           if (error.code !== "ENOENT" && error.code !== "ENOTEMPTY" && error.code !== "EEXIST") throw error
         })
       }
@@ -205,7 +205,7 @@ export function registeredReadiness(directory: string, location: string, current
         await plainDirectory(directory, check)
         for (const folder of [namespaces, namespace]) {
           check()
-          await mkdir(folder).catch((error: NodeJS.ErrnoException) => { if (error.code !== "EEXIST") throw error })
+          await fs.mkdir(folder).catch((error: NodeJS.ErrnoException) => { if (error.code !== "EEXIST") throw error })
           await plainDirectory(folder, check)
         }
         const entries = await names(namespace, MAX_NAMESPACE_ENTRIES, check)
@@ -234,7 +234,7 @@ export function registeredReadiness(directory: string, location: string, current
         check()
         if (!leaseName(lease) || !await liveLease(path.join(directory, lease), check)) continue
         const requests = path.join(directory, `${lease}.prepare`)
-        const info = await lstat(requests).catch(() => undefined)
+        const info = await fs.lstat(requests).catch(() => undefined)
         check()
         if (!info) continue
         await plainDirectory(requests, check)

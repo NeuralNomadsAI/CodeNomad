@@ -58,7 +58,7 @@ Install [`wasm-bindgen-cli` at the version locked in `Cargo.lock`](../BUILD.md#c
 $env:CARGO_TARGET_DIR = Join-Path $PWD.Path 'target'
 bun install --frozen-lockfile --ignore-scripts
 cargo +1.99.1 build --locked --target wasm32-unknown-unknown --profile wasm-dist --no-default-features -p codenomad-rune-app
-rustup run 1.99.1 node scripts/rune/bundle-web.mjs --wasm "$env:CARGO_TARGET_DIR/wasm32-unknown-unknown/wasm-dist/codenomad-rune.wasm" --out target/rune-web-connected
+rustup run 1.99.1 bun scripts/rune/bundle-web.mjs --wasm "$env:CARGO_TARGET_DIR/wasm32-unknown-unknown/wasm-dist/codenomad-rune.wasm" --out target/rune-web-connected
 ```
 
 For the launcher fixture, build the debug backend at its default path or set `RUNE_SERVER_EXE` to an absolute executable path:
@@ -70,4 +70,4 @@ bun ./node_modules/playwright/cli.js install chromium
 
 Set `CODENOMAD_BROWSER_PATH` to use an existing Chromium instead. On Windows and macOS, also run `cargo +1.99.1 build --locked -p codenomad-host-process --bin codenomad-fixture-job` or set `CODENOMAD_FIXTURE_JOB_EXE` to the built executable's absolute path.
 
-`node scripts/rune/web-loopback-links.mjs <bundle>` uses the `transcript-loopback` scene from a `test-support` bundle in mobile Chromium. It verifies that loopback conversation links open on the reader’s device and that link help on a remote browser origin says **Opens on your device, not the server**.
+`bun scripts/rune/web-loopback-links.mjs <bundle>` uses the `transcript-loopback` scene from a `test-support` bundle in mobile Chromium. It verifies that loopback conversation links open on the reader’s device and that link help on a remote browser origin says **Opens on your device, not the server**.

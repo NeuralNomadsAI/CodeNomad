@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto"
-import { mkdir, readFile, rename, rm, stat, writeFile, utimes } from "node:fs/promises"
+import fs from "node:fs/promises"
 import path from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
 import { pathToFileURL } from "node:url"
@@ -45,9 +45,9 @@ function within(directory: string, root: string): boolean {
 async function writeLease(lease: string, content: string) {
   const temporary = `${lease}.${randomUUID()}.tmp`
   try {
-    await writeFile(temporary, content, { flag: "wx" })
-    await rename(temporary, lease)
-  } finally { await rm(temporary, { force: true }) }
+    await fs.writeFile(temporary, content, { flag: "wx" })
+    await fs.rename(temporary, lease)
+  } finally { await fs.rm(temporary, { force: true }) }
 }
 
 /**
@@ -66,7 +66,7 @@ export async function installDesktopPluginPresence(
   const marker = `// Managed by CodeNomad: ${feature.replaceAll("-", " ")} lifecycle v1\n`
   const hash = createHash("sha256").update(bundle).digest("hex")
   const entry = path.join(paths.config, "plugins", `codenomad-${feature}.ts`)
-  const existing = await readFile(entry, "utf8").catch((error: NodeJS.ErrnoException) => {
+  const existing = await fs.readFile(entry, "utf8").catch((error: NodeJS.ErrnoException) => {
     if (error.code !== "ENOENT") throw error
     return undefined
   })
@@ -88,9 +88,9 @@ export async function installDesktopPluginPresence(
     : pathToFileURL(plugin).href
   const presenceDirectories = [...new Set([nativeLeases, ...(storage?.presenceDirectories ?? [])])]
   const source = `${marker}import { desktopPlugin } from ${JSON.stringify(pluginUrl)}\nexport default desktopPlugin(${JSON.stringify(presenceDirectories.length === 1 ? nativeLeases : presenceDirectories)})\n`
-  await mkdir(leases, { recursive: true })
+  await fs.mkdir(leases, { recursive: true })
   assertCurrent()
-  await mkdir(path.dirname(entry), { recursive: true })
+  await fs.mkdir(path.dirname(entry), { recursive: true })
   assertCurrent()
   // Immutable, content-addressed payloads keep running instances independent of upgrades.
   const assertRuntimePath = await installDesktopPluginArtifact(plugin, bundle, hash, assertCurrent)
@@ -106,16 +106,16 @@ export async function installDesktopPluginPresence(
     if (existing !== source) {
       const temporary = `${entry}.${randomUUID()}.tmp`
       try {
-        await writeFile(temporary, source)
+        await fs.writeFile(temporary, source)
         assertCurrent()
         await assertRuntimePath()
         assertCurrent()
-        await rename(temporary, entry)
-      } finally { await rm(temporary, { force: true }) }
+        await fs.rename(temporary, entry)
+      } finally { await fs.rm(temporary, { force: true }) }
     }
     assertCurrent()
   } catch (error) {
-    await rm(lease, { force: true })
+    await fs.rm(lease, { force: true })
     throw error
   }
   let pending = Promise.resolve()
@@ -129,7 +129,7 @@ export async function installDesktopPluginPresence(
       written = content
     } else if (renew) {
       const now = new Date()
-      await utimes(lease, now, now)
+      await fs.utimes(lease, now, now)
     }
   }).catch(() => {})
   const timer = setInterval(() => { void sync(true) }, PRESENCE_INTERVAL_MS)
@@ -141,7 +141,7 @@ export async function installDesktopPluginPresence(
   const readyStop = new AbortController()
   const ready = (async () => {
     for (const deadline = Date.now() + PRESENCE_READY_WAIT_MS; !disposed && Date.now() < deadline;) {
-      if (await stat(readyMarker).then(() => true, () => false)) return true
+      if (await fs.stat(readyMarker).then(() => true, () => false)) return true
       await delay(PRESENCE_READY_POLL_MS, undefined, { ref: false, signal: readyStop.signal })
         .catch(error => { if (!readyStop.signal.aborted) throw error })
     }
@@ -154,7 +154,7 @@ export async function installDesktopPluginPresence(
     await readiness.close()
     await ready
     await pending
-    await rm(lease, { force: true })
-    await rm(readyMarker, { force: true })
+    await fs.rm(lease, { force: true })
+    await fs.rm(readyMarker, { force: true })
   }, { ready, sync: () => sync(false), prepare: readiness.prepare })
 }

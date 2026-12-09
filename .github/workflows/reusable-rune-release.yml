@@ -1019,11 +1019,6 @@ jobs:
           ref: ${{ needs.gate.outputs.sha }}
           persist-credentials: false
 
-      - name: Setup Node
-        uses: actions/setup-node@v7.1.0
-        with:
-          node-version-file: .node-version
-
       - name: Setup pinned OpenCode Bun
         uses: ./.github/actions/setup-opencode-bun
 
@@ -1063,7 +1058,7 @@ jobs:
           VER=$(awk '/name = "wasm-bindgen"/{getline; gsub(/"/, "", $3); print $3; exit}' Cargo.lock)
           cargo install --locked wasm-bindgen-cli --version "$VER"
           cargo build --locked --target wasm32-unknown-unknown --profile wasm-dist --no-default-features -p codenomad-rune-app
-          node scripts/rune/bundle-web.mjs \
+          bun scripts/rune/bundle-web.mjs \
             --wasm "${CARGO_TARGET_DIR}/wasm32-unknown-unknown/wasm-dist/codenomad-rune.wasm" --brotli-only-wasm \
             --out target/rune-web
           tar -cf "$RUNNER_TEMP/rune-web.tar" target/rune-web packages/opencode-plugins/dist/plugins
@@ -1104,10 +1099,10 @@ jobs:
           ref: ${{ needs.gate.outputs.sha }}
           persist-credentials: false
 
-      - name: Setup Node
-        uses: actions/setup-node@v7.1.0
+      - name: Setup pinned OpenCode Bun
+        uses: ./.github/actions/setup-opencode-bun
         with:
-          node-version-file: .node-version
+          cache: "false"
 
       - name: Setup Rust 1.99.1
         uses: dtolnay/rust-toolchain@master
@@ -1242,7 +1237,7 @@ jobs:
           $outDir = Join-Path $env:GITHUB_WORKSPACE "target\rune-release"
           New-Item -ItemType Directory -Force -Path $outDir | Out-Null
           $setupOut = Join-Path $outDir "CodeNomad-Rune-windows-x64-$env:VERSION-setup.exe"
-          node scripts/rune/package-windows-installer.mjs `
+          bun scripts/rune/package-windows-installer.mjs `
             --rune-exe target/dist/codenomad-rune.exe `
             --server-exe packages/server-rs/target/dist/codenomad-rs.exe `
             --plugins-dir packages/opencode-plugins/dist/plugins `
@@ -1271,7 +1266,7 @@ jobs:
         run: |
           $ErrorActionPreference = "Stop"
           $out = Join-Path $env:GITHUB_WORKSPACE "target\rune-release\CodeNomad-Server-windows-x64-$env:VERSION.zip"
-          node scripts/rune/package-server.mjs `
+          bun scripts/rune/package-server.mjs `
             --server-exe packages/server-rs/target/dist/codenomad-rs.exe `
             --public-dir target/rune-web `
             --plugins-dir packages/opencode-plugins/dist/plugins `
@@ -1570,10 +1565,10 @@ jobs:
             fi
           done
 
-      - name: Setup Node
-        uses: actions/setup-node@v7.1.0
+      - name: Setup pinned OpenCode Bun
+        uses: ./.github/actions/setup-opencode-bun
         with:
-          node-version-file: .node-version
+          cache: "false"
 
       - name: Setup Rust 1.99.1
         uses: dtolnay/rust-toolchain@master
@@ -1770,10 +1765,10 @@ jobs:
             fi
           done
 
-      - name: Setup Node
-        uses: actions/setup-node@v7.1.0
+      - name: Setup pinned OpenCode Bun
+        uses: ./.github/actions/setup-opencode-bun
         with:
-          node-version-file: .node-version
+          cache: "false"
 
       - name: Setup Rust 1.99.1
         uses: dtolnay/rust-toolchain@master
@@ -2224,10 +2219,10 @@ jobs:
           ref: ${{ needs.gate.outputs.sha }}
           persist-credentials: false
 
-      - name: Setup Node
-        uses: actions/setup-node@v7.1.0
+      - name: Setup pinned OpenCode Bun
+        uses: ./.github/actions/setup-opencode-bun
         with:
-          node-version-file: .node-version
+          cache: "false"
 
       - name: Setup Rust 1.99.1
         uses: dtolnay/rust-toolchain@master
@@ -2405,7 +2400,7 @@ jobs:
         run: |
           set -Eeuo pipefail
           OUT="target/rune-release/CodeNomad-Server-linux-x64-${VERSION}.tar.gz"
-          node scripts/rune/package-server.mjs \
+          bun scripts/rune/package-server.mjs \
             --server-exe packages/server-rs/target/dist/codenomad-rs \
             --public-dir target/rune-web \
             --plugins-dir packages/opencode-plugins/dist/plugins \
@@ -2507,10 +2502,10 @@ jobs:
           ref: ${{ needs.gate.outputs.sha }}
           persist-credentials: false
 
-      - name: Setup Node
-        uses: actions/setup-node@v7.1.0
+      - name: Setup pinned OpenCode Bun
+        uses: ./.github/actions/setup-opencode-bun
         with:
-          node-version-file: .node-version
+          cache: "false"
 
       - name: Setup Rust 1.99.1
         uses: dtolnay/rust-toolchain@master
@@ -2688,7 +2683,7 @@ jobs:
         run: |
           set -Eeuo pipefail
           OUT="target/rune-release/CodeNomad-Server-linux-arm64-${VERSION}.tar.gz"
-          node scripts/rune/package-server.mjs \
+          bun scripts/rune/package-server.mjs \
             --server-exe packages/server-rs/target/dist/codenomad-rs \
             --public-dir target/rune-web \
             --plugins-dir packages/opencode-plugins/dist/plugins \
@@ -2905,10 +2900,10 @@ jobs:
           ref: ${{ needs.gate.outputs.sha }}
           persist-credentials: false
 
-      - name: Setup Node
-        uses: actions/setup-node@v7.1.0
+      - name: Setup pinned OpenCode Bun
+        uses: ./.github/actions/setup-opencode-bun
         with:
-          node-version-file: .node-version
+          cache: "false"
 
       - name: Setup Java 21
         uses: actions/setup-java@v4
@@ -2982,10 +2977,10 @@ jobs:
           LIB="${CARGO_TARGET_DIR}/aarch64-linux-android/dist/examples/libandroid.so"
           args=(--abi arm64-v8a --lib "$LIB" --out target/rune-android)
           if [[ "$ANDROID_RELEASE" == true ]]; then
-            node scripts/rune/bundle-android.mjs "${args[@]}" --release --version "$VERSION" --version-code "$ANDROID_VERSION_CODE"
+            bun scripts/rune/bundle-android.mjs "${args[@]}" --release --version "$VERSION" --version-code "$ANDROID_VERSION_CODE"
             APK="target/rune-android/build/outputs/apk/release/codenomad-rune-android-release-unsigned.apk"
           elif grep -Fq -- '--version-code' scripts/rune/bundle-android.mjs; then
-            node scripts/rune/bundle-android.mjs "${args[@]}" --version "$VERSION" --version-code "$ANDROID_VERSION_CODE"
+            bun scripts/rune/bundle-android.mjs "${args[@]}" --version "$VERSION" --version-code "$ANDROID_VERSION_CODE"
             APK="target/rune-android/build/outputs/apk/debug/codenomad-rune-android-debug.apk"
           else
             # A selected source ref can have a bundler that predates the version flags.
@@ -3005,7 +3000,7 @@ jobs:
           SH
             chmod +x "$RUNNER_TEMP/rune-android-gradle"
             RUNE_GRADLE="$RUNNER_TEMP/rune-android-gradle" \
-              node scripts/rune/bundle-android.mjs "${args[@]}"
+              bun scripts/rune/bundle-android.mjs "${args[@]}"
             APK="target/rune-android/build/outputs/apk/debug/codenomad-rune-android-debug.apk"
           fi
           mkdir -p target/rune-release
@@ -3820,20 +3815,23 @@ jobs:
           echo "Release ${RELEASE_ID} (${TAG}) was already promoted by run ${GITHUB_RUN_ID} with verified assets; skipping mutations."
           echo "already_published=true" >> "$GITHUB_OUTPUT"
 
-      - name: Checkout the Node runtime pin
+      - name: Checkout the pinned OpenCode Bun setup
         if: ${{ steps.release-state.outputs.already_published != 'true' && env.HAS_UPDATER_KEYS == 'true' }}
         uses: actions/checkout@v7.0.1
         with:
           ref: ${{ github.sha }}
-          sparse-checkout: .node-version
+          sparse-checkout: |
+            .opencode-bun
+            .github/actions/setup-opencode-bun
+            scripts/setup-opencode-bun.sh
           sparse-checkout-cone-mode: false
           persist-credentials: false
 
-      - name: Setup Node
+      - name: Setup pinned OpenCode Bun
         if: ${{ steps.release-state.outputs.already_published != 'true' && env.HAS_UPDATER_KEYS == 'true' }}
-        uses: actions/setup-node@v7.1.0
+        uses: ./.github/actions/setup-opencode-bun
         with:
-          node-version-file: .node-version
+          cache: "false"
 
       - name: Download and verify immutable release artifacts
         if: ${{ steps.release-state.outputs.already_published != 'true' }}
@@ -4264,10 +4262,10 @@ jobs:
             local target="$1" asset_name="$2"
             local artifact="${PAYLOADS_DIR}/${asset_name}"
             local sig="${SIGS_DIR}/${target}.sig"
-            node "$UPDATER_SCRIPT" sign "$artifact" --version "$VERSION" --out "$sig"
-            node "$UPDATER_SCRIPT" stage "$target" \
+            bun "$UPDATER_SCRIPT" sign "$artifact" --version "$VERSION" --out "$sig"
+            bun "$UPDATER_SCRIPT" stage "$target" \
               --artifact "$artifact" --signature "$sig" --version "$VERSION" --output "$FRAGMENTS_DIR"
-            node "$UPDATER_SCRIPT" sign "${FRAGMENTS_DIR}/${target}.json" --version "$VERSION"
+            bun "$UPDATER_SCRIPT" sign "${FRAGMENTS_DIR}/${target}.json" --version "$VERSION"
           }
 
           sign_and_stage "windows-x86_64-rune" "CodeNomad-Rune-windows-x64-${VERSION}-setup.exe"
@@ -4284,7 +4282,7 @@ jobs:
             sign_and_stage "android-arm64" "CodeNomad-Rune-android-arm64-${VERSION}.apk"
           fi
 
-          node "$UPDATER_SCRIPT" merge-signed \
+          bun "$UPDATER_SCRIPT" merge-signed \
             --fragments-dir "$FRAGMENTS_DIR" \
             --payloads-dir "$PAYLOADS_DIR" \
             --assets-json "$RELEASE_JSON" \
@@ -4298,8 +4296,8 @@ jobs:
             fi
           fi
 
-          node "$UPDATER_SCRIPT" sign "$MANIFEST_PATH" --version "$VERSION"
-          node "$UPDATER_SCRIPT" verify "$MANIFEST_PATH" --version "$VERSION"
+          bun "$UPDATER_SCRIPT" sign "$MANIFEST_PATH" --version "$VERSION"
+          bun "$UPDATER_SCRIPT" verify "$MANIFEST_PATH" --version "$VERSION"
 
       - name: Verify and upload the signed manifest
         id: verified-manifest
@@ -4360,7 +4358,7 @@ jobs:
           fi
           MANIFEST_PATH="${RUNNER_TEMP}/latest-rune.json"
           PAYLOADS_DIR="${RUNNER_TEMP}/rune-updater-payloads"
-          node "$UPDATER_SCRIPT" verify "$MANIFEST_PATH" --version "$VERSION"
+          bun "$UPDATER_SCRIPT" verify "$MANIFEST_PATH" --version "$VERSION"
           PLAN_MARKER="<!-- rune-release-plan: run_id=${GITHUB_RUN_ID} plan_artifact_id=${PLAN_ARTIFACT_ID} plan_sha256=${PLAN_SHA256} sha=${SHA} tag=${TAG} channel=${CHANNEL} -->"
           for file in "$MANIFEST_PATH" "${MANIFEST_PATH}.sig"; do
             name="${file##*/}"

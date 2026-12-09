@@ -9,9 +9,15 @@ const pidFd = Number.isSafeInteger(rawPidFd) && rawPidFd > 2 ? rawPidFd : null
 delete process.env.CODENOMAD_FIXTURE_PID_FD
 const rawGrace = Number(process.env.CODENOMAD_FIXTURE_GRACE_MS || 0)
 const graceBudgetMs = Number.isFinite(rawGrace) && rawGrace >= 50 && rawGrace <= 2000 ? rawGrace : 400
+const childBun = process.env.CODENOMAD_SUPERVISOR_CHILD_BUN
+delete process.env.CODENOMAD_SUPERVISOR_CHILD_BUN
 const childEnv = {
   ...process.env,
   CODENOMAD_FIXTURE_GRACE_MS: String(Math.max(50, Math.floor(graceBudgetMs / 4))),
+}
+if (childBun !== undefined) {
+  if (childBun) childEnv.BUN_BE_BUN = childBun
+  else delete childEnv.BUN_BE_BUN
 }
 const rawArgs = process.argv.slice(2)
 let sameGroup = false

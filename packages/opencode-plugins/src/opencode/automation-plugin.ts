@@ -1,5 +1,5 @@
 import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto"
-import { execFile, spawn } from "node:child_process"
+import childProcess from "node:child_process"
 import { mkdir, open, opendir, readFile, rename, rm, writeFile } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
@@ -133,7 +133,7 @@ export async function discoverAutomationBridgeDirectories(signal?: AbortSignal, 
 
 function windowsDiscoveryOutput(file: string, args: string[], encoding: "utf8" | "utf16le",
   env: NodeJS.ProcessEnv, signal?: AbortSignal): Promise<string> {
-  return new Promise((resolve, reject) => execFile(file, args, { env, signal, encoding, timeout: 2_000, maxBuffer: MAX_REGISTRATION_BYTES, windowsHide: true },
+  return new Promise((resolve, reject) => childProcess.execFile(file, args, { env, signal, encoding, timeout: 2_000, maxBuffer: MAX_REGISTRATION_BYTES, windowsHide: true },
     (error, stdout) => error ? reject(error) : resolve(stdout)))
 }
 
@@ -472,7 +472,7 @@ function callWindowsBridge(
 ): Promise<{ status: number; body: BridgeResponse }> {
   signal?.throwIfAborted()
   return new Promise((resolve, reject) => {
-    const child = spawn("curl.exe", [
+    const child = childProcess.spawn("curl.exe", [
       // First argument disables curlrc, which can turn on redirect following.
       ...(rejectRedirects ? ["--disable", "--globoff"] : []),
       "--verbose", "--silent", "--show-error", "--max-time", String(timeoutMs / 1_000),

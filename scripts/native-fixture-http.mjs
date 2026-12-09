@@ -210,13 +210,24 @@ export function resolveWorktreePackage(specifier,nodeModulesDir=worktreeNodeModu
   assert(existsSync(path.join(pkgDir,'package.json')),
     `Worktree node_modules is missing ${pkg}; parent checkout dependencies are forbidden`)
   let resolvedPath
+  const resolveLocalEntry=()=>{
+    const subpath=specifier===pkg?'.':`./${specifier.slice(pkg.length+1)}`
+    const scopedRequire=createRequire(path.join(pkgDir,'package.json'))
+    return realpathSync.native(scopedRequire.resolve(subpath))
+  }
   if(nodeModulesDir===worktreeNodeModules){
     const resolvedUrl=import.meta.resolve(specifier)
-    assert(resolvedUrl.startsWith('file://'),`Dependency ${specifier} must resolve to a local file`)
-    resolvedPath=realpathSync.native(fileURLToPath(resolvedUrl))
+    if(resolvedUrl.startsWith('file://')){
+      resolvedPath=realpathSync.native(fileURLToPath(resolvedUrl))
+    }else if(resolvedUrl===specifier){
+      resolvedPath=resolveLocalEntry()
+    }else{
+      assert.fail(`Dependency ${specifier} must resolve to a local file`)
+    }
   }else{
     const scopedRequire=createRequire(path.join(path.dirname(nodeModulesDir),'package.json'))
-    resolvedPath=realpathSync.native(scopedRequire.resolve(specifier))
+    const raw=scopedRequire.resolve(specifier)
+    resolvedPath=raw===specifier?resolveLocalEntry():realpathSync.native(raw)
   }
   assert(isWithin(rootReal,resolvedPath)&&resolvedPath!==rootReal,
     `Dependency ${specifier} resolved outside worktree node_modules: ${resolvedPath}`)

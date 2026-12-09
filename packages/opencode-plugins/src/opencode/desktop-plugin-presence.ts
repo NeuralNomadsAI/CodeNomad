@@ -1,4 +1,4 @@
-import { open, readdir, readFile, stat, writeFile } from "node:fs/promises"
+import fs from "node:fs/promises"
 import { performance } from "node:perf_hooks"
 import path from "node:path"
 import { AGENTS_LEASE_MAX_BYTES, leaseAgentFiles, type AgentFiles } from "./extension-agents"
@@ -65,7 +65,7 @@ function acquireSnapshot(directory: string) {
       for (const lease of entry.leases) {
         if (entry.marked.has(lease) || !followers.length || !followers.every(follower => follower.acknowledged.has(lease))) continue
         entry.marked.add(lease)
-        const writing = writeFile(path.join(directory, `${lease}${PRESENCE_READY_SUFFIX}`), "")
+        const writing = fs.writeFile(path.join(directory, `${lease}${PRESENCE_READY_SUFFIX}`), "")
           .catch(() => { entry.marked.delete(lease) })
           .finally(() => { writes.delete(writing) })
         writes.add(writing)
@@ -79,9 +79,9 @@ function acquireSnapshot(directory: string) {
 }
 
 async function activeLeases(directory: string, now = Date.now()): Promise<string[]> {
-  const names = await readdir(directory).catch(() => [])
+  const names = await fs.readdir(directory).catch(() => [])
   const active = await Promise.all(names.filter(name => LEASE.test(name)).map(async name => {
-    const entry = await stat(path.join(directory, name)).catch(() => undefined)
+    const entry = await fs.stat(path.join(directory, name)).catch(() => undefined)
     return entry?.isFile() && now - entry.mtimeMs < PRESENCE_EXPIRY_MS ? name : undefined
   }))
   return active.filter((name): name is string => name !== undefined)
@@ -128,10 +128,10 @@ function acquireRequestSnapshot(kind: RequestKind, directory: string) {
 }
 
 async function leasesRequest(directory: string, matches: RequestKind["matches"], now = Date.now()): Promise<boolean> {
-  const names = await readdir(directory).catch(() => [])
+  const names = await fs.readdir(directory).catch(() => [])
   const requests = await Promise.all(names.filter(name => LEASE.test(name)).map(async name => {
     const file = path.join(directory, name)
-    const entry = await stat(file).catch(() => undefined)
+    const entry = await fs.stat(file).catch(() => undefined)
     return Boolean(entry?.isFile() && now - entry.mtimeMs < PRESENCE_EXPIRY_MS
       && entry.size > 0 && entry.size <= LEASE_REQUEST_MAX_BYTES && await leaseFileRequests(file, matches))
   }))
@@ -140,7 +140,7 @@ async function leasesRequest(directory: string, matches: RequestKind["matches"],
 
 // Bounded read: an unreadable, oversized or unknown lease requests nothing.
 async function leaseFileRequests(file: string, matches: RequestKind["matches"]): Promise<boolean> {
-  const handle = await open(file, "r").catch(() => undefined)
+  const handle = await fs.open(file, "r").catch(() => undefined)
   if (!handle) return false
   try {
     const buffer = Buffer.alloc(LEASE_REQUEST_MAX_BYTES + 1)
@@ -207,12 +207,12 @@ function acquireAgentsSnapshot(directory: string) {
 // Live leases in name order; the first file of a path wins. An unreadable, oversized or
 // unknown lease carries nothing.
 async function leasesAgentFiles(directory: string, now = Date.now()): Promise<AgentFiles> {
-  const names = (await readdir(directory).catch(() => [])).filter(name => LEASE.test(name)).sort()
+  const names = (await fs.readdir(directory).catch(() => [])).filter(name => LEASE.test(name)).sort()
   const leases = await Promise.all(names.map(async name => {
     const file = path.join(directory, name)
-    const entry = await stat(file).catch(() => undefined)
+    const entry = await fs.stat(file).catch(() => undefined)
     if (!entry?.isFile() || now - entry.mtimeMs >= PRESENCE_EXPIRY_MS || !entry.size || entry.size > AGENTS_LEASE_MAX_BYTES) return {}
-    const content = await readFile(file, "utf8").catch(() => "")
+    const content = await fs.readFile(file, "utf8").catch(() => "")
     return Buffer.byteLength(content) <= AGENTS_LEASE_MAX_BYTES ? leaseAgentFiles(content) : {}
   }))
   const files: Record<string, string> = {}

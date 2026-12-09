@@ -103,6 +103,7 @@ for (const [label, sql] of [
     CREATE TABLE session_search_docsize(id INTEGER PRIMARY KEY, sz BLOB UNIQUE)`],
 ] as const) test(`refuses ${label}`, t => {
   const f = fixture(t, "text")
+  if (sql.includes("DROP TABLE session_search_docsize")) (f.db as { enableDefensive?: (enabled: boolean) => void }).enableDefensive?.(false)
   f.db.exec(sql)
   assert.equal(hasUnknownTrigger(f.db), true)
 })

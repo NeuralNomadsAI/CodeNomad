@@ -55,20 +55,24 @@ test('an active environment proxy cannot see fixture authentication or redirects
     import assert from 'node:assert/strict'
     import {request} from 'node:http'
     import {fixtureFetch,fixtureHttpAgent} from ${JSON.stringify(source)}
-    const [target,proxy]=process.argv.slice(1)
+    const [target]=process.argv.slice(1)
     const hit=(url,options)=>new Promise((resolve,reject)=>{
       const req=request(url,options,res=>{
         let text='';res.setEncoding('utf8');res.on('data',chunk=>text+=chunk);res.on('end',()=>resolve(text))
       });req.on('error',reject);req.end()
     })
-    assert.equal(await hit(target,{}),'proxy','Control: the global agent honours the environment')
+    const control=typeof globalThis.Bun!=='undefined'
+      ?await(await fetch(target)).text()
+      :await hit(target,{})
+    assert.equal(control,'proxy','Control: the global client honours the environment proxy')
     const headers={authorization:'fixture-only'}
     assert.equal(await hit(target,{headers,agent:fixtureHttpAgent}),'fixture-only')
     assert.equal(await (await fixtureFetch(new Request(target,{headers}))).text(),'fixture-only')
     await assert.rejects(fixtureFetch(target+'/redirect',{headers}))
   `
-  await promisify(execFile)(process.execPath,['--use-env-proxy','--input-type=module','-e',code,target.origin,proxy.origin],{
-    env:{...withoutFixtureProxy(process.env),HTTP_PROXY:proxy.origin,HTTPS_PROXY:proxy.origin,NO_PROXY:''},
+  const evalFlags=typeof globalThis.Bun!=='undefined'?['-e',code,'--']:['--use-env-proxy','--input-type=module','-e',code]
+  await promisify(execFile)(process.execPath,[...evalFlags,target.origin,proxy.origin],{
+    env:{...withoutFixtureProxy(process.env),...(typeof globalThis.Bun!=='undefined'?{BUN_BE_BUN:'1'}:{}),HTTP_PROXY:proxy.origin,HTTPS_PROXY:proxy.origin,NO_PROXY:''},
     windowsHide:true,timeout:15000,
   })
   assert.equal(proxyHits,1)

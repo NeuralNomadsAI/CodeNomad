@@ -44,7 +44,7 @@ For Linux graphics driver or FUSE launch issues, see [Linux graphics and FUSE](t
 | OpenCode CLI | Selected execution host, including the selected WSL distribution where applicable | Minimum **2.4.2**; **2.4.6** is the recommended/qualified target. Newer or custom versions undergo contract validation rather than an untested-version ban. |
 | Git | CodeNomad backend account's `PATH` | Required for repository identity, Git operations and worktrees. Not bundled with CodeNomad. |
 | Workspace folder | Backend-accessible disk | An explicitly opened physical folder, not a device-local folder inferred by a remote browser or phone. |
-| Build toolchain *(source builds only)* | Build host | Rust `1.99.1`, Git, and Node.js pinned in `.node-version` for bundling and help scripts; see [Build from source](support.md#build-from-source). Desktop releases and standalone `codenomad-rs` binaries do not require Node.js or npm. |
+| Build toolchain *(source builds only)* | Build host | Rust `1.99.1`, Git, and OpenCode's embedded Bun pinned in `.opencode-bun` for bundling and help scripts; see [Build from source](support.md#build-from-source). Desktop releases, standalone `codenomad-rs` binaries and source builds do not require Node.js or npm. |
 
 On Windows, install [Git for Windows](https://gitforwindows.org/) with command-line/third-party access enabled. A user-writable, per-user installation is sufficient. On macOS/Linux, use [Git's platform instructions](https://git-scm.com/downloads).
 

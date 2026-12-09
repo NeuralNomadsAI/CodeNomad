@@ -44,10 +44,6 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: actions/setup-node@v7.1.0
-        with:
-          node-version-file: .node-version
-
       - id: bun
         uses: ./.github/actions/setup-opencode-bun
         with:
