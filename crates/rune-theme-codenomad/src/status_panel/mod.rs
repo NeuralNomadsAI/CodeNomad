@@ -50,7 +50,6 @@ pub use sections::{
     status_section_item, status_section_item_dragging, token_metric_chip, token_metrics_row,
 };
 
-const COMPACT_ICON_BTN: f32 = 24.0;
 const SCOPE_COL_WIDTH: f32 = 48.0;
 
 pub static SETTINGS_2: Icon = Icon {

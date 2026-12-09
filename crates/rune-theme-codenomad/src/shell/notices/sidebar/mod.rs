@@ -7,16 +7,16 @@ mod row;
 #[cfg(test)]
 mod tests;
 
-pub(crate) const DESKTOP_ROW_MIN_HEIGHT: f32 = 36.0;
-const INLINE_ACTION_TARGET: f32 = 20.0;
+pub(crate) use crate::list_row::{
+    DESKTOP_ROW_MIN_HEIGHT, ROW_INLINE_ACTION_TARGET as INLINE_ACTION_TARGET,
+};
 const MENU_ITEM_GLYPH: f32 = 14.0;
 
+pub use crate::list_row::RowActionTone;
 pub use crate::shell::dialogs::{
     DELETE_CANCEL, DELETE_CONFIRM, DELETE_DIALOG, RENAME_CANCEL, RENAME_CONFIRM, RENAME_DIALOG,
 };
-pub use badges::{
-    ClearAction, RowActionTone, SessionBadgeKind, session_archived_pill, session_status_pill,
-};
+pub use badges::{ClearAction, SessionBadgeKind, session_archived_pill, session_status_pill};
 pub use dialogs::{delete_dialog, rename_dialog};
 pub use filters::{
     SelectAllState, archive_filter_select, bulk_selection_bar, filter_favorites_toggle,

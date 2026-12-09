@@ -1,9 +1,8 @@
 use super::*;
 pub use crate::icons::PAPERCLIP;
 use crate::{
-    icon_button::IconButton,
+    icon_button::{IconButton, IconButtonProfile},
     icons::{CHECK, CHEVRON_DOWN, CHEVRON_UP, COPY},
-    primitives::{BorderedIconButtonSpec, bordered_icon_button},
     search_field::{FieldSize, SearchField},
 };
 use rune::{TextEdit, Tx};
@@ -28,20 +27,14 @@ fn header_icon_button<S: 'static>(
     disabled: bool,
     press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
-    let t = tokens(dark);
-    bordered_icon_button(
-        button,
-        BorderedIconButtonSpec {
-            dark,
-            side: t.length(Length::IconButton).px(),
-            glyph_size: t.length(Length::Icon).px(),
-            border_width: t.metric("windowIconFocus", "outlineWidth").px(),
-            idle_fill_role: "surface-canvas",
-            ink_role,
-            disabled,
-        },
-        press,
-    )
+    let mut btn = button
+        .profile(IconButtonProfile::CanvasToolbar)
+        .disabled(disabled)
+        .on_press_tx(press);
+    if let Some(ink_role) = ink_role {
+        btn = btn.rest_ink(tokens(dark).color(ink_role));
+    }
+    btn.build_for(dark)
 }
 
 pub fn copy_button<S: 'static>(

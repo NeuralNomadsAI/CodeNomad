@@ -9,12 +9,6 @@ use rune::{Color, El, TextStyle, Tx};
 use std::rc::Rc;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum RowActionTone {
-    Default,
-    Danger,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SessionBadgeKind {
     Working,
     Compacting,

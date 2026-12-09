@@ -147,32 +147,31 @@ pub fn row(dark: bool, rtl: bool, row: Row<'_>) -> El {
         "text-secondary"
     });
     let muted = t.color("text-muted");
-    let mut e = rune::row()
-        .dir(if rtl {
-            rune::Direction::Rtl
-        } else {
-            rune::Direction::Ltr
-        })
-        .role("treeitem")
-        .label(row.label)
-        .level(row.depth)
-        .focus_selected(row.selected)
-        .busy(row.busy)
-        .w_full()
-        .min_h(m("minHeight"))
-        .pt(m("paddingTop"))
-        .pb(m("paddingBottom"))
-        .pl(start)
-        .pr(end)
-        .gap(m("columnGap"))
-        .center_y()
-        .focusable(true)
-        .hover_group()
-        .focus_ring(
-            m("outlineWidth"),
-            m("outlineOffset"),
-            t.color("accent-primary"),
-        );
+    let mut e = crate::list_row::apply_focus_ring(
+        rune::row()
+            .dir(if rtl {
+                rune::Direction::Rtl
+            } else {
+                rune::Direction::Ltr
+            })
+            .role("treeitem")
+            .label(row.label)
+            .level(row.depth)
+            .focus_selected(row.selected)
+            .busy(row.busy)
+            .w_full()
+            .min_h(m("minHeight"))
+            .pt(m("paddingTop"))
+            .pb(m("paddingBottom"))
+            .pl(start)
+            .pr(end)
+            .gap(m("columnGap"))
+            .center_y()
+            .focusable(true)
+            .hover_group(),
+        dark,
+        crate::list_row::RowFocusRing::Accent,
+    );
     if row.selected {
         e = e.fill(t.color("selection-neutral-strong-bg"));
     }
@@ -200,14 +199,8 @@ pub fn row(dark: bool, rtl: bool, row: Row<'_>) -> El {
                 .a11y_hidden(),
         )
         .child(
-            rune::text(row.label)
+            crate::list_row::row_title(row.label, row_label_style(t), ink)
                 .key("label")
-                .grow(1.0)
-                .shrink()
-                .min_w(0.0)
-                .truncate()
-                .font(row_label_style(t))
-                .color(ink)
                 .a11y_hidden(),
         );
     if row.busy {

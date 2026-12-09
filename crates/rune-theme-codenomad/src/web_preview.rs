@@ -1,9 +1,8 @@
 //! Semantic theme primitives for Web Preview and SideCar surfaces.
 use crate::{
     Space, TextRole,
-    icon_button::IconButton,
+    icon_button::{IconButton, IconButtonProfile},
     layout::{self, Layout},
-    primitives::{BorderedIconButtonSpec, bordered_icon_button},
     search_field::SearchField,
     shell::icons::{BACK, FORWARD, GLOBE, PENCIL, PICTURE_IN_PICTURE, ROTATE_CW},
     tokens,
@@ -44,18 +43,14 @@ fn toolbar_button<S: 'static>(
     press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
     let dark = layout::dark();
-    let t = tokens(dark);
-    let glyph_size = t.space(Space::Lg).px();
-    let spec = BorderedIconButtonSpec {
-        dark,
-        side: glyph_size * 2.0,
-        glyph_size,
-        border_width: t.metric("windowIconFocus", "outlineWidth").px(),
-        idle_fill_role: "surface-control",
-        ink_role: None,
-        disabled,
-    };
-    bordered_icon_button(button, spec, press).key(key)
+    let glyph_size = tokens(dark).space(Space::Lg).px();
+    button
+        .profile(IconButtonProfile::ControlToolbar)
+        .size(glyph_size * 2.0)
+        .disabled(disabled)
+        .on_press_tx(press)
+        .build_for(dark)
+        .key(key)
 }
 
 /// Session header globe button toggling Web Preview <-> Chat.
@@ -68,11 +63,7 @@ pub fn header_toggle<S: 'static>(
     press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
     IconButton::disclosure(&GLOBE, label, active)
-        .control_size(if touch {
-            rune_kit::ControlSize::Large
-        } else {
-            rune_kit::ControlSize::Regular
-        })
+        .profile(IconButtonProfile::Header { touch })
         .disabled(disabled)
         .activate_on_space(false)
         .key("session-preview-toggle")

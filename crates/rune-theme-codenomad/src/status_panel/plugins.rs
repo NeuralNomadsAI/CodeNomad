@@ -1,22 +1,12 @@
-use super::{COMPACT_ICON_BTN, MORE_HORIZONTAL, PLUS, SCOPE_COL_WIDTH, overlays};
+use super::{MORE_HORIZONTAL, PLUS, SCOPE_COL_WIDTH, overlays};
 use crate::{
     Space, TextRole, action_menu,
-    icon_button::{IconButton, IconButtonSurface},
+    icon_button::{IconButton, IconButtonProfile},
     layout::{self, Layout},
     tokens,
 };
 use rune::{El, Icon, TextStyle, Tx, col, el, icon, row, text};
 use std::rc::Rc;
-
-fn compact_button_side() -> f32 {
-    if layout::touch_controls() {
-        tokens(layout::dark())
-            .length(crate::Length::TouchTarget)
-            .px()
-    } else {
-        COMPACT_ICON_BTN
-    }
-}
 
 /// Bordered action in the compact Plugins toolbar.
 pub fn compact_icon_action<S: 'static>(
@@ -25,20 +15,11 @@ pub fn compact_icon_action<S: 'static>(
     disabled: bool,
     press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
-    compact_bordered(IconButton::action(glyph, label), disabled)
+    IconButton::action(glyph, label)
+        .profile(IconButtonProfile::CompactBordered)
+        .disabled(disabled)
         .on_press_tx(press)
         .build()
-}
-
-fn compact_bordered<S: 'static>(button: IconButton<S>, disabled: bool) -> IconButton<S> {
-    button
-        .surface(IconButtonSurface::Bordered {
-            fill_role: "surface-control",
-            border_width: 1.0,
-        })
-        .size(compact_button_side())
-        .icon_size(14.0)
-        .disabled(disabled)
 }
 
 pub(super) fn compact_ghost_button<S: 'static>(
@@ -48,8 +29,7 @@ pub(super) fn compact_ghost_button<S: 'static>(
     press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
     IconButton::action(glyph, label)
-        .size(compact_button_side())
-        .icon_size(14.0)
+        .profile(IconButtonProfile::Compact)
         .disabled(disabled)
         .on_press_tx(press)
         .build()
@@ -62,8 +42,7 @@ pub(super) fn compact_ghost_danger_button<S: 'static>(
     press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
     IconButton::danger(glyph, label)
-        .size(compact_button_side())
-        .icon_size(14.0)
+        .profile(IconButtonProfile::Compact)
         .disabled(disabled)
         .on_press_tx(press)
         .build()
@@ -312,12 +291,13 @@ pub fn plugin_actions<S: 'static>(
     if items.is_empty() && connection.is_none() {
         return el();
     }
+    let (side, _, glyph_size, _) = IconButtonProfile::CompactBordered.metrics(layout::dark());
     let trigger = action_menu::trigger_view(
         action_menu::MenuTrigger::compact(label)
             .glyph(glyph)
             .bordered()
-            .size(compact_button_side())
-            .icon_size(14.0)
+            .size(side)
+            .icon_size(glyph_size)
             .disabled(disabled),
         open,
         trigger_key,

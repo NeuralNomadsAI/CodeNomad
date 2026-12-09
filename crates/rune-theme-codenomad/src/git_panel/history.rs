@@ -41,42 +41,20 @@ fn history_action<S: 'static>(
 ) -> El {
     let t = tokens(dark());
     let metric = |name| t.metric("gitHistoryRow", name).px();
-    let focus_width = t.metric("windowIconFocus", "outlineWidth").px();
     let mut glyph_el = icon(glyph, t.length(crate::Length::Icon).px()).color(t.color("text-muted"));
     if mirror_in_rtl {
         glyph_el = glyph_el.mirror_in_rtl();
     }
-    let body = row()
-        .full_width()
-        .px(metric("paddingLeft"))
-        .py(metric("paddingTop"))
+    crate::list_row::ListRow::button(name)
+        .padding(metric("paddingLeft"), metric("paddingTop"))
         .gap(metric("columnGap"))
-        .border_sides(
-            [0.0, 0.0, metric("borderBottomWidth"), 0.0],
-            t.color("border-base"),
-        )
-        .border_layout()
-        .hover(t.color("surface-hover"))
-        .focus_ring(focus_width, -focus_width, t.color("focus-ring-color"))
-        .role("button")
-        .label(name)
-        .focusable(!disabled)
+        .center_y(false)
+        .divider(crate::list_row::RowDivider::Base)
         .disabled(disabled)
         .child(col().pt(icon_top).child(glyph_el).a11y_hidden())
-        .child(content.remaining().shrink().min_w(0.0).a11y_hidden());
-    if disabled {
-        body
-    } else {
-        let enter = press.clone();
-        body.on_press_tx(press)
-            .on_key(move |state: &mut S, key, tx| {
-                if key.key != rune::Key::Enter {
-                    return false;
-                }
-                enter(state, tx);
-                true
-            })
-    }
+        .child(content.remaining().shrink().min_w(0.0).a11y_hidden())
+        .on_press_tx(press)
+        .build()
 }
 
 pub fn history_subject(subject: String) -> El {

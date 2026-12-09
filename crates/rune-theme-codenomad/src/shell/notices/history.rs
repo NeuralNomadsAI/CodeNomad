@@ -291,6 +291,7 @@ pub fn actions_toolbar<S: 'static>(
             .build();
 
         let clear_btn = crate::icon_button::IconButton::danger(&TRASH_2, clear_all_label)
+            .profile(crate::icon_button::IconButtonProfile::Compact)
             .key("notification-clear-all")
             .size(btn_h)
             .icon_size(ACTION_ICON_SIZE)
@@ -303,6 +304,7 @@ pub fn actions_toolbar<S: 'static>(
 
     let settings_btn =
         crate::icon_button::IconButton::action(&super::super::icons::SETTINGS, settings_label)
+            .profile(crate::icon_button::IconButtonProfile::Compact)
             .key("notification-open-settings")
             .size(btn_h)
             .icon_size(ACTION_ICON_SIZE)
@@ -544,26 +546,31 @@ pub fn history_item<S: 'static>(
         on_delete,
     )
     .key(format!("notification-dismiss-{}", item.id));
-    let delete_wrap = row()
-        .key(format!("notification-dismiss-wrap-{}", item.id))
-        .group_opacity(if item.reveal_delete { 1.0 } else { 0.0 }, 1.0)
-        .child(delete_btn);
+    let delete_wrap = crate::list_row::RowActions::new(
+        crate::list_row::RowActionReveal::from_always(item.reveal_delete),
+    )
+    .key(format!("notification-dismiss-wrap-{}", item.id))
+    .child(delete_btn)
+    .build();
 
-    row()
-        .key(format!("notification-{}", item.id))
-        .role("listitem")
-        .full_width()
-        .items_start()
-        .gap(sm)
-        .px(xs)
-        .py(sm)
-        .hover_group()
-        .fill(Color::TRANSPARENT)
-        .hover(hover_bg)
-        .border_sides([0.0, 0.0, 1.0, 0.0], t.color("border-base"))
-        .child(indicator)
-        .child(copy_col)
-        .child(delete_wrap)
+    crate::list_row::apply_divider(
+        row()
+            .key(format!("notification-{}", item.id))
+            .role("listitem")
+            .full_width()
+            .items_start()
+            .gap(sm)
+            .px(xs)
+            .py(sm)
+            .hover_group()
+            .fill(Color::TRANSPARENT)
+            .hover(hover_bg)
+            .child(indicator)
+            .child(copy_col)
+            .child(delete_wrap),
+        layout::dark(),
+        crate::list_row::RowDivider::Base,
+    )
 }
 
 fn linear_to_srgb(channel: f32) -> f32 {

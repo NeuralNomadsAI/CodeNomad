@@ -8,27 +8,20 @@ use rune::{El, Tx, col, row, text};
 use std::rc::Rc;
 
 pub fn file_row(selected: bool) -> El {
-    let t = tokens(dark());
-    let body = row()
-        .full_width()
-        .items_center()
-        .hover_group()
-        .hover_motion(rune::Anim::INSTANT, rune::Anim::INSTANT);
-    if selected {
-        body.fill(t.color("selection-neutral-bg"))
-    } else {
-        body.hover(t.color("surface-hover-overlay"))
-    }
+    crate::list_row::selectable_row_shell(
+        dark(),
+        selected,
+        crate::list_row::RowSelection::Neutral,
+        crate::list_row::RowDivider::None,
+        true,
+    )
 }
 
 pub fn file_row_actions(reveal: bool) -> El {
     let t = tokens(dark());
-    row()
-        .items_center()
+    crate::list_row::RowActions::new(crate::list_row::RowActionReveal::from_always(reveal))
         .pr(t.space(Space::Xs).px())
-        .gap(t.metric("fileRowActions", "gap").px())
-        .motion(rune::Spring::NONE)
-        .group_opacity(if reveal { 1.0 } else { 0.0 }, 1.0)
+        .build()
 }
 
 pub fn change_section_button<S: 'static>(
@@ -238,7 +231,6 @@ pub fn file_item<S: 'static>(
 ) -> El {
     let t = tokens(dark());
     let small = t.text(TextRole::Small);
-    let focus_width = t.metric("windowIconFocus", "outlineWidth").px();
     let label = counts.map_or_else(
         || format!("{kind} {path}"),
         |(a, d)| format!("{kind} {path} +{a} −{d}"),
@@ -252,45 +244,38 @@ pub fn file_item<S: 'static>(
     } else {
         t.color("text-muted")
     };
-    let mut item = row()
-        .remaining()
-        .shrink()
-        .min_w(0.0)
-        .min_h(t.length(crate::Length::TouchCompact).px())
-        .items_center()
-        .px(t.space(Space::Md).px())
-        .py(t.space(Space::Sm).px())
-        .gap(t.space(Space::Sm).px())
-        .role("option")
-        .label(label)
-        .help(help)
-        .focusable(!disabled)
-        .disabled(disabled)
-        .checked(selected)
-        .focus_ring(focus_width, -focus_width, t.color("focus-ring-color"))
-        .child(
-            text(kind)
-                .w(t.length(crate::Length::Icon).px())
-                .font(small.mono())
-                .color(status_ink)
-                .a11y_hidden(),
-        )
-        .child(
-            text(path)
-                .font(small)
-                .color(t.color("text-primary"))
-                .truncate()
-                .remaining()
-                .shrink()
-                .min_w(0.0)
-                .literal_direction()
-                .a11y_hidden(),
-        )
-        .child(counts.map_or_else(rune::el, |(plus, minus)| {
-            changes(plus, minus)
-                .opacity(t.metric("gitCount", "opacity").px())
-                .a11y_hidden()
-        }));
+    let mut item = crate::list_row::apply_focus_ring(
+        row()
+            .remaining()
+            .shrink()
+            .min_w(0.0)
+            .min_h(t.length(crate::Length::TouchCompact).px())
+            .items_center()
+            .px(t.space(Space::Md).px())
+            .py(t.space(Space::Sm).px())
+            .gap(t.space(Space::Sm).px())
+            .role("option")
+            .label(label)
+            .help(help)
+            .focusable(!disabled)
+            .disabled(disabled)
+            .checked(selected),
+        dark(),
+        crate::list_row::RowFocusRing::Default,
+    )
+    .child(
+        text(kind)
+            .w(t.length(crate::Length::Icon).px())
+            .font(small.mono())
+            .color(status_ink)
+            .a11y_hidden(),
+    )
+    .child(crate::list_row::row_literal(&path, small, t.color("text-primary")).a11y_hidden())
+    .child(counts.map_or_else(rune::el, |(plus, minus)| {
+        changes(plus, minus)
+            .opacity(t.metric("gitCount", "opacity").px())
+            .a11y_hidden()
+    }));
     if disabled {
         item.opacity(0.5)
     } else {

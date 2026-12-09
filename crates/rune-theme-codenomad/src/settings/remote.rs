@@ -121,30 +121,16 @@ pub fn server_action_icon_button<S: 'static>(
         "refresh-cw" => &crate::git_panel::REFRESH_CW,
         _ => &icons::SERVER,
     };
-    let control_h = tokens(layout::dark()).number("control-height").px();
-    if icon_key == "trash-2" {
-        return crate::icon_button::IconButton::danger(glyph, label)
-            .size(control_h)
-            .icon_size(16.0)
-            .surface(crate::icon_button::IconButtonSurface::Bordered {
-                fill_role: "surface-control",
-                border_width: 1.0,
-            })
-            .disabled(disabled)
-            .disabled_opacity(0.55)
-            .activate_on_space(false)
-            .on_press_tx(move |s, _| press(s))
-            .build();
-    }
-    crate::primitives::control_icon_button(
-        glyph,
-        label,
-        control_h,
-        disabled,
-        0.55,
-        false,
-        move |s, _| press(s),
-    )
+    let button = if icon_key == "trash-2" {
+        crate::icon_button::IconButton::danger(glyph, label)
+    } else {
+        crate::icon_button::IconButton::action(glyph, label)
+    };
+    button
+        .profile(crate::icon_button::IconButtonProfile::ControlToolbar)
+        .disabled(disabled)
+        .on_press_tx(move |s, _| press(s))
+        .build()
 }
 
 /// Saved remote server row matching Solid `ServersSettingsSection`.
@@ -181,15 +167,15 @@ pub fn server_row(row_key: String, name: &str, base_url: &str, actions: Vec<El>)
                             text(name)
                                 .font(setting_label_style())
                                 .color(t.color("text-primary"))
-                                .content_direction()
-                                .truncate(),
+                                .truncate()
+                                .content_direction(),
                         )
                         .child(
                             text(subtitle)
                                 .text_role(TextRole::Mono)
                                 .color(t.color("text-muted"))
-                                .literal_direction()
-                                .truncate(),
+                                .truncate()
+                                .literal_direction(),
                         ),
                 ),
         )

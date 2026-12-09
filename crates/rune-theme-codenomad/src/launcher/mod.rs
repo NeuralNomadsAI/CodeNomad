@@ -509,55 +509,40 @@ pub fn browse_row<S: 'static>(
     disabled: bool,
     press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
-    let t = tokens(dark());
+    let dark = dark();
+    let t = tokens(dark);
     let icon_size = t.length(Length::Icon).px();
     let pad_x = t.space(Space::Md).px();
     let pad_y = t.space(Space::Sm).px();
-    let mut content = row()
-        .full_width()
-        .center_y()
-        .separate(Space::Sm)
-        .min_w(0.0)
+    let mut item = crate::list_row::ListRow::button(label)
+        .key(key)
+        .selection(crate::list_row::RowSelection::Menu)
+        .padding(pad_x, pad_y)
+        .gap(t.space(Space::Sm).px())
+        .disabled(disabled)
         .child(icon(glyph, icon_size).color(t.color("text-muted")))
-        .child(
-            text(label)
-                .text_role(TextRole::Body)
-                .color(if disabled {
-                    t.color("text-muted")
-                } else {
-                    t.color("text-primary")
-                })
-                .truncate()
-                .grow(1.0)
-                .min_w(0.0),
-        );
+        .child(crate::list_row::row_title(
+            label,
+            t.text(TextRole::Body),
+            if disabled {
+                t.color("text-muted")
+            } else {
+                t.color("text-primary")
+            },
+        ))
+        .on_press_tx(press);
     if let Some(meta) = meta {
-        content = content.child(
+        item = item.child(
             text(meta)
                 .text_role(TextRole::Small)
                 .color(t.color("text-muted"))
                 .truncate(),
         );
     }
-    let mut item = content
-        .px(pad_x)
-        .py(pad_y)
-        .role("button")
-        .label(label)
-        .disabled(disabled)
-        .key(key.to_owned());
     if let Some(help) = help {
         item = item.help(help);
     }
-    if !disabled {
-        let action = Rc::new(press);
-        let on_press = action.clone();
-        item = item
-            .hover(t.color("menu-item-hover-bg"))
-            .on_press_tx(move |s, tx| on_press(s, tx))
-            .on_key(layout::enter_action(action));
-    }
-    item
+    item.build_for(dark)
 }
 
 pub fn inline_row(field: El, action: El) -> El {
@@ -677,15 +662,8 @@ pub fn recent_row<S: 'static>(
         );
     }
     meta_content = meta_content.child(
-        text(display_path)
-            .key(format!("{primary_key}-path"))
-            .font(mono_small)
-            .color(t.color("text-muted"))
-            .literal_direction()
-            .truncate()
-            .grow(1.0)
-            .shrink()
-            .min_w(0.0),
+        crate::list_row::row_literal(display_path, mono_small, t.color("text-muted"))
+            .key(format!("{primary_key}-path")),
     );
     if let Some(rel) = relative_time {
         meta_content = meta_content.child(
@@ -704,19 +682,24 @@ pub fn recent_row<S: 'static>(
         .child(rune::el().w(icon_size).h(1.0).a11y_hidden())
         .child(meta_content);
 
-    let mut primary = col()
-        .grow(1.0)
-        .shrink()
-        .min_w(0.0)
-        .separate(Space::Xs)
-        .py(pad_y)
-        .role("button")
-        .label(a11y_label)
-        .help(open_elsewhere.unwrap_or(a11y_label))
-        .disabled(disabled)
-        .key(primary_key.to_owned())
-        .child(title_line)
-        .child(path_line);
+    let dark = dark();
+    let mut primary = crate::list_row::apply_focus_ring(
+        col()
+            .grow(1.0)
+            .shrink()
+            .min_w(0.0)
+            .separate(Space::Xs)
+            .py(pad_y)
+            .role("button")
+            .label(a11y_label)
+            .help(open_elsewhere.unwrap_or(a11y_label))
+            .disabled(disabled)
+            .key(primary_key.to_owned()),
+        dark,
+        crate::list_row::RowFocusRing::Default,
+    )
+    .child(title_line)
+    .child(path_line);
     if let Some(elsewhere_label) = open_elsewhere {
         primary = primary.description(elsewhere_label);
     }
@@ -728,15 +711,19 @@ pub fn recent_row<S: 'static>(
             .on_key(layout::enter_action(action));
     }
 
-    let mut line = row()
-        .full_width()
-        .center_y()
-        .separate(Space::Sm)
-        .px(pad_x)
-        .min_w(0.0)
-        .border_sides([0.0, 0.0, 1.0, 0.0], t.color("border-base"))
-        .role("listitem")
-        .child(primary);
+    let mut line = crate::list_row::apply_divider(
+        row()
+            .full_width()
+            .center_y()
+            .separate(Space::Sm)
+            .px(pad_x)
+            .min_w(0.0)
+            .hover_group()
+            .role("listitem")
+            .child(primary),
+        dark,
+        crate::list_row::RowDivider::Base,
+    );
     if !disabled {
         line = line.hover(t.color("menu-item-hover-bg"));
     }
@@ -775,17 +762,12 @@ pub fn connect_address_row<S: 'static>(
     let Some(action) = action else {
         return input;
     };
-    let t = tokens(dark());
-    let btn_size = t.length(Length::Control).px();
     let btn = IconButton::action(action.glyph, action.label)
+        .profile(crate::icon_button::IconButtonProfile::ControlToolbar)
         .key(action.key)
-        .surface(IconButtonSurface::Bordered {
-            fill_role: "surface-control",
-            border_width: 1.0,
-        })
-        .size(btn_size)
         .icon_size(LINK_ICON_SIZE)
         .disabled(action.disabled)
+        .activate_on_space(true)
         .on_press_tx(move |s, tx| (action.on_press)(s, tx))
         .build();
     row()

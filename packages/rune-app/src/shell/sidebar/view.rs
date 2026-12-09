@@ -63,8 +63,8 @@ pub fn view(
             if back != rtl { &BACK } else { &FORWARD },
             t(key),
         )
+        .profile(rune_theme_codenomad::icon_button::IconButtonProfile::Header { touch })
         .help(t(help))
-        .touch_size(touch)
         .disabled(!available)
         .key(key)
         .activate_on_space(false)
@@ -89,6 +89,7 @@ pub fn view(
                 &PLUS_SQUARE,
                 t("sessionList.actions.newSession.ariaLabel"),
             )
+            .profile(rune_theme_codenomad::icon_button::IconButtonProfile::Header { touch })
             .help(crate::settings::with_shortcut_label_excluding(
                 s,
                 t("sessionList.actions.newSession.title"),
@@ -99,7 +100,6 @@ pub fn view(
                     &[]
                 },
             ))
-            .touch_size(touch)
             .disabled(disabled || l.creation_uncertain || crate::git::placement_unconfirmed(s))
             .key("session-new")
             .on_press_tx(screen::action_tx(scope, |s, _| {
