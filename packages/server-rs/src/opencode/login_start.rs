@@ -42,10 +42,16 @@ impl From<Failure> for Error {
 }
 
 async fn selection(app: &crate::App) -> String {
+    if app.native.is_pinned()
+        && let Some(pinned) = app.native.binary()
+    {
+        return pinned;
+    }
     if let Some(binary) = super::launch::custom_binary(&app.settings).await {
         return binary;
     }
-    super::launch::resolve(&super::install::plan::resolve_default().await.0).await
+    let resolved = super::launch::resolve(&super::install::plan::resolve_default().await.0).await;
+    super::launch::custom_binary(&app.settings).await.unwrap_or(resolved)
 }
 
 fn executable(selected: &str) -> Result<Launch, Failure> {
@@ -165,4 +171,56 @@ fn install_file(file: &std::path::Path, bytes: &[u8]) -> Result<(), Failure> {
         let _ = std::fs::remove_file(&temporary);
     }
     result.map_err(|_| Failure::Failed)
+}
+
+#[cfg(test)]
+mod selection_tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[tokio::test]
+    async fn selection_honors_pinned_binary_over_settings() {
+        let data = crate::shared::test_dir("login-start-pinned");
+        std::fs::create_dir_all(&data).unwrap();
+        let auth = crate::auth::Auth::new(crate::auth::Settings {
+            username: "fixture".into(),
+            password: None,
+            file: None,
+            cookie: "fixture".into(),
+            token: false,
+            managed_local: false,
+            skip: true,
+            idle: Duration::from_secs(60),
+            absolute: Duration::from_secs(60),
+        })
+        .unwrap();
+        let (tx, _rx) = tokio::sync::mpsc::channel(1);
+        let settings = crate::settings::Settings::new(crate::settings::document::Location::resolve(
+            data.join("config.yaml").to_str().unwrap(),
+        ));
+        let _ = settings.patch(
+            crate::settings::Kind::Config,
+            "server",
+            &json!({"opencodeBinary": "/other/configured-opencode"}),
+        );
+        let native = crate::opencode::Native::connect("/pinned/opencode").unwrap();
+        native.pin_binary();
+        let app = crate::App::new(
+            auth,
+            0,
+            data.clone(),
+            data.clone(),
+            true,
+            settings,
+            json!({}),
+            native,
+            "/pinned/opencode".into(),
+            None,
+            crate::files::watch::Watches::new(tx),
+        );
+
+        assert_eq!(selection(&app).await, "/pinned/opencode");
+
+        let _ = std::fs::remove_dir_all(&data);
+    }
 }
