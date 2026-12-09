@@ -82,7 +82,7 @@ impl Logging {
                 .child(chrome::picker_row(title, None, trigger))
                 .children(prefs.log_level_failed().map(|error| {
                     layout::action_row()
-                        .child(chrome::palette::save_error(t(error)))
+                        .child(rune_theme_codenomad::feedback::inline_error(t(error)))
                         .child(chrome::secondary_action(
                             t("sessionList.loadError.retry"),
                             !prefs.can_retry() || pending,

@@ -177,12 +177,7 @@ pub fn error_dialog<S: 'static>(
                 .role("heading")
                 .wrap(),
         )
-        .child(
-            text(message)
-                .key("message-action-error")
-                .role("alert")
-                .wrap(),
-        )
+        .child(crate::feedback::inline_alert(message).key("message-action-error"))
         .child(row().w_full().justify_end().child(ok))
         .on_key(move |s: &mut S, key, tx| {
             if key.key != rune::Key::Enter || key.mods != rune::Mods::default() {

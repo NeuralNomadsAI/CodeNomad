@@ -39,25 +39,20 @@ pub(in crate::settings::providers) fn view<S: 'static>(
 
     if expanded {
         if !available {
-            body = body
-                .child(chrome::empty_box(t("settings.providers.empty.noInstance")).role("status"));
+            body = body.child(
+                rune_theme_codenomad::feedback::empty_box(t("settings.providers.empty.noInstance"))
+                    .role("status"),
+            );
         } else {
             if state.error {
-                body = body.child(text(t("settings.websearch.error")).wrap().role("alert"));
+                body = body.child(rune_theme_codenomad::feedback::inline_error(t(
+                    "settings.websearch.error",
+                )));
             }
             if state.snapshot.is_none() && busy {
                 body = body.child(
-                    col()
-                        .full_width()
-                        .pad(Space::Sm)
-                        .inset_surface()
-                        .role("status")
-                        .key("websearch-loading")
-                        .child(
-                            text(t("settings.providers.loading"))
-                                .wrap()
-                                .text_role(TextRole::Small),
-                        ),
+                    rune_theme_codenomad::loading::card(t("settings.providers.loading"))
+                        .key("websearch-loading"),
                 );
             }
 
@@ -306,7 +301,10 @@ fn configured_list<S: 'static>(
 
     if snapshot.catalog_available && configured.is_empty() {
         return list.child(
-            chrome::empty_box(t("settings.providers.empty.noConfiguredProviders")).role("status"),
+            rune_theme_codenomad::feedback::empty_box(t(
+                "settings.providers.empty.noConfiguredProviders",
+            ))
+            .role("status"),
         );
     }
 

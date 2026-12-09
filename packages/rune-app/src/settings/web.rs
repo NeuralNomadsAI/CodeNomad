@@ -969,7 +969,7 @@ pub(super) fn view(
                 .full_width()
                 .children(prefs.general_error().map(|error| {
                     layout::action_row()
-                        .child(text(t(error)).wrap().role("alert"))
+                        .child(rune_theme_codenomad::feedback::inline_error(t(error)))
                         .child(layout::button(
                             t("sessionList.loadError.retry"),
                             !prefs.can_retry(),
@@ -1049,7 +1049,7 @@ pub(super) fn view(
             .separate(Space::Sm)
             .children(prefs.transcript_error().map(|error| {
                 layout::action_row()
-                    .child(text(t(error)).wrap().role("alert"))
+                    .child(rune_theme_codenomad::feedback::inline_error(t(error)))
                     .child(layout::button(
                         t("sessionList.loadError.retry"),
                         !prefs.can_retry(),
@@ -1127,9 +1127,9 @@ pub(super) fn view(
                 request_notification_permission,
             ))
             .children(notification_permission_refused(panel).then(|| {
-                text(t("settings.notifications.messages.permissionNotGranted"))
-                    .role("alert")
-                    .wrap()
+                rune_theme_codenomad::feedback::inline_error(t(
+                    "settings.notifications.messages.permissionNotGranted",
+                ))
             })),
         Section::OpenCode
             if opencode_ready
@@ -1157,7 +1157,9 @@ pub(super) fn view(
                     (!opencode_ready && (transport_issue || panel.scope.local_failed(prefs))).then(
                         || {
                             layout::action_row()
-                                .child(text(t("rune.connect_error")).role("alert").wrap())
+                                .child(rune_theme_codenomad::feedback::inline_error(t(
+                                    "rune.connect_error",
+                                )))
                                 .child(layout::button(
                                     t("sessionList.loadError.retry"),
                                     !prefs.can_retry(),
@@ -1263,7 +1265,9 @@ pub(super) fn view(
                     (!remote_ready && (transport_issue || panel.scope.local_failed(prefs))).then(
                         || {
                             layout::action_row()
-                                .child(text(t("rune.connect_error")).role("alert").wrap())
+                                .child(rune_theme_codenomad::feedback::inline_error(t(
+                                    "rune.connect_error",
+                                )))
                                 .child(layout::button(
                                     t("sessionList.loadError.retry"),
                                     !prefs.can_retry(),
@@ -1311,7 +1315,9 @@ pub(super) fn view(
                     .full_width()
                     .child(
                         layout::action_row()
-                            .child(text(t("rune.connect_error")).role("alert").wrap())
+                            .child(rune_theme_codenomad::feedback::inline_error(t(
+                                "rune.connect_error",
+                            )))
                             .child(layout::button(
                                 t("sessionList.loadError.retry"),
                                 !prefs.can_retry(),
@@ -1331,7 +1337,9 @@ pub(super) fn view(
                     }))
             } else if panel.scope.config_files_failed(prefs) {
                 layout::action_row()
-                    .child(text(t("rune.connect_error")).role("alert").wrap())
+                    .child(rune_theme_codenomad::feedback::inline_error(t(
+                        "rune.connect_error",
+                    )))
                     .child(layout::button(
                         t("sessionList.loadError.retry"),
                         false,
@@ -1341,11 +1349,11 @@ pub(super) fn view(
                         },
                     ))
             } else if panel.scope.config_files_unsupported(prefs) {
-                text(t("settings.configFiles.errors.loadList"))
-                    .role("alert")
-                    .wrap()
+                rune_theme_codenomad::feedback::inline_error(t(
+                    "settings.configFiles.errors.loadList",
+                ))
             } else {
-                text(t("rune.loading")).role("status")
+                rune_theme_codenomad::loading::status(t("rune.loading"))
             }
         }
         Section::Advanced => col()
@@ -1386,10 +1394,9 @@ pub(super) fn view(
         Section::OpenCode | Section::Remote => rune::el(),
     });
     let body = if prefs.can_reopen_home_auth() {
-        let mut notice = col()
-            .full_width()
-            .separate(Space::Xs)
-            .child(text(t("authRecovery.title")).wrap().role("alert"));
+        let mut notice = col().full_width().separate(Space::Xs).child(
+            rune_theme_codenomad::feedback::inline_error(t("authRecovery.title")),
+        );
         if let Some(origin) = prefs.backend.as_ref().map(|b| b.base.trim_end_matches('/'))
             && !origin.is_empty()
         {
@@ -1426,8 +1433,7 @@ pub(super) fn view(
             .open(true)
             .fit()
             .child(
-                text(t("rune.loading"))
-                    .role("status")
+                rune_theme_codenomad::loading::status(t("rune.loading"))
                     .key("settings-closing-drain-status"),
             )
             .build(&rune_theme_codenomad::kit(layout::dark()), &mut layers);
@@ -1478,11 +1484,9 @@ pub(super) fn view(
             col()
                 .full_width()
                 .separate(Space::Md)
-                .child(
-                    text(t("settings.preferenceSaveFailed"))
-                        .role("alert")
-                        .wrap(),
-                )
+                .child(rune_theme_codenomad::feedback::inline_error(t(
+                    "settings.preferenceSaveFailed",
+                )))
                 .child(
                     layout::action_row().child(
                         layout::button(

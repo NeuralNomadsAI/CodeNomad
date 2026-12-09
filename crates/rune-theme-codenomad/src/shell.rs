@@ -435,65 +435,9 @@ pub fn empty_conversation(title: &str) -> El {
 }
 
 /// Non-black progressive loading placeholder inside the conversation reading area:
-/// uses `--surface-canvas` with understated square-cornered `--surface-inset` skeleton rows
-/// and a screen-reader-accessible `role="status"` loading indicator.
+/// delegates to the shared `loading::conversation_skeleton` primitive.
 pub fn loading_conversation(loading_label: &'static str) -> El {
-    let t = tokens(layout::dark());
-    let pad = t.space(Space::Lg).px();
-    let gap = t.space(Space::Md).px();
-    let card_pad = t.space(Space::Md).px();
-    let bar_gap = t.space(Space::Sm).px();
-    let border = t.color("border-base");
-    let card_bg = t.color("surface-inset");
-    let muted = t.color("text-muted");
-    let skeleton_bar = |width_frac: f32, height: f32| {
-        el().w_frac(width_frac)
-            .h(height)
-            .fill(border)
-            .opacity(0.32)
-            .a11y_hidden()
-    };
-    let skeleton_card = |lines: &[(f32, f32)]| {
-        let mut card = col()
-            .w_full()
-            .padding(card_pad)
-            .gap(bar_gap)
-            .fill(card_bg)
-            .border(1.0, border)
-            .a11y_hidden();
-        for &(w, h) in lines {
-            card = card.child(skeleton_bar(w, h));
-        }
-        card
-    };
-    col()
-        .key("history-loading-skeleton")
-        .w_full()
-        .h_full()
-        .reading_surface()
-        .padding(pad)
-        .gap(gap)
-        .justify_end()
-        .child(skeleton_card(&[(0.22, 12.0), (0.86, 14.0), (0.64, 14.0)]))
-        .child(skeleton_card(&[
-            (0.18, 12.0),
-            (0.92, 14.0),
-            (0.78, 14.0),
-            (0.45, 14.0),
-        ]))
-        .child(
-            row()
-                .w_full()
-                .justify_center()
-                .pt(t.space(Space::Xs).px())
-                .child(
-                    text(loading_label)
-                        .font(t.text(TextRole::Small))
-                        .color(muted)
-                        .role("status")
-                        .label_static(loading_label),
-                ),
-        )
+    crate::loading::conversation_skeleton(loading_label)
 }
 
 /// Non-interactive composer chrome shown during pending session selection so the
@@ -750,28 +694,7 @@ pub fn spacer() -> El {
     el().grow(1.0).min_w(0.0)
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ServiceDot {
-    Ready,
-    Pending,
-    Error,
-    Stopped,
-}
-
-pub fn status_dot(state: ServiceDot) -> El {
-    let t = tokens(layout::dark());
-    let size = t.space(Space::Sm).px();
-    let color = match state {
-        ServiceDot::Ready => t.color("status-ready-fg"),
-        ServiceDot::Pending => t.color("status-starting-fg"),
-        ServiceDot::Error => t.color("status-error-fg"),
-        ServiceDot::Stopped => t.color("text-muted"),
-    };
-    el().size(size, size)
-        .radius(size * 0.5)
-        .fill(color)
-        .a11y_hidden()
-}
+pub use crate::status_dot::ServiceDot;
 
 pub fn service_row(leading: Option<El>, title: &str, trailing: impl IntoIterator<Item = El>) -> El {
     let mut line = row().full_width().center_y().separate(Space::Xs);

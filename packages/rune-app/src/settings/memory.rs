@@ -4,7 +4,7 @@ use crate::{
     strings::{locale, t},
 };
 use codenomad_client::{Receiver, backend::Backend, bounded, settings::memory};
-use rune::{El, col, text};
+use rune::{El, col};
 use rune_theme_codenomad::{
     Space, info_trigger,
     layout::{self, Layout},
@@ -514,7 +514,7 @@ pub(super) fn view<S: 'static>(
             ))
             .children(setting.failed.then(|| {
                 layout::action_row()
-                    .child(chrome::palette::save_error(t(
+                    .child(rune_theme_codenomad::feedback::inline_error(t(
                         "settings.memory.error.unavailable",
                     )))
                     .child(chrome::secondary_action(
@@ -523,10 +523,9 @@ pub(super) fn view<S: 'static>(
                         move |s| apply(s, None),
                     ))
             }))
-            .children(
-                help.failed()
-                    .then(|| chrome::palette::save_error(t("commands.openHelp.failed"))),
-            )
+            .children(help.failed().then(|| {
+                rune_theme_codenomad::feedback::inline_error(t("commands.openHelp.failed"))
+            }))
             .children(
                 (setting.current == Some(true) && (prefs.can_retry() || setting.fixture_enabled()))
                     .then(|| {

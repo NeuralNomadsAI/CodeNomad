@@ -212,7 +212,7 @@ impl SideCarsSection {
                 prefix_control,
             ));
         if let Some(error) = self.form_error.as_deref() {
-            form_body = form_body.child(theme::sidecar_error(error));
+            form_body = form_body.child(rune_theme_codenomad::feedback::inline_error(error));
         }
         form_body = form_body.child(form_actions);
 
@@ -243,14 +243,18 @@ impl SideCarsSection {
             .as_deref()
             .or_else(|| prefs.sidecars.error())
         {
-            list_body = list_body.child(theme::sidecar_error(error));
+            list_body = list_body.child(rune_theme_codenomad::feedback::inline_error(error));
         }
 
         let items = prefs.sidecars.items();
         if prefs.sidecars.loading() && items.is_empty() {
-            list_body = list_body.child(chrome::empty_box(t("sidecars.picker.loading")));
+            list_body = list_body.child(rune_theme_codenomad::loading::card(t(
+                "sidecars.picker.loading",
+            )));
         } else if items.is_empty() {
-            list_body = list_body.child(chrome::empty_box(t("sidecars.settings.empty")));
+            list_body = list_body.child(rune_theme_codenomad::feedback::empty_box(t(
+                "sidecars.settings.empty",
+            )));
         } else {
             let backend_base = prefs
                 .backend

@@ -1,10 +1,11 @@
 use super::{CHECK, TASK_STATUS_ICON_SIZE};
 use crate::{
-    Length, Space, TextRole,
-    layout::{Layout, dark},
+    chip::{Chip, ChipTone},
+    feedback::{Feedback, FeedbackTone},
+    layout::dark,
     tokens,
 };
-use rune::{Color, El, Icon, TextStyle, Tx, icon, row, text};
+use rune::{Color, El, Icon, Tx, icon};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum StatusTone {
@@ -58,46 +59,21 @@ pub(super) fn status_colors(tone: StatusTone, is_dark: bool) -> (Color, Color) {
 /// Semantic pill status badge (`--chip-radius`, `role="status"`).
 pub fn status_badge(label: &str, tone: StatusTone) -> El {
     let is_dark = dark();
-    let t = tokens(is_dark);
     let (bg, fg) = status_colors(tone, is_dark);
-    let size = t.number("font-size-xs").px();
-    let weight = t.number("font-weight-medium").px();
-    row()
-        .center_y()
-        .shrink()
-        .min_w(0.0)
-        .px(t.space(Space::Sm).px())
-        .py(t.space(Space::Xxs).px())
-        .radius(t.length(Length::ChipRadius).px())
-        .fill(bg)
-        .role("status")
-        .child(
-            text(label)
-                .font(TextStyle::new(size, weight))
-                .color(fg)
-                .truncate(),
-        )
+    Chip::new(label)
+        .tone(ChipTone::Custom {
+            bg,
+            fg,
+            border: None,
+        })
+        .truncate()
+        .live_status()
+        .build_for(is_dark)
 }
 
 /// Neutral pill chip for roles, templates, and counters (non-live metadata).
 pub fn chip(label: &str) -> El {
-    let t = tokens(dark());
-    let size = t.number("font-size-xs").px();
-    let weight = t.number("font-weight-medium").px();
-    row()
-        .center_y()
-        .shrink()
-        .min_w(0.0)
-        .px(t.space(Space::Sm).px())
-        .py(t.space(Space::Xxs).px())
-        .radius(t.length(Length::ChipRadius).px())
-        .fill(t.color("badge-neutral-bg"))
-        .child(
-            text(label)
-                .font(TextStyle::new(size, weight))
-                .color(t.color("text-secondary"))
-                .truncate(),
-        )
+    Chip::new(label).tone(ChipTone::Metadata).truncate().build()
 }
 
 pub fn status_icon(glyph: &'static Icon, tone: StatusTone) -> El {
@@ -124,38 +100,10 @@ pub fn unseen_task_mark<S: 'static>(
 
 /// Semantic status/warning/error callout banner matching `.mission-control-stale`.
 pub fn callout(message: &str, tone: CalloutTone, role: &'static str) -> El {
-    let t = tokens(dark());
-    let (bg, border, fg) = match tone {
-        CalloutTone::Info => (
-            t.color("surface-inset"),
-            t.color("border-muted"),
-            t.color("text-secondary"),
-        ),
-        CalloutTone::Warning => (
-            t.color("status-starting-bg"),
-            t.color("status-warning"),
-            t.color("status-warning"),
-        ),
-        CalloutTone::Danger => (
-            t.color("status-error-bg"),
-            t.color("border-critical"),
-            t.color("status-error-fg"),
-        ),
+    let feedback_tone = match tone {
+        CalloutTone::Info => FeedbackTone::Info,
+        CalloutTone::Warning => FeedbackTone::Warning,
+        CalloutTone::Danger => FeedbackTone::Error,
     };
-    row()
-        .full_width()
-        .min_w(0.0)
-        .px(t.space(Space::Sm).px())
-        .py(t.space(Space::Xs).px())
-        .fill(bg)
-        .border(1.0, border)
-        .role(role)
-        .child(
-            text(message)
-                .text_role(TextRole::Small)
-                .color(fg)
-                .wrap_anywhere()
-                .remaining()
-                .min_w(0.0),
-        )
+    Feedback::callout(feedback_tone, message).role(role).build()
 }

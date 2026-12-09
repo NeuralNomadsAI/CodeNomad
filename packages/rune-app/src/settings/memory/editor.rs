@@ -1,10 +1,10 @@
 use super::{
     El, Layout, chrome, col, layout,
     review::{Action, Edit, Fields, Review},
-    t, text,
+    t,
 };
 use codenomad_client::settings::memory::{Kind, valid_title};
-use rune::edit::TextEdit;
+use rune::{edit::TextEdit, text};
 use rune_theme_codenomad::{Space, TextRole, field_kit};
 
 #[derive(Default)]
@@ -226,10 +226,9 @@ impl Editor {
                     .key("memory-title"),
             )
             .child(count(&self.title.text, 60))
-            .children(
-                (!title_valid)
-                    .then(|| chrome::palette::save_error(t("settings.memory.titleInvalid"))),
-            )
+            .children((!title_valid).then(|| {
+                rune_theme_codenomad::feedback::inline_error(t("settings.memory.titleInvalid"))
+            }))
             .child(chrome::segments(
                 t("settings.memory.entryType"),
                 &values,
@@ -248,11 +247,10 @@ impl Editor {
                     .key("memory-text"),
             )
             .child(count(&self.text.text, 2000))
-            .children(
-                (!text_valid)
-                    .then(|| chrome::palette::save_error(t("settings.memory.textInvalid"))),
-            )
-            .children(error.map(|error| chrome::palette::save_error(t(error))))
+            .children((!text_valid).then(|| {
+                rune_theme_codenomad::feedback::inline_error(t("settings.memory.textInvalid"))
+            }))
+            .children(error.map(|error| rune_theme_codenomad::feedback::inline_error(t(error))))
             .child(
                 layout::action_row()
                     .child(chrome::primary_action(

@@ -15,7 +15,7 @@ pub use actions::{
     prune_action, pruning_menu_trigger, revert_action, speak_action, wrap_button,
 };
 pub use messages::{
-    assistant_content_card, message_action_error, message_block, message_card, message_header,
+    assistant_content_card, message_block, message_card, message_header,
     message_header_with_status, queued_badge, scroll_button, scroll_controls, system_card,
 };
 pub use rows::{

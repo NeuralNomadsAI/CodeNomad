@@ -531,12 +531,9 @@ impl VoiceConversation {
                 ),
             );
         } else if self.engine_save_failed {
-            card = card.child(
-                text(t("settings.voice.conversation.saveError"))
-                    .text_role(TextRole::Small)
-                    .role("alert")
-                    .wrap(),
-            );
+            card = card.child(rune_theme_codenomad::feedback::inline_error(t(
+                "settings.voice.conversation.saveError",
+            )));
         }
 
         if let Some(provider) = self.engine.provider()
@@ -642,12 +639,9 @@ impl VoiceConversation {
             });
             card = card.child(fields);
             if self.save_failed {
-                card = card.child(
-                    text(t("settings.voice.conversation.saveError"))
-                        .text_role(TextRole::Small)
-                        .role("alert")
-                        .wrap(),
-                );
+                card = card.child(rune_theme_codenomad::feedback::inline_error(t(
+                    "settings.voice.conversation.saveError",
+                )));
             }
             card = card.child(
                 chrome::trailing_action_row().child(

@@ -163,19 +163,11 @@ pub(crate) fn section_heading(
 
 /// Shared empty / no-results row inside pickers.
 pub(crate) fn empty_row(key: &'static str, message: &str, centered: bool) -> El {
-    let t = tokens(layout::dark());
-    let mut r = row()
-        .key(key)
-        .w_full()
-        .px(t.space(Space::Md).px())
-        .py(t.space(if centered { Space::Md } else { Space::Sm }).px())
-        .child(
-            text(message)
-                .font(t.text(TextRole::Small))
-                .color(t.color("text-muted")),
-        );
+    let mut row = crate::feedback::EmptyState::row(message).key(key);
     if centered {
-        r = r.justify_center();
+        row = row.pad(Space::Md).centered();
+    } else {
+        row = row.pad_xy(Space::Md, Space::Sm);
     }
-    r
+    row.build()
 }

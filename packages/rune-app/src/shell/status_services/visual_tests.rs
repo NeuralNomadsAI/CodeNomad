@@ -3,9 +3,9 @@ use crate::{files::test_http::Http, strings::t};
 use codenomad_client::plugins::mcp::{McpServer, McpSnapshot, McpState};
 use rune::{Env, Runtime, Tx, col};
 use rune_theme_codenomad::{
-    attachment, git_panel,
+    git_panel,
     layout::{self, Layout},
-    settings, shell,
+    shell,
 };
 use serde_json::json;
 use std::time::{Duration, Instant};
@@ -20,9 +20,9 @@ fn render_with_refs(s: &State, cx: &mut rune::Cx<State>) -> El {
             .child(col().secondary_surface().key("ref-secondary"))
             .child(col().field_surface().key("ref-field"))
             .child(git_panel::note("ref-muted", "status").key("ref-muted"))
-            .child(settings::palette::save_error("ref-error").key("ref-error"))
+            .child(rune_theme_codenomad::feedback::inline_error("ref-error").key("ref-error"))
             .child(shell::panel_title("ref-title").key("ref-title"))
-            .child(attachment::status_badge("ref-badge").key("ref-badge"))
+            .child(rune_theme_codenomad::chip::status_badge("ref-badge").key("ref-badge"))
     })
 }
 

@@ -312,7 +312,9 @@ pub fn view(s: &State) -> El {
         .label(t("authRecovery.pairingTitle"))
         .modal(false, |_: &mut State| {})
         .child(text(t("authRecovery.pairingTitle")).text_role(TextRole::Title))
-        .child(text(t("rune.pairing_guide")).role("alert"))
+        .child(rune_theme_codenomad::feedback::inline_alert(t(
+            "rune.pairing_guide",
+        )))
         .child(
             crate::components::button_tx(
                 "pairing-check",

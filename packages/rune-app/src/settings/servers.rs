@@ -839,7 +839,7 @@ impl Servers {
                     Some(name) => format!("{name} · {}", t(err_key)),
                     None => t(err_key).to_owned(),
                 };
-                content = content.child(chrome::palette::save_error(&message));
+                content = content.child(rune_theme_codenomad::feedback::inline_error(&message));
             }
             if self.tls_failed_for.is_some() {
                 content = content.child(
@@ -861,7 +861,7 @@ impl Servers {
         }
 
         if let Some(err_key) = self.row_error {
-            content = content.child(chrome::palette::save_error(t(err_key)));
+            content = content.child(rune_theme_codenomad::feedback::inline_error(t(err_key)));
         }
 
         if let Some(target) = &self.confirm_remove {
@@ -876,7 +876,7 @@ impl Servers {
                     .key("server-confirm-remove")
                     .full_width()
                     .separate(Space::Xs)
-                    .child(text(prompt).text_role(TextRole::Label).role("alert").wrap())
+                    .child(rune_theme_codenomad::feedback::inline_alert(prompt))
                     .child(
                         layout::action_row()
                             .child(chrome::secondary_action(
@@ -904,7 +904,9 @@ impl Servers {
         }
 
         if list.is_empty() {
-            content = content.child(chrome::empty_box(t("folderSelection.servers.empty.title")));
+            content = content.child(rune_theme_codenomad::feedback::empty_box(t(
+                "folderSelection.servers.empty.title",
+            )));
         } else {
             let mut rows = Vec::with_capacity(list.len());
             for server in &list {
@@ -1129,15 +1131,12 @@ impl Servers {
                     ),
                 ));
             if editor.confirm_change {
-                body = body.child(
-                    text(t("remoteRestore.confirmChange"))
-                        .text_role(TextRole::Label)
-                        .role("alert")
-                        .wrap(),
-                );
+                body = body.child(rune_theme_codenomad::feedback::inline_alert(t(
+                    "remoteRestore.confirmChange",
+                )));
             }
             if let Some(err_key) = editor.error {
-                body = body.child(chrome::palette::save_error(t(err_key)));
+                body = body.child(rune_theme_codenomad::feedback::inline_error(t(err_key)));
             }
             body = body.child(
                 chrome::trailing_action_row()

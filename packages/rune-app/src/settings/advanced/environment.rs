@@ -232,7 +232,7 @@ impl Editor {
                 let shared = shared.clone();
                 body = body.child(
                     layout::action_row()
-                        .child(chrome::palette::save_error(t(
+                        .child(rune_theme_codenomad::feedback::inline_error(t(
                             "settings.preferenceSaveFailed",
                         )))
                         .child(layout::button(
@@ -262,7 +262,7 @@ impl Editor {
         let help_failed = self
             .help
             .failed()
-            .then(|| chrome::palette::save_error(t("commands.openHelp.failed")));
+            .then(|| rune_theme_codenomad::feedback::inline_error(t("commands.openHelp.failed")));
         chrome::card(
             col()
                 .full_width()

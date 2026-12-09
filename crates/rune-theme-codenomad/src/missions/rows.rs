@@ -4,7 +4,7 @@ use crate::{
     layout::{self, Layout, dark},
     tokens,
 };
-use rune::{Align, El, Icon, TextStyle, Tx, col, icon, row, text};
+use rune::{El, Icon, TextStyle, Tx, icon, row, text};
 use std::rc::Rc;
 
 const EMPTY_STATE_MIN_HEIGHT: f32 = 160.0;
@@ -14,42 +14,15 @@ const MISSION_ROW_HEIGHT: f32 = 37.0;
 /// Centered empty state matching `.mission-control-state`.
 pub fn empty_state(title: &str, detail: Option<&str>) -> El {
     let t = tokens(dark());
-    let title_size = t.number("font-size-sm").px();
-    let title_style = TextStyle::new(title_size, t.number("font-weight-medium").px())
-        .lh(title_size * t.number("line-height-normal").px());
-    let detail_size = t.number("font-size-xs").px();
-    let detail_style = TextStyle::new(detail_size, t.number("font-weight-regular").px())
-        .lh(detail_size * t.number("line-height-normal").px());
-    let mut block = col()
-        .full_width()
-        .min_w(0.0)
-        .min_h(EMPTY_STATE_MIN_HEIGHT)
-        .center()
+    let mut state = crate::feedback::EmptyState::panel(title)
+        .icon(&COMPASS, EMPTY_STATE_ICON_SIZE, t.color("accent-primary"))
+        .title_color(t.color("text-primary"))
         .pad(Space::Md)
-        .separate(Space::Sm)
-        .role("status")
-        .child(
-            icon(&COMPASS, EMPTY_STATE_ICON_SIZE)
-                .color(t.color("accent-primary"))
-                .a11y_hidden(),
-        )
-        .child(
-            text(title)
-                .font(title_style)
-                .color(t.color("text-primary"))
-                .align(Align::Center)
-                .wrap_anywhere(),
-        );
+        .min_height(EMPTY_STATE_MIN_HEIGHT);
     if let Some(detail) = detail {
-        block = block.child(
-            text(detail)
-                .font(detail_style)
-                .color(t.color("text-secondary"))
-                .align(Align::Center)
-                .wrap_anywhere(),
-        );
+        state = state.detail(detail);
     }
-    block
+    state.build()
 }
 
 /// Compact single-line Mission tree row matching `MissionRows` in `mission-picker.tsx`:

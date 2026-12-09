@@ -50,9 +50,9 @@ pub use remote::{
 pub(crate) use rows::setting_label_style;
 pub use rows::{
     CONNECTIVITY_CARD_ICON, INFO_CARD_ICON, card, card_header, card_header_control, card_title,
-    card_title_with_icon, divided_rows, empty_box, end_aligned_actions, field_row, framed_panel,
-    info_row, info_row_plain, input_action_row, input_with_actions, label_with_info, language_row,
-    note_box, picker_row, setting_row, setting_row_with_info, setting_status_title, text_field,
+    card_title_with_icon, divided_rows, end_aligned_actions, field_row, framed_panel, info_row,
+    info_row_plain, input_action_row, input_with_actions, label_with_info, language_row, note_box,
+    picker_row, setting_row, setting_row_with_info, setting_status_title, text_field,
     tracked_text_field, trailing_action_row,
 };
 use rows::{card_title_style, stacked_row};

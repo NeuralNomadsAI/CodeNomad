@@ -302,19 +302,11 @@ pub fn toolbar_wraps(host_width: f32) -> bool {
 
 pub fn status_banner(key: &str, text: &str, top_border: bool) -> El {
     let t = tokens(layout::dark());
-    let row = rune::row()
-        .w_full()
-        .px(t.space(Space::Md).px())
-        .py(t.space(Space::Sm).px())
-        .center()
-        .child(
-            rune::text(text)
-                .key(key)
-                .role("status")
-                .text_role(crate::TextRole::Small)
-                .color(t.color("text-muted"))
-                .wrap(),
-        );
+    let row = crate::feedback::EmptyState::row(text)
+        .key(key)
+        .centered()
+        .pad_xy(Space::Md, Space::Sm)
+        .build();
     if top_border {
         row.border_sides([1.0, 0.0, 0.0, 0.0], t.color("border-base"))
     } else {

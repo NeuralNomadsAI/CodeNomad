@@ -99,7 +99,10 @@ pub(crate) fn view_with_toolbar(s: &State, compact: bool) -> El {
             }),
             close,
         );
-        let error = sidecar.error.as_deref().map(theme::error_banner);
+        let error = sidecar
+            .error
+            .as_deref()
+            .map(|err| rune_theme_codenomad::feedback::error_banner("web-preview-error", err));
         let shown_address = if remote {
             locked_base.as_str()
         } else {
@@ -269,7 +272,7 @@ pub(crate) fn view_with_toolbar(s: &State, compact: bool) -> El {
         close,
     );
     let content = if let Some(error) = entry.error.as_deref() {
-        theme::error_banner(error)
+        rune_theme_codenomad::feedback::error_banner("web-preview-error", error)
     } else if entry.loading {
         theme::status_card(t("rune.loading"), Some(&entry.target_url), Vec::new())
     } else if !entry.can_navigate_resolved() {

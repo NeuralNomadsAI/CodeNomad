@@ -1,7 +1,7 @@
 //! Tool-call card, collapsible IO header, Solid JSON highlighting, thin small mono output pane,
 //! bottom-left wrap rail, and desktop hover/focus-revealed header actions.
 use crate::{
-    Length, Space, TextRole, git_panel, kit,
+    Space, TextRole, git_panel, kit,
     layout::{self, Layout, dark},
     tokens, transcript,
 };
@@ -160,24 +160,7 @@ pub fn card(header: El, body: Option<El>, diagnostics: Option<El>) -> El {
 
 /// Neutral pill metadata chip (`--chip-radius`) for Task tool card agent/model metadata.
 pub fn task_meta_chip(label: &str) -> El {
-    let t = tokens(dark());
-    let size = t.number("font-size-xs").px();
-    let weight = t.number("font-weight-medium").px();
-    let lh = (size * t.number("line-height-tight").px()).ceil();
-    row()
-        .center_y()
-        .shrink()
-        .min_w(0.0)
-        .px(t.space(Space::Sm).px())
-        .py(t.space(Space::Xxs).px())
-        .radius(t.length(Length::ChipRadius).px())
-        .fill(t.color("badge-neutral-bg"))
-        .child(
-            text(label)
-                .font(TextStyle::new(size, weight).lh(lh))
-                .color(t.color("text-secondary"))
-                .truncate(),
-        )
+    crate::chip::metadata(label)
 }
 
 /// Task section header pairing a section title (e.g. Prompt / Output) with an optional agent/model chip.

@@ -1,6 +1,6 @@
 use super::{card_title, icons, setting_row_with_info};
 use crate::{
-    Length, Space, TextRole,
+    Space, TextRole,
     layout::{self, Layout},
     tokens,
 };
@@ -191,11 +191,11 @@ pub fn startup_state_card_with_profiles(
 pub fn memory_badge(label: &str, _warning: bool) -> El {
     let t = tokens(layout::dark());
     let style = rune::TextStyle::new(11.2, t.number("font-weight-medium").px()).lh(14.0);
-    el().px(6.0)
-        .py(2.0)
-        .radius(t.length(Length::ChipRadius).px())
-        .fill(t.color("surface-inset"))
-        .child(text(label).font(style).color(t.color("text-primary")))
+    crate::chip::Chip::new(label)
+        .tone(crate::chip::ChipTone::Inset)
+        .padding(6.0, 2.0)
+        .font(style)
+        .build()
 }
 
 /// Inline Tidy button + info icon group sized to content so it stays on the same toolbar row

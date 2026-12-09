@@ -16,7 +16,6 @@ use rune::{El, Tx, col, text};
 use rune_theme_codenomad::{
     Space, TextRole, git_panel,
     layout::{self, Layout},
-    settings,
     shell_output::{self, ShellRowState},
 };
 
@@ -716,8 +715,10 @@ pub(super) fn view(s: &State) -> Option<El> {
         let mut content = col().full_width().separate(Space::Xs);
 
         if let Some(err) = &panel.error {
-            content = content
-                .child(settings::palette::save_error(err).key("background-shells-action-error"));
+            content = content.child(
+                rune_theme_codenomad::feedback::inline_error(err)
+                    .key("background-shells-action-error"),
+            );
         }
 
         if let Some(confirm_id) = &panel.confirm_remove_id

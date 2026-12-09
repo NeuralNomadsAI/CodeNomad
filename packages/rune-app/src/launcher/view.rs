@@ -368,10 +368,10 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let status = if busy || l.error.is_some() {
         let mut block = col().full_width().separate(Space::Xs);
         if busy {
-            block = block.child(theme::status_text(t("rune.loading")));
+            block = block.child(rune_theme_codenomad::loading::status(t("rune.loading")));
         }
         if let Some(error) = l.error {
-            block = block.child(theme::error_text(t(error)));
+            block = block.child(rune_theme_codenomad::feedback::inline_error(t(error)));
         }
         Some(block)
     } else {
@@ -702,12 +702,17 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         theme::section_padding(field)
     });
     let recent_body = if !has_recents {
-        theme::empty_state(t("newInstanceLauncher.empty"))
+        rune_theme_codenomad::feedback::EmptyState::row(t("newInstanceLauncher.empty"))
+            .pad(Space::Lg)
+            .centered()
+            .build()
     } else if recents.is_empty() {
-        col()
-            .full_width()
-            .children(recent_filter)
-            .child(theme::empty_state(t("newInstanceLauncher.noMatch")))
+        col().full_width().children(recent_filter).child(
+            rune_theme_codenomad::feedback::EmptyState::row(t("newInstanceLauncher.noMatch"))
+                .pad(Space::Lg)
+                .centered()
+                .build(),
+        )
     } else {
         let mut list = col().full_width().role("list");
         for entry in &recents {

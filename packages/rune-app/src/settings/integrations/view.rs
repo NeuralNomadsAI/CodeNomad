@@ -68,7 +68,7 @@ pub(in crate::settings) fn view<S: 'static>(
             )
             .children(header_status.map(|(label, alert)| {
                 if alert {
-                    chrome::palette::save_error(&label)
+                    rune_theme_codenomad::feedback::inline_error(&label)
                 } else {
                     text(label).text_role(TextRole::Small).wrap().role("status")
                 }
@@ -78,7 +78,7 @@ pub(in crate::settings) fn view<S: 'static>(
     if let Some(notice) = &panel.notice {
         body = body.child(
             if notice.error {
-                chrome::palette::save_error(&notice.text)
+                rune_theme_codenomad::feedback::inline_error(&notice.text)
             } else {
                 text(&notice.text)
                     .text_role(TextRole::Small)
@@ -89,7 +89,9 @@ pub(in crate::settings) fn view<S: 'static>(
         );
     }
     if panel.docs_link.failed() {
-        body = body.child(chrome::palette::save_error(t("rune.connect_error")));
+        body = body.child(rune_theme_codenomad::feedback::inline_error(t(
+            "rune.connect_error",
+        )));
     }
 
     if let LoadState::Ready(snapshot) = &panel.load
@@ -224,7 +226,7 @@ fn recognized_card<S: 'static>(
                     .key(format!("integration-detach-{id}")),
                 )
         }
-        None if line.warning => chrome::palette::save_error(&line.text),
+        None if line.warning => rune_theme_codenomad::feedback::inline_error(&line.text),
         None => text(&line.text)
             .text_role(TextRole::Small)
             .wrap()

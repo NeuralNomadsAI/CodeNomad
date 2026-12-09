@@ -970,8 +970,12 @@ impl Controls {
                 },
             )
         });
-        let error = (missing_target || draft.local_error || prefs.palette_save_failed())
-            .then(|| palette_ui::save_error(t("settings.appearance.colorScheme.custom.saveError")));
+        let error =
+            (missing_target || draft.local_error || prefs.palette_save_failed()).then(|| {
+                rune_theme_codenomad::feedback::inline_error(t(
+                    "settings.appearance.colorScheme.custom.saveError",
+                ))
+            });
 
         if let Some(ref swatch) = draft.active_swatch
             && let Some(option) = editing_option.as_ref()

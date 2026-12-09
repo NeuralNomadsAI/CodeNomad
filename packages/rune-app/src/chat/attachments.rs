@@ -301,9 +301,7 @@ pub fn download_label(name: &str) -> String {
 
 pub fn error(s: &State) -> Option<rune::El> {
     s.attachments.error.then(|| {
-        rune::text(t("rune.open_error"))
-            .role("alert")
-            .key("attachment-error")
+        rune_theme_codenomad::feedback::inline_error(t("rune.open_error")).key("attachment-error")
     })
 }
 

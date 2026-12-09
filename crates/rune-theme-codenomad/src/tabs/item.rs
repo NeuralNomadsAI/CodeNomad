@@ -1,5 +1,5 @@
 use crate::{
-    Length, catalogue,
+    catalogue,
     icons::FOLDER_OPEN as FOLDER,
     kit,
     layout::{self, Layout},
@@ -303,12 +303,7 @@ pub(super) fn tab_with_interaction<S: 'static>(
                     .a11y_hidden()
             }
             Status::Idle | Status::Unavailable => {
-                let side = t.length(Length::Icon).px() / 2.0;
-                rune::el()
-                    .size(side, side)
-                    .radius(side / 2.0)
-                    .fill(color)
-                    .a11y_hidden()
+                crate::status_dot::StatusDot::color(color).build()
             }
         };
         slot = slot.child(indicator);

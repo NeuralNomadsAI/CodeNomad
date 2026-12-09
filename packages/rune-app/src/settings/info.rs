@@ -615,11 +615,13 @@ impl Info {
                 .role("status")
                 .wrap(),
             DesktopUpdateStatus::Restarting => {
-                text(t("releases.desktop.restarting")).role("status").wrap()
+                rune_theme_codenomad::feedback::inline_status(t("releases.desktop.restarting"))
             }
-            DesktopUpdateStatus::Busy => text(t("releases.desktop.busy")).role("status").wrap(),
+            DesktopUpdateStatus::Busy => {
+                rune_theme_codenomad::feedback::inline_status(t("releases.desktop.busy"))
+            }
             DesktopUpdateStatus::Failed { .. } => {
-                text(t("releases.desktop.failed")).role("alert").wrap()
+                rune_theme_codenomad::feedback::inline_error(t("releases.desktop.failed"))
             }
         });
         #[cfg(target_arch = "wasm32")]
@@ -631,11 +633,9 @@ impl Info {
             )]))
             .child(update_actions)
             .children(desktop_notice)
-            .children(
-                self.release_open
-                    .failed()
-                    .then(|| text(t("settings.info.actions.failed")).wrap().role("alert")),
-            )
+            .children(self.release_open.failed().then(|| {
+                rune_theme_codenomad::feedback::inline_error(t("settings.info.actions.failed"))
+            }))
             .children(feed.map(|feed| {
                 let feed_labels = [
                     t("settings.info.updates.feed.stable"),
@@ -696,9 +696,9 @@ impl Info {
                 )
             }))
             .children(prefs.update_feed_failed().then(|| {
-                text(t("settings.info.updates.feed.saveFailed"))
-                    .role("alert")
-                    .wrap()
+                rune_theme_codenomad::feedback::inline_error(t(
+                    "settings.info.updates.feed.saveFailed",
+                ))
             }));
 
         let sponsor = format!(
@@ -707,9 +707,9 @@ impl Info {
         );
         let support = card("settings.info.support.title")
             .children(self.support_open.failed().then(|| {
-                text(t("commands.openSponsor.failed").replace("{url}", &sponsor))
-                    .role("alert")
-                    .wrap()
+                rune_theme_codenomad::feedback::inline_error(
+                    t("commands.openSponsor.failed").replace("{url}", &sponsor),
+                )
             }))
             .child(layout::action_row().child(layout::button_tx(
                 t("settings.info.support.open"),
@@ -728,9 +728,7 @@ impl Info {
             chrome::CONNECTIVITY_CARD_ICON,
         ))
         .children(self.failed.then(|| {
-            text(t("settings.info.connectivity.loadFailed"))
-                .role("alert")
-                .wrap()
+            rune_theme_codenomad::feedback::inline_error(t("settings.info.connectivity.loadFailed"))
         }))
         .children(
             self.flight
@@ -924,7 +922,9 @@ fn connectivity(value: &Value) -> El {
             "remoteAccess.sections.addresses.label",
         )));
     if addresses.is_empty() {
-        block = block.child(chrome::empty_box(t("remoteAccess.addresses.none")));
+        block = block.child(rune_theme_codenomad::feedback::empty_box(t(
+            "remoteAccess.addresses.none",
+        )));
     } else {
         block = block.child(chrome::divided_rows(
             addresses

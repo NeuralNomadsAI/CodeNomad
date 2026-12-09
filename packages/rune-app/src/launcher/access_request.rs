@@ -3,7 +3,7 @@ use crate::{components::button_tx, screen, strings::t};
 use codenomad_client::{Receiver, Sender, bounded, device_approval};
 use rune::{El, col, text};
 use rune_theme_codenomad::{
-    Space, info_trigger, launcher as theme,
+    Space, info_trigger,
     layout::{self, Layout},
 };
 use std::sync::{
@@ -90,7 +90,7 @@ impl AccessRequest {
             return None;
         }
         let Some(code) = self.code.as_ref().filter(|_| self.cancellable()) else {
-            return Some(theme::status_text(t("rune.loading")));
+            return Some(rune_theme_codenomad::loading::status(t("rune.loading")));
         };
         let label = t("remoteControl.approval.code");
         Some(
@@ -104,11 +104,13 @@ impl AccessRequest {
                 )
                 .child(
                     layout::action_row()
-                        .child(theme::status_text(t(if self.full {
-                            "remoteControl.approval.full"
-                        } else {
-                            "remoteControl.approval.waiting"
-                        })))
+                        .child(rune_theme_codenomad::feedback::inline_status(t(
+                            if self.full {
+                                "remoteControl.approval.full"
+                            } else {
+                                "remoteControl.approval.waiting"
+                            },
+                        )))
                         .child(info_trigger::tip(
                             t("remoteControl.approval.waiting"),
                             t("remoteControl.approval.help"),

@@ -116,7 +116,7 @@ pub(in crate::settings) fn view<S: 'static>(
         .children(
             prefs
                 .shortcut_failed(None)
-                .then(|| chrome::palette::save_error(t("hotkeys.saveFailed"))),
+                .then(|| rune_theme_codenomad::feedback::inline_error(t("hotkeys.saveFailed"))),
         )
         .children(prefs.shortcuts_failed().then(|| {
             layout::action_row().child(layout::button(
@@ -246,10 +246,14 @@ fn row_view<S: 'static>(
         })
         .collect();
     if editing && refused {
-        extra.push(chrome::palette::save_error(t("hotkeys.reserved")));
+        extra.push(rune_theme_codenomad::feedback::inline_error(t(
+            "hotkeys.reserved",
+        )));
     }
     if failed {
-        extra.push(chrome::palette::save_error(t("hotkeys.saveFailed")));
+        extra.push(rune_theme_codenomad::feedback::inline_error(t(
+            "hotkeys.saveFailed",
+        )));
     }
     let actions = if row.active {
         vec![

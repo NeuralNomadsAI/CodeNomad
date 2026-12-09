@@ -3,7 +3,7 @@ use super::{
     typography::{HEADER_BAR_MIN_HEIGHT, TIMESTAMP_FONT_SIZE, focus_outline, hover_actions},
 };
 use crate::{
-    Length, Space, TextRole,
+    Space,
     layout::{self, Layout, dark},
     shell::icons as shell_icons,
     timeline::icons as timeline_icons,
@@ -82,29 +82,15 @@ pub fn message_header_with_status(
 pub fn queued_badge(label: &str) -> El {
     let t = tokens(dark());
     let size = t.number("font-size-xs").px();
-    row()
-        .center_y()
-        .px(t.space(Space::Md).px())
-        .py(t.space(Space::Xs).px())
-        .radius(t.length(Length::ChipRadius).px())
-        .fill(t.color("accent-primary"))
-        .child(
-            text(label)
-                .font(
-                    TextStyle::new(size, t.number("font-weight-bold").px())
-                        .lh(size)
-                        .tracking(size * 0.025),
-                )
-                .color(t.color("text-inverted")),
+    crate::chip::Chip::new(label)
+        .tone(crate::chip::ChipTone::AccentSolid)
+        .padding(t.space(Space::Md).px(), t.space(Space::Xs).px())
+        .font(
+            TextStyle::new(size, t.number("font-weight-bold").px())
+                .lh(size)
+                .tracking(size * 0.025),
         )
-}
-
-pub fn message_action_error(label: &str) -> El {
-    text(label)
-        .text_role(TextRole::Small)
-        .color(tokens(dark()).color("status-error"))
-        .wrap()
-        .role("alert")
+        .build()
 }
 
 /// Message stream block matching Solid `.message-stream-block` (1px vertical gap + bottom hairline
