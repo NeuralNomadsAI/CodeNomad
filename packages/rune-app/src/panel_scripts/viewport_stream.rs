@@ -19,8 +19,10 @@ use crate::platform;
 const TAG_FRAME_RGBA8: u8 = 1;
 const TAG_STATE_JSON: u8 = 2;
 const FRAME_META_LEN: usize = 25;
+const MAX_FRAME_DIM: u32 = 4096;
 const MAX_FRAME_PAYLOAD: usize = 32 * 1024 * 1024;
 const MAX_STATE_PAYLOAD: usize = 2 * 1024 * 1024;
+const INPUT_QUEUE_CAP: usize = 64;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct DirectEndpoint {
@@ -63,7 +65,7 @@ pub(super) struct DirectStream {
     endpoint: DirectEndpoint,
     /// Conversation whose viewport state offered this stream; inputs from another one never use it.
     session: Option<String>,
-    tx: mpsc::UnboundedSender<String>,
+    tx: mpsc::Sender<String>,
     /// Cleared when the stream is replaced or closed, so a late packet never lands in the panel.
     live: Arc<AtomicBool>,
     /// The connection task; dropping the stream aborts it with its queued inputs.
@@ -98,7 +100,7 @@ impl DirectStream {
             return false;
         };
         line.push('\n');
-        self.tx.send(line).is_ok()
+        self.tx.try_send(line).is_ok()
     }
 }
 
@@ -158,7 +160,7 @@ pub(super) fn ensure_connected(
     // Includes an RPC picture of a previous host, which must not sit under the new host's controls.
     drop(map.remove(integration));
     forget_pictures(shared, integration);
-    let (tx, rx) = mpsc::unbounded_channel::<String>();
+    let (tx, rx) = mpsc::channel::<String>(INPUT_QUEUE_CAP);
     let live = Arc::new(AtomicBool::new(true));
     let ended = wake.clone();
     let task = tokio::spawn(run_stream(
@@ -211,7 +213,7 @@ async fn run_stream(
     integration: String,
     endpoint: DirectEndpoint,
     live: Arc<AtomicBool>,
-    mut rx: mpsc::UnboundedReceiver<String>,
+    mut rx: mpsc::Receiver<String>,
     wake: codenomad_client::Wake,
 ) -> std::io::Result<()> {
     let integration = integration.as_str();
@@ -270,9 +272,14 @@ async fn run_stream(
                 let render_ms_x100 = u32::from_le_bytes([meta[20], meta[21], meta[22], meta[23]]);
                 let rgba_len = payload_len - FRAME_META_LEN;
                 let expected = (width as usize)
-                    .saturating_mul(height as usize)
-                    .saturating_mul(4);
-                if expected == 0 || rgba_len != expected {
+                    .checked_mul(height as usize)
+                    .and_then(|n| n.checked_mul(4));
+                if width == 0
+                    || height == 0
+                    || width > MAX_FRAME_DIM
+                    || height > MAX_FRAME_DIM
+                    || expected != Some(rgba_len)
+                {
                     break;
                 }
                 let mut rgba = vec![0u8; rgba_len];
@@ -324,7 +331,11 @@ async fn run_stream(
                         .lock()
                         .unwrap()
                         .insert(integration.to_owned(), state.clone());
-                    pushed.push((integration.to_owned(), state));
+                    if let Some(existing) = pushed.iter_mut().find(|(key, _)| key == integration) {
+                        existing.1 = state;
+                    } else {
+                        pushed.push((integration.to_owned(), state));
+                    }
                     drop(pushed);
                     *shared.arrived.lock().unwrap() = true;
                     wake();
@@ -352,7 +363,7 @@ mod tests {
             &json!({ "direct_stream": { "port": 1, "token": "t", "inputs": ["orbit"] } }),
         )
         .unwrap();
-        let (tx, mut rx) = mpsc::unbounded_channel();
+        let (tx, mut rx) = mpsc::channel(INPUT_QUEUE_CAP);
         let stream = DirectStream {
             endpoint,
             session: Some("a".into()),
@@ -365,5 +376,92 @@ mod tests {
         assert!(stream.serves(Some("a")) && !stream.serves(Some("b")));
         assert_eq!(rx.try_recv().unwrap(), "{\"kind\":\"orbit\"}\n");
         assert!(rx.try_recv().is_err());
+
+        // Under backpressure, the bounded input channel drops excess inputs cleanly instead of growing unboundedly.
+        for _ in 0..INPUT_QUEUE_CAP {
+            assert!(stream.send_input(&json!({ "kind": "orbit" })));
+        }
+        assert!(!stream.send_input(&json!({ "kind": "orbit" })));
+    }
+
+    #[test]
+    fn coalesces_pushed_states_and_rejects_frames_over_max_dimension() {
+        use tokio::io::{AsyncBufReadExt, BufReader};
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let port = listener.local_addr().unwrap().port();
+            let server = tokio::spawn(async move {
+                let (stream, _) = listener.accept().await.unwrap();
+                let (reader, mut writer) = stream.into_split();
+                let mut lines = BufReader::new(reader).lines();
+                let _handshake = lines.next_line().await.unwrap().unwrap();
+
+                let write_state = |body: &[u8]| {
+                    let mut pkt = Vec::with_capacity(5 + body.len());
+                    pkt.push(TAG_STATE_JSON);
+                    pkt.extend_from_slice(&(body.len() as u32).to_le_bytes());
+                    pkt.extend_from_slice(body);
+                    pkt
+                };
+                writer.write_all(&write_state(br#"{"seq":1}"#)).await.unwrap();
+                writer.write_all(&write_state(br#"{"seq":2}"#)).await.unwrap();
+                writer.flush().await.unwrap();
+                tokio::time::sleep(std::time::Duration::from_millis(40)).await;
+
+                // Oversized width (4097 x 1) is under 32 MiB payload limit but exceeds 4096px GPU bound.
+                let width: u32 = 4097;
+                let height: u32 = 1;
+                let rgba_len = (width as usize) * (height as usize) * 4;
+                let payload_len = (FRAME_META_LEN + rgba_len) as u32;
+                let mut pkt = Vec::with_capacity(5 + payload_len as usize);
+                pkt.push(TAG_FRAME_RGBA8);
+                pkt.extend_from_slice(&payload_len.to_le_bytes());
+                let mut meta = [0u8; FRAME_META_LEN];
+                meta[0..8].copy_from_slice(&1u64.to_le_bytes());
+                meta[8..12].copy_from_slice(&width.to_le_bytes());
+                meta[12..16].copy_from_slice(&height.to_le_bytes());
+                pkt.extend_from_slice(&meta);
+                pkt.resize(pkt.len() + rgba_len, 0xAA);
+                let _ = writer.write_all(&pkt).await;
+                let _ = writer.flush().await;
+                tokio::time::sleep(std::time::Duration::from_millis(80)).await;
+            });
+
+            let shared = Arc::new(Shared::default());
+            let endpoint = DirectEndpoint {
+                port,
+                token: "tok".into(),
+                inputs: None,
+            };
+            let (_tx, rx) = mpsc::channel(INPUT_QUEUE_CAP);
+            let live = Arc::new(AtomicBool::new(true));
+            let res = run_stream(
+                shared.clone(),
+                "usd".into(),
+                endpoint,
+                live,
+                rx,
+                Arc::new(|| {}),
+            )
+            .await;
+            assert!(res.is_ok());
+            server.await.unwrap();
+
+            let pushed = shared.pushed_states.lock().unwrap();
+            assert_eq!(
+                pushed.len(),
+                1,
+                "multiple unpolled state pushes for one integration must coalesce, got {pushed:?}"
+            );
+            assert_eq!(pushed[0].1["seq"], 2);
+            assert!(
+                shared.viewport_rgba.lock().unwrap().is_empty(),
+                "frame with width=4097 must be rejected and not stored"
+            );
+        });
     }
 }

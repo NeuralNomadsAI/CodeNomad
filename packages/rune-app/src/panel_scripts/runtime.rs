@@ -422,6 +422,8 @@ impl Services for Lent {
     }
 
     fn image(&self, target: &Data, _thumbnail: bool) -> Option<rune::Image> {
+        const MAX_CACHED_IMAGES: usize = 128;
+        self.follow_session();
         let key = target.get("digest").as_str()?.to_owned();
         if let Some(image) = self.images.borrow().get(&key) {
             return Some(image.clone());
@@ -430,11 +432,18 @@ impl Services for Lent {
         match bytes.get(&key) {
             Some(Some(found)) => {
                 let image = self.cache.load(found.clone());
-                self.images.borrow_mut().insert(key, image.clone());
+                let mut images = self.images.borrow_mut();
+                if images.len() >= MAX_CACHED_IMAGES {
+                    images.clear();
+                }
+                images.insert(key, image.clone());
                 Some(image)
             }
             Some(None) => None,
             None => {
+                if bytes.len() >= MAX_CACHED_IMAGES {
+                    bytes.clear();
+                }
                 bytes.insert(key.clone(), None);
                 let (backend, id, digest, shared) = (
                     self.backend.clone(),
@@ -463,13 +472,18 @@ impl Services for Lent {
                                 .ok()
                         });
                     if let Some(decoded) = decoded {
-                        shared
-                            .bytes
-                            .lock()
-                            .unwrap()
-                            .insert(key, Some(Arc::from(decoded)));
-                        *shared.arrived.lock().unwrap() = true;
-                        wake();
+                        let current_session = shared.viewport_session.lock().unwrap();
+                        if *current_session == session {
+                            let mut map = shared.bytes.lock().unwrap();
+                            if map.len() >= MAX_CACHED_IMAGES {
+                                map.clear();
+                            }
+                            map.insert(key, Some(Arc::from(decoded)));
+                            drop(map);
+                            drop(current_session);
+                            *shared.arrived.lock().unwrap() = true;
+                            wake();
+                        }
                     }
                 });
                 None
@@ -551,6 +565,8 @@ impl Lent {
         }
         super::viewport_stream::reset(&self.shared);
         drop(epochs);
+        self.shared.bytes.lock().unwrap().clear();
+        self.images.borrow_mut().clear();
         self.viewport_images.borrow_mut().clear();
     }
 }
@@ -817,4 +833,72 @@ pub(crate) fn view(s: &State) -> Option<El> {
             .script()
             .render_uncached::<State>("render", rune_theme_codenomad::layout::dark()),
     )
+}
+
+#[cfg(test)]
+mod image_cache_tests {
+    use super::*;
+
+    #[test]
+    fn follow_session_clears_image_caches_and_cache_is_bounded() {
+        let backend = Backend::unauthenticated("http://127.0.0.1:9898/").unwrap();
+        let session = Rc::new(RefCell::new(Some("ses-1".to_owned())));
+        let wake: codenomad_client::Wake = Arc::new(|| {});
+        let lent = Lent {
+            backend,
+            id: "test.design".into(),
+            digest: "d1".into(),
+            shared: Arc::default(),
+            session: session.clone(),
+            cache: ImageCache::new(wake.clone()),
+            images: RefCell::default(),
+            viewport_images: RefCell::default(),
+            ready: Cell::new(0),
+            wake,
+        };
+        lent.follow_session();
+
+        // Seed cached bytes and decoded image entries, including a failed (None) entry.
+        let sample = Arc::<[u8]>::from(vec![0u8; 8]);
+        {
+            let mut bytes = lent.shared.bytes.lock().unwrap();
+            for i in 0..160 {
+                bytes.insert(format!("img-{i}"), Some(sample.clone()));
+            }
+            bytes.insert("failed-img".into(), None);
+        }
+        lent.images
+            .borrow_mut()
+            .insert("img-0".into(), lent.cache.load(sample.clone()));
+
+        // Switching conversations must drop cached image bytes and decoded handles so neither
+        // RAM nor transient failed entries accumulate across sessions.
+        *session.borrow_mut() = Some("ses-2".to_owned());
+        lent.follow_session();
+        assert!(
+            lent.shared.bytes.lock().unwrap().is_empty(),
+            "follow_session must clear shared image byte cache on conversation switch"
+        );
+        assert!(
+            lent.images.borrow().is_empty(),
+            "follow_session must clear decoded image handles on conversation switch"
+        );
+
+        // Filling more than 128 cached image lookups stays bounded.
+        {
+            let mut bytes = lent.shared.bytes.lock().unwrap();
+            for i in 0..140 {
+                bytes.insert(format!("bounded-{i}"), Some(sample.clone()));
+            }
+        }
+        for i in 0..140 {
+            let target = data(&serde_json::json!({ "digest": format!("bounded-{i}") }));
+            let _ = lent.image(&target, false);
+        }
+        assert!(
+            lent.images.borrow().len() <= 128,
+            "decoded image handle cache must stay bounded at 128 entries, got {}",
+            lent.images.borrow().len()
+        );
+    }
 }
