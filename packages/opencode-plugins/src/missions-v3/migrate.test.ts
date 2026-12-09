@@ -1,5 +1,8 @@
 import assert from "node:assert/strict"
 import { describe, it } from "node:test"
+import { Automation } from "@opencode/schema/automation"
+import { ProjectID } from "@opencode/schema/project-id"
+import { Session } from "@opencode/schema/session"
 import type { Schema } from "effect"
 import { migrateLegacyMissionsV2ToV3 } from "./migrate"
 import { missionMigratedKey, projectTokenFor } from "./schema"
@@ -117,7 +120,7 @@ describe("migrateLegacyMissionsV2ToV3 (anonymized codenomad-career fixture)", ()
           objective: `Run scheduled workflow: ${childTitles[i]!}`,
           template: "delivery",
           coordinatorSessionID: sessionID,
-          launch: { when: [{ kind: "cron", expression: `0 ${7 + i} * * 1-5`, zone: "Europe/Paris" }] },
+          launch: { timing: { kind: "immediate" } },
         },
         history: [{ id: `psg_${i}_1`, createdAt: baseTime + 10_000, settledAt: baseTime + 20_000, outcome: "completed" }],
       })
@@ -150,7 +153,7 @@ describe("migrateLegacyMissionsV2ToV3 (anonymized codenomad-career fixture)", ()
         })
       }
 
-      await storage.set(`${calendarPrefix}/cal_${i + 1}`, {
+      if (i < 8) await storage.set(`${calendarPrefix}/cal_${i + 1}`, {
         version: 1,
         launched: { automationID: `aut_${i + 1}`, run: 2, missionID: childID, at: baseTime + 20_000, outcome: "completed" },
         coordinatorSessionID: sessionID,
@@ -273,7 +276,27 @@ describe("migrateLegacyMissionsV2ToV3 (anonymized codenomad-career fixture)", ()
 
     const legacySnapshotBefore = new Map(storage.data)
 
-    const report = await migrateLegacyMissionsV2ToV3(storage, projectID, projectCanonical, () => baseTime + 100_000)
+    const automations = childTitles.map((title, i) => ({
+      id: Automation.ID.make(`aut_${i + 1}`),
+      projectID: ProjectID.make(projectID),
+      directory: projectCanonical,
+      sessionID: Session.ID.make(`ses_cn_schedule_calendar_${token}`),
+      name: title,
+      status: i === 9 ? "paused" as const : "active" as const,
+      tz: "Europe/Paris",
+      trigger: { type: "cron" as const, cron: `0 ${7 + i} * * 1-5` },
+      action: {
+        type: "code" as const,
+        code: "return { state: { last: await tools.codenomad.mission_calendar_run(args) } }",
+        args: {
+          calendar: `cal_${i + 1}`, title,
+          prepared: i < 8 ? `msn_previous_${i}` : `msn_child_${String(i + 1).padStart(2, "0")}`,
+        },
+      },
+    }))
+    const report = await migrateLegacyMissionsV2ToV3(
+      storage, projectID, projectCanonical, () => baseTime + 100_000, async () => automations,
+    )
     assert.equal(report.skipped, false)
     assert.equal(report.migrated, 12)
     assert.equal(report.skippedTombstones, 54)
@@ -292,12 +315,15 @@ describe("migrateLegacyMissionsV2ToV3 (anonymized codenomad-career fixture)", ()
 
     const children = docs.filter(d => d.parentID === masterID)
     assert.equal(children.length, 10)
-    for (const child of children) {
+    for (const [i, title] of childTitles.entries()) {
+      const child = children.find(doc => doc.title === title)!
       assert.equal(child.rootID, masterID)
       assert.equal(child.autoReport, true)
       assert.equal(child.schedules.length, 1)
-      assert.equal(child.schedules[0]!.trigger.type, "cron")
-      assert.equal(child.status, "idle")
+      assert.equal(child.schedules[0]!.id, `cal:cal_${i + 1}`)
+      assert.deepEqual(child.schedules[0]!.trigger, { type: "cron", cron: `0 ${7 + i} * * 1-5`, tz: "Europe/Paris" })
+      assert.equal(child.status, i === 9 ? "paused" : "idle")
+      assert(child.schedules[0]!.enabled)
     }
 
     const driftedChild = docs.find(d => d.id === "msn_child_02")!
@@ -319,7 +345,8 @@ describe("migrateLegacyMissionsV2ToV3 (anonymized codenomad-career fixture)", ()
       assert.deepEqual(storage.data.get(legacyKey), legacyVal)
     }
 
-    const secondRun = await migrateLegacyMissionsV2ToV3(storage, projectID, projectCanonical, () => baseTime + 200_000)
+    const secondRun = await migrateLegacyMissionsV2ToV3(storage, projectID, projectCanonical,
+      () => baseTime + 200_000, () => assert.fail("Already migrated projects must not read native calendars"))
     assert.deepEqual(secondRun, {
       skipped: true,
       migrated: 0,

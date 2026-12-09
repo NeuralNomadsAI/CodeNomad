@@ -39,13 +39,17 @@ export function missionsV3Plugin(options: MissionsV3PluginOptions = {}) {
           options.now,
         )
 
-        // One-shot lossless migration from legacy v2 keys (short-circuits via _migrated).
+        // The first migration also reads the native Automations that own calendar rules.
         yield* Effect.promise(() =>
           migrateLegacyMissionsV2ToV3(
             storage,
             ctx.location.project.id,
             ctx.location.project.canonical,
             options.now,
+            () => Effect.runPromise(
+              ctx.experimental.automation.list({ directory: ctx.location.directory }),
+              { signal: controller.signal },
+            ),
           ).catch(() => undefined),
         )
 

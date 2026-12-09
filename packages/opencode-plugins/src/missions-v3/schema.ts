@@ -77,6 +77,12 @@ export const MissionEventConditionV3Schema = Schema.Union([
     author: Schema.optionalKey(Schema.String),
   }),
   Schema.Struct({
+    kind: Schema.Literal("repository-activity"),
+    provider: MissionForgeProviderSchema, host: Schema.String, repository: Schema.String,
+    event: Schema.Literals(["issue-created", "pull-request-opened", "pull-request-merged"]),
+    author: Schema.optionalKey(Schema.String),
+  }),
+  Schema.Struct({
     kind: Schema.Literals(["github-issue", "github-pull-request", "github-security-alert", "github-notification"]),
     repository: Schema.optionalKey(Schema.String), author: Schema.optionalKey(Schema.String),
   }),
@@ -134,6 +140,7 @@ export const MissionDocV3Schema = Schema.Struct({
   title: Schema.String, objective: Schema.String, notes: Schema.optionalKey(Schema.String),
   template: MissionTemplateIdSchema, status: MissionStatusSchema,
   sessionID: Schema.optionalKey(Schema.String), autoReport: Schema.Boolean,
+  migrationCalendarDirectory: Schema.optionalKey(Schema.String),
   nodes: Schema.Array(MissionNodeV3Schema), schedules: Schema.Array(MissionScheduleV3Schema),
   runs: Schema.Array(MissionRunV3Schema), reports: Schema.Array(MissionReportV3Schema),
   goal: Schema.optionalKey(MissionGoalStateV3Schema), summary: Schema.optionalKey(Schema.String),

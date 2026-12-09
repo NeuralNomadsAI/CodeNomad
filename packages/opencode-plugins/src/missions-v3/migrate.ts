@@ -1,3 +1,4 @@
+import type { Automation } from "@opencode/schema/automation"
 import type { Schema } from "effect"
 import {
   MISSION_MAX_NODES, MISSION_MAX_REPORTS, MISSION_MAX_RUNS, MISSION_MAX_SCHEDULES,
@@ -13,6 +14,7 @@ const LEGACY_DOCS_PREFIX = "codenomad-missions/documents-v1"
 const LEGACY_JOURNAL_PREFIX = "codenomad-missions/v2"
 const LEGACY_CALENDAR_PREFIX = "codenomad-missions/calendar-v1"
 const LEGACY_GOAL_PREFIX = "codenomad-missions/coordinator-goal-v1"
+const LEGACY_CALENDAR_CODE = "return { state: { last: await tools.codenomad.mission_calendar_run(args) } }"
 const VALID_TEMPLATES = new Set<MissionTemplateId>(["custom", "debug", "wayfinder", "delivery", "compare"])
 
 export interface MigrationReport {
@@ -24,6 +26,8 @@ export interface MigrationReport {
 }
 
 type JsonObj = Record<string, unknown>
+type LegacyAutomation = Pick<Automation.Info,
+  "id" | "projectID" | "sessionID" | "directory" | "name" | "trigger" | "tz" | "status" | "action">
 const isObj = (v: unknown): v is JsonObj => typeof v === "object" && v !== null && !Array.isArray(v)
 const str = (v: unknown): string | undefined => (typeof v === "string" && v.trim() ? v.trim() : undefined)
 const num = (v: unknown): number | undefined => (typeof v === "number" && Number.isFinite(v) ? v : undefined)
@@ -65,13 +69,64 @@ function parseLegacyCondition(raw: unknown): MissionEventConditionV3 | undefined
   }
   if (kind === "repository-activity" && str(raw.host) && str(raw.repository)) {
     const provider = raw.provider === "gitlab" || raw.provider === "gitea" ? raw.provider : "github"
-    const activity = raw.activity === "issues" || raw.activity === "pull-requests" || raw.activity === "releases" ? raw.activity : "all"
-    return { kind: "repository-activity", provider, host: str(raw.host)!, repository: str(raw.repository)!, activity, ...(str(raw.author) ? { author: str(raw.author) } : {}) }
+    const identity = { kind, provider, host: str(raw.host)!, repository: str(raw.repository)!, ...(str(raw.author) ? { author: str(raw.author)!.toLowerCase() } : {}) } as const
+    const event = raw.event === "pull-request-created" ? "pull-request-opened" : raw.event
+    if (event === "issue-created" || event === "pull-request-opened" || event === "pull-request-merged") return { ...identity, event }
+    if (raw.event !== undefined) return undefined
+    if (raw.activity === "issues" || raw.activity === "pull-requests" || raw.activity === "releases" || raw.activity === "all") {
+      return { ...identity, activity: raw.activity }
+    }
   }
   if (kind === "github-issue" || kind === "github-pull-request" || kind === "github-security-alert" || kind === "github-notification") {
     return { kind, ...(str(raw.repository) ? { repository: str(raw.repository) } : {}), ...(str(raw.author) ? { author: str(raw.author) } : {}) }
   }
   return undefined
+}
+
+function legacyCalendarID(raw: unknown): string | undefined {
+  return typeof raw === "string" && /^[A-Za-z0-9_-]{3,100}$/.test(raw) ? raw : undefined
+}
+
+/** The native Automation owns the recurring rule; a calendar's last launch is a one-time Mission. */
+function readLegacyCalendars(
+  projectID: string,
+  automations: readonly LegacyAutomation[],
+  slots: ReadonlyMap<string, JsonObj>,
+  tombstoned: ReadonlySet<string>,
+) {
+  const calendars = new Map<string, { directory: string; args: JsonObj; slot?: JsonObj; schedules: MissionScheduleV3[] }>()
+  for (const { id, projectID: owner, sessionID, directory, name, trigger, tz, status, action } of automations) {
+    if (owner !== projectID || status === "done" || action.type !== "code"
+      || action.code !== LEGACY_CALENDAR_CODE || !isObj(action.args)) continue
+    if (trigger.type !== "cron" && trigger.type !== "every") continue
+    // v2 reserved a calendar carrier per project and directory.
+    if (sessionID !== `ses_cn_schedule_calendar_${stableToken(`${projectID}\0${directory}`)}`) continue
+
+    const args = action.args
+    const calendarID = legacyCalendarID(args.calendar) ?? id
+    const slot = slots.get(calendarID)
+    const launched = isObj(slot?.launched) ? legacyCalendarID(slot.launched.missionID) : undefined
+    const linked = launched ?? legacyCalendarID(args.prepared)
+    const missionID = linked && !tombstoned.has(linked) ? linked : `msn_cal_${stableToken(calendarID)}`
+    const conditions = Array.isArray(args.when)
+      ? args.when.map(parseLegacyCondition).filter(condition => condition !== undefined)
+      : []
+    // An unsupported condition must never turn a conditional launch into an unconditional one.
+    if (Array.isArray(args.when) && conditions.length !== args.when.length) continue
+
+    const calendar = calendars.get(missionID) ?? { directory, args, ...(slot ? { slot } : {}), schedules: [] }
+    if (calendar.schedules.length >= MISSION_MAX_SCHEDULES) continue
+    calendar.schedules.push({
+      id: calendar.schedules.length ? `sch_${stableToken(id)}` : `cal:${calendarID}`,
+      name: trimText(name, 80),
+      kind: "mission",
+      enabled: status === "active",
+      trigger: { ...trigger, tz: trigger.tz ?? tz },
+      ...(conditions.length ? { conditions } : {}),
+    })
+    calendars.set(missionID, calendar)
+  }
+  return calendars
 }
 
 function extractSchedules(missionID: string, title: string, launch: unknown, enabled: boolean): MissionScheduleV3[] {
@@ -80,9 +135,13 @@ function extractSchedules(missionID: string, title: string, launch: unknown, ena
   const conditions: MissionEventConditionV3[] = []
   if (Array.isArray(launch.when)) {
     for (const item of launch.when) {
-      if (!isObj(item)) continue
+      if (!isObj(item)) return []
       if (item.kind === "cron" && str(item.expression)) triggers.push({ type: "cron", cron: str(item.expression)!, tz: str(item.zone) ?? "UTC" })
-      else { const cond = parseLegacyCondition(item); if (cond) conditions.push(cond) }
+      else {
+        const condition = parseLegacyCondition(item)
+        if (!condition) return []
+        conditions.push(condition)
+      }
     }
     if (triggers.length === 0 && conditions.length > 0) triggers.push({ type: "every", every: "15 minutes" })
   } else if (isObj(launch.timing)) {
@@ -98,8 +157,11 @@ function extractSchedules(missionID: string, title: string, launch: unknown, ena
         if (isObj(cal) && str(cal.expression)) triggers.push({ type: "cron", cron: str(cal.expression)!, tz: str(cal.zone) ?? "UTC" })
       }
     }
-    const cond = parseLegacyCondition(launch.condition)
-    if (cond) conditions.push(cond)
+    if (launch.condition != null) {
+      const condition = parseLegacyCondition(launch.condition)
+      if (!condition) return []
+      conditions.push(condition)
+    }
   }
   return triggers.slice(0, MISSION_MAX_SCHEDULES).map((trigger, i) => ({
     id: `sch_${stableToken(`${missionID}\0${i}\0${JSON.stringify(trigger)}`, 16)}`,
@@ -206,6 +268,7 @@ export async function migrateLegacyMissionsV2ToV3(
   projectID: string,
   projectCanonical: string,
   now: () => number = Date.now,
+  listAutomations?: () => Promise<readonly LegacyAutomation[]>,
 ): Promise<MigrationReport> {
   const token = projectTokenFor(projectID, projectCanonical)
   const migratedKey = missionMigratedKey(token)
@@ -214,12 +277,13 @@ export async function migrateLegacyMissionsV2ToV3(
   }
 
   const docsBase = `${LEGACY_DOCS_PREFIX}/project/${token}`
-  const [tombstonesRaw, docEntries, journalEntries, calendarEntries, goalEntries] = await Promise.all([
+  const [tombstonesRaw, docEntries, journalEntries, calendarEntries, goalEntries, automations] = await Promise.all([
     storage.get(`${docsBase}/tombstones`),
     scanAll(storage, `${docsBase}/missions/`),
     scanAll(storage, `${LEGACY_JOURNAL_PREFIX}/${token}/`),
     scanAll(storage, `${LEGACY_CALENDAR_PREFIX}/${token}/`),
     scanAll(storage, `${LEGACY_GOAL_PREFIX}/${token}/`),
+    listAutomations?.() ?? [],
   ])
 
   const tombstoned = new Set<string>()
@@ -260,12 +324,15 @@ export async function migrateLegacyMissionsV2ToV3(
 
   const calendarByMission = new Map<string, JsonObj>()
   const calendarBySession = new Map<string, JsonObj>()
+  const calendarSlots = new Map<string, JsonObj>()
   for (const entry of calendarEntries) {
     if (!isObj(entry.value)) continue
+    calendarSlots.set(entry.key.slice(`${LEGACY_CALENDAR_PREFIX}/${token}/`.length), entry.value)
     const launched = isObj(entry.value.launched) ? entry.value.launched : undefined
     if (launched && str(launched.missionID)) calendarByMission.set(str(launched.missionID)!, entry.value)
     if (str(entry.value.coordinatorSessionID)) calendarBySession.set(str(entry.value.coordinatorSessionID)!, entry.value)
   }
+  const nativeCalendars = readLegacyCalendars(projectID, automations, calendarSlots, tombstoned)
 
   const goalByMission = new Map<string, MissionGoalStateV3>()
   for (const entry of goalEntries) {
@@ -279,29 +346,36 @@ export async function migrateLegacyMissionsV2ToV3(
     })
   }
 
-  const candidates: Array<{ doc: MissionDocV3; preparedByMissionID?: string; score: number }> = []
+  const candidates: Array<{ doc: MissionDocV3; preparedByMissionID?: string; nativeCalendar: boolean; score: number }> = []
   const timestamp = now()
-  for (const id of new Set([...legacyDocs.keys(), ...replayed.keys()])) {
+  for (const id of new Set([...legacyDocs.keys(), ...replayed.keys(), ...nativeCalendars.keys()])) {
     if (tombstoned.has(id)) continue
     const rawDoc = legacyDocs.get(id), journal = replayed.get(id)
     const cfg = rawDoc && isObj(rawDoc.configuration) ? rawDoc.configuration : undefined
-    const title = str(cfg?.title) ?? journal?.title ?? trimText(str(cfg?.objective) ?? journal?.objective ?? id, 80)
-    const objective = str(cfg?.objective) ?? journal?.objective ?? title
-    const notes = typeof cfg?.notes === "string" ? cfg.notes : journal?.notes
+    const calendar = nativeCalendars.get(id)
+    const title = str(calendar?.args.title) ?? str(cfg?.title) ?? journal?.title
+      ?? trimText(str(cfg?.objective) ?? journal?.objective ?? id, 80)
+    const objective = str(calendar?.args.objective) ?? str(cfg?.objective) ?? journal?.objective ?? title
+    const notes = str(calendar?.args.notes) ?? (typeof cfg?.notes === "string" ? cfg.notes : journal?.notes)
     const oneTime = rawDoc && isObj(rawDoc.oneTime) ? rawDoc.oneTime : undefined
     const pending = rawDoc && isObj(rawDoc.pending) ? rawDoc.pending : undefined
-    const calSlot = calendarByMission.get(id)
+    const calSlot = calendar?.slot ?? calendarByMission.get(id)
       ?? (str(oneTime?.coordinatorSessionID) ? calendarBySession.get(str(oneTime?.coordinatorSessionID)!) : undefined)
       ?? (journal?.sessionID ? calendarBySession.get(journal.sessionID) : undefined)
     const sessionID = str(pending?.coordinatorSessionID) ?? str(oneTime?.coordinatorSessionID)
-      ?? journal?.sessionID ?? str(cfg?.coordinatorSessionID) ?? (calSlot ? str(calSlot.coordinatorSessionID) : undefined)
+      ?? journal?.sessionID ?? str(cfg?.coordinatorSessionID) ?? str(calSlot?.coordinatorSessionID)
+      ?? str(calendar?.args.coordinatorSessionID)
 
     const rawDocState = rawDoc ? str(rawDoc.state) : undefined
     const schedulesEnabled = rawDocState !== "paused" && rawDocState !== "stopped" && rawDocState !== "finished"
-    const schedules = extractSchedules(id, title, cfg?.launch, schedulesEnabled)
+    const calendarPaused = calendar?.schedules.every(schedule => !schedule.enabled) ?? false
+    // The Mission owns a whole-calendar pause; resuming it re-enables all its rules.
+    const schedules = calendar
+      ? calendar.schedules.map(schedule => calendarPaused ? { ...schedule, enabled: true } : schedule)
+      : extractSchedules(id, title, cfg?.launch, schedulesEnabled)
 
     const runs: MissionRunV3[] = []
-    if (rawDoc && Array.isArray(rawDoc.history)) {
+    if (rawDoc && Array.isArray(rawDoc.history) && (!calendar || !Array.isArray(calSlot?.history))) {
       for (const h of rawDoc.history) {
         if (!isObj(h)) continue
         const o = str(h.outcome)
@@ -323,7 +397,13 @@ export async function migrateLegacyMissionsV2ToV3(
     }
 
     let status: MissionStatus
-    if (journal?.status === "completed" || journal?.status === "failed") {
+    if (calendar) {
+      const launch = isObj(calendar.slot?.launched) ? calendar.slot.launched : undefined
+      const settled = str(launch?.outcome) || journal?.status === "completed" || journal?.status === "failed"
+      const activeLaunch = pending || (launch && launch.placeholder !== true && rawDocState === "running"
+        && journal?.runState !== "paused" && journal?.runState !== "stopped")
+      status = calendarPaused ? "paused" : activeLaunch && !settled ? "running" : "idle"
+    } else if (journal?.status === "completed" || journal?.status === "failed") {
       status = schedules.some(s => s.enabled) && journal.status === "completed" ? "idle" : journal.status
     } else if (journal?.runState === "stopped" || rawDocState === "stopped") status = "stopped"
     else if (journal?.runState === "paused" || rawDocState === "paused") status = "paused"
@@ -342,15 +422,17 @@ export async function migrateLegacyMissionsV2ToV3(
     )
     const doc: MissionDocV3 = {
       version: MISSION_V3_VERSION, id, projectID, projectCanonical, parentID: null, rootID: id,
-      title: safeTitle, objective: safeObjective, ...(notes ? { notes } : {}), template: toTemplate(cfg?.template ?? journal?.template),
+      title: safeTitle, objective: safeObjective, ...(notes ? { notes } : {}),
+      template: toTemplate(calendar?.args.template ?? cfg?.template ?? journal?.template),
       status, ...(sessionID ? { sessionID } : {}), autoReport: false,
+      ...(calendar ? { migrationCalendarDirectory: calendar.directory } : {}),
       nodes: safeNodes,
       schedules: schedules.slice(0, MISSION_MAX_SCHEDULES), runs: runs.slice(-MISSION_MAX_RUNS), reports: (journal?.reports ?? []).slice(-MISSION_MAX_REPORTS),
       ...(goal ? { goal } : {}), ...(journal?.summary ? { summary: journal.summary } : {}),
       revision: Math.max(1, Math.floor(num(rawDoc?.revision) ?? 1)), createdAt, updatedAt,
     }
     const score = (schedules.length > 0 ? 1_000_000 : 0) + runs.length * 1000 + doc.revision * 10 + (goal ? 50 : 0)
-    candidates.push({ doc, preparedByMissionID: journal?.preparedByMissionID, score })
+    candidates.push({ doc, preparedByMissionID: journal?.preparedByMissionID, nativeCalendar: Boolean(calendar), score })
   }
 
   const dedupedByKey = new Map<string, typeof candidates[number]>()
@@ -361,8 +443,10 @@ export async function migrateLegacyMissionsV2ToV3(
     const dedupKey = `${item.doc.title.trim().toLowerCase()}\0${item.doc.sessionID}`
     const existing = dedupedByKey.get(dedupKey)
     if (!existing) { dedupedByKey.set(dedupKey, item); continue }
+    if (existing.nativeCalendar && item.nativeCalendar) { unkeyed.push(item); continue }
     deduplicated++
-    const pickNew = item.score !== existing.score ? item.score > existing.score
+    const pickNew = item.nativeCalendar !== existing.nativeCalendar ? item.nativeCalendar
+      : item.score !== existing.score ? item.score > existing.score
       : item.doc.updatedAt !== existing.doc.updatedAt ? item.doc.updatedAt > existing.doc.updatedAt : item.doc.id < existing.doc.id
     if (pickNew) dedupedByKey.set(dedupKey, item)
   }

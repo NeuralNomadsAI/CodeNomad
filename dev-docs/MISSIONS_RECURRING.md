@@ -9,7 +9,7 @@ Mission schedules live directly inside `MissionDocV3.schedules[]` (`packages/ope
 
 ## Triggers and conditions
 - Native triggers: `cron` (`cron`, `tz`), `every` (`every`, optional `tz`), and `at` (`at`, optional `tz`).
-- Each enabled schedule on a `running` or `idle` Mission registers an OpenCode Automation running `return await tools.codenomad.mission_tick(args)` bound to the Mission's session (`runtime.ts`, `runtime-schedule.ts`). Pausing, stopping, or deleting the Mission removes its registered Automations cleanly.
+- Each enabled schedule on a `running` or `idle` Mission registers an OpenCode Automation that calls `tools.codenomad.mission_tick(args)` in the Mission's session and returns the result in native Automation state (`runtime-helpers.ts`, `runtime-schedule.ts`). Pausing, stopping, or deleting the Mission removes its registered Automations cleanly.
 - Optional `conditions[]` (`events.ts`) evaluate deterministic checkpoints before firing:
   - `files-changed`: SHA-256 digest of relative project files (path-traversal and symlink rejected, 4 MiB cap)
   - `branch-commits`: local `git rev-parse --verify <ref>`

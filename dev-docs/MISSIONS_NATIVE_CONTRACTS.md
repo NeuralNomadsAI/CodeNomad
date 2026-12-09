@@ -4,7 +4,7 @@
 
 - **`ctx.storage`** (`get`, `set`, `remove`, `scan`): stores each Mission as a JSON document at `missions-v3/<projectToken>/<missionID>` and reads legacy `codenomad-missions/` keys once during first-load migration (`migrate.ts`).
 - **`ctx.session`** (`create`, `prompt`, `command`, `interrupt`, `remove`, `hook("context")`, `hook("experimental.idle")`): creates and manages root Mission sessions, sends opening prompts and upward `[Sub-mission · <title>]` reports with `delivery: "queue"`, arms/pauses/clears `/goal`, injects bounded `<mission-context>`, and detects idle transitions.
-- **`ctx.experimental.automation`** (`create`, `delete`): registers native scheduled ticks invoking `return await tools.codenomad.mission_tick(args)` bound to the Mission's session.
+- **`ctx.experimental.automation`** (`list`, `create`, `delete`): reads native calendar rules during migration and registers session-bound ticks returning `codenomad.mission_tick` results as Automation state.
 - **`ctx.rpc(Goal.Definition)`**: reads `/goal` state and subscribes to `changed` events for live reconciliation.
 - **`ctx.rpc.register(CODENOMAD_MISSIONS_V3_RPC, ...)`**: serves `list`, `get`, `create`, `update`, `control`, `delete`, `playbooks` and emits `changed` events.
 - **`ctx.tool.transform`**: registers `mission_manage`, `mission_read`, `mission_task`, `mission_report`, and the session-scoped Code Mode tick tool `codenomad.mission_tick`.

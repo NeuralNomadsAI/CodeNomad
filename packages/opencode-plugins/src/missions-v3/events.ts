@@ -5,6 +5,7 @@ import path from "node:path"
 import { forgeRepositoryOpener, type ForgeRepositoryOpener } from "../forge/open-repository"
 import { includedCliTransport, type ForgeTransport } from "../forge/transport"
 import { runGitProcess } from "../workspaces/git-process"
+import { readForgeEvents } from "./forge-activity"
 import {
   stableToken,
   type MissionEventCheckpointV3,
@@ -159,7 +160,10 @@ async function readBranchCommits(
     throw new Error(`Invalid git ref: ${ref}`)
   }
   let targetDir = path.resolve(root)
-  if (directory !== undefined) {
+  if (directory !== undefined && path.isAbsolute(directory)) {
+    // v2 stored the absolute location of the monitored checkout.
+    if (path.relative(targetDir, directory) !== "") throw new Error("Branch observation moved to another checkout")
+  } else if (directory !== undefined) {
     safeRelativeFilePath(root, directory)
     const rootReal = await fs.realpath(root)
     const resolved = await resolveSafeEntry(root, rootReal, directory, "dir")
@@ -255,7 +259,8 @@ async function readForgeActivity(
   >,
   deps: Required<EventEvaluatorDeps>,
   signal: AbortSignal,
-): Promise<{ fingerprint: string; summary: string }> {
+  previous?: MissionEventCheckpointV3,
+): Promise<{ fingerprint: string; summary: string; data?: MissionEventCheckpointV3["data"]; changed?: boolean }> {
   let transport: ForgeTransport
   let endpoint: string
   let filterOpts: { author?: string; excludePullRequests?: boolean } = {}
@@ -264,6 +269,10 @@ async function readForgeActivity(
     const conn = await deps.forge.openRepository(root, false, signal)
     if (conn.status !== "ok") throw new Error(`Forge unavailable: ${conn.reason}`)
     assertForgeMatches(conn.repository, condition)
+    if ("event" in condition) {
+      if (conn.repository.path !== repoSlug) throw new Error("Repository event source changed")
+      return readForgeEvents(conn.transport, condition, previous, signal)
+    }
     transport = conn.transport
     const repo = condition.provider === "gitlab" ? encodeURIComponent(repoSlug) : repoSlug
     const prefix = condition.provider === "gitlab" ? `projects/${repo}` : `repos/${repo}`
@@ -358,7 +367,8 @@ export async function evaluateConditions(
     for (const condition of conditions) {
       live.throwIfAborted()
       const key = conditionKey(condition)
-      let observed: { fingerprint: string; summary: string }
+      const prior = previousMap.get(key)
+      let observed: { fingerprint: string; summary: string; data?: MissionEventCheckpointV3["data"]; changed?: boolean }
       if (condition.kind === "files-changed") {
         observed = await readFilesChanged(root, condition.paths, live)
       } else if (condition.kind === "branch-commits") {
@@ -366,16 +376,16 @@ export async function evaluateConditions(
       } else if (condition.kind === "remote-branch-commits") {
         observed = await readRemoteBranch(root, condition, resolvedDeps.forge, live)
       } else {
-        observed = await readForgeActivity(root, condition, resolvedDeps, live)
+        observed = await readForgeActivity(root, condition, resolvedDeps, live, prior)
       }
-      const prior = previousMap.get(key)
       nextCheckpoints.push({
         key,
         kind: condition.kind,
         fingerprint: observed.fingerprint,
         updatedAt: timestamp,
+        ...(observed.data === undefined ? {} : { data: observed.data }),
       })
-      if (prior && prior.fingerprint !== observed.fingerprint) {
+      if (observed.changed ?? (prior && prior.fingerprint !== observed.fingerprint)) {
         changes.push(observed.summary)
       }
     }

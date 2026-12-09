@@ -1,7 +1,9 @@
 import type { Plugin } from "@opencode/plugin/effect"
 import { Automation } from "@opencode/schema/automation"
 import type { Goal } from "@opencode/schema/goal"
+import { AbsolutePath } from "@opencode/schema/schema"
 import { Session } from "@opencode/schema/session"
+import { Effect } from "effect"
 import type { EventEvaluatorDeps } from "./events"
 import {
   MISSION_GOAL_ARMING_GRACE_MS, MISSION_GOAL_RESTART_REASON, MISSION_MAX_RESTART_RESUMES,
@@ -143,17 +145,36 @@ export class MissionRuntimeV3 {
     parentID: string | null,
     title: string,
     parentSessionID?: string,
+    directory: string = this.ctx.location.directory,
   ): Promise<string> {
     const createdSession = await this.native.run(
       this.ctx.session.create({
         title,
         ...(parentSessionID ? { parentID: Session.ID.make(parentSessionID) } : {}),
-        location: { directory: this.ctx.location.directory },
+        location: { directory: AbsolutePath.make(directory) },
         metadata: { "codenomad.mission": { version: MISSION_V3_VERSION, missionID: id, rootID, parentID } },
         permissions: MISSION_SESSION_PERMISSIONS,
       }),
     )
     return createdSession.id
+  }
+
+  private async ensureCalendarCoordinator(doc: MissionDocV3): Promise<MissionDocV3> {
+    const directory = doc.migrationCalendarDirectory
+    if (!directory || (doc.status !== "idle" && doc.status !== "running")) return doc
+    const existing = doc.sessionID ? await this.native.run(
+      this.ctx.session.get({ sessionID: Session.ID.make(doc.sessionID) }).pipe(Effect.catch(error =>
+        typeof error === "object" && error !== null && "_tag" in error && error._tag === "Session.NotFoundError"
+          ? Effect.succeed(undefined)
+          : Effect.fail(error),
+      )),
+    ) : undefined
+    if (existing && existing.projectID !== doc.projectID) throw new Error("Calendar coordinator belongs to another project")
+    const parent = !existing && doc.parentID ? await this.store.get(doc.parentID) : undefined
+    const sessionID = existing?.id ?? await this.createMissionSession(doc.id, doc.rootID, doc.parentID, doc.title, parent?.sessionID, directory)
+    return this.store.update(doc.id, doc.revision, ({ migrationCalendarDirectory: _, ...current }) => ({
+      ...current, sessionID,
+    }))
   }
 
   private async syncParentNode(child: MissionDocV3, ts: number): Promise<void> {
@@ -508,6 +529,7 @@ export class MissionRuntimeV3 {
           if (!latest || latest.status !== "paused") return
           const nextStatus: MissionStatus = !latest.runs.some(r => r.status === "running") && latest.schedules.some(s => s.enabled) ? "idle" : "running"
           let updated = await this.store.update(latest.id, undefined, cur => ({ ...cur, status: nextStatus }))
+          updated = await this.ensureCalendarCoordinator(updated)
           updated = await this.native.syncAutomations(updated)
           if (nextStatus === "running") {
             const armed = await this.native.armGoal(updated)
@@ -665,7 +687,7 @@ export class MissionRuntimeV3 {
     if (this.isAborted()) return "noop"
     const doc = await this.store.get(missionID)
     if (!doc || this.isAborted()) return "noop"
-    const current = await this.native.syncAutomations(doc)
+    const current = await this.native.syncAutomations(await this.ensureCalendarCoordinator(doc))
     if (current.revision !== doc.revision) this.emit(current)
     if (this.isAborted()) return "noop"
 
