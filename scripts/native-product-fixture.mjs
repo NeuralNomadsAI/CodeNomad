@@ -65,7 +65,7 @@ export async function fixtureEnvironment(root, extra = {}) {
   Object.assign(env, {
     HOME: root, USERPROFILE: root, OPENCODE_TEST_HOME: root,
     APPDATA: path.join(root, "AppData", "Roaming"), LOCALAPPDATA: path.join(root, "AppData", "Local"),
-    // 2.0.29+ reads system-managed settings from %ProgramData%\opencode on Windows.
+    // Redirect %ProgramData% for runtimes before 2.5.0; 2.5.0+ resolves ProgramData from the OS drive (guarded by assertNoSystemOpenCodeConfig).
     ProgramData: path.join(root, "ProgramData"), TEMP: temp, TMP: temp, TMPDIR: temp,
     XDG_CONFIG_HOME: path.join(root, "XDG_CONFIG_HOME"), XDG_DATA_HOME: path.join(root, "XDG_DATA_HOME"),
     XDG_STATE_HOME: path.join(root, "XDG_STATE_HOME"), XDG_CACHE_HOME: path.join(root, "XDG_CACHE_HOME"),

@@ -41,7 +41,7 @@ Para problemas con controladores gráficos de Linux o al iniciar con FUSE, consu
 
 | Requisito | Dónde debe estar disponible | Requisito actual |
 | --- | --- | --- |
-| CLI de OpenCode | Equipo de ejecución seleccionado, incluida la distribución WSL seleccionada cuando corresponda | Mínimo **2.4.2**; **2.4.6** es la versión recomendada/verificada. Las versiones más nuevas o personalizadas pasan una validación de contratos en lugar de prohibirse por no haberse probado. |
+| CLI de OpenCode | Equipo de ejecución seleccionado, incluida la distribución WSL seleccionada cuando corresponda | Mínimo **2.4.2**; **2.5.0** es la versión recomendada/verificada. Las versiones más nuevas o personalizadas pasan una validación de contratos en lugar de prohibirse por no haberse probado. |
 | Git | `PATH` de la cuenta del backend de CodeNomad | Necesario para la identidad del repositorio, las operaciones Git y los worktrees. No está incluido con CodeNomad. |
 | Carpeta del espacio de trabajo | Disco accesible para el backend | Una carpeta física abierta explícitamente, no una carpeta local del dispositivo deducida por un navegador remoto o un teléfono. |
 | Cadena de herramientas de compilación *(solo compilaciones desde el código fuente)* | Equipo de compilación | Rust `1.99.1`, Git y el Bun integrado de OpenCode fijado en `.opencode-bun` para los scripts de empaquetado y ayuda; consulta [Compilar desde el código fuente](support.md#build-from-source). Las versiones de escritorio, los binarios independientes `codenomad-rs` y las compilaciones desde el código fuente no requieren Node.js ni npm. |
