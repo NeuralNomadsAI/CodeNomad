@@ -142,6 +142,7 @@ pub fn segments<S: 'static>(
 /// 1px `border-base` frame with 1px dividers, 68px minimum option width, 12px text, and
 /// 12% accent tint blended over `surface-control`.
 pub fn theme_segments<S: 'static>(
+    group_key: &str,
     label: &str,
     options: &[&str],
     selected: Option<usize>,
@@ -188,10 +189,10 @@ pub fn theme_segments<S: 'static>(
         } else {
             segment = segment.hover(hover_fill);
         }
-        let key = format!("segment{index}");
+        let key = format!("{group_key}-segment{index}");
         crate::selection_controls::Radio::custom(key.clone(), option, active, segment).key(key)
     });
-    crate::selection_controls::RadioGroup::new("", label)
+    crate::selection_controls::RadioGroup::new(group_key, label)
         .horizontal()
         .disabled(disabled)
         .container(container)

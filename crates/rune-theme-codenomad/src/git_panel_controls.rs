@@ -236,10 +236,10 @@ pub fn fit_modes<S: 'static>(
         } else {
             kit.interactive(segment)
         };
-        let key = format!("segment{i}");
+        let key = format!("git-mode-segment{i}");
         crate::selection_controls::Radio::custom(key.clone(), label, active, segment).key(key)
     });
-    crate::selection_controls::RadioGroup::new("", title)
+    crate::selection_controls::RadioGroup::new("git-mode", title)
         .horizontal()
         .container(container)
         .items(items)

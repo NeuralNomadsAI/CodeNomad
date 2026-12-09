@@ -146,13 +146,14 @@ impl Radio {
         self
     }
 
-    fn into_headless(self) -> headless::RadioItem {
+    fn into_headless(self, group_disabled: bool) -> headless::RadioItem {
         let dark = layout::dark();
         let t = tokens(dark);
         let k = kit(dark);
         let touch = layout::touch_controls();
         let touch_side = t.length(Length::TouchTarget).px();
-        let inactive = self.disabled || self.aria_disabled_focusable;
+        let disabled = self.disabled || group_disabled;
+        let inactive = disabled || self.aria_disabled_focusable;
 
         let visual = match self.visual {
             RadioVisual::Standard => {
@@ -226,7 +227,7 @@ impl Radio {
         };
         let mut item = headless::RadioItem::new(self.id, self.label)
             .checked(self.checked)
-            .disabled(self.disabled)
+            .disabled(disabled)
             .visual(visual);
         if let Some(desc) = self.description {
             item = item.description(desc);
@@ -240,7 +241,7 @@ impl Radio {
     pub fn build(self) -> El {
         let pos = self.position;
         let aria_disabled = self.aria_disabled_focusable && !self.disabled;
-        let mut out = self.into_headless().build();
+        let mut out = self.into_headless(false).build();
         if let Some((index, total)) = pos {
             out = out.position_in_set(index, total);
         }
@@ -255,6 +256,8 @@ impl Radio {
 pub struct RadioGroup {
     inner: headless::RadioGroup,
     horizontal: bool,
+    disabled: bool,
+    items: Vec<Radio>,
     custom_container: Option<El>,
 }
 
@@ -263,6 +266,8 @@ impl RadioGroup {
         Self {
             inner: headless::RadioGroup::new(key).label(label),
             horizontal: false,
+            disabled: false,
+            items: Vec::new(),
             custom_container: None,
         }
     }
@@ -279,7 +284,7 @@ impl RadioGroup {
     }
 
     pub fn disabled(mut self, disabled: bool) -> Self {
-        self.inner = self.inner.disabled(disabled);
+        self.disabled = disabled;
         self
     }
 
@@ -289,14 +294,12 @@ impl RadioGroup {
     }
 
     pub fn item(mut self, item: Radio) -> Self {
-        self.inner = self.inner.item(item.into_headless());
+        self.items.push(item);
         self
     }
 
     pub fn items(mut self, items: impl IntoIterator<Item = Radio>) -> Self {
-        self.inner = self
-            .inner
-            .items(items.into_iter().map(Radio::into_headless));
+        self.items.extend(items);
         self
     }
 
@@ -315,6 +318,7 @@ impl RadioGroup {
 
     pub fn build(self) -> El {
         let t = tokens(layout::dark());
+        let disabled = self.disabled;
         let container = self.custom_container.unwrap_or_else(|| {
             if self.horizontal {
                 row().flex_wrap().center_y().gap(t.space(Space::Sm).px())
@@ -322,6 +326,10 @@ impl RadioGroup {
                 col().gap(t.space(Space::Xs).px())
             }
         });
-        self.inner.container(container).build()
+        self.inner
+            .disabled(disabled)
+            .items(self.items.into_iter().map(|i| i.into_headless(disabled)))
+            .container(container)
+            .build()
     }
 }

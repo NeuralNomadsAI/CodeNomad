@@ -7,10 +7,10 @@ use crate::{
 use rune::{Cursor, El, Spring, TextStyle, Tx, el, row, text};
 use rune_kit::{Acts, headless};
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy)]
 enum CheckboxLayout {
     Standard,
-    Cell(f32),
+    Cell,
     RowCell,
     SettingRow,
     Compact,
@@ -44,7 +44,7 @@ impl Checkbox {
 
     /// Standalone square checkbox cell without visible label (Settings tables, Missions).
     pub fn cell(label: impl Into<String>, checked: bool) -> Self {
-        Self::with_layout(label, checked, CheckboxLayout::Cell(CHECKBOX_CELL_SIZE))
+        Self::with_layout(label, checked, CheckboxLayout::Cell)
     }
 
     /// Standalone inline row selection checkbox (Sidebar filter bar selection).
@@ -173,8 +173,12 @@ impl Checkbox {
         };
 
         let mut visual = match self.layout {
-            CheckboxLayout::Cell(side) => {
-                let side = if touch { touch_side.max(side) } else { side };
+            CheckboxLayout::Cell => {
+                let side = if touch {
+                    touch_side.max(CHECKBOX_CELL_SIZE)
+                } else {
+                    CHECKBOX_CELL_SIZE
+                };
                 el().size(side, side).center().child(indicator)
             }
             CheckboxLayout::RowCell => {
@@ -313,7 +317,10 @@ impl Checkbox {
                     .separate(Space::Sm)
                     .child(indicator);
                 if let Some(content) = self.custom_content {
-                    r = r.child(content);
+                    r = r.child(k.disabled_dim(content, self.disabled));
+                }
+                if touch {
+                    r = r.min_h(touch_side);
                 }
                 r
             }
