@@ -81,19 +81,18 @@ pub fn message_rows_with_mode<S: 'static>(
     key: impl for<'a> Fn(&'a S, usize) -> std::borrow::Cow<'a, str> + 'static,
     build: impl Fn(&S, usize) -> El + 'static,
 ) -> El {
-    let appearance = dark();
-    let fallback_height = tokens(appearance).length(Length::TouchTarget).px();
+    let fallback_height = tokens(dark()).length(Length::TouchTarget).px();
     let Some(estimate) = estimated_row_height.filter(|h| h.is_finite() && *h > fallback_height)
     else {
         return layout::transcript_rows_with_mode(count, instant, key, build);
     };
-    let palette = crate::palettes::current();
+    let overrides = crate::theme_context::capture_overrides();
     let rows = col()
         .w_full()
         .growth(rune::GrowthSpec::default())
         .virtual_rows(count, estimate, key, move |state, index| {
-            crate::palettes::with_resolved(palette.clone(), || {
-                layout::with_appearance(appearance, || build(state, index))
+            crate::theme_context::with_captured_overrides(overrides.as_ref(), || {
+                build(state, index)
             })
         })
         .virtual_overscan(

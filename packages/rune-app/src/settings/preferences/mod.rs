@@ -33,7 +33,7 @@ use serde_json::json;
 use std::sync::{Arc, atomic::AtomicU64};
 
 #[derive(Default)]
-pub(super) struct Preferences {
+pub(crate) struct Preferences {
     pub(super) backend: Option<Backend>,
     pub(super) device_approval: super::remote::approval::Approval,
     pub(super) provider_target: Option<super::providers::Target>,
@@ -77,11 +77,17 @@ pub(super) struct Preferences {
     native_stream_offline: std::collections::HashSet<String>,
     pending_native_outage: bool,
     direct_access_lock: std::sync::Mutex<Option<(String, codenomad_client::Receiver<()>)>>,
+    #[cfg(not(target_arch = "wasm32"))]
+    last_system_dark: std::cell::Cell<bool>,
     #[cfg(test)]
     theme_override: Option<Option<bool>>,
 }
 
 impl Preferences {
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn revision(&self) -> u64 {
+        self.revision
+    }
     fn server_active(&self) -> bool {
         self.show_server
             || self.show_environment

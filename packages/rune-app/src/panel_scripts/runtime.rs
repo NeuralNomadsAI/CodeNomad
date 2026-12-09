@@ -883,6 +883,7 @@ pub(super) fn build_panel<S: 'static>(
     package: &Package,
     modules: Vec<(String, String)>,
     session: Rc<RefCell<Option<String>>>,
+    dark: bool,
     wake: &codenomad_client::Wake,
     fields: fn(&mut S) -> &mut codenomad_panel_script::Fields,
 ) -> (Panel, Rc<Lent>) {
@@ -910,7 +911,7 @@ pub(super) fn build_panel<S: 'static>(
     let context = Context {
         session_id: session.borrow().clone(),
         locale: strings::locale().to_owned(),
-        dark: rune_theme_codenomad::layout::dark(),
+        dark,
         ..Context::default()
     };
     let panel = Panel::with_fields::<S>(
@@ -956,13 +957,14 @@ impl Host {
         if !self.packages.iter().any(|p| p.id == package.id) {
             self.packages.push(package.clone());
         }
-        self.start(package, modules, wake);
+        self.start(package, modules, false, wake);
     }
 
     fn start(
         &mut self,
         package: &Package,
         modules: Vec<(String, String)>,
+        dark: bool,
         wake: &codenomad_client::Wake,
     ) {
         let Some(backend) = self.backend.clone() else {
@@ -973,6 +975,7 @@ impl Host {
             package,
             modules.clone(),
             self.session.clone(),
+            dark,
             wake,
             |s: &mut State| &mut s.panel_scripts.fields,
         );
@@ -997,6 +1000,7 @@ pub(super) fn poll_panels(
     s: &mut State,
     session: Option<String>,
     followed: bool,
+    dark: bool,
     now: f64,
     tx: &mut Tx,
 ) -> bool {
@@ -1058,7 +1062,7 @@ pub(super) fn poll_panels(
             .cloned();
         match (package, modules) {
             (Some(package), Ok(modules)) => {
-                host.start(&package, modules, &wake);
+                host.start(&package, modules, dark, &wake);
                 changed = true;
             }
             (Some(_), Err(())) => {
@@ -1079,7 +1083,6 @@ pub(super) fn poll_panels(
     }
     let _ = followed;
     let locale = strings::locale().to_owned();
-    let dark = rune_theme_codenomad::layout::dark();
     let wide = s.shell.right_panel_width() >= 560.0;
     let mut requests = Vec::new();
     for (id, running) in &host.panels {
@@ -1300,6 +1303,7 @@ mod image_cache_tests {
                 &pkg,
                 vec![("init.js".to_owned(), script.to_owned())],
                 session,
+                false,
                 &wake,
                 |s: &mut State| &mut s.panel_scripts.fields,
             );

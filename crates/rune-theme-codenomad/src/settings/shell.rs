@@ -319,7 +319,7 @@ pub fn render<S, T>(
     palette: Option<crate::palettes::ResolvedPalette>,
     build: impl FnOnce(&mut Cx<S>) -> T,
 ) -> T {
-    crate::palettes::with_resolved(palette, || layout::render_with_dark(cx, dark, build))
+    crate::theme_context::render_with_scope(cx, dark, palette, build)
 }
 
 pub fn frame(sidebar: El, body: El, overlays: Vec<El>) -> El {
