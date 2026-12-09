@@ -363,7 +363,10 @@ pub(in crate::missions) enum Mode {
 
 pub(in crate::missions) enum PollEffect {
     None,
-    Created(String),
+    Created {
+        id: String,
+        parent_id: Option<String>,
+    },
     Updated,
     Deleted(String),
     RefreshDirectory,

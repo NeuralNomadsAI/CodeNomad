@@ -1463,7 +1463,6 @@
   "missions.recovery.pending": "Verifying recovery eligibility…",
   "missions.recovery.report": "Verify and recover missing report",
   "missions.recurrence.profilesRequired": "Choose an agent and model for the coordinator and every playbook role.",
-  "missions.recurrence.watchedInvalid": "Choose up to 32 different conversations.",
   "missions.scheduleList.desired": "Desired state",
   "missions.scheduleList.launched": "Launched passages",
   "missions.scheduleList.nextCheck": "Next check",

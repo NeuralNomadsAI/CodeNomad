@@ -1463,7 +1463,6 @@
   "missions.recovery.pending": "復旧できるか確認中…",
   "missions.recovery.report": "確認して未提出のレポートを復旧",
   "missions.recurrence.profilesRequired": "調整役とプレイブックの各役割にエージェントとモデルを選んでください。",
-  "missions.recurrence.watchedInvalid": "異なる会話を32件まで選択してください。",
   "missions.scheduleList.desired": "希望状態",
   "missions.scheduleList.launched": "開始した実行",
   "missions.scheduleList.nextCheck": "次の確認",

@@ -1463,7 +1463,6 @@
   "missions.recovery.pending": "Voraussetzungen für die Wiederaufnahme werden geprüft…",
   "missions.recovery.report": "Fehlenden Bericht prüfen und wiederherstellen",
   "missions.recurrence.profilesRequired": "Agent und Modell für die Koordination und jede Rolle des Playbooks auswählen.",
-  "missions.recurrence.watchedInvalid": "Wählen Sie bis zu 32 verschiedene Gespräche.",
   "missions.scheduleList.desired": "Gewünschter Zustand",
   "missions.scheduleList.launched": "Gestartete Durchläufe",
   "missions.scheduleList.nextCheck": "Nächste Prüfung",

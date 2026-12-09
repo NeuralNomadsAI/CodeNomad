@@ -838,3 +838,50 @@ fn unread_last_outcome_renders_waiting_status_without_error() {
     assert_eq!(status, DisplayStatus::Waiting);
     assert_eq!(status_text(status, "en"), "Waiting for scheduled run");
 }
+
+#[test]
+fn new_calendar_build_request_preserves_parent_id_and_uses_native_task_mode() {
+    use crate::missions::one_time::Mode;
+    use codenomad_client::{
+        missions::{TaskMode, Template},
+        settings::missions::{MissionExecution, MissionModelRef, MissionProfiles},
+    };
+
+    let mut panel = test_panel("http://127.0.0.1:1/");
+    panel.one_time.prefs_loaded = true;
+    panel.open_create_sub_mission("msn_parent_42");
+    panel.schedule_new_mission();
+
+    let Some(Mode::Create(draft)) = &mut panel.one_time.mode else {
+        panic!("expected create draft");
+    };
+    draft.title = TextEdit::new("Nightly child");
+    draft.objective = TextEdit::new("Run scheduled child check");
+    draft.template = Template::Custom;
+    draft.task_mode = TaskMode::Independent;
+    let exec = MissionExecution {
+        agent: Some("build".into()),
+        model: Some(MissionModelRef {
+            provider_id: "anthropic".into(),
+            id: "claude-sonnet".into(),
+            variant: None,
+        }),
+    };
+    draft.profiles = Some(MissionProfiles {
+        coordinator: Some(exec.clone()),
+        roles: std::collections::BTreeMap::from([("specialist".into(), exec)]),
+        ..MissionProfiles::default()
+    });
+    let calendar = draft.calendar.as_ref().expect("new calendar");
+    let req = calendar
+        .build_request(draft)
+        .expect("valid calendar save request");
+    assert_eq!(
+        req.configuration.parent_id.as_deref(),
+        Some("msn_parent_42")
+    );
+    assert_eq!(req.configuration.task_mode, TaskMode::Native);
+    let wire = serde_json::to_value(&req).unwrap();
+    assert_eq!(wire["configuration"]["parentID"], "msn_parent_42");
+    assert_eq!(wire["configuration"]["taskMode"], "native");
+}

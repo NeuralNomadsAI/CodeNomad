@@ -395,9 +395,15 @@ impl OneTimeController {
                     changed = true;
                     match outcome {
                         CreateMissionOutcome::Created(created) => {
-                            self.mode = None;
+                            let parent_id = match self.mode.take() {
+                                Some(Mode::Create(draft)) => draft.parent_id,
+                                _ => None,
+                            };
                             self.error = None;
-                            effect = PollEffect::Created(created.id);
+                            effect = PollEffect::Created {
+                                id: created.id,
+                                parent_id,
+                            };
                         }
                         CreateMissionOutcome::Rejected { code } => {
                             self.error = Some(create_error_key(code.as_deref()));
@@ -424,10 +430,19 @@ impl OneTimeController {
                     changed = true;
                     match outcome {
                         CreationReceipt::Created(created) => {
-                            self.mode = None;
+                            let parent_id = match self.mode.take() {
+                                Some(Mode::Create(draft)) => draft.parent_id,
+                                _ => self
+                                    .held_creation
+                                    .as_deref()
+                                    .and_then(|draft| draft.parent_id.clone()),
+                            };
                             self.held_creation = None;
                             self.error = None;
-                            effect = PollEffect::Created(created.id);
+                            effect = PollEffect::Created {
+                                id: created.id,
+                                parent_id,
+                            };
                         }
                         CreationReceipt::Rejected => {
                             self.held_creation = None;

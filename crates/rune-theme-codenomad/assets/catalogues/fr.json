@@ -1463,7 +1463,6 @@
   "missions.recovery.pending": "Vérification des conditions de reprise…",
   "missions.recovery.report": "Vérifier et récupérer le rapport manquant",
   "missions.recurrence.profilesRequired": "Choisissez un agent et un modèle pour le coordinateur et chaque rôle du scénario.",
-  "missions.recurrence.watchedInvalid": "Choisissez au plus 32 conversations différentes.",
   "missions.scheduleList.desired": "État voulu",
   "missions.scheduleList.launched": "Passages lancés",
   "missions.scheduleList.nextCheck": "Prochaine vérification",

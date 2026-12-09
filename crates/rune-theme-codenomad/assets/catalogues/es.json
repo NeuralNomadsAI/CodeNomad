@@ -1463,7 +1463,6 @@
   "missions.recovery.pending": "Verificando si se permite la recuperación…",
   "missions.recovery.report": "Verificar y recuperar el informe faltante",
   "missions.recurrence.profilesRequired": "Elige agente y modelo para el coordinador y cada rol del plan.",
-  "missions.recurrence.watchedInvalid": "Elige hasta 32 conversaciones diferentes.",
   "missions.scheduleList.desired": "Estado deseado",
   "missions.scheduleList.launched": "Pasadas iniciadas",
   "missions.scheduleList.nextCheck": "Próxima comprobación",

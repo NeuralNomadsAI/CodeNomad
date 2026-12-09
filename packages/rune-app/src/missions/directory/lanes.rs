@@ -193,6 +193,15 @@ impl Panel {
                     }
                     self.expanded_missions
                         .retain(|id| self.summaries.iter().any(|row| &row.id == id));
+                    if let Some(draft) = self.one_time.create_draft_mut()
+                        && draft.uncertain_request.is_none()
+                        && draft
+                            .parent_id
+                            .as_deref()
+                            .is_some_and(|id| !self.summaries.iter().any(|row| row.id == id))
+                    {
+                        draft.parent_id = None;
+                    }
                 }
                 if self.visible && self.row_activity_due.is_none() {
                     self.row_activity_due = Some(self.now + 0.25);
@@ -216,12 +225,23 @@ impl Panel {
             }
             _ => return false,
         }
+        let project_changed = self.project.as_deref() != Some(page.project_id.as_str());
         if self
             .project
             .as_ref()
             .is_some_and(|id| id != &page.project_id)
         {
             self.briefs.close();
+        }
+        if project_changed
+            && let Some(draft) = self.one_time.create_draft_mut()
+            && draft.uncertain_request.is_none()
+            && draft
+                .parent_id
+                .as_deref()
+                .is_some_and(|id| !self.summaries.iter().any(|row| row.id == id))
+        {
+            draft.parent_id = None;
         }
         self.project = Some(page.project_id);
         self.lanes[kind as usize].window = Some(page.window);

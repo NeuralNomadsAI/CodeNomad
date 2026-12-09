@@ -101,7 +101,7 @@ impl Panel {
         }
     }
 
-    pub(super) fn select_mission(&mut self, id: &str) {
+    pub(in crate::missions) fn select_mission(&mut self, id: &str) {
         self.navigation_epoch = self.navigation_epoch.wrapping_add(1);
         self.selected_task = None;
         self.selected_task_lookup_failed = None;
@@ -171,7 +171,7 @@ impl Panel {
         }
     }
 
-    fn ensure_ancestors_expanded(&mut self, id: &str) {
+    pub(in crate::missions) fn ensure_ancestors_expanded(&mut self, id: &str) {
         let mut visited = HashSet::new();
         let mut current = id.to_owned();
         while visited.insert(current.clone()) {
@@ -212,7 +212,11 @@ impl Panel {
             .map(str::to_owned)
         {
             self.expanded_missions.insert(mission_id.to_owned());
-            self.select(&child_id);
+            self.expanded_missions.insert(child_id.clone());
+            self.select_mission(&child_id);
+            if !self.summaries.iter().any(|row| row.id == child_id) {
+                self.refresh();
+            }
             return false;
         }
         self.briefs.close_selected();

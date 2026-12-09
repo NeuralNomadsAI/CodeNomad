@@ -32,17 +32,28 @@ pub(super) fn detail<S: 'static>(
             .iter()
             .find(|row| row.id == selected_id)
             .and_then(|row| row.parent_id.as_deref())
-        && let Some(parent) = ui.summaries.iter().find(|row| row.id == parent_id)
+            .filter(|&pid| pid != selected_id)
     {
-        let parent_title = display_row_title(parent);
-        let label = format!("{} · {}", t("missions.nav.parentMission"), parent_title);
-        let target_id = parent.id.clone();
+        let label = match ui.summaries.iter().find(|row| row.id == parent_id) {
+            Some(parent) => format!(
+                "{} · {}",
+                t("missions.nav.parentMission"),
+                display_row_title(parent)
+            ),
+            None => format!("{} · {}", t("missions.nav.parentMission"), parent_id),
+        };
+        let target_id = parent_id.to_owned();
         let nav_owner = owner.clone();
         result = result.child(
             mtheme::action_bar().child(
                 theme::button(&label, Flat, false, move |s, tx| {
                     if let Some(panel) = nav_owner.get(s).0 {
-                        panel.select(&target_id);
+                        let on_page = panel.summaries.iter().any(|row| row.id == target_id);
+                        panel.select_mission(&target_id);
+                        panel.ensure_ancestors_expanded(&target_id);
+                        if !on_page {
+                            panel.refresh();
+                        }
                         tx.instant();
                     }
                 })

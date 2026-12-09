@@ -1463,7 +1463,6 @@
   "missions.recovery.pending": "Проверка возможности восстановления…",
   "missions.recovery.report": "Проверить и восстановить отсутствующий отчёт",
   "missions.recurrence.profilesRequired": "Выберите агента и модель для координатора и каждой роли плана.",
-  "missions.recurrence.watchedInvalid": "Выберите до 32 разных бесед.",
   "missions.scheduleList.desired": "Желаемое состояние",
   "missions.scheduleList.launched": "Запущенные проходы",
   "missions.scheduleList.nextCheck": "Следующая проверка",

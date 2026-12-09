@@ -1,0 +1,267 @@
+use super::*;
+use std::collections::BTreeSet;
+
+fn parent_doc() -> Value {
+    json!({
+        "version": 3,
+        "id": "msn_root",
+        "projectID": "proj_1",
+        "projectCanonical": "/repo",
+        "parentID": Value::Null,
+        "rootID": "msn_root",
+        "title": "Root Mission",
+        "objective": "Ship recursive missions",
+        "notes": "Keep wire contracts strict",
+        "template": "delivery",
+        "status": "running",
+        "sessionID": "ses_root",
+        "autoReport": true,
+        "revision": 4,
+        "createdAt": 1000,
+        "updatedAt": 2000,
+        "nodes": [
+            {
+                "id": "node_task_1",
+                "key": "api",
+                "kind": "task",
+                "title": "Implement API",
+                "brief": "Wire endpoints",
+                "role": "developer",
+                "status": "completed",
+                "blockedBy": [],
+                "sessionID": "ses_worker_1",
+                "summary": "Implemented routes",
+                "createdAt": 1100,
+                "updatedAt": 1500
+            },
+            {
+                "id": "node_sub_1",
+                "key": "sub-ui",
+                "kind": "mission",
+                "title": "Child UI Mission",
+                "brief": "Deliver recursive UI",
+                "role": "worker",
+                "status": "running",
+                "blockedBy": ["api"],
+                "childMissionID": "msn_child",
+                "sessionID": "ses_child_coord",
+                "createdAt": 1200,
+                "updatedAt": 1900
+            }
+        ],
+        "schedules": []
+    })
+}
+
+fn child_draft_doc() -> Value {
+    json!({
+        "version": 3,
+        "id": "msn_child",
+        "projectID": "proj_1",
+        "projectCanonical": "/repo",
+        "parentID": "msn_root",
+        "rootID": "msn_root",
+        "title": "Child UI Mission",
+        "objective": "Build tree navigation",
+        "template": "custom",
+        "status": "draft",
+        "sessionID": Value::Null,
+        "revision": 1,
+        "createdAt": 1200,
+        "updatedAt": 1900,
+        "nodes": [],
+        "schedules": [
+            {
+                "id": "sch_0",
+                "name": "Morning",
+                "kind": "prompt",
+                "enabled": true,
+                "trigger": { "type": "cron", "cron": "0 9 * * *", "tz": "UTC" },
+                "automationID": "aut_child_0"
+            }
+        ]
+    })
+}
+
+#[test]
+fn project_summary_emits_only_strict_client_summary_fields_including_draft_fallback() {
+    let allowed: BTreeSet<&str> = [
+        "id",
+        "parentID",
+        "rootID",
+        "title",
+        "objective",
+        "status",
+        "runState",
+        "coordinatorSessionId",
+        "actorCount",
+        "updatedAt",
+        "revision",
+        "finishSequence",
+        "taskCount",
+    ]
+    .into_iter()
+    .collect();
+
+    let root = project_summary(&parent_doc());
+    let root_obj = root.as_object().unwrap();
+    for key in root_obj.keys() {
+        assert!(allowed.contains(key.as_str()), "unexpected summary key: {key}");
+    }
+    assert!(!root_obj.contains_key("parentID"));
+    assert_eq!(root_obj["rootID"], "msn_root");
+    assert_eq!(root_obj["coordinatorSessionId"], "ses_root");
+    assert_eq!(root_obj["actorCount"], 3);
+    assert_eq!(root_obj["taskCount"], 2);
+    assert_eq!(root_obj["status"], "active");
+    assert_eq!(root_obj["runState"], "running");
+
+    let child = project_summary(&child_draft_doc());
+    let child_obj = child.as_object().unwrap();
+    for key in child_obj.keys() {
+        assert!(allowed.contains(key.as_str()), "unexpected child summary key: {key}");
+    }
+    assert_eq!(child_obj["parentID"], "msn_root");
+    assert_eq!(child_obj["rootID"], "msn_root");
+    assert_eq!(child_obj["status"], "active");
+    assert_eq!(child_obj["runState"], "prepared");
+    assert_eq!(child_obj["coordinatorSessionId"], "pending:msn_child");
+    assert_eq!(child_obj["actorCount"], 0);
+}
+
+#[test]
+fn panel_page_envelopes_match_codenomad_client_contracts() {
+    let docs = [parent_doc(), child_draft_doc()];
+    let rows: Vec<String> = docs.iter().map(|d| project_summary(d).to_string()).collect();
+
+    let initial =
+        build_list_page_envelope("summaries", "proj_1", &rows, &json!({ "source": "summaries", "initial": true }));
+    assert_eq!(initial["finishHighWater"], 0);
+    assert_eq!(initial["window"]["total"], 2);
+    assert_eq!(initial["page"]["digest"], rows_digest(&rows));
+    assert!(initial["missionID"].is_null());
+    assert!(initial["revision"].is_null());
+
+    let refresh = build_list_page_envelope("summaries", "proj_1", &rows, &json!({ "source": "summaries" }));
+    assert!(refresh["finishHighWater"].is_null());
+
+    let header_env = build_mission_header_envelope("proj_1", "/repo", "/repo", "msn_root", &docs[0]);
+    assert_eq!(header_env["source"], "mission");
+    assert_eq!(header_env["missionID"], "msn_root");
+    assert_eq!(header_env["revision"], 4);
+    assert_eq!(header_env["header"], true);
+    assert!(header_env["window"].is_null());
+    assert_eq!(header_env["page"]["total"], 1);
+    let header_text = header_env["page"]["pieces"][0]["text"].as_str().unwrap();
+    assert_eq!(header_env["page"]["digest"], rows_digest(&[header_text.to_owned()]));
+    let header: Value = serde_json::from_str(header_text).unwrap();
+    assert_eq!(header["root"]["version"], 1);
+    assert_eq!(header["root"]["coordinatorSessionId"], "ses_root");
+    assert_eq!(header["tasks"]["page"]["total"], 2);
+    assert_eq!(header["tasks"]["page"]["reports"], 1);
+    assert_eq!(header["collections"]["reports"]["total"], 1);
+    assert!(header["root"].get("objective").is_none());
+    let order = header["tasks"]["page"]["order"].as_str().unwrap();
+
+    let tasks_env = build_tasks_envelope(
+        "proj_1",
+        "msn_root",
+        &docs[0],
+        &json!({ "missionID": "msn_root", "order": order, "offset": 0 }),
+    );
+    assert_eq!(tasks_env["source"], "tasks");
+    assert_eq!(tasks_env["missionID"], "msn_root");
+    assert!(tasks_env["window"].is_null());
+    assert!(tasks_env["header"].is_null());
+    let tasks_text = tasks_env["page"]["pieces"][0]["text"].as_str().unwrap();
+    let task_window: Value = serde_json::from_str(tasks_text).unwrap();
+    assert_eq!(task_window["taskPage"]["order"], order);
+    assert_eq!(task_window["taskPage"]["offset"], 0);
+    assert_eq!(task_window["taskPage"]["end"], 2);
+    assert_eq!(task_window["tasks"][0]["actorSessionId"], "ses_worker_1");
+    assert!(task_window["tasks"][0].get("actorSessionID").is_none());
+    assert_eq!(task_window["tasks"][0]["dependents"], 1);
+    assert_eq!(task_window["tasks"][1]["kind"], "mission");
+    assert_eq!(task_window["tasks"][1]["childMissionID"], "msn_child");
+    assert_eq!(task_window["tasks"][1]["actorSessionId"], "ses_child_coord");
+    assert_eq!(task_window["reports"].as_array().unwrap().len(), 1);
+    assert_eq!(task_window["reports"][0]["taskKey"], "api");
+
+    let lookup_env = build_tasks_envelope(
+        "proj_1",
+        "msn_root",
+        &docs[0],
+        &json!({ "missionID": "msn_root", "order": order, "ids": ["node_sub_1"] }),
+    );
+    let lookup_window: Value = serde_json::from_str(lookup_env["page"]["pieces"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(lookup_window["taskPage"]["offset"], 0);
+    assert_eq!(lookup_window["taskPage"]["end"], 0);
+    assert_eq!(lookup_window["tasks"].as_array().unwrap().len(), 1);
+    assert_eq!(lookup_window["tasks"][0]["id"], "node_sub_1");
+}
+
+#[test]
+fn create_response_includes_lifecycle_target_fields() {
+    let created = build_create_response(&parent_doc(), "proj_1", "/repo", "/repo");
+    assert_eq!(created["coordinatorSessionId"], "ses_root");
+    assert_eq!(created["acknowledgement"], "fresh");
+    assert_eq!(created["mission"]["id"], "msn_root");
+    assert_eq!(created["mission"]["projectID"], "proj_1");
+    assert_eq!(created["mission"]["projectCanonical"], "/repo");
+    assert_eq!(created["mission"]["coordinatorSessionId"], "ses_root");
+    assert_eq!(created["mission"]["actors"][0]["kind"], "coordinator");
+    assert_eq!(created["mission"]["actors"][0]["sessionId"], "ses_root");
+    assert_eq!(created["mission"]["actors"][0]["location"]["directory"], "/repo");
+}
+
+#[test]
+fn calendar_create_and_view_preserve_parent_id_and_match_client_schema() {
+    let create_req = json!({
+        "configuration": {
+            "title": "Sub Sync",
+            "objective": "Run nightly sub-mission",
+            "template": "custom",
+            "taskMode": "native",
+            "parentID": "msn_root",
+            "launch": {
+                "when": [{ "kind": "cron", "expression": "0 9 * * *", "zone": "UTC" }]
+            }
+        },
+        "paused": true
+    });
+    let rpc_input = build_calendar_create_input(&create_req).unwrap();
+    assert_eq!(rpc_input["parentID"], "msn_root");
+    assert_eq!(rpc_input["start"], false);
+    assert_eq!(rpc_input["schedules"][0]["trigger"]["cron"], "0 9 * * *");
+
+    let view = project_calendar_view(&child_draft_doc()).unwrap();
+    assert_eq!(view["id"], "msn_child");
+    assert_eq!(view["paused"], false);
+    assert_eq!(view["missionID"], "msn_child");
+    assert_eq!(view["mission"]["parentID"], "msn_root");
+    assert_eq!(view["rules"][0]["automationID"], "aut_child_0");
+    assert_eq!(view["rules"][0]["tz"], "UTC");
+    assert!(view.get("available").is_none());
+    assert!(view.get("state").is_none());
+}
+
+#[test]
+fn calendars_save_omits_missing_and_null_fields() {
+    let payload = json!({
+        "title": "Morning Sync",
+        "notes": Value::Null,
+    });
+    let input = build_calendar_save_input("msn_cal_1", &payload).unwrap();
+    let obj = input.as_object().unwrap();
+    assert_eq!(obj.get("missionID"), Some(&json!("msn_cal_1")));
+    assert_eq!(obj.get("title"), Some(&json!("Morning Sync")));
+    assert!(!obj.contains_key("objective"));
+    assert!(!obj.contains_key("notes"));
+    assert!(!obj.contains_key("schedules"));
+}
+
+#[test]
+fn calendars_save_rejects_all_null_or_empty_payload() {
+    let err = build_calendar_save_input("msn_cal_1", &json!({ "title": Value::Null })).unwrap_err();
+    assert_eq!(err.0, Status::BAD_REQUEST);
+}

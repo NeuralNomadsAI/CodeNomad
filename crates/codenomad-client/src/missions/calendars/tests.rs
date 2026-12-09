@@ -51,6 +51,7 @@ fn sample_configuration(when: Vec<LaunchCriterion>) -> CalendarConfiguration {
         profiles: Some(custom_profiles()),
         task_mode: TaskMode::Native,
         coordinator_session_id: None,
+        parent_id: None,
         launch: LaunchPolicy { when },
     }
 }
@@ -641,6 +642,50 @@ fn settle_calendar_maps_all_error_codes_and_rejects_malformed_errors() {
             CalendarOutcome::RouteUnavailable
         );
     }
+}
+
+#[test]
+fn calendar_configuration_and_view_round_trip_optional_parent_id() {
+    let mut cfg = sample_configuration(vec![cron("0 9 * * *", "UTC")]);
+    cfg.parent_id = Some("msn_root".into());
+    cfg.validate().unwrap();
+    let wire = serde_json::to_value(&cfg).unwrap();
+    assert_eq!(wire["parentID"], "msn_root");
+    let back: CalendarConfiguration = serde_json::from_value(wire).unwrap();
+    assert_eq!(back.parent_id.as_deref(), Some("msn_root"));
+
+    cfg.parent_id = Some(String::new());
+    assert!(cfg.validate().is_err());
+
+    let CalendarOutcome::Ok(views) = settle_calendar(
+        StatusCode::OK,
+        json!({
+            "calendars": [{
+                "id": "msn_child",
+                "title": "Child UI Mission",
+                "paused": false,
+                "missionID": "msn_child",
+                "mission": {
+                    "title": "Child UI Mission",
+                    "objective": "Build tree navigation",
+                    "notes": null,
+                    "template": "custom",
+                    "taskMode": "native",
+                    "parentID": "msn_root"
+                },
+                "rules": [{
+                    "automationID": "aut_child_0",
+                    "trigger": {"type": "cron", "cron": "0 9 * * *", "tz": "UTC"},
+                    "tz": "UTC",
+                    "runCount": 0
+                }]
+            }]
+        }),
+    )
+    .unwrap() else {
+        panic!("expected ok");
+    };
+    assert_eq!(views[0].mission.parent_id.as_deref(), Some("msn_root"));
 }
 
 #[cfg(not(target_arch = "wasm32"))]

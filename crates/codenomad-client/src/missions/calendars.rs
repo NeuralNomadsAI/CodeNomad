@@ -150,6 +150,8 @@ pub struct CalendarMission {
     pub profiles: Option<Profiles>,
     #[serde(rename = "coordinatorSessionID", default)]
     pub coordinator_session_id: Option<String>,
+    #[serde(rename = "parentID", default)]
+    pub parent_id: Option<String>,
     #[serde(default)]
     pub when: Option<Vec<LaunchCriterion>>,
     #[serde(flatten)]
@@ -167,6 +169,11 @@ impl CalendarMission {
             && !panel_id(session_id)
         {
             return Err("invalid calendar mission coordinatorSessionID".into());
+        }
+        if let Some(parent_id) = &self.parent_id
+            && !panel_id(parent_id)
+        {
+            return Err("invalid calendar mission parentID".into());
         }
         if let Some(profiles) = &self.profiles {
             if let Some(template) = self.template {
@@ -354,6 +361,8 @@ pub struct CalendarConfiguration {
         skip_serializing_if = "Option::is_none"
     )]
     pub coordinator_session_id: Option<String>,
+    #[serde(rename = "parentID", default, skip_serializing_if = "Option::is_none")]
+    pub parent_id: Option<String>,
     pub launch: LaunchPolicy,
 }
 
@@ -374,6 +383,9 @@ impl CalendarConfiguration {
                 .is_some_and(|notes| notes.encode_utf16().count() > 20_000)
         {
             return Err("invalid Mission calendar text fields".into());
+        }
+        if self.parent_id.as_deref().is_some_and(|id| !panel_id(id)) {
+            return Err("invalid Mission parent ID".into());
         }
         self.launch.validate()?;
         if let Some(session_id) = &self.coordinator_session_id {

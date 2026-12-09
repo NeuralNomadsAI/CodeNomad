@@ -83,6 +83,7 @@ pub(crate) fn panel_body<S: 'static>(
         .key("missions-list")
         .role("tree")
         .label(heading);
+    let filter_active = !ui.filter.text.trim().is_empty();
     let mut shown = false;
     let mut selected_mounted = false;
     for node in ui.visible_mission_tree() {
@@ -100,7 +101,7 @@ pub(crate) fn panel_body<S: 'static>(
                 .is_none_or(|st| st.mission_id != id);
         let (_mark, row_status, row_tone, row_flag, programming) = mission_row_state(ui, item);
         let leaf = item.task_count == Some(0) && programming.is_none() && !node.has_children;
-        let expanded = ui.is_mission_expanded(&id);
+        let expanded = ui.is_mission_expanded(&id) || (filter_active && node.has_children);
         let scoped_row = scoped.clone();
         let open_row_question = open_question.clone();
         let scoped_expand = scoped.clone();
