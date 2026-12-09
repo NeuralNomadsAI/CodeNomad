@@ -304,6 +304,7 @@ impl<S: 'static> IconButton<S> {
     pub fn profile(mut self, profile: IconButtonProfile) -> Self {
         self.profile = Some(profile);
         self.dimensions = None;
+        self.custom_focus_ring = None;
         match profile {
             IconButtonProfile::RowInline => {
                 self.control_size = None;
@@ -620,9 +621,12 @@ impl<S: 'static> IconButton<S> {
             .center()
             .radius(radius)
             .label(self.label.clone())
-            .disabled(self.disabled)
-            .focusable(!self.disabled || self.focusable_when_disabled)
             .fill(rest_fill);
+        btn = if self.disabled && self.focusable_when_disabled {
+            btn.focusable(true).aria_disabled(true)
+        } else {
+            btn.disabled(self.disabled).focusable(!self.disabled)
+        };
         btn = if self.caption.is_some() {
             btn.h(height)
                 .min_w(width)

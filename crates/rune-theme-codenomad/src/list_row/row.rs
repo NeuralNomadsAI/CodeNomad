@@ -288,7 +288,11 @@ impl<S: 'static> ListRow<S> {
             el = apply_divider(el, dark, self.divider);
         }
         let focusable = self.focusable.unwrap_or(!self.disabled);
-        el = el.focusable(focusable).disabled(self.disabled);
+        el = if self.disabled && focusable {
+            el.focusable(true).aria_disabled(true)
+        } else {
+            el.disabled(self.disabled).focusable(focusable)
+        };
         el = apply_focus_ring(el, dark, self.focus_ring);
         el = el.children(self.children);
 

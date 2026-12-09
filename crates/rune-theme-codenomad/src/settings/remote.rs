@@ -191,18 +191,19 @@ pub fn server_row(row_key: String, name: &str, base_url: &str, actions: Vec<El>)
                         .min_w(0.0)
                         .separate(Space::Xxs)
                         .child(
-                            crate::list_row::row_title(
-                                name,
-                                setting_label_style(),
-                                t.color("text-primary"),
-                            )
-                            .content_direction(),
+                            text(name)
+                                .font(setting_label_style())
+                                .color(t.color("text-primary"))
+                                .truncate()
+                                .content_direction(),
                         )
-                        .child(crate::list_row::row_literal(
-                            &subtitle,
-                            t.text(TextRole::Mono),
-                            t.color("text-muted"),
-                        )),
+                        .child(
+                            text(subtitle)
+                                .text_role(TextRole::Mono)
+                                .color(t.color("text-muted"))
+                                .truncate()
+                                .literal_direction(),
+                        ),
                 ),
         )
         .child(row().center_y().separate(Space::Xs).children(actions))

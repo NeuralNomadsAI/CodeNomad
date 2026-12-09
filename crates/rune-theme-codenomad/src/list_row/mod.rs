@@ -9,7 +9,11 @@ mod row;
 #[cfg(test)]
 mod tests;
 
-use crate::{Length, layout, tokens};
+use crate::{
+    Length,
+    layout::{self, Layout},
+    tokens,
+};
 use rune::{Color, El, TextStyle, text};
 
 pub use actions::{
