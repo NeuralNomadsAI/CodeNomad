@@ -683,6 +683,7 @@ fn ba73_thinking_menu_renders_40px_rows_and_blue_checkmark_on_current_value() {
 #[test]
 fn model_picker_clears_search_on_close_and_reopen() {
     let (mut rt, _rx) = chat_runtime((1080.0, 720.0));
+    rt.on_key = Some(crate::shell::keys);
     let (ui, _jobs_rx, _confirm) = sample_agent_ui();
     rt.update(|s, _| {
         s.agent = Some(ui);
@@ -734,15 +735,28 @@ fn model_picker_clears_search_on_close_and_reopen() {
         }
     });
     rt.frame(0.02);
-    rt.key(rune::KeyEvent {
-        key: rune::Key::Escape,
-        mods: rune::Mods::default(),
-    });
-    rt.frame(0.02);
+    press_key(&mut rt, Key::Escape);
     assert!(rt.find("composer-model-menu").is_none());
     assert!(
         rt.state.agent.as_ref().unwrap().search.text.is_empty(),
         "Escape dismissal must clear search text"
+    );
+
+    // Verify shell-level Escape path (when focus is outside the picker popover) clears search.
+    click(&mut rt, "composer-model-selector");
+    rt.update(|s, tx| {
+        if let Some(a) = s.agent.as_mut() {
+            a.search.replace_text("opus");
+        }
+        tx.focus("composer-model-selector", false);
+    });
+    rt.frame(0.02);
+    assert!(rt.state.agent.as_ref().unwrap().picker);
+    press_key(&mut rt, Key::Escape);
+    assert!(rt.find("composer-model-menu").is_none());
+    assert!(
+        rt.state.agent.as_ref().unwrap().search.text.is_empty(),
+        "shell-level Escape dismissal must clear search text"
     );
 
     // Verify Tab dismissal clears search text.
@@ -753,11 +767,7 @@ fn model_picker_clears_search_on_close_and_reopen() {
         }
     });
     rt.frame(0.02);
-    rt.key(rune::KeyEvent {
-        key: rune::Key::Tab,
-        mods: rune::Mods::default(),
-    });
-    rt.frame(0.02);
+    press_key(&mut rt, Key::Tab);
     assert!(rt.find("composer-model-menu").is_none());
     assert!(
         rt.state.agent.as_ref().unwrap().search.text.is_empty(),
@@ -825,7 +835,14 @@ fn model_picker_clears_search_on_close_and_reopen() {
     );
 
     // Verify renew_scope (screen.rs) also clears search and composition.
+    // Close the agent menu opened above so its scrim does not intercept the model-selector click.
+    rt.update(|s, _| s.composer.agent_picker = None);
+    rt.frame(0.02);
     click(&mut rt, "composer-model-selector");
+    assert!(
+        rt.state.agent.as_ref().unwrap().picker,
+        "model picker must be open before renew_scope"
+    );
     rt.update(|s, _| {
         if let Some(a) = s.agent.as_mut() {
             a.search.replace_text("gpt");

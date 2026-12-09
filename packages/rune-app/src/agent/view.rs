@@ -118,7 +118,7 @@ fn external_origin_label(s: &State, source_id: &str, project: bool) -> String {
     }
 }
 
-fn any_agent_composing(s: &State) -> bool {
+pub(crate) fn any_agent_composing(s: &State) -> bool {
     s.draft.is_composing()
         || s.agent.as_ref().is_some_and(|a| {
             (a.picker && a.search.is_composing())
