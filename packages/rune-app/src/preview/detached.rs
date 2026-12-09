@@ -738,7 +738,7 @@ fn body(s: &State) -> El {
         close,
     );
     let content = if let Some(error) = entry.error.as_deref() {
-        theme::error_banner(error)
+        rune_theme_codenomad::feedback::error_banner("web-preview-error", error)
     } else if entry.loading {
         theme::status_card(t("rune.loading"), Some(&entry.target_url), Vec::new())
     } else if !entry.can_navigate_resolved() {

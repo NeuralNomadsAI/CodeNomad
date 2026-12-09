@@ -411,25 +411,6 @@ pub fn viewport_picker<S: 'static>(
         .description(hint)
 }
 
-/// Terse error banner inside the preview shell.
-pub fn error_banner(message: &str) -> El {
-    let t = tokens(layout::dark());
-    row()
-        .key("web-preview-error")
-        .role("alert")
-        .full_width()
-        .px(t.space(Space::Md).px())
-        .py(t.space(Space::Xs).px())
-        .fill(t.color("surface-inset"))
-        .border_sides([0.0, 0.0, 1.0, 0.0], t.color("border-divider"))
-        .child(
-            text(message)
-                .text_role(TextRole::UiSmall)
-                .color(t.color("status-error"))
-                .wrap(),
-        )
-}
-
 /// Measured canvas host where the native child WebView2 (or WASM iframe) attaches.
 pub fn viewport_shell<S: 'static>(
     toolbar: El,
@@ -504,20 +485,18 @@ pub fn status_card(title: &str, detail: Option<&str>, actions: Vec<El>) -> El {
 /// Compact SideCar status badge (rounded pill via `--chip-radius` per AGENTS.md).
 pub fn sidecar_status_badge(label: &str, running: bool) -> El {
     let t = tokens(layout::dark());
-    let radius = t.number("pill-radius").px();
     let ink = t.color(if running {
         "status-success"
     } else {
         "text-muted"
     });
-    row()
-        .center_y()
-        .px(t.space(Space::Sm).px())
-        .py(2.0)
-        .radius(radius)
-        .fill(t.color("surface-inset"))
-        .border(1.0, t.color("border-base"))
-        .child(text(label).text_role(TextRole::Small).color(ink))
+    crate::chip::Chip::new(label)
+        .tone(crate::chip::ChipTone::InsetBordered)
+        .ink(ink)
+        .padding(t.space(Space::Sm).px(), 2.0)
+        .text_role(TextRole::Small)
+        .live_status()
+        .build()
 }
 
 /// Configured SideCar list row inside Settings -> SideCars.
@@ -583,16 +562,6 @@ pub fn sidecar_caption(text_value: &str) -> El {
         .text_role(TextRole::Small)
         .color(t.color("text-muted"))
         .literal_direction()
-        .wrap()
-}
-
-/// Terse inline form error message for SideCars.
-pub fn sidecar_error(message: &str) -> El {
-    let t = tokens(layout::dark());
-    text(message)
-        .role("alert")
-        .text_role(TextRole::UiSmall)
-        .color(t.color("status-error"))
         .wrap()
 }
 
@@ -677,17 +646,13 @@ pub fn floating_window_spec<S: 'static>(
     on_close: fn(&mut S, &mut Tx),
     on_created: Option<Box<dyn FnOnce(rune::WindowHandle) + Send + 'static>>,
 ) -> rune::SharedWindowSpec<S> {
-    let spec = crate::shell::shared_window(rune::SharedWindowSpec::new(
-        key,
-        title,
-        default_size,
-        view,
-    ))
-    .min_size(min_size)
-    .keep_running()
-    .on_ready(on_ready)
-    .on_visibility(on_visibility)
-    .on_close(on_close);
+    let spec =
+        crate::shell::shared_window(rune::SharedWindowSpec::new(key, title, default_size, view))
+            .min_size(min_size)
+            .keep_running()
+            .on_ready(on_ready)
+            .on_visibility(on_visibility)
+            .on_close(on_close);
     #[cfg(target_os = "linux")]
     let spec = if let Some(main) = main {
         spec.configured_options(rune::WindowOptions::default().transient_for(main.clone()))

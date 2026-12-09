@@ -1274,7 +1274,7 @@ impl Remote {
                         .as_ref()
                         .is_none_or(|shown| shown.as_str() != *err)
             }) {
-                rc = rc.child(chrome::palette::save_error(err));
+                rc = rc.child(rune_theme_codenomad::feedback::inline_error(err));
             }
 
             if status.manageable && !status.disabled_by_administrator {
@@ -1413,7 +1413,9 @@ impl Remote {
                             t("remoteControl.devices.title"),
                         ));
                 if devices.is_empty() {
-                    list = list.child(chrome::empty_box(t("remoteControl.devices.empty")));
+                    list = list.child(rune_theme_codenomad::feedback::empty_box(t(
+                        "remoteControl.devices.empty",
+                    )));
                 }
                 for device in devices {
                     let origin = device.origin.as_ref().map_or_else(
@@ -1473,7 +1475,7 @@ impl Remote {
         }
         if available {
             if let Some(err) = &self.error {
-                rc = rc.child(chrome::palette::save_error(err.as_str()));
+                rc = rc.child(rune_theme_codenomad::feedback::inline_error(err.as_str()));
             }
         } else if host_ready
             && (!prefs.can_retry()
@@ -1483,7 +1485,9 @@ impl Remote {
                     .as_ref()
                     .is_some_and(|b| !super::ServerOwner::backend_verified(b)))
         {
-            rc = rc.child(chrome::palette::save_error(t("rune.connect_error")));
+            rc = rc.child(rune_theme_codenomad::feedback::inline_error(t(
+                "rune.connect_error",
+            )));
         }
 
         // REMOTE_CONTROL.md: Remote Control comes first; Direct/LAN access sits below in one

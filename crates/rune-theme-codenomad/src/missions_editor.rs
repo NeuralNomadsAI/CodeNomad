@@ -163,22 +163,12 @@ pub fn playbook_chip<S: 'static>(
     let size = t.number("font-size-xs").px();
     let style = TextStyle::new(size, t.number("font-weight-medium").px())
         .lh(size * t.number("line-height-tight").px());
-    let action = std::rc::Rc::new(press);
-    let on_press = action.clone();
-    row()
-        .center_y()
-        .px(t.space(Space::Xs).px())
-        .py(t.space(Space::Xxs).px())
-        .radius(t.number("chip-radius").px())
-        .fill(t.color("surface-inset"))
-        .border(1.0, t.color("border-base"))
-        .hover(t.color("surface-hover-overlay"))
-        .role("button")
-        .label(tooltip)
+    crate::chip::Chip::new(label)
+        .tone(crate::chip::ChipTone::AccentOutline)
+        .padding(t.space(Space::Xs).px(), t.space(Space::Xxs).px())
+        .font(style)
         .help(tooltip)
-        .on_press_tx(move |s, tx| on_press(s, tx))
-        .on_key(crate::layout::enter_action(action))
-        .child(text(label).font(style).color(t.color("accent-primary")))
+        .build_button(tooltip, false, None, false, press)
 }
 
 /// Multi-line text area with placeholder hint for Mission editor fields.

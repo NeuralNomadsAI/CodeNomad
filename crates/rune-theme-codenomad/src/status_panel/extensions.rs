@@ -115,10 +115,17 @@ pub fn extension_row<S: 'static>(
 
 /// A line of the Extensions section that reports its state: `alert` for a failure.
 pub fn extension_note(key: &str, message: &str, alert: bool) -> El {
-    customize_paragraph(message, if alert { "text-primary" } else { "text-muted" })
+    let t = tokens(layout::dark());
+    let tone = if alert {
+        crate::feedback::FeedbackTone::Error
+    } else {
+        crate::feedback::FeedbackTone::Neutral
+    };
+    crate::feedback::Feedback::inline(tone, message)
         .key(key)
-        .role(if alert { "alert" } else { "status" })
-        .my(tokens(layout::dark()).space(Space::Sm).px())
+        .color(t.color(if alert { "text-primary" } else { "text-muted" }))
+        .my(Space::Sm)
+        .build()
 }
 
 /// The question an installed extension's removal asks, inside its row.

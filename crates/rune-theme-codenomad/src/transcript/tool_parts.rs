@@ -339,18 +339,16 @@ pub fn todo_item(status: TodoStatus, content: &str, status_label: &str, first: b
     let pill_font = TextStyle::new(TODO_PILL_FONT_SIZE, t.number("font-weight-medium").px())
         .lh((TODO_PILL_FONT_SIZE * t.number("line-height-tight").px()).ceil())
         .tracking(TODO_PILL_FONT_SIZE * 0.08);
-    let pill = row()
-        .items_center()
-        .px(t.space(Space::Sm).px())
-        .py(t.space(Space::Xxs).px())
-        .radius(t.length(crate::Length::ChipRadius).px())
-        .fill(pill_bg)
-        .child(
-            text(status_label.to_uppercase())
-                .label(status_label)
-                .font(pill_font)
-                .color(pill_fg),
-        );
+    let pill = crate::chip::Chip::new(status_label)
+        .tone(crate::chip::ChipTone::Custom {
+            bg: pill_bg,
+            fg: pill_fg,
+            border: None,
+        })
+        .uppercase()
+        .font(pill_font)
+        .label_on_text()
+        .build();
     let mut item = row()
         .role("listitem")
         .w_full()
@@ -379,10 +377,9 @@ pub fn todo_item(status: TodoStatus, content: &str, status_label: &str, first: b
 
 /// Empty todo list notice matching Solid `.tool-call-todo-empty`.
 pub fn todo_empty(label: &str) -> El {
-    let t = tokens(dark());
-    text(label)
+    crate::feedback::EmptyState::inline(label)
         .font(header_title_font())
-        .color(t.color("text-muted"))
-        .px(t.space(Space::Md).px())
-        .py(t.space(Space::Xs).px())
+        .pad_xy(Space::Md, Space::Xs)
+        .live_status(false)
+        .build()
 }

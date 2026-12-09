@@ -230,18 +230,11 @@ pub fn picker_row<S: 'static>(
 
 /// Empty/loading/error state shown when no entries match.
 pub fn empty_row(message: &str) -> El {
-    let t = tokens(layout::dark());
-    row()
+    crate::feedback::EmptyState::inline(message)
         .key("prompt-picker-empty")
-        .w_full()
-        .px(t.space(Space::Md).px())
-        .py(t.space(Space::Md).px())
-        .justify_center()
-        .child(
-            text(message)
-                .font(t.text(TextRole::Small))
-                .color(t.color("text-muted")),
-        )
+        .pad(Space::Md)
+        .centered()
+        .build()
 }
 
 /// Full composer-width floating panel anchored directly above the composer.

@@ -575,15 +575,8 @@ pub fn model_picker_row<S: 'static>(
 
 /// Empty-state row shown when the search filter matches no models.
 pub fn model_picker_empty(message: &str) -> El {
-    let t = tokens(layout::dark());
-    row()
+    crate::feedback::EmptyState::inline(message)
         .key("model-picker-empty")
-        .w_full()
-        .px(t.space(Space::Md).px())
-        .py(t.space(Space::Sm).px())
-        .child(
-            text(message)
-                .font(t.text(TextRole::Small))
-                .color(t.color("text-muted")),
-        )
+        .pad_xy(Space::Md, Space::Sm)
+        .build()
 }

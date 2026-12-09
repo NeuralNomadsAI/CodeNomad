@@ -78,7 +78,11 @@ pub(crate) fn append_overlay(s: &State, layer: &mut Vec<El>) {
         } else {
             t("newInstanceLauncher.empty")
         };
-        rows.push(popover_theme::empty_state(message));
+        rows.push(
+            rune_theme_codenomad::feedback::EmptyState::inline(message)
+                .text_role(rune_theme_codenomad::TextRole::Body)
+                .build(),
+        );
     } else {
         for (index, entry) in entries.iter().enumerate() {
             let (glyph, prefix, subtitle, literal_subtitle, a11y_label) = match entry.kind {

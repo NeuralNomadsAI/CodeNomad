@@ -80,7 +80,7 @@ pub(in crate::settings) fn view<S: 'static>(
     }
     if stats.failed {
         let label = t("settings.usage.error");
-        body = body.child(chrome::palette::save_error(label).label(label));
+        body = body.child(rune_theme_codenomad::feedback::inline_error(label).label(label));
     }
     if let Some(snapshot) = &stats.snapshot {
         let hint = t("settings.usage.costHint");

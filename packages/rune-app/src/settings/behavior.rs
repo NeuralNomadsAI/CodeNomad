@@ -101,15 +101,13 @@ impl General {
                 .separate(Space::Sm)
                 .child(chrome::divided_rows(rows))
                 .children(prefs.new_conversation_permissions_failed().then(|| {
-                    chrome::palette::save_error(t(
+                    rune_theme_codenomad::feedback::inline_error(t(
                         "settings.behavior.newConversationPermissions.saveFailed",
                     ))
                 }))
-                .children(
-                    self.help_open
-                        .failed()
-                        .then(|| chrome::palette::save_error(t("commands.openHelp.failed"))),
-                ),
+                .children(self.help_open.failed().then(|| {
+                    rune_theme_codenomad::feedback::inline_error(t("commands.openHelp.failed"))
+                })),
         )
     }
 }

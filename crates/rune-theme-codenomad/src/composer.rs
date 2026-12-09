@@ -41,8 +41,7 @@ pub mod icons {
 
     pub const MIC: Icon = crate::icons::lucide_24("composer-mic", crate::icons::svg::MIC);
 
-    pub const LOADER: Icon =
-        crate::icons::lucide_24("composer-loader", crate::icons::svg::LOADER_CIRCLE);
+    pub use crate::icons::LOADER_CIRCLE as LOADER;
 
     pub const COPY: Icon = crate::icons::lucide_24("composer-copy", crate::icons::svg::COPY);
 
@@ -702,10 +701,10 @@ pub fn voice_button<S: 'static>(
         .disabled_opacity(disabled_opacity());
         if transcribing {
             builder = builder.custom_glyph(
-                rune::icon(&icons::LOADER, 15.0)
+                crate::loading::LoadingIndicator::spinner()
+                    .size(crate::loading::LoaderSize::Control)
                     .key("composer-voice-spinner")
-                    .a11y_hidden()
-                    .looping(rune::LoopSpec::rotation(1.0)),
+                    .build(),
             );
         }
         builder

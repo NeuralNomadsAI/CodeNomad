@@ -1035,8 +1035,9 @@ impl Review {
                 ),
             ))
             .children(
-                (self.tidy_state[scope_slot(scope)] == TidyState::Failed)
-                    .then(|| chrome::palette::save_error(t("settings.memory.tidyFailed"))),
+                (self.tidy_state[scope_slot(scope)] == TidyState::Failed).then(|| {
+                    rune_theme_codenomad::feedback::inline_error(t("settings.memory.tidyFailed"))
+                }),
             );
         if scope == Scope::Project {
             match project {
@@ -1061,7 +1062,7 @@ impl Review {
             let retry = act.clone();
             panel = panel.child(
                 layout::action_row()
-                    .child(chrome::palette::save_error(t(error)))
+                    .child(rune_theme_codenomad::feedback::inline_error(t(error)))
                     .child(layout::button(
                         t("settings.memory.retry"),
                         self.flight.is_some(),

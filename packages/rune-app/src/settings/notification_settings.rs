@@ -168,7 +168,7 @@ pub(super) fn view<S: 'static>(
         .full_width()
         .children(prefs.notifications_error().map(|error| {
             layout::action_row()
-                .child(chrome::palette::save_error(t(error)))
+                .child(rune_theme_codenomad::feedback::inline_error(t(error)))
                 .child(chrome::secondary_action(
                     t("sessionList.loadError.retry"),
                     !prefs.can_retry(),
@@ -225,7 +225,7 @@ pub(super) fn view<S: 'static>(
                         .role("status")
                         .wrap(),
                     ),
-                    Permission::Denied => Some(chrome::palette::save_error(t(
+                    Permission::Denied => Some(rune_theme_codenomad::feedback::inline_error(t(
                         "settings.notifications.messages.permissionRequestDenied",
                     ))),
                     _ => None,

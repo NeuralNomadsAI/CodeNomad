@@ -211,11 +211,12 @@ pub fn row(dark: bool, rtl: bool, row: Row<'_>) -> El {
         );
     if row.busy {
         e = e.child(
-            icon(&icons::REFRESH_CW, m("busy"))
-                .key("busy")
+            crate::loading::LoadingIndicator::spinner()
+                .size(crate::loading::LoaderSize::Custom(m("busy")))
+                .seconds(m("spinSeconds") as f64)
                 .color(muted)
-                .a11y_hidden()
-                .looping(rune::LoopSpec::rotation(m("spinSeconds") as f64)),
+                .key("busy")
+                .build(),
         );
     }
     e.children(row.actions)

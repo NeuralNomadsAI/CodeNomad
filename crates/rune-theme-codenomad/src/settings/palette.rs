@@ -285,15 +285,6 @@ pub fn name_editor<S: 'static>(
         )
 }
 
-pub fn save_error(message: &str) -> El {
-    let t = tokens(layout::dark());
-    text(message)
-        .text_role(TextRole::Small)
-        .color(t.color("status-error"))
-        .wrap()
-        .role("alert")
-}
-
 pub fn confirm_dialog<S: 'static>(
     message: &str,
     confirm_label: &str,

@@ -1,6 +1,10 @@
-//! Branded empty state for empty conversations and projects without an active session.
-use crate::{Space, layout::dark, tokens};
-use rune::{Align, El, Icon, TextStyle, col, icon, row, text};
+//! Branded and generic empty states across panels, pickers, dialogs and settings.
+use crate::{
+    Space, TextRole,
+    layout::{self, Layout, dark},
+    tokens,
+};
+use rune::{Align, Color, El, Icon, Span, TextStyle, col, el, icon, rich, row, text};
 
 const LOGO_VIEW: f32 = 230.94;
 const LOGO_SIZE: f32 = 64.0;
@@ -191,4 +195,268 @@ pub fn branded(copy: EmptyStateCopy<'_>, narrow: bool, viewport_height: Option<f
         .px(pad_x)
         .py(pad_y)
         .child(content)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum EmptyVariant {
+    Inline,
+    Boxed,
+    Panel,
+    Note,
+}
+
+pub struct EmptyState {
+    variant: EmptyVariant,
+    title: String,
+    detail: Option<String>,
+    icon: Option<(&'static Icon, f32, Color)>,
+    centered: bool,
+    pad: Option<Space>,
+    padding_xy: Option<(Space, Space)>,
+    min_height: Option<f32>,
+    text_role: Option<TextRole>,
+    font: Option<TextStyle>,
+    title_color: Option<Color>,
+    key: Option<String>,
+    live_status: bool,
+}
+
+impl EmptyState {
+    /// Compact inline empty/no-results row (pickers, lists, tool sections).
+    pub fn inline(message: impl Into<String>) -> Self {
+        Self {
+            variant: EmptyVariant::Inline,
+            title: message.into(),
+            detail: None,
+            icon: None,
+            centered: false,
+            pad: Some(Space::Md),
+            padding_xy: None,
+            min_height: None,
+            text_role: Some(TextRole::Small),
+            font: None,
+            title_color: None,
+            key: None,
+            live_status: true,
+        }
+    }
+
+    /// Square bordered inset empty-state card (Settings sections).
+    pub fn boxed(message: impl Into<String>) -> Self {
+        Self {
+            variant: EmptyVariant::Boxed,
+            ..Self::inline(message)
+        }
+    }
+
+    /// Centered whole-panel empty state with optional icon and detail copy.
+    pub fn panel(title: impl Into<String>) -> Self {
+        Self {
+            variant: EmptyVariant::Panel,
+            centered: true,
+            pad: Some(Space::Lg),
+            ..Self::inline(title)
+        }
+    }
+
+    /// Flush-left italic muted status copy without card framing (right-panel Status sections).
+    pub fn note(message: impl Into<String>) -> Self {
+        Self {
+            variant: EmptyVariant::Note,
+            pad: None,
+            ..Self::inline(message)
+        }
+    }
+
+    pub fn detail(mut self, detail: impl Into<String>) -> Self {
+        self.detail = Some(detail.into());
+        self
+    }
+
+    pub fn icon(mut self, glyph: &'static Icon, size: f32, color: Color) -> Self {
+        self.icon = Some((glyph, size, color));
+        self
+    }
+
+    pub fn centered(mut self) -> Self {
+        self.centered = true;
+        self
+    }
+
+    pub fn pad(mut self, space: Space) -> Self {
+        self.pad = Some(space);
+        self.padding_xy = None;
+        self
+    }
+
+    pub fn pad_xy(mut self, px: Space, py: Space) -> Self {
+        self.padding_xy = Some((px, py));
+        self.pad = None;
+        self
+    }
+
+    pub fn min_height(mut self, min_h: f32) -> Self {
+        self.min_height = Some(min_h);
+        self
+    }
+
+    pub fn text_role(mut self, role: TextRole) -> Self {
+        self.text_role = Some(role);
+        self
+    }
+
+    pub fn font(mut self, font: TextStyle) -> Self {
+        self.font = Some(font);
+        self
+    }
+
+    pub fn title_color(mut self, color: Color) -> Self {
+        self.title_color = Some(color);
+        self
+    }
+
+    pub fn key(mut self, key: impl Into<String>) -> Self {
+        self.key = Some(key.into());
+        self
+    }
+
+    pub fn live_status(mut self, live: bool) -> Self {
+        self.live_status = live;
+        self
+    }
+
+    pub fn build(self) -> El {
+        self.build_for(layout::dark())
+    }
+
+    pub fn build_for(self, dark: bool) -> El {
+        let t = tokens(dark);
+        match self.variant {
+            EmptyVariant::Boxed => {
+                let mut msg = text(self.title)
+                    .text_role(self.text_role.unwrap_or(TextRole::Small))
+                    .color(t.color("text-muted"))
+                    .wrap();
+                if self.live_status {
+                    msg = msg.role("status");
+                }
+                let mut box_el = el()
+                    .full_width()
+                    .min_w(0.0)
+                    .pad(self.pad.unwrap_or(Space::Md))
+                    .fill(t.color("surface-inset"))
+                    .border(1.0, t.color("border-base"))
+                    .child(msg);
+                if let Some(key) = self.key {
+                    box_el = box_el.key(key);
+                }
+                box_el
+            }
+            EmptyVariant::Note => {
+                let size = t.number("font-size-sm").px();
+                let font = TextStyle::new(size, t.number("font-weight-regular").px())
+                    .lh(size * t.number("line-height-normal").px());
+                let len = self.title.len();
+                let mut el = rich(self.title, vec![Span::new(0, len).italic()])
+                    .font(font)
+                    .color(t.color("text-muted"))
+                    .opacity(0.55)
+                    .wrap();
+                if self.live_status {
+                    el = el.role("status");
+                }
+                if let Some(key) = self.key {
+                    el = el.key(key);
+                }
+                el
+            }
+            EmptyVariant::Inline => {
+                let mut msg = text(self.title).color(t.color("text-muted"));
+                if let Some(font) = self.font {
+                    msg = msg.font(font);
+                } else {
+                    msg = msg.text_role(self.text_role.unwrap_or(TextRole::Small));
+                }
+                if self.live_status {
+                    msg = msg.role("status");
+                }
+                if self.centered {
+                    msg = msg.wrap();
+                }
+                let mut container = row().full_width();
+                if let Some((px, py)) = self.padding_xy {
+                    container = container.px(t.space(px).px()).py(t.space(py).px());
+                } else if let Some(pad) = self.pad {
+                    container = container.pad(pad);
+                }
+                if self.centered {
+                    container = container.center();
+                }
+                if let Some(key) = self.key {
+                    container = container.key(key);
+                }
+                container.child(msg)
+            }
+            EmptyVariant::Panel => {
+                let title_size = t.number("font-size-sm").px();
+                let default_title_style =
+                    TextStyle::new(title_size, t.number("font-weight-medium").px())
+                        .lh(title_size * t.number("line-height-normal").px());
+                let detail_size = t.number("font-size-xs").px();
+                let detail_style =
+                    TextStyle::new(detail_size, t.number("font-weight-regular").px())
+                        .lh(detail_size * t.number("line-height-normal").px());
+                let has_detail_or_primary = self.detail.is_some() || self.icon.is_some();
+                let mut block = col()
+                    .full_width()
+                    .min_w(0.0)
+                    .pad(self.pad.unwrap_or(Space::Lg))
+                    .center()
+                    .separate(Space::Sm);
+                if let Some(min_h) = self.min_height {
+                    block = block.min_h(min_h);
+                }
+                if let Some(key) = self.key {
+                    block = block.key(key);
+                }
+                if self.live_status {
+                    block = block.role("status");
+                }
+                if let Some((glyph, size, color)) = self.icon {
+                    block = block.child(icon(glyph, size).color(color).a11y_hidden());
+                }
+                let title_color = self.title_color.unwrap_or_else(|| {
+                    if self.detail.is_some() {
+                        t.color("text-primary")
+                    } else if has_detail_or_primary {
+                        t.color("text-secondary")
+                    } else {
+                        t.color("text-muted")
+                    }
+                });
+                let mut title_el = text(self.title)
+                    .color(title_color)
+                    .align(Align::Center)
+                    .wrap_anywhere();
+                if let Some(font) = self.font {
+                    title_el = title_el.font(font);
+                } else if has_detail_or_primary {
+                    title_el = title_el.font(default_title_style);
+                } else {
+                    title_el = title_el.text_role(self.text_role.unwrap_or(TextRole::Small));
+                }
+                block = block.child(title_el);
+                if let Some(detail) = self.detail {
+                    block = block.child(
+                        text(detail)
+                            .font(detail_style)
+                            .color(t.color("text-secondary"))
+                            .align(Align::Center)
+                            .wrap_anywhere(),
+                    );
+                }
+                block
+            }
+        }
+    }
 }

@@ -587,11 +587,10 @@ pub fn server_add_field<S: 'static>(
     if let Some(err) = error.filter(|s| !s.is_empty()) {
         root = root.child(
             row()
-                .role("alert")
                 .full_width()
                 .px(t.space(Space::Sm).px())
                 .py(t.space(Space::Xs).px())
-                .child(error_text(err)),
+                .child(crate::feedback::inline_error(err)),
         );
     }
     if let Some(option) = extra_option {
@@ -762,36 +761,27 @@ pub fn open_badge_button<S: 'static>(
         tracking: OPEN_BADGE_TRACKING,
         ..TextStyle::new(OPEN_BADGE_FONT_SIZE, t.number("font-weight-medium").px()).lh(12.0)
     };
-    let mut badge = row()
-        .center_y()
-        .px(t.space(Space::Sm).px())
-        .py(2.0)
-        .radius(0.0)
-        .fill(t.color("surface-control"))
-        .border(1.0, t.color("border-base"))
-        .role("button")
-        .label(a11y_label)
+    let ink = t.color(if disabled {
+        "text-muted"
+    } else {
+        "text-secondary"
+    });
+    crate::chip::Chip::new(badge_text)
+        .key(key)
+        .tone(crate::chip::ChipTone::Control)
+        .ink(ink)
+        .padding(t.space(Space::Sm).px(), 2.0)
+        .square()
+        .uppercase()
+        .font(badge_font)
         .help(help)
-        .disabled(disabled)
-        .key(key.to_owned())
-        .child(
-            text(badge_text.to_uppercase())
-                .font(badge_font)
-                .color(if disabled {
-                    t.color("text-muted")
-                } else {
-                    t.color("text-secondary")
-                }),
-        );
-    if !disabled {
-        let action = Rc::new(press);
-        let on_press = action.clone();
-        badge = badge
-            .hover(t.color("surface-hover"))
-            .on_press_tx(move |s, tx| on_press(s, tx))
-            .on_key(layout::enter_action(action));
-    }
-    badge
+        .build_button(
+            a11y_label,
+            disabled,
+            Some(t.color("surface-hover")),
+            false,
+            press,
+        )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -930,26 +920,12 @@ pub fn recent_row<S: 'static>(
     }
     if open_elsewhere.is_some() {
         line = line.child(
-            rune::el()
+            crate::status_dot::StatusDot::new(crate::status_dot::DotTone::Success)
                 .key(format!("{primary_key}-open-elsewhere"))
-                .size(8.0, 8.0)
-                .radius(4.0)
-                .fill(t.color("status-success"))
-                .a11y_hidden(),
+                .build(),
         );
     }
     line.child(menu_trigger)
-}
-
-pub fn empty_state(message: &str) -> El {
-    let t = tokens(dark());
-    col().full_width().pad(Space::Lg).items_center().child(
-        text(message)
-            .text_role(TextRole::Small)
-            .color(t.color("text-muted"))
-            .role("status")
-            .wrap(),
-    )
 }
 
 pub fn section_padding(content: El) -> El {
@@ -958,24 +934,6 @@ pub fn section_padding(content: El) -> El {
         .pad(Space::Md)
         .separate(Space::Sm)
         .child(content)
-}
-
-pub fn error_text(message: &str) -> El {
-    let t = tokens(dark());
-    text(message)
-        .text_role(TextRole::Small)
-        .color(t.color("status-error"))
-        .role("alert")
-        .wrap()
-}
-
-pub fn status_text(message: &str) -> El {
-    let t = tokens(dark());
-    text(message)
-        .text_role(TextRole::Small)
-        .color(t.color("text-muted"))
-        .role("status")
-        .wrap()
 }
 
 pub struct ConnectAddressAction<'a, S> {

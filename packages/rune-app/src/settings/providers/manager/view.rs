@@ -4,12 +4,8 @@ use crate::{
     strings::t,
 };
 use codenomad_client::settings::provider_auth::ListedProvider;
-use rune::{El, col, text};
-use rune_theme_codenomad::{
-    Space,
-    layout::{self, Layout},
-    settings as chrome,
-};
+use rune::{El, col};
+use rune_theme_codenomad::{Space, layout::Layout, settings as chrome};
 use std::collections::BTreeMap;
 
 impl Manager {
@@ -24,7 +20,10 @@ impl Manager {
         if mgr.expanded {
             if !available {
                 body = body.child(
-                    chrome::empty_box(t("settings.providers.empty.noInstance")).role("status"),
+                    rune_theme_codenomad::feedback::empty_box(t(
+                        "settings.providers.empty.noInstance",
+                    ))
+                    .role("status"),
                 );
             } else if let Some(vis_pid) = catalog.visibility.provider_id.as_deref()
                 && let Some(snap) = &mgr.snapshot
@@ -35,31 +34,19 @@ impl Manager {
                 body = body.child(connect_bar(catalog, layers, access));
                 if mgr.flight.is_some() && mgr.snapshot.is_none() {
                     body = body.child(
-                        col()
-                            .full_width()
-                            .pad(Space::Sm)
-                            .inset_surface()
-                            .role("status")
-                            .key("providers-loading")
-                            .child(
-                                text(t("settings.providers.loading"))
-                                    .wrap()
-                                    .text_role(rune_theme_codenomad::TextRole::Small),
-                            ),
+                        rune_theme_codenomad::loading::card(t("settings.providers.loading"))
+                            .key("providers-loading"),
                     );
                 } else if let Some(err) = &mgr.load_error {
-                    body = body.child(
-                        layout::action_row()
-                            .child(text(err.as_str()).wrap().role("alert"))
-                            .child(
-                                chrome::secondary_action(
-                                    t("settings.providers.refresh"),
-                                    mgr.flight.is_some() || mgr.modal_open(),
-                                    move |s: &mut S| access(s).manager.request_refresh(),
-                                )
-                                .key("providers-refresh"),
-                            ),
-                    );
+                    body = body.child(rune_theme_codenomad::feedback::retry_row(
+                        err.as_str(),
+                        chrome::secondary_action(
+                            t("settings.providers.refresh"),
+                            mgr.flight.is_some() || mgr.modal_open(),
+                            move |s: &mut S| access(s).manager.request_refresh(),
+                        )
+                        .key("providers-refresh"),
+                    ));
                 }
                 if let Some(snap) = &mgr.snapshot {
                     let configured: Vec<&ListedProvider> = snap
@@ -69,8 +56,10 @@ impl Manager {
                         .collect();
                     if configured.is_empty() {
                         body = body.child(
-                            chrome::empty_box(t("settings.providers.empty.noConfiguredProviders"))
-                                .role("status"),
+                            rune_theme_codenomad::feedback::empty_box(t(
+                                "settings.providers.empty.noConfiguredProviders",
+                            ))
+                            .role("status"),
                         );
                     } else {
                         for provider in configured {

@@ -181,8 +181,10 @@ impl State {
             }
             if self.error {
                 body = body.child(
-                    chrome::palette::save_error(t("settings.opencode.logs.failed"))
-                        .key("opencode-logs-error"),
+                    rune_theme_codenomad::feedback::inline_error(t(
+                        "settings.opencode.logs.failed",
+                    ))
+                    .key("opencode-logs-error"),
                 );
             }
             if let Some(snapshot) = &self.snapshot {

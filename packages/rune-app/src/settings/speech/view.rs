@@ -439,12 +439,9 @@ impl Speech {
         if self.device.read_failed {
             card = card.child(
                 layout::action_row()
-                    .child(
-                        text(t("settings.speech.device.readFailed"))
-                            .text_role(TextRole::Small)
-                            .role("alert")
-                            .wrap(),
-                    )
+                    .child(rune_theme_codenomad::feedback::inline_error(t(
+                        "settings.speech.device.readFailed",
+                    )))
                     .child(
                         chrome::secondary_action(
                             t("settings.speech.device.retry"),
@@ -472,21 +469,15 @@ impl Speech {
                 }
             };
             card = card.child(
-                text(t(err_key))
-                    .text_role(TextRole::Small)
-                    .wrap()
-                    .role("alert")
+                rune_theme_codenomad::feedback::inline_error(t(err_key))
                     .key("speech-device-hex-error"),
             );
         }
 
         if self.device.save_failed {
-            card = card.child(
-                text(t("settings.speech.device.failed"))
-                    .text_role(TextRole::Small)
-                    .wrap()
-                    .role("alert"),
-            );
+            card = card.child(rune_theme_codenomad::feedback::inline_error(t(
+                "settings.speech.device.failed",
+            )));
         }
         if let Some(result) = self.test_input_result.as_deref() {
             card = card.child(
@@ -498,19 +489,14 @@ impl Speech {
             );
         } else if let Some(err_key) = self.test_input_error {
             card = card.child(
-                text(t(err_key))
-                    .text_role(TextRole::Small)
-                    .role("alert")
-                    .wrap()
+                rune_theme_codenomad::feedback::inline_error(t(err_key))
                     .key("speech-test-input-error"),
             );
         }
         if toggle_failed {
-            card = card.child(
-                text(t("settings.preferenceSaveFailed"))
-                    .wrap()
-                    .role("alert"),
-            );
+            card = card.child(rune_theme_codenomad::feedback::inline_error(t(
+                "settings.preferenceSaveFailed",
+            )));
         }
         chrome::card(card.child(actions))
     }
@@ -754,17 +740,16 @@ impl Speech {
         }
         card = card.child(playback_actions);
         if let Some(err_key) = self.test_playback_error {
-            card = card.child(
-                text(t(err_key))
-                    .text_role(TextRole::Small)
-                    .role("alert")
-                    .wrap(),
-            );
+            card = card.child(rune_theme_codenomad::feedback::inline_error(t(err_key)));
         }
         if prefs.speech.failed {
-            card = card.child(text(t("settings.speech.save.error")).wrap().role("alert"));
+            card = card.child(rune_theme_codenomad::feedback::inline_error(t(
+                "settings.speech.save.error",
+            )));
         } else if server_failed {
-            card = card.child(text(t("rune.connect_error")).wrap().role("alert"));
+            card = card.child(rune_theme_codenomad::feedback::inline_error(t(
+                "rune.connect_error",
+            )));
         }
 
         card = card.child(

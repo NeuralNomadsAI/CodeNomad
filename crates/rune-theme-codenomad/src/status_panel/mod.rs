@@ -51,7 +51,6 @@ pub use sections::{
 
 const COMPACT_ICON_BTN: f32 = 24.0;
 const SCOPE_COL_WIDTH: f32 = 48.0;
-const CHIP_HEIGHT: f32 = 22.0;
 
 pub static SETTINGS_2: Icon = Icon {
     name: "lucide-settings-2",

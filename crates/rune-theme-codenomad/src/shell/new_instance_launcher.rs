@@ -286,21 +286,8 @@ pub fn trailing_meta(relative_time: Option<&str>, open_elsewhere: Option<&str>) 
         );
     }
     if open_elsewhere.is_some() {
-        meta = meta.child(
-            el().size(8.0, 8.0)
-                .radius(4.0)
-                .fill(t.color("status-success"))
-                .a11y_hidden(),
-        );
+        meta = meta
+            .child(crate::status_dot::StatusDot::new(crate::status_dot::DotTone::Success).build());
     }
     Some(meta)
-}
-
-pub fn empty_state(message: &str) -> El {
-    let t = tokens(layout::dark());
-    row().full_width().pad(Space::Md).child(
-        text(message)
-            .text_role(TextRole::Body)
-            .color(t.color("text-muted")),
-    )
 }

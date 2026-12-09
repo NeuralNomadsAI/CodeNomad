@@ -1,5 +1,4 @@
 use super::{
-    icons::LOADER,
     tool_parts::{ToolStatus, tool_status},
     typography::{
         HEADER_BAR_MIN_HEIGHT, duration_font, focus_outline, header_label_font, header_mono,
@@ -11,7 +10,7 @@ use crate::{
     layout::{self, Layout, dark},
     tokens,
 };
-use rune::{El, Tx, col, icon, row, text};
+use rune::{El, Tx, col, row, text};
 use std::rc::Rc;
 
 pub fn io_section_header<S: 'static>(
@@ -203,11 +202,11 @@ pub fn group_header_with_actions<S: 'static>(
         .focus_ring(outline, -outline, t.color("focus-ring-color"))
         .child(crate::disclosure::transcript_chevron(expanded))
         .children(running.then(|| {
-            icon(&LOADER, t.length(crate::Length::Icon).px())
-                .key("tool-group-spinner")
+            crate::loading::LoadingIndicator::spinner()
+                .size(crate::loading::LoaderSize::Icon)
                 .color(t.color("text-secondary"))
-                .a11y_hidden()
-                .looping(rune::LoopSpec::rotation(1.0))
+                .key("tool-group-spinner")
+                .build()
         }));
     if let Some(meta) = agent_meta.map(str::trim).filter(|m| !m.is_empty()) {
         trigger = trigger.child(

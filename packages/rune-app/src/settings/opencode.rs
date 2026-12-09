@@ -680,14 +680,14 @@ pub(super) fn view<S: 'static>(
         ))
         .children(header_status.map(chrome::setting_status_title));
     if status.failed {
-        card = card.child(chrome::palette::save_error(t(
+        card = card.child(rune_theme_codenomad::feedback::inline_error(t(
             "settings.opencode.setup.serviceError",
         )));
     }
     if let Some(error) = install.error(active_backend) {
-        card = card.child(chrome::palette::save_error(t(error)));
+        card = card.child(rune_theme_codenomad::feedback::inline_error(t(error)));
     } else if status.action_error {
-        card = card.child(chrome::palette::save_error(t(
+        card = card.child(rune_theme_codenomad::feedback::inline_error(t(
             "settings.opencode.setup.actionFailed",
         )));
     }
@@ -958,7 +958,7 @@ pub(super) fn view<S: 'static>(
             .separate(Space::Sm)
             .child(chrome::divided_rows(detail_rows));
         if let Some(alert_key) = extras.and_then(SetupExtras::incompatibility_alert_key) {
-            details = details.child(chrome::palette::save_error(t(alert_key)));
+            details = details.child(rune_theme_codenomad::feedback::inline_error(t(alert_key)));
         }
         let toggle_details = status_mut.clone();
         card = card.child(chrome::disclosure(

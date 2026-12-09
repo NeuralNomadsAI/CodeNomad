@@ -12,7 +12,7 @@ use rune::{El, col};
 use rune_theme_codenomad::{
     Space,
     layout::{self, Layout},
-    settings, shell,
+    shell,
 };
 use std::collections::{HashMap, HashSet};
 
@@ -426,7 +426,10 @@ impl McpPanel {
 
 fn failed_banner(s: &State, panel: &McpPanel) -> El {
     layout::action_row()
-        .child(settings::palette::save_error(t("integrations.line.failed")).key("mcp-load-error"))
+        .child(
+            rune_theme_codenomad::feedback::inline_error(t("integrations.line.failed"))
+                .key("mcp-load-error"),
+        )
         .child(
             layout::button(
                 t("settings.providers.refresh"),
@@ -506,7 +509,7 @@ pub(super) fn view(s: &State) -> Option<El> {
                 let mut item = rune_theme_codenomad::status_panel::mcp_server_card(
                     &row_help,
                     shell::service_row(
-                        Some(shell::status_dot(dot)),
+                        Some(rune_theme_codenomad::status_dot::service(dot)),
                         &server.name,
                         [shell::compact_switch(
                             &aria,
@@ -529,7 +532,7 @@ pub(super) fn view(s: &State) -> Option<El> {
                         .as_deref()
                         .unwrap_or_else(|| t("instanceServiceStatus.plugins.runtime.failed"));
                     item = item.child(
-                        settings::palette::save_error(message)
+                        rune_theme_codenomad::feedback::inline_error(message)
                             .key(format!("mcp-error-{}", server.name)),
                     );
                 }
@@ -538,7 +541,8 @@ pub(super) fn view(s: &State) -> Option<El> {
         }
         if let Some(name) = &panel.action_error {
             let msg = t("settings.pluginPackages.error").replace("{target}", name);
-            body = body.child(settings::palette::save_error(&msg).key("mcp-action-error"));
+            body = body
+                .child(rune_theme_codenomad::feedback::inline_error(&msg).key("mcp-action-error"));
         }
     }
     let title = t("instanceShell.rightPanel.sections.mcp");

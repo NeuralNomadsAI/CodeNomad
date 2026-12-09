@@ -632,9 +632,9 @@ pub(crate) fn dialog(s: &State) -> Option<El> {
             .autofocus();
         vec![account, field]
     };
-    let error = challenge
-        .error
-        .map(|error| text(t(error)).role("alert").key("direct-recovery-error"));
+    let error = challenge.error.map(|error| {
+        rune_theme_codenomad::feedback::inline_error(t(error)).key("direct-recovery-error")
+    });
     let mut actions = Vec::new();
     if challenge.target == Target::HomeServer {
         actions.push(

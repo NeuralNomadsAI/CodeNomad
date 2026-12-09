@@ -6,7 +6,7 @@ use crate::{
 use codenomad_client::search::{Kind, Ranked};
 use rune::{Cx, El, Tx};
 use rune_theme_codenomad::{
-    Space, TextRole, attachment, catalogue, git_panel,
+    Space, TextRole, catalogue, git_panel,
     layout::{self, Layout},
     settings,
     timeline::search,
@@ -297,7 +297,7 @@ fn panel(s: &State, host_width: f32, layers: &mut Vec<El>) -> Option<El> {
             layout::action_row()
                 .key("history-search-error-row")
                 .child(
-                    settings::palette::save_error(t("messageSection.search.failed"))
+                    rune_theme_codenomad::feedback::inline_error(t("messageSection.search.failed"))
                         .key("history-search-error")
                         .remaining(),
                 )
@@ -311,7 +311,7 @@ fn panel(s: &State, host_width: f32, layers: &mut Vec<El>) -> Option<El> {
     }
     if s.transcript_display.timeline.jump.filtered {
         frame = frame.child(
-            settings::palette::save_error(t("history.destinationFiltered"))
+            rune_theme_codenomad::feedback::inline_error(t("history.destinationFiltered"))
                 .key("history-search-filtered"),
         );
     }
@@ -463,7 +463,7 @@ fn panel(s: &State, host_width: f32, layers: &mut Vec<El>) -> Option<El> {
                                                 "sessionList.worktree.tooltip",
                                                 &[("worktree", wt)],
                                             );
-                                            attachment::status_badge(wt)
+                                            rune_theme_codenomad::chip::status_badge(wt)
                                                 .role("note")
                                                 .key(format!(
                                                     "history-result-worktree-{}",
@@ -622,11 +622,12 @@ fn preview(
                 .key("history-preview-searching")
         }))
         .children(model.preview.failed.then(|| {
-            settings::palette::save_error(t("messageSection.search.failed"))
+            rune_theme_codenomad::feedback::inline_error(t("messageSection.search.failed"))
                 .key("history-preview-error")
         }))
         .children(model.open_error.then(|| {
-            settings::palette::save_error(t("history.openFailed")).key("history-preview-open-error")
+            rune_theme_codenomad::feedback::inline_error(t("history.openFailed"))
+                .key("history-preview-open-error")
         }))
         .children(
             super::preview::blocks(hit, data.map_or(&[], |data| data.blocks.as_slice()))

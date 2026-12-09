@@ -32,11 +32,8 @@ pub(crate) mod workspace_open;
 pub(crate) mod worktree_dialogs;
 
 use crate::{Phase, Screen, State, components::button_tx, launcher_view, strings::t, workspace};
-use rune::{Cx, El, Tx, col, text};
-use rune_theme_codenomad::{
-    Space,
-    layout::{self, Layout},
-};
+use rune::{Cx, El, Tx, col};
+use rune_theme_codenomad::layout::Layout;
 
 pub(crate) fn shortcut_blocked_for_menu(s: &State) -> bool {
     shortcuts::modal_open(s) || shortcuts::authentication_required(s)
@@ -122,28 +119,20 @@ pub fn view(
         let primary = workspace::status(s);
         let secondary = workspace::file_draft_status(s).filter(|&draft| primary != Some(draft));
         if let Some(error) = primary {
-            let mut banner = col()
-                .full_width()
-                .pad(Space::Sm)
-                .separate(Space::Sm)
-                .child(text(t(error)).wrap().role("alert"));
-            if let Some(draft_error) = secondary {
-                banner = banner.child(text(t(draft_error)).wrap().role("alert"));
-            }
-            if ui.can_retry_persistence() {
-                banner = banner.child(
-                    layout::action_row().child(
-                        button_tx(
-                            "workspace-retry",
-                            t("sessionList.loadError.retry"),
-                            false,
-                            crate::screen::action_tx(&s.input_scope, workspace::retry),
-                        )
-                        .tab_index(if skip_tab { -1 } else { 0 }),
-                    ),
-                );
-            }
-            root = root.child(banner);
+            let retry = ui.can_retry_persistence().then(|| {
+                button_tx(
+                    "workspace-retry",
+                    t("sessionList.loadError.retry"),
+                    false,
+                    crate::screen::action_tx(&s.input_scope, workspace::retry),
+                )
+                .tab_index(if skip_tab { -1 } else { 0 })
+            });
+            root = root.child(rune_theme_codenomad::feedback::retry_block(
+                t(error),
+                secondary.map(t),
+                retry,
+            ));
         }
         let body = body(s, cx, conversation).key(format!("tab-body-{}", ui.active_key()));
         root.child(body.remaining())

@@ -814,5 +814,5 @@ pub(in crate::chat) fn error(s: &State) -> Option<El> {
 }
 
 fn error_view(error: &'static str) -> El {
-    transcript::message_action_error(t(error)).key("queued-prompt-error")
+    rune_theme_codenomad::feedback::inline_error(t(error)).key("queued-prompt-error")
 }

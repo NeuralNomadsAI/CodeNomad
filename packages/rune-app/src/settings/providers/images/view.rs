@@ -73,51 +73,45 @@ pub(in crate::settings::providers) fn view<S: 'static>(
 
     if expanded {
         if !available {
-            body = body
-                .child(chrome::empty_box(t("settings.providers.empty.noInstance")).role("status"));
+            body = body.child(
+                rune_theme_codenomad::feedback::empty_box(t("settings.providers.empty.noInstance"))
+                    .role("status"),
+            );
         } else {
             if state.error {
                 let refresh_rc = state_rc.clone();
-                body = body.child(
-                    layout::action_row()
-                        .child(text(t("settings.images.error")).wrap().role("alert"))
-                        .child(
-                            chrome::secondary_action(
-                                t("settings.providers.refresh"),
-                                busy,
-                                move |_: &mut S| {
-                                    refresh_rc.borrow_mut().request_refresh();
-                                },
-                            )
-                            .key("images-refresh"),
-                        ),
-                );
+                body = body.child(rune_theme_codenomad::feedback::retry_row(
+                    t("settings.images.error"),
+                    chrome::secondary_action(
+                        t("settings.providers.refresh"),
+                        busy,
+                        move |_: &mut S| {
+                            refresh_rc.borrow_mut().request_refresh();
+                        },
+                    )
+                    .key("images-refresh"),
+                ));
             }
             if state.snapshot.is_none() && !state.unsupported && busy {
                 body = body.child(
-                    col()
-                        .full_width()
-                        .pad(Space::Sm)
-                        .inset_surface()
-                        .role("status")
-                        .key("images-loading")
-                        .child(
-                            text(t("settings.providers.loading"))
-                                .wrap()
-                                .text_role(TextRole::Small),
-                        ),
+                    rune_theme_codenomad::loading::card(t("settings.providers.loading"))
+                        .key("images-loading"),
                 );
             }
             if state.unsupported {
-                body =
-                    body.child(chrome::empty_box(t("settings.images.unsupported")).role("status"));
+                body = body.child(
+                    rune_theme_codenomad::feedback::empty_box(t("settings.images.unsupported"))
+                        .role("status"),
+                );
             }
             if let Some(snapshot) = &state.snapshot {
                 let blocked = snapshot.blocked_by.is_some();
                 let disabled = state.mutations_disabled() || blocked;
                 if snapshot.generation.is_none() && snapshot.media_storage.is_none() {
-                    body = body
-                        .child(chrome::empty_box(t("settings.images.unsupported")).role("status"));
+                    body = body.child(
+                        rune_theme_codenomad::feedback::empty_box(t("settings.images.unsupported"))
+                            .role("status"),
+                    );
                 }
                 if let Some(blocked_by) = &snapshot.blocked_by {
                     let mut note = text(t("settings.images.blocked"))

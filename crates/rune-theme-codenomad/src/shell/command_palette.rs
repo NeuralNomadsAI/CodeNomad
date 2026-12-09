@@ -246,16 +246,6 @@ pub fn command_row<S: 'static>(
     item
 }
 
-pub fn empty_state(message: &str) -> El {
-    let t = tokens(layout::dark());
-    row().full_width().pad(Space::Md).center().child(
-        text(message)
-            .text_role(TextRole::Small)
-            .color(t.color("text-muted"))
-            .role("status"),
-    )
-}
-
 pub const PRUNE_DIALOG: &str = "command-palette-prune-dialog";
 pub const PRUNE_CANCEL: &str = "command-palette-prune-cancel";
 pub const PRUNE_CONFIRM: &str = "command-palette-prune-confirm";

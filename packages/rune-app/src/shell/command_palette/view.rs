@@ -85,7 +85,11 @@ pub(crate) fn overlay(s: &State) -> Option<El> {
     if items.is_empty() {
         let query = palette.query.text.trim();
         let message = catalogue::format(render_locale, "commandPalette.empty", &[("query", query)]);
-        rows.push(theme::empty_state(&message));
+        rows.push(
+            rune_theme_codenomad::feedback::EmptyState::inline(&message)
+                .centered()
+                .build(),
+        );
     } else {
         let mut active_category: Option<Category> = None;
         for (index, item) in items.iter().enumerate() {

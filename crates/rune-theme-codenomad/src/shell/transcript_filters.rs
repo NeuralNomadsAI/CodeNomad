@@ -169,12 +169,12 @@ pub fn load_error(message: &str, retry: El) -> El {
         .separate(Space::Sm)
         .items_center()
         .child(
-            text(message)
+            crate::feedback::Feedback::inline(crate::feedback::FeedbackTone::Error, message)
+                .wrap_anywhere()
+                .build()
                 .remaining()
                 .shrink()
-                .min_w(0.0)
-                .wrap_anywhere()
-                .role("alert"),
+                .min_w(0.0),
         )
         .child(retry)
 }

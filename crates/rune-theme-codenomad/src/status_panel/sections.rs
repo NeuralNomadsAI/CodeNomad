@@ -1,10 +1,10 @@
-use super::{CHIP_HEIGHT, GRIP_VERTICAL, SHIELD, ZAP, section_drag};
+use super::{GRIP_VERTICAL, SHIELD, ZAP, section_drag};
 use crate::{
     Length, Space, TextRole, kit,
     layout::{self, Layout, enter_action},
     tokens,
 };
-use rune::{Cursor, El, Span, TextStyle, Tx, col, el, icon, rich, row, text};
+use rune::{Cursor, El, TextStyle, Tx, col, el, icon, row, text};
 use std::rc::Rc;
 
 /// Full-width two-segment Permissions mode toggle matching Solid `ConversationPermissions`:
@@ -542,16 +542,7 @@ pub fn status_section_drag_ghost(title: &str, top: f32) -> El {
 
 /// Flush-left gray italic empty-state copy matching Solid `.right-panel-empty-text` (no card).
 pub fn empty_state_note(message: &str) -> El {
-    let t = tokens(layout::dark());
-    let size = t.number("font-size-sm").px();
-    let font = TextStyle::new(size, t.number("font-weight-regular").px())
-        .lh(size * t.number("line-height-normal").px());
-    rich(message, vec![Span::new(0, message.len()).italic()])
-        .font(font)
-        .color(t.color("text-muted"))
-        .opacity(0.55)
-        .wrap()
-        .role("status")
+    crate::feedback::EmptyState::note(message).build()
 }
 
 /// MCP server status card on `--surface-secondary` with a subtle border, matching Solid `InstanceServiceStatus`.
@@ -572,27 +563,7 @@ pub fn mcp_server_card(help_text: &str, child: El) -> El {
 /// Compact small-caps token metric chip matching Solid `usage-metrics.css`
 /// (`ENTRÉE 669K`, `SORTIE 31K`, `RAISONNEMENT 32K`, `COÛT Inclus`).
 pub fn token_metric_chip(label: &str, value: &str, full: &str) -> El {
-    let t = tokens(layout::dark());
-    let caption = format!("{label}: {full}");
-    let label_font = TextStyle::new(9.0, t.number("font-weight-medium").px());
-    let value_font = TextStyle::new(10.0, t.number("font-weight-semibold").px());
-    row()
-        .min_h(CHIP_HEIGHT)
-        .items_center()
-        .gap(5.0)
-        .px(t.space(Space::Sm).px())
-        .py(2.0)
-        .radius(t.length(Length::ChipRadius).px())
-        .border(1.0, t.color("border-base"))
-        .border_layout()
-        .label(caption.clone())
-        .help(caption)
-        .child(
-            text(label.to_uppercase())
-                .font(label_font)
-                .color(t.color("text-muted")),
-        )
-        .child(text(value).font(value_font).color(t.color("text-primary")))
+    crate::chip::metric(label, value, full)
 }
 
 /// Wrapping row of compact small-caps token chips for the Status tab.

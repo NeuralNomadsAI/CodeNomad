@@ -1,20 +1,18 @@
-use super::{blend, card_title, icons, setting_label_style};
+use super::{card_title, icons, setting_label_style};
 use crate::{
-    Length, Space, TextRole,
+    Space, TextRole,
+    chip::{Chip, ChipTone},
     layout::{self, Layout},
     tokens,
 };
 use rune::{El, col, el, row, text};
 
 pub fn server_scope_badge(label: &str) -> El {
-    let dark = layout::dark();
-    let t = tokens(dark);
-    let accent = t.color("accent-primary");
-    el().px(8.0)
-        .py(3.0)
-        .radius(t.length(Length::ChipRadius).px())
-        .fill(blend(accent, t.color("surface-inset"), 0.12))
-        .child(text(label).text_role(TextRole::Small).color(accent))
+    Chip::new(label)
+        .tone(ChipTone::AccentSoft)
+        .padding(8.0, 3.0)
+        .text_role(TextRole::Small)
+        .build()
 }
 
 pub fn refresh_icon_button<S: 'static>(

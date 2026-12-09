@@ -56,7 +56,7 @@ pub(super) fn card<S: 'static>(
         ));
 
     if let Some(err) = mgr.account_errors.get(&provider.id) {
-        body = body.child(text(err.as_str()).wrap().role("alert"));
+        body = body.child(rune_theme_codenomad::feedback::inline_error(err.as_str()));
     }
 
     if !provider.connections.is_empty() || provider.can_connect {

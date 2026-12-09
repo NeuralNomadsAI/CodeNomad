@@ -5,9 +5,9 @@ use codenomad_client::{
 };
 use rune::{El, col};
 use rune_theme_codenomad::{
-    Space, attachment,
+    Space,
     layout::{self, Layout},
-    settings, status_panel,
+    status_panel,
 };
 
 const MODES: [Mode; 2] = [Mode::Autonomous, Mode::Supervised];
@@ -372,14 +372,14 @@ pub(crate) fn confirmation(s: &State) -> Option<El> {
     }
     if !owner.unconfirmed() {
         return Some(
-            attachment::status_badge(t("permissions.applying"))
+            rune_theme_codenomad::chip::status_badge(t("permissions.applying"))
                 .key("permission-confirmation-status"),
         );
     }
     Some(
         layout::action_row()
             .child(
-                attachment::status_badge(t("permissions.unconfirmed"))
+                rune_theme_codenomad::chip::status_badge(t("permissions.unconfirmed"))
                     .key("permission-confirmation-status"),
             )
             .child(retry(s)),
@@ -466,7 +466,8 @@ pub(super) fn view_in_panel(s: &State, _show_empty: bool) -> Option<El> {
     }
     if let Some(status) = status {
         has_body = true;
-        body = body.child(attachment::status_badge(status).key("permission-mode-status"));
+        body = body
+            .child(rune_theme_codenomad::chip::status_badge(status).key("permission-mode-status"));
     }
     if owner.failed && mode.is_some() {
         has_body = true;
@@ -474,7 +475,9 @@ pub(super) fn view_in_panel(s: &State, _show_empty: bool) -> Option<El> {
     }
     if let Some(key) = owner.issue_key() {
         has_body = true;
-        body = body.child(settings::palette::save_error(t(key)).key("permission-mode-error"));
+        body = body.child(
+            rune_theme_codenomad::feedback::inline_error(t(key)).key("permission-mode-error"),
+        );
     }
     Some(super::right_panel::status_section_with_header(
         s,

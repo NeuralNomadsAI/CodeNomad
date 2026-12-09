@@ -274,11 +274,9 @@ pub fn shell_output_dialog<S: 'static>(
 
     if let Some(msg) = loading_notice {
         body = body.child(
-            text(msg)
-                .text_role(TextRole::Small)
-                .color(t.color("text-secondary"))
-                .role("status")
-                .key("shell-output-loading"),
+            crate::feedback::Feedback::inline(crate::feedback::FeedbackTone::Info, msg)
+                .key("shell-output-loading")
+                .build(),
         );
     }
     if let Some(msg) = truncated_notice {
@@ -307,12 +305,10 @@ pub fn shell_output_dialog<S: 'static>(
     }
     if let Some(err) = error_notice {
         body = body.child(
-            text(err)
-                .text_role(TextRole::Small)
+            crate::feedback::Feedback::inline(crate::feedback::FeedbackTone::Error, err)
                 .color(t.color("status-error-fg"))
-                .role("alert")
-                .wrap()
-                .key("shell-output-error"),
+                .key("shell-output-error")
+                .build(),
         );
     }
 

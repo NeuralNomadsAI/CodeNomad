@@ -32,13 +32,15 @@ pub fn status_badge_pill(status_label: &str, tone: AutomationBadgeTone) -> El {
     let t = tokens(layout::dark());
     let (badge_bg, badge_fg) = tone.colors();
     let badge_font = TextStyle::new(10.0, t.number("font-weight-medium").px());
-    row()
-        .center()
-        .px(t.space(Space::Xs).px() + 2.0)
-        .py(2.0)
-        .radius(t.length(Length::ChipRadius).px())
-        .fill(t.color(badge_bg))
-        .child(text(status_label).font(badge_font).color(t.color(badge_fg)))
+    crate::chip::Chip::new(status_label)
+        .tone(crate::chip::ChipTone::Custom {
+            bg: t.color(badge_bg),
+            fg: t.color(badge_fg),
+            border: None,
+        })
+        .padding(t.space(Space::Xs).px() + 2.0, 2.0)
+        .font(badge_font)
+        .build()
 }
 
 /// Container block inside the Automations Status section (uses `--surface-secondary`, never black canvas).

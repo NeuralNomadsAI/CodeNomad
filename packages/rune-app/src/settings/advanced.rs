@@ -103,7 +103,7 @@ pub(super) fn view<S: 'static>(
             .separate(Space::Sm)
             .children(prefs.advanced_failed().then(|| {
                 rune_theme_codenomad::layout::action_row()
-                    .child(chrome::palette::save_error(t(
+                    .child(rune_theme_codenomad::feedback::inline_error(t(
                         "settings.preferenceSaveFailed",
                     )))
                     .child(rune_theme_codenomad::layout::button(

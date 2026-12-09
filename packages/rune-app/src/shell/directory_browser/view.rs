@@ -167,12 +167,7 @@ pub(crate) fn append_overlay(s: &State, layer: &mut Vec<El>) {
             )
             .child(name_field);
         if let Some(err) = &browser.create_error {
-            panel = panel.child(
-                text(err.as_str())
-                    .text_role(TextRole::Small)
-                    .wrap()
-                    .role("alert"),
-            );
+            panel = panel.child(rune_theme_codenomad::feedback::inline_error(err.as_str()));
         }
         panel.child(
             layout::action_row()
@@ -202,25 +197,26 @@ pub(crate) fn append_overlay(s: &State, layer: &mut Vec<El>) {
 
     let mut rows: Vec<El> = Vec::new();
     if let Some(error) = &browser.error {
-        rows.push(
-            col()
-                .full_width()
-                .pad(Space::Sm)
-                .separate(Space::Sm)
-                .child(text(error.as_str()).wrap().role("alert"))
-                .child(layout::action_row().child(button_tx(
-                    RETRY_BUTTON,
-                    t("sessionList.loadError.retry"),
-                    loading,
-                    screen::action_tx(&scope, move |s, tx| {
-                        with_locale(render_locale, || retry(s, tx));
-                    }),
-                ))),
-        );
+        rows.push(rune_theme_codenomad::feedback::retry_block(
+            error.as_str(),
+            None,
+            Some(button_tx(
+                RETRY_BUTTON,
+                t("sessionList.loadError.retry"),
+                loading,
+                screen::action_tx(&scope, move |s, tx| {
+                    with_locale(render_locale, || retry(s, tx));
+                }),
+            )),
+        ));
     } else if loading && browser.folders.is_empty() && browser.parent_path.is_none() {
-        rows.push(list_theme::empty_state(t(
-            "directoryBrowser.loadingFolders",
-        )));
+        rows.push(
+            rune_theme_codenomad::feedback::EmptyState::inline(t(
+                "directoryBrowser.loadingFolders",
+            ))
+            .centered()
+            .build(),
+        );
     } else {
         if let Some(parent) = browser.parent_path.clone() {
             let hover_scope = scope.clone();
@@ -263,7 +259,11 @@ pub(crate) fn append_overlay(s: &State, layer: &mut Vec<El>) {
             rows.push(up_row);
         }
         if browser.folders.is_empty() {
-            rows.push(list_theme::empty_state(t("directoryBrowser.noFolders")));
+            rows.push(
+                rune_theme_codenomad::feedback::EmptyState::inline(t("directoryBrowser.noFolders"))
+                    .centered()
+                    .build(),
+            );
         } else {
             for (index, folder) in browser.folders.iter().enumerate() {
                 let path = folder.path.clone();

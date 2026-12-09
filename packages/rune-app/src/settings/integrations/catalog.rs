@@ -67,11 +67,7 @@ pub(crate) fn catalog_body<S: 'static>(
         }
     }
     let Some(snapshot) = view.snapshot else {
-        return list.child(
-            text(t("rune.loading"))
-                .text_role(TextRole::Small)
-                .role("status"),
-        );
+        return list.child(rune_theme_codenomad::loading::status(t("rune.loading")));
     };
     if snapshot.catalog_state == CatalogState::Stale
         && let Some(date) = catalog_date(snapshot.fetched_at.as_deref())
@@ -189,9 +185,11 @@ pub(crate) fn catalog_body<S: 'static>(
                     .shrink()
                     .min_w(0.0),
             )
-            .child(el().child(rune_theme_codenomad::attachment::status_badge(
-                family_label(entry.family),
-            )))
+            .child(
+                el().child(rune_theme_codenomad::chip::status_badge(family_label(
+                    entry.family,
+                ))),
+            )
             .children(info)
             .children(docs);
         let controls = row()

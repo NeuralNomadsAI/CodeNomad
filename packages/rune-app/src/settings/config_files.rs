@@ -886,7 +886,7 @@ impl Editor {
         }
         if let Some(key) = self.notice {
             let notice = if self.conflict || key.contains(".errors.") {
-                chrome::palette::save_error(t(key))
+                rune_theme_codenomad::feedback::inline_error(t(key))
             } else {
                 text(t(key)).text_role(TextRole::Small).role("status")
             };

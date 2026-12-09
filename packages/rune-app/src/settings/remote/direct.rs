@@ -861,7 +861,7 @@ impl DirectAccess {
             );
         }
         if let Some(err) = &self.mode_error {
-            card = card.child(chrome::palette::save_error(err.as_str()));
+            card = card.child(rune_theme_codenomad::feedback::inline_error(err.as_str()));
         }
         chrome::card(card)
     }
@@ -890,7 +890,7 @@ impl DirectAccess {
                     .children(
                         self.password_error
                             .as_ref()
-                            .map(|err| chrome::palette::save_error(err.as_str())),
+                            .map(|err| rune_theme_codenomad::feedback::inline_error(err.as_str())),
                     ),
             );
         };
@@ -972,7 +972,7 @@ impl DirectAccess {
                 .children(
                     self.password_error
                         .as_ref()
-                        .map(|err| chrome::palette::save_error(err.as_str())),
+                        .map(|err| rune_theme_codenomad::feedback::inline_error(err.as_str())),
                 )
                 .child(
                     chrome::primary_action(
@@ -1014,7 +1014,9 @@ impl DirectAccess {
         );
 
         if let Some(err) = &self.meta_error {
-            return chrome::card(card.child(chrome::palette::save_error(err.as_str())));
+            return chrome::card(
+                card.child(rune_theme_codenomad::feedback::inline_error(err.as_str())),
+            );
         }
         if !self.meta_verified {
             return chrome::card(
@@ -1076,7 +1078,7 @@ impl DirectAccess {
             }
         }
         if self.open_failed {
-            card = card.child(chrome::palette::save_error(t(
+            card = card.child(rune_theme_codenomad::feedback::inline_error(t(
                 "settings.info.actions.failed",
             )));
         }
@@ -1222,11 +1224,9 @@ impl DirectAccess {
                 )
                 .key(format!("remote-address-qr-image-{url}"))
             }))
-            .children(
-                self.address_copy
-                    .failed(url)
-                    .then(|| chrome::palette::save_error(t("messageSection.quote.copyFailed"))),
-            )
+            .children(self.address_copy.failed(url).then(|| {
+                rune_theme_codenomad::feedback::inline_error(t("messageSection.quote.copyFailed"))
+            }))
     }
 
     #[cfg(test)]
