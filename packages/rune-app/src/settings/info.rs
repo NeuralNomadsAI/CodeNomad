@@ -615,7 +615,7 @@ impl Info {
                 .role("status")
                 .wrap(),
             DesktopUpdateStatus::Restarting => {
-                text(t("releases.desktop.restarting")).role("status").wrap()
+                rune_theme_codenomad::feedback::inline_status(t("releases.desktop.restarting"))
             }
             DesktopUpdateStatus::Busy => {
                 rune_theme_codenomad::feedback::inline_status(t("releases.desktop.busy"))

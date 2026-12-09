@@ -79,7 +79,7 @@ pub(crate) fn append_overlay(s: &State, layer: &mut Vec<El>) {
             t("newInstanceLauncher.empty")
         };
         rows.push(
-            rune_theme_codenomad::feedback::EmptyState::inline(message)
+            rune_theme_codenomad::feedback::EmptyState::row(message)
                 .text_role(rune_theme_codenomad::TextRole::Body)
                 .build(),
         );

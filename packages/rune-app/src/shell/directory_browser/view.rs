@@ -211,11 +211,9 @@ pub(crate) fn append_overlay(s: &State, layer: &mut Vec<El>) {
         ));
     } else if loading && browser.folders.is_empty() && browser.parent_path.is_none() {
         rows.push(
-            rune_theme_codenomad::feedback::EmptyState::inline(t(
-                "directoryBrowser.loadingFolders",
-            ))
-            .centered()
-            .build(),
+            rune_theme_codenomad::feedback::EmptyState::row(t("directoryBrowser.loadingFolders"))
+                .centered()
+                .build(),
         );
     } else {
         if let Some(parent) = browser.parent_path.clone() {
@@ -260,7 +258,7 @@ pub(crate) fn append_overlay(s: &State, layer: &mut Vec<El>) {
         }
         if browser.folders.is_empty() {
             rows.push(
-                rune_theme_codenomad::feedback::EmptyState::inline(t("directoryBrowser.noFolders"))
+                rune_theme_codenomad::feedback::EmptyState::row(t("directoryBrowser.noFolders"))
                     .centered()
                     .build(),
             );

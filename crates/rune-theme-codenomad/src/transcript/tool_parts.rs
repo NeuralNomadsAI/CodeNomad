@@ -377,7 +377,7 @@ pub fn todo_item(status: TodoStatus, content: &str, status_label: &str, first: b
 
 /// Empty todo list notice matching Solid `.tool-call-todo-empty`.
 pub fn todo_empty(label: &str) -> El {
-    crate::feedback::EmptyState::inline(label)
+    crate::feedback::EmptyState::row(label)
         .font(header_title_font())
         .pad_xy(Space::Md, Space::Xs)
         .live_status(false)

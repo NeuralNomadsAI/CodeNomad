@@ -629,7 +629,7 @@ pub(super) fn view(s: &Window, cx: &mut Cx<Window>) -> El {
         let initial_connecting = s.is_initial_connecting(&prefs);
         let (key, status, controls) = {
             let status = if initial_connecting {
-                text(t("rune.loading")).role("status")
+                rune_theme_codenomad::loading::status(t("rune.loading"))
             } else if prefs.can_reopen_home_auth() {
                 let mut notice = col()
                     .full_width()
@@ -668,7 +668,7 @@ pub(super) fn view(s: &Window, cx: &mut Cx<Window>) -> El {
                         },
                     ))
             } else if prefs.saved(Owner::Config).is_none() {
-                text(t("rune.loading")).role("status")
+                rune_theme_codenomad::loading::status(t("rune.loading"))
             } else {
                 rune::el()
             };
@@ -898,7 +898,7 @@ pub(super) fn view(s: &Window, cx: &mut Cx<Window>) -> El {
                                 &mut *s.config_files
                             })
                     } else if initial_connecting {
-                        text(t("rune.loading")).role("status")
+                        rune_theme_codenomad::loading::status(t("rune.loading"))
                     } else if prefs.transport_lost()
                         || !prefs.can_retry()
                         || prefs

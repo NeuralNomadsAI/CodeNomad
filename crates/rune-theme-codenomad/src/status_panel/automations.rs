@@ -73,16 +73,7 @@ pub fn automation_row<S: 'static>(
     on_delete: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
     let t = tokens(layout::dark());
-    let (badge_bg, badge_fg) = tone.colors();
-    let badge_font = TextStyle::new(10.0, t.number("font-weight-medium").px());
-    let badge = row()
-        .key(format!("automation-badge-{id}"))
-        .center()
-        .px(t.space(Space::Xs).px() + 2.0)
-        .py(2.0)
-        .radius(t.length(Length::ChipRadius).px())
-        .fill(t.color(badge_bg))
-        .child(text(status_label).font(badge_font).color(t.color(badge_fg)));
+    let badge = status_badge_pill(status_label, tone).key(format!("automation-badge-{id}"));
 
     let detail_action = Rc::new(on_detail);
     let detail_press = detail_action.clone();

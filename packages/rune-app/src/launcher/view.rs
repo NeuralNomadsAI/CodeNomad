@@ -686,13 +686,13 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         theme::section_padding(field)
     });
     let recent_body = if !has_recents {
-        rune_theme_codenomad::feedback::EmptyState::inline(t("newInstanceLauncher.empty"))
+        rune_theme_codenomad::feedback::EmptyState::row(t("newInstanceLauncher.empty"))
             .pad(Space::Lg)
             .centered()
             .build()
     } else if recents.is_empty() {
         col().full_width().children(recent_filter).child(
-            rune_theme_codenomad::feedback::EmptyState::inline(t("newInstanceLauncher.noMatch"))
+            rune_theme_codenomad::feedback::EmptyState::row(t("newInstanceLauncher.noMatch"))
                 .pad(Space::Lg)
                 .centered()
                 .build(),

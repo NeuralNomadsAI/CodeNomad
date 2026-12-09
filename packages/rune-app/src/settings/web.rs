@@ -1433,8 +1433,7 @@ pub(super) fn view(
             .open(true)
             .fit()
             .child(
-                text(t("rune.loading"))
-                    .role("status")
+                rune_theme_codenomad::loading::status(t("rune.loading"))
                     .key("settings-closing-drain-status"),
             )
             .build(&rune_theme_codenomad::kit(layout::dark()), &mut layers);

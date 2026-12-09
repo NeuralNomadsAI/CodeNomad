@@ -210,7 +210,11 @@ impl Feedback {
                     FeedbackTone::Warning => t.color("status-warning"),
                     FeedbackTone::Error => t.color("status-error"),
                 });
-                let mut msg = text(self.message).text_role(self.text_role).color(ink);
+                let mut msg = text(self.message)
+                    .text_role(self.text_role)
+                    .color(ink)
+                    .remaining()
+                    .min_w(0.0);
                 msg = if self.wrap_anywhere {
                     msg.wrap_anywhere()
                 } else {
@@ -220,6 +224,7 @@ impl Feedback {
                 let mut bar = row()
                     .role(self.role)
                     .full_width()
+                    .min_w(0.0)
                     .px(t.space(Space::Md).px())
                     .py(t.space(self.pad.unwrap_or(Space::Xs)).px())
                     .border_sides([0.0, 0.0, border_w, 0.0], t.color(self.bottom_border_token))

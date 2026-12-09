@@ -368,17 +368,16 @@ fn model_picker_row_inner<S: 'static>(
                     .a11y_hidden(),
             )
             .child(
-                el().px(6.0)
-                    .py(1.0)
-                    .radius(t.number("pill-radius").px())
-                    .fill(t.color("surface-secondary"))
-                    .border(1.0, t.color("border-base"))
-                    .a11y_hidden()
-                    .child(
-                        text(badge_text)
-                            .font(badge_style)
-                            .color(t.color("text-muted")),
-                    ),
+                crate::chip::Chip::new(badge_text)
+                    .tone(crate::chip::ChipTone::Custom {
+                        bg: t.color("surface-secondary"),
+                        fg: t.color("text-muted"),
+                        border: Some(t.color("border-base")),
+                    })
+                    .padding(6.0, 1.0)
+                    .font(badge_style)
+                    .build()
+                    .a11y_hidden(),
             )
     } else {
         text(name)
@@ -575,7 +574,7 @@ pub fn model_picker_row<S: 'static>(
 
 /// Empty-state row shown when the search filter matches no models.
 pub fn model_picker_empty(message: &str) -> El {
-    crate::feedback::EmptyState::inline(message)
+    crate::feedback::EmptyState::row(message)
         .key("model-picker-empty")
         .pad_xy(Space::Md, Space::Sm)
         .build()

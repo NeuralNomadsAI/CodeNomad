@@ -86,7 +86,7 @@ pub(crate) fn overlay(s: &State) -> Option<El> {
         let query = palette.query.text.trim();
         let message = catalogue::format(render_locale, "commandPalette.empty", &[("query", query)]);
         rows.push(
-            rune_theme_codenomad::feedback::EmptyState::inline(&message)
+            rune_theme_codenomad::feedback::EmptyState::row(&message)
                 .centered()
                 .build(),
         );

@@ -199,7 +199,7 @@ pub fn branded(copy: EmptyStateCopy<'_>, narrow: bool, viewport_height: Option<f
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum EmptyVariant {
-    Inline,
+    Row,
     Boxed,
     Panel,
     Note,
@@ -223,9 +223,9 @@ pub struct EmptyState {
 
 impl EmptyState {
     /// Compact inline empty/no-results row (pickers, lists, tool sections).
-    pub fn inline(message: impl Into<String>) -> Self {
+    pub fn row(message: impl Into<String>) -> Self {
         Self {
-            variant: EmptyVariant::Inline,
+            variant: EmptyVariant::Row,
             title: message.into(),
             detail: None,
             icon: None,
@@ -245,7 +245,7 @@ impl EmptyState {
     pub fn boxed(message: impl Into<String>) -> Self {
         Self {
             variant: EmptyVariant::Boxed,
-            ..Self::inline(message)
+            ..Self::row(message)
         }
     }
 
@@ -255,7 +255,7 @@ impl EmptyState {
             variant: EmptyVariant::Panel,
             centered: true,
             pad: Some(Space::Lg),
-            ..Self::inline(title)
+            ..Self::row(title)
         }
     }
 
@@ -264,7 +264,7 @@ impl EmptyState {
         Self {
             variant: EmptyVariant::Note,
             pad: None,
-            ..Self::inline(message)
+            ..Self::row(message)
         }
     }
 
@@ -370,8 +370,11 @@ impl EmptyState {
                 }
                 el
             }
-            EmptyVariant::Inline => {
-                let mut msg = text(self.title).color(t.color("text-muted"));
+            EmptyVariant::Row => {
+                let mut msg = text(self.title)
+                    .color(t.color("text-muted"))
+                    .shrink()
+                    .min_w(0.0);
                 if let Some(font) = self.font {
                     msg = msg.font(font);
                 } else {
@@ -381,9 +384,9 @@ impl EmptyState {
                     msg = msg.role("status");
                 }
                 if self.centered {
-                    msg = msg.wrap();
+                    msg = msg.wrap().align(Align::Center);
                 }
-                let mut container = row().full_width();
+                let mut container = row().full_width().min_w(0.0);
                 if let Some((px, py)) = self.padding_xy {
                     container = container.px(t.space(px).px()).py(t.space(py).px());
                 } else if let Some(pad) = self.pad {

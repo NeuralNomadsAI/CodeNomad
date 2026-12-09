@@ -1,6 +1,6 @@
 use super::{AutomationBadgeTone, TRASH_2, compact_ghost_button, compact_ghost_danger_button};
 use crate::{
-    Length, Space, TextRole,
+    Space, TextRole,
     layout::{self, Layout},
     tokens,
 };
@@ -77,13 +77,15 @@ fn goal_line_inner<S: 'static>(
     let (bg, fg) = line.tone.colors();
     let mut badge_text = t.text(TextRole::Small);
     badge_text.weight = t.number("font-weight-medium").px();
-    let badge = row()
-        .center()
-        .px(6.0)
-        .py(2.0)
-        .radius(t.length(Length::ChipRadius).px())
-        .fill(t.color(bg))
-        .child(text(line.status).font(badge_text).color(t.color(fg)));
+    let badge = crate::chip::Chip::new(line.status)
+        .tone(crate::chip::ChipTone::Custom {
+            bg: t.color(bg),
+            fg: t.color(fg),
+            border: None,
+        })
+        .padding(6.0, 2.0)
+        .font(badge_text)
+        .build();
     let summary_key = if prefix == "status-goal" {
         SUMMARY_KEY.to_owned()
     } else {

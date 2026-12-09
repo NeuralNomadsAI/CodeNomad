@@ -370,14 +370,10 @@ impl Chip {
             label_el = label_el.a11y_hidden();
         }
 
-        let mut chip = row()
-            .center_y()
-            .shrink()
-            .min_w(0.0)
-            .px(px)
-            .py(py)
-            .radius(radius)
-            .fill(bg);
+        let mut chip = row().center_y().px(px).py(py).radius(radius).fill(bg);
+        if self.fit != TextFit::Natural {
+            chip = chip.shrink().min_w(0.0);
+        }
         if leading.is_some() || self.trailing.is_some() {
             chip = chip.gap(t.space(Space::Xs).px());
         }
