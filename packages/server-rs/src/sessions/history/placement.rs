@@ -477,7 +477,7 @@ impl Placement {
             crate::sessions::pending::PluginPollMode::Builtin
         };
         crate::sessions::pending::await_plugin_with_mode(
-            crate::sessions::pending::SESSION_PRUNING_PLUGIN,
+            crate::sessions::pending::CODENOMAD_PLUGIN,
             directory,
             deadline,
             mode,
@@ -566,7 +566,7 @@ pub(in crate::sessions) async fn prepare(
         crate::sessions::pending::PluginPollMode::Builtin
     };
     crate::sessions::pending::await_plugin_with_mode(
-        crate::sessions::pending::SESSION_PRUNING_PLUGIN,
+        crate::sessions::pending::CODENOMAD_PLUGIN,
         directory,
         deadline,
         mode,

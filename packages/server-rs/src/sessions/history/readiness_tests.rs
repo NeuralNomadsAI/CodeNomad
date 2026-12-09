@@ -240,7 +240,7 @@ impl Drop for Harness {
 async fn absent_or_disabled_pruning_plugin_fails_fast_without_five_second_wait() {
     for reply in [
         json!([{ "id": "other.plugin", "state": { "status": "active" } }]),
-        json!([{ "id": "codenomad-session-pruning", "state": { "status": "disabled" } }]),
+        json!([{ "id": "codenomad", "state": { "status": "disabled" } }]),
     ] {
         let h = Harness::new(reply).await;
         let started = Instant::now();
@@ -253,8 +253,7 @@ async fn absent_or_disabled_pruning_plugin_fails_fast_without_five_second_wait()
 
 #[tokio::test]
 async fn cold_readiness_waits_do_not_starve_warm_window_slots() {
-    let h =
-        Arc::new(Harness::new(json!([{ "id": "codenomad-session-pruning", "state": { "status": "active" } }])).await);
+    let h = Arc::new(Harness::new(json!([{ "id": "codenomad", "state": { "status": "active" } }])).await);
     let cold_a = {
         let h = h.clone();
         tokio::spawn(async move { h.window("ses_cold_a").await })

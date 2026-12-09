@@ -32,6 +32,70 @@ ${openGuide}`,
 // in chronological history. Those history messages can lack stored metadata.
 const guideUpdate = /^(?:The context under "codenomad\.browser" changed and supersedes the previous value:\n)?(<context key="codenomad\.browser">\n[\s\S]*?^<\/context>)$|^The context under "codenomad\.browser" no longer applies\. Disregard it\.$/m
 
+export async function registerBrowserGuide(ctx: Plugin.Context): Promise<() => Promise<void>> {
+  const lifetime = new AbortController()
+  const putGuide = async (sessionID: Parameters<typeof ctx.session.instructions.entry.put>[0]["sessionID"]) => {
+    if (lifetime.signal.aborted) return
+    try {
+      await ctx.session.instructions.entry.put({ sessionID, key: browserGuideKey, value: browserGuide },
+        { signal: AbortSignal.any([lifetime.signal, AbortSignal.timeout(2_000)]) })
+    } catch { /* An advisory entry must not block a model request. */ }
+  }
+  const guide = typeof ctx.session?.hook === "function" && typeof ctx.session.instructions?.entry?.put === "function"
+    ? await ctx.session.hook("context", async ({ sessionID, system, messages, options }) => {
+      let latest: string | undefined
+      let upgrade = false
+      const keepLatest = (text: string) => {
+        const match = guideUpdate.exec(text)
+        if (!match) return text
+        if (latest !== undefined) return text.replace(match[0], "").trim()
+        latest = match[1] ?? ""
+        if (previousGuideBlocks.includes(latest)) {
+          upgrade = true
+          const previous = latest
+          latest = guideBlock
+          return text.replace(previous, guideBlock)
+        }
+        return text
+      }
+      for (let index = messages.length - 1; index >= 0; index--) {
+        const message = messages[index]
+        if (message.role !== "system" || !message.content.some(part => part.type === "text" && guideUpdate.test(part.text))) continue
+        const content = message.content
+          .map(part => part.type === "text" ? { ...part, text: keepLatest(part.text) } : part)
+          .filter(part => part.type !== "text" || part.text !== "")
+        if (content.length || message.tools) messages[index] = { ...message, content }
+        else messages.splice(index, 1)
+      }
+      for (let index = system.length - 1; index >= 0; index--) {
+        const part = system[index]
+        const text = keepLatest(part.text)
+        if (text === part.text) continue
+        if (text) system[index] = { ...part, text }
+        else system.splice(index, 1)
+      }
+      // Claude builds its system prompt from this option, not from late changes to `system`.
+      const claude = options.claudeCodeInstructions
+      if (typeof claude === "string" && guideUpdate.exec(claude)?.[1] !== (latest ?? guideBlock)) {
+        options.claudeCodeInstructions = [claude.replace(guideUpdate, "").trim(), latest ?? guideBlock].filter(Boolean).join("\n\n")
+      }
+      if (latest === undefined) system.push({ type: "text", text: guideBlock })
+      else if (!upgrade) return
+      await putGuide(sessionID)
+    }) : undefined
+  const created = guide && typeof ctx.event?.subscribe === "function" ? (async () => {
+    for await (const { data } of ctx.event.subscribe({ types: ["session.created"], signal: lifetime.signal })) {
+      if (data.projectID === ctx.location.project.id && data.location.directory === ctx.location.directory
+        && data.location.workspaceID === ctx.location.workspaceID) await putGuide(data.sessionID)
+    }
+  })().catch(() => undefined) : undefined
+  return async () => {
+    lifetime.abort()
+    await created
+    await guide?.dispose()
+  }
+}
+
 // Definitions follow backend presence. Per-session routing remains authoritative.
 export function desktopPlugin(presenceDirectory: string | readonly string[]): Plugin.Plugin {
   return {
@@ -44,67 +108,10 @@ export function desktopPlugin(presenceDirectory: string | readonly string[]): Pl
         const tools = await ctx.tool.transform((editor) => {
           addDeveloperTools(editor)
         })
-        const lifetime = new AbortController()
-        const putGuide = async (sessionID: Parameters<typeof ctx.session.instructions.entry.put>[0]["sessionID"]) => {
-          if (lifetime.signal.aborted) return
-          try {
-            await ctx.session.instructions.entry.put({ sessionID, key: browserGuideKey, value: browserGuide },
-              { signal: AbortSignal.any([lifetime.signal, AbortSignal.timeout(2_000)]) })
-          } catch { /* An advisory entry must not block a model request. */ }
-        }
         try {
-          const guide = typeof ctx.session?.hook === "function" && typeof ctx.session.instructions?.entry?.put === "function"
-            ? await ctx.session.hook("context", async ({ sessionID, system, messages, options }) => {
-              let latest: string | undefined
-              let upgrade = false
-              const keepLatest = (text: string) => {
-                const match = guideUpdate.exec(text)
-                if (!match) return text
-                if (latest !== undefined) return text.replace(match[0], "").trim()
-                latest = match[1] ?? ""
-                if (previousGuideBlocks.includes(latest)) {
-                  upgrade = true
-                  const previous = latest
-                  latest = guideBlock
-                  return text.replace(previous, guideBlock)
-                }
-                return text
-              }
-              for (let index = messages.length - 1; index >= 0; index--) {
-                const message = messages[index]
-                if (message.role !== "system" || !message.content.some(part => part.type === "text" && guideUpdate.test(part.text))) continue
-                const content = message.content
-                  .map(part => part.type === "text" ? { ...part, text: keepLatest(part.text) } : part)
-                  .filter(part => part.type !== "text" || part.text !== "")
-                if (content.length || message.tools) messages[index] = { ...message, content }
-                else messages.splice(index, 1)
-              }
-              for (let index = system.length - 1; index >= 0; index--) {
-                const part = system[index]
-                const text = keepLatest(part.text)
-                if (text === part.text) continue
-                if (text) system[index] = { ...part, text }
-                else system.splice(index, 1)
-              }
-              // Claude builds its system prompt from this option, not from late changes to `system`.
-              const claude = options.claudeCodeInstructions
-              if (typeof claude === "string" && guideUpdate.exec(claude)?.[1] !== (latest ?? guideBlock)) {
-                options.claudeCodeInstructions = [claude.replace(guideUpdate, "").trim(), latest ?? guideBlock].filter(Boolean).join("\n\n")
-              }
-              if (latest === undefined) system.push({ type: "text", text: guideBlock })
-              else if (!upgrade) return
-              await putGuide(sessionID)
-            }) : undefined
-          const created = guide && typeof ctx.event?.subscribe === "function" ? (async () => {
-            for await (const { data } of ctx.event.subscribe({ types: ["session.created"], signal: lifetime.signal })) {
-              if (data.projectID === ctx.location.project.id && data.location.directory === ctx.location.directory
-                && data.location.workspaceID === ctx.location.workspaceID) await putGuide(data.sessionID)
-            }
-          })().catch(() => undefined) : undefined
+          const disposeGuide = await registerBrowserGuide(ctx)
           return async () => {
-            lifetime.abort()
-            await created
-            await guide?.dispose()
+            await disposeGuide()
             await tools.dispose()
           }
         } catch (error) {

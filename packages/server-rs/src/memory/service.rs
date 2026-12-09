@@ -77,6 +77,7 @@ pub async fn set_enabled(
             _ => preference(),
         })?;
         invalidate(&app.events);
+        crate::extensions::lifecycle::sync_now();
         enabled(app)
     })();
     guard.release().await?;

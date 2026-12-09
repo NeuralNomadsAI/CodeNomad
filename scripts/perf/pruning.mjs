@@ -24,7 +24,7 @@ export async function preparePruning(root, config, buildEnv, { onBuilderSpawn } 
   const folder=privatePath(path.join(root,'pruning-build'))
   await mkdir(folder,{recursive:true})
   const outfile=path.join(folder,'plugin.mjs')
-  const entryPoint=fileURLToPath(new URL('../../packages/opencode-plugins/src/opencode/session-pruning/desktop-plugin.ts',import.meta.url))
+  const entryPoint=fileURLToPath(new URL('../../packages/opencode-plugins/src/opencode/codenomad/plugin.ts',import.meta.url))
   const pluginBuildPath=fileURLToPath(new URL('../../packages/opencode-plugins/scripts/native-plugin-build.mjs',import.meta.url))
   const buildSpecFile=path.join(folder,'bundle-spec.json')
   await writeFile(buildSpecFile,JSON.stringify({
@@ -32,7 +32,7 @@ export async function preparePruning(root, config, buildEnv, { onBuilderSpawn } 
     entryPoint,
     outfile,
     boundaryRoots:[repoRootReal,nodeModulesReal],
-    banner:'// CodeNomad plugin IDs: ["codenomad-session-pruning"]\nimport { createRequire as __createRequire } from "node:module"; const require = __createRequire(import.meta.url);',
+    banner:'// CodeNomad plugin IDs: ["codenomad","codenomad.missions"]\nimport { createRequire as __createRequire } from "node:module"; const require = __createRequire(import.meta.url);',
   }))
   const group = process.platform !== 'win32'
   const isolatedBuildEnv = withoutFixtureProxy({ ...(buildEnv ?? fixtureSystemEnvironment()), ...bun.env })
@@ -94,11 +94,11 @@ export async function preparePruning(root, config, buildEnv, { onBuilderSpawn } 
         const before=await client.plugin.list({location},{signal})
         proof.activation={directory,before:entry(before)}
         await save()
-        await awaitNativePlugin(client,'codenomad-session-pruning',location,signal,current)
+        await awaitNativePlugin(client,'codenomad',location,signal,current)
         const readiness=await presence.prepare(directory,signal,current)
         const after=await client.plugin.list({location},{signal})
         assert.equal(after.location.directory,directory)
-        assert(after.data.some(item=>item.id==='codenomad-session-pruning'&&item.state.status==='active'))
+        assert(after.data.some(item=>item.id==='codenomad'&&item.state.status==='active'))
         proof.activation={...proof.activation,after:entry(after),freshPresencePrepared:true,incarnation:readiness.incarnation}
       }finally{await save()}
     },

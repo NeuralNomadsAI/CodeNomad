@@ -51,7 +51,7 @@ async function containsPackage(directory, name, depth = 0) {
 }
 
 try {
-  await withCodenomadRs({ cli, registry: registry.url, plugins: "session-pruning",
+  await withCodenomadRs({ cli, registry: registry.url, plugins: "codenomad",
     async prepare({ root, configDirectory }) {
       globalFile = path.join(configDirectory, "opencode.jsonc")
       await writeFile(globalFile, '{\n  // fixture comment\n  "plugins": []\n}\n')
@@ -115,7 +115,7 @@ try {
   })
 
   let revision
-  await withCodenomadRs({ cli, registry: registry.url, plugins: "session-pruning",
+  await withCodenomadRs({ cli, registry: registry.url, plugins: "codenomad",
     async prepare({ root }) {
       repository = path.join(root, "git-package")
       await mkdir(repository)

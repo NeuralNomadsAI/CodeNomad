@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url"
 import { bundleWithBun, nativePluginBuild } from "./native-plugin-build.mjs"
 
 test("native plugin builds never embed a second Effect runtime or OpenCode adapter", async () => {
-  for (const entry of ["session-pruning/desktop-plugin", "automation/desktop-plugin", "missions/managed-owner-plugin", "memory/desktop-plugin"]) {
+  for (const entry of ["codenomad/plugin", "session-pruning/desktop-plugin", "automation/desktop-plugin", "missions/managed-owner-plugin", "memory/desktop-plugin"]) {
     const result = await bundleWithBun({
       ...nativePluginBuild,
       entryPoint: fileURLToPath(new URL(`../src/opencode/${entry}.ts`, import.meta.url)),
@@ -14,6 +14,13 @@ test("native plugin builds never embed a second Effect runtime or OpenCode adapt
     const inputs = result.inputs.map(value => value.replaceAll("\\", "/"))
     assert.equal(inputs.some(value => /node_modules\/(?:effect|@opencode\/plugin)\//.test(value)), false, entry)
     assert(result.text.includes("desktopPlugin"), entry)
+    if (entry === "codenomad/plugin") {
+      assert(result.text.includes("missionsPlugin"), entry)
+      assert(/export\s*\{[^}]*\bdesktopPlugin\b[^}]*\}/.test(result.text), "unified bundle exports desktopPlugin")
+      assert(/export\s*\{[^}]*\bmissionsPlugin\b[^}]*\}/.test(result.text), "unified bundle exports missionsPlugin")
+      assert(result.text.includes('name: "session_search"'))
+      assert(result.text.includes("codemode: true"))
+    }
     if (entry === "session-pruning/desktop-plugin") {
       assert(result.text.includes('name: "session_search"'))
       assert(result.text.includes("codemode: true"))

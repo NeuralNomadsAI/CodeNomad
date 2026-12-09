@@ -30,7 +30,7 @@ import { fixtureChildPid, spawnFixtureChild, stopFixtureChild } from "./native-f
 const cli = process.argv[2]
 assert(cli && path.isAbsolute(cli), "Pass absolute OpenCode CLI path")
 
-const bundlePath = path.resolve("packages/opencode-plugins/dist/plugins/missions/plugin.mjs")
+const bundlePath = path.resolve("packages/opencode-plugins/dist/plugins/codenomad/plugin.mjs")
 const root = temporaryFixtureRoot(path.join(await fixtureParent(), "mission-coord-goal-e2e-"))
 const presenceDir = path.join(root, "presence")
 const presenceFile = path.join(presenceDir, `${randomUUID()}.lease`)
@@ -56,8 +56,8 @@ await writeFile(path.join(pluginDir, "package.json"), JSON.stringify({
   opencode: { server: "./index.mjs" },
 }), "utf8")
 await writeFile(path.join(pluginDir, "index.mjs"), `
-import { desktopPlugin } from ${JSON.stringify(pathToFileURL(bundlePath).href)}
-export default desktopPlugin(${JSON.stringify(presenceDir)})
+import { missionsPlugin } from ${JSON.stringify(pathToFileURL(bundlePath).href)}
+export default missionsPlugin(${JSON.stringify(presenceDir)})
 `, "utf8")
 
 let holdTurn = false

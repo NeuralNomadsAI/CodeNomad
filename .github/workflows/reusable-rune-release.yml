@@ -1041,9 +1041,7 @@ jobs:
           release_step_error() { local c=${4//%/%25}; c=${c//$'\r'/%0D}; c=${c//$'\n'/%0A}; printf '::error::exit %s at line %s: %s (pipeline statuses: %s)\n' "$1" "$2" "$c" "$3" >&2; }
           trap 'release_step_error "$?" "$LINENO" "${PIPESTATUS[*]}" "$BASH_COMMAND"' ERR
           bun install --frozen-lockfile --ignore-scripts
-          for script in pruning automation missions memory; do
-            bun run --cwd packages/opencode-plugins "build:$script"
-          done
+          bun run --cwd packages/opencode-plugins build
 
       - name: Build Rune Web/WASM bundle
         id: bundle

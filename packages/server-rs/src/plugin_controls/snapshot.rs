@@ -14,7 +14,8 @@ use crate::{
 
 use super::{
     discovery::{
-        ManagedDesktopPlugin, discovery_entrypoint_shape, file_url_to_path, managed_desktop_plugin_for_source,
+        ManagedDesktopPlugin, ManagedSourceMatch, discovery_entrypoint_shape, file_url_to_path,
+        managed_desktop_plugins_for_source, match_managed_desktop_plugins,
     },
     doc::{PluginConfigEntry, contains_config_variable_entry, normalize_plugin_entries},
     order::{AppliedEntry, AppliedSequence, control_id_cmp, is_exact_selector, matches_selector, valid_plugin_id},
@@ -477,7 +478,7 @@ pub(super) fn snapshot_base(ctx: &EvalContext<'_>) -> Result<SnapshotBase, Fail>
     for (index, entry) in ctx.runtime.iter().enumerate() {
         let mut item = normalize_runtime_entry(entry, index, ctx.package_versions)?;
         if let RuntimeSource::Local { ref path } = item.source
-            && managed_desktop_plugin_for_source(ctx.managed_plugins, path, ctx.style).is_some()
+            && match_managed_desktop_plugins(ctx.managed_plugins, path, ctx.style).is_match()
         {
             item.managed_by = Some("codenomad");
         }
@@ -508,7 +509,12 @@ fn runtime_id_for_configured_target(
     let Some(local_target) = local_target else {
         return direct.get(target).cloned();
     };
-    if let Some(installation) = managed_desktop_plugin_for_source(ctx.managed_plugins, &local_target, ctx.style) {
+    let installation = match match_managed_desktop_plugins(ctx.managed_plugins, &local_target, ctx.style) {
+        ManagedSourceMatch::Entry(m) => Some(m),
+        ManagedSourceMatch::Plugins(ms) if ms.len() == 1 => Some(ms[0]),
+        _ => None,
+    };
+    if let Some(installation) = installation {
         // Walk the runtime inventory in native order, honoring only the first entry per plugin ID
         // (matching TS `runtimeById` insertion-ordered `Map`).
         let mut seen = HashSet::new();
@@ -519,10 +525,22 @@ fn runtime_id_for_configured_target(
             }
             if entry.managed_by == Some("codenomad")
                 && let RuntimeSource::Local { ref path } = entry.source
-                && managed_desktop_plugin_for_source(ctx.managed_plugins, path, ctx.style)
-                    .is_some_and(|m| m.entry == installation.entry)
             {
-                return Some(id.clone());
+                let matches_installation = match match_managed_desktop_plugins(ctx.managed_plugins, path, ctx.style) {
+                    ManagedSourceMatch::Entry(m) => m.entry == installation.entry,
+                    ManagedSourceMatch::Plugins(ms) => {
+                        ms.iter().any(|m| m.entry == installation.entry)
+                            && (if ms.len() > 1 || !installation.ids.is_empty() {
+                                installation.ids.iter().any(|mid| mid == id)
+                            } else {
+                                true
+                            })
+                    }
+                    ManagedSourceMatch::None => false,
+                };
+                if matches_installation {
+                    return Some(id.clone());
+                }
             }
         }
         if installation.ids.len() == 1 && !runtime_by_id.contains_key(&installation.ids[0]) {
@@ -784,7 +802,7 @@ pub(super) fn evaluate_documents(
         } else {
             source.target.clone()
         };
-        if managed_desktop_plugin_for_source(ctx.managed_plugins, &native_source, ctx.style).is_some() {
+        if match_managed_desktop_plugins(ctx.managed_plugins, &native_source, ctx.style).is_match() {
             source.managed_by = Some("codenomad");
         }
     }
@@ -825,8 +843,9 @@ pub(super) fn evaluate_documents(
                         entry.id.is_none()
                             && entry.managed_by == Some("codenomad")
                             && matches!(&entry.source, RuntimeSource::Local { path }
-                                if managed_desktop_plugin_for_source(ctx.managed_plugins, path, ctx.style)
-                                    .is_some_and(|m| m.ids.iter().any(|mid| mid == &id)))
+                                if managed_desktop_plugins_for_source(ctx.managed_plugins, path, ctx.style)
+                                    .iter()
+                                    .any(|m| m.ids.iter().any(|mid| mid == &id)))
                     })
                     .cloned()
             });

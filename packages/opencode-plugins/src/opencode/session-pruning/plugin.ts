@@ -45,7 +45,7 @@ export const SessionPruningRpc = Rpc.define({ ...pruningRpcDefinition, methods: 
 
 // Native local-plugin entry point. Only a user's pruning RPC changes content.
 export default Plugin.define({
-  id: "codenomad-session-pruning",
+  id: "codenomad",
   async setup(ctx) {
     const registration = await ctx.rpc.register(SessionPruningRpc, {
       assets: (input, call) => withHistoryDatabase(ctx, input.sessionID, call.signal,

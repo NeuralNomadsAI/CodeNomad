@@ -51,9 +51,9 @@ generic RPC access closed.
   including crash residues. Presence leases and other Locations retain their
   own capacity.
 
-`packages/opencode-plugins/scripts/build-session-pruning.mjs` builds
-`dist/plugins/session-pruning/` within the plugin workspace.
-`packages/server-rs/src/extensions/` provisions the bundled entry, owns
+`packages/opencode-plugins/scripts/build-codenomad-plugin.mjs` builds the unified
+bundle into `dist/plugins/codenomad/plugin.mjs` within the plugin workspace.
+`packages/server-rs/src/extensions/` provisions `codenomad.ts`, owns
 backend leases and obtains per-Location readiness proofs. See
 [OpenCode compatibility](OPENCODE_COMPATIBILITY.md).
 
@@ -316,7 +316,7 @@ check (see [native fixture setup](NATIVE_FIXTURES.md#rust-server-fixtures)).
 ```powershell
 bun test ./packages/opencode-plugins/src/opencode/session-pruning/
 cargo +1.99.1 test --manifest-path packages/server-rs/Cargo.toml sessions::pruning
-bun run --cwd packages/opencode-plugins build:pruning
+bun run --cwd packages/opencode-plugins build
 bun scripts/run-session-pruning-native.mjs C:/isolated-install/opencode2.exe
 bun run test:native:pruning-location-ready -- <isolated-cli>
 ```
@@ -326,7 +326,7 @@ provider. The [fixture launcher](NATIVE_FIXTURES.md) starts `serve --port 0`
 and owns its shutdown. The test retains its synthetic fixture/logs for inspection.
 The optional second script argument, immediately after the CLI path, selects
 an independently installed plugin package by absolute directory.
-The pruning driver awaits the exact `codenomad-session-pruning` active catalogue
+The pruning driver awaits the exact `codenomad` active catalogue
 entry in each captured Location, with that client's location options and a 60-second
 abort deadline, before its first useful RPC and after daemon restart. The shared
 `scripts/native-pruning-ready.mjs` keeps missing/failed activation diagnostics and
