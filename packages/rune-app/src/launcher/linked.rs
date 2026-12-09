@@ -1,17 +1,22 @@
-//! Publish root sessions independently; each linked location owns its native cursor.
+//! Retain separate linked-checkout rows until an authoritative full inventory replaces them.
+use crate::catalog::Session;
+#[cfg(test)]
 use crate::{
     State,
-    catalog::Session,
     history::Result,
     platform::{self, reads},
 };
+#[cfg(test)]
 use codenomad_client::{Receiver, Sender, bounded};
+#[cfg(test)]
 use std::{
     collections::{HashSet, VecDeque},
     hash::{DefaultHasher, Hash, Hasher},
 };
 
+#[cfg(test)]
 const MAX_BROWSED_SESSIONS: usize = 2_000;
+#[cfg(test)]
 fn cursor_hash(cursor: &str) -> u64 {
     let mut hash = DefaultHasher::new();
     cursor.hash(&mut hash);
@@ -20,8 +25,10 @@ fn cursor_hash(cursor: &str) -> u64 {
 #[derive(Clone, Default)]
 pub(crate) struct Pages {
     pub rows: Vec<Session>,
+    #[cfg(test)]
     remaining: VecDeque<Location>,
 }
+#[cfg(test)]
 #[derive(Clone, Default)]
 struct Location {
     directory: String,
@@ -29,6 +36,7 @@ struct Location {
     seen: HashSet<u64>,
     synthetic_target: bool,
 }
+#[cfg(test)]
 impl Pages {
     fn keep(&mut self, rows: Vec<Session>, ids: &mut HashSet<String>) -> bool {
         for row in rows {
@@ -46,28 +54,44 @@ impl Pages {
 pub(crate) struct Linked {
     pub rows: Vec<Session>,
     pub pages: Option<Pages>,
+    #[cfg(test)]
     job: Option<(Sender<()>, Receiver<Result<(Pages, bool, bool)>>)>,
     pub failed: bool,
+    #[cfg(test)]
     force_reload: bool,
 }
 impl Linked {
     pub fn pending(&self) -> bool {
-        self.job.is_some()
+        #[cfg(test)]
+        {
+            self.job.is_some()
+        }
+        #[cfg(not(test))]
+        {
+            false
+        }
     }
     pub(crate) fn mark_reload(&mut self) {
-        self.job = None;
+        #[cfg(test)]
+        {
+            self.job = None;
+            self.force_reload = true;
+        }
         self.pages = None;
-        self.force_reload = true;
     }
     pub(crate) fn replace_with_authoritative(&mut self) {
-        self.job = None;
+        #[cfg(test)]
+        {
+            self.job = None;
+            self.force_reload = false;
+        }
         self.rows.clear();
         self.pages = Some(Pages::default());
         self.failed = false;
-        self.force_reload = false;
     }
 }
 
+#[cfg(test)]
 pub(super) fn load(s: &mut State) {
     let reads = s.reads.clone();
     let Some(l) = s.screen.launcher_mut() else {
@@ -256,6 +280,7 @@ pub(super) fn load(s: &mut State) {
     });
 }
 
+#[cfg(test)]
 pub(super) fn poll(s: &mut State) -> bool {
     let visible = s.screen.is_launcher();
     let Some(l) = s.screen.launcher_mut() else {

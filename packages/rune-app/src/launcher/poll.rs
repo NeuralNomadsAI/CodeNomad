@@ -1,7 +1,6 @@
 use super::{
-    Reply, can_change_session, choose_destination, clone, connection, disconnected, folders,
-    linked, menus, meta, reply, saved_server, search, server_add, sessions::protected_session_ids,
-    stream, visits,
+    Reply, can_change_session, choose_destination, clone, connection, disconnected, folders, menus,
+    meta, reply, saved_server, search, server_add, sessions::protected_session_ids, stream, visits,
 };
 use crate::{Phase, State, backend::Backend, catalog::Project};
 use rune::{Tx, edit::TextEdit};
@@ -54,11 +53,7 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
     if search_changed {
         crate::shell::session_actions::prune_filtered_selection(s);
     }
-    let browser_changed = menu_changed
-        | session_menu_changed
-        | save_changed
-        | search_changed
-        | (cfg!(target_arch = "wasm32") && linked::poll(s));
+    let browser_changed = menu_changed | session_menu_changed | save_changed | search_changed;
     let selected = crate::workspace::active_session(s).map(str::to_owned);
     let mut relayed = stream::poll_catalogue_stream(s, tx);
     let loaded = session_loaded(s);

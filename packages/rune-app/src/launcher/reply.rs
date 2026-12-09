@@ -1,3 +1,5 @@
+#[cfg(target_arch = "wasm32")]
+use super::reopen;
 use super::{
     Reply, Restored, apply_connected, choose_destination, connection, disconnected, saved_server,
     sessions::{
@@ -6,8 +8,6 @@ use super::{
     set_project,
     stream::{spawn_detached_reconcile, spawn_detached_reconcile_with},
 };
-#[cfg(target_arch = "wasm32")]
-use super::{linked, reopen};
 use crate::{
     Phase, State,
     backend::Backend,
@@ -179,9 +179,7 @@ pub(super) fn apply(s: &mut State, result: Result<Reply>, ctx: ReplyContext, tx:
                     if l.next.is_none() {
                         l.check_omitted_visits();
                     }
-                } else if cfg!(target_os = "windows")
-                    || l.creation_uncertain_linked.is_some() && cfg!(not(target_arch = "wasm32"))
-                {
+                } else if cfg!(target_os = "windows") || l.creation_uncertain_linked.is_some() {
                     l.apply_directory_refresh_preserving(rows, selected.as_deref(), &protected_ids);
                     crate::workspace::schedule_catalogue(s);
                 } else {
@@ -189,10 +187,7 @@ pub(super) fn apply(s: &mut State, result: Result<Reply>, ctx: ReplyContext, tx:
                     if l.next.is_none() {
                         l.check_omitted_visits();
                     }
-                    #[cfg(target_arch = "wasm32")]
-                    linked::load(s);
                     // Child sessions come only with the full inventory.
-                    #[cfg(not(target_arch = "wasm32"))]
                     crate::workspace::schedule_catalogue(s);
                 }
                 if record_present && !listed_ids.is_empty() {
@@ -727,6 +722,4 @@ fn finish_opened(
             spawn_detached_reconcile(l, current_stream_generation);
         }
     }
-    #[cfg(target_arch = "wasm32")]
-    linked::load(s);
 }

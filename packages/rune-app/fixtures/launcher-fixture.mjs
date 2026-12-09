@@ -333,7 +333,7 @@ const upstream=fixtureEndpoint(async(req,res)=>{
     if(url.pathname==='/api/session'&&req.method==='GET') {
       stats.lists++
       const cursor=url.searchParams.get('cursor')
-      if(gitPanel&&url.searchParams.get('project')==='fixture_project'){
+      if((gitPanel||web)&&url.searchParams.get('project')==='fixture_project'){
         assert.equal(url.searchParams.get('directory'),null)
         const order=url.searchParams.get('order')
         if(order==='asc')assert.equal(url.searchParams.get('limit'),'100')
