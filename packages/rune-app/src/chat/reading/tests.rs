@@ -620,6 +620,17 @@ fn user_jump_clears_on_manual_scroll_and_hold_respects_revert_and_uses_loaded_ou
             saved: None,
         }));
     s.transcript_display.reading_mut().hold("u1".into());
+    // A dirty/refreshing outline must not be reused; jump_user falls through to backend fetch.
+    s.transcript_display.timeline.fixture_set_refresh(true);
+    assert!(
+        !jump_user(&mut s, true, &mut tx),
+        "dirty/refreshing outline must not be reused by jump_user"
+    );
+    assert!(
+        s.paging,
+        "declined dirty-outline jump must leave paging untouched"
+    );
+    s.transcript_display.timeline.fixture_set_refresh(false);
     assert!(jump_user(&mut s, true, &mut tx));
     assert!(
         !s.paging && s.transcript_display.timeline.paging.is_none(),

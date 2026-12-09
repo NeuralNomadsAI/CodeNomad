@@ -194,7 +194,9 @@ impl Timeline {
     }
 
     pub(crate) fn outline(&self) -> Option<&Arc<Outline>> {
-        self.outline.as_ref()
+        (!self.refresh && self.scan.is_none())
+            .then_some(self.outline.as_ref())
+            .flatten()
     }
 
     pub(crate) fn outline_revision(&self) -> Arc<OutlineRevision> {
@@ -248,6 +250,11 @@ impl Timeline {
     #[cfg(test)]
     pub(crate) fn fixture_set_outline(&mut self, outline: Arc<Outline>) {
         self.outline = Some(outline);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn fixture_set_refresh(&mut self, refresh: bool) {
+        self.refresh = refresh;
     }
 
     #[cfg(test)]
