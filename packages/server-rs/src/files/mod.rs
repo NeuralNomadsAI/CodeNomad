@@ -336,6 +336,35 @@ async fn select(app: &crate::App, id: &str, q: &Input) -> Result<Workspace, Erro
     directory(&w, q.directory.as_deref())?;
     Ok(w)
 }
+#[cfg(windows)]
+const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
+
+fn has_reparse_point(meta: &std::fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = meta;
+        false
+    }
+}
+
+/// Link check used only for admitting a root `.git` entry: rejects symlinks and junctions
+/// while keeping non-link Windows reparse points (OneDrive, WOF/CompactOS, dedup, ProjFS)
+/// where `read_link` fails.
+fn is_dot_git_link(is_symlink: bool, reparse_point: bool, read_link_ok: impl FnOnce() -> bool) -> bool {
+    is_symlink || (reparse_point && read_link_ok())
+}
+
+/// Every non-`.git` symlink or Windows reparse point (including reparse points `read_link` cannot
+/// decode such as bind links, WCI, NFS, or SMB/DFS) must run `links::guard_path` before following.
+fn needs_link_guard(is_symlink: bool, reparse_point: bool) -> bool {
+    is_symlink || reparse_point
+}
+
 pub async fn list(
     State(app): State<Shared>,
     Route(id): Route<String>,
@@ -344,9 +373,18 @@ pub async fn list(
     let w = select(&app, &id, &q).await?;
     let key = workspace_path(&w.path, q.path.as_deref().unwrap_or("."), true)?;
     root(&w)?;
-    // Links are followed like the reference (`links`).
-    links::guard(&w.path, &key)?;
-    let physical = dunce::canonicalize(links::target(&w.path, &key)).map_err(io_error)?;
+    // Canonicalize once and guard that exact resolved directory so a concurrent
+    // link swap between guarding `key` and opening `physical` cannot expose `.git`.
+    let physical = match dunce::canonicalize(links::target(&w.path, &key)) {
+        Ok(real) => {
+            links::guard_resolved(&w.path, &real)?;
+            real
+        }
+        Err(err) => {
+            links::guard(&w.path, &key)?;
+            return Err(io_error(err));
+        }
+    };
     watch::observe(&app, &w, &key, &physical);
     let workspace_path = w.path.clone();
     let entries = tokio::task::spawn_blocking(move || -> Result<Vec<Value>, Error> {
@@ -356,20 +394,44 @@ pub async fn list(
             let name = entry.file_name();
             let Some(name) = name.to_str() else { continue };
             let p = if key == "." { name.to_owned() } else { format!("{key}/{name}") };
-            // Solid's Workspace tree lists `.git` alongside sibling root entries, while
-            // reads, writes and symlink/junction traversal into `.git` stay blocked by `relative`/`links`.
-            let direct_dot_git = key == "."
-                && (name == ".git" || cfg!(any(windows, target_os = "macos")) && name.eq_ignore_ascii_case(".git"))
-                && std::fs::symlink_metadata(entry.path()).is_ok_and(|meta| !meta.file_type().is_symlink())
-                && std::fs::read_link(entry.path()).is_err();
-            if !direct_dot_git && (relative(&p, false).is_err() || links::guard(&workspace_path, &p).is_err()) {
+            let entry_path = entry.path();
+            // Classify symlinks and Windows reparse points from `DirEntry::metadata()` so plain
+            // children of the already-guarded canonical directory skip `canonicalize`.
+            let Ok(entry_meta) = entry.metadata() else { continue };
+            let is_symlink = entry_meta.file_type().is_symlink();
+            let is_reparse = has_reparse_point(&entry_meta);
+            let is_root_dot_git_name = key == "."
+                && (name == ".git" || cfg!(any(windows, target_os = "macos")) && name.eq_ignore_ascii_case(".git"));
+            // Solid's Workspace tree lists `.git` alongside sibling root entries (including
+            // non-link reparse points such as WOF/OneDrive), while reads, writes and
+            // symlink/junction traversal into `.git` stay blocked by `relative`/`links`.
+            let direct_dot_git = is_root_dot_git_name
+                && !is_dot_git_link(is_symlink, is_reparse, || std::fs::read_link(&entry_path).is_ok());
+            if !direct_dot_git && relative(&p, false).is_err() {
                 continue;
             }
-            // Followed like the reference's `stat`; a dangling link or loop is skipped.
-            let entry_path = links::target(&workspace_path, &p);
-            let Ok(m) =
-                (if direct_dot_git { std::fs::symlink_metadata(&entry_path) } else { std::fs::metadata(&entry_path) })
-            else {
+            let guard_link = !direct_dot_git && needs_link_guard(is_symlink, is_reparse);
+            if guard_link && links::guard_path(&workspace_path, entry_path.clone()).is_err() {
+                continue;
+            }
+            // On Windows, `DirEntry::metadata()` comes from `WIN32_FIND_DATAW`, which can lag
+            // for hard-linked or open files; query live `metadata` (`GetFileAttributesExW`) while
+            // still skipping `canonicalize`. On Unix, `DirEntry::metadata()` is `lstat(2)` on
+            // the live inode directly, so only symlinks need a following `stat(2)`.
+            let Ok(m) = (if direct_dot_git {
+                #[cfg(windows)]
+                {
+                    std::fs::symlink_metadata(&entry_path)
+                }
+                #[cfg(not(windows))]
+                {
+                    Ok(entry_meta)
+                }
+            } else if guard_link || cfg!(windows) {
+                std::fs::metadata(&entry_path)
+            } else {
+                Ok(entry_meta)
+            }) else {
                 continue;
             };
             if !m.is_dir() && !m.is_file() {
@@ -1278,5 +1340,201 @@ mod tests {
 
         native_server.abort();
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn list_skips_links_into_git_and_dangling_links_while_following_external_links() {
+        use std::sync::Arc;
+        let dir = crate::shared::test_dir("files-list-links");
+        let root_dir = dunce::canonicalize(&dir).unwrap();
+        let ws_dir = root_dir.join("repo");
+        let outside = root_dir.join("outside");
+        let gone = root_dir.join("gone");
+        std::fs::create_dir_all(ws_dir.join(".git").join("hooks")).unwrap();
+        std::fs::create_dir_all(ws_dir.join("regular_dir")).unwrap();
+        std::fs::write(ws_dir.join("hello.txt"), "hello\n").unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::write(outside.join("outside.txt"), "external\n").unwrap();
+        std::fs::create_dir_all(&gone).unwrap();
+
+        let make_dir_link = |target: &Path, link: &Path| {
+            #[cfg(unix)]
+            std::os::unix::fs::symlink(target, link).unwrap();
+            #[cfg(windows)]
+            {
+                use std::os::windows::process::CommandExt;
+                let out = std::process::Command::new("cmd")
+                    .args(["/C", "mklink", "/J"])
+                    .arg(link)
+                    .arg(target)
+                    .creation_flags(0x0800_0000)
+                    .output()
+                    .unwrap();
+                assert!(out.status.success(), "mklink /J failed: {:?}", out);
+            }
+        };
+        make_dir_link(&ws_dir.join(".git"), &ws_dir.join("git-alias"));
+        make_dir_link(&ws_dir.join(".git").join("hooks"), &ws_dir.join("hooks-alias"));
+        make_dir_link(&outside, &ws_dir.join("external-dir"));
+        make_dir_link(&ws_dir, &ws_dir.join("self-dir"));
+        make_dir_link(&gone, &ws_dir.join("dangling-dir"));
+        std::fs::remove_dir(&gone).unwrap();
+
+        // File symlinks: into .git/config, to an external file, dangling, and a symlink loop.
+        std::fs::write(ws_dir.join(".git").join("config"), "[core]\n").unwrap();
+        let make_file_symlink = |target: &Path, link: &Path| -> bool {
+            #[cfg(unix)]
+            {
+                std::os::unix::fs::symlink(target, link).unwrap();
+                true
+            }
+            #[cfg(windows)]
+            {
+                std::os::windows::fs::symlink_file(target, link).is_ok()
+            }
+        };
+        let has_file_symlinks = make_file_symlink(&ws_dir.join(".git").join("config"), &ws_dir.join("git-cfg-link"));
+        if has_file_symlinks {
+            assert!(make_file_symlink(&outside.join("outside.txt"), &ws_dir.join("external-file")));
+            assert!(make_file_symlink(&root_dir.join("missing.txt"), &ws_dir.join("dangling-file")));
+            assert!(make_file_symlink(Path::new("loop-b"), &ws_dir.join("loop-a")));
+            assert!(make_file_symlink(Path::new("loop-a"), &ws_dir.join("loop-b")));
+        }
+
+        // Unix FIFO must be skipped cleanly without opening or blocking.
+        #[cfg(unix)]
+        {
+            use std::ffi::CString;
+            use std::os::unix::ffi::OsStrExt;
+            let fifo = CString::new(ws_dir.join("pipe.fifo").as_os_str().as_bytes()).unwrap();
+            assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) }, 0);
+        }
+
+        let (tx, _rx) = tokio::sync::mpsc::channel(1);
+        let auth = crate::auth::Auth::new(crate::auth::Settings {
+            username: "codenomad".into(),
+            password: None,
+            file: None,
+            cookie: "fixture".into(),
+            token: false,
+            managed_local: false,
+            skip: true,
+            idle: std::time::Duration::from_secs(60),
+            absolute: std::time::Duration::from_secs(60),
+        })
+        .unwrap();
+        let settings = crate::settings::Settings::new(crate::settings::document::Location::resolve(
+            dir.join("config.yaml").to_str().unwrap(),
+        ));
+        let app = Arc::new(crate::App::new(
+            auth,
+            0,
+            root_dir.clone(),
+            root_dir.clone(),
+            false,
+            settings,
+            Value::Null,
+            crate::opencode::Native::test_connection(([127, 0, 0, 1], 9).into()),
+            PathBuf::new(),
+            None,
+            watch::Watches::new(tx),
+        ));
+        let id = uuid::Uuid::new_v4();
+        app.inner.lock().unwrap().workspaces.push(Workspace {
+            id,
+            request_id: None,
+            path: ws_dir.clone(),
+            name: None,
+            status: "running",
+            proxy_path: format!("/workspaces/{id}/instance"),
+            binary_id: PathBuf::new(),
+            binary_label: String::new(),
+            created_at: String::new(),
+            updated_at: String::new(),
+            location: json!({ "directory": ws_dir }),
+            temporary: None,
+        });
+
+        let listed = list(
+            State(app.clone()),
+            Route(id.to_string()),
+            Query(Input { path: Some(".".into()), directory: None, worktree: None }),
+        )
+        .await
+        .unwrap()
+        .0;
+        let rows = listed.as_array().unwrap();
+        let names: Vec<&str> = rows.iter().map(|r| r["name"].as_str().unwrap()).collect();
+        let mut expected = vec![".git", "external-dir", "hello.txt", "regular_dir", "self-dir"];
+        if has_file_symlinks {
+            expected.push("external-file");
+            expected.sort();
+        }
+        assert_eq!(names, expected);
+        let hello = rows.iter().find(|r| r["name"] == "hello.txt").unwrap();
+        assert_eq!(hello["type"], "file");
+        assert_eq!(hello["size"], 6);
+        if has_file_symlinks {
+            let ext_file = rows.iter().find(|r| r["name"] == "external-file").unwrap();
+            assert_eq!(ext_file["type"], "file");
+            assert_eq!(ext_file["size"], 9);
+        }
+        let ext = rows.iter().find(|r| r["name"] == "external-dir").unwrap();
+        assert_eq!(ext["type"], "directory");
+        assert!(!ext["directoryIdentity"].as_str().unwrap_or_default().is_empty());
+        let reg = rows.iter().find(|r| r["name"] == "regular_dir").unwrap();
+        assert_eq!(reg["type"], "directory");
+        assert!(!reg["directoryIdentity"].as_str().unwrap_or_default().is_empty());
+
+        // Listing via a self-pointing directory link must not expose `.git`.
+        let self_children = list(
+            State(app.clone()),
+            Route(id.to_string()),
+            Query(Input { path: Some("self-dir".into()), directory: None, worktree: None }),
+        )
+        .await
+        .unwrap()
+        .0;
+        assert!(
+            !self_children
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|r| r["name"].as_str().is_some_and(|n| n.eq_ignore_ascii_case(".git"))),
+            "self-pointing directory link must not expose .git"
+        );
+
+        let ext_children = list(
+            State(app.clone()),
+            Route(id.to_string()),
+            Query(Input { path: Some("external-dir".into()), directory: None, worktree: None }),
+        )
+        .await
+        .unwrap()
+        .0;
+        let ext_names: Vec<&str> =
+            ext_children.as_array().unwrap().iter().map(|r| r["name"].as_str().unwrap()).collect();
+        assert_eq!(ext_names, vec!["outside.txt"]);
+
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn dot_git_link_and_guard_decisions_cover_all_reparse_point_kinds() {
+        // Plain entries never probe read_link and skip per-entry canonicalization.
+        assert!(!is_dot_git_link(false, false, || panic!("must not call read_link for plain entries")));
+        assert!(!needs_link_guard(false, false));
+        // Symlinks are rejected as root `.git` and always guarded otherwise.
+        assert!(is_dot_git_link(true, true, || panic!("must not call read_link when is_symlink is true")));
+        assert!(needs_link_guard(true, false));
+        assert!(needs_link_guard(true, true));
+        // Windows junctions have FILE_ATTRIBUTE_REPARSE_POINT and read_link succeeds.
+        assert!(is_dot_git_link(false, true, || true));
+        assert!(needs_link_guard(false, true));
+        // Non-link Windows reparse points (OneDrive/Cloud Files, WOF/CompactOS, dedup, ProjFS)
+        // stay admitted as root `.git` when read_link fails, while non-`.git` reparse points
+        // (including undecodable bind links, WCI, NFS, SMB/DFS) still run links::guard_path.
+        assert!(!is_dot_git_link(false, true, || false));
+        assert!(needs_link_guard(false, true));
     }
 }
