@@ -535,3 +535,120 @@ fn bounded_permission_allows_reject_and_never_blocks_valid_sibling_replies() {
     assert!(sent[0].contains("/session/ses_p/permission/perm_over/reply"));
     assert!(sent[1].contains("/session/ses_p/permission/perm_valid/reply"));
 }
+
+#[test]
+fn permissions_snapshot_for_reads_target_session_treats_404_as_empty_and_rejects_invalid_id() {
+    use std::io::Write;
+    use std::net::{TcpListener, TcpStream};
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let stop = Arc::new(AtomicBool::new(false));
+    let stop_srv = stop.clone();
+    let seen = Arc::new(Mutex::new(Vec::<String>::new()));
+    let seen_srv = seen.clone();
+    let handle = std::thread::spawn(move || {
+        for incoming in listener.incoming() {
+            if stop_srv.load(Ordering::SeqCst) {
+                break;
+            }
+            let Ok(mut stream) = incoming else {
+                break;
+            };
+            let Some(line) = super::read_http_request_line(&mut stream) else {
+                continue;
+            };
+            seen_srv.lock().unwrap().push(line.clone());
+            let (status, body) = if line.contains("/session/ses_other/permission") {
+                (
+                    "200 OK",
+                    json!({
+                        "data": [{
+                            "id": "perm_ext",
+                            "sessionID": "ses_other",
+                            "action": "edit",
+                            "resources": ["src/lib.rs"],
+                            "metadata": {"codenomadPatchDeferred": true}
+                        }]
+                    })
+                    .to_string(),
+                )
+            } else if line.contains("/session/ses_deleted/permission") {
+                ("404 Not Found", r#"{"error":"session not found"}"#.into())
+            } else if line.contains("/session/ses_moved/permission") {
+                (
+                    "403 Forbidden",
+                    r#"{"error":"Session does not belong to workspace","reason":"session_located_elsewhere"}"#.into(),
+                )
+            } else if line.contains("/session/ses_forbidden/permission") {
+                ("403 Forbidden", r#"{"error":"Forbidden"}"#.into())
+            } else {
+                (
+                    "500 Internal Server Error",
+                    r#"{"error":"upstream failure"}"#.into(),
+                )
+            };
+            let resp = format!(
+                "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = stream.write_all(resp.as_bytes());
+        }
+    });
+
+    let backend = test_backend(addr, "ses_active");
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+
+    assert!(
+        rt.block_on(backend.permissions_snapshot_for("../bad"))
+            .is_none(),
+        "invalid session id must not hit the server"
+    );
+    assert!(seen.lock().unwrap().is_empty());
+
+    let perms = rt
+        .block_on(backend.permissions_snapshot_for("ses_other"))
+        .expect("target session snapshot should succeed");
+    assert_eq!(perms.len(), 1);
+    assert_eq!(perms[0].id, "perm_ext");
+    assert_eq!(perms[0].session_id, "ses_other");
+    assert_eq!(perms[0].diff, Some(PermissionDiff::Deferred));
+
+    let gone = rt
+        .block_on(backend.permissions_snapshot_for("ses_deleted"))
+        .expect("HTTP 404 on deleted external session must confirm empty permissions");
+    assert!(gone.is_empty());
+
+    let moved = rt
+        .block_on(backend.permissions_snapshot_for("ses_moved"))
+        .expect("HTTP 403 session_located_elsewhere must confirm empty permissions");
+    assert!(moved.is_empty());
+
+    assert!(
+        rt.block_on(backend.permissions_snapshot_for("ses_forbidden"))
+            .is_none(),
+        "generic/auth HTTP 403 without session_located_elsewhere must fail closed as None"
+    );
+
+    assert!(
+        rt.block_on(backend.permissions_snapshot_for("ses_broken"))
+            .is_none(),
+        "HTTP 500 on external session read must fail closed as None"
+    );
+
+    let reqs = seen.lock().unwrap().clone();
+    assert_eq!(reqs.len(), 5);
+    assert!(reqs[0].contains("/session/ses_other/permission"));
+    assert!(reqs[1].contains("/session/ses_deleted/permission"));
+    assert!(reqs[2].contains("/session/ses_moved/permission"));
+    assert!(reqs[3].contains("/session/ses_forbidden/permission"));
+    assert!(reqs[4].contains("/session/ses_broken/permission"));
+
+    stop.store(true, Ordering::SeqCst);
+    let _ = TcpStream::connect(addr);
+    let _ = handle.join();
+}

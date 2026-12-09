@@ -1135,7 +1135,7 @@ fn external_drafts_follow_owner_session_and_loaded_diff_survives_forms_refresh()
             scanned_other_sessions: vec![],
             attempted_global_directories: vec![],
             external_item_directories: vec![],
-            external_permissions: vec![deferred_perm],
+            external_permissions: vec![deferred_perm.clone()],
             external_permissions_known: true,
             external_permissions_complete: true,
         }),
@@ -1147,11 +1147,11 @@ fn external_drafts_follow_owner_session_and_loaded_diff_survives_forms_refresh()
         "subsequent /pending-requests refresh must preserve already-loaded external permission diff"
     );
 
-    // Failed external permission reply must still trigger a workspace forms refresh to reconcile.
+    // Failed external permission reply must reset stale diff detail and trigger a workspace forms refresh to reconcile.
     res_tx
         .try_send(Result::ActPermission(
             false,
-            Some("perm-ext".into()),
+            Some(("perm-ext".into(), "ses_b".into(), Some(vec![deferred_perm]))),
             Some(vec![]),
             ui.permissions_lane.generation,
         ))

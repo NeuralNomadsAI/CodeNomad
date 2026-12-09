@@ -142,6 +142,22 @@ pub(super) fn start_with_catalog(
                     }
                     w();
                 }
+                PendingJob::ReadSession(target_session, generation) => {
+                    let own_snapshot = b.permissions_snapshot().await;
+                    let target_snapshot = b.permissions_snapshot_for(&target_session).await;
+                    if o.send(Result::ExternalSessionPermissions(
+                        target_session,
+                        own_snapshot,
+                        target_snapshot,
+                        generation,
+                    ))
+                    .await
+                    .is_err()
+                    {
+                        break;
+                    }
+                    w();
+                }
                 PendingJob::Act(..) | PendingJob::ReconcileFormOwner(..) => continue,
             }
         }
@@ -151,15 +167,25 @@ pub(super) fn start_with_catalog(
     let o = out.clone();
     crate::platform::spawn(async move {
         while let Ok(PendingJob::Act(action, generation)) = mutations.recv().await {
-            let external_id = match &action {
-                Action::Permission(id, _, _, _, Some(_)) => Some(id.clone()),
+            let external_target = match &action {
+                Action::Permission(id, _, _, _, Some(target_session)) => {
+                    Some((id.clone(), target_session.clone()))
+                }
                 _ => None,
             };
             let ok = b.agent_action(&action).await.is_ok();
+            let own_snapshot = b.permissions_snapshot().await;
+            let external = match external_target {
+                Some((id, target_session)) => {
+                    let target_snapshot = b.permissions_snapshot_for(&target_session).await;
+                    Some((id, target_session, target_snapshot))
+                }
+                None => None,
+            };
             if o.send(Result::ActPermission(
                 ok,
-                external_id,
-                b.permissions_snapshot().await,
+                external,
+                own_snapshot,
                 generation,
             ))
             .await
@@ -193,7 +219,7 @@ pub(super) fn start_with_catalog(
     crate::platform::spawn(async move {
         while let Ok(job) = frx.recv().await {
             match job {
-                PendingJob::PermissionDetail(..) => continue,
+                PendingJob::PermissionDetail(..) | PendingJob::ReadSession(..) => continue,
                 PendingJob::Read(generation) => {
                     if o.send(Result::GlobalForms(
                         b.global_forms_only_snapshot().await,
