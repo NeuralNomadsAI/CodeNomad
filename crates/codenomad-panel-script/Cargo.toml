@@ -8,7 +8,7 @@ description = "Right-panel extensions written in JavaScript/TypeScript (PsychoSc
 
 [dependencies]
 rune = { workspace = true }
-rune-psychoscript = { git = "https://github.com/NeuralNomadsAI/rune", rev = "f8b9d7c3dd7d421cbd09b62a1a51c6a814dcf330", default-features = false, features = ["serde"] }
+rune-psychoscript = { git = "https://github.com/anomalyco/rune", rev = "f60a32d24ef9bec401551785d302d150a5fdaa08", default-features = false, features = ["serde"] }
 rune-theme-codenomad = { workspace = true }
 serde_json = { workspace = true }
 
