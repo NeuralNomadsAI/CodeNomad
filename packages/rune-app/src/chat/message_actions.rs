@@ -706,6 +706,8 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                             s.composer.exit_shell_mode();
                             s.composer.draft = Default::default();
                             s.composer.attachments_missing = false;
+                            s.composer.recall = None;
+                            s.composer.builtin_slash.notice = None;
                             s.draft.replace_text(&text);
                             s.composer.picker.changed(&s.draft, &s.reads, &s.wake);
                             tx.focus("composer", false);

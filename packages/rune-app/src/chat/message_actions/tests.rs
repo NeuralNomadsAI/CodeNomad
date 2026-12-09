@@ -1388,3 +1388,45 @@ fn turn_wide_eraser_covers_preceding_technical_messages_and_tts_respects_playbac
         http.quiet().await;
     });
 }
+
+#[test]
+fn edit_outcome_clears_stale_recall_cursor_and_slash_notice() {
+    platform::block_on(async {
+        let http = Http::new().await;
+        let mut rt = runtime(state(&http.backend));
+        rt.update(|s, tx| {
+            s.draft = rune::edit::TextEdit::new("unsent draft");
+            assert!(crate::composer::recall::fixture_record(
+                s,
+                "older entry".into(),
+                false,
+                crate::workspace::memory_budget::Limits::DEFAULT,
+            ));
+            assert!(crate::composer::recall::step(s, true, true, tx));
+            assert!(s.composer.recall.is_some());
+            s.composer.builtin_slash.notice = Some("old slash error".into());
+            start(
+                s,
+                Intent::Edit {
+                    id: "prompt".into(),
+                    text: "Edited transcript prompt".into(),
+                },
+                None,
+            );
+        });
+        let stage = http.accept().await;
+        stage
+            .reply(200, json!({"data":{"messageID":"prompt"}}))
+            .await;
+        received(&mut rt, "edit settled", |s| {
+            !s.transcript_display.messages.pending()
+        })
+        .await;
+        assert_eq!(rt.state.draft.text, "Edited transcript prompt");
+        assert!(
+            rt.state.composer.recall.is_none(),
+            "loading a reverted message for editing must clear stale recall state"
+        );
+        assert!(rt.state.composer.builtin_slash.notice.is_none());
+    });
+}
