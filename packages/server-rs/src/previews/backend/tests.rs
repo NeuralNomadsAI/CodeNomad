@@ -390,6 +390,16 @@ async fn remote_memory_relay_checks_writes_and_projects_large_replies() {
             }),
         )
         .route(
+            "/api/storage/state/ui",
+            patch({
+                let received = seen.clone();
+                move |Json(body): Json<Value>| {
+                    received.lock().unwrap().push(("state/ui".into(), body.clone()));
+                    async move { Json(body) }
+                }
+            }),
+        )
+        .route(
             entries,
             get(|| async {
                 Json(json!({"data":[
@@ -443,21 +453,40 @@ async fn remote_memory_relay_checks_writes_and_projects_large_replies() {
     let locale = json!({"settings":{"locale":"fr"}});
     let memory = json!({"memoryEnabled":false});
     let log_level = json!({"logLevel":"INFO"});
-    for (opted_in, owner, body, status) in [
-        (false, "ui", locale.clone(), Status::OK),
-        (false, "server", memory.clone(), Status::FORBIDDEN),
-        (true, "ui", json!({"settings":null}), Status::FORBIDDEN),
-        (true, "server", json!({"listeningMode":"all"}), Status::FORBIDDEN),
-        (true, "server", json!({"listeningMode":null}), Status::FORBIDDEN),
-        (true, "server", json!({"sidecarsOverDirectHttps":true}), Status::FORBIDDEN),
-        (true, "server", json!({"sidecarsOverDirectHttps":false}), Status::FORBIDDEN),
-        (true, "server", memory.clone(), Status::OK),
-        (false, "server", log_level.clone(), Status::OK),
-        (true, "server", log_level.clone(), Status::OK),
+    let recent = json!({"recentFolders":[]});
+    for (opted_in, target_path, body, status) in [
+        (false, "/api/storage/config/ui", locale.clone(), Status::OK),
+        (false, "/api/storage/config/server", memory.clone(), Status::FORBIDDEN),
+        (true, "/api/storage/config/ui", json!({"settings":null}), Status::FORBIDDEN),
+        (true, "/api/storage/config/server", json!({"listeningMode":"all"}), Status::FORBIDDEN),
+        (false, "/api/storage/config/server", json!({"listeningMode":"all","logLevel":"WARN"}), Status::FORBIDDEN),
+        (true, "/api/storage/config/server", json!({"listeningMode":null}), Status::FORBIDDEN),
+        (true, "/api/storage/config/server", json!({"sidecarsOverDirectHttps":true}), Status::FORBIDDEN),
+        (true, "/api/storage/config/server", json!({"sidecarsOverDirectHttps":false}), Status::FORBIDDEN),
+        (false, "/api/storage/config/server", json!({"serverId":"forged"}), Status::FORBIDDEN),
+        (true, "/api/storage/config/server", json!({"serverId":null}), Status::FORBIDDEN),
+        (
+            false,
+            "/api/storage/config/server?conditional=atomic-v1",
+            json!({"serverId":"forged","logLevel":"WARN"}),
+            Status::FORBIDDEN,
+        ),
+        (false, "/api/storage/state/ui", json!({"remoteServers":[]}), Status::FORBIDDEN),
+        (true, "/api/storage/state/ui", json!({"remoteServers":null}), Status::FORBIDDEN),
+        (
+            false,
+            "/api/storage/state/ui?conditional=atomic-v1",
+            json!({"remoteServers":[{"id":"x"}],"recentFolders":[]}),
+            Status::FORBIDDEN,
+        ),
+        (false, "/api/storage/state/ui", recent.clone(), Status::OK),
+        (true, "/api/storage/config/server", memory.clone(), Status::OK),
+        (false, "/api/storage/config/server", log_level.clone(), Status::OK),
+        (true, "/api/storage/config/server", log_level.clone(), Status::OK),
     ] {
         let flag = opted_in.then_some(true);
         assert!(app.settings.patch(Kind::Config, "ui", &json!({"settings":{"multiBackend":flag}})).is_ok());
-        let request = Request::patch(format!("/api/backends/build/api/storage/config/{owner}"))
+        let request = Request::patch(format!("/api/backends/build{target_path}"))
             .header(header::ORIGIN, origin)
             .header(header::CONTENT_TYPE, "application/json")
             .header(PROOF, &proof)
@@ -465,19 +494,20 @@ async fn remote_memory_relay_checks_writes_and_projects_large_replies() {
             .unwrap();
         let before = seen.lock().unwrap().len();
         let response = remote.call(request).await.unwrap();
-        assert_eq!(response.status(), status);
+        assert_eq!(response.status(), status, "{target_path} {body}");
         if body == log_level {
             let bytes = to_bytes(response.into_body(), 9 * 1024 * 1024).await.unwrap();
             let saved: Value = serde_json::from_slice(&bytes).unwrap();
             assert_eq!(saved["padding"].as_str().unwrap().len(), 8 * 1024 * 1024);
             assert_eq!(saved.get("memoryEnabled").and_then(Value::as_bool), flag);
         }
-        assert_eq!(seen.lock().unwrap().len(), before + usize::from(status == Status::OK));
+        assert_eq!(seen.lock().unwrap().len(), before + usize::from(status == Status::OK), "{target_path} {body}");
     }
     assert_eq!(
         *seen.lock().unwrap(),
         [
             ("ui".into(), locale),
+            ("state/ui".into(), recent),
             ("server".into(), memory),
             ("server".into(), log_level.clone()),
             ("server".into(), log_level)

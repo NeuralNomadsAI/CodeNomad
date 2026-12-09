@@ -27,6 +27,7 @@ const AUTHORITY_QUERY: &str = "__codenomad_authority";
 const LIVE_VOICE: &str = "/api/speech/conversation/live";
 const UI_CONFIG: &str = "/api/storage/config/ui";
 const SERVER_CONFIG: &str = "/api/storage/config/server";
+const UI_STATE: &str = "/api/storage/state/ui";
 
 fn touches_host_multi_backend(patch: &Value) -> bool {
     patch.get("settings").is_some_and(|settings| !settings.is_object() || settings.get("multiBackend").is_some())
@@ -39,8 +40,14 @@ fn admit_config_patch(path: &str, patch: &Value, missions_patch: bool, memory_op
     {
         return None;
     }
-    if path == SERVER_CONFIG && (patch.get("listeningMode").is_some() || patch.get("sidecarsOverDirectHttps").is_some())
+    if path == SERVER_CONFIG
+        && (patch.get("listeningMode").is_some()
+            || patch.get("sidecarsOverDirectHttps").is_some()
+            || patch.get("serverId").is_some())
     {
+        return None;
+    }
+    if path == UI_STATE && patch.get("remoteServers").is_some() {
         return None;
     }
     let writes_memory = path == SERVER_CONFIG && patch.get("memoryEnabled").is_some();
@@ -71,9 +78,22 @@ fn remote_memory_relay_reserves_host_settings_and_requires_opt_in_for_memory_wri
         json!({"sidecarsOverDirectHttps": true}),
         json!({"sidecarsOverDirectHttps": false}),
         json!({"sidecarsOverDirectHttps": Value::Null}),
+        json!({"serverId": "forged"}),
+        json!({"serverId": Value::Null}),
+        json!({"serverId": "forged", "logLevel": "WARN"}),
     ] {
+        assert_eq!(admit_config_patch(SERVER_CONFIG, &patch, false, false), None);
         assert_eq!(admit_config_patch(SERVER_CONFIG, &patch, false, true), None);
     }
+    for patch in [
+        json!({"remoteServers": []}),
+        json!({"remoteServers": Value::Null}),
+        json!({"remoteServers": [{"id": "x"}], "recentFolders": []}),
+    ] {
+        assert_eq!(admit_config_patch("/api/storage/state/ui", &patch, false, false), None);
+        assert_eq!(admit_config_patch("/api/storage/state/ui", &patch, false, true), None);
+    }
+    assert_eq!(admit_config_patch("/api/storage/state/ui", &json!({"recentFolders": []}), false, false), Some(false));
 }
 
 pub(super) fn allowed(method: &Method, path: &str) -> bool {
@@ -261,7 +281,7 @@ pub(super) async fn business(
     let (parts, mut body) = req.into_parts();
     let method = parts.method;
     let mut memory_config_write = false;
-    if remote && method == Method::PATCH && matches!(path.as_str(), UI_CONFIG | SERVER_CONFIG) {
+    if remote && method == Method::PATCH && matches!(path.as_str(), UI_CONFIG | SERVER_CONFIG | UI_STATE) {
         let bytes = tokio::select! {
             biased;
             _ = principal.cancelled() => return deny(),
