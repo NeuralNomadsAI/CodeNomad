@@ -1,11 +1,16 @@
 //! Native OS wake-lock coordination mirroring Solid's `wake-lock-eligibility.ts`.
 use crate::State;
 
+#[cfg(not(target_arch = "wasm32"))]
+const KEEP_AWAKE_REASON: &str = "CodeNomad keeping system awake";
+
 pub(crate) struct Controller {
     #[cfg(not(target_arch = "wasm32"))]
     desired: bool,
-    #[cfg(target_os = "windows")]
-    os: Option<codenomad_host_process::WakeLock>,
+    #[cfg(not(target_arch = "wasm32"))]
+    enabled: bool,
+    #[cfg(not(target_arch = "wasm32"))]
+    guard: Option<rune::KeepAwakeGuard>,
     #[cfg(all(test, not(target_arch = "wasm32")))]
     transitions: Vec<bool>,
 }
@@ -15,10 +20,12 @@ impl Default for Controller {
         Self {
             #[cfg(not(target_arch = "wasm32"))]
             desired: false,
-            #[cfg(target_os = "windows")]
-            os: (!cfg!(any(test, feature = "test-support"))
-                && rune_theme_codenomad::shell::live_caption())
-            .then(codenomad_host_process::WakeLock::new),
+            #[cfg(not(target_arch = "wasm32"))]
+            enabled: !cfg!(any(test, feature = "test-support"))
+                && !rune_theme_codenomad::shell::is_headless()
+                && rune::keep_awake_supported(rune::KeepAwakeScope::System),
+            #[cfg(not(target_arch = "wasm32"))]
+            guard: None,
             #[cfg(all(test, not(target_arch = "wasm32")))]
             transitions: Vec::new(),
         }
@@ -29,19 +36,17 @@ impl Controller {
     #[cfg(not(target_arch = "wasm32"))]
     fn apply(&mut self, desired: bool) {
         if self.desired == desired {
-            #[cfg(target_os = "windows")]
-            if let Some(os) = &mut self.os {
-                // Retry a previously failed release while desired stays false.
-                if !desired && os.is_held() {
-                    let _ = os.set_desired(false);
-                }
-            }
             return;
         }
         self.desired = desired;
-        #[cfg(target_os = "windows")]
-        if let Some(os) = &mut self.os {
-            let _ = os.set_desired(desired);
+        if desired {
+            if self.enabled && self.guard.is_none() {
+                self.guard =
+                    rune::KeepAwakeGuard::acquire(rune::KeepAwakeScope::System, KEEP_AWAKE_REASON)
+                        .ok();
+            }
+        } else {
+            self.guard = None;
         }
         #[cfg(test)]
         self.transitions.push(desired);
@@ -49,14 +54,13 @@ impl Controller {
 
     fn release(&mut self) {
         #[cfg(not(target_arch = "wasm32"))]
-        if self.desired {
-            self.desired = false;
-            #[cfg(test)]
-            self.transitions.push(false);
-        }
-        #[cfg(target_os = "windows")]
-        if let Some(os) = &mut self.os {
-            os.release();
+        {
+            if self.desired {
+                self.desired = false;
+                #[cfg(test)]
+                self.transitions.push(false);
+            }
+            self.guard = None;
         }
     }
 
@@ -336,5 +340,47 @@ mod tests {
                 "inactive tab blocked on permission must not hold wake lock"
             );
         });
+    }
+
+    #[test]
+    fn controller_acquires_system_scope_guard_and_releases_cleanly() {
+        let mut controller = Controller {
+            enabled: rune::keep_awake_supported(rune::KeepAwakeScope::System),
+            ..Default::default()
+        };
+
+        controller.apply(false);
+        assert!(controller.guard.is_none());
+        assert!(controller.transitions().is_empty());
+
+        controller.apply(true);
+        assert!(controller.desired());
+        if controller.enabled {
+            let guard = controller
+                .guard
+                .as_ref()
+                .expect("supported desktop target acquires a System keep-awake guard");
+            assert_eq!(guard.scope(), rune::KeepAwakeScope::System);
+            assert!(guard.is_active());
+        } else {
+            assert!(controller.guard.is_none());
+        }
+
+        // Coalesced: repeated true does not re-acquire or emit another transition.
+        controller.apply(true);
+        assert_eq!(controller.transitions(), &[true]);
+
+        controller.apply(false);
+        assert!(!controller.desired());
+        assert!(controller.guard.is_none());
+
+        controller.apply(true);
+        if controller.enabled {
+            assert!(controller.guard.is_some());
+        }
+        controller.release();
+        assert!(!controller.desired());
+        assert!(controller.guard.is_none());
+        assert_eq!(controller.transitions(), &[true, false, true, false]);
     }
 }

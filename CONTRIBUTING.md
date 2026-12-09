@@ -134,7 +134,7 @@ Then open a pull request on GitHub targeting `dev`.
 | `crates/codenomad-windows-webview` | Windows WebView2 integration crate |
 | `crates/codenomad-panel-script` | Sandboxed JavaScript/TypeScript right-panel extension runtime (`rune-psychoscript`) |
 | `crates/codenomad-desktop-updater` | Signed desktop and Android updater (`latest-rune.json` + minisign Ed25519) |
-| `crates/codenomad-host-process` | Confined child-process management, wake locks, second-launch coordination, and `codenomad-fixture-job` |
+| `crates/codenomad-host-process` | Confined child-process management, second-launch coordination, and `codenomad-fixture-job` |
 | `crates/codenomad-windows-notifications` | Profile-scoped Windows WinRT toast notifications |
 | `crates/codenomad-windows-install` | Per-user Windows install registration, Start menu shortcut, and uninstall support |
 | `crates/codenomad-rune-setup` | Windows per-user self-extracting installer (`codenomad-rune-setup.exe`) |
