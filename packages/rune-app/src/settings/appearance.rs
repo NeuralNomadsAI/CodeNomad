@@ -33,15 +33,11 @@ pub(crate) fn render(s: &State, cx: &mut Cx<State>, view: impl FnOnce(&mut Cx<St
         let body = view(cx);
         #[cfg(target_arch = "wasm32")]
         {
-            let editing = s.draft.focused
-                || crate::agent::focused_field_key(s).is_some()
-                || crate::platform::web_text_input_focused();
-            let keyboard_inset = crate::platform::keyboard_inset(editing);
             // Opening or closing a modal or soft keyboard must keep the shell at the same Rune path.
             rune_theme_codenomad::layout::web_root(
                 body,
                 web::view(s, &prefs, more, cx),
-                keyboard_inset,
+                cx.keyboard_inset(),
             )
         }
         #[cfg(mobile)]

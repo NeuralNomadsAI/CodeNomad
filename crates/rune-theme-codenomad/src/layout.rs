@@ -473,7 +473,7 @@ pub fn with_overlays(base: El, layers: Vec<El>) -> El {
     rune_kit::root(base, layers)
 }
 /// Stable web root keeping the shell and its embedded modal at one Rune path while clearing an
-/// overlaying soft keyboard reported via `visualViewport`.
+/// overlaying soft keyboard reported via `Cx::keyboard_inset`.
 pub fn web_root(body: El, modal: Option<El>, keyboard_inset: f32) -> El {
     let bottom = if keyboard_inset.is_finite() && keyboard_inset > 0.0 {
         keyboard_inset

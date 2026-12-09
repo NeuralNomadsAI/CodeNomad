@@ -26,7 +26,7 @@ The root [`Cargo.toml`](../Cargo.toml) pins Rune. Qualify browser adapters on th
 | --- | --- | --- |
 | Mobile keyboard and IME | Rune's browser text bridge and `packages/rune-app/src/composer/` | Android and iOS phones: focus, keyboard open/close, IME composition, autocorrect, draft and selection preservation |
 | Accessibility | Rune's browser accessibility mirror and the application's localized roles and live regions | Traversal, reading order, focus, roles, states, streaming announcements, and permission requests with a screen reader |
-| Phone usable viewport | `packages/rune-app/src/platform/` reads browser viewport state; the generated HTML requests `interactive-widget=resizes-content` | Portrait and landscape, open keyboard, browser bar, safe area, zoom and resize |
+| Phone usable viewport | Rune's `Cx` viewport and keyboard metrics (`visible_viewport`, `unoccluded_viewport_size`, `keyboard_inset`, `keyboard_resizes_viewport`); the generated HTML requests `interactive-widget=resizes-content` | Portrait and landscape, open keyboard, browser bar, safe area, zoom and resize |
 | Touch scrolling | Rune pointer adapters and `packages/rune-app/src/chat/` transcript scrolling | Streaming reads, inertia, selection, jump-to-bottom and anchor-preserving pagination |
 | Load time and transfer size | WebAssembly target and asynchronous graphics initialization | Raw and compressed byte sizes per asset, throttled network, cold/warm start, first useful paint |
 | Performance and power | Single-threaded web loop with demand-driven rendering | Physical phone: frame times, streaming responsiveness, memory, thermals, and battery drain over a representative session |
