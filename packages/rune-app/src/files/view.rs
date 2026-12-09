@@ -638,6 +638,7 @@ fn reader_content(s: &State) -> El {
                 t("messageSection.search.previousAriaLabel"),
                 t("messageSection.search.nextAriaLabel"),
                 t("messageSection.search.closeAriaLabel"),
+                t("sessionList.status.clear"),
                 move |s: &mut State| -> &mut rune::TextEdit {
                     if s.current_scope(&input_scope)
                         && let Some(ui) = &mut s.files

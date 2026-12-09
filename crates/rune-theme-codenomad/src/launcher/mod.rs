@@ -13,7 +13,7 @@ pub use stacked::{
 pub type SourceIcon = rune::Icon;
 
 use crate::{
-    Length, Space, TextRole, field_kit,
+    Length, Space, TextRole,
     icon_button::{IconButton, IconButtonSurface},
     kit,
     layout::{self, Layout, dark},
@@ -57,10 +57,6 @@ pub fn uses_corner_actions(viewport_width: f32) -> bool {
 
 pub fn menu_viewport_width(width: f32) -> f32 {
     if width > 0.0 { width } else { 1024.0 }
-}
-
-pub fn hinted_literal_field(edit: &rune::TextEdit, hint: &str) -> rune_kit::TextInput {
-    layout::literal_field(edit).placeholder(hint)
 }
 
 pub fn recent_header_right(
@@ -510,27 +506,10 @@ pub fn card(
     panel
 }
 
-/// Borderless input kit for the Browse footer server-add field, matching `.server-add-field-input`.
-pub fn server_add_input_kit(dark_mode: bool) -> rune_kit::Kit {
-    let mut k = field_kit(dark_mode).clone();
-    k.c.bg_base = Color::TRANSPARENT;
-    k.c.surface_base = Color::TRANSPARENT;
-    k.c.border_base = Color::TRANSPARENT;
-    k.c.border_hover = Color::TRANSPARENT;
-    k.c.border_focus = Color::TRANSPARENT;
-    k.c.border_active = Color::TRANSPARENT;
-    k.c.std_border = Color::TRANSPARENT;
-    k.elevation = k.elevation.with_input(Vec::new());
-    if let Some(field) = &mut k.metrics.field {
-        field.focus_width = 0.0;
-        field.padding_x = 0.0;
-    }
-    k
-}
-
 #[allow(clippy::too_many_arguments)]
 pub fn server_add_field<S: 'static>(
-    input: El,
+    input: rune_kit::TextInput,
+    input_key: &str,
     input_focused: bool,
     submit_key: &str,
     submit_label: &str,
@@ -540,7 +519,11 @@ pub fn server_add_field<S: 'static>(
     error: Option<&str>,
     extra_option: Option<El>,
 ) -> El {
-    let t = tokens(dark());
+    let dark_mode = dark();
+    let t = tokens(dark_mode);
+    let input = input
+        .build(&crate::search_field::embedded_field_kit(dark_mode, true))
+        .key(input_key);
     let btn_size = t.length(Length::Control).px();
     let mut submit_btn = IconButton::action(&PLUS, submit_label)
         .key(submit_key)

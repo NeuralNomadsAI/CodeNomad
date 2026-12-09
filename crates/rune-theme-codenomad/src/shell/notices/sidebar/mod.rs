@@ -21,8 +21,8 @@ pub use dialogs::{delete_dialog, rename_dialog};
 pub use filters::{
     SelectAllState, archive_filter_select, bulk_selection_bar, filter_favorites_toggle,
     filter_footer_row, filter_reset_button, filter_scope_row, filter_select,
-    filter_select_pair_widths, filter_select_row, filter_show_hidden_button, search_input,
-    search_input_row, search_toggle, select_all_button,
+    filter_select_pair_widths, filter_select_row, filter_show_hidden_button, search_toggle,
+    select_all_button,
 };
 pub use row::{
     MarkTreeRead, SessionRowSlots, favorite_indicator, header_center, infer_status_tone,

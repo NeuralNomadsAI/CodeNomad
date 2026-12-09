@@ -8,6 +8,7 @@ use rune::{Cx, El, Tx};
 use rune_theme_codenomad::{
     Space, TextRole, attachment, catalogue, git_panel,
     layout::{self, Layout},
+    search_field::{FieldSize, SearchField},
     settings,
     timeline::search,
 };
@@ -176,24 +177,21 @@ fn panel(s: &State, host_width: f32, layers: &mut Vec<El>) -> Option<El> {
         search::toolbar_row([scope_control, technical_control, drag_spacer, close_control])
     };
     let change = screen::action_tx(&scope, super::query_changed);
-    let input = search::build_query(
-        layout::hinted_field(&model.query, t("messageSection.search.placeholder"))
-            .label(t("messageSection.search.ariaLabel"))
-            .input_mode(rune::InputMode::Search)
-            .on_edit({
-                let scope = scope.clone();
-                move |s: &mut State| {
-                    if s.current_scope(&scope) {
-                        &mut state(s).query
-                    } else {
-                        &mut s.rejected_edit
-                    }
+    let input = layout::hinted_field(&model.query, t("messageSection.search.placeholder"))
+        .label(t("messageSection.search.ariaLabel"))
+        .input_mode(rune::InputMode::Search)
+        .on_edit({
+            let scope = scope.clone();
+            move |s: &mut State| {
+                if s.current_scope(&scope) {
+                    &mut state(s).query
+                } else {
+                    &mut s.rejected_edit
                 }
-            })
-            .on_change(change)
-            .on_key(super::keys),
-    )
-    .key(super::FIELD);
+            }
+        })
+        .on_change(change)
+        .on_key(super::keys);
     let pending = model.is_pending(s.transcript_display.timeline.online);
     let hits_len = model.page().map_or(0, |p| p.hits.len());
     let has_hits = hits_len > 0;
@@ -233,51 +231,44 @@ fn panel(s: &State, host_width: f32, layers: &mut Vec<El>) -> Option<El> {
         || s.transcript_display.timeline.jump.filtered
         || model.results.is_some()
         || model.open_error;
-    let mut search_bar_items = Vec::with_capacity(5);
-    search_bar_items.push(input.remaining());
-    if !model.query.text.is_empty() {
-        search_bar_items.push(
-            rune_theme_codenomad::window_control::close_button(
-                rune_theme_codenomad::window_control::CloseKind::Clear,
-                t("sessionList.status.clear"),
-                screen::action_tx(&scope, super::clear_query),
-            )
-            .key("history-search-clear"),
-        );
-    }
-    if let Some(status) = status_el {
-        search_bar_items.push(status);
-    }
-    search_bar_items.push(
-        search::nav_button(
-            false,
-            t("messageSection.search.previousAriaLabel"),
-            !has_hits,
-            screen::action_tx(&scope, |s, tx| super::move_match(s, tx, false)),
+    let prev_btn = search::nav_button(
+        false,
+        t("messageSection.search.previousAriaLabel"),
+        !has_hits,
+        screen::action_tx(&scope, |s, tx| super::move_match(s, tx, false)),
+    )
+    .help(crate::settings::with_shortcut_label(
+        s,
+        t("messageSection.search.previousAriaLabel"),
+        "search-prev-result",
+    ))
+    .key("history-search-prev");
+    let next_btn = search::nav_button(
+        true,
+        t("messageSection.search.nextAriaLabel"),
+        !has_hits,
+        screen::action_tx(&scope, |s, tx| super::move_match(s, tx, true)),
+    )
+    .help(crate::settings::with_shortcut_label_excluding(
+        s,
+        t("messageSection.search.nextAriaLabel"),
+        "search-next-result",
+        &["search-prev-result"],
+    ))
+    .key("history-search-next");
+    let search_bar = SearchField::row(input, super::FIELD)
+        .row_key("history-search-row")
+        .field_size(FieldSize::Prominent)
+        .clear_button_with_key(
+            !model.query.text.is_empty(),
+            "history-search-clear",
+            t("sessionList.status.clear"),
+            screen::action_tx(&scope, super::clear_query),
         )
-        .help(crate::settings::with_shortcut_label(
-            s,
-            t("messageSection.search.previousAriaLabel"),
-            "search-prev-result",
-        ))
-        .key("history-search-prev"),
-    );
-    search_bar_items.push(
-        search::nav_button(
-            true,
-            t("messageSection.search.nextAriaLabel"),
-            !has_hits,
-            screen::action_tx(&scope, |s, tx| super::move_match(s, tx, true)),
-        )
-        .help(crate::settings::with_shortcut_label_excluding(
-            s,
-            t("messageSection.search.nextAriaLabel"),
-            "search-next-result",
-            &["search-prev-result"],
-        ))
-        .key("history-search-next"),
-    );
-    let search_bar = search::search_row(search_bar_items, has_body);
+        .status_opt(status_el)
+        .navigation(prev_btn, next_btn)
+        .bottom_border_if(has_body, "border-base")
+        .build();
     let body_scroll = model.body_scroll.0.clone();
     let mut frame = crate::chat::reading::track_other_scroller_hover(
         search::body(has_body)

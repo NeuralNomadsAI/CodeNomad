@@ -10,6 +10,7 @@ use rune::{El, Tx, col, text};
 use rune_theme_codenomad::{
     Space, TextRole, catalogue,
     layout::{self, Layout},
+    search_field::{FieldSize, SearchField},
     settings as chrome, status_panel,
     toggle_sweep::{Sweep, Timing},
 };
@@ -979,11 +980,24 @@ fn extension_section(s: &State) -> Vec<El> {
         }
     });
     let label = t("panelExtensions.catalog.search");
-    let search =
-        rune_theme_codenomad::git_panel::filter_input(&host.query, label, |s: &mut State| {
-            &mut s.panel_scripts.query
-        })
-        .key("panel-extension-search");
+    let search = SearchField::boxed(
+        layout::hinted_field(&host.query, label)
+            .label(label)
+            .input_mode(rune::InputMode::Search)
+            .autofill(rune::Autofill::Off)
+            .on_edit(|s: &mut State| &mut s.panel_scripts.query),
+        "panel-extension-search",
+    )
+    .field_size(FieldSize::Compact)
+    .clear_button(
+        !host.query.text.is_empty(),
+        t("sessionList.status.clear"),
+        |s: &mut State, tx| {
+            s.panel_scripts.query = rune::TextEdit::new("");
+            tx.focus("panel-extension-search", tx.focus_visible());
+        },
+    )
+    .build();
     out.push(status_panel::extension_toolbar(
         search,
         t("instanceShell.rightPanel.actions.refresh"),

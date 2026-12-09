@@ -53,7 +53,7 @@ pub use rows::{
     card_title_with_icon, divided_rows, empty_box, end_aligned_actions, field_row, framed_panel,
     info_row, info_row_plain, input_action_row, input_with_actions, label_with_info, language_row,
     note_box, picker_row, setting_row, setting_row_with_info, setting_status_title, text_field,
-    trailing_action_row,
+    tracked_text_field, trailing_action_row,
 };
 use rows::{card_title_style, stacked_row};
 pub use sections::{

@@ -14,18 +14,6 @@ pub enum SelectAllState {
     All,
 }
 
-/// Search field + select-all button row matching Solid `session-list.tsx` filter bar header.
-pub fn search_input_row(input: El, select_all: El) -> El {
-    let t = tokens(layout::dark());
-    row()
-        .w_full()
-        .min_w(0.0)
-        .items_center()
-        .gap(t.space(Space::Xs).px())
-        .child(input.grow(1.0).shrink().min_w(0.0))
-        .child(select_all)
-}
-
 /// Square tertiary icon button toggling selection of all visible sessions (`Square`/`MinusSquare`/`CheckSquare`).
 pub fn select_all_button<S: 'static>(
     key: &str,
@@ -77,37 +65,6 @@ pub fn search_toggle<S: 'static>(
         })
         .on_press_tx(move |s, _| on_press(s))
         .build()
-}
-
-/// Sidebar search input with an embedded magnifying-glass icon inside the `--surface-field` box,
-/// matching Solid `session-list.tsx`.
-pub fn search_input(input: rune_kit::TextInput, key: &str) -> El {
-    let dark = layout::dark();
-    let t = tokens(dark);
-    let mut k = crate::field_kit(dark).clone();
-    k.c.hover = rune::Color::TRANSPARENT;
-    k.c.border_focus = rune::Color::TRANSPARENT;
-    k.elevation = k.elevation.with_input(Vec::new());
-    row()
-        .key(format!("{key}-box"))
-        .full_width()
-        .min_w(0.0)
-        .min_h(33.0)
-        .center_y()
-        .pl(t.space(Space::Sm).px())
-        .pr(t.space(Space::Xs).px())
-        .gap(t.space(Space::Xs).px())
-        .fill(t.color("surface-field"))
-        .border(1.0, t.color("border-base"))
-        .border_layout()
-        .focus_within_ring(1.0, -1.0, t.color("focus-ring-color"))
-        .child(
-            rune::icon(&crate::shell::icons::SEARCH, t.length(Length::Icon).px())
-                .key(format!("{key}-icon"))
-                .color(t.color("text-muted"))
-                .a11y_hidden(),
-        )
-        .child(input.build(&k).key(key).grow(1.0).shrink().min_w(0.0))
 }
 
 /// Shared sidebar filter `<select>` control (`surface-control` trigger, `surface-overlay` menu).

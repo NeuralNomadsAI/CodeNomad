@@ -17,10 +17,11 @@ use crate::strings::{locale, t};
 use codenomad_client::missions::{Status, Summary};
 use rune::{El, Tx, edit::TextEdit, text};
 use rune_theme_codenomad::{
-    Space, TextRole, catalogue, field_kit,
+    Space, TextRole, catalogue,
     git_panel::{self as theme, ButtonLook::Flat},
     layout::{self, Layout},
     missions::{self as mtheme, ActionTone, CalloutTone},
+    search_field::{FieldSize, SearchField},
     shell::{
         self,
         notices::sidebar::{self, SessionBadgeKind},
@@ -326,24 +327,36 @@ pub(crate) fn panel_body<S: 'static>(
     let toolbar_scoped = scoped.clone();
     let mut field = layout::hinted_field(&ui.filter, search)
         .label(search)
-        .height(mtheme::search_field_height(touch))
-        .input_mode(rune::InputMode::Search);
+        .input_mode(rune::InputMode::Search)
+        .autofill(rune::Autofill::Off);
     if partial {
         field = field.description(t("missionsPanel.pages.searchLoaded"));
     }
     let search_scoped = scoped.clone();
-    let field = field
-        .on_edit(move |s: &mut S| {
+    let clear_scoped = scoped.clone();
+    let mut search_field = SearchField::boxed(
+        field.on_edit(move |s: &mut S| {
             let (panel, fallback) = search_scoped.get(s);
             panel.map_or(fallback, |panel| &mut panel.filter)
-        })
-        .build(&field_kit(layout::dark()))
-        .key("missions-search");
-    let field = if partial {
-        field.help(t("missionsPanel.pages.searchLoaded"))
-    } else {
-        field
-    };
+        }),
+        "missions-search",
+    )
+    .field_size(FieldSize::Compact)
+    .touch(touch)
+    .clear_button(
+        !ui.filter.text.is_empty(),
+        t("sessionList.status.clear"),
+        move |s: &mut S, tx| {
+            if let Some(panel) = clear_scoped.get(s).0 {
+                panel.filter = TextEdit::new("");
+                tx.focus("missions-search", tx.focus_visible());
+            }
+        },
+    );
+    if partial {
+        search_field = search_field.input_help(t("missionsPanel.pages.searchLoaded"));
+    }
+    let field = search_field.build();
     let create_scoped = scoped.clone();
     let create_btn = mtheme::toolbar_icon_button(
         &mtheme::PLUS,

@@ -52,7 +52,7 @@ pub(super) fn edit_view<S: 'static>(
 
     let obj_owner = owner.clone();
     let objective_field =
-        mtheme::hinted_textarea(&draft.objective, t("missions.create.objectivePlaceholder"))
+        layout::hinted_textarea(&draft.objective, t("missions.create.objectivePlaceholder"))
             .label(t("missions.create.objective"))
             .disabled(locked)
             .on_edit(move |state: &mut S| {

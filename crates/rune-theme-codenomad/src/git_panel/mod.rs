@@ -12,8 +12,8 @@ mod tests;
 
 pub use crate::workspace_tree::icons::{CHEVRON_DOWN, CHEVRON_RIGHT, EYE, REFRESH_CW};
 pub use changes::{
-    change_section_button, file_item, file_row, file_row_actions, filter_bar, filter_input,
-    panel_more_button, stage_action_button,
+    change_section_button, file_item, file_row, file_row_actions, filter_bar, panel_more_button,
+    stage_action_button,
 };
 pub use commit::{
     DISCARD_CANCEL, DISCARD_CONFIRM, DISCARD_DIALOG, commit_box, commit_input, discard_confirmation,

@@ -15,7 +15,7 @@ use codenomad_client::settings::speech::{
 };
 use rune::{El, TextEdit, col, text};
 use rune_theme_codenomad::{
-    Space, TextRole, catalogue, field_kit, info_trigger,
+    Space, TextRole, catalogue, info_trigger,
     layout::{self, Layout},
     settings as chrome,
 };
@@ -582,13 +582,13 @@ impl Speech {
         )
         .key("speech-info-playbackMode");
 
-        let voice_field = text_field(
+        let voice_field = chrome::tracked_text_field(
             &self.drafts.tts_voice.edit,
+            "speech-tts-voice",
             t("settings.speech.ttsVoice.title"),
             None,
             false,
             fields_disabled,
-            "speech-tts-voice",
             move |s| &mut access(s).drafts.tts_voice.edit,
             move |s| access(s).drafts.on_text_change(TextField::TtsVoice),
         );
@@ -840,13 +840,13 @@ impl Speech {
             access,
         );
 
-        let shared_tts_model = text_field(
+        let shared_tts_model = chrome::tracked_text_field(
             &self.drafts.tts_model.edit,
+            "speech-shared-tts-model",
             t("settings.speech.ttsModel.title"),
             None,
             false,
             disabled,
-            "speech-shared-tts-model",
             move |s| &mut access(s).drafts.tts_model.edit,
             move |s| access(s).drafts.on_text_change(TextField::TtsModel),
         );
@@ -959,13 +959,13 @@ impl Speech {
             .key(format!("{}-key-info", spec.key_prefix))
         });
         let key_placeholder = show_saved.then(|| t("settings.voice.conversation.keySaved"));
-        let key_field = text_field(
+        let key_field = chrome::tracked_text_field(
             spec.api_key_edit,
+            &format!("{}-api-key", spec.key_prefix),
             spec.api_key_label,
             key_placeholder,
             true,
             disabled,
-            &format!("{}-api-key", spec.key_prefix),
             edit_key,
             change_key,
         );
@@ -995,13 +995,13 @@ impl Speech {
             },
         )
         .key(format!("{}-url-info", spec.key_prefix));
-        let url_field = text_field(
+        let url_field = chrome::tracked_text_field(
             spec.base_url_edit,
+            &format!("{}-base-url", spec.key_prefix),
             spec.base_url_label,
             Some(spec.base_url_placeholder),
             false,
             disabled,
-            &format!("{}-base-url", spec.key_prefix),
             edit_url,
             change_url,
         );
@@ -1011,13 +1011,13 @@ impl Speech {
             url_field,
         ));
 
-        let model_field = text_field(
+        let model_field = chrome::tracked_text_field(
             spec.model_edit,
+            &format!("{}-model", spec.key_prefix),
             spec.model_label,
             None,
             false,
             disabled,
-            &format!("{}-model", spec.key_prefix),
             edit_model,
             change_model,
         );
@@ -1076,33 +1076,6 @@ fn streaming_format_warning(android: bool) -> String {
 
 fn card_header(title: &'static str, status: &'static str) -> El {
     chrome::card_header(title, Some(status))
-}
-
-#[allow(clippy::too_many_arguments)]
-fn text_field<S: 'static>(
-    edit: &TextEdit,
-    label: &str,
-    placeholder: Option<&str>,
-    secret: bool,
-    disabled: bool,
-    key: &str,
-    on_edit: impl Fn(&mut S) -> &mut TextEdit + 'static,
-    on_change: impl Fn(&mut S) + 'static,
-) -> El {
-    let input = match placeholder {
-        Some(hint) => layout::hinted_field(edit, hint),
-        None => layout::field(edit),
-    }
-    .label(label)
-    .disabled(disabled)
-    .on_edit(on_edit)
-    .on_change(move |s, _| on_change(s));
-    let input = if secret {
-        input.secure().revealed(false)
-    } else {
-        input
-    };
-    input.build(&field_kit(layout::dark())).key(key)
 }
 
 #[cfg(test)]

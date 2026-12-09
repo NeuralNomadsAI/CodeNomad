@@ -22,12 +22,12 @@ pub use badges::{
     ActionTone, CalloutTone, StatusTone, callout, chip, status_badge, status_icon, unseen_task_mark,
 };
 pub use chrome::{
-    action_bar, action_button, header_band, idle_action_bar, search_field_height,
-    selection_toolbar, toolbar_icon_button, toolbar_menu_trigger,
+    action_bar, action_button, header_band, idle_action_bar, selection_toolbar,
+    toolbar_icon_button, toolbar_menu_trigger,
 };
 pub use editor::{
     compare_verdict_card, editor_body, editor_card, editor_field_label, followed_source_list,
-    hinted_textarea, playbook_chip, playbook_role_row, playbook_section,
+    playbook_chip, playbook_role_row, playbook_section,
 };
 pub use graph::{
     FIRST_LANE, LANE_MARGIN, LANE_STEP, MISSION_GRAPH_WIDTH, ROW_ANCHOR_Y, RailLane, RailVertical,

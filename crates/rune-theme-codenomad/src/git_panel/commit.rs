@@ -45,21 +45,14 @@ pub fn commit_input<S: 'static>(
             .build(&btn_kit),
     )
     .key("git-commit");
-    let mut area_kit = crate::field_kit(dark).clone();
-    area_kit.metrics.text_area = Some(rune_kit::TextAreaMetrics {
-        style: t.text(TextRole::Label),
-        padding: t.space(Space::Xs).px(),
-    });
-    bordered_control(
-        crate::layout::textarea(draft)
-            .label(label)
-            .placeholder(label)
-            .auto_grow(1, 6)
-            .on_edit(edit)
-            .trailing(submit_btn)
-            .build(&area_kit),
-    )
-    .key("git-commit-message")
+    crate::layout::textarea(draft)
+        .label(label)
+        .placeholder(label)
+        .auto_grow(1, 6)
+        .on_edit(edit)
+        .trailing(submit_btn)
+        .build(&crate::field_kit(dark))
+        .key("git-commit-message")
 }
 
 #[allow(clippy::too_many_arguments)]

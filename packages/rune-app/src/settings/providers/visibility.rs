@@ -10,8 +10,9 @@ use codenomad_client::{
 };
 use rune::{El, TextEdit, Waker, col, text};
 use rune_theme_codenomad::{
-    Space, TextRole, field_kit, info_trigger,
+    Space, TextRole, info_trigger,
     layout::{self, Layout},
+    search_field::SearchField,
     settings as chrome,
 };
 use serde_json::{Map, Value, json};
@@ -360,15 +361,26 @@ impl Visibility {
             },
         )
         .key("provider-model-visibility-info");
-        let search_input = layout::hinted_field(
-            &self.search,
-            t("settings.providers.modelVisibility.search.placeholder"),
+        let search_input = SearchField::boxed(
+            layout::hinted_field(
+                &self.search,
+                t("settings.providers.modelVisibility.search.placeholder"),
+            )
+            .label(t("settings.providers.modelVisibility.search.label"))
+            .input_mode(rune::InputMode::Search)
+            .autofill(rune::Autofill::Off)
+            .on_edit(move |s: &mut S| &mut access(s).visibility.search),
+            "provider-model-visibility-search",
         )
-        .label(t("settings.providers.modelVisibility.search.label"))
-        .input_mode(rune::InputMode::Search)
-        .on_edit(move |s: &mut S| &mut access(s).visibility.search)
-        .build(&field_kit(layout::dark()))
-        .key("provider-model-visibility-search");
+        .clear_button(
+            !self.search.text.is_empty(),
+            t("sessionList.status.clear"),
+            move |s: &mut S, tx| {
+                access(s).visibility.search = TextEdit::new("");
+                tx.focus("provider-model-visibility-search", tx.focus_visible());
+            },
+        )
+        .build();
         let count_text = t("settings.providers.modelVisibility.count.visible")
             .replace("{visible}", &visible_count.to_string())
             .replace("{total}", &total.to_string());

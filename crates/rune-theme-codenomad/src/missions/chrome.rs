@@ -2,7 +2,7 @@ use super::{
     ARROW_UP_RIGHT, ActionTone, EYE, PLAY, SQUARE, TOOLBAR_BUTTON_SIZE, TOOLBAR_ICON_SIZE, TRASH,
 };
 use crate::{
-    Length, Space,
+    Space,
     action_menu::MenuTrigger,
     icon_button::{ButtonIntent, IconButton},
     kit,
@@ -248,16 +248,4 @@ pub fn action_button<S: 'static>(
     } else {
         btn.on_key(layout::enter_action(action))
     }
-}
-
-/// Compact Missions filter field height matching Solid `.mission-picker-search`
-/// (`--control-height-sm`, rising to `--touch-target-size` on coarse pointers).
-pub fn search_field_height(touch: bool) -> f32 {
-    tokens(dark())
-        .length(if touch {
-            Length::TouchTarget
-        } else {
-            Length::ControlSmall
-        })
-        .px()
 }
