@@ -2,14 +2,24 @@ import { execFile, spawnSync } from "child_process"
 import { readFileSync, statSync } from "fs"
 import path from "path"
 
-import { OPENCODE_V2_REQUIRED_ERROR_CODE, type BinaryValidationResult } from "../api-types"
 import { isOpenCodeServiceCommandUnavailable, isOpenCodeServiceHelp } from "./opencode-cli-compatibility"
 import { assertCurrentInstallation } from "../opencode-update/retired-installation"
+import { parseWslUncPath, type WslPath } from "./wsl-path"
+
+export { parseWslUncPath, type WslPath }
+
+export const OPENCODE_V2_REQUIRED_ERROR_CODE = "opencode_v2_required" as const
+
+export interface BinaryValidationResult {
+  valid: boolean
+  version?: string
+  error?: string
+  errorCode?: typeof OPENCODE_V2_REQUIRED_ERROR_CODE
+}
 
 export const WINDOWS_CMD_EXTENSIONS = new Set([".cmd", ".bat"])
 export const WINDOWS_POWERSHELL_EXTENSIONS = new Set([".ps1"])
 
-const WSL_UNC_PATH_REGEX = /^\\\\wsl(?:\.localhost|\$)\\([^\\/]+)(?:[\\/](.*))?$/is
 const DEFAULT_WINDOWS_PATHEXT = ".COM;.EXE;.BAT;.CMD"
 
 export interface SpawnSpec {
@@ -32,11 +42,6 @@ interface BuildSpawnSpecOptions {
   platform?: NodeJS.Platform
 }
 
-interface WslPath {
-  distro: string
-  linuxPath: string
-}
-
 export type WslWorkingDirectory =
   | { kind: "linux"; path: string }
   | { kind: "windows"; path: string }
@@ -50,23 +55,6 @@ export interface BinaryProbeExecution {
 
 type BinaryProbeExecutor = (spec: SpawnSpec, timeoutMs?: number) => BinaryProbeExecution
 type AsyncBinaryProbeExecutor = (spec: SpawnSpec, timeoutMs: number) => BinaryProbeExecution | Promise<BinaryProbeExecution>
-
-export function parseWslUncPath(input: string): WslPath | null {
-  const normalized = input.replace(/\//g, "\\")
-  const match = normalized.match(WSL_UNC_PATH_REGEX)
-  if (!match) {
-    return null
-  }
-
-  const distro = match[1] ?? ""
-  const remainder = match[2] ?? ""
-  const segments = remainder.split(/\\+/).filter((segment) => segment.length > 0)
-
-  return {
-    distro,
-    linuxPath: segments.length > 0 ? `/${segments.join("/")}` : "/",
-  }
-}
 
 export function resolveWslWorkingDirectory(folder: string, distro: string): WslWorkingDirectory | null {
   const wslFolder = parseWslUncPath(folder)

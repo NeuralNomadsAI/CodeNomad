@@ -1,5 +1,5 @@
 import { z } from "zod"
-import { MAX_CONTROL_FAMILY_SESSIONS } from "./native-session-family"
+import { MAX_CONTROL_FAMILY_SESSIONS } from "./lifecycle-model"
 
 /** Native family at explicit adoption: id, last seq, last message, inherited
  * in-flight input, durable native aggregate sequence. */
