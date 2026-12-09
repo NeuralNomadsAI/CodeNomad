@@ -795,6 +795,38 @@ fn current_backend_scope(s: &State) -> (Option<String>, Option<String>) {
         .map_or((None, None), super::backend_scope)
 }
 
+pub fn has_tab_key(s: &State, key: &str) -> bool {
+    s.workspace.as_ref().is_some_and(|ui| ui.has_tab_key(key))
+}
+
+pub fn open_tab_for_workspace(s: &State, workspace_id: &str) -> Option<String> {
+    let ui = s.workspace.as_ref()?;
+    let (backend_id, server_id) = current_backend_scope(s);
+    let matches_entry = |entry: &super::Entry| {
+        let Tab::Workspace(w) = &entry.saved else {
+            return false;
+        };
+        if w.backend_id != backend_id || (backend_id.is_some() && w.server_id != server_id) {
+            return false;
+        }
+        entry
+            .project
+            .as_ref()
+            .map(|p| p.id.as_str())
+            .or(w.workspace_id.as_deref())
+            == Some(workspace_id)
+    };
+    if let Some(active) = ui.entries.get(ui.active)
+        && matches_entry(active)
+    {
+        return Some(active.key.clone());
+    }
+    ui.entries
+        .iter()
+        .find(|entry| matches_entry(entry))
+        .map(|entry| entry.key.clone())
+}
+
 pub fn open_tab_for_folder(s: &State, folder: &str) -> Option<String> {
     let ui = s.workspace.as_ref()?;
     let (backend_id, server_id) = current_backend_scope(s);

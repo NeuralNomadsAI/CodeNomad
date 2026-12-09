@@ -137,21 +137,17 @@ pub(crate) fn close_instance(s: &mut State, tx: &mut Tx) {
         return;
     };
     let target_tab = entry.tab_key.or_else(|| {
-        entry
-            .folder
-            .as_deref()
-            .and_then(|folder| workspace::open_tab_for_folder(s, folder))
+        workspace::open_tab_for_workspace(s, &entry.workspace_id).or_else(|| {
+            entry
+                .folder
+                .as_deref()
+                .and_then(|folder| workspace::open_tab_for_folder(s, folder))
+        })
     });
     if let Some(tab_key) = target_tab {
-        let had_tab = entry
-            .folder
-            .as_deref()
-            .is_some_and(|folder| workspace::open_tab_for_folder(s, folder).is_some());
+        let had_tab = workspace::has_tab_key(s, &tab_key);
         workspace::close_ordinary(s, &tab_key, tx);
-        let still_open = entry
-            .folder
-            .as_deref()
-            .is_some_and(|folder| workspace::open_tab_for_folder(s, folder).is_some());
+        let still_open = workspace::has_tab_key(s, &tab_key);
         // Never keep an undismissable modal up when close_ordinary is blocked (e.g. unsaved
         // editor edits or drafts): always restore window control, and queue a one-shot retry
         // only when a transient busy flag deferred the close.
@@ -222,4 +218,138 @@ pub(crate) fn overlay(s: &State, viewport: (f32, f32)) -> Option<El> {
             with_locale(render_locale, || close_instance(s, tx));
         }),
     ))
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod duplicate_tab_tests {
+    use super::*;
+    use crate::catalog::Project;
+
+    #[test]
+    fn close_instance_closes_only_the_disconnected_duplicate_sibling_tab() {
+        let mut rt = rune::Runtime::new(
+            crate::init(),
+            |_, _| rune::el(),
+            (800.0, 600.0),
+            rune::Env::new(true, 1.0),
+        );
+        rt.update(|s, tx| {
+            crate::gallery::shell::fixture(s);
+            let mut ui = workspace::Ui::new();
+            ui.fixture_ready();
+            s.workspace = Some(ui);
+            let p_a = Project {
+                id: "ws-dup-a".into(),
+                path: "/repo/dup".into(),
+                temporary: false,
+            };
+            let p_b = Project {
+                id: "ws-dup-b".into(),
+                path: "/repo/dup".into(),
+                temporary: false,
+            };
+            if let Some(l) = s.screen.launcher_mut() {
+                l.project = Some(p_a.clone());
+            }
+            workspace::opened(s, &p_a);
+            workspace::new_tab(s, tx);
+            if let Some(l) = s.screen.launcher_mut() {
+                l.project = Some(p_b.clone());
+            }
+            workspace::opened(s, &p_b);
+            assert_eq!(s.workspace.as_ref().unwrap().tab_count(), 2);
+            let tab_b = workspace::open_tab_for_workspace(s, "ws-dup-b");
+            assert_eq!(tab_b.as_deref(), Some("tab-1"));
+            assert_eq!(
+                workspace::open_tab_for_workspace(s, "ws-dup-a").as_deref(),
+                Some("tab-0")
+            );
+            show(
+                s,
+                "ws-dup-b".into(),
+                tab_b,
+                Some("/repo/dup".into()),
+                None,
+                tx,
+            );
+            close_instance(s, tx);
+        });
+        assert_eq!(rt.state.workspace.as_ref().unwrap().tab_count(), 1);
+        assert!(
+            workspace::has_tab_key(&rt.state, "tab-0"),
+            "healthy sibling tab-0 must stay open"
+        );
+        assert!(
+            !workspace::has_tab_key(&rt.state, "tab-1"),
+            "disconnected tab-1 must be closed"
+        );
+        assert!(
+            rt.state
+                .screen
+                .launcher()
+                .is_some_and(|l| l.disconnected.pending_close.is_none()),
+            "surviving sibling tab must not trigger a spurious pending_close retry"
+        );
+    }
+
+    #[test]
+    fn close_instance_without_tab_key_resolves_duplicate_by_workspace_id() {
+        let mut rt = rune::Runtime::new(
+            crate::init(),
+            |_, _| rune::el(),
+            (800.0, 600.0),
+            rune::Env::new(true, 1.0),
+        );
+        rt.update(|s, tx| {
+            crate::gallery::shell::fixture(s);
+            let mut ui = workspace::Ui::new();
+            ui.fixture_ready();
+            s.workspace = Some(ui);
+            let p_a = Project {
+                id: "ws-dup-a".into(),
+                path: "/repo/dup".into(),
+                temporary: false,
+            };
+            let p_b = Project {
+                id: "ws-dup-b".into(),
+                path: "/repo/dup".into(),
+                temporary: false,
+            };
+            if let Some(l) = s.screen.launcher_mut() {
+                l.project = Some(p_a.clone());
+            }
+            workspace::opened(s, &p_a);
+            workspace::new_tab(s, tx);
+            if let Some(l) = s.screen.launcher_mut() {
+                l.project = Some(p_b.clone());
+            }
+            workspace::opened(s, &p_b);
+            assert_eq!(s.workspace.as_ref().unwrap().tab_count(), 2);
+            show(
+                s,
+                "ws-dup-b".into(),
+                None,
+                Some("/repo/dup".into()),
+                None,
+                tx,
+            );
+            close_instance(s, tx);
+        });
+        assert_eq!(rt.state.workspace.as_ref().unwrap().tab_count(), 1);
+        assert!(
+            workspace::has_tab_key(&rt.state, "tab-0"),
+            "healthy sibling tab-0 must stay open when resolving by workspace_id"
+        );
+        assert!(
+            !workspace::has_tab_key(&rt.state, "tab-1"),
+            "disconnected tab-1 must be closed when resolving by workspace_id"
+        );
+        assert!(
+            rt.state
+                .screen
+                .launcher()
+                .is_some_and(|l| l.disconnected.pending_close.is_none()),
+            "surviving sibling tab must not trigger a spurious pending_close retry"
+        );
+    }
 }
