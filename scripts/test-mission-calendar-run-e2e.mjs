@@ -16,7 +16,7 @@
 //    and left deleted the way the engine deletes one.
 // 9. A conversation chosen to coordinate, on another agent, model and thinking than the coordinator's,
 //    is put on the coordinator's and coordinates the launch.
-// Usage: node --import tsx scripts/test-mission-calendar-run-e2e.mjs <absolute-opencode-cli>
+// Usage: bun scripts/test-mission-calendar-run-e2e.mjs <absolute-opencode-cli>
 import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
 import { setFixtureToolPath } from "./native-fixture-environment.mjs"

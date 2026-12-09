@@ -26,7 +26,7 @@ git("init"); git("config", "user.name", "Synthetic fixture"); git("config", "use
 await writeFile(path.join(repo, "fixture.txt"), "synthetic")
 git("add", "."); git("commit", "-m", "fixture"); git("worktree", "add", "-b", "fixture-worktree", worktree)
 const env = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
-  !/^(OPENCODE_|XDG_)/.test(key) && key.toLowerCase() !== "npm_config_registry"))
+  !/^(OPENCODE_|XDG_|BUN_BE_BUN$)/i.test(key) && key.toLowerCase() !== "npm_config_registry"))
 for (const key of ["XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME"]) env[key] = path.join(root, key)
 const password = randomUUID()
 Object.assign(env, { HOME: root, USERPROFILE: root, OPENCODE_TEST_HOME: root,
@@ -38,7 +38,7 @@ const providerConfig = JSON.stringify({ providers: { openai: { settings: { apiKe
 const configFile = path.join(env.OPENCODE_CONFIG_DIR, "opencode.json")
 await writeFile(configFile, providerConfig)
 const authorization = `Basic ${Buffer.from(`opencode:${password}`).toString("base64")}`
-const versions = [oldCli, newCli].map(cli => execFileSync(cli, ["--version"], { encoding: "utf8", timeout: 15_000 }).trim())
+const versions = [oldCli, newCli].map(cli => execFileSync(cli, ["--version"], { env, encoding: "utf8", timeout: 15_000 }).trim())
 const hashes = await Promise.all([oldCli, newCli].map(async cli => createHash("sha256").update(await readFile(cli)).digest("hex")))
 await writeFile(path.join(root, "artifacts.json"), JSON.stringify({ versions, hashes }, null, 2))
 

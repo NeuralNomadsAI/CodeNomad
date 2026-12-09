@@ -290,3 +290,12 @@ test("daemon launch defaults to offline npm and accepts only a loopback registry
     }
   } finally { await rm(parent, { recursive: true, force: true, maxRetries: 5 }) }
 })
+
+test("daemon environment strips BUN_BE_BUN even when supplied or inherited", async () => {
+  const parent = await mkdtemp(path.join(os.tmpdir(), "cn-daemon-bun-"))
+  try {
+    const root = createFixtureRoot(path.join(parent, "fixture"))
+    const env = prepareFixtureDaemonEnvironment(process.execPath, root, { BUN_BE_BUN: "1" }, root)
+    assert.equal(env.BUN_BE_BUN, undefined)
+  } finally { await rm(parent, { recursive: true, force: true, maxRetries: 5 }) }
+})

@@ -14,8 +14,10 @@ on:
       - 'scripts/native-fixture-*'
       - 'scripts/native-product-fixture.mjs'
       - 'scripts/perf/**'
+      - 'scripts/test-runtime-globs.cjs'
       - 'scripts/vendored-patches.test.mjs'
       - 'vendor/**'
+      - '.github/scripts/**'
       - '.github/workflows/rune-native.yml'
       - '.github/workflows/rune-alpha-release.yml'
       - 'package.json'
@@ -62,7 +64,7 @@ jobs:
       - name: Run OpenCode plugin unit tests and runtime dependency checks
         run: |
           bun run test:plugins
-          bun test --timeout 60000 ./scripts/test-runtime-globs.cjs
+          bun test --timeout 60000 ./scripts/test-runtime-globs.cjs ./.github/scripts/
 
   headless:
     name: Headless Rune (${{ matrix.os }})

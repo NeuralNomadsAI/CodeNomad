@@ -144,7 +144,7 @@ offers a contribution link for that locale; existing pages link to their editor.
 
 The full check fails for missing translations, heading-id drift, unresolved
 links/anchors/images, duplicate or missing heading ids and invalid page
-structure. `--locale en` checks English alone while translation is pending.
+structure. `CODENOMAD_HELP_LOCALE=en` checks English alone while translation is pending.
 
 ## Build and check
 
@@ -167,7 +167,7 @@ throwaway source tree without editing real content:
 ```sh
 bun scripts/build-help.mjs <output-directory> --content <source-directory>
 bun scripts/build-help.mjs <output-directory> --release scripts/fixtures/help-release.json
-CODENOMAD_HELP_LOCALE=en bun test --timeout 120000 ./scripts/test-help.mjs
+CODENOMAD_HELP_LOCALE=en CODENOMAD_HELP_CONTENT=<source-directory> bun test --timeout 120000 ./scripts/test-help.mjs
 ```
 
 The source override needs its own `site.json` and locale directories; site CSS,

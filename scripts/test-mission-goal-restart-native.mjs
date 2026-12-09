@@ -4,7 +4,7 @@
 // 3. Pending `question` tool interaction: /goal stays quiet while waiting on a human
 // 4. Unattended restart recovery: a Code Mode automation surviving daemon restart calls
 //    a plugin RPC that reads `opencode.goal.get` and resumes the restart-paused `/goal`.
-// Usage: node --import tsx scripts/test-mission-goal-restart-native.mjs <absolute-opencode-cli>
+// Usage: bun scripts/test-mission-goal-restart-native.mjs <absolute-opencode-cli>
 import assert from "node:assert/strict"
 import { randomUUID } from "node:crypto"
 import { mkdir, readFile, writeFile } from "node:fs/promises"

@@ -180,7 +180,7 @@ from its own calendar slot; a new slot starts with empty history and zero launch
 Inspect stored-schedule conversion without writing to the database:
 
 ```text
-node --import tsx scripts/inspect-mission-calendar-conversion.mjs [absolute-opencode-db]
+bun scripts/inspect-mission-calendar-conversion.mjs [absolute-opencode-db]
 ```
 
 The script defaults to `~/.local/share/opencode/opencode.db` and reports the

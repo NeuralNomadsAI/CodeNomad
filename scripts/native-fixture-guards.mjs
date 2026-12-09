@@ -14,8 +14,12 @@ const jobs = new WeakMap()
 const jobIdentities = new WeakMap()
 
 export function spawnFixtureChild(command, args, options) {
+  let isCurrentRuntime = command === process.execPath
   if (typeof command === "string" && (path.isAbsolute(command) || /^[\\/]{2}/.test(command))) {
     command = resolveLocalExecutable(command, "fixture executable")
+    if (!isCurrentRuntime) {
+      try { isCurrentRuntime = command === resolveLocalExecutable(process.execPath, "runtime executable") } catch {}
+    }
   }
   const exe = fixtureJobExecutable()
   if (options?.shell || options?.windowsVerbatimArguments || options?.stdio?.includes("ipc")) {
@@ -28,8 +32,13 @@ export function spawnFixtureChild(command, args, options) {
     : options?.env ?? process.env
   const env = { ...supplied, CODENOMAD_FIXTURE_PARENT_PID: String(process.pid) }
   if (typeof globalThis.Bun !== "undefined") {
-    if (isDaemon) delete env.BUN_BE_BUN
-    else if (command === process.execPath && env.BUN_BE_BUN === undefined) env.BUN_BE_BUN = "1"
+    if (isDaemon) {
+      delete env.BUN_BE_BUN
+    } else if (isCurrentRuntime) {
+      if (env.BUN_BE_BUN === undefined) env.BUN_BE_BUN = "1"
+    } else if (options?.env?.BUN_BE_BUN === undefined) {
+      delete env.BUN_BE_BUN
+    }
   }
   const inheritedGrace = Number(process.env.CODENOMAD_FIXTURE_GRACE_MS || 0)
   const requestedGrace = options?.graceMs != null ? Math.floor(options.graceMs / 2) : 0

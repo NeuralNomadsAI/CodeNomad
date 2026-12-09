@@ -2783,6 +2783,11 @@ jobs:
           ref: ${{ needs.gate.outputs.sha }}
           persist-credentials: false
 
+      - name: Setup pinned OpenCode Bun
+        uses: ./.github/actions/setup-opencode-bun
+        with:
+          cache: "false"
+
       - name: Setup Rust 1.99.1 (iOS arm64)
         uses: dtolnay/rust-toolchain@master
         with:

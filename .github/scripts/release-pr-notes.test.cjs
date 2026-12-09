@@ -32,6 +32,6 @@ test("the command prints the body unchanged, including Unicode and line breaks",
 
 test("the release workflow uses this lookup, not the default-branch-only commit association", () => {
   const workflow = fs.readFileSync(path.join(__dirname, "../workflows/reusable-release.yml"), "utf8")
-  assert.match(workflow, /pulls\?state=closed&base=main[^\n]*\n[^\n]*node \.github\/scripts\/release-pr-notes\.cjs "\$\{GITHUB_SHA\}"/)
+  assert.match(workflow, /pulls\?state=closed&base=main[^\n]*\n[^\n]*bun \.github\/scripts\/release-pr-notes\.cjs "\$\{GITHUB_SHA\}"/)
   assert.doesNotMatch(workflow, /commits\/\$\{GITHUB_SHA\}\/pulls/)
 })

@@ -316,7 +316,7 @@ On Windows and macOS, build `codenomad-fixture-job` or set
 check (see [native fixture setup](NATIVE_FIXTURES.md#rust-server-fixtures)).
 
 ```powershell
-node --import tsx --test 'packages/opencode-plugins/src/opencode/session-pruning/*.test.ts'
+bun test 'packages/opencode-plugins/src/opencode/session-pruning/*.test.ts'
 cargo +1.99.1 test --manifest-path packages/server-rs/Cargo.toml sessions::pruning
 npm run build:pruning --workspace @codenomad/opencode-plugins
 node scripts/run-session-pruning-native.mjs C:/isolated-install/opencode2.exe

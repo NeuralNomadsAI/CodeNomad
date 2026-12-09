@@ -28,7 +28,7 @@ test("the shared fixed registry matches the qualified program hashes", () => {
 })
 
 test("the Rust engine's parity cases are current", async () => {
-  assert.deepEqual(json("./engine.cases.json"), JSON.parse(JSON.stringify(await engineCases())), "node --import tsx scripts/build-page-function-registry.ts")
+  assert.deepEqual(json("./engine.cases.json"), JSON.parse(JSON.stringify(await engineCases())), "bun scripts/build-page-function-registry.ts")
 })
 
 test("closed driver contract refuses unknown operations, params, programs and malformed arguments", () => {
