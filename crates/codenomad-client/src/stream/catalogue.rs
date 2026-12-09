@@ -492,6 +492,7 @@ impl Signals {
             | provider_changed
             | mission_catalog_changed
             | integration_changed
+            | favorites_changed
             | workspace_event
             | stopped
             | attention
@@ -767,6 +768,11 @@ impl CatalogueWatch {
 
     pub fn take_session_favorites_changed(&self) -> bool {
         self.signals.session_favorites.swap(false, SeqCst)
+    }
+
+    pub fn is_offline(&self) -> bool {
+        let generation = self.signals.workspace_generation.load(SeqCst);
+        generation > 0 && generation % 2 == 0
     }
 
     pub fn take_workspace_events(&self) -> (u64, bool, VecDeque<WorkspaceEvent>) {
@@ -1109,8 +1115,17 @@ mod tests {
             CatalogueChanges::None
         ));
         assert!(signals.workspace_overflow.load(SeqCst));
+        assert!(signals.session_favorites.load(SeqCst));
         assert_eq!(signals.generation.load(SeqCst), 3);
         assert_eq!(count.load(SeqCst), 1);
+
+        // Clearing only session_favorites and invalidating again must flip it back and wake once.
+        assert!(signals.session_favorites.swap(false, SeqCst));
+        signals.invalidate_all();
+        assert!(signals.session_favorites.load(SeqCst));
+        assert_eq!(count.load(SeqCst), 2);
+        signals.invalidate_all();
+        assert_eq!(count.load(SeqCst), 2);
     }
 
     #[test]
@@ -1568,6 +1583,56 @@ mod tests {
             Some(&SessionActivityKind::ActivityOverflow),
             "evicting an activity hint must prepend ActivityOverflow so in-flight hydration is invalidated"
         );
+    }
+
+    #[test]
+    fn session_favorites_state_changed_and_offline_track_wakes_and_owners() {
+        let count = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let wakes = count.clone();
+        let (watch, _task) = CatalogueWatch::new(
+            Backend::unauthenticated("http://127.0.0.1:9/").unwrap(),
+            Arc::new(move || {
+                wakes.fetch_add(1, SeqCst);
+            }),
+        );
+
+        // Unrelated storage.stateChanged owner must neither mark favorites nor wake.
+        watch.signals.observe(&json!({
+            "type": "storage.stateChanged",
+            "owner": "ui"
+        }));
+        assert!(!watch.take_session_favorites_changed());
+        assert_eq!(count.load(SeqCst), 0);
+
+        // owner: "sessionFavorites" marks and wakes once; duplicate before take does not re-wake.
+        watch.signals.observe(&json!({
+            "type": "storage.stateChanged",
+            "owner": "sessionFavorites"
+        }));
+        watch.signals.observe(&json!({
+            "type": "storage.stateChanged",
+            "owner": "sessionFavorites"
+        }));
+        assert_eq!(count.load(SeqCst), 1);
+        assert!(watch.take_session_favorites_changed());
+        assert!(!watch.take_session_favorites_changed());
+
+        // owner: "*" marks and wakes once.
+        watch.signals.observe(&json!({
+            "type": "storage.stateChanged",
+            "owner": "*"
+        }));
+        assert_eq!(count.load(SeqCst), 2);
+        assert!(watch.take_session_favorites_changed());
+        assert!(!watch.take_session_favorites_changed());
+
+        // Offline/online transitions track workspace_generation.
+        assert!(!watch.is_offline());
+        watch.signals.disconnected();
+        assert!(watch.is_offline());
+        watch.signals.reconnected();
+        assert!(!watch.is_offline());
+        assert!(watch.take_session_favorites_changed());
     }
 
     fn activity_rows(hints: VecDeque<SessionActivityHint>) -> Vec<(String, SessionActivityKind)> {

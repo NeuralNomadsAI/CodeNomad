@@ -119,6 +119,9 @@ pub(crate) fn toggle_favorites_only(s: &mut State, tx: &mut Tx) {
     // so favorited child sessions are surfaced immediately.
     if !s.session_actions.filters.favorites_only {
         s.session_actions.filters.include_subsessions = true;
+        if !s.session_actions.favorites_ready {
+            s.session_actions.request_favorites_refresh();
+        }
     }
     s.session_actions.filters.favorites_only = !s.session_actions.filters.favorites_only;
     prune_filtered_selection(s);
