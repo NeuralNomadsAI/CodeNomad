@@ -326,8 +326,19 @@ fn search_status_notes_and_error_alerts_use_semantic_roles_and_ink() {
                 .unwrap_or_else(|| panic!("{note_key} mounted"));
             assert_eq!(note.role, "status", "{note_key} must use status role");
             assert_eq!(note.radius, 0.0, "{note_key} must not use pill radius");
+            let note_prefix = format!("{}/", note.path);
+            let ink = note.text_color.or_else(|| {
+                elements
+                    .iter()
+                    .find(|el| el.path.starts_with(&note_prefix) && el.text_color.is_some())
+                    .and_then(|el| el.text_color)
+            });
+            assert!(
+                ink.is_some(),
+                "{note_key} must render visible status text color"
+            );
             assert_ne!(
-                note.text_color,
+                ink,
                 Some(error_ink),
                 "{note_key} must use muted ink, not error ink"
             );

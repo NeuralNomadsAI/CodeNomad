@@ -9,7 +9,7 @@ use crate::{
     layout::{self, Layout, enter_action},
     output_window, status_panel, tokens,
 };
-use rune::{Cursor, El, ScrollSpec, TextStyle, Tx, col, el, icon, row, text};
+use rune::{Cursor, El, ScrollSpec, TextStyle, Tx, col, icon, row, text};
 use std::rc::Rc;
 
 const ROW_HEIGHT: f32 = 28.0;
@@ -71,12 +71,12 @@ pub fn background_shell_row<S: 'static>(
     let t = tokens(layout::dark());
 
     let indicator = match state {
-        ShellRowState::Running => el()
-            .w(6.0)
-            .h(6.0)
-            .radius(3.0)
-            .fill(t.color("status-ready-fg"))
-            .mx(2.0),
+        ShellRowState::Running => {
+            crate::status_dot::StatusDot::new(crate::status_dot::DotTone::Ready)
+                .compact()
+                .build()
+                .mx(2.0)
+        }
         ShellRowState::Killed => icon(&MINUS, 10.0).color(t.color("text-muted")),
         ShellRowState::Failed | ShellRowState::Timeout => {
             icon(&X_MARK, 10.0).color(t.color("status-error-fg"))

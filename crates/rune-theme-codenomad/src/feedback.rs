@@ -151,7 +151,7 @@ impl Feedback {
                     msg.wrap()
                 };
                 if let Some(pad) = self.pad {
-                    msg = msg.full_width().p(t.space(pad).px());
+                    msg = msg.full_width().padding(t.space(pad).px());
                 }
                 if let Some(my) = self.my {
                     msg = msg.my(t.space(my).px());

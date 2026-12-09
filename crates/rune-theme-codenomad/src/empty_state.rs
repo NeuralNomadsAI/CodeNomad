@@ -343,7 +343,7 @@ impl EmptyState {
                 let mut box_el = el()
                     .full_width()
                     .min_w(0.0)
-                    .p(t.space(self.pad.unwrap_or(Space::Md)).px())
+                    .padding(t.space(self.pad.unwrap_or(Space::Md)).px())
                     .fill(t.color("surface-inset"))
                     .border(1.0, t.color("border-base"))
                     .child(msg);
@@ -388,7 +388,7 @@ impl EmptyState {
                 if let Some((px, py)) = self.padding_xy {
                     container = container.px(t.space(px).px()).py(t.space(py).px());
                 } else if let Some(pad) = self.pad {
-                    container = container.p(t.space(pad).px());
+                    container = container.padding(t.space(pad).px());
                 }
                 if self.centered {
                     container = container.center();
@@ -414,7 +414,7 @@ impl EmptyState {
                 let mut block = col()
                     .full_width()
                     .min_w(0.0)
-                    .p(t.space(self.pad.unwrap_or(Space::Lg)).px())
+                    .padding(t.space(self.pad.unwrap_or(Space::Lg)).px())
                     .center()
                     .gap(t.space(Space::Sm).px());
                 if let Some(min_h) = self.min_height {
