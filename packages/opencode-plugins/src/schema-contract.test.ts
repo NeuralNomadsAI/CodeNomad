@@ -21,6 +21,9 @@ test("contractSchema rejects excess properties while passthroughStruct preserves
   assert.deepEqual(second.tags, [])
   assert.equal(schema.safeParse({ id: "a", meta: { created: 1 }, extraOuter: true }).success, false)
   assert.equal("issues" in schema["~standard"].validate({ id: "a", meta: { created: 1 }, extraOuter: true }), true)
+  const syncValid = schema["~standard"].validate({ id: "a", meta: { created: 1 }, tags: undefined })
+  assert.equal(syncValid instanceof Promise, false)
+  assert.equal("value" in syncValid && Array.isArray((syncValid.value as { tags: string[] }).tags), true)
   assert.equal(schema.safeParse({ id: "a", meta: { created: Number.NaN } }).success, false)
 })
 
@@ -31,10 +34,10 @@ test("safeInt and isIsoDateTimeWithOffset enforce strict numeric and RFC 3339 ca
   for (const bad of [1.5, Number.NaN, Number.POSITIVE_INFINITY, Number.MAX_SAFE_INTEGER + 1]) {
     assert.equal(intSchema.safeParse(bad).success, false)
   }
-  for (const valid of ["2026-01-02T03:04:05Z", "2024-02-29T23:59:59.123+02:00", "2026-12-31T00:00:00-05:30"]) {
+  for (const valid of ["0001-01-01T00:00:00Z", "0000-02-29T00:00:00Z", "2026-01-02T03:04:05Z", "2024-02-29T23:59:59.123+02:00", "2026-12-31T00:00:00-05:30"]) {
     assert.equal(isIsoDateTimeWithOffset(valid), true, valid)
   }
-  for (const invalid of ["2026-02-29T00:00:00Z", "2026-01-02T03:04:05", "2026-01-02T24:00:00Z", "2026-01-02T03:04:05+25:00", "2026-01-02T03:04:05z"]) {
+  for (const invalid of ["0001-02-29T00:00:00Z", "2026-02-29T00:00:00Z", "2026-01-02T03:04:05", "2026-01-02T24:00:00Z", "2026-01-02T03:04:05+25:00", "2026-01-02T03:04:05z"]) {
     assert.equal(isIsoDateTimeWithOffset(invalid), false, invalid)
   }
 })

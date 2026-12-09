@@ -68,7 +68,8 @@ export function isIsoDateTimeWithOffset(value: string): boolean {
   const hour = Number(match[4]), minute = Number(match[5]), second = Number(match[6])
   if (month < 1 || month > 12 || day < 1 || day > 31 || hour > 23 || minute > 59 || second > 59) return false
   if (match[7] !== undefined && (Number(match[7]) > 23 || Number(match[8]) > 59)) return false
-  const date = new Date(Date.UTC(year, month - 1, day))
+  const date = new Date(0)
+  date.setUTCFullYear(year, month - 1, day)
   return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day
 }
 
