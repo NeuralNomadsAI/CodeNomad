@@ -139,10 +139,29 @@ fn active_agent_index(s: &State, agent: &crate::agent::Ui, items: &[SelectableAg
         .unwrap_or(0)
 }
 
+fn has_selectable_agent(s: &State, agent: &crate::agent::Ui) -> bool {
+    if agent
+        .current_agent
+        .as_deref()
+        .is_some_and(|id| !id.trim().is_empty())
+    {
+        return true;
+    }
+    let is_child = is_child_session(s, agent);
+    let current = agent
+        .current_agent
+        .as_deref()
+        .map(|value| codenomad_client::prompt_catalogue::resolve_agent_id(&agent.agents, value));
+    agent
+        .agents
+        .iter()
+        .any(|entry| is_child || entry.primary || current == Some(entry.id.as_str()))
+}
+
 pub(super) fn agent_can_open(s: &State) -> bool {
     matches!(s.phase, Phase::Ready | Phase::Streaming)
         && s.agent.as_ref().is_some_and(|agent| {
-            !agent.model_locked() && (!selectable_agents(s, agent).is_empty() || agent.known)
+            !agent.model_locked() && (agent.known || has_selectable_agent(s, agent))
         })
 }
 

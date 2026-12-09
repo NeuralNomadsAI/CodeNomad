@@ -225,6 +225,33 @@ pub fn prompt_receipts_full(s: &State) -> bool {
         >= crate::workspace::state::MAX_UNCONFIRMED_LOCKS
 }
 
+pub fn has_saved_command(s: &State) -> bool {
+    let Some(ui) = s.workspace.as_ref() else {
+        return false;
+    };
+    let Tab::Workspace(owner) = &ui.entries[ui.active].saved else {
+        return false;
+    };
+    let Some(session) = owner.active_session_id.as_deref() else {
+        return false;
+    };
+    let has_pending = |workspace: &crate::workspace::state::Workspace| {
+        same_backend(workspace, owner)
+            && workspace
+                .view
+                .pending_commands
+                .values()
+                .any(|receipt| receipt.session == session)
+    };
+    ui.entries
+        .iter()
+        .any(|entry| matches!(&entry.saved, Tab::Workspace(saved) if has_pending(saved)))
+        || ui.closed.iter().any(has_pending)
+        || s.temporary.stashed_for_snapshot().is_some_and(
+            |stashed| matches!(&stashed.entry.saved, Tab::Workspace(saved) if has_pending(saved)),
+        )
+}
+
 pub fn matches_saved_command(s: &State, fingerprint: &str) -> bool {
     let Some(ui) = s.workspace.as_ref() else {
         return false;

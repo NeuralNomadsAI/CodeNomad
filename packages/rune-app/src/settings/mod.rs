@@ -77,6 +77,32 @@ pub(crate) fn model_favorites_only(s: &crate::State) -> bool {
     s.settings.shared.borrow().model_favorites_only()
 }
 
+pub(crate) fn hidden_models(
+    s: &crate::State,
+) -> std::collections::HashMap<String, std::collections::HashSet<String>> {
+    let preferences = s.settings.shared.borrow();
+    let Some(vis) = preferences
+        .saved(codenomad_client::settings::Owner::Config)
+        .and_then(|doc| doc["settings"]["modelVisibility"].as_object())
+    else {
+        return std::collections::HashMap::new();
+    };
+    let mut hidden = std::collections::HashMap::new();
+    for (provider_id, entry) in vis {
+        if let Some(ids) = entry["hiddenModelIds"].as_array() {
+            let set: std::collections::HashSet<String> = ids
+                .iter()
+                .filter_map(serde_json::Value::as_str)
+                .map(str::to_owned)
+                .collect();
+            if !set.is_empty() {
+                hidden.insert(provider_id.clone(), set);
+            }
+        }
+    }
+    hidden
+}
+
 pub(crate) fn is_model_visible(s: &crate::State, provider_id: &str, model_id: &str) -> bool {
     let preferences = s.settings.shared.borrow();
     !preferences
