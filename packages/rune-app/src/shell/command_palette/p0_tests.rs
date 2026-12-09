@@ -582,3 +582,158 @@ fn prune_scan_error_surfaces_failure_instead_of_empty() {
             .error_dialog_open(&rt.state.input_scope)
     );
 }
+
+#[test]
+fn palette_enablement_matches_reading_selector_and_sidecars_guards() {
+    let (base, _seen, _handle) = mock_router(
+        |line| {
+            if line.contains("/api/meta") {
+                (
+                    "200 OK",
+                    r#"{"apiContract":1,"serverId":"palette-guard","capabilities":["history-prefetch"]}"#
+                        .into(),
+                )
+            } else {
+                ("200 OK", r#"{"data":{}}"#.into())
+            }
+        },
+        4,
+    );
+    let mut s = active_session_state(&base);
+    let conn = s.screen.launcher().unwrap().connection.clone().unwrap();
+    let _ = crate::platform::block_on(conn.attest_server());
+    if let Some(l) = s.screen.launcher_mut()
+        && !l.sessions.iter().any(|row| row.id == "ses-2")
+    {
+        l.sessions.push(codenomad_client::catalog::Session {
+            id: "ses-2".into(),
+            title: "Session 2".into(),
+        });
+    }
+    let (mut reader, _lane) = crate::chat::reader::Reader::fixture_open();
+    reader.install(false);
+    s.reader = Some(reader);
+    s.phase = crate::Phase::Ready;
+
+    let item = |s: &State, id: &str| {
+        strings::with_locale("en", || commands::collect(s))
+            .into_iter()
+            .find(|item| item.id == id)
+    };
+
+    // 1. user-message-prev/next match chat::reading::can_jump_user:
+    // - Disabled while reconnecting even if messages contains a user row.
+    s.phase = crate::Phase::Reconnecting;
+    assert!(item(&s, "user-message-prev").unwrap().disabled);
+    assert!(item(&s, "user-message-next").unwrap().disabled);
+    // - Enabled when older history exists outside the loaded window even with no user row loaded.
+    s.phase = crate::Phase::Ready;
+    s.messages.retain(|m| m.role != "user");
+    s.can_older = true;
+    s.history_detached = false;
+    assert!(!item(&s, "user-message-prev").unwrap().disabled);
+    assert!(item(&s, "user-message-next").unwrap().disabled);
+    s.can_older = false;
+    s.history_detached = true;
+    assert!(item(&s, "user-message-prev").unwrap().disabled);
+    assert!(!item(&s, "user-message-next").unwrap().disabled);
+
+    // 2. Model/variant/agent selectors match composer::view guards:
+    // - Disabled while reconnecting even when !agent.busy.
+    s.phase = crate::Phase::Reconnecting;
+    assert!(item(&s, "open-model-selector").unwrap().disabled);
+    assert!(item(&s, "open-variant-selector").unwrap().disabled);
+    assert!(item(&s, "open-agent-selector").unwrap().disabled);
+    // - Model selector disabled when !agent.online even when phase is Ready and !agent.busy.
+    s.phase = crate::Phase::Ready;
+    s.agent.as_mut().unwrap().online = false;
+    assert!(item(&s, "open-model-selector").unwrap().disabled);
+    s.agent.as_mut().unwrap().online = true;
+    assert!(!item(&s, "open-model-selector").unwrap().disabled);
+    assert!(!item(&s, "open-variant-selector").unwrap().disabled);
+    assert!(!item(&s, "open-agent-selector").unwrap().disabled);
+
+    // 3. next/previous-session stay enabled during cold selection (l.can_select_session()),
+    // while new-session remains disabled while l.pending is true.
+    let mut tx = rune::Tx::default();
+    crate::launcher::choose(&mut s, "ses-2".into(), &mut tx);
+    assert!(
+        s.screen
+            .launcher()
+            .is_some_and(|l| l.pending && l.can_select_session())
+    );
+    assert!(!item(&s, "next-session").unwrap().disabled);
+    assert!(!item(&s, "previous-session").unwrap().disabled);
+    assert!(item(&s, "new-session").unwrap().disabled);
+
+    // 4. open-sidecars is hidden when neither workspace nor bound backend exists.
+    let bare = init();
+    assert!(item(&bare, "open-sidecars").is_none());
+    assert!(item(&s, "open-sidecars").is_some());
+
+    // 5. Localized French keywords match open-sidecars and open-web-preview.
+    let fr_items = strings::with_locale("fr", || {
+        commands::filter("aperçu", commands::collect(&s))
+    });
+    let fr_ids: Vec<&str> = fr_items.iter().map(|i| i.id).collect();
+    assert!(fr_ids.contains(&"open-sidecars"), "got {fr_ids:?}");
+    assert!(fr_ids.contains(&"open-web-preview"), "got {fr_ids:?}");
+}
+
+#[test]
+fn remote_desktop_browse_folder_preserves_palette_return_focus() {
+    let mut s = init();
+    let backend = Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
+    let mut launcher = crate::launcher::Launcher::fixture();
+    let profile = codenomad_client::settings::servers::RemoteServerProfile {
+        id: "srv-remote".into(),
+        name: "Remote".into(),
+        base_url: "https://remote.example:4443".into(),
+        skip_tls_verify: false,
+        tls_pin: None,
+        ssh: None,
+        extra: Default::default(),
+    };
+    launcher.saved_server = Some(crate::launcher::saved_server::Selection::fixture_connected(
+        profile,
+        backend.clone(),
+        "remote-docs".into(),
+    ));
+    launcher.connection = Some(backend);
+    s.screen = crate::Screen::Launcher(Box::new(launcher));
+    let mut ui = workspace::Ui::new();
+    ui.mark_ready();
+    s.workspace = Some(ui);
+    assert!(
+        !crate::launcher::local_picker(&s),
+        "remote desktop host must use server directory browser"
+    );
+
+    let mut rt = Runtime::new(s, english, (1400.0, 900.0), Env::new(true, 1.0));
+    rt.on_key =
+        Some(|s, event, tx| strings::with_locale("en", || crate::shell::keys(s, event, tx)));
+    settle(&mut rt);
+
+    rt.update(|_, tx| {
+        tx.focus("open-preferences", true);
+    });
+    settle(&mut rt);
+    rt.update(|s, tx| {
+        strings::with_locale("en", || {
+            open(s, tx);
+            assert!(execute_by_id(s, "browse-folder", tx));
+        });
+    });
+    settle(&mut rt);
+    assert!(crate::shell::directory_browser::is_open(&rt.state));
+
+    // Closing the directory browser with Escape returns focus to the prior focused control.
+    send_key(&mut rt, Key::Escape, Mods::default());
+    assert!(!crate::shell::directory_browser::is_open(&rt.state));
+    let focused = rt
+        .elements()
+        .into_iter()
+        .find(|el| el.focused)
+        .and_then(|el| el.key);
+    assert_eq!(focused.as_deref(), Some("open-preferences"));
+}
