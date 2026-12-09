@@ -10,6 +10,7 @@ use rune::{El, Tx, col, text};
 use rune_theme_codenomad::{
     Space, TextRole, catalogue,
     layout::{self, Layout},
+    search_field::{FieldSize, SearchField},
     settings as chrome, status_panel,
     toggle_sweep::{Sweep, Timing},
 };
@@ -313,9 +314,7 @@ struct MissionsActivationFlight {
 pub(crate) struct CustomizationState {
     pub(crate) popover_open: bool,
     pub(crate) status_group_expanded: bool,
-    pub(crate) dragging_section: Option<&'static str>,
-    pub(crate) dragging_section_preview: Option<(Option<f32>, f32)>,
-    pub(crate) dragging_section_pointer: Option<[f32; 2]>,
+    pub(crate) section_drag: status_panel::SectionDragState,
     pub(crate) tab_strip: rune_theme_codenomad::tabs::scroll::TabStripState,
     pub(crate) confirm_disable_missions: bool,
     missions_activation: Option<MissionsActivationFlight>,
@@ -334,9 +333,7 @@ impl Default for CustomizationState {
         Self {
             popover_open: false,
             status_group_expanded: true,
-            dragging_section: None,
-            dragging_section_preview: None,
-            dragging_section_pointer: None,
+            section_drag: status_panel::SectionDragState::default(),
             tab_strip: rune_theme_codenomad::tabs::scroll::TabStripState::with_scroll_key(
                 "right-panel-tabs-scroll",
             ),
@@ -353,9 +350,7 @@ impl CustomizationState {
         self.confirm_disable_missions = false;
         self.missions_activation = None;
         self.queued_missions_activation = None;
-        self.dragging_section = None;
-        self.dragging_section_preview = None;
-        self.dragging_section_pointer = None;
+        self.section_drag.cancel();
         self.tab_strip.cancel_drag();
     }
 
@@ -365,31 +360,9 @@ impl CustomizationState {
         displayed: &[&str],
         drag: status_panel::SectionDrag,
     ) {
-        match drag {
-            status_panel::SectionDrag::Start => {
-                self.dragging_section = Some(section_id);
-                self.dragging_section_preview = None;
-                self.dragging_section_pointer = None;
-            }
-            status_panel::SectionDrag::Move {
-                indicator_y,
-                ghost_y,
-                pointer,
-            } => {
-                if self.dragging_section == Some(section_id) {
-                    self.dragging_section_preview = Some((indicator_y, ghost_y));
-                    self.dragging_section_pointer = Some(pointer);
-                }
-            }
-            status_panel::SectionDrag::Step(dir) => {
-                mutate(|cfg| cfg.move_status_section(displayed, section_id, dir));
-            }
-            status_panel::SectionDrag::End => {
-                self.dragging_section = None;
-                self.dragging_section_preview = None;
-                self.dragging_section_pointer = None;
-            }
-        }
+        self.section_drag.handle(section_id, drag, |dir| {
+            mutate(|cfg| cfg.move_status_section(displayed, section_id, dir));
+        });
     }
 }
 
@@ -1007,11 +980,24 @@ fn extension_section(s: &State) -> Vec<El> {
         }
     });
     let label = t("panelExtensions.catalog.search");
-    let search =
-        rune_theme_codenomad::git_panel::filter_input(&host.query, label, |s: &mut State| {
-            &mut s.panel_scripts.query
-        })
-        .key("panel-extension-search");
+    let search = SearchField::boxed(
+        layout::hinted_field(&host.query, label)
+            .label(label)
+            .input_mode(rune::InputMode::Search)
+            .autofill(rune::Autofill::Off)
+            .on_edit(|s: &mut State| &mut s.panel_scripts.query),
+        "panel-extension-search",
+    )
+    .field_size(FieldSize::Compact)
+    .clear_button(
+        !host.query.text.is_empty(),
+        t("sessionList.status.clear"),
+        |s: &mut State, tx| {
+            s.panel_scripts.query = rune::TextEdit::new("");
+            tx.focus("panel-extension-search", tx.focus_visible());
+        },
+    )
+    .build();
     out.push(status_panel::extension_toolbar(
         search,
         t("instanceShell.rightPanel.actions.refresh"),

@@ -23,11 +23,14 @@ function abortable<T>(pending: Promise<T>, signal: AbortSignal): Promise<T> {
   })
 }
 
-const readPayload = (feature: DesktopPluginFeature, file: string) => readFile(new URL(`../plugins/${feature}/${file}`, import.meta.url))
-  .catch((error: NodeJS.ErrnoException) => {
-    if (error.code !== "ENOENT") throw error
-    return readFile(new URL(`../../dist/plugins/${feature}/${file}`, import.meta.url))
-  })
+const readPayload = (feature: DesktopPluginFeature, file: string) => {
+  const dir = file === "plugin.mjs" && (feature === "codenomad" || feature === "missions") ? "codenomad" : feature
+  return readFile(new URL(`../plugins/${dir}/${file}`, import.meta.url))
+    .catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== "ENOENT") throw error
+      return readFile(new URL(`../../dist/plugins/${dir}/${file}`, import.meta.url))
+    })
+}
 
 type PreparedPlugin = { commit(): void; release(): Promise<void> }
 type Presence = Awaited<ReturnType<typeof installDesktopPluginPresence>>
@@ -142,10 +145,13 @@ export class DesktopPluginLifecycle {
       Math.max(0, deadlineAt - Date.now()))
     try {
       const installation = this.connections.get(connection)
-      if (!installation || installation.closing || this.feature !== "session-pruning") throw new Error("Pruning presence unavailable for captured connection")
+      if (!installation || installation.closing || (this.feature !== "codenomad" && this.feature !== "session-pruning")) {
+        throw new Error("Pruning presence unavailable for captured connection")
+      }
       const presence = await abortable(installation.pending, signal)
       check()
-      await awaitNativePlugin(connection.client, "codenomad-session-pruning", location, signal, check)
+      const pluginId = this.feature === "codenomad" ? "codenomad" : "codenomad-session-pruning"
+      await awaitNativePlugin(connection.client, pluginId, location, signal, check)
       check()
       await presence.prepare(location.directory, signal, check, deadlineAt)
       check()

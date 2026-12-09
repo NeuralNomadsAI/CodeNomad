@@ -1,6 +1,7 @@
 //! Floating anchored model, agent, and thinking picker popovers matching Solid selectors.
 use crate::{
-    Space, TextRole, field_kit, kit, layout,
+    Space, TextRole, kit, layout,
+    search_field::SearchField,
     select::{
         DISABLED_OPTION_OPACITY, anchor_overlay, empty_row, option_check_slot, option_row_colors,
         overlay_surface, section_heading,
@@ -28,7 +29,9 @@ fn searchable_picker_popover<S: 'static>(
     label: &str,
     search: &rune::TextEdit,
     placeholder: &str,
+    clear_label: &str,
     on_edit: impl Fn(&mut S) -> &mut rune::TextEdit + 'static,
+    on_clear: impl Fn(&mut S, &mut Tx) + 'static,
     on_key_preview: impl Fn(&mut S, &KeyEvent, &mut Tx) -> bool + 'static,
     on_dismiss: impl Fn(&mut S, &mut Tx) + 'static,
     search_trailing: Option<El>,
@@ -39,24 +42,17 @@ fn searchable_picker_popover<S: 'static>(
     let dark = layout::dark();
     let t = tokens(dark);
 
-    let search_input = layout::hinted_field(search, placeholder)
-        .label(placeholder)
-        .input_mode(rune::InputMode::Search)
-        .on_edit(on_edit)
-        .build(&field_kit(dark))
-        .key(search_key)
-        .grow(1.0)
-        .shrink()
-        .min_w(0.0);
-
-    let mut search_row = row()
-        .w_full()
-        .items_center()
-        .gap(t.space(Space::Xs).px())
-        .child(search_input);
-    if let Some(trailing) = search_trailing {
-        search_row = search_row.child(trailing);
-    }
+    let search_row = SearchField::boxed(
+        layout::hinted_field(search, placeholder)
+            .label(placeholder)
+            .input_mode(rune::InputMode::Search)
+            .autofill(rune::Autofill::Off)
+            .on_edit(on_edit),
+        search_key,
+    )
+    .clear_button(!search.text.is_empty(), clear_label, on_clear)
+    .filter_toggle_opt(search_trailing)
+    .build();
 
     let search_header = el()
         .w_full()
@@ -180,7 +176,9 @@ pub fn model_picker_popover<S: 'static>(
     label: &str,
     search: &rune::TextEdit,
     placeholder: &str,
+    clear_label: &str,
     on_edit: impl Fn(&mut S) -> &mut rune::TextEdit + 'static,
+    on_clear: impl Fn(&mut S, &mut Tx) + 'static,
     on_key_preview: impl Fn(&mut S, &KeyEvent, &mut Tx) -> bool + 'static,
     on_dismiss: impl Fn(&mut S, &mut Tx) + 'static,
     search_trailing: Option<El>,
@@ -197,7 +195,9 @@ pub fn model_picker_popover<S: 'static>(
         label,
         search,
         placeholder,
+        clear_label,
         on_edit,
+        on_clear,
         on_key_preview,
         on_dismiss,
         search_trailing,
@@ -215,7 +215,9 @@ pub fn agent_picker_popover<S: 'static>(
     label: &str,
     search: &rune::TextEdit,
     placeholder: &str,
+    clear_label: &str,
     on_edit: impl Fn(&mut S) -> &mut rune::TextEdit + 'static,
+    on_clear: impl Fn(&mut S, &mut Tx) + 'static,
     on_key_preview: impl Fn(&mut S, &KeyEvent, &mut Tx) -> bool + 'static,
     on_dismiss: impl Fn(&mut S, &mut Tx) + 'static,
     list: El,
@@ -230,7 +232,9 @@ pub fn agent_picker_popover<S: 'static>(
         label,
         search,
         placeholder,
+        clear_label,
         on_edit,
+        on_clear,
         on_key_preview,
         on_dismiss,
         None,

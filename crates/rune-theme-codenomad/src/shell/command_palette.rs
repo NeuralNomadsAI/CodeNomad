@@ -1,11 +1,12 @@
 use crate::{
-    Space, TextRole, field_kit,
+    Space, TextRole,
     floating_window::{self, FloatingWindow, WindowDrag},
     kit,
     layout::{self, Layout},
+    search_field::SearchField,
     tokens,
 };
-use rune::{Color, El, KeyEvent, ScrollSpec, TextStyle, Tx, col, icon, row, text};
+use rune::{Color, El, KeyEvent, ScrollSpec, TextStyle, Tx, col, row, text};
 use std::rc::Rc;
 
 pub const TRIGGER: &str = "command-palette-toggle";
@@ -31,24 +32,6 @@ fn modal_vertical_bounds(viewport_height: f32, inset: f32) -> (f32, f32) {
     (top, list_max_height)
 }
 
-/// Borderless input kit for the command-palette search row, matching Solid `.modal-search-input`.
-pub fn search_field_kit(dark: bool) -> rune_kit::Kit {
-    let mut k = field_kit(dark).clone();
-    k.c.bg_base = Color::TRANSPARENT;
-    k.c.surface_base = Color::TRANSPARENT;
-    k.c.border_base = Color::TRANSPARENT;
-    k.c.border_hover = Color::TRANSPARENT;
-    k.c.border_focus = Color::TRANSPARENT;
-    k.c.border_active = Color::TRANSPARENT;
-    k.c.std_border = Color::TRANSPARENT;
-    k.elevation = k.elevation.with_input(Vec::new());
-    if let Some(field) = &mut k.metrics.field {
-        field.focus_width = 0.0;
-        field.padding_x = 0.0;
-    }
-    k
-}
-
 pub fn trigger<S: 'static>(
     label: &'static str,
     help: String,
@@ -72,7 +55,10 @@ pub fn trigger<S: 'static>(
 #[allow(clippy::too_many_arguments)]
 pub fn modal<S: 'static>(
     title: &str,
-    search_field: El,
+    search_field: rune_kit::TextInput,
+    search_key: &str,
+    clear_label: Option<&str>,
+    on_clear: impl Fn(&mut S, &mut Tx) + 'static,
     close_control: El,
     list: El,
     viewport: (f32, f32),
@@ -92,25 +78,20 @@ pub fn modal<S: 'static>(
     let default_left = ((vw - width) / 2.0).max(inset);
     let (default_top, _) = modal_vertical_bounds(vh, inset);
     let [left, top] = floating.pin_in([default_left, default_top], [vw, vh], width, inset);
-    let toolbar = floating_window::drag_surface(
-        row()
-            .key("command-palette-drag")
-            .full_width()
-            .center_y()
-            .pad(Space::Md)
-            .gap(t.space(Space::Md).px())
-            .fill(t.color("surface-field"))
-            .border_sides([0.0, 0.0, 1.0, 0.0], t.color("border-base"))
-            .border_layout()
-            .child(
-                icon(&super::icons::SEARCH, SEARCH_ICON_SIZE)
-                    .color(t.color("text-muted"))
-                    .a11y_hidden(),
-            )
-            .child(search_field.remaining())
-            .child(close_control),
-        on_drag,
-    );
+    let search_row = SearchField::row(search_field, search_key)
+        .row_key("command-palette-drag")
+        .row_pad_y(t.space(Space::Md).px())
+        .row_gap(Space::Md)
+        .leading_icon_size(SEARCH_ICON_SIZE)
+        .clear_button(
+            clear_label.is_some(),
+            clear_label.unwrap_or_default(),
+            on_clear,
+        )
+        .trailing(close_control)
+        .bottom_border("border-base")
+        .build();
+    let toolbar = floating_window::drag_surface(search_row, on_drag);
     let surface = floating
         .track_frame::<S>(
             col()

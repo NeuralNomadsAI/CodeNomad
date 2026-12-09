@@ -1,9 +1,10 @@
 //! Semantic theme primitives for Web Preview and SideCar surfaces.
 use crate::{
-    Space, TextRole, field_kit,
+    Space, TextRole,
     icon_button::IconButton,
     layout::{self, Layout},
     primitives::{BorderedIconButtonSpec, bordered_icon_button},
+    search_field::SearchField,
     shell::icons::{BACK, FORWARD, GLOBE, PENCIL, PICTURE_IN_PICTURE, ROTATE_CW},
     tokens,
     workspace_tree::icons::REFRESH_CW,
@@ -95,6 +96,7 @@ pub fn toolbar<S: 'static>(
     forward_label: &str,
     refresh_label: &str,
     go_label: &str,
+    clear_label: &str,
     on_back: impl Fn(&mut S, &mut Tx) + 'static,
     on_forward: impl Fn(&mut S, &mut Tx) + 'static,
     on_refresh: impl Fn(&mut S, &mut Tx) + 'static,
@@ -105,27 +107,41 @@ pub fn toolbar<S: 'static>(
 ) -> El {
     let dark = layout::dark();
     let t = tokens(dark);
+    let edit = Rc::new(on_edit);
+    let edit_for_input = Rc::clone(&edit);
+    let edit_for_clear = edit;
     let submit = Rc::new(on_submit);
     let submit_for_key = submit.clone();
     let submit_for_btn = move |s: &mut S, tx: &mut Tx| submit(s, tx);
 
-    let address_input = layout::hinted_field(address, address_placeholder)
-        .label(address_label)
-        .input_mode(rune::InputMode::Url)
-        .autofill(rune::Autofill::Off)
-        .disabled(navigating)
-        .on_edit(on_edit)
-        .on_key(move |s: &mut S, event, tx| {
-            if event.key == rune::Key::Enter && event.mods == rune::Mods::default() {
-                if !navigating && !tx.key_repeat() {
-                    submit_for_key(s, tx);
+    let address_input = SearchField::boxed(
+        layout::hinted_field(address, address_placeholder)
+            .label(address_label)
+            .input_mode(rune::InputMode::Url)
+            .autofill(rune::Autofill::Off)
+            .disabled(navigating)
+            .on_edit(move |s: &mut S| edit_for_input(s))
+            .on_key(move |s: &mut S, event, tx| {
+                if event.key == rune::Key::Enter && event.mods == rune::Mods::default() {
+                    if !navigating && !tx.key_repeat() {
+                        submit_for_key(s, tx);
+                    }
+                    return true;
                 }
-                return true;
-            }
-            false
-        })
-        .build(&field_kit(dark))
-        .key("web-preview-address");
+                false
+            }),
+        "web-preview-address",
+    )
+    .without_leading_icon()
+    .clear_button(
+        !navigating && !address.text.is_empty(),
+        clear_label,
+        move |s: &mut S, tx| {
+            *edit_for_clear(s) = TextEdit::new("");
+            tx.focus("web-preview-address", tx.focus_visible());
+        },
+    )
+    .build();
 
     let mut address_row = row()
         .grow(1.0)
@@ -851,6 +867,7 @@ mod tests {
                         "Forward",
                         "Refresh",
                         "Go",
+                        "Clear",
                         |_, _| {},
                         |_, _| {},
                         |_, _| {},

@@ -661,12 +661,23 @@ pub(super) fn overlay(s: &State, layer: &mut Vec<El>) {
         }
     };
 
+    let clear_scope = scope.clone();
     model_picker::model_picker_popover(
         "composer-model-selector",
         t("settings.providers.models.title"),
         &agent.search,
         t("modelSelector.placeholder.search"),
+        t("sessionList.status.clear"),
         screen::edit(&scope, screen::Editor::Model),
+        move |s: &mut State, tx| {
+            if s.current_scope(&clear_scope)
+                && let Some(agent) = s.agent.as_mut()
+            {
+                *agent.search = rune::TextEdit::new("");
+                s.composer.model_picker_active = Some(0);
+                tx.focus("model-search", tx.focus_visible());
+            }
+        },
         on_key_preview,
         move |s: &mut State, tx| {
             if s.current_scope(&dismiss_scope) {

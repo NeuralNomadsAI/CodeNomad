@@ -1,4 +1,5 @@
-import { z } from "zod"
+import { Schema } from "effect"
+import { contractSchema, isoDateTimeOffset, strRange } from "../schema-contract"
 import type { MemoryContent, MemoryEntry, MemoryErrorCode } from "./contract"
 export type { MemoryScope, MemoryEntryType, MemoryContent, MemoryEntryHeader, MemoryEntry, MemoryErrorCode } from "./contract"
 export const MEMORY_LIMITS = { global: 60, project: 200, title: 60, text: 2000, instructions: 8000 } as const
@@ -11,19 +12,24 @@ export class MemoryError extends Error {
   }
 }
 
-const boundedText = (limit: number) => z.string().refine(value => Array.from(value).length <= limit)
-const content = z.object({
-  title: boundedText(MEMORY_LIMITS.title).refine(value => Boolean(value.trim()) && !/[\x00-\x1f\x7f]/.test(value)),
-  type: z.enum(["fact", "preference", "reference"]),
+const boundedText = (limit: number) => Schema.String.check(Schema.isMaxCodePoints(limit))
+const contentFields = {
+  title: boundedText(MEMORY_LIMITS.title).check(Schema.makeFilter(value => Boolean(value.trim()) && !/[\x00-\x1f\x7f]/.test(value))),
+  type: Schema.Literals(["fact", "preference", "reference"]),
   text: boundedText(MEMORY_LIMITS.text),
-}).strict()
-const entry = content.extend({
+}
+const content = contractSchema(Schema.Struct(contentFields))
+const entry = contractSchema(Schema.Struct({
+  ...contentFields,
   // IDs are also filenames: preserve a single, portable path segment.
-  id: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/).refine(value => !/^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])$/i.test(value)),
-  createdAt: z.string().datetime({ offset: true }),
-  updatedAt: z.string().datetime({ offset: true }),
-  sessionId: z.string().min(1).max(200).refine(value => !/[\x00-\x1f\x7f]/.test(value)),
-}).strict()
+  id: Schema.String.check(
+    Schema.isPattern(/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/),
+    Schema.makeFilter(value => !/^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])$/i.test(value)),
+  ),
+  createdAt: isoDateTimeOffset,
+  updatedAt: isoDateTimeOffset,
+  sessionId: strRange(1, 200).check(Schema.makeFilter(value => !/[\x00-\x1f\x7f]/.test(value))),
+}))
 
 /** Lengths count Unicode code points; Markdown text is preserved byte-for-byte by validation. */
 export function validateMemoryContent(value: unknown): MemoryContent {

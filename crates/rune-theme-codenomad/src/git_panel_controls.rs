@@ -1,5 +1,5 @@
 use crate::{
-    Space, TextRole, field_kit,
+    Space, TextRole,
     icon_button::{ButtonIntent, IconButton as ThemeIconButton, IconButtonSurface},
     kit,
     layout::{self, Layout, dark},
@@ -9,7 +9,7 @@ use crate::{
     tokens,
 };
 pub use rune::Icon as Glyph;
-use rune::{El, Phase, ScrollSpec, TextStyle, Tx, col, edit::TextEdit, el, row, text};
+use rune::{El, Phase, ScrollSpec, TextStyle, Tx, col, el, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, SegmentedControl};
 use std::rc::Rc;
 
@@ -149,13 +149,6 @@ pub fn tertiary_button<S: 'static>(
     )
 }
 
-pub fn overflow_trigger(label: &str) -> El {
-    ThemeIconButton::<()>::action(&super::MORE_HORIZONTAL, label)
-        .control_size(ControlSize::Small)
-        .no_help()
-        .build()
-}
-
 pub fn file_row_budget(label: &str, counts: Option<(u64, u64)>) -> f32 {
     let t = crate::tokens(dark());
     let small = t.text(crate::TextRole::Small);
@@ -213,49 +206,41 @@ pub fn fit_modes<S: 'static>(
     let edge = t.color("border-base");
     let font =
         rune::TextStyle::new(metric("fontSize"), metric("fontWeight")).lh(metric("lineHeight"));
-    row()
-        .role("radiogroup")
-        .focus_group()
-        .label(title)
+    let container = row()
         .max_w(super::selector_width(panel_width).max(0.0))
         .border(border, edge)
-        .border_layout()
-        .children(labels.iter().enumerate().map(|(i, &label)| {
-            let pick = select.clone();
-            let key_pick = select.clone();
-            let active = selected == Some(i);
-            let segment = row()
-                .key(format!("segment{i}"))
-                .role("radio")
-                .label(label)
-                .checked(active)
-                .position_in_set(i + 1, labels.len())
-                .focusable(true)
-                .focus_selected(active)
-                .shrink()
-                .px(metric("paddingLeft"))
-                .py(metric("paddingTop"))
-                .border_sides([0.0, 0.0, 0.0, if i == 0 { 0.0 } else { divider }], edge)
-                .border_layout()
-                .child(
-                    text(label)
-                        .font(font)
-                        .color(t.color(if active { "text-primary" } else { "text-muted" }))
-                        .truncate()
-                        .shrink()
-                        .a11y_hidden(),
-                )
-                .on_press_tx(move |s, tx| pick(s, i, tx))
-                .on_key(crate::primitives::enter_or_space_action(Rc::new(
-                    move |s: &mut S, tx: &mut Tx| key_pick(s, i, tx),
-                )));
-            let segment = segment.focus_ring(border, -border, t.color("focus-ring-color"));
-            if active {
-                segment.fill(t.color("selection-neutral-strong-bg"))
-            } else {
-                kit.interactive(segment)
-            }
-        }))
+        .border_layout();
+    let items = labels.iter().enumerate().map(|(i, &label)| {
+        let active = selected == Some(i);
+        let segment = row()
+            .shrink()
+            .px(metric("paddingLeft"))
+            .py(metric("paddingTop"))
+            .border_sides([0.0, 0.0, 0.0, if i == 0 { 0.0 } else { divider }], edge)
+            .border_layout()
+            .child(
+                text(label)
+                    .font(font)
+                    .color(t.color(if active { "text-primary" } else { "text-muted" }))
+                    .truncate()
+                    .shrink()
+                    .a11y_hidden(),
+            )
+            .focus_ring(border, -border, t.color("focus-ring-color"));
+        let segment = if active {
+            segment.fill(t.color("selection-neutral-strong-bg"))
+        } else {
+            kit.interactive(segment)
+        };
+        let key = format!("git-mode-segment{i}");
+        crate::selection_controls::Radio::custom(key.clone(), label, active, segment).key(key)
+    });
+    crate::selection_controls::RadioGroup::new("git-mode", title)
+        .horizontal()
+        .container(container)
+        .items(items)
+        .on_select_tx(move |s: &mut S, i, _, tx| select(s, i, tx))
+        .build()
 }
 
 pub fn section_button<S: 'static>(
@@ -694,19 +679,6 @@ pub fn session_worktree_bar<S: 'static>(
     }
 
     Some(trigger)
-}
-
-pub fn commit_message<S: 'static>(
-    text: &TextEdit,
-    label: &str,
-    edit: impl Fn(&mut S) -> &mut TextEdit + 'static,
-) -> El {
-    layout::textarea(text)
-        .label(label)
-        .placeholder(label)
-        .on_edit(edit)
-        .build(&field_kit(dark()))
-        .remaining()
 }
 
 pub fn file<S: 'static>(

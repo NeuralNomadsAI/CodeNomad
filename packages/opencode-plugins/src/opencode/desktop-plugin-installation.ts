@@ -22,7 +22,7 @@ export interface DesktopPluginPaths {
   nativeData?: string
   resolveNativePath?: (directory: string, assertCurrent: () => void) => Promise<DesktopPluginNativePath>
 }
-export type DesktopPluginFeature = "session-pruning" | "automation" | "missions" | "memory"
+export type DesktopPluginFeature = "codenomad" | "session-pruning" | "automation" | "missions" | "memory"
 
 // Only parse our exact generated entry shape. Older backend leases remain
 // readable during migration, but new heartbeats must leave the watched root.
@@ -65,7 +65,7 @@ export async function installDesktopPluginPresence(
   assertCurrent()
   const marker = `// Managed by CodeNomad: ${feature.replaceAll("-", " ")} lifecycle v1\n`
   const hash = createHash("sha256").update(bundle).digest("hex")
-  const entry = path.join(paths.config, "plugins", `codenomad-${feature}.ts`)
+  const entry = path.join(paths.config, "plugins", feature === "codenomad" ? "codenomad.ts" : `codenomad-${feature}.ts`)
   const existing = await fs.readFile(entry, "utf8").catch((error: NodeJS.ErrnoException) => {
     if (error.code !== "ENOENT") throw error
     return undefined
@@ -87,7 +87,8 @@ export async function installDesktopPluginPresence(
     ? pathToFileURL(`${nativeDirectory}/${hash}.mjs`, { windows: false }).href
     : pathToFileURL(plugin).href
   const presenceDirectories = [...new Set([nativeLeases, ...(storage?.presenceDirectories ?? [])])]
-  const source = `${marker}import { desktopPlugin } from ${JSON.stringify(pluginUrl)}\nexport default desktopPlugin(${JSON.stringify(presenceDirectories.length === 1 ? nativeLeases : presenceDirectories)})\n`
+  const exportName = feature === "missions" ? "missionsPlugin" : "desktopPlugin"
+  const source = `${marker}import { ${exportName} } from ${JSON.stringify(pluginUrl)}\nexport default ${exportName}(${JSON.stringify(presenceDirectories.length === 1 ? nativeLeases : presenceDirectories)})\n`
   await fs.mkdir(leases, { recursive: true })
   assertCurrent()
   await fs.mkdir(path.dirname(entry), { recursive: true })

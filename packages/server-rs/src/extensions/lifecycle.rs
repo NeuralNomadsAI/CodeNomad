@@ -8,11 +8,10 @@
 //! retained for that root is reused (one backend lease per namespace), a new
 //! root gets its own installation. A failed attempt is retried by the next
 //! connection only; each distinct failure is logged once until a success.
-//! Leases carry this backend's requests: the agents and skills of its enabled
-//! panel scripts in session-pruning leases (`extension-agents.ts`, rewritten on
-//! each panel-script store change), agent memory in memory leases
-//! (`lease-request.ts`); rewritten only when they change and otherwise renewed
-//! every two seconds.
+//! Leases carry this backend's requests in the unified `codenomad` lease:
+//! agents and skills of enabled panel scripts (`opencode`), agent memory
+//! (`memory: true`), and desktop automation (`automation: true`); rewritten
+//! only when they change and otherwise renewed every two seconds.
 
 use crate::{App, Shared, extensions::provision, extensions::readiness::Owner};
 use serde_json::{Value, json};
@@ -154,7 +153,7 @@ fn agents_lease(app: &App) -> String {
     agents.get_or_insert_with(|| super::scripts::agents_lease(app)).clone()
 }
 /// The panel-script store changed: derive the lease again and write it into every
-/// retained session-pruning lease now. Serialized, so the last change's reading
+/// retained `codenomad` lease now. Serialized, so the last change's reading
 /// wins; an unchanged lease is left alone.
 pub fn refresh_agents(lease: String) {
     {
@@ -164,13 +163,44 @@ pub fn refresh_agents(lease: String) {
     SYNC_NOW.notify_one();
 }
 
+/// Wakes the lease sync loop immediately (e.g. when agent memory is toggled).
+pub fn sync_now() {
+    SYNC_NOW.notify_one();
+}
+
+/// Builds the combined JSON lease for the unified `codenomad` plugin, merging
+/// `opencode` agent/skill files, `memory: true`, and `automation: true`. Returns
+/// empty when none are requested.
+fn codenomad_lease(agents_json: &str, memory: bool, automation: bool) -> String {
+    let opencode = (!agents_json.is_empty())
+        .then(|| serde_json::from_str::<Value>(agents_json).ok())
+        .flatten()
+        .and_then(|v| (v.get("version").and_then(Value::as_u64) == Some(1)).then(|| v.get("opencode").cloned()))
+        .flatten()
+        .filter(|v| v.as_object().is_some_and(|m| !m.is_empty()));
+    if opencode.is_none() && !memory && !automation {
+        return String::new();
+    }
+    let mut map = serde_json::Map::new();
+    map.insert("version".into(), json!(1));
+    if automation {
+        map.insert("automation".into(), Value::Bool(true));
+    }
+    if memory {
+        map.insert("memory".into(), Value::Bool(true));
+    }
+    if let Some(files) = opencode {
+        map.insert("opencode".into(), files);
+    }
+    Value::Object(map).to_string()
+}
+
 /// `lease-request.ts` content per feature for this backend.
 fn content(app: &App, feature: &str) -> String {
     match feature {
-        // The agents and skills of the enabled panel scripts holding `opencode.agents`.
-        "session-pruning" => agents_lease(app),
-        // `server.memoryEnabled` (absent means disabled), while the bridge the tool calls is published.
-        "memory" => provision::lease_request("memory", crate::memory::lease_requested(app)),
+        "codenomad" => {
+            codenomad_lease(&agents_lease(app), crate::memory::lease_requested(app), crate::config::native_parent())
+        }
         _ => String::new(),
     }
 }
@@ -326,7 +356,7 @@ async fn connection_at(
                             }
                             let readiness = done
                                 .iter()
-                                .find(|i| i.feature == "session-pruning")
+                                .find(|i| i.feature == "codenomad")
                                 .map(|i| Arc::new(Owner::new(i.lease.clone())));
                             for i in &done {
                                 println!("plugin-provision {} {}", i.feature, i.sha256);
@@ -802,4 +832,24 @@ pub(crate) fn install_test_readiness_lease(
     let key = Arc::as_ptr(&endpoint) as usize;
     TEST_LEASES.lock().unwrap().insert(key, Arc::new(Owner::new(lease)));
     TestReadinessGuard { endpoint }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn codenomad_lease_combines_agents_memory_and_automation() {
+        assert_eq!(codenomad_lease("", false, false), "");
+        let agents = json!({"version":1,"opencode":{"agents/a.md":"---\ndescription: A\n---\nhi"}}).to_string();
+        let all: Value = serde_json::from_str(&codenomad_lease(&agents, true, true)).unwrap();
+        assert_eq!(all["version"], 1);
+        assert_eq!(all["automation"], true);
+        assert_eq!(all["memory"], true);
+        assert_eq!(all["opencode"]["agents/a.md"], "---\ndescription: A\n---\nhi");
+        let auto_only: Value = serde_json::from_str(&codenomad_lease("", false, true)).unwrap();
+        assert_eq!(auto_only, json!({"version": 1, "automation": true}));
+        let mem_only: Value = serde_json::from_str(&codenomad_lease("", true, false)).unwrap();
+        assert_eq!(mem_only, json!({"version": 1, "memory": true}));
+    }
 }

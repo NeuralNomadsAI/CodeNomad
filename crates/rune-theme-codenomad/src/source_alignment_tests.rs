@@ -1,7 +1,7 @@
 use crate::{
-    Space, TextRole, attachment, catalogue, composer, document_reader, git_panel, kit, layout,
-    live_voice, markdown, missions, settings, shell, status_panel, tabs, timeline, tokens,
-    transcript, web_preview,
+    Space, TextRole, attachment, catalogue, composer, document_reader, git_panel, info_trigger,
+    kit, layout, live_voice, markdown, missions, settings, shell, status_panel, tabs, timeline,
+    tokens, transcript, web_preview,
 };
 use rune::{
     Color, Env, Family, Runtime, col, el,
@@ -855,14 +855,14 @@ fn chrome_controls_and_geometry_match_solid() {
                         None,
                     )
                     .key("plain-header");
-                    let info = status_panel::info_tip::<usize>(
+                    let info = info_trigger::structured_tip::<usize>(
                         "Tokens",
                         &[("Tokens", "Token counts")],
                         false,
                         |_| {},
                     )
                     .key("status-info-btn");
-                    let info_open = status_panel::info_tip::<usize>(
+                    let info_open = info_trigger::structured_tip::<usize>(
                         "Usage",
                         &[("Usage", "Usage details")],
                         true,
@@ -1357,10 +1357,15 @@ fn anchored_popover_gaps_match_solid() {
                         el().size(120.0, 32.0),
                         &mut overlays,
                     );
-                    overlays.push(shell::header_overflow_menu::<layout::DrawnRect>(
-                        "anchor-gap4",
-                        "popover-bounds",
+                    overlays.push(crate::action_menu::surface::<layout::DrawnRect>(
+                        "session-header-actions-popover".into(),
                         "More",
+                        "anchor-gap4",
+                        crate::action_menu::SurfaceOptions {
+                            bounds: Some("popover-bounds"),
+                            min_width: Some(crate::action_menu::HEADER_MIN_WIDTH),
+                            ..Default::default()
+                        },
                         vec![el().size(120.0, 28.0)],
                         |_, _| {},
                     ));

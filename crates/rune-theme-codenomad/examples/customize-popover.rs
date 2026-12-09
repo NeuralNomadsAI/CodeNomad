@@ -2,7 +2,11 @@
 //! backend. `RUNE_POPOVER_CASE` is `list` (default), `removal`, `review` or `details`;
 //! `RUNE_POPOVER_PANEL` is the panel's width (320 by default), the window being as wide.
 use rune::{Cx, El, Tx, edit::TextEdit};
-use rune_theme_codenomad::{git_panel, layout, status_panel, tokens};
+use rune_theme_codenomad::{
+    layout,
+    search_field::{FieldSize, SearchField},
+    status_panel, tokens,
+};
 use std::rc::Rc;
 
 struct Gallery {
@@ -73,11 +77,24 @@ fn extensions(s: &Gallery) -> Vec<El> {
         ));
         return out;
     }
-    let search =
-        git_panel::filter_input(&s.query, "Rechercher des extensions", |s: &mut Gallery| {
-            &mut s.query
-        })
-        .key("panel-extension-search");
+    let search = SearchField::boxed(
+        layout::hinted_field(&s.query, "Rechercher des extensions")
+            .label("Rechercher des extensions")
+            .input_mode(rune::InputMode::Search)
+            .autofill(rune::Autofill::Off)
+            .on_edit(|s: &mut Gallery| &mut s.query),
+        "panel-extension-search",
+    )
+    .field_size(FieldSize::Compact)
+    .clear_button(
+        !s.query.text.is_empty(),
+        "Effacer",
+        |s: &mut Gallery, tx| {
+            s.query = TextEdit::new("");
+            tx.focus("panel-extension-search", tx.focus_visible());
+        },
+    )
+    .build();
     out.push(status_panel::extension_toolbar(
         search,
         "Actualiser",

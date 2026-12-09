@@ -29,7 +29,7 @@ const READINESS_WAIT: Duration = Duration::from_secs(5);
 const PENDING_PLUGIN_ACTIVATION_TIMEOUT: Duration = Duration::from_secs(15);
 /// Short bound for an empty `GET /api/plugin` catalogue (`[]`) while a cold Location activates.
 const EMPTY_CATALOGUE_WAIT: Duration = Duration::from_millis(500);
-pub const SESSION_PRUNING_PLUGIN: &str = "codenomad-session-pruning";
+pub const CODENOMAD_PLUGIN: &str = "codenomad";
 const MAX_WARM_ENDPOINTS: usize = 16;
 const MAX_WARM_BOOTSTRAPS: usize = 128;
 
@@ -117,7 +117,7 @@ pub enum PluginWait {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum PluginPollMode {
-    /// Late-provisioned plugins (e.g. `codenomad-session-pruning`) may appear after other plugins
+    /// Late-provisioned plugins (e.g. `codenomad`) may appear after other plugins
     /// are already active in the Location.
     Provisioned,
     /// Built-in or unprovisioned plugins are absent once the Location reports a settled non-empty
@@ -569,7 +569,7 @@ async fn read(
             PluginPollMode::Builtin
         };
         match poll_plugin_until_mode(
-            SESSION_PRUNING_PLUGIN,
+            CODENOMAD_PLUGIN,
             &bootstrap,
             deadline.min(tokio::time::Instant::now() + PENDING_PLUGIN_ACTIVATION_TIMEOUT),
             mode,
@@ -790,7 +790,7 @@ mod tests {
                         st.lock().unwrap().plugin_calls += 1;
                         Json(json!({
                             "location": { "directory": d },
-                            "data": [{ "id": SESSION_PRUNING_PLUGIN, "state": { "status": "active" } }]
+                            "data": [{ "id": CODENOMAD_PLUGIN, "state": { "status": "active" } }]
                         }))
                     }
                 }),
@@ -951,7 +951,7 @@ mod tests {
                     let d = q.get("location[directory]").cloned().unwrap_or_default();
                     Json(json!({
                         "location": { "directory": d },
-                        "data": [{ "id": SESSION_PRUNING_PLUGIN, "state": { "status": "active" } }]
+                        "data": [{ "id": CODENOMAD_PLUGIN, "state": { "status": "active" } }]
                     }))
                 }),
             )
@@ -1134,7 +1134,7 @@ mod tests {
                         // Return pending status so poll_plugin_until_mode loops to its next iteration.
                         Json(json!({
                             "location": { "directory": d1 },
-                            "data": [{ "id": SESSION_PRUNING_PLUGIN, "state": { "status": "loading" } }]
+                            "data": [{ "id": CODENOMAD_PLUGIN, "state": { "status": "loading" } }]
                         }))
                     }
                 }
@@ -1285,7 +1285,7 @@ mod tests {
                             }
                             Json(json!({
                                 "location": { "directory": repo_str },
-                                "data": [{ "id": SESSION_PRUNING_PLUGIN, "state": { "status": "active" } }]
+                                "data": [{ "id": CODENOMAD_PLUGIN, "state": { "status": "active" } }]
                             }))
                         }
                     }

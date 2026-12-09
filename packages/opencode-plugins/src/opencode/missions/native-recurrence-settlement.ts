@@ -1,4 +1,4 @@
-import { MAX_CONTROL_FAMILY_SESSIONS } from "../../missions/native-session-family"
+import { MAX_CONTROL_FAMILY_SESSIONS } from "../../missions/lifecycle-model"
 import { isMissionTaskSession } from "../../missions/session-identity"
 import type { MissionMap } from "../../missions/model"
 import { samePassageObservation, type NativePassageObservation, type PassageSessionObservation } from "./native-passage-observation"

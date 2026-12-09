@@ -4,8 +4,7 @@ import { execFileSync } from "node:child_process"
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
-import { ForgeWorkItems } from "../forge/work-items"
-import { forgeWebUrl } from "../forge/providers"
+import { ForgeRepositoryOpener, forgeWebUrl } from "../forge/open-repository"
 import type { ForgeResponse, ForgeTransport } from "../forge/transport"
 import { readMissionRemoteBranch, readMissionRepositorySource } from "./mission-repository-source"
 import { missionRepositoryConditionSchema, missionRepositoryCheckpointSchema, repositoryEvents, type MissionRepositoryCondition,
@@ -181,7 +180,7 @@ test("Missions uses Contribute's upstream detection, CLI host selection and tran
     git("init", "-q"); git("remote", "add", "origin", "https://github.com/fork/elsewhere.git")
     git("remote", "add", "upstream", `https://${f.condition.host}/${f.condition.repository}.git`)
     const calls: string[] = []
-    const forge = new ForgeWorkItems({ run: async (command, args, signal) => {
+    const forge = new ForgeRepositoryOpener({ run: async (command, args, signal) => {
       calls.push(command)
       if (command === "tea" && args[0] === "logins") return { code: 0, stderr: "", stdout: JSON.stringify([{ name: "work", url: `https://${f.condition.host}` }]) }
       const response: ForgeResponse = await f.transport.request(args.at(-1)!.replace(/^\//, ""), signal!)

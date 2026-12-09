@@ -50,7 +50,7 @@ import type { NativeHumanAnswerGate } from "../missions/human-answer"
 import type { MissionJournalIndex } from "../missions/journal-index"
 import type { MissionDocumentAccess } from "../missions/mission-document-one-time"
 import { NativeMissionDocumentStore } from "../missions/mission-document-store"
-import type { MissionBusinessControl } from "../missions/business-control"
+import type { MissionMutationMethod, MissionToolResult } from "../missions/tool-result"
 import { missionProgramInput, missionProgramWire } from "../missions/program-tool"
 import { legacySchedule, legacyScheduleKey, legacyTombstone, type LegacySchedule } from "../missions/legacy-schedules"
 import { missionLaunchPolicySchema, requiresMissionCalendar } from "../missions/launch-policy"
@@ -355,7 +355,13 @@ export async function setupMissionsPlugin(context: MissionsPluginContext, transp
   }
 }
 
-export type { MissionBusinessControl } from "../missions/business-control"
+type MissionBusinessMethod = "listMissions" | "inspect" | "delegate" | "declare" | "revise" | "report" | "reportNative" | "briefing"
+  | "interruptTask" | "prepare" | "contextFor" | "observeTask" | "decisionCandidates" | "inspectTool" | "ownedRoot"
+export type MissionBusinessControl = Pick<MissionControl, Exclude<MissionBusinessMethod, MissionMutationMethod | "ownedRoot"> | "backendActions"> & {
+  ownedRoot(...args: Parameters<MissionControl["ownedRoot"]>): Promise<unknown>
+} & {
+  [K in MissionMutationMethod]: (...args: Parameters<MissionControl[K]>) => Promise<Awaited<ReturnType<MissionControl[K]>> | MissionToolResult>
+}
 
 export interface MissionBusinessRoute {
   control: MissionBusinessControl

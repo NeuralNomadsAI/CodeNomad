@@ -25,7 +25,7 @@ Every manifest includes `session.context` plus any unique subset of the optional
 | `session.images.prompts` | Adds prompt metadata to gallery reads only for a root session marked `codenomad.companion: design`. Requires `session.images.read`. |
 | `composer.prefill` | `composer.prefill({ text, refs? })` inserts text into the existing draft and resolves to `"added"`. A floating panel returns `"added"` when it queues the insertion for the main window. With a nonempty `refs` array, `{{1}}`, `{{2}}`, … refer to its entries in order. Rune validates all entries before substituting backtick-quoted paths relative to the displayed conversation's Location; a failed entry returns `invalid`. Each substitution runs on the result of the previous one, so the second substitution also rewrites `{{2}}` inside a first path such as `images/{{2}}.png`. An absent, empty or non-array `refs` inserts the text as given. Never send or run the draft from the panel. |
 | `images.conversation` | `conversation.status()`, `conversation.open()`, `conversation.startNew()`. |
-| `opencode.agents` | An enabled ZIP package can supply OpenCode agents and skills through the session-pruning lease. The user's own definitions take precedence. |
+| `opencode.agents` | An enabled ZIP package can supply OpenCode agents and skills through the `codenomad` lease. The user's own definitions take precedence. |
 | `panel.preferences` | `preferences.get()`, `preferences.set(object)`; one JSON object per package, at most 4 KiB. |
 | `repository.workItems.read` | `workItems.list({ kind, query, page })` returns `{ status: "ok", repository, items, page, hasMore }` with `total` (number or `null`) on paginated results, or `{ status: "unavailable", reason }`. Reasons include `no_remote`, `unsupported_host`, `sign_in` and `rate_limited`. `workItems.open({ kind, number, repository })` requests opening the item. |
 | `repository.worktrees.read` | `worktrees.list()` returns `{ repository, links }`; `worktrees.changed` fires on worktree changes and native stream connections, including reconnects, for the panel's workspace. Requires `repository.workItems.read`. |
@@ -37,7 +37,7 @@ Both `workItems.open()` and `worktrees.open()` take `repository` as a `"host/pat
 
 `packages/server-rs/src/extensions/scripts.rs` serves only the enabled exact digest's modules at `/api/panel-scripts/{id}/sources`. `POST /api/panel-scripts/{id}/call` checks permission and digest up front, and checks the grant again before returning daemon results. Revocation of the caller's principal during the call returns HTTP 401 independently of the package grant. For calls without a session, `images.list` and viewport operations return an empty page or `unavailable`, respectively, after daemon acquisition and preparation and before the final grant check. Daemon work starts with a 19-second deadline; viewport RPCs use it through response headers, then read the body separately with a 16 MiB limit. Rune owns window actions such as composer prefill, opening a repository item and displaying a conversation (`packages/rune-app/src/panel_scripts/runtime.rs`).
 
-Store order determines which package supplies a duplicate agent or skill path: the first accepted package wins. The serialized session-pruning lease sorts definitions by path key. `packages/server-rs/src/extensions/scripts.rs` skips all additions from a package if they would make the serialized lease exceed 1 MiB, independently of the 2 MiB ZIP budget. `packages/opencode-plugins/src/opencode/extension-agents.ts` parses the definitions and reloads them on a lease change through OpenCode's agent/skill capabilities. Agent and skill files travel through the lease; panel source reads return script modules only.
+Store order determines which package supplies a duplicate agent or skill path: the first accepted package wins. The serialized `codenomad` lease sorts definitions by path key. `packages/server-rs/src/extensions/scripts.rs` skips all additions from a package if they would make the serialized lease exceed 1 MiB, independently of the 2 MiB ZIP budget. `packages/opencode-plugins/src/opencode/extension-agents.ts` parses the definitions and reloads them on a lease change through OpenCode's agent/skill capabilities. Agent and skill files travel through the lease; panel source reads return script modules only.
 
 Themed controls from `@rune/ui`:
 
@@ -98,7 +98,7 @@ The manifest requires `id`, `version`, `name`, `author`, `license`, `repository`
 
 ### API 4
 
-The HTML package endpoint accepts API 4 with exactly `session.context` and `opencode.designAgent`. The latter serves only as a manifest compatibility field. The Design agent comes from enabled Rune scripts with `opencode.agents` through the session-pruning lease (`packages/server-rs/src/extensions/lifecycle.rs`).
+The HTML package endpoint accepts API 4 with exactly `session.context` and `opencode.designAgent`. The latter serves only as a manifest compatibility field. The Design agent comes from enabled Rune scripts with `opencode.agents` through the `codenomad` lease (`packages/server-rs/src/extensions/lifecycle.rs`).
 
 ## Checks
 

@@ -3,7 +3,7 @@ use super::Preferences;
 use crate::{history::Result, platform, platform::storage::ClearOutcome, strings::t};
 use codenomad_client::{Receiver, bounded};
 use rune::El;
-use rune_theme_codenomad::settings as chrome;
+use rune_theme_codenomad::{info_trigger, settings as chrome};
 use std::{cell::RefCell, rc::Rc};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -312,17 +312,20 @@ pub(super) fn view<S: 'static>(
     let clear_shared = shared.clone();
     chrome::card(chrome::startup_state_card_with_profiles(
         title,
-        chrome::info_tip(title, subtitle, help_open, toggle_help).key("startup-restore-info"),
-        chrome::setting_switch(title, restore, disabled, move |_: &mut S| {
-            let mut prefs = toggle_shared.borrow_mut();
-            let next = !prefs.startup.restore_enabled();
-            if prefs.startup.request_restore(next)
-                && let Some(wake) = &prefs.main_wake
-            {
-                wake();
-            }
-        })
-        .key("startup-restore-switch"),
+        info_trigger::tip(title, subtitle, help_open, toggle_help).key("startup-restore-info"),
+        rune_theme_codenomad::selection_controls::Switch::new(title, restore)
+            .disabled(disabled)
+            .on_toggle(move |_: &mut S| {
+                let mut prefs = toggle_shared.borrow_mut();
+                let next = !prefs.startup.restore_enabled();
+                if prefs.startup.request_restore(next)
+                    && let Some(wake) = &prefs.main_wake
+                {
+                    wake();
+                }
+            })
+            .build()
+            .key("startup-restore-switch"),
         chrome::secondary_action(
             t("settings.appearance.startup.clear.action"),
             disabled,

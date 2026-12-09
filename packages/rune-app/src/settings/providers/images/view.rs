@@ -3,7 +3,7 @@ use crate::strings::t;
 use codenomad_client::settings::images::{self, GenerationSelection, Mutation};
 use rune::{El, col, text};
 use rune_theme_codenomad::{
-    Space, TextRole,
+    Space, TextRole, info_trigger,
     layout::{self, Layout},
     select::SelectOption,
     settings as chrome,
@@ -178,7 +178,7 @@ fn generation_section<S: 'static>(
     let current_choice = generation.global.clone();
 
     let info_rc = state_rc.clone();
-    let info = chrome::info_tip(
+    let info = info_trigger::tip(
         t("settings.images.generation.title"),
         t("settings.images.generation.info"),
         state.generation_info_open,
@@ -274,7 +274,7 @@ fn media_storage_section<S: 'static>(
     };
     let next = !checked;
     let info_rc = state_rc.clone();
-    let info = chrome::info_tip(
+    let info = info_trigger::tip(
         t("settings.images.storage.title"),
         t("settings.images.storage.info"),
         state.storage_info_open,
@@ -286,14 +286,15 @@ fn media_storage_section<S: 'static>(
     .key("images-storage-info");
 
     let save_rc = state_rc.clone();
-    let switch = chrome::setting_switch(
+    let switch = rune_theme_codenomad::selection_controls::Switch::new(
         t("settings.images.storage.title"),
         checked,
-        disabled,
-        move |_: &mut S| {
-            save_rc.borrow_mut().save(Mutation::MediaStorage(next));
-        },
     )
+    .disabled(disabled)
+    .on_toggle(move |_: &mut S| {
+        save_rc.borrow_mut().save(Mutation::MediaStorage(next));
+    })
+    .build()
     .key("images-storage-switch");
 
     let mut section = col()

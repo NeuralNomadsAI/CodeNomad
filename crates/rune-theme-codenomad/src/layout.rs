@@ -207,8 +207,14 @@ pub fn literal_field(edit: &TextEdit) -> rune_kit::TextInput {
 pub fn hinted_field(edit: &TextEdit, hint: &str) -> rune_kit::TextInput {
     field(edit).placeholder(hint)
 }
+pub fn hinted_literal_field(edit: &TextEdit, hint: &str) -> rune_kit::TextInput {
+    literal_field(edit).placeholder(hint)
+}
 pub fn textarea(edit: &TextEdit) -> rune_kit::TextArea {
     rune_kit::TextArea::new(edit).width(None).auto_grow(1, 1)
+}
+pub fn hinted_textarea(edit: &TextEdit, hint: &str) -> rune_kit::TextArea {
+    textarea(edit).placeholder(hint).auto_grow(1, 6)
 }
 pub fn dialog<S: 'static>(
     key: &str,
@@ -487,12 +493,13 @@ pub fn composer_field_with_status(
                 ),
         );
     }
+    let fm = crate::kit::field_metrics(dark());
     if shell_mode && focused {
         box_el.outline(2.0, -2.0, t.color("status-success-ring"))
     } else if shell_mode {
         box_el.outline(1.0, -1.0, t.color("status-success-ring"))
     } else if focused {
-        box_el.outline(1.0, -1.0, t.color("focus-ring-color"))
+        box_el.outline(fm.focus_width, fm.focus_offset, t.color("focus-ring-color"))
     } else {
         box_el
     }

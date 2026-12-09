@@ -229,12 +229,14 @@ pub(super) fn session_list_items(
                         session_actions::toggle_selected_many(s, ids.clone(), !checked, tx)
                     })
                 };
-                let button = theme::row_checkbox(
-                    &format!("session-select-{id}"),
-                    checked,
+                let button = rune_theme_codenomad::selection_controls::Checkbox::row_cell(
                     row_labels.select_checkbox,
-                    click(thread_ids.clone()),
-                );
+                    checked,
+                )
+                .on_toggle_tx(click(thread_ids.clone()))
+                .build()
+                .key(format!("session-select-{id}"))
+                .help(row_labels.select_checkbox);
                 if touch {
                     return button;
                 }

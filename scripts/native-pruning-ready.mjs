@@ -9,7 +9,7 @@ export async function waitNativePruningPlugin({ client, location, locationOption
       signal.throwIfAborted()
       const failed = plugins.filter(item => item.source.type !== "builtin" && item.state.status === "failed")
       if (failed.length) throw new Error(`Plugin activation failed: ${JSON.stringify(failed)}`)
-      const plugin = plugins.find(item => item.id === "codenomad-session-pruning")
+      const plugin = plugins.find(item => item.id === "codenomad")
       if (plugin && plugin.state.status !== "active") throw new Error(`Plugin inactive: ${JSON.stringify(plugin)}`)
       return plugin?.state.status === "active"
     })

@@ -4,7 +4,7 @@ import { waitNativePruningPlugin } from "./native-pruning-ready.mjs"
 
 test("pruning discovery preserves Location/options, bounds absence and rejects failure/cancellation without RPC", async () => {
   const location = { directory: "/isolated/cold" }, locationOptions = { headers: { fixture: "owned" } }
-  const active = { id: "codenomad-session-pruning", source: { type: "local" }, state: { status: "active" } }
+  const active = { id: "codenomad", source: { type: "local" }, state: { status: "active" } }
   let plugins = [], reads = 0, rpc = 0
   const controller = new AbortController()
   const client = {

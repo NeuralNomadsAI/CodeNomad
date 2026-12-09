@@ -8,7 +8,7 @@ use codenomad_client::{
 };
 use rune::{El, Tx, col, el, row, text};
 use rune_theme_codenomad::{
-    Space, TextRole, git_panel,
+    Space, TextRole, git_panel, info_trigger,
     layout::{self, Layout},
     missions::BOOK_OPEN,
     settings, status_panel,
@@ -107,7 +107,7 @@ pub(crate) fn catalog_body<S: 'static>(
         let info = (!summary.is_empty()).then(|| {
             let info_id = id.clone();
             let toggle_info = toggle_info.clone();
-            settings::info_tip(
+            info_trigger::tip(
                 &format_template("integrations.info", &[("name", name)]),
                 summary,
                 view.open_info == Some(id),

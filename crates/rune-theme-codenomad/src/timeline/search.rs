@@ -300,45 +300,6 @@ pub fn toolbar_wraps(host_width: f32) -> bool {
     host_width > 0.0 && host_width < 520.0
 }
 
-/// Borderless query input matching Solid `.modal-search-input` inside `.modal-search-container`.
-pub fn build_query(input: rune_kit::TextInput) -> El {
-    let mut k = crate::field_kit(layout::dark()).clone();
-    k.c.bg_base = rune::Color::TRANSPARENT;
-    k.c.hover = rune::Color::TRANSPARENT;
-    k.c.border_focus = rune::Color::TRANSPARENT;
-    k.elevation = k.elevation.with_input(Vec::new());
-    input.build(&k)
-}
-
-pub fn search_row(children: impl IntoIterator<Item = El>, has_body: bool) -> El {
-    let t = tokens(layout::dark());
-    let row = rune::row()
-        .key("history-search-row")
-        .w_full()
-        .min_w(0.0)
-        .min_h(52.0)
-        .px(t.space(Space::Md).px())
-        .py(10.0)
-        .center_y()
-        .gap(t.space(Space::Sm).px())
-        .fill(t.color("surface-field"))
-        .child(
-            rune::icon(
-                &crate::shell::icons::SEARCH,
-                t.length(crate::Length::Icon).px(),
-            )
-            .color(t.color("text-muted"))
-            .a11y_hidden(),
-        )
-        .children(children);
-    if has_body {
-        row.border_sides([0.0, 0.0, 1.0, 0.0], t.color("border-base"))
-            .border_layout()
-    } else {
-        row
-    }
-}
-
 pub fn status_banner(key: &str, text: &str, top_border: bool) -> El {
     let t = tokens(layout::dark());
     let row = rune::row()
@@ -425,64 +386,6 @@ pub fn scope_picker(key: &str, options: &[&str], label: String) -> crate::select
 
 pub fn build_scope(picker: crate::select::Select, layer: &mut Vec<El>) -> El {
     picker.build(layer).shrink()
-}
-
-pub fn technical<S: 'static>(checked: bool, label: &str, action: impl Fn(&mut S) + 'static) -> El {
-    let dark = layout::dark();
-    let t = tokens(dark);
-    let k = crate::kit(dark);
-    let (box_fill, box_border) = if checked {
-        (t.color("accent-primary"), t.color("accent-primary"))
-    } else {
-        (t.color("surface-control"), t.color("border-strong"))
-    };
-    let indicator = rune::el()
-        .size(14.0, 14.0)
-        .center()
-        .radius(0.0)
-        .fill(box_fill)
-        .border(1.0, box_border)
-        .border_layout()
-        .child(
-            rune::icon(k.glyph.check, 10.0)
-                .color(t.color("text-on-accent"))
-                .opacity(if checked { 1.0 } else { 0.0 }),
-        )
-        .a11y_hidden();
-    let toggle = std::rc::Rc::new(action);
-    let key_toggle = toggle.clone();
-    rune::row()
-        .role("checkbox")
-        .checked(checked)
-        .label(label)
-        .focusable(true)
-        .items_center()
-        .gap(t.space(Space::Xs).px())
-        .py(t.space(Space::Xxs).px())
-        .px(t.space(Space::Xxs).px())
-        .hover(t.color("surface-hover-overlay"))
-        .focus_ring(1.0, -1.0, k.c.border_focus)
-        .child(indicator)
-        .child(
-            rune::text(label)
-                .font(rune::TextStyle::new(14.0, t.number("font-weight-regular").px()).lh(20.0))
-                .color(t.color("text-primary"))
-                .a11y_hidden(),
-        )
-        .on_press(move |s: &mut S| toggle(s))
-        .on_key(move |s: &mut S, key, tx| {
-            let activate =
-                key.key == rune::Key::Enter || matches!(&key.key, rune::Key::Text(ch) if ch == " ");
-            if !activate || key.mods != rune::Mods::default() {
-                return false;
-            }
-            if !tx.key_repeat() {
-                key_toggle(s);
-            }
-            true
-        })
-        .min_w(0.0)
-        .shrink()
 }
 
 pub enum WindowDrag {
@@ -647,29 +550,34 @@ fn literal_query_highlights_phrase_on_normalized_excerpt() {
 #[cfg(test)]
 #[test]
 fn ba43_history_search_uses_14px_white_checkbox_borderless_input_and_two_rows() {
-    let mut rt =
-        rune::Runtime::new(
-            rune::edit::TextEdit::new(""),
-            |edit, _| {
-                layout::with_appearance(true, || {
-                    rune::col()
-                        .w(600.0)
-                        .child(toolbar_row([technical(
-                            false,
-                            "Include technical",
-                            |_: &mut rune::edit::TextEdit| {},
+    let mut rt = rune::Runtime::new(
+        rune::edit::TextEdit::new(""),
+        |edit, _| {
+            layout::with_appearance(true, || {
+                rune::col()
+                    .w(600.0)
+                    .child(toolbar_row([crate::selection_controls::Checkbox::compact(
+                        "Include technical",
+                        false,
+                    )
+                    .primary_label()
+                    .on_toggle(|_: &mut rune::edit::TextEdit| {})
+                    .build()
+                    .key("cb")]))
+                    .child(
+                        crate::search_field::SearchField::row(
+                            crate::layout::hinted_field(edit, "Search..."),
+                            "query",
                         )
-                        .key("cb")]))
-                        .child(search_row(
-                            [build_query(crate::layout::hinted_field(edit, "Search..."))
-                                .key("query")],
-                            false,
-                        ))
-                })
-            },
-            (640.0, 200.0),
-            rune::Env::new(true, 1.0),
-        );
+                        .row_key("history-search-row")
+                        .field_size(crate::search_field::FieldSize::Prominent)
+                        .build(),
+                    )
+            })
+        },
+        (640.0, 200.0),
+        rune::Env::new(true, 1.0),
+    );
     rt.frame(0.0);
     let elements = rt.elements();
     let t = tokens(true);

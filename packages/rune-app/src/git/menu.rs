@@ -2,8 +2,8 @@ use super::{Mode, Ui, changes::Id};
 use crate::State;
 use rune::{El, Tx};
 use rune_theme_codenomad::{
-    action_menu::{self, Item, Menu},
-    catalogue, git_panel,
+    action_menu::{self, Item, Menu, MenuTrigger},
+    catalogue,
 };
 use std::rc::Rc;
 
@@ -53,7 +53,7 @@ pub(super) fn control(
         &ui.menu,
         state,
         Rc::new(menu),
-        git_panel::overflow_trigger(&label),
+        MenuTrigger::compact(&label),
         width,
     )
 }

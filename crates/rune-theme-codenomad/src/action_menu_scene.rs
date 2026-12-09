@@ -1,35 +1,16 @@
 //! Offscreen fixture frame; the popup remains the public shared component.
-use crate::{icons::MORE_HORIZONTAL as MORE, kit, layout, tokens};
+use crate::{action_menu::MenuTrigger, layout, tokens};
 use rune::El;
-use rune_kit::{Button, ButtonVariant};
-pub fn trigger(highlighted: bool) -> El {
+
+pub fn trigger(label: &str) -> MenuTrigger {
     let t = tokens(layout::dark());
-    Button::new("")
-        .variant(ButtonVariant::Ghost)
-        .label_with(move |_, _| {
-            rune::icon(&MORE, t.metric("fileRowActionGlyph", "width").px()).color(t.color(
-                if highlighted {
-                    "text-primary"
-                } else {
-                    "text-muted"
-                },
-            ))
-        })
-        .build(&kit(layout::dark()))
-        .size(
+    MenuTrigger::compact(label)
+        .dimensions(
             t.metric("fileRowAction", "minWidth").px(),
             t.metric("fileRowAction", "minHeight").px(),
         )
-        .padding(t.metric("fileRowAction", "paddingLeft").px())
+        .icon_size(t.metric("fileRowActionGlyph", "width").px())
         .radius(t.metric("actionMenu", "borderRadius").px())
-        .fill(rune::Color::TRANSPARENT)
-        .hover(rune::Color::TRANSPARENT)
-        .press(rune::Color::TRANSPARENT)
-        .opacity(if highlighted {
-            1.0
-        } else {
-            t.metric("fileRowAction", "opacity").px()
-        })
 }
 pub fn surface(trigger: El, layers: Vec<El>) -> El {
     rune_kit::root(

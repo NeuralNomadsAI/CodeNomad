@@ -12,8 +12,8 @@ use crate::{
 use codenomad_client::{inbox::QueuedPrompt, prompt::Delivery};
 use rune::{El, Tx};
 use rune_theme_codenomad::{
-    action_menu::{self, Item, Menu},
-    catalogue, document_reader, git_panel, layout,
+    action_menu::{self, Item, Menu, MenuTrigger},
+    catalogue, document_reader, layout,
     transcript::{self, QueuedActionIcon},
 };
 use std::rc::Rc;
@@ -541,7 +541,7 @@ fn parts(s: &State, (menu, pruning): (Rc<Menu<State>>, bool)) -> (El, Option<El>
     let trigger = if pruning {
         transcript::pruning_menu_trigger(&menu.label, t("messagePart.actions.deleting"))
     } else {
-        git_panel::overflow_trigger(&menu.label)
+        MenuTrigger::compact(&menu.label)
     };
     action_menu::view(
         &s.transcript_display.messages.menu,

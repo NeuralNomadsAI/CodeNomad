@@ -3,9 +3,8 @@ use crate::{components::button_tx, screen, strings::t};
 use codenomad_client::{Receiver, Sender, bounded, device_approval};
 use rune::{El, col, text};
 use rune_theme_codenomad::{
-    Space, launcher as theme,
+    Space, info_trigger, launcher as theme,
     layout::{self, Layout},
-    settings::info_tip,
 };
 use std::sync::{
     Arc,
@@ -110,7 +109,7 @@ impl AccessRequest {
                         } else {
                             "remoteControl.approval.waiting"
                         })))
-                        .child(info_tip(
+                        .child(info_trigger::tip(
                             t("remoteControl.approval.waiting"),
                             t("remoteControl.approval.help"),
                             self.info,

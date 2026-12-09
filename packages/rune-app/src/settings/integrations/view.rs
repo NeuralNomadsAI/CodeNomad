@@ -8,7 +8,7 @@ use crate::strings::{locale, t};
 use codenomad_client::settings::integrations::{CatalogState, IntegrationView};
 use rune::{El, col, text};
 use rune_theme_codenomad::{
-    Space, TextRole,
+    Space, TextRole, info_trigger,
     layout::{self, Layout},
     settings as chrome,
 };
@@ -310,7 +310,7 @@ fn entry_header<S: 'static>(
     let summary = localized_summary(entry, current_locale);
     let info = (!summary.is_empty()).then(|| {
         let info_id = id.clone();
-        chrome::info_tip(
+        info_trigger::tip(
             &about_label,
             summary,
             panel.open_info.as_deref() == Some(entry.id.as_str()),

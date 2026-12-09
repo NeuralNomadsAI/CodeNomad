@@ -1,7 +1,6 @@
 //! Theme primitives for the CodeNomad New tab / Home launcher view.
 pub mod dialogs;
 mod icons;
-pub mod menu;
 mod stacked;
 pub use crate::shell::icons::GLOBE;
 pub use icons::{
@@ -14,7 +13,7 @@ pub use stacked::{
 pub type SourceIcon = rune::Icon;
 
 use crate::{
-    Length, Space, TextRole, field_kit,
+    Length, Space, TextRole,
     icon_button::{IconButton, IconButtonSurface},
     kit,
     layout::{self, Layout, dark},
@@ -56,18 +55,8 @@ pub fn uses_corner_actions(viewport_width: f32) -> bool {
     viewport_width <= 0.0 || viewport_width >= CORNER_ACTIONS_BREAKPOINT
 }
 
-pub fn menu_icon(glyph: &'static Icon) -> El {
-    let t = tokens(dark());
-    let size = t.length(Length::Icon).px();
-    icon(glyph, size).color(t.color("text-secondary"))
-}
-
 pub fn menu_viewport_width(width: f32) -> f32 {
     if width > 0.0 { width } else { 1024.0 }
-}
-
-pub fn hinted_literal_field(edit: &rune::TextEdit, hint: &str) -> rune_kit::TextInput {
-    layout::literal_field(edit).placeholder(hint)
 }
 
 pub fn recent_header_right(
@@ -517,27 +506,10 @@ pub fn card(
     panel
 }
 
-/// Borderless input kit for the Browse footer server-add field, matching `.server-add-field-input`.
-pub fn server_add_input_kit(dark_mode: bool) -> rune_kit::Kit {
-    let mut k = field_kit(dark_mode).clone();
-    k.c.bg_base = Color::TRANSPARENT;
-    k.c.surface_base = Color::TRANSPARENT;
-    k.c.border_base = Color::TRANSPARENT;
-    k.c.border_hover = Color::TRANSPARENT;
-    k.c.border_focus = Color::TRANSPARENT;
-    k.c.border_active = Color::TRANSPARENT;
-    k.c.std_border = Color::TRANSPARENT;
-    k.elevation = k.elevation.with_input(Vec::new());
-    if let Some(field) = &mut k.metrics.field {
-        field.focus_width = 0.0;
-        field.padding_x = 0.0;
-    }
-    k
-}
-
 #[allow(clippy::too_many_arguments)]
 pub fn server_add_field<S: 'static>(
-    input: El,
+    input: rune_kit::TextInput,
+    input_key: &str,
     input_focused: bool,
     submit_key: &str,
     submit_label: &str,
@@ -547,7 +519,11 @@ pub fn server_add_field<S: 'static>(
     error: Option<&str>,
     extra_option: Option<El>,
 ) -> El {
-    let t = tokens(dark());
+    let dark_mode = dark();
+    let t = tokens(dark_mode);
+    let input = input
+        .build(&crate::search_field::embedded_field_kit(dark_mode, true))
+        .key(input_key);
     let btn_size = t.length(Length::Control).px();
     let mut submit_btn = IconButton::action(&PLUS, submit_label)
         .key(submit_key)
@@ -604,69 +580,6 @@ pub fn server_add_field<S: 'static>(
         );
     }
     root
-}
-
-pub fn server_add_skip_tls<S: 'static>(
-    key: &str,
-    label: &str,
-    checked: bool,
-    disabled: bool,
-    on_toggle: impl Fn(&mut S, &mut Tx) + 'static,
-) -> El {
-    let t = tokens(dark());
-    let focus_w = t.metric("windowIconFocus", "outlineWidth").px();
-    let focus_o = t.metric("windowIconFocus", "outlineOffset").px();
-    let indicator = rune::el()
-        .size(14.0, 14.0)
-        .radius(0.0)
-        .fill(if checked {
-            t.color("accent-primary")
-        } else {
-            t.color("surface-field")
-        })
-        .border(
-            1.0,
-            t.color(if checked {
-                "accent-primary"
-            } else {
-                "border-base"
-            }),
-        )
-        .a11y_hidden();
-    let mut item = row()
-        .key(key.to_owned())
-        .role("checkbox")
-        .checked(checked)
-        .label(label)
-        .disabled(disabled)
-        .focusable(!disabled)
-        .center_y()
-        .gap(t.space(Space::Sm).px())
-        .focus_ring(focus_w, focus_o, t.color("focus-ring-color"))
-        .child(indicator)
-        .child(
-            text(label)
-                .text_role(TextRole::Small)
-                .color(t.color("text-secondary")),
-        );
-    if !disabled {
-        let action = Rc::new(on_toggle);
-        let on_press = action.clone();
-        item = item
-            .on_press_tx(move |s, tx| on_press(s, tx))
-            .on_key(move |s, key, tx| {
-                let activate = matches!(key.key, rune::Key::Enter)
-                    || matches!(&key.key, rune::Key::Text(text) if text == " ");
-                if !activate || key.mods != rune::Mods::default() {
-                    return false;
-                }
-                if !tx.key_repeat() {
-                    action(s, tx);
-                }
-                true
-            });
-    }
-    item
 }
 
 pub fn source_indicator(glyph: &'static Icon, label: &str) -> El {

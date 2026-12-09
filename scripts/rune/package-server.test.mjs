@@ -10,7 +10,7 @@ test("packageStandaloneServer creates verified .zip and .tar.gz archives", () =>
   try {
     const bin = path.join(root, "codenomad-rs")
     const pub = path.join(root, "public")
-    const plugins = path.join(root, "plugins", "session-pruning")
+    const plugins = path.join(root, "plugins", "codenomad")
     mkdirSync(pub, { recursive: true })
     mkdirSync(plugins, { recursive: true })
     writeFileSync(bin, "binary-payload")

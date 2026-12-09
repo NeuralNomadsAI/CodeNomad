@@ -1,10 +1,11 @@
 use super::{
-    card_title, card_title_style, checkbox_box, icons, setting_label_style, setting_row_with_info,
+    card_title, card_title_style, icons, setting_label_style, setting_row_with_info,
     stacked_controls, stacked_row,
 };
 use crate::{
     Space, TextRole,
     layout::{self, Layout},
+    selection_controls::Checkbox,
     tokens,
 };
 use rune::{El, ScrollSpec, col, el, row, text};
@@ -186,80 +187,36 @@ pub fn model_visibility_row<S: 'static>(
 ) -> El {
     let dark = layout::dark();
     let t = tokens(dark);
-    let kit = &*crate::kit(dark);
     let id_font = rune::TextStyle::new(12.0, t.number("font-weight-regular").px())
         .lh(16.0)
         .mono();
-    let mut item = row()
-        .full_width()
+    let content = col()
+        .grow(1.0)
+        .shrink()
         .min_w(0.0)
-        .px(10.0)
-        .py(8.0)
-        .center_y()
-        .separate(Space::Sm)
-        .role("checkbox")
-        .label(format!("{name} ({id})"))
-        .checked(checked)
-        .disabled(disabled)
-        .focusable(!disabled)
-        .cursor(if disabled {
-            rune::Cursor::Default
-        } else {
-            rune::Cursor::Pointer
-        })
-        .child(checkbox_box(checked, disabled).a11y_hidden())
+        .gap(2.0)
+        .a11y_hidden()
         .child(
-            col()
-                .grow(1.0)
-                .shrink()
-                .min_w(0.0)
-                .gap(2.0)
-                .a11y_hidden()
-                .child(
-                    text(name)
-                        .font(setting_label_style())
-                        .color(t.color("text-primary"))
-                        .truncate(),
-                )
-                .child(
-                    text(id)
-                        .font(id_font)
-                        .color(t.color("text-muted"))
-                        .literal_direction()
-                        .truncate(),
-                ),
+            text(name)
+                .font(setting_label_style())
+                .color(t.color("text-primary"))
+                .truncate(),
         )
-        .focus_ring(1.0, 0.0, kit.c.border_focus)
-        .motion(rune::Spring::NONE);
+        .child(
+            text(id)
+                .font(id_font)
+                .color(t.color("text-muted"))
+                .literal_direction()
+                .truncate(),
+        );
+    let mut item = Checkbox::custom(format!("{name} ({id})"), checked, content)
+        .disabled(disabled)
+        .on_toggle(toggle)
+        .build()
+        .px(10.0)
+        .py(8.0);
     if !first {
         item = item.border_sides([1.0, 0.0, 0.0, 0.0], t.color("border-row"));
-    }
-    if !disabled {
-        let toggle = std::rc::Rc::new(toggle);
-        let press = toggle.clone();
-        item = item
-            .hover(t.color("surface-hover-overlay"))
-            .on_press(move |s| press(s))
-            .on_key(move |s, event, tx| {
-                if event.mods != rune::Mods::default() {
-                    return false;
-                }
-                match event.key {
-                    rune::Key::Enter => {
-                        if !tx.key_repeat() {
-                            toggle(s);
-                        }
-                        true
-                    }
-                    rune::Key::Text(ref ch) if ch == " " => {
-                        if !tx.key_repeat() {
-                            toggle(s);
-                        }
-                        true
-                    }
-                    _ => false,
-                }
-            });
     }
     item
 }

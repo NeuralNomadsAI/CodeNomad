@@ -5,7 +5,7 @@ use codenomad_client::settings::websearch::{
 };
 use rune::{El, Key, TextEdit, col, text};
 use rune_theme_codenomad::{
-    Space, TextRole, field_kit,
+    Space, TextRole, field_kit, info_trigger,
     layout::{self, Layout},
     select::SelectOption,
     settings as chrome,
@@ -438,7 +438,7 @@ fn defaults_section<S: 'static>(
 
         let info = (scope == Scope::Global).then(|| {
             let info_rc = state_rc.clone();
-            chrome::info_tip(
+            info_trigger::tip(
                 t("settings.websearch.global"),
                 t("settings.websearch.defaultHint"),
                 state.global_info_open,

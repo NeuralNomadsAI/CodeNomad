@@ -1,0 +1,228 @@
+//! Shared menu surface, item rows, and item icons for [`super`].
+use super::Item;
+use crate::{Length, kit, layout, tokens};
+use rune::{El, Icon, Tx};
+use rune_kit::{Placement, popover};
+use std::rc::Rc;
+
+/// Minimum width for wide single-line action menus (e.g. Home launcher recent projects).
+pub const WIDE_MIN_WIDTH: f32 = 264.0;
+/// Minimum width for the session header overflow menu.
+pub const HEADER_MIN_WIDTH: f32 = 220.0;
+/// Minimum width for compact toolbar overflow menus (e.g. Missions).
+pub const COMPACT_OVERLAY_MIN_WIDTH: f32 = 200.0;
+
+/// Anchoring, sizing, and dismissal options for [`surface`].
+#[derive(Clone, Copy, Debug)]
+pub struct SurfaceOptions<'a> {
+    pub placement: Placement,
+    pub viewport_width: Option<f32>,
+    pub bounds: Option<&'a str>,
+    pub min_width: Option<f32>,
+    pub touch: bool,
+}
+
+impl Default for SurfaceOptions<'_> {
+    fn default() -> Self {
+        Self {
+            placement: Placement::BottomEnd,
+            viewport_width: None,
+            bounds: None,
+            min_width: None,
+            touch: false,
+        }
+    }
+}
+
+/// Shared menu item icon rendered in the standard `actionMenuIcon` slot with secondary ink.
+pub fn item_icon(glyph: &'static Icon) -> El {
+    item_icon_active(glyph, false)
+}
+
+/// Shared menu item icon using primary ink when active and secondary ink otherwise.
+pub fn item_icon_active(glyph: &'static Icon, active: bool) -> El {
+    let t = tokens(layout::dark());
+    rune::icon(glyph, t.metric("actionMenuIcon", "width").px())
+        .color(t.color(if active {
+            "text-primary"
+        } else {
+            "text-secondary"
+        }))
+        .a11y_hidden()
+}
+
+pub fn item_row<S>(key: String, item: &Item<S>) -> El {
+    item_row_with(key, item, false)
+}
+
+pub fn item_row_with<S>(key: String, item: &Item<S>, single_line: bool) -> El {
+    let t = tokens(layout::dark());
+    let metric = |name| t.metric("actionMenuItem", name).px();
+    let min_h = if layout::touch_controls() {
+        t.length(Length::TouchTarget).px()
+    } else {
+        metric("minHeight")
+    };
+    let mut slot = rune::row()
+        .size(
+            t.metric("actionMenuIcon", "width").px(),
+            t.metric("actionMenuIcon", "height").px(),
+        )
+        .center()
+        .a11y_hidden();
+    if let Some(icon) = &item.icon {
+        slot = slot.child(icon());
+    }
+    let label = rune::text(&item.label)
+        .font(
+            rune::TextStyle::new(metric("fontSize"), metric("fontWeight")).lh(metric("lineHeight")),
+        )
+        .color(t.color(if item.muted_label {
+            "text-muted"
+        } else {
+            "text-primary"
+        }))
+        .shrink()
+        .min_w(0.0);
+    let label = if single_line {
+        label.truncate()
+    } else {
+        label.wrap_anywhere()
+    };
+    let mut row = rune::row()
+        .key(key)
+        .w_full()
+        .min_h(min_h)
+        .px(metric("paddingLeft"))
+        .py(metric("paddingTop"))
+        .gap(metric("columnGap"))
+        .items_center()
+        .radius(metric("borderRadius"))
+        .role("menuitem")
+        .label(&item.label)
+        .aria_disabled(item.disabled)
+        .focusable(true)
+        .no_focus_ring()
+        .focus_highlight(t.color("menu-item-hover-bg"))
+        .child(slot)
+        .child(label);
+    if item.selected {
+        row = row.fill(t.color("menu-item-selected-bg"));
+    }
+    if let Some(checked) = item.checked {
+        row = row.role("menuitemcheckbox").checked(checked);
+    }
+    if let Some(description) = &item.description {
+        row = row.description(description).help(description);
+    }
+    if item.disabled {
+        row = row.opacity(t.metric("actionMenuDisabled", "opacity").px());
+    }
+    row
+}
+
+/// Maps controlled menu items into shared rows, keeping disabled items keyboard-reachable and inert.
+pub fn controlled_rows<S: 'static>(
+    items: impl IntoIterator<Item = Item<S>>,
+    single_line: bool,
+) -> impl Iterator<Item = El> {
+    items.into_iter().map(move |item| {
+        let row = item_row_with(item.key.clone(), &item, single_line);
+        if item.disabled {
+            row
+        } else {
+            let select = item.on_select;
+            row.on_press_tx(move |s, tx| select(s, tx))
+        }
+    })
+}
+
+pub fn surface<S: 'static>(
+    key: String,
+    label: &str,
+    trigger_key: &str,
+    options: SurfaceOptions<'_>,
+    rows: impl IntoIterator<Item = El>,
+    dismiss: impl Fn(&mut S, &mut Tx) + 'static,
+) -> El {
+    let t = tokens(layout::dark());
+    let k = kit(layout::dark());
+    let default_min = t.metric("actionMenu", "minWidth").px();
+    let max_w = options
+        .viewport_width
+        .map(|width| (width - t.metric("actionMenu", "viewportInset").px()).max(0.0));
+    let min_w = options.min_width.unwrap_or(default_min);
+    let min_w = max_w.map_or(min_w, |max_w| min_w.min(max_w));
+    let pad_x = t.metric("actionMenu", "paddingLeft").px();
+    let pad_y = t.metric("actionMenu", "paddingTop").px().max(5.0);
+    let content = rune::col()
+        .key(key)
+        .role("menu")
+        .label(label)
+        .focus_group()
+        .focusable(true)
+        .tab_index(-1)
+        .focus_return(trigger_key)
+        .min_w(min_w)
+        .px(pad_x)
+        .py(pad_y)
+        .border(
+            t.metric("actionMenu", "borderTopWidth").px(),
+            t.color("border-base"),
+        )
+        .border_layout()
+        .radius(t.metric("actionMenu", "borderRadius").px())
+        .fill(t.color("surface-overlay"));
+    let content = match max_w {
+        Some(max_w) => content.max_w(max_w).children(rows),
+        None => content
+            .min_h(0.0)
+            .child(popover::fit_scroll(rune::col().children(rows))),
+    };
+    let content = if options.touch {
+        // The list must remain a touch target even before the outside press is dispatched.
+        let dismiss = Rc::new(dismiss);
+        let outside = dismiss.clone();
+        let anchor = trigger_key.to_owned();
+        content
+            .autofocus()
+            .on_any_press(move |_: &mut S, _, point, tx| {
+                if !(0.0..point.w).contains(&point.x) || !(0.0..point.h).contains(&point.y) {
+                    let outside = outside.clone();
+                    tx.element_at_in(
+                        &anchor,
+                        point.window_x,
+                        point.window_y,
+                        move |s: &mut S, hit, tx| {
+                            if hit.is_none() {
+                                outside(s, tx);
+                            }
+                        },
+                    );
+                }
+            })
+            .on_key(move |s, event, tx| {
+                if event.key == rune::Key::Escape && event.mods == rune::Mods::default() {
+                    dismiss(s, tx);
+                    return true;
+                }
+                false
+            })
+    } else {
+        content
+            .modal_tx(true, dismiss)
+            .modal_wheel_outside(options.viewport_width.is_none())
+    };
+    let mut anchored = popover::anchored(
+        &k,
+        k.elevate(content, &k.elevation.floating),
+        trigger_key,
+        options.placement,
+        t.popover_gap(),
+    )
+    .transition(rune::Transition::identity());
+    if let Some(bounds) = options.bounds {
+        anchored = anchored.anchored_in(bounds);
+    }
+    anchored
+}

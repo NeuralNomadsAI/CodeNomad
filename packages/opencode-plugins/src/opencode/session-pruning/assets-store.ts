@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto"
 import type { DatabaseSync, SQLInputValue } from "node:sqlite"
 import { setImmediate as yieldTurn } from "node:timers/promises"
-import { z } from "zod"
+import { Schema } from "effect"
+import { contractSchema, intRange, nonNegativeInt, strExact } from "../../schema-contract"
 import { BEFORE_REVERT, ownedSession } from "./navigation-scope"
 import type { HistoryScope } from "./history-store"
 import { ASSET_URI_LIMIT, isEmbeddedAsset, type AssetTarget, type AssetsResult, type AssetReadResult } from "./assets-contract"
@@ -9,8 +10,12 @@ import { mediaBlobBase64, mediaBlobSizes, mediaDataUri, mediaDataUriLength, tool
 import { messageStorage } from "./message-storage"
 
 export const MESSAGE_LIMIT = 16 * 1024 * 1024
-export const cursorSchema = z.object({ binding: z.string().length(64), through: z.number().int().min(0),
-  sequence: z.number().int().min(0), offset: z.number().int().min(0).max(100000) }).strict()
+export const cursorSchema = contractSchema(Schema.Struct({
+  binding: strExact(64),
+  through: nonNegativeInt,
+  sequence: nonNegativeInt,
+  offset: intRange(0, 100000),
+}))
 export const hash = (value: string) => createHash("sha256").update(value).digest("hex")
 function files(data: Record<string, any>) {
   const entries: Array<{ part: number; index: number; tool: string; file: Record<string, any> }> = []

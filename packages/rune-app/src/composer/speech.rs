@@ -9,7 +9,8 @@ use codenomad_client::{
 };
 use rune::{El, Tx};
 use rune_theme_codenomad::{
-    action_menu::Item, catalogue, composer as theme_composer, workspace_tree,
+    action_menu::{self, Item},
+    catalogue, composer as theme_composer,
 };
 
 use crate::{
@@ -1017,7 +1018,7 @@ pub(crate) fn mode_items(s: &State) -> Vec<Rc<Item<State>>> {
         item.checked = Some(checked);
         item.muted_label = active_mode != Mode::Off && !checked;
         item.description = reason_key.map(|key| t(key).to_owned());
-        item.icon = Some(Rc::new(move || workspace_tree::action_glyph(icon)));
+        item.icon = Some(Rc::new(move || action_menu::item_icon(icon)));
         items.push(Rc::new(item));
     }
 
@@ -1028,7 +1029,7 @@ pub(crate) fn mode_items(s: &State) -> Vec<Rc<Item<State>>> {
             screen::action_tx(&s.input_scope, |s, _| crate::settings::open_voice(s)),
         );
         settings_item.icon = Some(Rc::new(|| {
-            workspace_tree::action_glyph(&rune_theme_codenomad::live_voice::icons::SETTINGS)
+            action_menu::item_icon(&rune_theme_codenomad::live_voice::icons::SETTINGS)
         }));
         items.push(Rc::new(settings_item));
     }
