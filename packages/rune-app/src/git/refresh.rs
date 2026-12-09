@@ -39,7 +39,7 @@ impl Ui {
             WorkspaceEvent::WorktreesChanged { workspace_id }
                 if workspace_id == &self.backend.workspace =>
             {
-                self.dirty(&[Lane::Worktrees]);
+                self.dirty_worktrees_cached();
                 self.invalidate_checkout_content();
             }
             WorkspaceEvent::SessionMoved {
@@ -54,6 +54,8 @@ impl Ui {
                 self.stopped = true;
                 self.inventory = None;
                 self.inventory_revision = self.inventory_revision.wrapping_add(1);
+                self.worktrees_fresh = false;
+                self.worktrees_fresh_inflight = false;
                 self.checkout_drafts.clear();
                 self.reset_tree(None);
                 self.demand();
@@ -75,8 +77,23 @@ impl Ui {
 
     pub(super) fn dirty(&mut self, lanes: &[Lane]) {
         for &lane in lanes {
+            if lane == Lane::Worktrees {
+                self.worktrees_fresh = true;
+            }
             self.requests.slot_mut(lane).dirty = true;
         }
+    }
+
+    pub(super) fn dirty_worktrees_cached(&mut self) {
+        self.requests.slot_mut(Lane::Worktrees).dirty = true;
+    }
+
+    pub(super) fn cancel_worktree_read(&mut self) {
+        if self.requests.slot(Lane::Worktrees).busy() && self.worktrees_fresh_inflight {
+            self.worktrees_fresh = true;
+        }
+        self.worktrees_fresh_inflight = false;
+        self.requests.slot_mut(Lane::Worktrees).cancel();
     }
 
     pub(super) fn observe_file_write(&mut self) {
@@ -158,17 +175,22 @@ impl Ui {
             (Lane::Preferences, shown || preview),
         ] {
             if !wanted {
-                self.requests.slot_mut(lane).cancel();
+                if lane == Lane::Worktrees {
+                    self.cancel_worktree_read();
+                } else {
+                    self.requests.slot_mut(lane).cancel();
+                }
             }
         }
         if self.panel_reads_deferred {
             return;
         }
         if tree_wanted && self.requests.mutation.is_none() {
-            self.ensure(
-                Read::Worktrees(self.inventory.is_some()),
-                self.inventory.is_none(),
-            );
+            let fresh = self.inventory.is_some() && self.worktrees_fresh;
+            if self.ensure(Read::Worktrees(fresh), self.inventory.is_none()) {
+                self.worktrees_fresh = false;
+                self.worktrees_fresh_inflight = fresh;
+            }
         }
         if shown || preview {
             self.ensure(Read::Preferences, false);

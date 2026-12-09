@@ -157,7 +157,7 @@ pub(crate) fn on_worktrees_changed(s: &mut State, workspace_id: &str) {
     s.shell.worktree_dialogs.inventory_retry_at = None;
     s.shell.worktree_dialogs.inventory_retry_failures = 0;
     if s.git.owner.is_some() || s.shell.worktree_dialogs.inventory.is_some() {
-        start_inventory_read(s, backend, true);
+        start_inventory_read(s, backend, false);
     }
 }
 
@@ -690,10 +690,13 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         match rx.try_recv() {
             Ok(Ok(worktrees)) => {
                 let updated = s.shell.worktree_dialogs.inventory.as_ref() != Some(&worktrees);
+                let git_differs = crate::git::worktrees_inventory(s) != Some(&worktrees);
                 s.shell.worktree_dialogs.inventory_retry_at = None;
                 s.shell.worktree_dialogs.inventory_retry_failures = 0;
                 s.shell.worktree_dialogs.inventory = Some(worktrees);
-                crate::git::fence_older_worktree_read(s, &backend);
+                if git_differs {
+                    crate::git::fence_older_worktree_read(s, &backend);
+                }
                 changed |= updated | revoke_missing_delete_target(s, tx);
             }
             Ok(Err(unauthorized)) => {
@@ -1652,6 +1655,111 @@ mod tests {
             thread::sleep(Duration::from_millis(5));
         }
         assert!(can_delete(&rt.state));
+    }
+
+    #[test]
+    fn worktrees_changed_uses_cached_read_and_skips_fencing_when_git_matches() {
+        let changed = Arc::new(AtomicBool::new(false));
+        let changed_srv = changed.clone();
+        let (base, seen, _handle) = mock_router(
+            move |line| {
+                if line.contains("/worktrees") {
+                    let body = if changed_srv.load(Ordering::SeqCst) {
+                        r#"{"gitAvailable":true,"isGitRepo":true,"worktrees":[{"slug":"root","branch":"main","directory":"/repo"},{"slug":"wt2","branch":"wt2","directory":"/repo/.codenomad/worktrees/wt2"}]}"#
+                    } else {
+                        r#"{"gitAvailable":true,"isGitRepo":true,"worktrees":[{"slug":"root","branch":"main","directory":"/repo"}]}"#
+                    };
+                    ("200 OK", body.into())
+                } else {
+                    ("200 OK", r#"{"sessions":[]}"#.into())
+                }
+            },
+            12,
+        );
+        let root_only = vec![Worktree {
+            slug: "root".into(),
+            label: None,
+            directory: "/repo".into(),
+            service_directory: None,
+            branch: Some("main".into()),
+            head: None,
+            missing: false,
+        }];
+        let mut s = ready_state_with_server(&base, root_only);
+        let ws_id = s
+            .screen
+            .launcher()
+            .unwrap()
+            .project
+            .as_ref()
+            .unwrap()
+            .id
+            .clone();
+        s.git
+            .owner
+            .as_mut()
+            .unwrap()
+            .clear_worktrees_dirty_for_test();
+
+        let mut rt = Runtime::new(s, english, (1400.0, 900.0), Env::new(true, 1.0));
+        rt.poll = Some(|s, _now, tx| crate::shell::poll(s, tx));
+        settle(&mut rt);
+        seen.lock().unwrap().clear();
+
+        // 1. Identical inventory: cached GET /worktrees (no ?fresh=true) and no redundant git::Ui fence.
+        let ws_id_first = ws_id.clone();
+        rt.update(move |s, _| on_worktrees_changed(s, &ws_id_first));
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while rt.state.shell.worktree_dialogs.inventory_read.is_some() {
+            assert!(Instant::now() < deadline, "inventory read did not finish");
+            rt.frame(1.0 / 60.0);
+            thread::sleep(Duration::from_millis(5));
+        }
+
+        {
+            let requests = seen.lock().unwrap();
+            let wt_reqs: Vec<&String> = requests
+                .iter()
+                .filter(|r| r.contains("/worktrees"))
+                .collect();
+            assert_eq!(wt_reqs.len(), 1);
+            assert!(
+                !wt_reqs[0].contains("fresh=true"),
+                "on_worktrees_changed must use cached GET /worktrees: {:?}",
+                wt_reqs
+            );
+        }
+        assert!(
+            !rt.state
+                .git
+                .owner
+                .as_ref()
+                .unwrap()
+                .worktrees_dirty_for_test(),
+            "identical inventory must not fence or re-dirty git::Ui"
+        );
+
+        // 2. Changed inventory: fences git::Ui with cached mode (dirty=true, fresh=false).
+        changed.store(true, Ordering::SeqCst);
+        rt.update(move |s, _| on_worktrees_changed(s, &ws_id));
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while rt.state.shell.worktree_dialogs.inventory_read.is_some() {
+            assert!(
+                Instant::now() < deadline,
+                "second inventory read did not finish"
+            );
+            rt.frame(1.0 / 60.0);
+            thread::sleep(Duration::from_millis(5));
+        }
+        let owner = rt.state.git.owner.as_ref().unwrap();
+        assert!(
+            owner.worktrees_dirty_for_test(),
+            "changed inventory must dirty git::Ui"
+        );
+        assert!(
+            !owner.worktrees_fresh_for_test(),
+            "fencing after a fresh server inventory must keep git::Ui on cached mode"
+        );
     }
 
     #[test]
