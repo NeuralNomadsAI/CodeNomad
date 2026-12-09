@@ -73,13 +73,9 @@ pub(crate) fn write_target(mut path: PathBuf, reject_dir_link: bool, conditional
     Err(unavailable())
 }
 
-/// Refuses a link whose target lies in this project's protected names
-/// (`.git`, reserved device names). A missing, dangling or unresolvable
-/// target (loop) passes: the access itself then fails as in the reference.
-pub fn guard(base: &Path, relative: &str) -> Result<(), Error> {
-    let candidate = target(base, relative);
-    let resolved = dunce::canonicalize(&candidate).or_else(|_| write_target(candidate, false, false).map_err(|_| ()));
-    let Ok(real) = resolved else { return Ok(()) };
+/// Refuses a resolved canonical target that lies in this project's protected names
+/// (`.git`, reserved device names).
+pub fn guard_resolved(base: &Path, real: &Path) -> Result<(), Error> {
     match real.strip_prefix(base) {
         Ok(inside) => {
             if inside.as_os_str().is_empty() {
@@ -102,6 +98,22 @@ pub fn guard(base: &Path, relative: &str) -> Result<(), Error> {
         }
         Err(_) => Ok(()),
     }
+}
+
+/// Refuses a link at `candidate` whose target lies in this project's protected names
+/// (`.git`, reserved device names). A missing, dangling or unresolvable
+/// target (loop) passes: the access itself then fails as in the reference.
+pub fn guard_path(base: &Path, candidate: PathBuf) -> Result<(), Error> {
+    let resolved = dunce::canonicalize(&candidate).or_else(|_| write_target(candidate, false, false).map_err(|_| ()));
+    let Ok(real) = resolved else { return Ok(()) };
+    guard_resolved(base, &real)
+}
+
+/// Refuses a link whose target lies in this project's protected names
+/// (`.git`, reserved device names). A missing, dangling or unresolvable
+/// target (loop) passes: the access itself then fails as in the reference.
+pub fn guard(base: &Path, relative: &str) -> Result<(), Error> {
+    guard_path(base, target(base, relative))
 }
 
 fn large() -> Error {
