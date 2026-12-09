@@ -61,6 +61,13 @@ impl DirectEndpoint {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum SendInput {
+    Sent,
+    Full,
+    Fallback,
+}
+
 pub(super) struct DirectStream {
     endpoint: DirectEndpoint,
     /// Conversation whose viewport state offered this stream; inputs from another one never use it.
@@ -88,19 +95,43 @@ impl DirectStream {
         self.session.as_deref() == session
     }
 
-    /// Queues `payload` on the stream, or returns false so the caller routes it through the integration.
-    pub(super) fn send_input(&self, payload: &Value) -> bool {
+    /// Queues `payload` on the stream, reports `Full` under backpressure, or `Fallback` when the
+    /// stream is closed or does not advertise this input kind.
+    pub(super) fn send_input(&self, payload: &Value) -> SendInput {
         if let Some(inputs) = &self.endpoint.inputs {
             let kind = payload.get("kind").and_then(Value::as_str);
             if !kind.is_some_and(|kind| inputs.iter().any(|allowed| allowed == kind)) {
-                return false;
+                return SendInput::Fallback;
             }
         }
         let Ok(mut line) = serde_json::to_string(payload) else {
-            return false;
+            return SendInput::Fallback;
         };
         line.push('\n');
-        self.tx.try_send(line).is_ok()
+        match self.tx.try_send(line) {
+            Ok(()) => SendInput::Sent,
+            Err(mpsc::error::TrySendError::Full(_)) => SendInput::Full,
+            Err(mpsc::error::TrySendError::Closed(_)) => SendInput::Fallback,
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn test_stream(
+        session: Option<String>,
+        tx: mpsc::Sender<String>,
+        inputs: Option<Vec<String>>,
+    ) -> Self {
+        Self {
+            endpoint: DirectEndpoint {
+                port: 1,
+                token: "test".into(),
+                inputs,
+            },
+            session,
+            tx,
+            live: Arc::new(AtomicBool::new(true)),
+            task: tokio::spawn(async {}).abort_handle(),
+        }
     }
 }
 
@@ -371,17 +402,37 @@ mod tests {
             live: Arc::new(AtomicBool::new(true)),
             task: tokio::spawn(async {}).abort_handle(),
         };
-        assert!(stream.send_input(&json!({ "kind": "orbit" })));
-        assert!(!stream.send_input(&json!({ "kind": "stop" })));
+        assert_eq!(
+            stream.send_input(&json!({ "kind": "orbit" })),
+            SendInput::Sent
+        );
+        assert_eq!(
+            stream.send_input(&json!({ "kind": "stop" })),
+            SendInput::Fallback
+        );
         assert!(stream.serves(Some("a")) && !stream.serves(Some("b")));
         assert_eq!(rx.try_recv().unwrap(), "{\"kind\":\"orbit\"}\n");
         assert!(rx.try_recv().is_err());
 
-        // Under backpressure, the bounded input channel drops excess inputs cleanly instead of growing unboundedly.
+        // Under backpressure, the bounded input channel reports Full (not Fallback) so callers drop
+        // excess inputs cleanly instead of spawning out-of-order HTTP RPC storms.
         for _ in 0..INPUT_QUEUE_CAP {
-            assert!(stream.send_input(&json!({ "kind": "orbit" })));
+            assert_eq!(
+                stream.send_input(&json!({ "kind": "orbit" })),
+                SendInput::Sent
+            );
         }
-        assert!(!stream.send_input(&json!({ "kind": "orbit" })));
+        assert_eq!(
+            stream.send_input(&json!({ "kind": "orbit" })),
+            SendInput::Full
+        );
+
+        // Once the stream closes, send_input reports Fallback so callers route through HTTP.
+        drop(rx);
+        assert_eq!(
+            stream.send_input(&json!({ "kind": "orbit" })),
+            SendInput::Fallback
+        );
     }
 
     #[test]
@@ -392,76 +443,91 @@ mod tests {
             .build()
             .unwrap();
         runtime.block_on(async {
-            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-            let port = listener.local_addr().unwrap().port();
-            let server = tokio::spawn(async move {
-                let (stream, _) = listener.accept().await.unwrap();
-                let (reader, mut writer) = stream.into_split();
-                let mut lines = BufReader::new(reader).lines();
-                let _handshake = lines.next_line().await.unwrap().unwrap();
+            let send_bad_frame = |width: u32, height: u32, states: bool| async move {
+                let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+                let port = listener.local_addr().unwrap().port();
+                let server = tokio::spawn(async move {
+                    let (stream, _) = listener.accept().await.unwrap();
+                    let (reader, mut writer) = stream.into_split();
+                    let mut lines = BufReader::new(reader).lines();
+                    let _handshake = lines.next_line().await.unwrap().unwrap();
 
-                let write_state = |body: &[u8]| {
-                    let mut pkt = Vec::with_capacity(5 + body.len());
-                    pkt.push(TAG_STATE_JSON);
-                    pkt.extend_from_slice(&(body.len() as u32).to_le_bytes());
-                    pkt.extend_from_slice(body);
-                    pkt
+                    if states {
+                        let write_state = |body: &[u8]| {
+                            let mut pkt = Vec::with_capacity(5 + body.len());
+                            pkt.push(TAG_STATE_JSON);
+                            pkt.extend_from_slice(&(body.len() as u32).to_le_bytes());
+                            pkt.extend_from_slice(body);
+                            pkt
+                        };
+                        writer.write_all(&write_state(br#"{"seq":1}"#)).await.unwrap();
+                        writer.write_all(&write_state(br#"{"seq":2}"#)).await.unwrap();
+                        writer.flush().await.unwrap();
+                        tokio::time::sleep(std::time::Duration::from_millis(40)).await;
+                    }
+
+                    let rgba_len = (width as usize) * (height as usize) * 4;
+                    let payload_len = (FRAME_META_LEN + rgba_len) as u32;
+                    let mut pkt = Vec::with_capacity(5 + payload_len as usize);
+                    pkt.push(TAG_FRAME_RGBA8);
+                    pkt.extend_from_slice(&payload_len.to_le_bytes());
+                    let mut meta = [0u8; FRAME_META_LEN];
+                    meta[0..8].copy_from_slice(&1u64.to_le_bytes());
+                    meta[8..12].copy_from_slice(&width.to_le_bytes());
+                    meta[12..16].copy_from_slice(&height.to_le_bytes());
+                    pkt.extend_from_slice(&meta);
+                    pkt.resize(pkt.len() + rgba_len, 0xAA);
+                    let _ = writer.write_all(&pkt).await;
+                    let _ = writer.flush().await;
+                    tokio::time::sleep(std::time::Duration::from_millis(40)).await;
+                });
+
+                let shared = Arc::new(Shared::default());
+                let endpoint = DirectEndpoint {
+                    port,
+                    token: "tok".into(),
+                    inputs: None,
                 };
-                writer.write_all(&write_state(br#"{"seq":1}"#)).await.unwrap();
-                writer.write_all(&write_state(br#"{"seq":2}"#)).await.unwrap();
-                writer.flush().await.unwrap();
-                tokio::time::sleep(std::time::Duration::from_millis(40)).await;
-
-                // Oversized width (4097 x 1) is under 32 MiB payload limit but exceeds 4096px GPU bound.
-                let width: u32 = 4097;
-                let height: u32 = 1;
-                let rgba_len = (width as usize) * (height as usize) * 4;
-                let payload_len = (FRAME_META_LEN + rgba_len) as u32;
-                let mut pkt = Vec::with_capacity(5 + payload_len as usize);
-                pkt.push(TAG_FRAME_RGBA8);
-                pkt.extend_from_slice(&payload_len.to_le_bytes());
-                let mut meta = [0u8; FRAME_META_LEN];
-                meta[0..8].copy_from_slice(&1u64.to_le_bytes());
-                meta[8..12].copy_from_slice(&width.to_le_bytes());
-                meta[12..16].copy_from_slice(&height.to_le_bytes());
-                pkt.extend_from_slice(&meta);
-                pkt.resize(pkt.len() + rgba_len, 0xAA);
-                let _ = writer.write_all(&pkt).await;
-                let _ = writer.flush().await;
-                tokio::time::sleep(std::time::Duration::from_millis(80)).await;
-            });
-
-            let shared = Arc::new(Shared::default());
-            let endpoint = DirectEndpoint {
-                port,
-                token: "tok".into(),
-                inputs: None,
+                let (_tx, rx) = mpsc::channel(INPUT_QUEUE_CAP);
+                let live = Arc::new(AtomicBool::new(true));
+                let res = run_stream(
+                    shared.clone(),
+                    "usd".into(),
+                    endpoint,
+                    live,
+                    rx,
+                    Arc::new(|| {}),
+                )
+                .await;
+                assert!(res.is_ok());
+                server.await.unwrap();
+                shared
             };
-            let (_tx, rx) = mpsc::channel(INPUT_QUEUE_CAP);
-            let live = Arc::new(AtomicBool::new(true));
-            let res = run_stream(
-                shared.clone(),
-                "usd".into(),
-                endpoint,
-                live,
-                rx,
-                Arc::new(|| {}),
-            )
-            .await;
-            assert!(res.is_ok());
-            server.await.unwrap();
 
-            let pushed = shared.pushed_states.lock().unwrap();
-            assert_eq!(
-                pushed.len(),
-                1,
-                "multiple unpolled state pushes for one integration must coalesce, got {pushed:?}"
-            );
-            assert_eq!(pushed[0].1["seq"], 2);
+            // Width > 4096 + state coalescing.
+            let shared = send_bad_frame(4097, 1, true).await;
+            {
+                let pushed = shared.pushed_states.lock().unwrap();
+                assert_eq!(
+                    pushed.len(),
+                    1,
+                    "multiple unpolled state pushes for one integration must coalesce, got {pushed:?}"
+                );
+                assert_eq!(pushed[0].1["seq"], 2);
+            }
             assert!(
                 shared.viewport_rgba.lock().unwrap().is_empty(),
                 "frame with width=4097 must be rejected and not stored"
             );
+
+            // Height > 4096 and zero dimensions must also be rejected.
+            for (w, h) in [(1u32, 4097u32), (0u32, 16u32), (16u32, 0u32), (0u32, 0u32)] {
+                let shared = send_bad_frame(w, h, false).await;
+                assert!(
+                    shared.viewport_rgba.lock().unwrap().is_empty(),
+                    "frame with dimensions {w}x{h} must be rejected"
+                );
+            }
         });
     }
 }

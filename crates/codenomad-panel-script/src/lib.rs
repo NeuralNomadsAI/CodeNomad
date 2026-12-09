@@ -528,11 +528,17 @@ impl Panel {
                         .role("img")
                         .label(args.string("label").unwrap_or_default().to_owned());
                     let ratio = width as f32 / height.max(1) as f32;
-                    Ok(match args.number("size").filter(|side| side.is_finite() && *side > 0.0) {
-                        Some(side) => picture.w(side as f32).h(side as f32),
-                        None if args.flag("contain") => picture.w_full().aspect_fit(ratio),
-                        None => picture.w_full().aspect_ratio(ratio),
-                    })
+                    Ok(
+                        match args
+                            .number("size")
+                            .map(|side| side as f32)
+                            .filter(|side| side.is_finite() && *side > 0.0)
+                        {
+                            Some(side) => picture.w(side).h(side),
+                            None if args.flag("contain") => picture.w_full().aspect_fit(ratio),
+                            None => picture.w_full().aspect_ratio(ratio),
+                        },
+                    )
                 })
                 .props(|name| {
                     matches!(name, "target" | "thumbnail" | "label" | "size" | "contain")
@@ -1568,6 +1574,9 @@ mod tests {
                         ui.image({ target: { digest: "a" }, label: "neg", size: -10 }),
                         ui.image({ target: { digest: "a" }, label: "nan", size: NaN }),
                         ui.image({ target: { digest: "a" }, label: "zero", size: 0 }),
+                        ui.image({ target: { digest: "a" }, label: "overflow", size: 1e308 }),
+                        ui.image({ target: { digest: "a" }, label: "underflow", size: 1e-50 }),
+                        ui.image({ target: { digest: "a" }, label: "valid", size: 64 }),
                     ]);
                 },
             };
@@ -1589,22 +1598,31 @@ mod tests {
             |panel: &Panel, _: &mut Cx<Panel>| {
                 panel.script().render_uncached::<Panel>("render", false)
             },
-            (200.0, 600.0),
+            (200.0, 1400.0),
             Env::new(false, 1.0),
         );
         rt.frame(0.0);
-        let imgs: Vec<_> = rt
-            .elements()
-            .into_iter()
-            .filter(|el| el.rect[2] > 0.0 && el.rect[3] > 0.0 && el.rect[2] == 200.0)
-            .collect();
-        assert!(
-            imgs.len() >= 3,
-            "negative/NaN/zero size must fall back to full-width aspect-ratio layout, got elements: {:?}",
-            rt.elements()
+        let elements = rt.elements();
+        let img_rect = |label: &str| {
+            elements
                 .iter()
-                .map(|e| (e.key.as_deref(), e.rect))
-                .collect::<Vec<_>>()
+                .find(|el| el.role == "img" && el.label.as_deref() == Some(label))
+                .unwrap_or_else(|| panic!("missing img element labeled `{label}`"))
+                .rect
+        };
+        for invalid in ["neg", "nan", "zero", "overflow", "underflow"] {
+            let r = img_rect(invalid);
+            assert_eq!(
+                (r[2], r[3]),
+                (200.0, 200.0),
+                "invalid size `{invalid}` must fall back to full-width aspect-ratio layout, got {r:?}"
+            );
+        }
+        let valid = img_rect("valid");
+        assert_eq!(
+            (valid[2], valid[3]),
+            (64.0, 64.0),
+            "valid size must render at 64x64, got {valid:?}"
         );
     }
 }
