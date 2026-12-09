@@ -254,6 +254,9 @@ fn add(s: &mut State, request_access: bool) {
         l.server_add.error = Some(ServerError::Unreachable.error_key());
         return;
     };
+    if !crate::settings::ServerOwner::backend_verified(&backend) {
+        return;
+    }
     let (base_url, pairing_entry, tls_pin) = match link {
         CodeNomadLink::Address { base_url } => (base_url, None, None),
         CodeNomadLink::Pairing {
@@ -442,6 +445,11 @@ mod tests {
             let http = Http::new().await;
             let address = "https://docs.example.test";
             let mut state = crate::init();
+            crate::settings::fixture_config_doc(
+                &mut state,
+                json!({ "settings": { "multiBackend": true } }),
+            );
+            crate::settings::fixture_backend(&mut state, http.backend.clone());
             let mut launcher = Launcher::fixture();
             launcher.connection = Some(http.backend.clone());
             launcher.server_id = Some("srv-local".into());
@@ -509,6 +517,35 @@ mod tests {
             );
             http.quiet().await;
         });
+    }
+
+    #[test]
+    fn browse_add_rejects_unverified_backend_without_starting_probe() {
+        let mut state = crate::init();
+        let backend = crate::backend::Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
+        backend.client.require_attestation();
+        assert!(!crate::settings::ServerOwner::backend_verified(&backend));
+        let mut launcher = Launcher::fixture();
+        launcher.connection = Some(backend);
+        launcher.version_meta = Some(VersionMeta::fixture_local_servers());
+        launcher.server_add.input = TextEdit::new("https://docs.example.test");
+        state.screen = Screen::Launcher(Box::new(launcher));
+        let mut rt = rune::Runtime::new(
+            state,
+            |_, _| rune::el(),
+            (100.0, 100.0),
+            rune::Env::default(),
+        );
+        rt.update(submit);
+        assert!(
+            !rt.state
+                .screen
+                .launcher()
+                .unwrap()
+                .server_add
+                .is_busy_for_test(),
+            "unverified backend must not start a probe or write flight"
+        );
     }
 }
 

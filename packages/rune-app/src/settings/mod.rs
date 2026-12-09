@@ -297,6 +297,11 @@ pub(crate) fn invalidate_state_snapshot(s: &mut crate::State) {
 }
 
 #[cfg(test)]
+pub(crate) fn fixture_backend(s: &mut crate::State, backend: crate::backend::Backend) {
+    s.settings.shared.borrow_mut().backend = Some(backend);
+}
+
+#[cfg(test)]
 pub(crate) fn fixture_state(s: &mut crate::State, value: serde_json::Value) {
     s.settings.shared.borrow_mut().fixture_state(value);
 }

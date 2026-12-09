@@ -840,12 +840,21 @@ fn remote_server_mutations_fence_in_flight_pre_mutation_state_gets_and_stale_own
         assert_eq!(prefs.remote_servers().len(), 2);
         assert_eq!(prefs.remote_servers()[1].id, "srv-paired");
 
-        // 5. A completion from a different backend owner must be ignored.
+        // 5. A completion from a different backend owner or while unbound must be ignored.
         prefs.apply_remote_servers_snapshot_for_owner(
             "stale-other-owner",
             json!({ "remoteServers": [] }),
         );
         assert_eq!(prefs.remote_servers().len(), 2);
+
+        let mut unbound = Preferences::default();
+        unbound.apply_remote_servers_snapshot_for_owner(
+            "any-owner",
+            json!({ "remoteServers": [added] }),
+        );
+        assert!(unbound.remote_servers().is_empty());
+        unbound.invalidate_remote_servers_for_owner("any-owner");
+        assert!(!unbound.state.refreshing());
     });
 }
 

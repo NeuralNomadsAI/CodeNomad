@@ -2870,6 +2870,13 @@ fn home_browse_gates_saved_servers_on_multi_backend_auth_and_host_policy() {
             assert!(l.saved_server.is_none());
             assert_eq!(l.connection.as_ref().unwrap().client_id, conn_before);
             crate::workspace::select(s, &active_before, tx);
+            assert!(
+                !launcher::saved_server::restore(s, profile.clone(), "srv-remote".into(), true),
+                "saved_server::restore must reject restore without a restorable home server_id"
+            );
+            let l = s.screen.launcher().unwrap();
+            assert!(l.saved_server.is_none());
+            assert_eq!(l.connection.as_ref().unwrap().client_id, conn_before);
             s.screen.launcher_mut().unwrap().server_id = Some("srv-1".into());
         });
         rt.frame(0.02);

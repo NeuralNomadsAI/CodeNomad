@@ -460,7 +460,7 @@ pub(crate) fn restore(
     let Some(l) = s.screen.launcher_mut() else {
         return false;
     };
-    if l.saved_server.is_some() || l.pending || l.project.is_some() || host(l).is_none() {
+    if l.saved_server.is_some() || l.pending || l.project.is_some() || !has_restorable_home(l) {
         return false;
     }
     activate(

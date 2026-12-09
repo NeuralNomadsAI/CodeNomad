@@ -364,7 +364,7 @@ impl Preferences {
             && self
                 .backend
                 .as_ref()
-                .is_none_or(|backend| backend.client_id == owner)
+                .is_some_and(|backend| backend.client_id == owner)
     }
 
     pub(in crate::settings) fn apply_remote_servers_snapshot(&mut self, value: serde_json::Value) {
