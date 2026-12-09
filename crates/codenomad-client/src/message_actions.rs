@@ -10,7 +10,10 @@ const DEADLINE: Duration = Duration::from_secs(15);
 const COMPACT_DEADLINE: Duration = Duration::from_secs(60);
 const BATCH_PRUNE_DEADLINE: Duration = Duration::from_secs(30);
 const MAX_PRUNE_PAGES: usize = 512;
+const PRUNE_BATCH_SIZE: usize = 512;
+const LEGACY_PRUNE_BATCH_SIZE: usize = 16;
 const RECORD_LIMIT: usize = 256 * 1024;
+const BATCH_PRUNE_LIMIT: usize = 512 * 1024;
 const LIST_LIMIT: usize = 24 * 1024 * 1024;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -697,7 +700,8 @@ impl Backend {
         Err(PruneBlocked("conflict".into()).into())
     }
 
-    /// Execute `POST /api/workspaces/:id/session-history/prune` in chunks of 16 candidates,
+    /// Execute `POST /api/workspaces/:id/session-history/prune` in bounded batches of up to 512
+    /// candidates (falling back to 16-candidate chunks if an older server rejects the larger batch),
     /// returning blocked reason codes for any messages that could not be pruned.
     pub async fn execute_session_prune(
         &self,
@@ -709,7 +713,11 @@ impl Backend {
             self.base, self.workspace
         );
         let mut blocked_reasons = Vec::new();
-        for chunk in candidates.chunks(16) {
+        let mut batch_size = PRUNE_BATCH_SIZE;
+        let mut offset = 0usize;
+        while offset < candidates.len() {
+            let end = (offset + batch_size).min(candidates.len());
+            let chunk = &candidates[offset..end];
             let payload: Vec<Value> = chunk
                 .iter()
                 .map(|c| {
@@ -728,7 +736,15 @@ impl Backend {
                 .json(&json!({ "sessionID": self.session, "candidates": payload }))
                 .send()
                 .await?;
-            let reply = read_json_limited(prune_response(response)?, RECORD_LIMIT).await?;
+            if matches!(
+                response.status(),
+                reqwest::StatusCode::BAD_REQUEST | reqwest::StatusCode::PAYLOAD_TOO_LARGE
+            ) && chunk.len() > LEGACY_PRUNE_BATCH_SIZE
+            {
+                batch_size = LEGACY_PRUNE_BATCH_SIZE;
+                continue;
+            }
+            let reply = read_json_limited(prune_response(response)?, BATCH_PRUNE_LIMIT).await?;
             let results = reply["results"]
                 .as_array()
                 .ok_or("invalid batch prune response")?;
@@ -742,6 +758,7 @@ impl Backend {
                     blocked_reasons.push(reason.to_owned());
                 }
             }
+            offset = end;
         }
         Ok(blocked_reasons)
     }
@@ -754,4 +771,131 @@ fn revision(value: &Value) -> Option<&str> {
                 .bytes()
                 .all(|ch| ch.is_ascii_digit() || (b'a'..=b'f').contains(&ch))
     })
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use super::*;
+    use tokio::{
+        io::{AsyncReadExt, AsyncWriteExt},
+        net::TcpListener,
+    };
+
+    fn candidates(count: usize) -> Vec<SessionPruneCandidate> {
+        let rev = "a".repeat(64);
+        (0..count)
+            .map(|i| SessionPruneCandidate {
+                message_id: format!("m-{i}"),
+                revision: rev.clone(),
+                tool_count: 1,
+                reasoning_count: 1,
+            })
+            .collect()
+    }
+
+    async fn read_request_json(stream: &mut tokio::net::TcpStream) -> Value {
+        let mut buf = Vec::new();
+        let mut tmp = [0u8; 4096];
+        let header_end = loop {
+            let n = stream.read(&mut tmp).await.unwrap();
+            assert!(n > 0);
+            buf.extend_from_slice(&tmp[..n]);
+            if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                break pos + 4;
+            }
+        };
+        let headers = std::str::from_utf8(&buf[..header_end]).unwrap();
+        let content_length = headers
+            .lines()
+            .find_map(|line| {
+                let (k, v) = line.split_once(':')?;
+                k.eq_ignore_ascii_case("content-length")
+                    .then(|| v.trim().parse::<usize>().ok())?
+            })
+            .unwrap_or(0);
+        while buf.len() < header_end + content_length {
+            let n = stream.read(&mut tmp).await.unwrap();
+            assert!(n > 0);
+            buf.extend_from_slice(&tmp[..n]);
+        }
+        serde_json::from_slice(&buf[header_end..header_end + content_length]).unwrap()
+    }
+
+    async fn write_json(stream: &mut tokio::net::TcpStream, status: u16, body: &Value) {
+        let bytes = serde_json::to_vec(body).unwrap();
+        let head = format!(
+            "HTTP/1.1 {status} OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            bytes.len()
+        );
+        stream.write_all(head.as_bytes()).await.unwrap();
+        stream.write_all(&bytes).await.unwrap();
+    }
+
+    #[test]
+    fn execute_session_prune_sends_single_batch_and_falls_back_on_legacy_cap() {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        rt.block_on(async {
+            // 1. Single request for 25 candidates.
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let addr = listener.local_addr().unwrap();
+            let server = tokio::spawn(async move {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                let req = read_request_json(&mut stream).await;
+                let items = req["candidates"].as_array().unwrap();
+                assert_eq!(items.len(), 25);
+                let results: Vec<Value> = items
+                    .iter()
+                    .enumerate()
+                    .map(|(i, c)| {
+                        if i == 5 {
+                            json!({ "messageID": c["messageID"], "result": { "status": "blocked", "reason": "conflict" } })
+                        } else {
+                            json!({ "messageID": c["messageID"], "result": { "status": "pruned", "messageID": c["messageID"], "revision": "b".repeat(64), "removedCount": 2 } })
+                        }
+                    })
+                    .collect();
+                write_json(&mut stream, 200, &json!({ "results": results })).await;
+            });
+            let mut backend = Backend::unauthenticated(&format!("http://{addr}/")).unwrap();
+            backend.workspace = "ws_1".into();
+            backend.session = "ses_1".into();
+            let blocked = backend.execute_session_prune(&candidates(25)).await.unwrap();
+            assert_eq!(blocked, vec!["conflict".to_owned()]);
+            server.await.unwrap();
+
+            // 2. Legacy server rejecting >16 candidates with 413 falls back to 16-candidate chunks.
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let addr = listener.local_addr().unwrap();
+            let server = tokio::spawn(async move {
+                let mut seen = Vec::new();
+                for _ in 0..3 {
+                    let (mut stream, _) = listener.accept().await.unwrap();
+                    let req = read_request_json(&mut stream).await;
+                    let items = req["candidates"].as_array().unwrap();
+                    seen.push(items.len());
+                    if items.len() > 16 {
+                        write_json(&mut stream, 413, &json!({ "error": "too large" })).await;
+                    } else {
+                        let results: Vec<Value> = items
+                            .iter()
+                            .map(|c| {
+                                json!({ "messageID": c["messageID"], "result": { "status": "pruned", "messageID": c["messageID"], "revision": "b".repeat(64), "removedCount": 2 } })
+                            })
+                            .collect();
+                        write_json(&mut stream, 200, &json!({ "results": results })).await;
+                    }
+                }
+                seen
+            });
+            let mut backend = Backend::unauthenticated(&format!("http://{addr}/")).unwrap();
+            backend.workspace = "ws_1".into();
+            backend.session = "ses_1".into();
+            let blocked = backend.execute_session_prune(&candidates(25)).await.unwrap();
+            assert!(blocked.is_empty());
+            assert_eq!(server.await.unwrap(), vec![25, 16, 9]);
+        });
+    }
 }

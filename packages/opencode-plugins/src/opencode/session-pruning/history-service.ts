@@ -2,27 +2,26 @@ import type { Plugin } from "@opencode/plugin"
 import { historyQuerySchema, pruneBatchSchema, type HistoryNativeResult } from "./history-contract"
 import { queryHistoryPage } from "./history-store"
 import { withHistoryDatabase } from "./history-database"
-import { pruneBoundMessage } from "./service"
+import { pruneBoundBatchMessages } from "./service"
 import type { PruneResult } from "./contract"
 
 export async function queryBoundHistory(ctx: Plugin.Context, value: unknown, signal: AbortSignal): Promise<HistoryNativeResult> {
   const input = historyQuerySchema.parse(value)
-  return withHistoryDatabase(ctx, input.sessionID, signal, (db, scope) => queryHistoryPage(db, scope, input, signal))
+  return withHistoryDatabase(ctx, input.sessionID, signal, (db, scope) => queryHistoryPage(db, scope, input, signal), { reuseBinding: true })
 }
 
 export async function pruneBoundBatch(ctx: Plugin.Context, value: unknown, signal: AbortSignal,
-  notify: (sessionID: string, result: Extract<PruneResult, { status: "pruned" }>) => Promise<void>) {
+  notify: (sessionID: string, result: Extract<PruneResult, { status: "pruned" }>) => Promise<void>,
+  budget?: { maxBytes?: number; maxMs?: number }) {
   const input = pruneBatchSchema.parse(value)
-  const results: Array<{ messageID: string; result: PruneResult }> = []
-  for (const candidate of input.candidates) {
-    signal.throwIfAborted()
-    let result: PruneResult
-    try {
-      result = await pruneBoundMessage(ctx, { sessionID: input.sessionID, messageID: candidate.messageID,
-        revision: candidate.revision }, signal, true)
-    } catch { result = { status: "blocked", reason: "unavailable" } }
-    if (result.status === "pruned") await notify(input.sessionID, result).catch(() => {})
-    results.push({ messageID: candidate.messageID, result })
+  signal.throwIfAborted()
+  let lastPruned: Extract<PruneResult, { status: "pruned" }> | undefined
+  try {
+    const results = await pruneBoundBatchMessages(ctx, input.sessionID, input.candidates, signal, budget, (entry) => {
+      if (entry.result.status === "pruned") lastPruned = entry.result
+    })
+    return { results }
+  } finally {
+    if (lastPruned) await notify(input.sessionID, lastPruned).catch(() => {})
   }
-  return { results }
 }

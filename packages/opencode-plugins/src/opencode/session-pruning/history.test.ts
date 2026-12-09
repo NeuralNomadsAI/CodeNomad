@@ -3,7 +3,7 @@ import { test } from "node:test"
 import { DatabaseSync } from "node:sqlite"
 import { queryHistoryPage, type HistoryScope } from "./history-store"
 import { historyQuerySchema, historyNativePageSchema, type HistoryNativePage } from "./history-contract"
-import { pruneTransaction } from "./transaction"
+import { pruneBatchSlice, pruneTransaction } from "./transaction"
 import { validateClaimFence, storageKey } from "./claim-fence"
 import { revision } from "./planner"
 
@@ -284,5 +284,77 @@ test("literal excerpts map expanding Unicode case folds and avoid splitting surr
     const midHit = midHits.find(hit => hit.messageID === "m_mid")
     assert(midHit, "expected mid-expansion hit on m_mid")
     assert(midHit.excerpt.includes("İ"), `mid-expansion match must include source character, got: ${JSON.stringify(midHit.excerpt)}`)
+  } finally { db.close() }
+})
+
+test("pruneBatchSlice bounds synchronous slices and isolates per-item conflicts in one transaction", () => {
+  const db = fixture(4)
+  const identity = { key: "challenge", nonce: "fresh", directory: "/repo", projectID: "p" }
+  db.prepare("INSERT INTO kv VALUES (?, ?, 0, 0)").run(identity.key, JSON.stringify(identity.nonce))
+  const rev = revision(content)
+  try {
+    const first = pruneBatchSlice(
+      db,
+      "s",
+      [
+        { messageID: "m-0", revision: rev },
+        { messageID: "m-1", revision: "0".repeat(64) },
+        { messageID: "m-2", revision: rev },
+        { messageID: "m-3", revision: rev },
+      ],
+      0,
+      () => validateClaimFence(db, "s", identity),
+      storageKey("pruning/receipt/"),
+      { maxBytes: 1 },
+    )
+    assert.equal(first.blocked, undefined)
+    assert.equal(first.entries.length, 1)
+    assert.equal(first.entries[0].result.status, "pruned")
+    const rest = pruneBatchSlice(
+      db,
+      "s",
+      [
+        { messageID: "m-0", revision: rev },
+        { messageID: "m-1", revision: "0".repeat(64) },
+        { messageID: "m-2", revision: rev },
+        { messageID: "m-3", revision: rev },
+      ],
+      1,
+      () => validateClaimFence(db, "s", identity),
+      storageKey("pruning/receipt/"),
+    )
+    assert.equal(rest.blocked, undefined)
+    assert.deepEqual(rest.entries.map(e => e.result.status), ["blocked", "pruned", "pruned"])
+    assert.equal(JSON.parse(String(db.prepare("SELECT data FROM session_message WHERE id='m-1'").get()!.data)).content.length, 3)
+    assert.deepEqual(JSON.parse(String(db.prepare("SELECT data FROM session_message WHERE id='m-2'").get()!.data)).content, [content[2]])
+    assert.equal(db.isTransaction, false)
+  } finally { db.close() }
+})
+
+test("pruneBatchSlice aborts the slice if an outer rollback breaks savepoint isolation", () => {
+  const db = fixture(3)
+  const rev = revision(content)
+  try {
+    db.exec(`CREATE TRIGGER abort_mid_slice BEFORE UPDATE ON session_message
+      WHEN NEW.id = 'm-1'
+      BEGIN SELECT RAISE(ROLLBACK, 'outer abort'); END;`)
+    assert.throws(() => pruneBatchSlice(
+      db,
+      "s",
+      [
+        { messageID: "m-0", revision: rev },
+        { messageID: "m-1", revision: rev },
+        { messageID: "m-2", revision: rev },
+      ],
+      0,
+      () => undefined,
+      storageKey("pruning/receipt/"),
+    ))
+    assert.equal(db.isTransaction, false)
+    // Neither m-0 (rolled back with outer tx) nor m-2 (never executed unfenced) may be modified.
+    for (const id of ["m-0", "m-1", "m-2"]) {
+      assert.equal(JSON.parse(String(db.prepare("SELECT data FROM session_message WHERE id=?").get(id)!.data)).content.length, 3, id)
+    }
+    assert.equal(db.prepare("SELECT count(*) AS n FROM kv").get()!.n, 0)
   } finally { db.close() }
 })
