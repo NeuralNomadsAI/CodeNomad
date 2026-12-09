@@ -2,10 +2,20 @@ use super::super::{Tool, string};
 use crate::State;
 use std::{collections::HashMap, sync::Arc};
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct DeliveryKey {
+    groups_revision: u64,
+    candidates_revision: u64,
+    rows_len: usize,
+}
+
 #[derive(Default)]
 pub(in crate::chat) struct DeliveryCache {
+    key: Option<DeliveryKey>,
     fingerprint: u64,
     by_child: HashMap<String, ChildDeliveries>,
+    #[cfg(test)]
+    pub(super) scans: usize,
 }
 
 #[derive(Default)]
@@ -31,13 +41,31 @@ impl DeliveryCache {
     }
 
     pub(in crate::chat) fn clear(&mut self) {
+        self.key = None;
         self.fingerprint = 0;
         self.by_child.clear();
     }
 
-    fn refresh(&mut self, revision: u64, rows: &[crate::history::Row]) {
+    fn refresh(
+        &mut self,
+        groups_revision: u64,
+        candidates_revision: u64,
+        rows: &[crate::history::Row],
+    ) {
         use crate::content::Part;
-        let mut fp = revision.wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ (rows.len() as u64);
+        let key = DeliveryKey {
+            groups_revision,
+            candidates_revision,
+            rows_len: rows.len(),
+        };
+        if self.key == Some(key) {
+            return;
+        }
+        #[cfg(test)]
+        {
+            self.scans += 1;
+        }
+        let mut fp = (rows.len() as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15);
         for row in rows {
             fp = fp.wrapping_mul(0x9e37_79b9_7f4a_7c15)
                 ^ (Arc::as_ptr(row) as usize as u64)
@@ -62,6 +90,7 @@ impl DeliveryCache {
             }
         }
         let fp = fp.max(1);
+        self.key = Some(key);
         if self.fingerprint == fp {
             return;
         }
@@ -260,7 +289,11 @@ pub(in crate::chat::tools) fn delivery<'a>(
     }
     let rows = &s.messages[s.messages.len().saturating_sub(500)..];
     let mut cache = s.transcript_display.task_deliveries.borrow_mut();
-    cache.refresh(s.revision, rows);
+    cache.refresh(
+        s.transcript_display.groups_revision(s.revision),
+        s.transcript_display.session_candidates_revision(),
+        rows,
+    );
     let Some(entry) = cache.by_child.get(child_id) else {
         return Some(Delivery {
             status: "toolCall.status.running",

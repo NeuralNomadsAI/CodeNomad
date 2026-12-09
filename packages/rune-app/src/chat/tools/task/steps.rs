@@ -304,7 +304,13 @@ pub(super) fn append_steps(
         let build_step_key = step_key.clone();
         let build_clip = s.transcript_display.tool_clock.extend_clip(&pane_clip);
         let active_locale = locale();
-        let version = s.revision.wrapping_mul(0x9e37_79b9_7f4a_7c15)
+        let version = s
+            .transcript_display
+            .groups_revision(s.revision)
+            .wrapping_mul(0x9e37_79b9_7f4a_7c15)
+            ^ s.transcript_display
+                .session_candidates_revision()
+                .wrapping_mul(0x517c_c1b7_2722_0a95)
             ^ s.transcript_display.tool_clock.epoch().wrapping_mul(31)
             ^ fnv64(active_locale)
             ^ ((row_count as u64) << 16)
