@@ -156,6 +156,16 @@ pub(super) struct ArchivedSessions {
 }
 
 impl ArchivedSessions {
+    #[cfg(test)]
+    pub(super) fn total_flags(&self) -> usize {
+        self.total_flags
+    }
+
+    #[cfg(test)]
+    pub(super) fn project_count(&self) -> usize {
+        self.by_project.len()
+    }
+
     fn next_version(&mut self) -> u64 {
         self.version += 1;
         self.version
@@ -498,13 +508,17 @@ impl Http {
             if let Some(existing) = siblings.iter_mut().find(|row| row.id == child.id) {
                 existing.title = child.title;
                 existing.updated = existing.updated.max(child.updated);
-                project.parent_of.insert(existing.id.clone(), parent_id.clone());
+                project
+                    .parent_of
+                    .insert(existing.id.clone(), parent_id.clone());
                 touched.insert(parent_id);
             } else {
                 if total >= MAX_CHILD_SESSIONS {
                     continue;
                 }
-                project.parent_of.insert(child.id.clone(), parent_id.clone());
+                project
+                    .parent_of
+                    .insert(child.id.clone(), parent_id.clone());
                 siblings.push(child);
                 total += 1;
                 touched.insert(parent_id);

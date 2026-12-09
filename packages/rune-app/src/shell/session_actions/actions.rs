@@ -491,6 +491,7 @@ pub(super) fn apply_deleted_session(
         }
         l.sessions.retain(|r| r.id != session_id);
         l.linked.rows.retain(|r| r.id != session_id);
+        l.bump_sessions_revision();
         l.search_results.forget_session(session_id);
         let first_remaining = visible
             .iter()

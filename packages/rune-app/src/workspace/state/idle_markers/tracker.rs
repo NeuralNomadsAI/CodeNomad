@@ -119,16 +119,17 @@ impl Tracker {
     }
 
     pub(super) fn remove_session_marker(&mut self, session_id: &str) {
-        if let Some(removed) = self.sessions.remove(session_id)
-            && let Some(old_parent) = removed.parent_id.as_deref()
-        {
-            if let Some(children) = self.children_by_parent.get_mut(old_parent) {
-                children.retain(|id| id != session_id);
-                if children.is_empty() {
-                    self.children_by_parent.remove(old_parent);
+        if let Some(removed) = self.sessions.remove(session_id) {
+            if let Some(old_parent) = removed.parent_id.as_deref() {
+                if let Some(children) = self.children_by_parent.get_mut(old_parent) {
+                    children.retain(|id| id != session_id);
+                    if children.is_empty() {
+                        self.children_by_parent.remove(old_parent);
+                    }
                 }
+                self.parent_version = self.parent_version.wrapping_add(1);
             }
-            self.parent_version = self.parent_version.wrapping_add(1);
+            self.bump_status_version();
         }
     }
 
@@ -704,5 +705,60 @@ mod parent_index_tests {
         tracker.clear();
         assert!(tracker.parent_version() > v3);
         assert!(tracker.children_of("root-b").is_empty());
+    }
+
+    #[test]
+    fn descendant_ids_traverses_multi_level_bfs_and_handles_cycles() {
+        let mut tracker = Tracker::default();
+        tracker.set_known_parent("c1", Some("root".into()));
+        tracker.set_known_parent("c2", Some("root".into()));
+        tracker.set_known_parent("gc1", Some("c1".into()));
+        tracker.set_known_parent("gc2", Some("c2".into()));
+        tracker.set_known_parent("ggc1", Some("gc1".into()));
+
+        let ids = tracker.descendant_ids("root");
+        // BFS visits depth 1 before depth 2 before depth 3, never including root itself.
+        assert_eq!(ids, vec!["c1", "c2", "gc1", "gc2", "ggc1"]);
+
+        // Introduce a cycle (`root` -> `c1` -> `gc1` -> `ggc1` -> `root`, plus `c2` -> `c1`)
+        // directly in the adjacency index and verify BFS terminates without duplicates.
+        tracker
+            .children_by_parent
+            .entry("ggc1".into())
+            .or_default()
+            .push("root".into());
+        tracker
+            .children_by_parent
+            .entry("c2".into())
+            .or_default()
+            .push("c1".into());
+        let cyclic = tracker.descendant_ids("root");
+        assert_eq!(cyclic, vec!["c1", "c2", "gc1", "gc2", "ggc1"]);
+    }
+
+    #[test]
+    fn confirmed_absent_removes_marker_and_bumps_status_version() {
+        let mut tracker = Tracker::default();
+        tracker.observe_working("ses_gone", None, 1.0, true);
+        let before = tracker.status_version();
+        tracker.apply_parent_outcome(
+            "ses_gone",
+            super::super::ParentLookupOutcome::ConfirmedAbsent,
+            2.0,
+        );
+        assert!(
+            tracker.status_version() > before,
+            "ConfirmedAbsent removing a live marker must bump status_version"
+        );
+        assert!(!tracker.is_working("ses_gone"));
+
+        // Confirming an already-absent session is a no-op on status_version.
+        let after = tracker.status_version();
+        tracker.apply_parent_outcome(
+            "ses_gone",
+            super::super::ParentLookupOutcome::ConfirmedAbsent,
+            3.0,
+        );
+        assert_eq!(tracker.status_version(), after);
     }
 }

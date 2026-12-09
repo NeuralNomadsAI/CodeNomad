@@ -22,13 +22,13 @@ mod drafts;
 mod idle_markers;
 #[cfg(test)]
 pub(crate) use idle_markers::Tracker;
-#[cfg(test)]
-pub(crate) use idle_markers::fixture_session_marker;
 pub(crate) use idle_markers::{
     SessionRowStatus, active_has_clearable_badges, clear_session_badge, publish_icon_status,
     session_badge_state, session_children_ids, session_live_ids, session_parent_id,
     session_parent_version, session_pending_input_ids, session_status_version, viewed_session,
 };
+#[cfg(test)]
+pub(crate) use idle_markers::{fixture_confirm_session_absent, fixture_session_marker};
 mod lifecycle;
 mod notification;
 mod observation;

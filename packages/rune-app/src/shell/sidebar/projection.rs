@@ -32,6 +32,7 @@ struct SearchProjectionKey {
 #[derive(PartialEq, Eq)]
 struct ProjectionKey {
     scope: Option<(String, String, u64)>,
+    tab_key: Option<String>,
     show_search: bool,
     selected_id: Option<String>,
     catalogue_hash: u64,
@@ -40,7 +41,7 @@ struct ProjectionKey {
     favorites_version: u64,
     expanded_version: u64,
     status_version: u64,
-    agent_rev: (u64, u64, u64, u64),
+    agent_rev: (u64, u64, u64, u64, u64),
     search: Option<SearchProjectionKey>,
 }
 
@@ -283,6 +284,7 @@ fn collect_filter_candidates(
     filter: &str,
     remote_search: bool,
     local_id_only: bool,
+    title_pass_only_complete: bool,
     remote_ids: &HashSet<&str>,
     untitled: &str,
     selected_id: Option<&str>,
@@ -314,10 +316,7 @@ fn collect_filter_candidates(
         } else {
             trimmed
         };
-        let exempt_untitled = trimmed.is_empty()
-            && s.screen
-                .launcher()
-                .is_some_and(|l| Search::title_pass_only_complete(s, l));
+        let exempt_untitled = trimmed.is_empty() && title_pass_only_complete;
         ((!local_id_only || exempt_untitled) && display.to_lowercase().contains(filter))
             || id.to_lowercase().contains(filter)
     };
@@ -370,6 +369,7 @@ fn collect_filter_candidates(
                 filter,
                 remote_search,
                 local_id_only,
+                title_pass_only_complete,
                 remote_ids,
                 untitled,
                 selected_id,
@@ -415,10 +415,12 @@ fn hash_worktree_options(options: &[WorktreeOption]) -> u64 {
 fn hash_remote_search(
     remote_rows: Option<&[codenomad_client::catalog::Session]>,
     remote_complete: bool,
+    title_pass_only_complete: bool,
     l: &launcher::Launcher,
 ) -> u64 {
     let mut hasher = DefaultHasher::new();
     remote_complete.hash(&mut hasher);
+    title_pass_only_complete.hash(&mut hasher);
     if let Some(rows) = remote_rows {
         rows.len().hash(&mut hasher);
         for row in rows {
@@ -453,10 +455,12 @@ pub(super) fn visible_rows_with_options(
         None
     };
     let remote_complete = l.show_search && Search::exhaustive(s, l);
+    let title_pass_only_complete = l.show_search && Search::title_pass_only_complete(s, l);
     let key = ProjectionKey {
         scope: backend
             .zip(project)
             .map(|(b, p)| (b.base.clone(), p.id.clone(), l.connection_generation())),
+        tab_key: s.workspace.as_ref().map(|ui| ui.active_key().to_owned()),
         show_search: l.show_search,
         selected_id: selected_id.map(str::to_owned),
         catalogue_hash: hash_catalogue(l),
@@ -465,12 +469,13 @@ pub(super) fn visible_rows_with_options(
         favorites_version: session_actions::favorites_version(s),
         expanded_version: session_actions::expanded_version(s),
         status_version: workspace::session_status_version(s),
-        agent_rev: s.agent.as_ref().map_or((0, 0, 0, 0), |a| {
+        agent_rev: s.agent.as_ref().map_or((0, 0, 0, 0, 0), |a| {
             (
                 a.instance_id,
                 a.own_permissions_rev,
                 a.own_forms_rev,
                 a.external_requests_rev,
+                a.pending_mutation_rev,
             )
         }),
         search: l.show_search.then(|| SearchProjectionKey {
@@ -482,7 +487,12 @@ pub(super) fn visible_rows_with_options(
             favorites_only: session_actions::favorites_only(s),
             raw_wt_filter: session_actions::worktree_filter(s).to_owned(),
             worktree_options_hash: hash_worktree_options(worktree_options),
-            remote_hash: hash_remote_search(remote_rows, remote_complete, l),
+            remote_hash: hash_remote_search(
+                remote_rows,
+                remote_complete,
+                title_pass_only_complete,
+                l,
+            ),
             meta_version: backend.map_or(0, |b| b.session_meta_version()),
             locale: locale(),
         }),
@@ -500,6 +510,7 @@ pub(super) fn visible_rows_with_options(
         selected_id,
         remote_rows,
         remote_complete,
+        title_pass_only_complete,
     );
     let rows = Rc::new(rows);
     *s.session_actions.projection_cache.borrow_mut() = Some(ProjectionCache {
@@ -517,6 +528,7 @@ fn compute_visible_rows(
     selected_id: Option<&str>,
     remote_rows: Option<&[codenomad_client::catalog::Session]>,
     remote_complete: bool,
+    title_pass_only_complete: bool,
 ) -> (Vec<VisibleRow>, usize) {
     let backend = l.connection.as_ref();
     let project = l.project.as_ref();
@@ -610,6 +622,7 @@ fn compute_visible_rows(
             &filter,
             remote,
             !remote && remote_complete,
+            title_pass_only_complete,
             &remote_ids,
             untitled,
             selected_id,
@@ -789,7 +802,9 @@ mod worktree_label_tests {
                 updated: 1_000 + i as u64,
             });
         }
-        backend.client.record_session_children(&project.id, children);
+        backend
+            .client
+            .record_session_children(&project.id, children);
         let l = s.screen.launcher_mut().unwrap();
         l.connection = Some(backend.clone());
         l.project = Some(project.clone());

@@ -236,12 +236,13 @@ pub(super) fn expand_ancestors_for_active(s: &mut State) -> bool {
     let Some(l) = s.screen.launcher() else {
         return false;
     };
-    let attempt_key = (
-        target_id.clone(),
-        l.listing_epoch,
-        l.linked.rows.len(),
-        backend.session_children_version(),
-    );
+    let attempt_key = super::ExpandAttemptKey {
+        target_id: target_id.clone(),
+        sessions_revision: l.sessions_revision,
+        sessions_len: l.sessions.len(),
+        linked_len: l.linked.rows.len(),
+        children_version: backend.session_children_version(),
+    };
     if s.session_actions.last_expand_attempt.as_ref() == Some(&attempt_key) {
         return false;
     }

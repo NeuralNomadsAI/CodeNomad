@@ -28,8 +28,6 @@ pub(crate) use state::contains_project;
 pub(crate) use state::conversation_stream_clients;
 #[cfg(all(feature = "test-support", not(target_arch = "wasm32")))]
 pub(crate) use state::evict_for_probe;
-#[cfg(test)]
-pub(crate) use state::fixture_session_marker;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use state::has_wake_lock_eligible_work;
 #[cfg(not(target_arch = "wasm32"))]
@@ -92,6 +90,8 @@ pub(crate) use state::{
     reconcile_detached_online, restore_mission_reader_focus, right_panel_tab, set_detached_online,
     set_right_panel_tab, stop_unlisted_detached, suspend_mission_briefing, suspend_missions,
 };
+#[cfg(test)]
+pub(crate) use state::{fixture_confirm_session_absent, fixture_session_marker};
 
 use crate::composer::draft_storage::SavedParts;
 use save_snapshot::encode_for_save;

@@ -114,7 +114,7 @@ impl Tracker {
             .0
     }
 
-    fn descendant_ids(&self, root_id: &str) -> Vec<String> {
+    pub(super) fn descendant_ids(&self, root_id: &str) -> Vec<String> {
         let mut out = Vec::new();
         let mut visited = HashSet::from([root_id]);
         let mut queue = std::collections::VecDeque::from([root_id]);

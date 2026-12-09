@@ -157,6 +157,15 @@ struct DeleteDialog {
     return_focus: Option<String>,
 }
 
+#[derive(PartialEq, Eq)]
+struct ExpandAttemptKey {
+    target_id: String,
+    sessions_revision: u64,
+    sessions_len: usize,
+    linked_len: usize,
+    children_version: u64,
+}
+
 #[derive(Default)]
 pub(crate) struct Host {
     scope_key: Option<(String, String, u64)>,
@@ -199,7 +208,7 @@ pub(crate) struct Host {
     selected_sessions: HashSet<String>,
     pub(super) selection_sweep: rune_theme_codenomad::toggle_sweep::Sweep<Vec<String>>,
     last_active_session: Option<String>,
-    last_expand_attempt: Option<(String, u64, usize, u64)>,
+    last_expand_attempt: Option<ExpandAttemptKey>,
     auto_page: Option<AutoPageFlight>,
     auto_page_epoch: u64,
     auto_page_seen_cursors: HashSet<u64>,

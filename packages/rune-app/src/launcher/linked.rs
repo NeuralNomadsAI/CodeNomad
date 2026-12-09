@@ -294,6 +294,7 @@ pub(super) fn poll(s: &mut State) -> bool {
             }
             l.linked.pages = Some(pages);
             l.linked.failed = !complete;
+            l.bump_sessions_revision();
             if target_verified && l.creation_uncertain_linked.is_some() {
                 l.creation_uncertain = false;
                 l.creation_uncertain_linked = None;

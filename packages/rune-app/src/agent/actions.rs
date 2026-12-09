@@ -398,17 +398,22 @@ impl Ui {
         {
             self.mission_question = None;
         }
+        let mut removed_any = false;
         if form {
+            let before = self.forms.len();
             self.forms.retain(|f| f.id != id);
+            removed_any |= self.forms.len() != before;
             self.drafts.retain(|(form_id, _), _| form_id != id);
             self.external_form_ids.retain(|_, ids| {
-                ids.remove(id);
+                removed_any |= ids.remove(id);
                 !ids.is_empty()
             });
         } else {
+            let before = self.permissions.len();
             self.permissions.retain(|p| p.id != id);
+            removed_any |= self.permissions.len() != before;
             self.external_permission_ids.retain(|_, ids| {
-                ids.remove(id);
+                removed_any |= ids.remove(id);
                 !ids.is_empty()
             });
             self.reasons.remove(id);
@@ -416,6 +421,9 @@ impl Ui {
             if self.permission_detail_loaded.as_deref() == Some(id) {
                 self.permission_detail_loaded = None;
             }
+        }
+        if removed_any {
+            self.pending_mutation_rev = self.pending_mutation_rev.wrapping_add(1);
         }
         self.reconcile_selected();
     }

@@ -78,7 +78,11 @@ pub(crate) fn active_has_clearable_badges(s: &State) -> bool {
 
 pub(crate) fn session_live_ids<'a>(s: &'a State) -> std::collections::HashSet<&'a str> {
     let mut out = std::collections::HashSet::new();
-    if let Some(entry) = s.workspace.as_ref().and_then(|ui| ui.entries.get(ui.active)) {
+    if let Some(entry) = s
+        .workspace
+        .as_ref()
+        .and_then(|ui| ui.entries.get(ui.active))
+    {
         entry.idle_markers.collect_live_ids(&mut out);
     }
     if let Some(agent) = s.agent.as_ref() {
@@ -113,7 +117,11 @@ pub(crate) fn session_live_ids<'a>(s: &'a State) -> std::collections::HashSet<&'
 
 pub(crate) fn session_pending_input_ids<'a>(s: &'a State) -> std::collections::HashSet<&'a str> {
     let mut out = std::collections::HashSet::new();
-    if let Some(entry) = s.workspace.as_ref().and_then(|ui| ui.entries.get(ui.active)) {
+    if let Some(entry) = s
+        .workspace
+        .as_ref()
+        .and_then(|ui| ui.entries.get(ui.active))
+    {
         entry.idle_markers.collect_pending_input_ids(&mut out);
     }
     if let Some(agent) = s.agent.as_ref() {
@@ -351,4 +359,20 @@ pub(crate) fn fixture_session_marker(
                 .observe_idle(session_id, Some(parent_id), now);
         }
     }
+}
+
+#[cfg(test)]
+pub(crate) fn fixture_confirm_session_absent(s: &mut State, session_id: &str) {
+    let Some(ui) = &mut s.workspace else {
+        return;
+    };
+    let Some(entry) = ui.entries.get_mut(ui.active) else {
+        return;
+    };
+    let now = ui.clock;
+    entry.idle_markers.apply_parent_outcome(
+        session_id,
+        super::ParentLookupOutcome::ConfirmedAbsent,
+        now,
+    );
 }
