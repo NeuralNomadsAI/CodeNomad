@@ -534,6 +534,10 @@ impl Ui {
         }
         false
     }
+    #[cfg(test)]
+    pub(crate) fn fixture_mark_written(&mut self) {
+        self.document.mark_written_for_test();
+    }
     pub(super) fn clock(&self) -> f64 {
         self.clock
     }

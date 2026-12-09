@@ -83,10 +83,14 @@ impl Ui {
         if self.stopped {
             return;
         }
-        self.passive_due = None;
+        let had_passive = self.passive_due.take().is_some();
         self.passive_started = None;
+        self.last_passive = Some(self.clock);
         self.requests.slot_mut(Lane::Changes).cancel();
         self.invalidate_index();
+        if had_passive {
+            self.dirty(&[Lane::History]);
+        }
         if self.has_local_preview() {
             self.requests.slot_mut(Lane::Preview).cancel();
             self.dirty(&[Lane::Preview]);
