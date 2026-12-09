@@ -1333,14 +1333,12 @@ mod tests {
             "main-window poll must not overwrite bridge.dark with false outside view()"
         );
 
-        let mut floating = FloatingState {
-            title: pkg.name.clone(),
-            pending: Some((backend, pkg, modules)),
-            session_cell: Rc::new(RefCell::new(Some("ses-1".into()))),
-            bridge: bridge.clone(),
-            shared: Some(s.settings.shared.clone()),
-            ..FloatingState::default()
-        };
+        let mut floating = FloatingState::default();
+        floating.title = pkg.name.clone();
+        floating.pending = Some((backend, pkg, modules));
+        floating.session_cell = Rc::new(RefCell::new(Some("ses-1".into())));
+        floating.bridge = bridge.clone();
+        floating.shared = Some(s.settings.shared.clone());
         setup_floating(&mut floating, Arc::new(|| {}));
 
         // Explicit dark user preference wins on a light OS (`Env::new(false, 1.0)`).
@@ -1419,10 +1417,8 @@ mod tests {
         assert_eq!(status, "render:true|ctx:dark");
 
         // Fallback without shared preferences still follows OS dark mode.
-        let fallback = FloatingState {
-            title: "Fallback".into(),
-            ..FloatingState::default()
-        };
+        let mut fallback = FloatingState::default();
+        fallback.title = "Fallback".into();
         let fallback_bridge = fallback.bridge.clone();
         let mut fallback_rt = rune::Runtime::new(
             fallback,
