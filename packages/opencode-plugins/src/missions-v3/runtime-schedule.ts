@@ -1,5 +1,6 @@
 import { evaluateConditions, type EventEvaluatorDeps } from "./events"
 import { buildOpeningPrompt, type MissionNativeBridge } from "./runtime-helpers"
+import { withMissionLifecycleLock, withScheduleTickLock } from "./runtime-locks"
 import { isTerminalMissionStatus, makeId, type MissionDocV3, type MissionRunV3 } from "./schema"
 import { MissionStoreError, type MissionStoreV3 } from "./store"
 
@@ -15,25 +16,9 @@ export interface ScheduleTickContext {
   readonly native: MissionNativeBridge
   readonly now: () => number
   readonly emit: (doc: Pick<MissionDocV3, "id" | "rootID" | "revision">) => void
+  readonly onGoalArmed?: (missionID: string) => void
   readonly eventDeps?: EventEvaluatorDeps
   readonly runShell: (command: string, cwd: string) => Promise<{ exitCode: number; output: string }>
-}
-
-const missionTickLocks = new Map<string, Promise<void>>()
-
-async function withMissionTickLock<T>(lockKey: string, task: () => Promise<T>): Promise<T> {
-  const previous = missionTickLocks.get(lockKey) ?? Promise.resolve()
-  let release!: () => void
-  const gate = new Promise<void>(resolve => { release = resolve })
-  const tail = previous.then(() => gate, () => gate)
-  missionTickLocks.set(lockKey, tail)
-  await previous.catch(() => undefined)
-  try {
-    return await task()
-  } finally {
-    release()
-    if (missionTickLocks.get(lockKey) === tail) missionTickLocks.delete(lockKey)
-  }
 }
 
 class ScheduleTickAbort extends Error {
@@ -56,7 +41,7 @@ export function runScheduleTick(
   missionID: string,
   scheduleID: string,
 ): Promise<ScheduleTickResult> {
-  return withMissionTickLock(`${ctx.store.projectToken}:${missionID}`, () =>
+  return withScheduleTickLock(ctx.store.projectToken, missionID, () =>
     runScheduleTickLocked(ctx, missionID, scheduleID),
   )
 }
@@ -161,36 +146,47 @@ async function runScheduleTickLocked(
   }
 
   const runRecord: MissionRunV3 = { id: runID, trigger: "schedule", scheduleID, status: "running", startedAt: ts }
-  let skippedRunning = false
-  try {
-    mission = await ctx.store.update(missionID, undefined, cur => {
-      assertScheduleRunnable(cur, scheduleID)
-      if (cur.status === "running") {
-        skippedRunning = true
+  const transition = await withMissionLifecycleLock(ctx.store.projectToken, missionID, async () => {
+    let skippedRunning = false
+    let transitioned: MissionDocV3
+    try {
+      transitioned = await ctx.store.update(missionID, undefined, cur => {
+        assertScheduleRunnable(cur, scheduleID)
+        if (cur.status === "running") {
+          skippedRunning = true
+          return {
+            ...cur,
+            schedules: cur.schedules.map(s => (s.id === scheduleID ? { ...s, lastTickAt: ts, lastOutcome: "skipped" as const } : s)),
+          }
+        }
         return {
           ...cur,
-          schedules: cur.schedules.map(s => (s.id === scheduleID ? { ...s, lastTickAt: ts, lastOutcome: "skipped" as const } : s)),
+          status: "running",
+          ...(cur.goal ? { goal: { ...cur.goal, restartResumes: 0, updatedAt: ts } } : {}),
+          runs: [...cur.runs, runRecord],
+          schedules: cur.schedules.map(s => (s.id === scheduleID ? { ...s, lastTickAt: ts, lastRunID: runID, lastOutcome: "fired" } : s)),
         }
+      })
+    } catch (error) {
+      if (error instanceof ScheduleTickAbort) return { kind: "skipped" as const, reason: error.reason }
+      if (error instanceof MissionStoreError && error.code === "not-found") {
+        return { kind: "skipped" as const, reason: "mission-not-found" }
       }
-      return {
-        ...cur,
-        status: "running",
-        ...(cur.goal ? { goal: { ...cur.goal, restartResumes: 0, updatedAt: ts } } : {}),
-        runs: [...cur.runs, runRecord],
-        schedules: cur.schedules.map(s => (s.id === scheduleID ? { ...s, lastTickAt: ts, lastRunID: runID, lastOutcome: "fired" } : s)),
-      }
-    })
-  } catch (error) {
-    if (error instanceof ScheduleTickAbort) return { outcome: "skipped", reason: error.reason }
-    if (error instanceof MissionStoreError && error.code === "not-found") return { outcome: "skipped", reason: "mission-not-found" }
-    throw error
+      throw error
+    }
+    if (skippedRunning) {
+      ctx.emit(transitioned)
+      return { kind: "skipped" as const, reason: "already-running" }
+    }
+    const armed = await ctx.native.armGoal(transitioned)
+    if (armed.armed) ctx.onGoalArmed?.(armed.mission.id)
+    ctx.emit(armed.mission)
+    return { kind: "fired" as const, mission: armed.mission }
+  })
+  if (transition.kind === "skipped") {
+    return { outcome: "skipped", reason: transition.reason }
   }
-  if (skippedRunning) {
-    ctx.emit(mission)
-    return { outcome: "skipped", reason: "already-running" }
-  }
-
-  mission = await ctx.native.armGoal(mission)
+  mission = transition.mission
   if (mission.sessionID) {
     const activeSchedule = mission.schedules.find(s => s.id === scheduleID) ?? schedule
     const text = activeSchedule.kind === "prompt" && activeSchedule.prompt
@@ -198,6 +194,5 @@ async function runScheduleTickLocked(
       : buildOpeningPrompt(mission, `Schedule "${activeSchedule.name}"${eventSummary ? ` (${eventSummary})` : ""}`)
     await ctx.native.promptSession(mission.sessionID, text)
   }
-  ctx.emit(mission)
   return { outcome: "fired", runID }
 }
