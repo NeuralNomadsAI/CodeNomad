@@ -96,18 +96,19 @@ pub(in crate::chat) fn passage(
 }
 fn user_position(s: &State) -> Option<&str> {
     let reading = s.transcript_display.reading();
-    reading.jump.as_deref().or_else(|| {
+    reading.active_jump().or_else(|| {
         (!reading.following || s.history_detached).then_some(reading.top.as_ref()?.0.as_str())
     })
 }
 
 pub(super) fn user_target(s: &State, previous: bool) -> Option<String> {
+    let visible = crate::chat::anchors::visible_rows(s);
     let current = user_position(s);
-    let position = current.and_then(|id| s.messages.iter().position(|row| row.id == id));
+    let position = current.and_then(|id| visible.iter().position(|row| row.id == id));
     let rows = if previous {
-        &s.messages[..position.unwrap_or(s.messages.len())]
+        &visible[..position.unwrap_or(visible.len())]
     } else {
-        &s.messages[position? + 1..]
+        &visible[position? + 1..]
     };
     let user = |row: &&crate::history::Row| row.role == "user";
     (if previous {
@@ -115,6 +116,31 @@ pub(super) fn user_target(s: &State, previous: bool) -> Option<String> {
     } else {
         rows.iter().find(user)
     })
+    .map(|row| row.id.clone())
+}
+
+fn outline_user_target(
+    entries: &[codenomad_client::timeline::Entry],
+    boundary: Option<&str>,
+    current: Option<&str>,
+    previous: bool,
+) -> Option<String> {
+    use codenomad_client::timeline::Kind;
+    let visible = match boundary {
+        Some(boundary) => {
+            &entries[..codenomad_client::history::before_revert(entries, boundary, |row| &row.id)]
+        }
+        None => entries,
+    };
+    let position = current.and_then(|id| visible.iter().position(|row| row.id == id));
+    if previous {
+        visible[..position.unwrap_or(visible.len())]
+            .iter()
+            .rev()
+            .find(|row| row.kind == Kind::User)
+    } else {
+        position.and_then(|i| visible[i + 1..].iter().find(|row| row.kind == Kind::User))
+    }
     .map(|row| row.id.clone())
 }
 
@@ -143,11 +169,16 @@ pub(crate) fn can_jump_user(s: &State, previous: bool) -> bool {
 }
 
 fn reveal(s: &mut State, id: String, tx: &mut Tx) {
+    crate::chat::reader::cancel_page(s);
+    crate::timeline::cancel_jump(s);
+    let in_window = crate::chat::anchors::visible_rows(s)
+        .iter()
+        .any(|row| row.id == id);
     let reading = s.transcript_display.reading_mut();
-    reading.jump = Some(id.clone());
+    reading.set_jump(id.clone());
     reading.resize_anchor = None;
     reading.frame_restore = None;
-    if s.messages.iter().any(|row| row.id == id) {
+    if in_window {
         reading.note_programmatic_scroll();
         tx.scroll_key_to(id, 0.0);
         tx.instant();
@@ -165,10 +196,23 @@ pub(crate) fn jump_user(s: &mut State, previous: bool, tx: &mut Tx) -> bool {
         reveal(s, id, tx);
         return true;
     }
+    let current = user_position(s).map(str::to_owned);
+    let boundary = s.transcript_display.messages.boundary().map(str::to_owned);
+    if let Some(outline) = s.transcript_display.timeline.outline()
+        && let Some(id) = outline_user_target(
+            &outline.entries,
+            boundary.as_deref(),
+            current.as_deref(),
+            previous,
+        )
+    {
+        reveal(s, id, tx);
+        return true;
+    }
     let Some(backend) = s.composer.picker.backend().cloned() else {
         return false;
     };
-    let current = user_position(s).map(str::to_owned);
+    let revision = s.transcript_display.timeline.outline_revision();
     let (send, recv) = codenomad_client::bounded(1);
     let wake = s.wake.clone();
     s.transcript_display.reading_mut().lookup = Some(Jump {
@@ -177,27 +221,18 @@ pub(crate) fn jump_user(s: &mut State, previous: bool, tx: &mut Tx) -> bool {
         result: recv,
     });
     crate::platform::spawn(async move {
-        use codenomad_client::timeline::{Kind, OutlineRevision};
-        let revision = OutlineRevision::default();
         let outline = codenomad_client::runtime::until_closed(
             &send,
             backend.read_outline_cached(&revision, None, None, |_| ()),
         )
         .await;
         let id = if let Some(Ok(outline)) = outline {
-            let position = current
-                .as_ref()
-                .and_then(|id| outline.entries.iter().position(|row| &row.id == id));
-            let entries = &outline.entries;
-            if previous {
-                entries[..position.unwrap_or(entries.len())]
-                    .iter()
-                    .rev()
-                    .find(|row| row.kind == Kind::User)
-            } else {
-                position.and_then(|i| entries[i + 1..].iter().find(|row| row.kind == Kind::User))
-            }
-            .map(|row| row.id.clone())
+            outline_user_target(
+                &outline.entries,
+                boundary.as_deref(),
+                current.as_deref(),
+                previous,
+            )
         } else {
             None
         };

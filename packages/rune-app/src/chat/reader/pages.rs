@@ -191,10 +191,10 @@ pub(crate) fn install_page(s: &mut State, page: crate::history::Page, edge: Opti
             reader.install(s.history_detached);
             reader.note_filter_installed();
             if let Some(bookmark) = bookmark {
-                reader.bookmark = bookmark;
-                reader.pending_scroll = true;
+                reader.anchor_in_place(bookmark);
             } else if edge == Some(HistoryEdge::Oldest) {
                 reader.bookmark = Bookmark::Latest;
+                reader.clear_scroll_restore_state();
                 reader.pending_scroll = false;
                 s.transcript_display.reading_mut().go_to_top();
             }
@@ -244,6 +244,7 @@ pub(crate) fn install_anchor(s: &mut State, page: crate::history::Page) {
     if let Some(reader) = &mut s.reader {
         reader.clear_sync_undo();
         reader.drain();
+        reader.clear_scroll_restore_state();
         reader.resume_pending = false;
         reader.pending_scroll = false;
         reader.install(s.history_detached);

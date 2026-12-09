@@ -193,6 +193,16 @@ impl Timeline {
         self.previews.fixture_set_scope(scope, marker_id);
     }
 
+    pub(crate) fn outline(&self) -> Option<&Arc<Outline>> {
+        (!self.refresh && self.scan.is_none())
+            .then_some(self.outline.as_ref())
+            .flatten()
+    }
+
+    pub(crate) fn outline_revision(&self) -> Arc<OutlineRevision> {
+        Arc::clone(&self.revision)
+    }
+
     pub(crate) fn outline_ptr(&self) -> Option<usize> {
         self.outline
             .as_ref()
@@ -240,6 +250,11 @@ impl Timeline {
     #[cfg(test)]
     pub(crate) fn fixture_set_outline(&mut self, outline: Arc<Outline>) {
         self.outline = Some(outline);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn fixture_set_refresh(&mut self, refresh: bool) {
+        self.refresh = refresh;
     }
 
     #[cfg(test)]
