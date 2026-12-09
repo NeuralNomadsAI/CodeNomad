@@ -47,6 +47,7 @@ async function createMockPluginHarness(options: {
   storageData?: Map<string, Schema.Json>
   /** Mirrors OpenCode's `Plugin.awaitActivation`: session commands and prompts wait for it. */
   activation?: Promise<void>
+  goals?: Map<string, Goal.State | null>
 } = {}): Promise<MockHarness> {
   let clock = 1_760_000_000_000
   const getNow = options.now ?? (() => ++clock)
@@ -58,7 +59,7 @@ async function createMockPluginHarness(options: {
   const removedSessions: string[] = []
   const automations = new Map<string, { id: string; sessionID?: string; name: string; trigger: unknown; action: unknown }>()
   const deletedAutomations: string[] = []
-  const goals = new Map<string, Goal.State | null>()
+  const goals = options.goals ?? new Map<string, Goal.State | null>()
   const rpcEvents: MockHarness["rpcEvents"] = []
   let rpcHandlers: MockHarness["rpcHandlers"] = {}
   const tools = new Map<string, MockToolEntry>()
@@ -965,7 +966,10 @@ describe("MissionRuntimeV3 & missionsV3Plugin", () => {
 
     // Stores running Missions with sessions, then starts the plugin again over that storage while
     // session commands wait for plugin activation, as OpenCode's `Plugin.awaitActivation` does.
-    async function restartOverRunningMissions(titles: readonly string[]) {
+    async function restartOverRunningMissions(
+      titles: readonly string[],
+      restoredGoal?: (sessionID: string) => Goal.State,
+    ) {
       const storageData = new Map<string, Schema.Json>()
       const first = await createMockPluginHarness({ storageData })
       const missions: MissionDocV3[] = []
@@ -974,10 +978,14 @@ describe("MissionRuntimeV3 & missionsV3Plugin", () => {
       } finally {
         await first.dispose()
       }
-      for (const mission of missions) assert.equal(mission.status, "running")
+      const goals = new Map<string, Goal.State | null>()
+      for (const mission of missions) {
+        assert.equal(mission.status, "running")
+        if (restoredGoal) goals.set(mission.sessionID!, restoredGoal(mission.sessionID!))
+      }
       let activate!: () => void
       const activation = new Promise<void>(resolve => { activate = resolve })
-      const started = createMockPluginHarness({ storageData, activation })
+      const started = createMockPluginHarness({ storageData, activation, goals })
       const setup = await Promise.race([
         started.then(() => "finished" as const),
         new Promise<"blocked">(resolve => setTimeout(() => resolve("blocked"), 500)),
@@ -1008,6 +1016,28 @@ describe("MissionRuntimeV3 & missionsV3Plugin", () => {
       activate()
       for (let i = 0; i < 10; i++) await settle()
       assert.equal(goalCommands(harness, second!.sessionID), 0)
+    })
+
+    it("resumes a goal paused by the restart once when its change event races the reconciliation", async () => {
+      // OpenCode's goal plugin pauses goals left active by the earlier process and publishes `changed`.
+      const paused = (sessionID: string): Goal.State => ({
+        id: `goal_${sessionID}`, objective: "Restarted", status: "paused", reason: MISSION_GOAL_RESTART_REASON,
+        rounds: 1, maxRounds: 20, boot: "boot_before_restart", updatedAt: 1,
+      })
+      const { missions: [mission], setup, activate, harness } = await restartOverRunningMissions(["Restarted"], paused)
+      try {
+        assert.equal(setup, "finished")
+        await harness.emitGoalChanged(mission!.sessionID!, paused(mission!.sessionID!))
+        activate()
+        for (let i = 0; i < 10; i++) await settle()
+        const resumes = harness.commands.filter(c => c.sessionID === mission!.sessionID && c.text === "resume")
+        assert.equal(resumes.length, 1)
+        const stored = (await harness.callRpc("get", { missionID: mission!.id })).mission as MissionDocV3
+        assert.equal(stored.goal?.restartResumes, 1)
+        assert.equal(stored.goal?.lastResumedBoot, "boot_before_restart")
+      } finally {
+        await harness.dispose()
+      }
     })
   })
 })

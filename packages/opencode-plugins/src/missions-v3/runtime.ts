@@ -9,7 +9,7 @@ import {
   formatUpwardNotice, mapMissionStatusToNodeStatus, mapReportToNodeStatus, renderMissionContext,
   stripScheduleServerFields, type MissionScheduleInput,
 } from "./runtime-helpers"
-import { runScheduleTick, type ScheduleTickResult } from "./runtime-schedule"
+import { runScheduleTick, withMissionLock, type ScheduleTickResult } from "./runtime-schedule"
 import {
   MISSION_OBJECTIVE_MAX, MISSION_SUMMARY_MAX, MISSION_TITLE_MAX, MISSION_V3_VERSION,
   isTerminalMissionStatus, makeId, trimText,
@@ -479,7 +479,14 @@ export class MissionRuntimeV3 {
   async handleGoalChanged(sessionID: string, goal: Goal.State | null): Promise<void> {
     const owner = await this.store.findOwnerBySessionID(sessionID)
     if (!owner || owner.node) return
-    const mission = owner.mission, ts = this.now()
+    await withMissionLock(this.store.projectToken, owner.mission.id, () =>
+      this.applyGoalChangeLocked(owner.mission.id, sessionID, goal))
+  }
+
+  private async applyGoalChangeLocked(missionID: string, sessionID: string, goal: Goal.State | null): Promise<void> {
+    const mission = await this.store.get(missionID)
+    if (!mission || mission.sessionID !== sessionID) return
+    const ts = this.now()
     const shouldResumeRestart =
       mission.status === "running" && goal?.status === "paused" && goal.reason === MISSION_GOAL_RESTART_REASON
       && (mission.goal?.restartResumes ?? 0) < MISSION_MAX_RESTART_RESUMES && mission.goal?.lastResumedBoot !== goal.boot
@@ -508,29 +515,36 @@ export class MissionRuntimeV3 {
   }
 
   /**
-   * Reconciles the given Missions (all stored Missions by default), each read again before acting,
-   * until `isActive` turns false.
+   * Reconciles the given Missions (all stored Missions by default) until `isActive` turns false.
+   * Each Mission and its live goal are read under the Mission lock, after any goal change already
+   * handled for it.
    */
   async reconcileStartup(missionIDs?: readonly string[], isActive: () => boolean = () => true): Promise<number> {
     let reconciled = 0
     for (const id of missionIDs ?? (await this.store.list()).map(doc => doc.id)) {
       if (!isActive()) break
-      const doc = await this.store.get(id)
-      if (!doc) continue
-      const current = await this.native.syncAutomations(doc)
-      if (current.status === "running" && current.sessionID) {
-        const live = await this.native.readGoal(current.sessionID)
-        if (live === "unavailable") continue
-        if (live === null || live.status === "complete") { await this.native.armGoal(current); reconciled++ }
-        else if (live.status === "paused" && live.reason === MISSION_GOAL_RESTART_REASON
-          && (current.goal?.restartResumes ?? 0) < MISSION_MAX_RESTART_RESUMES && current.goal?.lastResumedBoot !== live.boot) {
-          await this.handleGoalChanged(current.sessionID, live); reconciled++
-        }
-      } else if (current.status === "idle" && current.sessionID) {
-        await this.native.clearGoal(current)
-      }
+      if (await withMissionLock(this.store.projectToken, id, () => this.reconcileMissionLocked(id))) reconciled++
     }
     return reconciled
+  }
+
+  private async reconcileMissionLocked(missionID: string): Promise<boolean> {
+    const doc = await this.store.get(missionID)
+    if (!doc) return false
+    const current = await this.native.syncAutomations(doc)
+    if (current.status === "running" && current.sessionID) {
+      const live = await this.native.readGoal(current.sessionID)
+      if (live === "unavailable") return false
+      if (live === null || live.status === "complete") { await this.native.armGoal(current); return true }
+      if (live.status === "paused" && live.reason === MISSION_GOAL_RESTART_REASON
+        && (current.goal?.restartResumes ?? 0) < MISSION_MAX_RESTART_RESUMES && current.goal?.lastResumedBoot !== live.boot) {
+        await this.applyGoalChangeLocked(current.id, current.sessionID, live)
+        return true
+      }
+    } else if (current.status === "idle" && current.sessionID) {
+      await this.native.clearGoal(current)
+    }
+    return false
   }
 
   async buildContextInjection(sessionID: string): Promise<string | undefined> {

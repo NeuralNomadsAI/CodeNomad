@@ -19,20 +19,25 @@ export interface ScheduleTickContext {
   readonly runShell: (command: string, cwd: string) => Promise<{ exitCode: number; output: string }>
 }
 
-const missionTickLocks = new Map<string, Promise<void>>()
+const missionLocks = new Map<string, Promise<void>>()
 
-async function withMissionTickLock<T>(lockKey: string, task: () => Promise<T>): Promise<T> {
-  const previous = missionTickLocks.get(lockKey) ?? Promise.resolve()
+/**
+ * Runs `task` after every earlier task of the same Mission, across plugin instances of this process.
+ * Schedule ticks, goal changes and startup reconciliation decide a Mission's goal under it.
+ */
+export async function withMissionLock<T>(projectToken: string, missionID: string, task: () => Promise<T>): Promise<T> {
+  const lockKey = `${projectToken}:${missionID}`
+  const previous = missionLocks.get(lockKey) ?? Promise.resolve()
   let release!: () => void
   const gate = new Promise<void>(resolve => { release = resolve })
   const tail = previous.then(() => gate, () => gate)
-  missionTickLocks.set(lockKey, tail)
+  missionLocks.set(lockKey, tail)
   await previous.catch(() => undefined)
   try {
     return await task()
   } finally {
     release()
-    if (missionTickLocks.get(lockKey) === tail) missionTickLocks.delete(lockKey)
+    if (missionLocks.get(lockKey) === tail) missionLocks.delete(lockKey)
   }
 }
 
@@ -56,7 +61,7 @@ export function runScheduleTick(
   missionID: string,
   scheduleID: string,
 ): Promise<ScheduleTickResult> {
-  return withMissionTickLock(`${ctx.store.projectToken}:${missionID}`, () =>
+  return withMissionLock(ctx.store.projectToken, missionID, () =>
     runScheduleTickLocked(ctx, missionID, scheduleID),
   )
 }
