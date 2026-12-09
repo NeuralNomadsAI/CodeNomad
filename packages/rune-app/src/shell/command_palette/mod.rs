@@ -269,7 +269,7 @@ fn dispatch_item(s: &mut State, id: &'static str, target: Option<String>, tx: &m
     } else if id == "remove-session-tools-and-reasoning" {
         let return_target = Some(target.clone().unwrap_or_else(|| theme::TRIGGER.to_owned()));
         actions::run_remove_technical_parts(s, return_target, tx);
-        if !s.command_palette.actions.busy() && !prune_confirm_open(s) {
+        if !s.command_palette.actions.busy_for(s) && !prune_confirm_open(s) {
             restore_focus(target, tx);
         }
     } else if matches!(

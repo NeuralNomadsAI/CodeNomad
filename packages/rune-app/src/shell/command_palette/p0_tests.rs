@@ -737,3 +737,93 @@ fn remote_desktop_browse_folder_preserves_palette_return_focus() {
         .and_then(|el| el.key);
     assert_eq!(focused.as_deref(), Some("open-preferences"));
 }
+
+#[test]
+fn action_busy_is_scoped_to_current_input_scope() {
+    let (base, _seen, _handle) = mock_router(|_| ("200 OK", r#"{}"#.into()), 4);
+    let mut s = active_session_state(&base);
+    s.workspace = None;
+    let mut rt = Runtime::new(s, english, (1400.0, 900.0), Env::new(true, 1.0));
+    settle(&mut rt);
+
+    assert!(actions::can_compact(&rt.state));
+    rt.update(|s, tx| actions::run_compact(s, tx));
+    assert!(
+        !actions::can_compact(&rt.state),
+        "active compact flight must block actions in the same scope"
+    );
+
+    // Switching conversations renews input_scope; the old scope's flight must not block the new scope.
+    rt.update(|s, _| s.renew_scope());
+    assert!(
+        actions::can_compact(&rt.state),
+        "stale flight from a previous scope must not block the active scope"
+    );
+    assert!(actions::can_prune(&rt.state));
+}
+
+#[test]
+fn palette_undo_prefill_preserves_stashed_recall_and_syncs_draft_was_empty() {
+    let (base, _seen, _handle) = mock_router(
+        |line| {
+            if line.contains("/revert/stage ") {
+                ("200 OK", r#"{"data":{"messageID":"msg-1"}}"#.into())
+            } else if line.starts_with("GET ") && line.contains("/session/ses-1 ") {
+                ("200 OK", r#"{"data":{"id":"ses-1","revert":null}}"#.into())
+            } else {
+                ("200 OK", r#"{}"#.into())
+            }
+        },
+        8,
+    );
+    let mut s = active_session_state(&base);
+    s.workspace = None;
+    let mut rt = Runtime::new(s, english, (1400.0, 900.0), Env::new(true, 1.0));
+    rt.poll = Some(|s, _, tx| crate::shell::poll(s, tx));
+    settle(&mut rt);
+
+    // First: empty draft with a stashed recall must NOT be overwritten by async Undo prefill.
+    rt.update(|s, tx| {
+        s.draft = rune::edit::TextEdit::new("stashed prompt");
+        assert!(crate::composer::recall::fixture_record(
+            s,
+            "older".into(),
+            false,
+            crate::workspace::memory_budget::Limits::DEFAULT,
+        ));
+        assert!(crate::composer::recall::step(s, true, true, tx));
+        s.draft = rune::edit::TextEdit::new("");
+        assert!(s.composer.recall.is_some());
+        actions::run_undo(s, tx);
+    });
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while rt.state.command_palette.actions.busy() {
+        assert!(Instant::now() < deadline, "undo timed out");
+        rt.frame(1.0 / 60.0);
+        thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(
+        rt.state.transcript_display.messages.confirmed_revert(),
+        Some("msg-1")
+    );
+    assert!(
+        rt.state.draft.text.is_empty(),
+        "palette undo must not overwrite composer when recall stash is active"
+    );
+    assert!(rt.state.composer.recall.is_some());
+
+    // Second: with no recall stash, palette undo prefills and clears draft_was_empty.
+    rt.update(|s, tx| {
+        s.composer.recall = None;
+        s.composer.draft_was_empty.set(true);
+        actions::run_undo(s, tx);
+    });
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while rt.state.command_palette.actions.busy() {
+        assert!(Instant::now() < deadline, "second undo timed out");
+        rt.frame(1.0 / 60.0);
+        thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(rt.state.draft.text, "Please summarize the diff");
+    assert!(!rt.state.composer.draft_was_empty.get());
+}

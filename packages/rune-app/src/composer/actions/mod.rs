@@ -47,7 +47,7 @@ pub struct Owner {
     pub(super) resizing: bool,
     pub(super) resize_start_height: f32,
     pub(super) resize_viewport_height: std::cell::Cell<f32>,
-    pub(super) draft_was_empty: std::cell::Cell<bool>,
+    pub(crate) draft_was_empty: std::cell::Cell<bool>,
     sending: Option<PendingSend>,
     queued_input: Option<(
         codenomad_client::Sender<Command>,
