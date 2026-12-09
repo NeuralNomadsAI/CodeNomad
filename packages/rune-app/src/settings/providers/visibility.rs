@@ -10,7 +10,7 @@ use codenomad_client::{
 };
 use rune::{El, TextEdit, Waker, col, text};
 use rune_theme_codenomad::{
-    Space, TextRole, field_kit,
+    Space, TextRole, field_kit, info_trigger,
     layout::{self, Layout},
     settings as chrome,
 };
@@ -350,7 +350,7 @@ impl Visibility {
             move |s: &mut S, _| access(s).visibility.close(),
         )
         .key("provider-model-visibility-back");
-        let info_btn = chrome::info_tip(
+        let info_btn = info_trigger::tip(
             &title,
             t("settings.providers.modelVisibility.subtitle"),
             self.info_open,

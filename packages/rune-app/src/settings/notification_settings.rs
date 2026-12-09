@@ -6,7 +6,7 @@ pub(super) use crate::platform::notification_permission::Permission;
 use crate::strings::t;
 use rune::{El, col, text};
 use rune_theme_codenomad::{
-    Space, TextRole,
+    Space, TextRole, info_trigger,
     layout::{self, Layout},
     settings as chrome,
     toggle_sweep::{Sweep, Timing},
@@ -87,7 +87,7 @@ pub(super) fn view<S: 'static>(
                 let title = label(destination);
                 (
                     title,
-                    chrome::info_tip(
+                    info_trigger::tip(
                         title,
                         info_text(destination),
                         info_open == Some(destination),

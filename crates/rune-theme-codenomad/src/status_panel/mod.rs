@@ -35,7 +35,7 @@ pub use extensions::{
 pub use goal::{
     GoalLine, goal_collapsed_summary, goal_line, goal_line_with_prefix, goal_section_row,
 };
-pub use overlays::{Hints, collect_overlays, info_tip};
+pub use overlays::{Hints, collect_overlays};
 pub use plugins::{
     PluginMenuTrigger, PluginStateTone, SwitchTone, activation_switch, compact_icon_action,
     plugin_action, plugin_actions, plugin_confirmation, plugin_control_row, plugin_dialog,

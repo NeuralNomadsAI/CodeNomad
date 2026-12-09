@@ -6,7 +6,8 @@ use crate::{
 use codenomad_client::provider_usage::{Consumption, Usage, Window};
 use rune::El;
 use rune_theme_codenomad::{
-    git_panel, provider_usage as chrome, settings as theme_settings, shell, usage::numbers,
+    git_panel, info_trigger, provider_usage as chrome, settings as theme_settings, shell,
+    usage::numbers,
 };
 
 fn base_window_key(key: &str) -> &str {
@@ -149,7 +150,7 @@ pub(crate) fn usage(usage: &Usage, s: &State) -> El {
     let mut rows = Vec::new();
     if let Some(console) = &usage.console {
         let requests_label = t("providerUsage.console.requests");
-        let requests_info = theme_settings::info_tip(
+        let requests_info = info_trigger::tip(
             requests_label,
             t("providerUsage.console.info"),
             s.status_usage.console_info_open,

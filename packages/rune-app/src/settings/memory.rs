@@ -6,7 +6,7 @@ use crate::{
 use codenomad_client::{Receiver, backend::Backend, bounded, settings::memory};
 use rune::{El, col, text};
 use rune_theme_codenomad::{
-    Space,
+    Space, info_trigger,
     layout::{self, Layout},
     settings as chrome,
 };
@@ -486,7 +486,7 @@ pub(super) fn view<S: 'static>(
         "https://codenomad.neuralnomadsai.org/{}/settings.html#agent-memory",
         locale()
     );
-    let info = chrome::info_link(hint, move |s, tx| {
+    let info = info_trigger::link(hint, move |s, tx| {
         if let Some(link) = help_link(s) {
             link.open(&url, tx, help_link);
         }

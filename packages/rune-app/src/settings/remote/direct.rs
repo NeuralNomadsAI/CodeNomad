@@ -9,7 +9,7 @@ use codenomad_client::{
 };
 use rune::{El, TextEdit, Waker, col, text};
 use rune_theme_codenomad::{
-    Space, TextRole, field_kit,
+    Space, TextRole, field_kit, info_trigger,
     layout::{self, Layout},
     settings as chrome,
 };
@@ -727,7 +727,7 @@ impl DirectAccess {
         .key("remote-access-refresh");
 
         let info = locked.then(|| {
-            chrome::info_tip(
+            info_trigger::tip(
                 t("remoteAccess.toggle.title"),
                 t("remoteAccess.toggle.locked"),
                 self.locked_info_open,

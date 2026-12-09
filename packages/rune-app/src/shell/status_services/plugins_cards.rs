@@ -7,7 +7,7 @@ use codenomad_client::plugins::{
 };
 use rune::{El, col, text};
 use rune_theme_codenomad::{
-    Space, TextRole, field_kit,
+    Space, TextRole, field_kit, info_trigger,
     layout::{self, Layout},
     settings, shell,
 };
@@ -69,7 +69,7 @@ fn system_attention_row(
     let info_key_toggle = info_key.clone();
     let info_label =
         t("instanceServiceStatus.plugins.system.details").replace("{name}", &entry.name);
-    let info = settings::info_tip(
+    let info = info_trigger::tip(
         &info_label,
         &details,
         panel.open_info_key.as_deref() == Some(info_key.as_str()),
@@ -179,7 +179,7 @@ pub(super) fn add_source_panel(s: &State, panel: &PluginsPanel, locked: bool) ->
     } else {
         t("instanceServiceStatus.plugins.sources.trust").to_owned()
     };
-    let info = settings::info_tip(
+    let info = info_trigger::tip(
         t("instanceServiceStatus.plugins.sources.addTitle"),
         &scope_help,
         panel.add_info_open,
