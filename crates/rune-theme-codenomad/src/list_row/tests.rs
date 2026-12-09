@@ -393,19 +393,19 @@ fn mission_task_row_stretches_dependency_rail_to_full_row_height() {
                 omitted_down: false,
             };
             let gutter = crate::missions::task_rail_gutter("task-rail".into(), &rail, false);
-            crate::missions::task_row(
+            col().w(360.0).child(crate::missions::task_row(
                 "task-row".into(),
                 "task-select".into(),
                 false,
                 false,
                 &crate::missions::CHECK,
-                crate::missions::StatusTone::Muted,
+                crate::missions::StatusTone::Completed,
                 "Task title",
                 "Completed",
                 Some(gutter),
                 None,
                 |_: &mut (), _| {},
-            )
+            ))
         })
     }
 
@@ -432,9 +432,10 @@ fn mission_task_row_stretches_dependency_rail_to_full_row_height() {
         row_el.rect,
         rail_el.rect
     );
+    let rail_prefix = format!("{}/", rail_el.path);
     let through = els
         .iter()
-        .find(|e| e.path.starts_with(&rail_el.path) && e.path != rail_el.path && e.rect[2] <= 1.5)
+        .find(|e| e.path.starts_with(&rail_prefix) && e.rect[2] <= 1.5)
         .expect("vertical Through lane segment");
     assert!(
         through.rect[3] >= 37.0,
