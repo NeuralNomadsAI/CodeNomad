@@ -171,18 +171,21 @@ pub(crate) fn apply_at(row: &mut Message, kind: &str, data: &Value, at: Option<u
             if tool.status != "streaming" {
                 return Fit::Drop;
             }
-            let Some(input) = tool.input.as_str() else {
-                return Fit::Repair;
-            };
             let append = kind.ends_with(".delta");
             let Some(next) = data[if append { "delta" } else { "text" }].as_str() else {
                 return Fit::Repair;
             };
-            let prefix = if append { input } else { "" };
-            if prefix.len().saturating_add(next.len()) > LIVE_BYTES {
+            let Value::String(ref mut input) = tool.input else {
+                return Fit::Repair;
+            };
+            let prefix_len = if append { input.len() } else { 0 };
+            if prefix_len.saturating_add(next.len()) > LIVE_BYTES {
                 return Fit::Repair;
             }
-            tool.input = Value::String(format!("{prefix}{next}"));
+            if !append {
+                input.clear();
+            }
+            input.push_str(next);
         }
         "session.tool.called" => {
             if tool.status != "streaming" || tool.ended.is_some() {
