@@ -5,12 +5,29 @@ use super::{
     },
 };
 use crate::{
-    Space,
+    Length, Space,
+    icon_button::{IconButton, IconButtonProfile},
     layout::{self, enter_action},
     tokens,
 };
-use rune::{El, TextStyle, Tx, col, row, text};
+use rune::{El, Icon, TextStyle, Tx, col, row, text};
 use std::rc::Rc;
+
+fn toolbar_ghost_button<S: 'static>(
+    glyph: &'static Icon,
+    label: &str,
+    disabled: bool,
+    press: impl Fn(&mut S, &mut Tx) + 'static,
+) -> El {
+    let mut button = IconButton::action(glyph, label)
+        .profile(IconButtonProfile::Toolbar)
+        .disabled(disabled)
+        .on_press_tx(press);
+    if layout::touch_controls() {
+        button = button.size(tokens(layout::dark()).length(Length::TouchTarget).px() + 2.0);
+    }
+    button.build()
+}
 
 /// The Extensions section's search field with its refresh and install-from-file buttons.
 /// `install` is `None` where the host cannot read a package file.
@@ -31,7 +48,7 @@ pub fn extension_toolbar<S: 'static>(
         .mb(t.space(Space::Sm).px())
         .child(search.grow(1.0).shrink().min_w(0.0))
         .child(
-            compact_ghost_button(
+            toolbar_ghost_button(
                 &crate::workspace_tree::icons::REFRESH_CW,
                 refresh_label,
                 refreshing,
@@ -41,7 +58,7 @@ pub fn extension_toolbar<S: 'static>(
         );
     if let Some((label, disabled, press)) = install {
         bar = bar.child(
-            compact_ghost_button(&FILE_ARCHIVE, label, disabled, move |s, tx| press(s, tx))
+            toolbar_ghost_button(&FILE_ARCHIVE, label, disabled, move |s, tx| press(s, tx))
                 .key("panel-extension-zip"),
         );
     }

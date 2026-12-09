@@ -767,9 +767,7 @@ impl Ui {
     pub(crate) fn load_empty_scene(&mut self, state: &str) {
         self.close_preview();
         let error = match state {
-            "no-git" => {
-                Some("Git is missing from the backend PATH. Restart CodeNomad after changing PATH.")
-            }
+            "no-git" => Some(crate::strings::t("filesPanel.gitInit.gitRequired")),
             "error" if self.mode == Mode::Changes => Some("fixture status refused"),
             "error" => Some("fixture history refused"),
             _ => None,

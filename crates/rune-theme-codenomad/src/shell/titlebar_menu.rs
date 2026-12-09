@@ -104,6 +104,24 @@ pub fn titlebar_menu_button<S: 'static>(
     }
 }
 
+/// Compact titlebar menu trigger shown at narrow widths so top-level menus never collide with
+/// window caption buttons.
+pub fn titlebar_menu_compact_button<S: 'static>(
+    key: &'static str,
+    label: &str,
+    active: bool,
+    activate: impl Fn(&mut S, &mut Tx) + 'static,
+) -> El {
+    crate::icon_button::IconButton::disclosure(&icons::MORE_HORIZONTAL, label, active)
+        .profile(crate::icon_button::IconButtonProfile::Compact)
+        .key(key)
+        .no_help()
+        .on_press_tx(activate)
+        .build()
+        .has_popup(rune::HasPopup::Menu)
+        .preserve_focus_on_press(true)
+}
+
 /// Anchored in-window titlebar dropdown menu with optional nested submenu support.
 #[allow(clippy::too_many_arguments)]
 pub fn titlebar_menu_popover<S: 'static>(

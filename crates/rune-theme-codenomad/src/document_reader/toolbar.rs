@@ -27,12 +27,21 @@ fn header_icon_button<S: 'static>(
     disabled: bool,
     press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
+    let t = tokens(dark);
+    let side = t
+        .length(if crate::layout::touch_controls() {
+            Length::TouchTarget
+        } else {
+            Length::ControlSmall
+        })
+        .px();
     let mut btn = button
         .profile(IconButtonProfile::CanvasToolbar)
+        .size(side)
         .disabled(disabled)
         .on_press_tx(press);
     if let Some(ink_role) = ink_role {
-        btn = btn.rest_ink(tokens(dark).color(ink_role));
+        btn = btn.rest_ink(t.color(ink_role));
     }
     btn.build_for(dark)
 }

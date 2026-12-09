@@ -73,6 +73,7 @@ fn reader_uses_product_palette_and_compact_named_actions() {
                 .unwrap();
             fills.push(reader.fill);
             let close = find("file-close");
+            let copy = find("file-copy-content");
             let wrap = find("file-wrap");
             assert!(close.rect[0] > wrap.rect[0]);
             assert_eq!(close.label.as_deref(), Some("Back to conversation"));
@@ -84,9 +85,17 @@ fn reader_uses_product_palette_and_compact_named_actions() {
                 close.rect[3], wrap.rect[3],
                 "file-close and file-wrap must share square header icon height"
             );
+            assert_eq!(
+                copy.rect[3], wrap.rect[3],
+                "file-copy-content and file-wrap must share square header icon height"
+            );
             assert!(
-                close.border_color.is_some() && close.border_color == wrap.border_color,
-                "file-close and file-wrap must share 1px border-base treatment"
+                wrap.border_color.is_some() && copy.border_color == wrap.border_color,
+                "file-copy-content and file-wrap must share 1px border-base treatment"
+            );
+            assert!(
+                close.border_color.is_none(),
+                "file-close must stay borderless via the unified window close control"
             );
             assert!(wrap.text.as_ref().is_none_or(String::is_empty));
             let gutter = find("file-line-numbers");

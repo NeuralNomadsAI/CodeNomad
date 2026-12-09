@@ -47,7 +47,7 @@ pub(crate) fn poll_edge(s: &mut State, tx: &mut rune::Tx) -> bool {
     s.transcript_display.timeline.scroll_seen_messages = msg_count;
     let next_edges = if msg_count == 0 {
         (false, false, false)
-    } else if prev_seen == 0 {
+    } else if prev_seen == 0 && position.viewport.max[1] <= 0.5 {
         // Wait one layout pass after messages first populate so viewport/max reflect them.
         tx.wake_after(std::time::Duration::ZERO);
         (false, false, false)
@@ -202,16 +202,13 @@ fn scroll_edge_flags(pos: timeline::ScrollPosition) -> (bool, bool, bool) {
 pub(crate) fn scroll_button_visibility(s: &State) -> (bool, bool) {
     let has_items = !s.messages.is_empty();
     let (measured, not_at_top, not_at_bottom) = s.transcript_display.timeline.scroll_edges;
-    if !measured {
-        return (has_items || s.can_older, has_items || s.history_detached);
-    }
     let show_oldest = s.can_older
         || (has_items
-            && (not_at_top
+            && ((measured && not_at_top)
                 || s.reader
                     .as_ref()
                     .is_some_and(crate::chat::reader::Reader::resuming_latest)));
-    let show_latest = s.history_detached || (has_items && not_at_bottom);
+    let show_latest = s.history_detached || (has_items && measured && not_at_bottom);
     (show_oldest, show_latest)
 }
 

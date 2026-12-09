@@ -117,7 +117,7 @@ pub fn right_panel_header_with_action(
                 .h_full()
                 .pr(inset(right))
                 .justify_end()
-                .items_center()
+                .items_start()
                 .border_sides([0.0, 0.0, border, 0.0], edge)
                 .border_layout()
                 .children(trailing_action.map(|btn| {

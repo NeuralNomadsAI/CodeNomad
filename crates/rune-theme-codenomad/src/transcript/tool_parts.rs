@@ -7,7 +7,7 @@ use super::{
 };
 use crate::{
     Space, TextRole,
-    layout::{self, Layout, dark},
+    layout::{self, dark},
     shell::icons as shell_icons,
     tokens,
 };

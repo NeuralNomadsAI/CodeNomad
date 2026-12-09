@@ -24,12 +24,14 @@ fn init() -> Scene {
 fn view(s: &Scene, cx: &mut Cx<Scene>) -> El {
     layout::render(cx, |_| {
         let mut conversation = rune::row()
+            .key("history-rail-scene")
             .w_full()
             .h_full()
             .fill(rune_theme_codenomad::tokens(layout::dark()).color("surface-canvas"))
             .on_layout(|s: &mut Scene, [_, _, width, _]| s.width = width)
             .child(
                 rune::col()
+                    .key("history-rail-content")
                     .grow(1.0)
                     .child(rune::text(format!("Selection: {}", s.active)))
                     .child(
@@ -69,9 +71,10 @@ fn view(s: &Scene, cx: &mut Cx<Scene>) -> El {
             |_, _, button| button,
         ) {
             let scroll = s.scroll.clone();
-            conversation = conversation.child(timeline::rail_slot(
-                rail.on_scroll_offset(move |pos| scroll.set(pos)),
-            ));
+            conversation = conversation.child(
+                timeline::rail_slot(rail.on_scroll_offset(move |pos| scroll.set(pos)))
+                    .key("history-rail-slot"),
+            );
         }
         conversation
     })

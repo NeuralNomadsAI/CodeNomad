@@ -251,9 +251,14 @@ pub fn panel_tabs_interactive<S: 'static>(
 ) -> El {
     let dark = layout::dark();
     let t = tokens(dark);
-    let height = t.metric("tabActive", "height").px();
+    let header_h = t.length(Length::PanelHeader).px();
+    let lane = scroll::scrollbar_lane(dark);
+    let height = (header_h - lane).max(t.metric("tabActive", "height").px());
+    let action_center = t.number("panel-header-action-center").px();
     let top_w = t.metric("tabActive", "borderTopWidth").px();
     let bottom_w = t.metric("tabActive", "borderBottomWidth").px();
+    let base_bottom_pad =
+        (height - top_w - bottom_w - 2.0 * (action_center - lane - top_w)).max(0.0);
     let start_edge = t.metric("tabActive", "borderLeftWidth").px();
     let end_edge = t.metric("tabActive", "borderRightWidth").px();
     let pad_x = t.space(Space::Lg).px();
@@ -319,6 +324,7 @@ pub fn panel_tabs_interactive<S: 'static>(
             .position_in_set(index + 1, tab_count)
             .h(height)
             .px(pad_x)
+            .pb(base_bottom_pad + if active { bottom_w } else { 0.0 })
             .center()
             .radius(0.0)
             .fill(background)

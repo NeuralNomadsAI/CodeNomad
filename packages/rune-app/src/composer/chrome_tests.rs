@@ -177,6 +177,8 @@ fn footer_exposes_accessible_names_and_tooltips_for_navigation_stop_and_send() {
             }
             .into(),
         ];
+        s.can_older = true;
+        s.history_detached = true;
         s.draft = TextEdit::new("follow-up");
     });
     rt.frame(0.0);
@@ -255,6 +257,8 @@ fn footer_shows_reading_status_badge_and_keeps_narrow_mobile_layout_unclipped() 
             }
             .into(),
         ];
+        s.can_older = true;
+        s.history_detached = true;
         assert!(s.composer.draft.attach(Attachment::Project {
             name: "view.rs".into(),
             path: "packages/rune-app/src/composer/very/deep/nested/path/view.rs".into(),

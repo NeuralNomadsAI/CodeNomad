@@ -151,7 +151,13 @@ pub fn save<S: 'static>(
     press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
     let t = tokens(dark);
-    let side = t.length(Length::IconButton).px();
+    let side = t
+        .length(if crate::layout::touch_controls() {
+            Length::TouchTarget
+        } else {
+            Length::ControlSmall
+        })
+        .px();
     let border = t.metric("gitContext", "borderBottomWidth").px();
     let help = if shortcut.is_empty() {
         label.to_owned()

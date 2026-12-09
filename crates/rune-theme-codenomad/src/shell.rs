@@ -26,7 +26,8 @@ pub use popup_fallback::{PopupMenuRequest, popup_fallback};
 use rune::{App, AppSpec, Cx, El, Icon, Tx, col, el, row, text};
 use rune_kit::{ControlSize, SidebarRow, WindowTitlebar};
 pub use titlebar_menu::{
-    TitlebarMenuEntry, focused_titlebar_editor, titlebar_menu_button, titlebar_menu_popover,
+    TitlebarMenuEntry, focused_titlebar_editor, titlebar_menu_button, titlebar_menu_compact_button,
+    titlebar_menu_popover,
 };
 
 // Shell layout breakpoints; `assets/theme.json` (`layout`) copies the right drawer's for fixtures.
@@ -335,6 +336,27 @@ pub fn application_quitting() -> bool {
     rune::quitting()
 }
 
+/// Minimum logical menu-strip width required to display all five top-level desktop menus
+/// comfortably across supported locales without crowding the window caption buttons.
+const TITLEBAR_MENUS_MIN_WIDTH: f32 = 320.0;
+const TITLEBAR_LOGO_SIZE: f32 = 16.0;
+
+pub fn titlebar_compact_menus<S>(cx: &Cx<S>) -> bool {
+    if !cfg!(any(target_os = "windows", target_os = "linux")) {
+        return false;
+    }
+    let (window_w, _) = cx.window_size();
+    if !window_w.is_finite() || window_w <= 0.0 {
+        return false;
+    }
+    let t = tokens(layout::dark());
+    let gutter = t.space(Space::Md).px();
+    let gap = t.space(Space::Sm).px();
+    let insets = cx.chrome_insets();
+    let reserved = insets.leading + insets.trailing + 2.0 * gutter + TITLEBAR_LOGO_SIZE + gap;
+    (window_w - reserved) < TITLEBAR_MENUS_MIN_WIDTH
+}
+
 pub fn titlebar<S>(cx: &mut Cx<S>, title: &str, rtl: bool, menus: El) -> El {
     let t = tokens(layout::dark());
     let gutter = t.space(Space::Md).px();
@@ -358,14 +380,10 @@ pub fn titlebar<S>(cx: &mut Cx<S>, title: &str, rtl: bool, menus: El) -> El {
         })
         .fill(t.color("surface-shade-strong"));
     if cfg!(any(target_os = "windows", target_os = "linux")) {
-        let logo = crate::empty_state::brand_logo_icon(16.0).key("titlebar-app-logo");
-        bar = bar.leading(
-            row()
-                .center_y()
-                .gap(t.space(Space::Sm).px())
-                .child(logo)
-                .child(menus),
-        );
+        let logo = crate::empty_state::brand_logo_icon(TITLEBAR_LOGO_SIZE).key("titlebar-app-logo");
+        bar = bar
+            .leading(logo)
+            .tabs(menus.shrink().min_w(0.0).clip_rounded(0.0));
     } else {
         bar = bar
             .leading(

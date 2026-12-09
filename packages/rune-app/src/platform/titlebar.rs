@@ -30,7 +30,9 @@ pub(crate) struct MenuState {
     #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
     native_locale_repaint: std::cell::Cell<bool>,
     #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
-    open: Option<Menu>,
+    open: Option<OpenMenu>,
+    #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+    compact: std::cell::Cell<bool>,
     #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
     open_in_submenu: bool,
     #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
@@ -280,11 +282,14 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         (s.wake)();
     }
     let skip_tab = s.shell.has_floating();
+    let compact = shell::titlebar_compact_menus(cx);
+    #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+    s.titlebar_menu.compact.set(compact);
     shell::titlebar(
         cx,
         crate::platform::desktop_window_title(),
         rtl,
-        menus(s, skip_tab),
+        menus(s, compact, skip_tab),
     )
 }
 
@@ -331,7 +336,10 @@ pub(crate) fn native_locale_for_test(state: &State) -> Option<&'static str> {
 }
 
 #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
-fn open_menu(s: &mut State, menu: Menu, tx: &mut Tx) {
+const COMPACT_MENU_KEY: &str = "window.menu.compact";
+
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+fn open_menu(s: &mut State, menu: OpenMenu, tx: &mut Tx) {
     let composer =
         tx.focus_within("composer") && s.composer_active() && !s.composer_editing_locked();
     s.titlebar_menu.open = Some(menu);
@@ -366,12 +374,33 @@ fn send_edit_key(s: &mut State, anchor: String, path: String, key: rune::KeyEven
 }
 
 #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
-fn menus(s: &State, skip_tab: bool) -> El {
+fn menus(s: &State, compact: bool, skip_tab: bool) -> El {
     // The menu bar holds them on macOS.
     if cfg!(target_os = "macos") && s.titlebar_menu.native_attached() {
         return row();
     }
     let active = s.titlebar_menu.open;
+    if compact {
+        return row()
+            .role("navigation")
+            .label(t("window.menu.ariaLabel"))
+            .child(
+                shell::titlebar_menu_compact_button(
+                    COMPACT_MENU_KEY,
+                    t("window.menu.ariaLabel"),
+                    active.is_some(),
+                    move |s: &mut State, tx| {
+                        if s.titlebar_menu.open.is_some() {
+                            s.titlebar_menu.dismiss();
+                            tx.instant();
+                        } else {
+                            open_menu(s, OpenMenu::Compact, tx);
+                        }
+                    },
+                )
+                .tab_index(if skip_tab { -1 } else { 0 }),
+            );
+    }
     row()
         .role("navigation")
         .label(t("window.menu.ariaLabel"))
@@ -380,21 +409,21 @@ fn menus(s: &State, skip_tab: bool) -> El {
             shell::titlebar_menu_button(
                 key,
                 t(key),
-                active == Some(menu),
+                active == Some(OpenMenu::Menu(menu)),
                 move |s: &mut State, tx| {
-                    if s.titlebar_menu.open == Some(menu) {
+                    if s.titlebar_menu.open == Some(OpenMenu::Menu(menu)) {
                         s.titlebar_menu.dismiss();
                         tx.instant();
                     } else {
-                        open_menu(s, menu, tx);
+                        open_menu(s, OpenMenu::Menu(menu), tx);
                     }
                 },
                 move |s: &mut State, inside, tx| {
                     if inside
                         && s.titlebar_menu.open.is_some()
-                        && s.titlebar_menu.open != Some(menu)
+                        && s.titlebar_menu.open != Some(OpenMenu::Menu(menu))
                     {
-                        s.titlebar_menu.open = Some(menu);
+                        s.titlebar_menu.open = Some(OpenMenu::Menu(menu));
                         s.titlebar_menu.open_in_submenu = false;
                         tx.instant();
                     }
@@ -487,12 +516,49 @@ fn menu_item(
 }
 
 #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+fn compact_menu_entries() -> Vec<TitlebarMenuEntry<State>> {
+    Menu::ALL
+        .into_iter()
+        .map(|menu| TitlebarMenuEntry::Item {
+            id: menu.key(),
+            label: t(menu.key()).to_owned(),
+            enabled: true,
+            checked: None,
+            shortcut: None,
+            on_select: Rc::new(move |s: &mut State, tx: &mut Tx| {
+                s.titlebar_menu.open = Some(OpenMenu::Menu(menu));
+                s.titlebar_menu.open_in_submenu = false;
+                tx.focus("titlebar-menu-popover", false);
+                tx.instant();
+            }),
+        })
+        .collect()
+}
+
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 fn build_overlay(s: &State, desktop: Desktop, layer: &mut Vec<El>) {
-    let Some(menu) = s.titlebar_menu.open else {
+    let Some(open) = s.titlebar_menu.open else {
         return;
     };
-    let anchor = menu.key();
-    let label = t(anchor);
+    let compact = s.titlebar_menu.compact.get();
+    let (anchor, label, menu_entries, nav_menu) = match open {
+        OpenMenu::Compact => (
+            COMPACT_MENU_KEY,
+            t("window.menu.ariaLabel"),
+            compact_menu_entries(),
+            None,
+        ),
+        OpenMenu::Menu(menu) => (
+            if compact {
+                COMPACT_MENU_KEY
+            } else {
+                menu.key()
+            },
+            t(menu.key()),
+            entries(s, menu, desktop),
+            Some(menu),
+        ),
+    };
     shell::titlebar_menu_popover(
         anchor,
         s.titlebar_menu
@@ -500,18 +566,20 @@ fn build_overlay(s: &State, desktop: Desktop, layer: &mut Vec<El>) {
             .as_ref()
             .map_or(anchor, EditTarget::anchor),
         label,
-        entries(s, menu, desktop),
+        menu_entries,
         |s: &mut State, tx| {
             if s.titlebar_menu.dismiss() {
                 tx.instant();
             }
         },
         move |s: &mut State, forward, tx| {
-            let next = menu.step(forward);
-            s.titlebar_menu.open = Some(next);
-            s.titlebar_menu.open_in_submenu = false;
-            tx.focus("titlebar-menu-popover", true);
-            tx.instant();
+            if let Some(menu) = nav_menu {
+                let next = menu.step(forward);
+                s.titlebar_menu.open = Some(OpenMenu::Menu(next));
+                s.titlebar_menu.open_in_submenu = false;
+                tx.focus("titlebar-menu-popover", true);
+                tx.instant();
+            }
         },
         layer,
     );
@@ -1154,6 +1222,13 @@ mod tests {
 
 #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 #[derive(Clone, Copy, PartialEq, Eq)]
+enum OpenMenu {
+    Compact,
+    Menu(Menu),
+}
+
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum Menu {
     File,
     Edit,
@@ -1188,6 +1263,6 @@ impl Menu {
 }
 
 #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
-fn menus(_: &State, _: bool) -> El {
+fn menus(_: &State, _: bool, _: bool) -> El {
     row()
 }

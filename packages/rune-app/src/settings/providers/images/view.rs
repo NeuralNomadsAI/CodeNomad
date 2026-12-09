@@ -3,10 +3,7 @@ use crate::strings::t;
 use codenomad_client::settings::images::{self, GenerationSelection, Mutation};
 use rune::{El, col, text};
 use rune_theme_codenomad::{
-    Space, TextRole, info_trigger,
-    layout::{self, Layout},
-    select::SelectOption,
-    settings as chrome,
+    Space, TextRole, info_trigger, layout::Layout, select::SelectOption, settings as chrome,
 };
 use std::{cell::RefCell, rc::Rc};
 

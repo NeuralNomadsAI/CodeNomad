@@ -5,7 +5,7 @@ use super::{
 };
 use crate::strings::t;
 use codenomad_client::settings::provider_auth::{Connection, ListedProvider};
-use rune::{El, col, text};
+use rune::{El, col};
 use rune_theme_codenomad::{
     Space, field_kit, info_trigger,
     layout::{self, Layout},
