@@ -155,6 +155,7 @@ impl<S: 'static> Combobox<S> {
             .as_deref()
             .unwrap_or(self.placeholder.as_str());
         let trigger = field_trigger_el(FieldTriggerChrome {
+            dark,
             key: format!("{}-value-trigger", self.key),
             label: &self.label,
             display,

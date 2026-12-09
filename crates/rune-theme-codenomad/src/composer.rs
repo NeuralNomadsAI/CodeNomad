@@ -963,38 +963,6 @@ pub fn send_button<S: 'static>(
     button.focus_ring(1.0, -1.0, kit.c.border_focus)
 }
 
-/// Anchored popup list for the Thinking / Variant selector.
-pub fn thinking_menu<S: 'static>(
-    anchor: &str,
-    label: &str,
-    active: Option<usize>,
-    items: impl IntoIterator<Item = (String, String)>,
-) -> rune_kit::PopupList<S> {
-    rune_kit::PopupList::new("composer-thinking-menu", anchor)
-        .label(label)
-        .active(active)
-        .items(
-            items
-                .into_iter()
-                .map(|(id, name)| rune_kit::PopupItem::new(id, name)),
-        )
-}
-
-/// Compact section heading for model picker groups (Recents / Models).
-pub fn model_section_heading(label: &str) -> El {
-    let t = tokens(layout::dark());
-    row()
-        .w_full()
-        .px(t.space(Space::Xs).px())
-        .pt(t.space(Space::Xs).px())
-        .child(
-            text(label)
-                .font(xs_regular())
-                .color(t.color("text-muted"))
-                .truncate(),
-        )
-}
-
 /// Flat inline worktree trigger matching the composer footer strip (`CO3`/`CO4`).
 pub(crate) fn worktree_bar_trigger<S: 'static>(
     ctx: &WorktreeBarContext,
@@ -1019,7 +987,18 @@ pub(crate) fn worktree_bar_trigger<S: 'static>(
     } else {
         format!("{} {display_value}", ctx.prefix)
     };
-    let toggle_action: Action<S> = Rc::new(move |s, _| toggle(s));
+    let focus_target = (!open && !labels.is_empty()).then(|| {
+        let idx = current
+            .and_then(|cur| labels.iter().position(|raw| raw.as_str() == cur))
+            .unwrap_or(0);
+        format!("option{idx}")
+    });
+    let toggle_action: Action<S> = Rc::new(move |s, tx| {
+        toggle(s);
+        if let Some(target) = &focus_target {
+            tx.focus(target.clone(), tx.focus_visible() || tx.by_keys());
+        }
+    });
     let click = toggle_action.clone();
     let trigger = if ctx.compact_icon_only {
         crate::select::inline_icon_trigger(

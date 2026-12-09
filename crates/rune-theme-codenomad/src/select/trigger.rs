@@ -9,6 +9,7 @@ use crate::{
 use rune::{El, HasPopup, KeyEvent, Spring, TextStyle, Tx, el, row, text};
 
 pub(crate) struct FieldTriggerChrome<'a> {
+    pub dark: bool,
     pub key: String,
     pub label: &'a str,
     pub display: &'a str,
@@ -32,7 +33,7 @@ pub(crate) struct FieldTriggerChrome<'a> {
 /// Shared field trigger visual & accessibility shell (`surface-control`, 1px inset `border-base`
 /// ring, optional leading icon, truncated label, rotating `disclosure::selector_chevron`).
 pub(crate) fn field_trigger_el(spec: FieldTriggerChrome<'_>) -> El {
-    let dark = layout::dark();
+    let dark = spec.dark;
     let t = tokens(dark);
     let k = kit(dark);
     let open = spec.open && !spec.disabled;
@@ -76,7 +77,9 @@ pub(crate) fn field_trigger_el(spec: FieldTriggerChrome<'_>) -> El {
     if let Some(val) = spec.current {
         trigger = trigger.a11y_value(val);
     }
-    if let Some(reason) = spec.disabled_reason {
+    if spec.disabled
+        && let Some(reason) = spec.disabled_reason
+    {
         trigger = trigger.description(reason).help(reason);
     } else {
         if let Some(help) = spec.help {

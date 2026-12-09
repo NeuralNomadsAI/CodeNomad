@@ -195,7 +195,7 @@ pub(super) fn make_choose_handlers<S: 'static>(
     let step_key: StepKeyFn = Box::new(move |el, options, selected_index, current, match_by_id| {
         let step = f.clone();
         el.chain_on_key(move |s: &mut S, event, tx| {
-            if event.mods != Mods::default() || tx.key_repeat() {
+            if event.mods != Mods::default() {
                 return false;
             }
             let delta = match event.key {
@@ -203,6 +203,9 @@ pub(super) fn make_choose_handlers<S: 'static>(
                 Key::Up => -1isize,
                 _ => return false,
             };
+            if tx.key_repeat() {
+                return true;
+            }
             let enabled: Vec<(usize, &str)> = options
                 .iter()
                 .enumerate()

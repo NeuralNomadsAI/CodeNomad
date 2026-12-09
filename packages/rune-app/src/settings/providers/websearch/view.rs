@@ -143,7 +143,7 @@ fn connections_bar<S: 'static>(
             select_options,
         )
         .trigger_key("websearch-provider-picker")
-        .placeholder(t("settings.providers.selectProvider"))
+        .hint(t("settings.providers.selectProvider"))
         .current(selected.map(|item| item.id.as_str()))
         .current_label(current_display)
         .open(picker_open)

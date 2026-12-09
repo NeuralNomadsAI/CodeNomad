@@ -467,11 +467,7 @@ impl Select {
                 |sel| sel == i,
             );
             let opt_key = opt.key.clone().unwrap_or_else(|| format!("option{i}"));
-            let fill = if selected {
-                t.color("menu-item-selected-bg")
-            } else {
-                rune::Color::TRANSPARENT
-            };
+            let (fill, hover) = option_row_colors(dark, selected, false, opt.disabled);
             let mut item = row()
                 .key(opt_key)
                 .role("option")
@@ -510,11 +506,10 @@ impl Select {
             if opt.disabled {
                 item = item.opacity(DISABLED_OPTION_OPACITY);
             } else {
-                item = item.hover(t.color("menu-item-hover-bg")).focus_ring(
-                    1.0,
-                    0.0,
-                    k.c.border_focus,
-                );
+                if let Some(hover) = hover {
+                    item = item.hover(hover);
+                }
+                item = item.focus_ring(1.0, 0.0, k.c.border_focus);
                 if let Some(choose) = &self.choose_row {
                     let chosen = if self.match_by_id {
                         opt.id.clone()
@@ -533,8 +528,7 @@ impl Select {
             .min_h(0.0)
             .shrink()
             .max_h(self.menu_max_height)
-            .child(overlay::scroll_viewport(&self.key, list))
-            .modal_click_outside(true);
+            .child(overlay::scroll_viewport(&self.key, list));
         popover = if let Some(fixed_w) = self.menu_width {
             popover.w(fixed_w)
         } else {
@@ -629,6 +623,7 @@ impl Select {
         let last_key = enabled_keys.last().cloned();
 
         let mut trigger = field_trigger_el(FieldTriggerChrome {
+            dark,
             key: trigger_key.clone(),
             label: &name,
             display,
