@@ -213,7 +213,7 @@ impl Drop for Harness {
 
 #[tokio::test]
 async fn absent_goal_plugin_in_settled_catalogue_resolves_immediately_without_poll_storm() {
-    let h = Harness::new(|_| json!([{ "id": "codenomad-session-pruning", "state": { "status": "active" } }])).await;
+    let h = Harness::new(|_| json!([{ "id": "codenomad", "state": { "status": "active" } }])).await;
     let started = Instant::now();
     let body = h.read_goal().await;
     assert_eq!(body, json!({ "status": "unavailable" }));

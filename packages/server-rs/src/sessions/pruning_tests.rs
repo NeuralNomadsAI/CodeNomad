@@ -180,7 +180,7 @@ async fn fake_native(State(mock): State<Arc<Mutex<NativeMock>>>, req: Request) -
         };
         return Json(json!({
             "location": { "directory": dir_param },
-            "data": [{ "id": "codenomad-session-pruning", "state": { "status": status } }]
+            "data": [{ "id": "codenomad", "state": { "status": status } }]
         }))
         .into_response();
     }
@@ -1449,9 +1449,8 @@ async fn batch_prune_route_validates_candidates_fences_carriers_and_receipts() {
     {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         let parsed = reqwest::Url::parse(&batch_url).unwrap();
-        let mut stream = tokio::net::TcpStream::connect((parsed.host_str().unwrap(), parsed.port().unwrap()))
-            .await
-            .unwrap();
+        let mut stream =
+            tokio::net::TcpStream::connect((parsed.host_str().unwrap(), parsed.port().unwrap())).await.unwrap();
         let req = format!(
             "POST {} HTTP/1.1\r\nHost: {}:{}\r\nContent-Type: application/json\r\nContent-Length: 262145\r\nConnection: close\r\n\r\n",
             parsed.path(),
@@ -1473,10 +1472,12 @@ async fn batch_prune_route_validates_candidates_fences_carriers_and_receipts() {
         .map(|i| json!({ "messageID": format!("m{i}"), "revision": rev_a, "toolCount": 1, "reasoningCount": 0 }))
         .collect();
     let results_25: Vec<Value> = (0..25)
-        .map(|i| json!({
-            "messageID": format!("m{i}"),
-            "result": { "status": "pruned", "messageID": format!("m{i}"), "revision": rev_b, "removedCount": 1 }
-        }))
+        .map(|i| {
+            json!({
+                "messageID": format!("m{i}"),
+                "result": { "status": "pruned", "messageID": format!("m{i}"), "revision": rev_b, "removedCount": 1 }
+            })
+        })
         .collect();
     h.mock.lock().unwrap().rpc_output = Some(json!({ "results": results_25 }));
     let single = h

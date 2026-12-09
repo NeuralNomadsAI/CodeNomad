@@ -10,7 +10,7 @@ import { setTimeout as delay } from "node:timers/promises"
 test("bundled installation supports two backends, clean close, crash expiry and reopening", async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), "codenomad-pruning-presence-"))
   const paths = { config: path.join(root, "config"), data: path.join(root, "data") }
-  const leases = path.join(paths.data, "session-pruning", "presence")
+  const leases = path.join(paths.data, "codenomad", "presence")
   let first: (() => Promise<void>) | undefined
   let second: (() => Promise<void>) | undefined
   let stop: (() => Promise<void>) | undefined
@@ -26,7 +26,7 @@ test("bundled installation supports two backends, clean close, crash expiry and 
     const bundle = Buffer.from("export const desktopPlugin = () => ({id: 'fixture'})")
     first = await installPruningPresence(bundle, paths)
     await check(() => registrations === 1)
-    const entry = path.join(paths.config, "plugins", "codenomad-session-pruning.ts")
+    const entry = path.join(paths.config, "plugins", "codenomad.ts")
     const source = await readFile(entry, "utf8")
     assert(!source.includes("node_modules"))
     second = await installPruningPresence(bundle, paths)
@@ -45,7 +45,7 @@ test("bundled installation supports two backends, clean close, crash expiry and 
     await check(() => registrations === 2)
     await stop(); stop = undefined
     assert.equal(disposals, 2)
-    assert.equal((await readdir(path.join(paths.data, "session-pruning"))).filter(name => name.endsWith(".mjs")).length, 1)
+    assert.equal((await readdir(path.join(paths.data, "codenomad"))).filter(name => name.endsWith(".mjs")).length, 1)
   } finally {
     await stop?.(); await first?.(); await second?.()
     await rm(root, { recursive: true, force: true })
@@ -79,7 +79,7 @@ test("installation preserves a user-authored plugin entry", async () => {
   const plugins = path.join(root, "plugins")
   try {
     await mkdir(plugins)
-    const entry = path.join(plugins, "codenomad-session-pruning.ts")
+    const entry = path.join(plugins, "codenomad.ts")
     await writeFile(entry, "// user work")
     await assert.rejects(installPruningPresence(Buffer.from("fixture"), { config: root, data: path.join(root, "data") }), /not managed/)
     assert.equal(await readFile(entry, "utf8"), "// user work")

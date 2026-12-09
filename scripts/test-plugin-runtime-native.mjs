@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url"
 import { setTimeout as delay } from "node:timers/promises"
 import { withProductRuntime } from "./native-product-fixture.mjs"
 
-const bundle = process.argv[3] ?? fileURLToPath(new URL("../packages/opencode-plugins/dist/plugins/session-pruning/plugin.mjs", import.meta.url))
+const bundle = process.argv[3] ?? fileURLToPath(new URL("../packages/opencode-plugins/dist/plugins/codenomad/plugin.mjs", import.meta.url))
 assert(path.isAbsolute(bundle), "Pass an absolute private bundle path")
 const { installPruningPresence } = await import("../packages/opencode-plugins/src/opencode/pruning-installation.ts")
 const { readManagedDesktopPlugins, managedDesktopPluginForSource } = await import("../packages/opencode-plugins/src/opencode/desktop-plugin-managed.ts")
@@ -21,7 +21,7 @@ try {
     const deadline = Date.now() + 15_000
     let plugin
     do {
-      plugin = (await client.plugin.list({ location })).data.find(item => item.id === "codenomad-session-pruning" || item.source.type === "local" && item.state.status === "failed")
+      plugin = (await client.plugin.list({ location })).data.find(item => item.id === "codenomad" || item.source.type === "local" && item.state.status === "failed")
       if (plugin?.state.status === "failed") throw new Error(JSON.stringify(plugin))
       if (plugin?.state.status === "active") break
       await delay(50)

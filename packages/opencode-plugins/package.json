@@ -6,11 +6,7 @@
   "license": "MIT",
   "type": "module",
   "scripts": {
-    "build": "bun run build:pruning && bun run build:automation && bun run build:missions && bun run build:memory",
-    "build:pruning": "bun ./scripts/build-session-pruning.mjs",
-    "build:automation": "bun ./scripts/build-automation-plugin.mjs",
-    "build:missions": "bun ./scripts/build-missions-plugin.mjs",
-    "build:memory": "bun ./scripts/build-memory-plugin.mjs",
+    "build": "bun ./scripts/build-codenomad-plugin.mjs",
     "typecheck": "tsc --noEmit -p tsconfig.json"
   },
   "dependencies": {

@@ -39,7 +39,7 @@ import { fixtureChildPid, hardKillFixtureChild, spawnFixtureChild, stopFixtureCh
 const cli = process.argv[2]
 assert(cli && path.isAbsolute(cli), "Pass absolute OpenCode CLI path")
 
-const bundlePath = path.resolve("packages/opencode-plugins/dist/plugins/missions/plugin.mjs")
+const bundlePath = path.resolve("packages/opencode-plugins/dist/plugins/codenomad/plugin.mjs")
 const root = temporaryFixtureRoot(path.join(await fixtureParent(), "mission-calendar-run-e2e-"))
 // CodeNomad never runs here: the presence directory stays empty.
 const presenceDir = path.join(root, "presence")
@@ -64,8 +64,8 @@ await writeFile(path.join(pluginDir, "package.json"), JSON.stringify({
   name: "codenomad-missions-e2e-shim", type: "module", exports: { ".": "./index.mjs" }, opencode: { server: "./index.mjs" },
 }), "utf8")
 await writeFile(path.join(pluginDir, "index.mjs"), `
-import { desktopPlugin } from ${JSON.stringify(pathToFileURL(bundlePath).href)}
-export default desktopPlugin(${JSON.stringify(presenceDir)})
+import { missionsPlugin } from ${JSON.stringify(pathToFileURL(bundlePath).href)}
+export default missionsPlugin(${JSON.stringify(presenceDir)})
 `, "utf8")
 
 // A scripted model. A tool result ends the turn. The coordinator delegates one independent

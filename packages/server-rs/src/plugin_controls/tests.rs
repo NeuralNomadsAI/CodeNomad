@@ -374,3 +374,37 @@ fn discovery_entrypoint_selection_handles_server_before_index_and_ambiguity() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn read_managed_desktop_plugins_recognizes_unified_codenomad_and_missions_shims() {
+    let dir = crate::shared::test_dir("managed-disc");
+    let config = dir.join("profile").join("opencode");
+    std::fs::create_dir_all(&config).unwrap();
+    let paths = crate::extensions::provision::namespace(config.to_str().unwrap()).unwrap();
+    let bundle = b"// CodeNomad plugin IDs: [\"codenomad\",\"codenomad.missions\"]\nexport const desktopPlugin = () => ({})\nexport const missionsPlugin = () => ({})\n";
+
+    let desktop = crate::extensions::provision::install("codenomad", bundle, None, &paths, "").unwrap();
+    let missions = crate::extensions::provision::install("missions", bundle, Some(b"provider"), &paths, "").unwrap();
+
+    let style = Style::host();
+    let found = super::discovery::read_managed_desktop_plugins(config.to_str().unwrap(), style);
+    assert_eq!(found.len(), 2);
+
+    let desktop_entry = desktop.entry.to_string_lossy().into_owned();
+    let missions_entry = missions.entry.to_string_lossy().into_owned();
+    let desktop_found = managed_desktop_plugin_for_source(&found, &desktop_entry, style).unwrap();
+    let missions_found = managed_desktop_plugin_for_source(&found, &missions_entry, style).unwrap();
+    assert_eq!(desktop_found.ids, vec!["codenomad"]);
+    assert_eq!(missions_found.ids, vec!["codenomad.missions"]);
+    assert_eq!(desktop_found.plugin, missions_found.plugin);
+
+    // Reject a bundle whose header omits the shim's plugin ID.
+    let bad_bundle = b"// CodeNomad plugin IDs: [\"codenomad\"]\nexport const missionsPlugin = () => ({})\n";
+    let bad_missions = crate::extensions::provision::install("missions", bad_bundle, None, &paths, "").unwrap();
+    let found_after = super::discovery::read_managed_desktop_plugins(config.to_str().unwrap(), style);
+    let missions_after = managed_desktop_plugin_for_source(&found_after, &missions_entry, style).unwrap();
+    assert!(missions_after.ids.is_empty());
+
+    crate::extensions::provision::dispose(&[desktop, missions, bad_missions]);
+    let _ = std::fs::remove_dir_all(&dir);
+}

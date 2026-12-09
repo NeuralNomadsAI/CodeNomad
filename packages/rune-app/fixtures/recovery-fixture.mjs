@@ -57,7 +57,7 @@ const native=fixtureEndpoint(async(req,res)=>{
   }
   if(suspend&&url.pathname===`/api/session/${session}/form`)return json({data:hiddenQuestion?[form]:[]})
   if(suspend&&url.pathname==='/api/model')return json({data:[]})
-  if(url.pathname==='/api/plugin')return json({location:{directory:project},data:[{id:'codenomad-session-pruning',state:{status:'active'}}]})
+  if(url.pathname==='/api/plugin')return json({location:{directory:project},data:[{id:'codenomad',state:{status:'active'}}]})
   if(['/api/rpc/codenomad.session-pruning/window','/api/rpc/codenomad.session-pruning/windowUserFilesV1'].includes(url.pathname)){
     const {input}=JSON.parse(raw);assert.equal(input.sessionID,session)
     stats.pages++;if(input.target.kind==='latest')stats.latestReads++

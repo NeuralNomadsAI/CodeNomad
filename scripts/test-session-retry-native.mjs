@@ -10,7 +10,7 @@ const events = []
 const post = body => ({ method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) })
 await withCodenomadRs({
   cli: process.argv[2],
-  plugins: "session-pruning",
+  plugins: "codenomad",
   prepare: () => ({ update: "disable", snapshots: false }),
   async respond(request, _kind, response) {
     const latest = request.messages.findLast(message => message.role === "user")?.content

@@ -363,7 +363,7 @@ const upstream=fixtureEndpoint(async(req,res)=>{
       if(uncertain&&stats.created===1){res.statusCode=500;return json({error:'simulated response lost after creation'})}
       return json({data:created})
     }
-    if(url.pathname==='/api/plugin')return json({location:{directory:url.searchParams.get('location[directory]')??project},data:[{id:'codenomad-session-pruning',state:{status:'active'}}]})
+    if(url.pathname==='/api/plugin')return json({location:{directory:url.searchParams.get('location[directory]')??project},data:[{id:'codenomad',state:{status:'active'}}]})
     const history=historyResponse(url.pathname,raw,{stores,records,project,linked,directory:url.searchParams.get('location[directory]'),webSearch,webTouchHistory,webOutline,compare})
     if(history)return json(history)
     if(url.pathname==='/api/rpc/codenomad.missions/scheduleCarrierRead')return json({output:{owned:false}})

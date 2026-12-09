@@ -2,7 +2,7 @@ import fs from "node:fs/promises"
 import { performance } from "node:perf_hooks"
 import path from "node:path"
 import { AGENTS_LEASE_MAX_BYTES, leaseAgentFiles, type AgentFiles } from "./extension-agents"
-import { LEASE_REQUEST_MAX_BYTES } from "./lease-request"
+import { leaseRequests } from "./lease-request"
 import { leaseRequestsMemory } from "./memory/activation"
 import { registeredReadiness } from "./desktop-plugin-readiness"
 
@@ -99,6 +99,10 @@ type RequestSnapshot = { users: number; checkedAt: number; requested: boolean; p
 type RequestKind = { key: symbol; matches: (content: string) => boolean }
 const requestScope = globalThis as typeof globalThis & { [key: symbol]: Map<string, RequestSnapshot> | undefined }
 const MEMORY: RequestKind = { key: Symbol.for("codenomad.desktop-plugin-presence.memory.v1"), matches: leaseRequestsMemory }
+const AUTOMATION: RequestKind = {
+  key: Symbol.for("codenomad.desktop-plugin-presence.automation.v1"),
+  matches: content => leaseRequests(content, "automation"),
+}
 
 function acquireRequestSnapshot(kind: RequestKind, directory: string) {
   const snapshots = requestScope[kind.key] ??= new Map<string, RequestSnapshot>()
@@ -133,7 +137,7 @@ async function leasesRequest(directory: string, matches: RequestKind["matches"],
     const file = path.join(directory, name)
     const entry = await fs.stat(file).catch(() => undefined)
     return Boolean(entry?.isFile() && now - entry.mtimeMs < PRESENCE_EXPIRY_MS
-      && entry.size > 0 && entry.size <= LEASE_REQUEST_MAX_BYTES && await leaseFileRequests(file, matches))
+      && entry.size > 0 && entry.size <= AGENTS_LEASE_MAX_BYTES && await leaseFileRequests(file, matches))
   }))
   return requests.some(Boolean)
 }
@@ -143,9 +147,11 @@ async function leaseFileRequests(file: string, matches: RequestKind["matches"]):
   const handle = await fs.open(file, "r").catch(() => undefined)
   if (!handle) return false
   try {
-    const buffer = Buffer.alloc(LEASE_REQUEST_MAX_BYTES + 1)
+    const size = (await handle.stat()).size
+    if (size <= 0 || size > AGENTS_LEASE_MAX_BYTES) return false
+    const buffer = Buffer.alloc(Math.min(size + 1, AGENTS_LEASE_MAX_BYTES + 1))
     const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0)
-    return bytesRead <= LEASE_REQUEST_MAX_BYTES && matches(buffer.toString("utf8", 0, bytesRead))
+    return bytesRead <= AGENTS_LEASE_MAX_BYTES && matches(buffer.toString("utf8", 0, bytesRead))
   } catch {
     return false
   } finally {
@@ -171,6 +177,12 @@ function observeRequest(kind: RequestKind, directory: string | readonly string[]
  * shared per-process observation. `read` reuses a scan younger than one interval.
  */
 export const observeMemoryRequest = (directory: string | readonly string[]) => observeRequest(MEMORY, directory)
+
+/**
+ * Whether any live lease of these presence directories requests desktop automation, from the
+ * shared per-process observation. `read` reuses a scan younger than one interval.
+ */
+export const observeAutomationRequest = (directory: string | readonly string[]) => observeRequest(AUTOMATION, directory)
 
 // The extension agents the live leases carry, with their own shared observation like requests.
 type AgentsSnapshot = { users: number; checkedAt: number; files: AgentFiles; pending?: Promise<AgentFiles> }

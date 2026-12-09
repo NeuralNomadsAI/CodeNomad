@@ -70,7 +70,7 @@ static OPENCODE: LazyLock<Regex> = LazyLock::new(|| {
     .unwrap()
 });
 /// The lease `extension-agents.ts` reads at most this much of.
-const AGENTS_LEASE_LIMIT: usize = 1024 * 1024;
+const AGENTS_LEASE_LIMIT: usize = 1024 * 1024 - 64;
 static RELEASE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$").unwrap());
 static FETCH: LazyLock<reqwest::Client> = LazyLock::new(|| {
     reqwest::Client::builder()

@@ -174,7 +174,7 @@ try {
     const plugins = (await client.plugin.list({ location }, options())).data
     const failed = plugins.filter(item => item.source.type !== "builtin" && item.state.status === "failed")
     assert.equal(failed.length, 0, JSON.stringify(failed))
-    return plugins.some(item => item.id === "codenomad-session-pruning" && item.state.status === "active")
+    return plugins.some(item => item.id === "codenomad" && item.state.status === "active")
   })
   phase = "seed"
   for (const session of [a, b]) {

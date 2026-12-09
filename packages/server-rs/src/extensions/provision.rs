@@ -3,11 +3,11 @@
 //!
 //! Always the reference set under `serve`, like the reference; the positional
 //! launch opts in with `CNRS_PROVISION_PLUGINS` (`1` = the reference set, see
-//! `selected`, or a comma list). Payloads (`<feature>/plugin.mjs`, Missions
-//! `provider.mjs`) come from `../Resources/plugins` in a macOS `.app` bundle,
-//! else the packaged TypeScript build's `dist/plugins/` beside the binary,
-//! else `plugins/` (positional launch: `CNRS_PLUGIN_ASSETS` first).
-//! `lifecycle` runs it on every daemon connection.
+//! `selected`, or a comma list). Payloads (`codenomad/plugin.mjs`, optional
+//! Missions `missions/provider.mjs`) come from `../Resources/plugins` in a
+//! macOS `.app` bundle, else the packaged TypeScript build's `dist/plugins/`
+//! beside the binary, else `plugins/` (positional launch: `CNRS_PLUGIN_ASSETS`
+//! first). `lifecycle` runs it on every daemon connection.
 //! The discovery root is the one the connected daemon reports through
 //! `GET /api/config`, never this process's environment. Payloads are
 //! content-addressed (`<sha256>.mjs`) in the sibling `.codenomad/<root-hash>/`
@@ -23,8 +23,9 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
-/// In `prepareDesktopPluginPresence` order.
-pub const FEATURES: [&str; 4] = ["session-pruning", "automation", "missions", "memory"];
+/// In provisioning order: the unified desktop plugin, then Missions.
+pub const FEATURES: [&str; 2] = ["codenomad", "missions"];
+const RETIRED_FEATURES: [&str; 3] = ["session-pruning", "automation", "memory"];
 const MAX_BUNDLE: u64 = 32 * 1024 * 1024;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -81,6 +82,14 @@ fn marker(feature: &str) -> String {
     format!("// Managed by CodeNomad: {} lifecycle v1\n", feature.replace('-', " "))
 }
 
+fn entry_name(feature: &str) -> String {
+    if feature == "codenomad" { "codenomad.ts".to_owned() } else { format!("codenomad-{feature}.ts") }
+}
+
+fn export_name(feature: &str) -> &'static str {
+    if feature == "missions" { "missionsPlugin" } else { "desktopPlugin" }
+}
+
 struct Storage {
     directory: PathBuf,
     presence: Vec<PathBuf>,
@@ -91,13 +100,16 @@ fn parse_entry(feature: &str, source: &str) -> Result<Option<Storage>, String> {
     let invalid = |what: &str| Err(format!("Invalid managed CodeNomad plugin {what}"));
     let Some(rest) = source.strip_prefix(&marker(feature)) else { return Ok(None) };
     let shape = regex::Regex::new(
-        r#"^import \{ desktopPlugin \} from ("(?:[^"\\]|\\.)*")\nexport default desktopPlugin\((.+)\)\n$"#,
+        r#"^import \{ (desktopPlugin|missionsPlugin) \} from ("(?:[^"\\]|\\.)*")\nexport default (desktopPlugin|missionsPlugin)\((.+)\)\n$"#,
     )
     .expect("static entry pattern");
     let Some(m) = shape.captures(rest) else { return invalid("entry") };
-    let url: String = serde_json::from_str(&m[1]).map_err(|_| "Invalid managed CodeNomad plugin entry")?;
+    if &m[1] != &m[3] || (&m[1] == "missionsPlugin" && feature != "missions") {
+        return invalid("entry");
+    }
+    let url: String = serde_json::from_str(&m[2]).map_err(|_| "Invalid managed CodeNomad plugin entry")?;
     let args: Vec<Value> =
-        serde_json::from_str(&format!("[{}]", &m[2])).map_err(|_| "Invalid managed CodeNomad plugin arguments")?;
+        serde_json::from_str(&format!("[{}]", &m[4])).map_err(|_| "Invalid managed CodeNomad plugin arguments")?;
     if args.is_empty() || args.len() > 2 {
         return invalid("arguments");
     }
@@ -120,6 +132,7 @@ fn parse_entry(feature: &str, source: &str) -> Result<Option<Storage>, String> {
         return invalid("presence");
     }
     let directory = presence[0].parent().expect("checked").to_path_buf();
+    let shared_bundle_dir = (feature == "missions").then(|| directory.parent().map(|p| p.join("codenomad"))).flatten();
     let parsed = reqwest::Url::parse(&url).map_err(|_| "Invalid managed CodeNomad plugin storage")?;
     let plugin = (parsed.scheme() == "file"
         && parsed.query().is_none()
@@ -133,7 +146,11 @@ fn parse_entry(feature: &str, source: &str) -> Result<Option<Storage>, String> {
                 .is_some_and(|h| h.len() == 64 && h.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)))
         })
     };
-    let Some(plugin) = plugin.filter(|p| p.parent() == Some(&directory) && hashed(p, ".mjs")) else {
+    let Some(plugin) = plugin.filter(|p| {
+        let valid_dir = p.parent() == Some(directory.as_path())
+            || shared_bundle_dir.as_deref().is_some_and(|dir| p.parent() == Some(dir));
+        valid_dir && hashed(p, ".mjs")
+    }) else {
         return invalid("storage");
     };
     if let Some(artifacts) = args.get(1) {
@@ -157,10 +174,11 @@ fn parse_entry(feature: &str, source: &str) -> Result<Option<Storage>, String> {
                 })
                 && a["file"].as_str().is_some_and(|f| {
                     let f = Path::new(f);
-                    f.parent() == Some(&directory)
+                    let valid_parent =
+                        if role == "provider" { f.parent() == Some(directory.as_path()) } else { f == plugin };
+                    valid_parent
                         && f.file_name().and_then(|n| n.to_str())
                             == Some(&format!("{}{suffix}", a["sha256"].as_str().unwrap_or("")))
-                        && (role != "runtime" || f == plugin)
                 });
             if !ok {
                 return invalid("Missions artifacts");
@@ -222,6 +240,38 @@ fn read_regular_shim(path: &Path) -> io::Result<Option<String>> {
     Ok(Some(content))
 }
 
+/// Removes retired CodeNomad-managed shims (`codenomad-session-pruning.ts`,
+/// `codenomad-automation.ts`, `codenomad-memory.ts`) before writing `codenomad.ts`
+/// so a daemon reload never loads duplicate RPC or tool providers. Never touches
+/// symlinks, directories or foreign/user-authored files.
+fn retire_legacy_shims(paths: &Paths) -> io::Result<()> {
+    let plugins_dir = paths.config.join("plugins");
+    for legacy in RETIRED_FEATURES {
+        let path = plugins_dir.join(format!("codenomad-{legacy}.ts"));
+        crate::bench::checked_fixture_path(&path)?;
+        let meta = match fs::symlink_metadata(&path) {
+            Ok(meta) => meta,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+            Err(_) => continue,
+        };
+        if !meta.file_type().is_file() {
+            continue;
+        }
+        let Ok(Some(content)) = read_regular_shim(&path) else {
+            continue;
+        };
+        let managed = matches!(parse_entry(legacy, &content), Ok(Some(_)))
+            || (legacy == "automation" && legacy_automation(&content));
+        if managed
+            && let Err(e) = fs::remove_file(&path)
+            && e.kind() != io::ErrorKind::NotFound
+        {
+            return Err(e);
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 pub fn install(
     feature: &'static str,
@@ -251,7 +301,7 @@ pub fn install_checked(
     }
     let marker = marker(feature);
     let hash = artifact::sha256_hex(bundle);
-    let entry = paths.config.join("plugins").join(format!("codenomad-{feature}.ts"));
+    let entry = paths.config.join("plugins").join(entry_name(feature));
     crate::bench::checked_fixture_path(&entry)?;
     let existing = read_regular_shim(&entry)?;
     if existing.as_ref().is_some_and(|s| !s.starts_with(&marker) && !(feature == "automation" && legacy_automation(s)))
@@ -270,8 +320,14 @@ pub fn install_checked(
     }
     let retained = storage.as_ref().filter(|s| !within(&s.directory, &paths.config));
     let directory = retained.map_or_else(|| paths.data.join(feature), |s| s.directory.clone());
+    let bundle_dir = if feature == "missions" {
+        directory.parent().map_or_else(|| paths.data.join("codenomad"), |parent| parent.join("codenomad"))
+    } else {
+        directory.clone()
+    };
+    crate::bench::checked_fixture_path(&bundle_dir)?;
     let leases = directory.join("presence");
-    let plugin = directory.join(format!("{hash}.mjs"));
+    let plugin = bundle_dir.join(format!("{hash}.mjs"));
     let url = reqwest::Url::from_file_path(&plugin).map_err(|_| fail("Plugin path has no file URL".into()))?;
     let mut seen = HashSet::new();
     let presence: Vec<String> = std::iter::once(leases.clone())
@@ -285,8 +341,9 @@ pub fn install_checked(
     let artifacts = provider_hash.as_ref().map(|h| {
         json!({"provider":{"file":provider_file.as_ref().unwrap(),"sha256":h},"runtime":{"file":plugin,"sha256":hash}})
     });
+    let export = export_name(feature);
     let source = format!(
-        "{marker}import {{ desktopPlugin }} from {}\nexport default desktopPlugin({}{})\n",
+        "{marker}import {{ {export} }} from {}\nexport default {export}({}{})\n",
         json!(url.as_str()),
         presence_arg,
         artifacts.map(|a| format!(", {a}")).unwrap_or_default()
@@ -294,6 +351,7 @@ pub fn install_checked(
     crate::bench::checked_fixture_path(&leases)?;
     fs::create_dir_all(&leases)?;
     crate::bench::checked_fixture_path(&leases)?;
+    fs::create_dir_all(&bundle_dir)?;
     fs::create_dir_all(entry.parent().expect("entry has a parent"))?;
     // Immutable, content-addressed payloads keep running instances independent of upgrades.
     let mut runtime_id = artifact::install(&plugin, bundle, &hash)?;
@@ -317,6 +375,12 @@ pub fn install_checked(
     let lease = leases.join(format!("{}.lease", uuid::Uuid::new_v4()));
     artifact::write_replacing(&lease, lease_content.as_bytes())?;
     let published = (|| {
+        if feature == "codenomad" {
+            if !still_current() {
+                return Err(fail("OpenCode connection replaced before retiring legacy plugin entries".into()));
+            }
+            retire_legacy_shims(paths)?;
+        }
         if existing.as_deref() != Some(&source) {
             if !still_current() {
                 return Err(fail("OpenCode connection replaced before writing plugin entry".into()));
@@ -370,18 +434,17 @@ pub fn dispose(installed: &[Installed]) {
 }
 
 /// `lease-request.ts`: `{"version":1,"<field>":true}` while requested, else empty.
+#[cfg(test)]
 pub fn lease_request(field: &str, requested: bool) -> String {
     if requested { format!("{{\"version\":1,{}:true}}", json!(field)) } else { String::new() }
 }
 
-/// The reference `index.ts` set: pruning always; automation only for a desktop
-/// native parent (`CODENOMAD_NATIVE_PARENT=1`); Missions and memory with the
-/// backend's Missions host. A comma list selects features explicitly.
+/// The default set: unified `codenomad` (gating memory/automation in its lease) and `missions`.
+/// A comma list selects features explicitly.
 pub fn selected() -> Result<Vec<&'static str>, String> {
     let Some(value) = crate::config::provision_plugins() else { return Ok(vec![]) };
     if value == "1" {
-        let parent = crate::config::native_parent();
-        return Ok(FEATURES.iter().copied().filter(|f| *f != "automation" || parent).collect());
+        return Ok(FEATURES.to_vec());
     }
     let mut chosen: Vec<&'static str> = Vec::new();
     for name in value.split(',').map(str::trim).filter(|s| !s.is_empty()) {
@@ -390,7 +453,6 @@ pub fn selected() -> Result<Vec<&'static str>, String> {
             chosen.push(feature);
         }
     }
-    // Provisioning order of `prepareDesktopPluginPresence`.
     chosen.sort_by_key(|f| FEATURES.iter().position(|x| x == f));
     Ok(chosen)
 }
@@ -428,21 +490,21 @@ fn plugin_folder(folder: &Path) -> PathBuf {
 }
 
 pub fn payloads(feature: &str) -> io::Result<(Vec<u8>, Option<Vec<u8>>)> {
-    let dir = assets()?.join(feature);
-    let read = |name: &str| {
-        artifact::read_bounded(&dir.join(name), MAX_BUNDLE)?
-            .ok_or_else(|| io::Error::other(format!("Bundled plugin payload missing: {feature}/{name}")))
+    let root = assets()?;
+    let read = |dir: &str, name: &str| {
+        artifact::read_bounded(&root.join(dir).join(name), MAX_BUNDLE)?
+            .ok_or_else(|| io::Error::other(format!("Bundled plugin payload missing: {dir}/{name}")))
     };
     let provider = if feature == "missions" {
-        match fs::symlink_metadata(dir.join("provider.mjs")) {
+        match fs::symlink_metadata(root.join("missions").join("provider.mjs")) {
             Err(e) if e.kind() == io::ErrorKind::NotFound => None,
             Err(e) => return Err(e),
-            Ok(_) => Some(read("provider.mjs")?),
+            Ok(_) => Some(read("missions", "provider.mjs")?),
         }
     } else {
         None
     };
-    Ok((read("plugin.mjs")?, provider))
+    Ok((read("codenomad", "plugin.mjs")?, provider))
 }
 
 /// `resolveDesktopPluginPaths` on the current connection: `config.get` only.
