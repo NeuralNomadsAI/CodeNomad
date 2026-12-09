@@ -63,8 +63,6 @@ pub fn create_dialog<S: 'static>(
     let on_cancel = Rc::new(on_cancel);
     let cancel_press = on_cancel.clone();
     let dismiss_action = on_cancel;
-    let on_confirm = Rc::new(on_confirm);
-    let confirm_press = on_confirm.clone();
 
     let header = row()
         .full_width()
@@ -84,15 +82,16 @@ pub fn create_dialog<S: 'static>(
         )
         .child(close_control);
 
-    let confirm_btn = rune_kit::Button::new(confirm_label)
-        .variant(rune_kit::ButtonVariant::Submit)
+    let confirm_btn = crate::button::Button::primary(confirm_label)
         .disabled(confirm_disabled)
-        .on_press_tx(move |s, tx| confirm_press(s, tx))
-        .build(&k)
-        .on_key(enter_action(on_confirm))
-        .key(CREATE_CONFIRM);
-    let cancel_btn = layout::button_tx(cancel_label, submitting, move |s, tx| cancel_press(s, tx))
-        .key(CREATE_CANCEL);
+        .key(CREATE_CONFIRM)
+        .on_press_tx(on_confirm)
+        .build();
+    let cancel_btn = crate::button::Button::secondary(cancel_label)
+        .disabled(submitting)
+        .key(CREATE_CANCEL)
+        .on_press_tx(move |s, tx| cancel_press(s, tx))
+        .build();
 
     let mut body = col()
         .full_width()
@@ -121,14 +120,7 @@ pub fn create_dialog<S: 'static>(
         body = body.child(crate::feedback::inline_error(err));
     }
 
-    let body = body.child(
-        row()
-            .full_width()
-            .justify_end()
-            .separate(Space::Sm)
-            .child(cancel_btn)
-            .child(confirm_btn),
-    );
+    let body = body.child(crate::button::confirm_footer(cancel_btn, confirm_btn));
 
     let surface = col()
         .key(CREATE_DIALOG)
@@ -177,11 +169,6 @@ pub fn delete_dialog<S: 'static>(
     let inset = t.space(Space::Md).px();
     let vw = if viewport.0 > 0.0 { viewport.0 } else { 1400.0 };
     let width = (vw - inset * 2.0).clamp(0.0, 480.0);
-
-    let on_cancel = Rc::new(on_cancel);
-    let cancel_press = on_cancel.clone();
-    let on_confirm = Rc::new(on_confirm);
-    let confirm_press = on_confirm.clone();
 
     let header = row()
         .full_width()
@@ -338,25 +325,19 @@ pub fn delete_dialog<S: 'static>(
         body = body.child(err_card);
     }
 
-    let cancel_btn = layout::button_tx(cancel_label, submitting, move |s, tx| cancel_press(s, tx))
+    let cancel_btn = crate::button::Button::secondary(cancel_label)
+        .disabled(submitting)
         .key(DELETE_CANCEL)
-        .autofocus();
-    let confirm_btn = rune_kit::Button::new(confirm_label)
-        .variant(rune_kit::ButtonVariant::Danger)
+        .autofocus(true)
+        .on_press_tx(on_cancel)
+        .build();
+    let confirm_btn = crate::button::Button::danger(confirm_label)
         .disabled(confirm_disabled)
-        .on_press_tx(move |s, tx| confirm_press(s, tx))
-        .build(&k)
         .key(DELETE_CONFIRM)
-        .on_key(enter_action(on_confirm));
+        .on_press_tx(on_confirm)
+        .build();
 
-    let body = body.child(
-        row()
-            .full_width()
-            .justify_end()
-            .separate(Space::Sm)
-            .child(cancel_btn)
-            .child(confirm_btn),
-    );
+    let body = body.child(crate::button::confirm_footer(cancel_btn, confirm_btn));
 
     // Non-dismissible on outside click, matching Solid's destructive confirmation dialog.
     let surface = col()

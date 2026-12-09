@@ -1046,24 +1046,26 @@ pub(super) fn view(s: &Window, cx: &mut Cx<Window>) -> El {
                 },
             ));
         } else if active_confirm_close == Some(CloseConfirm::Memory) {
-            layers.push(rune_theme_codenomad::document_reader::editor::confirmation(
-                layout::dark(),
-                t("settings.memory.discard"),
-                t("settings.memory.cancel"),
-                t("settings.memory.discardConfirm"),
-                |s: &mut Window, accept, tx| {
-                    if accept && refuse_automation_close() {
-                        return;
-                    }
-                    s.confirm_close = None;
-                    if accept {
-                        s.memory_editor = Default::default();
-                        s.request_close(tx);
-                    } else {
-                        s.cancel_close_main();
-                    }
-                },
-            ));
+            layers.push(
+                rune_theme_codenomad::document_reader::editor::confirmation_danger(
+                    layout::dark(),
+                    t("settings.memory.discard"),
+                    t("settings.memory.cancel"),
+                    t("settings.memory.discardConfirm"),
+                    |s: &mut Window, accept, tx| {
+                        if accept && refuse_automation_close() {
+                            return;
+                        }
+                        s.confirm_close = None;
+                        if accept {
+                            s.memory_editor = Default::default();
+                            s.request_close(tx);
+                        } else {
+                            s.cancel_close_main();
+                        }
+                    },
+                ),
+            );
         } else if let Some(next_section) = s.pending_section.filter(|&next| {
             s.general.dirty() && !palette_saving && s.can_open_section(&prefs, next)
         }) {

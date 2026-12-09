@@ -1,12 +1,13 @@
 //! Modal dialogs owned by the launcher: Clone repository (A6) and Instance disconnected.
 use crate::{
-    Space, TextRole, kit,
-    layout::{self, Layout, dark},
+    Space, TextRole,
+    button::{Button, confirm_footer, modal_footer},
+    kit,
+    layout::{Layout, dark},
     selection_controls::Checkbox,
     tokens,
 };
-use rune::{El, KeyEvent, TextStyle, Tx, col, row, text};
-use rune_kit::{Button, ButtonVariant};
+use rune::{El, KeyEvent, TextStyle, Tx, col, text};
 use std::rc::Rc;
 
 pub const CLONE_DIALOG: &str = "clone-repository-dialog";
@@ -96,20 +97,11 @@ pub fn clone_dialog<S: 'static>(
     )
     .lh(t.number("font-size-xl").px() * t.number("line-height-tight").px());
 
-    let browse_action = Rc::new(on_browse);
-    let browse_press = browse_action.clone();
-    let browse_btn = {
-        let btn = Button::new(browse_label)
-            .disabled(busy)
-            .on_press_tx(move |s, tx| browse_press(s, tx))
-            .build(&kit(dark()))
-            .key(CLONE_BROWSE_BUTTON);
-        if busy {
-            btn
-        } else {
-            btn.on_key(layout::enter_action(browse_action))
-        }
-    };
+    let browse_btn = Button::secondary(browse_label)
+        .disabled(busy)
+        .key(CLONE_BROWSE_BUTTON)
+        .on_press_tx(on_browse)
+        .build();
 
     let cleanup_row = Checkbox::new(cleanup_label, cleanup_checked)
         .wrapping_label()
@@ -120,34 +112,17 @@ pub fn clone_dialog<S: 'static>(
 
     let cancel_action = Rc::new(on_cancel);
     let cancel_press = cancel_action.clone();
-    let cancel_btn = {
-        let btn = Button::new(cancel_label)
-            .disabled(busy)
-            .on_press_tx(move |s, tx| cancel_press(s, tx))
-            .build(&kit(dark()))
-            .key(CLONE_CANCEL_BUTTON);
-        if busy {
-            btn
-        } else {
-            btn.on_key(layout::enter_action(cancel_action.clone()))
-        }
-    };
+    let cancel_btn = Button::secondary(cancel_label)
+        .disabled(busy)
+        .key(CLONE_CANCEL_BUTTON)
+        .on_press_tx(move |s, tx| cancel_press(s, tx))
+        .build();
 
-    let submit_action = Rc::new(on_submit);
-    let submit_press = submit_action.clone();
-    let submit_btn = {
-        let btn = Button::new(submit_label)
-            .variant(ButtonVariant::Submit)
-            .disabled(busy)
-            .on_press_tx(move |s, tx| submit_press(s, tx))
-            .build(&kit(dark()))
-            .key(CLONE_SUBMIT_BUTTON);
-        if busy {
-            btn
-        } else {
-            btn.on_key(layout::enter_action(submit_action))
-        }
-    };
+    let submit_btn = Button::primary(submit_label)
+        .disabled(busy)
+        .key(CLONE_SUBMIT_BUTTON)
+        .on_press_tx(on_submit)
+        .build();
 
     let mut content = col()
         .full_width()
@@ -186,15 +161,7 @@ pub fn clone_dialog<S: 'static>(
         content = content.child(crate::feedback::inline_error(err));
     }
 
-    content = content.child(
-        row()
-            .full_width()
-            .justify_end()
-            .center_y()
-            .separate(Space::Sm)
-            .child(cancel_btn)
-            .child(submit_btn),
-    );
+    content = content.child(confirm_footer(cancel_btn, submit_btn));
 
     let backdrop: Option<Rc<dyn Fn(&mut S, &mut Tx)>> =
         Some(cancel_action as Rc<dyn Fn(&mut S, &mut Tx)>);
@@ -271,15 +238,11 @@ pub fn disconnected_dialog<S: 'static>(
         );
     }
 
-    let close_action = Rc::new(on_close);
-    let close_press = close_action.clone();
-    let close_btn = Button::new(close_label)
-        .variant(ButtonVariant::Submit)
-        .on_press_tx(move |s, tx| close_press(s, tx))
-        .build(&kit(dark()))
+    let close_btn = Button::primary(close_label)
         .key(DISCONNECTED_CLOSE_BUTTON)
-        .on_key(layout::enter_action(close_action))
-        .autofocus();
+        .autofocus(true)
+        .on_press_tx(on_close)
+        .build();
 
     let content = col()
         .full_width()
@@ -302,7 +265,7 @@ pub fn disconnected_dialog<S: 'static>(
                 ),
         )
         .child(details)
-        .child(row().full_width().justify_end().child(close_btn));
+        .child(modal_footer([close_btn]));
 
     centered_modal(
         DISCONNECTED_DIALOG,

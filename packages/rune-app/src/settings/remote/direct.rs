@@ -816,43 +816,36 @@ impl DirectAccess {
                             .text_role(TextRole::Small)
                             .wrap(),
                     )
-                    .child(
-                        layout::action_row()
-                            .child(
-                                chrome::primary_action(
-                                    t("alertDialog.actions.confirm"),
-                                    !available || loading || applying || !self.meta_verified,
-                                    move |s: &mut S| {
-                                        let Some(state) = access(s) else { return };
-                                        let prefs = confirm_shared.borrow();
-                                        if let Some(backend) =
-                                            prefs.backend.as_ref().filter(|_| prefs.can_retry())
-                                            && let Some(wake) = prefs
-                                                .window_wake
-                                                .as_ref()
-                                                .or(prefs.main_wake.as_ref())
-                                        {
-                                            state.direct.start_listening_mode(
-                                                &prefs, backend, wake, target,
-                                            );
-                                        }
-                                    },
-                                )
-                                .key("remote-listening-confirm-apply"),
-                            )
-                            .child(
-                                chrome::secondary_action(
-                                    t("remoteAccess.listeningMode.restartConfirm.cancelLabel"),
-                                    applying,
-                                    move |s: &mut S| {
-                                        if let Some(state) = access(s) {
-                                            state.direct.confirm_mode = None;
-                                        }
-                                    },
-                                )
-                                .key("remote-listening-confirm-cancel"),
-                            ),
-                    ),
+                    .child(rune_theme_codenomad::button::confirm_footer(
+                        chrome::secondary_action(
+                            t("remoteAccess.listeningMode.restartConfirm.cancelLabel"),
+                            applying,
+                            move |s: &mut S| {
+                                if let Some(state) = access(s) {
+                                    state.direct.confirm_mode = None;
+                                }
+                            },
+                        )
+                        .key("remote-listening-confirm-cancel"),
+                        chrome::primary_action(
+                            t("alertDialog.actions.confirm"),
+                            !available || loading || applying || !self.meta_verified,
+                            move |s: &mut S| {
+                                let Some(state) = access(s) else { return };
+                                let prefs = confirm_shared.borrow();
+                                if let Some(backend) =
+                                    prefs.backend.as_ref().filter(|_| prefs.can_retry())
+                                    && let Some(wake) =
+                                        prefs.window_wake.as_ref().or(prefs.main_wake.as_ref())
+                                {
+                                    state
+                                        .direct
+                                        .start_listening_mode(&prefs, backend, wake, target);
+                                }
+                            },
+                        )
+                        .key("remote-listening-confirm-apply"),
+                    )),
             );
         }
         if self.restart_notice {

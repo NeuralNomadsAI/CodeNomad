@@ -1,7 +1,9 @@
 //! Centered modal dialogs with dark translucent backdrop.
 use crate::{
-    Space, TextRole, kit,
-    layout::{self, Layout, enter_action},
+    Space, TextRole,
+    button::{Button, confirm_footer},
+    kit,
+    layout::{self, Layout},
     tokens,
 };
 use rune::{El, KeyEvent, Tx, col, row, text};
@@ -65,17 +67,16 @@ pub(in crate::shell) fn rename_dialog_card<S: 'static>(
                 .truncate(),
         )
         .child(close_control);
-    let on_confirm = Rc::new(on_confirm);
-    let confirm_press = on_confirm.clone();
-    let confirm_btn = rune_kit::Button::new(confirm_label)
-        .variant(rune_kit::ButtonVariant::Submit)
+    let confirm_btn = Button::primary(confirm_label)
         .disabled(confirm_disabled)
-        .on_press_tx(move |s, tx| confirm_press(s, tx))
-        .build(&k)
-        .on_key(enter_action(on_confirm))
-        .key(RENAME_CONFIRM);
-    let cancel_btn = layout::button_tx(cancel_label, submitting, move |s, tx| on_cancel(s, tx))
-        .key(RENAME_CANCEL);
+        .key(RENAME_CONFIRM)
+        .on_press_tx(on_confirm)
+        .build();
+    let cancel_btn = Button::secondary(cancel_label)
+        .disabled(submitting)
+        .key(RENAME_CANCEL)
+        .on_press_tx(move |s, tx| on_cancel(s, tx))
+        .build();
     let body = col()
         .full_width()
         .pad(Space::Md)
@@ -92,14 +93,7 @@ pub(in crate::shell) fn rename_dialog_card<S: 'static>(
                 .color(t.color("text-secondary")),
         )
         .child(input)
-        .child(
-            row()
-                .full_width()
-                .justify_end()
-                .separate(Space::Sm)
-                .child(cancel_btn)
-                .child(confirm_btn),
-        );
+        .child(confirm_footer(cancel_btn, confirm_btn));
     let surface = col()
         .key(RENAME_DIALOG)
         .role("dialog")
@@ -167,19 +161,15 @@ pub(in crate::shell) fn delete_dialog_card<S: 'static>(
     let inset = t.space(Space::Md).px();
     let vw = if viewport.0 > 0.0 { viewport.0 } else { 1400.0 };
     let width = (vw - inset * 2.0).clamp(0.0, 440.0);
-    let on_cancel = Rc::new(on_cancel);
-    let cancel_press = on_cancel.clone();
-    let on_confirm = Rc::new(on_confirm);
-    let confirm_press = on_confirm.clone();
-    let cancel_btn = layout::button_tx(cancel_label, false, move |s, tx| cancel_press(s, tx))
+    let cancel_btn = Button::secondary(cancel_label)
         .key(DELETE_CANCEL)
-        .autofocus();
-    let confirm_btn = rune_kit::Button::new(confirm_label)
-        .variant(rune_kit::ButtonVariant::Danger)
-        .on_press_tx(move |s, tx| confirm_press(s, tx))
-        .build(&k)
+        .autofocus(true)
+        .on_press_tx(on_cancel)
+        .build();
+    let confirm_btn = Button::danger(confirm_label)
         .key(DELETE_CONFIRM)
-        .on_key(enter_action(on_confirm));
+        .on_press_tx(on_confirm)
+        .build();
     let header = row()
         .full_width()
         .center_y()
@@ -210,14 +200,7 @@ pub(in crate::shell) fn delete_dialog_card<S: 'static>(
                 .wrap(),
         );
     }
-    let body = body.child(
-        row()
-            .full_width()
-            .justify_end()
-            .separate(Space::Sm)
-            .child(cancel_btn)
-            .child(confirm_btn),
-    );
+    let body = body.child(confirm_footer(cancel_btn, confirm_btn));
     // Solid opens the delete confirmation with dismissible: false, so outside clicks stay inert.
     let surface = col()
         .key(DELETE_DIALOG)

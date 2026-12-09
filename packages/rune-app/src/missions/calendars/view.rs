@@ -112,7 +112,7 @@ pub(crate) fn delete_confirmation<S: 'static>(
     on_confirm: fn(&mut S, bool, &mut Tx),
 ) -> Option<El> {
     let _ = panel.calendars.pending_delete()?;
-    Some(modal::confirmation(
+    Some(modal::confirmation_danger(
         layout::dark(),
         t("missions.scheduling.stopConfirm"),
         t("missions.control.cancel"),

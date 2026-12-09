@@ -1,4 +1,4 @@
-use super::{COMPACT_ICON_BTN, DETACH_WINDOW, DOCK_BACK, SETTINGS_2};
+use super::{DETACH_WINDOW, DOCK_BACK, SETTINGS_2};
 use crate::{
     Length, Space,
     icon_button::IconButton,
@@ -194,43 +194,21 @@ pub(super) fn customize_paragraph(message: &str, color: &str) -> El {
         .min_w(0.0)
 }
 
-/// Solid's `.window-action`: a small bordered text button.
+/// Small bordered text button for right-panel customization actions.
 pub(super) fn customize_action<S: 'static>(
     key: &str,
     label: &str,
     disabled: bool,
     press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
-    let t = tokens(layout::dark());
-    let action = Rc::new(press);
-    let on_press = action.clone();
-    let button = row()
+    crate::button::Button::secondary(label)
         .key(key)
-        .min_h(COMPACT_ICON_BTN)
-        .center()
-        .px(t.space(Space::Sm).px())
-        .role("button")
-        .label(label)
+        .control_size(rune_kit::ControlSize::Small)
+        .surface(crate::button::ButtonSurface::Outline)
+        .muted(true)
         .disabled(disabled)
-        .focusable(!disabled)
-        .border(1.0, t.color("border-base"))
-        .border_layout()
-        .child(
-            text(label)
-                .font(TextStyle::new(
-                    t.number("font-size-xs").px(),
-                    t.number("font-weight-medium").px(),
-                ))
-                .color(t.color("text-secondary")),
-        );
-    if disabled {
-        return button.opacity(0.5);
-    }
-    button
-        .hover(t.color("surface-hover"))
-        .focus_ring(1.0, -1.0, t.color("focus-ring-color"))
-        .on_press_tx(move |s, tx| on_press(s, tx))
-        .on_key(enter_action(action))
+        .on_press_tx(press)
+        .build()
 }
 
 /// Floating popover for right-panel tabs and Status sections customization, following
@@ -248,29 +226,15 @@ pub fn customization_popover<S: 'static>(
 ) -> El {
     let t = tokens(layout::dark());
     let sm = t.space(Space::Sm).px();
-    let reset = Rc::new(on_reset);
-    let reset_press = reset.clone();
-    let reset_btn = row()
+    let reset_btn = crate::button::Button::secondary(reset_label)
         .key("right-panel-customize-reset")
+        .control_size(rune_kit::ControlSize::Small)
+        .surface(crate::button::ButtonSurface::Outline)
+        .muted(true)
+        .on_press_tx(on_reset)
+        .build()
         .w_full()
-        .center()
-        .mt(sm)
-        .px(sm)
-        .py(t.space(Space::Xs).px())
-        .role("button")
-        .label(reset_label)
-        .focusable(true)
-        .border(1.0, t.color("border-base"))
-        .border_layout()
-        .hover(t.color("surface-hover"))
-        .focus_ring(1.0, -1.0, t.color("focus-ring-color"))
-        .on_press_tx(move |s, tx| reset_press(s, tx))
-        .on_key(enter_action(reset))
-        .child(
-            text(reset_label)
-                .font(customize_font("font-weight-medium"))
-                .color(t.color("text-secondary")),
-        );
+        .mt(sm);
     let popover = col()
         .key("right-panel-customization-popover")
         .role("dialog")

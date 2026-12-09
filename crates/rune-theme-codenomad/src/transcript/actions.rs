@@ -11,7 +11,7 @@ use crate::{
     shell::icons as shell_icons,
     tokens,
 };
-use rune::{El, Icon, Tx, col, row, text};
+use rune::{El, Icon, Tx, col, text};
 use rune_kit::ControlSize;
 use std::rc::Rc;
 
@@ -150,15 +150,14 @@ pub fn error_dialog<S: 'static>(
     let dark = dark();
     let t = tokens(dark);
     let dismiss = Rc::new(dismiss);
-    let ok = rune_kit::Button::new(ok_label)
-        .variant(rune_kit::ButtonVariant::Submit)
+    let ok = crate::button::Button::primary(ok_label)
+        .key("message-action-error-ok")
+        .autofocus(true)
         .on_press_tx({
             let dismiss = dismiss.clone();
             move |s, tx| dismiss(s, tx)
         })
-        .build(&kit(dark))
-        .key("message-action-error-ok")
-        .autofocus();
+        .build_for(dark);
     let enter = dismiss.clone();
     let card = col()
         .w_full()
@@ -178,7 +177,7 @@ pub fn error_dialog<S: 'static>(
                 .wrap(),
         )
         .child(crate::feedback::inline_alert(message).key("message-action-error"))
-        .child(row().w_full().justify_end().child(ok))
+        .child(crate::button::modal_footer([ok]))
         .on_key(move |s: &mut S, key, tx| {
             if key.key != rune::Key::Enter || key.mods != rune::Mods::default() {
                 return false;

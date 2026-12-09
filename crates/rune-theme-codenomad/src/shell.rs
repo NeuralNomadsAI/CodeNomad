@@ -15,7 +15,7 @@ pub use menu_bar::{MenuBar, MenuBarPick};
 pub mod transcript_filters;
 use crate::{
     Length, Space, TextRole, kit,
-    layout::{self, Layout, enter_action},
+    layout::{self, Layout},
     tokens,
 };
 pub use header_tabs::{
@@ -24,10 +24,7 @@ pub use header_tabs::{
 };
 pub use popup_fallback::{PopupMenuRequest, popup_fallback};
 use rune::{App, AppSpec, Cx, El, Icon, Tx, col, el, row, text};
-use rune_kit::{
-    Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, SidebarRow, WindowTitlebar,
-};
-use std::rc::Rc;
+use rune_kit::{ControlSize, IconButton, IconButtonVariant, SidebarRow, WindowTitlebar};
 pub use titlebar_menu::{
     TitlebarMenuEntry, focused_titlebar_editor, titlebar_menu_button, titlebar_menu_popover,
 };
@@ -384,15 +381,12 @@ pub fn titlebar<S>(cx: &mut Cx<S>, title: &str, rtl: bool, menus: El) -> El {
 }
 
 pub fn titlebar_menu<S: 'static>(label: &str, activate: impl Fn(&mut S, &mut Tx) + 'static) -> El {
-    let activate = Rc::new(activate);
-    let press = activate.clone();
-    Button::new(label)
-        .variant(ButtonVariant::GhostMuted)
+    crate::button::Button::ghost(label)
+        .muted(true)
         .control_size(ControlSize::Small)
-        .on_press_tx(move |s, tx| press(s, tx))
-        .build(&kit(layout::dark()))
+        .on_press_tx(activate)
+        .build()
         .preserve_focus_on_press(true)
-        .on_key(enter_action(activate))
 }
 
 pub fn open_titlebar_menu<S: 'static>(

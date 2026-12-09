@@ -1487,16 +1487,14 @@ pub(super) fn view(
                 .child(rune_theme_codenomad::feedback::inline_error(t(
                     "settings.preferenceSaveFailed",
                 )))
-                .child(
-                    layout::action_row().child(
-                        layout::button(
-                            t("alertDialog.actions.ok"),
-                            false,
-                            acknowledge_save_warning,
-                        )
-                        .key("settings-save-warning-ok"),
-                    ),
-                ),
+                .child(rune_theme_codenomad::button::modal_footer([
+                    layout::primary_button(
+                        t("alertDialog.actions.ok"),
+                        false,
+                        acknowledge_save_warning,
+                    )
+                    .key("settings-save-warning-ok"),
+                ])),
         )
         .build(&rune_theme_codenomad::kit(layout::dark()), &mut layers);
     } else if let Some(next_section) = panel

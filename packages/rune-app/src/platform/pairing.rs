@@ -315,13 +315,13 @@ pub fn view(s: &State) -> El {
         .child(rune_theme_codenomad::feedback::inline_alert(t(
             "rune.pairing_guide",
         )))
-        .child(
-            crate::components::button_tx(
-                "pairing-check",
+        .child(rune_theme_codenomad::button::modal_footer([
+            rune_theme_codenomad::layout::primary_button_tx(
                 t("authRecovery.check"),
                 s.pairing.result.is_some(),
                 crate::retry_connection,
             )
+            .key("pairing-check")
             .autofocus(),
-        )
+        ]))
 }

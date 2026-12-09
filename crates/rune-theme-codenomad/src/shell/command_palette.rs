@@ -7,7 +7,6 @@ use crate::{
     tokens,
 };
 use rune::{Color, El, KeyEvent, ScrollSpec, TextStyle, Tx, col, row, text};
-use std::rc::Rc;
 
 pub const TRIGGER: &str = "command-palette-toggle";
 pub const LIST: &str = "command-palette-list";
@@ -268,20 +267,17 @@ pub fn prune_confirm_dialog<S: 'static>(
     let inset = t.space(Space::Md).px();
     let vw = if viewport.0 > 0.0 { viewport.0 } else { 1400.0 };
     let width = (vw - inset * 2.0).clamp(0.0, 440.0);
-    let on_cancel = Rc::new(on_cancel);
-    let cancel_press = on_cancel.clone();
-    let on_confirm = Rc::new(on_confirm);
-    let confirm_press = on_confirm.clone();
-    let cancel_btn = layout::button_tx(cancel_label, submitting, move |s, tx| cancel_press(s, tx))
-        .key(PRUNE_CANCEL)
-        .autofocus();
-    let confirm_btn = rune_kit::Button::new(confirm_label)
-        .variant(rune_kit::ButtonVariant::Danger)
+    let cancel_btn = crate::button::Button::secondary(cancel_label)
         .disabled(submitting)
-        .on_press_tx(move |s, tx| confirm_press(s, tx))
-        .build(&k)
+        .key(PRUNE_CANCEL)
+        .autofocus(true)
+        .on_press_tx(on_cancel)
+        .build();
+    let confirm_btn = crate::button::Button::danger(confirm_label)
+        .disabled(submitting)
         .key(PRUNE_CONFIRM)
-        .on_key(layout::enter_action(on_confirm));
+        .on_press_tx(on_confirm)
+        .build();
     let header = row()
         .full_width()
         .center_y()
@@ -308,14 +304,7 @@ pub fn prune_confirm_dialog<S: 'static>(
                 .color(t.color("text-secondary"))
                 .wrap(),
         )
-        .child(
-            row()
-                .full_width()
-                .justify_end()
-                .separate(Space::Sm)
-                .child(cancel_btn)
-                .child(confirm_btn),
-        );
+        .child(crate::button::confirm_footer(cancel_btn, confirm_btn));
     let surface = col()
         .key(PRUNE_DIALOG)
         .role("alertdialog")

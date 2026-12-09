@@ -144,14 +144,15 @@ pub fn extension_removal<S: 'static>(
         .py(sm)
         .gap(sm)
         .child(customize_paragraph(message, "text-primary"))
-        .child(
-            row()
-                .w_full()
-                .flex_wrap()
-                .gap(sm)
-                .child(customize_action("confirm", confirm_label, busy, on_confirm))
-                .child(customize_action("cancel", cancel_label, busy, on_cancel)),
-        )
+        .child(crate::button::confirm_footer(
+            customize_action("cancel", cancel_label, busy, on_cancel),
+            crate::button::Button::danger(confirm_label)
+                .control_size(crate::button::ControlSize::Small)
+                .disabled(busy)
+                .key("confirm")
+                .on_press_tx(on_confirm)
+                .build(),
+        ))
 }
 
 /// What an extension asks before it is installed: who made it, each permission it declares,
@@ -263,17 +264,13 @@ pub fn extension_review<S: 'static>(
                 .build()
                 .key("panel-extension-trust"),
         )
-        .child(
-            row()
-                .w_full()
-                .flex_wrap()
-                .gap(sm)
-                .child(customize_action(
-                    "confirm",
-                    confirm_label,
-                    busy || !trusted,
-                    on_confirm,
-                ))
-                .child(customize_action("cancel", cancel_label, busy, on_cancel)),
-        )
+        .child(crate::button::confirm_footer(
+            customize_action("cancel", cancel_label, busy, on_cancel),
+            crate::button::Button::primary(confirm_label)
+                .control_size(crate::button::ControlSize::Small)
+                .disabled(busy || !trusted)
+                .key("confirm")
+                .on_press_tx(on_confirm)
+                .build(),
+        ))
 }

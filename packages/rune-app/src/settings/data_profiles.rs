@@ -362,21 +362,19 @@ impl DataProfiles {
                     .separate(Space::Xs)
                     .child(rune_theme_codenomad::feedback::inline_alert(title))
                     .child(text(note).text_role(TextRole::Small).wrap())
-                    .child(
-                        layout::action_row()
-                            .child(chrome::secondary_action(
-                                t("settings.appearance.startup.profiles.confirmAction"),
-                                self.busy,
-                                move |s: &mut S| {
-                                    access(s).start_delete(id.clone(), del_wake.clone())
-                                },
-                            ))
-                            .child(chrome::secondary_action(
-                                t("settings.appearance.startup.profiles.cancel"),
-                                self.busy,
-                                move |s: &mut S| access(s).confirm_delete = None,
-                            )),
-                    ),
+                    .child(rune_theme_codenomad::button::confirm_footer(
+                        chrome::secondary_action(
+                            t("settings.appearance.startup.profiles.cancel"),
+                            self.busy,
+                            move |s: &mut S| access(s).confirm_delete = None,
+                        )
+                        .autofocus(),
+                        layout::danger_button(
+                            t("settings.appearance.startup.profiles.confirmAction"),
+                            self.busy,
+                            move |s: &mut S| access(s).start_delete(id.clone(), del_wake.clone()),
+                        ),
+                    )),
             );
         }
 

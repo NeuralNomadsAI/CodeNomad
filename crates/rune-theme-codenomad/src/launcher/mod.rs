@@ -14,13 +14,12 @@ pub type SourceIcon = rune::Icon;
 
 use crate::{
     Length, Space, TextRole,
+    button::{Button, ControlSize},
     icon_button::{IconButton, IconButtonSurface},
-    kit,
     layout::{self, Layout, dark},
     tokens,
 };
 use rune::{Color, El, Icon, ScrollSpec, TextStyle, Tx, col, icon, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize};
 use std::rc::Rc;
 
 /// Mirrors `@media (max-width: 639px)` in `styles/components/folder-home.css`.
@@ -31,11 +30,10 @@ const SHELL_MAX_WIDTH: f32 = 960.0;
 const LOGO_SIZE: f32 = 64.0;
 const HERO_TITLE_SIZE: f32 = 28.0;
 const LAUNCHER_HEADING_SIZE: f32 = 12.5;
-const OPEN_BADGE_FONT_SIZE: f32 = 10.0;
-const OPEN_BADGE_TRACKING: f32 = 0.5;
 const LINK_BUTTON_HEIGHT: f32 = 34.0;
 const LINK_ICON_SIZE: f32 = 16.0;
-const LINK_CAPTION_GAP: f32 = 6.0;
+const OPEN_BADGE_FONT_SIZE: f32 = 10.0;
+const OPEN_BADGE_TRACKING: f32 = 0.5;
 pub(crate) const PANEL_MIN_HEIGHT: f32 = 256.0;
 
 pub fn viewport_width<S>(cx: &rune::Cx<S>, fallback: f32) -> f32 {
@@ -157,8 +155,6 @@ pub fn version_pill<S: 'static>(
     release: Option<VersionReleaseLink<'_, S>>,
 ) -> El {
     let t = tokens(dark());
-    let focus_w = t.metric("windowIconFocus", "outlineWidth").px();
-    let focus_o = t.metric("windowIconFocus", "outlineOffset").px();
     let mut bar = row()
         .key("launcher-version-pill")
         .full_width()
@@ -181,23 +177,15 @@ pub fn version_pill<S: 'static>(
                     .a11y_hidden(),
             );
         }
-        let action = Rc::new(link.on_open);
-        let on_press = action.clone();
+        let open = link.on_open;
         bar = bar.child(
-            row()
-                .key("launcher-version-release-link")
-                .role("link")
-                .focusable(true)
-                .label(link.label)
+            Button::link(link.label)
+                .navigation_link(true)
+                .control_size(ControlSize::Small)
                 .help(link.tooltip)
-                .focus_ring(focus_w, focus_o, t.color("focus-ring-color"))
-                .on_press_tx(move |s, tx| on_press(s, tx))
-                .on_key(layout::enter_action(action))
-                .child(
-                    text(link.label)
-                        .text_role(TextRole::Small)
-                        .color(t.color("text-primary")),
-                ),
+                .key("launcher-version-release-link")
+                .on_press_tx(move |s, tx| open(s, tx))
+                .build(),
         );
     }
     bar
@@ -223,47 +211,16 @@ pub fn top_action_button<S: 'static>(
     disabled: bool,
     press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
-    let t = tokens(dark());
-    let min_h = t.length(Length::ControlSmall).px();
-    let font_size = t.number("font-size-xs").px();
-    let label_style = TextStyle::new(font_size, t.number("font-weight-medium").px())
-        .lh(font_size * t.number("line-height-normal").px());
-    let ink = t.color(if disabled {
-        "text-muted"
-    } else {
-        "text-secondary"
-    });
-    let focus_w = t.metric("windowIconFocus", "outlineWidth").px();
-    let focus_o = t.metric("windowIconFocus", "outlineOffset").px();
-    let mut btn = row()
-        .key(key.to_owned())
-        .role("button")
-        .label(label)
+    Button::secondary(label)
+        .control_size(ControlSize::Small)
+        .muted(true)
+        .icon(glyph)
+        .icon_size(LINK_ICON_SIZE)
         .help(help)
         .disabled(disabled)
-        .focusable(!disabled)
-        .min_h(min_h)
-        .px(t.space(Space::Sm).px())
-        .center()
-        .gap(t.space(Space::Xs).px())
-        .radius(0.0)
-        .fill(t.color("surface-control"))
-        .border(1.0, t.color("border-base"))
-        .border_layout()
-        .focus_ring(focus_w, focus_o, t.color("focus-ring-color"))
-        .child(icon(glyph, LINK_ICON_SIZE).color(ink).a11y_hidden())
-        .child(text(label).font(label_style).color(ink));
-    if disabled {
-        btn
-    } else {
-        let action = Rc::new(press);
-        let on_press = action.clone();
-        btn = btn
-            .hover(t.color("surface-interactive-hover"))
-            .on_press_tx(move |s, tx| on_press(s, tx))
-            .on_key(layout::enter_action(action));
-        btn
-    }
+        .key(key)
+        .on_press_tx(press)
+        .build()
 }
 
 pub fn hero(logo_alt: &str, title: &str, links: Vec<El>) -> El {
@@ -346,48 +303,18 @@ pub fn link_button<S: 'static>(
             .on_press_tx(press)
             .build();
     };
-    let t = tokens(dark());
-    let action = Rc::new(press);
-    let on_press = action.clone();
-    let size = t
-        .number(if matches!(glyph, LinkGlyph::Stars) {
-            "font-size-sm"
-        } else {
-            "font-size-base"
-        })
-        .px();
-    let weight = t.number("font-weight-medium").px();
-    let line_height = size * t.number("line-height-normal").px();
-    let caption_style = TextStyle::new(size, weight).lh(line_height);
-    let mut btn = row()
-        .h(LINK_BUTTON_HEIGHT)
-        .min_w(LINK_BUTTON_HEIGHT)
-        .center()
-        .gap(LINK_CAPTION_GAP)
-        .px(t.space(Space::Md).px())
-        .fill(t.color("surface-control"))
-        .border(1.0, t.color("border-base"))
-        .hover(t.color("surface-hover"))
-        .role("button")
+    let mut btn = Button::secondary(caption)
         .help(tooltip)
-        .on_press_tx(move |s, tx| on_press(s, tx))
-        .on_key(layout::enter_action(action))
-        .key(key.to_owned())
-        .child(match glyph {
-            LinkGlyph::Icon(glyph) => icon(glyph, LINK_ICON_SIZE)
-                .color(t.color("text-primary"))
-                .a11y_hidden(),
-            LinkGlyph::Stars => crate::favorite_star::mark(false, LINK_ICON_SIZE),
-        })
-        .child(
-            text(caption)
-                .font(caption_style)
-                .color(t.color("text-primary")),
-        );
+        .key(key)
+        .on_press_tx(press);
+    btn = match glyph {
+        LinkGlyph::Icon(glyph) => btn.icon(glyph).icon_size(LINK_ICON_SIZE),
+        LinkGlyph::Stars => btn.leading(crate::favorite_star::mark(false, LINK_ICON_SIZE)),
+    };
     if caption != a11y_label {
-        btn = btn.label(a11y_label).description(caption);
+        btn = btn.accessible_label(a11y_label).description(caption);
     }
-    btn
+    btn.build().h(LINK_BUTTON_HEIGHT).min_w(LINK_BUTTON_HEIGHT)
 }
 
 pub fn columns(stacked: bool, stacked_metrics: StackedMetrics, left: El, right: El) -> El {
@@ -894,18 +821,10 @@ pub fn subtle_button<S: 'static>(
     disabled: bool,
     press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
-    let action = Rc::new(press);
-    let on_press = action.clone();
-    let btn = Button::new(label)
-        .variant(ButtonVariant::Ghost)
+    Button::ghost(label)
         .control_size(ControlSize::Small)
         .disabled(disabled)
-        .on_press_tx(move |s, tx| on_press(s, tx))
-        .build(&kit(dark()))
-        .key(key.to_owned());
-    if disabled {
-        btn
-    } else {
-        btn.on_key(layout::enter_action(action))
-    }
+        .key(key)
+        .on_press_tx(press)
+        .build()
 }

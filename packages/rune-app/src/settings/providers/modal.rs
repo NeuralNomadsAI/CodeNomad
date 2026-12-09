@@ -234,43 +234,42 @@ pub(super) fn view<S: 'static>(
     }
 
     let footer = match flow.stage {
-        AuthStage::Code => layout::action_row()
-            .child(
-                chrome::primary_action(
-                    t("settings.providers.oauth.submitCode"),
-                    flow.oauth_code.text.trim().is_empty(),
-                    move |s: &mut S| access(s).manager.request_submit_oauth_code(),
-                )
-                .key("provider-auth-submit-code"),
-            )
-            .child(
-                layout::button(
-                    t("settings.providers.oauth.cancelWait"),
-                    false,
-                    move |s: &mut S| access(s).manager.cancel_active_attempt(),
-                )
-                .key("provider-auth-cancel-wait"),
-            ),
-        AuthStage::Waiting => layout::action_row().child(
-            layout::button(
+        AuthStage::Code => rune_theme_codenomad::button::confirm_footer(
+            chrome::secondary_action(
                 t("settings.providers.oauth.cancelWait"),
                 false,
                 move |s: &mut S| access(s).manager.cancel_active_attempt(),
             )
             .key("provider-auth-cancel-wait"),
+            chrome::primary_action(
+                t("settings.providers.oauth.submitCode"),
+                flow.oauth_code.text.trim().is_empty(),
+                move |s: &mut S| access(s).manager.request_submit_oauth_code(),
+            )
+            .key("provider-auth-submit-code"),
         ),
+        AuthStage::Waiting => {
+            rune_theme_codenomad::button::modal_footer([chrome::secondary_action(
+                t("settings.providers.oauth.cancelWait"),
+                false,
+                move |s: &mut S| access(s).manager.cancel_active_attempt(),
+            )
+            .key("provider-auth-cancel-wait")])
+        }
         AuthStage::Prompts | AuthStage::Error | AuthStage::Authorizing => {
             let label = if flow.stage == AuthStage::Authorizing {
                 t("settings.providers.actions.working")
             } else {
                 t("settings.providers.actions.continue")
             };
-            layout::action_row().child(
-                chrome::primary_action(label, !mgr.can_submit_auth(), move |s: &mut S| {
+            rune_theme_codenomad::button::modal_footer([chrome::primary_action(
+                label,
+                !mgr.can_submit_auth(),
+                move |s: &mut S| {
                     access(s).manager.request_submit_auth();
-                })
-                .key("provider-auth-continue"),
+                },
             )
+            .key("provider-auth-continue")])
         }
     };
     body = body.child(footer);

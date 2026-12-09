@@ -275,14 +275,9 @@ pub fn actions_toolbar<S: 'static>(
 ) -> El {
     let t = tokens(layout::dark());
     let xs = t.space(Space::Xs).px();
-    let sm = t.space(Space::Sm).px();
     let md = t.space(Space::Md).px();
     let control_h = t.length(Length::Control).px();
     let btn_h = t.length(Length::ControlSmall).px();
-    let font_size = t.number("font-size-xs").px();
-    let font_lh = (font_size * t.number("line-height-tight").px()).ceil();
-    let focus_w = t.metric("windowIconFocus", "outlineWidth").px();
-    let focus_o = t.metric("windowIconFocus", "outlineOffset").px();
 
     let mut bar = row()
         .key("notification-actions-toolbar")
@@ -298,34 +293,16 @@ pub fn actions_toolbar<S: 'static>(
         .border_sides([0.0, 0.0, 1.0, 0.0], t.color("border-divider"));
 
     if has_items {
-        let mut mark_btn = row()
+        let mark_btn = crate::button::Button::secondary(mark_all_label)
             .key("notification-mark-all-read")
-            .role("button")
-            .focusable(true)
-            .aria_disabled(!has_unread)
-            .label(mark_all_label)
+            .control_size(rune_kit::ControlSize::Small)
+            .surface(crate::button::ButtonSurface::Outline)
+            .muted(true)
             .help(mark_all_label)
-            .min_h(btn_h)
-            .px(sm)
-            .center()
-            .border(1.0, t.color("border-base"))
-            .fill(Color::TRANSPARENT)
-            .focus_ring(focus_w, focus_o, t.color("focus-ring-color"))
-            .child(
-                text(mark_all_label)
-                    .font(TextStyle::new(font_size, 500.0).lh(font_lh))
-                    .color(t.color("text-secondary")),
-            );
-        if has_unread {
-            let act = Rc::new(on_mark_all);
-            let press = act.clone();
-            mark_btn = mark_btn
-                .hover(t.color("surface-interactive-hover"))
-                .on_press_tx(move |s, tx| press(s, tx))
-                .on_key(enter_action(act));
-        } else {
-            mark_btn = mark_btn.opacity(0.5);
-        }
+            .disabled(!has_unread)
+            .focusable_when_disabled(true)
+            .on_press_tx(on_mark_all)
+            .build();
 
         let clear_btn = crate::icon_button::IconButton::danger(&TRASH_2, clear_all_label)
             .key("notification-clear-all")
@@ -563,34 +540,15 @@ pub fn history_item<S: 'static>(
 
     let mut copy_col = col().grow(1.0).min_w(0.0).gap(xs).child(read_surface);
     if let Some(action) = action {
-        let invoke = Rc::new(action.invoke);
-        let press = invoke.clone();
-        let key_act = Rc::new(move |s: &mut S, tx: &mut Tx| (invoke)(s, tx));
+        let invoke = action.invoke;
         copy_col = copy_col.child(
-            row()
+            crate::button::Button::link(action.label)
+                .control_size(crate::button::ControlSize::Mini)
+                .icon(&crate::file_row_actions::icons::EXTERNAL_LINK)
+                .icon_size(ITEM_ACTION_ICON_SIZE)
                 .key(format!("notification-action-{}", item.id))
-                .role("button")
-                .focusable(true)
-                .label(action.label)
-                .center_y()
-                .gap(xs)
-                .focus_ring(focus_w, focus_o, t.color("focus-ring-color"))
-                .on_press_tx(move |s, tx| (press)(s, tx))
-                .on_key(enter_action(key_act))
-                .child(
-                    icon(
-                        &crate::file_row_actions::icons::EXTERNAL_LINK,
-                        ITEM_ACTION_ICON_SIZE,
-                    )
-                    .color(t.color("accent-primary"))
-                    .a11y_hidden(),
-                )
-                .child(
-                    text(action.label)
-                        .font(TextStyle::new(10.0, 500.0).lh(14.0))
-                        .color(t.color("accent-primary"))
-                        .wrap_anywhere(),
-                ),
+                .on_press_tx(move |s, tx| invoke(s, tx))
+                .build(),
         );
     }
 

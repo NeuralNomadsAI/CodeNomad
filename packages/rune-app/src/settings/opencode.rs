@@ -894,42 +894,34 @@ pub(super) fn view<S: 'static>(
                 .separate(Space::Sm)
                 .child(text(&title).text_role(TextRole::Button).role("heading"))
                 .child(text(&desc).text_role(TextRole::Small).wrap())
-                .child(
-                    layout::action_row()
-                        .child(
-                            chrome::secondary_action(
-                                t("alertDialog.actions.cancel"),
-                                false,
-                                move |s: &mut S| {
-                                    cancel(s).confirm = None;
-                                },
-                            )
-                            .key("opencode-legacy-confirm-cancel")
-                            .autofocus(),
-                        )
-                        .child(
-                            chrome::primary_action(
-                                &action_label,
-                                pending || !target_online,
-                                move |s: &mut S| {
-                                    let st = accept(s);
-                                    let still_matches = st.confirm.as_ref().is_some_and(|c| {
-                                        c.kind
-                                            == ConfirmKind::LegacyReplacement(
-                                                expected_legacy.clone(),
-                                            )
-                                    }) && st.value.as_ref().is_some_and(|v| {
-                                        v.legacy_replacement.as_ref() == Some(&expected_legacy)
-                                    });
-                                    st.confirm = None;
-                                    if still_matches {
-                                        start_install(s);
-                                    }
-                                },
-                            )
-                            .key("opencode-legacy-confirm-proceed"),
-                        ),
-                ),
+                .child(rune_theme_codenomad::button::confirm_footer(
+                    chrome::secondary_action(
+                        t("alertDialog.actions.cancel"),
+                        false,
+                        move |s: &mut S| {
+                            cancel(s).confirm = None;
+                        },
+                    )
+                    .key("opencode-legacy-confirm-cancel")
+                    .autofocus(),
+                    chrome::primary_action(
+                        &action_label,
+                        pending || !target_online,
+                        move |s: &mut S| {
+                            let st = accept(s);
+                            let still_matches = st.confirm.as_ref().is_some_and(|c| {
+                                c.kind == ConfirmKind::LegacyReplacement(expected_legacy.clone())
+                            }) && st.value.as_ref().is_some_and(|v| {
+                                v.legacy_replacement.as_ref() == Some(&expected_legacy)
+                            });
+                            st.confirm = None;
+                            if still_matches {
+                                start_install(s);
+                            }
+                        },
+                    )
+                    .key("opencode-legacy-confirm-proceed"),
+                )),
         );
     }
     card = card.child(
@@ -1055,32 +1047,27 @@ pub(super) fn view<S: 'static>(
                     .pad(Space::Sm)
                     .separate(Space::Sm)
                     .child(text(desc).text_role(TextRole::Small).wrap())
-                    .child(
-                        layout::action_row()
-                            .child(
-                                chrome::primary_action(
-                                    t(confirm_label_key),
-                                    action_pending || !target_online,
-                                    move |s: &mut S| {
-                                        let st = accept(s);
-                                        st.confirm = None;
-                                        st.queued_action = Some(action);
-                                    },
-                                )
-                                .key("opencode-confirm-proceed"),
-                            )
-                            .child(
-                                chrome::secondary_action(
-                                    t("alertDialog.actions.cancel"),
-                                    false,
-                                    move |s: &mut S| {
-                                        cancel(s).confirm = None;
-                                    },
-                                )
-                                .key("opencode-confirm-cancel")
-                                .autofocus(),
-                            ),
-                    ),
+                    .child(rune_theme_codenomad::button::confirm_footer(
+                        chrome::secondary_action(
+                            t("alertDialog.actions.cancel"),
+                            false,
+                            move |s: &mut S| {
+                                cancel(s).confirm = None;
+                            },
+                        )
+                        .key("opencode-confirm-cancel")
+                        .autofocus(),
+                        chrome::primary_action(
+                            t(confirm_label_key),
+                            action_pending || !target_online,
+                            move |s: &mut S| {
+                                let st = accept(s);
+                                st.confirm = None;
+                                st.queued_action = Some(action);
+                            },
+                        )
+                        .key("opencode-confirm-proceed"),
+                    )),
             );
         }
 

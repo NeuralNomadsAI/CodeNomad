@@ -135,7 +135,7 @@ pub fn authentication_dialog_with_dismiss<S: 'static>(
         .children(target_label.map(|label| text(label).wrap().key("direct-recovery-target")))
         .children(fields)
         .children(error)
-        .child(layout::action_row().children(actions));
+        .child(crate::button::modal_footer(actions));
     let kit = crate::kit(dark);
     let modal = col()
         .key("direct-recovery-dialog")

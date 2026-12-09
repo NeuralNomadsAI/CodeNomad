@@ -1,5 +1,6 @@
 use crate::{
     Space, TextRole,
+    button::{Button as ThemeButton, ButtonSurface},
     icon_button::{ButtonIntent, IconButton as ThemeIconButton, IconButtonSurface},
     kit,
     layout::{self, Layout, dark},
@@ -27,15 +28,14 @@ pub fn button<S: 'static>(
     disabled: bool,
     press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
-    let mut button = Button::new(label).disabled(disabled).on_press_tx(press);
-    button = match look {
-        ButtonLook::Neutral => button,
-        ButtonLook::Flat => button.variant(ButtonVariant::Ghost),
-        ButtonLook::FlatWithHelp(help) => button.variant(ButtonVariant::Ghost).help(help),
-        ButtonLook::Submit => button.variant(ButtonVariant::Submit),
-        ButtonLook::WithIcon(glyph) => button.variant(ButtonVariant::Ghost).icon(glyph),
+    let btn = match look {
+        ButtonLook::Neutral => ThemeButton::secondary(label),
+        ButtonLook::Flat => ThemeButton::ghost(label),
+        ButtonLook::FlatWithHelp(help) => ThemeButton::ghost(label).help(help),
+        ButtonLook::Submit => ThemeButton::primary(label),
+        ButtonLook::WithIcon(glyph) => ThemeButton::ghost(label).icon(glyph),
     };
-    button.build(&kit(dark()))
+    btn.disabled(disabled).on_press_tx(press).build()
 }
 
 pub fn icon_button<S: 'static>(
@@ -71,82 +71,37 @@ pub fn toolbar_icon_button<S: 'static>(
         .build()
 }
 
-fn build_bordered_text_button<S: 'static>(
-    label: impl Into<String>,
-    disabled: bool,
-    font: rune::TextStyle,
-    fill: rune::Color,
-    height: f32,
-    padding_x: f32,
-    press: impl Fn(&mut S, &mut Tx) + 'static,
-) -> El {
-    let dark = dark();
-    let t = crate::tokens(dark);
-    let mut k = kit(dark).clone();
-    k.ty.ui_medium = font;
-    k.c.bg_button_neutral = fill;
-    k.c.text_base = t.color("text-secondary");
-    k.c.hover = t.color("surface-hover");
-    k.c.pressed = t.color("surface-hover");
-    if let Some(buttons) = &mut k.metrics.button {
-        buttons.small.height = height;
-        buttons.small.padding_x = padding_x;
-    }
-    let action = std::rc::Rc::new(press);
-    let on_press = action.clone();
-    let button = Button::new(label)
-        .variant(ButtonVariant::Neutral)
-        .control_size(ControlSize::Small)
-        .disabled(disabled)
-        .on_press_tx(move |s, tx| on_press(s, tx))
-        .build(&k);
-    if disabled {
-        button
-    } else {
-        button.on_key(layout::enter_action(action))
-    }
-}
-
-/// Compact bordered toolbar button matching Solid `.file-viewer-toolbar-button`
-/// (11 px regular, muted `--text-secondary`, `--surface-canvas`, 1 px `--border-base`).
+/// Compact bordered toolbar button resting on the canvas surface.
 pub fn toolbar_button<S: 'static>(
     label: impl Into<String>,
     disabled: bool,
     press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
-    let t = crate::tokens(dark());
-    let size = t.number("font-size-xs").px();
-    let font = rune::TextStyle::new(size, t.number("font-weight-regular").px())
-        .lh(size * t.number("line-height-normal").px());
-    build_bordered_text_button(
-        label,
-        disabled,
-        font,
-        t.color("surface-canvas"),
-        t.length(crate::Length::IconButton).px(),
-        t.space(Space::Sm).px(),
-        press,
-    )
+    ThemeButton::secondary(label)
+        .control_size(ControlSize::Small)
+        .muted(true)
+        .surface(ButtonSurface::Canvas)
+        .disabled(disabled)
+        .on_press_tx(press)
+        .build()
 }
 
-/// Compact bordered tertiary button matching Solid `.button-tertiary` in status bars
-/// (12 px regular, muted `--text-secondary`, transparent fill, 1 px `--border-base`).
+/// Compact bordered tertiary button for status bars (`Mini` tier, outline surface).
 pub fn tertiary_button<S: 'static>(
     label: impl Into<String>,
     disabled: bool,
     press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
-    let t = crate::tokens(dark());
-    let height = t.length(crate::Length::ControlSmall).px() - t.space(Space::Xs).px();
-    build_bordered_text_button(
-        label,
-        disabled,
-        t.text(crate::TextRole::Label),
-        rune::Color::TRANSPARENT,
-        height,
-        t.space(Space::Sm).px(),
-        press,
-    )
+    let label = label.into();
+    let font = tokens(dark()).text(TextRole::Label);
+    ThemeButton::secondary(label.clone())
+        .control_size(ControlSize::Mini)
+        .muted(true)
+        .surface(ButtonSurface::Outline)
+        .label_with(move |_, ink| text(label).font(font).color(ink))
+        .disabled(disabled)
+        .on_press_tx(press)
+        .build()
 }
 
 pub fn file_row_budget(label: &str, counts: Option<(u64, u64)>) -> f32 {
@@ -256,8 +211,8 @@ pub fn section_button<S: 'static>(
     let label = format!("{name} · {count}");
     let name = name.to_owned();
     let counter = crate::chip::section_counter(count, false);
-    Button::new(label)
-        .variant(ButtonVariant::GhostMuted)
+    ThemeButton::ghost(label)
+        .muted(true)
         .control_size(ControlSize::Regular)
         .expanded(open)
         .label_with(move |_, ink| {
@@ -279,7 +234,7 @@ pub fn section_button<S: 'static>(
                 .child(counter)
         })
         .on_press_tx(press)
-        .build(&kit(dark()))
+        .build()
         .full_width()
 }
 

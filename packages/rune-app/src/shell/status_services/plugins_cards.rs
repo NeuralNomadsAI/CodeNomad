@@ -343,31 +343,26 @@ pub(super) fn remove_confirm_card(
         })
         .child(text(&action).text_role(TextRole::Button).role("heading"))
         .child(settings::stats::caption(&detail))
-        .child(
-            layout::action_row()
-                .child(
-                    layout::button_tx(
-                        t("settings.providers.actions.close"),
-                        false,
-                        screen::action_tx(&s.input_scope, |s, tx| {
-                            s.status_services.plugins.cancel_remove_confirm(tx);
-                        }),
-                    )
-                    .key("plugins-remove-cancel")
-                    .autofocus(),
-                )
-                .child(
-                    settings::primary_action(
-                        &action,
-                        locked || !ready,
-                        screen::action(&s.input_scope, |s| {
-                            let wake = s.wake.clone();
-                            s.status_services.plugins.confirm_and_remove(&wake);
-                        }),
-                    )
-                    .key("plugins-remove-confirm"),
-                ),
-        )
+        .child(rune_theme_codenomad::button::confirm_footer(
+            layout::button_tx(
+                t("settings.providers.actions.close"),
+                false,
+                screen::action_tx(&s.input_scope, |s, tx| {
+                    s.status_services.plugins.cancel_remove_confirm(tx);
+                }),
+            )
+            .key("plugins-remove-cancel")
+            .autofocus(),
+            layout::danger_button(
+                &action,
+                locked || !ready,
+                screen::action(&s.input_scope, |s| {
+                    let wake = s.wake.clone();
+                    s.status_services.plugins.confirm_and_remove(&wake);
+                }),
+            )
+            .key("plugins-remove-confirm"),
+        ))
         .on_key(move |s: &mut State, key, tx| {
             if s.input_scope == escape_scope
                 && !tx.key_repeat()

@@ -163,36 +163,38 @@ impl Editor {
                     t("settings.memory.forget"),
                 ),
             };
-            return Some(rune_theme_codenomad::document_reader::editor::confirmation(
-                dark,
-                &message,
-                t("settings.memory.cancel"),
-                label,
-                move |s: &mut S, accept, _| {
-                    let editor = access(s);
-                    editor.confirmation = None;
-                    if !accept {
-                        return;
-                    }
-                    match confirm {
-                        Confirmation::Discard => *editor = Self::default(),
-                        Confirmation::Reload => {
-                            *editor = Self::default();
-                            apply(s, Action::Retry);
+            return Some(
+                rune_theme_codenomad::document_reader::editor::confirmation_danger(
+                    dark,
+                    &message,
+                    t("settings.memory.cancel"),
+                    label,
+                    move |s: &mut S, accept, _| {
+                        let editor = access(s);
+                        editor.confirmation = None;
+                        if !accept {
+                            return;
                         }
-                        Confirmation::Forget => {
-                            if let Some(edit) = editor.edit.clone() {
-                                let admitted = apply(s, Action::Write(edit, None));
-                                let state = access(s);
-                                if admitted {
-                                    state.error = None;
+                        match confirm {
+                            Confirmation::Discard => *editor = Self::default(),
+                            Confirmation::Reload => {
+                                *editor = Self::default();
+                                apply(s, Action::Retry);
+                            }
+                            Confirmation::Forget => {
+                                if let Some(edit) = editor.edit.clone() {
+                                    let admitted = apply(s, Action::Write(edit, None));
+                                    let state = access(s);
+                                    if admitted {
+                                        state.error = None;
+                                    }
+                                    state.submitted = admitted;
                                 }
-                                state.submitted = admitted;
                             }
                         }
-                    }
-                },
-            ));
+                    },
+                ),
+            );
         }
         let title_valid = valid_title(&self.title.text);
         let text_valid = self.text.text.chars().count() <= 2000;

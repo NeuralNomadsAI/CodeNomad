@@ -4,13 +4,14 @@
 //! Escape and outside-click dismissal via `scrim_tx`) instead of Win32 `TrackPopupMenuEx`, avoiding
 //! native modal loop lockups that leave pointer presses cancelled.
 use crate::{
-    Space, TextRole, kit,
-    layout::{self, enter_action},
+    Space, TextRole,
+    button::{Button, ControlSize},
+    kit, layout,
     shell::icons,
     tokens,
 };
 use rune::{El, Key, KeyEvent, Mods, Tx, col, el, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize, Placement, popover, scrim_tx};
+use rune_kit::{Placement, popover, scrim_tx};
 use std::rc::Rc;
 
 const MENU_MIN_WIDTH: f32 = 220.0;
@@ -80,24 +81,22 @@ pub fn titlebar_menu_button<S: 'static>(
 ) -> El {
     let dark = layout::dark();
     let t = tokens(dark);
-    let activate = Rc::new(activate);
-    let press = activate.clone();
     let mut k = kit(dark).clone();
     if active {
         k.c.text_muted = t.color("text-primary");
         k.c.hover = t.color("menu-item-hover-bg");
     }
-    let btn = Button::new(label)
-        .variant(ButtonVariant::GhostMuted)
+    let btn = Button::ghost(label)
+        .muted(true)
         .control_size(ControlSize::Small)
-        .on_press_tx(move |s, tx| press(s, tx))
-        .build(&k)
+        .kit_override(k)
         .key(key)
+        .on_press_tx(activate)
+        .build()
         .expanded(active)
         .has_popup(rune::HasPopup::Menu)
         .preserve_focus_on_press(true)
-        .on_hover_change(on_hover)
-        .on_key(enter_action(activate));
+        .on_hover_change(on_hover);
     if active {
         btn.fill(t.color("menu-item-hover-bg"))
     } else {

@@ -941,7 +941,7 @@ impl Editor {
 pub(super) fn confirm_discard<S: 'static>(
     decide: impl Fn(&mut S, bool, &mut rune::Tx) + 'static,
 ) -> El {
-    rune_theme_codenomad::document_reader::editor::confirmation(
+    rune_theme_codenomad::document_reader::editor::confirmation_danger(
         layout::dark(),
         t("settings.configFiles.confirmDiscard.message"),
         t("settings.configFiles.confirmDiscard.cancelLabel"),

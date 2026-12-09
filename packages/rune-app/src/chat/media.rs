@@ -1060,15 +1060,13 @@ fn view_on_platform(
     if let Some(url) = external {
         let url = url.to_owned();
         content = content.child(
-            layout::button_tx(
-                t("toolCall.image.openExternal"),
-                false,
-                screen::action_tx(&s.input_scope, move |_, tx| {
+            rune_theme_codenomad::button::Button::link(t("toolCall.image.openExternal"))
+                .navigation_link(true)
+                .key(format!("{key}-external"))
+                .on_press_tx(screen::action_tx(&s.input_scope, move |_, tx| {
                     let _ = tx.open_url(&url);
-                }),
-            )
-            .key(format!("{key}-external"))
-            .role("link"),
+                }))
+                .build(),
         );
     }
     if attachment
