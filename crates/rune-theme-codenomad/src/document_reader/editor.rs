@@ -18,7 +18,7 @@ pub fn metrics(dark: bool) -> rune_kit::TextAreaMetrics {
 }
 fn drawing_width(dark: bool, text: &str, viewport_width: f32) -> f32 {
     let m = metrics(dark);
-    let lines = text.as_bytes().iter().filter(|&&c| c == b'\n').count() + 1;
+    let lines = line_count(text);
     (source_width(dark, viewport_width)
         - gutter_width(m.style, lines)
         - tokens(dark).space(Space::Lg).px()
@@ -106,7 +106,10 @@ pub(crate) fn build_code_kit(
     let mut kit = base.clone();
     let style = source_font(dark);
     kit.ty.ui = style;
+    kit.ty.mono = style;
     kit.c.bg_base = inset_bg;
+    kit.c.layer_01 = inset_bg;
+    kit.c.border_muted = rune::Color::TRANSPARENT;
     kit.metrics.text_area = Some(rune_kit::TextAreaMetrics {
         style,
         padding: tokens(dark).space(Space::Sm).px(),
@@ -327,6 +330,9 @@ mod code_kit_tests {
         let (first_bg, first_fg) = with_palette(Some(first), || {
             let k = code_kit(true);
             assert!(k.metrics.text_area.is_some());
+            assert_eq!(k.ty.mono, source_font(true));
+            assert_eq!(k.c.layer_01, k.c.bg_base);
+            assert_eq!(k.c.border_muted, rune::Color::TRANSPARENT);
             (k.c.bg_base, k.c.text_base)
         });
         let (second_bg, second_fg) = with_palette(Some(second), || {
