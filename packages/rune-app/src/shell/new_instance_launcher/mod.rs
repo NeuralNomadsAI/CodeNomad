@@ -361,17 +361,18 @@ pub(super) fn select_entry(s: &mut State, entry_key: &str, tx: &mut Tx) {
     s.shell.new_instance_launcher.dismiss();
     match entry.kind {
         RecentKind::Local => {
-            if s.screen
-                .launcher()
-                .is_some_and(|l| l.saved_server.is_some() && l.project.is_none())
-            {
+            let remote_blank = |s: &State| {
+                s.workspace
+                    .as_ref()
+                    .is_none_or(workspace::Ui::active_is_blank)
+                    && s.screen
+                        .launcher()
+                        .is_some_and(|l| l.saved_server.is_some() && l.project.is_none())
+            };
+            if remote_blank(s) {
                 crate::launcher::saved_server::back(s, tx);
             }
-            let still_remote_blank = s
-                .screen
-                .launcher()
-                .is_some_and(|l| l.saved_server.is_some() && l.project.is_none());
-            if (still_remote_blank || !directory_browser::open_workspace_folder(s, &entry.path, tx))
+            if (remote_blank(s) || !directory_browser::open_workspace_folder(s, &entry.path, tx))
                 && let Some(target) = return_focus
             {
                 tx.return_focus(target, tx.focus_visible());

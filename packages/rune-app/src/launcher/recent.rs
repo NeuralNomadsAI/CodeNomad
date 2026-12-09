@@ -1,7 +1,6 @@
 //! Presentation and aggregation helpers for recent tabs on the New tab home view.
 //! Mirrors `packages/ui/src/lib/recent-folder-display.ts`.
 use crate::{State, strings};
-use codenomad_client::same_server_path;
 use rune_theme_codenomad::catalogue;
 use std::borrow::Cow;
 
@@ -267,8 +266,10 @@ pub(crate) fn collect_recent_entries(s: &State) -> Vec<RecentEntry> {
                 .or_insert((p.id.as_str(), p.temporary));
         }
     }
-    let mut ws_by_key: std::collections::HashMap<(bool, String), (Option<&str>, Option<&str>, bool)> =
-        std::collections::HashMap::with_capacity(workspace_recents.len());
+    let mut ws_by_key: std::collections::HashMap<
+        (bool, String),
+        (Option<&str>, Option<&str>, bool),
+    > = std::collections::HashMap::with_capacity(workspace_recents.len());
     for (folder, name, temporary, open_tab_key) in &workspace_recents {
         if let Some(key) = path_index_key(folder) {
             ws_by_key
@@ -286,22 +287,30 @@ pub(crate) fn collect_recent_entries(s: &State) -> Vec<RecentEntry> {
         }
     }
 
+    let hidden_temp_keys: std::collections::HashSet<(bool, String)> =
+        crate::workspace::hidden_temporary_recent_folders(s)
+            .into_iter()
+            .filter_map(|p| path_index_key(&p))
+            .collect();
+
     let mut entries: Vec<RecentEntry> = Vec::with_capacity(settings_recents.len());
     let mut entry_index: std::collections::HashMap<(bool, String), usize> =
         std::collections::HashMap::with_capacity(settings_recents.len());
-    let resolve_name =
-        |key: Option<&(bool, String)>, path: &str, ws_name: Option<&str>, saved_name: Option<&str>| {
-            let local = key.and_then(|k| custom_names_by_key.get(k).copied());
-            let explicit = local
-                .or(ws_name)
-                .or(saved_name)
-                .map(str::trim)
-                .filter(|n| !n.is_empty());
-            if let Some(name) = explicit {
-                return name.to_owned();
-            }
-            project_display_name(path, None)
-        };
+    let resolve_name = |key: Option<&(bool, String)>,
+                        path: &str,
+                        ws_name: Option<&str>,
+                        saved_name: Option<&str>| {
+        let local = key.and_then(|k| custom_names_by_key.get(k).copied());
+        let explicit = local
+            .or(ws_name)
+            .or(saved_name)
+            .map(str::trim)
+            .filter(|n| !n.is_empty());
+        if let Some(name) = explicit {
+            return name.to_owned();
+        }
+        project_display_name(path, None)
+    };
 
     let mut upsert = |path: &str,
                       key: Option<(bool, String)>,
@@ -310,21 +319,14 @@ pub(crate) fn collect_recent_entries(s: &State) -> Vec<RecentEntry> {
                       open_tab_key: Option<String>,
                       project_id: Option<String>,
                       last_accessed: Option<u64>| {
-        if path.trim().is_empty()
-            || key
-                .as_ref()
-                .is_some_and(|k| removed_keys.contains(k))
-        {
+        if path.trim().is_empty() || key.as_ref().is_some_and(|k| removed_keys.contains(k)) {
             return;
         }
         let has_live_project = project_id.is_some()
             || key
                 .as_ref()
                 .is_some_and(|k| live_projects_by_key.contains_key(k));
-        let existing_idx = key
-            .as_ref()
-            .and_then(|k| entry_index.get(k).copied())
-            .or_else(|| entries.iter().position(|e| same_server_path(&e.path, path)));
+        let existing_idx = key.as_ref().and_then(|k| entry_index.get(k).copied());
         if let Some(idx) = existing_idx {
             let existing = &mut entries[idx];
             if existing.open_tab_key.is_none() {
@@ -363,22 +365,16 @@ pub(crate) fn collect_recent_entries(s: &State) -> Vec<RecentEntry> {
     for (path, last_accessed, saved_name) in &settings_recents {
         let key = path_index_key(path);
         let ws_match = key.as_ref().and_then(|k| ws_by_key.get(k).copied());
-        let live_match = key.as_ref().and_then(|k| live_projects_by_key.get(k).copied());
+        let live_match = key
+            .as_ref()
+            .and_then(|k| live_projects_by_key.get(k).copied());
         if ws_match.is_some_and(|(_, _, temp)| temp)
             || live_match.is_some_and(|(_, temp)| temp)
-            || (key.is_none() && crate::workspace::temporary_recent_folder(s, path))
+            || key.as_ref().is_some_and(|k| hidden_temp_keys.contains(k))
         {
             continue;
         }
-        let open_tab = ws_match
-            .and_then(|(_, tab, _)| tab.map(str::to_owned))
-            .or_else(|| {
-                if key.is_none() {
-                    crate::workspace::open_tab_for_folder(s, path)
-                } else {
-                    None
-                }
-            });
+        let open_tab = ws_match.and_then(|(_, tab, _)| tab.map(str::to_owned));
         let ws_name = ws_match.and_then(|(name, _, _)| name);
         upsert(
             path,
@@ -395,13 +391,16 @@ pub(crate) fn collect_recent_entries(s: &State) -> Vec<RecentEntry> {
     //    Server instances opened elsewhere only mark matching saved recents.
     for (folder, name, temporary, open_tab_key) in &workspace_recents {
         let key = path_index_key(folder);
-        let live_match = key.as_ref().and_then(|k| live_projects_by_key.get(k).copied());
+        let live_match = key
+            .as_ref()
+            .and_then(|k| live_projects_by_key.get(k).copied());
         if *temporary
             || key
                 .as_ref()
                 .and_then(|k| ws_by_key.get(k))
                 .is_some_and(|(_, _, temp)| *temp)
             || live_match.is_some_and(|(_, temp)| temp)
+            || key.as_ref().is_some_and(|k| hidden_temp_keys.contains(k))
         {
             continue;
         }
@@ -425,4 +424,151 @@ pub(crate) fn collect_recent_entries(s: &State) -> Vec<RecentEntry> {
     });
 
     entries
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        init,
+        workspace::{self, Workspace},
+    };
+
+    fn blank_workspace(
+        backend_id: Option<&str>,
+        server_id: Option<&str>,
+        folder: &str,
+        temporary: bool,
+    ) -> Workspace {
+        Workspace {
+            backend_id: backend_id.map(str::to_owned),
+            server_id: server_id.map(str::to_owned),
+            folder: folder.to_owned(),
+            project_name: None,
+            temporary,
+            occurrence: 0,
+            workspace_id: None,
+            active_session_id: None,
+            drafts: Default::default(),
+            attachment_drafts: Default::default(),
+            attachment_parts: Default::default(),
+            view: Default::default(),
+        }
+    }
+
+    #[test]
+    fn path_index_key_matches_server_path_semantics_and_separates_unc_from_posix() {
+        assert_eq!(
+            path_index_key(r"D:\CodeNomad\"),
+            path_index_key("d:/codenomad")
+        );
+        assert_eq!(path_index_key(r"C:\"), path_index_key("c:/"));
+        assert_eq!(
+            path_index_key(r"\\Server\Share\Project\"),
+            path_index_key(r"\\server/SHARE/project")
+        );
+        assert_ne!(
+            path_index_key(r"\\server\share"),
+            path_index_key("//server/share"),
+            "Windows UNC and POSIX double-slash paths must not collide"
+        );
+        assert_eq!(
+            path_index_key("/repos/Alpha/"),
+            path_index_key("/repos/Alpha")
+        );
+        assert_ne!(
+            path_index_key("/repos/Alpha"),
+            path_index_key("/repos/alpha")
+        );
+        assert_ne!(path_index_key(r"/work/a\b"), path_index_key("/work/a/b"));
+        for invalid in [
+            "",
+            "   ",
+            "relative/path",
+            "C:relative",
+            r"\rooted",
+            r"\\server",
+            r"\\.\device",
+            r"\\?\C:\project",
+            "/bad\0path",
+            "/bad\npath",
+        ] {
+            assert_eq!(
+                path_index_key(invalid),
+                None,
+                "invalid path should not produce an index key: {invalid:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn collect_recent_entries_filters_hidden_closed_temporary_workspaces_in_scope() {
+        let mut s = init();
+        s.screen = crate::screen::Screen::Launcher(Box::new(crate::launcher::Launcher::fixture()));
+        if let Some(l) = s.screen.launcher_mut() {
+            l.server_id = Some("home-srv".into());
+        }
+        crate::settings::fixture_state(
+            &mut s,
+            serde_json::json!({
+                "recentFolders": [
+                    { "path": "/tmp/hidden-temp", "lastAccessed": 300u64 },
+                    { "path": "/repos/normal", "lastAccessed": 200u64 },
+                    { "path": "/tmp/foreign-hidden-temp", "lastAccessed": 100u64 }
+                ]
+            }),
+        );
+        let mut ui = workspace::Ui::new();
+        ui.fixture_ready();
+        ui.fixture_push_closed(
+            blank_workspace(Some("external"), Some("home-srv"), "/tmp/hidden-temp", true),
+            true,
+        );
+        // Same path on a different server must not hide this host's entry.
+        ui.fixture_push_closed(
+            blank_workspace(
+                Some("external"),
+                Some("other-srv"),
+                "/tmp/foreign-hidden-temp",
+                true,
+            ),
+            true,
+        );
+        s.workspace = Some(ui);
+
+        let entries = collect_recent_entries(&s);
+        let paths: Vec<&str> = entries.iter().map(|e| e.path.as_str()).collect();
+        assert_eq!(paths, vec!["/repos/normal", "/tmp/foreign-hidden-temp"]);
+    }
+
+    #[test]
+    fn collect_recent_entries_deduplicates_indexed_paths_and_handles_non_keyed_paths() {
+        let mut s = init();
+        s.screen = crate::screen::Screen::Launcher(Box::new(crate::launcher::Launcher::fixture()));
+        crate::settings::fixture_state(
+            &mut s,
+            serde_json::json!({
+                "recentFolders": [
+                    { "path": r"D:\Repos\Alpha\", "lastAccessed": 300u64 },
+                    { "path": "d:/repos/alpha", "lastAccessed": 200u64 },
+                    { "path": r"\\server\share", "lastAccessed": 150u64 },
+                    { "path": "//server/share", "lastAccessed": 140u64 },
+                    { "path": "relative/one", "lastAccessed": 120u64 },
+                    { "path": "relative/two", "lastAccessed": 110u64 }
+                ]
+            }),
+        );
+        let entries = collect_recent_entries(&s);
+        let paths: Vec<&str> = entries.iter().map(|e| e.path.as_str()).collect();
+        assert_eq!(
+            paths,
+            vec![
+                r"D:\Repos\Alpha\",
+                r"\\server\share",
+                "//server/share",
+                "relative/one",
+                "relative/two",
+            ]
+        );
+    }
 }

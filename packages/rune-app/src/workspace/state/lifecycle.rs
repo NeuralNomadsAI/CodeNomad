@@ -440,13 +440,10 @@ pub fn retry(s: &mut State, tx: &mut Tx) {
     resume(s, tx);
 }
 
-pub(in crate::workspace) fn backend_scope(
+pub(in crate::workspace) fn primary_backend_scope(
     l: &crate::launcher::Launcher,
 ) -> (Option<String>, Option<String>) {
-    if let Some(selected) = &l.saved_server {
-        return (Some(selected.profile.id.clone()), l.server_id.clone());
-    }
-    if l.local_connection() {
+    if l.has_local_host() {
         (None, None)
     } else {
         let backend_id = Some(if cfg!(target_arch = "wasm32") {
@@ -454,8 +451,18 @@ pub(in crate::workspace) fn backend_scope(
         } else {
             "external".into()
         });
-        (backend_id, l.server_id.clone())
+        let server_id = crate::launcher::saved_server::host_server_id(l).map(str::to_owned);
+        (backend_id, server_id)
     }
+}
+
+pub(in crate::workspace) fn backend_scope(
+    l: &crate::launcher::Launcher,
+) -> (Option<String>, Option<String>) {
+    if let Some(selected) = &l.saved_server {
+        return (Some(selected.profile.id.clone()), l.server_id.clone());
+    }
+    primary_backend_scope(l)
 }
 
 pub fn opened(s: &mut State, project: &Project) {
@@ -570,6 +577,7 @@ pub fn opened(s: &mut State, project: &Project) {
         ui.sidecar_activation = None;
     }
     let item = &mut ui.entries[ui.active];
+    item.selected_server = crate::launcher::saved_server::capture(l);
     item.project = Some(project.clone());
     item.binding = l.connection.clone();
     item.background_only = false;

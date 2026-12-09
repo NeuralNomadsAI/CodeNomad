@@ -378,15 +378,18 @@ impl Launcher {
                 || self.workspace_stream_generation == 0
                 || self.workspace_stream_generation % 2 == 1)
     }
-    pub fn local_connection(&self) -> bool {
+    pub(crate) fn has_local_host(&self) -> bool {
         #[cfg(not(target_arch = "wasm32"))]
         {
-            self.host.is_some() && self.saved_server.is_none()
+            self.host.is_some()
         }
         #[cfg(target_arch = "wasm32")]
         {
             false
         }
+    }
+    pub fn local_connection(&self) -> bool {
+        self.has_local_host() && self.saved_server.is_none()
     }
     #[cfg(not(target_arch = "wasm32"))]
     pub fn state_directory(&self) -> Option<std::path::PathBuf> {

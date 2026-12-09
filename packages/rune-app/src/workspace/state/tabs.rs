@@ -839,30 +839,35 @@ pub fn workspace_recent_folders(s: &State) -> Vec<(String, Option<String>, bool,
     rows
 }
 
-pub fn temporary_recent_folder(s: &State, folder: &str) -> bool {
+pub fn hidden_temporary_recent_folders(s: &State) -> Vec<String> {
+    let Some(ui) = s.workspace.as_ref() else {
+        return Vec::new();
+    };
     let (backend_id, server_id) = current_backend_scope(s);
-    temporary_recent_folder_in_scope(s, folder, backend_id.as_deref(), server_id.as_deref(), false)
+    ui.closed
+        .iter()
+        .filter(|w| {
+            w.temporary
+                && w.view.hidden_from_recents
+                && w.backend_id == backend_id
+                && (backend_id.is_none() || w.server_id == server_id)
+        })
+        .map(|w| w.folder.clone())
+        .collect()
+}
+
+fn primary_host_backend_scope(s: &State) -> (Option<String>, Option<String>) {
+    s.screen
+        .launcher()
+        .map_or((None, None), super::primary_backend_scope)
 }
 
 pub fn local_temporary_recent_folder(s: &State, folder: &str) -> bool {
-    temporary_recent_folder_in_scope(s, folder, None, None, true)
-}
-
-fn temporary_recent_folder_in_scope(
-    s: &State,
-    folder: &str,
-    backend_id: Option<&str>,
-    server_id: Option<&str>,
-    host_only: bool,
-) -> bool {
+    let (backend_id, server_id) = primary_host_backend_scope(s);
     let matches = |w: &Workspace| {
-        let same_backend = if host_only {
-            matches!(w.backend_id.as_deref(), None | Some("external" | "web"))
-        } else {
-            w.backend_id.as_deref() == backend_id
-                && (backend_id.is_none() || w.server_id.as_deref() == server_id)
-        };
-        same_backend && super::same_folder(&w.folder, folder)
+        w.backend_id == backend_id
+            && (backend_id.is_none() || w.server_id == server_id)
+            && super::same_folder(&w.folder, folder)
     };
     s.workspace.as_ref().is_some_and(|ui| {
         ui.entries.iter().any(|e| {
@@ -870,12 +875,7 @@ fn temporary_recent_folder_in_scope(
                 && (w.temporary || e.project.as_ref().is_some_and(|p| p.temporary)))
         }) || ui.closed.iter().any(|w| w.temporary && matches(w))
     }) || s.screen.launcher().is_some_and(|l| {
-        let projects = if host_only {
-            crate::launcher::saved_server::host_projects(l)
-        } else {
-            l.projects.as_slice()
-        };
-        projects
+        crate::launcher::saved_server::host_projects(l)
             .iter()
             .any(|p| p.temporary && super::same_folder(&p.path, folder))
     })

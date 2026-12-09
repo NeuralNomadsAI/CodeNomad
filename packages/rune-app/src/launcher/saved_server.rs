@@ -72,6 +72,16 @@ pub(crate) fn host_projects(l: &Launcher) -> &[Project] {
     }
 }
 
+pub(crate) fn host_server_id(l: &Launcher) -> Option<&str> {
+    if l.saved_server.is_some() {
+        l.home_server
+            .as_ref()
+            .map(|connection| connection.server.as_str())
+    } else {
+        l.server_id.as_deref()
+    }
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn rebind_home_server(
     l: &mut Launcher,
@@ -239,6 +249,9 @@ pub(crate) fn back(s: &mut State, tx: &mut Tx) {
     l.error = None;
     if switched {
         s.session_snapshots.clear();
+        if let Some(ui) = &mut s.workspace {
+            ui.clear_active_selected_server();
+        }
     }
     if restore {
         crate::workspace::cancel_saved_server_restore(s);
