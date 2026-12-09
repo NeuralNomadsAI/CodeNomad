@@ -20,7 +20,6 @@ import {
   publishAutomationBridge,
   removeLegacyAutomationPlugin,
   setupAutomationPlugin,
-  sendMissionInput,
 } from "./automation-plugin"
 
 type ToolDefinition = {
@@ -144,66 +143,6 @@ test("an inspection reads as a plain outline with its window, collapse note and 
     "Runtime diagnostics:",
     "- error: boom",
   ].join("\n"))
-})
-
-test("mission discovery waits for cold ownership validation and still rejects competing owners", { timeout: 20_000 }, async () => {
-  const root = await mkdtemp(path.join(os.tmpdir(), "codenomad-mission-cold-owner-"))
-  const restore = isolateAutomationBridgeRegistry(root)
-  const removals: Array<() => Promise<void>> = []
-  const servers: http.Server[] = []
-  let admissions = 0
-  let cold = true
-  try {
-    const owner = await listen(async body => {
-      if (body.mode === "browser-claim") {
-        // A backend without native browsers claims sessions only for this purpose.
-        assert.equal(body.purpose, "mission")
-        if (cold) await new Promise(resolve => setTimeout(resolve, 5_200))
-        return { result: { available: true } }
-      }
-      admissions++
-      return { result: { admitted: true } }
-    })
-    servers.push(owner.server)
-    removals.push(await publishAutomationBridge(createAutomationBridgeRegistration(owner.url)))
-    assert.deepEqual(await sendMissionInput("ses_cold", "prompt", {}), { admitted: true })
-    cold = false
-    const competing = await listen(async () => ({ result: { available: true } }))
-    servers.push(competing.server)
-    removals.push(await publishAutomationBridge(createAutomationBridgeRegistration(competing.url)))
-    await assert.rejects(sendMissionInput("ses_cold", "prompt", {}), /exactly one owning/)
-    assert.equal(await sendMissionInput("ses_cold", "prompt", {}, async () => "own"), "own", "several owners: the caller's own effect, no backend picked")
-    await assert.rejects(sendMissionInput("ses_cold", "create-root", {}, async () => assert.fail("a backend may hold this creation")), /exactly one owning/)
-    assert.equal(admissions, 1)
-  } finally {
-    await Promise.all(removals.map(remove => remove()))
-    await Promise.all(servers.map(closeServer))
-    restore()
-    await rm(root, { recursive: true, force: true })
-  }
-})
-
-test("a mission input runs the caller's own effect only when no backend can own the session", async () => {
-  const root = await mkdtemp(path.join(os.tmpdir(), "codenomad-mission-unowned-"))
-  const restore = isolateAutomationBridgeRegistry(root)
-  const removals: Array<() => Promise<void>> = []
-  const servers: http.Server[] = []
-  try {
-    assert.equal(await sendMissionInput("ses_free", "prompt", {}, async () => "own"), "own", "no backend runs")
-    let status = 404
-    const other = await listen(async (_body, response) => { response.statusCode = status; return { error: "Not this backend" } })
-    servers.push(other.server)
-    removals.push(await publishAutomationBridge(createAutomationBridgeRegistration(other.url)))
-    assert.equal(await sendMissionInput("ses_free", "prompt", {}, async () => "own"), "own", "every backend disowns the session")
-    await assert.rejects(sendMissionInput("ses_free", "prompt", {}), /exactly one owning/)
-    status = 500
-    await assert.rejects(sendMissionInput("ses_free", "prompt", {}, async () => assert.fail("ownership is unknown")), /exactly one owning/)
-  } finally {
-    await Promise.all(removals.map(remove => remove()))
-    await Promise.all(servers.map(closeServer))
-    restore()
-    await rm(root, { recursive: true, force: true })
-  }
 })
 
 const fixtureSnapshot = { url: "https://example.test/", snapshot: "WebKit native result", collapsed: 0 }

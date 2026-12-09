@@ -26,7 +26,7 @@ Rune's `packages/rune-app/src/composer/btw.rs` calls session-scoped native text 
 
 `packages/server-rs/src/sessions/automations.rs` serves the session list and pause/resume/run/delete controls, including **Clear done**. It filters the 4 MiB native list by session, project and saved-directory ownership, including a moved session's automation in an owned checkout. Upstream list responses with HTTP 404, 405 or 501 report `unsupported`; transport or decode failures report `unavailable`. Mutations check the exact automation and current session authority before dispatch in the automation's verified directory. Rune's Status section is in `packages/rune-app/src/shell/status_automations.rs`.
 
-The route refuses session IDs starting with `ses_cn_schedule_`, including Mission calendar carriers (`ses_cn_schedule_calendar_`, `codenomad.mission-calendar`, **Mission calendars**; `packages/server-rs/src/missions/calendars_native.rs`). Its session-record check matches the presence of `codenomad.schedule-carrier`, model provider `codenomad-missions-local` or the title **Mission schedule carrier**. The coordinator goal watchdog uses `ses_cn_goal_`, `codenomad.coordinator-goal-watchdog` and **Mission goal watchdog**, so those identifiers alone fall outside the schedule guard (`packages/opencode-plugins/src/opencode/missions/native-coordinator-goal.ts`).
+The route refuses session IDs starting with `ses_cn_schedule_`. Its session-record check matches the presence of `codenomad.schedule-carrier`, model provider `codenomad-missions-local` or the title **Mission schedule carrier**.
 
 ### Contract notes
 

@@ -34,12 +34,12 @@ static CATALOG: LazyLock<Vec<(&'static str, Regex)>> = LazyLock::new(|| {
     ("DELETE",r"^/api/workspaces/[^/]+/worktrees/[^/]+$"),
     // `instance/api` delegates route and ownership enforcement to `opencode::proxy::relay`.
     ("GET POST PUT PATCH DELETE",r"^/workspaces/[^/]+/instance/api/.+$"),
-    ("GET",r"^/api/(?:missions/playbooks|workspaces/[^/]+/missions(?:/msn_[a-z0-9]+(?:/(?:content|tasks))?)?)$"),
-    ("PATCH DELETE",r"^/api/workspaces/[^/]+/missions/msn_[a-z0-9]+$"),
+    ("GET",r"^/api/(?:missions(?:/v3)?/playbooks|workspaces/[^/]+/missions(?:/v3(?:/msn_[a-z0-9_-]+)?|/msn_[a-z0-9_-]+(?:/(?:content|tasks))?)?)$"),
+    ("PATCH DELETE",r"^/api/workspaces/[^/]+/missions(?:/v3)?/msn_[a-z0-9_-]+$"),
     ("GET",r"^/api/workspaces/[^/]+/missions/[^/]+/admission$"),
     ("GET",r"^/api/workspaces/[^/]+/missions/creation/[A-Za-z0-9_-]+$"),
     ("GET",r"^/api/workspaces/[^/]+/missions/calendars$"),
-    ("POST",r"^/api/workspaces/[^/]+/missions(?:/panel-page|/msn_[a-z0-9]+/(?:control|recover))?$"),
+    ("POST",r"^/api/workspaces/[^/]+/missions(?:/v3(?:/msn_[a-z0-9_-]+/control)?|/panel-page|/msn_[a-z0-9_-]+/(?:control|recover))?$"),
     ("GET PUT DELETE",r"^/api/storage/instances/[^/]+$"),
     ("PATCH",r"^/api/storage/(?:state/ui|config/[^/]+)$"),
     ("GET",r"^/api/(?:remote-control/status|config-files)$"),
@@ -698,6 +698,13 @@ mod tests {
         assert!(admitted("GET", "/api/workspaces/ws-1/missions/msn_abc123/content"));
         assert!(!admitted("POST", "/api/workspaces/ws-1/missions/msn_abc123/admission"));
         assert!(!admitted("GET", "/api/workspaces/ws-1/missions/msn_abc123/admission/extra"));
+        assert!(admitted("GET", "/api/missions/v3/playbooks"));
+        assert!(admitted("GET", "/api/workspaces/ws-1/missions/v3"));
+        assert!(admitted("POST", "/api/workspaces/ws-1/missions/v3"));
+        assert!(admitted("GET", "/api/workspaces/ws-1/missions/v3/msn_abc123"));
+        assert!(admitted("PATCH", "/api/workspaces/ws-1/missions/v3/msn_abc123"));
+        assert!(admitted("DELETE", "/api/workspaces/ws-1/missions/v3/msn_abc123"));
+        assert!(admitted("POST", "/api/workspaces/ws-1/missions/v3/msn_abc123/control"));
     }
 
     #[test]
