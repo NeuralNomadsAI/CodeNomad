@@ -1,8 +1,8 @@
 use super::{blend, icons, legacy_scale};
 use crate::{
-    Space, TextRole,
-    layout::{self, Layout},
-    tokens,
+    TextRole,
+    button::{Button, ButtonVariant, ControlSize},
+    layout, tokens,
 };
 use rune::{El, el, row, text};
 
@@ -11,35 +11,10 @@ pub fn text_link_button<S: 'static>(
     disabled: bool,
     press: impl Fn(&mut S, &mut rune::Tx) + 'static,
 ) -> El {
-    let dark = layout::dark();
-    let t = tokens(dark);
-    let kit = &*crate::kit(dark);
-    let action = std::rc::Rc::new(press);
-    let click = action.clone();
-    let mut btn = el()
-        .role("button")
-        .label(label)
+    Button::link(label)
         .disabled(disabled)
-        .focusable(!disabled)
-        .px(2.0)
-        .py(4.0)
-        .child(
-            text(label)
-                .text_role(TextRole::Body)
-                .color(if disabled {
-                    t.color("text-muted")
-                } else {
-                    t.color("accent-primary")
-                })
-                .a11y_hidden(),
-        );
-    if !disabled {
-        btn = btn
-            .hover(t.color("surface-hover-overlay"))
-            .on_press_tx(move |s, tx| click(s, tx))
-            .on_key(layout::enter_action(action));
-    }
-    btn.focus_ring(2.0, 2.0, kit.c.border_focus)
+        .on_press_tx(press)
+        .build()
 }
 
 fn discreet_info_button<S: 'static>(
@@ -231,27 +206,33 @@ pub enum ActionIcon {
     Unplug,
 }
 
-fn action_label(
+fn action_size() -> ControlSize {
+    if legacy_scale() {
+        ControlSize::Large
+    } else {
+        ControlSize::Regular
+    }
+}
+
+fn build_settings_action<S: 'static>(
     label: &str,
+    variant: ButtonVariant,
     icon: Option<ActionIcon>,
-    style: rune::TextStyle,
-    ink: rune::Color,
+    disabled: bool,
+    press: impl Fn(&mut S, &mut rune::Tx) + 'static,
 ) -> El {
-    let text = text(label).font(style).color(ink);
+    let mut btn = Button::new(label, variant)
+        .control_size(action_size())
+        .disabled(disabled)
+        .on_press_tx(press);
     if let Some(icon) = icon {
-        let icon = match icon {
+        let glyph = match icon {
             ActionIcon::Link => &icons::LINK_2,
             ActionIcon::Unplug => &icons::UNPLUG,
         };
-        row()
-            .center()
-            .separate(Space::Xs)
-            .child(rune::icon(icon, 16.0).color(ink))
-            .child(text)
-            .a11y_hidden()
-    } else {
-        text.a11y_hidden()
+        btn = btn.icon(glyph);
     }
+    btn.build()
 }
 
 pub fn primary_action_icon<S: 'static>(
@@ -260,7 +241,13 @@ pub fn primary_action_icon<S: 'static>(
     disabled: bool,
     press: impl Fn(&mut S) + 'static,
 ) -> El {
-    primary_action_with_icon(label, Some(icon), disabled, move |s, _| press(s))
+    build_settings_action(
+        label,
+        ButtonVariant::Primary,
+        Some(icon),
+        disabled,
+        move |s, _| press(s),
+    )
 }
 
 pub fn primary_action<S: 'static>(
@@ -276,89 +263,23 @@ pub fn primary_action_tx<S: 'static>(
     disabled: bool,
     press: impl Fn(&mut S, &mut rune::Tx) + 'static,
 ) -> El {
-    primary_action_with_icon(label, None, disabled, press)
+    build_settings_action(label, ButtonVariant::Primary, None, disabled, press)
 }
 
-fn primary_action_with_icon<S: 'static>(
-    label: &str,
-    icon: Option<ActionIcon>,
-    disabled: bool,
-    press: impl Fn(&mut S, &mut rune::Tx) + 'static,
-) -> El {
-    let dark = layout::dark();
-    let t = tokens(dark);
-    let kit = &*crate::kit(dark);
-    let action = std::rc::Rc::new(press);
-    let click = action.clone();
-    let accent = t.color("accent-primary");
-    let (style, min_h, px) = if legacy_scale() {
-        (
-            rune::TextStyle::new(14.0, t.number("font-weight-medium").px()).lh(20.0),
-            34.0,
-            14.0,
-        )
-    } else {
-        (
-            rune::TextStyle::new(
-                t.number("font-size-base").px(),
-                t.number("font-weight-medium").px(),
-            )
-            .lh(18.0),
-            30.0,
-            12.0,
-        )
-    };
-    let mut btn = el()
-        .role("button")
-        .label(label)
-        .disabled(disabled)
-        .focusable(!disabled)
-        .min_h(min_h)
-        .px(px)
-        .center()
-        .fill(accent)
-        .border(1.0, accent)
-        .motion(rune::Spring::NONE)
-        .child(action_label(label, icon, style, t.color("text-on-accent")));
-    if disabled {
-        btn = btn.opacity(0.5);
-    } else {
-        btn = btn
-            .hover(t.color("accent-hover"))
-            .on_press_tx(move |s, tx| click(s, tx))
-            .on_key(move |s, event, tx| {
-                if event.mods != rune::Mods::default() {
-                    return false;
-                }
-                match event.key {
-                    rune::Key::Enter => {
-                        if !tx.key_repeat() {
-                            action(s, tx);
-                        }
-                        true
-                    }
-                    rune::Key::Text(ref ch) if ch == " " => {
-                        if !tx.key_repeat() {
-                            action(s, tx);
-                        }
-                        true
-                    }
-                    _ => false,
-                }
-            });
-    }
-    btn.focus_ring(2.0, 2.0, kit.c.border_focus)
-}
-
-/// Secondary action button for settings rows: 14px medium weight (500) and primary ink on the
-/// bordered control surface, matching Solid's `.selector-button.selector-button-secondary`.
+/// Secondary action button for settings rows, delegated to the shared themed Button matrix.
 pub fn secondary_action_icon<S: 'static>(
     label: &str,
     icon: ActionIcon,
     disabled: bool,
     press: impl Fn(&mut S) + 'static,
 ) -> El {
-    secondary_action_with_icon(label, Some(icon), disabled, move |s, _| press(s))
+    build_settings_action(
+        label,
+        ButtonVariant::Secondary,
+        Some(icon),
+        disabled,
+        move |s, _| press(s),
+    )
 }
 
 pub fn secondary_action<S: 'static>(
@@ -374,82 +295,7 @@ pub fn secondary_action_tx<S: 'static>(
     disabled: bool,
     press: impl Fn(&mut S, &mut rune::Tx) + 'static,
 ) -> El {
-    secondary_action_with_icon(label, None, disabled, press)
-}
-
-fn secondary_action_with_icon<S: 'static>(
-    label: &str,
-    icon: Option<ActionIcon>,
-    disabled: bool,
-    press: impl Fn(&mut S, &mut rune::Tx) + 'static,
-) -> El {
-    let dark = layout::dark();
-    let t = tokens(dark);
-    let kit = &*crate::kit(dark);
-    let action = std::rc::Rc::new(press);
-    let click = action.clone();
-    let (style, min_h, px) = if legacy_scale() {
-        (
-            rune::TextStyle::new(14.0, t.number("font-weight-medium").px()).lh(20.0),
-            34.0,
-            14.0,
-        )
-    } else {
-        (
-            rune::TextStyle::new(
-                t.number("font-size-base").px(),
-                t.number("font-weight-medium").px(),
-            )
-            .lh(18.0),
-            30.0,
-            12.0,
-        )
-    };
-    let ink = if disabled {
-        t.color("text-muted")
-    } else {
-        t.color("text-primary")
-    };
-    let mut btn = el()
-        .role("button")
-        .label(label)
-        .disabled(disabled)
-        .focusable(!disabled)
-        .min_h(min_h)
-        .px(px)
-        .center()
-        .fill(t.color("surface-control"))
-        .border(1.0, t.color("border-base"))
-        .motion(rune::Spring::NONE)
-        .child(action_label(label, icon, style, ink));
-    if disabled {
-        btn = btn.opacity(0.55);
-    } else {
-        btn = btn
-            .hover(t.color("surface-hover"))
-            .on_press_tx(move |s, tx| click(s, tx))
-            .on_key(move |s, event, tx| {
-                if event.mods != rune::Mods::default() {
-                    return false;
-                }
-                match event.key {
-                    rune::Key::Enter => {
-                        if !tx.key_repeat() {
-                            action(s, tx);
-                        }
-                        true
-                    }
-                    rune::Key::Text(ref ch) if ch == " " => {
-                        if !tx.key_repeat() {
-                            action(s, tx);
-                        }
-                        true
-                    }
-                    _ => false,
-                }
-            });
-    }
-    btn.focus_ring(2.0, 2.0, kit.c.border_focus)
+    build_settings_action(label, ButtonVariant::Secondary, None, disabled, press)
 }
 
 /// Secondary action button with a leading icon (for Voice test dictation / test playback).
@@ -459,67 +305,18 @@ pub fn icon_label_action<S: 'static>(
     disabled: bool,
     press: impl Fn(&mut S, &mut rune::Tx) + 'static,
 ) -> El {
-    let dark = layout::dark();
-    let t = tokens(dark);
-    let kit = &*crate::kit(dark);
     let glyph: &'static rune::Icon = match icon_kind {
         "mic" => &icons::MIC,
         "volume" => &icons::VOLUME_2,
         "back" => &icons::ARROW_LEFT,
         _ => &icons::INFO,
     };
-    let action = std::rc::Rc::new(press);
-    let click = action.clone();
-    let style = rune::TextStyle::new(14.0, t.number("font-weight-medium").px()).lh(20.0);
-    let ink = if disabled {
-        t.color("text-muted")
-    } else {
-        t.color("text-primary")
-    };
-    let mut glyph_el = rune::icon(glyph, 14.0).color(ink).a11y_hidden();
-    if icon_kind == "back" {
-        glyph_el = glyph_el.mirror_in_rtl();
-    }
-    let mut btn = row()
-        .role("button")
-        .label(label)
+    Button::secondary(label)
+        .control_size(action_size())
+        .icon(glyph)
+        .icon_size(14.0)
+        .mirror_icon_in_rtl(icon_kind == "back")
         .disabled(disabled)
-        .focusable(!disabled)
-        .min_h(34.0)
-        .px(12.0)
-        .center_y()
-        .separate(Space::Xs)
-        .fill(t.color("surface-control"))
-        .border(1.0, t.color("border-base"))
-        .motion(rune::Spring::NONE)
-        .child(glyph_el)
-        .child(text(label).font(style).color(ink).a11y_hidden());
-    if disabled {
-        btn = btn.opacity(0.55);
-    } else {
-        btn = btn
-            .hover(t.color("surface-hover"))
-            .on_press_tx(move |s, tx| click(s, tx))
-            .on_key(move |s, event, tx| {
-                if event.mods != rune::Mods::default() {
-                    return false;
-                }
-                match event.key {
-                    rune::Key::Enter => {
-                        if !tx.key_repeat() {
-                            action(s, tx);
-                        }
-                        true
-                    }
-                    rune::Key::Text(ref ch) if ch == " " => {
-                        if !tx.key_repeat() {
-                            action(s, tx);
-                        }
-                        true
-                    }
-                    _ => false,
-                }
-            });
-    }
-    btn.focus_ring(2.0, 2.0, kit.c.border_focus)
+        .on_press_tx(press)
+        .build()
 }

@@ -882,35 +882,30 @@ fn confirm_delete_card(s: &State, item: &SessionAutomation, busy: bool) -> El {
         })
         .child(text(title).text_role(TextRole::Button).role("heading"))
         .child(settings::stats::caption(&message))
-        .child(
-            layout::action_row()
-                .child(
-                    layout::button_tx(
-                        t("alertDialog.actions.cancel"),
-                        false,
-                        screen::action_tx(&s.input_scope, |s, tx| {
-                            s.status_services.automations.cancel_delete_confirm(tx);
-                        }),
-                    )
-                    .key("automation-delete-cancel")
-                    .autofocus(),
-                )
-                .child(
-                    layout::danger_button(
-                        t("instanceShell.automations.actions.delete"),
-                        busy,
-                        screen::action(&s.input_scope, move |s| {
-                            let wake = s.wake.clone();
-                            s.status_services.automations.run_action(
-                                target_id.clone(),
-                                Action::Delete,
-                                &wake,
-                            );
-                        }),
-                    )
-                    .key("automation-delete-accept"),
-                ),
-        )
+        .child(rune_theme_codenomad::button::confirm_footer(
+            layout::button_tx(
+                t("alertDialog.actions.cancel"),
+                false,
+                screen::action_tx(&s.input_scope, |s, tx| {
+                    s.status_services.automations.cancel_delete_confirm(tx);
+                }),
+            )
+            .key("automation-delete-cancel")
+            .autofocus(),
+            layout::danger_button(
+                t("instanceShell.automations.actions.delete"),
+                busy,
+                screen::action(&s.input_scope, move |s| {
+                    let wake = s.wake.clone();
+                    s.status_services.automations.run_action(
+                        target_id.clone(),
+                        Action::Delete,
+                        &wake,
+                    );
+                }),
+            )
+            .key("automation-delete-accept"),
+        ))
         .on_key(move |s: &mut State, key, tx| {
             if s.current_scope(&escape_scope)
                 && !tx.key_repeat()
@@ -1048,31 +1043,26 @@ fn confirm_clear_done_card(s: &State, count: usize, busy: bool) -> El {
                 .wrap(),
         )
         .child(text(&message).text_role(TextRole::Small).wrap())
-        .child(
-            layout::action_row()
-                .child(
-                    layout::button_tx(
-                        t("alertDialog.actions.cancel"),
-                        busy,
-                        screen::action_tx(&s.input_scope, |s, tx| {
-                            s.status_services.automations.cancel_clear_done_confirm(tx);
-                        }),
-                    )
-                    .key("automation-clear-done-cancel")
-                    .autofocus(),
-                )
-                .child(
-                    layout::danger_button(
-                        t("instanceShell.automations.clearDone.confirm"),
-                        busy,
-                        screen::action(&s.input_scope, |s| {
-                            let wake = s.wake.clone();
-                            s.status_services.automations.clear_done(&wake);
-                        }),
-                    )
-                    .key("automation-clear-done-accept"),
-                ),
-        )
+        .child(rune_theme_codenomad::button::confirm_footer(
+            layout::button_tx(
+                t("alertDialog.actions.cancel"),
+                busy,
+                screen::action_tx(&s.input_scope, |s, tx| {
+                    s.status_services.automations.cancel_clear_done_confirm(tx);
+                }),
+            )
+            .key("automation-clear-done-cancel")
+            .autofocus(),
+            layout::danger_button(
+                t("instanceShell.automations.clearDone.confirm"),
+                busy,
+                screen::action(&s.input_scope, |s| {
+                    let wake = s.wake.clone();
+                    s.status_services.automations.clear_done(&wake);
+                }),
+            )
+            .key("automation-clear-done-accept"),
+        ))
         .on_key(move |s: &mut State, key, tx| {
             if s.current_scope(&escape_scope)
                 && !tx.key_repeat()

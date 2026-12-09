@@ -655,7 +655,7 @@ pub(in crate::chat) fn overlays(s: &State, layers: &mut Vec<El>) {
                 ("reasoningCount", &reasoning.to_string()),
             ],
         );
-        layers.push(document_reader::editor::confirmation(
+        layers.push(document_reader::editor::confirmation_danger(
             layout::dark(),
             &message,
             t("alertDialog.actions.cancel"),

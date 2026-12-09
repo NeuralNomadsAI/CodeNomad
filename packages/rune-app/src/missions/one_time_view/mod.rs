@@ -75,7 +75,7 @@ pub(crate) fn delete_confirmation<S: 'static>(
             .key("mission-delete-dont-ask"),
     );
     Some(
-        rune_theme_codenomad::document_reader::editor::confirmation_with(
+        rune_theme_codenomad::document_reader::editor::confirmation_with_danger(
             dark,
             &message,
             extra,

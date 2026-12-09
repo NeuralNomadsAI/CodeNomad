@@ -134,56 +134,19 @@ fn text_action<S: 'static>(
     press: Action<S>,
     close: Option<Action<S>>,
 ) -> El {
-    let dark = layout::dark();
-    let t = tokens(dark);
-    let kit = &*crate::kit(dark);
-    let fg = if disabled {
-        t.color("text-muted")
-    } else if primary {
-        t.color("text-inverted")
+    let variant = if primary {
+        crate::button::ButtonVariant::Primary
     } else {
-        t.color("text-primary")
+        crate::button::ButtonVariant::Secondary
     };
-    let bg = if primary && !disabled {
-        t.color("accent-primary")
-    } else {
-        t.color("surface-control")
-    };
-    let min_h = t
-        .length(if layout::touch_controls() {
-            crate::Length::TouchTarget
-        } else {
-            crate::Length::Control
-        })
-        .px();
-    let mut btn = row()
-        .key(key)
-        .role("button")
-        .label(label)
+    crate::button::Button::new(label, variant)
+        .touch_size(layout::touch_controls())
         .disabled(disabled)
+        .key(key)
+        .on_press_rc(press)
+        .on_escape_opt(close)
+        .build()
         .aria_disabled(disabled)
-        .focusable(!disabled)
-        .min_h(min_h)
-        .px(t.space(Space::Sm).px())
-        .center_y()
-        .fill(bg)
-        .border(1.0, t.color("border-base"))
-        .motion(rune::Spring::NONE)
-        .child(text(label).font(label_style()).color(fg).a11y_hidden());
-    if disabled {
-        btn = btn.opacity(t.metric("actionMenuDisabled", "opacity").px());
-    } else {
-        let click = press.clone();
-        btn = btn
-            .hover(if primary {
-                t.color("accent-hover")
-            } else {
-                t.color("surface-interactive-hover")
-            })
-            .on_press_tx(move |s, tx| click(s, tx))
-            .on_key(activate_key(press, close));
-    }
-    btn.focus_ring(1.0, -1.0, kit.c.border_focus)
 }
 
 fn icon_action<S: 'static>(
@@ -638,33 +601,28 @@ pub fn consent_dialog<S: 'static>(
 
     let panel_escape = cancel_rc.clone();
     let modal_cancel = cancel_rc.clone();
-    let footer = row()
-        .w_full()
-        .min_w(0.0)
-        .px(t.space(Space::Md).px())
-        .py(t.space(Space::Sm).px())
-        .justify_end()
-        .center_y()
-        .separate(Space::Sm)
-        .child(
-            text_action(
-                "live-voice-consent-cancel",
-                props.cancel_label,
-                false,
-                false,
-                cancel_rc.clone(),
-                Some(cancel_rc.clone()),
-            )
-            .autofocus(),
+    let footer = crate::button::confirm_footer(
+        text_action(
+            "live-voice-consent-cancel",
+            props.cancel_label,
+            false,
+            false,
+            cancel_rc.clone(),
+            Some(cancel_rc.clone()),
         )
-        .child(text_action(
+        .autofocus(),
+        text_action(
             "live-voice-consent-confirm",
             props.confirm_label,
             true,
             false,
             Rc::new(on_confirm),
             Some(cancel_rc),
-        ));
+        ),
+    )
+    .min_w(0.0)
+    .px(t.space(Space::Md).px())
+    .py(t.space(Space::Sm).px());
 
     let margin = t.space(Space::Md).px();
     let vw = if props.viewport[0].is_finite() && props.viewport[0] > 0.0 {

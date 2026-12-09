@@ -312,9 +312,8 @@ pub(crate) fn append_overlay(s: &State, layer: &mut Vec<El>) {
 
     let list = list_theme::list(title, browser.viewport.1, rows).key(LIST_KEY);
     let can_confirm = !busy && browser.effective_target_path().is_some();
-    let footer = layout::action_row()
-        .separate(Space::Sm)
-        .child(button_tx(
+    let footer = rune_theme_codenomad::button::modal_footer([
+        button_tx(
             NEW_FOLDER_BUTTON,
             if creating {
                 t("directoryBrowser.creating")
@@ -325,21 +324,22 @@ pub(crate) fn append_overlay(s: &State, layer: &mut Vec<El>) {
             screen::action_tx(&scope, move |s, tx| {
                 with_locale(render_locale, || open_create_folder(s, tx));
             }),
-        ))
-        .child(button_tx(
+        ),
+        button_tx(
             CANCEL_BUTTON,
             t("directoryBrowser.close"),
             false,
             screen::action_tx(&scope, close),
-        ))
-        .child(button_tx(
-            OPEN_BUTTON,
+        ),
+        layout::primary_button_tx(
             t("directoryBrowser.openCurrent"),
             !can_confirm,
             screen::action_tx(&scope, move |s, tx| {
                 with_locale(render_locale, || confirm_current(s, tx));
             }),
-        ));
+        )
+        .key(OPEN_BUTTON),
+    ]);
 
     let key_scope = scope.clone();
     let body = col()

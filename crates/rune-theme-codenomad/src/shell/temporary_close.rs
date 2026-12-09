@@ -1,5 +1,7 @@
 use crate::{
-    Space, TextRole, kit,
+    Space, TextRole,
+    button::{Button, modal_footer},
+    kit,
     layout::{self, Layout},
     tokens,
 };
@@ -35,39 +37,22 @@ pub fn dialog<S: 'static>(
     let on_cancel = Rc::new(on_cancel);
     let cancel_press = on_cancel.clone();
     let dismiss_action = on_cancel;
-    let on_keep = Rc::new(on_keep);
-    let keep_press = on_keep.clone();
-    let on_discard = Rc::new(on_discard);
-    let discard_press = on_discard.clone();
-    let keep_btn = {
-        let btn = rune_kit::Button::new(keep_label)
-            .variant(rune_kit::ButtonVariant::Submit)
-            .disabled(busy)
-            .on_press_tx(move |s, tx| keep_press(s, tx))
-            .build(&kit(layout::dark()))
-            .key(KEEP);
-        if busy {
-            btn
-        } else {
-            btn.on_key(layout::enter_action(on_keep))
-        }
-    };
-    let cancel_btn = layout::button_tx(cancel_label, busy, move |s, tx| cancel_press(s, tx))
+    let keep_btn = Button::primary(keep_label)
+        .disabled(busy)
+        .key(KEEP)
+        .on_press_tx(on_keep)
+        .build();
+    let cancel_btn = Button::secondary(cancel_label)
+        .disabled(busy)
         .key(CANCEL)
-        .autofocus();
-    let discard_btn = {
-        let btn = rune_kit::Button::new(discard_label)
-            .variant(rune_kit::ButtonVariant::Danger)
-            .disabled(busy)
-            .on_press_tx(move |s, tx| discard_press(s, tx))
-            .build(&kit(layout::dark()))
-            .key(DISCARD);
-        if busy {
-            btn
-        } else {
-            btn.on_key(layout::enter_action(on_discard))
-        }
-    };
+        .autofocus(true)
+        .on_press_tx(move |s, tx| cancel_press(s, tx))
+        .build();
+    let discard_btn = Button::danger(discard_label)
+        .disabled(busy)
+        .key(DISCARD)
+        .on_press_tx(on_discard)
+        .build();
     let header = row()
         .full_width()
         .center_y()
@@ -93,15 +78,7 @@ pub fn dialog<S: 'static>(
                 .color(t.color("text-secondary"))
                 .wrap(),
         )
-        .child(
-            row()
-                .full_width()
-                .justify_end()
-                .separate(Space::Sm)
-                .child(cancel_btn)
-                .child(discard_btn)
-                .child(keep_btn),
-        );
+        .child(modal_footer([cancel_btn, discard_btn, keep_btn]));
     let surface = col()
         .key(DIALOG)
         .role("alertdialog")

@@ -97,8 +97,10 @@ pub fn button_tx<S: 'static>(
     disabled: bool,
     press: impl Fn(&mut S, &mut rune::Tx) + 'static,
 ) -> El {
-    let action = (!disabled).then(|| Rc::new(press) as ButtonAction<S>);
-    build_button(label, rune_kit::ButtonVariant::Neutral, action)
+    crate::button::Button::secondary(label)
+        .disabled(disabled)
+        .on_press_tx(press)
+        .build()
 }
 pub fn primary_button<S: 'static>(
     label: &str,
@@ -131,8 +133,10 @@ pub fn primary_button_tx<S: 'static>(
     disabled: bool,
     press: impl Fn(&mut S, &mut rune::Tx) + 'static,
 ) -> El {
-    let action = (!disabled).then(|| Rc::new(press) as ButtonAction<S>);
-    build_button(label, rune_kit::ButtonVariant::Submit, action)
+    crate::button::Button::primary(label)
+        .disabled(disabled)
+        .on_press_tx(press)
+        .build()
 }
 pub fn danger_button<S: 'static>(
     label: &str,
@@ -146,43 +150,21 @@ pub fn danger_button_tx<S: 'static>(
     disabled: bool,
     press: impl Fn(&mut S, &mut rune::Tx) + 'static,
 ) -> El {
-    let action = (!disabled).then(|| Rc::new(press) as ButtonAction<S>);
-    build_button(label, rune_kit::ButtonVariant::Danger, action)
+    crate::button::Button::danger(label)
+        .disabled(disabled)
+        .on_press_tx(press)
+        .build()
 }
 
-type ButtonAction<S> = Rc<dyn Fn(&mut S, &mut rune::Tx)>;
-
-// Keep the widget construction shared by callers with different action closures.
-#[inline(never)]
-fn build_button<S: 'static>(
-    label: &str,
-    variant: rune_kit::ButtonVariant,
-    action: Option<ButtonAction<S>>,
-) -> El {
-    let button = rune_kit::Button::new(label).variant(variant);
-    let kit = kit(dark());
-    match action {
-        Some(action) => {
-            let press = action.clone();
-            button
-                .on_press_tx(move |s, tx| press(s, tx))
-                .build(&kit)
-                .on_key(enter_action(action))
-        }
-        None => button.disabled(true).build(&kit),
-    }
-}
 pub fn clear_focus(tx: &mut rune::Tx) {
     tx.blur();
 }
 /// Disabled kit button visuals that remain keyboard-focusable (`aria-disabled`).
 pub fn focusable_disabled_button(label: &str) -> El {
-    rune_kit::Button::new(label)
+    crate::button::Button::<()>::secondary(label)
         .disabled(true)
-        .build(&kit(dark()))
-        .disabled(false)
-        .focusable(true)
-        .aria_disabled(true)
+        .focusable_when_disabled(true)
+        .build()
 }
 
 pub(crate) fn enter_action<S: 'static>(
@@ -401,20 +383,13 @@ pub fn shell_send_button_tx<S: 'static>(
     theme.c.submit_icon = ink;
     theme.c.text_contrast = ink;
     theme.c.icon_contrast = ink;
-    let action = Rc::new(press);
-    let press = action.clone();
-    let button = rune_kit::Button::new(label)
+    crate::button::Button::primary(label)
         .icon(&SHELL_PROMPT)
-        .variant(rune_kit::ButtonVariant::Submit)
+        .kit_override(theme)
         .disabled(disabled)
-        .on_press_tx(move |s, tx| press(s, tx))
-        .build(&theme)
-        .label(aria_label);
-    if disabled {
-        button
-    } else {
-        button.on_key(enter_action(action))
-    }
+        .accessible_label(aria_label)
+        .on_press_tx(press)
+        .build()
 }
 fn caret_pin(key: &'static str, top: f32, height: f32) -> El {
     let top = if top.is_finite() { top.max(0.0) } else { 0.0 };

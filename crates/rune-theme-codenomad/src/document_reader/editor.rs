@@ -1,6 +1,7 @@
 use super::*;
+use crate::button::{Button, ButtonVariant, confirm_footer};
 use rune::{TextEdit, Tx};
-use rune_kit::{ButtonVariant, TextArea};
+use rune_kit::TextArea;
 use std::sync::OnceLock;
 
 mod anchor;
@@ -176,7 +177,34 @@ pub fn confirmation<S: 'static>(
     confirm: &str,
     decide: impl Fn(&mut S, bool, &mut Tx) + 'static,
 ) -> El {
-    confirmation_with(dark, message, Vec::new(), cancel, confirm, decide)
+    confirmation_with_variant(
+        dark,
+        message,
+        Vec::new(),
+        cancel,
+        confirm,
+        ButtonVariant::Primary,
+        decide,
+    )
+}
+
+/// Destructive [`confirmation`] whose confirm action uses the shared Danger button variant.
+pub fn confirmation_danger<S: 'static>(
+    dark: bool,
+    message: &str,
+    cancel: &str,
+    confirm: &str,
+    decide: impl Fn(&mut S, bool, &mut Tx) + 'static,
+) -> El {
+    confirmation_with_variant(
+        dark,
+        message,
+        Vec::new(),
+        cancel,
+        confirm,
+        ButtonVariant::Danger,
+        decide,
+    )
 }
 
 /// [`confirmation`] with `extra` rows (an error line, an option) between the message and the
@@ -189,24 +217,63 @@ pub fn confirmation_with<S: 'static>(
     confirm: &str,
     decide: impl Fn(&mut S, bool, &mut Tx) + 'static,
 ) -> El {
+    confirmation_with_variant(
+        dark,
+        message,
+        extra,
+        cancel,
+        confirm,
+        ButtonVariant::Primary,
+        decide,
+    )
+}
+
+/// Destructive [`confirmation_with`] whose confirm action uses the shared Danger button variant.
+pub fn confirmation_with_danger<S: 'static>(
+    dark: bool,
+    message: &str,
+    extra: Vec<El>,
+    cancel: &str,
+    confirm: &str,
+    decide: impl Fn(&mut S, bool, &mut Tx) + 'static,
+) -> El {
+    confirmation_with_variant(
+        dark,
+        message,
+        extra,
+        cancel,
+        confirm,
+        ButtonVariant::Danger,
+        decide,
+    )
+}
+
+fn confirmation_with_variant<S: 'static>(
+    dark: bool,
+    message: &str,
+    extra: Vec<El>,
+    cancel: &str,
+    confirm: &str,
+    confirm_variant: ButtonVariant,
+    decide: impl Fn(&mut S, bool, &mut Tx) + 'static,
+) -> El {
     let t = tokens(dark);
     let decide = std::rc::Rc::new(decide);
-    let cancel = rune_kit::Button::new(cancel)
+    let cancel = Button::secondary(cancel)
+        .key("file-decision-cancel")
+        .autofocus(true)
         .on_press_tx({
             let decide = decide.clone();
             move |s, tx| decide(s, false, tx)
         })
-        .build(&kit(dark))
-        .key("file-decision-cancel")
-        .autofocus();
-    let confirm = rune_kit::Button::new(confirm)
-        .variant(ButtonVariant::Submit)
+        .build_for(dark);
+    let confirm = Button::new(confirm, confirm_variant)
+        .key("file-decision-confirm")
         .on_press_tx({
             let decide = decide.clone();
             move |s, tx| decide(s, true, tx)
         })
-        .build(&kit(dark))
-        .key("file-decision-confirm");
+        .build_for(dark);
     let enter = decide.clone();
     let mut card = rune::col()
         .w_full()
@@ -221,14 +288,7 @@ pub fn confirmation_with<S: 'static>(
         card = card.child(row);
     }
     let card = card
-        .child(
-            rune::row()
-                .w_full()
-                .justify_end()
-                .gap(t.space(Space::Sm).px())
-                .child(cancel)
-                .child(confirm),
-        )
+        .child(confirm_footer(cancel, confirm))
         .on_key(move |s: &mut S, key, tx| {
             if key.key != rune::Key::Enter || key.mods != rune::Mods::default() {
                 return false;

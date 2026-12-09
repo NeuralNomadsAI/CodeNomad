@@ -278,61 +278,62 @@ impl Missions {
         if let Some(confirm) = self.confirm.clone() {
             let shared_confirm = shared.clone();
             let (message, cancel_label, confirm_label) = confirm_copy(&confirm);
-            layers.push(rune_theme_codenomad::document_reader::editor::confirmation(
-                layout::dark(),
-                &message,
-                &cancel_label,
-                &confirm_label,
-                move |s: &mut S, accept, _| {
-                    let Some(m) = access(s) else { return };
-                    let taken = m.confirm.take();
-                    if !accept || taken.as_ref() != Some(&confirm) {
-                        return;
-                    }
-                    let mut prefs = shared_confirm.borrow_mut();
-                    match confirm.clone() {
-                        Confirm::ResetProfiles {
-                            scope,
-                            owner,
-                            expected,
-                        } => {
-                            prefs
-                                .missions
-                                .defaults
-                                .queue(defaults::DefaultsEdit::ResetProfiles {
-                                    scope,
-                                    owner,
-                                    expected,
-                                });
+            layers.push(
+                rune_theme_codenomad::document_reader::editor::confirmation_danger(
+                    layout::dark(),
+                    &message,
+                    &cancel_label,
+                    &confirm_label,
+                    move |s: &mut S, accept, _| {
+                        let Some(m) = access(s) else { return };
+                        let taken = m.confirm.take();
+                        if !accept || taken.as_ref() != Some(&confirm) {
+                            return;
                         }
-                        Confirm::RepairDefaults { owner, expected } => {
-                            prefs
-                                .missions
-                                .defaults
-                                .queue(defaults::DefaultsEdit::Repair { owner, expected });
-                        }
-                        Confirm::RemoveModel {
-                            id,
-                            owner,
-                            expected,
-                            ..
-                        } => {
-                            if let Some(wake) = m.resolve_wake(&prefs) {
-                                prefs.start_mission_model_remove(&id, &owner, expected, &wake);
+                        let mut prefs = shared_confirm.borrow_mut();
+                        match confirm.clone() {
+                            Confirm::ResetProfiles {
+                                scope,
+                                owner,
+                                expected,
+                            } => {
+                                prefs.missions.defaults.queue(
+                                    defaults::DefaultsEdit::ResetProfiles {
+                                        scope,
+                                        owner,
+                                        expected,
+                                    },
+                                );
+                            }
+                            Confirm::RepairDefaults { owner, expected } => {
+                                prefs
+                                    .missions
+                                    .defaults
+                                    .queue(defaults::DefaultsEdit::Repair { owner, expected });
+                            }
+                            Confirm::RemoveModel {
+                                id,
+                                owner,
+                                expected,
+                                ..
+                            } => {
+                                if let Some(wake) = m.resolve_wake(&prefs) {
+                                    prefs.start_mission_model_remove(&id, &owner, expected, &wake);
+                                }
+                            }
+                            Confirm::ResetModels { owner, expected } => {
+                                if let Some(wake) = m.resolve_wake(&prefs) {
+                                    prefs.start_mission_models_reset(&owner, expected, &wake);
+                                }
+                            }
+                            Confirm::RefreshDepth => {
+                                prefs.missions.retry_location();
+                                prefs.missions.depth.request_refresh();
                             }
                         }
-                        Confirm::ResetModels { owner, expected } => {
-                            if let Some(wake) = m.resolve_wake(&prefs) {
-                                prefs.start_mission_models_reset(&owner, expected, &wake);
-                            }
-                        }
-                        Confirm::RefreshDepth => {
-                            prefs.missions.retry_location();
-                            prefs.missions.depth.request_refresh();
-                        }
-                    }
-                },
-            ));
+                    },
+                ),
+            );
         }
 
         col()

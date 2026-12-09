@@ -4,13 +4,13 @@ use super::{
 };
 use crate::{
     Length, Space, TextRole,
+    button::{Button, ButtonVariant, ControlSize},
     icon_button::{ButtonIntent, IconButton},
     kit,
     layout::{self, Layout, dark},
     tokens,
 };
 use rune::{El, Icon, Tx, col, icon, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize};
 use std::rc::Rc;
 
 const OVERFLOW_MENU_MIN_WIDTH: f32 = 200.0;
@@ -325,35 +325,18 @@ pub fn action_button<S: 'static>(
     press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
     let variant = match tone {
-        ActionTone::Primary => ButtonVariant::Submit,
-        ActionTone::Neutral => ButtonVariant::Neutral,
+        ActionTone::Primary => ButtonVariant::Primary,
+        ActionTone::Neutral => ButtonVariant::Secondary,
         ActionTone::Danger => ButtonVariant::Danger,
         ActionTone::Ghost => ButtonVariant::Ghost,
     };
-    let k = kit(dark());
-    if disabled && focusable_when_disabled {
-        let btn = Button::new(label)
-            .variant(variant)
-            .control_size(ControlSize::Small)
-            .icon(glyph)
-            .disabled(true)
-            .build(&k);
-        return btn.focusable(true);
-    }
-    let action = Rc::new(press);
-    let on_press = action.clone();
-    let btn = Button::new(label)
-        .variant(variant)
+    Button::new(label, variant)
         .control_size(ControlSize::Small)
         .icon(glyph)
         .disabled(disabled)
-        .on_press_tx(move |s, tx| on_press(s, tx))
-        .build(&k);
-    if disabled {
-        btn
-    } else {
-        btn.on_key(layout::enter_action(action))
-    }
+        .focusable_when_disabled(focusable_when_disabled)
+        .on_press_tx(press)
+        .build()
 }
 
 /// Compact Missions filter field height matching Solid `.mission-picker-search`

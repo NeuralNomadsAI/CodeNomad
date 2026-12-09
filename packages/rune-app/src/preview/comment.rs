@@ -237,24 +237,22 @@ pub(crate) fn overlay(s: &App, layer: &mut Vec<El>) {
         .pad(Space::Md)
         .separate(Space::Sm)
         .child(input)
-        .child(
-            layout::action_row()
-                .separate(Space::Sm)
-                .child(button_tx(
-                    "preview-comment-cancel",
-                    t("sessionPreview.comment.cancel"),
-                    false,
-                    screen::action_tx(&scope, cancel),
-                ))
-                .child(button_tx(
-                    "preview-comment-add",
-                    t("sessionPreview.comment.add"),
-                    s.preview.comment.draft.text.trim().is_empty()
-                        || s.composer.shell_mode
-                        || s.composer_editing_locked(),
-                    screen::action_tx(&scope, confirm),
-                )),
-        );
+        .child(rune_theme_codenomad::button::confirm_footer(
+            button_tx(
+                "preview-comment-cancel",
+                t("sessionPreview.comment.cancel"),
+                false,
+                screen::action_tx(&scope, cancel),
+            ),
+            layout::primary_button_tx(
+                t("sessionPreview.comment.add"),
+                s.preview.comment.draft.text.trim().is_empty()
+                    || s.composer.shell_mode
+                    || s.composer_editing_locked(),
+                screen::action_tx(&scope, confirm),
+            )
+            .key("preview-comment-add"),
+        ));
     layout::dialog(
         "preview-comment",
         t("sessionPreview.comment.title"),

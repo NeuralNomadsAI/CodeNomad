@@ -1,10 +1,11 @@
 use crate::{
-    Space, TextRole, kit,
+    Space, TextRole,
+    button::{Button, confirm_footer},
+    kit,
     layout::{self, Layout},
     tokens,
 };
 use rune::{El, KeyEvent, Tx, col, row, text};
-use std::rc::Rc;
 
 pub const DIALOG: &str = "blank-cleanup-dialog";
 pub const CANCEL: &str = "blank-cleanup-cancel";
@@ -27,19 +28,15 @@ pub fn dialog<S: 'static>(
     let inset = t.space(Space::Md).px();
     let vw = if viewport.0 > 0.0 { viewport.0 } else { 1400.0 };
     let width = (vw - inset * 2.0).clamp(0.0, 440.0);
-    let on_cancel = Rc::new(on_cancel);
-    let cancel_press = on_cancel.clone();
-    let on_confirm = Rc::new(on_confirm);
-    let confirm_press = on_confirm.clone();
-    let cancel_btn = layout::button_tx(cancel_label, false, move |s, tx| cancel_press(s, tx))
+    let cancel_btn = Button::secondary(cancel_label)
         .key(CANCEL)
-        .autofocus();
-    let confirm_btn = rune_kit::Button::new(confirm_label)
-        .variant(rune_kit::ButtonVariant::Submit)
-        .on_press_tx(move |s, tx| confirm_press(s, tx))
-        .build(&kit(layout::dark()))
+        .autofocus(true)
+        .on_press_tx(on_cancel)
+        .build();
+    let confirm_btn = Button::danger(confirm_label)
         .key(CONFIRM)
-        .on_key(layout::enter_action(on_confirm));
+        .on_press_tx(on_confirm)
+        .build();
     let header = row()
         .full_width()
         .center_y()
@@ -70,14 +67,7 @@ pub fn dialog<S: 'static>(
                 .color(t.color("text-secondary"))
                 .wrap(),
         )
-        .child(
-            row()
-                .full_width()
-                .justify_end()
-                .separate(Space::Sm)
-                .child(cancel_btn)
-                .child(confirm_btn),
-        );
+        .child(confirm_footer(cancel_btn, confirm_btn));
     // Solid opens deepConfirm with dismissible: false, so outside clicks stay inert.
     let surface = col()
         .key(DIALOG)

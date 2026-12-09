@@ -567,34 +567,15 @@ pub fn history_item<S: 'static>(
 
     let mut copy_col = col().grow(1.0).min_w(0.0).gap(xs).child(read_surface);
     if let Some(action) = action {
-        let invoke = Rc::new(action.invoke);
-        let press = invoke.clone();
-        let key_act = Rc::new(move |s: &mut S, tx: &mut Tx| (invoke)(s, tx));
+        let invoke = action.invoke;
         copy_col = copy_col.child(
-            row()
+            crate::button::Button::link(action.label)
+                .control_size(crate::button::ControlSize::Mini)
+                .icon(&crate::file_row_actions::icons::EXTERNAL_LINK)
+                .icon_size(ITEM_ACTION_ICON_SIZE)
                 .key(format!("notification-action-{}", item.id))
-                .role("button")
-                .focusable(true)
-                .label(action.label)
-                .center_y()
-                .gap(xs)
-                .focus_ring(focus_w, focus_o, t.color("focus-ring-color"))
-                .on_press_tx(move |s, tx| (press)(s, tx))
-                .on_key(enter_action(key_act))
-                .child(
-                    icon(
-                        &crate::file_row_actions::icons::EXTERNAL_LINK,
-                        ITEM_ACTION_ICON_SIZE,
-                    )
-                    .color(t.color("accent-primary"))
-                    .a11y_hidden(),
-                )
-                .child(
-                    text(action.label)
-                        .font(TextStyle::new(10.0, 500.0).lh(14.0))
-                        .color(t.color("accent-primary"))
-                        .wrap_anywhere(),
-                ),
+                .on_press_tx(move |s, tx| invoke(s, tx))
+                .build(),
         );
     }
 

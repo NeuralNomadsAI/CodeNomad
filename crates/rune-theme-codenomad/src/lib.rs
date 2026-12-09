@@ -9,6 +9,7 @@ pub mod attachment;
 pub mod automation;
 #[cfg(all(feature = "test-support", not(target_arch = "wasm32")))]
 pub mod automation_scene;
+pub mod button;
 pub mod catalogue;
 mod catalogue_locales;
 pub mod clipboard;

@@ -132,12 +132,16 @@ pub(super) fn view<S: 'static>(
                 let target_url = url.clone();
                 let fk = field_key.clone();
                 let mut block = col().full_width().separate(Space::Xs).child(
-                    layout::button_tx(&field.title, disabled, move |s: &mut S, tx| {
-                        access(s)
-                            .manager
-                            .open_external_link(&fk, &target_url, tx, access);
-                    })
-                    .key(format!("provider-form-link-{}", field.key)),
+                    rune_theme_codenomad::button::Button::link(field.title.as_str())
+                        .navigation_link(true)
+                        .disabled(disabled)
+                        .key(format!("provider-form-link-{}", field.key))
+                        .on_press_tx(move |s: &mut S, tx| {
+                            access(s)
+                                .manager
+                                .open_external_link(&fk, &target_url, tx, access);
+                        })
+                        .build(),
                 );
                 if catalog.manager.external_link_failed(&field.key) {
                     block = block.child(text(t("toastHistory.openLinkError")).wrap().role("alert"));

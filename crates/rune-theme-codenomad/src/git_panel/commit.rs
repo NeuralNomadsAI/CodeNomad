@@ -32,17 +32,13 @@ pub fn commit_input<S: 'static>(
 ) -> El {
     let dark = dark();
     let t = tokens(dark);
-    let mut btn_kit = crate::kit(dark).clone();
-    btn_kit.c.bg_button_neutral = t.color("surface-canvas");
-    btn_kit.c.hover = t.color("surface-hover");
-    btn_kit.c.pressed = t.color("surface-hover");
     let submit_btn = bordered_control(
-        rune_kit::Button::new(submit_label)
-            .variant(rune_kit::ButtonVariant::Neutral)
-            .control_size(rune_kit::ControlSize::Small)
+        crate::button::Button::secondary(submit_label)
+            .control_size(crate::button::ControlSize::Small)
+            .surface(crate::button::ButtonSurface::Canvas)
             .disabled(submit_disabled)
             .on_press_tx(submit)
-            .build(&btn_kit),
+            .build(),
     )
     .key("git-commit");
     let mut area_kit = crate::field_kit(dark).clone();
@@ -164,31 +160,23 @@ pub fn discard_confirmation<S: 'static>(
     const MAX_VISIBLE_PATHS: usize = 8;
     let is_dark = dark();
     let t = tokens(is_dark);
-    let k = crate::kit(is_dark);
     let border = t.metric("gitContext", "borderBottomWidth").px();
     let on_cancel = Rc::new(on_cancel);
     let cancel_press = on_cancel.clone();
     let esc_cancel = on_cancel.clone();
     let dismiss_cancel = on_cancel;
-    let on_confirm = Rc::new(on_confirm);
-    let confirm_press = on_confirm.clone();
-    let cancel_btn = crate::layout::button_tx(cancel_label, busy, move |s, tx| cancel_press(s, tx))
+    let cancel_btn = crate::button::Button::secondary(cancel_label)
+        .disabled(busy)
         .key(DISCARD_CANCEL)
-        .autofocus();
+        .autofocus(true)
+        .on_press_tx(move |s, tx| cancel_press(s, tx))
+        .build();
     let disable_confirm = busy || confirm_disabled;
-    let confirm_btn = {
-        let btn = rune_kit::Button::new(confirm_label)
-            .variant(rune_kit::ButtonVariant::Danger)
-            .disabled(disable_confirm)
-            .on_press_tx(move |s, tx| confirm_press(s, tx))
-            .build(&k)
-            .key(DISCARD_CONFIRM);
-        if disable_confirm {
-            btn
-        } else {
-            btn.on_key(crate::layout::enter_action(on_confirm))
-        }
-    };
+    let confirm_btn = crate::button::Button::danger(confirm_label)
+        .disabled(disable_confirm)
+        .key(DISCARD_CONFIRM)
+        .on_press_tx(on_confirm)
+        .build();
     let small = t.text(TextRole::Small);
     let mut path_list = col()
         .full_width()
@@ -244,15 +232,7 @@ pub fn discard_confirmation<S: 'static>(
                 .wrap(),
         )
         .child(path_list)
-        .child(
-            row()
-                .full_width()
-                .flex_wrap()
-                .justify_end()
-                .separate(Space::Sm)
-                .child(cancel_btn)
-                .child(confirm_btn),
-        );
+        .child(crate::button::confirm_footer(cancel_btn, confirm_btn));
     let card = col()
         .key(DISCARD_DIALOG)
         .role("alertdialog")

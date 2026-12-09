@@ -648,7 +648,7 @@ pub(crate) fn dialog(s: &State) -> Option<El> {
     }
     if managed_retry {
         actions.push(
-            layout::button(
+            layout::primary_button(
                 t(if waiting {
                     "authRecovery.pending"
                 } else {
@@ -689,7 +689,7 @@ pub(crate) fn dialog(s: &State) -> Option<El> {
         } else {
             !waiting && !username.text.is_empty() && !password.text.is_empty()
         };
-        let button = layout::button(
+        let button = layout::primary_button(
             t(if waiting {
                 "authRecovery.pending"
             } else {

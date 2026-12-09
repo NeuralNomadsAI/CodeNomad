@@ -1,5 +1,7 @@
 use crate::{
-    Space, TextRole, kit,
+    Space, TextRole,
+    button::{Button, confirm_footer},
+    kit,
     layout::{self, Layout},
     tokens,
 };
@@ -65,14 +67,14 @@ pub fn dialog<S: 'static>(
                 .truncate(),
         )
         .child(close_control);
-    let on_confirm = Rc::new(on_confirm);
-    let confirm_press = on_confirm.clone();
-    let confirm_btn = rune_kit::Button::new(confirm_label)
-        .variant(rune_kit::ButtonVariant::Submit)
-        .on_press_tx(move |s, tx| confirm_press(s, tx))
-        .build(&kit(layout::dark()))
-        .on_key(layout::enter_action(on_confirm))
-        .key("tab-rename-confirm");
+    let confirm_btn = Button::primary(confirm_label)
+        .key("tab-rename-confirm")
+        .on_press_tx(on_confirm)
+        .build();
+    let cancel_btn = Button::secondary(cancel_label)
+        .key("tab-rename-cancel")
+        .on_press_tx(move |s, tx| cancel_btn_action(s, tx))
+        .build();
     let body = col()
         .full_width()
         .pad(Space::Md)
@@ -83,17 +85,7 @@ pub fn dialog<S: 'static>(
                 .color(t.color("text-secondary")),
         )
         .child(input)
-        .child(
-            row()
-                .full_width()
-                .justify_end()
-                .separate(Space::Sm)
-                .child(
-                    layout::button_tx(cancel_label, false, move |s, tx| cancel_btn_action(s, tx))
-                        .key("tab-rename-cancel"),
-                )
-                .child(confirm_btn),
-        );
+        .child(confirm_footer(cancel_btn, confirm_btn));
     let surface = col()
         .key(DIALOG)
         .role("dialog")
