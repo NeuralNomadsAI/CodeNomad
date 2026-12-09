@@ -6,6 +6,7 @@ import path from "node:path"
 import { describe, it } from "node:test"
 
 import {
+  OPENCODE_V2_REQUIRED_ERROR_CODE,
   buildServiceLaunchSpec,
   buildWindowsSpawnSpec,
   parseWslUncPath,
@@ -14,7 +15,6 @@ import {
   resolveWslServiceDirectory,
   resolveWslWorkingDirectory,
 } from "../spawn"
-import { OPENCODE_V2_REQUIRED_ERROR_CODE } from "../../api-types"
 
 const legacyOpenCodeHelp = `\x1b[31mCommands:\x1b[0m
   opencode completion          generate shell completion script

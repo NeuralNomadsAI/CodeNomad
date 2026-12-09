@@ -1,5 +1,5 @@
 import { z } from "zod"
-import { forgeWebUrl } from "./providers"
+import { forgeWebUrl } from "./open-repository"
 import type { ForgeResponse } from "./transport"
 import type { MissionRepositoryCondition } from "../missions/mission-repository-condition"
 import { truncateMissionText } from "../missions/truncate-text"

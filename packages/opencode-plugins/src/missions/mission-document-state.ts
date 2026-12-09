@@ -5,7 +5,8 @@ import { documentID, documentTimestamp, missionConfigurationSchema, missionEvent
   missionPrincipalCount, missionSlotEndsAt, requiresMissionCalendar, type MissionCondition, type MissionConfiguration } from "./launch-policy"
 import { missionCheckpointsSchema, missionDocumentPassageID, missionSourceKey, missionWakeSchema, projectMissionDocument,
   type MissionCalendar, type MissionDocument, type MissionDocumentPending, type MissionSourceCheckpoint, type MissionWake } from "./mission-document"
-import { missionDocumentDeletionIdentitySchema } from "./mission-document"
+import { missionDeletionSynchronizationID, requestMissionDocumentDeletion } from "./mission-document-deletion"
+export { missionDeletionSynchronizationID }
 
 const same = (a: unknown, b: unknown) => canonicalAuthority(a) === canonicalAuthority(b)
 function available(doc: MissionDocument) {
@@ -288,17 +289,9 @@ export const missionDocumentChanges = {
     doc.pending = null
   },
   requestDeletion(doc: MissionDocument, requestID: string, now: number, input = { expectedRevision: doc.revision, deleteManagedSessions: false }) {
-    const identity = missionDocumentDeletionIdentitySchema.parse({ requestID, ...input })
-    if (doc.deletion && (doc.deletion.requestID !== requestID || doc.deletion.expectedRevision !== identity.expectedRevision
-      || doc.deletion.deleteManagedSessions !== identity.deleteManagedSessions)) throw new Error("Mission deletion conflict")
-    doc.state = "stopped"
-    doc.deletion ??= { ...identity, requestedAt: now }
-    // The native cleanup owner reconciles mappings before compaction.
-    doc.synchronization ??= { requestID: missionDeletionSynchronizationID(requestID), kind: "delete", retiredCalendars: [] }
+    requestMissionDocumentDeletion(doc, requestID, now, input)
   },
 }
-
-export const missionDeletionSynchronizationID = (requestID: string) => `del_${stableToken(requestID, 40)}`
 
 function exactCalendar(doc: MissionDocument, wake: MissionWake) {
   const calendar = doc.calendars.find(item => item.scheduleID === wake.scheduleID)

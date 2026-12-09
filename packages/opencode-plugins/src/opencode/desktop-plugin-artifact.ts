@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto"
 import { constants, type BigIntStats } from "node:fs"
 import fs from "node:fs/promises"
 import { setTimeout as delay } from "node:timers/promises"
-import { parseWslUncPath } from "../workspaces/spawn"
+import { parseWslUncPath } from "../workspaces/wsl-path"
 
 // Waits before each verify-and-publish pass (about 3 s in all). Concurrent installers of
 // the same bytes converge within the first passes; the later ones outlast short Windows
