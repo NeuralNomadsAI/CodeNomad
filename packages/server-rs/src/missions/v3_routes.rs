@@ -82,6 +82,9 @@ async fn update(
     let Some(obj) = body.as_object_mut() else {
         return Err(error(Status::BAD_REQUEST, "Invalid Mission update payload"));
     };
+    if obj.is_empty() {
+        return Err(error(Status::BAD_REQUEST, "Empty Mission update payload"));
+    }
     obj.insert("missionID".into(), json!(mission_id));
     let (opened, output) = call_rpc(&app, &wid, "update", body, true).await?;
     if !opened.owns_doc(&output) {
