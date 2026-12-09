@@ -11,10 +11,11 @@ use codenomad_client::{
     files::{Entry, EntryKind},
     history::Result,
 };
-use rune_theme_codenomad::markdown::bare_paths::collect_markdown_candidates;
+use rune_theme_codenomad::markdown::bare_paths::{CollectedBarePath, collect_markdown_candidates};
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{HashMap, HashSet, VecDeque},
     hash::{DefaultHasher, Hash, Hasher},
+    rc::Rc,
 };
 
 pub(crate) const MAX_CACHE_ENTRIES: usize = 512;
@@ -24,6 +25,68 @@ pub(crate) const TTL_SECS: f64 = 30.0;
 pub(crate) const LISTING_DEADLINE_SECS: f64 = 15.0;
 pub(crate) const STREAMING_DEBOUNCE_SECS: f64 = 0.25;
 const MAX_STREAMING_BLOCKS: usize = 128;
+const CANDIDATES_CACHE_LIMIT: usize = 256;
+
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
+struct CandidatesKey {
+    len: usize,
+    hash_a: u64,
+    hash_b: u64,
+    streaming: bool,
+}
+
+impl CandidatesKey {
+    fn new(shown: &str, streaming: bool) -> Self {
+        let mut a = DefaultHasher::new();
+        shown.hash(&mut a);
+        let mut b = DefaultHasher::new();
+        0x9e37_79b9_7f4a_7c15_u64.hash(&mut b);
+        shown.len().hash(&mut b);
+        shown.as_bytes().hash(&mut b);
+        Self {
+            len: shown.len(),
+            hash_a: a.finish(),
+            hash_b: b.finish(),
+            streaming,
+        }
+    }
+}
+
+#[derive(Default)]
+struct CandidatesCache {
+    entries: HashMap<CandidatesKey, Rc<[CollectedBarePath]>>,
+    order: VecDeque<CandidatesKey>,
+    #[cfg(test)]
+    scans: usize,
+}
+
+impl CandidatesCache {
+    fn clear(&mut self) {
+        self.entries.clear();
+        self.order.clear();
+    }
+
+    fn get_or_collect(&mut self, shown: &str, streaming: bool) -> (Rc<[CollectedBarePath]>, u64) {
+        let key = CandidatesKey::new(shown, streaming);
+        if let Some(cached) = self.entries.get(&key) {
+            return (Rc::clone(cached), key.hash_a);
+        }
+        #[cfg(test)]
+        {
+            self.scans += 1;
+        }
+        let collected: Rc<[CollectedBarePath]> =
+            collect_markdown_candidates(shown, streaming).into();
+        if self.entries.len() >= CANDIDATES_CACHE_LIMIT
+            && let Some(oldest) = self.order.pop_front()
+        {
+            self.entries.remove(&oldest);
+        }
+        self.entries.insert(key, Rc::clone(&collected));
+        self.order.push_back(key);
+        (collected, key.hash_a)
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 struct ScopeKey {
@@ -83,6 +146,7 @@ pub(in crate::chat) struct Cache {
     dirs: HashMap<DirKey, CachedDir>,
     immediate: HashSet<DirKey>,
     streaming_blocks: HashMap<String, StreamingDemand>,
+    candidates: CandidatesCache,
     out: Sender<ListingOutcome>,
     incoming: Receiver<ListingOutcome>,
 }
@@ -100,6 +164,7 @@ impl Default for Cache {
             dirs: HashMap::new(),
             immediate: HashSet::new(),
             streaming_blocks: HashMap::new(),
+            candidates: CandidatesCache::default(),
             out,
             incoming,
         }
@@ -129,6 +194,7 @@ impl Cache {
         self.dirs.clear();
         self.immediate.clear();
         self.streaming_blocks.clear();
+        self.candidates.clear();
     }
 
     fn evict_oldest_idle(&mut self) {
@@ -204,12 +270,6 @@ fn split_parent_leaf(resolved: &str) -> (&str, &str) {
     }
 }
 
-fn hash_source(source: &str) -> u64 {
-    let mut h = DefaultHasher::new();
-    source.hash(&mut h);
-    h.finish()
-}
-
 fn compute_plan_stamp(prose: &HashMap<String, String>, inline: &HashMap<String, String>) -> u64 {
     if prose.is_empty() && inline.is_empty() {
         return 0;
@@ -247,17 +307,6 @@ pub(in crate::chat) fn prepare(s: &State, block_key: &str, shown: &str, streamin
         }
         return Plan::default();
     }
-    let candidates = collect_markdown_candidates(shown, streaming);
-    if candidates.is_empty() {
-        if !streaming {
-            s.transcript_display
-                .bare_paths
-                .borrow_mut()
-                .streaming_blocks
-                .remove(block_key);
-        }
-        return Plan::default();
-    }
     let native = backend.session_directory.as_deref().unwrap_or(host);
     let allow_dirs = project::can_open_local_paths(s);
 
@@ -270,12 +319,19 @@ pub(in crate::chat) fn prepare(s: &State, block_key: &str, shown: &str, streamin
 
     {
         let mut cache = s.transcript_display.bare_paths.borrow_mut();
+        let (candidates, source_hash) = cache.candidates.get_or_collect(shown, streaming);
+        if candidates.is_empty() {
+            if !streaming {
+                cache.streaming_blocks.remove(block_key);
+            }
+            return Plan::default();
+        }
         if cache.pass_revision != s.revision {
             cache.pass_parents.clear();
             cache.pass_revision = s.revision;
         }
         let now = cache.now;
-        for candidate in candidates {
+        for candidate in candidates.iter() {
             let Some(resolved) = project::path_in_scope(native, host, &candidate.path) else {
                 continue;
             };
@@ -318,9 +374,9 @@ pub(in crate::chat) fn prepare(s: &State, block_key: &str, shown: &str, streamin
                         format!("{resolved}{suffix}")
                     };
                     if candidate.inline {
-                        inline.insert(candidate.href, dest);
+                        inline.insert(candidate.href.clone(), dest);
                     } else {
-                        prose.insert(candidate.href, dest);
+                        prose.insert(candidate.href.clone(), dest);
                     }
                 }
                 if entry.flight.is_some() || Cache::is_fresh(entry, now) {
@@ -342,7 +398,6 @@ pub(in crate::chat) fn prepare(s: &State, block_key: &str, shown: &str, streamin
         } else if needed_keys.is_empty() {
             cache.streaming_blocks.remove(block_key);
         } else {
-            let source_hash = hash_source(shown);
             match cache.streaming_blocks.get_mut(block_key) {
                 Some(existing) if existing.source_hash == source_hash => {
                     existing.keys = needed_keys;
