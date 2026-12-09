@@ -74,8 +74,10 @@ pub async fn require_host_git() -> Result<()> {
         .map(Path::to_path_buf)
         .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
     cmd.arg("-C").arg(cwd).arg("--version");
+    static VERSION: std::sync::LazyLock<regex::Regex> =
+        std::sync::LazyLock::new(|| regex::Regex::new(r"^git version \S+").unwrap());
     match execute(cmd, Duration::from_secs(5)).await {
-        Ok(v) if regex::Regex::new(r"^git version \S+").unwrap().is_match(v.strip_suffix('\n').unwrap_or(&v)) => Ok(()),
+        Ok(v) if VERSION.is_match(v.strip_suffix('\n').unwrap_or(&v)) => Ok(()),
         Err(GitError::Missing) => Err(missing()),
         _ => Err(probe_unavailable()),
     }

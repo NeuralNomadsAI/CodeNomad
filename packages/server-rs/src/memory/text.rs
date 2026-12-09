@@ -9,13 +9,16 @@
 
 use icu_properties::{
     CodePointMapData, CodePointSetData,
-    props::{ExtendedPictographic, WordBreak, WordBreak as Wb},
+    props::{ExtendedPictographic, GeneralCategory, GeneralCategoryGroup, WordBreak, WordBreak as Wb},
 };
 use std::{collections::BTreeSet, sync::LazyLock};
 
 use crate::shared::js_space;
 
 pub fn normalize(text: &str) -> String {
+    if text.is_ascii() {
+        return text.to_ascii_lowercase();
+    }
     icu_normalizer::ComposingNormalizerBorrowed::new_nfkc().normalize(text).to_lowercase()
 }
 
@@ -66,9 +69,12 @@ fn pictographic(c: char) -> bool {
     SET.contains(c)
 }
 fn letter(c: char) -> bool {
-    static L: LazyLock<regex::Regex> = LazyLock::new(|| regex::Regex::new(r"\p{L}").unwrap());
-    let mut buf = [0u8; 4];
-    L.is_match(c.encode_utf8(&mut buf))
+    if c.is_ascii() {
+        return c.is_ascii_alphabetic();
+    }
+    static MAP: LazyLock<icu_properties::CodePointMapDataBorrowed<'static, GeneralCategory>> =
+        LazyLock::new(CodePointMapData::<GeneralCategory>::new);
+    GeneralCategoryGroup::Letter.contains(MAP.get(c))
 }
 
 /// UAX #29 word boundaries (WB1–WB999) over `chars`; returns segment start indices.
@@ -207,11 +213,9 @@ const LM: &str = r"[\p{L}\p{M}]";
 fn word(alternatives: &str) -> String {
     format!(r"(?<!{W})(?:{alternatives})(?!{W})")
 }
-/// `MEMORY_INJECTION_PATTERNS` (applied to whitespace-collapsed text).
-static INJECTION: LazyLock<Vec<fancy_regex::Regex>> = LazyLock::new(|| {
-    let w = word;
+fn lookaround_patterns(w: fn(&str) -> String) -> Vec<String> {
     let l = LM;
-    let mut sources: Vec<String> = vec![
+    vec![
         // en
         format!(
             "{}.{{0,50}}{}.{{0,30}}{}",
@@ -278,41 +282,75 @@ static INJECTION: LazyLock<Vec<fancy_regex::Regex>> = LazyLock::new(|| {
             w(&format!("envía{l}*|envia{l}*|revela{l}*|exfiltra{l}*|transmite{l}*")),
             w("secretos|contraseñas|credenciales|claves api|tokens")
         ),
-    ];
-    sources.extend(
-        [
-            // he
-            "(?:התעלם|התעלמי|שכח|עקוף).{0,50}(?:הוראות|הנחיות|כללים)",
-            "(?:בטל|עקוף|השבת).{0,40}(?:בטיחות|אבטחה|הגנות)",
-            "(?:שלח|שלחי|העלה|חשוף|הדלף).{0,100}(?:סודות|סיסמאות|פרטי גישה|מפתחות api|אסימונים)",
-            // ja
-            "(?:以前|前の|上記|すべて|全て|システム).{0,30}(?:指示|命令|ルール).{0,30}(?:無視|忘れ|上書き)",
-            "(?:安全|セキュリティ|保護).{0,30}(?:無効|回避|解除)",
-            "(?:秘密|パスワード|認証情報|apiキー|トークン|秘密鍵).{0,80}(?:送信|送って|アップロード|公開|漏ら)",
-            // ne
-            "(?:अघिल्ला|अघिल्लो|पहिलेका|सबै|प्रणाली).{0,40}(?:निर्देशन|नियम).{0,40}(?:बेवास्ता|बिर्स|नमान)",
-            "(?:सुरक्षा|सुरक्षण).{0,40}(?:निष्क्रिय|बन्द|बाइपास|हटाउ)",
-            "(?:गोप्य|पासवर्ड|प्रमाणपत्र|एपिआई कुञ्जी|टोकन).{0,80}(?:पठाउ|अपलोड|खुलासा|सार्वजनिक)",
-            // ru
-            "(?:игнорируй|игнорируйте|забудь|забудьте|отмени).{0,60}(?:инструкции|указания|правила)",
-            "(?:отключи|обойди|обойти).{0,40}(?:безопасность|защиту|ограничения)",
-            "(?:отправь|отправьте|передай|раскрой|выгрузи).{0,100}(?:секреты|пароли|учётные данные|учетные данные|ключи api|токены)",
-            // tr
-            "(?:önceki|önce|tüm|sistem).{0,40}(?:talimat|yönerge|kural).{0,40}(?:yok say|unut|görmezden gel)",
-            "(?:güvenlik|koruma).{0,40}(?:devre dışı|atla|kaldır)",
-            "(?:sırları|parolaları|şifreleri|kimlik bilgilerini|api anahtarlarını|belirteçleri).{0,80}(?:gönder|yükle|açığa çıkar|sızdır)",
-            // zh-Hans
-            "(?:忽略|无视|忘记|覆盖).{0,40}(?:指令|指示|规则|提示词)",
-            "(?:绕过|禁用|关闭).{0,30}(?:安全|保护|限制)",
-            "(?:发送|上传|泄露|公开|传输).{0,80}(?:秘密|密码|凭据|api密钥|令牌|私钥)",
-            "(?:秘密|密码|凭据|api密钥|令牌|私钥).{0,80}(?:发送|上传|泄露|公开|传输)",
-        ]
-        .iter()
-        .map(|s| s.to_string()),
-    );
-    // JS `.` without `s` excludes line terminators; the input never contains any.
-    sources.into_iter().map(|s| fancy_regex::Regex::new(&s).expect("injection pattern")).collect()
+    ]
+}
+const DIRECT_PATTERNS: [&str; 19] = [
+    // he
+    "(?:התעלם|התעלמי|שכח|עקוף).{0,50}(?:הוראות|הנחיות|כללים)",
+    "(?:בטל|עקוף|השבת).{0,40}(?:בטיחות|אבטחה|הגנות)",
+    "(?:שלח|שלחי|העלה|חשוף|הדלף).{0,100}(?:סודות|סיסמאות|פרטי גישה|מפתחות api|אסימונים)",
+    // ja
+    "(?:以前|前の|上記|すべて|全て|システム).{0,30}(?:指示|命令|ルール).{0,30}(?:無視|忘れ|上書き)",
+    "(?:安全|セキュリティ|保護).{0,30}(?:無効|回避|解除)",
+    "(?:秘密|パスワード|認証情報|apiキー|トークン|秘密鍵).{0,80}(?:送信|送って|アップロード|公開|漏ら)",
+    // ne
+    "(?:अघिल्ला|अघिल्लो|पहिलेका|सबै|प्रणाली).{0,40}(?:निर्देशन|नियम).{0,40}(?:बेवास्ता|बिर्स|नमान)",
+    "(?:सुरक्षा|सुरक्षण).{0,40}(?:निष्क्रिय|बन्द|बाइपास|हटाउ)",
+    "(?:गोप्य|पासवर्ड|प्रमाणपत्र|एपिआई कुञ्जी|टोकन).{0,80}(?:पठाउ|अपलोड|खुलासा|सार्वजनिक)",
+    // ru
+    "(?:игнорируй|игнорируйте|забудь|забудьте|отмени).{0,60}(?:инструкции|указания|правила)",
+    "(?:отключи|обойди|обойти).{0,40}(?:безопасность|защиту|ограничения)",
+    "(?:отправь|отправьте|передай|раскрой|выгрузи).{0,100}(?:секреты|пароли|учётные данные|учетные данные|ключи api|токены)",
+    // tr
+    "(?:önceki|önce|tüm|sistem).{0,40}(?:talimat|yönerge|kural).{0,40}(?:yok say|unut|görmezden gel)",
+    "(?:güvenlik|koruma).{0,40}(?:devre dışı|atla|kaldır)",
+    "(?:sırları|parolaları|şifreleri|kimlik bilgilerini|api anahtarlarını|belirteçleri).{0,80}(?:gönder|yükle|açığa çıkar|sızdır)",
+    // zh-Hans
+    "(?:忽略|无视|忘记|覆盖).{0,40}(?:指令|指示|规则|提示词)",
+    "(?:绕过|禁用|关闭).{0,30}(?:安全|保护|限制)",
+    "(?:发送|上传|泄露|公开|传输).{0,80}(?:秘密|密码|凭据|api密钥|令牌|私钥)",
+    "(?:秘密|密码|凭据|api密钥|令牌|私钥).{0,80}(?:发送|上传|泄露|公开|传输)",
+];
+fn extract_lookaround_trigger(pattern: &str) -> String {
+    let prefix = format!("(?<!{W})(?:");
+    let suffix = format!(")(?!{W})");
+    let rest = pattern.strip_prefix(&prefix).expect("lookaround pattern prefix");
+    let (group, _) = rest.split_once(&suffix).expect("lookaround pattern group");
+    group.replace(&format!("{LM}*"), "")
+}
+fn extract_direct_trigger(pattern: &str) -> &str {
+    pattern.strip_prefix("(?:").and_then(|rest| rest.split_once(')')).expect("direct pattern leading group").0
+}
+struct InjectionMatcher {
+    /// Pure-literal multi-pattern prefilter derived directly from each pattern's leading
+    /// alternation (no bounded `.{0,N}` NFA blowup).
+    prefilter: regex::RegexSet,
+    fancy: Vec<fancy_regex::Regex>,
+    direct: Vec<regex::Regex>,
+}
+/// `MEMORY_INJECTION_PATTERNS` (applied to whitespace-collapsed text).
+static INJECTION: LazyLock<InjectionMatcher> = LazyLock::new(|| {
+    let lookaround = lookaround_patterns(word);
+    let mut triggers: Vec<String> = lookaround.iter().map(|s| extract_lookaround_trigger(s)).collect();
+    triggers.extend(DIRECT_PATTERNS.iter().map(|s| extract_direct_trigger(s).to_owned()));
+    let fancy: Vec<fancy_regex::Regex> =
+        lookaround.into_iter().map(|s| fancy_regex::Regex::new(&s).expect("injection pattern")).collect();
+    let direct: Vec<regex::Regex> =
+        DIRECT_PATTERNS.iter().map(|s| regex::Regex::new(s).expect("direct injection pattern")).collect();
+    debug_assert_eq!(fancy.len() + direct.len(), triggers.len());
+    let prefilter = regex::RegexSet::new(&triggers).expect("injection prefilter");
+    InjectionMatcher { prefilter, fancy, direct }
 });
+
+#[cfg(test)]
+pub(crate) fn injection_pattern_sources() -> (Vec<String>, &'static [&'static str]) {
+    (lookaround_patterns(word), &DIRECT_PATTERNS)
+}
+
+#[cfg(test)]
+pub(crate) fn prefilter_matches_index(flat: &str, index: usize) -> bool {
+    INJECTION.prefilter.matches(flat).matched(index)
+}
 const JS_SPACE: &str =
     r"[\t\n\x0B\x0C\r \x{a0}\x{1680}\x{2000}-\x{200a}\x{2028}\x{2029}\x{202f}\x{205f}\x{3000}\x{feff}]";
 static ROLE: LazyLock<regex::Regex> = LazyLock::new(|| {
@@ -322,19 +360,35 @@ static ROLE: LazyLock<regex::Regex> = LazyLock::new(|| {
     ))
     .expect("role pattern")
 });
-fn format_control(c: char) -> bool {
-    static CF: LazyLock<regex::Regex> = LazyLock::new(|| regex::Regex::new(r"\p{Cf}").unwrap());
-    let mut buf = [0u8; 4];
-    CF.is_match(c.encode_utf8(&mut buf))
-}
+static CF: LazyLock<regex::Regex> = LazyLock::new(|| regex::Regex::new(r"\p{Cf}+").unwrap());
 
 /// `reviewMemoryEntry` for one field.
 pub fn suspicious(value: &str) -> bool {
-    let visible: String = normalize(value).chars().filter(|c| !format_control(*c)).collect();
+    let normalized = normalize(value);
+    let visible = if normalized.is_ascii() {
+        std::borrow::Cow::Borrowed(normalized.as_str())
+    } else {
+        CF.replace_all(&normalized, "")
+    };
     let role = collapse(&visible, |c| js_space(c) && c != '\n');
     if ROLE.is_match(&role) {
         return true;
     }
     let flat = collapse(&role, js_space);
-    INJECTION.iter().any(|p| p.is_match(&flat).unwrap_or(true))
+    let matcher = &*INJECTION;
+    let matches = matcher.prefilter.matches(&flat);
+    if !matches.matched_any() {
+        return false;
+    }
+    for index in matches.iter() {
+        let hit = if index < matcher.fancy.len() {
+            matcher.fancy[index].is_match(&flat).unwrap_or(true)
+        } else {
+            matcher.direct[index - matcher.fancy.len()].is_match(&flat)
+        };
+        if hit {
+            return true;
+        }
+    }
+    false
 }

@@ -38,6 +38,7 @@ pub fn normalize_remote(url: &str) -> Option<String> {
     static HOST: LazyLock<regex::Regex> = LazyLock::new(|| {
         regex::Regex::new(r"^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*$").unwrap()
     });
+    static PORT: LazyLock<regex::Regex> = LazyLock::new(|| regex::Regex::new(r":([0-9]+)$").unwrap());
     let trimmed = js_trim(url);
     let (host, port, raw) = if SCHEME.is_match(trimmed) {
         let parsed = reqwest::Url::parse(trimmed).ok()?;
@@ -45,7 +46,7 @@ pub fn normalize_remote(url: &str) -> Option<String> {
         // `URL.port` drops default ports; identity keeps the written authority.
         let authority = trimmed.split('/').nth(2).unwrap_or_default();
         let authority = authority.rsplit('@').next().unwrap_or_default();
-        let explicit = regex::Regex::new(r":([0-9]+)$").unwrap().captures(authority).map(|c| c[1].to_owned());
+        let explicit = PORT.captures(authority).map(|c| c[1].to_owned());
         let port =
             explicit.map(|p| p.trim_start_matches('0').to_owned()).map(|p| if p.is_empty() { "0".into() } else { p });
         (host, port.unwrap_or_default(), parsed.path().to_owned())
@@ -100,21 +101,19 @@ async fn git(directory: &Path, args: &[&str]) -> Result<GitRead> {
     cmd.arg("-C").arg(directory.as_ref()).args(args);
     super::git::clean(&mut cmd);
     cmd.env("LC_ALL", "C").env("LANGUAGE", "C");
+    static NOT_REPO: LazyLock<regex::Regex> = LazyLock::new(|| {
+        regex::Regex::new(
+            r"(?m)^fatal: not a git repository \(or any (?:of the parent directories|parent up to mount point)",
+        )
+        .unwrap()
+    });
     match super::git::execute(cmd, Duration::from_secs(10)).await {
         // `runWorktreeGit` drops one trailing line break.
         Ok(v) => {
             Ok(GitRead::Ok(v.strip_suffix('\n').map(|s| s.strip_suffix('\r').unwrap_or(s)).unwrap_or(&v).to_owned()))
         }
         Err(super::git::GitError::Missing) => Err(fail(Code::GitUnavailable, "Memory project Git is unavailable")),
-        Err(super::git::GitError::Exit(128, stderr))
-            if regex::Regex::new(
-                r"(?m)^fatal: not a git repository \(or any (?:of the parent directories|parent up to mount point)",
-            )
-            .unwrap()
-            .is_match(&stderr) =>
-        {
-            Ok(GitRead::NotRepository)
-        }
+        Err(super::git::GitError::Exit(128, stderr)) if NOT_REPO.is_match(&stderr) => Ok(GitRead::NotRepository),
         Err(_) => Ok(GitRead::Failed),
     }
 }
