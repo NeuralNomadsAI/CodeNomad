@@ -140,13 +140,16 @@ fn text_action<S: 'static>(
         crate::button::ButtonVariant::Secondary
     };
     crate::button::Button::new(label, variant)
-        .touch_size(layout::touch_controls())
+        .control_size(if layout::touch_controls() {
+            rune_kit::ControlSize::ExtraLarge
+        } else {
+            rune_kit::ControlSize::Regular
+        })
         .disabled(disabled)
         .key(key)
         .on_press_rc(press)
         .on_escape_opt(close)
         .build()
-        .aria_disabled(disabled)
 }
 
 fn icon_action<S: 'static>(

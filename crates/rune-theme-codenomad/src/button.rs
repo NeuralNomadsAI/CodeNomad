@@ -302,14 +302,19 @@ impl<S: 'static> Button<S> {
             }
             btn = btn.child(ic);
         }
-        let mut label_el = text(self.label.as_str())
-            .key("label")
-            .font(style)
-            .color(ink)
-            .a11y_hidden();
-        if self.control_size == ControlSize::Mini {
-            label_el = label_el.wrap_anywhere();
-        }
+        let label_el = if let Some(custom_label) = self.label_with {
+            custom_label(style, ink).a11y_hidden()
+        } else {
+            let mut el = text(self.label.as_str())
+                .key("label")
+                .font(style)
+                .color(ink)
+                .a11y_hidden();
+            if self.control_size == ControlSize::Mini {
+                el = el.wrap_anywhere();
+            }
+            el
+        };
         btn = btn.child(label_el);
         if let Some(trailing) = self.trailing {
             btn = btn.child(trailing.a11y_hidden());
@@ -337,7 +342,7 @@ impl<S: 'static> Button<S> {
                 let click = action.clone();
                 btn = btn.on_press_tx(move |s, tx| click(s, tx));
                 if self.navigation_link {
-                    btn = btn.on_key(enter_action(action));
+                    btn = btn.on_key(navigation_link_action(action, self.on_escape));
                 } else if self.on_escape.is_some() {
                     btn = btn.on_key(enter_space_or_escape_action(action, self.on_escape));
                 } else {
@@ -441,7 +446,9 @@ impl<S: 'static> Button<S> {
         } else if let Some(action) = self.press {
             let click = action.clone();
             let built = kb.on_press_tx(move |s, tx| click(s, tx)).build(k);
-            if let Some(escape) = self.on_escape {
+            if self.navigation_link {
+                built.on_key(navigation_link_action(action, self.on_escape))
+            } else if let Some(escape) = self.on_escape {
                 built.on_key(enter_or_escape_action(action, escape))
             } else {
                 built.on_key(enter_action(action))
@@ -503,6 +510,39 @@ fn enter_or_escape_action<S: 'static>(
                     escape(s, tx);
                 }
                 true
+            }
+            _ => false,
+        }
+    }
+}
+
+/// Activates a navigation link on Enter, optional Escape, and consumes Space so Rune's focus
+/// fallback never triggers `on_press` on `role="link"`.
+fn navigation_link_action<S: 'static>(
+    action: TxAction<S>,
+    escape: Option<TxAction<S>>,
+) -> impl Fn(&mut S, &KeyEvent, &mut Tx) -> bool + 'static {
+    move |s, event, tx| {
+        if event.mods != Mods::default() {
+            return false;
+        }
+        match event.key {
+            Key::Enter => {
+                if !tx.key_repeat() {
+                    action(s, tx);
+                }
+                true
+            }
+            Key::Text(ref ch) if ch == " " => true,
+            Key::Escape => {
+                if let Some(esc) = &escape {
+                    if !tx.key_repeat() {
+                        esc(s, tx);
+                    }
+                    true
+                } else {
+                    false
+                }
             }
             _ => false,
         }

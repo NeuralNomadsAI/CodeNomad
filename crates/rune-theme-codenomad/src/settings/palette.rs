@@ -300,7 +300,7 @@ pub fn confirm_dialog<S: 'static>(
     cancel_label: &str,
     decide: impl Fn(&mut S, bool, &mut rune::Tx) + Clone + 'static,
 ) -> El {
-    crate::document_reader::editor::confirmation(
+    crate::document_reader::editor::confirmation_danger(
         layout::dark(),
         message,
         cancel_label,

@@ -235,7 +235,7 @@ pub(super) fn view<S: 'static>(
 
     let footer = match flow.stage {
         AuthStage::Code => rune_theme_codenomad::button::confirm_footer(
-            layout::button(
+            chrome::secondary_action(
                 t("settings.providers.oauth.cancelWait"),
                 false,
                 move |s: &mut S| access(s).manager.cancel_active_attempt(),
@@ -248,12 +248,14 @@ pub(super) fn view<S: 'static>(
             )
             .key("provider-auth-submit-code"),
         ),
-        AuthStage::Waiting => rune_theme_codenomad::button::modal_footer([layout::button(
-            t("settings.providers.oauth.cancelWait"),
-            false,
-            move |s: &mut S| access(s).manager.cancel_active_attempt(),
-        )
-        .key("provider-auth-cancel-wait")]),
+        AuthStage::Waiting => {
+            rune_theme_codenomad::button::modal_footer([chrome::secondary_action(
+                t("settings.providers.oauth.cancelWait"),
+                false,
+                move |s: &mut S| access(s).manager.cancel_active_attempt(),
+            )
+            .key("provider-auth-cancel-wait")])
+        }
         AuthStage::Prompts | AuthStage::Error | AuthStage::Authorizing => {
             let label = if flow.stage == AuthStage::Authorizing {
                 t("settings.providers.actions.working")

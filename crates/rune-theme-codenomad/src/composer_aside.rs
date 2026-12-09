@@ -66,7 +66,7 @@ fn window_action<S: 'static>(
     if let Some(tip) = help {
         btn = btn.help(tip);
     }
-    btn.build().aria_disabled(disabled)
+    btn.build()
 }
 
 #[allow(clippy::too_many_arguments)]
