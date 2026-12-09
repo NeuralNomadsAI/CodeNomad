@@ -17,7 +17,7 @@ pub fn card(child: El) -> El {
         .child(child)
 }
 
-pub(super) fn setting_label_style() -> rune::TextStyle {
+pub(crate) fn setting_label_style() -> rune::TextStyle {
     let t = tokens(layout::dark());
     let size = if legacy_scale() {
         14.0

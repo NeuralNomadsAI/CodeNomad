@@ -26,8 +26,8 @@ pub use chrome::{
     toolbar_icon_button, toolbar_menu_trigger,
 };
 pub use editor::{
-    compare_verdict_card, editor_body, editor_card, editor_field_label,
-    playbook_chip, playbook_role_row, playbook_section,
+    compare_verdict_card, editor_body, editor_card, editor_field_label, playbook_chip,
+    playbook_role_row, playbook_section,
 };
 pub use graph::{
     FIRST_LANE, LANE_MARGIN, LANE_STEP, MISSION_GRAPH_WIDTH, ROW_ANCHOR_Y, RailLane, RailVertical,
@@ -47,7 +47,7 @@ pub use reader::{
     reader_open_conversation_button, reader_section_heading, reader_status_line, reader_task_link,
     reader_technical_meta,
 };
-pub use rows::{empty_state, mission_row, task_row};
+pub use rows::{empty_state, mission_row, mission_row_indented, task_row};
 pub use rune::Icon as Glyph;
 
 const TASK_STATUS_ICON_SIZE: f32 = 14.0;

@@ -42,12 +42,17 @@ pub struct CreateMissionRequest {
     pub task_mode: Option<TaskMode>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub directory: Option<String>,
+    #[serde(rename = "parentID", skip_serializing_if = "Option::is_none")]
+    pub parent_id: Option<String>,
 }
 
 impl CreateMissionRequest {
     pub fn validate(&self) -> Result<()> {
         if !request_id_valid(&self.request_id) {
             return Err("invalid Mission creation request ID".into());
+        }
+        if self.parent_id.as_deref().is_some_and(|id| !panel_id(id)) {
+            return Err("invalid Mission parent ID".into());
         }
         if self.directory.as_deref().is_some_and(|directory| {
             directory.encode_utf16().count() > 4096 || !crate::absolute_server_path(directory)
@@ -627,8 +632,20 @@ mod tests {
             profiles: None,
             task_mode: Some(TaskMode::Native),
             directory: None,
+            parent_id: None,
         };
         req.validate().unwrap();
+        let raw_root = serde_json::to_value(&req).unwrap();
+        assert!(raw_root.get("parentID").is_none());
+
+        req.parent_id = Some("msn_parent_1".into());
+        req.validate().unwrap();
+        let raw_child = serde_json::to_value(&req).unwrap();
+        assert_eq!(raw_child["parentID"], "msn_parent_1");
+
+        req.parent_id = Some(String::new());
+        assert!(req.validate().is_err());
+        req.parent_id = None;
 
         req.objective = "   ".into();
         assert!(req.validate().is_err());

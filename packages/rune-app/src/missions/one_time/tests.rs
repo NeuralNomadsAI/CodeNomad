@@ -30,6 +30,8 @@ fn make_panel(http: &Http) -> Panel {
 fn summary(id: &str, title: &str, revision: u64) -> Summary {
     Summary {
         id: id.into(),
+        parent_id: None,
+        root_id: None,
         title: Some(title.into()),
         objective: "Ship parity".into(),
         status: Status::Active,

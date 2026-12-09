@@ -55,6 +55,18 @@ impl Panel {
         (self.wake)();
     }
 
+    pub(in crate::missions) fn open_create_sub_mission(&mut self, parent_id: &str) {
+        self.overflow_menu_open = false;
+        self.briefs.close();
+        self.one_time.open_create_with_parent(
+            &self.backend,
+            &self.reads,
+            &self.wake,
+            Some(parent_id.to_owned()),
+        );
+        (self.wake)();
+    }
+
     pub(in crate::missions) fn schedule_new_mission(&mut self) {
         if self.one_time.busy || self.calendars.unavailable {
             return;

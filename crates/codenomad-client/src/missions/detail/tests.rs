@@ -119,3 +119,38 @@ fn header_decodes_optional_task_mode_and_tolerates_legacy_coordinator_goal() {
     bad_mode["root"]["taskMode"] = json!("daily");
     assert!(verified(open(), source(bad_mode.to_string(), "mission", 3)).is_err());
 }
+
+#[test]
+fn task_detects_sub_mission_kind_and_child_mission_id() {
+    let make = |extra: Value| -> Task {
+        let mut obj = json!({
+            "id": "tsk-1", "key": "sub", "title": "Sub", "role": "worker", "status": "ready",
+            "blockedBy": [], "order": 0, "createdAt": 1, "updatedAt": 1,
+            "dependents": 0, "reportCount": 0, "outstandingExecution": false,
+        });
+        for (k, v) in extra.as_object().unwrap() {
+            obj[k] = v.clone();
+        }
+        serde_json::from_value(obj).unwrap()
+    };
+
+    let leaf = make(json!({}));
+    assert!(!leaf.is_sub_mission());
+    assert_eq!(leaf.child_mission_id(), None);
+
+    let sub = make(json!({"kind": "mission", "childMissionID": "msn_child_1"}));
+    assert!(sub.is_sub_mission());
+    assert_eq!(sub.child_mission_id(), Some("msn_child_1"));
+
+    let kind_only = make(json!({"kind": "mission"}));
+    assert!(kind_only.is_sub_mission());
+    assert_eq!(kind_only.child_mission_id(), None);
+
+    let child_only = make(json!({"childMissionID": "msn_child_2"}));
+    assert!(child_only.is_sub_mission());
+    assert_eq!(child_only.child_mission_id(), Some("msn_child_2"));
+
+    let empty_child = make(json!({"childMissionID": ""}));
+    assert!(!empty_child.is_sub_mission());
+    assert_eq!(empty_child.child_mission_id(), None);
+}

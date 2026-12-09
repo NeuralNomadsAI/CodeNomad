@@ -595,3 +595,285 @@ fn single_selection_toolbar_handoff_no_scenario_chip_and_task_reader_parity() {
         "toolbar must return to mission controls after disappeared task selection clears"
     );
 }
+
+#[test]
+fn recursive_mission_tree_orders_children_safely_with_cycles_and_zero_task_parents() {
+    use crate::missions::panel as view;
+    use rune::{Env, Runtime};
+
+    let make = |id: &str, title: &str, parent: Option<&str>, task_count: Option<u64>| {
+        let mut row = summary(id, title);
+        row.parent_id = parent.map(str::to_owned);
+        row.task_count = task_count;
+        row
+    };
+    let rows = vec![
+        make("r1", "Root", None, Some(0)),
+        make("c1", "Child 1", Some("r1"), Some(0)),
+        make("g1", "Grandchild", Some("c1"), Some(0)),
+        make("c2", "Child 2", Some("r1"), Some(0)),
+        make("o1", "Orphan", Some("missing"), Some(0)),
+        make("s1", "SelfLoop", Some("s1"), Some(0)),
+        make("cyc_a", "Cycle A", Some("cyc_b"), Some(0)),
+        make("cyc_b", "Cycle B", Some("cyc_a"), Some(0)),
+    ];
+    let refs: Vec<&Summary> = rows.iter().collect();
+
+    // Collapsed: children and cycle descendants stay hidden behind their roots.
+    let collapsed = project_mission_tree(&refs, &HashSet::new(), false);
+    let collapsed_ids: Vec<(&str, usize, bool)> = collapsed
+        .iter()
+        .map(|n| (n.summary.id.as_str(), n.depth, n.has_children))
+        .collect();
+    assert_eq!(
+        collapsed_ids,
+        vec![
+            ("r1", 0, true),
+            ("o1", 0, false),
+            ("s1", 0, false),
+            ("cyc_a", 0, true),
+        ]
+    );
+
+    // Expanded r1 and cyc_a: deterministic DFS order and cycle termination.
+    let expanded_set: HashSet<String> = ["r1".into(), "cyc_a".into()].into_iter().collect();
+    let expanded = project_mission_tree(&refs, &expanded_set, false);
+    let expanded_ids: Vec<(&str, usize, bool)> = expanded
+        .iter()
+        .map(|n| (n.summary.id.as_str(), n.depth, n.has_children))
+        .collect();
+    assert_eq!(
+        expanded_ids,
+        vec![
+            ("r1", 0, true),
+            ("c1", 1, true),
+            ("c2", 1, false),
+            ("o1", 0, false),
+            ("s1", 0, false),
+            ("cyc_a", 0, true),
+            ("cyc_b", 1, false),
+        ]
+    );
+
+    // Search filter active: descendants nest immediately beneath parents even when collapsed.
+    let filtered = project_mission_tree(&refs[..4], &HashSet::new(), true);
+    let filtered_ids: Vec<(&str, usize)> = filtered
+        .iter()
+        .map(|n| (n.summary.id.as_str(), n.depth))
+        .collect();
+    assert_eq!(
+        filtered_ids,
+        vec![("r1", 0), ("c1", 1), ("g1", 2), ("c2", 1)]
+    );
+
+    // UI rendering: a parent with task_count == Some(0) and sub-Missions still has a chevron
+    // that expands and indents its child sub-Mission row.
+    let mut state = panel();
+    state.fixture_seed_summaries(
+        "project",
+        vec![
+            make("r1", "Root", None, Some(0)),
+            make("c1", "Child 1", Some("r1"), Some(0)),
+        ],
+    );
+    let mut rt = Runtime::new(
+        (state, TextEdit::new("")),
+        |s, _| {
+            crate::strings::with_locale("en", || {
+                view(&s.0, |s: &mut (Panel, TextEdit)| (Some(&mut s.0), &mut s.1))
+            })
+        },
+        (360.0, 480.0),
+        Env::new(true, 1.0),
+    );
+    rt.frame(0.0);
+    assert!(
+        rt.find("mission-row-expand-r1").is_some(),
+        "zero-task parent with child sub-Mission must render an expand chevron"
+    );
+    assert!(rt.find("mission-row-c1").is_none());
+
+    let (ex, ey) = rt.find("mission-row-expand-r1").unwrap();
+    rt.pointer_down(ex, ey);
+    rt.pointer_up(ex, ey);
+    rt.frame(0.02);
+    assert!(rt.find("mission-row-c1").is_some());
+    let root_btn = rt
+        .elements()
+        .iter()
+        .find(|el| el.key.as_deref() == Some("mission-row-r1"))
+        .unwrap()
+        .rect;
+    let child_btn = rt
+        .elements()
+        .iter()
+        .find(|el| el.key.as_deref() == Some("mission-row-c1"))
+        .unwrap()
+        .rect;
+    assert!(
+        child_btn[0] > root_btn[0] + 10.0,
+        "child sub-Mission row must be indented past parent: root={root_btn:?} child={child_btn:?}"
+    );
+}
+
+#[test]
+fn clicking_sub_mission_node_selects_child_and_parent_breadcrumb_navigates_back() {
+    use crate::missions::{detail::Snapshot, panel as view, task_rows::TaskRows};
+    use codenomad_client::missions::{MapHeader, Task};
+    use rune::{Env, Runtime};
+    use serde_json::json;
+    use std::rc::Rc;
+
+    let mut parent = summary("msn-root", "Parent Mission");
+    parent.task_count = Some(1);
+    let mut child = summary("msn-sub", "Child Sub-Mission");
+    child.parent_id = Some("msn-root".into());
+    child.root_id = Some("msn-root".into());
+    child.task_count = Some(0);
+
+    let mut state = panel();
+    state.fixture_seed_summaries("project", vec![parent, child]);
+    state.select("msn-root");
+    state.expanded_missions.insert("msn-root".into());
+
+    let order = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    let descriptor = json!({"characters": 2, "digest": order, "total": 0, "array": true});
+    let header: MapHeader = serde_json::from_value(json!({
+        "root": {
+            "id": "msn-root", "title": "Parent Mission", "excerpt": "Parent",
+            "status": "active", "runState": "running", "revision": 1,
+            "projectID": "project", "projectCanonical": "/repo",
+            "coordinatorSessionId": "ses_root", "version": 1,
+            "template": "custom", "createdAt": 1.0, "updatedAt": 2.0,
+            "historyTruncated": false, "bodies": {}
+        },
+        "tasks": {
+            "page": {"order": order, "offset": 0, "end": 1, "total": 1, "counts": {"ready": 1}, "reports": 0},
+            "pins": [], "reportPins": [], "version": order
+        },
+        "collections": {"actors": descriptor, "history": descriptor, "reports": descriptor}
+    }))
+    .unwrap();
+    let sub_task: Task = serde_json::from_value(json!({
+        "id": "tsk-sub", "key": "sub-node", "kind": "mission", "childMissionID": "msn-sub",
+        "title": "Child Sub-Mission", "role": "worker", "status": "ready",
+        "blockedBy": [], "order": 0, "createdAt": 1, "updatedAt": 2,
+        "dependents": 0, "reportCount": 0, "outstandingExecution": false
+    }))
+    .unwrap();
+    state.detail.snapshot = Some(Snapshot {
+        header,
+        tasks: Rc::new(TaskRows::new(vec![sub_task])),
+        reports: HashMap::new(),
+        end: 1,
+        attention_end: 0,
+    });
+
+    let mut rt = Runtime::new(
+        (state, TextEdit::new("")),
+        |s, _| {
+            crate::strings::with_locale("en", || {
+                view(&s.0, |s: &mut (Panel, TextEdit)| (Some(&mut s.0), &mut s.1))
+            })
+        },
+        (360.0, 560.0),
+        Env::new(true, 1.0),
+    );
+    rt.frame(0.0);
+
+    let sub_row = rt
+        .elements()
+        .into_iter()
+        .find(|el| el.key.as_deref() == Some("mission-task-select-tsk-sub"))
+        .expect("sub-mission task node");
+    assert!(
+        sub_row
+            .description
+            .as_deref()
+            .is_some_and(|d| d.contains("Sub-mission")),
+        "sub-mission task row must include localized sub-mission cue, got {:?}",
+        sub_row.description
+    );
+
+    let (tx, ty) = rt.find("mission-task-select-tsk-sub").unwrap();
+    rt.pointer_down(tx, ty);
+    rt.pointer_up(tx, ty);
+    rt.frame(0.02);
+
+    assert_eq!(rt.state.0.selected.as_deref(), Some("msn-sub"));
+    assert!(rt.state.0.selected_task.is_none());
+    assert!(!rt.state.0.has_reader());
+    assert!(rt.state.0.is_mission_expanded("msn-root"));
+
+    // Parent breadcrumb jumps back up to the parent Mission.
+    let (px, py) = rt
+        .find("mission-parent-nav")
+        .expect("parent breadcrumb button must render for sub-mission");
+    rt.pointer_down(px, py);
+    rt.pointer_up(px, py);
+    rt.frame(0.02);
+    assert_eq!(rt.state.0.selected.as_deref(), Some("msn-root"));
+}
+
+#[test]
+fn open_create_sub_mission_prefills_parent_clears_and_omits_task_mode_selector() {
+    use crate::missions::{one_time::Mode, panel as view};
+    use codenomad_client::missions::TaskMode;
+    use rune::{Env, Runtime};
+
+    let mut state = panel();
+    state.one_time.prefs_loaded = true;
+    state.fixture_seed_summaries("project", vec![summary("msn-root", "Parent Mission")]);
+    state.select("msn-root");
+    state.overflow_menu_open = true;
+
+    let mut rt = Runtime::new(
+        (state, TextEdit::new("")),
+        |s, _| {
+            crate::strings::with_locale("en", || {
+                view(&s.0, |s: &mut (Panel, TextEdit)| (Some(&mut s.0), &mut s.1))
+            })
+        },
+        (380.0, 720.0),
+        Env::new(true, 1.0),
+    );
+    rt.frame(0.0);
+
+    let (mx, my) = rt
+        .find("mission-menu-new-sub-mission")
+        .expect("More overflow menu must expose New sub-mission");
+    rt.pointer_down(mx, my);
+    rt.pointer_up(mx, my);
+    rt.frame(0.02);
+
+    match &mut rt.state.0.one_time.mode {
+        Some(Mode::Create(draft)) => {
+            assert_eq!(draft.parent_id.as_deref(), Some("msn-root"));
+            draft.objective = TextEdit::new("Deliver sub-task");
+            let req = draft.build_request().unwrap();
+            assert_eq!(req.parent_id.as_deref(), Some("msn-root"));
+            assert_eq!(req.task_mode, Some(TaskMode::Native));
+            let wire = serde_json::to_value(&req).unwrap();
+            assert_eq!(wire["parentID"], "msn-root");
+        }
+        _ => panic!("expected create draft"),
+    }
+
+    assert!(rt.find("mission-one-time-parent").is_some());
+    assert!(rt.find("mission-one-time-parent-clear").is_some());
+    assert!(
+        rt.find("mission-one-time-task-mode-Native").is_none()
+            && rt.find("mission-one-time-task-mode-Independent").is_none(),
+        "retired TaskMode radio group must not render"
+    );
+
+    let (cx, cy) = rt.find("mission-one-time-parent-clear").unwrap();
+    rt.pointer_down(cx, cy);
+    rt.pointer_up(cx, cy);
+    rt.frame(0.02);
+    assert!(matches!(
+        &rt.state.0.one_time.mode,
+        Some(Mode::Create(draft)) if draft.parent_id.is_none()
+    ));
+    assert!(rt.find("mission-one-time-parent").is_none());
+}

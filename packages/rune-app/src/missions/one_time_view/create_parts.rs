@@ -11,7 +11,7 @@ use codenomad_client::settings::missions::{MissionModelRef, legal_profile_agents
 use rune::El;
 use rune_theme_codenomad::{
     git_panel::{self as theme, ButtonLook::Flat},
-    layout::{self, Layout},
+    layout,
     missions::{self as mtheme, CalloutTone},
     settings as chrome,
 };
@@ -167,7 +167,7 @@ pub(super) fn profiles_section<S: 'static>(
             );
     }
 
-    let settings_mode = to_settings_task_mode(draft.task_mode);
+    let settings_mode = to_settings_task_mode(codenomad_client::missions::TaskMode::Native);
     let default_label = t("missions.control.execution.nativeDefault");
 
     for role in std::iter::once("coordinator").chain(draft.template.allowed_roles().iter().copied())

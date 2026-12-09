@@ -27,6 +27,31 @@ pub(super) fn detail<S: 'static>(
         .role("region")
         .label(t("missions.control.overview"));
     if let Some(selected_id) = ui.selected.as_deref()
+        && let Some(parent_id) = ui
+            .summaries
+            .iter()
+            .find(|row| row.id == selected_id)
+            .and_then(|row| row.parent_id.as_deref())
+        && let Some(parent) = ui.summaries.iter().find(|row| row.id == parent_id)
+    {
+        let parent_title = display_row_title(parent);
+        let label = format!("{} · {}", t("missions.nav.parentMission"), parent_title);
+        let target_id = parent.id.clone();
+        let nav_owner = owner.clone();
+        result = result.child(
+            mtheme::action_bar().child(
+                theme::button(&label, Flat, false, move |s, tx| {
+                    if let Some(panel) = nav_owner.get(s).0 {
+                        panel.select(&target_id);
+                        tx.instant();
+                    }
+                })
+                .key("mission-parent-nav")
+                .description(t("missions.nav.parentMission")),
+            ),
+        );
+    }
+    if let Some(selected_id) = ui.selected.as_deref()
         && let Some(calendar) = ui
             .calendars
             .entries
@@ -119,7 +144,9 @@ pub(super) fn detail<S: 'static>(
             move |s: &mut S, task_id: String, task_key: String, tx: &mut Tx| {
                 if let Some(panel) = task_owner.get(s).0 {
                     let followed = panel.select_task(&mission_id, &task_id, &task_key);
-                    let question = panel.selected_question();
+                    let question = (panel.selected.as_deref() == Some(mission_id.as_str()))
+                        .then(|| panel.selected_question())
+                        .flatten();
                     if followed {
                         on_reader_open(s, tx);
                     }

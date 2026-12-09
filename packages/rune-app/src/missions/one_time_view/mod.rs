@@ -11,7 +11,7 @@ use super::{
     briefs_view,
     directory::Panel,
     one_time::{CreateDraft, Mode},
-    view::{Scoped, template_label},
+    view::{Scoped, display_row_title, template_label},
 };
 use crate::strings::{locale, t};
 use codenomad_client::missions::{TaskMode, Template};
@@ -206,7 +206,6 @@ fn create_view<S: 'static>(
 
     let playbook_owner = owner.clone();
     let pb_tpl = draft.template;
-    let pb_mode = draft.task_mode;
     let playbook_btn = mtheme::action_button(
         &mtheme::BOOK_OPEN,
         t("missions.control.template"),
@@ -215,7 +214,7 @@ fn create_view<S: 'static>(
         false,
         move |state: &mut S, tx| {
             if let Some(panel) = playbook_owner.get(state).0 {
-                panel.open_playbook(pb_tpl, pb_mode, "mission-editor-playbook");
+                panel.open_playbook(pb_tpl, TaskMode::Native, "mission-editor-playbook");
                 on_reader_open(state, tx);
                 tx.focus("mission-reader-close", tx.focus_visible());
                 tx.instant();
@@ -223,39 +222,6 @@ fn create_view<S: 'static>(
         },
     )
     .key("mission-editor-playbook");
-
-    let task_modes = [
-        (TaskMode::Native, "missions.taskMode.native"),
-        (TaskMode::Independent, "missions.taskMode.independent"),
-    ];
-    let mode_owner = owner.clone();
-    let mode_row = rune_theme_codenomad::selection_controls::RadioGroup::new(
-        "mission-one-time-task-modes",
-        t("missions.taskMode.label"),
-    )
-    .horizontal()
-    .disabled(locked)
-    .items(task_modes.into_iter().map(|(mode, key)| {
-        let item_key = format!("mission-one-time-task-mode-{mode:?}");
-        rune_theme_codenomad::selection_controls::Radio::new(
-            item_key.clone(),
-            t(key),
-            draft.task_mode == mode,
-        )
-        .key(item_key)
-    }))
-    .on_select_tx(move |state: &mut S, index, _, tx| {
-        let Some((mode, _)) = task_modes.get(index).copied() else {
-            return;
-        };
-        if let Some(panel) = mode_owner.get(state).0
-            && let Some(Mode::Create(d)) = &mut panel.one_time.mode
-        {
-            d.set_task_mode(mode);
-            tx.instant();
-        }
-    })
-    .build();
 
     let profiles_toggle_owner = owner.clone();
     let profiles_toggle = theme::button(
@@ -298,12 +264,50 @@ fn create_view<S: 'static>(
     .build()
     .key("mission-one-time-start");
 
-    let mut body = mtheme::editor_body()
-        .child(briefs_view::choose_button(
-            BriefEditor::Create,
+    let mut body = mtheme::editor_body().child(briefs_view::choose_button(
+        BriefEditor::Create,
+        locked,
+        owner.clone(),
+    ));
+    if let Some(parent_id) = draft.parent_id.as_deref() {
+        let parent_title = ui
+            .summaries
+            .iter()
+            .find(|row| row.id == parent_id)
+            .map(|row| display_row_title(row).into_owned())
+            .unwrap_or_else(|| parent_id.to_owned());
+        let clear_owner = owner.clone();
+        let clear_btn = theme::button(
+            t("missions.create.parentNone"),
+            Flat,
             locked,
-            owner.clone(),
-        ))
+            move |state: &mut S, tx| {
+                if let Some(panel) = clear_owner.get(state).0
+                    && let Some(Mode::Create(d)) = &mut panel.one_time.mode
+                {
+                    d.parent_id = None;
+                    d.validation_error = None;
+                    tx.instant();
+                }
+            },
+        )
+        .key("mission-one-time-parent-clear");
+        body = body
+            .child(mtheme::editor_field_label(t("missions.create.parent")))
+            .child(
+                mtheme::action_bar()
+                    .key("mission-one-time-parent")
+                    .child(
+                        text(&parent_title)
+                            .text_role(TextRole::Small)
+                            .truncate()
+                            .remaining()
+                            .min_w(0.0),
+                    )
+                    .child(clear_btn),
+            );
+    }
+    body = body
         .child(mtheme::editor_field_label(t("missions.create.objective")))
         .child(objective_field)
         .child(mtheme::editor_field_label(t("missions.create.title")))
@@ -318,8 +322,6 @@ fn create_view<S: 'static>(
                 .wrap_anywhere(),
         )
         .child(mtheme::action_bar().child(playbook_btn))
-        .child(mtheme::editor_field_label(t("missions.taskMode.label")))
-        .child(mode_row)
         .child(mtheme::action_bar().child(profiles_toggle));
 
     if draft.profiles_open {

@@ -35,6 +35,8 @@ fn test_panel(base: &str) -> Panel {
 fn summary(id: &str, status: Status, run_state: Option<RunState>) -> Summary {
     Summary {
         id: id.into(),
+        parent_id: None,
+        root_id: None,
         title: Some("Nightly audit".into()),
         objective: "Check repository health".into(),
         status,

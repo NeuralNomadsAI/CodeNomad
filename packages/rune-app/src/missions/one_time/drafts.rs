@@ -13,6 +13,7 @@ use codenomad_client::{
 use rune::edit::TextEdit;
 
 pub(in crate::missions) struct CreateDraft {
+    pub(in crate::missions) parent_id: Option<String>,
     pub(in crate::missions) title: TextEdit,
     pub(in crate::missions) objective: TextEdit,
     pub(in crate::missions) notes: TextEdit,
@@ -40,6 +41,7 @@ impl CreateDraft {
             .flatten();
         let task_mode = default_task_mode(prefs, template);
         Self {
+            parent_id: None,
             title: TextEdit::new(""),
             objective: TextEdit::new(""),
             notes: TextEdit::new(""),
@@ -142,12 +144,6 @@ impl CreateDraft {
         }
     }
 
-    pub(in crate::missions) fn set_task_mode(&mut self, next: TaskMode) {
-        self.task_mode = next;
-        self.task_mode_custom = true;
-        self.validation_error = None;
-    }
-
     pub(in crate::missions) fn set_role_agent(&mut self, role: &str, agent: Option<String>) {
         self.profiles_custom = true;
         self.validation_error = None;
@@ -198,7 +194,9 @@ impl CreateDraft {
             .and_then(|p| to_wire_profiles(self.template, p))
     }
 
-    pub(super) fn build_request(&mut self) -> Result<CreateMissionRequest, &'static str> {
+    pub(in crate::missions) fn build_request(
+        &mut self,
+    ) -> Result<CreateMissionRequest, &'static str> {
         let objective = self.objective.text.trim().to_owned();
         let obj_len = objective.chars().count();
         if obj_len == 0 || obj_len > MISSION_OBJECTIVE_MAX {
@@ -229,12 +227,13 @@ impl CreateDraft {
             .wire_profiles()
             .or_else(|| self.profiles_custom.then(Profiles::default));
         let payload_key = serde_json::json!({
+            "parentID": &self.parent_id,
             "objective": &objective,
             "title": &title,
             "notes": &notes,
             "template": self.template,
             "profiles": &profiles,
-            "taskMode": self.task_mode,
+            "taskMode": TaskMode::Native,
         })
         .to_string();
         if self.last_payload.as_deref() != Some(payload_key.as_str()) {
@@ -252,8 +251,9 @@ impl CreateDraft {
             notes,
             template: self.template,
             profiles,
-            task_mode: Some(self.task_mode),
+            task_mode: Some(TaskMode::Native),
             directory: None,
+            parent_id: self.parent_id.clone(),
         };
         req.validate()
             .map_err(|_| "missions.control.mutation.error")?;

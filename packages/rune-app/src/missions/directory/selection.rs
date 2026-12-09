@@ -3,7 +3,7 @@ use crate::missions::{
     child_activity, reader::ReaderTarget, task_rows, task_seen::Acknowledgement,
 };
 use codenomad_client::missions::{Status, TaskStatus};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 impl Panel {
     /// Re-verifies that `session_id` is still the exact destination of the active task or mission
@@ -153,6 +153,7 @@ impl Panel {
             self.detail.clear();
             self.observation.reset();
             self.selected = Some(id.into());
+            self.ensure_ancestors_expanded(id);
             if self
                 .summaries
                 .iter()
@@ -170,15 +171,50 @@ impl Panel {
         }
     }
 
+    fn ensure_ancestors_expanded(&mut self, id: &str) {
+        let mut visited = HashSet::new();
+        let mut current = id.to_owned();
+        while visited.insert(current.clone()) {
+            let Some(parent_id) = self
+                .summaries
+                .iter()
+                .find(|row| row.id == current)
+                .and_then(|row| row.parent_id.clone())
+            else {
+                break;
+            };
+            if parent_id == current || !self.summaries.iter().any(|row| row.id == parent_id) {
+                break;
+            }
+            self.expanded_missions.insert(parent_id.clone());
+            current = parent_id;
+        }
+    }
+
     /// Single-selection task click (`MissionControl.tsx` `selectTask`): selects the task
     /// (replacing any mission highlight) and, only while a non-playbook reader is already open,
     /// follows the open reader to this task. Returns `true` when the open reader followed.
+    /// When the clicked node represents a child sub-Mission (`childMissionID`), navigates to
+    /// that sub-Mission while keeping the parent expanded instead of opening a leaf task reader.
     pub(in crate::missions) fn select_task(
         &mut self,
         mission_id: &str,
         task_id: &str,
         task_key: &str,
     ) -> bool {
+        if let Some(child_id) = self
+            .detail
+            .snapshot
+            .as_ref()
+            .filter(|snap| snap.header.root.id == mission_id)
+            .and_then(|snap| snap.tasks.find_by_id_or_key(task_id, task_key))
+            .and_then(|task| task.child_mission_id())
+            .map(str::to_owned)
+        {
+            self.expanded_missions.insert(mission_id.to_owned());
+            self.select(&child_id);
+            return false;
+        }
         self.briefs.close_selected();
         let viewing = self.reader.is_viewing();
         if self.selected.as_deref() != Some(mission_id) {

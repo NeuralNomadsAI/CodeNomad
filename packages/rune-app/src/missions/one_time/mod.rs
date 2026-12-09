@@ -262,6 +262,16 @@ impl OneTimeController {
     }
 
     pub(super) fn open_create(&mut self, backend: &Backend, reads: &Reads, wake: &Wake) {
+        self.open_create_with_parent(backend, reads, wake, None);
+    }
+
+    pub(super) fn open_create_with_parent(
+        &mut self,
+        backend: &Backend,
+        reads: &Reads,
+        wake: &Wake,
+        parent_id: Option<String>,
+    ) {
         if self.busy || self.is_open() {
             return;
         }
@@ -278,7 +288,9 @@ impl OneTimeController {
             return;
         }
         self.error = None;
-        self.mode = Some(Mode::Create(Box::new(CreateDraft::new(&self.prefs))));
+        let mut draft = CreateDraft::new(&self.prefs);
+        draft.parent_id = parent_id;
+        self.mode = Some(Mode::Create(Box::new(draft)));
         if !self.prefs_loaded {
             self.load_prefs(backend, reads, wake);
         }

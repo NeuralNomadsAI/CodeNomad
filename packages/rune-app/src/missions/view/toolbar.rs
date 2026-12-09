@@ -573,6 +573,21 @@ pub(super) fn build_selection_toolbar<S: 'static>(
                 },
             ));
         }
+        let sub_id = selected_id.clone();
+        let sub_owner = scoped.clone();
+        items.push(mission_menu_item(
+            "mission-menu-new-sub-mission",
+            &mtheme::PLUS,
+            t("missions.action.newSubMission"),
+            None,
+            ui.one_time.busy || form_open || ui.briefs.mode.is_some(),
+            move |state, tx| {
+                if let Some(panel) = sub_owner.get(state).0 {
+                    panel.open_create_sub_mission(&sub_id);
+                    tx.instant();
+                }
+            },
+        ));
         let save_id = selected_id.clone();
         let save_owner = scoped.clone();
         items.push(mission_menu_item(

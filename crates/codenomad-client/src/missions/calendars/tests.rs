@@ -27,6 +27,8 @@ fn custom_profiles() -> Profiles {
 fn sample_summary(id: &str, status: Status, run_state: Option<RunState>) -> Summary {
     Summary {
         id: id.into(),
+        parent_id: None,
+        root_id: None,
         title: Some("Daily review".into()),
         objective: "Review open changes".into(),
         status,

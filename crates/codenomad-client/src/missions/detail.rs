@@ -680,6 +680,18 @@ impl Task {
             .filter(|id| panel_id(id))
     }
 
+    pub fn child_mission_id(&self) -> Option<&str> {
+        self.extra
+            .get("childMissionID")
+            .and_then(Value::as_str)
+            .filter(|id| panel_id(id))
+    }
+
+    pub fn is_sub_mission(&self) -> bool {
+        self.extra.get("kind").and_then(Value::as_str) == Some("mission")
+            || self.child_mission_id().is_some()
+    }
+
     pub fn role(&self) -> &str {
         &self.role
     }
