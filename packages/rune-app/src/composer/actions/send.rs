@@ -271,7 +271,7 @@ pub fn send(s: &mut State, tx: &mut Tx, alternate: bool) {
     s.composer.thinking_picker = None;
     s.composer.model_picker_active = None;
     if let Some(agent) = s.agent.as_mut() {
-        agent.picker = false;
+        agent.close_picker();
     }
     if s.no_session_composer_active() {
         auto_session::start(s, alternate);

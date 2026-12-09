@@ -111,7 +111,7 @@ pub(crate) fn any_editor_composing(s: &State) -> bool {
                 || l.recent_query.is_composing()
         })
         || s.agent.as_ref().is_some_and(|a| {
-            a.search.is_composing()
+            (a.picker && a.search.is_composing())
                 || a.reasons.values().any(TextEdit::is_composing)
                 || a.drafts
                     .values()

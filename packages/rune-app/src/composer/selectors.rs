@@ -295,7 +295,7 @@ pub(super) fn agent_selector_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -
                     s.composer.agent_search = TextEdit::new("");
                     s.composer.agent_picker = Some(initial);
                     if let Some(agent) = s.agent.as_mut() {
-                        agent.picker = false;
+                        agent.close_picker();
                         agent.request_agents();
                     }
                     tx.focus("agent-search", true);
@@ -384,7 +384,7 @@ pub(super) fn agent_trigger(
                 let initial = active_agent_index(s, agent, &items);
                 if let Some(agent) = s.agent.as_mut() {
                     agent.request_agents();
-                    agent.picker = false;
+                    agent.close_picker();
                 }
                 s.composer.thinking_picker = None;
                 s.composer.agent_search = TextEdit::new("");
@@ -539,7 +539,7 @@ pub(crate) fn open_agent_selector(s: &mut State, tx: &mut Tx) {
         let initial = active_agent_index(s, agent, &items);
         if let Some(agent) = s.agent.as_mut() {
             agent.request_agents();
-            agent.picker = false;
+            agent.close_picker();
         }
         s.composer.thinking_picker = None;
         s.composer.agent_search = TextEdit::new("");
@@ -572,7 +572,7 @@ pub(crate) fn open_thinking_selector(s: &mut State, tx: &mut Tx) {
         let variants = super::view::thinking_variants(agent);
         let initial = super::view::active_variant_index(s, agent, &variants);
         if let Some(agent) = s.agent.as_mut() {
-            agent.picker = false;
+            agent.close_picker();
         }
         s.composer.agent_picker = None;
         s.composer.thinking_picker = Some(initial);
