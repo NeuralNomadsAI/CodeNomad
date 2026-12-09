@@ -394,3 +394,48 @@ fn oversized_live_end_bounds_utf8_with_partial_provenance_while_history_stays_fa
     overflow_row.body = huge;
     assert!(history::check(&[std::sync::Arc::new(overflow_row)]).is_err());
 }
+
+#[test]
+fn in_place_text_and_tool_input_deltas_and_single_pass_part_bytes_match_semantics() {
+    // Single-text fast path + multi-text fallback path
+    let mut single = row(json!([]));
+    assert_eq!(
+        content::apply_text(&mut single, &event("started", 0, "")).unwrap(),
+        TextFit::Applied
+    );
+    for i in 0..200 {
+        let chunk = format!("chunk-{i:03} ");
+        assert_eq!(
+            content::apply_text(&mut single, &event("delta", 0, &chunk)).unwrap(),
+            TextFit::Applied
+        );
+    }
+    let expected: String = (0..200).map(|i| format!("chunk-{i:03} ")).collect();
+    assert_eq!(single.body, expected);
+    assert!(matches!(&single.parts[..], [Part::Text(t)] if t.text == expected));
+
+    // Multi-part row exercises all part_bytes counters and matches individual accessors.
+    let mixed = history::decode_message(&json!({
+        "id": "mixed",
+        "type": "assistant",
+        "time": {"created": 1, "completed": 2},
+        "content": [
+            {"type": "reasoning", "text": "thinking deeply"},
+            {"type": "text", "text": "final answer"},
+            {"type": "tool", "id": "t1", "name": "read", "state": {"status": "completed", "content": [{"type": "text", "text": "tool out"}]}},
+            {"type": "shell", "id": "s1", "command": "echo hi", "output": "hi\n"},
+            {"type": "subagent_report", "child": "ses-1", "state": "completed", "body": "done"},
+            {"type": "system", "description": "sys note"},
+            {"type": "skill", "id": "sk1", "skillID": "skill-a", "name": "Skill A"},
+            {"type": "file", "id": "f1", "mime": "text/plain", "name": "a.txt"}
+        ]
+    }))
+    .unwrap();
+    let pb = content::part_bytes(&mixed.parts);
+    assert_eq!(pb.bytes, content::bytes(&mixed.parts));
+    assert_eq!(pb.reasoning, content::reasoning_bytes(&mixed.parts));
+    assert_eq!(pb.attachment, content::attachment_bytes(&mixed.parts));
+    assert_eq!(pb.media, content::media_bytes(&mixed.parts));
+    assert_eq!(pb.tool_text, content::tool_text_bytes(&mixed.parts));
+    history::check(&[std::sync::Arc::new(mixed)]).unwrap();
+}

@@ -481,11 +481,12 @@ impl std::fmt::Display for ReasoningLimit {
 impl std::error::Error for ReasoningLimit {}
 
 pub(crate) fn row_resident_bytes(r: &Message) -> usize {
+    let b = crate::content::part_bytes(&r.parts);
     r.body
         .len()
-        .saturating_add(crate::content::bytes(&r.parts))
-        .saturating_sub(crate::content::attachment_bytes(&r.parts))
-        .saturating_sub(crate::content::reasoning_bytes(&r.parts))
+        .saturating_add(b.bytes)
+        .saturating_sub(b.attachment)
+        .saturating_sub(b.reasoning)
 }
 
 fn resident_bytes(rows: &[Row]) -> usize {
@@ -537,37 +538,44 @@ fn stored_size(row: &mut Value) -> Result<usize> {
     Ok(count.0)
 }
 pub fn check(rows: &[Row]) -> Result<()> {
-    let mut ids = HashSet::new();
-    if rows.len() > MAX_ROWS || resident_bytes(rows) > MAX_BYTES {
+    if rows.len() > MAX_ROWS {
         return Err(ResidentLimit.into());
     }
-    if reasoning_bytes(rows) > WINDOW_BYTES {
+    let mut resident = 0usize;
+    let mut reasoning = 0usize;
+    let mut attachments = 0usize;
+    let mut media = 0usize;
+    let mut tool_text = 0usize;
+    for row in rows {
+        let b = crate::content::part_bytes(&row.parts);
+        resident = resident.saturating_add(
+            row.body
+                .len()
+                .saturating_add(b.bytes)
+                .saturating_sub(b.attachment)
+                .saturating_sub(b.reasoning),
+        );
+        reasoning = reasoning.saturating_add(b.reasoning);
+        attachments = attachments.saturating_add(b.attachment);
+        media = media.saturating_add(b.media);
+        tool_text = tool_text.saturating_add(b.tool_text);
+    }
+    if resident > MAX_BYTES {
+        return Err(ResidentLimit.into());
+    }
+    if reasoning > WINDOW_BYTES {
         return Err(ReasoningLimit.into());
     }
-    if rows
-        .iter()
-        .map(|r| crate::content::attachment_bytes(&r.parts))
-        .sum::<usize>()
-        > WINDOW_BYTES
-    {
+    if attachments > WINDOW_BYTES {
         return Err("resident attachments exceed their bound".into());
     }
-    if rows
-        .iter()
-        .map(|row| crate::content::media_bytes(&row.parts))
-        .sum::<usize>()
-        > WINDOW_BYTES
-    {
+    if media > WINDOW_BYTES {
         return Err("resident image references exceed their bound".into());
     }
-    if rows
-        .iter()
-        .map(|row| crate::content::tool_text_bytes(&row.parts))
-        .sum::<usize>()
-        > MAX_TOOL_TEXT_BYTES
-    {
+    if tool_text > MAX_TOOL_TEXT_BYTES {
         return Err("resident tool text limit reached".into());
     }
+    let mut ids = HashSet::with_capacity(rows.len());
     if rows.iter().any(|row| !ids.insert(&row.id)) {
         return Err("duplicate native row".into());
     }

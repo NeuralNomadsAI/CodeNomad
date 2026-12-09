@@ -525,9 +525,6 @@ pub fn apply_text(row: &mut crate::Message, event: &TextEvent) -> Result<TextFit
     else {
         return Ok(TextFit::Repair);
     };
-    let Part::Text(prior) = &row.parts[index] else {
-        unreachable!()
-    };
     let other_bytes: usize = row
         .parts
         .iter()
@@ -540,8 +537,11 @@ pub fn apply_text(row: &mut crate::Message, event: &TextEvent) -> Result<TextFit
     let fragment_budget =
         LIVE_TEXT_BUDGET.saturating_sub(other_bytes.saturating_add(count.saturating_sub(1)));
     let mut fit = TextFit::Applied;
-    let (text, provenance, bounded) = match event {
+    match event {
         TextEvent::Delta { text, .. } => {
+            let Part::Text(prior) = &mut row.parts[index] else {
+                unreachable!()
+            };
             if ordinal.is_some() {
                 if prior.provenance == TextProvenance::Closed {
                     return Ok(TextFit::Drop);
@@ -553,50 +553,63 @@ pub fn apply_text(row: &mut crate::Message, event: &TextEvent) -> Result<TextFit
             if prior.bounded {
                 return Ok(TextFit::Drop);
             }
-            let room = fragment_budget.saturating_sub(prior.text.len());
-            if text.len() > room {
+            let old_len = prior.text.len();
+            let room = fragment_budget.saturating_sub(old_len);
+            let added = if text.len() > room {
                 let cut = text.floor_char_boundary(room);
                 fit = TextFit::Settlement;
-                (
-                    format!("{}{}", prior.text, &text[..cut]),
-                    TextProvenance::Partial,
-                    true,
-                )
+                prior.provenance = TextProvenance::Partial;
+                prior.bounded = true;
+                &text[..cut]
             } else if text.is_empty() && prior.provenance == TextProvenance::Partial {
-                (prior.text.clone(), TextProvenance::Partial, false)
+                prior.provenance = TextProvenance::Partial;
+                prior.bounded = false;
+                ""
             } else {
-                (format!("{}{text}", prior.text), TextProvenance::Live, false)
+                prior.provenance = TextProvenance::Live;
+                prior.bounded = false;
+                text.as_str()
+            };
+            prior.text.push_str(added);
+            if count == 1 && row.body.len() == old_len {
+                row.body.push_str(added);
+            } else {
+                row.body = text_body(&row.parts);
             }
+            return Ok(fit);
         }
         TextEvent::End { text, .. } => {
+            let Part::Text(prior) = &mut row.parts[index] else {
+                unreachable!()
+            };
             if text.len() > fragment_budget {
                 let cut = text.floor_char_boundary(fragment_budget);
                 if prior.provenance == TextProvenance::Closed && prior.text == *text {
-                    (prior.text.clone(), TextProvenance::Closed, false)
+                    prior.bounded = false;
                 } else if prior.text.len() > cut && text.starts_with(&prior.text) {
                     fit = TextFit::Settlement;
-                    (prior.text.clone(), TextProvenance::Partial, true)
+                    prior.provenance = TextProvenance::Partial;
+                    prior.bounded = true;
                 } else {
                     fit = TextFit::Settlement;
-                    (text[..cut].to_owned(), TextProvenance::Partial, true)
+                    prior.text.clear();
+                    prior.text.push_str(&text[..cut]);
+                    prior.provenance = TextProvenance::Partial;
+                    prior.bounded = true;
                 }
             } else {
-                (text.clone(), TextProvenance::Closed, false)
+                if prior.text != *text {
+                    prior.text.clear();
+                    prior.text.push_str(text);
+                }
+                prior.provenance = TextProvenance::Closed;
+                prior.bounded = false;
             }
+            row.body = text_body(&row.parts);
+            return Ok(fit);
         }
         TextEvent::Start { .. } => unreachable!(),
-    };
-    let part_index = prior.part_index;
-    let text_run_ordinal = prior.text_run_ordinal;
-    row.parts[index] = Part::Text(Text {
-        part_index,
-        text_run_ordinal,
-        text,
-        provenance,
-        bounded,
-    });
-    row.body = text_body(&row.parts);
-    Ok(fit)
+    }
 }
 
 /// Merge open fragments without making an older persisted prefix replace live text.
@@ -1312,6 +1325,59 @@ fn decode_shell(v: &Value, budget: Option<usize>) -> Result<Shell> {
         created,
         completed,
     })
+}
+
+pub(crate) struct PartBytes {
+    pub(crate) bytes: usize,
+    pub(crate) reasoning: usize,
+    pub(crate) attachment: usize,
+    pub(crate) media: usize,
+    pub(crate) tool_text: usize,
+}
+
+pub(crate) fn part_bytes(parts: &[Part]) -> PartBytes {
+    let mut totals = PartBytes {
+        bytes: std::mem::size_of_val(parts),
+        reasoning: 0,
+        attachment: 0,
+        media: 0,
+        tool_text: 0,
+    };
+    for part in parts {
+        match part {
+            Part::Text(t) => totals.bytes += t.text.len(),
+            Part::Reasoning(t) => {
+                let len = t.text.len();
+                totals.bytes += len;
+                totals.reasoning += len;
+            }
+            Part::SubagentReport(r) => {
+                totals.tool_text += r.body.len() + r.child.len() + r.state.len();
+            }
+            Part::System(s) => totals.bytes += s.description.len(),
+            Part::Shell(s) => {
+                totals.bytes += s.resident_bytes();
+                totals.tool_text += s.output_bytes();
+            }
+            Part::Tool(t) => {
+                totals.bytes += t.bytes;
+                totals.tool_text += t.output_bytes;
+                totals.media += t.media_bytes();
+            }
+            Part::Skill(s) => {
+                let len = s.id.len() + s.skill_id.len() + s.name.len();
+                totals.bytes += len;
+                totals.attachment += len;
+            }
+            Part::File(f) => {
+                let len = file_bytes(f);
+                totals.bytes += len;
+                totals.attachment += len;
+            }
+            Part::PriorUsage(_) => {}
+        }
+    }
+    totals
 }
 
 pub fn bytes(parts: &[Part]) -> usize {
