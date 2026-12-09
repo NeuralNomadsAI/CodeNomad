@@ -113,6 +113,33 @@ pub(crate) fn activate(l: &mut Launcher, selected: Option<Selection>) -> bool {
     if l.saved_server.is_none() && selected.is_none() {
         return false;
     }
+    if let (Some(current), Some(mut next)) = (l.saved_server.as_ref(), selected.as_ref().cloned())
+        && same_destination(&current.profile, &next.profile)
+        && l.connection.is_some()
+        && !l.authentication_required
+        && !l.password_required
+        && let Some(active_server) = l.server_id.as_deref()
+        && next
+            .expected_server
+            .as_deref()
+            .is_none_or(|expected| expected == active_server)
+        && next
+            .connection
+            .as_ref()
+            .is_none_or(|conn| conn.server == active_server)
+    {
+        if l.projects.is_empty()
+            && let Some(conn) = &next.connection
+        {
+            l.projects = conn.projects.clone();
+        }
+        if next.recent_folders.is_none() {
+            next.recent_folders = current.recent_folders.clone();
+        }
+        next.connection = Connection::capture(l);
+        l.saved_server = Some(next);
+        return false;
+    }
     if let Some(selection) = l.cold_selection.as_mut() {
         selection.clear_warm();
     }
@@ -519,4 +546,79 @@ pub(super) fn forget(s: &mut State, _: &mut Tx) {
             .map_err(|error| error.error_key())?;
         Ok(Reply::SavedServerForgotten)
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn profile(id: &str, url: &str) -> RemoteServerProfile {
+        RemoteServerProfile {
+            id: id.into(),
+            name: id.into(),
+            base_url: url.into(),
+            skip_tls_verify: false,
+            tls_pin: None,
+            ssh: None,
+            extra: Default::default(),
+        }
+    }
+
+    #[test]
+    fn switching_between_tabs_on_same_saved_server_preserves_connection_and_generation() {
+        let mut s = crate::init();
+        crate::gallery::shell::fixture(&mut s);
+        let l = s.screen.launcher_mut().unwrap();
+        let backend = Backend::unauthenticated("http://127.0.0.1:9999").unwrap();
+        let first = Selection::fixture_connected(
+            profile("srv-a", "http://127.0.0.1:9999"),
+            backend.clone(),
+            "server-1".into(),
+        );
+        assert!(activate(l, Some(first)));
+        let gen_after_first = l.connection_generation;
+        l.projects = vec![Project {
+            id: "ws-1".into(),
+            path: "/srv/one".into(),
+            temporary: false,
+        }];
+
+        // Switching to a second tab bound to the same saved server must short-circuit without
+        // bumping connection_generation or dropping cached projects.
+        let second = Selection::fixture_connected(
+            profile("srv-a", "http://127.0.0.1:9999"),
+            backend.clone(),
+            "server-1".into(),
+        );
+        assert!(
+            !activate(l, Some(second)),
+            "same-server tab switch must reuse active connection without tearing down SSE"
+        );
+        assert_eq!(l.connection_generation, gen_after_first);
+        assert_eq!(l.projects.len(), 1);
+
+        // When re-authentication is required, same-server activation must still reset auth state.
+        l.authentication_required = true;
+        let auth_retry = Selection::fixture_connected(
+            profile("srv-a", "http://127.0.0.1:9999"),
+            backend.clone(),
+            "server-1".into(),
+        );
+        assert!(activate(l, Some(auth_retry)));
+        assert!(!l.authentication_required);
+        let gen_after_auth_reset = l.connection_generation;
+        assert_eq!(gen_after_auth_reset, gen_after_first.wrapping_add(1));
+
+        // Switching to a different saved server must still tear down and bump generation.
+        let other = Selection::fixture_connected(
+            profile("srv-b", "http://127.0.0.1:9998"),
+            Backend::unauthenticated("http://127.0.0.1:9998").unwrap(),
+            "server-2".into(),
+        );
+        assert!(activate(l, Some(other)));
+        assert_eq!(
+            l.connection_generation,
+            gen_after_auth_reset.wrapping_add(1)
+        );
+    }
 }

@@ -23,6 +23,11 @@ pub(crate) use filters::{
 };
 pub(crate) use poll::poll;
 
+#[cfg(test)]
+pub(crate) fn auto_page_in_flight(s: &State) -> bool {
+    s.session_actions.auto_page.is_some()
+}
+
 use crate::{
     State,
     backend::Backend,

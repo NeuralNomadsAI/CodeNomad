@@ -54,6 +54,7 @@ pub(crate) use blank_cleanup::{
     abort_if_protected as auto_cleanup_abort_if_protected,
     is_deleting_session as auto_cleanup_is_deleting_session, schedule as schedule_blank_cleanup,
 };
+pub(crate) use catalogue::refresh_in_flight as catalogue_refresh_in_flight;
 #[cfg(test)]
 pub(crate) use drafts::adopt_recovered_draft;
 #[cfg(any(test, target_arch = "wasm32", feature = "test-support"))]
