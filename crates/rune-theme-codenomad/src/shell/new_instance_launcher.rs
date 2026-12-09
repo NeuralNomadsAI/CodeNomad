@@ -122,22 +122,17 @@ pub fn popover<S: 'static>(
         })
         .children(rows);
 
-    let surface = col()
+    let surface = crate::window_frame::WindowFrame::new(title)
         .key(key)
-        .role("dialog")
-        .label(title)
         .description(description)
-        .w(width)
-        .radius(0.0)
-        .fill(t.color("surface-overlay"))
-        .border(1.0, t.color("border-base"))
-        .border_layout()
+        .width_px(width)
+        .header(header)
+        .child(search_row)
+        .child(list)
+        .build_surface()
         .preserve_focus_on_press(true)
         .on_press(|_: &mut S| {})
-        .on_key(on_key)
-        .child(header)
-        .child(search_row)
-        .child(list);
+        .on_key(on_key);
 
     layer.push(scrim_tx(scrim_key, on_dismiss));
     let elevated = k.elevate(surface, &k.elevation.md);

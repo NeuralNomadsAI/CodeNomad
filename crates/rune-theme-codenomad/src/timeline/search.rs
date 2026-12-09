@@ -243,14 +243,13 @@ use crate::icons::{CHEVRON_DOWN, CHEVRON_UP};
 
 pub fn panel() -> El {
     let dark = layout::dark();
-    let t = tokens(dark);
     let k = crate::kit(dark);
     k.elevate(
-        rune::col()
-            .w_full()
-            .max_w(POPOVER_MAX_WIDTH)
-            .fill(t.color("surface-overlay"))
-            .border(1.0, t.color("border-base"))
+        crate::card::Card::overlay()
+            .max_width_px(POPOVER_MAX_WIDTH)
+            .pad_style(crate::card::CardPadding::None)
+            .no_gap()
+            .build_for(dark)
             .hit(),
         &k.elevation.md,
     )

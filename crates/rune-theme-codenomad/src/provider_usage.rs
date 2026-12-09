@@ -6,16 +6,12 @@ use crate::{
 use rune::{El, TextStyle, col, el, row, text};
 
 pub fn card(contents: impl IntoIterator<Item = El>) -> El {
-    let t = tokens(layout::dark());
-    col()
-        .full_width()
-        .fill(t.color("surface-secondary"))
-        .border(1.0, t.color("border-base").alpha(0.5))
-        .border_layout()
-        .px(t.space(Space::Md).px())
-        .py(t.space(Space::Sm).px())
+    crate::card::Card::secondary()
+        .frame_border(crate::card::CardBorder::Subtle)
+        .pad_style(crate::card::CardPadding::Panel)
         .separate(Space::Sm)
         .children(contents)
+        .build()
 }
 
 pub fn external_link(label: &str, url: &'static str) -> El {

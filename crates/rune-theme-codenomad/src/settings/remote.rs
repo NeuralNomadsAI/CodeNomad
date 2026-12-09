@@ -1,8 +1,10 @@
-use super::{card_title, icons, setting_label_style};
+use super::{icons, legacy_scale, setting_label_style};
 use crate::{
     Space, TextRole,
+    card::{Card, CardPadding},
     chip::{Chip, ChipTone},
     layout::{self, Layout},
+    section_header::{HeaderScale, SectionHeader},
     status_dot::{DotTone, StatusDot},
     tokens,
 };
@@ -31,46 +33,15 @@ pub fn refresh_icon_button<S: 'static>(
 }
 
 pub fn remote_header(title: &str, subtitle: &str, scope_badge: El, refresh: El) -> El {
-    let t = tokens(layout::dark());
-    row()
-        .full_width()
-        .min_w(0.0)
-        .flex_wrap()
-        .justify_between()
-        .separate(Space::Sm)
-        .child(
-            row()
-                .grow(1.0)
-                .shrink()
-                .min_w(0.0)
-                .separate(Space::Sm)
-                .child(
-                    el().pt(2.0)
-                        .a11y_hidden()
-                        .child(rune::icon(&icons::MONITOR_UP, 16.0).color(t.color("text-muted"))),
-                )
-                .child(
-                    col()
-                        .grow(1.0)
-                        .shrink()
-                        .min_w(0.0)
-                        .separate(Space::Xxs)
-                        .child(card_title(title))
-                        .child(
-                            text(subtitle)
-                                .text_role(TextRole::Small)
-                                .color(t.color("text-muted"))
-                                .wrap(),
-                        ),
-                ),
-        )
-        .child(
-            row()
-                .center_y()
-                .separate(Space::Sm)
-                .child(scope_badge)
-                .child(refresh),
-        )
+    SectionHeader::new(title)
+        .scale(HeaderScale::Card)
+        .legacy_scale(legacy_scale())
+        .icon(&icons::MONITOR_UP)
+        .icon_size_px(16.0)
+        .icon_top_aligned(true)
+        .subtitle(subtitle)
+        .trailing_items([scope_badge, refresh])
+        .build()
 }
 
 pub fn remote_status_card(
@@ -87,13 +58,9 @@ pub fn remote_status_card(
         "error" => DotTone::Danger,
         _ => DotTone::Stopped,
     };
-    row()
-        .key("remote-control-status-card")
+    let content = row()
         .full_width()
         .min_w(0.0)
-        .fill(t.color("surface-inset"))
-        .border(1.0, t.color("border-base"))
-        .pad(Space::Sm)
         .separate(Space::Sm)
         .child(
             el().pt(5.0)
@@ -129,7 +96,13 @@ pub fn remote_status_card(
                         .wrap()
                         .literal_direction(),
                 ),
-        )
+        );
+    Card::inset()
+        .key("remote-control-status-card")
+        .pad_style(CardPadding::Compact)
+        .no_gap()
+        .child(content)
+        .build()
 }
 
 /// Square icon button for Servers & Data Profile actions matching Solid `.window-icon-button` / `.selector-button-secondary`.

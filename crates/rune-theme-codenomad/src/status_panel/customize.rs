@@ -56,32 +56,19 @@ pub fn reattach_trigger<S: 'static>(label: &str, press: impl Fn(&mut S, &mut Tx)
 /// Shell chrome for a detached floating right-panel extension window.
 pub fn detached_panel_window(title: &str, reattach_btn: El, body: El) -> El {
     let t = tokens(layout::dark());
-    let border = t.metric("tabActive", "borderBottomWidth").px();
-    let edge = t.color("tab-border");
+    let header = crate::window_frame::UtilityHeader::new(title)
+        .surface(crate::window_frame::HeaderSurface::PanelBar)
+        .height_px(t.length(Length::PanelHeader).px())
+        .pad_xy(Space::Sm, Space::Xs)
+        .title_style(customize_font("font-weight-semibold"))
+        .heading_role(false)
+        .action(reattach_btn)
+        .build();
     col()
         .full_width()
         .full_height()
         .reading_surface()
-        .child(
-            row()
-                .w_full()
-                .h(t.length(Length::PanelHeader).px())
-                .px(t.space(Space::Sm).px())
-                .gap(t.space(Space::Sm).px())
-                .items_center()
-                .fill(t.color("surface-shade-light"))
-                .border_sides([0.0, 0.0, border, 0.0], edge)
-                .border_layout()
-                .child(
-                    text(title)
-                        .font(customize_font("font-weight-semibold"))
-                        .color(t.color("text-primary"))
-                        .truncate()
-                        .grow(1.0)
-                        .min_w(0.0),
-                )
-                .child(reattach_btn),
-        )
+        .child(header)
         .child(body.remaining())
 }
 

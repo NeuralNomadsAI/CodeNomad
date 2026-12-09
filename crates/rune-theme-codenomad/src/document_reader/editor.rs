@@ -275,20 +275,16 @@ fn confirmation_with_variant<S: 'static>(
         })
         .build_for(dark);
     let enter = decide.clone();
-    let mut card = rune::col()
-        .w_full()
-        .max_w(t.length(Length::TouchTarget).px() * 10.0)
-        .pad(Space::Lg)
+    let card = crate::window_frame::WindowFrame::new(message)
+        .alert()
+        .max_width_px(t.length(Length::TouchTarget).px() * 10.0)
+        .frame_border(crate::card::CardBorder::None)
+        .pad_style(crate::card::CardPadding::Comfortable)
         .separate(Space::Md)
-        .role("alertdialog")
-        .label(message)
-        .fill(t.color("surface-overlay"))
-        .child(rune::text(message).wrap());
-    for row in extra {
-        card = card.child(row);
-    }
-    let card = card
+        .child(rune::text(message).wrap())
+        .children(extra)
         .child(confirm_footer(cancel, confirm))
+        .build_surface_for(dark)
         .on_key(move |s: &mut S, key, tx| {
             if key.key != rune::Key::Enter || key.mods != rune::Mods::default() {
                 return false;
@@ -299,11 +295,7 @@ fn confirmation_with_variant<S: 'static>(
             true
         })
         .modal_tx(true, move |s, tx| decide(s, false, tx));
-    rune::col()
-        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-        .center()
-        .fill(t.color("overlay-scrim"))
-        .child(card)
+    crate::window_frame::centered_backdrop("file-decision-backdrop", card)
 }
 
 #[cfg(test)]

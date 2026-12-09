@@ -319,31 +319,28 @@ pub fn patch_file_card<S: 'static>(
         }
         header = header.child(counts);
     }
-    let mut card = col()
+    let body_el = body.map(|body| {
+        col()
+            .w_full()
+            .pad(Space::Sm)
+            .separate(Space::Sm)
+            .child(body)
+    });
+    let diag_el = diagnostics.map(|diag| {
+        col()
+            .w_full()
+            .px(t.space(Space::Sm).px())
+            .pb(t.space(Space::Sm).px())
+            .child(diag)
+    });
+    crate::card::Card::transparent()
         .key(card_key)
-        .w_full()
-        .border(1.0, t.color("border-base"))
-        .border_layout()
-        .child(header);
-    if let Some(body) = body {
-        card = card.child(
-            col()
-                .w_full()
-                .pad(Space::Sm)
-                .separate(Space::Sm)
-                .child(body),
-        );
-    }
-    if let Some(diag) = diagnostics {
-        card = card.child(
-            col()
-                .w_full()
-                .px(t.space(Space::Sm).px())
-                .pb(t.space(Space::Sm).px())
-                .child(diag),
-        );
-    }
-    card
+        .pad_style(crate::card::CardPadding::None)
+        .no_gap()
+        .child(header)
+        .maybe_child(body_el)
+        .maybe_child(diag_el)
+        .build()
 }
 
 pub fn code_block_frame(language: Option<&str>, actions: Vec<El>, body: El) -> El {
@@ -371,12 +368,7 @@ pub fn code_block_frame(language: Option<&str>, actions: Vec<El>, body: El) -> E
                 .min_w(0.0),
         )
         .children(actions);
-    col()
-        .w_full()
-        .border(1.0, t.color("border-base"))
-        .border_layout()
-        .child(header)
-        .child(body)
+    crate::card::framed(crate::card::CardSurface::Transparent, header, body)
 }
 
 pub fn diff_frame(aria_label: &str, title: Option<&str>, actions: Vec<El>, body: El) -> El {
@@ -403,10 +395,5 @@ pub fn diff_frame(aria_label: &str, title: Option<&str>, actions: Vec<El>, body:
                 .min_w(0.0),
         )
         .children(actions);
-    col()
-        .w_full()
-        .border(1.0, t.color("border-base"))
-        .border_layout()
-        .child(header)
-        .child(body)
+    crate::card::framed(crate::card::CardSurface::Transparent, header, body)
 }

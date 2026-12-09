@@ -201,28 +201,24 @@ pub fn system_card<S: 'static>(
                 .grow(1.0)
                 .truncate()
         }));
-    let card = col()
+    let body_el = body.map(|body| {
+        col()
+            .w_full()
+            .border_sides([1.0, 0.0, 0.0, 0.0], t.color("border-base"))
+            .border_layout()
+            .fill(t.color("surface-inset"))
+            .pad(Space::Md)
+            .child(body)
+    });
+    crate::card::Card::secondary()
         .key(key)
-        .w_full()
         .role("region")
         .label(label)
-        .fill(t.color("surface-secondary"))
-        .border(1.0, t.color("border-base"))
-        .border_layout()
-        .child(toggle);
-    if let Some(body) = body {
-        card.child(
-            col()
-                .w_full()
-                .border_sides([1.0, 0.0, 0.0, 0.0], t.color("border-base"))
-                .border_layout()
-                .fill(t.color("surface-inset"))
-                .pad(Space::Md)
-                .child(body),
-        )
-    } else {
-        card
-    }
+        .pad_style(crate::card::CardPadding::None)
+        .no_gap()
+        .child(toggle)
+        .maybe_child(body_el)
+        .build()
 }
 
 pub fn scroll_button<S: 'static>(
