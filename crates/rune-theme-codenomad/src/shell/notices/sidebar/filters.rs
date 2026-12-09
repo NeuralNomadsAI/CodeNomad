@@ -29,16 +29,12 @@ pub fn select_all_button<S: 'static>(
         SelectAllState::Partial => &icons::MINUS_SQUARE,
         SelectAllState::All => &icons::CHECK_SQUARE,
     };
-    let side = t.length(Length::ControlSmall).px();
     crate::icon_button::IconButton::action(glyph, label)
+        .profile(crate::icon_button::IconButtonProfile::CompactBordered)
         .key(key)
         .help(tooltip)
-        .size(side)
+        .size(t.length(Length::ControlSmall).px())
         .icon_size(MENU_ITEM_GLYPH)
-        .surface(crate::icon_button::IconButtonSurface::Bordered {
-            fill_role: "surface-control",
-            border_width: 1.0,
-        })
         .disabled(disabled)
         .disabled_opacity(0.45)
         .focus_ring_role("accent-primary")
@@ -57,12 +53,8 @@ pub fn search_toggle<S: 'static>(
     on_press: impl Fn(&mut S) + 'static,
 ) -> El {
     crate::icon_button::IconButton::disclosure(&crate::shell::icons::SEARCH, label, open)
+        .profile(crate::icon_button::IconButtonProfile::Header { touch })
         .help(help)
-        .control_size(if touch {
-            rune_kit::ControlSize::Large
-        } else {
-            rune_kit::ControlSize::Regular
-        })
         .on_press_tx(move |s, _| on_press(s))
         .build()
 }

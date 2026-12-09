@@ -1,7 +1,7 @@
 use crate::{
     Space, TextRole,
     button::{Button as ThemeButton, ButtonSurface},
-    icon_button::{ButtonIntent, IconButton as ThemeIconButton, IconButtonSurface},
+    icon_button::{ButtonIntent, IconButton as ThemeIconButton},
     kit,
     layout::{self, Layout, dark},
     select::{
@@ -46,14 +46,13 @@ pub fn icon_button<S: 'static>(
     press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
     ThemeIconButton::new(glyph, name, ButtonIntent::value_toggle(active))
-        .control_size(ControlSize::Small)
-        .surface(IconButtonSurface::Ghost)
+        .profile(crate::icon_button::IconButtonProfile::Toolbar)
         .disabled(disabled)
         .on_press_tx(press)
         .build()
 }
 
-pub fn toolbar_icon_button<S: 'static>(
+pub fn icon_button_mirrored<S: 'static>(
     glyph: &'static Glyph,
     name: impl Into<String>,
     disabled: bool,
@@ -61,11 +60,21 @@ pub fn toolbar_icon_button<S: 'static>(
     press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
     ThemeIconButton::new(glyph, name, ButtonIntent::value_toggle(active))
-        .control_size(ControlSize::Small)
-        .surface(IconButtonSurface::Bordered {
-            fill_role: "surface-canvas",
-            border_width: 1.0,
-        })
+        .profile(crate::icon_button::IconButtonProfile::Toolbar)
+        .mirror_in_rtl(true)
+        .disabled(disabled)
+        .on_press_tx(press)
+        .build()
+}
+
+pub fn danger_icon_button<S: 'static>(
+    glyph: &'static Glyph,
+    name: impl Into<String>,
+    disabled: bool,
+    press: impl Fn(&mut S, &mut Tx) + 'static,
+) -> El {
+    ThemeIconButton::danger(glyph, name)
+        .profile(crate::icon_button::IconButtonProfile::Toolbar)
         .disabled(disabled)
         .on_press_tx(press)
         .build()
@@ -513,49 +522,50 @@ pub fn session_worktree_bar<S: 'static>(
             if entry.removable {
                 let del_slug = entry.slug.to_owned();
                 let del_cb = on_delete.clone();
-                actions_col = actions_col.child(
-                    ThemeIconButton::danger(&crate::shell::icons::TRASH, props.delete_label)
-                        .key(format!("session-worktree-delete-{}", entry.slug))
-                        .size(20.0)
-                        .icon_size(12.0)
-                        .activate_on_space(false)
-                        .on_press_tx(move |s: &mut S, tx| del_cb(s, del_slug.clone(), tx))
-                        .build(),
-                );
+                actions_col = actions_col.child(crate::list_row::row_action(
+                    &format!("session-worktree-delete-{}", entry.slug),
+                    &crate::shell::icons::TRASH,
+                    props.delete_label,
+                    false,
+                    crate::list_row::RowActionTone::Danger,
+                    move |s: &mut S, tx| del_cb(s, del_slug.clone(), tx),
+                ));
             } else if !entry.directory.is_empty() {
-                actions_col = actions_col.child(el().size(20.0, 20.0).a11y_hidden());
+                actions_col = actions_col.child(
+                    el().size(
+                        crate::list_row::ROW_INLINE_ACTION_TARGET,
+                        crate::list_row::ROW_INLINE_ACTION_TARGET,
+                    )
+                    .a11y_hidden(),
+                );
             }
 
             if !entry.directory.is_empty() {
                 let copy_dir = entry.directory.to_owned();
                 let copy_cb = on_copy.clone();
-                let copy_btn =
-                    ThemeIconButton::action(&crate::shell::icons::COPY, props.copy_label)
-                        .key(format!("session-worktree-copy-{}", entry.slug))
-                        .size(20.0)
-                        .icon_size(12.0)
-                        .activate_on_space(false)
-                        .on_press_tx(move |s: &mut S, tx| copy_cb(s, copy_dir.clone(), tx))
-                        .build();
+                let copy_btn = crate::list_row::row_action(
+                    &format!("session-worktree-copy-{}", entry.slug),
+                    &crate::shell::icons::COPY,
+                    props.copy_label,
+                    false,
+                    crate::list_row::RowActionTone::Default,
+                    move |s: &mut S, tx| copy_cb(s, copy_dir.clone(), tx),
+                );
                 let mut bottom_actions = row().items_center().gap(4.0).child(copy_btn);
                 if props.can_open_in_file_manager {
                     let open_slug = entry.slug.to_owned();
                     let open_dir = entry.directory.to_owned();
                     let open_cb = on_open_in_file_manager.clone();
-                    bottom_actions = bottom_actions.child(
-                        ThemeIconButton::action(
-                            &crate::workspace_tree::icons::FOLDER_OPEN,
-                            props.open_in_file_manager_label,
-                        )
-                        .key(format!("session-worktree-open-{}", entry.slug))
-                        .size(20.0)
-                        .icon_size(12.0)
-                        .activate_on_space(false)
-                        .on_press_tx(move |s: &mut S, tx| {
+                    bottom_actions = bottom_actions.child(crate::list_row::row_action(
+                        &format!("session-worktree-open-{}", entry.slug),
+                        &crate::workspace_tree::icons::FOLDER_OPEN,
+                        props.open_in_file_manager_label,
+                        false,
+                        crate::list_row::RowActionTone::Default,
+                        move |s: &mut S, tx| {
                             open_cb(s, open_slug.clone(), open_dir.clone(), tx);
-                        })
-                        .build(),
-                    );
+                        },
+                    ));
                 }
                 actions_col = actions_col.child(bottom_actions);
             }
@@ -570,15 +580,18 @@ pub fn session_worktree_bar<S: 'static>(
                 .py(10.0)
                 .items_center()
                 .gap(t.space(Space::Sm).px())
+                .hover_group()
                 .fill(bg)
                 .child(label_col);
             if let Some(hover) = hover {
                 item_row = item_row.hover(hover);
             }
             if idx + 1 < entry_count {
-                item_row = item_row
-                    .border_sides([0.0, 0.0, 1.0, 0.0], t.color("border-base"))
-                    .border_layout();
+                item_row = crate::list_row::apply_divider(
+                    item_row,
+                    dark_mode,
+                    crate::list_row::RowDivider::Base,
+                );
             }
             if entry.removable || !entry.directory.is_empty() {
                 item_row = item_row.child(actions_col);

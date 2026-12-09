@@ -315,11 +315,10 @@ fn criterion_card<S: 'static>(
         &[("number", &number)],
     );
     header_actions = header_actions.child(
-        theme::icon_button(
+        theme::danger_icon_button(
             &row_icons::TRASH,
             remove_label,
             busy || total <= 1,
-            None,
             move |state, tx| {
                 if let Some(panel) = remove_owner.get(state).0
                     && let Some(ed) = panel.calendar_criteria_mut()

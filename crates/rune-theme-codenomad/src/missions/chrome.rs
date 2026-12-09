@@ -93,8 +93,7 @@ fn build_toolbar_icon<S: 'static>(
     press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
     button
-        .size(TOOLBAR_BUTTON_SIZE)
-        .icon_size(TOOLBAR_ICON_SIZE)
+        .profile(crate::icon_button::IconButtonProfile::Toolbar)
         .disabled(disabled)
         .disabled_opacity(0.35)
         .focusable_when_disabled(focusable_when_disabled)

@@ -14,21 +14,11 @@ pub fn header_icon_button<S: 'static>(
     active: Option<bool>,
     press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
-    let dark = dark();
-    let t = tokens(dark);
-    crate::primitives::bordered_icon_button(
-        IconButton::new(glyph, name, ButtonIntent::value_toggle(active)),
-        crate::primitives::BorderedIconButtonSpec {
-            dark,
-            side: t.length(crate::Length::IconButton).px(),
-            glyph_size: t.length(crate::Length::Icon).px(),
-            border_width: t.metric("gitContext", "borderBottomWidth").px(),
-            idle_fill_role: "surface-canvas",
-            ink_role: None,
-            disabled,
-        },
-        press,
-    )
+    IconButton::new(glyph, name, ButtonIntent::value_toggle(active))
+        .profile(crate::icon_button::IconButtonProfile::CanvasToolbar)
+        .disabled(disabled)
+        .on_press_tx(press)
+        .build()
 }
 
 pub fn diff_title(path: impl Into<String>) -> El {

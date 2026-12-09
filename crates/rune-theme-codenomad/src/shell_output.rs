@@ -4,7 +4,7 @@
 
 use crate::{
     Space, TextRole, ansi, composer,
-    icon_button::{IconButton, IconButtonTemplate},
+    icon_button::{IconButton, IconButtonProfile, IconButtonTemplate},
     icons::{CHECK, MINUS, REFRESH_CW, X_MARK},
     layout::{self, Layout, enter_action},
     output_window, status_panel, tokens,
@@ -13,7 +13,6 @@ use rune::{Cursor, El, ScrollSpec, TextStyle, Tx, col, icon, row, text};
 use std::rc::Rc;
 
 const ROW_HEIGHT: f32 = 28.0;
-const COMPACT_ICON_BTN: f32 = 24.0;
 const COMMAND_MAX_HEIGHT: f32 = 140.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -32,7 +31,7 @@ pub fn background_shells_toolbar<S: 'static>(
     on_refresh: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
     let btn = IconButton::action(&REFRESH_CW, refresh_label)
-        .size(COMPACT_ICON_BTN)
+        .profile(IconButtonProfile::Compact)
         .disabled(refreshing)
         .activate_on_space(false)
         .key("background-shells-refresh")
@@ -123,31 +122,35 @@ pub fn background_shell_row<S: 'static>(
     let open_click = open_action.clone();
     let accessible = format!("{full_command} — {status_label}");
     let command_key = format!("background-shell-open-{id}");
-    let command_btn = row()
-        .key(&command_key)
-        .grow(1.0)
-        .shrink()
-        .min_w(0.0)
-        .h(ROW_HEIGHT)
-        .items_center()
-        .gap(t.space(Space::Sm).px())
-        .px(t.space(Space::Sm).px())
-        .py(t.space(Space::Xs).px())
-        .fill(t.color("surface-control"))
-        .hover(t.color("surface-hover-overlay"))
-        .border(1.0, t.color("border-base").alpha(0.5))
-        .border_layout()
-        .cursor(Cursor::Pointer)
-        .focusable(true)
-        .role("button")
-        .label(accessible)
-        .on_press_tx(move |s: &mut S, tx| open_click(s, tx))
-        .on_key(enter_action(open_action))
-        .child(indicator)
-        .child(label_row);
+    let command_btn = crate::list_row::apply_focus_ring(
+        row()
+            .key(&command_key)
+            .grow(1.0)
+            .shrink()
+            .min_w(0.0)
+            .h(ROW_HEIGHT)
+            .items_center()
+            .gap(t.space(Space::Sm).px())
+            .px(t.space(Space::Sm).px())
+            .py(t.space(Space::Xs).px())
+            .fill(t.color("surface-control"))
+            .hover(t.color("surface-hover-overlay"))
+            .border(1.0, t.color("border-base").alpha(0.5))
+            .border_layout()
+            .cursor(Cursor::Pointer)
+            .focusable(true)
+            .role("button")
+            .label(accessible)
+            .on_press_tx(move |s: &mut S, tx| open_click(s, tx))
+            .on_key(enter_action(open_action)),
+        layout::dark(),
+        crate::list_row::RowFocusRing::Default,
+    )
+    .child(indicator)
+    .child(label_row);
 
     let remove_btn = IconButton::danger(&status_panel::TRASH_2, remove_label)
-        .size(COMPACT_ICON_BTN)
+        .profile(IconButtonProfile::Compact)
         .disabled(removing)
         .activate_on_space(false)
         .key(format!("background-shell-remove-{id}"))
@@ -173,24 +176,11 @@ fn header_icon_button<S: 'static>(
     template: IconButtonTemplate,
     on_press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
-    let t = tokens(layout::dark());
-    let (w, h) = if layout::touch_controls() {
-        let side = t.length(crate::Length::TouchTarget).px();
-        (side, side)
-    } else {
-        (
-            t.metric("windowIcon", "width").px(),
-            t.metric("windowIcon", "height").px(),
-        )
-    };
     IconButton::with_template(glyph, label, template)
+        .profile(IconButtonProfile::Window)
         .key(key)
         .help(label)
-        .dimensions(w, h)
-        .icon_size(t.metric("windowIconGlyph", "width").px())
-        .radius(t.metric("windowIcon", "borderRadius").px())
         .disabled(disabled)
-        .activate_on_space(false)
         .on_press_tx(on_press)
         .build()
 }

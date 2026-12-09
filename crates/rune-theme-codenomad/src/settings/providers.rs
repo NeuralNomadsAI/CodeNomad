@@ -79,26 +79,21 @@ pub fn tool_icon_button<S: 'static>(
         "volume" => &icons::VOLUME_2,
         _ => &icons::INFO,
     };
-    if icon_kind == "trash" {
+    let mut button = if icon_kind == "trash" {
         crate::icon_button::IconButton::danger(glyph, label)
-            .size(34.0)
-            .icon_size(16.0)
-            .surface(crate::icon_button::IconButtonSurface::Bordered {
-                fill_role: "surface-control",
-                border_width: 1.0,
-            })
-            .disabled(disabled)
-            .disabled_opacity(0.5)
-            .activate_on_space(true)
-            .on_press_tx(press)
-            .build()
-    } else if icon_kind == "back" {
-        crate::primitives::control_icon_button_mirrored(
-            glyph, label, 34.0, disabled, 0.5, true, press,
-        )
     } else {
-        crate::primitives::control_icon_button(glyph, label, 34.0, disabled, 0.5, true, press)
+        crate::icon_button::IconButton::action(glyph, label)
     }
+    .profile(crate::icon_button::IconButtonProfile::ControlToolbar)
+    .size(34.0)
+    .disabled(disabled)
+    .disabled_opacity(0.5)
+    .activate_on_space(true)
+    .on_press_tx(press);
+    if icon_kind == "back" {
+        button = button.mirror_in_rtl(true);
+    }
+    button.build()
 }
 
 /// Static lock indicator on environment-variable provider accounts.

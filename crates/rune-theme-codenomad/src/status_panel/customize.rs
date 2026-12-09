@@ -1,12 +1,11 @@
 use super::{DETACH_WINDOW, DOCK_BACK, SETTINGS_2};
 use crate::{
     Length, Space,
-    icon_button::IconButton,
+    icon_button::{IconButton, IconButtonProfile},
     layout::{self, Layout, enter_action},
     tokens,
 };
 use rune::{El, Icon, TextStyle, Tx, col, row, text};
-use rune_kit::ControlSize;
 use std::rc::Rc;
 
 /// Right-panel customize trigger (`.icon-toggle` button with Settings2 sliders icon).
@@ -17,11 +16,7 @@ pub fn customize_trigger<S: 'static>(
     press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
     IconButton::disclosure(&SETTINGS_2, label, open)
-        .control_size(if touch {
-            ControlSize::Large
-        } else {
-            ControlSize::Regular
-        })
+        .profile(IconButtonProfile::Header { touch })
         .key("right-panel-customize-toggle")
         .on_press_tx(press)
         .build()
@@ -34,11 +29,7 @@ pub fn detach_trigger<S: 'static>(
     press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
     IconButton::action(&DETACH_WINDOW, label)
-        .control_size(if touch {
-            ControlSize::Large
-        } else {
-            ControlSize::Regular
-        })
+        .profile(IconButtonProfile::Header { touch })
         .key("right-panel-detach-toggle")
         .on_press_tx(press)
         .build()
@@ -47,7 +38,7 @@ pub fn detach_trigger<S: 'static>(
 /// Reattach a floating extension window back to the main window's right panel.
 pub fn reattach_trigger<S: 'static>(label: &str, press: impl Fn(&mut S, &mut Tx) + 'static) -> El {
     IconButton::action(&DOCK_BACK, label)
-        .control_size(ControlSize::Regular)
+        .profile(IconButtonProfile::Header { touch: false })
         .key("detached-panel-reattach")
         .on_press_tx(press)
         .build()

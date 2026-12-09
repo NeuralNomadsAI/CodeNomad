@@ -7,7 +7,7 @@ use crate::{
     tokens,
 };
 use rune::{El, Icon, ScrollSpec, TextStyle, Tx, col, icon, row, text};
-use rune_kit::{ControlSize, Placement};
+use rune_kit::Placement;
 use std::rc::Rc;
 
 pub const POPOVER_WIDTH: f32 = 288.0;
@@ -100,11 +100,7 @@ pub fn trigger<S: 'static>(
     press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
     let mut button = IconButton::disclosure(&LIST_FILTER, label, open)
-        .control_size(if touch {
-            ControlSize::Large
-        } else {
-            ControlSize::Regular
-        })
+        .profile(crate::icon_button::IconButtonProfile::Header { touch })
         .activate_on_space(false)
         .on_press_tx(press);
     if open {

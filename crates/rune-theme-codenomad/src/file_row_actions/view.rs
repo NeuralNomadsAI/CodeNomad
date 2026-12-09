@@ -172,21 +172,18 @@ pub fn view<S: 'static>(
             .a11y_hidden()
             .opacity(0.0)
     };
-    let mut root = rune::row()
-        .key(format!("{key}:actions"))
-        .gap(t.metric("fileRowActions", "gap").px())
-        .center_y()
-        .motion(rune::Spring::NONE)
-        .on_background_press(|_: &mut S| {})
-        .child(pinned)
-        .child(inline);
-    if has_menu {
-        root = root.child(trigger)
-    }
     let reveal = visibility.coarse_pointer
         || visibility.focus_within
         || open
         || actions.pinned.iter().any(|item| item.checked == Some(true));
-    root = root.group_opacity(if reveal { 1.0 } else { 0.0 }, 1.0);
+    let mut band =
+        crate::list_row::RowActions::new(crate::list_row::RowActionReveal::from_always(reveal))
+            .key(format!("{key}:actions"))
+            .child(pinned)
+            .child(inline);
+    if has_menu {
+        band = band.child(trigger);
+    }
+    let root = band.build().on_background_press(|_: &mut S| {});
     (root, popup)
 }

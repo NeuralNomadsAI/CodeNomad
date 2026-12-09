@@ -1,11 +1,10 @@
 use super::{COMPASS, MISSION_GRAPH_WIDTH, StatusTone, status_icon};
 use crate::{
     Space,
-    layout::{self, Layout, dark},
+    layout::{Layout, dark},
     tokens,
 };
-use rune::{El, Icon, TextStyle, Tx, icon, row, text};
-use std::rc::Rc;
+use rune::{El, Icon, TextStyle, Tx};
 
 const EMPTY_STATE_MIN_HEIGHT: f32 = 160.0;
 const EMPTY_STATE_ICON_SIZE: f32 = 24.0;
@@ -80,7 +79,8 @@ pub fn mission_row_indented<S: 'static>(
     eye_button: Option<El>,
     on_select: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
-    let t = tokens(dark());
+    let dark = dark();
+    let t = tokens(dark);
     let title_size = t.number("font-size-sm").px();
     // Mission row titles stay normal weight (regular 400) even when selected/expanded,
     // matching Solid `.session-item-base`.
@@ -91,56 +91,37 @@ pub fn mission_row_indented<S: 'static>(
     } else {
         "text-secondary"
     });
-    let action = Rc::new(on_select);
-    let press = action.clone();
     let leading = chevron.unwrap_or_else(crate::shell::notices::sidebar::row_expander_spacer);
-    let mut select_btn = row()
-        .remaining()
-        .min_w(0.0)
-        .center_y()
-        .gap(t.space(Space::Xs).px())
-        .role("treeitem")
-        .label(title)
-        .description(description)
-        .focus_selected(selected)
-        .on_press_tx(move |s, tx| press(s, tx))
-        .on_key(layout::enter_action(action))
+    let mut select_btn = crate::list_row::ListRow::tree_item(title, selected)
         .key(select_key)
+        .description(description)
+        .remaining()
+        .gap(t.space(Space::Xs).px())
+        .selection(crate::list_row::RowSelection::Transparent)
         .child(status_icon(flag_glyph, status_tone))
-        .child(
-            text(title)
-                .font(title_style)
-                .color(title_color)
-                .truncate()
-                .remaining()
-                .min_w(0.0),
-        );
+        .child(crate::list_row::row_title(title, title_style, title_color))
+        .on_press_tx(on_select);
     if let Some(tip) = help_text {
         select_btn = select_btn.help(tip);
     }
     let indent = (depth.min(MISSION_ROW_MAX_INDENT_DEPTH) as f32) * MISSION_ROW_INDENT_STEP;
-    let mut line = row()
-        .full_width()
-        .min_w(0.0)
-        .min_h(MISSION_ROW_HEIGHT)
-        .center_y()
-        .pl(MISSION_ROW_PAD_X + indent)
-        .pr(MISSION_ROW_PAD_X)
-        .py(4.0)
-        .gap(t.space(Space::Xxs).px())
-        .hover(t.color("surface-hover-overlay"))
-        .key(container_key)
-        .child(leading)
-        .child(select_btn);
+    let mut line = crate::list_row::selectable_row_shell(
+        dark,
+        selected,
+        crate::list_row::RowSelection::Highlight,
+        crate::list_row::RowDivider::BaseOverlay,
+        false,
+    )
+    .min_h(MISSION_ROW_HEIGHT)
+    .pl(MISSION_ROW_PAD_X + indent)
+    .pr(MISSION_ROW_PAD_X)
+    .py(4.0)
+    .gap(t.space(Space::Xxs).px())
+    .key(container_key)
+    .child(leading)
+    .child(select_btn.build_for(dark));
     if let Some(eye) = eye_button {
         line = line.child(eye);
-    }
-    if selected {
-        line = line
-            .fill(t.color("list-item-highlight-bg"))
-            .border(1.0, t.color("list-item-highlight-border"));
-    } else {
-        line = line.border_sides([0.0, 0.0, 1.0, 0.0], t.color("border-base"));
     }
     line
 }
@@ -162,7 +143,8 @@ pub fn task_row<S: 'static>(
     unseen_mark: Option<El>,
     on_select: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
-    let t = tokens(dark());
+    let dark = dark();
+    let t = tokens(dark);
     let title_size = t.number("font-size-sm").px();
     let title_style = TextStyle::new(title_size, t.number("font-weight-regular").px())
         .lh(title_size * t.number("line-height-normal").px());
@@ -182,64 +164,51 @@ pub fn task_row<S: 'static>(
             .remaining()
             .min_w(0.0)
     } else {
-        text(title)
-            .font(title_style)
-            .color(title_color)
-            .truncate()
-            .remaining()
-            .min_w(0.0)
+        crate::list_row::row_title(title, title_style, title_color)
     };
     if !retired && !selected {
         title_el = title_el.group_color(t.color("text-primary"));
     }
-    let action = Rc::new(on_select);
-    let press = action.clone();
     let leading = rail.unwrap_or_else(|| rune::el().w(MISSION_GRAPH_WIDTH).h(MISSION_ROW_HEIGHT));
-    let select_btn = row()
-        .remaining()
-        .min_w(0.0)
-        .min_h(MISSION_ROW_HEIGHT)
-        .center_y()
-        .pl(if unseen_mark.is_some() {
-            t.space(Space::Xs).px()
-        } else {
-            0.0
-        })
-        .pr(6.0)
-        .gap(t.space(Space::Xs).px())
-        .role("treeitem")
-        .label(title)
+    let select_btn = crate::list_row::ListRow::tree_item(title, selected)
+        .key(select_key)
         .description(description)
         .help(description)
-        .focus_selected(selected)
-        .on_press_tx(move |s, tx| press(s, tx))
-        .on_key(layout::enter_action(action))
-        .key(select_key)
+        .remaining()
+        .min_height(MISSION_ROW_HEIGHT)
+        .padding_insets(
+            if unseen_mark.is_some() {
+                t.space(Space::Xs).px()
+            } else {
+                0.0
+            },
+            0.0,
+            6.0,
+            0.0,
+        )
+        .gap(t.space(Space::Xs).px())
+        .selection(crate::list_row::RowSelection::Transparent)
         .children(
             unseen_mark
                 .is_none()
                 .then(|| status_icon(status_glyph, mark_tone)),
         )
-        .child(title_el);
-    let mut line = row()
-        .full_width()
-        .min_w(0.0)
-        .min_h(MISSION_ROW_HEIGHT)
-        .hover(t.color("surface-hover-overlay"))
-        .hover_group()
-        .key(container_key)
-        .role("group")
-        .label(title)
-        .description(description)
-        .child(leading)
-        .children(unseen_mark)
-        .child(select_btn);
-    if selected {
-        line = line
-            .fill(t.color("list-item-highlight-bg"))
-            .border(1.0, t.color("list-item-highlight-border"));
-    } else {
-        line = line.border_sides([0.0, 0.0, 1.0, 0.0], t.color("border-base"));
-    }
-    line
+        .child(title_el)
+        .on_press_tx(on_select)
+        .build_for(dark);
+    crate::list_row::selectable_row_shell(
+        dark,
+        selected,
+        crate::list_row::RowSelection::Highlight,
+        crate::list_row::RowDivider::BaseOverlay,
+        false,
+    )
+    .min_h(MISSION_ROW_HEIGHT)
+    .key(container_key)
+    .role("group")
+    .label(title)
+    .description(description)
+    .child(leading)
+    .children(unseen_mark)
+    .child(select_btn)
 }

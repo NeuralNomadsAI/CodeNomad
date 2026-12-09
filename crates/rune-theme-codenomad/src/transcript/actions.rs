@@ -5,14 +5,13 @@ use crate::{
     Length, Space, TextRole,
     file_row_actions::icons as file_icons,
     git_panel,
-    icon_button::{IconButton, IconButtonTemplate},
+    icon_button::{IconButton, IconButtonProfile, IconButtonTemplate},
     kit,
     layout::{Layout, dark},
     shell::icons as shell_icons,
     tokens,
 };
 use rune::{El, Icon, Tx, col, text};
-use rune_kit::ControlSize;
 use std::rc::Rc;
 
 fn bare_action_with_template<S: 'static>(
@@ -24,7 +23,7 @@ fn bare_action_with_template<S: 'static>(
     press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
     let mut btn = IconButton::with_template(glyph, label, template)
-        .control_size(ControlSize::Small)
+        .profile(IconButtonProfile::Toolbar)
         .help(description.unwrap_or(label))
         .disabled(disabled)
         .activate_on_space(false)
@@ -230,7 +229,7 @@ pub fn icon_toggle<S: 'static>(
     press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
     IconButton::toggle(glyph, label, active)
-        .control_size(ControlSize::Small)
+        .profile(IconButtonProfile::Toolbar)
         .disabled(disabled)
         .activate_on_space(false)
         .on_press_tx(press)

@@ -19,12 +19,8 @@ pub fn trigger<S: 'static>(
     invoke: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
     crate::icon_button::IconButton::disclosure(&super::icons::PENCIL, label, open)
+        .profile(crate::icon_button::IconButtonProfile::Header { touch })
         .help(help)
-        .control_size(if touch {
-            rune_kit::ControlSize::Large
-        } else {
-            rune_kit::ControlSize::Regular
-        })
         .key(TRIGGER)
         .activate_on_space(false)
         .on_press_tx(invoke)
