@@ -11,7 +11,7 @@ use tokio::time::Instant;
 
 use super::{
     Endpoint, google, plans,
-    quota_marks::{is_limit_error, parse_error_reset, parse_limit_name},
+    quota_marks::{error_reset, is_limit_error, parse_limit_name},
     selection::{
         ActivationGuard, ReadState, accepts_method, adapter_for_provider, build_credential, native_credentials,
         native_integration, native_provider, native_session, read_credential_quota,
@@ -200,12 +200,7 @@ pub(super) async fn decide_retry(
 
     let now = now_ms();
     let limit_name = parse_limit_name(err_body);
-    // OpenCode forwards the provider's own wait as `retryAfterMs`; it outranks any hint in the body.
-    let error_reset = err["retryAfterMs"]
-        .as_u64()
-        .filter(|ms| (1..=MAX_RETRY_WAIT_MS).contains(ms))
-        .map(|ms| now.saturating_add(ms))
-        .or_else(|| parse_error_reset(err_body, err_message, now));
+    let error_reset = error_reset(err, err_body, err_message, now);
 
     let service = &app.provider_usage.accounts;
     let state = service.connection_state(endpoint);
@@ -221,7 +216,17 @@ pub(super) async fn decide_retry(
             (inner.epoch, inner.manual, started)
         };
         let policy_revision = service.policy_revision();
-
+        // A retry on a rotated account restarts this session's step baseline, so the switch that
+        // produced it is not read again as another session's switch on the next failure.
+        let rotated_retry = || {
+            state.inner.lock().unwrap().marks.step_started(
+                session_id,
+                (now_ms() + 1) as f64,
+                Some(provider_id.to_owned()),
+                Some(model_id.to_owned()),
+            );
+            retry_after(ROTATED_RETRY_DELAY_MS)
+        };
         let mut confirmed_exhausted = is_explicit_quota;
         let mut earliest_reset: Option<u64> = None;
 
@@ -258,10 +263,10 @@ pub(super) async fn decide_retry(
                     match current_read.state {
                         ReadState::Available => {
                             state.inner.lock().unwrap().marks.clear(integration_id, selected_id, &current_scope);
-                            return retry_after(ROTATED_RETRY_DELAY_MS);
+                            return rotated_retry();
                         }
                         ReadState::Unknown if spec.reactive => {
-                            return retry_after(ROTATED_RETRY_DELAY_MS);
+                            return rotated_retry();
                         }
                         _ => {}
                     }
@@ -428,7 +433,7 @@ pub(super) async fn decide_retry(
                             return keep();
                         }
                         guard.completed_ok = true;
-                        return retry_after(ROTATED_RETRY_DELAY_MS);
+                        return rotated_retry();
                     }
                 }
             }

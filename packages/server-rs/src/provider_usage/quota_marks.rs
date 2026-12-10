@@ -104,7 +104,7 @@ pub(super) fn parse_quota_failure(event: &Value) -> Option<QuotaFailure> {
     let body = error.get("response").and_then(|r| r.get("body")).and_then(Value::as_str);
     let message = error.get("message").and_then(Value::as_str);
     let limit_name = parse_limit_name(body);
-    let reset_at = parse_error_reset(body, message, now_ms());
+    let reset_at = error_reset(error, body, message, now_ms());
     Some(QuotaFailure { session_id: session_id.to_owned(), failed_at, limit_name, reset_at, watermark: None })
 }
 
@@ -221,6 +221,14 @@ fn extract_json_reset(value: &Value, now: u64, depth: u8) -> Option<u64> {
         }
         _ => None,
     }
+}
+
+/// OpenCode forwards the provider's own wait as `retryAfterMs`; it outranks any hint in the body.
+pub(super) fn error_reset(error: &Value, body: Option<&str>, message: Option<&str>, now: u64) -> Option<u64> {
+    error["retryAfterMs"]
+        .as_f64()
+        .and_then(|ms| future_epoch_ms(now as f64 + ms, now))
+        .or_else(|| parse_error_reset(body, message, now))
 }
 
 pub(super) fn parse_error_reset(body: Option<&str>, message: Option<&str>, now: u64) -> Option<u64> {

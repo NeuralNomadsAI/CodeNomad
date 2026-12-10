@@ -354,7 +354,8 @@ async fn plugin_provider_waits_for_five_hour_reset_and_stops_on_weekly_exhaustio
     let reset_weekly = now + 6 * 24 * 3_600_000;
     h.state.lock().unwrap().plugin_usage = Some(json!({
         "providerName": "Antigravity Agent",
-        "available": true,
+        "configured": true,
+        "ok": true,
         "windows": {
             "5h": { "usedPercent": 100.0, "remainingPercent": 0.0, "resetAt": reset_5h as f64 },
             "weekly": { "usedPercent": 22.0, "remainingPercent": 78.0, "resetAt": reset_weekly as f64 }
@@ -383,7 +384,8 @@ async fn plugin_provider_waits_for_five_hour_reset_and_stops_on_weekly_exhaustio
     // When the binding exhausted window is Weekly (6 days > 26h cap), stop retries cleanly.
     h.state.lock().unwrap().plugin_usage = Some(json!({
         "providerName": "Antigravity Agent",
-        "available": true,
+        "configured": true,
+        "ok": true,
         "windows": {
             "5h": { "usedPercent": 100.0, "remainingPercent": 0.0, "resetAt": reset_5h as f64 },
             "weekly": { "usedPercent": 100.0, "remainingPercent": 0.0, "resetAt": reset_weekly as f64 }

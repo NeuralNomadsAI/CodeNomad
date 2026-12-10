@@ -13,7 +13,7 @@ import {
   PRESENCE_INTERVAL_MS,
 } from "../desktop-plugin-presence"
 import { registerExtensionAgents } from "../extension-agents"
-import { createMemoryToolDefinition, registerMemoryPromptHook } from "../memory/desktop-plugin"
+import { createMemoryToolDefinition, registerMemoryPromptHook, registerQuotaRetryHook } from "../memory/desktop-plugin"
 import { registerPluginPackageVersions } from "../plugin-package-versions"
 import { registerPendingSnapshot } from "../session-pruning/pending-snapshot"
 import pruningPlugin from "../session-pruning/plugin"
@@ -33,6 +33,8 @@ function createUnifiedPromisePlugin(
     async setup(ctx) {
       const pruningCleanup = await pruningPlugin.setup?.(ctx)
       let memoryHook: { dispose(): void | Promise<void> } | undefined
+      let quotaRetryHook: { dispose(): void | Promise<void> } | undefined
+      const lifetime = new AbortController()
       let tools: { dispose(): Promise<void> } | undefined
       let disposeBrowserGuide: (() => Promise<void>) | undefined
       let timer: ReturnType<typeof setInterval> | undefined
@@ -43,9 +45,11 @@ function createUnifiedPromisePlugin(
       const teardown = async () => {
         const guide = disposeBrowserGuide
         disposeBrowserGuide = undefined
+        lifetime.abort()
         memoryRequest.release()
         automationRequest.release()
         return Promise.allSettled([
+          Promise.resolve().then(() => quotaRetryHook?.dispose()),
           Promise.resolve().then(() => guide?.()),
           Promise.resolve().then(() => memoryHook?.dispose()),
           Promise.resolve().then(() => tools?.dispose()),
@@ -54,6 +58,7 @@ function createUnifiedPromisePlugin(
       }
       try {
         memoryHook = await registerMemoryPromptHook(ctx)
+        quotaRetryHook = await registerQuotaRetryHook(ctx, lifetime.signal)
         const follows = typeof ctx.tool.reload === "function"
         let memoryEnabled = !follows || await memoryRequest.read()
         let automationEnabled = await automationRequest.read()

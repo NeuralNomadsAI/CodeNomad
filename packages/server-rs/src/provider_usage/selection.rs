@@ -76,7 +76,7 @@ pub(super) fn accepts_method(spec: &AdapterSpec, method: &str) -> bool {
     spec.methods.contains(&method)
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum ReadState {
     Unknown,
     Available,
@@ -132,6 +132,7 @@ pub(super) fn quota_outcome(windows: &Fields, now: u64) -> ReadOutcome {
     }
 }
 
+#[cfg(test)]
 pub(super) fn quota_state(windows: &Fields, now: u64) -> ReadState {
     quota_outcome(windows, now).state
 }

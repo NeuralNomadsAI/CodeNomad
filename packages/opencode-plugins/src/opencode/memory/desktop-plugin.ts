@@ -42,7 +42,7 @@ function isQuotaRetryCandidate(error: { type: string; message: string; status?: 
 }
 
 /** Lets the owning backend rotate accounts or wait for the quota reset; any failure keeps OpenCode's own decision. */
-async function registerQuotaRetryHook(ctx: Plugin.Context, lifetime: AbortSignal) {
+export async function registerQuotaRetryHook(ctx: Plugin.Context, lifetime: AbortSignal) {
   if (typeof ctx.session?.hook !== "function") return undefined
   try {
     return await ctx.session.hook("retry", async event => {

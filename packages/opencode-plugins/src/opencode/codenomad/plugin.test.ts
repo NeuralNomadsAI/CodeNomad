@@ -187,6 +187,7 @@ test("unified desktopPlugin gates memory and automation dynamically under one pr
   assert(!spy.tools.has("memory"))
   assert(!spy.tools.has("inspect"))
   assert.equal(spy.hooks.get("prompt")?.size, 1)
+  assert.equal(spy.hooks.get("retry")?.size, 1)
   assert.equal(spy.hooks.get("context")?.size ?? 0, 0)
 
   // Enable memory + automation + extension agent in one combined lease (>256 bytes).
@@ -233,6 +234,7 @@ test("unified desktopPlugin gates memory and automation dynamically under one pr
   await until(() => !spy.rpcs.has("codenomad.session-pruning") && spy.tools.size === 0,
     "presence disposal tears down all unified registrations")
   assert.equal(spy.hooks.get("prompt")?.size ?? 0, 0)
+  assert.equal(spy.hooks.get("retry")?.size ?? 0, 0)
   assert.equal(spy.hooks.get("context")?.size ?? 0, 0)
 })
 
