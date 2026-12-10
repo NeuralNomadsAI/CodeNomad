@@ -1,6 +1,6 @@
 use super::{english, primary_mods, project_runtime, send_key, settle, workspace_state};
 use crate::{backend::Backend, shell::shortcuts};
-use rune::{App, AppSpec, Env, Key, Mods};
+use rune::{App, Env, Key, Mods};
 
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
@@ -129,9 +129,8 @@ fn files_search_ime_blocks_shortcuts_only_while_search_is_open() {
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn popup_fallback_overlay_blocks_shortcuts() {
-    let mut rt = App::new(AppSpec::new(
+    let mut rt = App::new(rune_theme_codenomad::layout::app_spec(
         "popup-fallback-guards",
-        (1400.0, 900.0),
         || workspace_state(2),
         english,
     ))

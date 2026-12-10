@@ -297,13 +297,7 @@ fn create_view<S: 'static>(
             .child(
                 mtheme::action_bar()
                     .key("mission-one-time-parent")
-                    .child(
-                        text(&parent_title)
-                            .text_role(TextRole::Small)
-                            .truncate()
-                            .remaining()
-                            .min_w(0.0),
-                    )
+                    .child(mtheme::truncated_small(&parent_title))
                     .child(clear_btn),
             );
     }

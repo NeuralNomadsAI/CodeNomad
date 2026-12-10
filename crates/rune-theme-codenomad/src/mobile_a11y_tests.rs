@@ -138,6 +138,7 @@ struct ControlsState {
     save_disabled: bool,
     saves: usize,
     tip_open: bool,
+    wrap_on: bool,
     preset: usize,
 }
 
@@ -162,6 +163,15 @@ fn controls_view(s: &ControlsState, cx: &mut Cx<ControlsState>) -> El {
                 )
                 .key("info-btn"),
             )
+            .child(
+                crate::button::Button::secondary("Wrap")
+                    .pressed(s.wrap_on)
+                    .on_press(|s: &mut ControlsState| {
+                        s.wrap_on = !s.wrap_on;
+                    })
+                    .key("wrap-btn")
+                    .build(),
+            )
             .child(chrome::preset_buttons(
                 "Presets",
                 &[("Compact", "Compact details"), ("Detailed", "All details")],
@@ -182,6 +192,7 @@ fn settings_controls_expose_disabled_pressed_expanded_and_enter_activation() {
             save_disabled: true,
             saves: 0,
             tip_open: false,
+            wrap_on: true,
             preset: 0,
         },
         controls_view,
@@ -203,16 +214,22 @@ fn settings_controls_expose_disabled_pressed_expanded_and_enter_activation() {
         .unwrap_or_else(|| panic!("missing info tip: {}", rt.a11y_json()));
     assert_eq!(tip["x"], json!(false));
 
+    let wrap_pressed = initial
+        .iter()
+        .find(|item| item["k"] == "button" && item["t"] == "Wrap")
+        .unwrap_or_else(|| panic!("missing Wrap toggle: {}", rt.a11y_json()));
+    assert_eq!(wrap_pressed["pr"], json!("true"));
+
     let compact = initial
         .iter()
-        .find(|item| item["k"] == "button" && item["t"] == "Compact")
+        .find(|item| item["o"] == "radio" && item["t"] == "Compact")
         .unwrap_or_else(|| panic!("missing Compact preset: {}", rt.a11y_json()));
     let detailed = initial
         .iter()
-        .find(|item| item["k"] == "button" && item["t"] == "Detailed")
+        .find(|item| item["o"] == "radio" && item["t"] == "Detailed")
         .unwrap_or_else(|| panic!("missing Detailed preset: {}", rt.a11y_json()));
-    assert_eq!(compact["pr"], json!("true"));
-    assert_eq!(detailed["pr"], json!("false"));
+    assert_eq!(compact["c"], json!("true"));
+    assert_eq!(detailed["c"], json!("false"));
 
     // Enable Save, focus it, and activate via Enter; toggle info tip.
     rt.update(|s, tx| {

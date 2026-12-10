@@ -6,7 +6,7 @@ use codenomad_client::{
         CatalogState, IntegrationFamily, IntegrationScope, IntegrationsSnapshot,
     },
 };
-use rune::{El, Tx, col, el, row, text};
+use rune::{El, Tx, col, text};
 use rune_theme_codenomad::{
     Space, TextRole, git_panel, info_trigger,
     layout::{self, Layout},
@@ -166,50 +166,22 @@ pub(crate) fn catalog_body<S: 'static>(
                 layers,
             )
         };
-        let identity = row()
-            .flex_wrap()
-            .items_center()
-            .separate(Space::Xs)
-            .grow(1.0)
-            .shrink()
-            .min_w(160.0)
-            .child(
-                text(name)
-                    .text_role(TextRole::Button)
-                    .literal_direction()
-                    .wrap()
-                    .shrink()
-                    .min_w(0.0),
-            )
-            .child(
-                el().child(rune_theme_codenomad::chip::status_badge(family_label(
-                    entry.family,
-                ))),
-            )
-            .children(info)
-            .children(docs);
-        let controls = row()
-            .flex_wrap()
-            .items_center()
-            .separate(Space::Xs)
-            .child(scope)
-            .child(
-                settings::secondary_action_tx(
-                    t("integrations.catalog.install"),
-                    !view.writable,
-                    move |s: &mut S, tx| install(s, &install_id, tx),
-                )
-                .label(format!("{} — {name}", t("integrations.catalog.install")))
-                .key(format!("integration-install-{id}")),
-            );
-        list = list.child(
-            layout::action_row()
-                .justify_between()
-                .separate(Space::Xs)
-                .child(identity)
-                .child(controls)
-                .key(format!("integration-catalog-{id}")),
-        );
+        let install_button = settings::secondary_action_tx(
+            t("integrations.catalog.install"),
+            !view.writable,
+            move |s: &mut S, tx| install(s, &install_id, tx),
+        )
+        .label(format!("{} — {name}", t("integrations.catalog.install")))
+        .key(format!("integration-install-{id}"));
+        list = list.child(settings::integration_catalog_row(
+            format!("integration-catalog-{id}"),
+            name,
+            rune_theme_codenomad::chip::status_badge(family_label(entry.family)),
+            info,
+            docs,
+            scope,
+            install_button,
+        ));
     }
     list.role("list")
 }

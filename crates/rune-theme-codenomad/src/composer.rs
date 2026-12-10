@@ -672,6 +672,7 @@ pub fn voice_button<S: 'static>(
             .key("composer-voice")
             .role("button")
             .label(label)
+            .checked(true)
             .help(help)
             .disabled(disabled)
             .aria_disabled(disabled)

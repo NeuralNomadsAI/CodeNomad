@@ -590,3 +590,45 @@ fn rtl_reasoning_and_technical_group_parts_single_mirror_to_inline_start() {
         "RTL technical_group_parts must indent from right edge, not left: group={t_group:?} child={t_child:?}"
     );
 }
+
+#[test]
+fn grouped_reasoning_cards_align_trailing_margin_with_standalone_card() {
+    let mut rt = Runtime::new(
+        (),
+        |_, cx| {
+            layout::render(cx, |_| {
+                col()
+                    .w(400.0)
+                    .child(reasoning_card(
+                        rune::el().w_full().h(20.0),
+                        Some(reasoning_text(text("Standalone")).key("standalone-body")),
+                    ))
+                    .child(technical_group(
+                        None,
+                        Some(reasoning_group_parts(false).child(reasoning_card(
+                            rune::el().w_full().h(20.0),
+                            Some(reasoning_text(text("Grouped")).key("grouped-body")),
+                        ))),
+                    ))
+            })
+        },
+        (400.0, 200.0),
+        Env::new(true, 1.0),
+    );
+    rt.frame(0.0);
+    let elements = rt.elements();
+    let right_of = |key: &str| {
+        let r = elements
+            .iter()
+            .find(|e| e.key.as_deref() == Some(key))
+            .unwrap_or_else(|| panic!("missing {key}"))
+            .rect;
+        r[0] + r[2]
+    };
+    let standalone_right = right_of("standalone-body");
+    let grouped_right = right_of("grouped-body");
+    assert!(
+        (standalone_right - grouped_right).abs() <= 0.5,
+        "grouped reasoning body right edge ({grouped_right}) must align with standalone ({standalone_right})"
+    );
+}

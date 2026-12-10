@@ -35,6 +35,7 @@ pub(crate) fn wire_radio_card<S: 'static>(
         });
     }
     item.build()
+        .tab_always(true)
         .position_in_set(position.0, position.1)
         .cursor(if disabled {
             Cursor::Default

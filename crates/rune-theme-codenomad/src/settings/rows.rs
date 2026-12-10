@@ -332,3 +332,45 @@ pub fn setting_row_with_info(label: &str, info: Option<El>, control: El) -> El {
         )
         .child(control)
 }
+
+/// Wrapping row for an installable integration catalog entry (identity on the left, controls on the right).
+pub fn integration_catalog_row(
+    key: String,
+    name: &str,
+    family_badge: El,
+    info: Option<El>,
+    docs: Option<El>,
+    scope: El,
+    install: El,
+) -> El {
+    let identity = row()
+        .flex_wrap()
+        .items_center()
+        .separate(Space::Xs)
+        .grow(1.0)
+        .shrink()
+        .min_w(160.0)
+        .child(
+            text(name)
+                .text_role(crate::TextRole::Button)
+                .literal_direction()
+                .wrap()
+                .shrink()
+                .min_w(0.0),
+        )
+        .child(el().child(family_badge))
+        .children(info)
+        .children(docs);
+    let controls = row()
+        .flex_wrap()
+        .items_center()
+        .separate(Space::Xs)
+        .child(scope)
+        .child(install);
+    layout::action_row()
+        .justify_between()
+        .separate(Space::Xs)
+        .child(identity)
+        .child(controls)
+        .key(key)
+}

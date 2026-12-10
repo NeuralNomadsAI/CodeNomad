@@ -266,6 +266,7 @@ impl Switch {
         let mut out = self
             .acts
             .apply(built, !self.disabled)
+            .motion(Spring::NONE)
             .cursor(if self.disabled {
                 Cursor::Default
             } else {

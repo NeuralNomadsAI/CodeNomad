@@ -210,25 +210,21 @@ impl Feedback {
                     FeedbackTone::Warning => t.color("status-warning"),
                     FeedbackTone::Error => t.color("status-error"),
                 });
-                let mut msg = text(self.message)
+                let border_w = self.bottom_border_width.unwrap_or(1.0);
+                let mut bar = text(self.message)
+                    .role(self.role)
                     .font(t.text(self.text_role))
                     .color(ink)
-                    .remaining()
-                    .min_w(0.0);
-                msg = if self.wrap_anywhere {
-                    msg.wrap_anywhere()
-                } else {
-                    msg.wrap()
-                };
-                let border_w = self.bottom_border_width.unwrap_or(1.0);
-                let mut bar = row()
-                    .role(self.role)
                     .full_width()
                     .min_w(0.0)
                     .px(t.space(Space::Md).px())
                     .py(t.space(self.pad.unwrap_or(Space::Xs)).px())
-                    .border_sides([0.0, 0.0, border_w, 0.0], t.color(self.bottom_border_token))
-                    .child(msg);
+                    .border_sides([0.0, 0.0, border_w, 0.0], t.color(self.bottom_border_token));
+                bar = if self.wrap_anywhere {
+                    bar.wrap_anywhere()
+                } else {
+                    bar.wrap()
+                };
                 if let Some(fill_token) = self.fill_override {
                     bar = bar.fill(t.color(fill_token));
                 } else {

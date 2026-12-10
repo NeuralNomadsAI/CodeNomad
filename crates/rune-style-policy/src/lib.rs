@@ -79,6 +79,7 @@ impl Policy {
         }
         if names.first().is_some_and(|n| n == "rune") {
             let allowed = [
+                "App",
                 "AppSpec",
                 "Compositor",
                 "Cx",
@@ -125,6 +126,10 @@ impl Policy {
                 "file_dialog",
                 "clipboard",
                 "set_app_icon_resource",
+                "QuitReason",
+                "KeepAwakeGuard",
+                "KeepAwakeScope",
+                "keep_awake_supported",
             ];
             if names.len() < 2 || !allowed.contains(&names[1].as_str()) {
                 self.reject(span, "unreviewed Rune API or module alias");
@@ -255,8 +260,10 @@ impl<'ast> Visit<'ast> for Policy {
                 }
                 Ok(())
             });
-        } else if !["cfg", "test", "ignore", "allow", "deny", "forbid", "doc"]
-            .contains(&name.as_str())
+        } else if ![
+            "cfg", "cfg_attr", "test", "ignore", "allow", "deny", "forbid", "doc",
+        ]
+        .contains(&name.as_str())
             && !node.path().is_ident("link")
             && !node.path().is_ident("repr")
         {
@@ -357,6 +364,7 @@ impl<'ast> Visit<'ast> for Policy {
             "concat",
             "stringify",
             "cfg",
+            "unreachable",
         ];
         let path: Vec<_> = node
             .path

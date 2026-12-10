@@ -37,6 +37,15 @@ pub fn editor_body() -> El {
         .fill(t.color("surface-overlay"))
 }
 
+/// Truncated single-line small label filling remaining space inside an inline action row.
+pub fn truncated_small(label: &str) -> El {
+    text(label)
+        .text_role(TextRole::Small)
+        .truncate()
+        .remaining()
+        .min_w(0.0)
+}
+
 /// Compare mission verdict card (`MissionComparisonVerdict` parity).
 pub fn compare_verdict_card(heading: &str, verdict_text: &str, model_a: &str, model_b: &str) -> El {
     let t = tokens(dark());

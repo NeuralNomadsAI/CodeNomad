@@ -109,6 +109,7 @@ pub struct Select {
     open: bool,
     disabled: bool,
     step_closed: bool,
+    open_on_arrows: bool,
     anchor_bounds: Option<String>,
     show_check: bool,
     toggle_press: Option<TogglePressFn>,
@@ -169,6 +170,7 @@ impl Select {
             open: false,
             disabled: false,
             step_closed: false,
+            open_on_arrows: true,
             anchor_bounds: None,
             show_check: true,
             toggle_press: None,
@@ -331,6 +333,11 @@ impl Select {
 
     pub fn step_closed(mut self, step_closed: bool) -> Self {
         self.step_closed = step_closed;
+        self
+    }
+
+    pub fn open_on_arrows(mut self, open_on_arrows: bool) -> Self {
+        self.open_on_arrows = open_on_arrows;
         self
     }
 
@@ -649,7 +656,13 @@ impl Select {
                 trigger = press(trigger, open, selected_key.clone());
             }
             if let Some(key_fn) = self.toggle_key.take() {
-                trigger = key_fn(trigger, open, self.step_closed, selected_key, last_key);
+                trigger = key_fn(
+                    trigger,
+                    open,
+                    self.step_closed || !self.open_on_arrows,
+                    selected_key,
+                    last_key,
+                );
             }
             if self.step_closed
                 && !open

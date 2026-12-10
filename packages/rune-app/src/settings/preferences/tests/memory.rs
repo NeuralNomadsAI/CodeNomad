@@ -73,16 +73,15 @@ fn failed_memory_reads_keep_the_last_confirmed_switch_value() {
         let mut rt = rune::Runtime::new(prefs, view, (600.0, 340.0), rune::Env::new(false, 1.0));
         rt.frame(0.02);
         let tree = rt.accessibility_json();
-        let find = |name| find_name(&tree, name);
-        let switch = find("Memory").expect("memory setting");
+        let switch = find_role_name(&tree, "switch", "Memory").expect("memory setting");
         assert_eq!(switch["role"], "switch");
         assert!(
             switch["states"]
                 .as_array()
                 .is_some_and(|states| states.contains(&json!("checked")))
         );
-        assert!(find("Memory is unavailable.").is_some());
-        assert!(find("Try again").is_some());
+        assert!(find_role_name(&tree, "alert", "Memory is unavailable.").is_some());
+        assert!(find_role_name(&tree, "button", "Try again").is_some());
     });
 }
 
@@ -582,13 +581,12 @@ fn failed_pre_write_refresh_surfaces_read_error_instead_of_false_conflict() {
     });
 }
 
-fn find_name<'a>(tree: &'a Value, name: &str) -> Option<&'a Value> {
-    if tree["name"] == name && matches!(tree["role"].as_str(), Some("switch" | "button" | "alert"))
-    {
+fn find_role_name<'a>(tree: &'a Value, role: &str, name: &str) -> Option<&'a Value> {
+    if tree["role"] == role && tree["name"] == name {
         return Some(tree);
     }
     tree["children"]
         .as_array()?
         .iter()
-        .find_map(|child| find_name(child, name))
+        .find_map(|child| find_role_name(child, role, name))
 }

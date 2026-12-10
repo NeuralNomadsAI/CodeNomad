@@ -47,7 +47,8 @@ fn measured_card_natural<S>(cx: &Cx<S>, card_key: &str, has_footer: bool) -> Opt
     } else {
         Some(0.0)
     };
-    Some((header? + content? + footer?).ceil())
+    // Card::canvas() adds a 1px top and 1px bottom border via border_layout().
+    Some((header? + content? + footer? + 2.0).ceil())
 }
 
 /// Allocates stacked Browse and Recent panel heights like CSS Grid

@@ -315,6 +315,7 @@ pub(crate) fn set_zoom(s: &mut State, zoom: f32, tx: &mut Tx) {
     if (s.ui_zoom - clamped).abs() >= 1e-4 {
         s.ui_zoom = clamped;
         crate::platform::window_placement::set_live_zoom(clamped);
+        s.settings.shared.borrow_mut().set_ui_zoom(clamped);
         tx.instant();
     }
 }

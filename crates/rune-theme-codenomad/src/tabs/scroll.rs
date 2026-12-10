@@ -20,8 +20,8 @@ pub const DRAGGED_TAB_PAINT_ORDER: i16 = 20;
 const DRAG_THRESHOLD: f32 = 6.0;
 const SCROLL_EPSILON: f32 = 0.5;
 const EDGE_AUTOSCROLL_ZONE: f32 = 28.0;
-const EDGE_AUTOSCROLL_MIN_SPEED: f32 = 320.0;
-const EDGE_AUTOSCROLL_MAX_SPEED: f32 = 960.0;
+const EDGE_AUTOSCROLL_MIN_SPEED: f32 = 480.0;
+const EDGE_AUTOSCROLL_MAX_SPEED: f32 = 1120.0;
 const MAX_AUTO_SCROLL_DT: f32 = 0.05;
 const SIBLING_SLIDE_SECS: f32 = 0.14;
 
@@ -140,16 +140,17 @@ pub(crate) fn horizontal_scroller<S: 'static>(
     interaction: Option<(&TabStripState, fn(&mut S) -> &mut TabStripState)>,
 ) -> El {
     let scroller_height = tab_height + scrollbar_lane(dark);
-    let dir = if rtl { Direction::Rtl } else { Direction::Ltr };
-    let base = rune::row()
+    let mut base = rune::row()
         .key(scroll_key)
-        .dir(dir)
         .shrink()
         .min_w(0.0)
         .h(scroller_height)
         .items_end()
         .scroll_x()
         .scroll_x_wheel(true);
+    if rtl {
+        base = base.dir(Direction::Rtl);
+    }
     let scroller = if let Some((state, state_mut)) = interaction {
         list =
             list.drawn_rect_into(state.content_rect())

@@ -589,7 +589,9 @@ fn reader_content(s: &State) -> El {
         }
     });
     use rune_theme_codenomad::window_control::{CloseKind, close_button};
-    actions.push(close_button(CloseKind::Window, t("gitPanel.backChat"), close).key("file-close"));
+    actions.push(
+        close_button(CloseKind::CanvasToolbar, t("gitPanel.backChat"), close).key("file-close"),
+    );
     let read_only = !matches!(kind, Some(Kind::Text(_))) || !ui.document.editable();
     let status = match (ui.document.dirty(), read_only) {
         (true, true) => Some(format!(
