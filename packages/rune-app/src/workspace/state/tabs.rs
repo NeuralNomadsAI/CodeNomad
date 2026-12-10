@@ -41,6 +41,8 @@ pub(super) fn stash(s: &mut State) {
         entry.cache = Some(cache);
         entry.wanted_panels = s.shell.wanted;
         if let Some(l) = s.screen.launcher_mut() {
+            l.browse_sidecars = false;
+            l.sidecar_catalog.reset();
             entry.selected_server = crate::launcher::saved_server::capture(l);
             entry.project = l.project.clone();
             entry.sessions = std::mem::take(&mut l.sessions);
@@ -94,6 +96,8 @@ pub(super) fn activate(s: &mut State, tx: &mut Tx) {
     s.shell.wanted = item.wanted_panels;
     let mut server_switched = false;
     if let Some(l) = s.screen.launcher_mut() {
+        l.browse_sidecars = false;
+        l.sidecar_catalog.reset();
         server_switched = crate::launcher::saved_server::activate(l, item.selected_server.clone());
         let restored_project = (!item.background_only)
             .then(|| item.project.clone())
@@ -110,7 +114,6 @@ pub(super) fn activate(s: &mut State, tx: &mut Tx) {
             Tab::Workspace(w) => w.folder.as_str(),
             _ => "",
         });
-        crate::launcher::saved_server::ensure_browse_loaded(l);
         l.creation_uncertain = std::mem::take(&mut item.creation_uncertain);
         l.creation_uncertain_linked = std::mem::take(&mut item.creation_uncertain_linked);
         l.rebind_after_send = item.rebind_after_send.take();
@@ -434,7 +437,11 @@ pub fn new_tab(s: &mut State, tx: &mut Tx) {
 }
 
 pub(crate) fn open_sidecar_tab(s: &mut State, id: &str, tx: &mut Tx) {
+    if !can_new(s) {
+        return;
+    }
     append_tab(s, Tab::SideCar(id.to_owned()), tx);
+    crate::launcher::remember_sidecar_recent(s, id, crate::launcher::recent::now_epoch_ms());
     poll_sidecar_activation(s, tx);
 }
 
@@ -473,14 +480,24 @@ fn open_sidecar_tab_entry(
     bind: Option<&dyn Fn(&mut State)>,
     tx: &mut Tx,
 ) -> bool {
+    let sidecar_id = sidecar.id.clone();
+    let is_host_sidecar = bind.is_none();
     if s.workspace.is_none() {
-        return match backend {
+        let opened = match backend {
             Some(backend) => {
                 crate::preview::open_sidecar_with_backend(s, sidecar, backend, tx);
                 true
             }
             None => crate::preview::open_sidecar(s, sidecar, tx),
         };
+        if opened && is_host_sidecar {
+            crate::launcher::remember_sidecar_recent(
+                s,
+                &sidecar_id,
+                crate::launcher::recent::now_epoch_ms(),
+            );
+        }
+        return opened;
     }
     let replace_blank = s
         .workspace
@@ -541,6 +558,13 @@ fn open_sidecar_tab_entry(
             .and_then(|ui| ui.sidecar_activation.as_mut())
     {
         *flag = false;
+    }
+    if is_host_sidecar {
+        crate::launcher::remember_sidecar_recent(
+            s,
+            &sidecar_id,
+            crate::launcher::recent::now_epoch_ms(),
+        );
     }
     true
 }
@@ -866,6 +890,62 @@ pub fn open_tab_for_folder(s: &State, folder: &str) -> Option<String> {
         }
         _ => None,
     })
+}
+
+pub(crate) fn open_tab_for_host_sidecar(s: &State, sidecar_id: &str) -> Option<String> {
+    let ui = s.workspace.as_ref()?;
+    ui.entries.iter().find_map(|entry| match &entry.saved {
+        Tab::SideCar(id) if entry.remote_sidecar.is_none() && id == sidecar_id => {
+            Some(entry.key.clone())
+        }
+        _ => None,
+    })
+}
+
+fn same_remote_server(a: &crate::backend::Backend, b: &crate::backend::Backend) -> bool {
+    if a.base != b.base || a.client.attestation_revoked() || b.client.attestation_revoked() {
+        return false;
+    }
+    match (a.client.server_identity(), b.client.server_identity()) {
+        (Some(id_a), Some(id_b)) => id_a == id_b,
+        (None, None) => true,
+        _ => false,
+    }
+}
+
+pub(crate) fn open_tab_for_remote_sidecar(
+    s: &State,
+    server: &crate::backend::Backend,
+    sidecar_id: &str,
+) -> Option<String> {
+    let ui = s.workspace.as_ref()?;
+    ui.entries.iter().find_map(|entry| match &entry.saved {
+        Tab::SideCar(id)
+            if id == sidecar_id
+                && entry
+                    .remote_sidecar
+                    .as_ref()
+                    .is_some_and(|(_, backend)| same_remote_server(backend, server)) =>
+        {
+            Some(entry.key.clone())
+        }
+        _ => None,
+    })
+}
+
+pub(crate) fn open_host_sidecar_tabs(s: &State) -> Vec<(String, String)> {
+    let Some(ui) = s.workspace.as_ref() else {
+        return Vec::new();
+    };
+    ui.entries
+        .iter()
+        .filter_map(|entry| match &entry.saved {
+            Tab::SideCar(id) if entry.remote_sidecar.is_none() => {
+                Some((id.clone(), entry.key.clone()))
+            }
+            _ => None,
+        })
+        .collect()
 }
 
 pub fn workspace_recent_folders(s: &State) -> Vec<(String, Option<String>, bool, Option<String>)> {

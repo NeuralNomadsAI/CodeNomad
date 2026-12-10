@@ -79,6 +79,44 @@ pub(crate) fn host(l: &Launcher) -> Option<&Backend> {
     }
 }
 
+pub(crate) fn host_version_meta(l: &Launcher) -> Option<&super::VersionMeta> {
+    if l.saved_server.is_some() {
+        l.home_server
+            .as_ref()
+            .and_then(|connection| connection.version_meta.as_ref())
+    } else {
+        l.version_meta.as_ref()
+    }
+}
+
+pub(super) fn home_connection(l: &Launcher) -> Option<(&Backend, Option<&super::VersionMeta>)> {
+    if l.saved_server.is_none() {
+        return None;
+    }
+    l.home_server
+        .as_ref()
+        .map(|connection| (&connection.backend, connection.version_meta.as_ref()))
+}
+
+pub(super) fn set_home_version_meta(
+    l: &mut Launcher,
+    client_id: &str,
+    meta: super::VersionMeta,
+) -> bool {
+    let Some(home) = l
+        .home_server
+        .as_mut()
+        .filter(|connection| connection.backend.client_id == client_id)
+    else {
+        return false;
+    };
+    if home.version_meta.as_ref() == Some(&meta) {
+        return false;
+    }
+    home.version_meta = Some(meta);
+    true
+}
+
 pub(crate) fn host_projects(l: &Launcher) -> &[Project] {
     if l.saved_server.is_some() {
         l.home_server
@@ -128,6 +166,8 @@ pub(crate) fn capture(l: &Launcher) -> Option<Selection> {
 }
 
 pub(crate) fn activate(l: &mut Launcher, selected: Option<Selection>) -> bool {
+    l.browse_sidecars = false;
+    l.sidecar_catalog.reset();
     if l.saved_server.is_none() && selected.is_none() {
         return false;
     }
@@ -200,6 +240,7 @@ pub(crate) fn activate(l: &mut Launcher, selected: Option<Selection>) -> bool {
     l.password = TextEdit::default();
     l.password_required = false;
     l.authentication_required = false;
+    l.error = None;
     l.catalogue_watch = None;
     l.workspace_stream_generation = 0;
     l.detached_reconcile = None;
@@ -212,7 +253,6 @@ pub(crate) fn activate(l: &mut Launcher, selected: Option<Selection>) -> bool {
     l.recent_save_job = None;
     l.pending_recent_save = None;
     l.last_patched_recents = None;
-    l.folders = Default::default();
     l.clone.reset_for_connection_change();
     l.server_add.reset();
     l.disconnected.clear();
@@ -238,14 +278,15 @@ pub(crate) fn select(
     if !has_restorable_home(l) {
         return false;
     }
+    let target_id = profile.id.clone();
     if l.saved_server
         .as_ref()
         .is_some_and(|selected| same_destination(&selected.profile, &profile))
     {
         if l.connection.is_none() && !l.pending {
+            l.browse_sidecars = false;
+            l.sidecar_catalog.reset();
             connect(l);
-        } else {
-            ensure_browse_loaded(l);
         }
         return true;
     }
@@ -254,11 +295,17 @@ pub(crate) fn select(
         return false;
     };
     if l.project.is_none() {
+        #[cfg(not(target_arch = "wasm32"))]
+        if l.access_request.active() && !l.access_request.cancel_wait() {
+            return false;
+        }
         cancel_connection(l, &intent);
     }
     if l.pending || l.managed_renewal.is_some() || saving_recents(l) {
         return false;
     }
+    l.browse_sidecars = false;
+    l.sidecar_catalog.reset();
     let switched = activate(
         l,
         Some(Selection {
@@ -278,7 +325,7 @@ pub(crate) fn select(
         s.session_snapshots.clear();
     }
     s.show_launcher();
-    tx.focus("saved-server-back", true);
+    tx.focus(format!("launcher-saved-server-{target_id}"), true);
     true
 }
 
@@ -538,29 +585,11 @@ pub(crate) fn reconnect(s: &mut State) -> bool {
 }
 
 pub(super) fn selected(l: &mut Launcher, tx: &mut Tx) {
-    if l.saved_server.is_some() && l.project.is_none() {
-        super::folders::open_at_root(l);
-        tx.focus("saved-server-back", true);
-    }
-}
-
-pub(crate) fn ensure_browse_loaded(l: &mut Launcher) {
-    if l.saved_server.is_none()
-        || l.connection.is_none()
-        || l.project.is_some()
-        || l.authentication_required
-    {
-        return;
-    }
-    if !l.folders.is_open() {
-        super::folders::open_at_root(l);
-    } else if l.folder.text.is_empty()
-        && let Some(path) = l
-            .folders
-            .listing()
-            .and_then(|listing| listing.absolute.as_deref())
-    {
-        l.folder = TextEdit::new(path);
+    if let Some(selected) = l.saved_server.as_ref().filter(|_| l.project.is_none()) {
+        tx.focus(
+            format!("launcher-saved-server-{}", selected.profile.id),
+            true,
+        );
     }
 }
 

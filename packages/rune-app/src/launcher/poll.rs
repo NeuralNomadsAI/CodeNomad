@@ -1,7 +1,6 @@
 use super::{
-    Reply, can_change_session, choose_destination, clone, connection, disconnected, folders,
-    linked, menus, meta, reply, saved_server, search, server_add, sessions::protected_session_ids,
-    stream, visits,
+    Reply, can_change_session, choose_destination, clone, connection, disconnected, linked, menus,
+    meta, reply, saved_server, search, server_add, sessions::protected_session_ids, stream, visits,
 };
 use crate::{Phase, State, backend::Backend, catalog::Project};
 use rune::{Tx, edit::TextEdit};
@@ -34,6 +33,7 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
     } else {
         false
     };
+    let sidecars_catalog_changed = super::sidecar_catalog::poll(s);
     let wake = s.wake.clone();
     let sidecars_visible = !menu_unavailable;
     #[cfg(target_arch = "wasm32")]
@@ -43,12 +43,13 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
         .launcher_mut()
         .is_some_and(|l| super::remote_sidecars::poll(l, sidecars_visible, &wake, tx));
     let menu_changed = meta_changed
+        | sidecars_catalog_changed
         | remote_sidecars_changed
         | rune_theme_codenomad::action_menu::poll(s, menus::recent_menu_state, tx)
         | clone::poll(s, tx)
         | disconnected::poll(s, tx)
         | sidecars_started;
-    let save_changed = menus::poll_recent_save(s);
+    let save_changed = menus::poll_recent_save(s) | menus::poll_sidecar_recent_save(s);
     let session_menu_changed = menus::poll_session_menu(s, tx);
     let search_changed = search::poll(s);
     if search_changed {
@@ -102,8 +103,7 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
     if connection::poll_qr_scan(s) {
         relayed = true;
     }
-    if connection::poll_projects_refresh(s) | folders::poll(s) | server_add::poll(s) | stars_changed
-    {
+    if connection::poll_projects_refresh(s) | server_add::poll(s) | stars_changed {
         relayed = true;
     }
     let blocked = !can_change_session(s)
@@ -295,7 +295,6 @@ pub(super) fn apply_connected(
     l.managed_renewal_failed_for = None;
     l.managed_renewal_attempts = 0;
     l.projects_refresh = None;
-    l.folders = Default::default();
     let connection_changed = !reauthenticated
         && l.connection
             .as_ref()
@@ -306,6 +305,13 @@ pub(super) fn apply_connected(
         l.recent_save_job = None;
         l.pending_recent_save = None;
         l.last_patched_recents = None;
+        if l.saved_server.is_none() {
+            l.local_sidecar_recents.clear();
+            l.removed_sidecar_recents.clear();
+            l.sidecar_recent_save_job = None;
+            l.pending_sidecar_recent_patch.clear();
+            l.pending_sidecar_recent_notify = false;
+        }
         l.version_meta = None;
         l.server_add.reset();
         l.clone.reset_for_connection_change();

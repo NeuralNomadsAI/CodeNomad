@@ -2,16 +2,21 @@
 pub mod dialogs;
 mod icons;
 mod remote;
+mod sidecars;
 mod stacked;
 pub use crate::settings::icons::SERVER;
-pub use crate::shell::icons::GLOBE;
+pub use crate::shell::icons::{GLOBE, PENCIL};
 pub use icons::{
     ARROW_LEFT, ARROW_RIGHT, ARROW_UP, BRAND_LOGO, BRAND_LOGO_BACKING, DISCORD, FOLDER, GIT_BRANCH,
     GITHUB, HEART, LAPTOP, MONITOR_SMARTPHONE, PLUS, REFRESH_CW, SCAN_QR_CODE, TRASH,
 };
 pub use remote::{
-    folder_current_heading, folder_row, remote_address_row, remote_error, remote_loading,
-    remote_navigation_header, remote_section,
+    browse_folders_button, recent_empty_state, remote_error, remote_loading, remote_section,
+    source_folder_action, source_row,
+};
+pub use sidecars::{
+    sidecar_browse_row, sidecar_form_field, sidecar_form_panel, sidecar_name_port_row,
+    sidecar_options_row, sidecar_row_action, sidecars_navigation_header,
 };
 pub use stacked::{
     BROWSE_CARD_KEY, RECENT_CARD_KEY, StackedMetrics, measure_stacked, solve_stacked_heights,
@@ -68,18 +73,21 @@ pub fn recent_header_right(
     source_glyph: &'static Icon,
     source_label: &str,
     show_source_name: bool,
+    info_button: Option<El>,
 ) -> El {
     let source = source_indicator(source_glyph, source_label, show_source_name);
-    match retry {
-        Some(retry) => row()
-            .center_y()
-            .separate(Space::Sm)
-            .min_w(0.0)
-            .shrink()
-            .child(retry)
-            .child(source),
-        None => source,
+    if retry.is_none() && info_button.is_none() {
+        return source;
     }
+    let mut trailing = row().center_y().separate(Space::Sm).min_w(0.0).shrink();
+    if let Some(retry) = retry {
+        trailing = trailing.child(retry);
+    }
+    trailing = trailing.child(source);
+    if let Some(info) = info_button {
+        trailing = trailing.child(info);
+    }
+    trailing
 }
 
 pub fn shell(
@@ -628,6 +636,7 @@ pub fn recent_row<S: 'static>(
     display_name: &str,
     source_prefix: Option<&str>,
     display_path: &str,
+    literal_subtitle: bool,
     relative_time: Option<&str>,
     open_badge: Option<El>,
     open_elsewhere: Option<&str>,
@@ -691,10 +700,12 @@ pub fn recent_row<S: 'static>(
                 .truncate(),
         );
     }
-    meta_content = meta_content.child(
+    let subtitle = if literal_subtitle {
         crate::list_row::row_literal(display_path, mono_small, t.color("text-muted"))
-            .key(format!("{primary_key}-path")),
-    );
+    } else {
+        crate::list_row::row_title(display_path, t.text(TextRole::Small), t.color("text-muted"))
+    };
+    meta_content = meta_content.child(subtitle.key(format!("{primary_key}-path")));
     if let Some(rel) = relative_time {
         meta_content = meta_content.child(
             text(rel)

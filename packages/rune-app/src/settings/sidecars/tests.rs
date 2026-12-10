@@ -364,10 +364,13 @@ fn uncertain_sidecar_write_waits_for_post_mutation_read_and_preserves_newer_draf
             },
         },
         rx: mut_rx,
+        _guard: None,
     });
     let _ = mut_tx.try_send(MutationOutcome::Uncertain {
         is_form: true,
         message: "connection reset".into(),
+        #[cfg(target_arch = "wasm32")]
+        unauthorized: false,
     });
 
     // Poll settles the uncertain flight: because older GET #1 is still in flight,
@@ -542,10 +545,13 @@ fn sidecar_reconcile_fences_transport_drop_and_delete_preserves_newer_draft() {
         draft_rev: Some(delete_draft_rev),
         expected_op: ExpectedSideCarOp::Deleted { id: "docs".into() },
         rx: mut_rx,
+        _guard: None,
     });
     let _ = mut_tx.try_send(MutationOutcome::Uncertain {
         is_form: false,
         message: "connection reset".into(),
+        #[cfg(target_arch = "wasm32")]
+        unauthorized: false,
     });
 
     // Settle uncertain delete -> enters Waiting on pre-drop transport generation.
@@ -639,4 +645,110 @@ fn sidecar_reconcile_fences_transport_drop_and_delete_preserves_newer_draft() {
         section.form_error.as_deref(),
         Some(t("sidecars.open.notFound"))
     );
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn force_refresh_while_load_in_flight_coalesces_into_trailing_refresh_preserving_optimistic_mutation()
+ {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+    };
+
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind loopback");
+    let addr = listener.local_addr().unwrap();
+    let release_first = Arc::new(AtomicBool::new(false));
+    let get_count = Arc::new(AtomicUsize::new(0));
+    let release_srv = release_first.clone();
+    let count_srv = get_count.clone();
+    std::thread::spawn(move || {
+        for mut stream in listener.incoming().flatten() {
+            let mut buf = [0u8; 4096];
+            let _ = stream.read(&mut buf);
+            let n = count_srv.fetch_add(1, Ordering::SeqCst) + 1;
+            if n == 1 {
+                while !release_srv.load(Ordering::SeqCst) {
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                }
+            }
+            let body = if n == 1 {
+                serde_json::json!({ "sidecars": [] }).to_string()
+            } else {
+                serde_json::json!({
+                    "sidecars": [{
+                        "id": "storybook",
+                        "kind": "port",
+                        "name": "Storybook",
+                        "port": 6006,
+                        "insecure": false,
+                        "prefixMode": "strip",
+                        "status": "running",
+                        "createdAt": "2026-01-01T00:00:00Z",
+                        "updatedAt": "2026-01-01T00:00:00Z"
+                    }]
+                })
+                .to_string()
+            };
+            let _ = stream.write_all(
+                format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                )
+                .as_bytes(),
+            );
+        }
+    });
+
+    let backend = crate::backend::Backend::unauthenticated(&format!("http://{addr}/")).unwrap();
+    let mut cache = SharedSideCars::default();
+    assert!(cache.ensure_loaded(Some(&backend), None, false));
+    assert!(cache.loading());
+
+    // While GET #1 is still in flight, a forced refresh + optimistic upsert sets trailing_refresh.
+    assert!(!cache.ensure_loaded(Some(&backend), None, true));
+    cache.upsert(SideCar {
+        id: "storybook".into(),
+        name: "Storybook".into(),
+        port: 6006,
+        insecure: false,
+        prefix_mode: PrefixMode::Strip,
+        status: SideCarStatus::Running,
+        created_at: "2026-01-01T00:00:00Z".into(),
+        updated_at: "2026-01-01T00:00:00Z".into(),
+    });
+    release_first.store(true, Ordering::SeqCst);
+
+    // Poll until GET #1 completes -> must keep optimistic item AND immediately start GET #2.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while get_count.load(Ordering::SeqCst) < 2 {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "trailing refresh GET #2 never started"
+        );
+        if cache.poll(Some(&backend)) {
+            assert_eq!(
+                cache.items().len(),
+                1,
+                "stale pre-mutation GET #1 must not wipe optimistic SideCar while trailing refresh runs"
+            );
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+
+    // Wait for authoritative GET #2 to settle.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while cache.loading() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "trailing refresh GET #2 never finished"
+        );
+        cache.poll(Some(&backend));
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert!(cache.loaded());
+    assert_eq!(cache.items().len(), 1);
+    assert_eq!(cache.items()[0].id, "storybook");
 }

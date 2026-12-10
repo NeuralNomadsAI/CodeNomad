@@ -18,6 +18,7 @@ pub(crate) struct RemoteSideCars {
     items: Vec<SideCar>,
     flight: Option<Receiver<Result<Vec<SideCar>>>>,
     next_read: Option<Instant>,
+    trailing_refresh: bool,
 }
 
 impl RemoteSideCars {
@@ -30,7 +31,11 @@ impl RemoteSideCars {
             return false;
         }
         self.flight = None;
-        self.next_read = Some(now + REFRESH);
+        self.next_read = if std::mem::take(&mut self.trailing_refresh) {
+            None
+        } else {
+            Some(now + REFRESH)
+        };
         if let Ok(Ok(items)) = result
             && self.items != items
         {
@@ -43,6 +48,51 @@ impl RemoteSideCars {
     fn due(&self, now: Instant) -> bool {
         self.flight.is_none() && self.next_read.is_none_or(|next| now >= next)
     }
+}
+
+/// Immediately schedules a fresh remote SideCars fetch (coalescing a trailing fetch if one is already in flight).
+pub(crate) fn refresh_now(l: &mut Launcher) {
+    if browsed_server(l).is_none() {
+        return;
+    }
+    l.remote_sidecars.next_read = None;
+    if l.remote_sidecars.flight.is_some() {
+        l.remote_sidecars.trailing_refresh = true;
+    }
+}
+
+pub(crate) fn apply_saved(l: &mut Launcher, generation: u64, sidecar: SideCar) {
+    if browsed_server(l).is_none() || l.connection_generation != generation {
+        return;
+    }
+    if l.remote_sidecars.generation != Some(generation) {
+        l.remote_sidecars.generation = Some(generation);
+        l.remote_sidecars.items.clear();
+    }
+    if let Some(slot) = l
+        .remote_sidecars
+        .items
+        .iter_mut()
+        .find(|item| item.id == sidecar.id)
+    {
+        *slot = sidecar;
+    } else {
+        l.remote_sidecars.items.push(sidecar);
+    }
+    l.remote_sidecars
+        .items
+        .sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    refresh_now(l);
+}
+
+pub(crate) fn apply_deleted(l: &mut Launcher, generation: u64, id: &str) {
+    if browsed_server(l).is_none() || l.connection_generation != generation {
+        return;
+    }
+    if l.remote_sidecars.generation == Some(generation) {
+        l.remote_sidecars.items.retain(|item| item.id != id);
+    }
+    refresh_now(l);
 }
 
 /// The browsed saved server's connection, when its SideCars can be listed.

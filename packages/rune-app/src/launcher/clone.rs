@@ -233,7 +233,7 @@ fn blocked_by_higher_modal(s: &State) -> bool {
 fn default_recent_path(s: &State) -> Option<String> {
     launcher::recent::collect_recent_entries(s)
         .into_iter()
-        .next()
+        .find(|entry| entry.is_folder())
         .map(|entry| entry.path)
 }
 

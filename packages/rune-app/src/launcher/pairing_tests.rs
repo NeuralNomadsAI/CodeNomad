@@ -450,7 +450,7 @@ fn saved_server_device_approval_cancel_keeps_the_open_project() {
     let mut rt = Runtime::new(s, crate::view, (412.0, 915.0), Env::new(false, 1.0));
     rt.frame(0.0);
     assert!(rt.a11y_json().contains(t("alertDialog.actions.cancel")));
-    click_key(&mut rt, "saved-server-back");
+    click_key(&mut rt, "saved-server-cancel-approval");
 
     let l = rt.state.screen.launcher().unwrap();
     assert!(out.is_closed(), "Cancel must stop the pending connection");

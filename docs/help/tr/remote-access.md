@@ -120,7 +120,7 @@ Sunucu düzenleyicisinde **TLS doğrulamasını atla** onay kutusu vardır. **Su
 
 ## Uzak projeyi sekmede açma {#remote-project-tabs}
 
-Boş bir sekmede **Gözat** seçeneğini ve ardından sunucuyu seçin. Yeni bir uzak sunucuyu eşleştirmek için bağlantısını **Sunucu adresi veya bağlantısı** alanına yapıştırın. Klasörde gezinmek için klasöre tıklayın; açmak için yol alanında Enter tuşuna basın veya **Aç** düğmesine basın. Geri düğmesi sunucu listesine döner. **Gözat'a dön** sunucu listesine döndürür.
+Boş bir sekmede **Gözat**, **Bu bilgisayar** öğesini ve kayıtlı sunucularınızı sürekli görünür tutar. Yeni bir uzak sunucuyu eşleştirmek için bağlantısını **Sunucu adresi veya bağlantısı** alanına yapıştırın. Bir kayıtlı sunucuyu seçtiğinizde **Son sekmeler** ve **SideCars** o sunucuya geçer; oturum açma veya cihaz onayı gerekiyorsa bu denetimler doğrudan **Son sekmeler** içinde görünür. Bağlandıktan sonra etkin sunucuya yeniden tıklayın, **Klasör seç** düğmesini kullanın veya `Ctrl+O` tuşuna basarak **Klasöre git** penceresini açın, klasöre gidin ve **Aç** düğmesini seçin.
 
 Yerel ve uzak projeler aynı pencerede açılır. Gezinirken **Son sekmeler** seçili sunucunun kısayollarını gösterir. Karma listede burada açtığınız projelerin sunucu simgesi ve adı görünür. [Uzak sekmeleri geri yükleme](projects.md#restore-remote-tabs).
 
@@ -128,4 +128,4 @@ Yerel ve uzak projeler aynı pencerede açılır. Gezinirken **Son sekmeler** se
 
 ### Kayıtlı sunucuya yeniden bağlanın {#connect-server}
 
-Eşleştirmenin süresi dolarsa aynı adresin yeni bağlantısını sunucu veya proje satırının bağlantı formuna yapıştırın.
+Eşleştirmenin süresi dolarsa aynı adresin yeni bağlantısını **Son sekmeler** içindeki satır içi bağlantı formuna veya proje satırına yapıştırın.

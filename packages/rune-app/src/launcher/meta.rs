@@ -10,6 +10,9 @@ const REFRESH_INTERVAL_MS: u64 = 10 * 60 * 1_000;
 pub(crate) struct Refresh {
     owner: Option<(String, Option<u64>, bool)>,
     flight: Option<(Sender<()>, Receiver<Option<VersionMeta>>)>,
+    home_owner: Option<(String, bool)>,
+    home_flight: Option<(String, Sender<()>, Receiver<Option<VersionMeta>>)>,
+    home_retry_count: usize,
     retry_count: usize,
     pub(super) direct: Option<VersionMeta>,
 }
@@ -64,14 +67,112 @@ pub(super) fn sync(s: &mut State) -> bool {
         } else {
             None
         };
+        let home_owner = s.version_refresh.home_owner.clone();
+        let home_flight = s.version_refresh.home_flight.take();
+        let home_retry_count = s.version_refresh.home_retry_count;
         *s.version_refresh = Refresh {
             owner,
+            home_owner,
+            home_flight,
+            home_retry_count,
             direct,
             ..Refresh::default()
         };
         if let Some(backend) = backend {
             fetch(s, backend, 0);
         }
+        return true;
+    }
+    false
+}
+
+fn next_home_retry_delay_ms(retry_count: &mut usize) -> Option<u64> {
+    let i = *retry_count;
+    let delay = STARTUP_RETRY_MS.get(i).copied()?;
+    *retry_count = i + 1;
+    Some(delay)
+}
+
+fn fetch_home(s: &mut State, backend: crate::backend::Backend, delay_ms: u64) {
+    let client_id = backend.client_id.clone();
+    let (cancel, cancelled) = bounded(1);
+    let (out, rx) = bounded(1);
+    let wake = s.wake.clone();
+    s.version_refresh.home_flight = Some((client_id, cancel, rx));
+    platform::spawn(async move {
+        let next = platform::reads::cancellable(&cancelled, async {
+            if delay_ms != 0 {
+                platform::sleep(Duration::from_millis(delay_ms)).await;
+            }
+            metadata(&backend)
+                .await
+                .ok()
+                .and_then(|value| VersionMeta::from_json(&value))
+        })
+        .await;
+        if let Some(next) = next
+            && out.try_send(next).is_ok()
+        {
+            wake();
+        }
+    });
+}
+
+fn poll_home_meta(s: &mut State) -> bool {
+    let multi_backend = crate::settings::multi_backend(s);
+    let Some((home, missing, stale_multi)) = s
+        .screen
+        .launcher()
+        .and_then(super::saved_server::home_connection)
+        .map(|(backend, meta)| {
+            (
+                backend.clone(),
+                meta.is_none(),
+                multi_backend && meta.is_some_and(|m| !m.allows_servers()),
+            )
+        })
+    else {
+        s.version_refresh.home_owner = None;
+        s.version_refresh.home_flight = None;
+        s.version_refresh.home_retry_count = 0;
+        return false;
+    };
+    let next_owner = (home.client_id.clone(), multi_backend);
+    if s.version_refresh.home_owner.as_ref() != Some(&next_owner) {
+        let had_owner = s.version_refresh.home_owner.is_some();
+        s.version_refresh.home_owner = Some(next_owner);
+        s.version_refresh.home_retry_count = 0;
+        if missing || stale_multi || had_owner {
+            fetch_home(s, home, 0);
+            return true;
+        }
+        s.version_refresh.home_flight = None;
+        return false;
+    }
+    let received = s
+        .version_refresh
+        .home_flight
+        .as_ref()
+        .and_then(|(owner, _, rx)| match rx.try_recv() {
+            Ok(meta) => Some((owner.clone(), meta)),
+            Err(_) if rx.is_closed() => Some((owner.clone(), None)),
+            Err(_) => None,
+        });
+    let Some((owner, meta)) = received else {
+        return false;
+    };
+    s.version_refresh.home_flight = None;
+    if let Some(meta) = meta {
+        s.version_refresh.home_retry_count = 0;
+        return s
+            .screen
+            .launcher_mut()
+            .is_some_and(|l| super::saved_server::set_home_version_meta(l, &owner, meta));
+    }
+    if (missing || stale_multi)
+        && let Some(delay) = next_home_retry_delay_ms(&mut s.version_refresh.home_retry_count)
+    {
+        fetch_home(s, home, delay);
         return true;
     }
     false
@@ -112,16 +213,17 @@ fn next_refresh_delay_ms(
 }
 
 pub(super) fn poll(s: &mut State) -> bool {
+    let home_changed = poll_home_meta(s);
     if sync(s) {
         return true;
     }
     let Some((_, flight)) = s.version_refresh.flight.as_ref() else {
-        return false;
+        return home_changed;
     };
     let next = match flight.try_recv() {
         Ok(next) => next,
         Err(_) if flight.is_closed() => None,
-        Err(_) => return false,
+        Err(_) => return home_changed,
     };
     s.version_refresh.flight = None;
     #[cfg(not(target_arch = "wasm32"))]
@@ -147,14 +249,14 @@ pub(super) fn poll(s: &mut State) -> bool {
         fetch(s, backend, delay);
     }
     let Some(next) = next else {
-        return feed_changed;
+        return home_changed | feed_changed;
     };
     let value = match s.screen.launcher_mut() {
         Some(l) => &mut l.version_meta,
         None => &mut s.version_refresh.direct,
     };
     if value.as_ref() == Some(&next) {
-        return feed_changed;
+        return home_changed | feed_changed;
     }
     *value = Some(next);
     true
@@ -260,5 +362,179 @@ fn missing_initial_meta_retries_with_bounded_startup_backoff_and_resets_on_succe
     assert_eq!(
         next_refresh_delay_ms(None, false, &mut retries),
         Some(REFRESH_INTERVAL_MS)
+    );
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[test]
+fn home_meta_reprobes_stale_pre_toggle_meta_when_multi_backend_enabled_and_preserves_existing_meta()
+{
+    use codenomad_client::settings::servers::RemoteServerProfile;
+    use std::{
+        io::{Read, Write},
+        net::TcpListener,
+        time::{Duration, Instant},
+    };
+
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind loopback");
+    let addr = listener.local_addr().unwrap();
+    std::thread::spawn(move || {
+        for mut stream in listener.incoming().flatten() {
+            let mut buf = [0u8; 4096];
+            let _ = stream.read(&mut buf);
+            let body = serde_json::json!({
+                "localRequest": true,
+                "capabilities": ["saved-profile-open"],
+                "servers": {
+                    "usable": true,
+                    "manageable": true,
+                    "secretEntryAllowed": true
+                }
+            })
+            .to_string();
+            let _ = stream.write_all(
+                format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                )
+                .as_bytes(),
+            );
+        }
+    });
+
+    let mut s = crate::init();
+    let home_backend =
+        crate::backend::Backend::unauthenticated(&format!("http://{addr}/")).unwrap();
+    let remote_backend = crate::backend::Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
+    let stale = VersionMeta {
+        servers_usable: Some(false),
+        local_request: Some(true),
+        ..Default::default()
+    };
+    let mut launcher = super::Launcher::fixture();
+    launcher.connection = Some(home_backend.clone());
+    launcher.server_id = Some("srv-home".into());
+    launcher.connection_generation = 1;
+    launcher.version_meta = Some(stale.clone());
+    let profile = RemoteServerProfile {
+        id: "srv-remote".into(),
+        name: "Studio".into(),
+        base_url: "https://studio.local:9899".into(),
+        skip_tls_verify: false,
+        tls_pin: None,
+        ssh: None,
+        extra: Default::default(),
+    };
+    super::saved_server::activate(
+        &mut launcher,
+        Some(super::saved_server::Selection::fixture_connected(
+            profile,
+            remote_backend,
+            "srv-remote-id".into(),
+        )),
+    );
+    s.screen = crate::Screen::Launcher(Box::new(launcher));
+    crate::settings::fixture_config_doc(
+        &mut s,
+        serde_json::json!({ "settings": { "multiBackend": true } }),
+    );
+
+    // First poll detects stale pre-toggle meta while multiBackend=true and starts re-probe
+    // without clobbering existing home_server.version_meta while in flight.
+    assert!(poll_home_meta(&mut s));
+    assert!(s.version_refresh.home_flight.is_some());
+    assert_eq!(
+        super::saved_server::host_version_meta(s.screen.launcher().unwrap()),
+        Some(&stale),
+        "re-probing must preserve existing home version_meta while in flight"
+    );
+
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !super::saved_server::host_version_meta(s.screen.launcher().unwrap())
+        .is_some_and(VersionMeta::allows_saved_profile_open)
+    {
+        assert!(
+            Instant::now() < deadline,
+            "home_server version_meta never updated after multi_backend re-probe"
+        );
+        poll_home_meta(&mut s);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(
+        super::saved_server::host_version_meta(s.screen.launcher().unwrap())
+            .is_some_and(VersionMeta::allows_server_add)
+    );
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[test]
+fn home_meta_retries_transient_failure_with_bounded_backoff_and_succeeds() {
+    use codenomad_client::settings::servers::RemoteServerProfile;
+
+    let mut retries = 0;
+    assert_eq!(next_home_retry_delay_ms(&mut retries), Some(2_000));
+    assert_eq!(next_home_retry_delay_ms(&mut retries), Some(4_000));
+    assert_eq!(next_home_retry_delay_ms(&mut retries), Some(8_000));
+    assert_eq!(next_home_retry_delay_ms(&mut retries), Some(16_000));
+    assert_eq!(next_home_retry_delay_ms(&mut retries), None);
+
+    let mut s = crate::init();
+    let home_backend = crate::backend::Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
+    let home_id = home_backend.client_id.clone();
+    let remote_backend = crate::backend::Backend::unauthenticated("http://127.0.0.1:10/").unwrap();
+    let mut launcher = super::Launcher::fixture();
+    launcher.connection = Some(home_backend);
+    launcher.server_id = Some("srv-home".into());
+    launcher.connection_generation = 1;
+    launcher.version_meta = None;
+    let profile = RemoteServerProfile {
+        id: "srv-remote".into(),
+        name: "Studio".into(),
+        base_url: "https://studio.local:9899".into(),
+        skip_tls_verify: false,
+        tls_pin: None,
+        ssh: None,
+        extra: Default::default(),
+    };
+    super::saved_server::activate(
+        &mut launcher,
+        Some(super::saved_server::Selection::fixture_connected(
+            profile,
+            remote_backend,
+            "srv-remote-id".into(),
+        )),
+    );
+    s.screen = crate::Screen::Launcher(Box::new(launcher));
+    crate::settings::fixture_config_doc(
+        &mut s,
+        serde_json::json!({ "settings": { "multiBackend": true } }),
+    );
+
+    // Seed an in-flight home probe that fails transiently (`None`).
+    s.version_refresh.home_owner = Some((home_id.clone(), true));
+    let (cancel, _cancelled) = bounded(1);
+    let (send, reply) = bounded(1);
+    send.try_send(None).unwrap();
+    s.version_refresh.home_flight = Some((home_id.clone(), cancel, reply));
+
+    assert!(
+        poll_home_meta(&mut s),
+        "transient home /api/meta failure must schedule a bounded retry"
+    );
+    assert_eq!(s.version_refresh.home_retry_count, 1);
+    assert!(s.version_refresh.home_flight.is_some());
+
+    // Deliver a valid VersionMeta on the retry flight -> populates home_server and resets retry count.
+    let expected = VersionMeta::fixture_local_servers();
+    let (cancel2, _cancelled2) = bounded(1);
+    let (send2, reply2) = bounded(1);
+    send2.try_send(Some(expected.clone())).unwrap();
+    s.version_refresh.home_flight = Some((home_id, cancel2, reply2));
+
+    assert!(poll_home_meta(&mut s));
+    assert_eq!(s.version_refresh.home_retry_count, 0);
+    assert_eq!(
+        super::saved_server::host_version_meta(s.screen.launcher().unwrap()),
+        Some(&expected)
     );
 }

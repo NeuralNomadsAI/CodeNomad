@@ -5,7 +5,14 @@ use rune_theme_codenomad::catalogue;
 use std::borrow::Cow;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum RecentKind {
+    Folder,
+    SideCar(codenomad_client::sidecars::SideCar),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct RecentEntry {
+    pub kind: RecentKind,
     pub path: String,
     pub display_name: String,
     pub display_path: String,
@@ -13,6 +20,36 @@ pub(crate) struct RecentEntry {
     pub open_elsewhere: bool,
     pub project_id: Option<String>,
     pub last_accessed: Option<u64>,
+}
+
+impl RecentEntry {
+    pub(crate) fn is_folder(&self) -> bool {
+        matches!(self.kind, RecentKind::Folder)
+    }
+
+    pub(crate) fn row_key(&self) -> String {
+        match &self.kind {
+            RecentKind::Folder => match &self.project_id {
+                Some(id) => format!("project-{id}"),
+                None => recent_row_key(&self.path),
+            },
+            RecentKind::SideCar(sidecar) => sidecar_row_key(&sidecar.id),
+        }
+    }
+
+    pub(crate) fn open_badge_key(&self) -> String {
+        match &self.kind {
+            RecentKind::Folder => open_badge_key(&self.path),
+            RecentKind::SideCar(sidecar) => sidecar_open_badge_key(&sidecar.id),
+        }
+    }
+
+    pub(crate) fn menu_key(&self) -> String {
+        match &self.kind {
+            RecentKind::Folder => path_menu_key(&self.path),
+            RecentKind::SideCar(sidecar) => sidecar_menu_key(&sidecar.id),
+        }
+    }
 }
 
 fn looks_like_windows_path(value: &str) -> bool {
@@ -136,6 +173,21 @@ pub(crate) fn recent_row_key(path: &str) -> String {
 /// Stable OPEN-badge button key derived from a folder path.
 pub(crate) fn open_badge_key(path: &str) -> String {
     format!("recent-open-{:016x}", path_hash(path))
+}
+
+/// Stable action-menu key for a recent SideCar row.
+pub(crate) fn sidecar_menu_key(id: &str) -> String {
+    format!("recent-sidecar-actions-{id}")
+}
+
+/// Stable primary row key for a recent SideCar row.
+pub(crate) fn sidecar_row_key(id: &str) -> String {
+    format!("recent-sidecar-{id}")
+}
+
+/// Stable OPEN-badge button key for a recent SideCar row.
+pub(crate) fn sidecar_open_badge_key(id: &str) -> String {
+    format!("recent-sidecar-open-{id}")
 }
 
 pub(crate) fn format_relative_time(timestamp_ms: u64, now_ms: u64) -> String {
@@ -348,6 +400,7 @@ pub(crate) fn collect_recent_entries(s: &State) -> Vec<RecentEntry> {
         let open_elsewhere = open_tab_key.is_none() && has_live_project;
         let idx = entries.len();
         entries.push(RecentEntry {
+            kind: RecentKind::Folder,
             path: path.to_owned(),
             display_name: resolve_name(key.as_ref(), path, ws_name, saved_name),
             display_path: display_path(path),
@@ -413,6 +466,82 @@ pub(crate) fn collect_recent_entries(s: &State) -> Vec<RecentEntry> {
             live_match.map(|(id, _)| id.to_owned()),
             None,
         );
+    }
+
+    // 3. Local recent SideCars (only on local Home when the host supports SideCars).
+    if super::sidecars_supported(l) {
+        let configured: std::collections::HashMap<String, codenomad_client::sidecars::SideCar> =
+            crate::settings::sidecars_snapshot(s)
+                .into_iter()
+                .map(|sidecar| (sidecar.id.clone(), sidecar))
+                .collect();
+        if !configured.is_empty() {
+            let mut open_tabs: std::collections::HashMap<String, String> =
+                std::collections::HashMap::new();
+            let open_host_sidecars = crate::workspace::open_host_sidecar_tabs(s);
+            for (id, tab_key) in &open_host_sidecars {
+                open_tabs
+                    .entry(id.clone())
+                    .or_insert_with(|| tab_key.clone());
+            }
+            let mut recent_ts: std::collections::HashMap<String, u64> =
+                std::collections::HashMap::new();
+            for (id, ts) in crate::settings::sidecar_recents(s) {
+                recent_ts
+                    .entry(id)
+                    .and_modify(|existing| *existing = (*existing).max(ts))
+                    .or_insert(ts);
+            }
+            for (id, ts) in &l.local_sidecar_recents {
+                recent_ts
+                    .entry(id.clone())
+                    .and_modify(|existing| *existing = (*existing).max(*ts))
+                    .or_insert(*ts);
+            }
+            let mut ordered_recent: Vec<(String, u64)> = recent_ts.into_iter().collect();
+            ordered_recent
+                .sort_by(|(id_a, ts_a), (id_b, ts_b)| ts_b.cmp(ts_a).then_with(|| id_a.cmp(id_b)));
+            let subtitle = strings::t("folderSelection.recent.sidecar").to_owned();
+            let mut seen_ids: std::collections::HashSet<String> = std::collections::HashSet::new();
+            for (id, ts) in ordered_recent {
+                if l.removed_sidecar_recents.contains(&id) {
+                    continue;
+                }
+                let Some(sidecar) = configured.get(&id) else {
+                    continue;
+                };
+                seen_ids.insert(id.clone());
+                entries.push(RecentEntry {
+                    kind: RecentKind::SideCar(sidecar.clone()),
+                    path: sidecar.id.clone(),
+                    display_name: sidecar.name.clone(),
+                    display_path: subtitle.clone(),
+                    open_tab_key: open_tabs.get(&sidecar.id).cloned(),
+                    open_elsewhere: false,
+                    project_id: None,
+                    last_accessed: Some(ts),
+                });
+            }
+            for (id, tab_key) in open_host_sidecars.into_iter().rev() {
+                if seen_ids.contains(&id) || l.removed_sidecar_recents.contains(&id) {
+                    continue;
+                }
+                let Some(sidecar) = configured.get(&id) else {
+                    continue;
+                };
+                seen_ids.insert(id);
+                entries.push(RecentEntry {
+                    kind: RecentKind::SideCar(sidecar.clone()),
+                    path: sidecar.id.clone(),
+                    display_name: sidecar.name.clone(),
+                    display_path: subtitle.clone(),
+                    open_tab_key: Some(tab_key),
+                    open_elsewhere: false,
+                    project_id: None,
+                    last_accessed: None,
+                });
+            }
+        }
     }
 
     // Sort newest-accessed entries first; entries without a timestamp preserve insertion order.

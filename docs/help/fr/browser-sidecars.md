@@ -77,9 +77,9 @@ Sous Windows, les préréglages mobiles appliquent à l’aperçu son identité 
 1. Démarrez l’outil web séparément sur l’hôte backend CodeNomad, en écoute sur `127.0.0.1:<port>`.
 2. Ouvrez **Paramètres → SideCars**. Saisissez **Nom** et **Port** ; vérifiez le **Chemin de base** dérivé (`/sidecars/<id>`).
 3. Réglez **Protocole** selon le service amont et choisissez **Mode de préfixe**.
-4. Choisissez **Ajouter un SideCar**, puis ouvrez-le depuis **Parcourir**. [onglets de projet](projects.md#open-project).
+4. Choisissez **Ajouter un SideCar**, puis ouvrez-le depuis **Parcourir → SideCars** (où vous pouvez aussi ajouter, modifier ou supprimer des SideCars directement). [onglets de projet](projects.md#open-project).
 
-Un SideCar en cours d’exécution reste dans **Onglets récents** après la fermeture de son onglet.
+Les SideCars locaux ouverts sont enregistrés dans **Onglets récents** aux côtés des dossiers récents.
 
 | Choix | Effet exact |
 | --- | --- |
@@ -96,7 +96,7 @@ Un SideCar est une extension de confiance de CodeNomad, pas un aperçu en bac à
 
 Par défaut, les pages SideCar (`/sidecars/`) et leurs WebSockets passent par le bouclage de l’hôte. Pour les ouvrir depuis un autre appareil, activez **Ouvrir les SideCars en HTTPS** dans **Paramètres → SideCars** sur l’hôte et utilisez un [navigateur appairé en HTTPS direct](remote-control.md#direct-https). Le [tunnel de contrôle à distance](remote-control.md#remote-surface) bloque ces pages et WebSockets. Les appareils appairés gardent accès à l’API d’enregistrement (`/api/sidecars`). Les aperçus web (`/previews/`) utilisent leurs propres jetons d’accès et restent disponibles tant qu’ils sont activés.
 
-Quand vous parcourez un serveur enregistré dans un onglet vide, **Parcourir** liste ses SideCars et actualise automatiquement leur état. Vous pouvez ouvrir un SideCar dès qu’il est en cours d’exécution. Il s'ouvre dans un onglet comme un aperçu web de ce serveur : isolé sur sa propre origine, sans l'accès ni les cookies de CodeNomad, et jamais dans le navigateur du système. Rouvrez le SideCar depuis **Parcourir** après le redémarrage.
+Lorsqu’un serveur enregistré est sélectionné dans un onglet vide, **Parcourir → SideCars** liste ses SideCars, actualise automatiquement leur état et permet d’ajouter, de modifier ou de supprimer des entrées directement. Vous pouvez ouvrir un SideCar dès qu’il est en cours d’exécution. Il s'ouvre dans un onglet comme un aperçu web de ce serveur : isolé sur sa propre origine, sans l'accès ni les cookies de CodeNomad, et jamais dans le navigateur du système. Rouvrez le SideCar depuis **Parcourir → SideCars** après le redémarrage.
 
 ## Recette OpenVSCode Server {#openvscode}
 

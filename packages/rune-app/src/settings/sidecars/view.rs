@@ -170,7 +170,7 @@ impl SideCarsSection {
         let mut form_actions = layout::action_row().child(
             chrome::primary_action(
                 submit_label,
-                form_disabled || prefs.sidecars.uncertain.is_some(),
+                form_disabled || prefs.sidecars.mutation_blocked(),
                 move |s: &mut S| {
                     let prefs = submit_shared.borrow();
                     access(s).submit(&prefs, submit_binding.clone());
@@ -376,7 +376,7 @@ impl SideCarsSection {
                     t("settings.appearance.colorScheme.custom.delete"),
                     row_busy
                         || busy
-                        || prefs.sidecars.uncertain.is_some()
+                        || prefs.sidecars.mutation_blocked()
                         || delete_binding.is_none(),
                     move |s: &mut S| {
                         let Some(expected) = delete_binding.clone() else {

@@ -84,8 +84,8 @@ pub(crate) use state::{
 pub(crate) use state::{TabHoldState, browser_projects, browser_sessions, inactive_tab_hold_state};
 pub(crate) use state::{
     active_sidecar_tab_key, allows_active_sidecar, close_unlisted_sidecar_tabs,
-    open_remote_sidecar_in_tab, open_sidecar_in_tab, open_sidecar_tab, server_browse_slot,
-    sidecar_tab_active,
+    open_host_sidecar_tabs, open_remote_sidecar_in_tab, open_sidecar_in_tab, open_sidecar_tab,
+    open_tab_for_host_sidecar, open_tab_for_remote_sidecar, server_browse_slot, sidecar_tab_active,
 };
 pub(crate) use state::{cancel_saved_server_restore, resume_saved_server, waiting_saved_server};
 pub(crate) use state::{

@@ -77,9 +77,9 @@ iframe 预览和 SideCar 会拒绝连接到 CodeNomad 自身的监听地址和�
 1. 在 CodeNomad 后端主机上单独启动网页工具，监听 `127.0.0.1:<port>`。
 2. 打开**设置 → SideCars**。输入**名称**和**端口**；检查推导出的**基础路径**（`/sidecars/<id>`）。
 3. 将**协议**设为匹配上游服务，并选择**前缀模式**。
-4. 选择 **添加 SideCar**，然后从 **浏览** 打开。 [项目标签页](projects.md#open-project).
+4. 选择 **添加 SideCar**，然后从 **浏览 → SideCars** 打开（也可在其中直接添加、编辑或删除 SideCar）。 [项目标签页](projects.md#open-project).
 
-关闭标签页后，仍在运行的 SideCar 会留在最近标签页列表中。
+打开的本地 SideCar 会与最近的文件夹一起保存在 **最近的标签页** 中。
 
 | 选择 | 精确影响 |
 | --- | --- |
@@ -96,7 +96,7 @@ SideCar 是 CodeNomad 的可信扩展，而不是沙箱预览：其页面以 Cod
 
 SideCar 页面（`/sidecars/`）及其 WebSocket 默认使用主机回环连接。要从其他设备打开，请在主机的 **设置 → SideCars** 中打开 **通过 HTTPS 打开 SideCars**，并使用[通过直连 HTTPS 配对的浏览器](remote-control.md#direct-https)。[远程控制隧道](remote-control.md#remote-surface)会阻止这些页面和 WebSocket。已配对设备仍可使用注册 API（`/api/sidecars`）。网页预览（`/previews/`）使用各自的访问令牌，并在启用期间保持可用。
 
-在空白标签页中浏览已保存的服务器时，**浏览** 会列出其 SideCar 并自动刷新状态。SideCar 开始运行后即可打开。它会作为该服务器的网页预览在标签页中打开：在其独立来源中隔离运行，不带 CodeNomad 的访问权限或 Cookie，也不会在系统浏览器中打开。重启后，请从 **浏览** 重新打开 SideCar。
+在空白标签页中选中已保存的服务器时，**浏览 → SideCars** 会列出其 SideCar、自动刷新状态，并支持直接添加、编辑或删除条目。SideCar 开始运行后即可打开。它会作为该服务器的网页预览在标签页中打开：在其独立来源中隔离运行，不带 CodeNomad 的访问权限或 Cookie，也不会在系统浏览器中打开。重启后，请从 **浏览 → SideCars** 重新打开 SideCar。
 
 ## OpenVSCode Server 示例 {#openvscode}
 

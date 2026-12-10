@@ -120,7 +120,7 @@ El editor del servidor tiene la casilla **Omitir la verificación TLS**. El camp
 
 ## Abrir un proyecto remoto en una pestaña {#remote-project-tabs}
 
-En una pestaña vacía, elige **Explorar** y selecciona un servidor. Para vincular uno nuevo, pega su enlace en **Dirección o enlace del servidor**. Selecciona una carpeta para explorarla; pulsa Intro en el campo de ruta o elige **Abrir** para abrirla. **Volver a Explorar** vuelve a la lista de servidores.
+En una pestaña vacía, **Explorar** mantiene visibles **Este equipo** y tus servidores guardados. Para vincular uno nuevo, pega su enlace en **Dirección o enlace del servidor**. Selecciona un servidor guardado para cambiar **Pestañas recientes** y **SideCars** a ese servidor; si hace falta iniciar sesión o aprobar el dispositivo, los controles aparecen integrados en **Pestañas recientes**. Una vez conectado, vuelve a hacer clic en el servidor activo, elige su botón **Buscar una carpeta** o pulsa `Ctrl+O` para abrir **Ir a una carpeta**, navega y elige **Abrir**.
 
 Los proyectos locales y remotos comparten ventana. **Pestañas recientes** muestra los accesos directos del servidor seleccionado mientras exploras. Los proyectos abiertos aquí conservan el icono y el nombre del servidor en la lista mixta. [Restaurar pestañas remotas](projects.md#restore-remote-tabs).
 
@@ -128,4 +128,4 @@ En **Configuración → Servidores**, **Abrir** selecciona el servidor en **Expl
 
 ### Volver a conectar un servidor guardado {#connect-server}
 
-Si el emparejamiento caducó, pega un enlace nuevo para la misma dirección en el formulario de conexión del servidor o proyecto.
+Si el emparejamiento caducó, pega un enlace nuevo para la misma dirección en el formulario de conexión integrado en **Pestañas recientes** o en la fila del proyecto.

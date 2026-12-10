@@ -261,7 +261,8 @@ impl Preferences {
 
     pub(super) fn poll_documents_inner(&mut self, revalidate_idle: bool) -> (bool, bool, bool) {
         let install = self.opencode_install.poll();
-        let sidecars_polled = self.sidecars.poll(self.backend.as_ref());
+        let sidecars_polled =
+            self.sidecars.poll(self.backend.as_ref()) | self.poll_launcher_sidecar_mutations();
         if sidecars_polled {
             self.revision += 1;
         }

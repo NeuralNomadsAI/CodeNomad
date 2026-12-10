@@ -120,7 +120,7 @@ The server editor has a **Skip TLS verification** checkbox. The inline **Server 
 
 ## Open a remote project in a tab {#remote-project-tabs}
 
-In an empty tab, choose **Browse**, then a server. Paste a pairing link into **Server address or link** to pair with a new remote server. Click a folder to enter it; press Enter in the path field or choose **Open** (the arrow) to open it. **Back to Browse** returns to the server list.
+In an empty tab, **Browse** keeps **This computer** and your saved servers visible. Paste a pairing link into **Server address or link** to pair with a new remote server. Select a saved server to switch **Recent tabs** and **SideCars** to it; if sign-in or device approval is needed, those controls appear inline in **Recent tabs**. Once connected, click the active server again, choose its **Browse for a folder** button, or press `Ctrl+O` to open **Go to a folder**, then navigate and choose **Open**.
 
 Local and remote projects share the same window. **Recent tabs** shows the selected server’s shortcuts while you browse; mixed recents show the server icon and name for projects opened here. [Restore remote tabs](projects.md#restore-remote-tabs).
 
@@ -128,4 +128,4 @@ In **Settings → Servers**, **Open** selects the server in **Browse**, reusing 
 
 ### Connect to a saved server {#connect-server}
 
-If a paired connection has expired, use a fresh link for that same address. Paste it into the connection form on the server or project row.
+If a paired connection has expired, use a fresh link for that same address. Paste it into the inline connection form in **Recent tabs** or on the project row.

@@ -271,6 +271,30 @@ pub(crate) fn apply_recent_folders_snapshot(s: &mut crate::State, value: &serde_
         .apply_recent_folders_snapshot(value);
 }
 
+pub(crate) fn sidecar_recents(s: &crate::State) -> Vec<(String, u64)> {
+    s.settings.shared.borrow().sidecar_recents()
+}
+
+pub(crate) fn sidecar_recents_raw(
+    s: &crate::State,
+) -> Option<serde_json::Map<String, serde_json::Value>> {
+    s.settings.shared.borrow().sidecar_recents_raw()
+}
+
+pub(crate) fn update_sidecar_recents_optimistic(s: &mut crate::State, patch: &serde_json::Value) {
+    s.settings
+        .shared
+        .borrow_mut()
+        .update_sidecar_recents_optimistic(patch);
+}
+
+pub(crate) fn apply_sidecar_recents_snapshot(s: &mut crate::State, value: &serde_json::Value) {
+    s.settings
+        .shared
+        .borrow_mut()
+        .apply_sidecar_recents_snapshot(value);
+}
+
 pub(crate) fn apply_remote_servers_snapshot_for_owner(
     s: &mut crate::State,
     owner: &str,
@@ -478,6 +502,74 @@ pub(crate) fn remote_servers_snapshot(
     s.settings.shared.borrow().remote_servers()
 }
 
+pub(crate) use sidecars::LauncherMutationEvent;
+
+pub(crate) fn refresh_local_sidecars(s: &State) {
+    let Some(host) = sidecar_host(s)
+        .filter(|b| b.client.supports("sidecars") && ServerOwner::backend_verified(b))
+    else {
+        return;
+    };
+    let mut prefs = s.settings.shared.borrow_mut();
+    if !prefs.authentication_required() {
+        prefs
+            .sidecars
+            .ensure_loaded(Some(host), Some(&s.wake), true);
+    }
+}
+
+pub(crate) fn local_sidecar_mutation_blocked(s: &State) -> bool {
+    s.settings.shared.borrow().sidecars.mutation_blocked()
+}
+
+pub(crate) fn local_sidecar_mutation_in_flight(s: &State) -> bool {
+    s.settings.shared.borrow().sidecars.has_launcher_flight()
+}
+
+pub(crate) fn local_sidecar_busy_id(s: &State) -> Option<String> {
+    s.settings
+        .shared
+        .borrow()
+        .sidecars
+        .launcher_busy_id()
+        .map(str::to_owned)
+}
+
+pub(crate) fn start_local_sidecar_save(
+    s: &State,
+    backend: &Backend,
+    generation: u64,
+    edit_id: Option<String>,
+    input: codenomad_client::sidecars::SideCarInput,
+    wake: &rune::Waker,
+) -> Result<(), String> {
+    s.settings
+        .shared
+        .borrow_mut()
+        .start_launcher_sidecar_save(backend, generation, edit_id, input, wake)
+}
+
+pub(crate) fn start_local_sidecar_delete(
+    s: &State,
+    backend: &Backend,
+    generation: u64,
+    id: String,
+    wake: &rune::Waker,
+) -> Result<(), String> {
+    s.settings
+        .shared
+        .borrow_mut()
+        .start_launcher_sidecar_delete(backend, generation, id, wake)
+}
+
+pub(crate) fn take_launcher_sidecar_event(s: &State) -> Option<LauncherMutationEvent> {
+    let mut prefs = s.settings.shared.borrow_mut();
+    if prefs.poll_launcher_sidecar_mutations() {
+        prefs.revision += 1;
+    }
+    prefs.sidecars.take_launcher_event()
+}
+
 pub(crate) fn sidecars_snapshot(s: &State) -> Vec<codenomad_client::sidecars::SideCar> {
     let mut items = s.settings.shared.borrow().sidecars.items().to_vec();
     items.sort_by(|a, b| {
@@ -494,7 +586,15 @@ pub(crate) fn seed_sidecars_for_test(
     s: &mut State,
     items: Vec<codenomad_client::sidecars::SideCar>,
 ) {
-    s.settings.shared.borrow_mut().sidecars.seed_for_test(items);
+    if let Some(host) = sidecar_host(s).cloned() {
+        s.settings
+            .shared
+            .borrow_mut()
+            .sidecars
+            .seed_read_for_test(&host, items);
+    } else {
+        s.settings.shared.borrow_mut().sidecars.seed_for_test(items);
+    }
 }
 
 #[cfg(test)]
