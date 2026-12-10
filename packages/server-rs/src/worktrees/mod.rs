@@ -485,6 +485,15 @@ impl OwnedProof {
         }
     }
 
+    /// Watched checkout/admin paths paired with any directory identity already held in memory
+    /// by this proof (zero extra filesystem syscalls).
+    pub(crate) fn watch_targets(&self) -> Vec<(std::path::PathBuf, Option<String>)> {
+        match self {
+            Self::Root { path, identity, .. } => vec![(path.clone(), Some(identity.clone()))],
+            Self::Linked { .. } => self.watch_paths().into_iter().map(|path| (path, None)).collect(),
+        }
+    }
+
     pub(crate) fn fence_directories(&self) -> Vec<String> {
         match self {
             Self::Root { directory, path, .. } => {

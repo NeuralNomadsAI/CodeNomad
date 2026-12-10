@@ -85,6 +85,10 @@ impl Subscriber {
 struct SubscriptionMap {
     all: HashMap<u64, Subscriber>,
     by_path: HashMap<WatchKey, Vec<u64>>,
+    /// Every path currently watched (or being watched) by the OS watcher, even while `by_path`
+    /// is transiently empty during deferred `unsubscribe` or between `watch_in_state` and
+    /// `insert_subscriber`.
+    watched_paths: HashSet<WatchKey>,
     errored: bool,
     error_epoch: u64,
     stale_paths: HashSet<WatchKey>,
@@ -240,7 +244,7 @@ fn dispatch_event(subscriptions: &Lock<SubscriptionMap>, watcher_epoch: u64, res
             if event.need_rescan() || matches!(event.kind, EventKind::Any | EventKind::Other) || event.paths.is_empty()
             {
                 let mut map = subscriptions.lock().unwrap();
-                let keys: Vec<WatchKey> = map.by_path.keys().cloned().collect();
+                let keys: Vec<WatchKey> = map.watched_paths.iter().cloned().collect();
                 map.stale_paths.extend(keys);
                 map.all.values().cloned().collect()
             } else if matches!(event.kind, EventKind::Access(_)) {
@@ -261,9 +265,9 @@ fn dispatch_event(subscriptions: &Lock<SubscriptionMap>, watcher_epoch: u64, res
                     // Exact match: the watched directory itself changed/was removed/renamed.
                     if let Some(ids) = map.by_path.get(&path_key) {
                         collect_ids(&map, ids, &mut matched);
-                        if structural {
-                            newly_stale.push(path_key.clone());
-                        }
+                    }
+                    if structural && map.watched_paths.contains(&path_key) {
+                        newly_stale.push(path_key.clone());
                     }
 
                     // Direct child match: NonRecursive watches report `<dir>/<child>`.
@@ -275,10 +279,13 @@ fn dispatch_event(subscriptions: &Lock<SubscriptionMap>, watcher_epoch: u64, res
                     }
 
                     // Ancestor match (unconditional so renaming/removing `<repo>/.codenomad` still
-                    // revokes `<repo>/.codenomad/worktrees/<wt>` even when `<repo>` is also watched).
-                    for (target, ids) in &map.by_path {
+                    // revokes `<repo>/.codenomad/worktrees/<wt>` even when `<repo>` is also watched,
+                    // and marks watched paths stale even if `by_path` is transiently empty).
+                    for target in &map.watched_paths {
                         if target.is_strict_descendant_of(&path_key) {
-                            collect_ids(&map, ids, &mut matched);
+                            if let Some(ids) = map.by_path.get(target) {
+                                collect_ids(&map, ids, &mut matched);
+                            }
                             if structural {
                                 newly_stale.push(target.clone());
                             }
@@ -365,27 +372,40 @@ impl CheckoutWatcherRegistry {
         }
     }
 
-    /// Non-blocking, syscall-free fast path when the shared watcher is already alive and every
-    /// required path is watched and clean.
-    pub(crate) fn try_subscribe_fast(self: &Arc<Self>, raw_watch_paths: &[PathBuf]) -> Option<WatcherLease> {
-        let watch_keys: Vec<WatchKey> = {
-            let mut keys = Vec::with_capacity(raw_watch_paths.len());
-            for path in raw_watch_paths {
-                let key = WatchKey::from_path(path);
-                if !keys.contains(&key) {
-                    keys.push(key);
+    /// Non-blocking, syscall-free fast path when the shared watcher is already alive, every
+    /// required path is watched and clean, and every known in-memory directory identity matches.
+    pub(crate) fn try_subscribe_fast(
+        self: &Arc<Self>,
+        raw_watch_targets: &[(PathBuf, Option<String>)],
+    ) -> Option<WatcherLease> {
+        let mut targets: Vec<(WatchKey, Option<&str>)> = Vec::with_capacity(raw_watch_targets.len());
+        for (path, identity) in raw_watch_targets {
+            let key = WatchKey::from_path(path);
+            if let Some((_, existing_id)) = targets.iter_mut().find(|(existing, _)| existing == &key) {
+                if let Some(id) = identity.as_deref() {
+                    match *existing_id {
+                        Some(prev) if prev != id => return None,
+                        None => *existing_id = Some(id),
+                        Some(_) => {}
+                    }
                 }
+            } else {
+                targets.push((key, identity.as_deref()));
             }
-            keys
-        };
+        }
         let mut state = match self.watcher_op.try_lock() {
             Ok(guard) => guard,
             Err(std::sync::TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
             Err(std::sync::TryLockError::WouldBlock) => return None,
         };
-        if !watch_keys.iter().all(|key| state.has_live_watch(key)) {
+        if !targets.iter().all(|(key, expected_id)| {
+            state.has_live_watch(key)
+                && expected_id
+                    .is_none_or(|expected| state.entries.get(key).and_then(|e| e.identity.as_deref()) == Some(expected))
+        }) {
             return None;
         }
+        let watch_keys: Vec<WatchKey> = targets.into_iter().map(|(key, _)| key).collect();
         let sub_id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let revoked = Arc::new(AtomicBool::new(false));
         let notify = Arc::new(Notify::new());
@@ -429,7 +449,11 @@ impl CheckoutWatcherRegistry {
             let existing: Vec<(WatchKey, PathBuf)> =
                 state.entries.iter().map(|(k, e)| (k.clone(), e.os_path.clone())).collect();
             for (key, os_path) in existing {
-                self.subscriptions.lock().unwrap().stale_paths.remove(&key);
+                {
+                    let mut map = self.subscriptions.lock().unwrap();
+                    map.stale_paths.remove(&key);
+                    map.watched_paths.insert(key.clone());
+                }
                 if self.watch_in_state(&mut state, &key, &os_path, epoch).is_ok() {
                     if let Some(entry) = state.entries.get_mut(&key) {
                         entry.watched = true;
@@ -474,16 +498,26 @@ impl CheckoutWatcherRegistry {
                     );
                     newly_added.push(key.clone());
                 }
-                // Clear stale flag BEFORE calling `watch()` so any concurrent remove/rename during
-                // registration re-sets it and causes the atomic admission check below to fail closed.
-                self.subscriptions.lock().unwrap().stale_paths.remove(key);
+                // Register `watched_paths` and clear `stale_paths` BEFORE calling `watch()` so any
+                // concurrent remove/rename/rescan during registration marks `key` stale and causes
+                // the atomic admission check below to fail closed.
+                {
+                    let mut map = self.subscriptions.lock().unwrap();
+                    map.watched_paths.insert(key.clone());
+                    map.stale_paths.remove(key);
+                }
                 if self.watch_in_state(&mut state, key, os_path, epoch).is_err() {
-                    if existed {
-                        self.subscriptions.lock().unwrap().stale_paths.insert(key.clone());
-                    }
                     for added in &newly_added {
                         state.unwatch_entry(added);
                         state.entries.remove(added);
+                    }
+                    let mut map = self.subscriptions.lock().unwrap();
+                    if existed {
+                        map.stale_paths.insert(key.clone());
+                    }
+                    for added in &newly_added {
+                        map.watched_paths.remove(added);
+                        map.stale_paths.remove(added);
                     }
                     return Err(());
                 }
@@ -505,6 +539,13 @@ impl CheckoutWatcherRegistry {
                 for added in &newly_added {
                     state.unwatch_entry(added);
                     state.entries.remove(added);
+                }
+                if !newly_added.is_empty() {
+                    let mut map = self.subscriptions.lock().unwrap();
+                    for added in &newly_added {
+                        map.watched_paths.remove(added);
+                        map.stale_paths.remove(added);
+                    }
                 }
                 return Err(());
             }
@@ -537,12 +578,19 @@ impl CheckoutWatcherRegistry {
             state.entries.remove(key);
         }
         if !to_remove.is_empty() {
-            let mut map = self.subscriptions.lock().unwrap();
-            for key in &to_remove {
-                map.stale_paths.remove(key);
-            }
-            if state.entries.is_empty() && map.errored {
+            let should_reset = {
+                let mut map = self.subscriptions.lock().unwrap();
+                for key in &to_remove {
+                    map.watched_paths.remove(key);
+                    map.stale_paths.remove(key);
+                }
+                state.entries.is_empty() && map.errored
+            };
+            // Drop `subscriptions` lock BEFORE calling `reset_all_watchers()` to strictly preserve
+            // the documented lock ordering (never hold `subscriptions` across OS watcher teardown).
+            if should_reset {
                 state.reset_all_watchers();
+                let mut map = self.subscriptions.lock().unwrap();
                 map.error_epoch = map.error_epoch.wrapping_add(1);
                 map.errored = false;
             }
@@ -656,20 +704,28 @@ pub(super) struct ActiveCheckoutGuard {
 impl ActiveCheckoutGuard {
     pub(super) async fn arm(proofs: Vec<crate::worktrees::OwnedProof>) -> Result<Self, ()> {
         let mut fences = Vec::new();
-        let mut watch_paths: Vec<PathBuf> = Vec::new();
+        let mut watch_targets: Vec<(PathBuf, Option<String>)> = Vec::new();
         for proof in &proofs {
             for dir in proof.fence_directories() {
                 fences.push(crate::worktrees::fence::capture_display(&dir));
             }
-            for path in proof.watch_paths() {
+            for (path, identity) in proof.watch_targets() {
                 let simplified = dunce::simplified(&path).to_path_buf();
                 let key = WatchKey::from_path(&simplified);
-                if !watch_paths.iter().any(|existing| WatchKey::from_path(existing) == key) {
-                    watch_paths.push(simplified);
+                if let Some((_, existing_id)) = watch_targets.iter_mut().find(|(p, _)| WatchKey::from_path(p) == key) {
+                    if let Some(new_id) = identity {
+                        match existing_id {
+                            Some(prev) if prev != &new_id => return Err(()),
+                            None => *existing_id = Some(new_id),
+                            Some(_) => {}
+                        }
+                    }
+                } else {
+                    watch_targets.push((simplified, identity));
                 }
             }
         }
-        if watch_paths.is_empty() {
+        if watch_targets.is_empty() {
             return Ok(Self {
                 _lease: None,
                 revoked: Arc::new(AtomicBool::new(false)),
@@ -678,10 +734,11 @@ impl ActiveCheckoutGuard {
             });
         }
         let registry = shared_watcher();
-        let lease = if let Some(lease) = registry.try_subscribe_fast(&watch_paths) {
+        let lease = if let Some(lease) = registry.try_subscribe_fast(&watch_targets) {
             lease
         } else {
             let registry = Arc::clone(registry);
+            let watch_paths: Vec<PathBuf> = watch_targets.into_iter().map(|(path, _)| path).collect();
             tokio::task::spawn_blocking(move || registry.subscribe_blocking(watch_paths)).await.map_err(|_| ())??
         };
         let revoked = Arc::clone(&lease.revoked);
@@ -731,9 +788,10 @@ mod tests {
 
         let mut leases_a = Vec::new();
         for _ in 0..16 {
-            let paths = vec![dir_a.clone()];
-            let lease =
-                registry.try_subscribe_fast(&paths).unwrap_or_else(|| registry.subscribe_blocking(paths).unwrap());
+            let target = [(dir_a.clone(), None)];
+            let lease = registry
+                .try_subscribe_fast(&target)
+                .unwrap_or_else(|| registry.subscribe_blocking(vec![dir_a.clone()]).unwrap());
             leases_a.push(lease);
         }
         let lease_b = registry.subscribe_blocking(vec![dir_b.clone()]).unwrap();
@@ -814,7 +872,7 @@ mod tests {
         registry.inject_event(Err(notify::Error::generic("simulated buffer overflow")));
         assert!(prior_lease.revoked.load(Ordering::Acquire));
         assert!(
-            registry.try_subscribe_fast(std::slice::from_ref(&dir_a)).is_none(),
+            registry.try_subscribe_fast(&[(dir_a.clone(), None)]).is_none(),
             "fast path must refuse admission while watcher is errored"
         );
         // Prior lease is still alive; subscribe_blocking replaces the errored watcher immediately.
@@ -855,7 +913,7 @@ mod tests {
         registry.inject_event(Ok(rm_ev));
         assert!(lease1.revoked.load(Ordering::Acquire));
         assert!(
-            registry.try_subscribe_fast(std::slice::from_ref(&dir)).is_none(),
+            registry.try_subscribe_fast(&[(dir.clone(), None)]).is_none(),
             "stale path must bypass try_subscribe_fast"
         );
 
@@ -925,5 +983,80 @@ mod tests {
         registry.wait_pending_unwatches().await;
         assert_eq!(registry.watched_path_count(), 0);
         let _ = std::fs::remove_dir_all(&repo);
+    }
+
+    #[tokio::test]
+    async fn registry_detects_silent_directory_identity_change_without_remove_event() {
+        let registry = Arc::new(CheckoutWatcherRegistry::new());
+        let parent = crate::shared::test_dir("watch-silent-identity-parent");
+        let dir = parent.join("checkout");
+        std::fs::create_dir_all(&dir).unwrap();
+        let old_id = crate::files::directory_identity(&dir).unwrap();
+
+        let lease1 = registry.subscribe_blocking(vec![dir.clone()]).unwrap();
+        // Matching in-memory identity succeeds on the syscall-free fast path.
+        let fast_same = registry.try_subscribe_fast(&[(dir.clone(), Some(old_id.clone()))]);
+        assert!(fast_same.is_some(), "matching directory identity should take the fast path");
+        drop(fast_same);
+
+        // Simulate Windows ReadDirectoryChangesW silently dropping its watch WITHOUT delivering
+        // any Remove event, then physically replace the directory on disk with a new identity.
+        registry.simulate_os_watch_drop(&dir);
+        let moved_aside = parent.join("checkout-old");
+        std::fs::rename(&dir, &moved_aside).unwrap();
+        std::fs::create_dir_all(&dir).unwrap();
+        let new_id = crate::files::directory_identity(&dir).unwrap();
+        assert_ne!(old_id, new_id, "recreated directory must have a fresh directory identity");
+
+        // No Remove event was injected; `try_subscribe_fast` must still reject the stale entry
+        // because the new OwnedProof in-memory identity differs from `entry.identity`.
+        assert!(
+            registry.try_subscribe_fast(&[(dir.clone(), Some(new_id.clone()))]).is_none(),
+            "mismatched OwnedProof identity must bypass try_subscribe_fast even without a Remove event"
+        );
+
+        // Fallback to `subscribe_blocking` detects the identity change and re-arms the OS watch
+        // on the recreated directory so real `.git` revocation fires immediately.
+        let lease2 = registry.subscribe_blocking(vec![dir.clone()]).unwrap();
+        assert!(!lease2.revoked.load(Ordering::Acquire));
+        assert_eq!(registry.path_refcount(&dir), 2);
+        std::fs::write(dir.join(".git"), b"gitdir: /tmp/silent-recreated\n").unwrap();
+        std::fs::remove_file(dir.join(".git")).unwrap();
+        wait_revoked(&lease2).await;
+
+        drop(lease1);
+        drop(lease2);
+        registry.wait_pending_unwatches().await;
+        assert_eq!(registry.watched_path_count(), 0);
+        let _ = std::fs::remove_dir_all(&parent);
+    }
+
+    #[tokio::test]
+    async fn registry_marks_watched_paths_stale_when_by_path_is_empty() {
+        let registry = Arc::new(CheckoutWatcherRegistry::new());
+        let parent = crate::shared::test_dir("watch-watched-paths-gap");
+        let dir = parent.join("checkout");
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let lease1 = registry.subscribe_blocking(vec![dir.clone()]).unwrap();
+        // Simulate the transient window where subscriber removal has emptied `by_path` while
+        // `watched_paths` still tracks the OS watch (before deferred `release_blocking` runs).
+        registry.remove_subscriber(lease1.sub_id, &lease1.watch_keys);
+        assert_eq!(registry.subscriber_count(), 0);
+
+        let mut rm_ev = notify::Event::new(EventKind::Remove(notify::event::RemoveKind::Folder));
+        rm_ev.paths.push(dir.clone());
+        registry.inject_event(Ok(rm_ev));
+
+        assert!(
+            registry.try_subscribe_fast(&[(dir.clone(), None)]).is_none(),
+            "structural event during empty by_path window must mark watched_paths entry stale"
+        );
+
+        drop(lease1);
+        registry.wait_pending_unwatches().await;
+        assert_eq!(registry.watched_path_count(), 0);
+        assert!(registry.subscriptions.lock().unwrap().watched_paths.is_empty());
+        let _ = std::fs::remove_dir_all(&parent);
     }
 }
