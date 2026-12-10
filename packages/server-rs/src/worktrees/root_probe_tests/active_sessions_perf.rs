@@ -91,6 +91,7 @@ async fn active_sessions_shared_watcher_multiplexes_16_concurrent_requests_clean
     .expect("both concurrent responses must receive checkout revocation from the shared watcher");
 
     // Once all guards drop, RAII cleanup removes every refcount for this workspace's paths.
+    shared_watcher().wait_pending_unwatches().await;
     assert_eq!(shared_watcher().path_refcount(&root), 0);
     assert_eq!(shared_watcher().path_refcount(&linked), 0);
 }

@@ -84,19 +84,22 @@ async fn active_sessions_guards_two_checkout_revocation_shared_deadline_and_fore
                 }
                 (Method::POST, "/api/worktree/refresh") => Status::NO_CONTENT.into_response(),
                 (Method::GET, "/api/session") => {
-                    // Mode 3: healthy workspace with foreign broken lookups (same projectID outside
-                    // owned checkouts + native workspaceID exclusion).
+                    // Mode 3: healthy workspace with foreign broken lookups outside the 2-page desc
+                    // batch window (`ses_foreign_same_proj` + `ses_foreign_ws` discovered by
+                    // `resolve_failed_active_lookups` asc scan; `ses_foreign_broken` absent).
                     // Mode 4: workspace with an owned broken lookup outside the 2-page desc batch
                     // window (`ses_own_broken` discovered by `resolve_failed_active_lookups` asc scan).
                     let is_asc = request.uri().query().is_some_and(|q| q.contains("order=asc"));
                     let mut rows = vec![
                         json!({"id": "ses_a", "projectID": "project_root_probe", "location": {"directory": linked_a}}),
                         json!({"id": "ses_b", "projectID": "project_root_probe", "location": {"directory": linked_b}}),
-                        json!({"id": "ses_foreign_same_proj", "projectID": "project_root_probe", "location": {"directory": foreign_dir}}),
-                        json!({"id": "ses_foreign_ws", "projectID": "project_root_probe", "location": {"directory": root, "workspaceID": "ws_remote"}}),
                     ];
-                    if current_mode == 4 && is_asc {
-                        rows.push(json!({"id": "ses_own_broken", "projectID": "project_root_probe", "location": {"directory": root}}));
+                    if is_asc {
+                        rows.push(json!({"id": "ses_foreign_same_proj", "projectID": "project_root_probe", "location": {"directory": foreign_dir}}));
+                        rows.push(json!({"id": "ses_foreign_ws", "projectID": "project_root_probe", "location": {"directory": root, "workspaceID": "ws_remote"}}));
+                        if current_mode == 4 {
+                            rows.push(json!({"id": "ses_own_broken", "projectID": "project_root_probe", "location": {"directory": root}}));
+                        }
                     }
                     Json(json!({"data": rows, "cursor": {"next": null}})).into_response()
                 }

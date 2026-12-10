@@ -2,7 +2,7 @@
 //! checkout-revocation guards, with per-path reference counting, RAII `Drop` cleanup, and
 //! fail-closed handling for watcher errors and overflow/`Rescan` events.
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     path::{Path, PathBuf},
     sync::{
         Arc, LazyLock, Mutex, PoisonError,
@@ -14,6 +14,58 @@ use notify::{EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 use tokio::sync::Notify;
 
 use crate::shared::panic_guard::Lock;
+
+#[cfg(windows)]
+fn trim_trailing_win_seps(raw: &str) -> &str {
+    let trimmed = raw.trim_end_matches('\\');
+    if trimmed.len() == 2 && trimmed.as_bytes()[1] == b':' && raw.len() >= 3 {
+        &raw[..3]
+    } else if trimmed.is_empty() && !raw.is_empty() {
+        "\\"
+    } else {
+        trimmed
+    }
+}
+
+/// Platform-normalized lookup key for watched directories. On Windows, strips verbatim prefixes
+/// via `dunce::simplified`, normalizes separators and trailing slashes, and folds ASCII case so
+/// registration keys, event lookups, and ancestor prefix checks match regardless of spelling.
+#[cfg(windows)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+struct WatchKey(String);
+
+#[cfg(not(windows))]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+struct WatchKey(PathBuf);
+
+impl WatchKey {
+    fn from_path(path: &Path) -> Self {
+        let simplified = dunce::simplified(path);
+        #[cfg(windows)]
+        {
+            let raw = simplified.to_string_lossy().replace('/', "\\");
+            Self(trim_trailing_win_seps(&raw).to_ascii_lowercase())
+        }
+        #[cfg(not(windows))]
+        {
+            Self(simplified.to_path_buf())
+        }
+    }
+
+    fn is_strict_descendant_of(&self, ancestor: &Self) -> bool {
+        #[cfg(windows)]
+        {
+            if self.0.len() <= ancestor.0.len() || !self.0.starts_with(&ancestor.0) {
+                return false;
+            }
+            ancestor.0.ends_with('\\') || self.0.as_bytes().get(ancestor.0.len()) == Some(&b'\\')
+        }
+        #[cfg(not(windows))]
+        {
+            self.0 != ancestor.0 && self.0.starts_with(&ancestor.0)
+        }
+    }
+}
 
 #[derive(Clone)]
 struct Subscriber {
@@ -32,25 +84,92 @@ impl Subscriber {
 #[derive(Default)]
 struct SubscriptionMap {
     all: HashMap<u64, Subscriber>,
-    by_path: HashMap<PathBuf, Vec<u64>>,
+    by_path: HashMap<WatchKey, Vec<u64>>,
+    errored: bool,
+    error_epoch: u64,
+    stale_paths: HashSet<WatchKey>,
+}
+
+struct WatchEntry {
+    os_path: PathBuf,
+    refcount: usize,
+    watched: bool,
+    identity: Option<String>,
+    /// On macOS, `FsEventWatcher` stops and purges its device event stream on every `watch`/`unwatch`
+    /// mutation. Keeping one watcher per watched path prevents mutating path B from creating a
+    /// blind window for active guards on path A while still multiplexing concurrent guards on the
+    /// same path.
+    #[cfg(target_os = "macos")]
+    watcher: Option<RecommendedWatcher>,
 }
 
 #[derive(Default)]
 struct WatcherState {
+    #[cfg(not(target_os = "macos"))]
     watcher: Option<RecommendedWatcher>,
-    refcounts: HashMap<PathBuf, usize>,
+    entries: HashMap<WatchKey, WatchEntry>,
+}
+
+impl WatcherState {
+    fn has_live_watch(&self, key: &WatchKey) -> bool {
+        #[cfg(not(target_os = "macos"))]
+        {
+            self.watcher.is_some() && self.entries.get(key).is_some_and(|e| e.refcount > 0 && e.watched)
+        }
+        #[cfg(target_os = "macos")]
+        {
+            self.entries.get(key).is_some_and(|e| e.refcount > 0 && e.watched && e.watcher.is_some())
+        }
+    }
+
+    fn unwatch_entry(&mut self, key: &WatchKey) {
+        #[cfg(not(target_os = "macos"))]
+        {
+            if let Some(entry) = self.entries.get_mut(key)
+                && entry.watched
+            {
+                if let Some(watcher) = self.watcher.as_mut() {
+                    let _ = watcher.unwatch(&entry.os_path);
+                }
+                entry.watched = false;
+            }
+        }
+        #[cfg(target_os = "macos")]
+        {
+            if let Some(entry) = self.entries.get_mut(key) {
+                entry.watcher = None;
+                entry.watched = false;
+            }
+        }
+    }
+
+    fn reset_all_watchers(&mut self) {
+        #[cfg(not(target_os = "macos"))]
+        {
+            self.watcher = None;
+        }
+        for entry in self.entries.values_mut() {
+            #[cfg(target_os = "macos")]
+            {
+                entry.watcher = None;
+            }
+            entry.watched = false;
+        }
+    }
 }
 
 pub(crate) struct CheckoutWatcherRegistry {
     /// Serializes OS watcher creation, `watch`/`unwatch`, and per-path refcounts.
     /// Never acquired from the `notify` callback thread.
     watcher_op: Mutex<WatcherState>,
-    /// Active subscribers by ID and watched directory. Acquired briefly in the `notify` callback
-    /// and during registration/unregistration, never held across `watcher.watch`/`unwatch`.
+    /// Active subscribers, watcher error state, and stale-path flags. Acquired briefly in the
+    /// `notify` callback and during registration/unregistration, never held across
+    /// `watcher.watch`/`unwatch`.
     subscriptions: Arc<Lock<SubscriptionMap>>,
     next_id: AtomicU64,
     watcher_creations: AtomicUsize,
-    watcher_errored: Arc<AtomicBool>,
+    pending_unwatches: AtomicUsize,
+    unwatch_done: Notify,
 }
 
 static SHARED_WATCHER: LazyLock<Arc<CheckoutWatcherRegistry>> =
@@ -96,76 +215,77 @@ fn collect_ids(map: &SubscriptionMap, ids: &[u64], out: &mut Vec<Subscriber>) {
     }
 }
 
-fn dispatch_event(
-    subscriptions: &Lock<SubscriptionMap>,
-    watcher_errored: &AtomicBool,
-    res: notify::Result<notify::Event>,
-) {
+fn normalize_paths(raw_paths: Vec<PathBuf>) -> Vec<(WatchKey, PathBuf)> {
+    let mut out: Vec<(WatchKey, PathBuf)> = Vec::with_capacity(raw_paths.len());
+    for path in raw_paths {
+        let os_path = dunce::simplified(&path).to_path_buf();
+        let key = WatchKey::from_path(&os_path);
+        if !out.iter().any(|(existing, _)| existing == &key) {
+            out.push((key, os_path));
+        }
+    }
+    out
+}
+
+fn dispatch_event(subscriptions: &Lock<SubscriptionMap>, watcher_epoch: u64, res: notify::Result<notify::Event>) {
     let to_trip: Vec<Subscriber> = match res {
         Err(_) => {
-            watcher_errored.store(true, Ordering::Release);
-            subscriptions.lock().unwrap().all.values().cloned().collect()
+            let mut map = subscriptions.lock().unwrap();
+            if watcher_epoch == map.error_epoch {
+                map.errored = true;
+            }
+            map.all.values().cloned().collect()
         }
         Ok(event) => {
             if event.need_rescan() || matches!(event.kind, EventKind::Any | EventKind::Other) || event.paths.is_empty()
             {
-                subscriptions.lock().unwrap().all.values().cloned().collect()
+                let mut map = subscriptions.lock().unwrap();
+                let keys: Vec<WatchKey> = map.by_path.keys().cloned().collect();
+                map.stale_paths.extend(keys);
+                map.all.values().cloned().collect()
             } else if matches!(event.kind, EventKind::Access(_)) {
                 return;
             } else {
                 let structural =
                     matches!(event.kind, EventKind::Remove(_) | EventKind::Modify(notify::event::ModifyKind::Name(_)));
-                let map = subscriptions.lock().unwrap();
+                let mut map = subscriptions.lock().unwrap();
                 let mut matched = Vec::new();
+                let mut newly_stale = Vec::new();
                 for raw_path in &event.paths {
                     let simplified = dunce::simplified(raw_path);
+                    let path_key = WatchKey::from_path(simplified);
                     let parent = simplified.parent();
                     let child_triggers =
                         is_git_or_admin_entry(simplified) || (structural && parent.is_some_and(is_worktrees_dir));
-                    let mut exact_hit = false;
-                    let mut parent_hit = false;
+
                     // Exact match: the watched directory itself changed/was removed/renamed.
-                    if let Some(ids) = map.by_path.get(simplified) {
+                    if let Some(ids) = map.by_path.get(&path_key) {
                         collect_ids(&map, ids, &mut matched);
-                        exact_hit = true;
+                        if structural {
+                            newly_stale.push(path_key.clone());
+                        }
                     }
+
                     // Direct child match: NonRecursive watches report `<dir>/<child>`.
-                    if let Some(parent_path) = parent
-                        && let Some(ids) = map.by_path.get(parent_path)
+                    if child_triggers
+                        && let Some(parent_path) = parent
+                        && let Some(ids) = map.by_path.get(&WatchKey::from_path(parent_path))
                     {
-                        if child_triggers {
+                        collect_ids(&map, ids, &mut matched);
+                    }
+
+                    // Ancestor match (unconditional so renaming/removing `<repo>/.codenomad` still
+                    // revokes `<repo>/.codenomad/worktrees/<wt>` even when `<repo>` is also watched).
+                    for (target, ids) in &map.by_path {
+                        if target.is_strict_descendant_of(&path_key) {
                             collect_ids(&map, ids, &mut matched);
-                        }
-                        parent_hit = true;
-                    }
-                    #[cfg(windows)]
-                    if !exact_hit && !parent_hit {
-                        let needle = simplified.to_string_lossy();
-                        let parent_needle = parent.map(|p| p.to_string_lossy());
-                        for (target, ids) in &map.by_path {
-                            let candidate = target.to_string_lossy();
-                            if candidate.eq_ignore_ascii_case(&needle) {
-                                collect_ids(&map, ids, &mut matched);
-                                exact_hit = true;
-                            } else if parent_needle.as_ref().is_some_and(|p| candidate.eq_ignore_ascii_case(p)) {
-                                if child_triggers {
-                                    collect_ids(&map, ids, &mut matched);
-                                }
-                                parent_hit = true;
-                            }
-                        }
-                    }
-                    if exact_hit || !parent_hit {
-                        // Coalesced directory notifications (e.g. macOS FSEvents) or ancestor
-                        // renames/removals report an ancestor directory of a watched target
-                        // (including nested watched targets when an outer watched dir changed).
-                        for (target, ids) in &map.by_path {
-                            if target != simplified && target.starts_with(simplified) {
-                                collect_ids(&map, ids, &mut matched);
+                            if structural {
+                                newly_stale.push(target.clone());
                             }
                         }
                     }
                 }
+                map.stale_paths.extend(newly_stale);
                 matched
             }
         }
@@ -178,14 +298,15 @@ fn dispatch_event(
 pub(crate) struct WatcherLease {
     registry: Arc<CheckoutWatcherRegistry>,
     sub_id: u64,
-    watch_paths: Vec<PathBuf>,
+    watch_keys: Vec<WatchKey>,
     revoked: Arc<AtomicBool>,
     notify: Arc<Notify>,
 }
 
 impl Drop for WatcherLease {
     fn drop(&mut self) {
-        self.registry.unsubscribe(self.sub_id, &self.watch_paths);
+        let keys = std::mem::take(&mut self.watch_keys);
+        self.registry.unsubscribe(self.sub_id, keys);
     }
 }
 
@@ -196,122 +317,286 @@ impl CheckoutWatcherRegistry {
             subscriptions: Arc::new(Lock::new(SubscriptionMap::default())),
             next_id: AtomicU64::new(1),
             watcher_creations: AtomicUsize::new(0),
-            watcher_errored: Arc::new(AtomicBool::new(false)),
+            pending_unwatches: AtomicUsize::new(0),
+            unwatch_done: Notify::new(),
         }
     }
 
-    fn insert_subscriber(&self, watch_paths: &[PathBuf]) -> (u64, Arc<AtomicBool>, Arc<Notify>) {
-        let sub_id = self.next_id.fetch_add(1, Ordering::Relaxed);
-        let revoked = Arc::new(AtomicBool::new(false));
-        let notify = Arc::new(Notify::new());
-        let sub = Subscriber { revoked: Arc::clone(&revoked), notify: Arc::clone(&notify) };
-        let mut map = self.subscriptions.lock().unwrap();
-        map.all.insert(sub_id, sub);
-        for path in watch_paths {
-            map.by_path.entry(path.clone()).or_default().push(sub_id);
-        }
-        (sub_id, revoked, notify)
-    }
-
-    fn remove_subscriber(&self, sub_id: u64, watch_paths: &[PathBuf]) {
+    fn remove_subscriber(&self, sub_id: u64, watch_keys: &[WatchKey]) {
         let mut map = self.subscriptions.lock().unwrap();
         map.all.remove(&sub_id);
-        for path in watch_paths {
-            let empty = if let Some(ids) = map.by_path.get_mut(path) {
+        for key in watch_keys {
+            let empty = if let Some(ids) = map.by_path.get_mut(key) {
                 ids.retain(|id| *id != sub_id);
                 ids.is_empty()
             } else {
                 false
             };
             if empty {
-                map.by_path.remove(path);
+                map.by_path.remove(key);
             }
         }
     }
 
-    /// Lock-free / syscall-free fast path when the shared watcher is already alive and every
-    /// required path already has a positive refcount.
-    pub(crate) fn try_subscribe_fast(self: &Arc<Self>, watch_paths: &[PathBuf]) -> Option<WatcherLease> {
+    fn watch_in_state(&self, state: &mut WatcherState, key: &WatchKey, os_path: &Path, epoch: u64) -> Result<(), ()> {
+        #[cfg(not(target_os = "macos"))]
+        {
+            let _ = key;
+            if state.watcher.is_none() {
+                let subs = Arc::clone(&self.subscriptions);
+                let watcher =
+                    notify::recommended_watcher(move |res| dispatch_event(&subs, epoch, res)).map_err(|_| ())?;
+                self.watcher_creations.fetch_add(1, Ordering::Relaxed);
+                state.watcher = Some(watcher);
+            }
+            state.watcher.as_mut().unwrap().watch(os_path, RecursiveMode::NonRecursive).map_err(|_| ())
+        }
+        #[cfg(target_os = "macos")]
+        {
+            let subs = Arc::clone(&self.subscriptions);
+            let mut watcher =
+                notify::recommended_watcher(move |res| dispatch_event(&subs, epoch, res)).map_err(|_| ())?;
+            watcher.watch(os_path, RecursiveMode::NonRecursive).map_err(|_| ())?;
+            self.watcher_creations.fetch_add(1, Ordering::Relaxed);
+            if let Some(entry) = state.entries.get_mut(key) {
+                entry.watcher = Some(watcher);
+            }
+            Ok(())
+        }
+    }
+
+    /// Non-blocking, syscall-free fast path when the shared watcher is already alive and every
+    /// required path is watched and clean.
+    pub(crate) fn try_subscribe_fast(self: &Arc<Self>, raw_watch_paths: &[PathBuf]) -> Option<WatcherLease> {
+        let watch_keys: Vec<WatchKey> = {
+            let mut keys = Vec::with_capacity(raw_watch_paths.len());
+            for path in raw_watch_paths {
+                let key = WatchKey::from_path(path);
+                if !keys.contains(&key) {
+                    keys.push(key);
+                }
+            }
+            keys
+        };
         let mut state = match self.watcher_op.try_lock() {
             Ok(guard) => guard,
             Err(std::sync::TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
             Err(std::sync::TryLockError::WouldBlock) => return None,
         };
-        if state.watcher.is_none() || self.watcher_errored.load(Ordering::Acquire) {
+        if !watch_keys.iter().all(|key| state.has_live_watch(key)) {
             return None;
         }
-        if !watch_paths.iter().all(|path| state.refcounts.get(path).copied().unwrap_or(0) > 0) {
-            return None;
+        let sub_id = self.next_id.fetch_add(1, Ordering::Relaxed);
+        let revoked = Arc::new(AtomicBool::new(false));
+        let notify = Arc::new(Notify::new());
+        {
+            let mut map = self.subscriptions.lock().unwrap();
+            if map.errored || watch_keys.iter().any(|key| map.stale_paths.contains(key)) {
+                return None;
+            }
+            map.all.insert(sub_id, Subscriber { revoked: Arc::clone(&revoked), notify: Arc::clone(&notify) });
+            for key in &watch_keys {
+                map.by_path.entry(key.clone()).or_default().push(sub_id);
+            }
         }
-        let (sub_id, revoked, notify) = self.insert_subscriber(watch_paths);
-        for path in watch_paths {
-            *state.refcounts.entry(path.clone()).or_insert(0) += 1;
+        for key in &watch_keys {
+            if let Some(entry) = state.entries.get_mut(key) {
+                entry.refcount += 1;
+            }
         }
-        Some(WatcherLease { registry: Arc::clone(self), sub_id, watch_paths: watch_paths.to_vec(), revoked, notify })
+        Some(WatcherLease { registry: Arc::clone(self), sub_id, watch_keys, revoked, notify })
     }
 
     pub(crate) fn subscribe_blocking(self: &Arc<Self>, raw_watch_paths: Vec<PathBuf>) -> Result<WatcherLease, ()> {
-        let mut watch_paths: Vec<PathBuf> = Vec::with_capacity(raw_watch_paths.len());
-        for path in raw_watch_paths {
-            let simplified = dunce::simplified(&path).to_path_buf();
-            if !watch_paths.iter().any(|existing| existing == &simplified) {
-                watch_paths.push(simplified);
+        let watch_paths = normalize_paths(raw_watch_paths);
+        let watch_keys: Vec<WatchKey> = watch_paths.iter().map(|(k, _)| k.clone()).collect();
+        let mut state = self.watcher_op.lock().unwrap_or_else(PoisonError::into_inner);
+
+        // If the OS watcher reported an error, replace it immediately and re-arm any still-active
+        // paths under `watcher_op` before admitting new subscribers.
+        let (was_errored, mut epoch) = {
+            let map = self.subscriptions.lock().unwrap();
+            (map.errored, map.error_epoch)
+        };
+        if was_errored {
+            state.reset_all_watchers();
+            {
+                let mut map = self.subscriptions.lock().unwrap();
+                map.error_epoch = map.error_epoch.wrapping_add(1);
+                map.errored = false;
+                epoch = map.error_epoch;
+            }
+            let existing: Vec<(WatchKey, PathBuf)> =
+                state.entries.iter().map(|(k, e)| (k.clone(), e.os_path.clone())).collect();
+            for (key, os_path) in existing {
+                self.subscriptions.lock().unwrap().stale_paths.remove(&key);
+                if self.watch_in_state(&mut state, &key, &os_path, epoch).is_ok() {
+                    if let Some(entry) = state.entries.get_mut(&key) {
+                        entry.watched = true;
+                        entry.identity = crate::files::directory_identity(&os_path).ok();
+                    }
+                } else {
+                    // Existing subscribers were already tripped by the error; mark the path stale
+                    // so a future request targeting it will re-attempt or fail closed.
+                    self.subscriptions.lock().unwrap().stale_paths.insert(key);
+                }
             }
         }
-        let mut state = self.watcher_op.lock().unwrap_or_else(PoisonError::into_inner);
-        if state.refcounts.is_empty() && self.watcher_errored.swap(false, Ordering::AcqRel) {
-            state.watcher = None;
-        }
-        if state.watcher.is_none() {
-            let subs = Arc::clone(&self.subscriptions);
-            let errored = Arc::clone(&self.watcher_errored);
-            let watcher =
-                notify::recommended_watcher(move |res| dispatch_event(&subs, &errored, res)).map_err(|_| ())?;
-            self.watcher_creations.fetch_add(1, Ordering::Relaxed);
-            state.watcher = Some(watcher);
-        }
-        let (sub_id, revoked, notify) = self.insert_subscriber(&watch_paths);
-        let mut newly_watched: Vec<PathBuf> = Vec::new();
-        for path in &watch_paths {
-            if state.refcounts.get(path).copied().unwrap_or(0) == 0 {
-                if state.watcher.as_mut().unwrap().watch(path, RecursiveMode::NonRecursive).is_err() {
-                    if let Some(watcher) = state.watcher.as_mut() {
-                        for added in &newly_watched {
-                            let _ = watcher.unwatch(added);
-                        }
+
+        let mut newly_added: Vec<WatchKey> = Vec::new();
+        for (key, os_path) in &watch_paths {
+            let is_stale = self.subscriptions.lock().unwrap().stale_paths.contains(key);
+            let current_identity = crate::files::directory_identity(os_path).ok();
+            let needs_watch = match state.entries.get(key) {
+                None => true,
+                Some(entry) => {
+                    !state.has_live_watch(key)
+                        || is_stale
+                        || current_identity.is_none()
+                        || entry.identity != current_identity
+                }
+            };
+            if needs_watch {
+                let existed = state.entries.contains_key(key);
+                if existed {
+                    state.unwatch_entry(key);
+                } else {
+                    state.entries.insert(
+                        key.clone(),
+                        WatchEntry {
+                            os_path: os_path.clone(),
+                            refcount: 0,
+                            watched: false,
+                            identity: None,
+                            #[cfg(target_os = "macos")]
+                            watcher: None,
+                        },
+                    );
+                    newly_added.push(key.clone());
+                }
+                // Clear stale flag BEFORE calling `watch()` so any concurrent remove/rename during
+                // registration re-sets it and causes the atomic admission check below to fail closed.
+                self.subscriptions.lock().unwrap().stale_paths.remove(key);
+                if self.watch_in_state(&mut state, key, os_path, epoch).is_err() {
+                    if existed {
+                        self.subscriptions.lock().unwrap().stale_paths.insert(key.clone());
                     }
-                    self.remove_subscriber(sub_id, &watch_paths);
+                    for added in &newly_added {
+                        state.unwatch_entry(added);
+                        state.entries.remove(added);
+                    }
                     return Err(());
                 }
-                newly_watched.push(path.clone());
-            }
-        }
-        for path in &watch_paths {
-            *state.refcounts.entry(path.clone()).or_insert(0) += 1;
-        }
-        Ok(WatcherLease { registry: Arc::clone(self), sub_id, watch_paths, revoked, notify })
-    }
-
-    fn unsubscribe(&self, sub_id: u64, watch_paths: &[PathBuf]) {
-        self.remove_subscriber(sub_id, watch_paths);
-        let mut state = self.watcher_op.lock().unwrap_or_else(PoisonError::into_inner);
-        let mut to_unwatch: Vec<PathBuf> = Vec::new();
-        for path in watch_paths {
-            if let Some(count) = state.refcounts.get_mut(path) {
-                *count = count.saturating_sub(1);
-                if *count == 0 {
-                    state.refcounts.remove(path);
-                    to_unwatch.push(path.clone());
+                if let Some(entry) = state.entries.get_mut(key) {
+                    entry.os_path = os_path.clone();
+                    entry.watched = true;
+                    entry.identity = current_identity;
                 }
             }
         }
-        if let Some(watcher) = state.watcher.as_mut() {
-            for path in &to_unwatch {
-                let _ = watcher.unwatch(path);
+
+        let sub_id = self.next_id.fetch_add(1, Ordering::Relaxed);
+        let revoked = Arc::new(AtomicBool::new(false));
+        let notify = Arc::new(Notify::new());
+        {
+            let mut map = self.subscriptions.lock().unwrap();
+            if map.errored || watch_keys.iter().any(|key| map.stale_paths.contains(key)) {
+                drop(map);
+                for added in &newly_added {
+                    state.unwatch_entry(added);
+                    state.entries.remove(added);
+                }
+                return Err(());
+            }
+            map.all.insert(sub_id, Subscriber { revoked: Arc::clone(&revoked), notify: Arc::clone(&notify) });
+            for key in &watch_keys {
+                map.by_path.entry(key.clone()).or_default().push(sub_id);
             }
         }
-        if state.refcounts.is_empty() && self.watcher_errored.swap(false, Ordering::AcqRel) {
-            state.watcher = None;
+        for key in &watch_keys {
+            if let Some(entry) = state.entries.get_mut(key) {
+                entry.refcount += 1;
+            }
+        }
+        Ok(WatcherLease { registry: Arc::clone(self), sub_id, watch_keys, revoked, notify })
+    }
+
+    fn release_blocking(&self, watch_keys: &[WatchKey]) {
+        let mut state = self.watcher_op.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut to_remove: Vec<WatchKey> = Vec::new();
+        for key in watch_keys {
+            if let Some(entry) = state.entries.get_mut(key) {
+                entry.refcount = entry.refcount.saturating_sub(1);
+                if entry.refcount == 0 {
+                    to_remove.push(key.clone());
+                }
+            }
+        }
+        for key in &to_remove {
+            state.unwatch_entry(key);
+            state.entries.remove(key);
+        }
+        if !to_remove.is_empty() {
+            let mut map = self.subscriptions.lock().unwrap();
+            for key in &to_remove {
+                map.stale_paths.remove(key);
+            }
+            if state.entries.is_empty() && map.errored {
+                state.reset_all_watchers();
+                map.error_epoch = map.error_epoch.wrapping_add(1);
+                map.errored = false;
+            }
+        }
+    }
+
+    fn unsubscribe(self: &Arc<Self>, sub_id: u64, watch_keys: Vec<WatchKey>) {
+        // Always detach subscriber synchronously so callbacks stop immediately.
+        self.remove_subscriber(sub_id, &watch_keys);
+        if watch_keys.is_empty() {
+            return;
+        }
+        // Non-blocking fast path when another guard still holds every path (no OS unwatch needed).
+        if let Ok(mut state) = self.watcher_op.try_lock()
+            && watch_keys.iter().all(|key| state.entries.get(key).is_some_and(|e| e.refcount > 1))
+        {
+            for key in &watch_keys {
+                if let Some(entry) = state.entries.get_mut(key) {
+                    entry.refcount -= 1;
+                }
+            }
+            return;
+        }
+        // Offload blocking `watcher.unwatch` / `watcher_op` lock off Tokio async worker threads.
+        if let Ok(handle) = tokio::runtime::Handle::try_current() {
+            let registry = Arc::clone(self);
+            registry.pending_unwatches.fetch_add(1, Ordering::AcqRel);
+            handle.spawn_blocking(move || {
+                struct DoneGuard(Arc<CheckoutWatcherRegistry>);
+                impl Drop for DoneGuard {
+                    fn drop(&mut self) {
+                        if self.0.pending_unwatches.fetch_sub(1, Ordering::AcqRel) == 1 {
+                            self.0.unwatch_done.notify_waiters();
+                        }
+                    }
+                }
+                let _done = DoneGuard(Arc::clone(&registry));
+                registry.release_blocking(&watch_keys);
+            });
+        } else {
+            self.release_blocking(&watch_keys);
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) async fn wait_pending_unwatches(&self) {
+        loop {
+            let notified = self.unwatch_done.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            if self.pending_unwatches.load(Ordering::Acquire) == 0 {
+                return;
+            }
+            notified.await;
         }
     }
 
@@ -322,13 +607,13 @@ impl CheckoutWatcherRegistry {
 
     #[cfg(test)]
     pub(crate) fn watched_path_count(&self) -> usize {
-        self.watcher_op.lock().unwrap_or_else(PoisonError::into_inner).refcounts.len()
+        self.watcher_op.lock().unwrap_or_else(PoisonError::into_inner).entries.len()
     }
 
     #[cfg(test)]
     pub(crate) fn path_refcount(&self, path: &Path) -> usize {
-        let key = dunce::simplified(path).to_path_buf();
-        self.watcher_op.lock().unwrap_or_else(PoisonError::into_inner).refcounts.get(&key).copied().unwrap_or(0)
+        let key = WatchKey::from_path(path);
+        self.watcher_op.lock().unwrap_or_else(PoisonError::into_inner).entries.get(&key).map_or(0, |e| e.refcount)
     }
 
     #[cfg(test)]
@@ -338,7 +623,26 @@ impl CheckoutWatcherRegistry {
 
     #[cfg(test)]
     pub(crate) fn inject_event(&self, res: notify::Result<notify::Event>) {
-        dispatch_event(&self.subscriptions, &self.watcher_errored, res);
+        let epoch = self.subscriptions.lock().unwrap().error_epoch;
+        dispatch_event(&self.subscriptions, epoch, res);
+    }
+
+    #[cfg(test)]
+    fn simulate_os_watch_drop(&self, path: &Path) {
+        let key = WatchKey::from_path(path);
+        let mut state = self.watcher_op.lock().unwrap_or_else(PoisonError::into_inner);
+        // Simulate notify internally dropping a watch (Linux IN_DELETE_SELF / Windows
+        // ERROR_ACCESS_DENIED) while leaving `entry.refcount > 0` and `entry.watched = true`.
+        #[cfg(not(target_os = "macos"))]
+        if let Some(os_path) = state.entries.get(&key).map(|e| e.os_path.clone())
+            && let Some(watcher) = state.watcher.as_mut()
+        {
+            let _ = watcher.unwatch(&os_path);
+        }
+        #[cfg(target_os = "macos")]
+        if let Some(entry) = state.entries.get_mut(&key) {
+            entry.watcher = None;
+        }
     }
 }
 
@@ -359,7 +663,8 @@ impl ActiveCheckoutGuard {
             }
             for path in proof.watch_paths() {
                 let simplified = dunce::simplified(&path).to_path_buf();
-                if !watch_paths.iter().any(|existing| existing == &simplified) {
+                let key = WatchKey::from_path(&simplified);
+                if !watch_paths.iter().any(|existing| WatchKey::from_path(existing) == key) {
                     watch_paths.push(simplified);
                 }
             }
@@ -402,6 +707,22 @@ mod tests {
     use super::*;
     use std::time::Duration;
 
+    async fn wait_revoked(lease: &WatcherLease) {
+        tokio::time::timeout(Duration::from_secs(3), async {
+            loop {
+                let notified = lease.notify.notified();
+                tokio::pin!(notified);
+                notified.as_mut().enable();
+                if lease.revoked.load(Ordering::Acquire) {
+                    return;
+                }
+                notified.await;
+            }
+        })
+        .await
+        .expect("subscriber must receive checkout revocation");
+    }
+
     #[tokio::test]
     async fn registry_multiplexes_one_watcher_with_raii_cleanup_and_targeted_delivery() {
         let registry = Arc::new(CheckoutWatcherRegistry::new());
@@ -417,7 +738,14 @@ mod tests {
         }
         let lease_b = registry.subscribe_blocking(vec![dir_b.clone()]).unwrap();
 
+        #[cfg(not(target_os = "macos"))]
         assert_eq!(registry.watcher_creations(), 1, "16 concurrent subscriptions must share 1 OS watcher");
+        #[cfg(target_os = "macos")]
+        assert_eq!(
+            registry.watcher_creations(),
+            2,
+            "macOS keeps one watcher per distinct path without cross-path purge"
+        );
         assert_eq!(registry.path_refcount(&dir_a), 16);
         assert_eq!(registry.path_refcount(&dir_b), 1);
         assert_eq!(registry.subscriber_count(), 17);
@@ -435,40 +763,28 @@ mod tests {
         std::fs::write(dir_a.join(".git"), b"gitdir: /tmp/fake\n").unwrap();
         std::fs::remove_file(dir_a.join(".git")).unwrap();
         for lease in &leases_a {
-            tokio::time::timeout(Duration::from_secs(3), async {
-                loop {
-                    let notified = lease.notify.notified();
-                    tokio::pin!(notified);
-                    notified.as_mut().enable();
-                    if lease.revoked.load(Ordering::Acquire) {
-                        return;
-                    }
-                    notified.await;
-                }
-            })
-            .await
-            .expect("every concurrent subscriber on dir_a must receive checkout revocation");
+            wait_revoked(lease).await;
         }
         assert!(!lease_b.revoked.load(Ordering::Acquire), "dir_b subscriber must remain unaffected");
 
-        // Drop half of leases_a: refcount drops from 16 to 8, path remains watched.
+        // Drop half of leases_a: refcount drops from 16 to 8 synchronously via fast path.
         leases_a.truncate(8);
         assert_eq!(registry.path_refcount(&dir_a), 8);
         assert_eq!(registry.subscriber_count(), 9);
 
-        // Drop all leases: refcounts and subscribers return to 0 with no leaks.
+        // Drop all leases: subscribers drop synchronously and RAII cleanup removes all watched paths.
         drop(leases_a);
         drop(lease_b);
-        assert_eq!(registry.watched_path_count(), 0);
         assert_eq!(registry.subscriber_count(), 0);
-        assert_eq!(registry.watcher_creations(), 1);
+        registry.wait_pending_unwatches().await;
+        assert_eq!(registry.watched_path_count(), 0);
 
         let _ = std::fs::remove_dir_all(&dir_a);
         let _ = std::fs::remove_dir_all(&dir_b);
     }
 
-    #[test]
-    fn registry_fails_closed_on_rescan_error_and_rolls_back_partial_watch_failure() {
+    #[tokio::test]
+    async fn registry_fails_closed_on_rescan_error_and_recovers_while_prior_lease_is_still_alive() {
         let registry = Arc::new(CheckoutWatcherRegistry::new());
         let dir_a = crate::shared::test_dir("watch-fail-a");
         let dir_b = crate::shared::test_dir("watch-fail-b");
@@ -489,23 +805,125 @@ mod tests {
         assert!(lease_b.revoked.load(Ordering::Acquire), "Rescan must fail closed for all subscribers");
         drop(lease_a);
         drop(lease_b);
+        registry.wait_pending_unwatches().await;
 
-        // Notify error fails closed across ALL active subscribers and resets watcher once drained.
-        let lease_a2 = registry.subscribe_blocking(vec![dir_a.clone()]).unwrap();
-        let lease_b2 = registry.subscribe_blocking(vec![dir_b.clone()]).unwrap();
+        // Notify error trips all active subscribers, refuses try_subscribe_fast, and immediately
+        // replaces the watcher when a new subscriber arrives while the prior lease is STILL ALIVE.
+        let prior_lease = registry.subscribe_blocking(vec![dir_a.clone()]).unwrap();
+        let creations_before_err = registry.watcher_creations();
         registry.inject_event(Err(notify::Error::generic("simulated buffer overflow")));
-        assert!(lease_a2.revoked.load(Ordering::Acquire));
-        assert!(lease_b2.revoked.load(Ordering::Acquire));
-        drop(lease_a2);
-        drop(lease_b2);
-        assert_eq!(registry.watched_path_count(), 0);
-        // After draining from a watcher error, next subscription recreates a healthy watcher.
-        let lease_fresh = registry.subscribe_blocking(vec![dir_a.clone()]).unwrap();
-        assert_eq!(registry.watcher_creations(), 2, "errored watcher should recreate once drained");
-        drop(lease_fresh);
+        assert!(prior_lease.revoked.load(Ordering::Acquire));
+        assert!(
+            registry.try_subscribe_fast(std::slice::from_ref(&dir_a)).is_none(),
+            "fast path must refuse admission while watcher is errored"
+        );
+        // Prior lease is still alive; subscribe_blocking replaces the errored watcher immediately.
+        let fresh_lease = registry.subscribe_blocking(vec![dir_a.clone()]).unwrap();
+        assert!(
+            registry.watcher_creations() > creations_before_err,
+            "subscribe_blocking must replace an errored watcher even while an old lease is still held"
+        );
+        assert!(!fresh_lease.revoked.load(Ordering::Acquire));
+        assert_eq!(registry.path_refcount(&dir_a), 2);
+        // Fresh watcher actively detects real `.git` revocation for fresh_lease.
+        std::fs::write(dir_a.join(".git"), b"gitdir: /tmp/fake\n").unwrap();
+        std::fs::remove_file(dir_a.join(".git")).unwrap();
+        wait_revoked(&fresh_lease).await;
+
+        drop(prior_lease);
+        drop(fresh_lease);
+        registry.wait_pending_unwatches().await;
         assert_eq!(registry.watched_path_count(), 0);
 
         let _ = std::fs::remove_dir_all(&dir_a);
         let _ = std::fs::remove_dir_all(&dir_b);
+    }
+
+    #[tokio::test]
+    async fn registry_rewatches_recreated_directory_while_prior_lease_is_still_alive() {
+        let registry = Arc::new(CheckoutWatcherRegistry::new());
+        let parent = crate::shared::test_dir("watch-recreate-parent");
+        let dir = parent.join("checkout");
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let lease1 = registry.subscribe_blocking(vec![dir.clone()]).unwrap();
+        // Simulate notify dropping its OS watch when the directory is deleted/moved while
+        // `lease1` still holds `refcount == 1`, then physically remove and recreate `dir`.
+        registry.simulate_os_watch_drop(&dir);
+        let mut rm_ev = notify::Event::new(EventKind::Remove(notify::event::RemoveKind::Folder));
+        rm_ev.paths.push(dir.clone());
+        registry.inject_event(Ok(rm_ev));
+        assert!(lease1.revoked.load(Ordering::Acquire));
+        assert!(
+            registry.try_subscribe_fast(std::slice::from_ref(&dir)).is_none(),
+            "stale path must bypass try_subscribe_fast"
+        );
+
+        let moved_aside = parent.join("checkout-old");
+        std::fs::rename(&dir, &moved_aside).unwrap();
+        std::fs::create_dir_all(&dir).unwrap();
+
+        // While lease1 is still alive, lease2 must re-watch the recreated directory cleanly.
+        // Without re-watching, the real `.git` revocation below would never fire because the
+        // previous OS watch was dropped above.
+        let lease2 = registry.subscribe_blocking(vec![dir.clone()]).unwrap();
+        assert!(!lease2.revoked.load(Ordering::Acquire));
+        assert_eq!(registry.path_refcount(&dir), 2);
+        std::fs::write(dir.join(".git"), b"gitdir: /tmp/recreated\n").unwrap();
+        std::fs::remove_file(dir.join(".git")).unwrap();
+        wait_revoked(&lease2).await;
+
+        drop(lease1);
+        drop(lease2);
+        registry.wait_pending_unwatches().await;
+        assert_eq!(registry.watched_path_count(), 0);
+        let _ = std::fs::remove_dir_all(&parent);
+    }
+
+    #[tokio::test]
+    async fn registry_routes_ancestor_rename_under_watched_repo_and_windows_case_variants() {
+        let registry = Arc::new(CheckoutWatcherRegistry::new());
+        let repo = crate::shared::test_dir("watch-ancestor-repo");
+        let dot_cn = repo.join(".codenomad");
+        let wt = dot_cn.join("worktrees").join("wt1");
+        std::fs::create_dir_all(&wt).unwrap();
+
+        let lease_repo = registry.subscribe_blocking(vec![repo.clone()]).unwrap();
+        let lease_wt = registry.subscribe_blocking(vec![wt.clone()]).unwrap();
+
+        // Renaming `<repo>/.codenomad` has parent `<repo>` (which IS in `by_path`), yet must STILL
+        // revoke `<repo>/.codenomad/worktrees/wt1` via the unconditional ancestor check.
+        let mut rename_ev =
+            notify::Event::new(EventKind::Modify(notify::event::ModifyKind::Name(notify::event::RenameMode::From)));
+        rename_ev.paths.push(dot_cn.clone());
+        registry.inject_event(Ok(rename_ev));
+        assert!(
+            lease_wt.revoked.load(Ordering::Acquire),
+            "renaming <repo>/.codenomad must revoke nested worktree even when <repo> is also watched"
+        );
+        assert!(!lease_repo.revoked.load(Ordering::Acquire), "unrelated repo subdir rename must not trip repo itself");
+
+        #[cfg(windows)]
+        {
+            // Windows case-insensitive + verbatim prefix + forward-slash normalization.
+            let upper_verbatim = PathBuf::from(format!("\\\\?\\{}", wt.to_string_lossy().to_ascii_uppercase()));
+            assert_eq!(WatchKey::from_path(&wt), WatchKey::from_path(&upper_verbatim));
+            let forward_slashes = PathBuf::from(wt.to_string_lossy().replace('\\', "/").to_ascii_lowercase());
+            assert_eq!(WatchKey::from_path(&wt), WatchKey::from_path(&forward_slashes));
+
+            let lease_case = registry.subscribe_blocking(vec![upper_verbatim]).unwrap();
+            assert_eq!(registry.path_refcount(&wt), 2, "case variants must share the same refcounted entry");
+            let mut mixed_git_ev = notify::Event::new(EventKind::Remove(notify::event::RemoveKind::File));
+            mixed_git_ev.paths.push(PathBuf::from(format!("{}/.GIT", wt.to_string_lossy().to_ascii_lowercase())));
+            registry.inject_event(Ok(mixed_git_ev));
+            assert!(lease_case.revoked.load(Ordering::Acquire), "mixed-case Windows event must trip subscriber");
+            drop(lease_case);
+        }
+
+        drop(lease_repo);
+        drop(lease_wt);
+        registry.wait_pending_unwatches().await;
+        assert_eq!(registry.watched_path_count(), 0);
+        let _ = std::fs::remove_dir_all(&repo);
     }
 }
