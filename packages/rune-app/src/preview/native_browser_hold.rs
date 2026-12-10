@@ -298,6 +298,23 @@ impl SessionHolds {
             })),
         ));
     }
+
+    #[cfg(test)]
+    pub(super) fn seed_passive_hold_for_test(&mut self, tab: &str, backend: Backend) {
+        let (stop, _) = bounded(1);
+        let (_, done) = bounded(1);
+        let (status, _) = watch::channel((false, false));
+        self.0.push((
+            tab.to_owned(),
+            ViewHold(Some(Active {
+                backend,
+                status,
+                recent_until: None,
+                stop,
+                done,
+            })),
+        ));
+    }
 }
 
 fn scoped_backend(project: &Backend, session: &str) -> Backend {

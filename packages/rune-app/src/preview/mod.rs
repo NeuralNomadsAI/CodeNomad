@@ -1612,6 +1612,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
     {
         changed |= native_browser_bridge::poll(s, tx);
+        changed |= native_browser_views::reap(s);
     }
     // Keep GLib/WebKitGTK and macOS WKWebView responsive only while a native preview is visible.
     #[cfg(target_os = "linux")]

@@ -415,7 +415,7 @@ impl PlatformHost {
 
     pub(super) fn close(&mut self) {
         #[cfg(test)]
-        if let Some(count) = self.close_count.take() {
+        if let Some(count) = self.close_count.as_ref() {
             count.set(count.get() + 1);
         }
         self.comment_mode = false;

@@ -12,6 +12,8 @@ pub(super) const MAX_PARKED_VIEWS: usize = 4;
 pub(super) struct ParkedViews {
     hosts: HashMap<String, PlatformHost>,
     order: VecDeque<String>,
+    /// Set while `native_browser_bridge::poll` has temporarily extracted `Bridge` from `State`.
+    eviction_suspended: bool,
 }
 
 impl ParkedViews {
@@ -45,11 +47,18 @@ impl ParkedViews {
         self.hosts.iter_mut()
     }
 
+    pub(super) fn set_eviction_suspended(&mut self, suspended: bool) {
+        self.eviction_suspended = suspended;
+    }
+
+    pub(super) fn is_eviction_suspended(&self) -> bool {
+        self.eviction_suspended
+    }
+
     pub(super) fn insert(&mut self, session: String, host: PlatformHost) {
         self.remove_from_order(&session);
-        if let Some(mut previous) = self.hosts.insert(session.clone(), host) {
-            previous.close();
-        }
+        // Dropping any replaced PlatformHost runs PlatformHost::drop -> close() once.
+        drop(self.hosts.insert(session.clone(), host));
         self.order.push_back(session);
     }
 
@@ -73,19 +82,14 @@ impl ParkedViews {
 
     pub(super) fn close_and_remove(&mut self, session: &str) -> bool {
         self.remove_from_order(session);
-        if let Some(mut host) = self.hosts.remove(session) {
-            host.close();
-            true
-        } else {
-            false
-        }
+        // Dropping the removed PlatformHost invokes PlatformHost::drop -> close() once.
+        self.hosts.remove(session).is_some()
     }
 
     pub(super) fn clear(&mut self) {
         self.order.clear();
-        for (_, mut host) in self.hosts.drain() {
-            host.close();
-        }
+        // Dropping each PlatformHost invokes PlatformHost::drop -> close() once.
+        self.hosts.clear();
     }
 
     fn remove_from_order(&mut self, session: &str) {
@@ -103,9 +107,8 @@ impl ParkedViews {
             let Some(session) = self.order.remove(pos) else {
                 break;
             };
-            if let Some(mut host) = self.hosts.remove(&session) {
-                host.close();
-            }
+            // Dropping the evicted PlatformHost invokes PlatformHost::drop -> close() once.
+            drop(self.hosts.remove(&session));
             evicted.push(session);
         }
         evicted
@@ -126,15 +129,15 @@ fn is_eviction_protected(s: &State, session: &str) -> bool {
         || s.preview.proxy_flights.contains_key(session)
 }
 
-fn evict_overflow(s: &mut State) -> bool {
-    if s.preview.parked.len() <= MAX_PARKED_VIEWS {
+fn evict_overflow(s: &mut State, exempt: Option<&str>) -> bool {
+    if s.preview.parked.is_eviction_suspended() || s.preview.parked.len() <= MAX_PARKED_VIEWS {
         return false;
     }
     let protected: HashSet<String> = s
         .preview
         .parked
         .keys()
-        .filter(|session| is_eviction_protected(s, session))
+        .filter(|session| exempt == Some(session.as_str()) || is_eviction_protected(s, session))
         .cloned()
         .collect();
     let evicted = s
@@ -153,6 +156,10 @@ fn evict_overflow(s: &mut State) -> bool {
         }
     }
     true
+}
+
+pub(super) fn reap(s: &mut State) -> bool {
+    evict_overflow(s, None)
 }
 
 /// A claim can outlive a renderer error so the UI can still show it.
@@ -208,7 +215,7 @@ pub(super) fn select(s: &mut State, kind: ViewKind, id: &str) {
     {
         s.preview.platform = host;
     }
-    evict_overflow(s);
+    evict_overflow(s, None);
 }
 
 pub(super) fn prepare(s: &mut State, session: &str) {
@@ -222,7 +229,7 @@ pub(super) fn prepare(s: &mut State, session: &str) {
         s.preview.platform.ensure_hidden_bounds(preset);
     } else {
         s.preview.parked.ensure_slot(session);
-        evict_overflow(s);
+        evict_overflow(s, Some(session));
         sync(s, session);
     }
 }
@@ -276,7 +283,7 @@ pub(super) fn proxy_ready(s: &mut State, session: &str, url: &str) {
 }
 
 pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
-    let mut changed = evict_overflow(s);
+    let mut changed = evict_overflow(s, None);
     let events: Vec<_> = s
         .preview
         .parked
@@ -549,5 +556,42 @@ mod tests {
         assert_eq!(closes[2].get(), 1);
         assert_eq!(closes[3].get(), 1);
         assert_eq!(closes[5].get(), 1);
+    }
+
+    #[test]
+    fn prepare_does_not_self_evict_when_all_parked_slots_are_protected() {
+        let mut s = crate::init();
+        let future = Some(Instant::now() + Duration::from_secs(60));
+        let mut closes = Vec::new();
+        for i in 0..MAX_PARKED_VIEWS {
+            let session = format!("held_{i}");
+            let url = format!("https://example.test/held/{i}");
+            s.preview
+                .sessions
+                .insert(session.clone(), SessionPreview::new(url, false));
+            prepare(&mut s, &session);
+            let count = Rc::new(Cell::new(0));
+            s.preview
+                .parked
+                .get_mut(&session)
+                .unwrap()
+                .track_close_for_test(Rc::clone(&count));
+            closes.push(count);
+            s.preview
+                .native_browser_hold
+                .set_recent_activity_for_test(&session, future);
+        }
+
+        // Preparing a 5th background session must exempt it from self-eviction and spare all 4 held slots.
+        s.preview.sessions.insert(
+            "ses_new".into(),
+            SessionPreview::new("https://example.test/new".into(), false),
+        );
+        prepare(&mut s, "ses_new");
+        assert!(s.preview.parked.contains_key("ses_new"));
+        assert_eq!(s.preview.parked.len(), MAX_PARKED_VIEWS + 1);
+        for (i, count) in closes.iter().enumerate() {
+            assert_eq!(count.get(), 0, "protected held_{i} must not be evicted");
+        }
     }
 }
