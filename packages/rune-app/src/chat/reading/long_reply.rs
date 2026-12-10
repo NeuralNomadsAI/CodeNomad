@@ -227,6 +227,7 @@ mod tests {
     fn settle(rt: &mut Runtime<State>) {
         for _ in 0..100 {
             rt.update_if(poll);
+            rt.update_if(crate::timeline::poll_edge);
             rt.frame(0.03);
         }
     }

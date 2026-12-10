@@ -4,7 +4,7 @@
 //! Escape and outside-click dismissal via `scrim_tx`) instead of Win32 `TrackPopupMenuEx`, avoiding
 //! native modal loop lockups that leave pointer presses cancelled.
 use crate::{
-    Space, TextRole,
+    Length, Space, TextRole,
     button::{Button, ControlSize},
     kit, layout,
     shell::icons,
@@ -93,6 +93,11 @@ pub fn titlebar_menu_button<S: 'static>(
         .key(key)
         .on_press_tx(activate)
         .build()
+        .focus_ring(
+            t.metric("windowIconFocus", "outlineWidth").px(),
+            t.metric("windowIconFocus", "outlineOffset").px(),
+            t.color("focus-ring-color"),
+        )
         .expanded(active)
         .has_popup(rune::HasPopup::Menu)
         .preserve_focus_on_press(true)
@@ -102,6 +107,26 @@ pub fn titlebar_menu_button<S: 'static>(
     } else {
         btn
     }
+}
+
+/// Compact titlebar menu trigger shown at narrow widths so top-level menus never collide with
+/// window caption buttons.
+pub fn titlebar_menu_compact_button<S: 'static>(
+    key: &'static str,
+    label: &str,
+    active: bool,
+    activate: impl Fn(&mut S, &mut Tx) + 'static,
+) -> El {
+    let size = tokens(layout::dark()).length(Length::ControlSmall).px();
+    crate::icon_button::IconButton::disclosure(&icons::MORE_HORIZONTAL, label, active)
+        .profile(crate::icon_button::IconButtonProfile::Compact)
+        .size(size)
+        .key(key)
+        .no_help()
+        .on_press_tx(activate)
+        .build()
+        .has_popup(rune::HasPopup::Menu)
+        .preserve_focus_on_press(true)
 }
 
 /// Anchored in-window titlebar dropdown menu with optional nested submenu support.

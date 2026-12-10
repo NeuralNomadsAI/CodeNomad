@@ -14,7 +14,7 @@ use codenomad_client::{
     temporary_workspaces::{CreatedTemporaryFolder, TemporaryError},
 };
 use rune::{El, Key, KeyEvent, Mods, Tx};
-use rune_theme_codenomad::{catalogue, layout, shell::temporary_close as theme};
+use rune_theme_codenomad::{catalogue, shell::temporary_close as theme};
 use std::rc::Rc;
 
 struct CloseDialog {

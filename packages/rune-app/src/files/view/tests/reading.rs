@@ -2,6 +2,7 @@ use super::*;
 
 fn frames(rt: &mut Runtime<State>) {
     for _ in 0..90 {
+        rt.update_if(crate::timeline::poll_edge);
         rt.frame(1.0 / 60.0);
     }
 }

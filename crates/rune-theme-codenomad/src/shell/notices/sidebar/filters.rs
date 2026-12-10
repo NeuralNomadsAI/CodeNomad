@@ -29,11 +29,18 @@ pub fn select_all_button<S: 'static>(
         SelectAllState::Partial => &icons::MINUS_SQUARE,
         SelectAllState::All => &icons::CHECK_SQUARE,
     };
+    let side = t
+        .length(if layout::touch_controls() {
+            Length::TouchTarget
+        } else {
+            Length::Control
+        })
+        .px();
     crate::icon_button::IconButton::action(glyph, label)
         .profile(crate::icon_button::IconButtonProfile::CompactBordered)
         .key(key)
         .help(tooltip)
-        .size(t.length(Length::ControlSmall).px())
+        .size(side)
         .icon_size(MENU_ITEM_GLYPH)
         .disabled(disabled)
         .disabled_opacity(0.45)
@@ -203,7 +210,13 @@ pub fn filter_reset_button<S: 'static>(
     label: &str,
     on_reset: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
-    crate::git_panel::tertiary_button(label, false, on_reset).key("session-filter-reset")
+    crate::button::Button::secondary(label)
+        .control_size(crate::button::ControlSize::Small)
+        .muted(true)
+        .surface(crate::button::ButtonSurface::Outline)
+        .on_press_tx(on_reset)
+        .build()
+        .key("session-filter-reset")
 }
 
 /// Full-width tertiary button revealing search matches hidden by the scope toggles.
