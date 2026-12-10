@@ -77,7 +77,11 @@ impl MenuState {
     pub(crate) fn is_open(&self) -> bool {
         #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
         {
-            self.open.is_some()
+            match self.open {
+                None => false,
+                Some(OpenMenu::Compact) => self.compact.get(),
+                Some(OpenMenu::Menu(_)) => true,
+            }
         }
         #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
         {
@@ -284,7 +288,12 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let skip_tab = s.shell.has_floating();
     let compact = shell::titlebar_compact_menus(cx);
     #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
-    s.titlebar_menu.compact.set(compact);
+    {
+        s.titlebar_menu.compact.set(compact);
+        if !compact && matches!(s.titlebar_menu.open, Some(OpenMenu::Compact)) {
+            (s.wake)();
+        }
+    }
     shell::titlebar(
         cx,
         crate::platform::desktop_window_title(),
@@ -302,13 +311,22 @@ pub(crate) fn overlay(s: &State, layer: &mut Vec<El>) {
     let _ = (s, layer);
 }
 
-pub fn poll(s: &State) -> bool {
+pub fn poll(s: &mut State) -> bool {
     #[cfg(target_os = "macos")]
     let moved = native_macos::sync(s);
     #[cfg(not(target_os = "macos"))]
     let moved = false;
     #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
-    return s.titlebar_menu.native_locale_repaint.replace(false) | moved;
+    {
+        let dismissed = if !s.titlebar_menu.compact.get()
+            && matches!(s.titlebar_menu.open, Some(OpenMenu::Compact))
+        {
+            s.titlebar_menu.dismiss()
+        } else {
+            false
+        };
+        s.titlebar_menu.native_locale_repaint.replace(false) | moved | dismissed
+    }
     #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
     {
         let _ = (s, moved);
@@ -1232,6 +1250,7 @@ mod tests {
             (340.0, 600.0),
             rune::Env::new(false, 1.0),
         );
+        rt.poll = Some(crate::poll);
         rt.frame(1.0 / 60.0);
         assert!(rt.find(COMPACT_MENU_KEY).is_some());
         assert!(rt.find(Menu::File.key()).is_none());
@@ -1259,7 +1278,8 @@ mod tests {
         assert!(rt.state.titlebar_menu.open.is_none());
         assert!(rt.find("titlebar-menu-popover").is_none());
 
-        // Widening while the compact menu is open must drop the unanchored popover.
+        // Widening while the compact menu is open must drop the unanchored popover and dismiss
+        // the stale compact menu state on the next poll pass.
         rt.click(COMPACT_MENU_KEY);
         rt.frame(1.0 / 60.0);
         rt.frame(1.0 / 60.0);
@@ -1269,6 +1289,10 @@ mod tests {
         assert!(rt.find(COMPACT_MENU_KEY).is_none());
         assert!(rt.find(Menu::File.key()).is_some());
         assert!(rt.find("titlebar-menu-popover").is_none());
+        assert!(!rt.state.titlebar_menu.is_open());
+        rt.frame(1.0 / 60.0);
+        assert!(rt.state.titlebar_menu.open.is_none());
+        assert!(!rt.state.titlebar_menu.is_open());
     }
 }
 

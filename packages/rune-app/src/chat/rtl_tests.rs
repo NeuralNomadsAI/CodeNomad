@@ -34,7 +34,9 @@ fn real_chat_controls_follow_the_explicit_catalogue_direction() {
         (english as fn(&State, &mut Cx<State>) -> El, "en"),
         (hebrew, "he"),
     ] {
-        let runtime = runtime(render);
+        let mut runtime = runtime(render);
+        runtime.state.history_detached = true;
+        runtime.frame(0.02);
         assert!(
             runtime.find("older").is_none(),
             "complete history has no paging control"

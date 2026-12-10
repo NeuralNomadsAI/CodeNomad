@@ -93,6 +93,11 @@ pub fn titlebar_menu_button<S: 'static>(
         .key(key)
         .on_press_tx(activate)
         .build()
+        .focus_ring(
+            t.metric("windowIconFocus", "outlineWidth").px(),
+            t.metric("windowIconFocus", "outlineOffset").px(),
+            t.color("focus-ring-color"),
+        )
         .expanded(active)
         .has_popup(rune::HasPopup::Menu)
         .preserve_focus_on_press(true)
