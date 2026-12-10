@@ -263,6 +263,9 @@ pub(super) fn handle_text(
             crate::timeline::structure_changed(s);
         }
     }
+    if !matches!(&event, content::TextEvent::Delta { .. }) {
+        s.transcript_display.note_non_append_content_change();
+    }
     if let Some(reader) = &mut s.reader {
         reader.clear_sync_undo();
     }
@@ -325,7 +328,11 @@ pub(super) fn handle_reasoning(
         Some((row.parts.len(), part_index, state, was_over_limit))
     })();
     let structure = chat::anchors::reasoning_changed(&s.messages, &id, &event);
+    let is_delta = matches!(&event, content::ReasoningEvent::Delta { .. });
     content::apply_reasoning(&mut s.messages, &id, &event);
+    if !is_delta {
+        s.transcript_display.note_non_append_content_change();
+    }
     if let Some(reader) = &mut s.reader {
         reader.clear_sync_undo();
     }
@@ -428,8 +435,8 @@ pub(super) fn handle_tool(
     let paints = visible
         && old
             .is_none_or(|(part, old)| chat::tools::tool_delta_visible(s, index, part, old, &tool));
-    let (inserted, candidates_changed, group_neutral) = match old {
-        None => (true, true, false),
+    let (inserted, candidates_changed, group_neutral, non_append_content) = match old {
+        None => (true, true, false, true),
         Some((_, old)) => {
             let image_candidate = (old.status == "completed" && !old.pictures.is_empty())
                 || (tool.status == "completed" && !tool.pictures.is_empty());
@@ -441,12 +448,26 @@ pub(super) fn handle_tool(
                 && old.part_index == tool.part_index
                 && old.status == tool.status
                 && old.ended.is_some() == tool.ended.is_some();
-            (false, candidates_changed, group_neutral)
+            let pure_input_append = !candidates_changed
+                && old.status == tool.status
+                && old.output == tool.output
+                && old.error == tool.error
+                && old.metadata == tool.metadata
+                && matches!(
+                    (&old.input, &tool.input),
+                    (
+                        serde_json::Value::String(prev),
+                        serde_json::Value::String(next),
+                    ) if next.len() >= prev.len()
+                );
+            (false, candidates_changed, group_neutral, !pure_input_append)
         }
     };
     content::install_tool(Arc::make_mut(&mut s.messages[index]), tool);
     if candidates_changed {
         s.transcript_display.note_session_candidates_changed();
+    } else if non_append_content {
+        s.transcript_display.note_non_append_content_change();
     }
     if let Some(reader) = &mut s.reader {
         reader.clear_sync_undo();

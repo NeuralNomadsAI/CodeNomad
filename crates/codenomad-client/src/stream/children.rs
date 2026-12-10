@@ -5,7 +5,10 @@ use std::{
     collections::{HashMap, HashSet},
     sync::{
         Arc, Mutex,
-        atomic::{AtomicU64, AtomicUsize, Ordering::Relaxed, Ordering::SeqCst},
+        atomic::{
+            AtomicU64, AtomicUsize,
+            Ordering::{Acquire, Release, SeqCst},
+        },
     },
     time::Duration,
 };
@@ -224,7 +227,7 @@ struct Watch {
 
 impl Children {
     pub(crate) fn watches_child(&self, workspace: &str, root: &str, child: &str) -> bool {
-        if self.active_count.load(Relaxed) == 0 {
+        if self.active_count.load(Acquire) == 0 {
             return false;
         }
         let Ok(mut watches) = self.watches.lock() else {
@@ -243,7 +246,7 @@ impl Children {
         }
         if has_closed {
             watches.retain(|watch| !watch.dirty.is_closed());
-            self.active_count.store(watches.len(), Relaxed);
+            self.active_count.store(watches.len(), Release);
         }
         matched
     }
@@ -255,7 +258,7 @@ impl Children {
     pub(crate) fn invalidate(&self, b: &Backend, child: Option<&str>, signal: ChildSignal) {
         if let Ok(mut watches) = self.watches.lock() {
             watches.retain(|watch| !watch.dirty.is_closed());
-            self.active_count.store(watches.len(), Relaxed);
+            self.active_count.store(watches.len(), Release);
             for watch in watches.iter().filter(|watch| {
                 watch.workspace == b.workspace
                     && watch.root == b.session
@@ -277,7 +280,7 @@ impl Backend {
         let mut watches = children.watches.lock().ok()?;
         watches.retain(|watch| !watch.dirty.is_closed());
         if watches.len() >= 32 {
-            children.active_count.store(watches.len(), Relaxed);
+            children.active_count.store(watches.len(), Release);
             return None;
         }
         let (dirty, rx) = crate::bounded(1);
@@ -289,7 +292,7 @@ impl Backend {
             dirty,
             settlement: settlement.clone(),
         });
-        children.active_count.store(watches.len(), Relaxed);
+        children.active_count.store(watches.len(), Release);
         Some((rx, settlement))
     }
 

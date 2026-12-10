@@ -362,6 +362,7 @@ impl Pictures {
     }
 
     fn retry_interrupted_with(&mut self, view: Option<(&Clock, [f32; 4])>) {
+        let mut changed = false;
         for (key, entry) in &mut self.images {
             if entry.image.is_none()
                 && (entry.settled || entry.request.is_some())
@@ -374,10 +375,14 @@ impl Pictures {
             {
                 entry.request = None;
                 entry.settled = false;
+                changed = true;
                 if entry_in_view(entry, view) && !self.waiting.iter().any(|queued| queued == key) {
                     self.waiting.push_back(key.clone());
                 }
             }
+        }
+        if changed {
+            self.state_revision = self.state_revision.wrapping_add(1);
         }
     }
 

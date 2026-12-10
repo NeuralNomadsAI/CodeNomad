@@ -57,6 +57,7 @@ pub struct Display {
     in_place_row_updates: u64,
     in_place_group_neutral_deltas: u64,
     session_candidates_revision: u64,
+    non_append_content_revision: u64,
     #[cfg(test)]
     pub(crate) task_row_builds: std::cell::Cell<usize>,
     #[cfg(test)]
@@ -267,6 +268,7 @@ impl Display {
         self.bare_paths.get_mut().clear();
         self.window_measure_cache.get_mut().clear();
         self.session_candidates_revision = self.session_candidates_revision.wrapping_add(1);
+        self.non_append_content_revision = self.non_append_content_revision.wrapping_add(1);
     }
     pub(crate) fn reading_mut(&mut self) -> &mut super::reading::Reading {
         &mut self.active.reading
@@ -332,6 +334,7 @@ impl Display {
         self.bare_paths.get_mut().clear();
         self.window_measure_cache.get_mut().clear();
         self.session_candidates_revision = self.session_candidates_revision.wrapping_add(1);
+        self.non_append_content_revision = self.non_append_content_revision.wrapping_add(1);
     }
 
     pub fn bind(&mut self, server: &str, workspace: &str, session: &str) {
@@ -373,6 +376,7 @@ impl Display {
             self.bare_paths.get_mut().clear();
             self.window_measure_cache.get_mut().clear();
             self.session_candidates_revision = self.session_candidates_revision.wrapping_add(1);
+            self.non_append_content_revision = self.non_append_content_revision.wrapping_add(1);
         }
     }
 
@@ -550,11 +554,20 @@ impl Display {
 
     pub(crate) fn note_session_candidates_changed(&mut self) {
         self.session_candidates_revision = self.session_candidates_revision.wrapping_add(1);
+        self.non_append_content_revision = self.non_append_content_revision.wrapping_add(1);
         self.local_images_cache.get_mut().invalidate_session();
     }
 
     pub(super) fn session_candidates_revision(&self) -> u64 {
         self.session_candidates_revision
+    }
+
+    pub(super) fn note_non_append_content_change(&mut self) {
+        self.non_append_content_revision = self.non_append_content_revision.wrapping_add(1);
+    }
+
+    pub(super) fn non_append_content_revision(&self) -> u64 {
+        self.non_append_content_revision
     }
 
     pub(super) fn row_keys_version(

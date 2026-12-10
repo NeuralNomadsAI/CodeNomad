@@ -32,7 +32,8 @@ struct WindowMeasureEntry {
     len: usize,
     ptr: usize,
     sample: u64,
-    candidates_rev: u64,
+    full_hash: Option<u64>,
+    non_append_rev: u64,
     provided_retained: Option<usize>,
     total_units: usize,
     cut_bytes: usize,
@@ -66,6 +67,13 @@ pub(super) fn sample_bytes(s: &str) -> u64 {
         bytes[mid - 8..mid + 8].hash(&mut h);
         bytes[bytes.len() - 16..].hash(&mut h);
     }
+    h.finish()
+}
+
+fn hash_bytes(s: &str) -> u64 {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let mut h = DefaultHasher::new();
+    s.as_bytes().hash(&mut h);
     h.finish()
 }
 
@@ -200,6 +208,7 @@ pub(super) fn prose_claimed(
         limit,
         Conversation::Root,
         query,
+        true,
     )
 }
 
@@ -249,6 +258,7 @@ pub(super) fn prose_pane_search(
         limit,
         conversation,
         query,
+        false,
     )
 }
 
@@ -277,6 +287,7 @@ pub(super) fn prose_at(s: &State, key: String, source: &str, streaming: bool, li
         limit,
         Conversation::Root,
         None,
+        true,
     )
 }
 
@@ -290,6 +301,7 @@ fn prose_for(
     limit: usize,
     conversation: Conversation<'_>,
     query: Option<rune_theme_codenomad::timeline::search::Query<'_>>,
+    stable_source: bool,
 ) -> El {
     let group = key.clone();
     let scope = s.input_scope.clone();
@@ -306,224 +318,238 @@ fn prose_for(
             .filter(|hit| hit.message == message)
             .map(|hit| hit.text_query(None))
     });
-    window(s, key, &[source], limit, |shown, units| {
-        let truncated = shown.len() < source.len();
-        let claim_active =
-            query.is_some_and(|q| q.active && q.claimed.is_none_or(|claimed| !claimed.get()));
-        let prose_query = query.map(|q| rune_theme_codenomad::timeline::search::Query {
-            active: claim_active,
-            claimed: None,
-            ..q
-        });
-        let prebuilt_local = if claim_active
-            && let Some(q) = query
-            && let Some(claimed) = q.claimed
-            && let Some(pq) = prose_query
-        {
-            let local = local_images::prepare(s, &group, shown, truncated, conversation);
-            if markdown::prose_has_highlight_with_images(
-                shown,
-                truncated,
-                pq,
-                &local.fallback_label(),
-                &local.image_search_text(),
-            ) {
-                claimed.set(true);
-            }
-            Some(local)
-        } else {
-            None
-        };
-        let active_locale = locale();
-        let search_id = query
-            .filter(|q| q.active)
-            .and_then(|_| {
-                s.transcript_display
-                    .search_highlight
-                    .as_ref()
-                    .filter(|hit| hit.message == message)
-                    .map(|hit| hit.id)
-            })
-            .unwrap_or(0);
-        let search_overrides = s
-            .transcript_display
-            .diagram_search_overrides(search_id, &group);
-        let local_frame_stamp = local_images::frame_stamp(s, &group, conversation);
-        let bare_frame_stamp = links::bare_paths::frame_stamp(s, &group);
-        let link_stamp = links::help_stamp(s);
-        let throttled_stream = streaming && units > TOOL_LIMIT;
-        let frozen_truncated = throttled_stream && truncated;
-        let highlight_code = units
-            <= if streaming {
-                TOOL_LIMIT
-            } else {
-                HIGHLIGHT_LIMIT
-            };
-        let stamp = (
-            (
-                (throttled_stream && !truncated).then_some(version),
-                streaming,
-                truncated,
-                highlight_code,
-                steps,
-                std::rc::Rc::as_ptr(&scope) as usize,
-                active_locale,
-                &link_stamp,
-                bare_frame_stamp,
-            ),
-            (
-                &unwrapped,
-                search_id,
-                prose_query.map(|q| (q.terms, q.ranked, q.active)),
-                query.filter(|q| q.active).map(|q| (q.terms, q.ranked)),
-                &diagram_sources,
-                &search_overrides,
-                local_frame_stamp,
-                frozen_truncated.then_some((
-                    shown.len(),
-                    sample_bytes(shown),
-                    s.transcript_display.session_candidates_revision(),
-                )),
-                (!throttled_stream).then_some(shown),
-            ),
-        );
-        let build = || {
-            #[cfg(test)]
-            s.transcript_display
-                .markdown_builds
-                .set(s.transcript_display.markdown_builds.get() + 1);
-            let local = prebuilt_local.unwrap_or_else(|| {
-                local_images::prepare(s, &group, shown, truncated, conversation)
+    window_with_total_mode(
+        s,
+        key,
+        &[source],
+        limit,
+        None,
+        stable_source,
+        |shown, units| {
+            let truncated = shown.len() < source.len();
+            let claim_active =
+                query.is_some_and(|q| q.active && q.claimed.is_none_or(|claimed| !claimed.get()));
+            let prose_query = query.map(|q| rune_theme_codenomad::timeline::search::Query {
+                active: claim_active,
+                claimed: None,
+                ..q
             });
-            let bare = links::bare_paths::prepare(s, &group, shown, streaming);
-            let diagram_sources = diagram_sources.clone();
-            let search_overrides = search_overrides.clone();
-            let search_terms = query
+            let prebuilt_local = if claim_active
+                && let Some(q) = query
+                && let Some(claimed) = q.claimed
+                && let Some(pq) = prose_query
+            {
+                let local = local_images::prepare(s, &group, shown, truncated, conversation);
+                if markdown::prose_has_highlight_with_images(
+                    shown,
+                    truncated,
+                    pq,
+                    &local.fallback_label(),
+                    &local.image_search_text(),
+                ) {
+                    claimed.set(true);
+                }
+                Some(local)
+            } else {
+                None
+            };
+            let active_locale = locale();
+            let search_id = query
                 .filter(|q| q.active)
-                .map(|q| (q.terms.to_vec(), q.ranked));
-            let diff_group = group.clone();
-            let diff_scope = scope.clone();
-            let image_scope = scope.clone();
-            let image_search_terms = prose_query.map(|q| (q.terms.to_vec(), q.ranked));
-            let (fallback_fn, image_search_fn, image_lookup, image_frame) =
-                local.into_render(image_scope, image_search_terms);
-            let bare_resolve = |href: &str, inline: bool| bare.resolve(href, inline);
-            let bare_resolver: Option<&dyn Fn(&str, bool) -> Option<String>> =
-                bare.has_links().then_some(&bare_resolve);
-            markdown::prose_with_images_and_bare_paths(
-                shown,
-                streaming,
-                truncated,
-                highlight_code,
-                prose_query,
-                links::on_open(link_scope.clone()),
-                links::on_menu(link_scope, active_locale),
-                links::help_for(s, active_locale),
-                {
-                    let unwrapped = unwrapped.clone();
-                    move |index, _| !unwrapped.contains(&index)
-                },
-                move |card, frame| {
-                    let index = markdown::code_block_index(frame.index);
-                    let group = group.clone();
-                    let diagram_open = frame
-                        .language
-                        .is_some_and(|language| language.eq_ignore_ascii_case("mmd-open"));
-                    let diagram = diagram_open
-                        || frame
+                .and_then(|_| {
+                    s.transcript_display
+                        .search_highlight
+                        .as_ref()
+                        .filter(|hit| hit.message == message)
+                        .map(|hit| hit.id)
+                })
+                .unwrap_or(0);
+            let search_overrides = s
+                .transcript_display
+                .diagram_search_overrides(search_id, &group);
+            let local_frame_stamp = local_images::frame_stamp(s, &group, conversation);
+            let bare_frame_stamp = links::bare_paths::frame_stamp(s, &group);
+            let link_stamp = links::help_stamp(s);
+            let throttled_stream = streaming && units > TOOL_LIMIT;
+            let frozen_truncated = throttled_stream && truncated;
+            let highlight_code = units
+                <= if streaming {
+                    TOOL_LIMIT
+                } else {
+                    HIGHLIGHT_LIMIT
+                };
+            let stamp = (
+                (
+                    (throttled_stream && !truncated).then_some(version),
+                    streaming,
+                    truncated,
+                    highlight_code,
+                    steps,
+                    std::rc::Rc::as_ptr(&scope) as usize,
+                    active_locale,
+                    &link_stamp,
+                    bare_frame_stamp,
+                ),
+                (
+                    &unwrapped,
+                    search_id,
+                    prose_query.map(|q| (q.terms, q.ranked, q.active)),
+                    query.filter(|q| q.active).map(|q| (q.terms, q.ranked)),
+                    &diagram_sources,
+                    &search_overrides,
+                    local_frame_stamp,
+                    frozen_truncated.then_some((
+                        shown.len(),
+                        sample_bytes(shown),
+                        s.transcript_display.session_candidates_revision(),
+                        s.transcript_display.non_append_content_revision(),
+                    )),
+                    (!throttled_stream).then_some(shown),
+                ),
+            );
+            let build = || {
+                #[cfg(test)]
+                s.transcript_display
+                    .markdown_builds
+                    .set(s.transcript_display.markdown_builds.get() + 1);
+                let local = prebuilt_local.unwrap_or_else(|| {
+                    local_images::prepare(s, &group, shown, truncated, conversation)
+                });
+                let bare = links::bare_paths::prepare(s, &group, shown, streaming);
+                let diagram_sources = diagram_sources.clone();
+                let search_overrides = search_overrides.clone();
+                let search_terms = query
+                    .filter(|q| q.active)
+                    .map(|q| (q.terms.to_vec(), q.ranked));
+                let diff_group = group.clone();
+                let diff_scope = scope.clone();
+                let image_scope = scope.clone();
+                let image_search_terms = prose_query.map(|q| (q.terms.to_vec(), q.ranked));
+                let (fallback_fn, image_search_fn, image_lookup, image_frame) =
+                    local.into_render(image_scope, image_search_terms);
+                let bare_resolve = |href: &str, inline: bool| bare.resolve(href, inline);
+                let bare_resolver: Option<&dyn Fn(&str, bool) -> Option<String>> =
+                    bare.has_links().then_some(&bare_resolve);
+                markdown::prose_with_images_and_bare_paths(
+                    shown,
+                    streaming,
+                    truncated,
+                    highlight_code,
+                    prose_query,
+                    links::on_open(link_scope.clone()),
+                    links::on_menu(link_scope, active_locale),
+                    links::help_for(s, active_locale),
+                    {
+                        let unwrapped = unwrapped.clone();
+                        move |index, _| !unwrapped.contains(&index)
+                    },
+                    move |card, frame| {
+                        let index = markdown::code_block_index(frame.index);
+                        let group = group.clone();
+                        let diagram_open = frame
                             .language
-                            .is_some_and(|language| language.eq_ignore_ascii_case("mmd"));
-                    let copy = markdown::copy_button(
-                        t("markdown.codeBlock.copy.label"),
-                        screen::action_tx(&scope, {
-                            let source = frame.source.to_owned();
-                            move |s, tx| {
-                                s.transcript_display.children.cancel_copy();
-                                tx.copy(source.as_str());
-                            }
-                        }),
-                    )
-                    .key(format!("{group}-code-{index}-copy"));
-                    let wrap = transcript::wrap_button(
-                        t(if frame.wrapped {
-                            "markdown.codeBlock.wrap.disable"
-                        } else {
-                            "markdown.codeBlock.wrap.enable"
-                        }),
-                        frame.wrapped,
-                        false,
-                        screen::action(&scope, {
-                            let group = group.clone();
-                            move |s| Display::toggle_code(s, &group, index)
-                        }),
-                    )
-                    .key(format!("{group}-code-{index}-wrap"));
-                    if diagram {
-                        let search_hit = search_terms.as_ref().is_some_and(|(terms, ranked)| {
-                            rune_theme_codenomad::timeline::search::Query {
-                                terms,
-                                ranked: *ranked,
-                                active: true,
-                                claimed: None,
-                            }
-                            .matches(frame.source)
-                        });
-                        let source_only = if search_hit {
-                            search_overrides.get(&index).copied().unwrap_or(true)
-                        } else {
-                            diagram_sources.contains(&index)
-                        };
-                        return mermaid::frame(
-                            frame.open || diagram_open || streaming,
-                            source_only,
-                            frame.source,
-                            format!("{group}-code-{index}"),
-                            screen::action(&scope, move |s| {
-                                if search_hit {
-                                    Display::set_diagram_search_override(
-                                        s,
-                                        search_id,
-                                        &group,
-                                        index,
-                                        !source_only,
-                                    );
-                                } else {
-                                    Display::toggle_diagram_source(s, &group, index);
+                            .is_some_and(|language| language.eq_ignore_ascii_case("mmd-open"));
+                        let diagram = diagram_open
+                            || frame
+                                .language
+                                .is_some_and(|language| language.eq_ignore_ascii_case("mmd"));
+                        let copy = markdown::copy_button(
+                            t("markdown.codeBlock.copy.label"),
+                            screen::action_tx(&scope, {
+                                let source = frame.source.to_owned();
+                                move |s, tx| {
+                                    s.transcript_display.children.cancel_copy();
+                                    tx.copy(source.as_str());
                                 }
                             }),
+                        )
+                        .key(format!("{group}-code-{index}-copy"));
+                        let wrap = transcript::wrap_button(
+                            t(if frame.wrapped {
+                                "markdown.codeBlock.wrap.disable"
+                            } else {
+                                "markdown.codeBlock.wrap.enable"
+                            }),
+                            frame.wrapped,
+                            false,
+                            screen::action(&scope, {
+                                let group = group.clone();
+                                move |s| Display::toggle_code(s, &group, index)
+                            }),
+                        )
+                        .key(format!("{group}-code-{index}-wrap"));
+                        if diagram {
+                            let search_hit =
+                                search_terms.as_ref().is_some_and(|(terms, ranked)| {
+                                    rune_theme_codenomad::timeline::search::Query {
+                                        terms,
+                                        ranked: *ranked,
+                                        active: true,
+                                        claimed: None,
+                                    }
+                                    .matches(frame.source)
+                                });
+                            let source_only = if search_hit {
+                                search_overrides.get(&index).copied().unwrap_or(true)
+                            } else {
+                                diagram_sources.contains(&index)
+                            };
+                            return mermaid::frame(
+                                frame.open || diagram_open || streaming,
+                                source_only,
+                                frame.source,
+                                format!("{group}-code-{index}"),
+                                screen::action(&scope, move |s| {
+                                    if search_hit {
+                                        Display::set_diagram_search_override(
+                                            s,
+                                            search_id,
+                                            &group,
+                                            index,
+                                            !source_only,
+                                        );
+                                    } else {
+                                        Display::toggle_diagram_source(s, &group, index);
+                                    }
+                                }),
+                                card,
+                                wrap,
+                                copy,
+                            );
+                        }
+                        transcript::code_block_frame(frame.language, vec![wrap, copy], card)
+                    },
+                    move |card, frame| {
+                        let copy = markdown::copy_button(
+                            t("markdown.codeBlock.copy.label"),
+                            screen::action_tx(&diff_scope, {
+                                let source = frame.source.to_owned();
+                                move |s, tx| {
+                                    s.transcript_display.children.cancel_copy();
+                                    tx.copy(source.as_str());
+                                }
+                            }),
+                        )
+                        .key(format!(
+                            "{diff_group}-diff-{}-copy",
+                            markdown::diff_block_index(frame.index)
+                        ));
+                        transcript::code_block_frame(
+                            Some(t("toolCall.diff.label")),
+                            vec![copy],
                             card,
-                            wrap,
-                            copy,
-                        );
-                    }
-                    transcript::code_block_frame(frame.language, vec![wrap, copy], card)
-                },
-                move |card, frame| {
-                    let copy = markdown::copy_button(
-                        t("markdown.codeBlock.copy.label"),
-                        screen::action_tx(&diff_scope, {
-                            let source = frame.source.to_owned();
-                            move |s, tx| {
-                                s.transcript_display.children.cancel_copy();
-                                tx.copy(source.as_str());
-                            }
-                        }),
-                    )
-                    .key(format!(
-                        "{diff_group}-diff-{}-copy",
-                        markdown::diff_block_index(frame.index)
-                    ));
-                    transcript::code_block_frame(Some(t("toolCall.diff.label")), vec![copy], card)
-                },
-                &fallback_fn,
-                &image_search_fn,
-                image_lookup,
-                image_frame,
-                bare_resolver,
-            )
-        };
-        markdown::hold_frame(memo_key, stamp, build)
-    })
+                        )
+                    },
+                    &fallback_fn,
+                    &image_search_fn,
+                    image_lookup,
+                    image_frame,
+                    bare_resolver,
+                )
+            };
+            markdown::hold_frame(memo_key, stamp, build)
+        },
+    )
 }
 
 pub(super) fn window(
@@ -533,7 +559,7 @@ pub(super) fn window(
     limit: usize,
     render: impl FnOnce(&str, usize) -> El,
 ) -> El {
-    window_with_total(s, key, parts, limit, None, render)
+    window_with_total_mode(s, key, parts, limit, None, false, render)
 }
 
 pub(super) fn window_with_total(
@@ -544,10 +570,40 @@ pub(super) fn window_with_total(
     total: Option<(usize, usize)>,
     render: impl FnOnce(&str, usize) -> El,
 ) -> El {
+    window_with_total_mode(s, key, parts, limit, total, false, render)
+}
+
+pub(super) fn window_with_total_stable(
+    s: &State,
+    key: String,
+    parts: &[&str],
+    limit: usize,
+    total: Option<(usize, usize)>,
+    render: impl FnOnce(&str, usize) -> El,
+) -> El {
+    window_with_total_mode(s, key, parts, limit, total, true, render)
+}
+
+fn window_with_total_mode(
+    s: &State,
+    key: String,
+    parts: &[&str],
+    limit: usize,
+    total: Option<(usize, usize)>,
+    stable_source: bool,
+    render: impl FnOnce(&str, usize) -> El,
+) -> El {
     let steps = s.transcript_display.steps(&key);
     let budget = limit.saturating_add(steps.saturating_mul(STEP));
     let (shown, units, retained_hidden, more) = if let [one] = parts {
-        measure_single_cached(s, &key, one, budget, total.map(|(retained, _)| retained))
+        measure_single_cached(
+            s,
+            &key,
+            one,
+            budget,
+            total.map(|(retained, _)| retained),
+            stable_source,
+        )
     } else {
         let retained = total.map_or_else(
             || parts.iter().map(|part| units(part)).sum(),
@@ -614,22 +670,29 @@ fn measure_single_cached<'a>(
     one: &'a str,
     budget: usize,
     provided_retained: Option<usize>,
+    stable_source: bool,
 ) -> (Cow<'a, str>, usize, usize, usize) {
-    let cand_rev = s.transcript_display.session_candidates_revision();
+    let non_append_rev = s.transcript_display.non_append_content_revision();
     let ptr = one.as_ptr() as usize;
     let len = one.len();
     let sample = sample_bytes(one);
+    let full_hash = (!stable_source).then(|| hash_bytes(one));
     let mut cache = s.transcript_display.window_measure_cache.borrow_mut();
     if let Some(entry) = cache.entries.get_mut(key)
         && entry.budget == budget
-        && entry.candidates_rev == cand_rev
+        && entry.non_append_rev == non_append_rev
         && entry.provided_retained.is_some() == provided_retained.is_some()
+        && entry.cut_bytes <= len
+        && one.is_char_boundary(entry.cut_bytes)
     {
-        if entry.len == len
-            && entry.ptr == ptr
-            && entry.sample == sample
+        let exact_match = entry.len == len
             && entry.provided_retained == provided_retained
-        {
+            && if stable_source {
+                entry.ptr == ptr && entry.sample == sample
+            } else {
+                entry.full_hash.is_some() && entry.full_hash == full_hash
+            };
+        if exact_match {
             return (
                 Cow::Borrowed(&one[..entry.cut_bytes]),
                 entry.cut_units,
@@ -638,7 +701,8 @@ fn measure_single_cached<'a>(
             );
         }
         let next_budget = budget.saturating_add(STEP);
-        if len > entry.len
+        if stable_source
+            && len > entry.len
             && entry.total_units > budget
             && one.is_char_boundary(entry.len)
             && sample_bytes(&one[..entry.len]) == entry.sample
@@ -658,6 +722,7 @@ fn measure_single_cached<'a>(
                 entry.len = len;
                 entry.ptr = ptr;
                 entry.sample = sample;
+                entry.full_hash = None;
                 entry.provided_retained = provided_retained;
                 entry.total_units = total_units;
                 entry.next_units = next_units;
@@ -681,7 +746,8 @@ fn measure_single_cached<'a>(
         len,
         ptr,
         sample,
-        candidates_rev: cand_rev,
+        full_hash,
+        non_append_rev,
         provided_retained,
         total_units: retained,
         cut_bytes: shown.len(),

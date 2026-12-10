@@ -572,3 +572,108 @@ fn in_place_tool_deltas_preserve_groups_delivery_and_local_images_caches() {
         "completed image tool must resolve immediately"
     );
 }
+
+#[test]
+fn non_append_replacement_with_multibyte_utf8_at_cut_never_panics_and_keeps_exact_counts() {
+    let mut s = crate::init();
+    let budget = 100usize;
+    let total_len = 500usize;
+
+    // Build an ASCII string whose cut lands at byte 100 (no newline in [90..100]).
+    let original = "a".repeat(total_len);
+    let expected_orig = prefix_measured(&[original.as_str()], budget, units(&original));
+    assert_eq!(expected_orig.0.len(), 100);
+
+    // Construct a same-length replacement with IDENTICAL 48 sampled bytes (first 16, mid 16, last 16)
+    // and a 4-byte UTF-8 emoji straddling byte 100 (bytes 98..102), so byte 100 is NOT a char boundary!
+    let mut same_len = String::with_capacity(total_len);
+    same_len.push_str(&"a".repeat(98));
+    same_len.push('🦀'); // occupies bytes 98..102 -> byte 100 is mid-character
+    same_len.push_str(&"a".repeat(total_len - 102));
+    assert_eq!(same_len.len(), original.len());
+    assert_eq!(sample_bytes(&same_len), sample_bytes(&original));
+    assert!(!same_len.is_char_boundary(100));
+
+    // Construct a longer replacement whose prefix [..total_len] also matches `sample_bytes(&original)`
+    // while byte 100 is still mid-character!
+    let longer = format!("{same_len}{}", "b".repeat(80));
+    assert_eq!(
+        sample_bytes(&longer[..original.len()]),
+        sample_bytes(&original)
+    );
+    assert!(!longer.is_char_boundary(100));
+
+    let expected_same = prefix_measured(&[same_len.as_str()], budget, units(&same_len));
+    let expected_longer = prefix_measured(&[longer.as_str()], budget, units(&longer));
+
+    // 1. Temporary / non-stable buffer path (`stable_source = false`, used by `window()`):
+    //    must detect content change even when length and 48-byte sample match (or on pointer reuse).
+    let got_orig = measure_single_cached(&s, "tmp-key", &original, budget, None, false);
+    assert_eq!(got_orig, expected_orig);
+    let got_same = measure_single_cached(&s, "tmp-key", &same_len, budget, None, false);
+    assert_eq!(got_same, expected_same);
+    let got_longer = measure_single_cached(&s, "tmp-key", &longer, budget, None, false);
+    assert_eq!(got_longer, expected_longer);
+
+    // 2. Stable buffer path (`stable_source = true`) with direct non-append replacement even
+    //    WITHOUT bumping `non_append_content_revision`: `is_char_boundary(entry.cut_bytes)` prevents panic.
+    let got_stable_orig = measure_single_cached(&s, "stable-key", &original, budget, None, true);
+    assert_eq!(got_stable_orig, expected_orig);
+    let got_stable_same = measure_single_cached(&s, "stable-key", &same_len, budget, None, true);
+    assert_eq!(got_stable_same, expected_same);
+
+    // Re-prime with `original`, then test increased-length replacement without revision bump.
+    let _ = measure_single_cached(&s, "stable-key-grow", &original, budget, None, true);
+    let got_stable_longer =
+        measure_single_cached(&s, "stable-key-grow", &longer, budget, None, true);
+    assert_eq!(got_stable_longer, expected_longer);
+
+    // 3. `TextEvent::End` bumps `non_append_content_revision`, invalidating `WindowMeasureCache`
+    //    even for same-length ASCII replacements whose char boundaries still align.
+    s.phase = Phase::Streaming;
+    s.messages = vec![
+        history::decode_message(&json!({
+            "id": "m-end",
+            "type": "assistant",
+            "time": { "created": 1 },
+            "content": [{ "type": "text", "text": original }]
+        }))
+        .unwrap()
+        .into(),
+    ];
+    let (tx_in, rx_in) = bounded(16);
+    s.incoming = Some(rx_in);
+    let rev_before = s.transcript_display.non_append_content_revision();
+    let mut same_len_ascii_newline = "a".repeat(94);
+    same_len_ascii_newline.push('\n');
+    same_len_ascii_newline.push_str(&"a".repeat(total_len - 95));
+    assert_eq!(same_len_ascii_newline.len(), original.len());
+    assert_eq!(
+        sample_bytes(&same_len_ascii_newline),
+        sample_bytes(&original)
+    );
+
+    let _ = measure_single_cached(&s, "end-key", &original, budget, None, true);
+    tx_in
+        .try_send(Event::Text(
+            "m-end".into(),
+            TextEvent::End {
+                ordinal: Some(0),
+                text: same_len_ascii_newline.clone(),
+            },
+        ))
+        .unwrap();
+    assert!(events::poll_chat(&mut s, 8));
+    assert!(
+        s.transcript_display.non_append_content_revision() > rev_before,
+        "TextEvent::End must bump non_append_content_revision"
+    );
+    let part_text = match &s.messages[0].parts[0] {
+        Part::Text(t) => t.text.as_str(),
+        _ => unreachable!(),
+    };
+    let expected_end = prefix_measured(&[part_text], budget, units(part_text));
+    assert_eq!(expected_end.0.len(), 95); // cut moves to newline at 95 instead of stale 100
+    let got_end = measure_single_cached(&s, "end-key", part_text, budget, None, true);
+    assert_eq!(got_end, expected_end);
+}

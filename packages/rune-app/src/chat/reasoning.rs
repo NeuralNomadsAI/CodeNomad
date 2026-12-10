@@ -55,19 +55,28 @@ fn bounded_prefix(text: &str, max_units: usize) -> &str {
     text
 }
 
-pub(super) fn parse_title(text: &str) -> Option<&str> {
-    let content = text.trim_start();
-    let source = content.strip_prefix("**")?;
-    let (title, rest) = source.split_once("**")?;
-    let trimmed = title.trim();
-    if trimmed.is_empty() || title.contains(['*', '\n', '\r']) {
-        return None;
+fn parse_header_hint(part: &Reasoning) -> (Option<&str>, bool) {
+    let content = part.text.trim_start();
+    if let Some(source) = content.strip_prefix("**")
+        && let Some((title, rest)) = source.split_once("**")
+    {
+        let trimmed = title.trim();
+        if !trimmed.is_empty() && !title.contains(['*', '\n', '\r']) {
+            if rest.trim_end().is_empty() {
+                return (Some(trimmed), part.units > part.retained_units);
+            }
+            if let Some(body) = strip_blank_line(rest) {
+                return (
+                    Some(trimmed),
+                    !body.trim_end().is_empty() || part.units > part.retained_units,
+                );
+            }
+        }
     }
-    if rest.trim_end().is_empty() || strip_blank_line(rest).is_some() {
-        Some(trimmed)
-    } else {
-        None
-    }
+    (
+        None,
+        !content.is_empty() || part.units > part.retained_units,
+    )
 }
 
 pub(super) fn parse_summary(text: &str) -> Summary<'_> {
@@ -553,7 +562,7 @@ fn reasoning_card(
         ),
         (
             (throttled && expanded).then_some(display.stream_version()),
-            throttled.then(|| parse_title(&part.text)),
+            throttled.then(|| parse_header_hint(part)),
             (!throttled).then_some(part.text.as_str()),
             live_tick,
             body_steps,
@@ -721,7 +730,7 @@ fn body(
 ) -> El {
     crate::chat::reading::inner_scroller(
         markdown::tool_pane(
-            document::window_with_total(
+            document::window_with_total_stable(
                 s,
                 format!("{key}-body"),
                 &[body_text],
@@ -755,6 +764,7 @@ fn body(
                                     shown.len(),
                                     document::sample_bytes(shown),
                                     s.transcript_display.session_candidates_revision(),
+                                    s.transcript_display.non_append_content_revision(),
                                 )),
                                 s.transcript_display.steps(&format!("{key}-body")),
                                 std::rc::Rc::as_ptr(&s.input_scope) as usize,
