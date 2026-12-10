@@ -3,9 +3,81 @@ import { Schema } from "effect"
 import { contractSchema, hex64, strRange } from "../../schema-contract"
 import { MemoryError } from "../../memory/model"
 import type { MemoryOperation } from "../../memory/api"
-import { requestMemoryContext, sendMemoryInput } from "../automation-plugin"
+import { requestMemoryContext, requestQuotaRetry, sendMemoryInput } from "../automation-plugin"
 import { followPresence, observeMemoryRequest, PRESENCE_INTERVAL_MS } from "../desktop-plugin-presence"
 import { withMemoryContextBudget } from "../../memory/context-budget"
+
+const QUOTA_RETRY_BUDGET_MS = 18_000
+const MAX_RETRY_MESSAGE_CHARS = 2_048
+const MAX_RETRY_BODY_CHARS = 16_384
+const QUOTA_KEYWORDS = [
+  "quota",
+  "insufficient_quota",
+  "usage limit",
+  "usage_limit",
+  "limit reached",
+  "limit_reached",
+  "exhausted",
+  "out of credits",
+  "credit balance",
+]
+
+// OpenCode's usage-limit error types; keep in step with `is_limit_error` in
+// packages/server-rs/src/provider_usage/quota_marks.rs.
+const LIMIT_ERROR_TYPES = new Set([
+  "provider.quota",
+  "provider.free-limit",
+  "provider.go-limit",
+  "provider.chatgpt-limit",
+  "provider.chatgpt-workspace-limit",
+  "provider.budget-limit",
+  "provider.model-budget-limit",
+])
+
+function isQuotaRetryCandidate(error: { type: string; message: string; status?: number; response?: { body: string } }): boolean {
+  if (LIMIT_ERROR_TYPES.has(error.type)) return true
+  if (error.status !== 429) return false
+  const sample = `${error.message.slice(0, MAX_RETRY_MESSAGE_CHARS)}\n${error.response?.body.slice(0, MAX_RETRY_BODY_CHARS) ?? ""}`.toLowerCase()
+  return QUOTA_KEYWORDS.some(keyword => sample.includes(keyword))
+}
+
+/** Lets the owning backend rotate accounts or wait for the quota reset; any failure keeps OpenCode's own decision. */
+export async function registerQuotaRetryHook(ctx: Plugin.Context, lifetime: AbortSignal) {
+  if (typeof ctx.session?.hook !== "function") return undefined
+  try {
+    return await ctx.session.hook("retry", async event => {
+      if (lifetime.aborted || !isQuotaRetryCandidate(event.error)) return
+      const signal = AbortSignal.any([lifetime, AbortSignal.timeout(QUOTA_RETRY_BUDGET_MS)])
+      const retryAfterMs = (event.error as { retryAfterMs?: unknown }).retryAfterMs
+      try {
+        const outcome = await requestQuotaRetry(event.sessionID, {
+          model: {
+            providerID: event.model.providerID,
+            id: event.model.id,
+            ...(event.model.variant ? { variant: event.model.variant } : {}),
+          },
+          error: {
+            type: event.error.type,
+            message: event.error.message.slice(0, MAX_RETRY_MESSAGE_CHARS),
+            ...(typeof event.error.status === "number" ? { status: event.error.status } : {}),
+            ...(typeof retryAfterMs === "number" ? { retryAfterMs } : {}),
+            ...(typeof event.error.response?.body === "string"
+              ? { body: event.error.response.body.slice(0, MAX_RETRY_BODY_CHARS) }
+              : {}),
+          },
+          attempt: event.attempt,
+          proposed: event.decision,
+        }, signal)
+        if (!outcome || lifetime.aborted) return
+        if (outcome.decision === "retry") {
+          event.decision = { retry: true, delay: outcome.delayMs }
+        } else if (outcome.decision === "stop") {
+          event.decision = { retry: false }
+        }
+      } catch { /* Fail open: preserve OpenCode's own retry policy. */ }
+    })
+  } catch { return undefined }
+}
 
 const scope = Schema.Literals(["global", "project"])
 const id = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/))
@@ -103,7 +175,9 @@ export function desktopPlugin(presenceDirectory: string | readonly string[]): Pl
   return {
     id: "codenomad.memory",
     setup: ctx => followPresence(presenceDirectory, async () => {
+      const lifetime = new AbortController()
       const hook = await registerMemoryPromptHook(ctx)
+      const retryHook = await registerQuotaRetryHook(ctx, lifetime.signal)
       // The tool follows the backend's `server.memoryEnabled` request in its lease.
       // The prompt hook stays registered with presence, so disabling memory still
       // removes stale instructions. A runtime without tool reloads cannot follow the
@@ -131,13 +205,15 @@ export function desktopPlugin(presenceDirectory: string | readonly string[]): Pl
           timer.unref?.()
         }
         return async () => {
+          lifetime.abort()
           clearInterval(timer)
           await pending
           request.release()
-          hook?.dispose()
+          await retryHook?.dispose()
+          await hook?.dispose()
           await tools.dispose()
         }
-      } catch (error) { clearInterval(timer); request.release(); hook?.dispose(); throw error }
+      } catch (error) { lifetime.abort(); clearInterval(timer); request.release(); await retryHook?.dispose(); await hook?.dispose(); throw error }
     }),
   }
 }

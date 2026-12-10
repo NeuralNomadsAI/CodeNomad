@@ -30,12 +30,13 @@ Bei mehreren gespeicherten Zugangsdaten einer unterstützten Integration aktivie
 | OpenAI / Codex | Codex-Abonnementkonten mit Browser-/Geräte-OAuth, weder nutzungsabhängige OpenAI-Schlüssel noch die ChatGPT-Anmeldemethode, für die OpenAI keine Nutzungsdaten bereitstellt. |
 | OpenCode Go | Go-Schlüssel oder OpenCode-Console-Anmeldung/-Schlüssel **nur für den Go-Anbieter**; kostenpflichtige Console-Modelle bleiben manuell. |
 | Anthropic | OpenCodes Claude-Pro/Max-OAuth-Anmeldung, **nicht** die Claude-Code-Anmeldung. |
+| Google | OpenCodes `gemini-cli`- oder `antigravity`-OAuth-Anmeldung (Antigravity erfordert ein hinterlegtes Projekt); Kontingente werden pro Modell oder Modellfamilie geprüft. |
 | GitHub Copilot | OAuth mit lesbarem Premium-Anfragekontingent; Zugangsdaten für Enterprise-Endpunkte sind keine lesbaren Kandidaten. |
 | Coding-Pläne | Schlüsselbasierte `zai-coding-plan`, `zhipuai-coding-plan`, `kimi-for-coding`, `minimax-coding-plan`, `minimax-cn-coding-plan`. |
 
-Nur ein ausgeschöpftes aktuelles Konto löst einen Wechsel aus; eine bloß größere verfügbare Alternative nicht. Codex, Copilot und Coding-Pläne benötigen einen nachweislich verfügbaren Kandidaten. Go, Console und Claude können Kandidaten mit unbekanntem Kontingent verwenden, sofern sie nicht durch einen kürzlichen nativen Kontingentfehler als ausgeschöpft markiert sind.
+Nur ein ausgeschöpftes aktuelles Konto löst einen Wechsel aus; eine bloß größere verfügbare Alternative nicht. Codex, Copilot und Coding-Pläne benötigen einen nachweislich verfügbaren Kandidaten. Go, Console, Claude und Google können Kandidaten mit unbekanntem Kontingent verwenden, sofern sie nicht durch einen kürzlichen nativen Kontingentfehler als ausgeschöpft markiert sind.
 
-Die automatische Auswahl greift vor dem Senden und nur für die oben genannten geeigneten gespeicherten Zugangsdaten. Prüfen Sie nach einem Fehler den Sitzungszustand, bevor Sie einen Prompt, einen Befehl oder eine andere Aktion wiederholen.
+Die automatische Auswahl greift vor dem Senden sowie bei Wiederholungsversuchen nach Kontingentfehlern für die oben genannten geeigneten gespeicherten Zugangsdaten. Wenn kein geeignetes Konto mehr Kontingent hat, liest CodeNomad die Rücksetzzeit des ausgeschöpften Fensters aus der Nutzungsanzeige des Anbieters (sowohl für integrierte als auch für Plugin-Anbieter) oder aus der Fehlerantwort: Liegt die Rücksetzung innerhalb von 26 Stunden, plant es OpenCodes nativen Wiederholungsversuch für diesen Zeitpunkt (der laufende Zug bleibt erhalten, bis Sie ihn abbrechen); andernfalls beendet es wiederholte Versuche. Prüfen Sie nach einem Fehler den Sitzungszustand, bevor Sie einen Prompt, einen Befehl oder eine andere Aktion wiederholen.
 
 ## Modellsichtbarkeit, Favoriten und Denken {#models}
 

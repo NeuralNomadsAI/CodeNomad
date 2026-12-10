@@ -5,6 +5,30 @@ use crate::{
 };
 use rune_theme_codenomad::{catalogue, shell::notices::sidebar::SessionBadgeKind};
 
+pub(in crate::shell) fn format_retrying_in(render_locale: &str, seconds: u64) -> String {
+    if seconds < 60 {
+        return catalogue::format(
+            render_locale,
+            "sessionList.status.retryingIn",
+            &[("seconds", &seconds.to_string())],
+        );
+    }
+    let hours = seconds / 3_600;
+    let minutes = (seconds % 3_600) / 60;
+    let duration = if hours > 0 && minutes > 0 {
+        format!("{hours}h {minutes}m")
+    } else if hours > 0 {
+        format!("{hours}h")
+    } else {
+        format!("{minutes}m")
+    };
+    catalogue::format(
+        render_locale,
+        "sessionList.status.retryingInDuration",
+        &[("duration", &duration)],
+    )
+}
+
 fn format_retrying_badge(
     render_locale: &str,
     labels: &RowLabels,
@@ -13,11 +37,7 @@ fn format_retrying_badge(
     message: &str,
 ) -> (std::borrow::Cow<'static, str>, Option<String>) {
     let label = if seconds > 0 {
-        std::borrow::Cow::Owned(catalogue::format(
-            render_locale,
-            "sessionList.status.retryingIn",
-            &[("seconds", &seconds.to_string())],
-        ))
+        std::borrow::Cow::Owned(format_retrying_in(render_locale, seconds))
     } else {
         std::borrow::Cow::Borrowed(labels.status_retrying)
     };

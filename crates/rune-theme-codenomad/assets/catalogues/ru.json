@@ -2290,6 +2290,7 @@
   "sessionList.status.retryTooltip": "{message} (Попытка {attempt})",
   "sessionList.status.retrying": "Повтор",
   "sessionList.status.retryingIn": "Повтор через {seconds}с",
+  "sessionList.status.retryingInDuration": "Повтор через {duration}",
   "sessionList.status.working": "Работает",
   "sessionList.worktree.tooltip": "Worktree: {worktree}",
   "sessionList.worktree.workspace": "Рабочая область",

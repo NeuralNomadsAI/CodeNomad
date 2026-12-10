@@ -42,8 +42,17 @@ async function fixture(t: test.TestContext, { enabled = true, backendCount = 1 }
   let response: { status: number; body: object } | "lost" = { status: 200, body: { result: { entries: [] } } }
   let probes = 0, disposed = 0
   let context: unknown = { supported: true, value: "MEMORY TITLES" }, hook: ((event: { sessionID: string }) => Promise<void>) | undefined
-  const instructions: unknown[] = [], contexts: string[] = []
-  let hookDisposed = 0
+  let retryHook: ((event: {
+    sessionID: string
+    agent: string
+    model: { providerID: string; id: string; variant?: string }
+    error: { type: string; message: string; status?: number; retryAfterMs?: number; response?: { body: string } }
+    attempt: number
+    decision: { retry: false } | { retry: true; delay: number }
+  }) => Promise<void>) | undefined
+  const instructions: unknown[] = [], contexts: string[] = [], quotaRetries: unknown[] = []
+  let hookDisposed = 0, retryHookDisposed = 0
+  let quotaRetryResponse: { status: number; body: object } | "lost" = { status: 200, body: { result: { decision: "keep" } } }
   let owned = true
   let instructionStatus = 204
   let beforeProbe = async () => {}, beforeContext = async () => {}
@@ -66,10 +75,16 @@ async function fixture(t: test.TestContext, { enabled = true, backendCount = 1 }
         try {
           assert(registrations.some(registration => registration.token === request.headers["x-codenomad-automation-token"]))
           const body = JSON.parse(Buffer.concat(chunks).toString("utf8")) as { mode: string; sessionID: string; command: unknown }
-          if (body.mode === "memory-probe") {
+          if (body.mode === "memory-probe" || body.mode === "quota-probe") {
             probes++
             await beforeProbe()
             return owned ? send(200, { result: { available: true } }) : send(400, { code: "invalid" })
+          }
+          if (body.mode === "quota-retry") {
+            quotaRetries.push(body)
+            if (!owned) return send(404, { error: "Session is not owned" })
+            if (quotaRetryResponse === "lost") { reply.destroy(); return }
+            return send(quotaRetryResponse.status, quotaRetryResponse.body)
           }
           if (body.mode === "memory-context") {
             contexts.push(body.sessionID)
@@ -97,7 +112,17 @@ async function fixture(t: test.TestContext, { enabled = true, backendCount = 1 }
   await writeFile(lease, memoryLeaseContent(enabled))
   const plugin = desktopPlugin(presence)
   const cleanup = await plugin.setup!({ session: {
-    hook: async (kind: string, callback: typeof hook) => { assert.equal(kind, "prompt"); hook = callback; return { dispose() { hookDisposed++ } } },
+    hook: async (kind: string, callback: unknown) => {
+      if (kind === "prompt") {
+        hook = callback as typeof hook
+        return { dispose() { hookDisposed++ } }
+      }
+      if (kind === "retry") {
+        retryHook = callback as typeof retryHook
+        return { dispose() { retryHookDisposed++ } }
+      }
+      assert.fail(`unexpected hook kind: ${kind}`)
+    },
     instructions: { entry: {
       put: async (input: unknown) => { instructions.push(input); await beforeInstruction("put"); if (instructionStatus !== 204) throw new Error("503") },
       remove: async (input: unknown) => { instructions.push(input); await beforeInstruction("remove"); if (instructionStatus !== 204) throw new Error("503") },
@@ -129,6 +154,9 @@ async function fixture(t: test.TestContext, { enabled = true, backendCount = 1 }
   return { tool, calls, setResponse(value: typeof response) { response = value }, cleanup,
     definitions, reloads: () => reloads, request: (value: boolean) => writeFile(lease, memoryLeaseContent(value)),
     instructions, contexts, setContext(value: unknown) { context = value }, prompt: (sessionID: string) => hook!({ sessionID }), hookDisposed: () => hookDisposed,
+    retryHookDisposed: () => retryHookDisposed, quotaRetries,
+    setQuotaRetryResponse(value: typeof quotaRetryResponse) { quotaRetryResponse = value },
+    retry: (event: Parameters<NonNullable<typeof retryHook>>[0]) => retryHook!(event),
     setOwned(value: boolean) { owned = value },
     setInstructionStatus(value: number) { instructionStatus = value },
     beforeProbe(value: typeof beforeProbe) { beforeProbe = value },
@@ -289,3 +317,72 @@ for (const stage of ["probe", "context", "put", "remove", "cleanup"] as const) {
     } finally { release(); t.mock.timers.reset() }
   })
 }
+
+test("retry hook delegates quota failures to the owning backend and fails open otherwise", async t => {
+  const f = await fixture(t)
+
+  const nonQuota = {
+    sessionID: "ses_retry",
+    agent: "build",
+    model: { providerID: "anthropic", id: "claude-sonnet-5" },
+    error: { type: "provider.unavailable", message: "503 upstream", status: 503 },
+    attempt: 1,
+    decision: { retry: true as const, delay: 1_000 },
+  }
+  await f.retry(nonQuota)
+  assert.equal(f.quotaRetries.length, 0, "non-quota failures never hit the bridge")
+  assert.deepEqual(nonQuota.decision, { retry: true, delay: 1_000 })
+
+  f.setQuotaRetryResponse({ status: 200, body: { result: { decision: "retry", delayMs: 250 } } })
+  const rotated = {
+    sessionID: "ses_retry",
+    agent: "build",
+    model: { providerID: "google", id: "gemini-4-neon" },
+    error: { type: "provider.quota", message: "Quota exhausted", status: 429 },
+    attempt: 1,
+    decision: { retry: false as const },
+  }
+  await f.retry(rotated)
+  assert.equal(f.quotaRetries.length, 1)
+  assert.deepEqual(rotated.decision, { retry: true, delay: 250 })
+
+  f.setQuotaRetryResponse({ status: 200, body: { result: { decision: "stop" } } })
+  const paused = {
+    sessionID: "ses_retry",
+    agent: "build",
+    model: { providerID: "google", id: "gemini-4-neon" },
+    error: { type: "provider.rate-limit", message: "Usage limit reached", status: 429 },
+    attempt: 2,
+    decision: { retry: true as const, delay: 5_000 },
+  }
+  await f.retry(paused)
+  assert.deepEqual(paused.decision, { retry: false })
+
+  f.setQuotaRetryResponse({ status: 200, body: { result: { decision: "retry", delayMs: 9_000 } } })
+  const goLimit = {
+    sessionID: "ses_retry",
+    agent: "build",
+    model: { providerID: "opencode-go", id: "big-pickle" },
+    error: { type: "provider.go-limit", message: "OpenCode Go usage limit reached", retryAfterMs: 7_000 },
+    attempt: 1,
+    decision: { retry: false as const },
+  }
+  await f.retry(goLimit)
+  assert.deepEqual(goLimit.decision, { retry: true, delay: 9_000 }, "limit types other than provider.quota reach the bridge")
+  assert.equal((f.quotaRetries.at(-1) as { error: { retryAfterMs?: number } }).error.retryAfterMs, 7_000)
+
+  f.setQuotaRetryResponse("lost")
+  const lost = {
+    sessionID: "ses_retry",
+    agent: "build",
+    model: { providerID: "google", id: "gemini-4-neon" },
+    error: { type: "provider.quota", message: "Quota exhausted", status: 429 },
+    attempt: 1,
+    decision: { retry: true as const, delay: 4_000 },
+  }
+  await f.retry(lost)
+  assert.deepEqual(lost.decision, { retry: true, delay: 4_000 }, "bridge failure preserves OpenCode retry policy")
+
+  await f.cleanup()
+  assert.equal(f.retryHookDisposed(), 1)
+})

@@ -2290,6 +2290,7 @@
   "sessionList.status.retryTooltip": "{message} (Tentative {attempt})",
   "sessionList.status.retrying": "Nouvelle tentative",
   "sessionList.status.retryingIn": "Nouvelle tentative dans {seconds}s",
+  "sessionList.status.retryingInDuration": "Nouvelle tentative dans {duration}",
   "sessionList.status.working": "En cours",
   "sessionList.worktree.tooltip": "Worktree : {worktree}",
   "sessionList.worktree.workspace": "Espace de travail",

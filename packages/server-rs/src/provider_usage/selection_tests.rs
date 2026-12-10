@@ -925,6 +925,7 @@ async fn reactive_go_rotation_respects_marks_definite_4xx_and_console_scope() {
         session_id: "ses_go".into(),
         failed_at: started + 5.0,
         limit_name: Some("5 hour".into()),
+        reset_at: None,
         watermark: None,
     };
     assert!(h.app.provider_usage.accounts.mark_quota_failure(&h.app, &h.endpoint, &failure).await);
@@ -949,6 +950,7 @@ async fn reactive_go_rotation_respects_marks_definite_4xx_and_console_scope() {
         session_id: "ses_go".into(),
         failed_at: started2 + 1.0,
         limit_name: Some("5 hour".into()),
+        reset_at: None,
         watermark: None,
     };
     assert!(h.app.provider_usage.accounts.mark_quota_failure(&h.app, &h.endpoint, &failure_before_manual).await);
@@ -961,6 +963,7 @@ async fn reactive_go_rotation_respects_marks_definite_4xx_and_console_scope() {
         session_id: "ses_go".into(),
         failed_at: crate::shared::now_ms() as f64,
         limit_name: Some("weekly".into()),
+        reset_at: None,
         watermark: None,
     };
     assert!(
@@ -1129,10 +1132,11 @@ async fn put_provider_accounts_aborts_cleanly_when_cancelled_while_waiting_for_s
 
 #[test]
 fn selection_registry_parsers_and_quota_marks_match_ts_contracts() {
-    // Registry scope: 10 subscription integrations; Console rotates only opencode-go.
-    for pay_as_you_go in ["openrouter", "deepinfra", "zai", "minimax", "deepseek", "cursor", "google"] {
+    // Registry scope: 11 subscription integrations (including google); Console rotates only opencode-go.
+    for pay_as_you_go in ["openrouter", "deepinfra", "zai", "minimax", "deepseek", "cursor"] {
         assert!(adapter_for_provider(&json!({"id": pay_as_you_go})).is_none());
     }
+    assert!(adapter("google").is_some());
     assert_eq!(
         adapter_for_provider(&json!({"id": "opencode-go", "integrationID": "opencode"})).map(|a| a.integration_id),
         Some("opencode")

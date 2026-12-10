@@ -238,3 +238,27 @@ fn inactive_session_rows_display_permission_input_descendant_and_retrying_countd
         "retrying pill must fall back to base Retrying label once countdown reaches 0s"
     );
 }
+
+#[test]
+fn retrying_countdown_formats_minutes_and_hours_readably() {
+    assert_eq!(
+        super::super::format_retrying_in("en", 12),
+        "Retrying in 12s"
+    );
+    assert_eq!(
+        super::super::format_retrying_in("en", 840),
+        "Retrying in 14m"
+    );
+    assert_eq!(
+        super::super::format_retrying_in("en", 8_100),
+        "Retrying in 2h 15m"
+    );
+    assert_eq!(
+        super::super::format_retrying_in("en", 18_000),
+        "Retrying in 5h"
+    );
+    assert_eq!(
+        super::super::format_retrying_in("fr", 8_100),
+        "Nouvelle tentative dans 2h 15m"
+    );
+}

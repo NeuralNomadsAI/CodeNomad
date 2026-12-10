@@ -30,12 +30,13 @@ authorization link वा code निदानमा सार्वजनिक
 | OpenAI / Codex | Codex browser/device OAuth subscription खाता; OpenAI pay-as-you-go key वा OpenAI ले usage नदिने ChatGPT sign-in विधि होइन। |
 | OpenCode Go | Go key, वा **Go प्रदायकका लागि मात्र** प्रयोग हुने OpenCode Console sign-in/key; Console का सशुल्क मोडेलको छनोट म्यानुअल रहन्छ। |
 | Anthropic | OpenCode को Claude Pro/Max OAuth login, Claude Code login **होइन**। |
+| Google | OpenCode को `gemini-cli` वा `antigravity` OAuth login (Antigravity का लागि रेकर्ड गरिएको परियोजना चाहिन्छ); कोटा मोडेल वा मोडेल परिवारअनुसार जाँचिन्छ। |
 | GitHub Copilot | पढ्न मिल्ने premium-request quota सहित OAuth; enterprise-endpoint credential पढ्न मिल्ने उम्मेदवार होइनन्। |
 | Coding plan | key-आधारित `zai-coding-plan`, `zhipuai-coding-plan`, `kimi-for-coding`, `minimax-coding-plan`, `minimax-cn-coding-plan`। |
 
-हाल प्रयोग भइरहेको खाताको कोटा सकिँदा मात्र switch हुन्छ; बढी क्षमता भएको विकल्प हुँदैमा हुँदैन। Codex, Copilot र coding plan लाई प्रमाणित उपलब्ध उम्मेदवार चाहिन्छ। Go, Console र Claude ले हालैको native quota failure ले exhausted नचिनाए unknown-quota उम्मेदवार प्रयोग गर्न सक्छन्।
+हाल प्रयोग भइरहेको खाताको कोटा सकिँदा मात्र switch हुन्छ; बढी क्षमता भएको विकल्प हुँदैमा हुँदैन। Codex, Copilot र coding plan लाई प्रमाणित उपलब्ध उम्मेदवार चाहिन्छ। Go, Console, Claude र Google ले हालैको native quota failure ले exhausted नचिनाए unknown-quota उम्मेदवार प्रयोग गर्न सक्छन्।
 
-स्वतः चयन पठाउनुअघि हुन्छ र माथिका योग्य, सुरक्षित प्रमाणमा मात्र लागू हुन्छ। असफल भएपछि प्रम्प्ट, आदेश वा अर्को काम फेरि पठाउनुअघि सत्रको अवस्था जाँच्नुहोस्।
+स्वतः चयन पठाउनुअघि र कोटा सकिएपछिको पुनःप्रयासका क्रममा माथिका योग्य सुरक्षित प्रमाणहरूमा लागू हुन्छ। कुनै योग्य खातामा कोटा बाँकी नहुँदा CodeNomad ले प्रदायकको प्रयोग पढाइ (निर्मित र प्लगइन दुवै प्रदायकका लागि) वा त्रुटि प्रतिक्रियाबाट भरिएको विन्डोको रिसेट समय पढ्छ: रिसेट २६ घण्टाभित्र भए OpenCode को मूल पुनःप्रयास त्यही समयमा तय गर्छ (तपाईंले नरोक्दासम्म चालु पालो यथावत रहन्छ); नत्र लगातार पुनःप्रयास रोक्छ। असफल भएपछि प्रम्प्ट, आदेश वा अर्को काम फेरि पठाउनुअघि सत्रको अवस्था जाँच्नुहोस्।
 
 ## मोडेल दृश्यता, मनपर्ने र Thinking {#models}
 

@@ -30,12 +30,13 @@ With multiple saved credentials on a supported integration, **Auto-select accoun
 | OpenAI / Codex | Codex browser/device OAuth subscription accounts, not OpenAI pay-as-you-go keys or the ChatGPT sign-in method whose usage OpenAI does not provide. |
 | OpenCode Go | Go key, or OpenCode Console sign-in/key used for the **Go provider only**; paid Console models stay manual. |
 | Anthropic | OpenCode's Claude Pro/Max OAuth login, **not** the Claude Code login. |
+| Google | OpenCode's `gemini-cli` or `antigravity` OAuth login (Antigravity requires a recorded project); quota is checked per model or model family. |
 | GitHub Copilot | OAuth with readable premium-request quota; enterprise-endpoint credentials are not readable candidates. |
 | Coding plans | Key-based `zai-coding-plan`, `zhipuai-coding-plan`, `kimi-for-coding`, `minimax-coding-plan`, `minimax-cn-coding-plan`. |
 
-Only a full current account triggers switching; merely having a fuller alternative does not. Codex, Copilot and coding plans require a demonstrably available candidate. Go, Console and Claude may use an unknown-quota candidate unless a recent native quota failure marks it exhausted.
+Only a full current account triggers switching; merely having a fuller alternative does not. Codex, Copilot and coding plans require a demonstrably available candidate. Go, Console, Claude and Google may use an unknown-quota candidate unless a recent native quota failure marks it exhausted.
 
-Automatic selection applies before dispatch and only to the eligible saved credentials above. After a failure, check the session's state before resending a prompt, command or other action.
+Automatic selection applies before dispatch and during quota retries for the eligible saved credentials above. When no eligible account has remaining quota, CodeNomad reads the reset time of the full window from the provider's Usage reading (for built-in and plugin providers alike) or the error response: if the reset is within 26 hours, it schedules OpenCode's native retry for that time (keeping the turn intact until you stop or resume); otherwise it stops looping retries. After a failure, check the session's state before resending a prompt, command or other action.
 
 ## Model visibility, favorites and Thinking {#models}
 

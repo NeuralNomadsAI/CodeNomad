@@ -4,6 +4,9 @@ mod google;
 mod plans;
 mod plugin;
 mod quota_marks;
+pub(crate) mod quota_recovery;
+#[cfg(test)]
+mod quota_recovery_tests;
 pub(crate) mod selection;
 #[cfg(test)]
 mod selection_tests;
@@ -428,6 +431,39 @@ fn settings(p: Option<&Value>, requested: &str, provider: &Provider) -> Context 
         out.integration = Some(requested.to_ascii_lowercase());
     }
     out
+}
+
+pub(super) async fn read_snapshot_for_session(
+    app: &App,
+    endpoint: &Arc<Endpoint>,
+    session_id: &str,
+    directory: &str,
+    provider_id: &str,
+    model_id: Option<&str>,
+    until: Instant,
+) -> Option<Value> {
+    let provider = js_trim(provider_id);
+    if provider.is_empty() || !app.native.current(endpoint) {
+        return None;
+    }
+    let workspaces: Vec<Workspace> = app.inner.lock().unwrap().workspaces.clone();
+    let mut workspace_id =
+        workspaces.iter().find(|ws| ws.location["directory"].as_str() == Some(directory)).map(|ws| ws.id.to_string());
+    if workspace_id.is_none() {
+        for ws in &workspaces {
+            if crate::worktrees::ownership::resolve(app, ws, directory).await.is_some() {
+                workspace_id = Some(ws.id.to_string());
+                break;
+            }
+        }
+    }
+    let instance = workspace_id?;
+    let q = Query {
+        instance,
+        session: session_id.to_owned(),
+        model: model_id.map(str::trim).filter(|m| !m.is_empty()).map(str::to_owned),
+    };
+    tokio::time::timeout_at(until, owned_read(app, &q, provider, until)).await.ok()?.ok()
 }
 
 async fn owned_read(app: &App, q: &Query, requested: &str, until: Instant) -> Result<Value, Refusal> {
