@@ -204,10 +204,9 @@ impl Panel {
         let Some((source, _)) = self.control_source(occurrence) else {
             return;
         };
-        if let Some((_, _, outcome)) = finished
-            .iter()
-            .find(|(key, target, _)| *key == source.mission && *target == source.target)
-        {
+        if let Some((_, _, outcome)) = finished.iter().find(|(key, target, _)| {
+            *key == source.mission && same_or_materialized_target(target, &source.target)
+        }) {
             if let LifecycleOutcome::Acknowledged(revision) = outcome {
                 self.detail.observe(&source.target.mission, *revision);
             }
@@ -603,7 +602,8 @@ impl Lifecycle {
 
     pub fn feedback(&self, source: &Source) -> Option<&'static str> {
         self.feedback.iter().find_map(|(key, target, label)| {
-            (key == &source.mission && target == &source.target).then_some(*label)
+            (key == &source.mission && same_or_materialized_target(target, &source.target))
+                .then_some(*label)
         })
     }
 
@@ -646,13 +646,16 @@ impl Lifecycle {
                 }
                 intent
             });
-        if intent.target != source.target
+        if !same_or_materialized_target(&intent.target, &source.target)
             || intent.request != request
             || intent.flight.is_some()
             || intent.checking.is_some()
             || intent.acknowledged.is_some()
         {
             return;
+        }
+        if intent.target != source.target {
+            intent.target = source.target.clone();
         }
         self.feedback.retain(|(key, _, _)| key != &source.mission);
         intent.launch(backend, wake);
