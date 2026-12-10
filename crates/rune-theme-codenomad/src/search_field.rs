@@ -1,15 +1,17 @@
-//! Shared field sizing, embedded borderless field kit, and `SearchField` shell.
+//! Shared field sizing and `SearchField` adapter over `rune_kit::TextInput`.
 //!
 //! General text inputs and text areas build on [`crate::field_kit`] (`surface-field`, shared
 //! border and inset focus ring, square corners). Editable source editors stay on
 //! [`crate::document_reader::editor::code_kit`] (`surface-inset`, `source_font`).
 //!
 //! [`SearchField`] unifies every search and filter row across CodeNomad in two chrome variants:
-//! - [`SearchField::boxed`] for standalone bordered search inputs (sidebar, file finder, Git,
-//!   Panel Extensions, Missions, model/agent pickers, Providers visibility, Hotkeys, Launcher,
-//!   Web Preview address bar).
-//! - [`SearchField::row`] for full-bleed search header rows inside floating windows and popovers
-//!   (Timeline history search, Command Palette, New Instance Launcher).
+//! - [`SearchField::boxed`] delegates directly to a single native `rune_kit::TextInput` built on
+//!   `field_kit` (with native `.leading(...)` and `.trailing(...)` slots) for standalone search
+//!   inputs (sidebar, file finder, Git, Panel Extensions, Missions, model/agent pickers, Providers
+//!   visibility, Hotkeys, Launcher, Web Preview address bar).
+//! - [`SearchField::row`] embeds a native `rune_kit::TextInput::plain()` inside a full-bleed
+//!   `surface-field` search header row for floating windows and popovers (Timeline history search,
+//!   Command Palette, New Instance Launcher).
 
 use crate::{
     Length, Space, TextRole, field_kit,
@@ -17,7 +19,7 @@ use crate::{
     tokens,
     window_control::{CloseKind, close_button},
 };
-use rune::{Color, El, Icon, Tx, row};
+use rune::{El, Icon, Tx, row};
 
 /// Consistent field height and text-density tiers derived from generated tokens.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -53,30 +55,6 @@ impl FieldSize {
     }
 }
 
-/// Shared borderless field kit for inputs embedded inside a `surface-field` shell.
-///
-/// When `transparent_bg` is false, the inner input still paints `surface-field` so element
-/// probes on the input key observe the shared field surface role.
-pub(crate) fn embedded_field_kit(dark: bool, transparent_bg: bool) -> rune_kit::Kit {
-    let mut k = field_kit(dark).clone();
-    if transparent_bg {
-        k.c.bg_base = Color::TRANSPARENT;
-        k.c.surface_base = Color::TRANSPARENT;
-    }
-    k.c.hover = Color::TRANSPARENT;
-    k.c.border_base = Color::TRANSPARENT;
-    k.c.border_hover = Color::TRANSPARENT;
-    k.c.border_focus = Color::TRANSPARENT;
-    k.c.border_active = Color::TRANSPARENT;
-    k.c.std_border = Color::TRANSPARENT;
-    k.elevation = k.elevation.with_input(Vec::new());
-    if let Some(field) = &mut k.metrics.field {
-        field.focus_width = 0.0;
-        field.padding_x = 0.0;
-    }
-    k
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum SearchChrome {
     Boxed,
@@ -90,7 +68,6 @@ pub struct SearchField {
     chrome: SearchChrome,
     input: rune_kit::TextInput,
     input_key: String,
-    box_key: Option<String>,
     row_key: Option<String>,
     size: FieldSize,
     touch: bool,
@@ -110,12 +87,13 @@ pub struct SearchField {
 }
 
 impl SearchField {
-    /// Standalone bordered `surface-field` search input with unified border and focus-within ring.
+    /// Standalone native `rune_kit::TextInput` search field on `field_kit` with leading icon and
+    /// trailing clear button inside one border and focus ring.
     pub fn boxed(input: rune_kit::TextInput, key: impl Into<String>) -> Self {
         Self::new(SearchChrome::Boxed, input, key)
     }
 
-    /// Full-width flush `surface-field` search row for floating windows and popovers.
+    /// Full-width flush `surface-field` search row wrapping a borderless `TextInput::plain()`.
     pub fn row(input: rune_kit::TextInput, key: impl Into<String>) -> Self {
         Self::new(SearchChrome::Row, input, key)
     }
@@ -125,7 +103,6 @@ impl SearchField {
             chrome,
             input,
             input_key: key.into(),
-            box_key: None,
             row_key: None,
             size: FieldSize::Regular,
             touch: layout::touch_controls(),
@@ -157,11 +134,6 @@ impl SearchField {
 
     pub fn dark(mut self, dark: bool) -> Self {
         self.dark = dark;
-        self
-    }
-
-    pub fn box_key(mut self, key: impl Into<String>) -> Self {
-        self.box_key = Some(key.into());
         self
     }
 
@@ -331,8 +303,7 @@ impl SearchField {
 
     fn build_boxed(self) -> El {
         let t = tokens(self.dark);
-        let k = embedded_field_kit(self.dark, false);
-        let fm = crate::kit::field_metrics(self.dark);
+        let k = field_kit(self.dark);
         let clear_side = t
             .length(if self.touch {
                 Length::TouchTarget
@@ -340,82 +311,43 @@ impl SearchField {
                 Length::ControlSmall
             })
             .px();
-        let mut input = self.input;
-        let target_h = match self.size {
+        let mut input = self.input.width(None);
+        match self.size {
             FieldSize::Compact => {
                 let small = t.text(TextRole::Small);
                 let h = self.size.height(self.dark, self.touch);
-                let inner_h = clear_side.max(h - 2.0).max(small.line_px());
-                input = input.text_style(small).height(inner_h);
-                Some(inner_h + 2.0)
+                let target_h = clear_side.max(h - 2.0).max(small.line_px()) + 2.0;
+                input = input.text_style(small).height(target_h);
             }
             FieldSize::Regular => {
                 if self.touch {
-                    input = input.large().height(clear_side);
-                    Some(clear_side + 2.0)
-                } else {
-                    None
+                    input = input.large().height(clear_side + 2.0);
                 }
             }
-            FieldSize::Prominent => Some(self.size.height(self.dark, self.touch)),
-        };
-        let mut built_input = input
-            .build(&k)
-            .key(self.input_key.clone())
-            .grow(1.0)
-            .shrink()
-            .min_w(0.0);
-        if let Some(help) = self.input_help {
-            built_input = built_input.help(help);
-        }
-
-        let clear = Self::build_clear(self.dark, self.touch, self.clear);
-        let status = Self::build_status(self.dark, self.status, self.match_count);
-        let has_leading = self.leading_icon.is_some() || self.leading_el.is_some();
-        let has_clear = clear.is_some();
-        let box_key = self
-            .box_key
-            .unwrap_or_else(|| format!("{}-box", self.input_key));
-        let mut field_box = row()
-            .key(box_key)
-            .full_width()
-            .min_w(0.0)
-            .center_y()
-            .pl(if has_leading {
-                t.space(Space::Sm).px()
-            } else {
-                t.space(Space::Xxs).px()
-            })
-            .pr(if has_clear {
-                t.space(Space::Xs).px()
-            } else {
-                t.space(Space::Sm).px()
-            })
-            .gap(t.space(Space::Xxs).px())
-            .radius(fm.radius)
-            .fill(t.color("surface-field"))
-            .border(1.0, t.color("border-base"))
-            .border_layout()
-            .focus_within_ring(fm.focus_width, fm.focus_offset, t.color("focus-ring-color"));
-        if let Some(h) = target_h {
-            field_box = field_box.min_h(h);
+            FieldSize::Prominent => {
+                input = input.height(self.size.height(self.dark, self.touch));
+            }
         }
         if let Some(el) = self.leading_el {
-            field_box = field_box.child(el);
+            input = input.leading(el);
         } else if let Some((glyph, size)) = self.leading_icon {
             let icon_px = size.unwrap_or_else(|| t.length(Length::Icon).px());
-            field_box = field_box.child(
+            input = input.leading(
                 rune::icon(glyph, icon_px)
                     .key(format!("{}-icon", self.input_key))
                     .color(t.color("text-muted"))
                     .a11y_hidden(),
             );
         }
-        field_box = field_box.child(built_input);
-        if let Some(clear) = clear {
-            field_box = field_box.child(clear);
+        if let Some(clear) = Self::build_clear(self.dark, self.touch, self.clear) {
+            input = input.trailing(clear);
+        }
+        let mut field_box = input.build(&k).key(self.input_key.clone()).min_w(0.0);
+        if let Some(help) = self.input_help {
+            field_box = field_box.help(help);
         }
 
+        let status = Self::build_status(self.dark, self.status, self.match_count);
         let has_outer = status.is_some()
             || self.navigation.is_some()
             || !self.filter_toggles.is_empty()
@@ -449,7 +381,7 @@ impl SearchField {
 
     fn build_row(self) -> El {
         let t = tokens(self.dark);
-        let k = embedded_field_kit(self.dark, true);
+        let k = field_kit(self.dark);
         let clear_side = t
             .length(if self.touch {
                 Length::TouchTarget
@@ -457,7 +389,7 @@ impl SearchField {
                 Length::ControlSmall
             })
             .px();
-        let mut input = self.input;
+        let mut input = self.input.plain().width(None);
         match self.size {
             FieldSize::Compact => {
                 let small = t.text(TextRole::Small);
@@ -570,30 +502,35 @@ mod tests {
             let field_bg = field_kit(dark).c.bg_base;
             let search_box = elements
                 .iter()
-                .find(|el| el.key.as_deref() == Some("sample-search-box"))
-                .expect("sample-search-box");
+                .find(|el| el.key.as_deref() == Some("sample-search"))
+                .expect("sample-search");
             let search_icon = elements
                 .iter()
                 .find(|el| el.key.as_deref() == Some("sample-search-icon"))
                 .expect("sample-search-icon");
             let search_input = elements
                 .iter()
-                .find(|el| el.key.as_deref() == Some("sample-search"))
-                .expect("sample-search");
+                .find(|el| el.path.ends_with("/sample-search/value/input"))
+                .expect("sample-search inner input");
             let clear_btn = elements
                 .iter()
                 .find(|el| el.key.as_deref() == Some("sample-search-clear"))
                 .expect("sample-search-clear");
             assert_eq!(search_box.fill, field_bg);
-            assert_eq!(search_input.fill, field_bg);
-            assert_eq!(
-                search_box.border_color,
-                Some(tokens(dark).color("border-base"))
+            assert!(
+                elements
+                    .iter()
+                    .filter(|el| el.path.contains("/sample-search/"))
+                    .all(|el| el.border_color.is_none()),
+                "native TextInput search field must not draw nested borders"
             );
-            assert_eq!(search_input.border_color, None);
             assert!(search_icon.rect[0] >= search_box.rect[0]);
             assert!(search_icon.rect[0] + search_icon.rect[2] <= search_input.rect[0] + 1.0);
             assert!(clear_btn.rect[0] >= search_input.rect[0] + search_input.rect[2] - 1.0);
+            assert!(
+                clear_btn.rect[0] + clear_btn.rect[2]
+                    <= search_box.rect[0] + search_box.rect[2] + 0.5
+            );
         }
     }
 
@@ -645,6 +582,7 @@ mod tests {
                 .find(|el| el.key.as_deref() == Some("sample-count"))
                 .expect("sample-count");
             assert_eq!(row_el.fill, tokens(dark).color("surface-field"));
+            assert_eq!(input_el.fill.a, 0.0);
             assert_eq!(input_el.border_color, None);
             assert_eq!(count_el.role, "status");
             assert!(row_el.rect[3] >= 52.0);
@@ -677,9 +615,8 @@ mod tests {
                                             layout::hinted_field(&state.edit, "Search...")
                                                 .label("Search")
                                                 .on_edit(|s: &mut MeasureState| &mut s.edit),
-                                            "q",
-                                        )
-                                        .box_key("target"),
+                                            "target",
+                                        ),
                                         SearchChrome::Row => SearchField::row(
                                             layout::hinted_field(&state.edit, "Search...")
                                                 .label("Search")

@@ -104,10 +104,10 @@ fn ba54_session_row_tooltip_shows_only_when_truncated_and_search_controls_match_
         "closed search toggle must stay transparent at rest"
     );
 
-    // Embedded search icon inside the search input box.
+    // Embedded search icon inside the native TextInput box.
     let search_box = elements
         .iter()
-        .find(|el| el.key.as_deref() == Some("session-search-box"))
+        .find(|el| el.key.as_deref() == Some("session-search"))
         .expect("search input box");
     let search_icon = elements
         .iter()
@@ -115,7 +115,7 @@ fn ba54_session_row_tooltip_shows_only_when_truncated_and_search_controls_match_
         .expect("embedded search icon");
     let search_field = elements
         .iter()
-        .find(|el| el.key.as_deref() == Some("session-search"))
+        .find(|el| el.path.ends_with("/session-search/value/input"))
         .expect("search text input");
     assert!(
         search_icon.rect[0] >= search_box.rect[0]
