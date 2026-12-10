@@ -1866,3 +1866,101 @@ fn model_picker_catalog_cache_and_large_pasted_shell_can_send() {
         "catalog cache must invalidate when an unavailable current model changes"
     );
 }
+
+#[test]
+fn sync_remembered_thinking_preserves_session_variant_without_valid_saved_override() {
+    use crate::agent_api::Model;
+
+    let (handle, jobs_rx, _results_tx) = crate::agent::Handle::test_with_jobs();
+    let mut ui = crate::agent::Ui::new(handle);
+    ui.fixture_ready();
+    ui.models = vec![
+        Model {
+            reference: json!({"id": "claude-opus", "providerID": "anthropic"}),
+            label: "Anthropic · Claude Opus".into(),
+            included: false,
+            limit: None,
+        },
+        Model {
+            reference: json!({"id": "claude-opus", "providerID": "anthropic", "variant": "low"}),
+            label: "Anthropic · Claude Opus · low".into(),
+            included: false,
+            limit: None,
+        },
+        Model {
+            reference: json!({"id": "claude-opus", "providerID": "anthropic", "variant": "high"}),
+            label: "Anthropic · Claude Opus · high".into(),
+            included: false,
+            limit: None,
+        },
+    ];
+    ui.current = Some(json!({"id": "claude-opus", "providerID": "anthropic", "variant": "high"}));
+
+    let (mut rt, _cmd_rx) = chat_runtime((1280.0, 800.0));
+    rt.update(|s, _| {
+        s.agent = Some(ui);
+        crate::settings::fixture_state(s, json!({ "models": { "thinkingSelections": {} } }));
+    });
+    rt.frame(0.0);
+
+    // Without a saved per-model override, the trigger shows the session's active variant
+    // and sync_remembered_thinking does not reset the session to the default variant.
+    let tree = rt.accessibility_json();
+    let trigger = node(&tree, "composer-thinking-selector").expect("thinking trigger");
+    assert!(
+        trigger["name"]
+            .as_str()
+            .is_some_and(|name| name.contains("high")),
+        "thinking trigger must keep session variant 'high' when no preference is saved: {trigger}"
+    );
+    assert!(
+        !super::view::sync_remembered_thinking(&mut rt.state),
+        "sync_remembered_thinking must not reset session variant when no preference is saved"
+    );
+    while let Ok(job) = jobs_rx.try_recv() {
+        assert!(
+            !matches!(
+                job,
+                crate::agent::Job::Act(crate::agent_api::Action::Model(_), _)
+            ),
+            "must not dispatch Action::Model when no preference is saved"
+        );
+    }
+
+    // A stale/unknown saved variant must also fall back to the session's active variant
+    // instead of resetting the session to default.
+    rt.update(|s, _| {
+        crate::settings::fixture_state(
+            s,
+            json!({
+                "models": {
+                    "thinkingSelections": {
+                        "anthropic/claude-opus": "retired"
+                    }
+                }
+            }),
+        );
+    });
+    rt.frame(0.0);
+    let tree = rt.accessibility_json();
+    let trigger = node(&tree, "composer-thinking-selector").expect("thinking trigger");
+    assert!(
+        trigger["name"]
+            .as_str()
+            .is_some_and(|name| name.contains("high")),
+        "thinking trigger must fall back to session variant 'high' for stale saved variant: {trigger}"
+    );
+    assert!(
+        !super::view::sync_remembered_thinking(&mut rt.state),
+        "sync_remembered_thinking must not reset session variant for stale saved variant"
+    );
+    while let Ok(job) = jobs_rx.try_recv() {
+        assert!(
+            !matches!(
+                job,
+                crate::agent::Job::Act(crate::agent_api::Action::Model(_), _)
+            ),
+            "must not dispatch Action::Model for stale saved variant"
+        );
+    }
+}
