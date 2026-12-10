@@ -1,7 +1,10 @@
 //! Serialized command and SSE transport, epoch ownership and reconnect scheduling.
 use super::{
     Input, ReadingLane,
-    reader::{InboxReply, Lane, Reader, Turn, can_restart, reader_event, reader_inbox_delta},
+    reader::{
+        InboxReply, Lane, Reader, Turn, can_restart, reader_event, reader_event_deferred,
+        reader_inbox_delta,
+    },
     receipts,
 };
 use crate::{
@@ -17,6 +20,98 @@ use std::{
     sync::{Arc, atomic::Ordering::SeqCst},
     time::Duration,
 };
+
+pub(super) const DELTA_WAKE_INTERVAL: Duration = Duration::from_millis(16);
+
+#[derive(Default)]
+pub(super) struct WakeCoalescer {
+    last_delta_wake: Option<Instant>,
+    pending_at: Option<Instant>,
+}
+
+impl WakeCoalescer {
+    pub(super) fn deadline(&self) -> Option<Instant> {
+        self.pending_at
+    }
+
+    pub(super) fn should_wake_now(&mut self, now: Instant) -> bool {
+        match self.last_delta_wake {
+            None => {
+                self.last_delta_wake = Some(now);
+                self.pending_at = None;
+                true
+            }
+            Some(last) => match now.checked_duration_since(last) {
+                Some(elapsed) if elapsed >= DELTA_WAKE_INTERVAL => {
+                    self.last_delta_wake = Some(now);
+                    self.pending_at = None;
+                    true
+                }
+                _ => {
+                    self.pending_at.get_or_insert(last + DELTA_WAKE_INTERVAL);
+                    false
+                }
+            },
+        }
+    }
+
+    pub(super) fn note_backpressure_wake(&mut self, now: Instant) {
+        self.last_delta_wake = Some(now);
+        self.pending_at = None;
+    }
+
+    pub(super) fn note_immediate_wake(&mut self) {
+        self.pending_at = None;
+        self.last_delta_wake = None;
+    }
+
+    pub(super) fn flush_if_due(&mut self, now: Instant, wake: &crate::Wake) -> bool {
+        if self.pending_at.is_some_and(|at| now >= at) {
+            self.pending_at = None;
+            self.last_delta_wake = Some(now);
+            wake();
+            true
+        } else {
+            false
+        }
+    }
+
+    pub(super) fn flush_now(&mut self, wake: &crate::Wake) -> bool {
+        self.last_delta_wake = None;
+        if self.pending_at.take().is_some() {
+            wake();
+            true
+        } else {
+            false
+        }
+    }
+}
+
+async fn emit_reader_event(
+    reading: Option<&ReadingLane>,
+    generation: u64,
+    out: &Sender<Event>,
+    wake: &crate::Wake,
+    coalescer: &mut WakeCoalescer,
+    coalesce_delta: bool,
+    event: Event,
+) -> bool {
+    if coalesce_delta {
+        if coalescer.should_wake_now(Instant::now()) {
+            reader_event(reading, generation, out, wake, event).await
+        } else {
+            let (ok, woke_now) = reader_event_deferred(reading, generation, out, wake, event).await;
+            if woke_now {
+                coalescer.note_backpressure_wake(Instant::now());
+            }
+            ok
+        }
+    } else {
+        let ok = reader_event(reading, generation, out, wake, event).await;
+        coalescer.note_immediate_wake();
+        ok
+    }
+}
 
 async fn reject_command(command: Command, out: &Sender<Event>, wake: &crate::Wake) {
     let attempted = match command {
@@ -360,8 +455,10 @@ pub(crate) async fn run_with_reading_fenced(
     let mut shell_checks = std::collections::BTreeSet::new();
     let mut shell_check_running = false;
     let mut shell_check_owed = false;
+    let mut wake_coalescer = WakeCoalescer::default();
     loop {
         reader.demand(reading);
+        wake_coalescer.flush_if_due(Instant::now(), &wake);
         if shell_check_owed && !shell_check_running {
             shell_check_owed = false;
             if !shell_checks.is_empty() {
@@ -380,6 +477,7 @@ pub(crate) async fn run_with_reading_fenced(
             retry,
             reader.next_sync_at(opened, &wire, reading),
             reader.inbox_deadline(opened, &wire, reading),
+            wake_coalescer.deadline(),
         ]
         .into_iter()
         .flatten()
@@ -395,7 +493,9 @@ pub(crate) async fn run_with_reading_fenced(
         )
         .await;
         reader.demand(reading);
+        wake_coalescer.flush_if_due(Instant::now(), &wake);
         if let Some(reply) = inbox_reply {
+            wake_coalescer.flush_now(&wake);
             let lane = Lane {
                 backend: &backend,
                 reading,
@@ -448,6 +548,23 @@ pub(crate) async fn run_with_reading_fenced(
             reader.settlement_reads = 0;
             wire = make_wire();
             stream::start(backend.clone(), epoch, tx.clone(), wire.clone());
+        }
+        let is_coalesced_delta = matches!(
+            &input,
+            Some(Input::Native(e, _, _, native))
+                if *e == epoch
+                    && matches!(
+                        native["type"].as_str(),
+                        Some(
+                            "session.text.delta"
+                                | "session.reasoning.delta"
+                                | "session.tool.input.delta"
+                                | "session.tool.progress"
+                        )
+                    )
+        );
+        if !is_coalesced_delta && input.is_some() {
+            wake_coalescer.flush_now(&wake);
         }
         match input {
             Some(Input::Workspace(e, event)) if e == epoch => {
@@ -1735,11 +1852,15 @@ pub(crate) async fn run_with_reading_fenced(
                                     reader.quiet = Instant::now() + Duration::from_millis(100);
                                 }
                                 if matches!(fit, TextFit::Applied | TextFit::Settlement) {
-                                    reader_event(
+                                    let coalesce_delta =
+                                        matches!(&event, content::TextEvent::Delta { .. });
+                                    emit_reader_event(
                                         reading,
                                         reader.generation,
                                         &out,
                                         &wake,
+                                        &mut wake_coalescer,
+                                        coalesce_delta,
                                         Event::Text(id.into(), event),
                                     )
                                     .await;
@@ -1774,11 +1895,15 @@ pub(crate) async fn run_with_reading_fenced(
                                     reader.request_latest_resync();
                                 }
                                 (TextFit::Applied, true) => {
-                                    reader_event(
+                                    let coalesce_delta =
+                                        matches!(&event, content::ReasoningEvent::Delta { .. });
+                                    emit_reader_event(
                                         reading,
                                         reader.generation,
                                         &out,
                                         &wake,
+                                        &mut wake_coalescer,
+                                        coalesce_delta,
                                         Event::Reasoning(id, event),
                                     )
                                     .await;
@@ -1843,11 +1968,17 @@ pub(crate) async fn run_with_reading_fenced(
                                                 Instant::now() + Duration::from_millis(100);
                                         }
                                     } else {
-                                        reader_event(
+                                        let coalesce_delta = matches!(
+                                            kind,
+                                            "session.tool.input.delta" | "session.tool.progress"
+                                        );
+                                        emit_reader_event(
                                             reading,
                                             reader.generation,
                                             &out,
                                             &wake,
+                                            &mut wake_coalescer,
+                                            coalesce_delta,
                                             Event::Tool(id.into(), tool),
                                         )
                                         .await;
@@ -1963,6 +2094,12 @@ pub(crate) async fn run_with_reading_fenced(
                 }
             }
             _ => {}
+        }
+        if reader
+            .next_sync_at(opened, &wire, reading)
+            .is_some_and(|at| Instant::now() >= at)
+        {
+            wake_coalescer.flush_now(&wake);
         }
         let lane = Lane {
             backend: &backend,
@@ -2195,4 +2332,116 @@ fn auth_close_preserves_inbox_evidence_for_the_current_session_and_epoch() {
         Event::AuthenticationRequired(_)
     ));
     assert!(events.is_empty());
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[test]
+fn wake_coalescer_preserves_first_token_coalesces_burst_at_60hz_and_flushes_terminals() {
+    use std::sync::atomic::AtomicUsize;
+
+    let wakes = Arc::new(AtomicUsize::new(0));
+    let wake_count = wakes.clone();
+    let wake: crate::Wake = Arc::new(move || {
+        wake_count.fetch_add(1, SeqCst);
+    });
+    let mut coalescer = WakeCoalescer::default();
+    let t0 = Instant::now();
+
+    // First token wakes immediately (0 ms latency).
+    assert!(coalescer.should_wake_now(t0));
+    assert!(coalescer.deadline().is_none());
+
+    // Subsequent rapid deltas inside the 16 ms window are coalesced.
+    for ms in 1..16 {
+        assert!(!coalescer.should_wake_now(t0 + Duration::from_millis(ms)));
+        assert_eq!(coalescer.deadline(), Some(t0 + DELTA_WAKE_INTERVAL));
+    }
+    assert!(!coalescer.flush_if_due(t0 + Duration::from_millis(15), &wake));
+    assert_eq!(wakes.load(SeqCst), 0);
+
+    // At 16 ms, one coalesced wake fires.
+    assert!(coalescer.flush_if_due(t0 + DELTA_WAKE_INTERVAL, &wake));
+    assert_eq!(wakes.load(SeqCst), 1);
+    assert!(coalescer.deadline().is_none());
+
+    // Another burst followed by a terminal event flushes immediately and resets first-token window.
+    assert!(!coalescer.should_wake_now(t0 + Duration::from_millis(18)));
+    assert!(!coalescer.should_wake_now(t0 + Duration::from_millis(20)));
+    assert!(coalescer.flush_now(&wake));
+    assert_eq!(wakes.load(SeqCst), 2);
+    assert!(coalescer.deadline().is_none());
+
+    // After terminal flush, the next stream's very first delta wakes immediately again.
+    assert!(coalescer.should_wake_now(t0 + Duration::from_millis(21)));
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[test]
+fn reader_event_deferred_coalesces_when_space_available_and_wakes_on_backpressure() {
+    use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize};
+
+    futures_lite::future::block_on(async {
+        let wakes = Arc::new(AtomicUsize::new(0));
+        let wake_count = wakes.clone();
+        let wake: crate::Wake = Arc::new(move || {
+            wake_count.fetch_add(1, SeqCst);
+        });
+        let (out_tx, _out_rx) = crate::bounded(4);
+        let (events_tx, events_rx) = crate::bounded(3);
+        let (_demand, observer) = super::demand::open();
+        let reading = ReadingLane {
+            demand: observer,
+            events: events_tx,
+            connection: Arc::new(AtomicU64::new(1)),
+            revoked: Arc::new(AtomicBool::new(false)),
+            on_session_deleted: None,
+        };
+        for i in 0..3 {
+            let (ok, woke_now) = reader_event_deferred(
+                Some(&reading),
+                0,
+                &out_tx,
+                &wake,
+                Event::Text(
+                    "m1".into(),
+                    content::TextEvent::Delta {
+                        ordinal: Some(0),
+                        text: format!("tok{i}"),
+                    },
+                ),
+            )
+            .await;
+            assert!(ok);
+            assert!(
+                !woke_now,
+                "buffered deltas must not wake while channel has room"
+            );
+        }
+        assert_eq!(wakes.load(SeqCst), 0);
+
+        // 4th send hits channel capacity -> must wake consumer immediately and deliver once drained.
+        let send_4 = reader_event_deferred(
+            Some(&reading),
+            0,
+            &out_tx,
+            &wake,
+            Event::Text(
+                "m1".into(),
+                content::TextEvent::Delta {
+                    ordinal: Some(0),
+                    text: "tok3".into(),
+                },
+            ),
+        );
+        let drain_one = async {
+            let _ = events_rx.recv().await.unwrap();
+        };
+        let ((ok, woke_now), ()) = futures_lite::future::zip(send_4, drain_one).await;
+        assert!(ok);
+        assert!(
+            woke_now,
+            "full bounded channel must wake immediately to prevent stalls"
+        );
+        assert!(wakes.load(SeqCst) >= 1);
+    });
 }

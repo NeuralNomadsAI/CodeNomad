@@ -43,6 +43,7 @@ pub(crate) struct Pictures {
     preview: Option<(String, String, Image)>,
     hover: Option<(String, String)>,
     access_tick: u64,
+    state_revision: u64,
 }
 
 struct Entry {
@@ -299,6 +300,21 @@ impl Pictures {
         self.cache = None;
         self.preview = None;
         self.hover = None;
+        self.state_revision = self.state_revision.wrapping_add(1);
+    }
+
+    pub(super) fn local_images_stamp(&self) -> (u64, bool, usize) {
+        let sentinel_ready = self
+            .sentinel
+            .borrow()
+            .as_ref()
+            .is_some_and(|image| image.is_ready() && image.error().is_none());
+        let ready_count = self
+            .images
+            .values()
+            .filter(|entry| entry.image.as_ref().is_some_and(Image::is_ready))
+            .count();
+        (self.state_revision, sentinel_ready, ready_count)
     }
 
     pub(crate) fn retained_bytes(&self) -> usize {
@@ -755,6 +771,9 @@ impl Pictures {
                     wake();
                 }
             });
+        }
+        if changed {
+            self.state_revision = self.state_revision.wrapping_add(1);
         }
         changed
     }

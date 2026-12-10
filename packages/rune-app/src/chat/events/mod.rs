@@ -573,12 +573,13 @@ fn drain_chat(
                 composer::observe_shell(s, &id);
                 Step::Applied
             }
-            Event::Text(id, event) => content::handle_text(s, id, event, visible),
-            Event::Reasoning(id, event) => content::handle_reasoning(s, id, event, visible),
+            Event::Text(id, event) => content::handle_text(s, id, event, visible, clock),
+            Event::Reasoning(id, event) => content::handle_reasoning(s, id, event, visible, clock),
             Event::StepUsage(id, usage) => content::handle_step_usage(s, id, usage),
             Event::Tool(id, tool) => content::handle_tool(s, id, tool, visible),
             Event::Done => {
                 s.phase = Phase::Ready;
+                s.transcript_display.reset_stream_throttle();
                 if visible {
                     super::session_cache::remember(s);
                 }

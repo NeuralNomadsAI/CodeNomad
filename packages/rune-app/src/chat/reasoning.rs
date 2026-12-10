@@ -55,6 +55,21 @@ fn bounded_prefix(text: &str, max_units: usize) -> &str {
     text
 }
 
+pub(super) fn parse_title(text: &str) -> Option<&str> {
+    let content = text.trim_start();
+    let source = content.strip_prefix("**")?;
+    let (title, rest) = source.split_once("**")?;
+    let trimmed = title.trim();
+    if trimmed.is_empty() || title.contains(['*', '\n', '\r']) {
+        return None;
+    }
+    if rest.trim_end().is_empty() || strip_blank_line(rest).is_some() {
+        Some(trimmed)
+    } else {
+        None
+    }
+}
+
 pub(super) fn parse_summary(text: &str) -> Summary<'_> {
     let leading = text.len() - text.trim_start().len();
     let content = text.trim();
@@ -537,8 +552,8 @@ fn reasoning_card(
             (!throttled).then_some((part.units, part.retained_units)),
         ),
         (
-            throttled.then_some(display.stream_version()),
-            throttled.then(|| parse_summary(&part.text).title),
+            (throttled && expanded).then_some(display.stream_version()),
+            throttled.then(|| parse_title(&part.text)),
             (!throttled).then_some(part.text.as_str()),
             live_tick,
             body_steps,
@@ -714,6 +729,10 @@ fn body(
                 Some(totals),
                 |shown, units| {
                     let build = || {
+                        #[cfg(test)]
+                        s.transcript_display
+                            .reasoning_body_builds
+                            .set(s.transcript_display.reasoning_body_builds.get() + 1);
                         transcript::reasoning_text(
                             rune_theme_codenomad::timeline::search::ink(text(shown), shown, query)
                                 .full_width()
@@ -722,14 +741,21 @@ fn body(
                                 .selectable(true),
                         )
                     };
+                    let truncated = shown.len() < body_text.len();
                     if !message_completed
                         && part.provenance != TextProvenance::Closed
-                        && units > document::TOOL_LIMIT
+                        && (units > document::TOOL_LIMIT || truncated)
                     {
                         markdown::hold_frame(
                             format!("{key}-stream"),
                             (
-                                s.transcript_display.stream_version(),
+                                (!truncated).then_some(s.transcript_display.stream_version()),
+                                truncated,
+                                truncated.then_some((
+                                    shown.len(),
+                                    document::sample_bytes(shown),
+                                    s.transcript_display.session_candidates_revision(),
+                                )),
                                 s.transcript_display.steps(&format!("{key}-body")),
                                 std::rc::Rc::as_ptr(&s.input_scope) as usize,
                                 query.is_some_and(|q| q.claimed.is_some_and(|c| c.get())),
