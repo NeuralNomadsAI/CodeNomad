@@ -94,7 +94,7 @@ See the [standalone server guide](docs/help/en/server.md) for CLI flags, environ
 
 ## OpenCode V2
 
-CodeNomad requires **OpenCode V2 2.4.2 or later** (**2.5.0** recommended). Newer or custom version labels undergo authenticated `/openapi.json` contract inspection. See [`packages/server-rs/src/opencode/admission.rs`](packages/server-rs/src/opencode/admission.rs), [`packages/server-rs/src/opencode/update.rs`](packages/server-rs/src/opencode/update.rs), and the [OpenCode setup guide](docs/help/en/opencode.md).
+CodeNomad requires **OpenCode V2 2.4.2 or later** (**2.5.1** recommended). Newer or custom version labels undergo authenticated `/openapi.json` contract inspection. See [`packages/server-rs/src/opencode/admission.rs`](packages/server-rs/src/opencode/admission.rs), [`packages/server-rs/src/opencode/update.rs`](packages/server-rs/src/opencode/update.rs), and the [OpenCode setup guide](docs/help/en/opencode.md).
 
 - **One shared OpenCode service** owns sessions and messages. Closing a CodeNomad tab, window, or backend leaves that service running. Desktop tabs, drafts, and layout are restored per window.
 - **OpenCode selection.** Automatic discovery normally picks the first `opencode2` or `opencode` on `PATH`, then checks compatibility. If an incompatible executable shadows a compatible one, select the compatible executable in **Preferences → OpenCode**.
@@ -168,7 +168,7 @@ Add SideCar as:
 
 ## Requirements
 
-- **[OpenCode V2](https://opencode.ai/v2/docs/)** — **2.4.2** minimum, **2.5.0** recommended. Install or select it through setup or provide a compatible CLI on the server host.
+- **[OpenCode V2](https://opencode.ai/v2/docs/)** — **2.4.2** minimum, **2.5.1** recommended. Install or select it through setup or provide a compatible CLI on the server host.
 - **[Git](https://git-scm.com/downloads)** — required in the CodeNomad backend's `PATH` for repository identity, Git operations, and worktrees. Git is not bundled with CodeNomad.
 - **Source build toolchain** *(source builds only)* — Rust `1.99.1`, Git, `nasm` (x86_64 desktop and Linux AVIF assembly), Linux graphics/WebKitGTK development libraries on Linux, and the OpenCode embedded Bun pinned in [`.opencode-bun`](.opencode-bun) (`scripts/setup-opencode-bun.{sh,ps1}`) for generator, bundling, plugin-build, and help scripts. Desktop releases, standalone `codenomad-rs` binaries, and source builds require no Node.js installation.
 

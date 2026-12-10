@@ -15,7 +15,7 @@
  */
 export const MINIMUM_OPENCODE_VERSION = "2.4.2"
 /** Qualification target, independent of the technically required minimum. */
-export const RECOMMENDED_OPENCODE_VERSION = "2.5.0"
+export const RECOMMENDED_OPENCODE_VERSION = "2.5.1"
 export const OPENCODE_UPDATE_REQUIRED = "opencode_update_required"
 
 export function isBelowOpenCodeMinimum(version: string): boolean {

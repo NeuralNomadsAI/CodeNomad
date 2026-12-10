@@ -8,7 +8,7 @@ Browser- und Mobilzugriff verlagern die Ausführung nicht vom Host.
 
 1. Entpacken Sie das vollständige Serverarchiv oder [bauen Sie den Server aus dem Quellcode](support.md#build-from-source) und legen Sie `public/` (WebAssembly-Oberfläche) und `plugins/` (mitgelieferte OpenCode-Plug-ins) neben `codenomad-rs` ab. Zum Ausführen von `codenomad-rs` ist auf dem Host keine Node.js-Laufzeit erforderlich.
 2. Stellen Sie Git im **PATH des Backend-Prozesses** bereit. Git allein in WSL genügt für ein Windows-Backend nicht.
-3. Installieren oder wählen Sie OpenCode: **2.4.2** ist das erforderliche Minimum (**2.5.0** empfohlen). Siehe [OpenCode-Einrichtung](opencode.md).
+3. Installieren oder wählen Sie OpenCode: **2.4.2** ist das erforderliche Minimum (**2.5.1** empfohlen). Siehe [OpenCode-Einrichtung](opencode.md).
 4. Wählen Sie den Startordner des Servers oder übergeben Sie `--workspace-root` ausdrücklich.
 
 Ohne Git bleiben Unterhaltungen nur im ausdrücklich geöffneten physischen Ordner verfügbar; Git- und Worktree-Vorgänge schlagen fehl. Installieren Sie Git und starten Sie das Backend nach einer PATH-Änderung neu. Das Arbeitsbereichs-Stammverzeichnis begrenzt Öffnen/Durchsuchen, nicht Agentenausführung: siehe [Sicherheit](security.md).
