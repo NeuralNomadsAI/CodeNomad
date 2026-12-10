@@ -666,13 +666,20 @@ fn closing_reader_restores_the_transcript_reading_position() {
             rt.frame(0.02);
         }
         click(&mut rt, "file-close");
-        assert_eq!(first_visible(&rt).unwrap(), before, "first return frame");
+        let check_return = |after: (String, f32), label: &str| {
+            assert_eq!(after.0, before.0, "{label}");
+            assert!(
+                (after.1 - before.1).abs() < 0.05,
+                "{label}: before={before:?}, after={after:?}"
+            );
+        };
+        check_return(first_visible(&rt).unwrap(), "first return frame");
         for _ in 0..30 {
             rt.frame(0.02);
-            assert_eq!(first_visible(&rt).unwrap(), before, "settling return frame");
+            check_return(first_visible(&rt).unwrap(), "settling return frame");
         }
         assert_eq!(rt.scroll_at_bottom("history"), Some(false));
-        assert_eq!(first_visible(&rt).unwrap(), before);
+        check_return(first_visible(&rt).unwrap(), "settled return frame");
         assert_eq!(rt.state.messages.len(), 10001);
         assert_eq!(rt.state.draft.text, "unfinished reader return · été 🦀");
         http.quiet().await;

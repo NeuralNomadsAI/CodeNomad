@@ -436,7 +436,7 @@ impl Native {
                 }
             };
             if let Some(current) = stale_current {
-                let _ = self.start_or_join_acquire_flight(deadline);
+                drop(self.start_or_join_acquire_flight(deadline));
                 return Ok(current);
             }
             let flight = self.start_or_join_acquire_flight(deadline);

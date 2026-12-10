@@ -126,6 +126,12 @@ pub(super) fn handle_sync(
         reader.note_filter_installed();
         reader.sync_activity(stale_activity, page.running);
     }
+    if s.reader
+        .as_ref()
+        .is_some_and(chat::reader::Reader::has_pending_scroll)
+    {
+        s.transcript_display.reading().note_programmatic_scroll();
+    }
     s.composer
         .picker
         .set_attachments_supported(page.user_file_references);

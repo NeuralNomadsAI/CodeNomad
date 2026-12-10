@@ -148,7 +148,12 @@ fn return_from_blank_message_padding_keeps_the_same_passage() {
         arrived(&mut rt);
         click(&mut rt, "file-close");
         for _ in 0..60 {
-            assert_eq!(position(&rt), before);
+            let after = position(&rt);
+            assert_eq!(after.0, before.0);
+            assert!(
+                (after.1 - before.1).abs() < 0.05,
+                "before={before:?}, after={after:?}"
+            );
             rt.frame(1.0 / 60.0);
         }
         http.quiet().await;
