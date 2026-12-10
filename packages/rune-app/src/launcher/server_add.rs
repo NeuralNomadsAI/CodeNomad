@@ -18,7 +18,7 @@ pub(crate) const SUBMIT_KEY: &str = "launcher-server-add-submit";
 pub(crate) const SKIP_TLS_KEY: &str = "launcher-server-add-skip-tls";
 
 enum FlightOutcome {
-    Saved,
+    Saved(Option<serde_json::Value>),
     #[cfg(not(target_arch = "wasm32"))]
     ApprovalFailed(codenomad_client::device_approval::Error),
     Failed {
@@ -37,7 +37,7 @@ pub(crate) struct ServerAddState {
     skip_tls: bool,
     busy: bool,
     browse_height_hold: Option<f32>,
-    flight: Option<(u64, Receiver<FlightOutcome>)>,
+    flight: Option<(u64, String, Receiver<FlightOutcome>)>,
     #[cfg(not(target_arch = "wasm32"))]
     access_request: super::access_request::AccessRequest,
 }
@@ -110,18 +110,18 @@ impl ServerAddState {
     }
 }
 
-fn secret_entry_allowed(l: &super::Launcher) -> bool {
+pub(super) fn secret_entry_allowed(l: &super::Launcher) -> bool {
     l.version_meta
         .as_ref()
-        .map_or_else(|| l.local_connection(), |meta| meta.allows_secret_entry())
+        .is_some_and(super::VersionMeta::allows_secret_entry)
 }
 
 pub(crate) fn poll(s: &mut State) -> bool {
-    let outcome = {
+    let (owner, outcome) = {
         let Some(l) = s.screen.launcher_mut() else {
             return false;
         };
-        let Some((generation, rx)) = &l.server_add.flight else {
+        let Some((generation, owner, rx)) = &l.server_add.flight else {
             return false;
         };
         #[cfg(not(target_arch = "wasm32"))]
@@ -131,6 +131,7 @@ pub(crate) fn poll(s: &mut State) -> bool {
         match rx.try_recv() {
             Ok(outcome) => {
                 let same_gen = *generation == l.connection_generation;
+                let owner = owner.clone();
                 l.server_add.flight = None;
                 l.server_add.busy = false;
                 #[cfg(not(target_arch = "wasm32"))]
@@ -140,7 +141,7 @@ pub(crate) fn poll(s: &mut State) -> bool {
                 if !same_gen {
                     return true;
                 }
-                outcome
+                (owner, outcome)
             }
             Err(TryRecvError::Closed) => {
                 l.server_add.flight = None;
@@ -161,11 +162,15 @@ pub(crate) fn poll(s: &mut State) -> bool {
                 l.server_add.error = Some(error.message_key());
             }
         }
-        FlightOutcome::Saved => {
+        FlightOutcome::Saved(snapshot) => {
             if let Some(l) = s.screen.launcher_mut() {
                 l.server_add.reset();
             }
-            crate::settings::invalidate_state_snapshot(s);
+            if let Some(snapshot) = snapshot {
+                crate::settings::apply_remote_servers_snapshot_for_owner(s, &owner, snapshot);
+            } else {
+                crate::settings::invalidate_remote_servers_for_owner(s, &owner);
+            }
         }
         FlightOutcome::Failed {
             error,
@@ -173,7 +178,7 @@ pub(crate) fn poll(s: &mut State) -> bool {
             server_name,
         } => {
             if error == ServerError::Conflict {
-                crate::settings::invalidate_state_snapshot(s);
+                crate::settings::invalidate_remote_servers_for_owner(s, &owner);
             }
             if let Some(l) = s.screen.launcher_mut() {
                 l.server_add.error = Some(error.error_key());
@@ -198,10 +203,21 @@ fn request_access(s: &mut State, _: &mut Tx) {
 }
 
 fn add(s: &mut State, request_access: bool) {
+    if !crate::settings::multi_backend(s) {
+        return;
+    }
     let Some(l) = s.screen.launcher_mut() else {
         return;
     };
-    if l.server_add.busy || l.pending {
+    if l.server_add.busy
+        || l.pending
+        || l.saved_server.is_some()
+        || l.authentication_required
+        || !l
+            .version_meta
+            .as_ref()
+            .is_some_and(super::VersionMeta::allows_server_add)
+    {
         return;
     }
     let value = l.server_add.input.text.trim().to_owned();
@@ -238,6 +254,9 @@ fn add(s: &mut State, request_access: bool) {
         l.server_add.error = Some(ServerError::Unreachable.error_key());
         return;
     };
+    if !crate::settings::ServerOwner::backend_verified(&backend) {
+        return;
+    }
     let (base_url, pairing_entry, tls_pin) = match link {
         CodeNomadLink::Address { base_url } => (base_url, None, None),
         CodeNomadLink::Pairing {
@@ -266,8 +285,9 @@ fn add(s: &mut State, request_access: bool) {
     let pairing_store = l.pairing_store_dir();
     #[cfg(all(test, feature = "test-support", not(target_arch = "wasm32")))]
     let loopback = l.pairing_loopback_base.clone();
+    let owner = backend.client_id.clone();
     let (out, rx) = bounded(1);
-    l.server_add.flight = Some((generation, rx));
+    l.server_add.flight = Some((generation, owner, rx));
     l.server_add.busy = true;
     platform::spawn(async move {
         let outcome = async {
@@ -337,22 +357,27 @@ fn add(s: &mut State, request_access: bool) {
                 extra: Default::default(),
             };
             let result = if let Some(entry_url) = pairing_entry.as_deref() {
-                servers::save_paired_profile(&backend, None, &profile, entry_url).await
+                servers::save_paired_profile(&backend, None, &profile, entry_url)
+                    .await
+                    .map(|()| None)
             } else {
                 servers::mutate_profiles(&backend, |profiles| {
                     servers::append_profile(profiles, profile.clone())
                 })
                 .await
-                .map(drop)
+                .map(Some)
             };
-            if let Err(error) = result {
-                return FlightOutcome::Failed {
-                    error,
-                    tls_url: None,
-                    server_name: pairing_entry.is_some().then_some(profile.name),
-                };
-            }
-            FlightOutcome::Saved
+            let snapshot = match result {
+                Ok(snapshot) => snapshot,
+                Err(error) => {
+                    return FlightOutcome::Failed {
+                        error,
+                        tls_url: None,
+                        server_name: pairing_entry.is_some().then_some(profile.name),
+                    };
+                }
+            };
+            FlightOutcome::Saved(snapshot)
         }
         .await;
         let _ = out.send(outcome).await;
@@ -379,10 +404,7 @@ mod tests {
             let mut state = crate::init();
             let mut launcher = Launcher::fixture();
             launcher.connection = Some(http.backend.clone());
-            launcher.version_meta = Some(VersionMeta {
-                secret_entry_allowed: Some(true),
-                ..Default::default()
-            });
+            launcher.version_meta = Some(VersionMeta::fixture_local_servers());
             launcher.server_add.input = TextEdit::new(&link);
             state.screen = Screen::Launcher(Box::new(launcher));
             let mut rt = rune::Runtime::new(
@@ -400,7 +422,7 @@ mod tests {
             assert_eq!(connect.body["stagedProfile"]["baseUrl"], address);
             assert!(connect.body["expected"].is_null());
             connect.reply(200, json!({"ok": true})).await;
-            let (_, result) = rt
+            let (_, _, result) = rt
                 .state
                 .screen
                 .launcher_mut()
@@ -411,10 +433,119 @@ mod tests {
                 .unwrap();
             assert!(matches!(
                 wait(result.recv()).await.unwrap(),
-                FlightOutcome::Saved
+                FlightOutcome::Saved(None)
             ));
             http.quiet().await;
         });
+    }
+
+    #[test]
+    fn browse_add_address_applies_snapshot_immediately_to_browse() {
+        platform::block_on(async {
+            let http = Http::new().await;
+            let address = "https://docs.example.test";
+            let mut state = crate::init();
+            crate::settings::fixture_config_doc(
+                &mut state,
+                json!({ "settings": { "multiBackend": true } }),
+            );
+            crate::settings::fixture_backend(&mut state, http.backend.clone());
+            let mut launcher = Launcher::fixture();
+            launcher.connection = Some(http.backend.clone());
+            launcher.server_id = Some("srv-local".into());
+            launcher.version_meta = Some(VersionMeta::fixture_local_servers());
+            launcher.server_add.input = TextEdit::new(address);
+            state.screen = Screen::Launcher(Box::new(launcher));
+            let mut rt = rune::Runtime::new(
+                state,
+                crate::view,
+                (1040.0, 720.0),
+                rune::Env::new(false, 1.0),
+            );
+            rt.update(submit);
+
+            let probe = http.accept().await;
+            assert!(probe.header.starts_with("POST /api/remote-servers/probe "));
+            probe
+                .reply(200, json!({"ok": true, "normalizedUrl": address}))
+                .await;
+
+            let read_state = http.accept().await;
+            assert!(
+                read_state.header.starts_with("GET /api/storage/state/ui"),
+                "unexpected state read: {}",
+                read_state.header
+            );
+            read_state.reply(200, json!({"remoteServers": []})).await;
+
+            let patch = http.accept().await;
+            assert!(
+                patch.header.starts_with("PATCH /api/storage/state/ui "),
+                "unexpected state patch: {}",
+                patch.header
+            );
+            let saved_profiles = patch.body["remoteServers"].clone();
+            let saved_id = saved_profiles[0]["id"].as_str().unwrap().to_owned();
+            let snapshot = json!({"remoteServers": saved_profiles});
+            patch.reply(200, snapshot).await;
+
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            loop {
+                let mut changed = false;
+                rt.update(|s, _| changed = poll(s));
+                if changed {
+                    break;
+                }
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "server_add poll timed out"
+                );
+                platform::sleep(std::time::Duration::from_millis(10)).await;
+            }
+
+            let servers = crate::settings::remote_servers_snapshot(&rt.state);
+            assert_eq!(servers.len(), 1);
+            assert_eq!(servers[0].id, saved_id);
+            assert_eq!(servers[0].base_url, address);
+
+            rt.frame(0.0);
+            rt.frame(0.02);
+            let row_key = format!("launcher-saved-server-{saved_id}");
+            assert!(
+                rt.find(&row_key).is_some(),
+                "newly added server row must appear in Browse immediately without opening Settings"
+            );
+            http.quiet().await;
+        });
+    }
+
+    #[test]
+    fn browse_add_rejects_unverified_backend_without_starting_probe() {
+        let mut state = crate::init();
+        let backend = crate::backend::Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
+        backend.client.require_attestation();
+        assert!(!crate::settings::ServerOwner::backend_verified(&backend));
+        let mut launcher = Launcher::fixture();
+        launcher.connection = Some(backend);
+        launcher.version_meta = Some(VersionMeta::fixture_local_servers());
+        launcher.server_add.input = TextEdit::new("https://docs.example.test");
+        state.screen = Screen::Launcher(Box::new(launcher));
+        let mut rt = rune::Runtime::new(
+            state,
+            |_, _| rune::el(),
+            (100.0, 100.0),
+            rune::Env::default(),
+        );
+        rt.update(submit);
+        assert!(
+            !rt.state
+                .screen
+                .launcher()
+                .unwrap()
+                .server_add
+                .is_busy_for_test(),
+            "unverified backend must not start a probe or write flight"
+        );
     }
 }
 

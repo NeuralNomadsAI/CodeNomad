@@ -386,12 +386,10 @@ fn connected_home_state() -> State {
 
 #[test]
 fn home_view_adapts_between_two_columns_on_desktop_and_stacked_on_mobile() {
-    let mut desktop = Runtime::new(
-        connected_home_state(),
-        crate::view,
-        (1040.0, 720.0),
-        Env::new(false, 1.0),
-    );
+    let mut s = connected_home_state();
+    s.screen.launcher_mut().unwrap().version_meta =
+        Some(launcher::VersionMeta::fixture_local_servers());
+    let mut desktop = Runtime::new(s, crate::view, (1040.0, 720.0), Env::new(false, 1.0));
     desktop.frame(0.0);
     desktop.frame(0.02);
     let elements = desktop.elements();
@@ -1360,6 +1358,11 @@ fn home_corner_actions_browse_server_add_square_open_badge_and_release_link() {
                     url: "https://github.com/NeuralNomadsAI/CodeNomad/releases/tag/v1.2.0-dev-xyz"
                         .into(),
                 }),
+                servers_usable: Some(true),
+                servers_manageable: Some(true),
+                secret_entry_allowed: Some(true),
+                saved_profile_open: true,
+                local_request: Some(true),
                 ..Default::default()
             });
         }
@@ -1555,6 +1558,7 @@ fn server_add_blocks_pairing_without_secret_entry_and_reconnect_rearms_meta() {
             l.version_meta = Some(launcher::VersionMeta {
                 server_version: Some("1.2.0-dev-a".into()),
                 update_feed: Some("preview".into()),
+                servers_usable: Some(true),
                 servers_manageable: Some(true),
                 secret_entry_allowed: Some(false),
                 ..Default::default()
@@ -1660,6 +1664,7 @@ fn home_browse_shows_sidecars_new_sidecar_and_50px_column_headers() {
         settings::fixture_state(&mut s, serde_json::json!({ "locale": "fr" }));
         if let Some(l) = s.screen.launcher_mut() {
             l.connection = Some(backend.clone());
+            l.version_meta = Some(launcher::VersionMeta::fixture_local_servers());
         }
         settings::seed_sidecars_for_test(
             &mut s,
@@ -2223,6 +2228,7 @@ fn home_stacked_tall_browse_bounds_and_scrolls_internally() {
         if let Some(l) = s.screen.launcher_mut() {
             l.connection = Some(backend.clone());
             l.projects.clear();
+            l.version_meta = Some(launcher::VersionMeta::fixture_local_servers());
         }
         settings::fixture_state(
             &mut s,
@@ -2315,6 +2321,7 @@ fn home_stacked_server_add_submit_press_holds_browse_height_for_mouse_and_touch(
                 l.connection = Some(backend.clone());
                 l.projects.clear();
                 l.version_meta = Some(launcher::VersionMeta {
+                    servers_usable: Some(true),
                     servers_manageable: Some(true),
                     secret_entry_allowed: Some(true),
                     ..Default::default()
@@ -2458,6 +2465,7 @@ fn home_stacked_server_add_submit_press_holds_browse_height_for_mouse_and_touch(
         if let Some(l) = s.screen.launcher_mut() {
             l.connection = Some(backend.clone());
             l.projects.clear();
+            l.version_meta = Some(launcher::VersionMeta::fixture_local_servers());
             l.server_add.input = rune::TextEdit::new("https://new-server.example");
         }
         settings::fixture_state(
@@ -2503,4 +2511,455 @@ fn home_stacked_server_add_submit_press_holds_browse_height_for_mouse_and_touch(
     stop.store(true, Ordering::SeqCst);
     let _ = std::net::TcpStream::connect(addr);
     let _ = server.join();
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn home_browse_lists_saved_servers_between_this_computer_and_sidecars_and_opens_them() {
+    use std::{
+        io::{Read, Write},
+        net::TcpListener,
+        sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        },
+    };
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind loopback");
+    let addr = listener.local_addr().unwrap();
+    let stop = Arc::new(AtomicBool::new(false));
+    let stop_flag = stop.clone();
+    let server = std::thread::spawn(move || {
+        let meta = r#"{"serverId":"srv-browse","apiContract":1,"serverVersion":"1.2.0-dev","localRequest":true,"serversUsable":true,"serversManageable":true,"secretEntryAllowed":true,"capabilities":["sidecars","saved-profile-open"],"ui":{"version":"1.2.0-dev","source":"bundled"}}"#;
+        while !stop_flag.load(Ordering::SeqCst) {
+            let Ok((mut stream, _)) = listener.accept() else {
+                break;
+            };
+            if stop_flag.load(Ordering::SeqCst) {
+                break;
+            }
+            let mut buf = [0u8; 4096];
+            let n = stream.read(&mut buf).unwrap_or(0);
+            let req = String::from_utf8_lossy(&buf[..n]);
+            if req.starts_with("GET /api/events") {
+                let _ = stream.write_all(
+                    b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\n\r\n: ok\n\n",
+                );
+                let _ = stream.flush();
+                let stop_sse = stop_flag.clone();
+                std::thread::spawn(move || {
+                    while !stop_sse.load(Ordering::SeqCst) {
+                        std::thread::sleep(std::time::Duration::from_millis(10));
+                    }
+                    drop(stream);
+                });
+                continue;
+            }
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                meta.len(),
+                meta
+            );
+            let _ = stream.write_all(response.as_bytes());
+        }
+    });
+    let backend = crate::backend::Backend::unauthenticated(&format!("http://{addr}/")).unwrap();
+    let attest = backend.clone();
+    let (done_tx, done_rx) = crate::bounded(1);
+    crate::platform::spawn(async move {
+        let _ = done_tx.try_send(attest.attest_server().await.is_ok());
+    });
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        if let Ok(ok) = done_rx.try_recv() {
+            assert!(ok, "attest_server failed against mock loopback");
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "attest_server timeout"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+
+    crate::strings::with_locale("en", || {
+        let mut s = connected_home_state();
+        if let Some(l) = s.screen.launcher_mut() {
+            l.connection = Some(backend.clone());
+            l.server_id = Some("srv-browse".into());
+            l.version_meta = Some(launcher::VersionMeta {
+                servers_usable: Some(true),
+                servers_manageable: Some(true),
+                secret_entry_allowed: Some(false),
+                saved_profile_open: true,
+                local_request: Some(true),
+                ..Default::default()
+            });
+        }
+        settings::fixture_config(
+            &mut s,
+            &format!("http://{addr}/"),
+            serde_json::json!({ "locale": "en", "multiBackend": true }),
+        );
+        settings::fixture_state(
+            &mut s,
+            serde_json::json!({
+                "locale": "en",
+                "remoteServers": [
+                    {
+                        "id": "srv-studio",
+                        "name": "Studio",
+                        "baseUrl": "https://studio.local:9899",
+                        "skipTlsVerify": false
+                    },
+                    {
+                        "id": "srv-unnamed",
+                        "name": "",
+                        "baseUrl": "https://build.local:9899",
+                        "skipTlsVerify": false
+                    }
+                ]
+            }),
+        );
+        settings::seed_sidecars_for_test(
+            &mut s,
+            vec![codenomad_client::sidecars::SideCar {
+                id: "docs".into(),
+                name: "Docs".into(),
+                port: 3000,
+                insecure: true,
+                prefix_mode: codenomad_client::sidecars::PrefixMode::Strip,
+                status: codenomad_client::sidecars::SideCarStatus::Stopped,
+                created_at: "2026-01-01T00:00:00Z".into(),
+                updated_at: "2026-01-01T00:00:00Z".into(),
+            }],
+        );
+
+        let mut rt = Runtime::new(s, crate::view, (1120.0, 760.0), Env::new(false, 1.0));
+        rt.frame(0.0);
+        rt.frame(0.02);
+
+        let rect_of = |rt: &Runtime<State>, key: &str| {
+            rt.elements()
+                .into_iter()
+                .find(|el| el.key.as_deref() == Some(key))
+                .unwrap_or_else(|| panic!("missing {key}"))
+                .rect
+        };
+        let this_computer = rect_of(&rt, "browse");
+        let studio = rect_of(&rt, "launcher-saved-server-srv-studio");
+        let unnamed = rect_of(&rt, "launcher-saved-server-srv-unnamed");
+        let sidecar = rect_of(&rt, "launcher-sidecar-docs");
+        assert!(
+            this_computer[1] < studio[1] && studio[1] < unnamed[1] && unnamed[1] < sidecar[1],
+            "saved servers must render after This computer and before SideCars: browse={} studio={} unnamed={} sidecar={}",
+            this_computer[1],
+            studio[1],
+            unnamed[1],
+            sidecar[1]
+        );
+
+        let a11y = rt.accessibility_json().to_string();
+        assert!(
+            a11y.contains("4 items"),
+            "Browse count must include This computer + 2 saved servers + 1 SideCar: {a11y}"
+        );
+        assert!(
+            a11y.contains("Open a project on Studio")
+                && a11y.contains("Open a project on build.local"),
+            "saved server rows must expose localized accessible labels and fallback display names: {a11y}"
+        );
+
+        // Clicking a saved server row selects it with host-policy allow_secrets=false and hides
+        // the saved server list while browsing that server.
+        let (sx, sy) = rt.find("launcher-saved-server-srv-studio").unwrap();
+        rt.pointer_down(sx, sy);
+        rt.pointer_up(sx, sy);
+        rt.frame(0.02);
+        rt.frame(0.02);
+        {
+            let l = rt.state.screen.launcher().unwrap();
+            let selected = l
+                .saved_server
+                .as_ref()
+                .expect("clicking saved server row must select it");
+            assert_eq!(selected.profile.id, "srv-studio");
+            assert!(
+                !selected.allows_secrets(),
+                "allow_secrets must follow host policy (false when secret_entry_allowed is false)"
+            );
+        }
+        assert!(
+            rt.find("launcher-saved-server-srv-studio").is_none()
+                && rt.find("launcher-saved-server-srv-unnamed").is_none()
+                && rt.find(launcher::server_add::INPUT_KEY).is_none(),
+            "saved server rows and server-add footer must hide while browsing a selected server"
+        );
+
+        // Returning via Back to Browse restores the saved server list.
+        let (bx, by) = rt.find("saved-server-back").expect("Back to Browse button");
+        rt.pointer_down(bx, by);
+        rt.pointer_up(bx, by);
+        rt.frame(0.02);
+        rt.frame(0.02);
+        assert!(
+            rt.state.screen.launcher().unwrap().saved_server.is_none(),
+            "Back to Browse must clear saved_server selection"
+        );
+        assert!(
+            rt.find("launcher-saved-server-srv-studio").is_some()
+                && rt.find("launcher-saved-server-srv-unnamed").is_some(),
+            "Back to Browse must restore the saved server list"
+        );
+
+        // With secret_entry_allowed=true, selecting passes allow_secrets=true.
+        rt.update(|s, _| {
+            if let Some(meta) = s.screen.launcher_mut().unwrap().version_meta.as_mut() {
+                meta.secret_entry_allowed = Some(true);
+            }
+        });
+        rt.frame(0.02);
+        let (sx, sy) = rt.find("launcher-saved-server-srv-studio").unwrap();
+        rt.pointer_down(sx, sy);
+        rt.pointer_up(sx, sy);
+        rt.frame(0.02);
+        rt.frame(0.02);
+        assert!(
+            rt.state
+                .screen
+                .launcher()
+                .unwrap()
+                .saved_server
+                .as_ref()
+                .unwrap()
+                .allows_secrets(),
+            "allow_secrets must be true when host policy allows secret entry"
+        );
+    });
+
+    stop.store(true, Ordering::SeqCst);
+    let _ = std::net::TcpStream::connect(addr);
+    let _ = server.join();
+}
+
+#[test]
+fn home_browse_gates_saved_servers_on_multi_backend_auth_and_host_policy() {
+    crate::strings::with_locale("en", || {
+        let mut s = connected_home_state();
+        settings::fixture_state(
+            &mut s,
+            serde_json::json!({
+                "locale": "en",
+                "remoteServers": [
+                    {
+                        "id": "srv-studio",
+                        "name": "Studio",
+                        "baseUrl": "https://studio.local:9899",
+                        "skipTlsVerify": false
+                    }
+                ]
+            }),
+        );
+        let mut rt = Runtime::new(s, crate::view, (1120.0, 760.0), Env::new(false, 1.0));
+        rt.frame(0.0);
+        rt.frame(0.02);
+
+        // Before /api/meta resolves, even loopback HTTP and HTTPS loopback must withhold saved
+        // servers and server-add controls so permissions are never guessed or frozen.
+        assert!(
+            rt.find("launcher-saved-server-srv-studio").is_none()
+                && rt.find(launcher::server_add::INPUT_KEY).is_none(),
+            "Browse must withhold saved servers and server-add before /api/meta resolves"
+        );
+        rt.update(|s, _| {
+            s.screen.launcher_mut().unwrap().connection =
+                Some(crate::backend::Backend::unauthenticated("https://127.0.0.1:9899/").unwrap());
+        });
+        rt.frame(0.02);
+        assert!(
+            rt.find("launcher-saved-server-srv-studio").is_none()
+                && rt.find(launcher::server_add::INPUT_KEY).is_none(),
+            "HTTPS loopback without /api/meta must never imply server permissions"
+        );
+
+        // Incomplete metadata (no localRequest / serversUsable / saved-profile-open) must not
+        // admit saved servers or server-add controls.
+        rt.update(|s, _| {
+            let l = s.screen.launcher_mut().unwrap();
+            l.connection = Some(holding_backend());
+            l.version_meta = Some(launcher::VersionMeta {
+                server_version: Some("1.2.0".into()),
+                ..Default::default()
+            });
+        });
+        rt.frame(0.02);
+        assert!(
+            rt.find("launcher-saved-server-srv-studio").is_none()
+                && rt.find(launcher::server_add::INPUT_KEY).is_none(),
+            "incomplete metadata must not imply saved-server or management permissions"
+        );
+
+        // Verified host metadata without saved-profile-open hides saved-server rows even when
+        // server management is enabled.
+        rt.update(|s, _| {
+            s.screen.launcher_mut().unwrap().version_meta = Some(launcher::VersionMeta {
+                servers_usable: Some(true),
+                servers_manageable: Some(true),
+                secret_entry_allowed: Some(true),
+                saved_profile_open: false,
+                local_request: Some(true),
+                ..Default::default()
+            });
+        });
+        rt.frame(0.02);
+        assert!(
+            rt.find("launcher-saved-server-srv-studio").is_none(),
+            "saved servers must stay hidden without verified saved-profile-open capability"
+        );
+        assert!(
+            rt.find(launcher::server_add::INPUT_KEY).is_some(),
+            "server-add still shows when host confirms serversManageable"
+        );
+
+        // Once authoritative metadata confirms serversUsable + saved-profile-open, Browse lists
+        // the saved server and updates the count.
+        rt.update(|s, _| {
+            s.screen.launcher_mut().unwrap().version_meta =
+                Some(launcher::VersionMeta::fixture_local_servers());
+        });
+        rt.frame(0.02);
+        assert!(
+            rt.find("launcher-saved-server-srv-studio").is_some(),
+            "saved server shows once /api/meta confirms policy and saved-profile-open"
+        );
+        assert!(rt.accessibility_json().to_string().contains("2 items"));
+
+        // Failed startup project list (backend present without server_id) hides saved-server rows
+        // and rejects saved_server::select before any tab or connection side effects.
+        let profile = settings::remote_servers_snapshot(&rt.state).remove(0);
+        rt.update(|s, _| {
+            s.screen.launcher_mut().unwrap().server_id = None;
+        });
+        rt.frame(0.02);
+        assert!(
+            rt.find("launcher-saved-server-srv-studio").is_none(),
+            "saved servers must hide when home server_id is missing"
+        );
+        let tabs_before = rt.state.workspace.as_ref().unwrap().tab_count();
+        let active_before = rt.state.workspace.as_ref().unwrap().active_key().to_owned();
+        let conn_before = rt
+            .state
+            .screen
+            .launcher()
+            .unwrap()
+            .connection
+            .as_ref()
+            .unwrap()
+            .client_id
+            .clone();
+        rt.update(|s, tx| {
+            // Switch to the open project tab first so a leaky server_browse_slot would switch tabs.
+            crate::workspace::select(s, "tab-0", tx);
+            let before_active = s.workspace.as_ref().unwrap().active_key().to_owned();
+            assert!(
+                !launcher::saved_server::select(s, profile.clone(), true, tx),
+                "saved_server::select must reject selection without a restorable home server_id"
+            );
+            assert_eq!(s.workspace.as_ref().unwrap().active_key(), before_active);
+            assert_eq!(s.workspace.as_ref().unwrap().tab_count(), tabs_before);
+            let l = s.screen.launcher().unwrap();
+            assert!(l.saved_server.is_none());
+            assert_eq!(l.connection.as_ref().unwrap().client_id, conn_before);
+            crate::workspace::select(s, &active_before, tx);
+            assert!(
+                !launcher::saved_server::restore(s, profile.clone(), "srv-remote".into(), true),
+                "saved_server::restore must reject restore without a restorable home server_id"
+            );
+            let l = s.screen.launcher().unwrap();
+            assert!(l.saved_server.is_none());
+            assert_eq!(l.connection.as_ref().unwrap().client_id, conn_before);
+            s.screen.launcher_mut().unwrap().server_id = Some("srv-1".into());
+        });
+        rt.frame(0.02);
+        assert!(rt.find("launcher-saved-server-srv-studio").is_some());
+
+        // multiBackend = false hides saved servers and the add footer.
+        rt.update(|s, _| {
+            settings::fixture_config_doc(
+                s,
+                serde_json::json!({ "settings": { "multiBackend": false } }),
+            );
+        });
+        rt.frame(0.02);
+        assert!(
+            rt.find("launcher-saved-server-srv-studio").is_none(),
+            "saved servers must hide when multiBackend is disabled"
+        );
+        assert!(
+            rt.find(launcher::server_add::INPUT_KEY).is_none(),
+            "server-add footer must hide when multiBackend is disabled"
+        );
+        assert!(rt.accessibility_json().to_string().contains("1 item"));
+
+        // Re-enable multiBackend, then deny servers_usable via version_meta.
+        rt.update(|s, _| {
+            settings::fixture_config_doc(
+                s,
+                serde_json::json!({ "settings": { "multiBackend": true } }),
+            );
+            s.screen.launcher_mut().unwrap().version_meta = Some(launcher::VersionMeta {
+                servers_usable: Some(false),
+                servers_manageable: Some(false),
+                secret_entry_allowed: Some(false),
+                saved_profile_open: true,
+                local_request: Some(false),
+                ..Default::default()
+            });
+        });
+        rt.frame(0.02);
+        assert!(
+            rt.find("launcher-saved-server-srv-studio").is_none(),
+            "saved servers must hide when host reports serversUsable=false"
+        );
+
+        // Authorized paired remote browser shows saved servers and server-add once /api/meta
+        // confirms capabilities.
+        rt.update(|s, _| {
+            let l = s.screen.launcher_mut().unwrap();
+            l.connection = Some(
+                crate::backend::Backend::unauthenticated("https://remote.example:9899/").unwrap(),
+            );
+            l.version_meta = None;
+        });
+        rt.frame(0.02);
+        assert!(
+            rt.find("launcher-saved-server-srv-studio").is_none(),
+            "remote host without /api/meta must not show saved servers prematurely"
+        );
+        rt.update(|s, _| {
+            s.screen.launcher_mut().unwrap().version_meta = Some(launcher::VersionMeta {
+                servers_usable: Some(true),
+                servers_manageable: Some(true),
+                secret_entry_allowed: Some(true),
+                saved_profile_open: true,
+                local_request: Some(false),
+                ..Default::default()
+            });
+        });
+        rt.frame(0.02);
+        assert!(
+            rt.find("launcher-saved-server-srv-studio").is_some()
+                && rt.find(launcher::server_add::INPUT_KEY).is_some(),
+            "paired remote host must show saved servers and server-add once /api/meta allows them"
+        );
+
+        // authentication_required = true hides saved servers.
+        rt.update(|s, _| {
+            s.screen.launcher_mut().unwrap().authentication_required = true;
+        });
+        rt.frame(0.02);
+        assert!(
+            rt.find("launcher-saved-server-srv-studio").is_none(),
+            "saved servers must hide when authentication_required is true"
+        );
+    });
 }

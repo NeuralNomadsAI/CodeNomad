@@ -16,6 +16,10 @@ pub(crate) struct Selection {
 
 #[cfg(test)]
 impl Selection {
+    pub(crate) fn allows_secrets(&self) -> bool {
+        self.allow_secrets
+    }
+
     pub(crate) fn fixture_connected(
         profile: RemoteServerProfile,
         backend: Backend,
@@ -27,6 +31,7 @@ impl Selection {
                 backend,
                 server: server.clone(),
                 projects: Vec::new(),
+                version_meta: None,
             }),
             allow_secrets: false,
             expected_server: Some(server),
@@ -42,6 +47,7 @@ pub(super) struct Connection {
     backend: Backend,
     server: String,
     projects: Vec<Project>,
+    version_meta: Option<super::VersionMeta>,
 }
 
 impl Connection {
@@ -50,7 +56,16 @@ impl Connection {
             backend: l.connection.clone()?,
             server: l.server_id.clone()?,
             projects: l.projects.clone(),
+            version_meta: l.version_meta.clone(),
         })
+    }
+}
+
+pub(crate) fn has_restorable_home(l: &Launcher) -> bool {
+    if l.saved_server.is_some() {
+        l.home_server.is_some()
+    } else {
+        l.connection.is_some() && l.server_id.is_some()
     }
 }
 
@@ -133,6 +148,7 @@ pub(crate) fn activate(l: &mut Launcher, selected: Option<Selection>) -> bool {
     }
     l.connection = connection.as_ref().map(|c| c.backend.clone());
     l.server_id = connection.as_ref().map(|c| c.server.clone());
+    l.version_meta = connection.as_ref().and_then(|c| c.version_meta.clone());
     l.projects = connection.map_or_else(Vec::new, |c| c.projects);
     l.address = TextEdit::new(
         display
@@ -142,7 +158,6 @@ pub(crate) fn activate(l: &mut Launcher, selected: Option<Selection>) -> bool {
     l.password = TextEdit::default();
     l.password_required = false;
     l.authentication_required = false;
-    l.version_meta = None;
     l.catalogue_watch = None;
     l.workspace_stream_generation = 0;
     l.detached_reconcile = None;
@@ -170,13 +185,17 @@ pub(crate) fn select(
     allow_secrets: bool,
     tx: &mut Tx,
 ) -> bool {
-    if s.screen.launcher().and_then(host).is_none() || !crate::workspace::server_browse_slot(s, tx)
+    if !s.screen.launcher().is_some_and(has_restorable_home)
+        || !crate::workspace::server_browse_slot(s, tx)
     {
         return false;
     }
     let Some(l) = s.screen.launcher_mut() else {
         return false;
     };
+    if !has_restorable_home(l) {
+        return false;
+    }
     if l.saved_server
         .as_ref()
         .is_some_and(|selected| same_destination(&selected.profile, &profile))
@@ -441,7 +460,7 @@ pub(crate) fn restore(
     let Some(l) = s.screen.launcher_mut() else {
         return false;
     };
-    if l.saved_server.is_some() || l.pending || l.project.is_some() || host(l).is_none() {
+    if l.saved_server.is_some() || l.pending || l.project.is_some() || !has_restorable_home(l) {
         return false;
     }
     activate(

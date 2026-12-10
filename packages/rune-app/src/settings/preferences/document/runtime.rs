@@ -74,6 +74,7 @@ impl Document {
         current: bool,
         flight_epoch: u64,
         defer_revoked: bool,
+        stale_authoritative: bool,
     ) {
         // Any GET response (retry read, passive read, or fallback readback after a failed PATCH,
         // including a pre-reattach barrier readback or a read started before a transport outage)
@@ -81,6 +82,7 @@ impl Document {
         // publish a stale snapshot, or lose a pending Retry intent.
         let stale_read = !patched
             && (self.read.queued
+                || stale_authoritative
                 || (!current && self.read.reattach)
                 || flight_epoch != self.transport_epoch);
         let defer_uncertain = !patched
@@ -268,8 +270,9 @@ impl Document {
                 }
             }
             if current {
-                let stale_publish =
-                    (!patched && self.read.queued) || flight_epoch != self.transport_epoch;
+                let stale_publish = (!patched && self.read.queued)
+                    || stale_authoritative
+                    || flight_epoch != self.transport_epoch;
                 if !stale_publish || self.snapshot.is_none() {
                     self.snapshot = Some(snapshot);
                     self.publish_seq = self.publish_seq.wrapping_add(1);
@@ -383,6 +386,7 @@ impl Document {
                         false,
                         flight.transport_epoch,
                         false,
+                        false,
                     );
                 }
                 changed = true;
@@ -435,12 +439,15 @@ impl Document {
                     {
                         self.read.queued = false;
                     }
+                    let stale_authoritative = self.read.authoritative_required
+                        && self.invalidation_seq.load(Ordering::Acquire) != read_inv;
                     let defer_revoked = (revoked && patched) || uncertain_transport;
                     let snapshot = if revoked { None } else { snapshot };
                     let patched = patched && !revoked;
                     let fresh_publish = !revoked
                         && !uncertain_transport
                         && !self.read.queued
+                        && !stale_authoritative
                         && flight.transport_epoch == self.transport_epoch
                         && !rev_changed
                         && !drops_changed;
@@ -453,6 +460,7 @@ impl Document {
                         true,
                         flight.transport_epoch,
                         defer_revoked,
+                        stale_authoritative,
                     );
                     if has_snapshot && fresh_publish {
                         self.snapshot_rev = read_rev;
@@ -826,6 +834,7 @@ fn dedicated_error_choices_do_not_emit_generic_save_notification() {
             true,
             0,
             false,
+            false,
         );
         assert!(document.choice_failed(choice));
         assert!(!document.take_notification_failure());
@@ -844,6 +853,7 @@ fn dedicated_error_choices_do_not_emit_generic_save_notification() {
         true,
         0,
         false,
+        false,
     );
     assert!(document.choice_failed(Choice::Locale));
     assert!(document.take_notification_failure());
@@ -858,7 +868,7 @@ fn dedicated_error_choices_do_not_emit_generic_save_notification() {
     document.mark_transport_lost();
     document.invalidate();
     let sent = BTreeMap::from([(Choice::Locale, value)]);
-    document.settle(Operation::Write(sent), false, None, true, 0, true);
+    document.settle(Operation::Write(sent), false, None, true, 0, true, false);
     assert!(!document.choice_failed(Choice::Locale));
     assert!(!document.take_notification_failure());
     document.read.queued = false;
@@ -871,6 +881,7 @@ fn dedicated_error_choices_do_not_emit_generic_save_notification() {
         Some(json!({"settings":{"locale":"fr"}})),
         true,
         epoch,
+        false,
         false,
     );
     assert!(!document.choice_failed(Choice::Locale));

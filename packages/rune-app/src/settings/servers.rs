@@ -91,6 +91,7 @@ pub(super) struct Servers {
     editor: ServerEditorDraft,
     confirm_remove: Option<RemoteServerProfile>,
     flight: Option<Receiver<FlightResult>>,
+    flight_binding: u64,
     opening: Option<Rc<Cell<Option<bool>>>>,
     opened: bool,
     #[cfg(any(test, feature = "test-support"))]
@@ -204,6 +205,9 @@ impl Servers {
                 Ok(result) => {
                     self.flight = None;
                     self.busy = false;
+                    if self.flight_binding != prefs.binding_epoch() {
+                        return true;
+                    }
                     match result {
                         FlightResult::Saved {
                             snapshot,
@@ -411,6 +415,7 @@ impl Servers {
         let name = link_default_name(&base_url);
         let (tx, rx) = bounded(1);
         self.flight = Some(rx);
+        self.flight_binding = prefs.binding_epoch();
         self.busy = true;
         #[cfg(mobile)]
         let marker_gen = crate::platform::storage::android_startup_generation();
@@ -606,6 +611,7 @@ impl Servers {
         let original = editor.original.clone();
         let (tx, rx) = bounded(1);
         self.flight = Some(rx);
+        self.flight_binding = prefs.binding_epoch();
         self.busy = true;
         #[cfg(mobile)]
         let marker_gen = crate::platform::storage::android_startup_generation();
@@ -703,6 +709,7 @@ impl Servers {
         self.row_error = None;
         let (tx, rx) = bounded(1);
         self.flight = Some(rx);
+        self.flight_binding = prefs.binding_epoch();
         self.busy = true;
         #[cfg(mobile)]
         let marker_gen = crate::platform::storage::android_startup_generation();
