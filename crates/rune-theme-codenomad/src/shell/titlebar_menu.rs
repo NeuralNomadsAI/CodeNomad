@@ -4,7 +4,7 @@
 //! Escape and outside-click dismissal via `scrim_tx`) instead of Win32 `TrackPopupMenuEx`, avoiding
 //! native modal loop lockups that leave pointer presses cancelled.
 use crate::{
-    Space, TextRole,
+    Length, Space, TextRole,
     button::{Button, ControlSize},
     kit, layout,
     shell::icons,
@@ -112,8 +112,10 @@ pub fn titlebar_menu_compact_button<S: 'static>(
     active: bool,
     activate: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
+    let size = tokens(layout::dark()).length(Length::ControlSmall).px();
     crate::icon_button::IconButton::disclosure(&icons::MORE_HORIZONTAL, label, active)
         .profile(crate::icon_button::IconButtonProfile::Compact)
+        .size(size)
         .key(key)
         .no_help()
         .on_press_tx(activate)

@@ -201,7 +201,11 @@ fn scroll_edge_flags(pos: timeline::ScrollPosition) -> (bool, bool, bool) {
 
 pub(crate) fn scroll_button_visibility(s: &State) -> (bool, bool) {
     let has_items = !s.messages.is_empty();
-    let (measured, not_at_top, not_at_bottom) = s.transcript_display.timeline.scroll_edges;
+    let (measured, not_at_top, not_at_bottom) = if s.transcript_display.timeline.scroll_edges.0 {
+        s.transcript_display.timeline.scroll_edges
+    } else {
+        scroll_edge_flags(s.transcript_display.timeline.scroll.get().viewport)
+    };
     let show_oldest = s.can_older
         || (has_items
             && ((measured && not_at_top)

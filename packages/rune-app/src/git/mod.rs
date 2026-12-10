@@ -766,19 +766,24 @@ impl Ui {
 
     pub(crate) fn load_empty_scene(&mut self, state: &str) {
         self.close_preview();
-        let error = match state {
-            "no-git" => Some(crate::strings::t("filesPanel.gitInit.gitRequired")),
-            "error" if self.mode == Mode::Changes => Some("fixture status refused"),
-            "error" => Some("fixture history refused"),
+        let refusal = match state {
+            "no-git" => Some(Refusal::new(503, Some("git_required".into()), None)),
+            "error" if self.mode == Mode::Changes => Some(Refusal::new(
+                500,
+                None,
+                Some("fixture status refused".into()),
+            )),
+            "error" => Some(Refusal::new(
+                500,
+                None,
+                Some("fixture history refused".into()),
+            )),
             _ => None,
         };
         if self.mode == Mode::Changes {
             self.changes = Changes::default();
-            if let Some(error) = error {
-                self.read_failed(
-                    Lane::Changes,
-                    Refusal::new(500, None, Some(error.into())).into(),
-                );
+            if let Some(refusal) = refusal {
+                self.read_failed(Lane::Changes, refusal.into());
             } else {
                 self.accept(
                     Lane::Changes,
@@ -787,11 +792,8 @@ impl Ui {
             }
         } else if self.mode == Mode::History {
             self.history = History::default();
-            if let Some(error) = error {
-                self.read_failed(
-                    Lane::History,
-                    Refusal::new(500, None, Some(error.into())).into(),
-                );
+            if let Some(refusal) = refusal {
+                self.read_failed(Lane::History, refusal.into());
             } else {
                 self.accept(
                     Lane::History,

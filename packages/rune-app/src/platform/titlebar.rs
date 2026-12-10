@@ -420,7 +420,7 @@ fn menus(s: &State, compact: bool, skip_tab: bool) -> El {
                 },
                 move |s: &mut State, inside, tx| {
                     if inside
-                        && s.titlebar_menu.open.is_some()
+                        && matches!(s.titlebar_menu.open, Some(OpenMenu::Menu(_)))
                         && s.titlebar_menu.open != Some(OpenMenu::Menu(menu))
                     {
                         s.titlebar_menu.open = Some(OpenMenu::Menu(menu));
@@ -528,7 +528,7 @@ fn compact_menu_entries() -> Vec<TitlebarMenuEntry<State>> {
             on_select: Rc::new(move |s: &mut State, tx: &mut Tx| {
                 s.titlebar_menu.open = Some(OpenMenu::Menu(menu));
                 s.titlebar_menu.open_in_submenu = false;
-                tx.focus("titlebar-menu-popover", false);
+                tx.focus("titlebar-menu-popover", tx.focus_visible());
                 tx.instant();
             }),
         })
@@ -541,6 +541,9 @@ fn build_overlay(s: &State, desktop: Desktop, layer: &mut Vec<El>) {
         return;
     };
     let compact = s.titlebar_menu.compact.get();
+    if !compact && open == OpenMenu::Compact {
+        return;
+    }
     let (anchor, label, menu_entries, nav_menu) = match open {
         OpenMenu::Compact => (
             COMPACT_MENU_KEY,
@@ -1217,6 +1220,55 @@ mod tests {
         assert!(crate::shell::command_palette::is_open(&s));
         assert!(!item_enabled(&s, Menu::Window, "titlebar-menu-new"));
         assert!(!item_enabled(&s, Menu::Window, "titlebar-menu-palette"));
+    }
+
+    #[cfg(any(target_os = "windows", target_os = "linux"))]
+    #[test]
+    fn narrow_titlebar_collapses_menus_into_compact_trigger_and_recovers_on_widen() {
+        let s = crate::init();
+        let mut rt = rune::Runtime::new(
+            s,
+            |s, cx| crate::strings::with_locale("en", || crate::view(s, cx)),
+            (340.0, 600.0),
+            rune::Env::new(false, 1.0),
+        );
+        rt.frame(1.0 / 60.0);
+        assert!(rt.find(COMPACT_MENU_KEY).is_some());
+        assert!(rt.find(Menu::File.key()).is_none());
+
+        rt.click(COMPACT_MENU_KEY);
+        rt.frame(1.0 / 60.0);
+        rt.frame(1.0 / 60.0);
+        assert!(rt.find("titlebar-menu-popover").is_some());
+        assert!(rt.find(Menu::File.key()).is_some());
+
+        rt.click(Menu::File.key());
+        rt.frame(1.0 / 60.0);
+        rt.frame(1.0 / 60.0);
+        assert!(matches!(
+            rt.state.titlebar_menu.open,
+            Some(OpenMenu::Menu(Menu::File))
+        ));
+        assert!(rt.find("titlebar-menu-quit").is_some());
+
+        rt.key(rune::KeyEvent {
+            key: rune::Key::Escape,
+            mods: rune::Mods::default(),
+        });
+        rt.frame(1.0 / 60.0);
+        assert!(rt.state.titlebar_menu.open.is_none());
+        assert!(rt.find("titlebar-menu-popover").is_none());
+
+        // Widening while the compact menu is open must drop the unanchored popover.
+        rt.click(COMPACT_MENU_KEY);
+        rt.frame(1.0 / 60.0);
+        rt.frame(1.0 / 60.0);
+        assert!(rt.find("titlebar-menu-popover").is_some());
+        rt.set_viewport((800.0, 600.0), 1.0);
+        rt.frame(1.0 / 60.0);
+        assert!(rt.find(COMPACT_MENU_KEY).is_none());
+        assert!(rt.find(Menu::File.key()).is_some());
+        assert!(rt.find("titlebar-menu-popover").is_none());
     }
 }
 
