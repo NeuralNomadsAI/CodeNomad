@@ -244,8 +244,8 @@ pub(crate) fn select(
     {
         if l.connection.is_none() && !l.pending {
             connect(l);
-        } else if l.connection.is_some() && l.project.is_none() && !l.folders.is_open() {
-            super::folders::open_at_root(l);
+        } else {
+            ensure_browse_loaded(l);
         }
         return true;
     }
@@ -545,13 +545,22 @@ pub(super) fn selected(l: &mut Launcher, tx: &mut Tx) {
 }
 
 pub(crate) fn ensure_browse_loaded(l: &mut Launcher) {
-    if l.saved_server.is_some()
-        && l.connection.is_some()
-        && l.project.is_none()
-        && !l.authentication_required
-        && !l.folders.is_open()
+    if l.saved_server.is_none()
+        || l.connection.is_none()
+        || l.project.is_some()
+        || l.authentication_required
     {
+        return;
+    }
+    if !l.folders.is_open() {
         super::folders::open_at_root(l);
+    } else if l.folder.text.is_empty()
+        && let Some(path) = l
+            .folders
+            .listing()
+            .and_then(|listing| listing.absolute.as_deref())
+    {
+        l.folder = TextEdit::new(path);
     }
 }
 
