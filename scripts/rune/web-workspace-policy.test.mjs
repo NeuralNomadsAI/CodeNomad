@@ -90,7 +90,7 @@ test('invalid admissions leave every workspace unowned; release requires its own
 test('owned reads retain fixed sessions, history bounds and the prohibition on native mutations',()=>{
   const p=workspacePolicy({origin,project}),input=creation('own')
   p.allows('POST','/api/workspaces',input);p.admit(input,response('one','own'),origin)
-  for(const path of ['/api/meta','/api/workspaces','/api/events','/api/workspaces/one/pending-requests','/api/workspaces/one/sessions/ses_existing/permission-mode','/api/workspaces/one/sessions/ses_another/permission-mode','/api/workspaces/one/sessions/ses_linked/permission-mode','/api/workspaces/one/sessions/ses_linked_next/permission-mode','/api/workspaces/one/sessions/ses_existing/permission-receipts','/api/workspaces/one/sessions/ses_another/permission-receipts','/api/workspaces/one/sessions/ses_linked/permission-receipts','/api/workspaces/one/sessions/ses_linked_next/permission-receipts','/workspaces/one/instance/api/location','/workspaces/one/instance/api/model','/workspaces/one/instance/api/session','/workspaces/one/instance/api/session/ses_existing/permission','/workspaces/one/instance/api/session/ses_another/form'])assert(p.allows('GET',path),path)
+  for(const path of ['/api/meta','/api/workspaces','/api/events','/api/workspaces/one/pending-requests','/api/workspaces/one/sessions/ses_existing/permission-mode','/api/workspaces/one/sessions/ses_another/permission-mode','/api/workspaces/one/sessions/ses_linked/permission-mode','/api/workspaces/one/sessions/ses_linked_next/permission-mode','/api/workspaces/one/sessions/ses_existing/permission-receipts','/api/workspaces/one/sessions/ses_another/permission-receipts','/api/workspaces/one/sessions/ses_linked/permission-receipts','/api/workspaces/one/sessions/ses_linked_next/permission-receipts','/workspaces/one/instance/api/model','/workspaces/one/instance/api/session','/workspaces/one/instance/api/session/ses_existing/permission','/workspaces/one/instance/api/session/ses_another/form'])assert(p.allows('GET',path),path)
   assert(!p.allows('GET','/api/workspaces/foreign/pending-requests'))
   assert(!p.allows('POST','/api/workspaces/one/pending-requests',{}))
   assert(!p.allows('GET','/api/workspaces/one/sessions/ses_foreign/permission-mode'))
@@ -196,4 +196,18 @@ test('session inbox reads stay read-only on admitted fixture sessions',()=>{
   assert(!p.allows('DELETE','/workspaces/one/instance/api/session/ses_existing/inbox'))
   assert(!p.allows('GET','/workspaces/foreign/instance/api/session/ses_existing/inbox'))
   assert(!p.allows('GET','/workspaces/one/instance/api/session/ses_foreign/inbox'))
+})
+test('subsessions mode admits only fixture sub-session reads without widening inventory routes',()=>{
+  for(const subsessions of [false,true]){
+    const p=workspacePolicy({origin,project,subsessions}),input=creation('own')
+    p.allows('POST','/api/workspaces',input);p.admit(input,response('one','own'),origin)
+    for(const sid of ['ses_child','ses_linked_child','ses_child_live']){
+      assert.equal(p.allows('GET',`/workspaces/one/instance/api/session/${sid}`),subsessions)
+      assert.equal(p.allows('GET',`/api/workspaces/one/sessions/${sid}/permission-mode`),subsessions)
+      assert.equal(p.allows('POST','/api/workspaces/one/session-history/window',{sessionID:sid}),subsessions)
+      assert(!p.allows('POST',`/workspaces/one/instance/api/session/${sid}/prompt`,{text:'x'}))
+    }
+    assert(!p.allows('GET','/workspaces/one/instance/api/location'))
+    assert(!p.allows('GET','/workspaces/one/instance/api/session/ses_foreign'))
+  }
 })

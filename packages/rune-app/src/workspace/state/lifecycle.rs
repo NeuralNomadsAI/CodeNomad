@@ -581,7 +581,9 @@ pub fn opened(s: &mut State, project: &Project) {
     item.project = Some(project.clone());
     item.binding = l.connection.clone();
     item.background_only = false;
-    item.catalogue.schedule(ui.clock);
+    if cfg!(not(target_arch = "wasm32")) {
+        item.catalogue.schedule(ui.clock);
+    }
     ui.changed();
     s.command_palette.dismiss();
     s.tab_rename.dismiss();
@@ -607,7 +609,9 @@ pub(crate) fn clear_failed_background_restore(s: &mut State) {
 }
 
 pub fn schedule_catalogue(s: &mut State) {
-    if let Some(ui) = &mut s.workspace {
+    if cfg!(not(target_arch = "wasm32"))
+        && let Some(ui) = &mut s.workspace
+    {
         ui.entries[ui.active].catalogue.schedule(ui.clock);
     }
 }
@@ -615,6 +619,10 @@ pub fn schedule_catalogue(s: &mut State) {
 pub fn schedule_catalogue_refresh(s: &mut State) {
     if let Some(ui) = &mut s.workspace {
         ui.entries[ui.active].catalogue.schedule_urgent(ui.clock);
+    }
+    #[cfg(target_arch = "wasm32")]
+    if let Some(l) = s.screen.launcher_mut() {
+        l.linked.mark_reload();
     }
 }
 

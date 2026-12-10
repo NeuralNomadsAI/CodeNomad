@@ -1,22 +1,17 @@
-//! Retain separate linked-checkout rows until an authoritative full inventory replaces them.
-use crate::catalog::Session;
-#[cfg(test)]
+//! Publish root sessions independently; each linked location owns its native cursor.
 use crate::{
     State,
+    catalog::Session,
     history::Result,
     platform::{self, reads},
 };
-#[cfg(test)]
 use codenomad_client::{Receiver, Sender, bounded};
-#[cfg(test)]
 use std::{
     collections::{HashSet, VecDeque},
     hash::{DefaultHasher, Hash, Hasher},
 };
 
-#[cfg(test)]
 const MAX_BROWSED_SESSIONS: usize = 2_000;
-#[cfg(test)]
 fn cursor_hash(cursor: &str) -> u64 {
     let mut hash = DefaultHasher::new();
     cursor.hash(&mut hash);
@@ -25,10 +20,8 @@ fn cursor_hash(cursor: &str) -> u64 {
 #[derive(Clone, Default)]
 pub(crate) struct Pages {
     pub rows: Vec<Session>,
-    #[cfg(test)]
     remaining: VecDeque<Location>,
 }
-#[cfg(test)]
 #[derive(Clone, Default)]
 struct Location {
     directory: String,
@@ -36,7 +29,6 @@ struct Location {
     seen: HashSet<u64>,
     synthetic_target: bool,
 }
-#[cfg(test)]
 impl Pages {
     fn keep(&mut self, rows: Vec<Session>, ids: &mut HashSet<String>) -> bool {
         for row in rows {
@@ -50,56 +42,56 @@ impl Pages {
         true
     }
 }
+type LinkedJob = (
+    String,
+    u64,
+    Sender<()>,
+    Receiver<Result<(Pages, bool, bool)>>,
+);
+
 #[derive(Default)]
 pub(crate) struct Linked {
     pub rows: Vec<Session>,
     pub pages: Option<Pages>,
-    #[cfg(test)]
-    job: Option<(Sender<()>, Receiver<Result<(Pages, bool, bool)>>)>,
+    job: Option<LinkedJob>,
     pub failed: bool,
-    #[cfg(test)]
     force_reload: bool,
 }
 impl Linked {
     pub fn pending(&self) -> bool {
-        #[cfg(test)]
-        {
-            self.job.is_some()
-        }
-        #[cfg(not(test))]
-        {
-            false
-        }
+        self.job.is_some()
     }
     pub(crate) fn mark_reload(&mut self) {
-        #[cfg(test)]
-        {
-            self.job = None;
-            self.force_reload = true;
-        }
+        self.job = None;
         self.pages = None;
+        self.force_reload = true;
     }
     pub(crate) fn replace_with_authoritative(&mut self) {
-        #[cfg(test)]
-        {
-            self.job = None;
-            self.force_reload = false;
-        }
+        self.job = None;
         self.rows.clear();
         self.pages = Some(Pages::default());
         self.failed = false;
+        self.force_reload = false;
     }
 }
 
-#[cfg(test)]
 pub(super) fn load(s: &mut State) {
+    #[cfg(target_arch = "wasm32")]
+    if crate::platform::pairing::required(s) {
+        return;
+    }
     let reads = s.reads.clone();
     let Some(l) = s.screen.launcher_mut() else {
         return;
     };
+    if l.authentication_required {
+        return;
+    }
     let (Some(backend), Some(project)) = (l.connection.clone(), l.project.clone()) else {
         return;
     };
+    let project_id = project.id.clone();
+    let connection_generation = l.connection_generation;
     let force = std::mem::take(&mut l.linked.force_reload);
     let target = l.creation_uncertain_linked.clone();
     let resume = (!force && target.is_none())
@@ -114,7 +106,7 @@ pub(super) fn load(s: &mut State) {
     let wake = l.wake.clone();
     let (cancel, cancelled) = bounded(1);
     let (out, input) = bounded(1);
-    l.linked.job = Some((cancel, input));
+    l.linked.job = Some((project_id, connection_generation, cancel, input));
     l.linked.failed = false;
     platform::spawn(async move {
         let read = async {
@@ -280,13 +272,18 @@ pub(super) fn load(s: &mut State) {
     });
 }
 
-#[cfg(test)]
 pub(super) fn poll(s: &mut State) -> bool {
     let visible = s.screen.is_launcher();
+    #[cfg(target_arch = "wasm32")]
+    let pairing_required = crate::platform::pairing::required(s);
+    #[cfg(not(target_arch = "wasm32"))]
+    let pairing_required = false;
     let Some(l) = s.screen.launcher_mut() else {
         return false;
     };
     if visible
+        && !pairing_required
+        && !l.authentication_required
         && l.connection.is_some()
         && l.project.is_some()
         && !l.pending
@@ -296,10 +293,25 @@ pub(super) fn poll(s: &mut State) -> bool {
         load(s);
         return true;
     }
-    let Some(result) = l.linked.job.as_ref().and_then(|(_, r)| r.try_recv().ok()) else {
+    let Some((job_project, job_conn_gen, result)) =
+        l.linked.job.as_ref().and_then(|(pid, conn_gen, _, r)| {
+            r.try_recv().ok().map(|res| (pid.clone(), *conn_gen, res))
+        })
+    else {
         return false;
     };
     l.linked.job = None;
+    let project_matches = l
+        .project
+        .as_ref()
+        .map_or(job_project.is_empty(), |p| p.id == job_project);
+    if pairing_required
+        || l.authentication_required
+        || job_conn_gen != l.connection_generation
+        || !project_matches
+    {
+        return false;
+    }
     match result {
         Ok((pages, complete, target_verified)) => {
             if complete {
@@ -328,7 +340,15 @@ pub(super) fn poll(s: &mut State) -> bool {
                 }
             }
         }
-        Err(_) => l.linked.failed = true,
+        Err(err) => {
+            l.linked.failed = true;
+            #[cfg(target_arch = "wasm32")]
+            if codenomad_client::session_actions::is_unauthorized(err.as_ref()) {
+                crate::platform::pairing::observe(s);
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            let _ = err;
+        }
     }
     true
 }
@@ -392,7 +412,8 @@ mod tests {
             l.creation_uncertain_linked = Some("/wt-target".into());
             l.error = Some("rune.create_error");
             l.linked.force_reload = false;
-            l.linked.job = Some((cancel, input));
+            let conn_gen = l.connection_generation;
+            l.linked.job = Some((String::new(), conn_gen, cancel, input));
         }
         let mut pages = Pages::default();
         pages.rows.push(Session {
@@ -426,7 +447,9 @@ mod tests {
         // Once the target worktree's first page is verified, creation unlocks even if capped overall.
         let (cancel, _cancelled) = bounded(1);
         let (out, input) = bounded(1);
-        s.screen.launcher_mut().unwrap().linked.job = Some((cancel, input));
+        let conn_gen = s.screen.launcher().unwrap().connection_generation;
+        s.screen.launcher_mut().unwrap().linked.job =
+            Some((String::new(), conn_gen, cancel, input));
         assert!(out.try_send(Ok((pages.clone(), false, true))).is_ok());
         assert!(poll(&mut s));
         let l = s.screen.launcher().unwrap();
@@ -438,7 +461,9 @@ mod tests {
         // Completing the resumed pagination replaces the display snapshot, purging deleted rows.
         let (cancel, _cancelled) = bounded(1);
         let (out, input) = bounded(1);
-        s.screen.launcher_mut().unwrap().linked.job = Some((cancel, input));
+        let conn_gen = s.screen.launcher().unwrap().connection_generation;
+        s.screen.launcher_mut().unwrap().linked.job =
+            Some((String::new(), conn_gen, cancel, input));
         let mut completed = pages;
         completed.remaining.clear();
         assert!(out.try_send(Ok((completed, true, true))).is_ok());
@@ -474,5 +499,45 @@ mod tests {
         assert!(!pages.keep(target_rows, &mut ids));
         assert_eq!(pages.rows.len(), MAX_BROWSED_SESSIONS);
         assert!(pages.rows.iter().all(|row| row.id != "target-new"));
+    }
+
+    #[test]
+    fn stale_connection_or_auth_required_fences_linked_poll_results() {
+        let mut s = crate::init();
+        s.screen = crate::Screen::Launcher(Box::new(crate::launcher::Launcher::fixture()));
+        let mut stale_pages = Pages::default();
+        stale_pages.rows.push(Session {
+            id: "stale-linked".into(),
+            title: "Stale".into(),
+        });
+
+        let (cancel, _cancelled) = bounded(1);
+        let (out, input) = bounded(1);
+        {
+            let l = s.screen.launcher_mut().unwrap();
+            l.connection_generation = 2;
+            l.linked.job = Some((String::new(), 1, cancel, input));
+        }
+        assert!(out.try_send(Ok((stale_pages.clone(), true, true))).is_ok());
+        assert!(!poll(&mut s));
+        assert!(
+            s.screen.launcher().unwrap().linked.rows.is_empty(),
+            "older connection_generation reply must be discarded"
+        );
+
+        let (cancel, _cancelled) = bounded(1);
+        let (out, input) = bounded(1);
+        {
+            let l = s.screen.launcher_mut().unwrap();
+            l.authentication_required = true;
+            let conn_gen = l.connection_generation;
+            l.linked.job = Some((String::new(), conn_gen, cancel, input));
+        }
+        assert!(out.try_send(Ok((stale_pages, true, true))).is_ok());
+        assert!(!poll(&mut s));
+        assert!(
+            s.screen.launcher().unwrap().linked.rows.is_empty(),
+            "authentication_required must fence linked results"
+        );
     }
 }

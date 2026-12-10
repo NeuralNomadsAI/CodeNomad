@@ -99,9 +99,16 @@ enum ParentLookupOutcome {
     TransientFailure,
 }
 
+struct ParentLookupReply {
+    outcome: ParentLookupOutcome,
+    child: Option<(codenomad_client::http::ChildSession, String)>,
+}
+
 struct ParentLookup {
+    workspace_id: String,
+    backend: crate::backend::Backend,
     session_id: String,
-    reply: Receiver<ParentLookupOutcome>,
+    reply: Receiver<ParentLookupReply>,
     _cancel: Sender<()>,
 }
 

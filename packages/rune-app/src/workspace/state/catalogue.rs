@@ -224,7 +224,7 @@ pub(super) fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
             .iter_mut()
             // A phone rereads the full inventory only on open and refresh: each read can page
             // through the whole project.
-            .filter(|_| cfg!(not(mobile)))
+            .filter(|_| cfg!(not(any(target_arch = "wasm32", mobile))))
         {
             let Some(project) = &entry.project else {
                 continue;
@@ -500,39 +500,12 @@ mod tests {
                 entry.project.as_ref().map(|project| project.id.as_str()),
                 Some("second")
             );
-            // Opening loads the directory page and follows it with the full inventory.
-            assert!(entry.catalogue.due.is_some());
-            assert!(s.screen.launcher().unwrap().catalogue_watch.is_none());
-        });
-    }
-
-    #[test]
-    fn schedule_catalogue_queues_full_inventory_for_active_workspace() {
-        let mut state = crate::init();
-        crate::gallery::shell::fixture(&mut state);
-        state.workspace = Some(workspace::Ui::new());
-        workspace::connected(&mut state);
-        let mut rt = rune::Runtime::new(
-            state,
-            crate::view,
-            (1000.0, 800.0),
-            rune::Env::new(false, 1.0),
-        );
-        rt.update(|s, _tx| {
-            let project = Project {
-                id: "p1".into(),
-                path: "/repo".into(),
-                temporary: false,
-            };
-            workspace::opened(s, &project);
-            let ui = s.workspace.as_mut().unwrap();
-            ui.entries[ui.active].catalogue.due = None;
-            workspace::schedule_catalogue(s);
-            let ui = s.workspace.as_ref().unwrap();
-            assert!(
-                ui.entries[ui.active].catalogue.due.is_some(),
-                "schedule_catalogue must queue full inventory on desktop and web"
+            // Opening loads the directory page, and a native host follows it with the full inventory.
+            assert_eq!(
+                entry.catalogue.due.is_some(),
+                cfg!(not(target_arch = "wasm32"))
             );
+            assert!(s.screen.launcher().unwrap().catalogue_watch.is_none());
         });
     }
 

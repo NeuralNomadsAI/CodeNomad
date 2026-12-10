@@ -1,7 +1,7 @@
 use super::super::{Entry, State, Tab, Ui};
 use super::{
     ActiveHydration, ActiveHydrationReply, MAX_RETRY_REMAINING_SECS, ParentLookup,
-    ParentLookupOutcome, PendingHydration,
+    ParentLookupOutcome, ParentLookupReply, PendingHydration,
 };
 use crate::{Phase, backend::Backend, catalog::Project};
 use codenomad_client::{
@@ -119,14 +119,40 @@ pub(super) fn spawn_parent_lookup(
     let reads = s.reads.clone();
     let wake = s.wake.clone();
     let sid = session_id.clone();
+    let workspace_id = project.id.clone();
+    let req_backend = backend.clone();
     crate::platform::spawn(async move {
         let work = async {
             let _permit = reads.background(&cancelled).await?;
-            Some(match backend.session_parent(&project, &sid).await {
-                Ok(Some(parent)) => ParentLookupOutcome::Resolved(parent),
-                Ok(None) => ParentLookupOutcome::ConfirmedAbsent,
-                Err(_) => ParentLookupOutcome::TransientFailure,
-            })
+            Some(
+                match req_backend.session_parent_info(&project, &sid).await {
+                    Ok(Some(info)) => {
+                        let child = info.parent_id.as_ref().map(|parent_id| {
+                            (
+                                codenomad_client::http::ChildSession {
+                                    id: sid.clone(),
+                                    title: info.title,
+                                    parent_id: parent_id.clone(),
+                                    updated: info.updated,
+                                },
+                                info.directory,
+                            )
+                        });
+                        ParentLookupReply {
+                            outcome: ParentLookupOutcome::Resolved(info.parent_id),
+                            child,
+                        }
+                    }
+                    Ok(None) => ParentLookupReply {
+                        outcome: ParentLookupOutcome::ConfirmedAbsent,
+                        child: None,
+                    },
+                    Err(_) => ParentLookupReply {
+                        outcome: ParentLookupOutcome::TransientFailure,
+                        child: None,
+                    },
+                },
+            )
         };
         let result = codenomad_client::runtime::until_closed(&out, work)
             .await
@@ -137,6 +163,8 @@ pub(super) fn spawn_parent_lookup(
         }
     });
     ParentLookup {
+        workspace_id,
+        backend,
         session_id,
         reply,
         _cancel: cancel,
@@ -227,7 +255,72 @@ pub(super) fn apply_hints(
             activity_changed = true;
             let known_parent =
                 entry_knows_root(entry, index == active, s, &hint.session).then_some(None);
-            match hint.kind {
+            match &hint.kind {
+                SessionActivityKind::ChildCreated {
+                    parent_id,
+                    title,
+                    updated,
+                } => {
+                    #[cfg(target_arch = "wasm32")]
+                    let pairing_blocked = crate::platform::pairing::required(s);
+                    #[cfg(not(target_arch = "wasm32"))]
+                    let pairing_blocked = false;
+                    if !pairing_blocked
+                        && let Some(l) = s.screen.launcher()
+                        && !l.authentication_required
+                        && let Some(conn) = l.connection.as_ref()
+                        && entry.binding.as_ref().is_some_and(|b| {
+                            b.base == conn.base && b.client.same_connection(&conn.client)
+                        })
+                    {
+                        conn.client.record_session_children(
+                            &ws_id,
+                            [codenomad_client::http::ChildSession {
+                                id: hint.session.clone(),
+                                title: title.clone(),
+                                parent_id: parent_id.clone(),
+                                updated: *updated,
+                            }],
+                        );
+                        if let Some(dir) = &hint.directory {
+                            conn.client.record_session_meta(
+                                &ws_id,
+                                [(hint.session.clone(), dir.clone(), *updated)],
+                            );
+                        }
+                        catalogue_changed = true;
+                    }
+                }
+                SessionActivityKind::Renamed(title) => {
+                    #[cfg(target_arch = "wasm32")]
+                    let pairing_blocked = crate::platform::pairing::required(s);
+                    #[cfg(not(target_arch = "wasm32"))]
+                    let pairing_blocked = false;
+                    if !pairing_blocked
+                        && let Some(l) = s.screen.launcher_mut()
+                        && !l.authentication_required
+                        && let Some(conn) = l.connection.as_ref()
+                        && entry.binding.as_ref().is_some_and(|b| {
+                            b.base == conn.base && b.client.same_connection(&conn.client)
+                        })
+                    {
+                        conn.client
+                            .rename_session_node(&ws_id, &hint.session, title);
+                        if l.project.as_ref().is_some_and(|p| p.id == ws_id) {
+                            let mut row_changed = false;
+                            for row in l.sessions.iter_mut().chain(l.linked.rows.iter_mut()) {
+                                if row.id == hint.session && row.title != *title {
+                                    row.title = title.clone();
+                                    row_changed = true;
+                                }
+                            }
+                            if row_changed {
+                                l.bump_sessions_revision();
+                            }
+                        }
+                        catalogue_changed = true;
+                    }
+                }
                 SessionActivityKind::Working => {
                     entry.idle_markers.observe_working(
                         &hint.session,
@@ -275,7 +368,7 @@ pub(super) fn apply_hints(
                         .idle_markers
                         .observe_idle(&hint.session, known_parent, now);
                 }
-                SessionActivityKind::PermissionAsked(ref request_id) => {
+                SessionActivityKind::PermissionAsked(request_id) => {
                     entry.idle_markers.observe_permission_asked(
                         &hint.session,
                         request_id.clone(),
@@ -295,12 +388,12 @@ pub(super) fn apply_hints(
                         hint.observed,
                     );
                 }
-                SessionActivityKind::PermissionReplied(ref request_id) => {
+                SessionActivityKind::PermissionReplied(request_id) => {
                     entry
                         .idle_markers
                         .observe_permission_replied(&hint.session, request_id);
                 }
-                SessionActivityKind::FormCreated(ref form_id) => {
+                SessionActivityKind::FormCreated(form_id) => {
                     entry.idle_markers.observe_form_created(
                         &hint.session,
                         form_id.clone(),
@@ -318,7 +411,7 @@ pub(super) fn apply_hints(
                         hint.observed,
                     );
                 }
-                SessionActivityKind::FormResolved(ref form_id) => {
+                SessionActivityKind::FormResolved(form_id) => {
                     entry
                         .idle_markers
                         .observe_form_resolved(&hint.session, form_id);
@@ -326,18 +419,18 @@ pub(super) fn apply_hints(
                 SessionActivityKind::Retrying {
                     next_ms,
                     attempt,
-                    ref message,
+                    message,
                 } => {
                     let wall_now_ms = crate::launcher::recent::now_epoch_ms();
-                    let remaining_secs = if next_ms > wall_now_ms {
-                        ((next_ms - wall_now_ms) as f64 / 1000.0).min(MAX_RETRY_REMAINING_SECS)
+                    let remaining_secs = if *next_ms > wall_now_ms {
+                        ((*next_ms - wall_now_ms) as f64 / 1000.0).min(MAX_RETRY_REMAINING_SECS)
                     } else {
                         0.0
                     };
                     entry.idle_markers.observe_retrying(
                         &hint.session,
                         now + remaining_secs,
-                        attempt,
+                        *attempt,
                         message.clone(),
                         known_parent,
                         now,

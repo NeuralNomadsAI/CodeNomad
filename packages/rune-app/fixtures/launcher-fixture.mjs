@@ -42,6 +42,7 @@ if(needsOwnedWindowsWorker(process.argv)||((webMobile||webKeyboard||webMobileDra
 }
 const webMissions=process.argv.includes('--web-missions')
 const webGitImages=process.argv.includes('--web-git-images')
+const webSubsessions=process.argv.includes('--web-subsessions')
 const solid=webAndroid&&process.env.RUNE_ANDROID_SOLID_DIR
 const compare=webAndroid&&process.env.RUNE_ANDROID_COMPARE
 const probeGpu=webAndroid&&process.env.RUNE_ANDROID_GPU_PROBE==='only'
@@ -53,12 +54,13 @@ const webSearch=process.argv.includes('--web-history-search')
 const webOutline=process.argv.includes('--web-outline-restore')
 assert(!sameOriginPairing || webMobile&&!webAndroid,'Same-origin control is only for the Chromium mobile smoke')
 const webFileWrap=process.argv.includes('--web-file-wrap')
-const webPending=process.argv.includes('--web-pending-open'),webRestore=process.argv.includes('--web-restore')||webPending||webFileWrap||webMobileDrawers||webOutline||webKeyboard,web=process.argv.includes('--web')||webRestore||webMobile||webMissions||webGitImages||webTimeline||webSearch,root=path.resolve(import.meta.dirname,'../../..')
+const webPending=process.argv.includes('--web-pending-open'),webRestore=process.argv.includes('--web-restore')||webPending||webFileWrap||webMobileDrawers||webOutline||webKeyboard,web=process.argv.includes('--web')||webRestore||webMobile||webMissions||webGitImages||webSubsessions||webTimeline||webSearch,root=path.resolve(import.meta.dirname,'../../..')
 assert(!webFileWrap||(!webPending&&!webMobile),'File wrap uses the loopback Chromium restoration fixture')
 assert(!webMobileDrawers||(!webPending&&!webFileWrap&&!webMobile&&!webOutline&&!webTimeline&&!webSearch&&!webKeyboard&&!process.argv.includes('--web-restore')),'Mobile drawers uses its own loopback Chromium fixture mode')
 assert(!webKeyboard||(!webPending&&!webFileWrap&&!webMobile&&!webOutline&&!webTimeline&&!webSearch&&!webMobileDrawers&&!process.argv.includes('--web-restore')),'Keyboard viewport uses its own loopback Chromium fixture mode')
 assert(!webMissions||!webRestore&&!webMobile)
 assert(!webGitImages||!webRestore&&!webMobile&&!webMissions)
+assert(!webSubsessions||!webRestore&&!webMobile&&!webMissions&&!webGitImages)
 if(!web)requireTestSupport()
 const gitPanel=process.argv.includes('--git-panel'),gitOutput=gitPanel?process.env.RUNE_TEST_GIT_OUTPUT:undefined
 const placeWorktree=process.argv.includes('--place-worktree'),moves=[]
@@ -97,7 +99,7 @@ const manifest=web?JSON.parse(await readFile(path.join(ui,'bundle-manifest.json'
 if(web){assert.equal(manifest.generator,'scripts/rune/bundle-web.mjs');assert.equal(manifest.testSupport,false,'Connected qualification requires the default product bundle')}
 const gitCount=Number(process.env.RUNE_TEST_GIT_COUNT??0)
 const review=path.join(path.dirname(project),'review')
-const gitBaseEnv=gitPanel||webGitImages||gitCount||((webMobile&&!webAndroid)||webSearch||webMobileDrawers)?await privateEnvironment(profile):undefined
+const gitBaseEnv=gitPanel||webGitImages||gitCount||((webMobile&&!webAndroid)||webSubsessions||webSearch||webMobileDrawers)?await privateEnvironment(profile):undefined
 const gitEnv=gitPanel||webGitImages?gitBaseEnv:undefined
 const git=async (...args)=>(await promisify(execFile)('git',['-C',project,...args],{windowsHide:true,env:gitEnv})).stdout
 if(webGitImages)await seedGitImages(project,git)
@@ -113,7 +115,7 @@ if(gitPanel){
   await writeFile(path.join(project,'git-panel.txt'),'git-panel edited\n')
 }
 if(gitCount)await promisify(execFile)('git',['init','--quiet',project],{windowsHide:true,env:gitBaseEnv})
-const linked=(webMobile&&!webAndroid||webSearch||webMobileDrawers)?path.join(path.dirname(project),'linked'):null
+const linked=(webMobile&&!webAndroid||webSubsessions||webSearch||webMobileDrawers)?path.join(path.dirname(project),'linked'):null
 if(linked){
   const hooks=path.join(profile,'empty-hooks')
   await mkdir(hooks)
@@ -230,6 +232,46 @@ if(linked&&!webSearch){
   add('ses_linked_next','Linked checkout next page',linked)
   stores.get('ses_linked_next').append('assistant','Linked checkout answer')
 }
+if(webSubsessions){
+  const child=add('ses_child','Child subsession')
+  child.parentID='ses_existing'
+  stores.get('ses_child').append('user','Child prompt')
+  stores.get('ses_child').append('assistant','Child subsession answer')
+  const linkedChild=add('ses_linked_child','Linked child subsession',linked)
+  linkedChild.parentID='ses_linked'
+  stores.get('ses_linked_child').append('user','Linked child prompt')
+  stores.get('ses_linked_child').append('assistant','Linked child answer')
+}
+const subsessionsCommand=webSubsessions?async(action,http)=>{
+  if(action==='issue-pairing'){
+    const issue=await http.post('/api/remote-control/pairings')
+    assert.equal(issue.status(),200)
+    return {url:(await issue.json()).url}
+  }
+  if(action==='emit-live-child'){
+    const nowMs=Date.now()
+    const row=add('ses_child_live','Live spawned subagent')
+    row.parentID='ses_existing'
+    row.time={created:nowMs,busy:0,idle:nowMs,updated:nowMs}
+    stores.get('ses_child_live').append('user','Live subagent prompt')
+    stores.get('ses_child_live').append('assistant','Live subagent answer')
+    const event={id:randomUUID(),type:'session.created',created:nowMs,location:{directory:project},data:{sessionID:row.id,parentID:row.parentID,title:row.title,time:row.time,permissions:row.permissions}}
+    for(const stream of streams)stream.write(`data: ${JSON.stringify(event)}\n\n`)
+    return {id:row.id}
+  }
+  if(action==='rename-live-child'){
+    const row=records.get('ses_child_live')
+    assert(row,'Live child session must exist before rename')
+    row.title='Live renamed subagent'
+    const event={id:randomUUID(),type:'session.renamed',created:Date.now(),location:{directory:project},data:{sessionID:row.id,title:row.title}}
+    for(const stream of streams)stream.write(`data: ${JSON.stringify(event)}\n\n`)
+    return {id:row.id,title:row.title}
+  }
+  if(action==='stats'){
+    return {lists:stats.lists,requests:[...requests]}
+  }
+  throw Error(`Unknown subsessions fixture command: ${action}`)
+}:null
 const mobile=webMobile?webLiveFixture({stores,project,streams,compare}):null
 let keyboardPermissionSettled=false,keyboardFormSettled=false
 if(withTools)stores.get('ses_existing').rows[1].content.push({type:'tool',id:'historical-read',name:'read',state:{status:'completed',input:{file:'synthetic.rs'},content:[{type:'text',text:'fn historical() {}'}]}})
@@ -333,7 +375,7 @@ const upstream=fixtureEndpoint(async(req,res)=>{
     if(url.pathname==='/api/session'&&req.method==='GET') {
       stats.lists++
       const cursor=url.searchParams.get('cursor')
-      if((gitPanel||web)&&url.searchParams.get('project')==='fixture_project'){
+      if(gitPanel&&url.searchParams.get('project')==='fixture_project'){
         assert.equal(url.searchParams.get('directory'),null)
         const order=url.searchParams.get('order')
         if(order==='asc')assert.equal(url.searchParams.get('limit'),'100')
@@ -344,15 +386,17 @@ const upstream=fixtureEndpoint(async(req,res)=>{
       if(!cursor&&parentID&&parentID!=='null'){
         return json({data:[...records.values()].filter(row=>row.parentID===parentID),cursor:{}})
       }
-      const directory=cursor?JSON.parse(Buffer.from(cursor,'base64url')).directory:url.searchParams.get('directory')
+      const decodedCursor=cursor?JSON.parse(Buffer.from(cursor,'base64url')):null
+      const directory=decodedCursor?decodedCursor.directory:url.searchParams.get('directory')
       assert(directory===project||linked&&directory===linked||gitPanel&&directory===review,'An ordinary page uses its own checkout')
-      let rows=[...records.values()].filter(row=>row.location.directory===directory)
+      const rootsOnly=decodedCursor?Boolean(decodedCursor.rootsOnly):parentID==='null'
+      let rows=[...records.values()].filter(row=>row.location.directory===directory&&(!rootsOnly||!row.parentID))
       let next
       if(!cursor){
         assert.equal(url.searchParams.get('limit'),'200')
         const search=url.searchParams.get('search')
         if((webMobile||webMobileDrawers)&&search!==null)return json({data:rows.filter(row=>row.title.toLowerCase().includes(search.toLowerCase())),cursor:{}})
-        if(rows.length>1)next=Buffer.from(JSON.stringify({directory,anchor:{id:rows[0].id,time:1,direction:'next'}})).toString('base64url')
+        if(rows.length>1)next=Buffer.from(JSON.stringify({directory,rootsOnly,anchor:{id:rows[0].id,time:1,direction:'next'}})).toString('base64url')
         rows=rows.slice(0,1)
       }else rows=rows.slice(1)
       return json({data:rows,cursor:next?{next}:{}})
@@ -495,7 +539,7 @@ const env=await privateEnvironment(profile)
 if(gitPanel)env.CODENOMAD_PROFILE='trial-git-panel'
 Object.assign(env,{CNRS_SERVER_PASSWORD:backendPassword,CNRS_FIXTURE_URL:`http://127.0.0.1:${upstream.address().port}/`,CNRS_FIXTURE_PASSWORD:nativePassword,CNRS_FIXTURE_STDIN_STOP:'1',GIT_CEILING_DIRECTORIES:profile,CODENOMAD_REMOTE_CONTROL:'disabled'})
 if(web)env.CNRS_FIXTURE_UI_DIR=solid||ui
-if(webMobile)Object.assign(env,{CODENOMAD_REMOTE_CONTROL:'',CNRS_HTTPS_BIND:'127.0.0.1:0',CNRS_HTTPS_NAME:'127.0.0.1',CNRS_FIXTURE_INGRESS:'1'})
+if(webMobile||webSubsessions)Object.assign(env,{CODENOMAD_REMOTE_CONTROL:'',CNRS_HTTPS_BIND:'127.0.0.1:0',CNRS_HTTPS_NAME:'127.0.0.1',CNRS_FIXTURE_INGRESS:'1'})
 let host,server,log='',client,clientRelay,androidCleanup,result=1,http,expired=false
 const webState={diagnostic:''}
 async function startServer(){
@@ -537,7 +581,7 @@ try{
   if(web){
     await signIn(origin)
     await launchWeb({root,profile,project,browserOutput,ui,manifest,solid,env:clientEnv,origin,serverPid,runLog:host.stdout(),http,mobile,restart:restartWeb,
-      webMobile,webAndroid,webMoreActions,historyReturnOnly,menuLive:()=>mobile.menuLive(records.get('ses_existing')),mobileSessionSearch,webMissions,webGitImages,sameOriginPairing,webPending,webFileWrap,webMobileDrawers,webKeyboard,resetKeyboard:()=>{keyboardPermissionSettled=false;keyboardFormSettled=false},webRestore,webTimeline,webTouchHistory,webSearch,webOutline},webState)
+      webMobile,webAndroid,webMoreActions,historyReturnOnly,menuLive:()=>mobile.menuLive(records.get('ses_existing')),mobileSessionSearch,webMissions,webGitImages,webSubsessions,subsessionsCommand,sameOriginPairing,webPending,webFileWrap,webMobileDrawers,webKeyboard,resetKeyboard:()=>{keyboardPermissionSettled=false;keyboardFormSettled=false},webRestore,webTimeline,webTouchHistory,webSearch,webOutline},webState)
     client=webState.client
   }else if(pendingOpen){
     await pendingOpenFixture({origin,serverPid,backendPassword,profile,project,env,clientBinary});result=0
@@ -586,7 +630,7 @@ try{
     try{result=await new Promise((resolve,reject)=>{client.on('exit',resolve);client.on('error',reject)})}finally{clearTimeout(timer)}
     assert(!expired,`Client probe exceeded ${budget}ms; last Files stage: ${filesStages.at(-1)?.stage??'none'}`)
   }
-  assert.equal(result,0,webState.diagnostic||undefined);if(web){assert.equal(stats.created,0);assert.equal(stats.prompts,webMoreActions||webAndroid&&!probeGpu&&!sampleScroll?1:0);if(!webRestore&&!probeGpu)assert(stats.lists>=(webAndroid||mobileSessionSearch||historyReturnOnly||webMoreActions?1:webTouchHistory?4:webMissions||webGitImages?2:webMobile?6:12))}else if(workspaceClaims||pendingOpen||filesState||gitPanel){assert.equal(stats.created,0);assert.equal(stats.prompts,0)}else if(controls){control.done()}else{assert.equal(stats.created,restoreState?2:1);assert.equal(stats.prompts,2)}
+  assert.equal(result,0,webState.diagnostic||undefined);if(web){assert.equal(stats.created,0);assert.equal(stats.prompts,webMoreActions||webAndroid&&!probeGpu&&!sampleScroll?1:0);if(!webRestore&&!probeGpu)assert(stats.lists>=(webAndroid||mobileSessionSearch||historyReturnOnly||webMoreActions?1:webTouchHistory||webSubsessions?4:webMissions||webGitImages?2:webMobile?6:12))}else if(workspaceClaims||pendingOpen||filesState||gitPanel){assert.equal(stats.created,0);assert.equal(stats.prompts,0)}else if(controls){control.done()}else{assert.equal(stats.created,restoreState?2:1);assert.equal(stats.prompts,2)}
   if(gitPanel){
     if(!placeWorktree){
       await removeReview

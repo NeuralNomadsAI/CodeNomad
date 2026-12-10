@@ -176,13 +176,24 @@ impl Backend {
         let body = read_json(response).await?;
         Ok(body["deleted"].as_bool() == Some(true))
     }
+}
 
-    /// Resolves whether a session in `project` is a root (`Some(None)`) or subagent (`Some(Some(parent_id))`).
-    pub async fn session_parent(
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SessionParentInfo {
+    pub parent_id: Option<String>,
+    pub title: String,
+    pub updated: u64,
+    pub directory: String,
+}
+
+impl Backend {
+    /// Resolves whether a session in `project` is a root (`parent_id: None`) or subagent
+    /// (`parent_id: Some(parent)`), returning its verified metadata without mutating client caches.
+    pub async fn session_parent_info(
         &self,
         project: &Project,
         session_id: &str,
-    ) -> Result<Option<Option<String>>> {
+    ) -> Result<Option<SessionParentInfo>> {
         if !valid_id(session_id) || session_id.starts_with("ses_cn_schedule_") {
             return Ok(None);
         }
@@ -214,20 +225,52 @@ impl Backend {
         let response = response.error_for_status()?;
         let body = read_json(response).await?;
         let info = unwrap_data(&body);
-        if info["id"].as_str() != Some(session_id)
-            || info["location"].get("workspaceID").is_some()
-            || !info["location"]["directory"]
-                .as_str()
-                .is_some_and(crate::absolute_server_path)
+        if info["id"].as_str() != Some(session_id) || info["location"].get("workspaceID").is_some()
         {
             return Ok(None);
         }
-        let parent = match &info["parentID"] {
+        let Some(directory) = info["location"]["directory"]
+            .as_str()
+            .filter(|dir| crate::absolute_server_path(dir))
+            .map(str::to_owned)
+        else {
+            return Ok(None);
+        };
+        let parent_id = match &info["parentID"] {
             Value::Null => None,
-            Value::String(id) if valid_id(id) => Some(id.clone()),
+            Value::String(id)
+                if valid_id(id) && !id.starts_with("ses_cn_schedule_") && id != session_id =>
+            {
+                Some(id.clone())
+            }
             _ => return Ok(None),
         };
-        Ok(Some(parent))
+        let title = info["title"]
+            .as_str()
+            .map(|s| s.chars().take(512).collect())
+            .unwrap_or_default();
+        let updated = info["time"]["updated"]
+            .as_u64()
+            .or_else(|| info["time"]["created"].as_u64())
+            .unwrap_or(0);
+        Ok(Some(SessionParentInfo {
+            parent_id,
+            title,
+            updated,
+            directory,
+        }))
+    }
+
+    /// Resolves whether a session in `project` is a root (`Some(None)`) or subagent (`Some(Some(parent_id))`).
+    pub async fn session_parent(
+        &self,
+        project: &Project,
+        session_id: &str,
+    ) -> Result<Option<Option<String>>> {
+        Ok(self
+            .session_parent_info(project, session_id)
+            .await?
+            .map(|info| info.parent_id))
     }
 }
 

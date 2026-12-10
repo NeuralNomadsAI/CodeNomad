@@ -401,35 +401,69 @@ pub(in crate::workspace::state) fn poll(s: &mut State, ui: &mut Ui, now: f64, tx
             }
         }
 
+        #[cfg(target_arch = "wasm32")]
+        let pairing_blocked = crate::platform::pairing::required(s);
+        #[cfg(not(target_arch = "wasm32"))]
+        let pairing_blocked = false;
+        let auth_blocked = auth_required || pairing_blocked;
+
         // Drain parent lookup completion and launch next queued lookup if needed.
         if let Some(lookup) = ui.entries[index].idle_markers.parent_lookup.take() {
+            let still_current = !auth_blocked
+                && entry_project
+                    .as_ref()
+                    .is_some_and(|p| p.id == lookup.workspace_id)
+                && entry_backend.as_ref().is_some_and(|b| {
+                    b.base == lookup.backend.base
+                        && b.client.same_connection(&lookup.backend.client)
+                });
             match lookup.reply.try_recv() {
-                Ok(outcome) => {
-                    let keep_changed = !matches!(outcome, ParentLookupOutcome::TransientFailure);
-                    if let Some(retry_at) = ui.entries[index].idle_markers.apply_parent_outcome(
-                        &lookup.session_id,
-                        outcome,
-                        now,
-                    ) {
-                        tx.wake_at(retry_at);
+                Ok(reply) => {
+                    if still_current {
+                        if let Some((child, directory)) = reply.child
+                            && let Some(conn) = entry_backend.as_ref()
+                        {
+                            let child_id = child.id.clone();
+                            let updated = child.updated;
+                            conn.client
+                                .record_session_children(&lookup.workspace_id, [child]);
+                            conn.client.record_session_meta(
+                                &lookup.workspace_id,
+                                [(child_id, directory, updated)],
+                            );
+                        }
+                        let keep_changed =
+                            !matches!(reply.outcome, ParentLookupOutcome::TransientFailure);
+                        if let Some(retry_at) = ui.entries[index].idle_markers.apply_parent_outcome(
+                            &lookup.session_id,
+                            reply.outcome,
+                            now,
+                        ) {
+                            tx.wake_at(retry_at);
+                        }
+                        changed |= keep_changed;
                     }
-                    changed |= keep_changed;
                 }
                 Err(TryRecvError::Closed) => {
-                    if let Some(retry_at) = ui.entries[index].idle_markers.apply_parent_outcome(
-                        &lookup.session_id,
-                        ParentLookupOutcome::TransientFailure,
-                        now,
-                    ) {
+                    if still_current
+                        && let Some(retry_at) = ui.entries[index].idle_markers.apply_parent_outcome(
+                            &lookup.session_id,
+                            ParentLookupOutcome::TransientFailure,
+                            now,
+                        )
+                    {
                         tx.wake_at(retry_at);
                     }
                 }
                 Err(TryRecvError::Empty) => {
-                    ui.entries[index].idle_markers.parent_lookup = Some(lookup);
+                    if still_current {
+                        ui.entries[index].idle_markers.parent_lookup = Some(lookup);
+                    }
                 }
             }
         }
-        if ui.entries[index].idle_markers.parent_lookup.is_none()
+        if !auth_blocked
+            && ui.entries[index].idle_markers.parent_lookup.is_none()
             && let (Some(backend), Some(project)) = (entry_backend, entry_project)
         {
             for _ in 0..2 {
