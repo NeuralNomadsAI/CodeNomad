@@ -4,6 +4,7 @@ import { mkdir, open, opendir, readFile, rename, rm, writeFile } from "node:fs/p
 import os from "node:os"
 import path from "node:path"
 import type { Plugin } from "@opencode/plugin"
+import { CODENOMAD_TOOL_NAMESPACE_INFO } from "./codenomad-namespace"
 import { isConnectionRefused } from "./connection-errors"
 import { PAGE_ACTION_PROPERTIES, PAGE_ACTIONS, parsePageAction, type RefAction } from "../automation/page/parse"
 import { MemoryError } from "../memory/model"
@@ -866,10 +867,7 @@ export function createDeveloperToolTransform() {
     }
   }
   return (draft: Pick<ToolDraft, "add"> & Partial<Pick<ToolDraft, "namespace">>) => {
-    draft.namespace?.({
-      name: "codenomad",
-      description: "CodeNomad desktop app tools: persistent memory, past session search, desktop inspection/automation, and internal schedule ticks.",
-    })
+    draft.namespace?.(CODENOMAD_TOOL_NAMESPACE_INFO)
     draft.add({
       name: "inspect",
       description: "Inspect the connected CodeNomad desktop build: an indented accessibility outline with element refs, runtime diagnostics and the visible conversation. Large parts are collapsed and say so; pass ref to expand one element's subtree, or query to keep only elements whose text or role matches, with their ancestors.",

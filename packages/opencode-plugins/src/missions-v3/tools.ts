@@ -122,12 +122,12 @@ export function registerMissionsV3Tools(ctx: Plugin.Context, runtime: MissionRun
             throw new Error("tools.mission.manage is not allowed from a task worker or Mission subagent session")
           }
           if (input.schedules?.some(s => (s as { kind?: string }).kind === "shell")) {
-            throw new Error("Shell schedules are not allowed via mission_manage")
+            throw new Error("Shell schedules are not allowed via tools.mission.manage")
           }
           const callerMissionID = caller.role === "coordinator" ? caller.missionID : undefined
           if (input.action === "create") {
             if (!input.title || !input.objective) {
-              throw new Error("mission_manage(create) requires title and objective")
+              throw new Error("tools.mission.manage(create) requires title and objective")
             }
             const resolvedParentID =
               input.parentID !== undefined ? input.parentID : (callerMissionID ?? null)
@@ -155,7 +155,7 @@ export function registerMissionsV3Tools(ctx: Plugin.Context, runtime: MissionRun
             })
           }
           if (!input.controlAction) {
-            throw new Error("mission_manage(control) requires controlAction")
+            throw new Error("tools.mission.manage(control) requires controlAction")
           }
           return runtime.controlMission(targetID, input.controlAction, {
             ...(input.deleteSessions !== undefined ? { deleteSessions: input.deleteSessions } : {}),
@@ -218,6 +218,23 @@ export function registerMissionsV3Tools(ctx: Plugin.Context, runtime: MissionRun
           const caller = await runtime.resolveSessionContext(toolCtx.sessionID)
           if (caller.role !== "coordinator" && caller.role !== "task") {
             throw new Error("tools.mission.report is only allowed from a Mission coordinator or assigned task worker session")
+          }
+          if (caller.role === "task") {
+            if (input.missionID !== undefined && input.missionID !== caller.missionID) {
+              throw new Error("Task worker sessions can only report on their assigned Mission")
+            }
+            if (input.taskKey !== undefined && input.taskKey !== caller.taskKey) {
+              throw new Error("Task worker sessions can only report on their assigned task")
+            }
+            return runtime.report({
+              callerSessionID: toolCtx.sessionID,
+              missionID: caller.missionID,
+              taskKey: caller.taskKey,
+              outcome: input.outcome,
+              summary: input.summary,
+              ...(input.evidence !== undefined ? { evidence: input.evidence } : {}),
+              ...(input.next !== undefined ? { next: input.next } : {}),
+            })
           }
           return runtime.report({
             callerSessionID: toolCtx.sessionID,

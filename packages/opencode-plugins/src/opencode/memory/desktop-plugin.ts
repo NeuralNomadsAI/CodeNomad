@@ -3,6 +3,7 @@ import { Schema } from "effect"
 import { contractSchema, hex64, strRange } from "../../schema-contract"
 import { MemoryError } from "../../memory/model"
 import type { MemoryOperation } from "../../memory/api"
+import { CODENOMAD_TOOL_NAMESPACE_INFO } from "../codenomad-namespace"
 import { requestMemoryContext, requestQuotaRetry, sendMemoryInput } from "../automation-plugin"
 import { followPresence, observeMemoryRequest, PRESENCE_INTERVAL_MS } from "../desktop-plugin-presence"
 import { withMemoryContextBudget } from "../../memory/context-budget"
@@ -191,10 +192,7 @@ export function desktopPlugin(presenceDirectory: string | readonly string[]): Pl
         const memoryTool = createMemoryToolDefinition()
         const tools = await ctx.tool.transform(editor => {
           if (!enabled) return
-          editor.namespace?.({
-            name: "codenomad",
-            description: "CodeNomad desktop app tools: persistent memory, past session search, desktop inspection/automation, and internal schedule ticks.",
-          })
+          editor.namespace?.(CODENOMAD_TOOL_NAMESPACE_INFO)
           editor.add(memoryTool)
         })
         let stale = false

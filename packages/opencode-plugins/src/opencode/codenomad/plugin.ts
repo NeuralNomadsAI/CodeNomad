@@ -3,6 +3,7 @@ import { Plugin } from "@opencode/plugin/effect"
 import { fromPromise } from "@opencode/plugin/promise/adapter"
 import { Context, Effect, Exit, Predicate, Scope } from "effect"
 import { fileURLToPath } from "node:url"
+import { CODENOMAD_TOOL_NAMESPACE_INFO } from "../codenomad-namespace"
 import { createDeveloperToolTransform } from "../automation-plugin"
 import { registerBrowserGuide } from "../automation/desktop-plugin"
 import {
@@ -65,10 +66,7 @@ function createUnifiedPromisePlugin(
         const memoryTool = createMemoryToolDefinition()
         tools = await ctx.tool.transform(editor => {
           if (memoryEnabled || automationEnabled) {
-            editor.namespace?.({
-              name: "codenomad",
-              description: "CodeNomad desktop app tools: persistent memory, past session search, desktop inspection/automation, and internal schedule ticks.",
-            })
+            editor.namespace?.(CODENOMAD_TOOL_NAMESPACE_INFO)
           }
           if (memoryEnabled) editor.add(memoryTool)
           if (automationEnabled) addDeveloperTools(editor)

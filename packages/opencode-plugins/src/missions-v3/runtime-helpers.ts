@@ -63,7 +63,7 @@ export const MISSION_SESSION_PERMISSIONS = [
 export function buildGoalObjective(mission: Pick<MissionDocV3, "title" | "objective">): string {
   const clean = (raw: string) =>
     raw.replace(/[\x00-\x1f\x7f]+/g, " ").replace(/\s+/g, " ").trim().replace(/^["'`]+|["'`]+$/g, "").trim()
-  const suffix = "Finish the mission plan and call mission_report."
+  const suffix = "Finish the mission plan and call tools.mission.report."
   const title = clean(mission.title)
   const objective = clean(mission.objective)
   const rawBody = title && !objective.toLowerCase().startsWith(title.toLowerCase())

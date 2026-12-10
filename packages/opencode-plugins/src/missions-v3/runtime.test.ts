@@ -824,9 +824,11 @@ describe("MissionRuntimeV3 & missionsV3Plugin", () => {
       assert.equal(deepSystem.length, 0)
 
       // Execution-time role enforcement (for Code Mode calls via `execute`):
-      // - native descendant reading with {} resolves its ancestor Mission
+      // - native descendant and task worker reading with {} resolve their Mission
       const descRead = await h.callTool("mission_read", {}, "ses_subagent_coord")
       assert.equal(descRead.mission?.id, root.id)
+      const workerRead = await h.callTool("mission_read", {}, "ses_task_worker")
+      assert.equal(workerRead.mission?.id, root.id)
       // - task worker and descendant cannot call mission_manage
       await assert.rejects(
         h.callTool("mission_manage", { action: "create", title: "No", objective: "No" }, "ses_task_worker"),
@@ -857,14 +859,58 @@ describe("MissionRuntimeV3 & missionsV3Plugin", () => {
           /coordinator or assigned task worker/,
         )
       }
+      // - task worker can only report on its own assigned task in its own Mission
+      await h.callTool(
+        "mission_task",
+        { action: "create", key: "t_other", title: "Other task", brief: "Do other work", status: "running" },
+        root.sessionID!,
+      )
+      const subNodeKey = `sub_${child.id.slice(4, 14)}`
+      await assert.rejects(
+        h.callTool("mission_report", { taskKey: "t_other", outcome: "failed", summary: "Hijack" }, "ses_task_worker"),
+        /assigned task/,
+      )
+      await assert.rejects(
+        h.callTool("mission_report", { taskKey: subNodeKey, outcome: "failed", summary: "Hijack sub" }, "ses_task_worker"),
+        /assigned task/,
+      )
+      await assert.rejects(
+        h.callTool("mission_report", { missionID: fromOrdinary.id, outcome: "completed", summary: "Hijack draft" }, "ses_task_worker"),
+        /assigned Mission/,
+      )
+      await assert.rejects(
+        h.callTool("mission_report", { missionID: child.id, taskKey: "worker_1", outcome: "completed", summary: "Wrong mission" }, "ses_task_worker"),
+        /assigned Mission/,
+      )
+      const workerReport = await h.callTool("mission_report", { outcome: "progress", summary: "Own task progress" }, "ses_task_worker")
+      assert.equal(workerReport.report.nodeKey, "worker_1")
+      assert.equal(workerReport.mission.id, root.id)
 
-      // 8. Disposed/aborted plugin strips all mission_* tools and injects nothing.
+      // - execution-time fail-closed on storage/session.get error
+      failScan = true
+      await assert.rejects(
+        h.callTool("mission_manage", { action: "create", title: "Fail", objective: "Fail" }, "ses_ordinary_root"),
+        /storage scan failed/,
+      )
+      failScan = false
+      failSessionGet = true
+      await assert.rejects(
+        h.callTool("mission_manage", { action: "create", title: "Fail", objective: "Fail" }, "ses_subagent_coord"),
+        /session\.get failed/,
+      )
+      failSessionGet = false
+
+      // 8. Disposed/aborted plugin strips all mission_* tools and injects nothing, and rejects execution.
       await h.dispose()
       const abortedTools = makeTools()
       const abortedSystem: Array<{ type: "text"; text: string }> = []
       await Effect.runPromise(h.contextHooks[0]!({ sessionID: root.sessionID!, system: abortedSystem, tools: abortedTools }))
       assert.deepEqual(Object.keys(abortedTools).sort(), ["read", "shell"])
       assert.equal(abortedSystem.length, 0)
+      await assert.rejects(
+        h.callTool("mission_read", {}, root.sessionID!),
+        /aborted/,
+      )
     } finally {
       await h.dispose()
     }
