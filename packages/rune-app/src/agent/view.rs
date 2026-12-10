@@ -318,7 +318,7 @@ pub(crate) fn offline_status(a: &super::Ui) -> Option<El> {
             .key("pending-offline-status")
     })
 }
-pub fn view(s: &State, cx: &Cx<State>, layout_viewport_height: Option<f32>) -> El {
+pub fn view(s: &State, cx: &Cx<State>) -> El {
     let Some(a) = &s.agent else { return rune::el() };
     let ids = a.ids();
     let pending = !ids.is_empty();
@@ -328,14 +328,7 @@ pub fn view(s: &State, cx: &Cx<State>, layout_viewport_height: Option<f32>) -> E
     }
     let scope = s.input_scope.clone();
     let collapsed = pending && a.dock_collapsed;
-    let mut body = interruption::panel(
-        cx,
-        false,
-        pending,
-        a.error,
-        collapsed,
-        layout_viewport_height,
-    );
+    let mut body = interruption::panel(cx, false, pending, a.error, collapsed);
     let error_row = a.error.then(|| {
         rune_theme_codenomad::layout::action_row()
             .key("agent-error-row")
