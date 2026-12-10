@@ -106,7 +106,7 @@ pub(crate) struct Host {
     #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
     native_browser_bridge: Option<native_browser_bridge::Bridge>,
     #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
-    parked: HashMap<String, PlatformHost>,
+    parked: native_browser_views::ParkedViews,
     /// The session preview shown in its own window, if any.
     #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
     pub(crate) detached: Option<detached::Detached>,
@@ -472,7 +472,7 @@ fn open_docked_preview(
                 cleanup_proxy_token(backend, token);
             }
             #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
-            s.preview.parked.remove(session_id);
+            s.preview.parked.close_and_remove(session_id);
             sync(s);
             tx.instant();
             return;
@@ -742,7 +742,7 @@ pub(crate) fn close_active(s: &mut State, tx: &mut Tx) {
                 .release_session_owner(&session_id, MAIN_WINDOW_ID, &tab_key);
         if released {
             #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
-            s.preview.parked.remove(&session_id);
+            s.preview.parked.close_and_remove(&session_id);
             cancel_session_proxy_flight(s, &session_id);
             if let Some(entry) = s.preview.sessions.get_mut(&session_id) {
                 entry.loading = false;
@@ -1062,7 +1062,7 @@ pub(crate) fn on_tab_closed(s: &mut State, tab_key: &str) {
     let mut should_close_platform = false;
     for (session_id, _, _) in released {
         #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
-        s.preview.parked.remove(&session_id);
+        s.preview.parked.close_and_remove(&session_id);
         cancel_session_proxy_flight(s, &session_id);
         let detached = {
             #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
@@ -1133,7 +1133,7 @@ pub(crate) fn on_catalogue_session_deleted(
 
 fn remove_session_preview(s: &mut State, session_id: &str) {
     #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
-    s.preview.parked.remove(session_id);
+    s.preview.parked.close_and_remove(session_id);
     #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
     if detached::is_detached(s, session_id) {
         detached::take(s);
@@ -1292,7 +1292,7 @@ pub(crate) fn sync(s: &mut State) {
         s.preview.platform.close();
         #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
         if let Some(session) = active_session_id(s) {
-            s.preview.parked.remove(&session);
+            s.preview.parked.close_and_remove(&session);
         }
         #[cfg(test)]
         {
@@ -1612,6 +1612,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
     {
         changed |= native_browser_bridge::poll(s, tx);
+        changed |= native_browser_views::reap(s);
     }
     // Keep GLib/WebKitGTK and macOS WKWebView responsive only while a native preview is visible.
     #[cfg(target_os = "linux")]

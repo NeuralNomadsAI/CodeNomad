@@ -106,7 +106,7 @@ pub(crate) fn detach_active(s: &mut State, tx: &mut Tx) {
     if s.preview.platform.active_key() == Some(&(ViewKind::WebPreview, session_id.clone())) {
         s.preview.platform.close();
     }
-    s.preview.parked.remove(&session_id);
+    s.preview.parked.close_and_remove(&session_id);
     s.preview.viewport_bounds = None;
     let locale = crate::settings::app_locale(s);
     let connection = active_backend(s);
