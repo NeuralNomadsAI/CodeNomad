@@ -656,14 +656,12 @@ pub fn floating_window_spec<S: 'static>(
             .on_ready(on_ready)
             .on_visibility(on_visibility)
             .on_close(on_close);
-    #[cfg(target_os = "linux")]
-    let spec = if let Some(main) = main {
-        spec.configured_options(rune::WindowOptions::default().transient_for(main.clone()))
-    } else {
-        spec
+    let spec = match main {
+        Some(main) if cfg!(target_os = "linux") => {
+            spec.options(rune::WindowOptions::default().transient_for(main.clone()))
+        }
+        _ => spec,
     };
-    #[cfg(not(target_os = "linux"))]
-    let _ = main;
     if let Some(on_created) = on_created {
         spec.on_created(move |window| on_created(window))
     } else {
