@@ -870,3 +870,180 @@ fn inline_complete_tools_skip_window_reload_while_oversized_tool_backfills_once(
         .expect("inline vs oversized tool SSE test timed out");
     });
 }
+
+#[test]
+fn tool_failed_with_content_extracts_inline_text_and_backfills_when_needed() {
+    let running_row = |id: &str, name: &str| {
+        let mut rows = vec![Arc::new(
+            history::decode_message(&json!({
+                "id": "m1",
+                "type": "assistant",
+                "time": {"created": 900},
+                "content": []
+            }))
+            .unwrap(),
+        )];
+        let mut totals = RowTotals::of_rows(&rows);
+        assert!(matches!(
+            content::apply_tool_checked_with_totals(
+                &mut rows,
+                &mut totals,
+                0,
+                "session.tool.input.started",
+                &json!({"id": id, "name": name}),
+                Some(1_000),
+            ),
+            (ToolFit::Applied(_), true)
+        ));
+        assert!(matches!(
+            content::apply_tool_checked_with_totals(
+                &mut rows,
+                &mut totals,
+                0,
+                "session.tool.called",
+                &json!({"id": id, "input": {"command": "false"}}),
+                Some(1_100),
+            ),
+            (ToolFit::Applied(_), true)
+        ));
+        (rows, totals)
+    };
+
+    // Inline text content on failed tool preserves leading empty text item like content::decode.
+    let (mut rows, mut totals) = running_row("f_inline", "bash");
+    let (fit, ok) = content::apply_tool_checked_with_totals(
+        &mut rows,
+        &mut totals,
+        0,
+        "session.tool.failed",
+        &json!({
+            "id": "f_inline",
+            "error": {"message": "exit 1"},
+            "content": [{"type": "text", "text": ""}, {"type": "text", "text": "stderr line"}]
+        }),
+        Some(1_200),
+    );
+    assert!(ok);
+    let ToolFit::Applied(tool) = fit else {
+        panic!("inline failed tool with fitting text content should apply directly");
+    };
+    assert_eq!(tool.status, "error");
+    assert_eq!(tool.error, "exit 1");
+    assert_eq!(tool.output, "\nstderr line");
+    assert_eq!(totals, RowTotals::of_rows(&rows));
+
+    // Non-text content, oversized text content, or non-array content on failed tool must backfill.
+    for (id, payload) in [
+        (
+            "f_file",
+            json!({
+                "id": "f_file",
+                "error": {"message": "exit 1"},
+                "content": [{"type": "file", "mime": "image/png", "uri": "file:///err.png"}]
+            }),
+        ),
+        (
+            "f_big",
+            json!({
+                "id": "f_big",
+                "error": {"message": "exit 1"},
+                "content": [{"type": "text", "text": "x".repeat(260 * 1024)}]
+            }),
+        ),
+        (
+            "f_raw",
+            json!({"id": "f_raw", "error": {"message": "exit 1"}, "content": "raw"}),
+        ),
+    ] {
+        let (mut rows, mut totals) = running_row(id, "bash");
+        let (fit, ok) = content::apply_tool_checked_with_totals(
+            &mut rows,
+            &mut totals,
+            0,
+            "session.tool.failed",
+            &payload,
+            Some(1_300),
+        );
+        assert!(
+            matches!(fit, ToolFit::Settled(_)) && ok,
+            "failed tool case {id} must request window backfill"
+        );
+        assert_eq!(totals, RowTotals::of_rows(&rows));
+    }
+}
+
+#[test]
+fn non_execute_tool_with_progress_metadata_backfills_when_terminal_omits_metadata() {
+    let start_call = |id: &str, name: &str| {
+        let mut rows = vec![Arc::new(
+            history::decode_message(&json!({
+                "id": "m1",
+                "type": "assistant",
+                "time": {"created": 900},
+                "content": []
+            }))
+            .unwrap(),
+        )];
+        let mut totals = RowTotals::of_rows(&rows);
+        assert!(matches!(
+            content::apply_tool_checked_with_totals(
+                &mut rows,
+                &mut totals,
+                0,
+                "session.tool.input.started",
+                &json!({"id": id, "name": name}),
+                Some(1_000),
+            ),
+            (ToolFit::Applied(_), true)
+        ));
+        assert!(matches!(
+            content::apply_tool_checked_with_totals(
+                &mut rows,
+                &mut totals,
+                0,
+                "session.tool.called",
+                &json!({"id": id, "input": {"prompt": "work"}}),
+                Some(1_100),
+            ),
+            (ToolFit::Applied(_), true)
+        ));
+        (rows, totals)
+    };
+
+    // A `task` tool that emitted progress metadata then finishes without metadata must backfill.
+    let (mut rows, mut totals) = start_call("task_1", "task");
+    assert!(matches!(
+        content::apply_tool_checked_with_totals(
+            &mut rows,
+            &mut totals,
+            0,
+            "session.tool.progress",
+            &json!({"id": "task_1", "metadata": {"status": "running"}}),
+            Some(1_200),
+        ),
+        (ToolFit::Applied(_), true)
+    ));
+    let (fit, ok) = content::apply_tool_checked_with_totals(
+        &mut rows,
+        &mut totals,
+        0,
+        "session.tool.success",
+        &json!({"id": "task_1", "content": [{"type": "text", "text": "done"}]}),
+        Some(1_500),
+    );
+    assert!(matches!(fit, ToolFit::Settled(_)) && ok);
+    assert_eq!(totals, RowTotals::of_rows(&rows));
+
+    // A fast `read` tool without progress metadata finishes inline with Applied.
+    let (mut rows, mut totals) = start_call("read_1", "read");
+    let (fit, ok) = content::apply_tool_checked_with_totals(
+        &mut rows,
+        &mut totals,
+        0,
+        "session.tool.success",
+        &json!({"id": "read_1", "content": [{"type": "text", "text": "contents"}]}),
+        Some(1_300),
+    );
+    assert!(matches!(fit, ToolFit::Applied(_)) && ok);
+    assert_eq!(totals, RowTotals::of_rows(&rows));
+}

@@ -221,6 +221,10 @@ pub(crate) fn apply_text_checked_with_totals(
                 Undo::None => {}
             }
             row.body = text_body(&row.parts);
+            totals.resident = totals
+                .resident
+                .saturating_sub(old_body_len)
+                .saturating_add(row.body.len());
             return Ok((fit, false));
         }
         totals.resident = next_resident;

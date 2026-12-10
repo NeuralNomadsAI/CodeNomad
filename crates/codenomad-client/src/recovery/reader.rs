@@ -1134,15 +1134,16 @@ impl Seen {
 
     pub(crate) fn insert(&mut self, event: &Value) -> bool {
         let key = event_digest(event);
-        if !self.index.insert(key) {
+        if self.index.contains(&key) {
             return false;
         }
-        self.order.push_back(key);
-        if self.order.len() > SEEN_LIMIT
+        if self.order.len() == SEEN_LIMIT
             && let Some(oldest) = self.order.pop_front()
         {
             self.index.remove(&oldest);
         }
+        self.index.insert(key);
+        self.order.push_back(key);
         true
     }
 }

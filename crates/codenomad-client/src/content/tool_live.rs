@@ -110,6 +110,38 @@ fn apply(row: &mut Message, kind: &str, data: &Value) -> Fit {
     apply_at(row, kind, data, None)
 }
 
+fn extract_inline_text(items: &[Value], needs_backfill: &mut bool) -> Option<String> {
+    let mut out = String::new();
+    let mut fits = true;
+    let mut text_count = 0usize;
+    for item in items {
+        if item["type"] != "text" {
+            *needs_backfill = true;
+            continue;
+        }
+        let Some(text) = item["text"].as_str() else {
+            *needs_backfill = true;
+            continue;
+        };
+        if !fits {
+            continue;
+        }
+        let sep = usize::from(text_count > 0);
+        let add = text.len().saturating_add(sep);
+        if out.len().saturating_add(add) > LIVE_BYTES {
+            fits = false;
+            *needs_backfill = true;
+            continue;
+        }
+        if sep > 0 {
+            out.push('\n');
+        }
+        out.push_str(text);
+        text_count += 1;
+    }
+    fits.then_some(out)
+}
+
 fn check_and_commit_tool_totals(
     totals: Option<&mut crate::history::RowTotals>,
     prior: &Tool,
@@ -384,32 +416,7 @@ fn apply_inner(
                     needs_backfill = true;
                 }
                 if let Some(items) = data.get("content").and_then(Value::as_array) {
-                    let mut out = String::new();
-                    let mut fits = true;
-                    for item in items {
-                        if item["type"] != "text" {
-                            needs_backfill = true;
-                            continue;
-                        }
-                        let Some(text) = item["text"].as_str() else {
-                            needs_backfill = true;
-                            continue;
-                        };
-                        if !fits {
-                            continue;
-                        }
-                        let add = text.len() + usize::from(!out.is_empty());
-                        if out.len().saturating_add(add) > LIVE_BYTES {
-                            fits = false;
-                            needs_backfill = true;
-                            continue;
-                        }
-                        if !out.is_empty() {
-                            out.push('\n');
-                        }
-                        out.push_str(text);
-                    }
-                    if fits {
+                    if let Some(out) = extract_inline_text(items, &mut needs_backfill) {
                         tool.output = out;
                     }
                     let mut media_budget = LIVE_BYTES;
@@ -448,6 +455,22 @@ fn apply_inner(
                 }
             } else {
                 tool.status = "error".into();
+                if data
+                    .get("attachments")
+                    .and_then(Value::as_array)
+                    .is_some_and(|items| !items.is_empty())
+                {
+                    needs_backfill = true;
+                }
+                if let Some(content) = data.get("content").filter(|v| !v.is_null()) {
+                    if let Some(items) = content.as_array() {
+                        if let Some(out) = extract_inline_text(items, &mut needs_backfill) {
+                            tool.output = out;
+                        }
+                    } else {
+                        needs_backfill = true;
+                    }
+                }
                 match data["error"]["message"]
                     .as_str()
                     .or_else(|| data["error"].as_str())
@@ -467,7 +490,7 @@ fn apply_inner(
                 } else {
                     needs_backfill = true;
                 }
-            } else if tool.name == "execute" && !no_progress(&tool.metadata) {
+            } else if !no_progress(&tool.metadata) {
                 needs_backfill = true;
             }
             measure(&mut tool);
