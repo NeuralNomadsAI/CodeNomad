@@ -825,3 +825,80 @@ fn palette_undo_prefill_preserves_stashed_recall_and_syncs_draft_was_empty() {
     assert_eq!(rt.state.draft.text, "Please summarize the diff");
     assert!(!rt.state.composer.draft_was_empty.get());
 }
+
+#[test]
+fn palette_redo_clears_undo_prefill_unless_edited() {
+    let staged = std::sync::Arc::new(std::sync::Mutex::new(false));
+    let staged_c = std::sync::Arc::clone(&staged);
+    let (base, _seen, _handle) = mock_router(
+        move |line| {
+            if line.contains("/revert/stage ") {
+                *staged_c.lock().unwrap() = true;
+                ("200 OK", r#"{"data":{"messageID":"msg-1"}}"#.into())
+            } else if line.starts_with("DELETE ") && line.contains("/revert ") {
+                *staged_c.lock().unwrap() = false;
+                ("204 No Content", String::new())
+            } else if line.starts_with("GET ") && line.contains("/session/ses-1 ") {
+                if *staged_c.lock().unwrap() {
+                    (
+                        "200 OK",
+                        r#"{"data":{"id":"ses-1","revert":{"messageID":"msg-1"}}}"#.into(),
+                    )
+                } else {
+                    ("200 OK", r#"{"data":{"id":"ses-1","revert":null}}"#.into())
+                }
+            } else {
+                ("200 OK", r#"{}"#.into())
+            }
+        },
+        16,
+    );
+    let mut s = active_session_state(&base);
+    s.workspace = None;
+    let mut rt = Runtime::new(s, english, (1400.0, 900.0), Env::new(true, 1.0));
+    rt.poll = Some(|s, _, tx| crate::shell::poll(s, tx));
+    settle(&mut rt);
+
+    // 1. Undo prefills draft; Redo clears untouched prefill.
+    rt.update(|s, tx| actions::run_undo(s, tx));
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while rt.state.command_palette.actions.busy() {
+        assert!(Instant::now() < deadline, "undo timed out");
+        rt.frame(1.0 / 60.0);
+        thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(rt.state.draft.text, "Please summarize the diff");
+
+    rt.update(|s, tx| actions::run_redo(s, tx));
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while rt.state.command_palette.actions.busy() {
+        assert!(Instant::now() < deadline, "redo timed out");
+        rt.frame(1.0 / 60.0);
+        thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(rt.state.draft.text, "");
+    assert!(rt.state.composer.draft_was_empty.get());
+
+    // 2. Undo prefills draft; user edits it; Redo preserves the user's edited draft.
+    rt.update(|s, tx| actions::run_undo(s, tx));
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while rt.state.command_palette.actions.busy() {
+        assert!(Instant::now() < deadline, "second undo timed out");
+        rt.frame(1.0 / 60.0);
+        thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(rt.state.draft.text, "Please summarize the diff");
+
+    rt.update(|s, tx| {
+        s.draft.replace_text("Custom follow-up");
+        crate::composer::view::changed(s, tx);
+        actions::run_redo(s, tx);
+    });
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while rt.state.command_palette.actions.busy() {
+        assert!(Instant::now() < deadline, "second redo timed out");
+        rt.frame(1.0 / 60.0);
+        thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(rt.state.draft.text, "Custom follow-up");
+}

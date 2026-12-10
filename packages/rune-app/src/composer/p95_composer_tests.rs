@@ -765,6 +765,93 @@ fn builtin_undo_prefill_preserves_recall_attachments_and_busy_device() {
 }
 
 #[test]
+fn builtin_redo_clears_undo_prefill_unless_user_edited() {
+    let staged = Arc::new(Mutex::new(false));
+    let staged_c = Arc::clone(&staged);
+    let mock = spawn_mock(12, move |req, _| {
+        if req.contains("/api/speech/capabilities") {
+            return (404, "{}".into());
+        }
+        if req.starts_with("GET /workspaces/ws_1/instance/api/session/ses_1 ") {
+            let revert = if *staged_c.lock().unwrap() {
+                json!({"messageID": "msg_u1"})
+            } else {
+                json!(null)
+            };
+            return (
+                200,
+                json!({"data": {"id": "ses_1", "revert": revert}}).to_string(),
+            );
+        }
+        if req.starts_with("POST /workspaces/ws_1/instance/api/session/ses_1/revert/stage ") {
+            *staged_c.lock().unwrap() = true;
+            return (200, json!({"data": {"messageID": "msg_u1"}}).to_string());
+        }
+        if req.starts_with("DELETE /workspaces/ws_1/instance/api/session/ses_1/revert ") {
+            *staged_c.lock().unwrap() = false;
+            return (204, String::new());
+        }
+        (404, "{}".into())
+    });
+
+    let (mut rt, _) = bound_runtime(&mock.base, (1280.0, 800.0));
+    rt.update(|s, tx| {
+        s.messages.push(
+            Message {
+                completed: true,
+                id: "msg_u1".into(),
+                role: "user".into(),
+                body: "Undone prompt".into(),
+                usage: None,
+                parts: vec![],
+            }
+            .into(),
+        );
+        s.draft = TextEdit::new("/undo");
+        send(s, tx, false);
+    });
+    wait_until(&mut rt, |s| !s.composer.builtin_slash.pending());
+    rt.frame(0.02);
+    assert_eq!(rt.state.draft.text, "Undone prompt");
+    assert!(!rt.state.composer.draft_was_empty.get());
+
+    // Direct /redo clears the untouched undo prefill.
+    rt.update(|s, tx| {
+        assert!(super::slash_builtin::execute(
+            s,
+            super::slash_builtin::BuiltinKind::Redo,
+            tx
+        ));
+    });
+    wait_until(&mut rt, |s| !s.composer.builtin_slash.pending());
+    rt.frame(0.02);
+    assert_eq!(rt.state.draft.text, "");
+    assert!(rt.state.composer.draft_was_empty.get());
+
+    // After a second /undo, user edits to the prefilled draft must be preserved by /redo.
+    rt.update(|s, tx| {
+        s.draft = TextEdit::new("/undo");
+        send(s, tx, false);
+    });
+    wait_until(&mut rt, |s| !s.composer.builtin_slash.pending());
+    rt.frame(0.02);
+    assert_eq!(rt.state.draft.text, "Undone prompt");
+
+    rt.update(|s, tx| {
+        s.draft.replace_text("Undone prompt with edits");
+        super::view::changed(s, tx);
+        assert!(super::slash_builtin::execute(
+            s,
+            super::slash_builtin::BuiltinKind::Redo,
+            tx
+        ));
+    });
+    wait_until(&mut rt, |s| !s.composer.builtin_slash.pending());
+    rt.frame(0.02);
+    assert_eq!(rt.state.draft.text, "Undone prompt with edits");
+}
+
+#[test]
 fn btw_stays_open_across_transient_disconnects() {
     let gate = Arc::new(Mutex::new(false));
     let gate_c = Arc::clone(&gate);

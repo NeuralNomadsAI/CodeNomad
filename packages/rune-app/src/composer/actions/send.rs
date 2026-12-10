@@ -552,11 +552,12 @@ fn focus_conversation_after_send(s: &mut State, tx: &mut Tx) {
     }
 }
 
-fn renew_editor(_s: &mut State, _tx: &mut Tx) {
+fn renew_editor(s: &mut State, _tx: &mut Tx) {
+    s.composer.clear_undo_prefill_marker();
     #[cfg(target_arch = "wasm32")]
     {
-        _s.rotate_composer_input();
-        if _s.draft.focused {
+        s.rotate_composer_input();
+        if s.draft.focused {
             _tx.focus_when_shown("composer", false);
         }
     }

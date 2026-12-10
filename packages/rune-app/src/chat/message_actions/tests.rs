@@ -710,7 +710,67 @@ async fn exercise_revert(meta: serde_json::Value) {
     })
     .await;
     assert!(rt.find("restore-message-history").is_none());
-    assert_eq!(rt.state.draft.text.as_str(), "Original **prompt**");
+    assert_eq!(rt.state.draft.text.as_str(), "");
+}
+
+#[test]
+fn restore_preserves_user_edited_draft_after_revert() {
+    platform::block_on(async {
+        let http = Http::new().await;
+        let mut rt = runtime(state(&http.backend));
+        activate_inline(&mut rt, "revert-message-prompt");
+        received(&mut rt, "edit dispatch", |s| {
+            s.transcript_display.messages.job.is_some()
+        })
+        .await;
+        let stage = http.accept().await;
+        stage
+            .reply(200, json!({"data":{"messageID":"prompt"}}))
+            .await;
+        received(&mut rt, "prefilled draft", |s| {
+            s.draft.text == "Original **prompt**"
+        })
+        .await;
+        http.accept()
+            .await
+            .reply(
+                200,
+                json!({"data":{"id":"session","revert":{"messageID":"prompt"}}}),
+            )
+            .await;
+        received(&mut rt, "confirmed revert", |s| {
+            s.transcript_display.messages.can_restore()
+        })
+        .await;
+        settle(&mut rt);
+
+        rt.update(|s, tx| {
+            s.draft.replace_text("Original **prompt** edited");
+            crate::composer::view::changed(s, tx);
+        });
+        settle(&mut rt);
+        click(&mut rt, "restore-message-history");
+        let clear = http.accept().await;
+        assert!(
+            clear
+                .header
+                .starts_with("DELETE /workspaces/owned/instance/api/session/session/revert ")
+        );
+        clear.reply(204, json!(null)).await;
+        received(&mut rt, "restore reconciliation", |s| {
+            s.transcript_display.messages.read.is_some()
+        })
+        .await;
+        http.accept()
+            .await
+            .reply(200, json!({"data":{"id":"session"}}))
+            .await;
+        received(&mut rt, "cleared revert", |s| {
+            s.transcript_display.messages.read.is_none()
+        })
+        .await;
+        assert_eq!(rt.state.draft.text.as_str(), "Original **prompt** edited");
+    });
 }
 
 #[test]
