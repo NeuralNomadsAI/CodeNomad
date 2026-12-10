@@ -1,4 +1,4 @@
-import { Show, Suspense, createEffect, createMemo, createSignal, lazy, onMount, type Accessor, type JSXElement } from "solid-js"
+import { Show, createEffect, createMemo, createSignal, onMount, type Accessor, type JSXElement } from "solid-js"
 import type { ToolState } from "../../types/tool-state"
 import useMediaQuery from "@suid/material/useMediaQuery"
 import { AlignJustify, Copy, Split, WrapText } from "lucide-solid"
@@ -11,9 +11,24 @@ import { copyToClipboard } from "../../lib/clipboard"
 import type { RecordTextRevealTarget } from "../../stores/message-v2/record-display-cache"
 import { HiddenTextNotice, createTextWindow } from "../hidden-text"
 
-const LazyToolCallDiffViewer = lazy(() =>
-  import("../diff-viewer").then((module) => ({ default: module.ToolCallDiffViewer })),
-)
+type ToolCallDiffViewerComponent = typeof import("../diff-viewer").ToolCallDiffViewer
+
+// Share one owner-independent module load across concurrent diff cards so a
+// live progress re-render disposing the first card cannot strand sibling cards.
+let diffViewerLoading = false
+const [loadedDiffViewer, setLoadedDiffViewer] = createSignal<ToolCallDiffViewerComponent | null>(null)
+
+function ensureDiffViewerLoaded() {
+  if (loadedDiffViewer() || diffViewerLoading) return
+  diffViewerLoading = true
+  void import("../diff-viewer")
+    .then((module) => {
+      setLoadedDiffViewer(() => module.ToolCallDiffViewer)
+    })
+    .catch(() => {
+      diffViewerLoading = false
+    })
+}
 
 function CachedDiffMarkup(props: { html: string; onRendered?: () => void }) {
   onMount(() => {
@@ -196,19 +211,30 @@ export function createDiffContentRenderer(params: {
           <pre class="tool-call-diff-fallback">{renderedDiffText()}</pre>
         ) : cachedHtml() ? (
           <CachedDiffMarkup html={cachedHtml()!} onRendered={handleDiffRendered} />
-        ) : (
-          <Suspense fallback={<pre class="tool-call-diff-fallback">{renderedDiffText()}</pre>}>
-            <LazyToolCallDiffViewer
-              diffText={renderedDiffText()}
-              filePath={payload.filePath}
-              theme={themeKey}
-              mode={currentMode()}
-              wrap={currentWrap()}
-              cacheEntryParams={cacheEntryParams as any}
-              onRendered={handleDiffRendered}
-            />
-          </Suspense>
-        )}
+        ) : (() => {
+          ensureDiffViewerLoaded()
+          return (
+            <Show
+              when={loadedDiffViewer()}
+              fallback={<pre class="tool-call-diff-fallback">{renderedDiffText()}</pre>}
+            >
+              {(Viewer) => {
+                const ToolCallDiffViewer = Viewer()
+                return (
+                  <ToolCallDiffViewer
+                    diffText={renderedDiffText()}
+                    filePath={payload.filePath}
+                    theme={themeKey}
+                    mode={currentMode()}
+                    wrap={currentWrap()}
+                    cacheEntryParams={cacheEntryParams as any}
+                    onRendered={handleDiffRendered}
+                  />
+                )
+              }}
+            </Show>
+          )
+        })()}
         <Show when={bounded.window().hidden > 0}>
           <HiddenTextNotice window={bounded.window()} onReveal={bounded.reveal} />
         </Show>
