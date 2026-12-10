@@ -1,6 +1,6 @@
 use super::{choices::PICKER_WIDTH, *};
-use crate::layout;
-use rune::{Cx, El, col, el};
+use crate::layout::{self, Layout};
+use rune::{Cx, El, col, el, text};
 
 #[test]
 fn stepping_picker_steps_while_closed_and_opens_with_alt_down() {
@@ -501,6 +501,13 @@ fn remote_access_helpers_keep_horizontal_desktop_alignment_and_intrinsic_button_
     assert!(
         (trigger[1] - pairing_btn[1]).abs() < 6.0 && pairing_btn[0] >= trigger[0] + trigger[2],
         "desktop direct pairing picker and action must share one row: trigger={trigger:?} btn={pairing_btn:?}"
+    );
+
+    // Paired device card keeps Revoke intrinsic width on the right.
+    let revoke_btn = find(&wide, "revoke-btn");
+    assert!(
+        revoke_btn[2] < 160.0 && revoke_btn[0] > 400.0,
+        "Revoke button must stay intrinsic width on the right of device card: {revoke_btn:?}"
     );
 
     // Server password summary keeps intrinsic width for Change password on the right.

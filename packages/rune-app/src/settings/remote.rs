@@ -4,9 +4,9 @@ use codenomad_client::{
     Receiver, Sender, bounded,
     settings::remote::{self, Device, Pairing, Status, TunnelState},
 };
-use rune::{El, Waker, col, text};
+use rune::{El, Waker, col};
 use rune_theme_codenomad::{
-    Space, TextRole, info_trigger,
+    Space, info_trigger,
     layout::{self, Layout},
     settings as chrome,
 };

@@ -225,6 +225,8 @@ pub fn remote_direct_pairing_row(title: &str, picker: El, action: El) -> El {
         .child(text(title).font(setting_label_style()).shrink().wrap())
         .child(
             row()
+                .shrink()
+                .min_w(0.0)
                 .center_y()
                 .flex_wrap()
                 .separate(Space::Sm)
@@ -351,6 +353,8 @@ pub fn remote_address_card(
         )
         .child(
             row()
+                .shrink()
+                .min_w(0.0)
                 .center_y()
                 .flex_wrap()
                 .separate(Space::Xs)
