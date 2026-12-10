@@ -5,7 +5,7 @@ use super::v2_compat_calendars::{
 };
 use super::v2_compat_content::build_content_response;
 use super::v3_rpc::{OpenedWorkspace, call_rpc, open_workspace, valid_id};
-use crate::{Error, Shared, error};
+use crate::{App, Error, Shared, error};
 use axum::{
     Json, Router,
     extract::{DefaultBodyLimit, Path, Query, RawQuery, State},
@@ -24,6 +24,8 @@ use std::{
 
 const NATIVE_PLAYBOOKS: &str = include_str!("../../contracts/mission-playbooks-native.json");
 const PANEL_PAGE_LIMIT: usize = 50;
+/// Piece text per panel-page response; with envelope and piece metadata this stays under 64 KiB.
+const PAGE_SLICE_BYTES: usize = 48 * 1024;
 const ACTOR_PAGE_LIMIT: usize = 160;
 pub(super) const JS_MAX: u64 = (1 << 53) - 1;
 
@@ -519,14 +521,22 @@ fn project_task_window(doc: &Value, task_req: &Value) -> Option<Value> {
     }))
 }
 
+/// This project's Mission summaries, newest first.
+fn owned_summaries(opened: &OpenedWorkspace, output: &Value) -> Vec<Value> {
+    let mut docs: Vec<&Value> = output["missions"]
+        .as_array()
+        .map(|items| items.iter().map(|i| &i["mission"]).filter(|doc| opened.owns_doc(doc)).collect())
+        .unwrap_or_default();
+    let created = |doc: &Value| doc["createdAt"].as_f64().unwrap_or(0.0);
+    docs.sort_by(|a, b| {
+        created(b).total_cmp(&created(a)).then_with(|| b["id"].as_str().cmp(&a["id"].as_str()))
+    });
+    docs.into_iter().map(project_summary).collect()
+}
+
 async fn list(State(app): State<Shared>, Path(wid): Path<String>) -> Result<Json<Value>, Error> {
     let (opened, output) = call_rpc(&app, &wid, "list", json!({}), false).await?;
-    let missions: Vec<Value> = output["missions"]
-        .as_array()
-        .map(|items| {
-            items.iter().filter(|i| opened.owns_doc(&i["mission"])).map(|i| project_summary(&i["mission"])).collect()
-        })
-        .unwrap_or_default();
+    let missions = owned_summaries(&opened, &output);
     Ok(Json(json!({
         "available": true,
         "version": 1,
@@ -923,6 +933,64 @@ fn page_pieces(rows: &[String]) -> Vec<Value> {
         .collect()
 }
 
+/// Size of one JSON-escaped character as `serde_json` writes it.
+fn escaped_len(c: char) -> usize {
+    match c {
+        '"' | '\\' | '\u{8}' | '\u{c}' | '\n' | '\r' | '\t' => 2,
+        c if c < ' ' => 6,
+        c => c.len_utf8(),
+    }
+}
+
+/// Re-slices a built page so each response stays under the client's 64 KiB body limit.
+/// The client resumes with `cursor` (row index, UTF-16 offset) until `next` is null.
+fn paginate(envelope: &mut Value, cursor: Option<&Value>) {
+    let Some(page) = envelope.get_mut("page") else { return };
+    let rows: Vec<String> = page["pieces"]
+        .as_array()
+        .map(|pieces| pieces.iter().map(|p| p["text"].as_str().unwrap_or_default().to_owned()).collect())
+        .unwrap_or_default();
+    let mut index = cursor.and_then(|c| c["index"].as_u64()).unwrap_or(0) as usize;
+    let mut offset = cursor.and_then(|c| c["offset"].as_u64()).unwrap_or(0) as usize;
+    let mut budget = PAGE_SLICE_BYTES;
+    let mut pieces = Vec::new();
+    while index < rows.len() && budget > 0 && pieces.len() < PANEL_PAGE_LIMIT {
+        let text = &rows[index];
+        let characters = text.encode_utf16().count();
+        let (mut units, mut start) = (0, text.len());
+        for (at, c) in text.char_indices() {
+            if units >= offset {
+                start = at;
+                break;
+            }
+            units += c.len_utf16();
+        }
+        let (mut stop, mut taken) = (start, offset);
+        for c in text[start..].chars() {
+            let cost = escaped_len(c);
+            if cost > budget && stop > start {
+                break;
+            }
+            budget = budget.saturating_sub(cost);
+            stop += c.len_utf8();
+            taken += c.len_utf16();
+        }
+        pieces.push(json!({ "index": index, "offset": offset, "characters": characters, "text": &text[start..stop] }));
+        if taken < characters {
+            offset = taken;
+            break;
+        }
+        index += 1;
+        offset = 0;
+    }
+    page["next"] = if index < rows.len() {
+        json!({ "digest": page["digest"], "index": index, "offset": offset })
+    } else {
+        Value::Null
+    };
+    page["pieces"] = json!(pieces);
+}
+
 fn build_list_page_envelope(source: &str, project: &str, all_rows: &[String], req: &Value) -> Value {
     let order = rows_digest(all_rows);
     if let Some(expected_order) = req["window"]["order"].as_str()
@@ -1167,26 +1235,24 @@ async fn panel_page(
     Path(wid): Path<String>,
     Json(req): Json<Value>,
 ) -> Result<Json<Value>, Error> {
+    let mut envelope = panel_envelope(&app, &wid, &req).await?;
+    paginate(&mut envelope, req.get("cursor"));
+    Ok(Json(envelope))
+}
+
+async fn panel_envelope(app: &App, wid: &str, req: &Value) -> Result<Value, Error> {
     let source = req["source"].as_str().unwrap_or("summaries");
     match source {
         "summaries" => {
-            let (opened, out) = call_rpc(&app, &wid, "list", json!({}), false).await?;
-            let list: Vec<String> = out["missions"]
-                .as_array()
-                .map(|items| {
-                    items
-                        .iter()
-                        .filter(|i| opened.owns_doc(&i["mission"]))
-                        .map(|i| project_summary(&i["mission"]).to_string())
-                        .collect()
-                })
-                .unwrap_or_default();
-            Ok(Json(build_list_page_envelope("summaries", &opened.project, &list, &req)))
+            let (opened, out) = call_rpc(app, wid, "list", json!({}), false).await?;
+            let list: Vec<String> =
+                owned_summaries(&opened, &out).into_iter().map(|summary| summary.to_string()).collect();
+            Ok(build_list_page_envelope("summaries", &opened.project, &list, req))
         }
         "cleanups" => {
-            let opened = open_workspace(&app, &wid).await?;
-            opened.verify_fence(&app, &wid)?;
-            Ok(Json(build_list_page_envelope("cleanups", &opened.project, &[], &req)))
+            let opened = open_workspace(app, wid).await?;
+            opened.verify_fence(app, wid)?;
+            Ok(build_list_page_envelope("cleanups", &opened.project, &[], req))
         }
         "mission" | "tasks" | "task-marks" | "activity" => {
             let mission_id = req["missionID"]
@@ -1194,19 +1260,18 @@ async fn panel_page(
                 .or_else(|| req["task"]["missionID"].as_str())
                 .filter(|s| valid_id(s, 240))
                 .ok_or_else(|| error(Status::BAD_REQUEST, "Missing missionID"))?;
-            let (opened, out) = call_rpc(&app, &wid, "get", json!({ "missionID": mission_id }), false).await?;
+            let (opened, out) = call_rpc(app, wid, "get", json!({ "missionID": mission_id }), false).await?;
             let doc = &out["mission"];
             ensure_owned(&opened, doc)?;
-            let envelope = match source {
+            Ok(match source {
                 "mission" => {
                     build_mission_header_envelope(&opened.project, &opened.canonical, &opened.dir, mission_id, doc)
                 }
                 "tasks" => build_tasks_envelope(&opened.project, mission_id, doc, &req["task"]),
-                "task-marks" => build_task_marks_envelope(&opened.project, mission_id, doc, &req),
-                "activity" => build_activity_envelope(&opened.project, &opened.dir, mission_id, doc, &req),
+                "task-marks" => build_task_marks_envelope(&opened.project, mission_id, doc, req),
+                "activity" => build_activity_envelope(&opened.project, &opened.dir, mission_id, doc, req),
                 _ => unreachable!(),
-            };
-            Ok(Json(envelope))
+            })
         }
         _ => Err(error(Status::BAD_REQUEST, "Unsupported panel-page source")),
     }

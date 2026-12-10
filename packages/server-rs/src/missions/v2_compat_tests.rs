@@ -130,6 +130,42 @@ fn project_summary_emits_only_strict_client_summary_fields_including_draft_fallb
 }
 
 #[test]
+fn oversized_summary_page_resumes_by_cursor_under_the_client_body_limit() {
+    // 50 summaries with long, escaped and non-ASCII objectives exceed 64 KiB in one body.
+    let rows: Vec<String> = (0..50)
+        .map(|i| {
+            let mut doc = parent_doc();
+            doc["id"] = json!(format!("msn_{i}"));
+            doc["objective"] = json!(format!("{i} \"é😀\n\u{1}{}", "x".repeat(1_100)));
+            project_summary(&doc).to_string()
+        })
+        .collect();
+    let req = json!({ "source": "summaries", "initial": true });
+    let (mut rebuilt, mut partial, mut cursor, mut responses) = (Vec::<String>::new(), String::new(), None, 0);
+    loop {
+        let mut envelope = build_list_page_envelope("summaries", "proj_1", &rows, &req);
+        paginate(&mut envelope, cursor.as_ref());
+        assert!(serde_json::to_vec(&envelope).unwrap().len() < 64 * 1024);
+        assert_eq!(envelope["page"]["digest"], rows_digest(&rows));
+        for piece in envelope["page"]["pieces"].as_array().unwrap() {
+            assert_eq!(piece["index"].as_u64().unwrap() as usize, rebuilt.len());
+            assert_eq!(piece["offset"].as_u64().unwrap() as usize, partial.encode_utf16().count());
+            partial.push_str(piece["text"].as_str().unwrap());
+            if partial.encode_utf16().count() == piece["characters"].as_u64().unwrap() as usize {
+                rebuilt.push(std::mem::take(&mut partial));
+            }
+        }
+        responses += 1;
+        match &envelope["page"]["next"] {
+            Value::Null => break,
+            next => cursor = Some(next.clone()),
+        }
+    }
+    assert!(responses > 1);
+    assert_eq!(rebuilt, rows);
+}
+
+#[test]
 fn panel_page_envelopes_match_codenomad_client_contracts() {
     let docs = [parent_doc(), child_draft_doc()];
     let rows: Vec<String> = docs.iter().map(|d| project_summary(d).to_string()).collect();

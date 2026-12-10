@@ -1,7 +1,7 @@
 import { Plugin } from "@opencode/plugin/effect"
 import { Goal } from "@opencode/schema/goal"
 import { Effect, Stream } from "effect"
-import { migrateLegacyMissionsV2ToV3 } from "./migrate"
+import { migrateLegacyMissionsV2ToV3, recoverGlobalProjectMissions } from "./migrate"
 import { emitMissionChanged, registerMissionsV3Rpc } from "./rpc"
 import { MissionRuntimeV3, type MissionChangedEvent, type MissionRuntimeOptions } from "./runtime"
 import { MissionStoreV3, type MissionStorageAdapter } from "./store"
@@ -46,18 +46,15 @@ export function missionsV3Plugin(options: MissionsV3PluginOptions = {}) {
         )
 
         // The first migration also reads the native Automations that own calendar rules.
-        yield* Effect.promise(() =>
-          migrateLegacyMissionsV2ToV3(
-            storage,
-            ctx.location.project.id,
-            ctx.location.project.canonical,
-            options.now,
-            () => Effect.runPromise(
-              ctx.experimental.automation.list({ directory: ctx.location.directory }),
-              { signal: controller.signal },
-            ),
-          ).catch(() => undefined),
+        const { id: projectID, canonical } = ctx.location.project
+        const listAutomations = () => Effect.runPromise(
+          ctx.experimental.automation.list({ directory: ctx.location.directory }),
+          { signal: controller.signal },
         )
+        yield* Effect.promise(async () => {
+          await migrateLegacyMissionsV2ToV3(storage, projectID, canonical, options.now, listAutomations).catch(() => undefined)
+          await recoverGlobalProjectMissions(storage, projectID, canonical, options.now, listAutomations).catch(() => undefined)
+        })
 
         let emitRpc: ((event: MissionChangedEvent) => void) | undefined
         const runtime = new MissionRuntimeV3(ctx, store, {
