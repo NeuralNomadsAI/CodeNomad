@@ -372,6 +372,7 @@ fn the_first_in_app_copy_does_not_claim_a_system_notice_while_focused() {
 #[test]
 fn active_bubble_keeps_a_single_logical_wake_deadline_across_idle_frames() {
     let mut s = crate::init();
+    s.phase = crate::Phase::Ready;
     crate::settings::notification_fixture(&s);
     s.notifications.in_app.push(
         "Project",

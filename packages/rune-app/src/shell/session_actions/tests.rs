@@ -514,7 +514,11 @@ fn transient_favorites_read_failure_backs_off_caps_and_resets() {
     assert_eq!(favorites_retry_delay(2), Duration::from_secs(8));
     assert_eq!(favorites_retry_delay(3), Duration::from_secs(16));
 
-    let mut rt = chat_runtime_with_sidebar("http://127.0.0.1:9/");
+    // Bind an unaccepted local listener so spawned retry reads remain deterministically in flight
+    // across multi-step `rt.frame(...)` advances instead of racing immediate Linux `ECONNREFUSED`.
+    let pending_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let pending_base = format!("http://{}/", pending_listener.local_addr().unwrap());
+    let mut rt = chat_runtime_with_sidebar(&pending_base);
     let backend = rt
         .state
         .screen
@@ -642,6 +646,7 @@ fn transient_favorites_read_failure_backs_off_caps_and_resets() {
     assert_eq!(rt.state.session_actions.favorites_retry_attempts, 0);
     assert!(rt.state.session_actions.favorites_retry_after.is_none());
     assert!(rt.state.session_actions.favorites_read.is_none());
+    drop(pending_listener);
 }
 
 #[test]

@@ -309,7 +309,7 @@ pub(super) fn replay_anchor_present(s: &State, anchor: &Bookmark) -> bool {
     }
 }
 
-fn live_history_metrics(cx: &rune::Cx<State>) -> Option<(f32, f32)> {
+fn live_history_metrics(cx: &rune::Cx<State>) -> Option<(f32, f32, f32, f32)> {
     // Query all four layout subscriptions unconditionally so Rune registers them in one frame.
     let rows_unscrolled = rune_theme_codenomad::layout::layout_rect(cx, "rows");
     let rows_scrolled = rune_theme_codenomad::layout::window_layout(cx, "rows");
@@ -328,11 +328,13 @@ fn live_history_metrics(cx: &rune::Cx<State>) -> Option<(f32, f32)> {
     let live_max = ((rows_unscrolled[1] + rows_unscrolled[3])
         - (hist_unscrolled[1] + hist_unscrolled[3]))
         .max(0.0);
-    (live_offset.is_finite() && live_max.is_finite()).then_some((live_offset, live_max))
+    let (live_w, live_h) = (hist_unscrolled[2], hist_unscrolled[3]);
+    (live_offset.is_finite() && live_max.is_finite() && live_w.is_finite() && live_h.is_finite())
+        .then_some((live_offset, live_max, live_w, live_h))
 }
 
 pub(super) fn live_history_offset(cx: &rune::Cx<State>) -> Option<f32> {
-    live_history_metrics(cx).map(|(offset, _)| offset)
+    live_history_metrics(cx).map(|(offset, _, _, _)| offset)
 }
 
 pub(crate) fn probe_resuming_scroll(s: &State, cx: &rune::Cx<State>) {
@@ -353,9 +355,16 @@ pub(crate) fn probe_resuming_scroll(s: &State, cx: &rune::Cx<State>) {
     {
         return;
     }
-    let Some((live_offset, live_max)) = live_history_metrics(cx) else {
+    let Some((live_offset, live_max, live_w, live_h)) = live_history_metrics(cx) else {
         return;
     };
+    if (live_w - cur.viewport_w).abs() > 0.5
+        || live_h > cur.viewport_h + 0.5
+        || ((live_max - cur.max).abs() > 0.5
+            && ((live_offset - cur.offset) - (live_max - cur.max)).abs() <= 0.5)
+    {
+        return;
+    }
     let live_at_bottom = live_max <= 0.5 || live_offset >= live_max - 0.5;
     if live_at_bottom && (cur.at_bottom() || cur.offset > live_max + 0.5) {
         return;
