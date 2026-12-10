@@ -1,5 +1,6 @@
 //! The checkout inventory: `git worktree list` joined to native projects, cached for event routing.
 mod cache;
+mod config;
 mod layout;
 mod scan;
 mod timing;
@@ -24,7 +25,10 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{
+    Arc,
+    atomic::{AtomicU64, Ordering},
+};
 use std::time::Duration;
 use timing::{Phase, ScanPhases};
 pub use tree::{Catalogue, Tree, scope};
@@ -59,7 +63,10 @@ pub(super) struct ScanContext {
     scope: PathBuf,
     native: crate::opencode::Native,
     workspaces: Arc<crate::shared::panic_guard::Lock<crate::app::Inventory>>,
+    cache: cache::EventCache,
     list_gate: Arc<tokio::sync::Mutex<()>>,
+    refresh_flight: Option<cache::RefreshFlight>,
+    observed_epoch: Arc<AtomicU64>,
 }
 
 impl ScanContext {
@@ -68,8 +75,20 @@ impl ScanContext {
             scope: app.scope.clone(),
             native: app.native.clone(),
             workspaces: Arc::clone(&app.inner),
+            cache: Arc::clone(&app.linked_events),
             list_gate: cache::native_list_gate(app, workspace_id),
+            refresh_flight: None,
+            observed_epoch: Arc::new(AtomicU64::new(0)),
         }
+    }
+
+    fn with_refresh_flight(mut self, flight: cache::RefreshFlight) -> Self {
+        self.refresh_flight = Some(flight);
+        self
+    }
+
+    fn observed_epoch(&self) -> u64 {
+        self.observed_epoch.load(Ordering::Relaxed)
     }
 
     pub(super) fn native(&self) -> &crate::opencode::Native {
@@ -282,7 +301,7 @@ pub(crate) async fn scope_root(
 
 #[cfg(test)]
 pub(in crate::worktrees) fn root_verifier_uses_filesystem(config: &str) -> bool {
-    matches!(scan::root_verifier(config), scan::RootVerifier::Filesystem)
+    matches!(config::root_verifier_from_entries(config), scan::RootVerifier::Filesystem)
 }
 pub async fn catalogue(app: &App, w: &Workspace, refresh: bool) -> Result<Catalogue, Error> {
     catalogue_in(app, w, refresh, true, None).await
@@ -388,6 +407,14 @@ async fn refresh_native_worktrees(
     )
     .await;
     phases.leave();
+    if res.is_ok() {
+        // Give the SSE bridge task a turn to process any `worktree.updated` emitted by this
+        // `POST /api/worktree/refresh`, then record the post-refresh epoch immediately so an
+        // error before `GET /api/worktree` cannot self-invalidate and bypass error backoff.
+        tokio::task::yield_now().await;
+        let observed = cache::advance_refresh_epoch(&ctx.cache, ctx.refresh_flight);
+        ctx.observed_epoch.fetch_max(observed, Ordering::Relaxed);
+    }
     res
 }
 
@@ -400,7 +427,7 @@ async fn resolve_root_and_config(
     deadline: tokio::time::Instant,
     prechecked_local: Option<Physical>,
     phases: &mut ScanPhases,
-) -> Result<(Root, String), Error> {
+) -> Result<(Root, config::EffectiveConfig), Error> {
     match prechecked_local {
         Some(pre_local)
             if !scoped
@@ -409,6 +436,8 @@ async fn resolve_root_and_config(
                     && pre_local.common.starts_with(&ctx.scope)) =>
         {
             let cfg_root = pre_local.root.clone();
+            let cfg_common = pre_local.common.clone();
+            let cfg_admin = pre_local.admin.clone();
             let mut root_fut = Box::pin(root_at(
                 ctx,
                 w,
@@ -420,12 +449,12 @@ async fn resolve_root_and_config(
             ));
             let mut config_fut = Box::pin(async {
                 let started = std::time::Instant::now();
-                let cfg = scan::effective_config(&cfg_root).await?;
+                let cfg = config::EffectiveConfig::load(&cfg_root, &cfg_common, &cfg_admin).await?;
                 Ok::<_, Error>((cfg, started.elapsed()))
             });
             enum First {
                 Root(Result<Root, Error>),
-                Config(Result<(String, Duration), Error>),
+                Config(Result<(config::EffectiveConfig, Duration), Error>),
             }
             let first = tokio::select! {
                 biased;
@@ -477,7 +506,8 @@ async fn resolve_root_and_config(
                 let refresh_fut = refresh_native_worktrees(ctx, w, endpoint, &root.project, deadline, phases);
                 let config_fut = async {
                     let started = std::time::Instant::now();
-                    let cfg = scan::effective_config(&root.local.root).await?;
+                    let cfg =
+                        config::EffectiveConfig::load(&root.local.root, &root.local.common, &root.local.admin).await?;
                     Ok::<_, Error>((cfg, started.elapsed()))
                 };
                 let (_, (cfg, cfg_elapsed)) = tokio::try_join!(Box::pin(refresh_fut), Box::pin(config_fut))?;
@@ -485,7 +515,8 @@ async fn resolve_root_and_config(
                 cfg
             } else {
                 phases.enter(Phase::ConfigBefore);
-                let cfg = scan::effective_config(&root.local.root).await?;
+                let cfg =
+                    config::EffectiveConfig::load(&root.local.root, &root.local.common, &root.local.admin).await?;
                 phases.leave();
                 cfg
             };
@@ -506,6 +537,11 @@ async fn fetch_worktree_candidates(
     main_root: &Path,
     phases: &mut ScanPhases,
 ) -> Result<(u64, Vec<(String, PathBuf, String)>), Error> {
+    if read == CatalogueRead::Refresh {
+        // Give the SSE bridge task a turn to process any `worktree.updated` emitted by our own
+        // `POST /api/worktree/refresh` before we snapshot the post-refresh cache epoch.
+        tokio::task::yield_now().await;
+    }
     // The reference lists every registration; only the response sizes are bounded.
     let listing = if read != CatalogueRead::Listed {
         phases.enter(Phase::ListLock);
@@ -513,6 +549,10 @@ async fn fetch_worktree_candidates(
     } else {
         None
     };
+    if read == CatalogueRead::Refresh {
+        let observed = cache::advance_refresh_epoch(&ctx.cache, ctx.refresh_flight);
+        ctx.observed_epoch.fetch_max(observed, Ordering::Relaxed);
+    }
     let remaining = remaining_budget(deadline)?;
     let observation = cache::next_observation();
     phases.enter(Phase::NativeList);
@@ -738,7 +778,7 @@ async fn verify_catalogue_stable(
     local: &Physical,
     main: &Physical,
     checked: &[Tree],
-    config: &str,
+    config: &config::EffectiveConfig,
     phases: &mut ScanPhases,
 ) -> Result<(), Error> {
     // The filesystem path still depends on shared, global and included Git
@@ -752,7 +792,7 @@ async fn verify_catalogue_stable(
         .collect();
     let config_after_fut = async {
         let started = std::time::Instant::now();
-        if scan::effective_config(&local.root).await? != config {
+        if !config.verify_unchanged(&local.root).await? {
             return Err(config_changed_error());
         }
         Ok::<_, Error>(started.elapsed())
@@ -813,7 +853,11 @@ async fn catalogue_in_at_timed(
             let (Root { project, local, main }, config) =
                 Box::pin(resolve_root_and_config(ctx, w, read, scoped, endpoint, deadline, prechecked_local, phases))
                     .await?;
-            let verifier = scan::root_verifier(&config);
+            #[cfg(test)]
+            if ctx.cache.lock().unwrap().test_fail_after_refresh {
+                return Err(native_error());
+            }
+            let verifier = config.verifier();
             phases.verifier = verifier.label();
             let native_dir = w.location["directory"].as_str().ok_or_else(|| native_error())?;
             let tail = w.path.strip_prefix(&local.root).map_err(|_| native_error())?;
