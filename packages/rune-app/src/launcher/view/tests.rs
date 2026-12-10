@@ -1702,7 +1702,7 @@ fn home_browse_shows_sidecars_new_sidecar_and_50px_column_headers() {
         assert!(
             elements
                 .iter()
-                .all(|el| el.key.as_deref() != Some("launcher-new-sidecar")),
+                .all(|el| el.key.as_deref() != Some("sidecars-catalog-add")),
             "+ Nouveau SideCar row must not render flat in Browse root"
         );
         let browse_count = elements
@@ -1787,7 +1787,7 @@ fn home_browse_shows_sidecars_new_sidecar_and_50px_column_headers() {
         assert!(
             sub_els
                 .iter()
-                .any(|el| el.key.as_deref() == Some("launcher-new-sidecar")),
+                .any(|el| el.key.as_deref() == Some("sidecars-catalog-add")),
             "+ New SideCar header button must render inside SideCars catalog sub-view"
         );
         let sub_count = sub_els
@@ -1827,7 +1827,7 @@ fn home_browse_shows_sidecars_new_sidecar_and_50px_column_headers() {
         assert!(
             auth_els
                 .iter()
-                .all(|el| el.key.as_deref() != Some("launcher-new-sidecar")),
+                .all(|el| el.key.as_deref() != Some("sidecars-catalog-add")),
             "+ Nouveau SideCar must not render while authentication_required is true"
         );
         assert!(

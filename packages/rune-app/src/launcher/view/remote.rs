@@ -1,13 +1,12 @@
 //! Inline remote server browser rendered inside the Home Browse card when a saved server is active.
+use super::sidecars;
 use crate::{
     State,
-    backend::Backend,
     components::button_tx,
     launcher::{self, saved_server},
     screen,
     strings::t,
 };
-use codenomad_client::sidecars::SideCar;
 use rune::{El, col, text};
 use rune_theme_codenomad::{
     Space, field_kit, info_trigger, launcher as theme,
@@ -114,7 +113,7 @@ pub(super) fn view(
     l: &launcher::Launcher,
     selected: &saved_server::Selection,
     server_name: &str,
-    remote_sidecars: &[(SideCar, Backend)],
+    remote_sidecars_supported: bool,
     busy: bool,
     waiting: bool,
 ) -> El {
@@ -242,44 +241,25 @@ pub(super) fn view(
                 launcher::open(s, tx);
             }
         }));
-    body = body
-        .child(theme::remote_address_row(
-            input,
-            "saved-server-folder",
-            l.folder.focused,
-            "saved-server-open-folder",
-            t("directoryBrowser.openCurrent"),
-            busy || waiting || !can_open,
-            screen::action_tx(&scope, launcher::open),
-        ))
-        .children(launcher::folders::remote_rows(l, &scope, row_busy));
-
-    for (sidecar, server) in remote_sidecars {
-        let status_key = match sidecar.status {
-            codenomad_client::sidecars::SideCarStatus::Running => "sidecars.status.running",
-            codenomad_client::sidecars::SideCarStatus::Stopped => "sidecars.status.stopped",
-        };
-        let row_key = format!("launcher-remote-sidecar-{}", sidecar.id);
-        let row_disabled = l.pending || waiting || !sidecar.status.is_running();
-        let open_target = sidecar.clone();
-        let server = server.clone();
+    body = body.child(theme::remote_address_row(
+        input,
+        "saved-server-folder",
+        l.folder.focused,
+        "saved-server-open-folder",
+        t("directoryBrowser.openCurrent"),
+        busy || waiting || !can_open,
+        screen::action_tx(&scope, launcher::open),
+    ));
+    if remote_sidecars_supported {
         body = body.child(theme::browse_row(
-            &row_key,
+            sidecars::CATALOG_ROW_KEY,
             &theme::GLOBE,
-            &sidecar.name,
-            Some(t(status_key)),
+            t("settings.nav.sidecars"),
             None,
-            row_disabled,
-            screen::action_tx(&scope, move |s, tx| {
-                crate::workspace::open_remote_sidecar_in_tab(
-                    s,
-                    open_target.clone(),
-                    server.clone(),
-                    tx,
-                );
-            }),
+            None,
+            busy || waiting,
+            screen::action_tx(&scope, sidecars::enter),
         ));
     }
-
-    body
+    body.children(launcher::folders::remote_rows(l, &scope, row_busy))
 }

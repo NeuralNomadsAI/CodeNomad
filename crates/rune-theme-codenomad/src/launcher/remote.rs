@@ -1,5 +1,5 @@
-//! Theme primitives for inline sub-views inside the Home Browse card.
-use super::{ARROW_LEFT, ARROW_RIGHT, FOLDER, GLOBE, LINK_ICON_SIZE, PLUS, SERVER};
+//! Theme primitives for the inline remote server browser inside the Home Browse card.
+use super::{ARROW_LEFT, ARROW_RIGHT, FOLDER, LINK_ICON_SIZE, SERVER};
 use crate::{
     Length, Space, TextRole,
     icon_button::{IconButton, IconButtonProfile},
@@ -99,62 +99,6 @@ pub fn remote_navigation_header<S: 'static>(
             .help(server_name),
         )
         .child(info_button)
-}
-
-/// Top navigation header for the inline SideCars catalog inside Browse:
-/// compact square Back button (`←`), muted `GLOBE` icon, truncated `SideCars` title,
-/// and compact square `+` button on the trailing edge.
-#[allow(clippy::too_many_arguments)]
-pub fn sidecars_navigation_header<S: 'static>(
-    back_key: &str,
-    back_label: &str,
-    back_disabled: bool,
-    on_back: impl Fn(&mut S, &mut Tx) + 'static,
-    title: &str,
-    add_key: &str,
-    add_label: &str,
-    add_disabled: bool,
-    on_add: impl Fn(&mut S, &mut Tx) + 'static,
-) -> El {
-    let dark_mode = dark();
-    let t = tokens(dark_mode);
-    let icon_size = t.length(Length::Icon).px();
-    let back = IconButton::action(&ARROW_LEFT, back_label)
-        .profile(IconButtonProfile::Window)
-        .key(back_key)
-        .help(back_label)
-        .mirror_in_rtl(true)
-        .disabled(back_disabled)
-        .activate_on_space(true)
-        .on_press_tx(on_back)
-        .build();
-    let add = IconButton::action(&PLUS, add_label)
-        .profile(IconButtonProfile::Window)
-        .key(add_key)
-        .help(add_label)
-        .disabled(add_disabled)
-        .activate_on_space(true)
-        .on_press_tx(on_add)
-        .build();
-    row()
-        .key("sidecars-navigation")
-        .full_width()
-        .center_y()
-        .px(t.space(Space::Sm).px())
-        .py(t.space(Space::Xs).px())
-        .separate(Space::Sm)
-        .min_w(0.0)
-        .child(back)
-        .child(
-            icon(&GLOBE, icon_size)
-                .color(t.color("text-muted"))
-                .a11y_hidden(),
-        )
-        .child(
-            crate::list_row::row_title(title, t.text(TextRole::Body), t.color("text-primary"))
-                .key("sidecars-navigation-title"),
-        )
-        .child(add)
 }
 
 /// Single-line remote directory address bar (`[path][→]`), matching `.remote-server-path` and
@@ -461,47 +405,6 @@ mod tests {
             open.rect[2] >= touch - 1.0 && open.rect[3] >= touch - 1.0,
             "open button must scale to TouchTarget ({touch}) in touch mode: {:?}",
             open.rect
-        );
-    }
-
-    #[test]
-    fn sidecars_navigation_header_places_back_title_and_add_on_one_line() {
-        let mut rt = Runtime::new(
-            (),
-            |_, _| {
-                sidecars_navigation_header(
-                    "sidecars-back",
-                    "Back to Browse",
-                    false,
-                    |_: &mut (), _| {},
-                    "SideCars",
-                    "launcher-new-sidecar",
-                    "New SideCar",
-                    false,
-                    |_: &mut (), _| {},
-                )
-            },
-            (420.0, 200.0),
-            Env::new(false, 1.0),
-        );
-        rt.frame(0.0);
-        let rect = |key: &str| {
-            rt.elements()
-                .into_iter()
-                .find(|el| el.key.as_deref() == Some(key))
-                .unwrap_or_else(|| panic!("missing {key}"))
-                .rect
-        };
-        let back = rect("sidecars-back");
-        let title = rect("sidecars-navigation-title");
-        let add = rect("launcher-new-sidecar");
-        assert!(
-            back[0] + back[2] < title[0] && title[0] + title[2] <= add[0] + 1.0,
-            "back, title and + must stay ordered left-to-right: back={back:?} title={title:?} add={add:?}"
-        );
-        assert!(
-            (back[1] + back[3] * 0.5 - (add[1] + add[3] * 0.5)).abs() <= 2.0,
-            "back and + controls must share one vertically centered row: back={back:?} add={add:?}"
         );
     }
 }

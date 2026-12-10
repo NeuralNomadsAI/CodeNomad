@@ -178,7 +178,7 @@ fn browse_sidecars_catalog_navigation_open_badge_empty_state_escape_and_resets()
 
         // Browse root shows single SideCars entry + saved server + This computer = 3 items.
         assert!(rt.find("launcher-browse-sidecars").is_some());
-        assert!(rt.find("launcher-new-sidecar").is_none());
+        assert!(rt.find("sidecars-catalog-add").is_none());
         let root_count = rt
             .elements()
             .into_iter()
@@ -194,7 +194,7 @@ fn browse_sidecars_catalog_navigation_open_badge_empty_state_escape_and_resets()
         rt.frame(0.02);
         assert!(rt.state.screen.launcher().unwrap().browse_sidecars);
         assert!(rt.find("sidecars-back").is_some());
-        assert!(rt.find("launcher-new-sidecar").is_some());
+        assert!(rt.find("sidecars-catalog-add").is_some());
         assert!(rt.find(launcher::server_add::INPUT_KEY).is_none());
         assert!(rt.find("launcher-recent-card").is_some());
         assert!(rt.find(launcher::clone::CLONE_BUTTON_KEY).is_some());
@@ -585,4 +585,693 @@ fn opened_sidecars_record_display_filter_focus_and_remove_in_recent_tabs() {
     stop.store(true, Ordering::SeqCst);
     let _ = std::net::TcpStream::connect(addr);
     let _ = server.join();
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+struct CrudMockServer {
+    backend: crate::backend::Backend,
+    requests: Arc<Mutex<Vec<(String, String, serde_json::Value)>>>,
+    hold_post: Arc<AtomicBool>,
+    stop: Arc<AtomicBool>,
+    addr: std::net::SocketAddr,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Drop for CrudMockServer {
+    fn drop(&mut self) {
+        self.hold_post.store(false, Ordering::SeqCst);
+        self.stop.store(true, Ordering::SeqCst);
+        let _ = std::net::TcpStream::connect(self.addr);
+        if let Some(handle) = self.thread.take() {
+            let _ = handle.join();
+        }
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl CrudMockServer {
+    fn start(initial_sidecars: Vec<serde_json::Value>) -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind loopback");
+        let addr = listener.local_addr().unwrap();
+        let stop = Arc::new(AtomicBool::new(false));
+        let hold_post = Arc::new(AtomicBool::new(false));
+        let requests = Arc::new(Mutex::new(Vec::<(String, String, serde_json::Value)>::new()));
+        let store = Arc::new(Mutex::new(initial_sidecars));
+
+        let stop_flag = stop.clone();
+        let hold_flag = hold_post.clone();
+        let req_log = requests.clone();
+        let store_ref = store.clone();
+        let thread = std::thread::spawn(move || {
+            let meta = r#"{"serverId":"srv-crud","apiContract":1,"serverVersion":"2.0.0-dev","localRequest":true,"serversUsable":true,"serversManageable":true,"secretEntryAllowed":true,"capabilities":["sidecars","saved-profile-open"],"ui":{"version":"2.0.0-dev","source":"bundled"}}"#;
+            let remote_meta = r#"{"serverId":"srv-remote-crud","apiContract":1,"serverVersion":"2.0.0-dev","capabilities":["sidecars"]}"#;
+            let authority = "b".repeat(43);
+            while !stop_flag.load(Ordering::SeqCst) {
+                let Ok((mut stream, _)) = listener.accept() else {
+                    break;
+                };
+                if stop_flag.load(Ordering::SeqCst) {
+                    break;
+                }
+                let mut buf = [0u8; 8192];
+                let n = stream.read(&mut buf).unwrap_or(0);
+                let req = String::from_utf8_lossy(&buf[..n]);
+                let first_line = req.lines().next().unwrap_or("");
+                let mut parts = first_line.split_whitespace();
+                let method = parts.next().unwrap_or("").to_owned();
+                let path = parts.next().unwrap_or("").to_owned();
+                let raw_body = req.split("\r\n\r\n").nth(1).unwrap_or("");
+                let json_body: serde_json::Value =
+                    serde_json::from_str(raw_body).unwrap_or_else(|_| serde_json::json!({}));
+
+                if path.starts_with("/api/events") || path.contains("/api/events") {
+                    let _ = stream.write_all(
+                        b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\n\r\n: ok\n\n",
+                    );
+                    let _ = stream.flush();
+                    let stop_sse = stop_flag.clone();
+                    std::thread::spawn(move || {
+                        while !stop_sse.load(Ordering::SeqCst) {
+                            std::thread::sleep(std::time::Duration::from_millis(10));
+                        }
+                        drop(stream);
+                    });
+                    continue;
+                }
+
+                // Strip relay prefix `/api/backends/<id>` if present so both local and remote share CRUD logic.
+                let (is_relayed, effective_path) =
+                    if let Some(rest) = path.strip_prefix("/api/backends/") {
+                        let inner = rest.find('/').map_or("", |i| &rest[i..]);
+                        (true, inner.to_owned())
+                    } else {
+                        (false, path.clone())
+                    };
+
+                if effective_path.starts_with("/api/sidecars") {
+                    if method == "POST" {
+                        while hold_flag.load(Ordering::SeqCst) && !stop_flag.load(Ordering::SeqCst)
+                        {
+                            std::thread::sleep(std::time::Duration::from_millis(10));
+                        }
+                    }
+                    req_log
+                        .lock()
+                        .unwrap()
+                        .push((method.clone(), path.clone(), json_body.clone()));
+                }
+
+                let mut extra_headers = String::new();
+                let (status, body) = if path.starts_with("/api/backends/")
+                    && effective_path.starts_with("/api/meta")
+                {
+                    extra_headers = format!("X-CodeNomad-Backend-Authority: {authority}\r\n");
+                    ("200 OK", remote_meta.to_owned())
+                } else if effective_path.starts_with("/api/meta") {
+                    ("200 OK", meta.to_owned())
+                } else if effective_path.starts_with("/api/filesystem") {
+                    (
+                        "200 OK",
+                        r#"{"absolute":"/srv","entries":[{"name":"repo-a","path":"/srv/repo-a","type":"directory"}]}"#
+                            .to_owned(),
+                    )
+                } else if effective_path == "/api/sidecars" && method == "GET" {
+                    let items = store_ref.lock().unwrap().clone();
+                    (
+                        "200 OK",
+                        serde_json::json!({ "sidecars": items }).to_string(),
+                    )
+                } else if effective_path == "/api/sidecars" && method == "POST" {
+                    let name = json_body["name"].as_str().unwrap_or("app").to_owned();
+                    let id = codenomad_client::sidecars::derive_id(&name)
+                        .unwrap_or_else(|| "sidecar".into());
+                    let created = serde_json::json!({
+                        "id": id,
+                        "kind": "port",
+                        "name": name,
+                        "port": json_body["port"].as_u64().unwrap_or(3000),
+                        "insecure": json_body["insecure"].as_bool().unwrap_or(false),
+                        "prefixMode": json_body["prefixMode"].as_str().unwrap_or("strip"),
+                        "status": "running",
+                        "createdAt": "2026-01-01T00:00:00Z",
+                        "updatedAt": "2026-01-01T00:00:00Z"
+                    });
+                    let mut items = store_ref.lock().unwrap();
+                    items.retain(|item| item["id"] != created["id"]);
+                    items.push(created.clone());
+                    ("201 Created", created.to_string())
+                } else if let Some(id) = effective_path.strip_prefix("/api/sidecars/")
+                    && method == "PUT"
+                {
+                    let mut items = store_ref.lock().unwrap();
+                    if let Some(existing) = items.iter_mut().find(|item| item["id"] == id) {
+                        existing["name"] = json_body["name"].clone();
+                        existing["port"] = json_body["port"].clone();
+                        existing["insecure"] = json_body["insecure"].clone();
+                        existing["prefixMode"] = json_body["prefixMode"].clone();
+                        ("200 OK", existing.to_string())
+                    } else {
+                        ("404 Not Found", r#"{"error":"Not found"}"#.to_owned())
+                    }
+                } else if let Some(id) = effective_path.strip_prefix("/api/sidecars/")
+                    && method == "DELETE"
+                {
+                    let mut items = store_ref.lock().unwrap();
+                    items.retain(|item| item["id"] != id);
+                    ("204 No Content", String::new())
+                } else if is_relayed && effective_path.starts_with("/api/workspaces") {
+                    ("200 OK", "[]".to_owned())
+                } else {
+                    ("200 OK", "{}".to_owned())
+                };
+                let response = format!(
+                    "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n{extra_headers}Connection: close\r\n\r\n{}",
+                    body.len(),
+                    body
+                );
+                let _ = stream.write_all(response.as_bytes());
+            }
+        });
+        let backend = crate::backend::Backend::unauthenticated(&format!("http://{addr}/")).unwrap();
+        let attest = backend.clone();
+        let (done_tx, done_rx) = crate::bounded(1);
+        crate::platform::spawn(async move {
+            let _ = done_tx.try_send(attest.attest_server().await.is_ok());
+        });
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            if let Ok(ok) = done_rx.try_recv() {
+                assert!(ok, "attest_server failed against mock loopback");
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "attest_server timeout"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        Self {
+            backend,
+            requests,
+            hold_post,
+            stop,
+            addr,
+            thread: Some(thread),
+        }
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn local_sidecars_inline_form_validates_cancels_creates_edits_and_deletes() {
+    let server = CrudMockServer::start(vec![]);
+    crate::strings::with_locale("en", || {
+        let mut s = connected_home_state();
+        if let Some(l) = s.screen.launcher_mut() {
+            l.connection = Some(server.backend.clone());
+            l.server_id = Some("srv-crud".into());
+            l.version_meta = Some(launcher::VersionMeta::fixture_local_servers());
+        }
+        settings::fixture_config(
+            &mut s,
+            &format!("http://{}/", server.addr),
+            serde_json::json!({ "locale": "en", "multiBackend": true }),
+        );
+        settings::fixture_backend(&mut s, server.backend.clone());
+        let mut rt = Runtime::new(s, crate::view, (1120.0, 760.0), Env::new(false, 1.0));
+        rt.frame(0.0);
+        rt.frame(0.02);
+
+        // Enter SideCars catalog and click + to open inline form (never leaving Home).
+        let (x, y) = rt.find("launcher-browse-sidecars").unwrap();
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.02);
+        let (ax, ay) = rt.find("sidecars-catalog-add").unwrap();
+        rt.pointer_down(ax, ay);
+        rt.pointer_up(ax, ay);
+        rt.frame(0.02);
+        assert!(rt.find("sidecars-inline-form").is_some());
+        assert!(rt.find("sidecars-form-name").is_some());
+        assert!(rt.find("sidecars-form-port").is_some());
+
+        // Submitting invalid fields shows validation error without issuing any POST.
+        let (sx, sy) = rt.find("sidecars-form-submit").unwrap();
+        rt.pointer_down(sx, sy);
+        rt.pointer_up(sx, sy);
+        rt.frame(0.02);
+        assert!(
+            rt.state
+                .screen
+                .launcher()
+                .unwrap()
+                .sidecar_catalog
+                .form
+                .as_ref()
+                .unwrap()
+                .error
+                .is_some()
+        );
+        assert!(
+            server
+                .requests
+                .lock()
+                .unwrap()
+                .iter()
+                .all(|(m, _, _)| m != "POST")
+        );
+
+        // Cancel closes inline form cleanly; + reopens it.
+        let (cx, cy) = rt.find("sidecars-form-cancel").unwrap();
+        rt.pointer_down(cx, cy);
+        rt.pointer_up(cx, cy);
+        rt.frame(0.02);
+        assert!(rt.find("sidecars-inline-form").is_none());
+        let (ax, ay) = rt.find("sidecars-catalog-add").unwrap();
+        rt.pointer_down(ax, ay);
+        rt.pointer_up(ax, ay);
+        rt.frame(0.02);
+
+        // Fill valid Create form (HTTP + Preserve prefix) and submit -> POST /api/sidecars.
+        rt.update(|s, _| {
+            let form = s
+                .screen
+                .launcher_mut()
+                .unwrap()
+                .sidecar_catalog
+                .form
+                .as_mut()
+                .unwrap();
+            form.name = rune::TextEdit::new("Storybook");
+            form.port = rune::TextEdit::new("6006");
+            form.insecure = true;
+            form.prefix_mode = PrefixMode::Preserve;
+        });
+        rt.frame(0.02);
+        let (sx, sy) = rt.find("sidecars-form-submit").unwrap();
+        rt.pointer_down(sx, sy);
+        rt.pointer_up(sx, sy);
+
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while std::time::Instant::now() < deadline {
+            rt.update(|s, tx| {
+                launcher::poll(s, tx);
+                settings::poll(s, tx);
+            });
+            rt.frame(0.02);
+            if settings::sidecars_snapshot(&rt.state)
+                .iter()
+                .any(|sc| sc.id == "storybook")
+            {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(rt.find("sidecars-inline-form").is_none());
+        assert!(rt.find("launcher-sidecar-storybook").is_some());
+        assert!(server.requests.lock().unwrap().iter().any(|(m, p, body)| {
+            m == "POST"
+                && p == "/api/sidecars"
+                && body["name"] == "Storybook"
+                && body["port"] == 6006
+                && body["insecure"] == true
+                && body["prefixMode"] == "preserve"
+        }));
+
+        // Edit the created SideCar -> PUT /api/sidecars/storybook.
+        let (ex, ey) = rt.find("sidecar-edit-storybook").unwrap();
+        rt.pointer_down(ex, ey);
+        rt.pointer_up(ex, ey);
+        rt.frame(0.02);
+        {
+            let form = rt
+                .state
+                .screen
+                .launcher()
+                .unwrap()
+                .sidecar_catalog
+                .form
+                .as_ref()
+                .expect("edit form open");
+            assert_eq!(form.editing_id.as_deref(), Some("storybook"));
+            assert_eq!(form.name.text, "Storybook");
+            assert_eq!(form.port.text, "6006");
+            assert!(form.insecure);
+            assert_eq!(form.prefix_mode, PrefixMode::Preserve);
+        }
+        rt.update(|s, _| {
+            let form = s
+                .screen
+                .launcher_mut()
+                .unwrap()
+                .sidecar_catalog
+                .form
+                .as_mut()
+                .unwrap();
+            form.name = rune::TextEdit::new("Storybook UI");
+            form.port = rune::TextEdit::new("6007");
+        });
+        rt.frame(0.02);
+        let (sx, sy) = rt.find("sidecars-form-submit").unwrap();
+        rt.pointer_down(sx, sy);
+        rt.pointer_up(sx, sy);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while std::time::Instant::now() < deadline {
+            rt.update(|s, tx| {
+                launcher::poll(s, tx);
+                settings::poll(s, tx);
+            });
+            rt.frame(0.02);
+            if settings::sidecars_snapshot(&rt.state)
+                .iter()
+                .any(|sc| sc.id == "storybook" && sc.port == 6007 && sc.name == "Storybook UI")
+            {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(server.requests.lock().unwrap().iter().any(|(m, p, body)| {
+            m == "PUT"
+                && p == "/api/sidecars/storybook"
+                && body["name"] == "Storybook UI"
+                && body["port"] == 6007
+        }));
+
+        // Delete the SideCar -> DELETE /api/sidecars/storybook.
+        let (dx, dy) = rt.find("sidecar-delete-storybook").unwrap();
+        rt.pointer_down(dx, dy);
+        rt.pointer_up(dx, dy);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while std::time::Instant::now() < deadline {
+            rt.update(|s, tx| {
+                launcher::poll(s, tx);
+                settings::poll(s, tx);
+            });
+            rt.frame(0.02);
+            if settings::sidecars_snapshot(&rt.state).is_empty() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(rt.find("launcher-sidecar-storybook").is_none());
+        assert!(
+            server
+                .requests
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|(m, p, _)| m == "DELETE" && p == "/api/sidecars/storybook")
+        );
+    });
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn remote_browse_sidecars_catalog_crud_escape_stepping_and_stale_fencing() {
+    use codenomad_client::settings::servers::{RemoteServerProfile, admit_profile};
+
+    let server = CrudMockServer::start(vec![serde_json::json!({
+        "id": "docs",
+        "kind": "port",
+        "name": "Remote Docs",
+        "port": 4000,
+        "insecure": false,
+        "prefixMode": "strip",
+        "status": "running",
+        "createdAt": "2026-01-01T00:00:00Z",
+        "updatedAt": "2026-01-01T00:00:00Z"
+    })]);
+    let profile = RemoteServerProfile {
+        id: "srv-remote".into(),
+        name: "Studio".into(),
+        base_url: format!("http://{}/", server.addr),
+        skip_tls_verify: false,
+        tls_pin: None,
+        ssh: None,
+        extra: Default::default(),
+    };
+    let relayed = crate::platform::block_on(admit_profile(&server.backend, &profile))
+        .expect("admit relayed remote profile");
+
+    crate::strings::with_locale("en", || {
+        let mut s = connected_home_state();
+        if let Some(l) = s.screen.launcher_mut() {
+            l.connection = Some(server.backend.clone());
+            l.server_id = Some("srv-crud".into());
+            l.version_meta = Some(launcher::VersionMeta::fixture_local_servers());
+            launcher::saved_server::activate(
+                l,
+                Some(launcher::saved_server::Selection::fixture_connected(
+                    profile.clone(),
+                    relayed.clone(),
+                    "srv-remote-crud".into(),
+                )),
+            );
+            launcher::saved_server::ensure_browse_loaded(l);
+        }
+        let mut rt = Runtime::new(s, crate::view, (1120.0, 760.0), Env::new(false, 1.0));
+        rt.frame(0.0);
+
+        // Wait for remote folder listing + remote SideCars initial poll.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while std::time::Instant::now() < deadline {
+            rt.update(|s, tx| {
+                launcher::poll(s, tx);
+            });
+            rt.frame(0.02);
+            if !launcher::remote_sidecars::items(rt.state.screen.launcher().unwrap()).is_empty()
+                && rt.find("launcher-browse-sidecars").is_some()
+            {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+
+        // Remote Browse shows SideCars catalog entry (NOT flat launcher-remote-sidecar-docs).
+        assert!(rt.find("launcher-browse-sidecars").is_some());
+        assert!(rt.find("launcher-remote-sidecar-docs").is_none());
+
+        // Enter remote SideCars catalog -> shows Remote Docs.
+        let (x, y) = rt.find("launcher-browse-sidecars").unwrap();
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.02);
+        assert!(rt.state.screen.launcher().unwrap().browse_sidecars);
+        assert!(rt.find("launcher-sidecar-docs").is_some());
+
+        // Inline Create -> POST /api/backends/srv-remote/api/sidecars.
+        let (ax, ay) = rt.find("sidecars-catalog-add").unwrap();
+        rt.pointer_down(ax, ay);
+        rt.pointer_up(ax, ay);
+        rt.frame(0.02);
+        rt.update(|s, _| {
+            let form = s
+                .screen
+                .launcher_mut()
+                .unwrap()
+                .sidecar_catalog
+                .form
+                .as_mut()
+                .unwrap();
+            form.name = rune::TextEdit::new("Grafana");
+            form.port = rune::TextEdit::new("3001");
+            form.insecure = true;
+        });
+        rt.frame(0.02);
+        let (sx, sy) = rt.find("sidecars-form-submit").unwrap();
+        rt.pointer_down(sx, sy);
+        rt.pointer_up(sx, sy);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while std::time::Instant::now() < deadline {
+            rt.update(|s, tx| {
+                launcher::poll(s, tx);
+            });
+            rt.frame(0.02);
+            if launcher::remote_sidecars::items(rt.state.screen.launcher().unwrap())
+                .iter()
+                .any(|sc| sc.id == "grafana")
+            {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(server.requests.lock().unwrap().iter().any(|(m, p, body)| {
+            m == "POST"
+                && p == "/api/backends/srv-remote/api/sidecars"
+                && body["name"] == "Grafana"
+                && body["port"] == 3001
+        }));
+
+        // Inline Edit -> PUT /api/backends/srv-remote/api/sidecars/grafana.
+        let (ex, ey) = rt.find("sidecar-edit-grafana").unwrap();
+        rt.pointer_down(ex, ey);
+        rt.pointer_up(ex, ey);
+        rt.frame(0.02);
+        rt.update(|s, _| {
+            let form = s
+                .screen
+                .launcher_mut()
+                .unwrap()
+                .sidecar_catalog
+                .form
+                .as_mut()
+                .unwrap();
+            form.name = rune::TextEdit::new("Grafana Metrics");
+            form.port = rune::TextEdit::new("3002");
+        });
+        rt.frame(0.02);
+        let (sx, sy) = rt.find("sidecars-form-submit").unwrap();
+        rt.pointer_down(sx, sy);
+        rt.pointer_up(sx, sy);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while std::time::Instant::now() < deadline {
+            rt.update(|s, tx| {
+                launcher::poll(s, tx);
+            });
+            rt.frame(0.02);
+            if launcher::remote_sidecars::items(rt.state.screen.launcher().unwrap())
+                .iter()
+                .any(|sc| sc.id == "grafana" && sc.port == 3002)
+            {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(server.requests.lock().unwrap().iter().any(|(m, p, body)| {
+            m == "PUT"
+                && p == "/api/backends/srv-remote/api/sidecars/grafana"
+                && body["name"] == "Grafana Metrics"
+                && body["port"] == 3002
+        }));
+
+        // Inline Delete -> DELETE /api/backends/srv-remote/api/sidecars/grafana.
+        let (dx, dy) = rt.find("sidecar-delete-grafana").unwrap();
+        rt.pointer_down(dx, dy);
+        rt.pointer_up(dx, dy);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while std::time::Instant::now() < deadline {
+            rt.update(|s, tx| {
+                launcher::poll(s, tx);
+            });
+            rt.frame(0.02);
+            if launcher::remote_sidecars::items(rt.state.screen.launcher().unwrap())
+                .iter()
+                .all(|sc| sc.id != "grafana")
+            {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(server.requests.lock().unwrap().iter().any(|(m, p, _)| {
+            m == "DELETE" && p == "/api/backends/srv-remote/api/sidecars/grafana"
+        }));
+
+        // Stale-response fencing: hold a remote POST, switch back to local root, then release POST.
+        let (ax, ay) = rt.find("sidecars-catalog-add").unwrap();
+        rt.pointer_down(ax, ay);
+        rt.pointer_up(ax, ay);
+        rt.frame(0.02);
+        rt.update(|s, _| {
+            let form = s
+                .screen
+                .launcher_mut()
+                .unwrap()
+                .sidecar_catalog
+                .form
+                .as_mut()
+                .unwrap();
+            form.name = rune::TextEdit::new("Stale App");
+            form.port = rune::TextEdit::new("7777");
+        });
+        server.hold_post.store(true, Ordering::SeqCst);
+        rt.frame(0.02);
+        let (sx, sy) = rt.find("sidecars-form-submit").unwrap();
+        rt.pointer_down(sx, sy);
+        rt.pointer_up(sx, sy);
+        rt.frame(0.02);
+        assert!(
+            rt.state
+                .screen
+                .launcher()
+                .unwrap()
+                .sidecar_catalog
+                .is_busy()
+        );
+        rt.update(launcher::saved_server::back);
+        server.hold_post.store(false, Ordering::SeqCst);
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        rt.update(|s, tx| {
+            launcher::poll(s, tx);
+        });
+        assert!(rt.state.screen.launcher().unwrap().saved_server.is_none());
+        assert!(
+            settings::sidecars_snapshot(&rt.state)
+                .iter()
+                .all(|sc| sc.id != "stale-app"),
+            "stale remote create response must never pollute local SideCars"
+        );
+
+        // 3-step Escape stepping on remote server: inline form -> SideCars catalog -> remote folders -> local root.
+        rt.update(|s, _| {
+            let l = s.screen.launcher_mut().unwrap();
+            launcher::saved_server::activate(
+                l,
+                Some(launcher::saved_server::Selection::fixture_connected(
+                    profile.clone(),
+                    relayed.clone(),
+                    "srv-remote-crud".into(),
+                )),
+            );
+            launcher::saved_server::ensure_browse_loaded(l);
+        });
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while std::time::Instant::now() < deadline {
+            rt.update(|s, tx| {
+                launcher::poll(s, tx);
+            });
+            rt.frame(0.02);
+            if rt.find("launcher-browse-sidecars").is_some() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let (x, y) = rt.find("launcher-browse-sidecars").unwrap();
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.02);
+        let (ax, ay) = rt.find("sidecars-catalog-add").unwrap();
+        rt.pointer_down(ax, ay);
+        rt.pointer_up(ax, ay);
+        rt.frame(0.02);
+        assert!(rt.find("sidecars-inline-form").is_some());
+
+        // Escape #1 closes only the inline form, staying inside remote SideCars catalog.
+        rt.key(KeyEvent {
+            key: Key::Escape,
+            mods: Mods::default(),
+        });
+        rt.frame(0.02);
+        assert!(rt.find("sidecars-inline-form").is_none());
+        assert!(rt.state.screen.launcher().unwrap().browse_sidecars);
+        assert!(rt.state.screen.launcher().unwrap().saved_server.is_some());
+
+        // Escape #2 exits SideCars catalog back to remote server folders (NOT local root).
+        rt.key(KeyEvent {
+            key: Key::Escape,
+            mods: Mods::default(),
+        });
+        rt.frame(0.02);
+        assert!(!rt.state.screen.launcher().unwrap().browse_sidecars);
+        assert!(rt.state.screen.launcher().unwrap().saved_server.is_some());
+        assert!(rt.find("saved-server-back").is_some());
+
+        // Escape #3 exits remote server back to local Browse root.
+        rt.key(KeyEvent {
+            key: Key::Escape,
+            mods: Mods::default(),
+        });
+        rt.frame(0.02);
+        assert!(rt.state.screen.launcher().unwrap().saved_server.is_none());
+    });
 }

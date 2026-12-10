@@ -33,10 +33,10 @@ fn escape(s: &mut State, event: &rune::KeyEvent, tx: &mut Tx) -> bool {
     if event.key != rune::Key::Escape || event.mods != rune::Mods::default() {
         return false;
     }
-    if launcher::saved_server::escape(s, event, tx) {
+    if sidecars::back(s, tx) {
         return true;
     }
-    sidecars::back(s, tx)
+    launcher::saved_server::escape(s, event, tx)
 }
 
 fn build_recent_menu(s: &State, entry: &recent::RecentEntry, disabled: bool) -> (El, Option<El>) {
@@ -473,48 +473,51 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         Vec::new()
     };
     let remote = l.saved_server.as_ref();
-    // A browsed saved server's SideCars, shown as that server's preview content.
-    let remote_sidecars: Vec<_> = launcher::remote_sidecars::browsed_server(l)
-        .map(|server| {
-            launcher::remote_sidecars::items(l)
-                .iter()
-                .map(|sidecar| (sidecar.clone(), server.clone()))
-                .collect()
-        })
-        .unwrap_or_default();
+    let remote_server_backend = launcher::remote_sidecars::browsed_server(l);
+    let remote_sidecars_supported = remote_server_backend.is_some();
     let (source_icon, source_label) = source_display(s, l);
     let (browse_count, browse_body) = if let Some(selected) = remote {
-        #[cfg(not(target_arch = "wasm32"))]
-        let approval_active = l.access_request.active();
-        #[cfg(target_arch = "wasm32")]
-        let approval_active = false;
-        let browse_ready = l.connection.is_some()
-            && !l.authentication_required
-            && !launcher::saved_server::can_forget(l)
-            && !approval_active;
-        let count = browse_ready
-            .then(|| {
-                l.folders.listing().map(|listing| {
-                    recent::format_item_count(listing.folders.len() + remote_sidecars.len())
+        if let Some(server) = remote_server_backend.filter(|_| l.browse_sidecars) {
+            let items = launcher::remote_sidecars::items(l);
+            (
+                Some(recent::format_item_count(items.len())),
+                sidecars::view(s, l, items, Some(server), busy || waiting),
+            )
+        } else {
+            #[cfg(not(target_arch = "wasm32"))]
+            let approval_active = l.access_request.active();
+            #[cfg(target_arch = "wasm32")]
+            let approval_active = false;
+            let browse_ready = l.connection.is_some()
+                && !l.authentication_required
+                && !launcher::saved_server::can_forget(l)
+                && !approval_active;
+            let count = browse_ready
+                .then(|| {
+                    l.folders.listing().map(|listing| {
+                        recent::format_item_count(
+                            listing.folders.len() + usize::from(remote_sidecars_supported),
+                        )
+                    })
                 })
-            })
-            .flatten();
-        (
-            count,
-            remote::view(
-                s,
-                l,
-                selected,
-                &source_label,
-                &remote_sidecars,
-                busy,
-                waiting,
-            ),
-        )
+                .flatten();
+            (
+                count,
+                remote::view(
+                    s,
+                    l,
+                    selected,
+                    &source_label,
+                    remote_sidecars_supported,
+                    busy,
+                    waiting,
+                ),
+            )
+        }
     } else if browsing_sidecars {
         (
             Some(recent::format_item_count(sidecars.len())),
-            sidecars::view(s, &sidecars, l.pending || waiting),
+            sidecars::view(s, l, &sidecars, None, l.pending || waiting),
         )
     } else {
         let count = Some(recent::format_item_count(

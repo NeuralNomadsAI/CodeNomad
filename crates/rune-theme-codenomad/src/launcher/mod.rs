@@ -2,16 +2,21 @@
 pub mod dialogs;
 mod icons;
 mod remote;
+mod sidecars;
 mod stacked;
 pub use crate::settings::icons::SERVER;
-pub use crate::shell::icons::GLOBE;
+pub use crate::shell::icons::{GLOBE, PENCIL};
 pub use icons::{
     ARROW_LEFT, ARROW_RIGHT, ARROW_UP, BRAND_LOGO, BRAND_LOGO_BACKING, DISCORD, FOLDER, GIT_BRANCH,
     GITHUB, HEART, LAPTOP, MONITOR_SMARTPHONE, PLUS, REFRESH_CW, SCAN_QR_CODE, TRASH,
 };
 pub use remote::{
     folder_current_heading, folder_row, remote_address_row, remote_error, remote_loading,
-    remote_navigation_header, remote_section, sidecars_navigation_header,
+    remote_navigation_header, remote_section,
+};
+pub use sidecars::{
+    sidecar_browse_row, sidecar_form_field, sidecar_form_panel, sidecar_name_port_row,
+    sidecar_options_row, sidecar_row_action, sidecars_navigation_header,
 };
 pub use stacked::{
     BROWSE_CARD_KEY, RECENT_CARD_KEY, StackedMetrics, measure_stacked, solve_stacked_heights,
@@ -573,60 +578,6 @@ pub fn browse_row<S: 'static>(
         item = item.help(help);
     }
     item.build_for(dark)
-}
-
-/// Left-aligned SideCar row in the Browse SideCars catalog, with an optional trailing `OPEN` badge
-/// kept as a sibling button so primary and badge actions never nest.
-pub fn sidecar_browse_row<S: 'static>(
-    key: &str,
-    name: &str,
-    status_label: &str,
-    open_badge: Option<El>,
-    disabled: bool,
-    press: impl Fn(&mut S, &mut Tx) + 'static,
-) -> El {
-    let Some(badge) = open_badge else {
-        return browse_row(key, &GLOBE, name, Some(status_label), None, disabled, press);
-    };
-    let dark = dark();
-    let t = tokens(dark);
-    let icon_size = t.length(Length::Icon).px();
-    let pad_x = t.space(Space::Md).px();
-    let pad_y = t.space(Space::Sm).px();
-    let gap = t.space(Space::Sm).px();
-    let primary = crate::list_row::ListRow::button(name)
-        .key(key)
-        .remaining()
-        .selection(crate::list_row::RowSelection::Menu)
-        .padding_insets(pad_x, pad_y, gap, pad_y)
-        .gap(gap)
-        .disabled(disabled)
-        .child(icon(&GLOBE, icon_size).color(t.color("text-muted")))
-        .child(crate::list_row::row_title(
-            name,
-            t.text(TextRole::Body),
-            if disabled {
-                t.color("text-muted")
-            } else {
-                t.color("text-primary")
-            },
-        ))
-        .child(
-            text(status_label)
-                .text_role(TextRole::Small)
-                .color(t.color("text-muted"))
-                .truncate(),
-        )
-        .on_press_tx(press)
-        .build_for(dark);
-    row()
-        .full_width()
-        .center_y()
-        .min_w(0.0)
-        .pr(pad_x)
-        .gap(gap)
-        .child(primary)
-        .child(badge)
 }
 
 pub fn inline_row(field: El, action: El) -> El {

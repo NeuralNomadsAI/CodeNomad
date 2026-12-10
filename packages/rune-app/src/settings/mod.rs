@@ -502,6 +502,50 @@ pub(crate) fn remote_servers_snapshot(
     s.settings.shared.borrow().remote_servers()
 }
 
+pub(crate) fn refresh_local_sidecars(s: &State) {
+    let Some(host) = sidecar_host(s)
+        .filter(|b| b.client.supports("sidecars") && ServerOwner::backend_verified(b))
+    else {
+        return;
+    };
+    let mut prefs = s.settings.shared.borrow_mut();
+    if !prefs.authentication_required() {
+        prefs
+            .sidecars
+            .ensure_loaded(Some(host), Some(&s.wake), true);
+    }
+}
+
+pub(crate) fn apply_local_sidecar_saved(
+    s: &State,
+    backend: &Backend,
+    sidecar: codenomad_client::sidecars::SideCar,
+) {
+    let Some(host) = sidecar_host(s).filter(|h| h.client_id == backend.client_id) else {
+        return;
+    };
+    let mut prefs = s.settings.shared.borrow_mut();
+    if !prefs.authentication_required() {
+        prefs
+            .sidecars
+            .ensure_loaded(Some(host), Some(&s.wake), true);
+        prefs.sidecars.upsert(sidecar);
+    }
+}
+
+pub(crate) fn apply_local_sidecar_deleted(s: &State, backend: &Backend, id: &str) {
+    let Some(host) = sidecar_host(s).filter(|h| h.client_id == backend.client_id) else {
+        return;
+    };
+    let mut prefs = s.settings.shared.borrow_mut();
+    if !prefs.authentication_required() {
+        prefs
+            .sidecars
+            .ensure_loaded(Some(host), Some(&s.wake), true);
+        prefs.sidecars.remove(id);
+    }
+}
+
 pub(crate) fn sidecars_snapshot(s: &State) -> Vec<codenomad_client::sidecars::SideCar> {
     let mut items = s.settings.shared.borrow().sidecars.items().to_vec();
     items.sort_by(|a, b| {

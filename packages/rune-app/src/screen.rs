@@ -45,6 +45,8 @@ pub enum Editor {
     Password,
     ServerUsername,
     ServerPairing,
+    SideCarName,
+    SideCarPort,
     #[cfg(not(target_arch = "wasm32"))]
     DirectUsername,
     #[cfg(not(target_arch = "wasm32"))]
@@ -186,6 +188,19 @@ impl State {
                         &mut selected.username
                     } else {
                         &mut selected.pairing
+                    }
+                }),
+            Editor::SideCarName | Editor::SideCarPort => self
+                .screen
+                .launcher_mut()
+                .filter(|l| l.project.is_none() && l.browse_sidecars)
+                .and_then(|l| l.sidecar_catalog.form.as_mut())
+                .map(|form| {
+                    form.error = None;
+                    if matches!(target, Editor::SideCarName) {
+                        &mut form.name
+                    } else {
+                        &mut form.port
                     }
                 }),
             Editor::Agent => Some(&mut self.composer.agent_search),

@@ -42,6 +42,7 @@ pub(super) fn stash(s: &mut State) {
         entry.wanted_panels = s.shell.wanted;
         if let Some(l) = s.screen.launcher_mut() {
             l.browse_sidecars = false;
+            l.sidecar_catalog.reset();
             entry.selected_server = crate::launcher::saved_server::capture(l);
             entry.project = l.project.clone();
             entry.sessions = std::mem::take(&mut l.sessions);
@@ -96,6 +97,7 @@ pub(super) fn activate(s: &mut State, tx: &mut Tx) {
     let mut server_switched = false;
     if let Some(l) = s.screen.launcher_mut() {
         l.browse_sidecars = false;
+        l.sidecar_catalog.reset();
         server_switched = crate::launcher::saved_server::activate(l, item.selected_server.clone());
         let restored_project = (!item.background_only)
             .then(|| item.project.clone())
@@ -895,6 +897,26 @@ pub(crate) fn open_tab_for_host_sidecar(s: &State, sidecar_id: &str) -> Option<S
     let ui = s.workspace.as_ref()?;
     ui.entries.iter().find_map(|entry| match &entry.saved {
         Tab::SideCar(id) if entry.remote_sidecar.is_none() && id == sidecar_id => {
+            Some(entry.key.clone())
+        }
+        _ => None,
+    })
+}
+
+pub(crate) fn open_tab_for_remote_sidecar(
+    s: &State,
+    client_id: &str,
+    sidecar_id: &str,
+) -> Option<String> {
+    let ui = s.workspace.as_ref()?;
+    ui.entries.iter().find_map(|entry| match &entry.saved {
+        Tab::SideCar(id)
+            if id == sidecar_id
+                && entry
+                    .remote_sidecar
+                    .as_ref()
+                    .is_some_and(|(_, backend)| backend.client_id == client_id) =>
+        {
             Some(entry.key.clone())
         }
         _ => None,

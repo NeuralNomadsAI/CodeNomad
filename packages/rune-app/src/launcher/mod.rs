@@ -39,6 +39,7 @@ pub(crate) mod saved_server;
 pub(crate) mod search;
 pub(crate) mod server_add;
 mod sessions;
+pub(crate) mod sidecar_catalog;
 mod stream;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 pub(crate) use sessions::bind_restored as bind_restored_for_test;
@@ -162,6 +163,7 @@ pub struct Launcher {
     pub(crate) saved_server: Option<saved_server::Selection>,
     saved_server_connecting: bool,
     pub(crate) browse_sidecars: bool,
+    pub(crate) sidecar_catalog: sidecar_catalog::SideCarCatalog,
     remote_sidecars: remote_sidecars::RemoteSideCars,
     home_server: Option<saved_server::Connection>,
     pub address: TextEdit,
@@ -488,6 +490,7 @@ impl Launcher {
             saved_server: None,
             saved_server_connecting: false,
             browse_sidecars: false,
+            sidecar_catalog: Default::default(),
             remote_sidecars: Default::default(),
             home_server: None,
             address: TextEdit::new(crate::platform::default_backend()),
