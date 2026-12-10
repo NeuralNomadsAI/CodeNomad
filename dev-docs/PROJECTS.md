@@ -25,11 +25,23 @@ Uncertain creation is reconciled through its original request.
 
 ### Browse and recent tabs
 
-An empty tab presents Browse and Recent tabs. Browse selects this computer, a
-saved server or a SideCar. Recent projects can be filtered by name and path.
-A row opens a new occurrence; the Open badge selects the matching tab in this
-window. A matching live backend record outside the window yields the Open
-elsewhere indicator.
+An empty tab presents Browse and Recent tabs. Browse keeps a permanent Sources
+list (`This computer`, saved servers and the active source's `SideCars` catalog
+entry, plus the server-add footer). Selecting a source switches `Recent tabs`
+and `SideCars` to that source; the active connected source exposes a trailing
+folder action (and `Ctrl+O` / re-clicking the active source / the empty-state
+browse button) that opens the native folder picker on desktop local hosts or
+`DirectoryBrowserDialog` (`packages/rune-app/src/shell/directory_browser/`) on
+saved servers and remote/web hosts. When a selected saved server is connecting,
+awaiting device approval or requires sign-in, those controls render inline in
+the right panel while the left Sources list remains interactive. Entering
+`SideCars` opens the unified inline SideCars catalog and Create/Edit/Delete form
+for the active local or relayed remote server (`packages/rune-app/src/launcher/view/sidecars.rs`,
+`packages/rune-app/src/launcher/sidecar_catalog.rs`). Recent entries (folders,
+plus local SideCars recorded in `ui.sidecarRecents` on local Home) can be
+filtered by name and path. A row opens a new occurrence (or focuses an open
+SideCar tab); the Open badge selects the matching tab in this window. A matching
+live backend record outside the window yields the Open elsewhere indicator.
 
 The tab strip's **+** context action opens the searchable **New Instance**
 launcher; with **+** focused, Down, Alt+Down, Menu and Shift+F10 also open

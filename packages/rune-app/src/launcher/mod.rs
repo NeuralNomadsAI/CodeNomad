@@ -17,7 +17,6 @@ pub(crate) use desktop_updates::start_install as start_desktop_update_install_fo
 #[cfg(not(any(target_arch = "wasm32", mobile)))]
 pub(crate) use desktop_updates::trigger_check as trigger_desktop_update_check;
 pub(crate) mod disconnected;
-mod folders;
 pub(crate) mod github_stars;
 pub(crate) mod linked;
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -129,24 +128,16 @@ pub(crate) fn local_picker(s: &State) -> bool {
     crate::platform::folder_picker_available() && !s.screen.launcher().is_some_and(remote_host)
 }
 
-/// Browse: this machine's folder picker where it has one, else the connected server's folders.
-/// Another computer opens the full folder browser, which can open the chosen folder.
+/// Browse: this machine's folder picker where it has one, else the modal directory browser
+/// targeting the active connection (local loopback web, paired remote, or saved server).
 pub fn browse(s: &mut State, tx: &mut Tx) {
-    let Some(l) = s.screen.launcher() else {
+    if s.screen.launcher().is_none() {
         return;
-    };
-    if l.saved_server.is_some() {
-        if l.folders.is_open() {
-            tx.focus("saved-server-folder", true);
-        } else if let Some(l) = s.screen.launcher_mut() {
-            folders::open_at_root(l);
-        }
-    } else if remote_host(l) {
-        crate::shell::directory_browser::open(s, None, tx);
-    } else if local_picker(s) {
+    }
+    if local_picker(s) {
         crate::platform::browse(s, tx);
     } else {
-        folders::toggle(s);
+        crate::shell::directory_browser::open(s, None, tx);
     }
 }
 
@@ -260,7 +251,6 @@ pub struct Launcher {
     pub(crate) version_meta: Option<VersionMeta>,
     pub(crate) github_stars: github_stars::GithubStars,
     pub(crate) server_add: server_add::ServerAddState,
-    folders: folders::Browser,
     pub(crate) session_menu: rune_theme_codenomad::action_menu::State<crate::State>,
     pub(crate) open_session_menu: Option<(String, bool, bool)>,
     pub(crate) focused_session_row: Option<String>,
@@ -586,7 +576,6 @@ impl Launcher {
             version_meta: None,
             github_stars: github_stars::GithubStars::idle(),
             server_add: server_add::ServerAddState::default(),
-            folders: Default::default(),
             session_menu: Default::default(),
             open_session_menu: None,
             focused_session_row: None,

@@ -114,7 +114,6 @@ pub(super) fn apply(s: &mut State, result: Result<Reply>, ctx: ReplyContext, tx:
         }
         Ok(Reply::Opened(opening, rows, restored)) => {
             let project = opening.project.clone();
-            l.folders = Default::default();
             if stale_connection && temporary_cleanup.is_some() {
                 drop(opening);
                 if let Some((backend, path, req_id)) = temporary_cleanup {
@@ -152,7 +151,6 @@ pub(super) fn apply(s: &mut State, result: Result<Reply>, ctx: ReplyContext, tx:
             );
         }
         Ok(Reply::RestoredProject(project, rows, restored)) => {
-            l.folders = Default::default();
             finish_opened(
                 s,
                 project,

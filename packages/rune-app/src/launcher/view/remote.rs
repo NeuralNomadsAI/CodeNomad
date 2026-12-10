@@ -1,5 +1,5 @@
-//! Inline remote server browser rendered inside the Home Browse card when a saved server is active.
-use super::sidecars;
+//! Inline remote server connecting, approval, and sign-in controls rendered inside the Home
+//! Recent tabs panel when a saved server is selected and not yet ready.
 use crate::{
     State,
     components::button_tx,
@@ -28,6 +28,59 @@ fn is_opentunnel(base_url: &str) -> bool {
     };
     let lower = host.trim_end_matches('.').to_ascii_lowercase();
     lower == "opentunnel.xyz" || lower.ends_with(".opentunnel.xyz")
+}
+
+pub(super) fn approval_active(l: &launcher::Launcher) -> bool {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        l.access_request.active()
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = l;
+        false
+    }
+}
+
+pub(super) fn approval_blocks_switch(l: &launcher::Launcher) -> bool {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        l.access_request.active() && !l.access_request.cancellable()
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = l;
+        false
+    }
+}
+
+pub(super) fn needs_inline_panel(l: &launcher::Launcher) -> bool {
+    l.saved_server.is_some()
+        && (approval_active(l)
+            || l.saved_server_connecting
+            || l.connection.is_none()
+            || l.authentication_required
+            || saved_server::can_forget(l))
+}
+
+pub(super) fn info_button(s: &State, selected: &saved_server::Selection, server_name: &str) -> El {
+    let scope = s.input_scope.clone();
+    let info_tip = format!("{server_name} — {}", selected.profile.base_url);
+    info_trigger::tip(
+        server_name,
+        &info_tip,
+        selected.info_open,
+        screen::action(&scope, |s| {
+            if let Some(selected) = s
+                .screen
+                .launcher_mut()
+                .and_then(|l| l.saved_server.as_mut())
+            {
+                selected.info_open = !selected.info_open;
+            }
+        }),
+    )
+    .key("saved-server-info")
 }
 
 fn connect_controls(
@@ -108,57 +161,15 @@ fn connect_controls(
     )
 }
 
-pub(super) fn view(
+pub(super) fn panel(
     s: &State,
     l: &launcher::Launcher,
     selected: &saved_server::Selection,
-    server_name: &str,
-    remote_sidecars_supported: bool,
     busy: bool,
-    waiting: bool,
 ) -> El {
-    let scope = s.input_scope.clone();
     #[cfg(not(target_arch = "wasm32"))]
-    let (approval_active, approval_cancellable) =
-        (l.access_request.active(), l.access_request.cancellable());
-    #[cfg(target_arch = "wasm32")]
-    let (approval_active, approval_cancellable) = (false, false);
-
-    let back_label = t(if approval_cancellable {
-        "alertDialog.actions.cancel"
-    } else {
-        "remoteBrowse.back"
-    });
-    let back_disabled =
-        busy && (!l.saved_server_connecting || (approval_active && !approval_cancellable));
-    let info_tip = format!("{server_name} — {}", selected.profile.base_url);
-    let info_button = info_trigger::tip(
-        server_name,
-        &info_tip,
-        selected.info_open,
-        screen::action(&scope, |s| {
-            if let Some(selected) = s
-                .screen
-                .launcher_mut()
-                .and_then(|l| l.saved_server.as_mut())
-            {
-                selected.info_open = !selected.info_open;
-            }
-        }),
-    )
-    .key("saved-server-info");
-
-    let mut body = col().full_width().child(theme::remote_navigation_header(
-        "saved-server-back",
-        back_label,
-        back_disabled,
-        screen::action_tx(&scope, saved_server::back),
-        server_name,
-        info_button,
-    ));
-
-    #[cfg(not(target_arch = "wasm32"))]
-    if approval_active {
+    if l.access_request.active() {
+        let scope = s.input_scope.clone();
         let mut section = col().full_width().separate(Space::Sm);
         if let Some(waiting_el) = l.access_request.waiting_view(screen::action(&scope, |s| {
             if let Some(l) = s.screen.launcher_mut() {
@@ -167,7 +178,7 @@ pub(super) fn view(
         })) {
             section = section.child(waiting_el);
         }
-        if approval_cancellable {
+        if l.access_request.cancellable() {
             section = section.child(layout::action_row().child(button_tx(
                 "saved-server-cancel-approval",
                 t("alertDialog.actions.cancel"),
@@ -175,91 +186,12 @@ pub(super) fn view(
                 screen::action_tx(&scope, saved_server::back),
             )));
         }
-        body = body.child(theme::remote_section(section));
-        return body;
+        return theme::remote_section(section);
     }
 
-    if l.connection.is_none() || l.authentication_required || saved_server::can_forget(l) {
-        return if l.saved_server_connecting {
-            body.child(theme::remote_loading(t("authRecovery.pending")))
-        } else {
-            body.child(connect_controls(s, l, selected, busy))
-        };
+    if l.saved_server_connecting {
+        theme::remote_loading(t("authRecovery.pending"))
+    } else {
+        connect_controls(s, l, selected, busy)
     }
-
-    if let Some(error) = l.error {
-        body = body.child(theme::remote_error(t(error)));
-    }
-    let folders_loading = l.folders.is_loading();
-    if l.folders.listing().is_none() && folders_loading {
-        return body.child(theme::remote_loading(t("authRecovery.pending")));
-    }
-    let row_busy = busy || waiting || folders_loading;
-    if l.folders.failed() {
-        body = body
-            .child(theme::remote_error(t(
-                "directoryBrowser.load.errorFallback",
-            )))
-            .child(theme::browse_row(
-                "saved-server-retry",
-                &theme::REFRESH_CW,
-                t("filesystemBrowser.actions.retry"),
-                None,
-                None,
-                row_busy,
-                screen::action_tx(&scope, launcher::folders::retry),
-            ));
-        if l.folders.requested_non_root() {
-            body = body.child(theme::browse_row(
-                "saved-server-root",
-                &theme::SERVER,
-                t("remoteBrowse.serverRoot"),
-                None,
-                None,
-                row_busy,
-                screen::action_tx(&scope, launcher::folders::go_to_root),
-            ));
-        }
-    }
-    if busy || folders_loading {
-        body = body.child(theme::remote_loading(t("authRecovery.pending")));
-    }
-
-    let trimmed = l.folder.text.trim();
-    let can_open = !trimmed.is_empty() && !l.folders.is_drives_path(trimmed);
-    let label = t("directoryBrowser.currentFolder.inputAriaLabel");
-    let input = literal_field(&l.folder)
-        .label(label)
-        .disabled(busy || waiting)
-        .on_edit(screen::edit(&scope, screen::Editor::Folder))
-        .on_submit(screen::action_tx(&scope, |s, tx| {
-            let can = s.screen.launcher().is_some_and(|l| {
-                let text = l.folder.text.trim();
-                !text.is_empty() && !l.folders.is_drives_path(text)
-            });
-            if can {
-                launcher::open(s, tx);
-            }
-        }));
-    body = body.child(theme::remote_address_row(
-        input,
-        "saved-server-folder",
-        l.folder.focused,
-        "saved-server-open-folder",
-        t("directoryBrowser.openCurrent"),
-        busy || waiting || !can_open,
-        screen::action_tx(&scope, launcher::open),
-    ));
-    if remote_sidecars_supported {
-        body = body.child(theme::browse_row(
-            sidecars::CATALOG_ROW_KEY,
-            &theme::GLOBE,
-            t("settings.nav.sidecars"),
-            None,
-            None,
-            busy || waiting,
-            screen::action_tx(&scope, sidecars::enter),
-        ));
-    }
-    body.children(launcher::folders::remote_rows(l, &scope, row_busy))
 }

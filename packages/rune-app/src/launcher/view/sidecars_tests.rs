@@ -1028,7 +1028,6 @@ fn remote_browse_sidecars_catalog_crud_escape_stepping_and_stale_fencing() {
                     "srv-remote-crud".into(),
                 )),
             );
-            launcher::saved_server::ensure_browse_loaded(l);
         }
         let mut rt = Runtime::new(s, crate::view, (1120.0, 760.0), Env::new(false, 1.0));
         rt.frame(0.0);
@@ -1212,7 +1211,7 @@ fn remote_browse_sidecars_catalog_crud_escape_stepping_and_stale_fencing() {
             "stale remote create response must never pollute local SideCars"
         );
 
-        // 3-step Escape stepping on remote server: inline form -> SideCars catalog -> remote folders -> local root.
+        // 3-step Escape stepping on remote server: inline form -> SideCars catalog -> Sources list (remote stays selected) -> local root.
         rt.update(|s, _| {
             let l = s.screen.launcher_mut().unwrap();
             launcher::saved_server::activate(
@@ -1223,7 +1222,6 @@ fn remote_browse_sidecars_catalog_crud_escape_stepping_and_stale_fencing() {
                     "srv-remote-crud".into(),
                 )),
             );
-            launcher::saved_server::ensure_browse_loaded(l);
         });
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
         while std::time::Instant::now() < deadline {
@@ -1256,7 +1254,7 @@ fn remote_browse_sidecars_catalog_crud_escape_stepping_and_stale_fencing() {
         assert!(rt.state.screen.launcher().unwrap().browse_sidecars);
         assert!(rt.state.screen.launcher().unwrap().saved_server.is_some());
 
-        // Escape #2 exits SideCars catalog back to remote server folders (NOT local root).
+        // Escape #2 exits SideCars catalog back to Sources list while preserving the active remote server.
         rt.key(KeyEvent {
             key: Key::Escape,
             mods: Mods::default(),
@@ -1264,9 +1262,10 @@ fn remote_browse_sidecars_catalog_crud_escape_stepping_and_stale_fencing() {
         rt.frame(0.02);
         assert!(!rt.state.screen.launcher().unwrap().browse_sidecars);
         assert!(rt.state.screen.launcher().unwrap().saved_server.is_some());
-        assert!(rt.find("saved-server-back").is_some());
+        assert!(rt.find("browse").is_some());
+        assert!(rt.find("launcher-browse-sidecars").is_some());
 
-        // Escape #3 exits remote server back to local Browse root.
+        // Escape #3 exits remote server back to local This computer.
         rt.key(KeyEvent {
             key: Key::Escape,
             mods: Mods::default(),

@@ -51,7 +51,6 @@ pub enum Editor {
     DirectUsername,
     #[cfg(not(target_arch = "wasm32"))]
     DirectPassword,
-    Folder,
     Title,
     Search,
     Agent,
@@ -155,11 +154,7 @@ impl State {
             Editor::DirectUsername => Some(&mut self.direct_authentication.username),
             #[cfg(not(target_arch = "wasm32"))]
             Editor::DirectPassword => Some(&mut self.direct_authentication.password),
-            Editor::Address
-            | Editor::Password
-            | Editor::Folder
-            | Editor::Title
-            | Editor::Search => {
+            Editor::Address | Editor::Password | Editor::Title | Editor::Search => {
                 if let Some(l) = self.screen.launcher_mut()
                     && (matches!(target, Editor::Title | Editor::Search)
                         || l.project.is_none()
@@ -171,7 +166,6 @@ impl State {
                     Some(match target {
                         Editor::Address => &mut l.address,
                         Editor::Password => &mut l.password,
-                        Editor::Folder => &mut l.folder,
                         Editor::Title => &mut l.title,
                         _ => &mut l.search,
                     })

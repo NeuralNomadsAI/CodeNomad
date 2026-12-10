@@ -1,7 +1,6 @@
 use super::{
-    Reply, can_change_session, choose_destination, clone, connection, disconnected, folders,
-    linked, menus, meta, reply, saved_server, search, server_add, sessions::protected_session_ids,
-    stream, visits,
+    Reply, can_change_session, choose_destination, clone, connection, disconnected, linked, menus,
+    meta, reply, saved_server, search, server_add, sessions::protected_session_ids, stream, visits,
 };
 use crate::{Phase, State, backend::Backend, catalog::Project};
 use rune::{Tx, edit::TextEdit};
@@ -104,8 +103,7 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
     if connection::poll_qr_scan(s) {
         relayed = true;
     }
-    if connection::poll_projects_refresh(s) | folders::poll(s) | server_add::poll(s) | stars_changed
-    {
+    if connection::poll_projects_refresh(s) | server_add::poll(s) | stars_changed {
         relayed = true;
     }
     let blocked = !can_change_session(s)
@@ -297,7 +295,6 @@ pub(super) fn apply_connected(
     l.managed_renewal_failed_for = None;
     l.managed_renewal_attempts = 0;
     l.projects_refresh = None;
-    l.folders = Default::default();
     let connection_changed = !reauthenticated
         && l.connection
             .as_ref()

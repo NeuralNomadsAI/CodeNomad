@@ -15,7 +15,7 @@ use rune::{El, col, text};
 use rune_theme_codenomad::{
     Space, TextRole, field_kit, kit,
     layout::{self, Layout},
-    shell::command_palette as list_theme,
+    shell::{command_palette as list_theme, directory_browser as browser_theme},
 };
 
 pub(super) const PATH_AUTOFILL: rune::Autofill = rune::Autofill::Off;
@@ -40,7 +40,7 @@ pub(crate) fn append_overlay(s: &State, layer: &mut Vec<El>) {
         RowSelection::Folder(index) => folder_row_key(*index),
     });
 
-    let path_field = layout::hinted_field(
+    let path_input = layout::hinted_field(
         &browser.path_input,
         t("directoryBrowser.currentFolder.inputPlaceholder"),
     )
@@ -74,10 +74,18 @@ pub(crate) fn append_overlay(s: &State, layer: &mut Vec<El>) {
         move |s: &mut State, event, tx| {
             s.current_scope(&scope) && with_locale(render_locale, || handle_key(s, event, tx))
         }
-    })
-    .build(&field_kit(layout::dark()))
-    .key(PATH_FIELD)
-    .literal_direction();
+    });
+    let address_row = browser_theme::address_row(
+        path_input,
+        PATH_FIELD,
+        browser.path_input.focused,
+        GO_BUTTON,
+        t("directoryBrowser.goToTypedPath"),
+        busy || browser.path_input.text.trim().is_empty(),
+        screen::action_tx(&scope, move |s, tx| {
+            with_locale(render_locale, || submit_path_input(s, tx));
+        }),
+    );
 
     let parent_target = browser.parent_path.clone();
     let home_target = browser.home_path.clone();
@@ -85,7 +93,7 @@ pub(crate) fn append_overlay(s: &State, layer: &mut Vec<El>) {
         || home_target.is_none()
         || home_target.as_deref() == Some(browser.current_path.as_str());
 
-    let mut nav_actions = layout::action_row().separate(Space::Sm).child(button_tx(
+    let mut toolbar_leading = vec![button_tx(
         PARENT_BUTTON,
         t("directoryBrowser.goToParent"),
         busy || parent_target.is_none(),
@@ -94,9 +102,9 @@ pub(crate) fn append_overlay(s: &State, layer: &mut Vec<El>) {
                 navigate(s, Some(parent), tx);
             }
         }),
-    ));
+    )];
     if let Some(home) = home_target {
-        nav_actions = nav_actions.child(button_tx(
+        toolbar_leading.push(button_tx(
             HOME_BUTTON,
             t("directoryBrowser.goToHome"),
             home_disabled,
@@ -105,14 +113,19 @@ pub(crate) fn append_overlay(s: &State, layer: &mut Vec<El>) {
             }),
         ));
     }
-    nav_actions = nav_actions.child(button_tx(
-        GO_BUTTON,
-        t("directoryBrowser.goToTypedPath"),
-        busy || browser.path_input.text.trim().is_empty(),
+    let new_folder_btn = button_tx(
+        NEW_FOLDER_BUTTON,
+        if creating {
+            t("directoryBrowser.creating")
+        } else {
+            t("directoryBrowser.newFolder")
+        },
+        !browser.can_create_folder() || browser.create_open,
         screen::action_tx(&scope, move |s, tx| {
-            with_locale(render_locale, || submit_path_input(s, tx));
+            with_locale(render_locale, || open_create_folder(s, tx));
         }),
-    ));
+    );
+    let nav_toolbar = browser_theme::toolbar(toolbar_leading, Some(new_folder_btn));
 
     let create_panel = browser.create_open.then(|| {
         let name_field = layout::hinted_field(
@@ -218,11 +231,12 @@ pub(crate) fn append_overlay(s: &State, layer: &mut Vec<El>) {
             let hover_scope = scope.clone();
             let press_scope = scope.clone();
             let move_scope = scope.clone();
-            let mut up_row = list_theme::command_row(
+            let mut up_row = browser_theme::folder_row(
                 UP_ROW.to_owned(),
+                &browser_theme::ARROW_UP,
                 "..",
                 Some(t("directoryBrowser.upOneLevel")),
-                None,
+                false,
                 browser.selected == Some(RowSelection::Parent),
                 busy,
                 move |s: &mut State, hovered, _| {
@@ -266,11 +280,12 @@ pub(crate) fn append_overlay(s: &State, layer: &mut Vec<El>) {
                 let hover_scope = scope.clone();
                 let press_scope = scope.clone();
                 let move_scope = scope.clone();
-                let mut row_el = list_theme::command_row(
+                let mut row_el = browser_theme::folder_row(
                     folder_row_key(index),
+                    &browser_theme::FOLDER,
                     &folder.name,
                     None,
-                    None,
+                    true,
                     browser.selected == Some(RowSelection::Folder(index)),
                     busy,
                     move |s: &mut State, hovered, _| {
@@ -286,8 +301,7 @@ pub(crate) fn append_overlay(s: &State, layer: &mut Vec<El>) {
                             with_locale(render_locale, || navigate(s, Some(path.clone()), tx));
                         }
                     },
-                )
-                .literal_direction();
+                );
                 if !busy {
                     row_el = row_el.on_pointer_move(move |s: &mut State, p| {
                         if !s.current_scope(&move_scope) {
@@ -308,19 +322,7 @@ pub(crate) fn append_overlay(s: &State, layer: &mut Vec<El>) {
 
     let list = list_theme::list(title, browser.viewport.1, rows).key(LIST_KEY);
     let can_confirm = !busy && browser.effective_target_path().is_some();
-    let footer = rune_theme_codenomad::button::modal_footer([
-        button_tx(
-            NEW_FOLDER_BUTTON,
-            if creating {
-                t("directoryBrowser.creating")
-            } else {
-                t("directoryBrowser.newFolder")
-            },
-            !browser.can_create_folder() || browser.create_open,
-            screen::action_tx(&scope, move |s, tx| {
-                with_locale(render_locale, || open_create_folder(s, tx));
-            }),
-        ),
+    let footer = rune_theme_codenomad::button::confirm_footer(
         button_tx(
             CANCEL_BUTTON,
             t("directoryBrowser.close"),
@@ -335,7 +337,7 @@ pub(crate) fn append_overlay(s: &State, layer: &mut Vec<El>) {
             }),
         )
         .key(OPEN_BUTTON),
-    ]);
+    );
 
     let key_scope = scope.clone();
     let body = col()
@@ -345,8 +347,8 @@ pub(crate) fn append_overlay(s: &State, layer: &mut Vec<El>) {
         .on_key(move |s: &mut State, event, tx| {
             s.current_scope(&key_scope) && with_locale(render_locale, || handle_key(s, event, tx))
         })
-        .child(path_field)
-        .child(nav_actions)
+        .child(address_row)
+        .child(nav_toolbar)
         .children(create_panel)
         .child(list)
         .child(footer);

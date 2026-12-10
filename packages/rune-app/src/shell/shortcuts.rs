@@ -234,7 +234,9 @@ fn home_focus_allows_browse(tx: &Tx) -> bool {
     match tx.focused() {
         None => true,
         Some(key) if key.ends_with("/input") => false,
-        Some("browse" | "open-folder" | "new-temporary-tab" | "refresh-projects") => true,
+        Some(
+            "browse" | "browse-folders" | "open-folder" | "new-temporary-tab" | "refresh-projects",
+        ) => true,
         Some(key) => {
             (key.starts_with("project-") && !key.starts_with("project-tabs-"))
                 || key.starts_with("recent-")

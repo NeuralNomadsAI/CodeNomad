@@ -11,8 +11,8 @@ pub use icons::{
     GITHUB, HEART, LAPTOP, MONITOR_SMARTPHONE, PLUS, REFRESH_CW, SCAN_QR_CODE, TRASH,
 };
 pub use remote::{
-    folder_current_heading, folder_row, remote_address_row, remote_error, remote_loading,
-    remote_navigation_header, remote_section,
+    browse_folders_button, recent_empty_state, remote_error, remote_loading, remote_section,
+    source_folder_action, source_row,
 };
 pub use sidecars::{
     sidecar_browse_row, sidecar_form_field, sidecar_form_panel, sidecar_name_port_row,
@@ -73,18 +73,21 @@ pub fn recent_header_right(
     source_glyph: &'static Icon,
     source_label: &str,
     show_source_name: bool,
+    info_button: Option<El>,
 ) -> El {
     let source = source_indicator(source_glyph, source_label, show_source_name);
-    match retry {
-        Some(retry) => row()
-            .center_y()
-            .separate(Space::Sm)
-            .min_w(0.0)
-            .shrink()
-            .child(retry)
-            .child(source),
-        None => source,
+    if retry.is_none() && info_button.is_none() {
+        return source;
     }
+    let mut trailing = row().center_y().separate(Space::Sm).min_w(0.0).shrink();
+    if let Some(retry) = retry {
+        trailing = trailing.child(retry);
+    }
+    trailing = trailing.child(source);
+    if let Some(info) = info_button {
+        trailing = trailing.child(info);
+    }
+    trailing
 }
 
 pub fn shell(

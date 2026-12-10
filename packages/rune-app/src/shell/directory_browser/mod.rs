@@ -76,6 +76,7 @@ pub(crate) struct Browser {
     in_flight: Option<InFlight>,
     current_path: String,
     current_server_path: Option<String>,
+    drives_sentinel: Option<String>,
     parent_path: Option<String>,
     home_path: Option<String>,
     folders: Vec<Folder>,
@@ -103,6 +104,7 @@ impl Browser {
         self.in_flight = None;
         self.current_path.clear();
         self.current_server_path = None;
+        self.drives_sentinel = None;
         self.parent_path = None;
         self.home_path = None;
         self.folders.clear();
@@ -141,7 +143,11 @@ impl Browser {
     pub(super) fn effective_target_path(&self) -> Option<String> {
         let typed = self.path_input.text.trim();
         if !typed.is_empty() {
-            Some(typed.to_owned())
+            if self.drives_sentinel.as_deref() == Some(typed) {
+                None
+            } else {
+                Some(typed.to_owned())
+            }
         } else if !self.current_path.is_empty() {
             Some(self.current_path.clone())
         } else {
@@ -611,6 +617,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
             sort_folders(&mut listing.folders);
             let next_path = listing.absolute.unwrap_or_default();
             let browser = &mut s.shell.directory_browser;
+            browser.drives_sentinel = next_path.is_empty().then(|| listing.current.clone());
             browser.current_path = next_path.clone();
             browser.current_server_path = (!next_path.is_empty()).then_some(listing.current);
             browser.parent_path = listing.parent;

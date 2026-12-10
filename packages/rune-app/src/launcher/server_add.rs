@@ -111,9 +111,7 @@ impl ServerAddState {
 }
 
 pub(super) fn secret_entry_allowed(l: &super::Launcher) -> bool {
-    l.version_meta
-        .as_ref()
-        .is_some_and(super::VersionMeta::allows_secret_entry)
+    super::saved_server::host_version_meta(l).is_some_and(super::VersionMeta::allows_secret_entry)
 }
 
 pub(crate) fn poll(s: &mut State) -> bool {
@@ -211,11 +209,8 @@ fn add(s: &mut State, request_access: bool) {
     };
     if l.server_add.busy
         || l.pending
-        || l.saved_server.is_some()
-        || l.authentication_required
-        || !l
-            .version_meta
-            .as_ref()
+        || (l.saved_server.is_none() && l.authentication_required)
+        || !super::saved_server::host_version_meta(l)
             .is_some_and(super::VersionMeta::allows_server_add)
     {
         return;
@@ -250,7 +245,7 @@ fn add(s: &mut State, request_access: bool) {
         l.server_add.error = Some(ServerError::SecretEntryForbidden.error_key());
         return;
     }
-    let Some(backend) = l.connection.clone() else {
+    let Some(backend) = super::saved_server::host(l).cloned() else {
         l.server_add.error = Some(ServerError::Unreachable.error_key());
         return;
     };
