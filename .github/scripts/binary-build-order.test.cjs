@@ -22,15 +22,16 @@ test("release channels share reusable-release and publish Rune-only artifacts af
   assert.equal(prJobs["tests-release-version"].needs, "authorize")
 })
 
-test("Rune release prioritizes Windows and Android and uploads every platform progressively", () => {
+test("Rune release builds Windows first, Android second, and uploads every platform progressively", () => {
   const { jobs } = workflow("reusable-rune-release.yml")
-  const priorityBuilds = ["build-rune-web", "build-rune-windows", "build-rune-android"]
-  for (const id of priorityBuilds) {
+  const firstBuilds = ["build-rune-web", "build-rune-windows"]
+  for (const id of firstBuilds) {
     assert.ok(jobs[id], id)
     assert.ok(!jobs[id].needs.includes("upload-rune-windows"), id)
     assert.ok(!jobs[id].needs.includes("upload-rune-android"), id)
   }
   assert.deepEqual(jobs["upload-rune-windows"].needs, ["gate", "prepare-release", "build-rune-windows", "sign-rune-windows"])
+  assert.deepEqual(jobs["build-rune-android"].needs, ["gate", "prepare-release", "upload-rune-windows"])
   assert.deepEqual(jobs["upload-rune-android"].needs, ["gate", "prepare-release", "sign-rune-android"])
 
   const deferredBuilds = [

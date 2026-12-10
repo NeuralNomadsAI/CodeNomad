@@ -2872,7 +2872,7 @@ jobs:
           bash .github/scripts/upload-rune-draft-assets.sh
 
   build-rune-android:
-    needs: [gate, prepare-release]
+    needs: [gate, prepare-release, upload-rune-windows]
     if: ${{ needs.gate.outputs.run == 'true' && inputs.include_android != false }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
