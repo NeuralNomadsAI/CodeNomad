@@ -1,3 +1,4 @@
+import fsSync from "node:fs"
 import fs from "node:fs/promises"
 import { performance } from "node:perf_hooks"
 import path from "node:path"
@@ -13,8 +14,11 @@ export const PRESENCE_EXPIRY_MS = 15_000
 // waits (bounded) for it before its first plugin RPC.
 export const PRESENCE_READY_SUFFIX = ".ready"
 const LEASE = /^[\da-f-]+\.lease$/
+const PREPARE_LEASE = /^([\da-f-]+\.lease)\.prepare(?:\/|$)/
+const WATCH_RECURSIVE = process.platform === "win32" || process.platform === "darwin"
 
 type Follower = { acknowledged: ReadonlySet<string> }
+type ReadinessWake = (leaseHints?: ReadonlySet<string>) => void
 type Snapshot = {
   users: number
   checkedAt: number
@@ -22,6 +26,27 @@ type Snapshot = {
   pending?: Promise<readonly string[]>
   followers: Set<Follower>
   marked: Set<string>
+  readinessWakes?: Set<ReadinessWake>
+  rootWatcher?: fsSync.FSWatcher
+  prepareWatchers?: Map<string, fsSync.FSWatcher>
+  wakeTimer?: ReturnType<typeof setImmediate>
+  pendingLeaseHints?: Set<string>
+}
+
+function classifyWatchEvent(filename: string | Buffer | null | undefined, parentLease?: string): { relevant: boolean; lease?: string } {
+  if (filename == null) return { relevant: true, lease: parentLease }
+  const normalized = String(filename).replaceAll("\\", "/")
+  if (!normalized) return { relevant: true, lease: parentLease }
+  if (parentLease) {
+    return { relevant: normalized.endsWith(".json"), lease: parentLease }
+  }
+  const match = PREPARE_LEASE.exec(normalized)
+  if (!match) return { relevant: false }
+  // React to new `.prepare` folders and `.json` challenge requests only; ignore `.ack`/`.scope` writes.
+  if (normalized === `${match[1]}.prepare` || normalized.endsWith(".json")) {
+    return { relevant: true, lease: match[1] }
+  }
+  return { relevant: false }
 }
 
 // Each native Location loads each plugin, and the independently bundled plugins
@@ -42,6 +67,94 @@ function acquireSnapshot(directory: string) {
   entry.users++
   // Each handle owns only the marker writes it admits, even across bundle copies.
   const writes = new Set<Promise<void>>()
+  const closePrepareWatchers = () => {
+    if (!entry.prepareWatchers) return
+    for (const watcher of entry.prepareWatchers.values()) {
+      try { watcher.close() } catch {}
+    }
+    entry.prepareWatchers.clear()
+  }
+  const closeWatchers = () => {
+    if (entry.wakeTimer !== undefined) {
+      clearImmediate(entry.wakeTimer)
+      entry.wakeTimer = undefined
+    }
+    entry.pendingLeaseHints?.clear()
+    if (entry.rootWatcher) {
+      try { entry.rootWatcher.close() } catch {}
+      entry.rootWatcher = undefined
+    }
+    closePrepareWatchers()
+  }
+  const scheduleWake = (leaseHint?: string) => {
+    if (!entry.readinessWakes?.size) return
+    if (leaseHint) (entry.pendingLeaseHints ??= new Set()).add(leaseHint)
+    if (entry.wakeTimer !== undefined) return
+    entry.wakeTimer = setImmediate(() => {
+      entry.wakeTimer = undefined
+      const hints = entry.pendingLeaseHints && entry.pendingLeaseHints.size > 0
+        ? new Set(entry.pendingLeaseHints)
+        : undefined
+      entry.pendingLeaseHints?.clear()
+      for (const wake of [...(entry.readinessWakes ?? [])]) wake(hints)
+    })
+    entry.wakeTimer.unref?.()
+  }
+  const watchPrepareDir = (lease: string) => {
+    if (WATCH_RECURSIVE || !entry.readinessWakes?.size || !LEASE.test(lease)) return
+    const map = entry.prepareWatchers ??= new Map()
+    if (map.has(lease)) return
+    const target = path.join(directory, `${lease}.prepare`)
+    try {
+      const watcher = fsSync.watch(target, { persistent: false }, (_event, filename) => {
+        const classified = classifyWatchEvent(filename, lease)
+        if (classified.relevant) scheduleWake(classified.lease)
+      })
+      watcher.unref?.()
+      watcher.on("error", () => {
+        if (map.get(lease) === watcher) map.delete(lease)
+        try { watcher.close() } catch {}
+      })
+      map.set(lease, watcher)
+    } catch {}
+  }
+  const ensureRootWatcher = () => {
+    if (!entry.readinessWakes?.size) {
+      closeWatchers()
+      return
+    }
+    if (entry.rootWatcher) return
+    try {
+      const watcher = fsSync.watch(directory, WATCH_RECURSIVE ? { recursive: true, persistent: false } : { persistent: false }, (_event, filename) => {
+        const classified = classifyWatchEvent(filename)
+        if (!classified.relevant) return
+        if (!WATCH_RECURSIVE && classified.lease) watchPrepareDir(classified.lease)
+        scheduleWake(classified.lease)
+      })
+      watcher.unref?.()
+      watcher.on("error", () => {
+        if (entry.rootWatcher === watcher) entry.rootWatcher = undefined
+        try { watcher.close() } catch {}
+      })
+      entry.rootWatcher = watcher
+    } catch {}
+  }
+  const prunePrepareWatchers = (freshLeases: readonly string[]) => {
+    if (WATCH_RECURSIVE || !entry.prepareWatchers) return
+    const active = new Set(freshLeases)
+    for (const [lease, watcher] of entry.prepareWatchers) {
+      if (!active.has(lease)) {
+        try { watcher.close() } catch {}
+        entry.prepareWatchers.delete(lease)
+      }
+    }
+  }
+  const syncPrepareWatchers = (leases: readonly string[]) => {
+    if (!entry.readinessWakes?.size) return
+    ensureRootWatcher()
+    if (WATCH_RECURSIVE) return
+    for (const lease of leases) watchPrepareDir(lease)
+  }
   return {
     read(): Promise<readonly string[]> {
       if (entry.pending) return entry.pending
@@ -51,12 +164,23 @@ function acquireSnapshot(directory: string) {
         // Age from scan admission, not completion: a slow scan gets no extra TTL.
         entry.checkedAt = checkedAt
         entry.leases = leases
+        prunePrepareWatchers(leases)
         return leases
       }).finally(() => { entry.pending = undefined })
       return entry.pending
     },
     join(follower: Follower) { entry.followers.add(follower) },
     leave(follower: Follower) { entry.followers.delete(follower) },
+    watchReadiness(wake: ReadinessWake) {
+      const wakes = entry.readinessWakes ??= new Set()
+      wakes.add(wake)
+      ensureRootWatcher()
+      return () => {
+        wakes.delete(wake)
+        if (wakes.size === 0) closeWatchers()
+      }
+    },
+    syncReadinessWatchers(leases: readonly string[]) { syncPrepareWatchers(leases) },
     // Marks each lease every follower has acknowledged; a failed write is retried
     // on a later reconciliation. A marker never implies a later re-registration.
     acknowledge() {
@@ -73,7 +197,10 @@ function acquireSnapshot(directory: string) {
     },
     async drain() { await Promise.all(writes) },
     release() {
-      if (--entry.users === 0 && snapshots.get(directory) === entry) snapshots.delete(directory)
+      if (--entry.users === 0 && snapshots.get(directory) === entry) {
+        closeWatchers()
+        snapshots.delete(directory)
+      }
     },
   }
 }
@@ -241,14 +368,78 @@ export async function followPresence(
   primary?.join(follower)
   let dispose: (() => void | Promise<void>) | undefined
   let stopped = false
+  let started = false
   let pending: Promise<void> | undefined
+  let pendingKind: "full" | "readiness" | undefined
   let cleanup: Promise<void> | undefined
   let released = false
   let readiness: ReturnType<typeof registeredReadiness> | undefined
-  const reconcile = () => {
-    if (pending) return pending
+  let lastPrimaryLeases: readonly string[] = []
+  let readinessDirty = false
+  let fullReconcileDirty = false
+  let nextFullReconcile: Promise<void> | undefined
+  const pendingHints = new Set<string>()
+  let unwatchReadiness: (() => void) | undefined
+  const runTrailing = () => {
+    if (stopped || !started) return
+    if (fullReconcileDirty) {
+      if (nextFullReconcile) return
+      fullReconcileDirty = false
+      readinessDirty = false
+      void reconcile().catch(onError)
+      return
+    }
+    if (readinessDirty) {
+      readinessDirty = false
+      reconcileReadiness()
+    }
+  }
+  const reconcileReadiness = (hints?: ReadonlySet<string>) => {
+    if (stopped || !started) return
+    if (hints) for (const hint of hints) pendingHints.add(hint)
+    if (pending) {
+      readinessDirty = true
+      return
+    }
+    if (!dispose || !readiness) {
+      pendingHints.clear()
+      void reconcile().catch(onError)
+      return
+    }
+    const leases = pendingHints.size > 0
+      ? [...new Set([...lastPrimaryLeases, ...pendingHints])]
+      : lastPrimaryLeases
+    pendingHints.clear()
+    if (leases.length === 0) return
+    primary?.syncReadinessWatchers(leases)
+    pendingKind = "readiness"
+    pending = (async () => {
+      if (!stopped && Boolean(dispose) && readiness) await readiness.reconcile(leases)
+    })().catch(error => {
+      if (!stopped) onError(error)
+    }).finally(() => {
+      pending = undefined
+      pendingKind = undefined
+      runTrailing()
+    })
+  }
+  const reconcile = (): Promise<void> => {
+    if (pending) {
+      if (pendingKind === "full") return pending
+      // A readiness-only pass is running; wait for it and run (or join) a full pass.
+      fullReconcileDirty = true
+      return nextFullReconcile ??= pending.catch(() => {}).then(() => {
+        nextFullReconcile = undefined
+        if (pending && pendingKind === "full") return pending
+        return reconcile()
+      })
+    }
+    fullReconcileDirty = false
+    readinessDirty = false
+    pendingKind = "full"
     pending = (async () => {
       const observed = stopped ? [] : await Promise.all(readers.map(reader => reader.read()))
+      lastPrimaryLeases = observed[0] ?? []
       const active = !stopped && observed.some(leases => leases.length > 0)
       if ((active || registerWithoutPresence()) && !dispose && !stopped) {
         dispose = await register()
@@ -262,32 +453,53 @@ export async function followPresence(
         await dispose()
         dispose = undefined
       }
-      if (!stopped && dispose) await readiness?.reconcile(observed[0] ?? [])
+      if (!stopped && dispose && readiness) {
+        primary?.syncReadinessWatchers(lastPrimaryLeases)
+        await readiness.reconcile(lastPrimaryLeases)
+      }
       follower.acknowledged = new Set(dispose ? observed[0] : [])
       // Outside the serialized reconciliation: marker IO must not delay or
       // swallow the next presence check.
       if (!stopped) primary?.acknowledge()
-    })().finally(() => { pending = undefined })
+    })().finally(() => {
+      pending = undefined
+      pendingKind = undefined
+      runTrailing()
+    })
     return pending
   }
   const releaseReaders = () => {
     if (released) return
     released = true
+    unwatchReadiness?.()
+    unwatchReadiness = undefined
     primary?.leave(follower)
     readers.forEach(reader => reader.release())
   }
   try {
     await reconcile()
   } catch (error) {
+    stopped = true
+    readinessDirty = false
+    fullReconcileDirty = false
     try { await readiness?.close(); await dispose?.() }
     finally { releaseReaders() }
     throw error
+  }
+  started = true
+  if (readinessLocation && primary) {
+    unwatchReadiness = primary.watchReadiness(hints => reconcileReadiness(hints))
+    if (lastPrimaryLeases.length > 0) primary.syncReadinessWatchers(lastPrimaryLeases)
   }
   const timer = setInterval(() => void reconcile().catch(onError), PRESENCE_INTERVAL_MS)
   timer.unref?.()
   const stop = () => cleanup ??= (async () => {
     stopped = true
+    readinessDirty = false
+    fullReconcileDirty = false
     clearInterval(timer)
+    unwatchReadiness?.()
+    unwatchReadiness = undefined
     try {
       await pending?.catch(onError)
       await reconcile()

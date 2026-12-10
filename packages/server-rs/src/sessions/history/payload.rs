@@ -72,7 +72,7 @@ fn process_window_payload(
         let raw_bytes = raw_str.as_bytes();
         let offset = raw_bytes.as_ptr() as usize - body.as_ptr() as usize;
         let raw_range = offset..offset + raw_bytes.len();
-        if !status.is_success() || !media_stream::validate_json_syntax_while(raw_bytes, current) {
+        if !status.is_success() {
             return Err(blocked("unavailable"));
         }
         let mut envelope_map = serde_json::Map::new();
@@ -124,7 +124,10 @@ fn process_window_payload(
             let Some(messages_str) = messages_raw else {
                 return Err(blocked("unavailable"));
             };
-            let can_defer = defer && media::valid_id(id) && media::valid_id(session);
+            let can_defer = defer
+                && media::valid_id(id)
+                && media::valid_id(session)
+                && media_stream::may_contain_image_uri(messages_str.as_bytes());
             let (ws_enc, ses_enc) =
                 if can_defer { (media::encode(id), media::encode(session)) } else { (String::new(), String::new()) };
             let raw_base = raw_str.as_ptr() as usize;
@@ -252,12 +255,7 @@ fn process_window_payload(
     if reference && raw_len > 24 * 1024 * 1024 {
         return Err(blocked("unsupported_storage"));
     }
-    if raw_range.start > 0 {
-        body.copy_within(raw_range, 0);
-    }
-    body.truncate(raw_len);
-    body.shrink_to_fit();
-    Ok((body.into(), refs_valid))
+    Ok((detach_or_slice(body.into(), raw_range), refs_valid))
 }
 
 fn valid_outline_payload(action: &str, raw: &str, current: impl Fn() -> bool + Copy) -> bool {

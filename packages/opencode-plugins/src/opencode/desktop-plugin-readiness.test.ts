@@ -5,6 +5,7 @@ import { randomUUID } from "node:crypto"
 import path from "node:path"
 import os from "node:os"
 import { syncBuiltinESMExports } from "node:module"
+import { performance } from "node:perf_hooks"
 import { setTimeout as delay } from "node:timers/promises"
 import { ownReadiness, registeredReadiness, READINESS_MAX_PENDING } from "./desktop-plugin-readiness"
 import { DesktopPluginLifecycle, type DesktopPluginReadinessTarget } from "./desktop-plugin-lifecycle"
@@ -366,4 +367,98 @@ test("readiness never rejects and settles at once when the backend stops before 
   await presence()
   assert.equal(await presence.ready, false)
   assert.ok(Date.now() - started < 1_000, "disposal ends the bounded wait")
+})
+
+test("followPresence answers sequential readiness challenges via watcher without waiting for the 2s presence interval", async t => {
+  const f = await fixture(t)
+  const location = path.join(f.root, "project")
+  const stop = await followPresence(f.root, async () => () => {}, console.error, async () => false, location)
+  t.after(stop)
+  const started = Date.now()
+  const nonces = new Set<string>()
+  for (let i = 0; i < 4; i++) {
+    const ack = await f.owner.prepare(location, AbortSignal.timeout(1_500), () => {})
+    assert.equal(ack.directory, location)
+    assert.equal(ack.lease, path.basename(f.lease))
+    nonces.add(ack.nonce)
+  }
+  const elapsed = Date.now() - started
+  assert.equal(nonces.size, 4, "each sequential challenge must remain fresh with a distinct nonce")
+  assert.ok(elapsed < 1_500, `4 sequential readiness challenges should not wait on the 2s interval (took ${elapsed}ms)`)
+  await stop()
+})
+
+test("followPresence startup failure does not leak watchers or race readiness reconciliation against close", async t => {
+  const f = await fixture(t)
+  const location = path.join(f.root, "project")
+  // Block readiness namespace creation by placing a regular file where `readiness` dir belongs.
+  await fs.writeFile(path.join(f.root, "readiness"), "blocker")
+  let disposed = 0
+  let errors = 0
+  await assert.rejects(
+    followPresence(f.root, async () => () => { disposed++ }, () => { errors++ }, async () => false, location),
+  )
+  assert.equal(disposed, 1, "failed initial readiness must dispose the registration once")
+  assert.equal(errors, 0, "no trailing watcher error may fire after startup failure")
+  // A challenge written after startup failure must not wake any leaked watcher or produce an ACK.
+  await fs.mkdir(`${f.lease}.prepare`, { recursive: true })
+  await fs.writeFile(
+    path.join(`${f.lease}.prepare`, `${randomUUID()}.json`),
+    JSON.stringify({ version: 1, nonce: randomUUID(), lease: path.basename(f.lease), directory: location, expires: Date.now() + 4_000 }),
+  )
+  await delay(60)
+  assert.equal((await fs.readdir(`${f.lease}.prepare`)).filter(name => name.endsWith(".ack")).length, 0)
+  assert.equal((await fs.readdir(f.root)).some(name => name.endsWith(".scope")), false)
+})
+
+test("stop.reconcile called during an in-flight readiness pass runs a full reconciliation after it", async t => {
+  const f = await fixture(t)
+  const location = path.join(f.root, "project")
+  let disposed = 0
+  const stop = await followPresence(f.root, async () => () => { disposed++ }, console.error, async () => false, location)
+  t.after(stop)
+  // Block the watcher-triggered readiness pass when opening the `.ack` file.
+  let enterAck!: () => void
+  let releaseAck!: () => void
+  const ackEntered = new Promise<void>(resolve => { enterAck = resolve })
+  const ackHold = new Promise<void>(resolve => { releaseAck = resolve })
+  const originalOpen = fs.open
+  let heldOnce = false
+  t.mock.method(fs, "open", async (...args: Parameters<typeof fs.open>) => {
+    if (!heldOnce && String(args[0]).endsWith(".ack") && args[1] === "wx") {
+      heldOnce = true
+      enterAck()
+      await ackHold
+    }
+    return originalOpen(...args)
+  })
+  syncBuiltinESMExports()
+  t.after(() => { releaseAck(); t.mock.restoreAll(); syncBuiltinESMExports() })
+
+  const preparing = f.owner.prepare(location, AbortSignal.timeout(3_000), () => {})
+  await ackEntered
+  let fullPassScans = 0
+  const originalReaddir = fs.readdir
+  t.mock.method(fs, "readdir", (...args: Parameters<typeof fs.readdir>) => {
+    if (args[0] === f.root) fullPassScans++
+    return originalReaddir(...args)
+  })
+  syncBuiltinESMExports()
+
+  // Remove the lease and advance past the shared observation TTL so a full reconciliation observes it.
+  const origPerfNow = performance.now.bind(performance)
+  let offset = 0
+  t.mock.method(performance, "now", () => origPerfNow() + offset)
+  await fs.rm(f.lease)
+  offset = 5_000
+
+  const fullReconcile = stop.reconcile()
+  assert.equal(disposed, 0, "full reconcile must wait for the in-flight readiness pass to finish")
+  releaseAck()
+  // Removing the lease mid-challenge may fail the caller's readiness check; we assert the full reconcile completes.
+  await preparing.catch(() => {})
+  await fullReconcile
+  assert.equal(fullPassScans, 1, "stop.reconcile() must execute a full presence scan rather than returning the readiness pass")
+  assert.equal(disposed, 1, "full reconcile must observe the removed lease and dispose the registration")
+  await stop()
 })

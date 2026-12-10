@@ -316,9 +316,6 @@ pub async fn handle(
                 Recheck::Conflict => return blocked("conflict"),
                 Recheck::Unavailable => return blocked("unavailable"),
             }
-            if !placement.operation_current(&app, &id).await {
-                return blocked("unavailable");
-            }
             let rpc_limit = 24 * 1024 * 1024 + 64 * 1024;
             // Outline expands JSON into a `Value` tree. Window projects bytes in place,
             // with up to 8 MiB more for decoding one deferred image URI.

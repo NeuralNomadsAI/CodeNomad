@@ -13,6 +13,12 @@ type BindingIdentity = { dev: bigint; ino: bigint }
 const verifiedBindings = new WeakMap<object, Map<string, BindingIdentity>>()
 const READ_BUSY_TIMEOUT_MS = 1000
 
+let sqliteModulePromise: Promise<typeof import("node:sqlite")> | undefined
+const loadSqlite = () => sqliteModulePromise ??= import("node:sqlite").catch((error) => {
+  sqliteModulePromise = undefined
+  throw error
+})
+
 async function openVerifiedHistoryDatabase(
   ctx: Plugin.Context,
   configured: string,
@@ -24,7 +30,7 @@ async function openVerifiedHistoryDatabase(
   const canReuse = reuseBinding && fileStat.ino !== 0n
   const storageObj = ctx.storage as unknown as object
   const known = canReuse ? verifiedBindings.get(storageObj)?.get(resolved) : undefined
-  const { DatabaseSync } = await import("node:sqlite")
+  const { DatabaseSync } = await loadSqlite()
   if (known && known.dev === fileStat.dev && known.ino === fileStat.ino) {
     signal.throwIfAborted()
     const db = new DatabaseSync(resolved, { readOnly: true, timeout: READ_BUSY_TIMEOUT_MS })
