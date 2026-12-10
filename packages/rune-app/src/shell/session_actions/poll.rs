@@ -317,7 +317,6 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     for (id, return_focus, is_bulk, backend, rx) in del_writes {
         match rx.try_recv() {
             Ok(super::DeleteOutcome::Deleted) => {
-                s.session_actions.deleting.remove(&id);
                 deleted_ids.push((id, return_focus));
                 changed = true;
             }
@@ -346,7 +345,15 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     }
     s.session_actions.delete_writes = remaining_del;
     for (id, return_focus) in deleted_ids {
+        s.session_actions.deleting.remove(&id);
         apply_deleted_session(s, &id, return_focus, tx);
+    }
+    if s.session_actions.delete_refresh_pending && s.session_actions.deleting.is_empty() {
+        s.session_actions.delete_refresh_pending = false;
+        if let Some(l) = s.screen.launcher_mut() {
+            l.search_results.invalidate();
+        }
+        workspace::schedule_catalogue_refresh(s);
     }
     if single_delete_failed {
         notifications::emit_outcome(

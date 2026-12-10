@@ -457,18 +457,23 @@ fn detach_deleted_active_session(s: &mut State, session_id: &str) {
 }
 
 fn collect_deleted_subtree(s: &State, session_id: &str) -> Vec<String> {
+    let scope = active_scope(s);
     let mut out = vec![session_id.to_owned()];
-    let Some((backend, project, _)) = active_scope(s) else {
-        return out;
-    };
     let mut visited = HashSet::from([session_id.to_owned()]);
     let mut cursor = 0;
     while cursor < out.len() {
         let parent = out[cursor].clone();
         cursor += 1;
-        for child in backend.session_children(&project, &parent) {
-            if visited.insert(child.id.clone()) {
-                out.push(child.id);
+        if let Some((backend, project, _)) = &scope {
+            for child in backend.session_children(project, &parent) {
+                if visited.insert(child.id.clone()) {
+                    out.push(child.id);
+                }
+            }
+        }
+        for child_id in workspace::session_children_ids(s, &parent) {
+            if visited.insert(child_id.clone()) {
+                out.push(child_id);
             }
         }
     }
@@ -519,12 +524,18 @@ pub(super) fn apply_deleted_session(
         crate::launcher::clear_pending_warm_preview(s, Some(id));
     }
     let batch_done = s.session_actions.deleting.is_empty();
-    let deleting = &s.session_actions.deleting;
+    let deleting_subtrees: HashSet<String> = s
+        .session_actions
+        .deleting
+        .iter()
+        .flat_map(|id| collect_deleted_subtree(s, id))
+        .collect();
     let mut fallback = None;
     let mut focus_fallback = None;
     if let Some(l) = s.screen.launcher_mut() {
-        let is_surviving =
-            |id: &String| !deleted_set.contains(id.as_str()) && !deleting.contains(id.as_str());
+        let is_surviving = |id: &String| {
+            !deleted_set.contains(id.as_str()) && !deleting_subtrees.contains(id.as_str())
+        };
         if let Some(pos) = visible.iter().position(|id| id == session_id) {
             let neighbor = visible
                 .iter()
@@ -555,7 +566,7 @@ pub(super) fn apply_deleted_session(
                 l.sessions
                     .iter()
                     .chain(l.linked.rows.iter())
-                    .find(|r| !deleting.contains(&r.id))
+                    .find(|r| !deleting_subtrees.contains(&r.id))
                     .map(|r| r.id.clone())
             });
         if active && fallback.is_none() {
@@ -593,6 +604,9 @@ pub(super) fn apply_deleted_session(
         tx.return_focus(target, tx.focus_visible());
     }
     if batch_done {
+        s.session_actions.delete_refresh_pending = false;
         workspace::schedule_catalogue_refresh(s);
+    } else {
+        s.session_actions.delete_refresh_pending = true;
     }
 }

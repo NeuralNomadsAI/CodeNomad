@@ -180,7 +180,7 @@ struct ExpandAttemptKey {
     children_version: u64,
 }
 
-pub(super) enum DeleteOutcome {
+enum DeleteOutcome {
     Deleted,
     Failed,
     Unauthorized,
@@ -213,6 +213,7 @@ pub(crate) struct Host {
     archiving: HashSet<String>,
     archive_writes: Vec<(String, bool, Backend, Receiver<Result<(), bool>>)>,
     deleting: HashSet<String>,
+    delete_refresh_pending: bool,
     delete_writes: Vec<(
         String,
         Option<String>,
@@ -280,6 +281,7 @@ impl Host {
         self.archiving.clear();
         self.archive_writes.clear();
         self.deleting.clear();
+        self.delete_refresh_pending = false;
         self.delete_writes.clear();
         self.rename = None;
         self.delete_confirm = None;
