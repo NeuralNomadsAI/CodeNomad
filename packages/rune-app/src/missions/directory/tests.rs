@@ -89,7 +89,7 @@ fn closed_mission_opens_its_observed_request_on_the_first_click() {
                 super::super::panel_body(
                     &s.0,
                     |s: &mut Harness| (Some(&mut s.0), &mut s.1),
-                    rune::el(),
+                    None,
                     None,
                     Some(std::rc::Rc::new(
                         |s: &mut Harness, request, _: &mut rune::Tx| {

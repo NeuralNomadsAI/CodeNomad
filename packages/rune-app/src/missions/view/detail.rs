@@ -14,10 +14,40 @@ use rune_theme_codenomad::{
 };
 use std::rc::Rc;
 
+pub(super) fn collapsed_detail<S: 'static>(
+    ui: &Panel,
+    owner: Scoped<S>,
+    actions: Option<El>,
+    layers: &mut Vec<El>,
+) -> Option<El> {
+    let calendar_content = ui.selected.as_deref().and_then(|selected_id| {
+        let calendar = ui
+            .calendars
+            .entries
+            .iter()
+            .find(|cal| cal.current_mission_id() == Some(selected_id))?;
+        crate::missions::calendars::collapsed_detail(ui, calendar, owner, layers)
+    });
+    if calendar_content.is_none() && actions.is_none() {
+        return None;
+    }
+    let mut result = mtheme::column()
+        .key("mission-detail")
+        .role("region")
+        .label(t("missions.control.overview"));
+    if let Some(calendar_content) = calendar_content {
+        result = result.child(calendar_content);
+    }
+    if let Some(actions) = actions {
+        result = result.child(actions);
+    }
+    Some(result)
+}
+
 pub(super) fn detail<S: 'static>(
     ui: &Panel,
     owner: Scoped<S>,
-    actions: El,
+    actions: Option<El>,
     open_question: Option<OpenQuestion<S>>,
     on_reader_open: fn(&mut S, &mut Tx),
     layers: &mut Vec<El>,
@@ -84,7 +114,9 @@ pub(super) fn detail<S: 'static>(
         }
         // Solid omits the scenario/playbook chip under every mission row, keeping
         // only live lifecycle callouts/unsettled controls when present.
-        result = result.child(actions);
+        if let Some(actions) = actions {
+            result = result.child(actions);
+        }
         if let Some(attention) = &snapshot.header.tasks.page.attention {
             let (remaining, exact) = snapshot.attention_remaining();
             let counts = &attention.counts;

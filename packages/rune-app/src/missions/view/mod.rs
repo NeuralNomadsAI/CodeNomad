@@ -4,7 +4,7 @@ pub(super) use self::detail::{
     display_row_title, mission_status_and_tone, short_objective_title, template_label,
 };
 use self::{
-    detail::{detail, mission_row_state, row_description},
+    detail::{collapsed_detail, detail, mission_row_state, row_description},
     toolbar::build_selection_toolbar,
 };
 use super::{
@@ -58,14 +58,14 @@ impl<S> Scoped<S> {
 /// Panel content only. The Shell owns its occurrence, visibility and mounting.
 #[cfg(test)]
 pub(crate) fn panel<S: 'static>(ui: &Panel, owner: Owner<S>) -> El {
-    panel_body(ui, owner, rune::el(), None, None, false, |_, _| {})
+    panel_body(ui, owner, None, None, None, false, |_, _| {})
 }
 
 #[cfg(test)]
 pub(crate) fn panel_body<S: 'static>(
     ui: &Panel,
     owner: Owner<S>,
-    actions: El,
+    actions: Option<El>,
     open_task: Option<OpenTask<S>>,
     open_question: Option<OpenQuestion<S>>,
     touch: bool,
@@ -87,7 +87,7 @@ pub(crate) fn panel_body<S: 'static>(
 pub(crate) fn panel_body_with_model_prefs<S: 'static>(
     ui: &Panel,
     owner: Owner<S>,
-    actions: El,
+    mut actions: Option<El>,
     open_task: Option<OpenTask<S>>,
     open_question: Option<OpenQuestion<S>>,
     touch: bool,
@@ -102,7 +102,6 @@ pub(crate) fn panel_body_with_model_prefs<S: 'static>(
         owner,
         scope: ui.scope.clone(),
     };
-    let mut actions = Some(actions);
     let mut editor_layers = Vec::new();
     let mut list = mtheme::column()
         .key("missions-list")
@@ -110,6 +109,7 @@ pub(crate) fn panel_body_with_model_prefs<S: 'static>(
         .label(heading);
     let filter_active = !ui.filter.text.trim().is_empty();
     let mut shown = false;
+    let mut selected_in_tree = false;
     let mut selected_mounted = false;
     for node in ui.visible_mission_tree() {
         let item = node.summary;
@@ -215,19 +215,24 @@ pub(crate) fn panel_body_with_model_prefs<S: 'static>(
                 }
             },
         ));
-        if selected
-            && (expanded || leaf)
-            && let Some(actions) = actions.take()
-        {
-            selected_mounted = true;
-            list = list.child(mtheme::selected_detail_shell().child(detail(
-                ui,
-                scoped.clone(),
-                actions,
-                open_question.clone(),
-                on_reader_open,
-                &mut editor_layers,
-            )));
+        if selected {
+            selected_in_tree = true;
+            if expanded || leaf {
+                selected_mounted = true;
+                list = list.child(mtheme::selected_detail_shell().child(detail(
+                    ui,
+                    scoped.clone(),
+                    actions.take(),
+                    open_question.clone(),
+                    on_reader_open,
+                    &mut editor_layers,
+                )));
+            } else if let Some(collapsed) =
+                collapsed_detail(ui, scoped.clone(), actions.take(), &mut editor_layers)
+            {
+                selected_mounted = true;
+                list = list.child(mtheme::selected_detail_shell().child(collapsed));
+            }
         }
     }
     let mut body = mtheme::panel_scroll();
@@ -256,24 +261,28 @@ pub(crate) fn panel_body_with_model_prefs<S: 'static>(
         body = body.child(empty);
     }
     body = body.child(page_footer(ui, scoped.clone(), Kind::Summaries));
-    // Selected mission pinned off-page still shows its detail below the loaded page.
+    // Selected mission pinned off-page still shows its detail below the loaded page;
+    // a selected descendant hidden under a collapsed ancestor keeps live callouts and any open editor visible.
     let selected_on_page = ui
         .selected
         .as_deref()
         .is_some_and(|sel| ui.shown_rows().any(|row| row.id == sel));
-    if !selected_on_page
-        && !selected_mounted
-        && ui.selected.is_some()
-        && let Some(actions) = actions.take()
-    {
-        body = body.child(mtheme::selected_detail_shell().child(detail(
-            ui,
-            scoped.clone(),
-            actions,
-            open_question,
-            on_reader_open,
-            &mut editor_layers,
-        )));
+    if !selected_mounted && ui.selected.is_some() {
+        if !selected_on_page {
+            body = body.child(mtheme::selected_detail_shell().child(detail(
+                ui,
+                scoped.clone(),
+                actions.take(),
+                open_question,
+                on_reader_open,
+                &mut editor_layers,
+            )));
+        } else if !selected_in_tree
+            && let Some(collapsed) =
+                collapsed_detail(ui, scoped.clone(), actions.take(), &mut editor_layers)
+        {
+            body = body.child(mtheme::selected_detail_shell().child(collapsed));
+        }
     }
     // Mirrors MissionControl.tsx (`cleanupPending`): only pending cleanups belong in the
     // right panel; settled cleanup history stays in the overview reader.

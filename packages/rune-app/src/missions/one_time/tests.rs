@@ -1082,7 +1082,7 @@ fn create_profile_pickers_use_select_dropdowns_and_respect_model_visibility() {
                 crate::missions::panel_body_with_model_prefs(
                     &s.0,
                     |s: &mut (Panel, TextEdit, serde_json::Value)| (Some(&mut s.0), &mut s.1),
-                    rune::el(),
+                    None,
                     None,
                     None,
                     false,

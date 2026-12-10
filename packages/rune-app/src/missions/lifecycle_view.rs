@@ -18,7 +18,7 @@ pub(crate) type Act = fn(&mut State, &Source, Gesture);
 /// Stop, and overflow Interrupt/Replay) onto `panel.toolbar_staging` for Barre 2 in the
 /// panel header, and returns only live status/error callouts and unsettled control fields
 /// for the expanded detail area.
-pub(crate) fn controls(panel: &Panel, owner: &Lifecycle, occurrence: &str, act: Act) -> El {
+pub(crate) fn controls(panel: &Panel, owner: &Lifecycle, occurrence: &str, act: Act) -> Option<El> {
     {
         let mut staging = panel.toolbar_staging.borrow_mut();
         staging.primary = None;
@@ -27,7 +27,7 @@ pub(crate) fn controls(panel: &Panel, owner: &Lifecycle, occurrence: &str, act: 
         staging.replay = None;
     }
     let Some((source, header)) = panel.control_source(occurrence) else {
-        return rune::el();
+        return None;
     };
     let revision = header.root.revision;
     let ready = panel.detail.authoritative();
@@ -161,7 +161,7 @@ pub(crate) fn controls(panel: &Panel, owner: &Lifecycle, occurrence: &str, act: 
         || pausing
         || unsettled_control.is_some();
     if !has_extra {
-        return rune::el();
+        return None;
     }
     let mut view = mtheme::column();
     if busy {
@@ -200,7 +200,7 @@ pub(crate) fn controls(panel: &Panel, owner: &Lifecycle, occurrence: &str, act: 
             act,
         ));
     }
-    view
+    Some(view)
 }
 
 pub(crate) fn confirmation(owner: &Lifecycle, act: Act) -> Option<El> {

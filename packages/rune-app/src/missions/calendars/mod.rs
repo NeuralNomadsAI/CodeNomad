@@ -24,7 +24,7 @@ use editor::{CalendarEditor, unsupported_error_key};
 pub(super) use coordinator::CoordinatorChoice;
 pub(super) use editor::{NewCalendar, ScheduleDraft, SchedulePicker};
 pub(super) use editor_view::schedule_view;
-pub(crate) use view::{delete_confirmation, inline_detail};
+pub(crate) use view::{collapsed_detail, delete_confirmation, inline_detail};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum OpKind {

@@ -291,11 +291,11 @@ pub(crate) fn controls(
     recovery: &Recovery,
     occurrence: &str,
     act: Act,
-) -> El {
+) -> Option<El> {
     let mut staging = panel.toolbar_staging.borrow_mut();
     staging.recovery = None;
     let Some((source, header)) = panel.control_source(occurrence) else {
-        return rune::el();
+        return None;
     };
     let target = panel.recovery_target(header);
     let revision = header.root.revision;
@@ -331,7 +331,7 @@ pub(crate) fn controls(
             }),
         });
     }
-    feedback.map_or_else(rune::el, |(key, error)| {
+    feedback.map(|(key, error)| {
         theme::callout(
             t(key),
             if error {

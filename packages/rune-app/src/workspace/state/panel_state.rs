@@ -97,28 +97,33 @@ pub(crate) fn mission_panel(s: &State, touch: bool) -> El {
     };
     let entry = &ui.entries[ui.active];
     entry.missions.as_ref().map_or_else(rune::el, |panel| {
-        let actions = rune::col()
-            .full_width()
-            .child(missions::controls(
-                panel,
-                &ui.mission_lifecycle,
-                &entry.key,
-                control,
-            ))
-            .child(missions::recovery_controls(
-                panel,
-                &ui.mission_lifecycle,
-                &ui.mission_recovery,
-                &entry.key,
-                recover,
-            ))
-            .child(missions::briefing_controls(
-                panel,
-                &ui.mission_briefing,
-                &entry.key,
-                briefing_act,
-                open_mission_conversation,
-            ));
+        let mut action_items = Vec::new();
+        if let Some(el) = missions::controls(panel, &ui.mission_lifecycle, &entry.key, control) {
+            action_items.push(el);
+        }
+        if let Some(el) = missions::recovery_controls(
+            panel,
+            &ui.mission_lifecycle,
+            &ui.mission_recovery,
+            &entry.key,
+            recover,
+        ) {
+            action_items.push(el);
+        }
+        if let Some(el) = missions::briefing_controls(
+            panel,
+            &ui.mission_briefing,
+            &entry.key,
+            briefing_act,
+            open_mission_conversation,
+        ) {
+            action_items.push(el);
+        }
+        let actions = (!action_items.is_empty()).then(|| {
+            action_items
+                .into_iter()
+                .fold(rune::col().full_width(), |col, child| col.child(child))
+        });
         let prefs = s.settings.shared.borrow();
         let model_prefs = (
             prefs.saved(codenomad_client::settings::Owner::Config),

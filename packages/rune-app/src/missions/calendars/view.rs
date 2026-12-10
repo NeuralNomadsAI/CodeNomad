@@ -30,6 +30,60 @@ fn criteria_text(calendar: &CalendarView, loc: &str) -> String {
     }
 }
 
+fn append_live_controls<S: 'static>(
+    mut detail: El,
+    ui: &Panel,
+    calendar: &CalendarView,
+    owner: Scoped<S>,
+    layers: &mut Vec<El>,
+) -> El {
+    let busy = ui.calendars.busy_mutation();
+    let editing = ui
+        .calendars
+        .editor
+        .as_ref()
+        .is_some_and(|ed| ed.calendar_id == calendar.id);
+    if busy {
+        detail = detail.child(theme::note(
+            t("missions.control.mutation.pending"),
+            "status",
+        ));
+    } else if let Some(feedback) = ui.calendars.feedback {
+        detail = detail.child(theme::note(t(feedback), "alert").key("mission-calendar-feedback"));
+    }
+
+    if editing && let Some(editor) = ui.calendars.editor.as_ref() {
+        detail = detail.child(editor_view(
+            editor,
+            busy || ui.briefs.mode.is_some(),
+            owner,
+            layers,
+        ));
+    }
+    detail
+}
+
+/// Live calendar feedback and open inline editor rendered beneath a selected collapsed mission row.
+pub(crate) fn collapsed_detail<S: 'static>(
+    ui: &Panel,
+    calendar: &CalendarView,
+    owner: Scoped<S>,
+    layers: &mut Vec<El>,
+) -> Option<El> {
+    let busy = ui.calendars.busy_mutation();
+    let editing = ui
+        .calendars
+        .editor
+        .as_ref()
+        .is_some_and(|ed| ed.calendar_id == calendar.id);
+    if !busy && ui.calendars.feedback.is_none() && !editing {
+        return None;
+    }
+    let detail =
+        mtheme::programming_section(t("missions.scheduling.title")).key("mission-calendar-detail");
+    Some(append_live_controls(detail, ui, calendar, owner, layers))
+}
+
 /// Inline programming detail rendered inside an expanded programmed mission row
 /// (mirrors Solid `MissionProgramming` inside `.mission-detail`).
 pub(crate) fn inline_detail<S: 'static>(
@@ -39,13 +93,6 @@ pub(crate) fn inline_detail<S: 'static>(
     layers: &mut Vec<El>,
 ) -> El {
     let loc = locale();
-    let busy = ui.calendars.busy_mutation();
-    let editing = ui
-        .calendars
-        .editor
-        .as_ref()
-        .is_some_and(|ed| ed.calendar_id == calendar.id);
-
     let zone = primary_zone(calendar);
     let criteria = criteria_text(calendar, loc);
     let desired_state = t(if calendar.paused {
@@ -83,23 +130,7 @@ pub(crate) fn inline_detail<S: 'static>(
         ));
     }
 
-    if busy {
-        detail = detail.child(theme::note(
-            t("missions.control.mutation.pending"),
-            "status",
-        ));
-    } else if let Some(feedback) = ui.calendars.feedback {
-        detail = detail.child(theme::note(t(feedback), "alert").key("mission-calendar-feedback"));
-    }
-
-    if editing && let Some(editor) = ui.calendars.editor.as_ref() {
-        detail = detail.child(editor_view(
-            editor,
-            busy || ui.briefs.mode.is_some(),
-            owner,
-            layers,
-        ));
-    }
+    detail = append_live_controls(detail, ui, calendar, owner, layers);
     let runs: Vec<String> = calendar
         .history()
         .iter()
