@@ -7,17 +7,19 @@
 //! lease. Missing proof fails closed within the five-second budget.
 
 use crate::extensions::artifact;
+use notify::{RecursiveMode, Watcher as _};
 use serde_json::{Value, json};
 use std::{
     fs::{self, File},
     io::{self, Write},
     path::{Path, PathBuf},
     sync::{
-        Mutex,
+        Arc, Mutex,
         atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     time::{Duration, SystemTime},
 };
+use tokio::sync::Notify;
 
 pub const WAIT: Duration = Duration::from_secs(5);
 const MAX_BYTES: u64 = 8_192;
@@ -111,6 +113,8 @@ pub struct Owner {
     created: Mutex<Option<artifact::Identity>>,
     pending: AtomicUsize,
     closed: AtomicBool,
+    ack_notify: Arc<Notify>,
+    watcher: Mutex<Option<notify::RecommendedWatcher>>,
 }
 
 struct Pending<'a>(&'a AtomicUsize);
@@ -122,12 +126,43 @@ impl Drop for Pending<'_> {
 
 impl Owner {
     pub fn new(lease: PathBuf) -> Self {
-        Owner { lease, created: Mutex::new(None), pending: AtomicUsize::new(0), closed: AtomicBool::new(false) }
+        Owner {
+            lease,
+            created: Mutex::new(None),
+            pending: AtomicUsize::new(0),
+            closed: AtomicBool::new(false),
+            ack_notify: Arc::new(Notify::new()),
+            watcher: Mutex::new(None),
+        }
     }
     fn folder(&self) -> PathBuf {
         let mut name = self.lease.as_os_str().to_owned();
         name.push(".prepare");
         name.into()
+    }
+
+    fn ensure_watcher(&self, parent: &Path) {
+        let mut guard = self.watcher.lock().unwrap();
+        if guard.is_some() || self.closed.load(Ordering::SeqCst) {
+            return;
+        }
+        let notify = self.ack_notify.clone();
+        let Ok(mut watcher) = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
+            let Ok(event) = res else { return };
+            let relevant = event.paths.is_empty()
+                || event
+                    .paths
+                    .iter()
+                    .any(|p| p.extension().and_then(|e| e.to_str()).is_some_and(|e| matches!(e, "ack" | "scope")));
+            if relevant {
+                notify.notify_waiters();
+            }
+        }) else {
+            return;
+        };
+        if watcher.watch(parent, RecursiveMode::Recursive).is_ok() {
+            *guard = Some(watcher);
+        }
     }
 
     /// A fresh challenge for one caller-authorized Location; returns the echoed ACK.
@@ -179,7 +214,8 @@ impl Owner {
             return Err("Readiness Location exceeds limit".into());
         }
         let folder = self.folder();
-        plain_directory(self.lease.parent().ok_or("Invalid readiness directory")?)?;
+        let parent = self.lease.parent().ok_or("Invalid readiness directory")?;
+        plain_directory(parent)?;
         match fs::create_dir(&folder) {
             Ok(()) => *self.created.lock().unwrap() = artifact::directory_identity(&folder),
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
@@ -190,6 +226,7 @@ impl Owner {
             return Err("Readiness lease expired".into());
         }
         check()?;
+        self.ensure_watcher(parent);
         let _owned = Owned::create(folder.join(format!("{nonce}.json")), &content).map_err(|e| e.to_string())?;
         let ack_file = folder.join(format!("{nonce}.ack"));
         let mut attempt = 0u32;
@@ -198,6 +235,9 @@ impl Owner {
             if !live_lease(&self.lease) {
                 return Err("Readiness lease expired".into());
             }
+            let notified = self.ack_notify.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
             if let Some(ack) = read(&ack_file)
                 && keys(&ack) == ["directory", "expires", "incarnation", "lease", "nonce", "version"]
                 && request(&ack)
@@ -220,18 +260,24 @@ impl Owner {
                 return Err(UNSUPPORTED.into());
             }
             let delay = match attempt {
-                0..=3 => Duration::from_millis(25),
-                4..=7 => Duration::from_millis(50),
-                _ => Duration::from_millis(100),
+                0..=3 => Duration::from_millis(10),
+                4..=7 => Duration::from_millis(25),
+                _ => Duration::from_millis(50),
             };
-            attempt = attempt.saturating_add(1);
-            tokio::time::sleep(delay.min(remaining)).await;
+            tokio::select! {
+                biased;
+                _ = &mut notified => {}
+                _ = tokio::time::sleep(delay.min(remaining)) => {
+                    attempt = attempt.saturating_add(1);
+                }
+            }
         }
     }
 
     /// Stops admission, joins pending requests, then removes our own empty folder.
     pub async fn close(&self) -> Result<(), String> {
         self.closed.store(true, Ordering::SeqCst);
+        self.ack_notify.notify_waiters();
         let mut drained = false;
         for _ in 0..120 {
             if self.pending.load(Ordering::SeqCst) == 0 {
@@ -240,6 +286,7 @@ impl Owner {
             }
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
+        *self.watcher.lock().unwrap() = None;
         let folder = self.folder();
         let created = *self.created.lock().unwrap();
         let mut remove_err = None;

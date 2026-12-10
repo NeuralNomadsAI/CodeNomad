@@ -242,3 +242,93 @@ test("pruneBatch executes in one challenge/event, isolates per-message conflicts
     await rm(root, { recursive: true, force: true })
   }
 })
+
+test("read-only RPCs reuse verified binding without locking DB replacement on Windows", async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "codenomad-binding-"))
+  const filename = path.join(root, "opencode.db")
+  const initDb = (file: string, markerText: string) => {
+    const handle = new DatabaseSync(file)
+    handle.exec(`PRAGMA journal_mode=WAL;
+      CREATE TABLE session_v2(id TEXT PRIMARY KEY,directory TEXT,project_id TEXT,workspace_id TEXT,time_suspended INTEGER,time_compacting INTEGER,revert TEXT,title TEXT,parent_id TEXT,time_archived INTEGER,time_created INTEGER,time_updated INTEGER,metadata TEXT);
+      CREATE TABLE kv(key TEXT PRIMARY KEY,value TEXT,time_created INTEGER,time_updated INTEGER);
+      CREATE TABLE session_message(id TEXT PRIMARY KEY,session_id TEXT,type TEXT,seq INTEGER,time_created INTEGER,time_updated INTEGER,data TEXT);`)
+    handle.prepare("INSERT INTO session_v2 VALUES('s',?,'p',NULL,NULL,NULL,NULL,'Demo',NULL,NULL,1,1,NULL)").run(storageDirectory(root))
+    for (let i = 1; i <= 30; i++) {
+      handle.prepare("INSERT INTO session_message VALUES(?, 's', 'assistant', ?, ?, ?, ?)").run(
+        `m-${i}`, i, i, i, JSON.stringify({ time: { created: i, completed: i }, content: [{ type: "text", text: `${markerText}-${i}` }] }),
+      )
+    }
+    return handle
+  }
+  let db = initDb(filename, "first")
+  let cleanup: Awaited<ReturnType<NonNullable<typeof plugin.setup>>> | undefined
+  let storageSets = 0
+  let storageRemoves = 0
+  let handlers: any
+  const ctx: any = {
+    app: { version: "2.5.0" },
+    options: { databasePath: filename },
+    location: { directory: root, project: { id: "p" } },
+    tool: { transform: async () => ({ dispose: async () => {} }) },
+    session: { get: async () => ({ id: "s", location: { directory: root }, projectID: "p" }) },
+    storage: {
+      set: async (key: string, value: unknown) => {
+        storageSets++
+        db.prepare("INSERT INTO kv VALUES(?,?,1,1)").run(storageKey(key), JSON.stringify(value))
+      },
+      remove: async (key: string) => {
+        storageRemoves++
+        db.prepare("DELETE FROM kv WHERE key=?").run(storageKey(key))
+      },
+    },
+    rpc: { register: async (_definition: unknown, implementation: unknown) => {
+      handlers = implementation
+      return { dispose: async () => {}, events: { emit: async () => {} } }
+    } },
+  }
+  try {
+    cleanup = await plugin.setup(ctx)
+    const call = { signal: new AbortController().signal }
+
+    // Initial read verifies binding once; follow-up concurrent reads across window, assets, images and history incur zero KV writes.
+    const w0 = await handlers.window({ sessionID: "s", target: { kind: "latest" } }, call)
+    assert.equal(w0.status, "window")
+    assert.equal(w0.messages.length, 30)
+    assert.equal(storageSets, 1)
+    assert.equal(storageRemoves, 1)
+
+    const [w1, w2, assets, images, hist] = await Promise.all([
+      handlers.window({ sessionID: "s", target: { kind: "latest" } }, call),
+      handlers.window({ sessionID: "s", target: { kind: "oldest" } }, call),
+      handlers.assets({ sessionID: "s" }, call),
+      handlers.images({ sessionID: "s" }, call),
+      handlers.history({ sessionID: "s", purpose: "search", query: "first-15", includeTechnical: false }, call),
+    ])
+    assert.equal(w1.status, "window")
+    assert.equal(w1.messages.length, 30)
+    assert.equal(w2.status, "window")
+    assert.equal(w2.messages.length, 30)
+    assert.equal(assets.status, "page")
+    assert.equal(images.status, "page")
+    assert.equal(hist.status, "page")
+    assert.equal(storageSets, 1, "subsequent read-only RPCs must reuse verified binding without KV writes")
+    assert.equal(storageRemoves, 1)
+
+    // Database handles are closed after each read, so replacing the DB file while the plugin stays active succeeds cleanly.
+    db.close()
+    await rm(filename, { force: true })
+    await rm(`${filename}-wal`, { force: true })
+    await rm(`${filename}-shm`, { force: true })
+    const replacement = path.join(root, "replacement.db")
+    db = initDb(replacement, "rotated")
+    ctx.options.databasePath = replacement
+    const rotated = await handlers.window({ sessionID: "s", target: { kind: "latest" } }, call)
+    assert.equal(rotated.status, "window")
+    assert.equal(rotated.messages[0].content[0].text, "rotated-1")
+    assert.equal(storageSets, 2, "new inode must trigger a fresh storage binding challenge")
+  } finally {
+    await cleanup?.()
+    db.close()
+    await rm(root, { recursive: true, force: true })
+  }
+})

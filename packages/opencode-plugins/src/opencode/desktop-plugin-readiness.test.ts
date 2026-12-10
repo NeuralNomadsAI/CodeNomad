@@ -367,3 +367,22 @@ test("readiness never rejects and settles at once when the backend stops before 
   assert.equal(await presence.ready, false)
   assert.ok(Date.now() - started < 1_000, "disposal ends the bounded wait")
 })
+
+test("followPresence answers sequential readiness challenges via watcher without waiting for the 2s presence interval", async t => {
+  const f = await fixture(t)
+  const location = path.join(f.root, "project")
+  const stop = await followPresence(f.root, async () => () => {}, console.error, async () => false, location)
+  t.after(stop)
+  const started = Date.now()
+  const nonces = new Set<string>()
+  for (let i = 0; i < 4; i++) {
+    const ack = await f.owner.prepare(location, AbortSignal.timeout(1_500), () => {})
+    assert.equal(ack.directory, location)
+    assert.equal(ack.lease, path.basename(f.lease))
+    nonces.add(ack.nonce)
+  }
+  const elapsed = Date.now() - started
+  assert.equal(nonces.size, 4, "each sequential challenge must remain fresh with a distinct nonce")
+  assert.ok(elapsed < 1_500, `4 sequential readiness challenges should not wait on the 2s interval (took ${elapsed}ms)`)
+  await stop()
+})

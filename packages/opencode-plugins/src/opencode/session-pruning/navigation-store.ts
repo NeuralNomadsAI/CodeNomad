@@ -470,7 +470,20 @@ export async function readNavigationWindow(
       return { status: "blocked", reason: "unsupported_storage" }
     }
     const messages: Array<Record<string, unknown>> = []
-    const read = db.prepare(`SELECT data FROM ${storage.table} WHERE session_id=? AND id=?`)
+    // Unfiltered windows select a contiguous `seq` slice already bounded by MESSAGE_BYTES/WINDOW_BYTES;
+    // load their stored payloads in one index-ordered range query instead of up to 200 point-reads.
+    let prefetchedData: Map<string, unknown> | undefined
+    if (!activeFilter && rows.length > 0) {
+      const minSeq = Number(rows[0]!.seq)
+      const maxSeq = Number(rows.at(-1)!.seq)
+      const dataExpr = referenceFiles ? "CASE WHEN type='user' THEN NULL ELSE data END" : "data"
+      const batch = db.prepare(
+        `SELECT id,${dataExpr} AS data FROM ${storage.table} WHERE ${where} AND seq >= ? AND seq <= ? ORDER BY seq ASC`,
+      ).all(...params, minSeq, maxSeq) as Array<{ id?: unknown; data?: unknown }>
+      prefetchedData = new Map()
+      for (const item of batch) prefetchedData.set(String(item.id), item.data)
+    }
+    const read = prefetchedData ? undefined : db.prepare(`SELECT data FROM ${storage.table} WHERE session_id=? AND id=?`)
     const readBoundaryTime = db.prepare(
       "SELECT json_extract(data,'$.time.created') AS created FROM session_message WHERE session_id=? AND id=?",
     )
@@ -495,9 +508,9 @@ export async function readNavigationWindow(
         if (!projection) return { status: "blocked", reason: "unsupported_storage" }
         data = projection
       } else {
-        const stored = read.get(scope.sessionID!, String(row.id))
-        if (typeof stored?.data !== "string") return { status: "blocked", reason: "conflict" }
-        const parsed = JSON.parse(stored.data) as Record<string, unknown>
+        const rawData = prefetchedData ? prefetchedData.get(String(row.id)) : read!.get(scope.sessionID!, String(row.id))?.data
+        if (typeof rawData !== "string") return { status: "blocked", reason: "conflict" }
+        const parsed = JSON.parse(rawData) as Record<string, unknown>
         const prepared = activeFilter && row.type === "assistant"
           ? stripHiddenAssistantParts(parsed, activeFilter)
           : parsed

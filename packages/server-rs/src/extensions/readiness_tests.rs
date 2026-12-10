@@ -101,3 +101,60 @@ fn readiness_directories_follow_the_reference() {
     assert!(!readiness_directory(&format!("/{}", "a".repeat(4096))));
     assert!(uuid("0f8fad5b-d9cb-469f-a165-70867728950e") && !uuid("0F8FAD5B-D9CB-469F-A165-70867728950E"));
 }
+
+#[tokio::test]
+async fn owner_wakes_immediately_on_ack_write_and_releases_watcher_on_close() {
+    let (dir, lease) = presence();
+    let owner = Owner::new(lease.clone());
+    let lease_for_follower = lease.clone();
+    let follower = std::thread::spawn(move || {
+        let folder = PathBuf::from(format!("{}.prepare", lease_for_follower.display()));
+        let incarnation = uuid::Uuid::new_v4().to_string();
+        let mut answered = 0usize;
+        let deadline = std::time::Instant::now() + Duration::from_secs(3);
+        while answered < 3 && std::time::Instant::now() < deadline {
+            if let Ok(entries) = fs::read_dir(&folder) {
+                for entry in entries.flatten() {
+                    let path = entry.path();
+                    if path.extension().and_then(|x| x.to_str()) != Some("json") {
+                        continue;
+                    }
+                    let ack_path = path.with_extension("ack");
+                    if ack_path.exists() {
+                        continue;
+                    }
+                    if let Ok(text) = fs::read_to_string(&path)
+                        && let Ok(mut value) = serde_json::from_str::<Value>(&text)
+                    {
+                        let directory = value["directory"].as_str().unwrap().to_owned();
+                        value["incarnation"] = json!(incarnation);
+                        fs::write(
+                            lease_for_follower.with_file_name(format!("{incarnation}.scope")),
+                            exact(&directory, &incarnation).to_string(),
+                        )
+                        .unwrap();
+                        fs::write(&ack_path, value.to_string()).unwrap();
+                        answered += 1;
+                    }
+                }
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        answered
+    });
+    let started = std::time::Instant::now();
+    for _ in 0..3 {
+        let ack = owner.prepare(LOCATION, tokio::time::Instant::now() + WAIT).await.unwrap();
+        assert_eq!(ack["directory"], LOCATION);
+    }
+    let elapsed = started.elapsed();
+    assert_eq!(follower.join().unwrap(), 3);
+    assert!(elapsed < Duration::from_millis(500), "3 sequential challenges took {elapsed:?}");
+    let folder = PathBuf::from(format!("{}.prepare", lease.display()));
+    for entry in fs::read_dir(&folder).unwrap().flatten() {
+        fs::remove_file(entry.path()).unwrap();
+    }
+    owner.close().await.unwrap();
+    assert!(!folder.exists());
+    fs::remove_dir_all(dir.parent().unwrap()).unwrap();
+}
