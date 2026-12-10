@@ -20,6 +20,7 @@ const FILES_CHANGED_MAX: usize = 128;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct AutomationLive {
+    pub tz: Option<String>,
     pub next_due_at: Option<u64>,
     pub last_run_at: Option<u64>,
     pub last_outcome: Option<String>,
@@ -101,6 +102,7 @@ pub(super) async fn fetch_live_automations(
         };
         let active = row["status"].as_str() == Some("active");
         let live = AutomationLive {
+            tz: row["tz"].as_str().map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned),
             next_due_at: active.then(|| epoch_ms_u64(row.get("nextDueAt"))).flatten(),
             last_run_at: epoch_ms_u64(row.get("lastRunAt")),
             last_outcome: row["lastOutcome"].as_str().filter(|s| !s.is_empty()).map(str::to_owned),
@@ -323,7 +325,10 @@ fn project_last_state(
             && latest_tick_at.is_none_or(|prev| ts >= prev)
         {
             latest_tick_at = Some(ts);
-            latest_tick_outcome = sched["lastOutcome"].as_str().filter(|s| !s.is_empty());
+            latest_tick_outcome = sched["lastOutcome"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .or_else(|| live.and_then(|a| a.last_outcome.as_deref()));
         }
     }
 
@@ -410,7 +415,12 @@ pub(super) fn project_calendar_view(doc: &Value, automations: &HashMap<String, A
                 return None;
             }
             let live = sched["automationID"].as_str().and_then(|id| automations.get(id));
-            let tz = trigger["tz"].as_str().map(str::trim).filter(|s| !s.is_empty()).unwrap_or("UTC");
+            let tz = trigger["tz"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .or_else(|| live.and_then(|a| a.tz.as_deref()))
+                .unwrap_or("UTC");
             let mut rule = json!({
                 "automationID": automation_id,
                 "trigger": trigger,

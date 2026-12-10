@@ -148,7 +148,7 @@ fn map_status_and_run_state(doc: &Value) -> (&'static str, &'static str) {
                 ("active", "paused")
             }
         }
-        "stopped" => ("active", "stopped"),
+        "stopped" => ("stopped", "stopped"),
         "completed" => ("completed", "running"),
         "failed" => ("failed", "running"),
         _ => ("active", "running"),
@@ -1209,7 +1209,6 @@ fn build_calendar_create_input(raw: &Value, calendar_id: Option<&str>) -> Result
         .filter(|s| !s.is_empty())
         .map(str::to_owned)
         .unwrap_or_else(|| truncate_utf16(objective, 80));
-    let paused = obj.get("paused").and_then(Value::as_bool).unwrap_or(false);
     let schedules = extract_calendar_schedules(raw, cfg, calendar_id)?
         .filter(|v| v.as_array().is_some_and(|arr| !arr.is_empty()))
         .ok_or_else(calendar_unsupported_event)?;
@@ -1217,7 +1216,7 @@ fn build_calendar_create_input(raw: &Value, calendar_id: Option<&str>) -> Result
         "title": title,
         "objective": objective,
         "template": normalize_template(cfg["template"].as_str()),
-        "start": !paused,
+        "start": false,
         "schedules": schedules,
     });
     if let Some(notes) = cfg["notes"].as_str().filter(|s| !s.is_empty()) {
@@ -1239,6 +1238,21 @@ fn build_calendar_create_input(raw: &Value, calendar_id: Option<&str>) -> Result
     Ok(input)
 }
 
+async fn pause_created_calendar_if_requested(app: &Shared, wid: &str, raw: &Value, doc: &Value) -> Result<(), Error> {
+    if raw.get("paused").and_then(Value::as_bool) != Some(true) {
+        return Ok(());
+    }
+    let Some(mission_id) = doc["id"].as_str().filter(|s| valid_id(s, 240)) else {
+        return Ok(());
+    };
+    let (opened, out) =
+        call_rpc(app, wid, "control", json!({ "missionID": mission_id, "action": "pause" }), true).await?;
+    if let Some(mission) = out.get("mission").filter(|v| v.is_object()) {
+        ensure_owned(&opened, mission)?;
+    }
+    Ok(())
+}
+
 async fn calendars_create(
     State(app): State<Shared>,
     Path(wid): Path<String>,
@@ -1247,6 +1261,7 @@ async fn calendars_create(
     let input = build_calendar_create_input(&raw, None)?;
     let (opened, doc) = call_rpc(&app, &wid, "create", input, true).await?;
     ensure_owned(&opened, &doc)?;
+    pause_created_calendar_if_requested(&app, &wid, &raw, &doc).await?;
     list_calendars_response(&app, &wid).await
 }
 
@@ -1290,6 +1305,7 @@ async fn calendars_save(
         let create_input = build_calendar_create_input(&raw, Some(&calendar_id))?;
         let (opened, doc) = call_rpc(&app, &wid, "create", create_input, true).await?;
         ensure_owned(&opened, &doc)?;
+        pause_created_calendar_if_requested(&app, &wid, &raw, &doc).await?;
     } else {
         return Err(error(Status::NOT_FOUND, "Calendar not found"));
     }

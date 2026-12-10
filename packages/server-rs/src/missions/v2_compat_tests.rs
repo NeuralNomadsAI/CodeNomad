@@ -359,6 +359,7 @@ fn calendar_view_projects_event_conditions_live_next_due_and_run_history() {
     live.insert(
         "aut_dep".to_owned(),
         AutomationLive {
+            tz: Some("Europe/Paris".to_owned()),
             next_due_at: Some(1_796_865_101_295),
             last_run_at: Some(1_796_864_201_310),
             last_outcome: Some("fired".to_owned()),
@@ -446,6 +447,19 @@ fn calendar_view_projects_event_conditions_live_next_due_and_run_history() {
     let mut stopped = doc.clone();
     stopped["status"] = json!("stopped");
     assert!(project_calendar_view(&stopped, &live).is_none());
+    let stopped_summary = project_summary(&stopped);
+    assert_eq!(stopped_summary["status"], "stopped");
+    assert_eq!(stopped_summary["runState"], "stopped");
+
+    let active_create = json!({
+        "configuration": {
+            "title": "Morning Sync",
+            "objective": "Run daily",
+            "launch": { "when": [{ "kind": "cron", "expression": "0 9 * * *", "zone": "UTC" }] }
+        },
+        "paused": false
+    });
+    assert_eq!(build_calendar_create_input(&active_create, None).unwrap()["start"], false);
 
     let mut failed_tick = doc.clone();
     failed_tick["schedules"][0]["lastOutcome"] = json!("failed");
