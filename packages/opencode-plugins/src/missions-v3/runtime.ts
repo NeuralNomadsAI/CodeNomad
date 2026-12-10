@@ -728,9 +728,10 @@ export class MissionRuntimeV3 {
 
   async resolveSessionContext(
     sessionID: string,
-  ): Promise<{ readonly role: "coordinator" | "task" | "descendant" | "none"; readonly snippet?: string }> {
+  ): Promise<{ readonly role: "coordinator" | "task" | "descendant" | "none"; readonly missionID?: string; readonly snippet?: string }> {
     const docs = await this.store.list()
-    if (docs.length === 0 || this.isAborted()) return { role: "none" }
+    if (this.isAborted()) throw new Error("Mission plugin aborted")
+    if (docs.length === 0) return { role: "none" }
     const findDirectOwner = (id: string): { role: "coordinator"; mission: MissionDocV3 } | { role: "task"; mission: MissionDocV3; node: MissionNodeV3 } | undefined => {
       for (const doc of docs) if (doc.sessionID === id) return { role: "coordinator", mission: doc }
       for (const doc of docs) {
@@ -742,8 +743,8 @@ export class MissionRuntimeV3 {
     const direct = findDirectOwner(sessionID)
     if (direct) {
       return direct.role === "coordinator"
-        ? { role: "coordinator", snippet: renderMissionContext(direct.mission) }
-        : { role: "task", snippet: renderMissionContext(direct.mission, direct.node) }
+        ? { role: "coordinator", missionID: direct.mission.id, snippet: renderMissionContext(direct.mission) }
+        : { role: "task", missionID: direct.mission.id, snippet: renderMissionContext(direct.mission, direct.node) }
     }
     if (typeof this.ctx.session?.get !== "function") return { role: "none" }
     const isNotFound = (error: unknown) =>
@@ -765,7 +766,7 @@ export class MissionRuntimeV3 {
       seen.add(parentID)
       const ancestor = findDirectOwner(parentID)
       if (ancestor) {
-        return { role: "descendant", snippet: renderDescendantContext(ancestor.mission) }
+        return { role: "descendant", missionID: ancestor.mission.id, snippet: renderDescendantContext(ancestor.mission) }
       }
       cursor = parentID
     }

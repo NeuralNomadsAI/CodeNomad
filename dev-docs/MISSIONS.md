@@ -15,13 +15,13 @@ Missions are recursive, headless orchestration documents managed by the `codenom
 Five lightweight instruction templates (`playbooks.ts`): `custom`, `debug`, `wayfinder`, `delivery`, and `compare`.
 
 ## Agent tools and RPC
-- Agent tools (`tools.ts`):
-  - `mission_manage`: create, update, or control (`start | pause | resume | stop | delete`) a Mission or child sub-Mission (defaults `parentID` to caller's Mission; `parentID: null` creates an independent root).
-  - `mission_read`: inspect a Mission, its subtree, and computed `MissionTreeRollup`.
-  - `mission_task`: create, update, or interrupt a task node.
-  - `mission_report`: record a `progress | blocked | completed | failed` report with `summary`, `evidence`, and `next`; automatically updates the node and posts `[Sub-mission · <title>]` upward to the parent Mission session when `autoReport` is enabled.
-  - `codenomad.mission_tick` (internal Code Mode tool): invoked by native OpenCode Automations inside the owning Mission session.
-  - Context hook tool filtering (`plugin.ts`): `session.hook("context")` strips `mission_*` from `event.tools` according to the session's role: coordinators keep all four tools, ordinary non-Mission conversations keep `mission_manage` and `mission_read` (hiding `mission_task` and `mission_report`), assigned task workers keep `mission_read` and `mission_report`, native subagent descendants of a Mission keep only read-only `mission_read`, and storage errors or aborted plugins strip all four.
+- Agent tools (`tools.ts`, registered in Code Mode under namespace `mission` to keep idle context overhead near zero):
+  - `tools.mission.manage`: create, update, or control (`start | pause | resume | stop | delete`) a Mission or child sub-Mission (defaults `parentID` to caller's Mission; `parentID: null` creates an independent root). Allowed for Mission coordinators and ordinary conversations; refused for assigned task workers and native Mission descendants.
+  - `tools.mission.read`: inspect a Mission, its subtree, and computed `MissionTreeRollup` (defaults to the ancestor Mission when called from a native descendant without `missionID`).
+  - `tools.mission.task`: create, update, or interrupt a task node. Allowed for Mission coordinators only.
+  - `tools.mission.report`: record a `progress | blocked | completed | failed` report with `summary`, `evidence`, and `next`; automatically updates the node and posts `[Sub-mission · <title>]` upward to the parent Mission session when `autoReport` is enabled. Allowed for Mission coordinators and assigned task workers only.
+  - `tools.codenomad.mission_tick` (internal Code Mode tool): invoked by native OpenCode Automations inside the owning Mission session.
+  - Context hook (`plugin.ts`): `session.hook("context")` injects bounded `<mission-context>` for coordinators, task workers, and native Mission descendants (with paused notice), and also strips disallowed `mission_*` entries from `event.tools` per role (failing closed on storage/session lookup errors, ancestry depth cap > 32, or plugin abort).
 - RPC (`codenomad.missions`, `rpc.ts`): `list`, `get`, `create`, `update`, `control`, `delete`, `playbooks`, plus `changed` event.
 
 ## Server routes

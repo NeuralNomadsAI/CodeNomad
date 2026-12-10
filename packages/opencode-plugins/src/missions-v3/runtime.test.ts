@@ -706,6 +706,11 @@ describe("MissionRuntimeV3 & missionsV3Plugin", () => {
       shell: { description: "unrelated shell" },
     })
     try {
+      // 0. All four Mission tools register in Code Mode under namespace "mission".
+      for (const name of ["mission_manage", "mission_read", "mission_task", "mission_report"]) {
+        assert.deepEqual(h.tools.get(name)?.tool.options, { namespace: "mission", codemode: true }, `expected Code Mode options for ${name}`)
+      }
+
       // 1. Project with zero Missions: ordinary session keeps mission_manage + mission_read and hides mission_task + mission_report.
       const emptyTools = makeTools()
       const emptySystem: Array<{ type: "text"; text: string }> = []
@@ -765,7 +770,7 @@ describe("MissionRuntimeV3 & missionsV3Plugin", () => {
         await Effect.runPromise(h.contextHooks[0]!({ sessionID: sid, system, tools }))
         assert.deepEqual(Object.keys(tools).sort(), ["mission_read", "read", "shell"])
         assert.equal(system.length, 1)
-        assert.equal(system[0]!.text.includes("mission_read is read-only"), true)
+        assert.equal(system[0]!.text.includes("tools.mission.read is read-only"), true)
         assert.equal(system[0]!.text.includes("This Mission is paused"), false)
         assert.ok(Buffer.byteLength(system[0]!.text, "utf8") < MISSION_CONTEXT_MAX_BYTES)
       }
@@ -817,6 +822,41 @@ describe("MissionRuntimeV3 & missionsV3Plugin", () => {
       await Effect.runPromise(h.contextHooks[0]!({ sessionID: prev, system: deepSystem, tools: deepTools }))
       assert.deepEqual(Object.keys(deepTools).sort(), ["read", "shell"])
       assert.equal(deepSystem.length, 0)
+
+      // Execution-time role enforcement (for Code Mode calls via `execute`):
+      // - native descendant reading with {} resolves its ancestor Mission
+      const descRead = await h.callTool("mission_read", {}, "ses_subagent_coord")
+      assert.equal(descRead.mission?.id, root.id)
+      // - task worker and descendant cannot call mission_manage
+      await assert.rejects(
+        h.callTool("mission_manage", { action: "create", title: "No", objective: "No" }, "ses_task_worker"),
+        /not allowed/,
+      )
+      await assert.rejects(
+        h.callTool("mission_manage", { action: "create", title: "No", objective: "No" }, "ses_subagent_coord"),
+        /not allowed/,
+      )
+      // - ordinary session CAN create a Mission via mission_manage
+      const fromOrdinary: MissionDocV3 = await h.callTool(
+        "mission_manage",
+        { action: "create", title: "From Chat", objective: "Launched from prompt", start: false },
+        "ses_ordinary_root",
+      )
+      assert.equal(fromOrdinary.parentID, null)
+      // - non-coordinators cannot call mission_task
+      for (const sid of ["ses_ordinary_root", "ses_task_worker", "ses_subagent_coord"]) {
+        await assert.rejects(
+          h.callTool("mission_task", { action: "create", missionID: root.id, key: "nope", title: "Nope" }, sid),
+          /coordinator/,
+        )
+      }
+      // - ordinary session and native descendant cannot call mission_report
+      for (const sid of ["ses_ordinary_root", "ses_subagent_coord"]) {
+        await assert.rejects(
+          h.callTool("mission_report", { missionID: root.id, outcome: "progress", summary: "Nope" }, sid),
+          /coordinator or assigned task worker/,
+        )
+      }
 
       // 8. Disposed/aborted plugin strips all mission_* tools and injects nothing.
       await h.dispose()

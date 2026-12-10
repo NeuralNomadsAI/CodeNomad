@@ -168,13 +168,24 @@ test("WSL translates the exact Unicode LOCALAPPDATA reported by cmd.exe", { skip
   }), ["/fixture-linux/codenomad/automation-bridges", `${translated}/CodeNomad/automation-bridges`])
 })
 
-test("registers developer tools while execution remains session-gated", async () => {
-  const tools: string[] = []
+test("registers developer tools in Code Mode while execution remains session-gated", async () => {
+  const tools: Array<{ name: string; options?: unknown }> = []
+  const namespaces: Array<{ name: string; description: string }> = []
   await setupAutomationPlugin({
-    tool: { transform: async (callback) => callback({ add: (value) => tools.push(value.name) }) },
+    tool: {
+      transform: async (callback) => callback({
+        namespace: (value) => namespaces.push(value),
+        add: (value) => tools.push({ name: value.name, options: value.options }),
+      }),
+    },
   })
 
-  assert.deepEqual(tools, ["inspect", "act", "screenshot"])
+  assert.deepEqual(tools.map(tool => tool.name), ["inspect", "act", "screenshot"])
+  for (const tool of tools) {
+    assert.deepEqual(tool.options, { namespace: "codenomad", codemode: true })
+  }
+  assert.equal(namespaces.length, 1)
+  assert.equal(namespaces[0]!.name, "codenomad")
 })
 
 test("discovers the Windows bridge registry from a WSL plugin", async () => {

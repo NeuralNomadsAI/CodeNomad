@@ -48,7 +48,7 @@ export interface AutomationBridgeRegistration {
 
 type ToolDraft = Parameters<Parameters<Plugin.Context["tool"]["transform"]>[0]>[0]
 interface AutomationPluginContext {
-  tool: { transform(callback: (draft: Pick<ToolDraft, "add">) => void): Promise<unknown> }
+  tool: { transform(callback: (draft: Pick<ToolDraft, "add"> & Partial<Pick<ToolDraft, "namespace">>) => void): Promise<unknown> }
 }
 
 interface BridgeResponse {
@@ -865,7 +865,11 @@ export function createDeveloperToolTransform() {
       if (selections.get(session) === issued) selections.delete(session)
     }
   }
-  return (draft: Pick<ToolDraft, "add">) => {
+  return (draft: Pick<ToolDraft, "add"> & Partial<Pick<ToolDraft, "namespace">>) => {
+    draft.namespace?.({
+      name: "codenomad",
+      description: "CodeNomad desktop app inspection/automation, past session search, and internal schedule ticks.",
+    })
     draft.add({
       name: "inspect",
       description: "Inspect the connected CodeNomad desktop build: an indented accessibility outline with element refs, runtime diagnostics and the visible conversation. Large parts are collapsed and say so; pass ref to expand one element's subtree, or query to keep only elements whose text or role matches, with their ancestors.",
@@ -879,7 +883,7 @@ export function createDeveloperToolTransform() {
         },
         additionalProperties: false,
       },
-      options: { namespace: "codenomad", codemode: false },
+      options: { namespace: "codenomad", codemode: true },
       execute: async (input, tool) => {
         const value = input && typeof input === "object" ? input as Record<string, unknown> : {}
         const selector = value.target === undefined ? undefined : formatDeveloperTarget(parseDeveloperTarget(value.target))
@@ -910,7 +914,7 @@ export function createDeveloperToolTransform() {
         required: ["action"],
         additionalProperties: false,
       },
-      options: { namespace: "codenomad", codemode: false },
+      options: { namespace: "codenomad", codemode: true },
       execute: (input, tool) => {
         const command = parseDeveloperAction(input)
         return command.action === "restart" ? selectWindow(tool.sessionID, command)
@@ -921,7 +925,7 @@ export function createDeveloperToolTransform() {
       name: "screenshot",
       description: "Capture the visible page of the connected CodeNomad desktop build.",
       input: { type: "object", properties: {}, additionalProperties: false },
-      options: { namespace: "codenomad", codemode: false },
+      options: { namespace: "codenomad", codemode: true },
       execute: (_input, tool) => executeDeveloperTool(inspectedTargets, tool.sessionID, { action: "screenshot" }),
     })
   }
