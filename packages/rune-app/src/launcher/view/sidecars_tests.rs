@@ -1532,3 +1532,66 @@ fn sidecar_recent_save_job_fences_stale_host_replies_and_clears_on_primary_host_
         );
     });
 }
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn inline_sidecar_form_error_persists_after_enter_key_up_and_clears_on_edit() {
+    let server = CrudMockServer::start(Vec::new());
+    crate::strings::with_locale("en", || {
+        let mut s = connected_home_state();
+        if let Some(l) = s.screen.launcher_mut() {
+            l.connection = Some(server.backend.clone());
+        }
+        settings::fixture_config(
+            &mut s,
+            &format!("http://{}/", server.addr),
+            serde_json::json!({ "locale": "en" }),
+        );
+        settings::fixture_backend(&mut s, server.backend.clone());
+        let mut rt = Runtime::new(s, crate::view, (1120.0, 760.0), Env::new(false, 1.0));
+        rt.frame(0.0);
+        rt.frame(0.02);
+
+        let (x, y) = rt.find("launcher-browse-sidecars").unwrap();
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.02);
+
+        let (ax, ay) = rt.find("sidecars-catalog-add").unwrap();
+        rt.pointer_down(ax, ay);
+        rt.pointer_up(ax, ay);
+        rt.frame(0.02);
+        let (nx, ny) = rt.find("sidecars-form-name").unwrap();
+        rt.pointer_down(nx, ny);
+        rt.pointer_up(nx, ny);
+        rt.frame(0.02);
+
+        // Press and release Enter on the empty form: validation error must survive key_up(Enter).
+        let enter = KeyEvent {
+            key: Key::Enter,
+            mods: Mods::default(),
+        };
+        rt.key(enter.clone());
+        rt.frame(0.02);
+        rt.key_up(enter);
+        rt.frame(0.02);
+        assert!(
+            rt.find("sidecars-form-error").is_some(),
+            "Enter key release must not clear sidecars-form-error"
+        );
+
+        // Typing into the name field fires on_change and clears sidecars-form-error.
+        let letter = KeyEvent {
+            key: Key::Text("a".into()),
+            mods: Mods::default(),
+        };
+        rt.key(letter.clone());
+        rt.frame(0.02);
+        rt.key_up(letter);
+        rt.frame(0.02);
+        assert!(
+            rt.find("sidecars-form-error").is_none(),
+            "editing text in the SideCar form must clear sidecars-form-error"
+        );
+    });
+}

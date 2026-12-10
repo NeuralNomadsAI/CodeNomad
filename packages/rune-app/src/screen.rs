@@ -190,7 +190,6 @@ impl State {
                 .filter(|l| l.project.is_none() && l.browse_sidecars)
                 .and_then(|l| l.sidecar_catalog.form.as_mut())
                 .map(|form| {
-                    form.error = None;
                     if matches!(target, Editor::SideCarName) {
                         &mut form.name
                     } else {

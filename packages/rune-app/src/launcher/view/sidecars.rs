@@ -101,10 +101,20 @@ fn inline_form(s: &State, form: &sidecar_catalog::FormState, disabled: bool) -> 
                 && back(s, tx)
         }
     };
+    fn clear_form_error(s: &mut State, _: &mut Tx) {
+        if let Some(form) = s
+            .screen
+            .launcher_mut()
+            .and_then(|l| l.sidecar_catalog.form.as_mut())
+        {
+            form.error = None;
+        }
+    }
     let name_field = layout::field(&form.name)
         .label(t("sidecars.form.name"))
         .disabled(disabled)
         .on_edit(screen::edit(&scope, screen::Editor::SideCarName))
+        .on_change(screen::action_tx(&scope, clear_form_error))
         .on_submit(screen::action_tx(&scope, sidecar_catalog::submit))
         .on_key(form_escape(scope.clone()))
         .build(&field_kit(layout::dark()))
@@ -113,6 +123,7 @@ fn inline_form(s: &State, form: &sidecar_catalog::FormState, disabled: bool) -> 
         .label(t("sidecars.form.port"))
         .disabled(disabled)
         .on_edit(screen::edit(&scope, screen::Editor::SideCarPort))
+        .on_change(screen::action_tx(&scope, clear_form_error))
         .on_submit(screen::action_tx(&scope, sidecar_catalog::submit))
         .on_key(form_escape(scope.clone()))
         .build(&field_kit(layout::dark()))

@@ -599,7 +599,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                 .into_iter()
                 .collect();
             let row_disabled = if is_selected {
-                waiting || is_connecting
+                waiting || is_connecting || (is_connected && l.pending)
             } else {
                 switch_blocked || l.project.is_some()
             };

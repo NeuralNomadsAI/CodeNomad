@@ -89,14 +89,13 @@ pub(crate) fn host_version_meta(l: &Launcher) -> Option<&super::VersionMeta> {
     }
 }
 
-pub(super) fn home_missing_version_meta(l: &Launcher) -> Option<&Backend> {
+pub(super) fn home_connection(l: &Launcher) -> Option<(&Backend, Option<&super::VersionMeta>)> {
     if l.saved_server.is_none() {
         return None;
     }
     l.home_server
         .as_ref()
-        .filter(|connection| connection.version_meta.is_none())
-        .map(|connection| &connection.backend)
+        .map(|connection| (&connection.backend, connection.version_meta.as_ref()))
 }
 
 pub(super) fn set_home_version_meta(
