@@ -271,6 +271,30 @@ pub(crate) fn apply_recent_folders_snapshot(s: &mut crate::State, value: &serde_
         .apply_recent_folders_snapshot(value);
 }
 
+pub(crate) fn sidecar_recents(s: &crate::State) -> Vec<(String, u64)> {
+    s.settings.shared.borrow().sidecar_recents()
+}
+
+pub(crate) fn sidecar_recents_raw(
+    s: &crate::State,
+) -> Option<serde_json::Map<String, serde_json::Value>> {
+    s.settings.shared.borrow().sidecar_recents_raw()
+}
+
+pub(crate) fn update_sidecar_recents_optimistic(s: &mut crate::State, patch: &serde_json::Value) {
+    s.settings
+        .shared
+        .borrow_mut()
+        .update_sidecar_recents_optimistic(patch);
+}
+
+pub(crate) fn apply_sidecar_recents_snapshot(s: &mut crate::State, value: &serde_json::Value) {
+    s.settings
+        .shared
+        .borrow_mut()
+        .apply_sidecar_recents_snapshot(value);
+}
+
 pub(crate) fn apply_remote_servers_snapshot_for_owner(
     s: &mut crate::State,
     owner: &str,

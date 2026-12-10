@@ -73,7 +73,8 @@ pub(crate) use connection::{
 pub(super) use menus::current_recent_rows;
 pub(crate) use menus::{
     dismiss_recent_menu, persist_recent_name, recent_menu_open, recent_menu_state,
-    remember_kept_recent, remove_recent, rename_recent,
+    remember_kept_recent, remember_sidecar_recent, remove_recent, remove_sidecar_recent,
+    rename_recent,
 };
 pub(crate) use placement::place;
 use poll::apply_connected;
@@ -148,9 +149,19 @@ pub fn browse(s: &mut State, tx: &mut Tx) {
     }
 }
 
+/// Whether local SideCars are available on the connected host's Home view.
+pub(crate) fn sidecars_supported(l: &Launcher) -> bool {
+    l.saved_server.is_none()
+        && !l.authentication_required
+        && l.connection
+            .as_ref()
+            .is_some_and(|backend| backend.client.supports("sidecars"))
+}
+
 pub struct Launcher {
     pub(crate) saved_server: Option<saved_server::Selection>,
     saved_server_connecting: bool,
+    pub(crate) browse_sidecars: bool,
     remote_sidecars: remote_sidecars::RemoteSideCars,
     home_server: Option<saved_server::Connection>,
     pub address: TextEdit,
@@ -185,11 +196,16 @@ pub struct Launcher {
     pub(crate) qr_scan_enabled_for_test: bool,
     pub(crate) custom_names: Vec<(String, String)>,
     pub(crate) removed_recents: Vec<String>,
+    pub(crate) local_sidecar_recents: Vec<(String, u64)>,
+    pub(crate) removed_sidecar_recents: HashSet<String>,
     /// Filters the Recent tabs card by name or path.
     pub(crate) recent_query: TextEdit,
     recent_save_job: Option<(u64, Receiver<codenomad_client::settings::PatchOutcome>)>,
     pending_recent_save: Option<Vec<serde_json::Value>>,
     last_patched_recents: Option<Vec<serde_json::Value>>,
+    sidecar_recent_save_job: Option<(bool, Receiver<codenomad_client::settings::PatchOutcome>)>,
+    pending_sidecar_recent_patch: serde_json::Map<String, serde_json::Value>,
+    pending_sidecar_recent_notify: bool,
     pub(crate) recent_menu: rune_theme_codenomad::action_menu::State<State>,
     pub(crate) open_recent_menu: Option<String>,
     pub(crate) clone: clone::CloneState,
@@ -471,6 +487,7 @@ impl Launcher {
         Self {
             saved_server: None,
             saved_server_connecting: false,
+            browse_sidecars: false,
             remote_sidecars: Default::default(),
             home_server: None,
             address: TextEdit::new(crate::platform::default_backend()),
@@ -505,10 +522,15 @@ impl Launcher {
             qr_scan_enabled_for_test: false,
             custom_names: Vec::new(),
             removed_recents: Vec::new(),
+            local_sidecar_recents: Vec::new(),
+            removed_sidecar_recents: HashSet::new(),
             recent_query: TextEdit::new(""),
             recent_save_job: None,
             pending_recent_save: None,
             last_patched_recents: None,
+            sidecar_recent_save_job: None,
+            pending_sidecar_recent_patch: serde_json::Map::new(),
+            pending_sidecar_recent_notify: false,
             recent_menu: Default::default(),
             open_recent_menu: None,
             clone: Default::default(),

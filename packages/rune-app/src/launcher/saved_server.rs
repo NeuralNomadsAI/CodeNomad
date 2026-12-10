@@ -128,6 +128,7 @@ pub(crate) fn capture(l: &Launcher) -> Option<Selection> {
 }
 
 pub(crate) fn activate(l: &mut Launcher, selected: Option<Selection>) -> bool {
+    l.browse_sidecars = false;
     if l.saved_server.is_none() && selected.is_none() {
         return false;
     }
@@ -238,6 +239,7 @@ pub(crate) fn select(
     if !has_restorable_home(l) {
         return false;
     }
+    l.browse_sidecars = false;
     if l.saved_server
         .as_ref()
         .is_some_and(|selected| same_destination(&selected.profile, &profile))

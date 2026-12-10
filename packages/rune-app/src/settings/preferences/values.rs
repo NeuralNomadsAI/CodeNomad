@@ -347,6 +347,80 @@ impl Preferences {
         self.invalidate_from_sse(Owner::State);
     }
 
+    pub(in crate::settings) fn sidecar_recents_raw(
+        &self,
+    ) -> Option<serde_json::Map<String, Value>> {
+        let state = self.saved(Owner::State)?;
+        match state.get("sidecarRecents") {
+            None | Some(Value::Null) => Some(serde_json::Map::new()),
+            Some(Value::Object(map)) => Some(map.clone()),
+            Some(_) => None,
+        }
+    }
+
+    pub(in crate::settings) fn sidecar_recents(&self) -> Vec<(String, u64)> {
+        let Some(map) = self.sidecar_recents_raw() else {
+            return Vec::new();
+        };
+        let mut entries: Vec<(String, u64)> = map
+            .into_iter()
+            .filter_map(|(id, value)| {
+                let id = id.trim();
+                if id.is_empty() {
+                    return None;
+                }
+                let ts = value.as_u64().or_else(|| {
+                    value
+                        .as_f64()
+                        .filter(|n| n.is_finite() && *n >= 0.0)
+                        .map(|n| n as u64)
+                })?;
+                Some((id.to_owned(), ts))
+            })
+            .collect();
+        entries.sort_by(|(id_a, ts_a), (id_b, ts_b)| ts_b.cmp(ts_a).then_with(|| id_a.cmp(id_b)));
+        entries
+    }
+
+    pub(in crate::settings) fn update_sidecar_recents_optimistic(&mut self, patch: &Value) {
+        let Some(changes) = patch.get("sidecarRecents").and_then(Value::as_object) else {
+            return;
+        };
+        let Some(state) = self.state.snapshot.as_mut().and_then(Value::as_object_mut) else {
+            return;
+        };
+        let mut next = state
+            .get("sidecarRecents")
+            .and_then(Value::as_object)
+            .cloned()
+            .unwrap_or_default();
+        for (id, value) in changes {
+            if value.is_null() {
+                next.remove(id);
+            } else {
+                next.insert(id.clone(), value.clone());
+            }
+        }
+        state.insert("sidecarRecents".into(), Value::Object(next));
+        self.revision += 1;
+    }
+
+    pub(in crate::settings) fn apply_sidecar_recents_snapshot(&mut self, value: &Value) {
+        if let Some(state) = self.state.snapshot.as_mut().and_then(Value::as_object_mut) {
+            match value.get("sidecarRecents") {
+                Some(Value::Object(map)) => {
+                    state.insert("sidecarRecents".into(), Value::Object(map.clone()));
+                }
+                None | Some(Value::Null) => {
+                    state.remove("sidecarRecents");
+                }
+                Some(_) => {}
+            }
+            self.revision += 1;
+        }
+        self.invalidate_from_sse(Owner::State);
+    }
+
     pub(in crate::settings) fn multi_backend(&self) -> bool {
         match self
             .saved(Owner::Config)

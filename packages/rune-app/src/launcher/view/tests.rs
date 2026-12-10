@@ -347,7 +347,7 @@ fn holding_backend() -> crate::backend::Backend {
     crate::backend::Backend::unauthenticated(&format!("http://{addr}/")).unwrap()
 }
 
-fn connected_home_state() -> State {
+pub(super) fn connected_home_state() -> State {
     let mut s = launcher_state();
     let mut ui = workspace::Ui::new();
     ui.fixture_ready();
@@ -1685,37 +1685,25 @@ fn home_browse_shows_sidecars_new_sidecar_and_50px_column_headers() {
         rt.frame(0.02);
         let elements = rt.elements();
 
-        // Browse card lists This computer, Remote Proxy (Stopped, disabled), + Nouveau SideCar,
-        // and updates the item count to 2.
+        // Browse root lists This computer + single SideCars catalog entry (not flat SideCars
+        // nor + Nouveau SideCar) and sets the item count to 2.
         assert!(
             elements
                 .iter()
-                .any(|el| el.key.as_deref() == Some("launcher-sidecar-remote-proxy")),
-            "SideCar row must render in Browse"
-        );
-        fn find_a11y<'a>(node: &'a serde_json::Value, key: &str) -> Option<&'a serde_json::Value> {
-            if node.get("key").and_then(|v| v.as_str()) == Some(key) {
-                return Some(node);
-            }
-            node.get("children")?
-                .as_array()?
-                .iter()
-                .find_map(|child| find_a11y(child, key))
-        }
-        let a11y = rt.accessibility_json();
-        let sidecar_node =
-            find_a11y(&a11y, "launcher-sidecar-remote-proxy").expect("sidecar a11y node");
-        assert!(
-            sidecar_node["states"]
-                .as_array()
-                .is_some_and(|states| states.iter().any(|s| s.as_str() == Some("disabled"))),
-            "stopped SideCar row must be disabled: {sidecar_node}"
+                .any(|el| el.key.as_deref() == Some("launcher-browse-sidecars")),
+            "SideCars catalog row must render in Browse root"
         );
         assert!(
             elements
                 .iter()
-                .any(|el| el.key.as_deref() == Some("launcher-new-sidecar")),
-            "+ Nouveau SideCar row must render in Browse when host supports sidecars"
+                .all(|el| el.key.as_deref() != Some("launcher-sidecar-remote-proxy")),
+            "SideCar rows must not render flat in Browse root"
+        );
+        assert!(
+            elements
+                .iter()
+                .all(|el| el.key.as_deref() != Some("launcher-new-sidecar")),
+            "+ Nouveau SideCar row must not render flat in Browse root"
         );
         let browse_count = elements
             .iter()
@@ -1724,7 +1712,7 @@ fn home_browse_shows_sidecars_new_sidecar_and_50px_column_headers() {
         assert_eq!(
             browse_count.text.as_deref(),
             Some("2 éléments"),
-            "Browse count must include This computer + SideCars"
+            "Browse count must include This computer + SideCars catalog entry"
         );
 
         // Home column headers are >= 50px tall.
@@ -1763,7 +1751,56 @@ fn home_browse_shows_sidecars_new_sidecar_and_50px_column_headers() {
             focused_row.border_color
         );
 
-        // Authentication loss hides SideCars on Home and clears stale cached items.
+        // Clicking SideCars opens the catalog sub-view with Remote Proxy (Stopped, disabled),
+        // compact Back and + controls, and updates the item count to 1.
+        let (sx, sy) = rt
+            .find("launcher-browse-sidecars")
+            .expect("SideCars catalog row");
+        rt.pointer_down(sx, sy);
+        rt.pointer_up(sx, sy);
+        rt.frame(0.02);
+        let sub_els = rt.elements();
+        assert!(
+            sub_els
+                .iter()
+                .any(|el| el.key.as_deref() == Some("launcher-sidecar-remote-proxy")),
+            "SideCar row must render inside SideCars catalog sub-view"
+        );
+        fn find_a11y<'a>(node: &'a serde_json::Value, key: &str) -> Option<&'a serde_json::Value> {
+            if node.get("key").and_then(|v| v.as_str()) == Some(key) {
+                return Some(node);
+            }
+            node.get("children")?
+                .as_array()?
+                .iter()
+                .find_map(|child| find_a11y(child, key))
+        }
+        let a11y = rt.accessibility_json();
+        let sidecar_node =
+            find_a11y(&a11y, "launcher-sidecar-remote-proxy").expect("sidecar a11y node");
+        assert!(
+            sidecar_node["states"]
+                .as_array()
+                .is_some_and(|states| states.iter().any(|s| s.as_str() == Some("disabled"))),
+            "stopped SideCar row must be disabled: {sidecar_node}"
+        );
+        assert!(
+            sub_els
+                .iter()
+                .any(|el| el.key.as_deref() == Some("launcher-new-sidecar")),
+            "+ New SideCar header button must render inside SideCars catalog sub-view"
+        );
+        let sub_count = sub_els
+            .iter()
+            .find(|el| el.key.as_deref() == Some("launcher-browse-card-count"))
+            .expect("sub-view browse count");
+        assert_eq!(
+            sub_count.text.as_deref(),
+            Some("1 élément"),
+            "SideCars sub-view count must show configured SideCar count"
+        );
+
+        // Authentication loss hides SideCars on Home, resets sub-view, and clears stale cached items.
         rt.update(|s, tx| {
             s.screen.launcher_mut().unwrap().authentication_required = true;
             launcher::poll(s, tx);
@@ -1771,6 +1808,16 @@ fn home_browse_shows_sidecars_new_sidecar_and_50px_column_headers() {
         });
         rt.frame(0.02);
         let auth_els = rt.elements();
+        assert!(
+            !rt.state.screen.launcher().unwrap().browse_sidecars,
+            "SideCars sub-view must reset when authentication_required becomes true"
+        );
+        assert!(
+            auth_els
+                .iter()
+                .all(|el| el.key.as_deref() != Some("launcher-browse-sidecars")),
+            "SideCars catalog row must not render while authentication_required is true"
+        );
         assert!(
             auth_els
                 .iter()
@@ -2147,7 +2194,7 @@ fn start_stacked_sidecar_probe_server() -> (
     let stop_flag = stop.clone();
     let probe_count = probes.clone();
     let server = std::thread::spawn(move || {
-        let meta = r#"{"serverId":"srv-stacked-1706","apiContract":1,"serverVersion":"1.2.0-dev","capabilities":["sidecars"],"serversUsable":true,"serversManageable":true,"secretEntryAllowed":true,"ui":{"version":"1.2.0-dev","source":"bundled"}}"#;
+        let meta = r#"{"serverId":"srv-stacked-1706","apiContract":1,"serverVersion":"1.2.0-dev","capabilities":["sidecars","saved-profile-open"],"serversUsable":true,"serversManageable":true,"secretEntryAllowed":true,"ui":{"version":"1.2.0-dev","source":"bundled"}}"#;
         let probe_err = r#"{"error":"unreachable","code":"unreachable"}"#;
         while !stop_flag.load(Ordering::SeqCst) {
             let Ok((mut stream, _)) = listener.accept() else {
@@ -2202,17 +2249,15 @@ fn start_stacked_sidecar_probe_server() -> (
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn fixture_sidecars(count: usize) -> Vec<codenomad_client::sidecars::SideCar> {
+fn fixture_remote_servers_json(count: usize) -> Vec<serde_json::Value> {
     (0..count)
-        .map(|i| codenomad_client::sidecars::SideCar {
-            id: format!("sidecar-{i}"),
-            name: format!("SideCar {i}"),
-            port: 7000 + i as u16,
-            insecure: false,
-            prefix_mode: codenomad_client::sidecars::PrefixMode::Strip,
-            status: codenomad_client::sidecars::SideCarStatus::Running,
-            created_at: "2026-01-01T00:00:00Z".into(),
-            updated_at: "2026-01-01T00:00:00Z".into(),
+        .map(|i| {
+            serde_json::json!({
+                "id": format!("srv-{i}"),
+                "name": format!("Server {i}"),
+                "baseUrl": format!("https://srv-{i}.local:9899"),
+                "skipTlsVerify": false,
+            })
         })
         .collect()
 }
@@ -2231,17 +2276,34 @@ fn home_stacked_tall_browse_bounds_and_scrolls_internally() {
                 })
             })
             .collect();
+        let ten_servers = fixture_remote_servers_json(10);
         let mut s = connected_home_state();
         if let Some(l) = s.screen.launcher_mut() {
             l.connection = Some(backend.clone());
+            l.server_id = Some("srv-stacked-1706".into());
             l.projects.clear();
-            l.version_meta = Some(launcher::VersionMeta::fixture_local_servers());
+            l.version_meta = Some(launcher::VersionMeta {
+                servers_usable: Some(true),
+                servers_manageable: Some(true),
+                secret_entry_allowed: Some(true),
+                saved_profile_open: true,
+                local_request: Some(true),
+                ..Default::default()
+            });
         }
+        settings::fixture_config(
+            &mut s,
+            &format!("http://{addr}/"),
+            serde_json::json!({ "locale": "en", "multiBackend": true }),
+        );
         settings::fixture_state(
             &mut s,
-            serde_json::json!({ "locale": "en", "recentFolders": recents }),
+            serde_json::json!({
+                "locale": "en",
+                "recentFolders": recents,
+                "remoteServers": ten_servers,
+            }),
         );
-        settings::seed_sidecars_for_test(&mut s, fixture_sidecars(10));
 
         let mut rt = Runtime::new(s, crate::view, (390.0, 850.0), Env::new(false, 1.0));
         rt.frame(0.0);
@@ -2281,10 +2343,15 @@ fn home_stacked_tall_browse_bounds_and_scrolls_internally() {
         );
 
         // When Recent is empty, tall Browse claims the extra space while remaining bounded.
-        rt.update(|s, _| {
+        let servers_again = fixture_remote_servers_json(10);
+        rt.update(move |s, _| {
             settings::fixture_state(
                 s,
-                serde_json::json!({ "locale": "en", "recentFolders": [] }),
+                serde_json::json!({
+                    "locale": "en",
+                    "recentFolders": [],
+                    "remoteServers": servers_again,
+                }),
             );
         });
         rt.frame(0.02);
@@ -2318,6 +2385,7 @@ fn home_stacked_server_add_submit_press_holds_browse_height_for_mouse_and_touch(
             })
         })
         .collect();
+    let ten_servers = fixture_remote_servers_json(10);
 
     crate::strings::with_locale("en", || {
         for (delayed_recents, touch) in [(true, false), (false, false), (true, true), (false, true)]
@@ -2326,27 +2394,41 @@ fn home_stacked_server_add_submit_press_holds_browse_height_for_mouse_and_touch(
             let mut s = connected_home_state();
             if let Some(l) = s.screen.launcher_mut() {
                 l.connection = Some(backend.clone());
+                l.server_id = Some("srv-stacked-1706".into());
                 l.projects.clear();
                 l.version_meta = Some(launcher::VersionMeta {
                     servers_usable: Some(true),
                     servers_manageable: Some(true),
                     secret_entry_allowed: Some(true),
+                    saved_profile_open: true,
+                    local_request: Some(true),
                     ..Default::default()
                 });
                 l.server_add.input = rune::TextEdit::new("https://new-server.example");
             }
+            settings::fixture_config(
+                &mut s,
+                &format!("http://{addr}/"),
+                serde_json::json!({ "locale": "en", "multiBackend": true }),
+            );
             if delayed_recents {
                 settings::fixture_state(
                     &mut s,
-                    serde_json::json!({ "locale": "en", "recentFolders": [] }),
+                    serde_json::json!({
+                        "locale": "en",
+                        "recentFolders": [],
+                        "remoteServers": ten_servers,
+                    }),
                 );
-                settings::seed_sidecars_for_test(&mut s, fixture_sidecars(10));
             } else {
                 settings::fixture_state(
                     &mut s,
-                    serde_json::json!({ "locale": "en", "recentFolders": twenty_recents }),
+                    serde_json::json!({
+                        "locale": "en",
+                        "recentFolders": twenty_recents,
+                        "remoteServers": [],
+                    }),
                 );
-                settings::seed_sidecars_for_test(&mut s, Vec::new());
             }
 
             let mut rt = Runtime::new(s, crate::view, (390.0, 850.0), Env::new(false, 1.0));
@@ -2387,18 +2469,32 @@ fn home_stacked_server_add_submit_press_holds_browse_height_for_mouse_and_touch(
             // Async rows arrive while the pointer is still held down on Submit.
             let arrived_key = if delayed_recents {
                 let recents = twenty_recents.clone();
+                let servers = ten_servers.clone();
                 rt.update(move |s, _| {
                     settings::fixture_state(
                         s,
-                        serde_json::json!({ "locale": "en", "recentFolders": recents }),
+                        serde_json::json!({
+                            "locale": "en",
+                            "recentFolders": recents,
+                            "remoteServers": servers,
+                        }),
                     );
                 });
                 recent::recent_row_key("/Users/alice/work/project-19")
             } else {
-                rt.update(|s, _| {
-                    settings::seed_sidecars_for_test(s, fixture_sidecars(10));
+                let recents = twenty_recents.clone();
+                let servers = ten_servers.clone();
+                rt.update(move |s, _| {
+                    settings::fixture_state(
+                        s,
+                        serde_json::json!({
+                            "locale": "en",
+                            "recentFolders": recents,
+                            "remoteServers": servers,
+                        }),
+                    );
                 });
-                "launcher-sidecar-sidecar-9".to_owned()
+                "launcher-saved-server-srv-9".to_owned()
             };
             rt.frame(0.02);
             rt.frame(0.02);
@@ -2471,15 +2567,31 @@ fn home_stacked_server_add_submit_press_holds_browse_height_for_mouse_and_touch(
         let mut s = connected_home_state();
         if let Some(l) = s.screen.launcher_mut() {
             l.connection = Some(backend.clone());
+            l.server_id = Some("srv-stacked-1706".into());
             l.projects.clear();
-            l.version_meta = Some(launcher::VersionMeta::fixture_local_servers());
+            l.version_meta = Some(launcher::VersionMeta {
+                servers_usable: Some(true),
+                servers_manageable: Some(true),
+                secret_entry_allowed: Some(true),
+                saved_profile_open: true,
+                local_request: Some(true),
+                ..Default::default()
+            });
             l.server_add.input = rune::TextEdit::new("https://new-server.example");
         }
+        settings::fixture_config(
+            &mut s,
+            &format!("http://{addr}/"),
+            serde_json::json!({ "locale": "en", "multiBackend": true }),
+        );
         settings::fixture_state(
             &mut s,
-            serde_json::json!({ "locale": "en", "recentFolders": [] }),
+            serde_json::json!({
+                "locale": "en",
+                "recentFolders": [],
+                "remoteServers": ten_servers,
+            }),
         );
-        settings::seed_sidecars_for_test(&mut s, fixture_sidecars(10));
         let mut rt = Runtime::new(s, crate::view, (390.0, 850.0), Env::new(false, 1.0));
         rt.frame(0.0);
         rt.frame(0.02);
@@ -2655,20 +2767,22 @@ fn home_browse_lists_saved_servers_between_this_computer_and_sidecars_and_opens_
         let this_computer = rect_of(&rt, "browse");
         let studio = rect_of(&rt, "launcher-saved-server-srv-studio");
         let unnamed = rect_of(&rt, "launcher-saved-server-srv-unnamed");
-        let sidecar = rect_of(&rt, "launcher-sidecar-docs");
+        let sidecars_entry = rect_of(&rt, "launcher-browse-sidecars");
         assert!(
-            this_computer[1] < studio[1] && studio[1] < unnamed[1] && unnamed[1] < sidecar[1],
-            "saved servers must render after This computer and before SideCars: browse={} studio={} unnamed={} sidecar={}",
+            this_computer[1] < studio[1]
+                && studio[1] < unnamed[1]
+                && unnamed[1] < sidecars_entry[1],
+            "saved servers must render after This computer and before SideCars catalog entry: browse={} studio={} unnamed={} sidecars={}",
             this_computer[1],
             studio[1],
             unnamed[1],
-            sidecar[1]
+            sidecars_entry[1]
         );
 
         let a11y = rt.accessibility_json().to_string();
         assert!(
             a11y.contains("4 items"),
-            "Browse count must include This computer + 2 saved servers + 1 SideCar: {a11y}"
+            "Browse count must include This computer + 2 saved servers + SideCars catalog entry: {a11y}"
         );
         assert!(
             a11y.contains("Open a project on Studio")

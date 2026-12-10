@@ -42,13 +42,22 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
         .screen
         .launcher_mut()
         .is_some_and(|l| super::remote_sidecars::poll(l, sidecars_visible, &wake, tx));
+    let sidecars_subview_reset = s.screen.launcher_mut().is_some_and(|l| {
+        if l.browse_sidecars && !super::sidecars_supported(l) {
+            l.browse_sidecars = false;
+            true
+        } else {
+            false
+        }
+    });
     let menu_changed = meta_changed
+        | sidecars_subview_reset
         | remote_sidecars_changed
         | rune_theme_codenomad::action_menu::poll(s, menus::recent_menu_state, tx)
         | clone::poll(s, tx)
         | disconnected::poll(s, tx)
         | sidecars_started;
-    let save_changed = menus::poll_recent_save(s);
+    let save_changed = menus::poll_recent_save(s) | menus::poll_sidecar_recent_save(s);
     let session_menu_changed = menus::poll_session_menu(s, tx);
     let search_changed = search::poll(s);
     if search_changed {

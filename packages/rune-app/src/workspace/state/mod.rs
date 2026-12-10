@@ -9,8 +9,8 @@ pub use tabs::{
 };
 pub(crate) use tabs::{
     active_sidecar_tab_key, allows_active_sidecar, close_unlisted_sidecar_tabs,
-    open_remote_sidecar_in_tab, open_sidecar_in_tab, open_sidecar_tab, server_browse_slot,
-    sidecar_tab_active,
+    open_host_sidecar_tabs, open_remote_sidecar_in_tab, open_sidecar_in_tab, open_sidecar_tab,
+    open_tab_for_host_sidecar, server_browse_slot, sidecar_tab_active,
 };
 
 mod background_restore;

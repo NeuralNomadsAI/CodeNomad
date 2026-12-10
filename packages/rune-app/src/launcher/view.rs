@@ -19,6 +19,9 @@ use rune_theme_codenomad::{
 use std::rc::Rc;
 
 mod remote;
+mod sidecars;
+#[cfg(test)]
+mod sidecars_tests;
 #[cfg(test)]
 mod tests;
 
@@ -26,13 +29,23 @@ const GITHUB_URL: &str = "https://github.com/NeuralNomadsAI/CodeNomad";
 const DISCORD_URL: &str =
     "https://discord.com/channels/1391832426048651334/1458412028325793887/1464701235683917945";
 
+fn escape(s: &mut State, event: &rune::KeyEvent, tx: &mut Tx) -> bool {
+    if event.key != rune::Key::Escape || event.mods != rune::Mods::default() {
+        return false;
+    }
+    if launcher::saved_server::escape(s, event, tx) {
+        return true;
+    }
+    sidecars::back(s, tx)
+}
+
 fn build_recent_menu(s: &State, entry: &recent::RecentEntry, disabled: bool) -> (El, Option<El>) {
     let Some(l) = s.screen.launcher() else {
         return (rune::el(), None);
     };
     let disabled = disabled || launcher::saved_server::saving_recents(l);
     let scope = s.input_scope.clone();
-    let key = recent::path_menu_key(&entry.path);
+    let key = entry.menu_key();
     let label = format!(
         "{} · {}",
         t("folderSelection.recent.actions"),
@@ -40,53 +53,67 @@ fn build_recent_menu(s: &State, entry: &recent::RecentEntry, disabled: bool) -> 
     );
     let trigger_key = format!("{key}:trigger");
 
-    let rename_path = entry.path.clone();
-    let rename_tab_key = entry.open_tab_key.clone();
-    let rename_seed = entry.display_name.clone();
-    let rename_return = trigger_key.clone();
-    let mut rename_item = action_menu::Item::new(
-        "rename",
-        t("folderSelection.recent.rename"),
-        screen::action_tx(&scope, move |s: &mut State, tx: &mut Tx| {
-            if let Some(tab_key) = rename_tab_key.as_deref()
-                && workspace::tab_rename_seed(s, tab_key).is_some()
-            {
-                tab_rename::open_for_tab_with_return_focus(
-                    s,
-                    tab_key,
-                    Some(rename_return.clone()),
-                    tx,
-                );
-            } else {
-                tab_rename::open_for_folder(
-                    s,
-                    &rename_path,
-                    &rename_seed,
-                    Some(rename_return.clone()),
-                    tx,
-                );
-            }
-        }),
-    );
-    rename_item.icon = Some(Rc::new(|| action_menu::item_icon(&icons::PENCIL)));
-    rename_item.disabled = disabled;
+    let items = match &entry.kind {
+        recent::RecentKind::Folder => {
+            let rename_path = entry.path.clone();
+            let rename_tab_key = entry.open_tab_key.clone();
+            let rename_seed = entry.display_name.clone();
+            let rename_return = trigger_key;
+            let mut rename_item = action_menu::Item::new(
+                "rename",
+                t("folderSelection.recent.rename"),
+                screen::action_tx(&scope, move |s: &mut State, tx: &mut Tx| {
+                    if let Some(tab_key) = rename_tab_key.as_deref()
+                        && workspace::tab_rename_seed(s, tab_key).is_some()
+                    {
+                        tab_rename::open_for_tab_with_return_focus(
+                            s,
+                            tab_key,
+                            Some(rename_return.clone()),
+                            tx,
+                        );
+                    } else {
+                        tab_rename::open_for_folder(
+                            s,
+                            &rename_path,
+                            &rename_seed,
+                            Some(rename_return.clone()),
+                            tx,
+                        );
+                    }
+                }),
+            );
+            rename_item.icon = Some(Rc::new(|| action_menu::item_icon(&icons::PENCIL)));
+            rename_item.disabled = disabled;
 
-    let remove_path = entry.path.clone();
-    let mut remove_item = action_menu::Item::new(
-        "remove",
-        t("folderSelection.recent.remove"),
-        screen::action_tx(&scope, move |s: &mut State, tx: &mut Tx| {
-            launcher::remove_recent(s, &remove_path, tx);
-        }),
-    );
-    remove_item.icon = Some(Rc::new(|| action_menu::item_icon(&theme::TRASH)));
-    remove_item.disabled = disabled;
+            let remove_path = entry.path.clone();
+            let mut remove_item = action_menu::Item::new(
+                "remove",
+                t("folderSelection.recent.remove"),
+                screen::action_tx(&scope, move |s: &mut State, tx: &mut Tx| {
+                    launcher::remove_recent(s, &remove_path, tx);
+                }),
+            );
+            remove_item.icon = Some(Rc::new(|| action_menu::item_icon(&theme::TRASH)));
+            remove_item.disabled = disabled;
+            vec![Rc::new(rename_item), Rc::new(remove_item)]
+        }
+        recent::RecentKind::SideCar(sidecar) => {
+            let remove_id = sidecar.id.clone();
+            let mut remove_item = action_menu::Item::new(
+                "remove",
+                t("folderSelection.recent.remove"),
+                screen::action_tx(&scope, move |s: &mut State, tx: &mut Tx| {
+                    launcher::remove_sidecar_recent(s, &remove_id, tx);
+                }),
+            );
+            remove_item.icon = Some(Rc::new(|| action_menu::item_icon(&theme::TRASH)));
+            remove_item.disabled = disabled;
+            vec![Rc::new(remove_item)]
+        }
+    };
 
-    let mut menu = action_menu::Menu::new(
-        &key,
-        &label,
-        vec![Rc::new(rename_item), Rc::new(remove_item)],
-    );
+    let mut menu = action_menu::Menu::new(&key, &label, items);
     menu.min_width = Some(action_menu::WIDE_MIN_WIDTH);
     menu.single_line_labels = true;
     let open_key = key.clone();
@@ -431,18 +458,15 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let top_actions = (temp_action.is_some() || clone_action.is_some())
         .then(|| theme::top_actions(temp_action, clone_action));
 
-    // Left card: Browse (This computer + saved servers + SideCars + + New SideCar + bottom
-    // server-add field matching Solid BrowseMenu).
+    // Left card: Browse (This computer + saved servers + SideCars catalog entry + bottom
+    // server-add field, or inline sub-view for a saved server / SideCars catalog).
     let saved_servers = if saved_servers_supported(s, l) {
         settings::remote_servers_snapshot(s)
     } else {
         Vec::new()
     };
-    let sidecars_supported = l.saved_server.is_none()
-        && !l.authentication_required
-        && l.connection
-            .as_ref()
-            .is_some_and(|backend| backend.client.supports("sidecars"));
+    let sidecars_supported = launcher::sidecars_supported(l);
+    let browsing_sidecars = sidecars_supported && l.browse_sidecars;
     let sidecars = if sidecars_supported {
         settings::sidecars_snapshot(s)
     } else {
@@ -487,9 +511,14 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                 waiting,
             ),
         )
+    } else if browsing_sidecars {
+        (
+            Some(recent::format_item_count(sidecars.len())),
+            sidecars::view(s, &sidecars, l.pending || waiting),
+        )
     } else {
         let count = Some(recent::format_item_count(
-            1 + saved_servers.len() + sidecars.len(),
+            1 + saved_servers.len() + usize::from(sidecars_supported),
         ));
         let browse_help = (crate::platform::folder_picker_available() || launcher::remote_host(l))
             .then(|| settings::with_shortcut_label(s, &source_label, "browse-folder"));
@@ -540,43 +569,20 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                 .label(a11y_label),
             );
         }
-        for sidecar in sidecars {
-            let status_key = match sidecar.status {
-                codenomad_client::sidecars::SideCarStatus::Running => "sidecars.status.running",
-                codenomad_client::sidecars::SideCarStatus::Stopped => "sidecars.status.stopped",
-            };
-            let row_key = format!("launcher-sidecar-{}", sidecar.id);
-            let name = sidecar.name.clone();
-            let row_disabled = l.pending || waiting || !sidecar.status.is_running();
-            let open_target = sidecar.clone();
-            body = body.child(theme::browse_row(
-                &row_key,
-                &theme::GLOBE,
-                &name,
-                Some(t(status_key)),
-                None,
-                row_disabled,
-                screen::action_tx(&scope, move |s, tx| {
-                    crate::workspace::open_sidecar_in_tab(s, open_target.clone(), None, tx);
-                }),
-            ));
-        }
         if sidecars_supported {
             body = body.child(theme::browse_row(
-                "launcher-new-sidecar",
-                &theme::PLUS,
-                t("folderSelection.newSidecar"),
+                sidecars::CATALOG_ROW_KEY,
+                &theme::GLOBE,
+                t("settings.nav.sidecars"),
                 None,
                 None,
                 l.pending || waiting,
-                screen::action_tx(&scope, |s, _| {
-                    settings::open_sidecars(s);
-                }),
+                screen::action_tx(&scope, sidecars::enter),
             ));
         }
         (count, body)
     };
-    let allows_server_add = server_add_supported(s, l);
+    let allows_server_add = server_add_supported(s, l) && !browsing_sidecars;
     let stacked_metrics = theme::measure_stacked(
         cx,
         stacked,
@@ -680,14 +686,10 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         let recent_disabled =
             l.pending || waiting || l.connection.is_none() || l.authentication_required;
         for entry in &recents {
-            let primary_key = match &entry.project_id {
-                Some(id) => format!("project-{id}"),
-                None => recent::recent_row_key(&entry.path),
-            };
+            let primary_key = entry.row_key();
             let rel = entry
                 .last_accessed
                 .map(|ts| recent::format_relative_time(ts, now_ms));
-            let a11y_label = format!("{} · {}", entry.display_name, entry.display_path);
             let open_badge = entry.open_tab_key.as_ref().map(|tab_key| {
                 let target = tab_key.clone();
                 let badge_a11y = format!(
@@ -696,7 +698,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                     entry.display_name
                 );
                 theme::open_badge_button(
-                    &recent::open_badge_key(&entry.path),
+                    &entry.open_badge_key(),
                     t("folderSelection.recent.openBadge"),
                     &badge_a11y,
                     t("folderSelection.recent.switchToOpenProject"),
@@ -710,23 +712,56 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                 .open_elsewhere
                 .then(|| t("folderSelection.recent.openElsewhere"));
             let (trigger, _popover) = build_recent_menu(s, entry, recent_disabled);
-            let open_path = entry.path.clone();
-            list = list.child(theme::recent_row(
-                &primary_key,
-                &theme::FOLDER,
-                &entry.display_name,
-                Some(&source_prefix),
-                &entry.display_path,
-                rel.as_deref(),
-                open_badge,
-                open_elsewhere,
-                trigger,
-                &a11y_label,
-                recent_disabled,
-                screen::action_tx(&scope, move |s: &mut State, tx: &mut Tx| {
-                    launcher::choose_project(s, &open_path, tx);
-                }),
-            ));
+            let row = match &entry.kind {
+                recent::RecentKind::Folder => {
+                    let a11y_label = format!("{} · {}", entry.display_name, entry.display_path);
+                    let open_path = entry.path.clone();
+                    theme::recent_row(
+                        &primary_key,
+                        &theme::FOLDER,
+                        &entry.display_name,
+                        Some(&source_prefix),
+                        &entry.display_path,
+                        true,
+                        rel.as_deref(),
+                        open_badge,
+                        open_elsewhere,
+                        trigger,
+                        &a11y_label,
+                        recent_disabled,
+                        screen::action_tx(&scope, move |s: &mut State, tx: &mut Tx| {
+                            launcher::choose_project(s, &open_path, tx);
+                        }),
+                    )
+                }
+                recent::RecentKind::SideCar(sidecar) => {
+                    let subtitle = if sidecar.status.is_running() {
+                        entry.display_path.clone()
+                    } else {
+                        format!("{} · {}", entry.display_path, t("sidecars.status.stopped"))
+                    };
+                    let a11y_label = format!("{} · {}", entry.display_name, subtitle);
+                    let target = sidecar.clone();
+                    theme::recent_row(
+                        &primary_key,
+                        &theme::GLOBE,
+                        &entry.display_name,
+                        None,
+                        &subtitle,
+                        false,
+                        rel.as_deref(),
+                        open_badge,
+                        None,
+                        trigger,
+                        &a11y_label,
+                        recent_disabled || !sidecar.status.is_running(),
+                        screen::action_tx(&scope, move |s: &mut State, tx: &mut Tx| {
+                            sidecars::open_or_focus(s, target.clone(), tx);
+                        }),
+                    )
+                }
+            };
+            list = list.child(row);
         }
         col().full_width().children(recent_filter).child(list)
     };
@@ -751,7 +786,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         status,
         version_footer,
     )
-    .on_key(launcher::saved_server::escape)
+    .on_key(escape)
 }
 
 pub fn overlays(s: &State, layer: &mut Vec<El>) {
@@ -764,7 +799,7 @@ pub fn overlays(s: &State, layer: &mut Vec<El>) {
     let waiting = !workspace::input_ready(s);
     let recents = recent::collect_recent_entries(s);
     for entry in &recents {
-        let key = recent::path_menu_key(&entry.path);
+        let key = entry.menu_key();
         if l.open_recent_menu.as_deref() == Some(key.as_str()) {
             let (_trigger, popover) = build_recent_menu(s, entry, l.pending || waiting);
             layer.extend(popover);
