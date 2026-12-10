@@ -322,15 +322,18 @@ fn pump_restored_draft_probes(s: &mut State) {
                 if out.is_closed() {
                     return;
                 }
-                let absence = {
-                    let Some(_permit) = reads.background(&cancel_rx).await else {
-                        return;
-                    };
+                let work = async {
+                    let _permit = reads.background(&cancel_rx).await?;
                     let started_epoch = presence_epoch
                         .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
                         .wrapping_add(1);
                     let absence = backend.probe_session_absence(&project, &id).await;
-                    (started_epoch, absence)
+                    Some((started_epoch, absence))
+                };
+                let Some(Some((started_epoch, absence))) =
+                    codenomad_client::runtime::until_closed(&out, work).await
+                else {
+                    return;
                 };
                 if out
                     .send(RestoredProbeResult {
@@ -338,8 +341,8 @@ fn pump_restored_draft_probes(s: &mut State) {
                         id,
                         connection_generation: conn_gen,
                         backend_base: backend_base.clone(),
-                        started_epoch: absence.0,
-                        absence: absence.1,
+                        started_epoch,
+                        absence,
                     })
                     .await
                     .is_err()

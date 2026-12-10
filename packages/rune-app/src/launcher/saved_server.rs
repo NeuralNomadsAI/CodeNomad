@@ -113,31 +113,43 @@ pub(crate) fn activate(l: &mut Launcher, selected: Option<Selection>) -> bool {
     if l.saved_server.is_none() && selected.is_none() {
         return false;
     }
-    if let (Some(current), Some(mut next)) = (l.saved_server.as_ref(), selected.as_ref().cloned())
-        && same_destination(&current.profile, &next.profile)
-        && l.connection.is_some()
-        && !l.authentication_required
-        && !l.password_required
-        && let Some(active_server) = l.server_id.as_deref()
-        && next
-            .expected_server
-            .as_deref()
-            .is_none_or(|expected| expected == active_server)
-        && next
-            .connection
-            .as_ref()
-            .is_none_or(|conn| conn.server == active_server)
-    {
-        if l.projects.is_empty()
-            && let Some(conn) = &next.connection
-        {
-            l.projects = conn.projects.clone();
+    let reuse = matches!(
+        (
+            l.saved_server.as_ref(),
+            selected.as_ref(),
+            l.connection.as_ref(),
+            l.server_id.as_deref(),
+        ),
+        (Some(current), Some(next), Some(active_conn), Some(active_server))
+            if same_destination(&current.profile, &next.profile)
+                && !l.authentication_required
+                && !l.password_required
+                && next
+                    .expected_server
+                    .as_deref()
+                    .is_none_or(|expected| expected == active_server)
+                && next.connection.as_ref().is_none_or(|conn| {
+                    conn.server == active_server
+                        && active_conn.client.same_connection(&conn.backend.client)
+                })
+    );
+    if reuse {
+        if let Some(mut next) = selected {
+            if l.projects.is_empty()
+                && let Some(conn) = &next.connection
+            {
+                l.projects = conn.projects.clone();
+            }
+            if next.recent_folders.is_none() {
+                next.recent_folders = l
+                    .saved_server
+                    .as_ref()
+                    .and_then(|current| current.recent_folders.clone());
+            }
+            connection::watch_catalogue(l);
+            next.connection = Connection::capture(l);
+            l.saved_server = Some(next);
         }
-        if next.recent_folders.is_none() {
-            next.recent_folders = current.recent_folders.clone();
-        }
-        next.connection = Connection::capture(l);
-        l.saved_server = Some(next);
         return false;
     }
     if let Some(selection) = l.cold_selection.as_mut() {
