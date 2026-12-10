@@ -28,8 +28,8 @@ const SIBLING_SLIDE_SECS: f32 = 0.14;
 fn auto_scroll_config() -> AutoScrollConfig {
     AutoScrollConfig::new()
         .edge_zone(EDGE_AUTOSCROLL_ZONE)
-        .min_speed(EDGE_AUTOSCROLL_MIN_SPEED)
         .max_speed(EDGE_AUTOSCROLL_MAX_SPEED)
+        .min_speed(EDGE_AUTOSCROLL_MIN_SPEED)
 }
 
 fn sibling_slide_anim() -> Anim {
