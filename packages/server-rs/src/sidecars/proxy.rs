@@ -177,6 +177,51 @@ fn rewrite_location(headers: &mut HeaderMap, record: &SideCar, origin: &str) {
     }
 }
 
+const CSP_REPORT_ONLY: HeaderName = HeaderName::from_static("content-security-policy-report-only");
+const FRAME_ANCESTORS_SELF: HeaderValue = HeaderValue::from_static("frame-ancestors 'self'");
+
+/// Drops `frame-ancestors` directives from a serialized CSP header (supporting comma-separated
+/// policies) while keeping every other directive intact.
+fn strip_frame_ancestors(raw: &[u8]) -> Option<HeaderValue> {
+    let mut kept_policies: Vec<Vec<u8>> = Vec::new();
+    for policy in raw.split(|&b| b == b',') {
+        let mut kept_directives: Vec<&[u8]> = Vec::new();
+        for directive in policy.split(|&b| b == b';') {
+            let trimmed = directive.trim_ascii();
+            if trimmed.is_empty() {
+                continue;
+            }
+            let end = trimmed.iter().position(u8::is_ascii_whitespace).unwrap_or(trimmed.len());
+            if trimmed[..end].eq_ignore_ascii_case(b"frame-ancestors") {
+                continue;
+            }
+            kept_directives.push(trimmed);
+        }
+        if !kept_directives.is_empty() {
+            kept_policies.push(kept_directives.join(&b"; "[..]));
+        }
+    }
+    if kept_policies.is_empty() {
+        return None;
+    }
+    HeaderValue::from_bytes(&kept_policies.join(&b", "[..])).ok()
+}
+
+/// Replaces upstream framing restrictions so local SideCars render inside CodeNomad's same-origin
+/// frame while still blocking third-party origins from framing them.
+fn rewrite_framing(headers: &mut HeaderMap) {
+    headers.remove(header::X_FRAME_OPTIONS);
+    for name in [header::CONTENT_SECURITY_POLICY, CSP_REPORT_ONLY] {
+        let rewritten: Vec<_> =
+            headers.get_all(&name).iter().filter_map(|v| strip_frame_ancestors(v.as_bytes())).collect();
+        headers.remove(&name);
+        for value in rewritten {
+            headers.append(&name, value);
+        }
+    }
+    headers.append(header::CONTENT_SECURITY_POLICY, FRAME_ANCESTORS_SELF);
+}
+
 /// JS `decodeURI` as `routedPath` applies it (reserved escapes and `%25` kept); `None` when malformed.
 fn decode_uri(path: &str) -> Option<String> {
     let (bytes, mut out, mut i) = (path.as_bytes(), Vec::new(), 0);
@@ -423,6 +468,7 @@ async fn relay(
     }
     rewrite_location(&mut head.headers, &record, &target.origin().ascii_serialization());
     response_cookies(&mut head.headers, app.auth.cookie_name());
+    rewrite_framing(&mut head.headers);
     head.extensions = Default::default();
     head.extensions.insert(crate::opencode::NativeBody);
     Response::from_parts(head, Body::new(incoming))
@@ -598,5 +644,133 @@ mod tests {
         assert_eq!(location("/login", "preserve"), "/login");
         assert_eq!(decode_uri("/%61pi/%2Fx%25").as_deref(), Some("/api/%2Fx%25"));
         assert_eq!(decode_uri("/%FF"), None);
+    }
+
+    #[test]
+    fn framing_headers_allow_same_origin_only() {
+        let mut headers = HeaderMap::new();
+        headers.append(header::X_FRAME_OPTIONS, "DENY".parse().unwrap());
+        headers.append(
+            header::CONTENT_SECURITY_POLICY,
+            "default-src 'self'; FRAME-ANCESTORS 'none'; img-src data:; frame-ancestors-custom 'none'".parse().unwrap(),
+        );
+        headers.append(
+            header::CONTENT_SECURITY_POLICY,
+            "frame-ancestors https://other.example, script-src 'self'; frame-ancestors".parse().unwrap(),
+        );
+        headers.append(header::CONTENT_SECURITY_POLICY, "frame-ancestors 'none';".parse().unwrap());
+        headers.append(CSP_REPORT_ONLY, "default-src 'self'; frame-ancestors 'none'".parse().unwrap());
+        headers.append(CSP_REPORT_ONLY, "frame-ancestors 'none'".parse().unwrap());
+
+        rewrite_framing(&mut headers);
+
+        assert!(!headers.contains_key(header::X_FRAME_OPTIONS));
+        let csp: Vec<_> =
+            headers.get_all(header::CONTENT_SECURITY_POLICY).iter().map(|v| v.to_str().unwrap()).collect();
+        assert_eq!(
+            csp,
+            [
+                "default-src 'self'; img-src data:; frame-ancestors-custom 'none'",
+                "script-src 'self'",
+                "frame-ancestors 'self'",
+            ]
+        );
+        let report_only: Vec<_> = headers.get_all(CSP_REPORT_ONLY).iter().map(|v| v.to_str().unwrap()).collect();
+        assert_eq!(report_only, ["default-src 'self'"]);
+
+        // Even responses without framing headers receive `frame-ancestors 'self'`.
+        let mut bare = HeaderMap::new();
+        rewrite_framing(&mut bare);
+        let bare_csp: Vec<_> =
+            bare.get_all(header::CONTENT_SECURITY_POLICY).iter().map(|v| v.to_str().unwrap()).collect();
+        assert_eq!(bare_csp, ["frame-ancestors 'self'"]);
+    }
+
+    #[tokio::test]
+    async fn relay_rewrites_upstream_framing_headers() {
+        use axum::routing::get;
+        use tokio::net::TcpListener;
+
+        let upstream_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let upstream_port = upstream_listener.local_addr().unwrap().port();
+        let upstream = tokio::spawn(async move {
+            let router = Router::new().route(
+                "/",
+                get(|| async {
+                    let mut headers = HeaderMap::new();
+                    headers.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
+                    headers.append(
+                        header::CONTENT_SECURITY_POLICY,
+                        HeaderValue::from_static("default-src 'self'; frame-ancestors 'none'"),
+                    );
+                    headers.append(CSP_REPORT_ONLY, HeaderValue::from_static("frame-ancestors 'none'"));
+                    (headers, "ok")
+                }),
+            );
+            axum::serve(upstream_listener, router).await.unwrap();
+        });
+
+        let dir = std::env::temp_dir().join(format!("cn-sidecar-framing-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let auth = auth::Auth::new(auth::Settings {
+            username: "test".into(),
+            password: None,
+            file: None,
+            cookie: "sidecar_test".into(),
+            token: false,
+            managed_local: false,
+            skip: true,
+            idle: Duration::from_secs(60),
+            absolute: Duration::from_secs(60),
+        })
+        .unwrap();
+        let settings = crate::settings::Settings::new(crate::settings::document::Location::resolve(
+            dir.join("config.yaml").to_str().unwrap(),
+        ));
+        let (tx, _) = tokio::sync::mpsc::channel(1);
+        let app = Arc::new(crate::App::new(
+            auth,
+            0,
+            dir.clone(),
+            dir.clone(),
+            false,
+            settings,
+            serde_json::Value::Null,
+            crate::opencode::Native::test_connection(([127, 0, 0, 1], 9).into()),
+            std::path::PathBuf::new(),
+            None,
+            crate::files::watch::Watches::new(tx),
+        ));
+        app.sidecars.lock().unwrap().push(SideCar {
+            id: "inbox".into(),
+            kind: "port",
+            name: "Inbox".into(),
+            port: i64::from(upstream_port),
+            insecure: true,
+            prefix_mode: "strip",
+            status: "running",
+            created_at: String::new(),
+            updated_at: String::new(),
+        });
+
+        let proxy_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let proxy_addr = proxy_listener.local_addr().unwrap();
+        let proxy = tokio::spawn(async move {
+            let router = routes(Arc::new(crate::host::ui::Source::Absent)).with_state(app);
+            axum::serve(proxy_listener, router).await.unwrap();
+        });
+
+        let response = reqwest::get(format!("http://{proxy_addr}/sidecars/inbox/")).await.unwrap();
+        assert_eq!(response.status(), Status::OK);
+        assert!(!response.headers().contains_key(header::X_FRAME_OPTIONS));
+        assert!(!response.headers().contains_key(CSP_REPORT_ONLY));
+        let csp: Vec<_> =
+            response.headers().get_all(header::CONTENT_SECURITY_POLICY).iter().map(|v| v.to_str().unwrap()).collect();
+        assert_eq!(csp, ["default-src 'self'", "frame-ancestors 'self'"]);
+        assert_eq!(response.text().await.unwrap(), "ok");
+
+        proxy.abort();
+        upstream.abort();
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
