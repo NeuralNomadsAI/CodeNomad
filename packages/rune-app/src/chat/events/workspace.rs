@@ -188,7 +188,7 @@ pub(super) fn handle_workspace(s: &mut State, event: WorkspaceEvent) -> Step {
                 s.attachments.cancel();
                 s.phase = Phase::Failed;
                 if let Some(agent) = &mut s.agent {
-                    agent.online = false;
+                    agent.mark_offline();
                     agent.attention.disconnected();
                 }
             }

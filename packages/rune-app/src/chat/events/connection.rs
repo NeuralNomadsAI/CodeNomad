@@ -262,7 +262,7 @@ pub(super) fn handle_reconnecting(s: &mut State, stream_lost: bool) {
     }
     s.attachments.offline();
     if let Some(a) = s.agent.as_mut() {
-        a.online = false;
+        a.mark_offline();
         a.attention.disconnected();
     }
 }
@@ -403,7 +403,7 @@ pub(super) fn handle_auth_or_failed(s: &mut State, event: Event) -> Step {
     }
     s.phase = Phase::Failed;
     if let Some(a) = s.agent.as_mut() {
-        a.online = false;
+        a.mark_offline();
         a.attention.disconnected();
     }
     Step::Applied
@@ -447,7 +447,7 @@ pub(super) fn handle_incoming_closed(s: &mut State) -> bool {
             files.online(false);
         }
         if let Some(a) = s.agent.as_mut() {
-            a.online = false;
+            a.mark_offline();
             a.attention.disconnected();
         }
         if !terminal_phase {
