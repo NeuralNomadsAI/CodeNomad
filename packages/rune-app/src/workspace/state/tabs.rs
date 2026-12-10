@@ -902,9 +902,20 @@ pub(crate) fn open_tab_for_host_sidecar(s: &State, sidecar_id: &str) -> Option<S
     })
 }
 
+fn same_remote_server(a: &crate::backend::Backend, b: &crate::backend::Backend) -> bool {
+    if a.base != b.base || a.client.attestation_revoked() || b.client.attestation_revoked() {
+        return false;
+    }
+    match (a.client.server_identity(), b.client.server_identity()) {
+        (Some(id_a), Some(id_b)) => id_a == id_b,
+        (None, None) => true,
+        _ => false,
+    }
+}
+
 pub(crate) fn open_tab_for_remote_sidecar(
     s: &State,
-    client_id: &str,
+    server: &crate::backend::Backend,
     sidecar_id: &str,
 ) -> Option<String> {
     let ui = s.workspace.as_ref()?;
@@ -914,7 +925,7 @@ pub(crate) fn open_tab_for_remote_sidecar(
                 && entry
                     .remote_sidecar
                     .as_ref()
-                    .is_some_and(|(_, backend)| backend.client_id == client_id) =>
+                    .is_some_and(|(_, backend)| same_remote_server(backend, server)) =>
         {
             Some(entry.key.clone())
         }

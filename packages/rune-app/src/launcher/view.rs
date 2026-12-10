@@ -266,12 +266,21 @@ fn hero_section(s: &State) -> El {
 /// The local/primary host computer as an icon and name (used for the permanent first source row
 /// even while a saved remote server is selected).
 fn local_source_display(l: &launcher::Launcher) -> (&'static theme::SourceIcon, String) {
-    if l.is_paired_session() {
+    let host = launcher::saved_server::host(l);
+    let host_paired = host.is_some_and(|backend| backend.client.is_paired_device());
+    let host_remote =
+        match launcher::saved_server::host_version_meta(l).and_then(|meta| meta.local_request) {
+            Some(local) => !local,
+            None => host.is_some_and(|backend| {
+                !codenomad_client::http::is_loopback_http_url(&backend.base)
+            }),
+        };
+    if host_paired {
         (
             &theme::MONITOR_SMARTPHONE,
             t("folderSelection.browseMenu.pairedComputer").to_owned(),
         )
-    } else if launcher::remote_client(l) {
+    } else if host_remote {
         (
             &theme::LAPTOP,
             t("folderSelection.browseMenu.remoteComputer").to_owned(),
@@ -521,8 +530,11 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
             .into_iter()
             .collect();
         let local_help = if local_selected {
-            (crate::platform::folder_picker_available() || launcher::remote_host(l))
-                .then(|| settings::with_shortcut_label(s, &local_label, "browse-folder"))
+            Some(settings::with_shortcut_label(
+                s,
+                &local_label,
+                "browse-folder",
+            ))
         } else {
             Some(local_label.clone())
         };
@@ -557,11 +569,15 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
             let is_selected = remote.is_some_and(|sel| {
                 codenomad_client::settings::servers::same_destination(&sel.profile, profile)
             });
-            let is_connecting = is_selected && l.saved_server_connecting;
+            let is_connecting = is_selected
+                && l.saved_server_connecting
+                && (l.connection.is_none()
+                    || l.authentication_required
+                    || remote::approval_active(l));
             let is_connected = is_selected
                 && l.connection.is_some()
                 && !l.authentication_required
-                && !l.saved_server_connecting
+                && !remote::approval_active(l)
                 && !launcher::saved_server::can_forget(l);
             let a11y_label = rune_theme_codenomad::catalogue::format(
                 locale(),
@@ -610,7 +626,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                             let connected = same
                                 && l.connection.is_some()
                                 && !l.authentication_required
-                                && !l.saved_server_connecting
+                                && !remote::approval_active(l)
                                 && !launcher::saved_server::can_forget(l);
                             (
                                 connected,

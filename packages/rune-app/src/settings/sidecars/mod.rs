@@ -73,6 +73,9 @@ pub(crate) struct SharedSideCars {
     last_ok_load: Option<LoadStamp>,
     last_failed_load: Option<LoadStamp>,
     flight: Option<(LoadStamp, Receiver<LoadOutcome>)>,
+    /// Coalesced forced refresh requested while `flight` is already running for the same owner.
+    trailing_refresh: bool,
+    trailing_wake: Option<rune::Waker>,
     /// Removals received while `flight` runs, replayed on its list: the server may have read it
     /// before them.
     flight_events: Vec<codenomad_client::transport::WorkspaceEvent>,

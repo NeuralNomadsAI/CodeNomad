@@ -89,6 +89,35 @@ pub(crate) fn host_version_meta(l: &Launcher) -> Option<&super::VersionMeta> {
     }
 }
 
+pub(super) fn home_missing_version_meta(l: &Launcher) -> Option<&Backend> {
+    if l.saved_server.is_none() {
+        return None;
+    }
+    l.home_server
+        .as_ref()
+        .filter(|connection| connection.version_meta.is_none())
+        .map(|connection| &connection.backend)
+}
+
+pub(super) fn set_home_version_meta(
+    l: &mut Launcher,
+    client_id: &str,
+    meta: super::VersionMeta,
+) -> bool {
+    let Some(home) = l
+        .home_server
+        .as_mut()
+        .filter(|connection| connection.backend.client_id == client_id)
+    else {
+        return false;
+    };
+    if home.version_meta.as_ref() == Some(&meta) {
+        return false;
+    }
+    home.version_meta = Some(meta);
+    true
+}
+
 pub(crate) fn host_projects(l: &Launcher) -> &[Project] {
     if l.saved_server.is_some() {
         l.home_server
@@ -212,6 +241,7 @@ pub(crate) fn activate(l: &mut Launcher, selected: Option<Selection>) -> bool {
     l.password = TextEdit::default();
     l.password_required = false;
     l.authentication_required = false;
+    l.error = None;
     l.catalogue_watch = None;
     l.workspace_stream_generation = 0;
     l.detached_reconcile = None;
@@ -249,14 +279,14 @@ pub(crate) fn select(
     if !has_restorable_home(l) {
         return false;
     }
-    l.browse_sidecars = false;
-    l.sidecar_catalog.reset();
     let target_id = profile.id.clone();
     if l.saved_server
         .as_ref()
         .is_some_and(|selected| same_destination(&selected.profile, &profile))
     {
         if l.connection.is_none() && !l.pending {
+            l.browse_sidecars = false;
+            l.sidecar_catalog.reset();
             connect(l);
         }
         return true;
@@ -275,6 +305,8 @@ pub(crate) fn select(
     if l.pending || l.managed_renewal.is_some() || saving_recents(l) {
         return false;
     }
+    l.browse_sidecars = false;
+    l.sidecar_catalog.reset();
     let switched = activate(
         l,
         Some(Selection {

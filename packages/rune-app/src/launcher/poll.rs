@@ -305,6 +305,13 @@ pub(super) fn apply_connected(
         l.recent_save_job = None;
         l.pending_recent_save = None;
         l.last_patched_recents = None;
+        if l.saved_server.is_none() {
+            l.local_sidecar_recents.clear();
+            l.removed_sidecar_recents.clear();
+            l.sidecar_recent_save_job = None;
+            l.pending_sidecar_recent_patch.clear();
+            l.pending_sidecar_recent_notify = false;
+        }
         l.version_meta = None;
         l.server_add.reset();
         l.clone.reset_for_connection_change();

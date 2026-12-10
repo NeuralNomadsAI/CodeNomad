@@ -562,7 +562,15 @@ pub(crate) fn seed_sidecars_for_test(
     s: &mut State,
     items: Vec<codenomad_client::sidecars::SideCar>,
 ) {
-    s.settings.shared.borrow_mut().sidecars.seed_for_test(items);
+    if let Some(host) = sidecar_host(s).cloned() {
+        s.settings
+            .shared
+            .borrow_mut()
+            .sidecars
+            .seed_read_for_test(&host, items);
+    } else {
+        s.settings.shared.borrow_mut().sidecars.seed_for_test(items);
+    }
 }
 
 #[cfg(test)]

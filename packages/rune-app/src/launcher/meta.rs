@@ -10,6 +10,8 @@ const REFRESH_INTERVAL_MS: u64 = 10 * 60 * 1_000;
 pub(crate) struct Refresh {
     owner: Option<(String, Option<u64>, bool)>,
     flight: Option<(Sender<()>, Receiver<Option<VersionMeta>>)>,
+    home_owner: Option<String>,
+    home_flight: Option<(String, Sender<()>, Receiver<Option<VersionMeta>>)>,
     retry_count: usize,
     pub(super) direct: Option<VersionMeta>,
 }
@@ -64,8 +66,12 @@ pub(super) fn sync(s: &mut State) -> bool {
         } else {
             None
         };
+        let home_owner = s.version_refresh.home_owner.clone();
+        let home_flight = s.version_refresh.home_flight.take();
         *s.version_refresh = Refresh {
             owner,
+            home_owner,
+            home_flight,
             direct,
             ..Refresh::default()
         };
@@ -75,6 +81,61 @@ pub(super) fn sync(s: &mut State) -> bool {
         return true;
     }
     false
+}
+
+fn poll_home_meta(s: &mut State) -> bool {
+    let missing_home = s
+        .screen
+        .launcher()
+        .and_then(super::saved_server::home_missing_version_meta)
+        .cloned();
+    let Some(home) = missing_home else {
+        s.version_refresh.home_owner = None;
+        s.version_refresh.home_flight = None;
+        return false;
+    };
+    if s.version_refresh.home_owner.as_deref() != Some(home.client_id.as_str()) {
+        let client_id = home.client_id.clone();
+        let (cancel, cancelled) = bounded(1);
+        let (out, rx) = bounded(1);
+        let wake = s.wake.clone();
+        s.version_refresh.home_owner = Some(client_id.clone());
+        s.version_refresh.home_flight = Some((client_id, cancel, rx));
+        platform::spawn(async move {
+            let next = platform::reads::cancellable(&cancelled, async {
+                metadata(&home)
+                    .await
+                    .ok()
+                    .and_then(|value| VersionMeta::from_json(&value))
+            })
+            .await;
+            if let Some(next) = next
+                && out.try_send(next).is_ok()
+            {
+                wake();
+            }
+        });
+        return true;
+    }
+    let received = s
+        .version_refresh
+        .home_flight
+        .as_ref()
+        .and_then(|(owner, _, rx)| match rx.try_recv() {
+            Ok(meta) => Some((owner.clone(), meta)),
+            Err(_) if rx.is_closed() => Some((owner.clone(), None)),
+            Err(_) => None,
+        });
+    let Some((owner, meta)) = received else {
+        return false;
+    };
+    s.version_refresh.home_flight = None;
+    let Some(meta) = meta else {
+        return false;
+    };
+    s.screen
+        .launcher_mut()
+        .is_some_and(|l| super::saved_server::set_home_version_meta(l, &owner, meta))
 }
 
 fn next_refresh_delay_ms(
@@ -112,16 +173,17 @@ fn next_refresh_delay_ms(
 }
 
 pub(super) fn poll(s: &mut State) -> bool {
+    let home_changed = poll_home_meta(s);
     if sync(s) {
         return true;
     }
     let Some((_, flight)) = s.version_refresh.flight.as_ref() else {
-        return false;
+        return home_changed;
     };
     let next = match flight.try_recv() {
         Ok(next) => next,
         Err(_) if flight.is_closed() => None,
-        Err(_) => return false,
+        Err(_) => return home_changed,
     };
     s.version_refresh.flight = None;
     #[cfg(not(target_arch = "wasm32"))]
@@ -147,14 +209,14 @@ pub(super) fn poll(s: &mut State) -> bool {
         fetch(s, backend, delay);
     }
     let Some(next) = next else {
-        return feed_changed;
+        return home_changed | feed_changed;
     };
     let value = match s.screen.launcher_mut() {
         Some(l) => &mut l.version_meta,
         None => &mut s.version_refresh.direct,
     };
     if value.as_ref() == Some(&next) {
-        return feed_changed;
+        return home_changed | feed_changed;
     }
     *value = Some(next);
     true

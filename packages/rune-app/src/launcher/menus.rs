@@ -411,9 +411,10 @@ fn spawn_sidecar_recents_patch(
     let Some(backend) = saved_server::host(l).cloned() else {
         return;
     };
+    let host_client_id = backend.client_id.clone();
     let wake = l.wake.clone();
     let (tx, rx) = bounded(1);
-    l.sidecar_recent_save_job = Some((notify_on_error, rx));
+    l.sidecar_recent_save_job = Some((host_client_id, notify_on_error, rx));
     let patch = serde_json::json!({ "sidecarRecents": changes });
     crate::platform::spawn(async move {
         let outcome = codenomad_client::settings::Owner::State
@@ -463,7 +464,7 @@ pub(crate) fn remember_sidecar_recent(s: &mut State, sidecar_id: &str, now_ms: u
             .retain(|(existing, _)| existing != id);
         l.local_sidecar_recents.insert(0, (id.to_owned(), now_ms));
         if l.local_sidecar_recents.len() > MAX_RECENT_FOLDERS {
-            l.local_sidecar_recents.truncate(MAX_RECENT_FOLDERS);
+            l.local_sidecar_recents.drain(MAX_RECENT_FOLDERS..);
         }
     }
     if crate::settings::sidecar_recents_raw(s).is_none() {
@@ -503,14 +504,24 @@ pub(crate) fn remove_sidecar_recent(s: &mut State, sidecar_id: &str, tx: &mut Tx
 
 pub(super) fn poll_sidecar_recent_save(s: &mut State) -> bool {
     let finished = s.screen.launcher_mut().and_then(|l| {
-        let (notify_on_error, rx) = l.sidecar_recent_save_job.as_ref()?;
+        let (target_host, notify_on_error, rx) = l.sidecar_recent_save_job.as_ref()?;
         let outcome = rx.try_recv().ok()?;
+        let same_host =
+            saved_server::host(l).is_some_and(|host| host.client_id == target_host.as_str());
         let notify = *notify_on_error;
         l.sidecar_recent_save_job = None;
-        Some((notify, outcome))
+        if !same_host {
+            l.pending_sidecar_recent_patch.clear();
+            l.pending_sidecar_recent_notify = false;
+            return Some(None);
+        }
+        Some(Some((notify, outcome)))
     });
-    let Some((notify_on_error, outcome)) = finished else {
+    let Some(result) = finished else {
         return false;
+    };
+    let Some((notify_on_error, outcome)) = result else {
+        return true;
     };
     match outcome {
         codenomad_client::settings::PatchOutcome::Applied(value) => {

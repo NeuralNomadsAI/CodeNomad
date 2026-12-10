@@ -22,16 +22,24 @@ pub(super) const BACK_BUTTON_KEY: &str = "sidecars-back";
 pub(super) const ADD_BUTTON_KEY: &str = "sidecars-catalog-add";
 
 pub(super) fn enter(s: &mut State, tx: &mut Tx) {
-    let Some(l) = s.screen.launcher_mut() else {
-        return;
+    let is_remote = {
+        let Some(l) = s.screen.launcher_mut() else {
+            return;
+        };
+        if !sidecar_catalog::supported(l) {
+            return;
+        }
+        l.browse_sidecars = true;
+        l.sidecar_catalog.reset();
+        if l.saved_server.is_some() {
+            launcher::remote_sidecars::refresh_now(l);
+            true
+        } else {
+            false
+        }
     };
-    if !sidecar_catalog::supported(l) {
-        return;
-    }
-    l.browse_sidecars = true;
-    l.sidecar_catalog.reset();
-    if l.saved_server.is_some() {
-        launcher::remote_sidecars::refresh_now(l);
+    if !is_remote {
+        crate::settings::refresh_local_sidecars(s);
     }
     tx.focus(BACK_BUTTON_KEY, true);
 }
@@ -72,9 +80,7 @@ fn open_or_focus_remote(s: &mut State, sidecar: SideCar, backend: Backend, tx: &
     if !sidecar.status.is_running() {
         return;
     }
-    if let Some(tab_key) =
-        workspace::open_tab_for_remote_sidecar(s, &backend.client_id, &sidecar.id)
-    {
+    if let Some(tab_key) = workspace::open_tab_for_remote_sidecar(s, &backend, &sidecar.id) {
         workspace::select(s, &tab_key, tx);
     } else {
         workspace::open_remote_sidecar_in_tab(s, sidecar, backend, tx);
@@ -88,6 +94,10 @@ fn inline_form(s: &State, form: &sidecar_catalog::FormState, disabled: bool) -> 
             s.current_scope(&scope)
                 && event.key == rune::Key::Escape
                 && event.mods == rune::Mods::default()
+                && !s
+                    .screen
+                    .launcher()
+                    .is_some_and(|l| l.sidecar_catalog.is_composing())
                 && back(s, tx)
         }
     };
@@ -284,11 +294,9 @@ pub(super) fn view(
         };
         let row_key = format!("launcher-sidecar-{}", sidecar.id);
         let row_busy = l.sidecar_catalog.busy_id.as_deref() == Some(sidecar.id.as_str());
-        let row_disabled = disabled || row_busy || !sidecar.status.is_running();
+        let row_disabled = controls_disabled || row_busy || !sidecar.status.is_running();
         let open_tab = match remote_backend {
-            Some(server) => {
-                workspace::open_tab_for_remote_sidecar(s, &server.client_id, &sidecar.id)
-            }
+            Some(server) => workspace::open_tab_for_remote_sidecar(s, server, &sidecar.id),
             None => workspace::open_tab_for_host_sidecar(s, &sidecar.id),
         };
         let open_badge = open_tab.map(|tab_key| {
@@ -302,17 +310,18 @@ pub(super) fn view(
                 t("folderSelection.recent.openBadge"),
                 &badge_a11y,
                 t("folderSelection.recent.switchToOpenProject"),
-                disabled || row_busy,
+                controls_disabled || row_busy,
                 screen::action_tx(&scope, move |s: &mut State, tx: &mut Tx| {
                     workspace::select(s, &tab_key, tx);
                 }),
             )
         });
         let edit_target = sidecar.clone();
+        let edit_label = format!("{} · {}", t("hotkeys.edit"), sidecar.name);
         let edit_btn = theme::sidecar_row_action(
             &format!("sidecar-edit-{}", sidecar.id),
             &theme::PENCIL,
-            t("hotkeys.edit"),
+            &edit_label,
             controls_disabled,
             screen::action_tx(&scope, move |s, tx| {
                 if let Some(l) = s.screen.launcher_mut()
@@ -323,10 +332,15 @@ pub(super) fn view(
             }),
         );
         let delete_id = sidecar.id.clone();
+        let delete_label = format!(
+            "{} · {}",
+            t("settings.appearance.colorScheme.custom.delete"),
+            sidecar.name
+        );
         let delete_btn = theme::sidecar_row_action(
             &format!("sidecar-delete-{}", sidecar.id),
             &theme::TRASH,
-            t("settings.appearance.colorScheme.custom.delete"),
+            &delete_label,
             controls_disabled,
             screen::action_tx(&scope, move |s, tx| {
                 sidecar_catalog::delete(s, delete_id.clone(), tx);

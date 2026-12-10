@@ -3796,3 +3796,158 @@ fn saved_server_device_approval_shows_explicit_cancel_button_and_hides_recent_co
         );
     });
 }
+
+#[test]
+fn switching_from_pin_mismatch_saved_server_clears_error_and_connects_next_server() {
+    crate::strings::with_locale("en", || {
+        let mut s = connected_home_state();
+        {
+            let l = s.screen.launcher_mut().unwrap();
+            l.version_meta = Some(launcher::VersionMeta::fixture_local_servers());
+        }
+        settings::fixture_config(
+            &mut s,
+            "http://127.0.0.1:1/",
+            serde_json::json!({ "locale": "en", "multiBackend": true }),
+        );
+        settings::fixture_state(
+            &mut s,
+            serde_json::json!({
+                "locale": "en",
+                "remoteServers": [
+                    {
+                        "id": "srv-a",
+                        "name": "Server A",
+                        "baseUrl": "https://a.local:9899",
+                        "skipTlsVerify": false
+                    },
+                    {
+                        "id": "srv-b",
+                        "name": "Server B",
+                        "baseUrl": "https://b.local:9899",
+                        "skipTlsVerify": false
+                    }
+                ]
+            }),
+        );
+        let profiles = settings::remote_servers_snapshot(&s);
+        let mut rt = Runtime::new(s, crate::view, (1120.0, 760.0), Env::new(false, 1.0));
+        rt.frame(0.0);
+
+        // Select Server A and put it in a PinMismatch failure state.
+        rt.update(|s, tx| {
+            assert!(launcher::saved_server::select(
+                s,
+                profiles[0].clone(),
+                true,
+                tx
+            ));
+            let l = s.screen.launcher_mut().unwrap();
+            l.clear_pending_for_test();
+            l.saved_server_connecting = false;
+            l.connection = None;
+            l.error =
+                Some(codenomad_client::settings::servers::ServerError::PinMismatch.error_key());
+        });
+        rt.frame(0.02);
+        assert_eq!(
+            rt.state.screen.launcher().unwrap().error,
+            Some(codenomad_client::settings::servers::ServerError::PinMismatch.error_key())
+        );
+
+        // 1-click switch directly to Server B must clear PinMismatch and start connecting Server B.
+        let (bx, by) = rt.find("launcher-saved-server-srv-b").unwrap();
+        rt.pointer_down(bx, by);
+        rt.pointer_up(bx, by);
+        rt.frame(0.02);
+        let l = rt.state.screen.launcher().unwrap();
+        assert_eq!(
+            l.saved_server.as_ref().map(|sel| sel.profile.id.as_str()),
+            Some("srv-b")
+        );
+        assert_eq!(
+            l.error, None,
+            "switching saved servers must clear prior PinMismatch error"
+        );
+        assert!(
+            l.pending && l.saved_server_connecting,
+            "switching away from a PinMismatch server must start connecting the newly selected server"
+        );
+    });
+}
+
+#[test]
+fn local_source_row_stays_this_computer_and_opening_remote_folder_keeps_recent_tabs_visible() {
+    crate::strings::with_locale("en", || {
+        let mut s = connected_home_state();
+        {
+            let l = s.screen.launcher_mut().unwrap();
+            l.version_meta = Some(launcher::VersionMeta::fixture_local_servers());
+        }
+        settings::fixture_config(
+            &mut s,
+            "http://127.0.0.1:1/",
+            serde_json::json!({ "locale": "en", "multiBackend": true }),
+        );
+        settings::fixture_state(
+            &mut s,
+            serde_json::json!({
+                "locale": "en",
+                "remoteServers": [{
+                    "id": "srv-studio",
+                    "name": "Studio",
+                    "baseUrl": "https://studio.example:9899",
+                    "skipTlsVerify": false
+                }]
+            }),
+        );
+        let profile = settings::remote_servers_snapshot(&s).remove(0);
+        let remote_backend = holding_backend();
+        let mut rt = Runtime::new(s, crate::view, (1120.0, 760.0), Env::new(false, 1.0));
+        rt.frame(0.0);
+
+        rt.update(|s, tx| {
+            let l = s.screen.launcher_mut().unwrap();
+            launcher::saved_server::activate(
+                l,
+                Some(launcher::saved_server::Selection::fixture_connected(
+                    profile.clone(),
+                    remote_backend.clone(),
+                    "srv-remote".into(),
+                )),
+            );
+            launcher::apply_connected_for_test(s, remote_backend.clone(), "srv-remote".into(), tx);
+            s.screen.launcher_mut().unwrap().version_meta = Some(launcher::VersionMeta {
+                local_request: Some(false),
+                ..Default::default()
+            });
+        });
+        rt.frame(0.02);
+
+        let browse_el = rt
+            .elements()
+            .into_iter()
+            .find(|el| el.key.as_deref() == Some("browse"))
+            .expect("This computer row");
+        assert_eq!(
+            browse_el.label.as_deref(),
+            Some(t("folderSelection.browseMenu.thisComputer")),
+            "This computer row must reflect the primary home host, not the remote server's localRequest=false"
+        );
+
+        // Starting to open a folder on the already-connected saved server must keep Recent tabs
+        // visible instead of flipping the right panel back to the Connecting spinner.
+        rt.update(|s, tx| {
+            launcher::choose_project(s, "/srv/app", tx);
+        });
+        rt.frame(0.02);
+        assert!(
+            rt.find("remote-server-loading").is_none(),
+            "opening a folder on an already-connected saved server must not replace Recent tabs with Connecting"
+        );
+        assert!(
+            rt.find("recent-empty-browse").is_some(),
+            "Recent tabs body must stay visible while opening a folder on a connected saved server"
+        );
+    });
+}

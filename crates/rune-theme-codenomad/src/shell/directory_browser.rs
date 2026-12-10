@@ -135,7 +135,7 @@ pub fn folder_row<S: 'static>(
                 .a11y_hidden(),
         );
     }
-    let mut row_el = ListRow::option(accessible, selected)
+    ListRow::option(accessible, selected)
         .key(key)
         .help(label.to_owned())
         .selection(RowSelection::Palette)
@@ -154,11 +154,7 @@ pub fn folder_row<S: 'static>(
         .child(details)
         .on_hover_change(on_hover)
         .on_press_tx(on_press)
-        .build_for(dark_mode);
-    if literal {
-        row_el = row_el.literal_direction();
-    }
-    row_el
+        .build_for(dark_mode)
 }
 
 #[cfg(test)]

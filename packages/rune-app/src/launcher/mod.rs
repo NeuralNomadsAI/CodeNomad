@@ -196,7 +196,11 @@ pub struct Launcher {
     recent_save_job: Option<(u64, Receiver<codenomad_client::settings::PatchOutcome>)>,
     pending_recent_save: Option<Vec<serde_json::Value>>,
     last_patched_recents: Option<Vec<serde_json::Value>>,
-    sidecar_recent_save_job: Option<(bool, Receiver<codenomad_client::settings::PatchOutcome>)>,
+    sidecar_recent_save_job: Option<(
+        String,
+        bool,
+        Receiver<codenomad_client::settings::PatchOutcome>,
+    )>,
     pending_sidecar_recent_patch: serde_json::Map<String, serde_json::Value>,
     pending_sidecar_recent_notify: bool,
     pub(crate) recent_menu: rune_theme_codenomad::action_menu::State<State>,

@@ -84,6 +84,8 @@ impl SharedSideCars {
             self.last_ok_load = None;
             self.last_failed_load = None;
             self.flight = None;
+            self.trailing_refresh = false;
+            self.trailing_wake = None;
             self.flight_events.clear();
             self.pending_open = None;
         }
@@ -164,6 +166,8 @@ impl SharedSideCars {
             .is_some_and(|(stamp, _)| !stamp.matches(backend))
         {
             self.flight = None;
+            self.trailing_refresh = false;
+            self.trailing_wake = None;
             self.flight_events.clear();
             self.loading = false;
         }
@@ -181,7 +185,16 @@ impl SharedSideCars {
         };
         self.reset_for_owner(Some(&backend.client_id));
         self.drop_stale_flight(backend);
-        if self.flight.is_some() || ((self.loaded || self.parked) && !force) {
+        if self.flight.is_some() {
+            if force {
+                self.trailing_refresh = true;
+                if let Some(wake) = wake {
+                    self.trailing_wake = Some(wake.clone());
+                }
+            }
+            return false;
+        }
+        if (self.loaded || self.parked) && !force {
             return false;
         }
         self.start_load(backend, wake);
@@ -208,6 +221,8 @@ impl SharedSideCars {
         self.loading = true;
         self.parked = false;
         self.error = None;
+        self.trailing_refresh = false;
+        self.trailing_wake = None;
         self.flight_events.clear();
         self.next_load_seq = self.next_load_seq.wrapping_add(1).max(1);
         let seq = self.next_load_seq;
@@ -264,6 +279,8 @@ impl SharedSideCars {
         });
         if stale {
             self.flight = None;
+            self.trailing_refresh = false;
+            self.trailing_wake = None;
             self.flight_events.clear();
             self.loading = false;
             return true;
@@ -274,22 +291,36 @@ impl SharedSideCars {
                 self.flight = None;
                 self.loading = false;
                 let events = std::mem::take(&mut self.flight_events);
+                let trailing = std::mem::take(&mut self.trailing_refresh);
+                let trailing_wake = self.trailing_wake.take();
                 match result {
                     Ok(items) => {
-                        self.items = items;
-                        self.loaded = true;
-                        self.parked = false;
-                        self.error = None;
-                        self.last_ok_load = Some(stamp);
-                        for event in events {
-                            self.apply_event(event);
+                        if !trailing || (!self.loaded && self.items.is_empty()) {
+                            self.items = items;
+                            self.loaded = true;
+                            self.parked = false;
+                            self.error = None;
+                            self.last_ok_load = Some(stamp);
+                            for event in events {
+                                self.apply_event(event);
+                            }
                         }
                     }
                     Err(err) => {
-                        self.parked = true;
-                        self.error = Some(err);
-                        self.last_failed_load = Some(stamp);
+                        if !trailing {
+                            self.parked = true;
+                            self.error = Some(err);
+                            self.last_failed_load = Some(stamp);
+                        }
                     }
+                }
+                if trailing
+                    && let Some(backend) = current_backend.filter(|b| {
+                        self.owner.as_deref() == Some(b.client_id.as_str())
+                            && crate::settings::ServerOwner::backend_verified(b)
+                    })
+                {
+                    self.start_load(backend, trailing_wake.as_ref());
                 }
                 true
             }
@@ -297,8 +328,19 @@ impl SharedSideCars {
                 self.flight = None;
                 self.flight_events.clear();
                 self.loading = false;
-                self.parked = true;
-                self.last_failed_load = Some(stamp);
+                let trailing = std::mem::take(&mut self.trailing_refresh);
+                let trailing_wake = self.trailing_wake.take();
+                if trailing
+                    && let Some(backend) = current_backend.filter(|b| {
+                        self.owner.as_deref() == Some(b.client_id.as_str())
+                            && crate::settings::ServerOwner::backend_verified(b)
+                    })
+                {
+                    self.start_load(backend, trailing_wake.as_ref());
+                } else {
+                    self.parked = true;
+                    self.last_failed_load = Some(stamp);
+                }
                 true
             }
             Err(codenomad_client::TryRecvError::Empty) => false,

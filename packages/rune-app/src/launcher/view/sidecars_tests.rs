@@ -157,6 +157,7 @@ fn browse_sidecars_catalog_navigation_open_badge_empty_state_escape_and_resets()
             &format!("http://{addr}/"),
             serde_json::json!({ "locale": "en", "multiBackend": true }),
         );
+        settings::fixture_backend(&mut s, backend.clone());
         settings::fixture_state(
             &mut s,
             serde_json::json!({
@@ -347,6 +348,7 @@ fn opened_sidecars_record_display_filter_focus_and_remove_in_recent_tabs() {
             &format!("http://{addr}/"),
             serde_json::json!({ "locale": "en", "multiBackend": true }),
         );
+        settings::fixture_backend(&mut s, backend.clone());
         settings::fixture_state(
             &mut s,
             serde_json::json!({
@@ -1272,5 +1274,261 @@ fn remote_browse_sidecars_catalog_crud_escape_stepping_and_stale_fencing() {
         });
         rt.frame(0.02);
         assert!(rt.state.screen.launcher().unwrap().saved_server.is_none());
+    });
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn entering_local_sidecars_catalog_triggers_fresh_local_sidecars_load() {
+    let server = CrudMockServer::start(vec![serde_json::json!({
+        "id": "docs",
+        "kind": "port",
+        "name": "Local Docs",
+        "port": 4000,
+        "insecure": false,
+        "prefixMode": "strip",
+        "status": "running",
+        "createdAt": "2026-01-01T00:00:00Z",
+        "updatedAt": "2026-01-01T00:00:00Z"
+    })]);
+
+    crate::strings::with_locale("en", || {
+        let mut s = connected_home_state();
+        settings::fixture_config(
+            &mut s,
+            &format!("http://{}/", server.addr),
+            serde_json::json!({ "locale": "en" }),
+        );
+        settings::fixture_backend(&mut s, server.backend.clone());
+        if let Some(l) = s.screen.launcher_mut() {
+            l.connection = Some(server.backend.clone());
+        }
+        let mut rt = Runtime::new(s, crate::view, (1120.0, 760.0), Env::new(false, 1.0));
+        rt.frame(0.0);
+        // Wait for initial load so entering SideCars catalog proves a forced second GET fires.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while settings::sidecars_snapshot(&rt.state).is_empty() {
+            assert!(std::time::Instant::now() < deadline);
+            rt.update(|s, tx| {
+                launcher::poll(s, tx);
+                settings::poll(s, tx);
+            });
+            rt.frame(0.02);
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let gets_before = server
+            .requests
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(m, p, _)| m == "GET" && p == "/api/sidecars")
+            .count();
+
+        let (x, y) = rt.find("launcher-browse-sidecars").unwrap();
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while server
+            .requests
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(m, p, _)| m == "GET" && p == "/api/sidecars")
+            .count()
+            <= gets_before
+        {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "entering local SideCars catalog must trigger a fresh GET /api/sidecars"
+            );
+            rt.update(|s, tx| {
+                launcher::poll(s, tx);
+                settings::poll(s, tx);
+            });
+            rt.frame(0.02);
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    });
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn remote_open_sidecar_badge_matches_across_blank_tabs_with_fresh_client_id() {
+    use codenomad_client::settings::servers::{RemoteServerProfile, admit_profile};
+
+    let server = CrudMockServer::start(vec![serde_json::json!({
+        "id": "docs",
+        "kind": "port",
+        "name": "Remote Docs",
+        "port": 4000,
+        "insecure": false,
+        "prefixMode": "strip",
+        "status": "running",
+        "createdAt": "2026-01-01T00:00:00Z",
+        "updatedAt": "2026-01-01T00:00:00Z"
+    })]);
+    let profile = RemoteServerProfile {
+        id: "srv-remote".into(),
+        name: "Studio".into(),
+        base_url: format!("http://{}/", server.addr),
+        skip_tls_verify: false,
+        tls_pin: None,
+        ssh: None,
+        extra: Default::default(),
+    };
+    let relayed_tab1 = crate::platform::block_on(admit_profile(&server.backend, &profile))
+        .expect("admit first relayed connection");
+    let relayed_tab2 = crate::platform::block_on(admit_profile(&server.backend, &profile))
+        .expect("admit second relayed connection");
+    assert_ne!(
+        relayed_tab1.client_id, relayed_tab2.client_id,
+        "each saved-server connection gets a fresh client_id"
+    );
+
+    crate::strings::with_locale("en", || {
+        let mut s = connected_home_state();
+        if let Some(l) = s.screen.launcher_mut() {
+            l.connection = Some(server.backend.clone());
+            l.server_id = Some("srv-host".into());
+            l.version_meta = Some(launcher::VersionMeta::fixture_local_servers());
+        }
+        let mut rt = Runtime::new(s, crate::view, (1120.0, 760.0), Env::new(false, 1.0));
+        rt.frame(0.0);
+
+        // Open Remote Docs in tab 1 using relayed_tab1.
+        let remote_docs = fixture_sidecar("docs", "Remote Docs", SideCarStatus::Running);
+        rt.update(|s, tx| {
+            workspace::open_remote_sidecar_in_tab(s, remote_docs.clone(), relayed_tab1.clone(), tx);
+        });
+        rt.frame(0.02);
+        let sidecar_tab_key = rt.state.workspace.as_ref().unwrap().active_key().to_owned();
+        let tab_count_after_open = rt.state.workspace.as_ref().unwrap().tab_count();
+
+        // Open a new blank tab and connect to the same saved server via relayed_tab2 (different client_id).
+        rt.update(|s, tx| {
+            workspace::new_tab(s, tx);
+            let l = s.screen.launcher_mut().unwrap();
+            launcher::saved_server::activate(
+                l,
+                Some(launcher::saved_server::Selection::fixture_connected(
+                    profile.clone(),
+                    relayed_tab2.clone(),
+                    "srv-remote-id".into(),
+                )),
+            );
+        });
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while std::time::Instant::now() < deadline {
+            rt.update(|s, tx| {
+                launcher::poll(s, tx);
+            });
+            rt.frame(0.02);
+            if !launcher::remote_sidecars::items(rt.state.screen.launcher().unwrap()).is_empty()
+                && rt.find("launcher-browse-sidecars").is_some()
+            {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+
+        let (x, y) = rt.find("launcher-browse-sidecars").unwrap();
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.02);
+        assert!(
+            rt.find("launcher-sidecar-open-docs").is_some(),
+            "OPEN badge must match across blank tabs with different client_id for the same server"
+        );
+
+        // Clicking the SideCar row focuses the existing tab instead of opening a duplicate.
+        let (rx, ry) = rt.find("launcher-sidecar-docs").unwrap();
+        rt.pointer_down(rx, ry);
+        rt.pointer_up(rx, ry);
+        rt.frame(0.02);
+        assert_eq!(
+            rt.state.workspace.as_ref().unwrap().active_key(),
+            sidecar_tab_key
+        );
+        assert_eq!(
+            rt.state.workspace.as_ref().unwrap().tab_count(),
+            tab_count_after_open + 1,
+            "clicking an already-open remote SideCar must focus its existing tab without creating a duplicate"
+        );
+    });
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn sidecar_recent_save_job_fences_stale_host_replies_and_clears_on_primary_host_change() {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
+
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind loopback");
+    let addr = listener.local_addr().unwrap();
+    let release = Arc::new(AtomicBool::new(false));
+    let release_srv = release.clone();
+    std::thread::spawn(move || {
+        for mut stream in listener.incoming().flatten() {
+            let mut buf = [0u8; 4096];
+            let _ = stream.read(&mut buf);
+            while !release_srv.load(Ordering::SeqCst) {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            let body = serde_json::json!({
+                "sidecarRecents": { "stale-host-a": 999_999 }
+            })
+            .to_string();
+            let _ = stream.write_all(
+                format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                )
+                .as_bytes(),
+            );
+        }
+    });
+
+    crate::strings::with_locale("en", || {
+        let host_a = crate::backend::Backend::unauthenticated(&format!("http://{addr}/")).unwrap();
+        let host_b = crate::backend::Backend::unauthenticated("http://127.0.0.1:1/").unwrap();
+        let mut s = connected_home_state();
+        settings::fixture_state(&mut s, serde_json::json!({ "sidecarRecents": {} }));
+        if let Some(l) = s.screen.launcher_mut() {
+            l.connection = Some(host_a.clone());
+        }
+        let mut rt = Runtime::new(s, crate::view, (1120.0, 760.0), Env::new(false, 1.0));
+        rt.frame(0.0);
+
+        // Start a SideCar recent PATCH against Host A while response is held.
+        rt.update(|s, _| {
+            launcher::remember_sidecar_recent(s, "stale-host-a", 999_999);
+        });
+        // Switch primary host to Host B (clears local_sidecar_recents & drops Host A's job).
+        rt.update(|s, tx| {
+            settings::fixture_state(s, serde_json::json!({ "sidecarRecents": {} }));
+            launcher::apply_connected_for_test(s, host_b.clone(), "srv-host-b".into(), tx);
+        });
+        release.store(true, Ordering::SeqCst);
+        std::thread::sleep(std::time::Duration::from_millis(40));
+        rt.update(|s, tx| {
+            launcher::poll(s, tx);
+        });
+        assert!(
+            settings::sidecar_recents(&rt.state).is_empty(),
+            "stale sidecarRecents reply from previous host must never pollute new primary host"
+        );
+        assert!(
+            rt.state
+                .screen
+                .launcher()
+                .unwrap()
+                .local_sidecar_recents
+                .is_empty(),
+            "switching primary host must clear optimistic local_sidecar_recents"
+        );
     });
 }

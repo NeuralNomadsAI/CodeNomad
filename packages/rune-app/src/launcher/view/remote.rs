@@ -57,7 +57,6 @@ pub(super) fn approval_blocks_switch(l: &launcher::Launcher) -> bool {
 pub(super) fn needs_inline_panel(l: &launcher::Launcher) -> bool {
     l.saved_server.is_some()
         && (approval_active(l)
-            || l.saved_server_connecting
             || l.connection.is_none()
             || l.authentication_required
             || saved_server::can_forget(l))

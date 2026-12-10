@@ -71,6 +71,12 @@ impl SideCarCatalog {
         self.flight.is_some()
     }
 
+    pub(crate) fn is_composing(&self) -> bool {
+        self.form
+            .as_ref()
+            .is_some_and(|form| form.name.is_composing() || form.port.is_composing())
+    }
+
     fn has_state(&self) -> bool {
         self.form.is_some()
             || self.action_error.is_some()

@@ -110,7 +110,11 @@ pub fn sidecar_browse_row<S: 'static>(
         .padding_insets(pad_x, pad_y, gap, pad_y)
         .gap(gap)
         .disabled(disabled)
-        .child(icon(&GLOBE, icon_size).color(t.color("text-muted")))
+        .child(
+            icon(&GLOBE, icon_size)
+                .color(t.color("text-muted"))
+                .a11y_hidden(),
+        )
         .child(crate::list_row::row_title(
             name,
             t.text(TextRole::Body),
