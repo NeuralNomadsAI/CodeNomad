@@ -33,8 +33,8 @@ type Snapshot = {
   pendingLeaseHints?: Set<string>
 }
 
-function classifyWatchEvent(filename: string | Buffer | null, parentLease?: string): { relevant: boolean; lease?: string } {
-  if (filename === null) return { relevant: true, lease: parentLease }
+function classifyWatchEvent(filename: string | Buffer | null | undefined, parentLease?: string): { relevant: boolean; lease?: string } {
+  if (filename == null) return { relevant: true, lease: parentLease }
   const normalized = String(filename).replaceAll("\\", "/")
   if (!normalized) return { relevant: true, lease: parentLease }
   if (parentLease) {
@@ -139,19 +139,20 @@ function acquireSnapshot(directory: string) {
       entry.rootWatcher = watcher
     } catch {}
   }
+  const prunePrepareWatchers = (freshLeases: readonly string[]) => {
+    if (WATCH_RECURSIVE || !entry.prepareWatchers) return
+    const active = new Set(freshLeases)
+    for (const [lease, watcher] of entry.prepareWatchers) {
+      if (!active.has(lease)) {
+        try { watcher.close() } catch {}
+        entry.prepareWatchers.delete(lease)
+      }
+    }
+  }
   const syncPrepareWatchers = (leases: readonly string[]) => {
     if (!entry.readinessWakes?.size) return
     ensureRootWatcher()
     if (WATCH_RECURSIVE) return
-    const active = new Set(leases)
-    if (entry.prepareWatchers) {
-      for (const [lease, watcher] of entry.prepareWatchers) {
-        if (!active.has(lease)) {
-          try { watcher.close() } catch {}
-          entry.prepareWatchers.delete(lease)
-        }
-      }
-    }
     for (const lease of leases) watchPrepareDir(lease)
   }
   return {
@@ -163,6 +164,7 @@ function acquireSnapshot(directory: string) {
         // Age from scan admission, not completion: a slow scan gets no extra TTL.
         entry.checkedAt = checkedAt
         entry.leases = leases
+        prunePrepareWatchers(leases)
         return leases
       }).finally(() => { entry.pending = undefined })
       return entry.pending
@@ -366,22 +368,34 @@ export async function followPresence(
   primary?.join(follower)
   let dispose: (() => void | Promise<void>) | undefined
   let stopped = false
+  let started = false
   let pending: Promise<void> | undefined
+  let pendingKind: "full" | "readiness" | undefined
   let cleanup: Promise<void> | undefined
   let released = false
   let readiness: ReturnType<typeof registeredReadiness> | undefined
   let lastPrimaryLeases: readonly string[] = []
   let readinessDirty = false
+  let fullReconcileDirty = false
+  let nextFullReconcile: Promise<void> | undefined
   const pendingHints = new Set<string>()
   let unwatchReadiness: (() => void) | undefined
-  const runTrailingReadiness = () => {
-    if (!stopped && readinessDirty) {
+  const runTrailing = () => {
+    if (stopped || !started) return
+    if (fullReconcileDirty) {
+      if (nextFullReconcile) return
+      fullReconcileDirty = false
+      readinessDirty = false
+      void reconcile().catch(onError)
+      return
+    }
+    if (readinessDirty) {
       readinessDirty = false
       reconcileReadiness()
     }
   }
   const reconcileReadiness = (hints?: ReadonlySet<string>) => {
-    if (stopped) return
+    if (stopped || !started) return
     if (hints) for (const hint of hints) pendingHints.add(hint)
     if (pending) {
       readinessDirty = true
@@ -398,17 +412,31 @@ export async function followPresence(
     pendingHints.clear()
     if (leases.length === 0) return
     primary?.syncReadinessWatchers(leases)
+    pendingKind = "readiness"
     pending = (async () => {
       if (!stopped && Boolean(dispose) && readiness) await readiness.reconcile(leases)
     })().catch(error => {
       if (!stopped) onError(error)
     }).finally(() => {
       pending = undefined
-      runTrailingReadiness()
+      pendingKind = undefined
+      runTrailing()
     })
   }
-  const reconcile = () => {
-    if (pending) return pending
+  const reconcile = (): Promise<void> => {
+    if (pending) {
+      if (pendingKind === "full") return pending
+      // A readiness-only pass is running; wait for it and run (or join) a full pass.
+      fullReconcileDirty = true
+      return nextFullReconcile ??= pending.catch(() => {}).then(() => {
+        nextFullReconcile = undefined
+        if (pending && pendingKind === "full") return pending
+        return reconcile()
+      })
+    }
+    fullReconcileDirty = false
+    readinessDirty = false
+    pendingKind = "full"
     pending = (async () => {
       const observed = stopped ? [] : await Promise.all(readers.map(reader => reader.read()))
       lastPrimaryLeases = observed[0] ?? []
@@ -435,7 +463,8 @@ export async function followPresence(
       if (!stopped) primary?.acknowledge()
     })().finally(() => {
       pending = undefined
-      runTrailingReadiness()
+      pendingKind = undefined
+      runTrailing()
     })
     return pending
   }
@@ -448,20 +477,26 @@ export async function followPresence(
     readers.forEach(reader => reader.release())
   }
   try {
-    if (readinessLocation && primary) {
-      unwatchReadiness = primary.watchReadiness(hints => reconcileReadiness(hints))
-    }
     await reconcile()
   } catch (error) {
+    stopped = true
+    readinessDirty = false
+    fullReconcileDirty = false
     try { await readiness?.close(); await dispose?.() }
     finally { releaseReaders() }
     throw error
+  }
+  started = true
+  if (readinessLocation && primary) {
+    unwatchReadiness = primary.watchReadiness(hints => reconcileReadiness(hints))
+    if (lastPrimaryLeases.length > 0) primary.syncReadinessWatchers(lastPrimaryLeases)
   }
   const timer = setInterval(() => void reconcile().catch(onError), PRESENCE_INTERVAL_MS)
   timer.unref?.()
   const stop = () => cleanup ??= (async () => {
     stopped = true
     readinessDirty = false
+    fullReconcileDirty = false
     clearInterval(timer)
     unwatchReadiness?.()
     unwatchReadiness = undefined

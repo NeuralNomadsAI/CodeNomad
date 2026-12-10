@@ -470,18 +470,21 @@ export async function readNavigationWindow(
       return { status: "blocked", reason: "unsupported_storage" }
     }
     const messages: Array<Record<string, unknown>> = []
-    // Unfiltered windows select a contiguous `seq` slice already bounded by MESSAGE_BYTES/WINDOW_BYTES;
-    // load their stored payloads in one index-ordered range query instead of up to 200 point-reads.
+    // Unfiltered windows already passed MESSAGE_BYTES/WINDOW_BYTES checks for `rows` (<= 200 rows);
+    // fetch only those exact row IDs in one primary-key batch query instead of up to 200 point-reads.
     let prefetchedData: Map<string, unknown> | undefined
     if (!activeFilter && rows.length > 0) {
-      const minSeq = Number(rows[0]!.seq)
-      const maxSeq = Number(rows.at(-1)!.seq)
-      const dataExpr = referenceFiles ? "CASE WHEN type='user' THEN NULL ELSE data END" : "data"
-      const batch = db.prepare(
-        `SELECT id,${dataExpr} AS data FROM ${storage.table} WHERE ${where} AND seq >= ? AND seq <= ? ORDER BY seq ASC`,
-      ).all(...params, minSeq, maxSeq) as Array<{ id?: unknown; data?: unknown }>
+      const fetchIds = rows
+        .filter(row => !(referenceFiles && row.type === "user"))
+        .map(row => String(row.id))
       prefetchedData = new Map()
-      for (const item of batch) prefetchedData.set(String(item.id), item.data)
+      if (fetchIds.length > 0) {
+        const placeholders = fetchIds.map(() => "?").join(",")
+        const batch = db.prepare(
+          `SELECT id,data FROM ${storage.table} WHERE session_id=? AND id IN (${placeholders})`,
+        ).all(scope.sessionID!, ...fetchIds) as Array<{ id?: unknown; data?: unknown }>
+        for (const item of batch) prefetchedData.set(String(item.id), item.data)
+      }
     }
     const read = prefetchedData ? undefined : db.prepare(`SELECT data FROM ${storage.table} WHERE session_id=? AND id=?`)
     const readBoundaryTime = db.prepare(

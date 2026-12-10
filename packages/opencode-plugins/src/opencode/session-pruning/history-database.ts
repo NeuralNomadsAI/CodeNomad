@@ -14,7 +14,10 @@ const verifiedBindings = new WeakMap<object, Map<string, BindingIdentity>>()
 const READ_BUSY_TIMEOUT_MS = 1000
 
 let sqliteModulePromise: Promise<typeof import("node:sqlite")> | undefined
-const loadSqlite = () => sqliteModulePromise ??= import("node:sqlite")
+const loadSqlite = () => sqliteModulePromise ??= import("node:sqlite").catch((error) => {
+  sqliteModulePromise = undefined
+  throw error
+})
 
 async function openVerifiedHistoryDatabase(
   ctx: Plugin.Context,

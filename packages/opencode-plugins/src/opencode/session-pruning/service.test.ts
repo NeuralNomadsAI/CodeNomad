@@ -332,3 +332,59 @@ test("read-only RPCs reuse verified binding without locking DB replacement on Wi
     await rm(root, { recursive: true, force: true })
   }
 })
+
+test("unfiltered navigation window fetches exact selected IDs even with NULL or duplicate seq values", async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "codenomad-seq-edge-"))
+  const filename = path.join(root, "opencode.db")
+  const db = new DatabaseSync(filename)
+  db.exec(`PRAGMA journal_mode=WAL;
+    CREATE TABLE session_v2(id TEXT PRIMARY KEY,directory TEXT,project_id TEXT,workspace_id TEXT,revert TEXT);
+    CREATE TABLE kv(key TEXT PRIMARY KEY,value TEXT);
+    CREATE TABLE session_message(id TEXT PRIMARY KEY,session_id TEXT,type TEXT,seq INTEGER,data TEXT);`)
+  db.prepare("INSERT INTO session_v2 VALUES('s',?,'p',NULL,NULL)").run(storageDirectory(root))
+  // Insert a NULL-seq row and >200 rows sharing duplicate seq values at the window boundary.
+  const insert = db.prepare("INSERT INTO session_message VALUES(?,'s','assistant',?,?)")
+  insert.run("m-null", null, JSON.stringify({ time: { created: 1, completed: 1 }, content: [{ type: "text", text: "null-seq" }] }))
+  for (let i = 1; i <= 210; i++) {
+    // Rows 1..205 share duplicate seq = 5 (crossing the 200-row boundary); rows 206..210 have distinct higher seqs.
+    const seq = i <= 205 ? 5 : 10 + (i - 205)
+    insert.run(`m-${String(i).padStart(3, "0")}`, seq, JSON.stringify({ time: { created: i, completed: i }, content: [{ type: "text", text: `msg-${i}` }] }))
+  }
+  let cleanup: Awaited<ReturnType<NonNullable<typeof plugin.setup>>> | undefined
+  let handlers: any
+  const ctx: any = {
+    app: { version: "2.5.0" },
+    options: { databasePath: filename },
+    location: { directory: root, project: { id: "p" } },
+    tool: { transform: async () => ({ dispose: async () => {} }) },
+    session: { get: async () => ({ id: "s", location: { directory: root }, projectID: "p" }) },
+    storage: {
+      set: async (key: string, value: unknown) => {
+        db.prepare("INSERT INTO kv VALUES(?,?)").run(storageKey(key), JSON.stringify(value))
+      },
+      remove: async (key: string) => {
+        db.prepare("DELETE FROM kv WHERE key=?").run(storageKey(key))
+      },
+    },
+    rpc: { register: async (_definition: unknown, implementation: unknown) => {
+      handlers = implementation
+      return { dispose: async () => {}, events: { emit: async () => {} } }
+    } },
+  }
+  try {
+    cleanup = await plugin.setup(ctx)
+    const call = { signal: new AbortController().signal }
+    const oldest = await handlers.window({ sessionID: "s", target: { kind: "oldest" } }, call)
+    assert.equal(oldest.status, "window")
+    assert.equal(oldest.messages.length, 200, "oldest window must return exact 200 selected rows including NULL-seq row")
+    assert.equal(oldest.messages[0].id, "m-null")
+    const latest = await handlers.window({ sessionID: "s", target: { kind: "latest" } }, call)
+    assert.equal(latest.status, "window")
+    assert.equal(latest.messages.length, 200, "latest window must return exact 200 selected rows despite duplicate boundary seq")
+    assert.equal(latest.messages.at(-1).id, "m-210")
+  } finally {
+    await cleanup?.()
+    db.close()
+    await rm(root, { recursive: true, force: true })
+  }
+})

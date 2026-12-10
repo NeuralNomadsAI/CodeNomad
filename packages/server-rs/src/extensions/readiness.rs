@@ -107,6 +107,12 @@ impl Drop for Owned {
     }
 }
 
+enum WatcherState {
+    Idle,
+    Active { _watcher: notify::RecommendedWatcher },
+    FailedUntil(tokio::time::Instant),
+}
+
 /// One owner per backend pruning lease; `close` drains requests before the lease goes.
 pub struct Owner {
     lease: PathBuf,
@@ -114,7 +120,7 @@ pub struct Owner {
     pending: AtomicUsize,
     closed: AtomicBool,
     ack_notify: Arc<Notify>,
-    watcher: Mutex<Option<notify::RecommendedWatcher>>,
+    watcher: Mutex<WatcherState>,
 }
 
 struct Pending<'a>(&'a AtomicUsize);
@@ -132,7 +138,7 @@ impl Owner {
             pending: AtomicUsize::new(0),
             closed: AtomicBool::new(false),
             ack_notify: Arc::new(Notify::new()),
-            watcher: Mutex::new(None),
+            watcher: Mutex::new(WatcherState::Idle),
         }
     }
     fn folder(&self) -> PathBuf {
@@ -141,27 +147,41 @@ impl Owner {
         name.into()
     }
 
-    fn ensure_watcher(&self, parent: &Path) {
+    fn ensure_watcher(&self, parent: &Path, folder: &Path) {
         let mut guard = self.watcher.lock().unwrap();
-        if guard.is_some() || self.closed.load(Ordering::SeqCst) {
+        if self.closed.load(Ordering::SeqCst) {
             return;
         }
+        match &*guard {
+            WatcherState::Active { .. } => return,
+            WatcherState::FailedUntil(until) if tokio::time::Instant::now() < *until => return,
+            WatcherState::Idle | WatcherState::FailedUntil(_) => {}
+        }
         let notify = self.ack_notify.clone();
-        let Ok(mut watcher) = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
-            let Ok(event) = res else { return };
-            let relevant = event.paths.is_empty()
-                || event
-                    .paths
-                    .iter()
-                    .any(|p| p.extension().and_then(|e| e.to_str()).is_some_and(|e| matches!(e, "ack" | "scope")));
-            if relevant {
-                notify.notify_waiters();
+        let backoff = || WatcherState::FailedUntil(tokio::time::Instant::now() + Duration::from_secs(5));
+        let Ok(mut watcher) = notify::recommended_watcher(move |res: notify::Result<notify::Event>| match res {
+            Ok(event) => {
+                let relevant = event.paths.is_empty()
+                    || event
+                        .paths
+                        .iter()
+                        .any(|p| p.extension().and_then(|e| e.to_str()).is_some_and(|e| matches!(e, "ack" | "scope")));
+                if relevant {
+                    notify.notify_waiters();
+                }
             }
+            // Rescan/overflow errors may have dropped an `.ack`/`.scope` event; wake waiters to re-read.
+            Err(_) => notify.notify_waiters(),
         }) else {
+            *guard = backoff();
             return;
         };
-        if watcher.watch(parent, RecursiveMode::Recursive).is_ok() {
-            *guard = Some(watcher);
+        if watcher.watch(parent, RecursiveMode::NonRecursive).is_ok()
+            && watcher.watch(folder, RecursiveMode::NonRecursive).is_ok()
+        {
+            *guard = WatcherState::Active { _watcher: watcher };
+        } else {
+            *guard = backoff();
         }
     }
 
@@ -226,7 +246,7 @@ impl Owner {
             return Err("Readiness lease expired".into());
         }
         check()?;
-        self.ensure_watcher(parent);
+        self.ensure_watcher(parent, &folder);
         let _owned = Owned::create(folder.join(format!("{nonce}.json")), &content).map_err(|e| e.to_string())?;
         let ack_file = folder.join(format!("{nonce}.ack"));
         let mut attempt = 0u32;
@@ -286,7 +306,7 @@ impl Owner {
             }
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
-        *self.watcher.lock().unwrap() = None;
+        *self.watcher.lock().unwrap() = WatcherState::Idle;
         let folder = self.folder();
         let created = *self.created.lock().unwrap();
         let mut remove_err = None;
