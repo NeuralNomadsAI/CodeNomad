@@ -70,6 +70,10 @@ fn file_identity_stamp(path: &Path) -> Option<String> {
 
 pub(super) fn config_stamp(path: &Path) -> Option<Option<ConfigStamp>> {
     crate::bench::checked_fixture_path(path).ok()?;
+    config_stamp_unchecked(path)
+}
+
+pub(super) fn config_stamp_unchecked(path: &Path) -> Option<Option<ConfigStamp>> {
     match std::fs::symlink_metadata(path) {
         Ok(meta) if meta.is_file() => Some(Some(ConfigStamp {
             entry: meta_stamp(&meta)?,

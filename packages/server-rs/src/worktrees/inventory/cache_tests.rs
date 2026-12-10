@@ -103,6 +103,7 @@ struct FakeNative {
     root: PathBuf,
     extra: Mutex<Vec<PathBuf>>,
     discover_on_refresh: Mutex<Vec<PathBuf>>,
+    invalidate_on_refresh: Mutex<Option<Shared>>,
     root_unregistered: AtomicBool,
     fail_worktree: AtomicBool,
     worktree_gets: AtomicUsize,
@@ -136,6 +137,9 @@ async fn fake_native(State(f): State<Arc<FakeNative>>, request: Request) -> Resp
             let mut pending = f.discover_on_refresh.lock().unwrap();
             if !pending.is_empty() {
                 f.extra.lock().unwrap().append(&mut pending);
+            }
+            if let Some(app) = f.invalidate_on_refresh.lock().unwrap().clone() {
+                invalidate(&app);
             }
             Status::NO_CONTENT.into_response()
         }
@@ -214,6 +218,7 @@ impl Harness {
             root: root.clone(),
             extra: Mutex::new(Vec::new()),
             discover_on_refresh: Mutex::new(Vec::new()),
+            invalidate_on_refresh: Mutex::new(None),
             root_unregistered: AtomicBool::new(false),
             fail_worktree: AtomicBool::new(false),
             worktree_gets: AtomicUsize::new(0),
@@ -1207,4 +1212,173 @@ async fn forget_removes_and_prevents_http_authority_reinsertion() {
         !h2.app.linked_events.lock().unwrap().http_authority.contains_key(&h2.id),
         "finishing an in-flight scan for a removed workspace must prune http_authority"
     );
+}
+
+#[tokio::test]
+async fn discovery_refresh_self_invalidation_does_not_restart_scan() {
+    let _git = crate::git::test_git_serial().await;
+    let h = Harness::new("refresh-self-invalidation").await;
+    let sibling = h._dir.0.join("wt-discovered");
+    git_ok(&h.root, &["worktree", "add", "--quiet", "--detach", sibling.to_str().unwrap()]).await;
+    let sibling = dunce::canonicalize(&sibling).unwrap();
+    h.native.discover_on_refresh.lock().unwrap().push(sibling);
+    // Simulate OpenCode emitting `worktree.updated` (which calls `invalidate(&app)`) during
+    // `POST /api/worktree/refresh` before HTTP 204 returns.
+    *h.native.invalidate_on_refresh.lock().unwrap() = Some(h.app.clone());
+
+    // 1. Cold Fresh scan with a joined follower must complete in a single refresh + GET.
+    h.native.gate.arm_once();
+    let (a1, w1) = (h.app.clone(), h.ws.clone());
+    let leader = tokio::spawn(async move { http_read(&a1, &w1, ReadMode::Fresh).await });
+    h.native.gate.wait_entered().await;
+    let (a2, w2) = (h.app.clone(), h.ws.clone());
+    let follower = tokio::spawn(async move { http_read(&a2, &w2, ReadMode::Validated).await });
+    wait_for("follower Join before self-invalidation", || h.app.linked_events.lock().unwrap().test_joins >= 1).await;
+    h.native.gate.open();
+    let r1 = leader.await.unwrap().unwrap();
+    let r2 = follower.await.unwrap().unwrap();
+    assert_eq!(r1.snapshot.catalogue().unwrap().trees.len(), 2);
+    assert_eq!(r2.snapshot.catalogue().unwrap().trees.len(), 2);
+    assert_eq!(h.refreshes(), 1, "self-invalidation during POST /api/worktree/refresh must not restart refresh");
+    assert_eq!(h.gets(), 1, "self-invalidation during POST /api/worktree/refresh must not repeat GET /api/worktree");
+
+    // 2. Passive Cached refresh after TTL expiry must also complete in a single scan without
+    //    spawning a spurious follow-up scan.
+    let refreshes_before = h.refreshes();
+    let gets_before = h.gets();
+    h.app.linked_events.lock().unwrap().advance_for_test(Duration::from_secs(11));
+    let _display = h.list_json(None).await;
+    wait_for("passive refresh settles", || {
+        let cache = h.app.linked_events.lock().unwrap();
+        cache
+            .http_entries
+            .get(&(h.id, HttpLane::Discovery))
+            .is_some_and(|e| e.loading.is_none() && !e.expired && e.at.elapsed() < MAX_AGE)
+    })
+    .await;
+    assert_eq!(h.refreshes(), refreshes_before + 1);
+    assert_eq!(h.gets(), gets_before + 1);
+
+    // 3. An external invalidation arriving AFTER GET /api/worktree must still invalidate and
+    //    restart the scan so the newly added worktree is observed.
+    *h.native.invalidate_on_refresh.lock().unwrap() = None;
+    h.native.post_get_gate.arm_once();
+    let (a3, w3) = (h.app.clone(), h.ws.clone());
+    let read = tokio::spawn(async move { http_read(&a3, &w3, ReadMode::Fresh).await });
+    h.native.post_get_gate.wait_entered().await;
+    h.add_linked("wt-external-after-get").await;
+    invalidate(&h.app);
+    h.native.post_get_gate.open();
+    let settled = read.await.unwrap().unwrap();
+    assert_eq!(
+        settled.snapshot.catalogue().unwrap().trees.len(),
+        3,
+        "external invalidation after GET /api/worktree must still trigger a restart"
+    );
+}
+
+#[tokio::test]
+async fn unchanged_config_skips_second_git_config_probe_and_detects_edits() {
+    let _git = crate::git::test_git_serial().await;
+    let h = Harness::new("config-stamp-skip").await;
+    h.add_linked("sibling").await;
+
+    let included = h._dir.0.join("included.gitconfig");
+    std::fs::write(&included, "[user]\n\tname = Included\n").unwrap();
+    git_ok(&h.root, &["config", "include.path", &included.to_string_lossy().replace('\\', "/")]).await;
+
+    // 1. When no config file changes during the scan, only one `git config` subprocess may run.
+    let trace = Arc::new(Mutex::new(Vec::new()));
+    let endpoint = h.app.native.endpoint().unwrap();
+    let cat = REQUEST
+        .scope(
+            ("cfg-scan", trace.clone()),
+            catalogue_in_at(&h.app, &h.ws, CatalogueRead::Listed, true, Some(&endpoint), Duration::from_secs(12), None),
+        )
+        .await
+        .unwrap();
+    assert_eq!(cat.trees.len(), 2);
+    let config_calls = trace.lock().unwrap().iter().filter(|line| *line == "cfg-scan git command config").count();
+    assert_eq!(config_calls, 1, "unchanged config files must avoid a second `git config` spawn");
+
+    // 2. Editing an `include.path` file mid-scan must still reject publication with CONFIG_CHANGED_ERROR.
+    h.native.post_get_gate.arm_once();
+    let (a1, w1) = (h.app.clone(), h.ws.clone());
+    let read1 = tokio::spawn(async move { http_read(&a1, &w1, ReadMode::Registered).await });
+    h.native.post_get_gate.wait_entered().await;
+    std::fs::write(&included, "[user]\n\tname = Changed\n").unwrap();
+    h.native.post_get_gate.open();
+    let err1 = read1.await.unwrap().err().unwrap();
+    assert_eq!(err1.1.0["error"], super::super::CONFIG_CHANGED_ERROR);
+
+    // 3. Creating a previously absent `include.path` file mid-scan must reject publication.
+    let absent = h._dir.0.join("created-midscan.gitconfig");
+    git_ok(&h.root, &["config", "--add", "include.path", &absent.to_string_lossy().replace('\\', "/")]).await;
+    h.native.post_get_gate.arm_once();
+    let (a2, w2) = (h.app.clone(), h.ws.clone());
+    let read2 = tokio::spawn(async move { http_read(&a2, &w2, ReadMode::Registered).await });
+    h.native.post_get_gate.wait_entered().await;
+    std::fs::write(&absent, "[user]\n\tname = Appeared\n").unwrap();
+    h.native.post_get_gate.open();
+    let err2 = read2.await.unwrap().err().unwrap();
+    assert_eq!(err2.1.0["error"], super::super::CONFIG_CHANGED_ERROR);
+
+    // 4. Editing an `includeIf` target file mid-scan (even when the condition does not match
+    //    the opened root) must reject publication with CONFIG_CHANGED_ERROR.
+    let cond = h._dir.0.join("cond.gitconfig");
+    std::fs::write(&cond, "[user]\n\temail = before@example.invalid\n").unwrap();
+    git_ok(&h.root, &["config", "includeIf.gitdir:nowhere.path", &cond.to_string_lossy().replace('\\', "/")]).await;
+    h.native.post_get_gate.arm_once();
+    let (a3, w3) = (h.app.clone(), h.ws.clone());
+    let read3 = tokio::spawn(async move { http_read(&a3, &w3, ReadMode::Registered).await });
+    h.native.post_get_gate.wait_entered().await;
+    std::fs::write(&cond, "[core]\n\tworktree = elsewhere\n").unwrap();
+    h.native.post_get_gate.open();
+    let err3 = read3.await.unwrap().err().unwrap();
+    assert_eq!(err3.1.0["error"], super::super::CONFIG_CHANGED_ERROR);
+}
+
+#[tokio::test]
+async fn include_if_without_topology_keys_keeps_filesystem_verifier_and_fails_closed() {
+    let _git = crate::git::test_git_serial().await;
+    let h = Harness::new("include-if-narrow").await;
+    for i in 0..4 {
+        h.add_linked(&format!("sibling-{i}")).await;
+    }
+    let profile = h._dir.0.join("work-profile.gitconfig");
+    let profile_str = profile.to_string_lossy().replace('\\', "/");
+    git_ok(&h.root, &["config", "includeIf.gitdir:nowhere.path", &profile_str]).await;
+
+    // 1. User-only profile (no topology keys) keeps RootVerifier::Filesystem (1 rev-parse total).
+    std::fs::write(
+        &profile,
+        "[user]\n\temail = work@example.invalid\n\tsigningkey = ABC123\n[core]\n\tautocrlf = false\n\tbare = false\n",
+    )
+    .unwrap();
+    let (cat, probes, _) = measured_catalogue(&h).await.unwrap();
+    assert_eq!(cat.trees.len(), 5);
+    assert_eq!(probes, 1, "includeIf without topology keys must keep filesystem verification");
+
+    // 2. Topology keys, nested includes, extensions, malformed syntax, and missing files must
+    //    all fail closed to RootVerifier::Git (1 + 4 = 5 rev-parse probes).
+    let root_str = h.root.to_string_lossy().replace('\\', "/");
+    for (label, content) in [
+        ("core.worktree", format!("[core]\n\tworktree = {root_str}\n")),
+        ("inline core.worktree", format!("[core] worktree = {root_str}\n")),
+        ("core.bare true", "[core]\n\tbare = true\n".into()),
+        ("core.bare valueless", "[core]\n\tbare\n".into()),
+        ("extensions.worktreeConfig", "[extensions]\n\tworktreeConfig = true\n".into()),
+        ("nested include", "[include]\n\tpath = other.gitconfig\n".into()),
+        ("nested includeIf", "[includeIf \"gitdir:foo/\"]\n\tpath = other.gitconfig\n".into()),
+        ("malformed syntax", "[user]\n\temail = \"unclosed\n".into()),
+    ] {
+        std::fs::write(&profile, content).unwrap();
+        let (_, probes, _) = measured_catalogue(&h).await.unwrap();
+        assert_eq!(probes, 5, "includeIf case `{label}` must fail closed to RootVerifier::Git");
+    }
+
+    // 3. Missing includeIf target file fails closed to RootVerifier::Git.
+    std::fs::remove_file(&profile).unwrap();
+    let (_, probes, _) = measured_catalogue(&h).await.unwrap();
+    assert_eq!(probes, 5, "missing includeIf target file must fail closed to RootVerifier::Git");
 }

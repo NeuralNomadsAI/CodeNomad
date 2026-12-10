@@ -29,13 +29,7 @@ impl RootVerifier {
     }
 }
 
-pub(super) async fn effective_config(root: &Path) -> Result<String, Error> {
-    let output = crate::git::run_probe(root, &["config", "--null", "--list", "--includes"], 4 << 20)
-        .await
-        .map_err(|_| native_error())?;
-    output.ok().map(|valid| valid.text()).map_err(|_| native_error())
-}
-
+#[cfg(test)]
 pub(super) fn root_verifier(config: &str) -> RootVerifier {
     // GIT_CEILING_DIRECTORIES only stops upward traversal; sibling_checkout inspects
     // exact worktree roots that directly contain their own `.git` entry.
