@@ -1,13 +1,11 @@
 //! Workspace-scoped filtering, shared end-to-end budgeting, and checkout-revocation publication
 //! guards for `GET /api/session/active`.
 mod paged;
+mod watcher;
 use std::{
     collections::{HashMap, HashSet},
     path::PathBuf,
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-    },
+    sync::{Arc, atomic::Ordering},
     time::Duration,
 };
 
@@ -17,15 +15,16 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use futures_util::{StreamExt, stream};
-use notify::{EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 use serde_json::{Value, json};
-use tokio::sync::Notify;
 
 use crate::opencode::{
-    Endpoint, SessionLocationError, proof_read::ProofReadBudget, read_json, session_location_at,
-    session_location_before, session_location_checked, upstream_error,
+    Endpoint, SessionLocationError, proof_read::ProofReadBudget, read_json, session_location_before,
+    session_location_checked, upstream_error,
 };
 use crate::{App, Error, Shared, Workspace, error, not_found};
+use watcher::ActiveCheckoutGuard;
+#[cfg(test)]
+pub(crate) use watcher::shared_watcher;
 
 const MAX_PROXY_JSON_BYTES: usize = 8 * 1024 * 1024;
 /// Total end-to-end budget for `/api/session/active`, strictly below Rune client's 45s traversal
@@ -159,81 +158,6 @@ fn run_proof_hook(workspace_id: uuid::Uuid, directory: &str) {
     }
     #[cfg(not(test))]
     let _ = (workspace_id, directory);
-}
-
-struct ActiveCheckoutGuard {
-    _watcher: RecommendedWatcher,
-    revoked: Arc<AtomicBool>,
-    notify: Arc<Notify>,
-    fences: Vec<Arc<AtomicBool>>,
-}
-
-impl ActiveCheckoutGuard {
-    fn arm(proofs: &[crate::worktrees::OwnedProof]) -> Result<Self, ()> {
-        let mut fences = Vec::new();
-        let mut watch_paths: Vec<PathBuf> = Vec::new();
-        for proof in proofs {
-            for dir in proof.fence_directories() {
-                fences.push(crate::worktrees::fence::capture_display(&dir));
-            }
-            for path in proof.watch_paths() {
-                if !watch_paths.iter().any(|existing| existing == &path) {
-                    watch_paths.push(path);
-                }
-            }
-        }
-        let revoked = Arc::new(AtomicBool::new(false));
-        let notify = Arc::new(Notify::new());
-        let watched_targets: Arc<Vec<PathBuf>> = Arc::new(watch_paths.clone());
-        let revoked_cb = Arc::clone(&revoked);
-        let notify_cb = Arc::clone(&notify);
-        let mut watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
-            let trigger = match res {
-                Err(_) => true,
-                Ok(event) => is_checkout_revocation_event(&event, &watched_targets),
-            };
-            if trigger {
-                revoked_cb.store(true, Ordering::Release);
-                notify_cb.notify_waiters();
-            }
-        })
-        .map_err(|_| ())?;
-        for path in &watch_paths {
-            watcher.watch(path, RecursiveMode::NonRecursive).map_err(|_| ())?;
-        }
-        Ok(Self { _watcher: watcher, revoked, notify, fences })
-    }
-
-    fn fences_tripped(&self) -> bool {
-        self.fences.iter().any(|f| !f.load(Ordering::Acquire))
-    }
-
-    fn was_revoked(&self) -> bool {
-        self.revoked.load(Ordering::Acquire)
-    }
-
-    fn is_tripped(&self) -> bool {
-        self.was_revoked() || self.fences_tripped()
-    }
-}
-
-fn is_checkout_revocation_event(event: &notify::Event, watched_roots: &[PathBuf]) -> bool {
-    if matches!(event.kind, EventKind::Any | EventKind::Other) || event.paths.is_empty() {
-        return true;
-    }
-    if matches!(event.kind, EventKind::Access(_)) {
-        return false;
-    }
-    let structural = matches!(event.kind, EventKind::Remove(_) | EventKind::Modify(notify::event::ModifyKind::Name(_)));
-    event.paths.iter().any(|path| {
-        let git_or_admin_entry = path.file_name().and_then(|n| n.to_str()).is_some_and(|name| {
-            matches!(name, ".git" | "gitdir" | "commondir" | "HEAD" | "config" | "config.worktree" | "objects" | "refs")
-        });
-        let watched_dir_changed = watched_roots.iter().any(|root| root == path);
-        let admin_dir_removed_or_renamed =
-            structural && path.parent().is_some_and(|p| p.file_name().is_some_and(|n| n == "worktrees"));
-        git_or_admin_entry || watched_dir_changed || admin_dir_removed_or_renamed
-    })
 }
 
 async fn workspace_closed_guard(app: Shared, id: String, ws_id: uuid::Uuid, ws_path: PathBuf) {
@@ -495,7 +419,7 @@ pub(super) async fn handle_active_sessions(
     let mut failed_lookup_ids: Vec<String> = Vec::new();
     let mut cursor_sid: Option<String> = None;
     let mut last_checked: Option<String> = None;
-    let batch = if active_paginated && !ids.is_empty() {
+    let batch = if !ids.is_empty() {
         // Reserve margin before `filter_points.deadline` so an unplaced `ids[0]` (for example a
         // `projectID: "global"` session) still has time for its point read if `batch_place` stalls.
         let point_window = filter_points.deadline.saturating_duration_since(tokio::time::Instant::now());
@@ -506,7 +430,14 @@ pub(super) async fn handle_active_sessions(
             _ = principal.0.cancelled() => return Err(crate::auth::unauthorized()),
             _ = app.native.wait_retired(&endpoint) => return Err(upstream_error()),
             _ = ws_closed() => return Err(not_found()),
-            res = Box::pin(paged::batch_place(&app, &workspace, &endpoint, &ids, batch_deadline, deadlines.page_budget)) => res,
+            res = Box::pin(paged::batch_place(
+                &app,
+                &workspace,
+                &endpoint,
+                &ids,
+                batch_deadline,
+                active_paginated.then_some(deadlines.page_budget),
+            )) => res,
         }
     } else {
         paged::BatchPlacement::default()
@@ -517,7 +448,8 @@ pub(super) async fn handle_active_sessions(
         tokio::time::sleep_until(target).await;
     }
     let catalogue_placed = batch.placed_ids();
-    if ids.first().is_some_and(|first| batch.resolved(first).is_some())
+    if active_paginated
+        && ids.first().is_some_and(|first| batch.resolved(first).is_some())
         && let Some(armed) = batch.armed_deadline()
     {
         page_budget_armed = true;
@@ -798,7 +730,7 @@ pub(super) async fn handle_active_sessions(
             let target_sids: Vec<String> = placement_targets.iter().map(|(sid, _)| sid.clone()).collect();
             let mut last_rechecked: Option<String> = None;
             let mut recheck_timed_out = false;
-            let batch_recheck = if active_paginated && let Some(scope) = batch.scope() {
+            let batch_recheck = if let Some(scope) = batch.scope() {
                 let target_set: HashSet<&str> =
                     target_sids.iter().filter(|sid| batch.has_placement(sid)).map(String::as_str).collect();
                 if target_set.is_empty() {
@@ -949,11 +881,7 @@ pub(super) async fn handle_active_sessions(
                 _ = principal.0.cancelled() => return Err(crate::auth::unauthorized()),
                 _ = app.native.wait_retired(&endpoint) => return Err(upstream_error()),
                 _ = ws_closed() => return Err(not_found()),
-                res = tokio::time::timeout_at(
-                    total_deadline,
-                    tokio::task::spawn_blocking(move || ActiveCheckoutGuard::arm(&arm_proofs)),
-                ) => res
-                    .map_err(|_| upstream_error())?
+                res = tokio::time::timeout_at(total_deadline, ActiveCheckoutGuard::arm(arm_proofs)) => res
                     .map_err(|_| upstream_error())?
                     .map_err(|_| upstream_error())?,
             };
@@ -1018,77 +946,44 @@ pub(super) async fn handle_active_sessions(
                 // placement-epoch API; upgrade path: adopt an upstream epoch/snapshot contract),
                 // run forward then a separate reverse pass so an earlier session moving while a
                 // later session is checked is caught even with a delayed/withheld SSE event.
-                // Paginated reads batch each pass via the scoped catalogue and fall back to
-                // `session_location_before` for any ID not covered by the catalogue re-read.
+                // Both paginated and non-paginated reads batch each pass via the scoped catalogue
+                // and fall back to `session_location_before` for any ID not covered by the batch.
                 let placement_confirmed: bool = tokio::select! {
                     biased;
                     _ = principal.0.cancelled() => return Err(crate::auth::unauthorized()),
                     _ = app.native.wait_retired(&endpoint) => return Err(upstream_error()),
                     _ = ws_closed() => return Err(not_found()),
                     res = tokio::time::timeout_at(total_deadline, async {
-                        if active_paginated {
-                            if !Box::pin(paged::confirm_placements_batched(
+                        if !Box::pin(paged::confirm_placements_batched(
+                            &app,
+                            &endpoint,
+                            batch.scope(),
+                            &catalogue_placed,
+                            &surviving_targets,
+                            false,
+                            total_deadline,
+                            Some(&proof_budget),
+                            "confirm-fwd",
+                        ))
+                        .await
+                        {
+                            return false;
+                        }
+                        if surviving_targets.len() > 1
+                            && !Box::pin(paged::confirm_placements_batched(
                                 &app,
                                 &endpoint,
                                 batch.scope(),
                                 &catalogue_placed,
                                 &surviving_targets,
-                                false,
+                                true,
                                 total_deadline,
                                 Some(&proof_budget),
-                                "confirm-fwd",
+                                "confirm-rev",
                             ))
                             .await
-                            {
-                                return false;
-                            }
-                            if surviving_targets.len() > 1
-                                && !Box::pin(paged::confirm_placements_batched(
-                                    &app,
-                                    &endpoint,
-                                    batch.scope(),
-                                    &catalogue_placed,
-                                    &surviving_targets,
-                                    true,
-                                    total_deadline,
-                                    Some(&proof_budget),
-                                    "confirm-rev",
-                                ))
-                                .await
-                            {
-                                return false;
-                            }
-                            return true;
-                        }
-                        let verify_batch = |batch: Vec<(String, String)>| {
-                            let app = &app;
-                            let endpoint = &endpoint;
-                            let proof_budget = &proof_budget;
-                            async move {
-                                let mut checks = stream::iter(batch.into_iter().map(|(sid, expected_dir)| async move {
-                                    matches!(
-                                        session_location_before(app, endpoint, &sid, proof_budget).await,
-                                        Ok(Some(ref dir)) if dir == &expected_dir
-                                    )
-                                }))
-                                .buffered(8);
-                                while let Some(ok) = checks.next().await {
-                                    if !ok {
-                                        return false;
-                                    }
-                                }
-                                true
-                            }
-                        };
-                        if !verify_batch(surviving_targets.clone()).await {
+                        {
                             return false;
-                        }
-                        if surviving_targets.len() > 1 {
-                            let reverse: Vec<(String, String)> =
-                                surviving_targets[..surviving_targets.len() - 1].iter().rev().cloned().collect();
-                            if !verify_batch(reverse).await {
-                                return false;
-                            }
                         }
                         true
                     }) => res.unwrap_or(false),
@@ -1298,44 +1193,20 @@ pub(super) async fn handle_active_sessions(
                     if !all_live {
                         return;
                     }
-                    if active_paginated {
-                        let ok = Box::pin(paged::confirm_placements_batched(
-                            &abort_app,
-                            &abort_endpoint,
-                            abort_scope.as_ref(),
-                            &abort_catalogue_placed,
-                            &final_placements,
-                            false,
-                            tokio::time::Instant::now() + Duration::from_secs(10),
-                            None,
-                            "cancel-watch",
-                        ))
-                        .await;
-                        if !ok {
-                            return;
-                        }
-                    } else {
-                        let check_futs: Vec<_> = final_placements
-                            .iter()
-                            .map(|(sid, expected_dir)| {
-                                let app = abort_app.clone();
-                                let endpoint = abort_endpoint.clone();
-                                let sid = sid.clone();
-                                let expected_dir = expected_dir.clone();
-                                async move {
-                                    matches!(
-                                        session_location_at(&app, &endpoint, &sid).await,
-                                        Ok(Some(ref dir)) if dir == &expected_dir
-                                    )
-                                }
-                            })
-                            .collect();
-                        let mut checks = stream::iter(check_futs).buffered(8);
-                        while let Some(ok) = checks.next().await {
-                            if !ok {
-                                return;
-                            }
-                        }
+                    let ok = Box::pin(paged::confirm_placements_batched(
+                        &abort_app,
+                        &abort_endpoint,
+                        abort_scope.as_ref(),
+                        &abort_catalogue_placed,
+                        &final_placements,
+                        false,
+                        tokio::time::Instant::now() + Duration::from_secs(10),
+                        None,
+                        "cancel-watch",
+                    ))
+                    .await;
+                    if !ok {
+                        return;
                     }
                     tokio::time::sleep(STALLED_RECHECK_INTERVAL).await;
                 }

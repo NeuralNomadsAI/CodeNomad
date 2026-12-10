@@ -93,7 +93,7 @@ pub(super) async fn batch_place(
     endpoint: &Arc<Endpoint>,
     ids: &[String],
     filter_deadline: Instant,
-    page_budget: Duration,
+    page_budget: Option<Duration>,
 ) -> BatchPlacement {
     let mut batch = BatchPlacement::default();
     let mut deadline = filter_deadline;
@@ -191,7 +191,8 @@ pub(super) async fn batch_place(
                 break;
             }
         }
-        if !budget_armed
+        if let Some(page_budget) = page_budget
+            && !budget_armed
             && ids.first().is_some_and(|first| batch.resolved(first).is_some())
             && worktrees::is_inventory_warm(app, workspace)
         {
