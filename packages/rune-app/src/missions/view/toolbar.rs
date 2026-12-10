@@ -189,27 +189,22 @@ pub(super) fn build_selection_toolbar<S: 'static>(
         .entries
         .iter()
         .find(|cal| cal.current_mission_id() == Some(selected_id.as_str()));
-    let detail_state = ui
+    let detail_root = ui
         .detail
         .snapshot
         .as_ref()
         .filter(|snapshot| snapshot.header.root.id == selected_id)
-        .map(|snapshot| {
-            (
-                snapshot.header.root.status,
-                snapshot.header.root.run_state,
-                snapshot.header.root.revision,
-            )
-        });
+        .map(|snapshot| &snapshot.header.root);
+    let detail_state = detail_root.map(|root| (root.status, root.run_state, root.revision));
     let summary_state = selected_summary.map(|row| (row.status, row.run_state, row.revision));
-    let between = detail_state
+    let latest_state = detail_state
         .filter(|(_, _, revision)| {
             summary_state.is_none_or(|(_, _, summary_revision)| *revision >= summary_revision)
         })
-        .or(summary_state)
-        .is_some_and(|(status, run_state, _)| {
-            status != Status::Active || run_state == Some(RunState::Prepared)
-        });
+        .or(summary_state);
+    let between = latest_state.is_some_and(|(status, run_state, _)| {
+        status != Status::Active || run_state == Some(RunState::Prepared)
+    });
     let form_open = ui.one_time.is_open() || ui.calendars.editor.is_some();
     let cal_busy = ui.calendars.busy_mutation();
 
@@ -374,9 +369,21 @@ pub(super) fn build_selection_toolbar<S: 'static>(
     .key("mission-toolbar-overview");
 
     // 4. Open conversation (ArrowUpRight, matching Solid)
-    let coord = selected_summary
-        .map(|row| row.coordinator_session_id.clone())
+    let detail_coord = detail_root
+        .map(|root| root.coordinator_session_id())
         .filter(|id| !id.is_empty());
+    let summary_coord = selected_summary
+        .map(|row| row.coordinator_session_id.as_str())
+        .filter(|id| !id.is_empty());
+    let coord = detail_coord
+        .filter(|_| {
+            detail_state.is_some_and(|(_, _, revision)| {
+                summary_state.is_none_or(|(_, _, summary_revision)| revision >= summary_revision)
+            })
+        })
+        .or(summary_coord)
+        .or(detail_coord)
+        .map(str::to_owned);
     let open_btn = if let (Some(open), Some(coord)) = (open_task, coord) {
         mtheme::toolbar_icon_button(
             &mtheme::ARROW_UP_RIGHT,
@@ -540,7 +547,7 @@ pub(super) fn build_selection_toolbar<S: 'static>(
             ));
         }
         // Menu item 3: Edit selected mission (calendar editor for programmed, one-time editor for active)
-        let selected_active = selected_summary.is_some_and(|row| row.status == Status::Active);
+        let selected_active = latest_state.is_some_and(|(status, _, _)| status == Status::Active);
         let edit_owner = scoped.clone();
         if let Some(cal) = selected_cal {
             let cal_id = cal.id.clone();
@@ -564,7 +571,7 @@ pub(super) fn build_selection_toolbar<S: 'static>(
                 &mtheme::PENCIL,
                 t("missionsPanel.picker.edit"),
                 None,
-                ui.one_time.busy || form_open || !selected_active,
+                ui.one_time.busy || form_open || !selected_active || detail_root.is_none(),
                 move |state, tx| {
                     if let Some(panel) = edit_owner.get(state).0 {
                         panel.open_edit_mission(&edit_id);

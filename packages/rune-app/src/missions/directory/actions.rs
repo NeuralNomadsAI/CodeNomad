@@ -1,4 +1,4 @@
-use super::{Panel, delete_target, title};
+use super::{Panel, delete_target};
 use crate::missions::{calendars, one_time};
 use codenomad_client::missions::{Cleanup, TaskMode, Template};
 
@@ -161,18 +161,12 @@ impl Panel {
 
     pub(in crate::missions) fn open_edit_mission(&mut self, id: &str) {
         self.overflow_menu_open = false;
-        let Some(summary) = self.summaries.iter().find(|row| row.id == id) else {
+        // A restored selection beyond the loaded rows edits from its loaded detail alone.
+        let Some((revision, mission_title)) = delete_target(&self.summaries, &self.detail, id)
+        else {
             return;
         };
-        let mission_title = title(summary).to_owned();
-        let revision = self
-            .detail
-            .snapshot
-            .as_ref()
-            .filter(|s| s.header.root.id == id)
-            .map(|s| s.header.root.revision)
-            .unwrap_or(summary.revision)
-            .max(1);
+        let revision = revision.max(1);
         let snap_root = self
             .detail
             .snapshot
