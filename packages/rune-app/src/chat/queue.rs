@@ -409,6 +409,7 @@ fn restore_draft(s: &mut State, text: &str, tx: &mut Tx) {
     s.composer.attachments_missing = false;
     s.composer.recall = None;
     s.composer.builtin_slash.notice = None;
+    s.composer.clear_undo_prefill_marker();
     s.draft.replace_text(text);
     s.composer.picker.changed(&s.draft, &s.reads, &s.wake);
     tx.focus("composer", false);

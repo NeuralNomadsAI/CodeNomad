@@ -45,7 +45,7 @@ pub fn paste(s: &mut State, content: &rune::clipboard::ClipboardContent) -> bool
         drop_files(s, content.files());
         return true;
     }
-    if !content.text().is_empty() {
+    if !content.text().trim().is_empty() {
         return false;
     }
     let Some(image) = content.image() else {
@@ -245,6 +245,18 @@ mod tests {
         assert!(!paste(&mut s, &rich_huge));
         assert!(!s.composer.device.busy());
         assert!(s.composer.device.notice.is_none());
+
+        // Whitespace-only text alongside a bitmap (e.g. Copy Image from Notion/Slack/Notes/browsers)
+        // still attaches clipboard.png, whereas whitespace-only text alone pastes as text.
+        let mut s_ws = crate::init();
+        s_ws.phase = crate::Phase::Ready;
+        s_ws.composer.picker.set_attachments_supported(true);
+        let ws_only = ClipboardContent::from(" \n\t");
+        assert!(!paste(&mut s_ws, &ws_only));
+        assert!(!s_ws.composer.device.busy());
+        let ws_with_image = ClipboardContent::from(" \n\t").with_image(image.clone());
+        assert!(paste(&mut s_ws, &ws_with_image));
+        assert!(s_ws.composer.device.busy());
 
         // Image-only clipboard (screenshot / Copy Image) still attaches clipboard.png.
         let image_only = ClipboardContent::default().with_image(image);
