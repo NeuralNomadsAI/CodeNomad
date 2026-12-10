@@ -162,6 +162,7 @@ pub(super) fn handle_text(
     id: String,
     event: content::TextEvent,
     visible: bool,
+    clock: Option<f64>,
 ) -> Step {
     let Some(row) = s.messages.iter().rposition(|m| m.id == id) else {
         return Step::Skip;
@@ -180,26 +181,42 @@ pub(super) fn handle_text(
     } else {
         None
     };
+    let is_excerpt_target =
+        s.transcript_display.timeline.excerpt_target_message() == Some(id.as_str());
     let paints_delta = delta_part.is_none_or(|part| chat::transcript::paints_part(s, row, part))
-        || s.transcript_display.timeline.excerpt_target_message() == Some(id.as_str());
+        || is_excerpt_target;
     let had_error = s.history_error;
     let mut applied = false;
     let mut group_neutral = false;
+    let mut throttled_delta = false;
     {
         let m = &mut s.messages[row];
         let before_parts_len = m.parts.len();
-        let before_nonempty = match &event {
+        let before_delta = match &event {
             content::TextEvent::Delta { ordinal, .. } => match ordinal {
                 Some(o) => m
                     .parts
                     .iter()
                     .filter_map(|part| match part {
-                        content::Part::Text(t) => Some(!t.text.trim().is_empty()),
+                        content::Part::Text(t) => Some((
+                            !t.text.trim().is_empty(),
+                            !m.completed
+                                && t.provenance != content::TextProvenance::Closed
+                                && chat::document::exceeds_units(
+                                    &t.text,
+                                    chat::document::TOOL_LIMIT,
+                                ),
+                        )),
                         _ => None,
                     })
                     .nth(*o),
                 None => m.parts.iter().rev().find_map(|part| match part {
-                    content::Part::Text(t) => Some(!t.text.trim().is_empty()),
+                    content::Part::Text(t) => Some((
+                        !t.text.trim().is_empty(),
+                        !m.completed
+                            && t.provenance != content::TextProvenance::Closed
+                            && chat::document::exceeds_units(&t.text, chat::document::TOOL_LIMIT),
+                    )),
                     _ => None,
                 }),
             },
@@ -219,7 +236,7 @@ pub(super) fn handle_text(
             Ok(content::TextFit::Repair) | Err(_) => s.history_error = true,
             _ => {}
         }
-        if let Some(was_nonempty) = before_nonempty
+        if let Some((was_nonempty, was_over_limit)) = before_delta
             && m.parts.len() == before_parts_len
             && let content::TextEvent::Delta { ordinal, .. } = &event
         {
@@ -239,11 +256,15 @@ pub(super) fn handle_text(
             };
             if now_nonempty == Some(was_nonempty) {
                 group_neutral = true;
+                throttled_delta = was_over_limit && !new_text;
             }
         }
         if new_text && paints_row {
             crate::timeline::structure_changed(s);
         }
+    }
+    if !matches!(&event, content::TextEvent::Delta { .. }) {
+        s.transcript_display.note_non_append_content_change();
     }
     if let Some(reader) = &mut s.reader {
         reader.clear_sync_undo();
@@ -254,6 +275,14 @@ pub(super) fn handle_text(
         } else {
             Step::Skip
         };
+    }
+    if throttled_delta
+        && had_error == s.history_error
+        && !is_excerpt_target
+        && s.transcript_display.stream_throttle_active(clock)
+    {
+        s.transcript_display.note_throttled_stream_delta();
+        return Step::Skip;
     }
     s.transcript_display.note_in_place_row_update();
     if group_neutral {
@@ -270,6 +299,7 @@ pub(super) fn handle_reasoning(
     id: String,
     event: content::ReasoningEvent,
     visible: bool,
+    clock: Option<f64>,
 ) -> Step {
     let Some(idx) = s.messages.iter().rposition(|m| m.id == id) else {
         return Step::Skip;
@@ -280,37 +310,55 @@ pub(super) fn handle_reasoning(
             return None;
         };
         let row = &s.messages[idx];
-        let (part_index, state) =
+        let (part_index, state, was_over_limit) =
             row.parts
                 .iter()
                 .enumerate()
                 .rev()
                 .find_map(|(index, part)| match part {
-                    content::Part::Reasoning(r) if r.ordinal == *ordinal => {
-                        Some((index, chat::reasoning::delta_header(r)))
-                    }
+                    content::Part::Reasoning(r) if r.ordinal == *ordinal => Some((
+                        index,
+                        chat::reasoning::delta_header(r),
+                        !row.completed
+                            && r.provenance != content::TextProvenance::Closed
+                            && r.units > chat::document::TOOL_LIMIT,
+                    )),
                     _ => None,
                 })?;
-        Some((row.parts.len(), part_index, state))
+        Some((row.parts.len(), part_index, state, was_over_limit))
     })();
     let structure = chat::anchors::reasoning_changed(&s.messages, &id, &event);
+    let is_delta = matches!(&event, content::ReasoningEvent::Delta { .. });
     content::apply_reasoning(&mut s.messages, &id, &event);
+    if !is_delta {
+        s.transcript_display.note_non_append_content_change();
+    }
     if let Some(reader) = &mut s.reader {
         reader.clear_sync_undo();
     }
     if !row_paints {
         return Step::Skip;
     }
+    let is_excerpt_target =
+        s.transcript_display.timeline.excerpt_target_message() == Some(id.as_str());
     let row = &s.messages[idx];
-    if let Some((before_len, part, before_state)) = before_delta
+    if let Some((before_len, part, before_state, was_over_limit)) = before_delta
         && row.parts.len() == before_len
         && let Some(content::Part::Reasoning(fragment)) = row.parts.get(part)
         && chat::reasoning::delta_header(fragment) == before_state
     {
         if !structure
             && !chat::transcript::reasoning_body_visible(s, idx, part)
-            && s.transcript_display.timeline.excerpt_target_message() != Some(id.as_str())
+            && !is_excerpt_target
         {
+            return Step::Skip;
+        }
+        if !structure
+            && !is_excerpt_target
+            && was_over_limit
+            && s.transcript_display.stream_throttle_active(clock)
+        {
+            s.transcript_display.note_throttled_stream_delta();
             return Step::Skip;
         }
         s.transcript_display.note_group_neutral_delta();
@@ -387,9 +435,40 @@ pub(super) fn handle_tool(
     let paints = visible
         && old
             .is_none_or(|(part, old)| chat::tools::tool_delta_visible(s, index, part, old, &tool));
-    let inserted = old.is_none();
+    let (inserted, candidates_changed, group_neutral, non_append_content) = match old {
+        None => (true, true, false, true),
+        Some((_, old)) => {
+            let image_candidate = (old.status == "completed" && !old.pictures.is_empty())
+                || (tool.status == "completed" && !tool.pictures.is_empty());
+            let task_candidate =
+                chat::tools::task::is_task(old) || chat::tools::task::is_task(&tool);
+            let candidates_changed = image_candidate || task_candidate;
+            let group_neutral = !candidates_changed
+                && old.name == tool.name
+                && old.part_index == tool.part_index
+                && old.status == tool.status
+                && old.ended.is_some() == tool.ended.is_some();
+            let pure_input_append = !candidates_changed
+                && old.status == tool.status
+                && old.output == tool.output
+                && old.error == tool.error
+                && old.metadata == tool.metadata
+                && matches!(
+                    (&old.input, &tool.input),
+                    (
+                        serde_json::Value::String(prev),
+                        serde_json::Value::String(next),
+                    ) if next.len() >= prev.len()
+                );
+            (false, candidates_changed, group_neutral, !pure_input_append)
+        }
+    };
     content::install_tool(Arc::make_mut(&mut s.messages[index]), tool);
-    s.transcript_display.note_session_candidates_changed();
+    if candidates_changed {
+        s.transcript_display.note_session_candidates_changed();
+    } else if non_append_content {
+        s.transcript_display.note_non_append_content_change();
+    }
     if let Some(reader) = &mut s.reader {
         reader.clear_sync_undo();
     }
@@ -400,6 +479,9 @@ pub(super) fn handle_tool(
         crate::timeline::structure_changed(s);
     }
     s.transcript_display.note_in_place_row_update();
+    if group_neutral {
+        s.transcript_display.note_group_neutral_delta();
+    }
     s.transcript_display
         .reading_mut()
         .note_content_layout_change();

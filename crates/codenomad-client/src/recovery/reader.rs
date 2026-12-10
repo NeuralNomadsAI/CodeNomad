@@ -1524,6 +1524,55 @@ pub(super) async fn reader_event(
     .await
 }
 
+/// Enqueues a streaming delta without immediately calling `wake()` when channel capacity allows.
+/// Returns `(ok, woke_now)`; if the bounded channel is full, wakes immediately to prevent backpressure stalls.
+pub(super) async fn reader_event_deferred(
+    reading: Option<&ReadingLane>,
+    generation: u64,
+    out: &Sender<Event>,
+    wake: &crate::Wake,
+    event: Event,
+) -> (bool, bool) {
+    let Some(reading) = reading else {
+        return match out.try_send(event) {
+            Ok(()) => (true, false),
+            Err(async_channel::TrySendError::Full(event)) => {
+                wake();
+                (publish(out, wake, event).await, true)
+            }
+            Err(async_channel::TrySendError::Closed(_)) => (false, false),
+        };
+    };
+    let connection = reading.connection.load(SeqCst);
+    match reading.events.try_send((generation, connection, event)) {
+        Ok(()) => (true, false),
+        Err(async_channel::TrySendError::Full((generation, connection, event))) => {
+            wake();
+            let ok = futures_lite::future::race(
+                async {
+                    reading.demand.changed_after(generation).await;
+                    true
+                },
+                async {
+                    if reading
+                        .events
+                        .send((generation, connection, event))
+                        .await
+                        .is_err()
+                    {
+                        return false;
+                    }
+                    wake();
+                    true
+                },
+            )
+            .await;
+            (ok, true)
+        }
+        Err(async_channel::TrySendError::Closed(_)) => (false, false),
+    }
+}
+
 pub(super) fn can_restart(row: &crate::Message) -> bool {
     !row.completed && row.body.is_empty() && row.parts.iter().all(|part|
         matches!(part,Part::Text(text) if text.text.is_empty() && text.provenance==TextProvenance::Live))

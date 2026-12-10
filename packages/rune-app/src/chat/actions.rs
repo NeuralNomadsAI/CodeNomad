@@ -53,11 +53,17 @@ pub struct Display {
     >,
     pub(super) local_images_cache: RefCell<super::document::LocalImagesCache>,
     pub(super) bare_paths: RefCell<super::links::bare_paths::Cache>,
+    pub(super) window_measure_cache: RefCell<super::document::WindowMeasureCache>,
     in_place_row_updates: u64,
     in_place_group_neutral_deltas: u64,
     session_candidates_revision: u64,
+    non_append_content_revision: u64,
     #[cfg(test)]
     pub(crate) task_row_builds: std::cell::Cell<usize>,
+    #[cfg(test)]
+    pub(crate) markdown_builds: std::cell::Cell<usize>,
+    #[cfg(test)]
+    pub(crate) reasoning_body_builds: std::cell::Cell<usize>,
 }
 
 #[derive(Default)]
@@ -260,7 +266,9 @@ impl Display {
         self.groups_cache.get_mut().take();
         self.local_images_cache.get_mut().clear();
         self.bare_paths.get_mut().clear();
+        self.window_measure_cache.get_mut().clear();
         self.session_candidates_revision = self.session_candidates_revision.wrapping_add(1);
+        self.non_append_content_revision = self.non_append_content_revision.wrapping_add(1);
     }
     pub(crate) fn reading_mut(&mut self) -> &mut super::reading::Reading {
         &mut self.active.reading
@@ -324,7 +332,9 @@ impl Display {
         self.groups_cache.get_mut().take();
         self.local_images_cache.get_mut().clear();
         self.bare_paths.get_mut().clear();
+        self.window_measure_cache.get_mut().clear();
         self.session_candidates_revision = self.session_candidates_revision.wrapping_add(1);
+        self.non_append_content_revision = self.non_append_content_revision.wrapping_add(1);
     }
 
     pub fn bind(&mut self, server: &str, workspace: &str, session: &str) {
@@ -364,7 +374,9 @@ impl Display {
             self.groups_cache.get_mut().take();
             self.local_images_cache.get_mut().clear();
             self.bare_paths.get_mut().clear();
+            self.window_measure_cache.get_mut().clear();
             self.session_candidates_revision = self.session_candidates_revision.wrapping_add(1);
+            self.non_append_content_revision = self.non_append_content_revision.wrapping_add(1);
         }
     }
 
@@ -542,11 +554,20 @@ impl Display {
 
     pub(crate) fn note_session_candidates_changed(&mut self) {
         self.session_candidates_revision = self.session_candidates_revision.wrapping_add(1);
+        self.non_append_content_revision = self.non_append_content_revision.wrapping_add(1);
         self.local_images_cache.get_mut().invalidate_session();
     }
 
     pub(super) fn session_candidates_revision(&self) -> u64 {
         self.session_candidates_revision
+    }
+
+    pub(super) fn note_non_append_content_change(&mut self) {
+        self.non_append_content_revision = self.non_append_content_revision.wrapping_add(1);
+    }
+
+    pub(super) fn non_append_content_revision(&self) -> u64 {
+        self.non_append_content_revision
     }
 
     pub(super) fn row_keys_version(
@@ -720,6 +741,19 @@ impl Display {
         self.stream.version
     }
 
+    pub(super) fn note_throttled_stream_delta(&mut self) {
+        self.stream.pending = true;
+    }
+
+    pub(super) fn stream_throttle_active(&self, now: Option<f64>) -> bool {
+        self.stream.due > 0.0 && now.is_none_or(|t| t < self.stream.due)
+    }
+
+    pub(super) fn reset_stream_throttle(&mut self) {
+        self.stream.due = 0.0;
+        self.stream.pending = false;
+    }
+
     pub fn poll(s: &mut State, changed: bool, now: f64, tx: &mut rune::Tx) -> bool {
         let next_focus = tx.focused().map(str::to_owned);
         let mut focus_changed = false;
@@ -749,7 +783,7 @@ impl Display {
             | clock;
         let dirty = timeline | focus_changed;
         if changed {
-            s.transcript_display.stream.pending =
+            s.transcript_display.stream.pending |=
                 s.messages.iter().enumerate().rev().any(|(index, row)| {
                     !row.completed
                         && row.parts.iter().enumerate().any(|(part_index, part)| {
@@ -782,6 +816,9 @@ impl Display {
         stream.version += 1;
         s.transcript_display.note_in_place_row_update();
         s.transcript_display.note_group_neutral_delta();
+        s.transcript_display
+            .reading_mut()
+            .note_content_layout_change();
         s.revision += 1;
         true
     }

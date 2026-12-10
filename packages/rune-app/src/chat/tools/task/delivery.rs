@@ -15,7 +15,7 @@ pub(in crate::chat) struct DeliveryCache {
     fingerprint: u64,
     by_child: HashMap<String, ChildDeliveries>,
     #[cfg(test)]
-    pub(super) scans: usize,
+    pub(in crate::chat) scans: usize,
 }
 
 #[derive(Default)]
@@ -125,7 +125,7 @@ impl DeliveryCache {
     }
 }
 
-pub(in crate::chat::tools) struct Delivery<'a> {
+pub(in crate::chat) struct Delivery<'a> {
     pub status: &'static str,
     pub running: bool,
     pub ended: Option<u64>,
@@ -134,7 +134,7 @@ pub(in crate::chat::tools) struct Delivery<'a> {
     pub report_truncated: bool,
 }
 
-pub(in crate::chat::tools) fn is_task(tool: &Tool) -> bool {
+pub(in crate::chat) fn is_task(tool: &Tool) -> bool {
     matches!(tool.name.as_str(), "task" | "subagent")
 }
 
@@ -236,7 +236,7 @@ fn resolve_delivery<'a>(
     }
 }
 
-pub(in crate::chat::tools) fn delivery<'a>(
+pub(in crate::chat) fn delivery<'a>(
     s: &'a State,
     message: &str,
     tool: &Tool,
