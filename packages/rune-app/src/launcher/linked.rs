@@ -193,9 +193,11 @@ pub(super) fn load(s: &mut State) {
                                 let wt_res = workspace.git_worktrees(true).await;
                                 drop(_slot);
                                 if let Err(wt_err) = &wt_res
-                                    && codenomad_client::session_actions::is_unauthorized(
+                                    && (codenomad_client::session_actions::is_unauthorized(
                                         wt_err.as_ref(),
-                                    )
+                                    ) || wt_err
+                                        .downcast_ref::<codenomad_client::git::Refusal>()
+                                        .is_some_and(|r| r.status == 401))
                                 {
                                     pages.remaining.push_front(location);
                                     unauthorized = true;

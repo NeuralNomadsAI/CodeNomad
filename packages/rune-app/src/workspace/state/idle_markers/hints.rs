@@ -308,7 +308,13 @@ pub(super) fn apply_hints(
                             .rename_session_node(&ws_id, &hint.session, title);
                         if l.project.as_ref().is_some_and(|p| p.id == ws_id) {
                             let mut row_changed = false;
-                            for row in l.sessions.iter_mut().chain(l.linked.rows.iter_mut()) {
+                            for row in l.sessions.iter_mut().chain(l.linked.rows.iter_mut()).chain(
+                                l.linked
+                                    .pages
+                                    .as_mut()
+                                    .into_iter()
+                                    .flat_map(|pages| pages.rows.iter_mut()),
+                            ) {
                                 if row.id == hint.session && row.title != *title {
                                     row.title = title.clone();
                                     row_changed = true;
