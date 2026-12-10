@@ -276,7 +276,12 @@ fn texts<S: 'static>(rt: &Runtime<S>) -> Result<BTreeMap<String, Text>, String> 
         &owners,
         [0.0, 0.0],
         None,
-        [0.0, 0.0, f64::from(rt.viewport.0), f64::from(rt.viewport.1)],
+        [
+            0.0,
+            0.0,
+            f64::from(rt.viewport().0),
+            f64::from(rt.viewport().1),
+        ],
         true,
         &mut result,
     )?;

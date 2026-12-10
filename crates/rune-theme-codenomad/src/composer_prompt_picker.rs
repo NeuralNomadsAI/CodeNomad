@@ -189,7 +189,7 @@ pub fn picker_row<S: 'static>(
         .focus_selected(selected)
         .fill(bg)
         .cursor(rune::Cursor::Pointer)
-        .on_press_tx(on_press)
+        .on_press(on_press)
         .child(
             el().w(16.0)
                 .h(icon_height)

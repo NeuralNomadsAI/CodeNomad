@@ -37,7 +37,7 @@ pub fn io_section_header<S: 'static>(
         .focusable(true)
         .hover(t.color("message-part-hover"))
         .focus_ring(outline, -outline, t.color("focus-ring-color"))
-        .on_press_tx(move |s, tx| on_press(s, tx))
+        .on_press(move |s: &mut S, tx: &mut rune::Tx| on_press(s, tx))
         .on_key(layout::enter_action(action))
         .child(crate::disclosure::transcript_chevron(expanded))
         .child(
@@ -128,7 +128,7 @@ pub fn nested_tool_header<S: 'static>(
         .focusable(true)
         .hover(t.color("message-part-hover"))
         .focus_ring(outline, -outline, t.color("focus-ring-color"))
-        .on_press_tx(move |s, tx| on_press(s, tx))
+        .on_press(move |s: &mut S, tx: &mut rune::Tx| on_press(s, tx))
         .on_key(layout::enter_action(action))
         .child(crate::disclosure::transcript_chevron(expanded))
         .child(
@@ -237,7 +237,7 @@ pub fn group_header_with_actions<S: 'static>(
         trigger
     } else {
         trigger
-            .on_press_tx(move |s, tx| on_press(s, tx))
+            .on_press(move |s: &mut S, tx: &mut rune::Tx| on_press(s, tx))
             .on_key(layout::enter_action(action))
     };
     row()
@@ -286,7 +286,7 @@ pub fn patch_file_card<S: 'static>(
                 .focusable(true)
                 .hover(t.color("message-part-hover"))
                 .focus_ring(outline, -outline, t.color("focus-ring-color"))
-                .on_press_tx(move |s, tx| on_press(s, tx))
+                .on_press(move |s: &mut S, tx: &mut rune::Tx| on_press(s, tx))
                 .on_key(layout::enter_action(action))
                 .child(crate::disclosure::transcript_chevron(expanded)),
         );

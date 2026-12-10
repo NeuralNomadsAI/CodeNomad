@@ -311,7 +311,7 @@ pub fn editor_slot_focusable<S: 'static>(
         .w_full()
         .content_direction()
         .motion(rune::Spring::NONE)
-        .on_press_tx(on_press)
+        .on_press(on_press)
         .role("none")
         .child(editor);
     if shell_mode || focused {
@@ -695,7 +695,7 @@ pub fn voice_button<S: 'static>(
             let click = press.clone();
             let key = press;
             button = button
-                .on_press_tx(move |s, tx| click(s, tx))
+                .on_press(move |s: &mut S, tx: &mut rune::Tx| click(s, tx))
                 .on_key(move |s, event, tx| {
                     if event.mods != rune::Mods::default() {
                         return false;
@@ -868,7 +868,7 @@ pub fn stop_button<S: 'static>(
     } else {
         button = button
             .hover(t.color("button-danger-hover-bg"))
-            .on_press_tx(move |s, tx| click(s, tx))
+            .on_press(move |s: &mut S, tx: &mut rune::Tx| click(s, tx))
             .on_key(icon_action_key(action));
     }
     button.focus_ring(1.0, -1.0, kit.c.border_focus)
@@ -951,7 +951,7 @@ pub fn send_button<S: 'static>(
     } else {
         button = button
             .hover(hover_fill)
-            .on_press_tx(move |s, tx| click(s, tx))
+            .on_press(move |s: &mut S, tx: &mut rune::Tx| click(s, tx))
             .on_key(icon_action_key(action));
     }
     button.focus_ring(1.0, -1.0, kit.c.border_focus)

@@ -334,7 +334,7 @@ pub fn panel_tabs_interactive<S: 'static>(
             )
             .border_layout()
             .focus_ring(ring_width, -ring_width, ring_color)
-            .on_press_tx(move |s, tx| {
+            .on_press(move |s: &mut S, tx: &mut rune::Tx| {
                 if let Some(state_mut) = state_mut_click
                     && (state_mut)(s).take_suppressed_press(&click_tab_id)
                 {

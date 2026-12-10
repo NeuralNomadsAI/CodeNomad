@@ -516,7 +516,7 @@ pub fn history_item<S: 'static>(
         .min_w(0.0)
         .gap(2.0)
         .focus_ring(focus_w, focus_o, t.color("focus-ring-color"))
-        .on_press_tx(move |s, tx| read_press(s, tx))
+        .on_press(move |s: &mut S, tx: &mut rune::Tx| read_press(s, tx))
         .on_key(enter_action(read_act))
         .child(header_row)
         .child(

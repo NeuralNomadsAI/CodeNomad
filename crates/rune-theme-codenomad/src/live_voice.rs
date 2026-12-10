@@ -185,7 +185,7 @@ fn icon_action<S: 'static>(
     if !disabled {
         let click = press.clone();
         btn = btn
-            .on_press_tx(move |s, tx| click(s, tx))
+            .on_press(move |s: &mut S, tx: &mut rune::Tx| click(s, tx))
             .on_key(activate_key(press, close));
     }
     btn

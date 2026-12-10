@@ -346,7 +346,7 @@ impl<S: 'static> Button<S> {
             btn = btn.hover(t.color("surface-hover-overlay"));
             if let Some(action) = self.press {
                 let click = action.clone();
-                btn = btn.on_press_tx(move |s, tx| click(s, tx));
+                btn = btn.on_press(move |s: &mut S, tx: &mut rune::Tx| click(s, tx));
                 if self.navigation_link {
                     btn = btn.on_key(navigation_link_action(action, self.on_escape));
                 } else if self.on_escape.is_some() {
@@ -472,7 +472,9 @@ impl<S: 'static> Button<S> {
             }
         } else if let Some(action) = self.press {
             let click = action.clone();
-            let built = kb.on_press_tx(move |s, tx| click(s, tx)).build(k);
+            let built = kb
+                .on_press(move |s: &mut S, tx: &mut rune::Tx| click(s, tx))
+                .build(k);
             if self.navigation_link {
                 built.on_key(navigation_link_action(action, self.on_escape))
             } else if let Some(escape) = self.on_escape {

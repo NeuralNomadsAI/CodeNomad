@@ -142,7 +142,7 @@ pub fn reader_disclosure_trigger<S: 'static>(
         .role("button")
         .label(label)
         .expanded(open)
-        .on_press_tx(move |s, tx| click(s, tx))
+        .on_press(move |s: &mut S, tx: &mut rune::Tx| click(s, tx))
         .on_key(layout::enter_action(action))
         .child(crate::disclosure::chevron(open, META_ICON_SIZE).color(t.color("text-secondary")))
         .child(

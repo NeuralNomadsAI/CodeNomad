@@ -219,7 +219,7 @@ pub fn delete_dialog<S: 'static>(
                 );
             if !submitting {
                 item = item
-                    .on_press_tx(move |s, tx| press(s, tx))
+                    .on_press(move |s: &mut S, tx: &mut rune::Tx| press(s, tx))
                     .on_key(enter_action(select));
             }
             list = list.child(item);

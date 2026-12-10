@@ -338,7 +338,7 @@ pub(crate) fn view_el<S: 'static>(
             }
         });
         let menu = menu.clone();
-        row.on_press_tx(move |s, tx| {
+        row.on_press(move |s: &mut S, tx: &mut rune::Tx| {
             clear_hover(s, at, &menu.key, tx);
             if item.select_before_close {
                 (item.on_select)(s, tx);

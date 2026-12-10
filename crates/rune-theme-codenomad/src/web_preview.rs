@@ -403,7 +403,7 @@ pub fn viewport_picker<S: 'static>(
                 .child(icon(device.glyph(), side).color(ink))
                 .child(crate::disclosure::selector_chevron(open, chevron_size).color(ink))
         })
-        .on_press_tx(move |s, tx| {
+        .on_press(move |s: &mut S, tx: &mut rune::Tx| {
             toggle(s, tx);
             if !open {
                 tx.focus_when_shown(selected_key.clone(), tx.focus_visible());

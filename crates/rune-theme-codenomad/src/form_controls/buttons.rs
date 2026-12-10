@@ -131,7 +131,7 @@ pub fn clear_choice_button<S: 'static>(
         let click = action.clone();
         button = button
             .hover(hover)
-            .on_press_tx(move |s, tx| click(s, tx))
+            .on_press(move |s: &mut S, tx: &mut rune::Tx| click(s, tx))
             .on_key(layout::enter_action(action));
     }
     button

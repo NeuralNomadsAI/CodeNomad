@@ -229,7 +229,7 @@ pub fn titlebar_menu_popover<S: 'static>(
                 );
                 if enabled {
                     item = item
-                        .on_press_tx(move |s: &mut S, tx: &mut Tx| {
+                        .on_press(move |s: &mut S, tx: &mut Tx| {
                             click_open(s, true, tx);
                             if let Some(first) = click_first {
                                 tx.focus(first, false);
@@ -493,7 +493,7 @@ fn build_item_row<S: 'static>(
         if let Some(action) = on_select {
             let press = action.clone();
             item = item
-                .on_press_tx(move |s: &mut S, tx: &mut Tx| press(s, tx))
+                .on_press(move |s: &mut S, tx: &mut Tx| press(s, tx))
                 .on_key(crate::primitives::enter_or_space_action(action));
         }
     }

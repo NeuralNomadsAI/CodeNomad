@@ -351,7 +351,7 @@ pub fn session_row<S: 'static>(
         }
         if !disabled {
             let archived_select = select.clone();
-            pill = pill.on_press_tx(move |s, tx| archived_select(s, tx));
+            pill = pill.on_press(move |s: &mut S, tx: &mut rune::Tx| archived_select(s, tx));
         }
         Some(pill)
     } else {
@@ -363,7 +363,7 @@ pub fn session_row<S: 'static>(
         // never swallow clicks; clicking them selects/opens the session row.
         if !disabled && !slots.status_clearable {
             let status_select = select.clone();
-            pill = pill.on_press_tx(move |s, tx| status_select(s, tx));
+            pill = pill.on_press(move |s: &mut S, tx: &mut rune::Tx| status_select(s, tx));
         }
         Some(pill)
     } else {
@@ -374,12 +374,12 @@ pub fn session_row<S: 'static>(
             pin
         } else {
             let pin_select = select.clone();
-            pin.on_press_tx(move |s, tx| pin_select(s, tx))
+            pin.on_press(move |s: &mut S, tx: &mut rune::Tx| pin_select(s, tx))
         }
     });
     if !disabled {
         select_btn = select_btn
-            .on_press_tx(move |s, tx| press(s, tx))
+            .on_press(move |s: &mut S, tx: &mut rune::Tx| press(s, tx))
             .on_key(enter_action(select.clone()));
     }
 

@@ -40,7 +40,7 @@ fn view(s: &Scene, cx: &mut Cx<Scene>) -> El {
                             .focusable(true)
                             .label_static("Reveal last marker")
                             .child(rune::text("Reveal last marker"))
-                            .on_press_tx(|s: &mut Scene, tx| {
+                            .on_press(|s: &mut Scene, tx: &mut rune::Tx| {
                                 timeline::show_marker(s.ids.len() - 1, tx)
                             }),
                     ),

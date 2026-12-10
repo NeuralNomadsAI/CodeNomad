@@ -81,7 +81,7 @@ pub fn disclosure_with_badges<S: 'static>(
         .center_y()
         .hover(t.color("surface-hover-overlay"))
         .child(trigger_inner)
-        .on_press(move |s| press(s))
+        .on_press(move |s: &mut S| press(s))
         .on_key(move |s, event, tx| {
             if event.mods != rune::Mods::default() {
                 return false;
@@ -256,7 +256,7 @@ pub fn disclosure_with_meta<S: 'static>(
         .center_y()
         .hover(t.color("surface-hover-overlay"))
         .child(trigger_inner)
-        .on_press(move |s| press(s))
+        .on_press(move |s: &mut S| press(s))
         .on_key(move |s, event, tx| {
             if event.mods != rune::Mods::default() {
                 return false;

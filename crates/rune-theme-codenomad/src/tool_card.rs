@@ -92,7 +92,7 @@ pub fn tool_header<S: 'static>(
         .expanded(expanded)
         .focusable(true)
         .focus_ring(outline, -outline, t.color("focus-ring-color"))
-        .on_press_tx(move |s, tx| on_press(s, tx))
+        .on_press(move |s: &mut S, tx: &mut rune::Tx| on_press(s, tx))
         .on_key(layout::enter_action(action))
         .child(crate::disclosure::transcript_chevron(expanded))
         .child(transcript::part_header_text(tool_type, detail))
@@ -199,7 +199,7 @@ pub fn io_section_header<S: 'static>(
         .focusable(true)
         .hover(t.color("message-part-hover"))
         .focus_ring(outline, -outline, t.color("focus-ring-color"))
-        .on_press_tx(move |s, tx| on_press(s, tx))
+        .on_press(move |s: &mut S, tx: &mut rune::Tx| on_press(s, tx))
         .on_key(layout::enter_action(action))
         .child(crate::disclosure::transcript_chevron(expanded))
         .child(
@@ -371,8 +371,10 @@ pub fn search_code(
         if language.eq_ignore_ascii_case("json") {
             json_spans(source, dark)
         } else {
-            let mut highlighted = syntax::SyntaxTheme::from_kit(&kit(dark))
-                .spans(&syntax::highlight(Some(language), source), 0);
+            let mut highlighted = syntax::SyntaxTheme::from_kit(&kit(dark)).spans(
+                &syntax::Highlighter::builtin().highlight(Some(language), source),
+                0,
+            );
             for span in &mut highlighted {
                 span.weight = None;
             }

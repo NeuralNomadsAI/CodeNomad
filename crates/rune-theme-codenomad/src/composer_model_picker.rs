@@ -141,7 +141,7 @@ pub fn manage_providers_footer<S: 'static>(
         .cursor(rune::Cursor::Pointer)
         .hover(t.color("menu-item-hover-bg"))
         .focus_ring(1.0, -1.0, k.c.border_focus)
-        .on_press_tx(move |s, tx| click(s, tx))
+        .on_press(move |s: &mut S, tx: &mut rune::Tx| click(s, tx))
         .on_key(layout::enter_action(action))
         .child(
             rune::icon(&PLUG_ZAP, 14.0)
@@ -414,7 +414,7 @@ fn model_picker_row_inner<S: 'static>(
         option = option
             .cursor(rune::Cursor::Pointer)
             .on_hover_change(on_hover)
-            .on_press_tx(on_press);
+            .on_press(on_press);
     }
 
     if let Some(trailing_el) = trailing {

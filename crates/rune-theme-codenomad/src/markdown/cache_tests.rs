@@ -26,7 +26,10 @@ fn uncached_syntax_spans(dark: bool, language: &str, source: &str) -> Vec<rune::
     }
     let k = kit(dark);
     let theme = SyntaxTheme::from_kit(&k).with(Syntax::String, tokens(dark).color("text-primary"));
-    theme.spans(&syntax::highlight(Some(language), source), 0)
+    theme.spans(
+        &syntax::Highlighter::builtin().highlight(Some(language), source),
+        0,
+    )
 }
 
 #[derive(Debug, PartialEq)]

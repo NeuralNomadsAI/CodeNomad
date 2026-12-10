@@ -451,7 +451,7 @@ pub fn session_worktree_bar<S: 'static>(
         } else {
             create_row = create_row
                 .hover(t.color("menu-item-hover-bg"))
-                .on_press_tx(move |s, tx| create_click(s, tx))
+                .on_press(move |s: &mut S, tx: &mut rune::Tx| create_click(s, tx))
                 .on_key(layout::enter_action(on_create));
         }
 
@@ -512,7 +512,7 @@ pub fn session_worktree_bar<S: 'static>(
             if entry.selectable {
                 label_col = label_col
                     .cursor(rune::Cursor::Pointer)
-                    .on_press_tx(move |s, tx| choose_click(s, tx))
+                    .on_press(move |s: &mut S, tx: &mut rune::Tx| choose_click(s, tx))
                     .on_key(layout::enter_action(choose_action));
             } else if !entry.selected {
                 label_col = label_col.opacity(DISABLED_OPTION_OPACITY);
@@ -654,7 +654,7 @@ pub fn file<S: 'static>(
         .control_size(ControlSize::Small)
         .help(help)
         .disabled(disabled)
-        .on_press_tx(click)
+        .on_press(click)
         .label_with(move |font, ink| {
             row()
                 .full_width()

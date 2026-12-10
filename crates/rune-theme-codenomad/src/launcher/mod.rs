@@ -706,7 +706,7 @@ pub fn recent_row<S: 'static>(
         let action = Rc::new(on_open);
         let on_press = action.clone();
         primary = primary
-            .on_press_tx(move |s, tx| on_press(s, tx))
+            .on_press(move |s: &mut S, tx: &mut rune::Tx| on_press(s, tx))
             .on_key(layout::enter_action(action));
     }
 

@@ -115,7 +115,7 @@ pub fn disclosure<S: 'static>(
         .help(metrics_caption(items))
         .expanded(expanded)
         .focusable(true)
-        .on_press_tx(move |s, tx| on_press(s, tx))
+        .on_press(move |s: &mut S, tx: &mut rune::Tx| on_press(s, tx))
         .on_key(layout::enter_action(action))
         .key(format!("toggle-{key}"));
 

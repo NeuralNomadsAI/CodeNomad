@@ -302,7 +302,7 @@ fn track_projected_selection(source: El, s: &State, revision: u64, generation: u
                 }
             }
         })
-        .on_background_press_tx(move |_: &mut State, tx| {
+        .on_background_press(move |_: &mut State, tx: &mut rune::Tx| {
             if tx.text_selection().is_none()
                 && let Some(point) = tx.press_point()
             {

@@ -82,7 +82,7 @@ pub fn tool_header<S: 'static>(
         .expanded(expanded)
         .focusable(true)
         .focus_ring(outline, -outline, t.color("focus-ring-color"))
-        .on_press_tx(move |s, tx| on_press(s, tx))
+        .on_press(move |s: &mut S, tx: &mut rune::Tx| on_press(s, tx))
         .on_key(layout::enter_action(action))
         .child(crate::disclosure::transcript_chevron(expanded))
         .child(part_header_text(tool_type, detail))
@@ -207,7 +207,7 @@ pub fn reasoning_header<S: 'static>(
         toggle
     } else {
         toggle
-            .on_press_tx(move |s, tx| on_press(s, tx))
+            .on_press(move |s: &mut S, tx: &mut rune::Tx| on_press(s, tx))
             .on_key(layout::enter_action(action))
     };
     row()

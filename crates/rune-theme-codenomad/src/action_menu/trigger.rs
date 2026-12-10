@@ -213,7 +213,7 @@ pub fn wire_trigger<S: 'static>(
     let press = change.clone();
     let pressed_first = first.clone();
     control
-        .on_press_tx(move |s, tx| {
+        .on_press(move |s: &mut S, tx: &mut rune::Tx| {
             if press(s, true, tx)
                 && (tx.by_keys() || tx.press_point().is_none())
                 && let Some(first) = &pressed_first

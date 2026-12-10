@@ -152,7 +152,7 @@ fn view(s: &Gallery, cx: &mut Cx<Gallery>) -> El {
             .center_y()
             .hover_group()
             .motion(rune::Spring::NONE)
-            .on_press_tx(|_: &mut Gallery, tx| trace("row", tx))
+            .on_press(|_: &mut Gallery, tx: &mut rune::Tx| trace("row", tx))
             .child(
                 rune::el()
                     .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))

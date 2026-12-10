@@ -63,7 +63,7 @@ pub fn change_section_button<S: 'static>(
                 .a11y_hidden(),
         )
         .child(counter)
-        .on_press_tx(move |s, tx| press(s, tx))
+        .on_press(move |s: &mut S, tx: &mut rune::Tx| press(s, tx))
         .on_key(move |s: &mut S, key, tx| {
             if key.key != rune::Key::Enter || key.mods != rune::Mods::default() {
                 return false;
@@ -112,7 +112,7 @@ pub fn panel_more_button<S: 'static>(
         let key_press = press.clone();
         button
             .hover(t.color("surface-hover"))
-            .on_press_tx(move |s, tx| press(s, tx))
+            .on_press(move |s: &mut S, tx: &mut rune::Tx| press(s, tx))
             .on_key(move |s: &mut S, key, tx| {
                 let activate = key.key == rune::Key::Enter
                     || matches!(&key.key, rune::Key::Text(ch) if ch == " ");
@@ -202,7 +202,7 @@ pub fn stage_action_button<S: 'static>(
         button
             .cursor(rune::Cursor::Pointer)
             .hover(t.color("surface-hover"))
-            .on_press_tx(move |s, tx| press(s, tx))
+            .on_press(move |s: &mut S, tx: &mut rune::Tx| press(s, tx))
             .on_key(move |s: &mut S, key, tx| {
                 let activate = key.key == rune::Key::Enter
                     || matches!(&key.key, rune::Key::Text(ch) if ch == " ");
@@ -282,7 +282,7 @@ pub fn file_item<S: 'static>(
         let click = Rc::new(click);
         let key_click = click.clone();
         item = item
-            .on_press_tx(move |s, tx| click(s, tx.mods(), tx))
+            .on_press(move |s: &mut S, tx: &mut rune::Tx| click(s, tx.mods(), tx))
             .on_key(move |s: &mut S, key, tx| {
                 let activate = key.key == rune::Key::Enter
                     || matches!(&key.key, rune::Key::Text(ch) if ch == " ");

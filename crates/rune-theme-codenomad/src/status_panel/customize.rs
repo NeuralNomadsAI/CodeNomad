@@ -235,7 +235,7 @@ pub fn customization_popover<S: 'static>(
         .on_mount(|_: &mut S, tx| {
             tx.focus("right-panel-customization-popover", tx.focus_visible());
         })
-        .on_background_press_tx(|_: &mut S, tx| tx.live_only())
+        .on_background_press(|_: &mut S, tx: &mut rune::Tx| tx.live_only())
         .child(
             col()
                 .key("right-panel-customization-grid")
@@ -337,7 +337,7 @@ pub fn customization_status_parent_row_movable<S: 'static>(
         .expanded(expanded)
         .focusable(true)
         .focus_ring(1.0, 2.0, t.color("focus-ring-color"))
-        .on_press_tx(move |s, tx| on_press(s, tx))
+        .on_press(move |s: &mut S, tx: &mut rune::Tx| on_press(s, tx))
         .on_key(move |s: &mut S, event, tx| {
             if event.mods == rune::Mods::default() {
                 let step = match event.key {
@@ -483,7 +483,7 @@ pub fn customization_disclosure<S: 'static>(
         .expanded(expanded)
         .focusable(true)
         .focus_ring(1.0, 2.0, t.color("focus-ring-color"))
-        .on_press_tx(move |s, tx| on_press(s, tx))
+        .on_press(move |s: &mut S, tx: &mut rune::Tx| on_press(s, tx))
         .on_key(enter_action(action))
         .child(marker)
         .child(customize_text(label))

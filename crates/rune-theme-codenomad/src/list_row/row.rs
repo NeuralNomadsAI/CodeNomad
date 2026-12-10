@@ -310,7 +310,7 @@ impl<S: 'static> ListRow<S> {
         }
         if let Some(action) = self.on_press {
             let press = action.clone();
-            el = el.on_press_tx(move |s, tx| press(s, tx));
+            el = el.on_press(move |s: &mut S, tx: &mut rune::Tx| press(s, tx));
             el = match self.activation {
                 RowActivation::Enter => el.on_key(enter_action(action)),
                 RowActivation::EnterOrSpace => el.on_key(enter_or_space_action(action)),
