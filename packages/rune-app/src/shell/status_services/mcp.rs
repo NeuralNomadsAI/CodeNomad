@@ -281,6 +281,7 @@ impl McpPanel {
             || !self.expanded
             || self.location_unconfirmed
             || self.unsupported
+            || self.oauth.is_any_active()
             || self.unconfirmed_servers.contains(&server)
             || self.server_busy(&server)
         {
@@ -375,6 +376,9 @@ impl McpPanel {
                                 let base = self.backend.as_ref().map(|b| b.base.as_str());
                                 let mut need_reread = false;
                                 for server in &snap.servers {
+                                    if matches!(server.status, McpState::Running) {
+                                        self.oauth.clear_error_for(&server.name);
+                                    }
                                     let at_read = read_gens.get(&server.name).copied().unwrap_or(0);
                                     let live = base.map_or(0, |b| {
                                         barrier::settled_id(

@@ -6,9 +6,13 @@ use codenomad_client::{
     settings::provider_auth::{self, AttemptPoll, AuthError, OAuthAttempt, OAuthMode, is_http_url},
 };
 use rune::{Tx, Waker};
-use std::sync::{Arc, Mutex};
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicU64, Ordering},
+};
 
 const POLL_INTERVAL_S: f64 = 1.0;
+static NEXT_OWNER_ID: AtomicU64 = AtomicU64::new(1);
 
 enum StartHandover {
     Pending,
@@ -40,8 +44,8 @@ pub(super) struct PollOutcome {
     pub completed: bool,
 }
 
-#[derive(Default)]
 pub(super) struct McpOAuth {
+    owner_id: u64,
     active: Option<ActiveAttempt>,
     start_flight: Option<(u64, Sender<()>, Arc<Mutex<StartHandover>>)>,
     poll_flight: Option<(u64, Sender<()>, Receiver<Result<AttemptPoll, AuthError>>)>,
@@ -49,6 +53,21 @@ pub(super) struct McpOAuth {
     launch_tracked: bool,
     seq_counter: u64,
     error: Option<(String, String)>,
+}
+
+impl Default for McpOAuth {
+    fn default() -> Self {
+        Self {
+            owner_id: NEXT_OWNER_ID.fetch_add(1, Ordering::Relaxed),
+            active: None,
+            start_flight: None,
+            poll_flight: None,
+            link: ExternalLink::default(),
+            launch_tracked: false,
+            seq_counter: 0,
+            error: None,
+        }
+    }
 }
 
 impl Drop for McpOAuth {
@@ -101,6 +120,12 @@ impl McpOAuth {
 
     pub(super) fn clear_error(&mut self) {
         self.error = None;
+    }
+
+    pub(super) fn clear_error_for(&mut self, server: &str) {
+        if self.error.as_ref().is_some_and(|(name, _)| name == server) {
+            self.error = None;
+        }
     }
 
     pub(super) fn start(
@@ -235,10 +260,18 @@ impl McpOAuth {
         if let Some(active) = &mut self.active {
             active.launch_blocked = false;
         }
+        let owner_id = self.owner_id;
         self.launch_tracked = true;
-        self.link.open(url, tx, |s: &mut State| {
-            Some(&mut s.status_services.mcp.oauth.link)
+        self.link.open(url, tx, move |s: &mut State| {
+            let oauth = &mut s.status_services.mcp.oauth;
+            (oauth.owner_id == owner_id).then_some(&mut oauth.link)
         });
+        if self.link.failed() {
+            self.launch_tracked = false;
+            if let Some(active) = &mut self.active {
+                active.launch_blocked = true;
+            }
+        }
     }
 
     pub(super) fn poll(&mut self, now: f64, wake: &Waker, tx: &mut Tx) -> PollOutcome {

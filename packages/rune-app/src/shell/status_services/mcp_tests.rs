@@ -327,3 +327,151 @@ fn mcp_oauth_sign_in_opens_url_polls_completion_and_cancels_cleanly() {
         cancel_req.reply(204, json!(null)).await;
     });
 }
+
+#[test]
+fn mcp_oauth_cancels_on_tab_cache_take_and_isolates_late_url_callback_across_tabs() {
+    crate::platform::block_on(async {
+        let http = Http::new().await;
+        let mut backend = http.backend.clone();
+        backend.session_directory = Some("/repo/work".into());
+
+        let mut s = crate::init();
+        s.status_services.plugins.expanded = false;
+        s.status_services.bind(&backend);
+        s.status_services.online(true);
+        s.status_services.show(true);
+        s.status_services.mcp.expanded = true;
+        s.status_services.mcp.invalidate();
+
+        let mut tx = Tx::default();
+        assert!(s.status_services.mcp.poll(1.0, &s.reads, &s.wake, &mut tx));
+        http.accept()
+            .await
+            .reply(
+                200,
+                json!({
+                    "location": { "directory": "/repo/work" },
+                    "data": [{
+                        "name": "org/linear",
+                        "title": "Linear",
+                        "integrationID": "mcp_deadbeef12345678",
+                        "status": { "status": "needs_auth", "error": "OAuth token expired" }
+                    }]
+                }),
+            )
+            .await;
+        poll_mcp_until(&mut s, 1.0, &mut tx, |s| {
+            s.status_services.mcp.snapshot.is_some()
+        });
+
+        let wake = s.wake.clone();
+        s.status_services.mcp.start_oauth(
+            "org/linear".into(),
+            "mcp_deadbeef12345678".into(),
+            &wake,
+        );
+        // Double-click guard: starting a second OAuth while one is active is ignored.
+        s.status_services
+            .mcp
+            .start_oauth("org/other".into(), "mcp_0000000000000000".into(), &wake);
+
+        http.accept()
+            .await
+            .reply(
+                200,
+                json!({
+                    "location": { "directory": "/repo/work" },
+                    "data": {
+                        "id": "mcp_deadbeef12345678",
+                        "name": "org/linear",
+                        "methods": [{ "id": "mcp_deadbeef12345678", "type": "oauth", "label": "org/linear" }],
+                        "connections": []
+                    }
+                }),
+            )
+            .await;
+        http.accept()
+            .await
+            .reply(
+                200,
+                json!({
+                    "location": { "directory": "/repo/work" },
+                    "data": {
+                        "attemptID": "att_tab_stash",
+                        "url": "https://linear.example/oauth/tab-a",
+                        "instructions": "Authorize Linear",
+                        "mode": "auto"
+                    }
+                }),
+            )
+            .await;
+
+        let mut rt = Runtime::new(s, render, (340.0, 500.0), Env::new(false, 1.0));
+        rt.frame(0.0);
+        let deadline = Instant::now() + Duration::from_secs(3);
+        loop {
+            rt.update(|state, tx| {
+                let _ = state
+                    .status_services
+                    .mcp
+                    .poll(1.0, &state.reads, &state.wake, tx);
+            });
+            if rt.state.status_services.mcp.oauth.has_attempt("org/linear") {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "timed out waiting for tab A OAuth attempt"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        // Tab A queued an external URL open whose callback fires on the next frame.
+        assert_eq!(
+            rt.take_url_requests(),
+            ["https://linear.example/oauth/tab-a"]
+        );
+        let status_req = http.accept().await;
+        status_req
+            .reply(
+                200,
+                json!({
+                    "location": { "directory": "/repo/work" },
+                    "data": { "status": "pending" }
+                }),
+            )
+            .await;
+
+        // Switching tabs via Cache::take cancels Tab A's OAuth attempt with DELETE and installs fresh Tab B state.
+        let _stashed_tab_a = crate::workspace::Cache::take(&mut rt.state);
+        assert!(
+            !rt.state.status_services.mcp.oauth.is_any_active(),
+            "Tab B starts with no active OAuth"
+        );
+        let cancel_req = http.accept().await;
+        assert!(
+            cancel_req.header.starts_with(
+                "DELETE /workspaces/owned/instance/api/integration/mcp_deadbeef12345678/connect/oauth/att_tab_stash?location%5Bdirectory%5D=%2Frepo%2Fwork "
+            ),
+            "{}",
+            cancel_req.header
+        );
+        cancel_req.reply(204, json!(null)).await;
+
+        // Tab B records a synchronous launch failure (seq=1) BEFORE Tab A's late Ok(()) callback runs.
+        rt.update(|state, tx| {
+            state.status_services.mcp.oauth.link.open(
+                "javascript:alert(1)",
+                tx,
+                |s: &mut State| Some(&mut s.status_services.mcp.oauth.link),
+            );
+        });
+        assert!(rt.state.status_services.mcp.oauth.link.failed());
+
+        // Deliver Tab A's late open_url_then callback; owner_id must prevent it from clearing Tab B's link.failed.
+        rt.frame(0.02);
+        assert!(
+            rt.state.status_services.mcp.oauth.link.failed(),
+            "late open_url_then callback from stashed Tab A must not mutate Tab B's ExternalLink"
+        );
+    });
+}

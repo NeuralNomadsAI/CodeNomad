@@ -636,6 +636,7 @@ impl Cache {
         Self::park(s)
     }
     pub fn take(s: &mut State) -> Self {
+        s.status_services.cancel_mcp_oauth();
         s.panel_scripts.forget_pending();
         s.panel_scripts.close_detached();
         Self::park(s)

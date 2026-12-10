@@ -144,6 +144,10 @@ impl Services {
         self.mcp.invalidate();
     }
 
+    pub(crate) fn cancel_mcp_oauth(&mut self) {
+        self.mcp.cancel_oauth();
+    }
+
     pub(crate) fn invalidate_plugins(&mut self, directory: Option<&str>) {
         self.plugins.invalidate(directory);
         self.goal.invalidate_for_directory(directory);
