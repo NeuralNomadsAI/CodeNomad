@@ -74,9 +74,10 @@ pub(crate) use state::{
     window_inline_usage_without_history, workspace_recent_folders,
 };
 pub(crate) use state::{
-    SessionRowStatus, active_has_clearable_badges, clear_session_badge, publish_icon_status,
-    session_badge_state, session_children_ids, session_live_ids, session_parent_id,
-    session_parent_version, session_pending_input_ids, session_status_version, viewed_session,
+    SessionRowStatus, active_has_clearable_badges, clear_session_badge,
+    forget_deleted_session_markers, publish_icon_status, session_badge_state, session_children_ids,
+    session_live_ids, session_parent_id, session_parent_version, session_pending_input_ids,
+    session_status_version, viewed_session,
 };
 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
 pub(crate) use state::{TabHoldState, browser_projects, browser_sessions, inactive_tab_hold_state};

@@ -350,7 +350,11 @@ pub(crate) fn confirm_delete(s: &mut State, tx: &mut Tx) {
         };
         blank_cleanup::abort_for_session(s, &session_id);
         s.session_actions.selected_sessions.remove(&session_id);
+        let subtree = collect_deleted_subtree(s, &session_id);
         s.session_actions.deleting.insert(session_id.clone());
+        s.session_actions
+            .deleting_subtrees
+            .insert(session_id.clone(), subtree);
         let (done_tx, done_rx) = bounded(1);
         writes.push((session_id.clone(), snapshot, done_tx));
         s.session_actions.delete_writes.push((
@@ -363,7 +367,8 @@ pub(crate) fn confirm_delete(s: &mut State, tx: &mut Tx) {
     }
     let wake = s.wake.clone();
     platform::spawn(async move {
-        for (id, snapshot, done) in writes {
+        let mut writes = writes.into_iter();
+        while let Some((id, snapshot, done)) = writes.next() {
             let result = match snapshot {
                 Some((directory, title, archived)) => {
                     backend
@@ -371,14 +376,22 @@ pub(crate) fn confirm_delete(s: &mut State, tx: &mut Tx) {
                         .await
                 }
                 None => backend.delete_session(&project, &id).await,
-            }
-            .map_err(|err| is_unauthorized(err.as_ref()));
-            let failed = result.is_err();
-            let _ = done.send(result).await;
-            wake();
+            };
+            let outcome = match result {
+                Ok(()) => super::DeleteOutcome::Deleted,
+                Err(err) if is_unauthorized(err.as_ref()) => super::DeleteOutcome::Unauthorized,
+                Err(_) => super::DeleteOutcome::Failed,
+            };
+            let failed = !matches!(outcome, super::DeleteOutcome::Deleted);
+            let _ = done.send(outcome).await;
             if failed {
+                for (_, _, remaining_done) in writes {
+                    let _ = remaining_done.send(super::DeleteOutcome::Aborted).await;
+                }
+                wake();
                 break;
             }
+            wake();
         }
     });
     tx.instant();
@@ -447,60 +460,138 @@ fn detach_deleted_active_session(s: &mut State, session_id: &str) {
     s.input_scope = Rc::new(());
 }
 
+fn collect_deleted_subtree(s: &State, session_id: &str) -> Vec<String> {
+    collect_deleted_subtree_with_captured(s, session_id, Vec::new())
+}
+
+fn collect_deleted_subtree_with_captured(
+    s: &State,
+    session_id: &str,
+    captured: Vec<String>,
+) -> Vec<String> {
+    let scope = active_scope(s);
+    let mut out = vec![session_id.to_owned()];
+    let mut visited = HashSet::from([session_id.to_owned()]);
+    for id in captured {
+        if visited.insert(id.clone()) {
+            out.push(id);
+        }
+    }
+    let mut cursor = 0;
+    while cursor < out.len() {
+        let parent = out[cursor].clone();
+        cursor += 1;
+        if let Some((backend, project, _)) = &scope {
+            for child in backend.session_children(project, &parent) {
+                if visited.insert(child.id.clone()) {
+                    out.push(child.id);
+                }
+            }
+        }
+        for child_id in workspace::session_children_ids(s, &parent) {
+            if visited.insert(child_id.clone()) {
+                out.push(child_id);
+            }
+        }
+    }
+    out
+}
+
 pub(super) fn apply_deleted_session(
     s: &mut State,
     session_id: &str,
     return_focus: Option<String>,
     tx: &mut Tx,
 ) {
-    crate::preview::on_session_deleted(s, session_id);
-    let active = workspace::active_session(s) == Some(session_id);
+    let captured = s
+        .session_actions
+        .deleting_subtrees
+        .remove(session_id)
+        .unwrap_or_default();
+    let deleted_ids = collect_deleted_subtree_with_captured(s, session_id, captured);
+    let deleted_set: HashSet<&str> = deleted_ids.iter().map(String::as_str).collect();
+    for id in &deleted_ids {
+        crate::preview::on_session_deleted(s, id);
+    }
+    let active_id = workspace::active_session(s).map(str::to_owned);
+    let active = active_id
+        .as_deref()
+        .is_some_and(|id| deleted_set.contains(id));
     // Snapshot displayed order before mutating favorites/session state so delete fallback picks
     // the visual neighbor rather than re-sorting the deleted favorite among non-favorites.
     let visible = crate::shell::sidebar::visible_session_ids(s);
-    if s.session_actions.favorites.remove(session_id) {
+    let mut favorites_changed = false;
+    let mut expanded_changed = false;
+    for id in &deleted_ids {
+        favorites_changed |= s.session_actions.favorites.remove(id);
+        expanded_changed |= s.session_actions.expanded.remove(id);
+        s.session_actions.selected_sessions.remove(id);
+    }
+    if favorites_changed {
         s.session_actions.favorites_version = s.session_actions.favorites_version.wrapping_add(1);
     }
-    if s.session_actions.expanded.remove(session_id) {
+    if expanded_changed {
         s.session_actions.expanded_version = s.session_actions.expanded_version.wrapping_add(1);
     }
-    s.session_actions.selected_sessions.remove(session_id);
     if let Some((backend, project, _)) = active_scope(s) {
-        s.session_snapshots.remove_session(&project.id, session_id);
-        s.saved_form_drafts.remove_session(&project.id, session_id);
-        backend
-            .client
-            .remove_session_archived_flag(&project.id, session_id);
-        backend.client.remove_session_node(&project.id, session_id);
+        for id in &deleted_ids {
+            s.session_snapshots.remove_session(&project.id, id);
+            s.saved_form_drafts.remove_session(&project.id, id);
+            backend.client.remove_session_archived_flag(&project.id, id);
+            backend.client.remove_session_node(&project.id, id);
+        }
     }
-    crate::launcher::clear_pending_warm_preview(s, Some(session_id));
+    workspace::forget_deleted_session_markers(s, &deleted_ids);
+    for id in &deleted_ids {
+        crate::launcher::clear_pending_warm_preview(s, Some(id));
+    }
+    let batch_done = s.session_actions.deleting.is_empty();
+    let mut deleting_subtrees: HashSet<String> = s
+        .session_actions
+        .deleting
+        .iter()
+        .flat_map(|id| collect_deleted_subtree(s, id))
+        .collect();
+    for ids in s.session_actions.deleting_subtrees.values() {
+        deleting_subtrees.extend(ids.iter().cloned());
+    }
     let mut fallback = None;
     let mut focus_fallback = None;
     if let Some(l) = s.screen.launcher_mut() {
+        let is_surviving = |id: &String| {
+            !deleted_set.contains(id.as_str()) && !deleting_subtrees.contains(id.as_str())
+        };
         if let Some(pos) = visible.iter().position(|id| id == session_id) {
             let neighbor = visible
                 .iter()
                 .skip(pos + 1)
                 .chain(visible.iter().take(pos).rev())
-                .find(|id| id.as_str() != session_id)
+                .find(|id| is_surviving(id))
                 .cloned();
             if active {
                 fallback = neighbor.clone();
             }
             focus_fallback = neighbor;
         }
-        l.sessions.retain(|r| r.id != session_id);
-        l.linked.rows.retain(|r| r.id != session_id);
+        l.sessions.retain(|r| !deleted_set.contains(r.id.as_str()));
+        l.linked
+            .rows
+            .retain(|r| !deleted_set.contains(r.id.as_str()));
         l.bump_sessions_revision();
-        l.search_results.forget_session(session_id);
+        for id in &deleted_ids {
+            l.listed_sessions.remove(id);
+        }
+        l.visits.forget(&deleted_ids);
+        l.search_results.forget_sessions(&deleted_ids, batch_done);
         let first_remaining = visible
             .iter()
-            .find(|id| id.as_str() != session_id)
+            .find(|id| is_surviving(id))
             .cloned()
             .or_else(|| {
                 l.sessions
-                    .first()
-                    .or_else(|| l.linked.rows.first())
+                    .iter()
+                    .chain(l.linked.rows.iter())
+                    .find(|r| !deleting_subtrees.contains(&r.id))
                     .map(|r| r.id.clone())
             });
         if active && fallback.is_none() {
@@ -511,11 +602,12 @@ pub(super) fn apply_deleted_session(
         }
     }
     if active {
+        let active_target = active_id.as_deref().unwrap_or(session_id);
         let switched = if let Some(next_id) = fallback {
             launcher::choose(s, next_id.clone(), tx);
             let mut switched = s.screen.launcher().is_some_and(|l| l.pending);
             if !switched {
-                detach_deleted_active_session(s, session_id);
+                detach_deleted_active_session(s, active_target);
                 if s.screen.launcher().is_some_and(|l| !l.pending) {
                     launcher::choose(s, next_id, tx);
                     switched = s.screen.launcher().is_some_and(|l| l.pending);
@@ -525,15 +617,21 @@ pub(super) fn apply_deleted_session(
         } else {
             launcher::close_session(s, tx)
         };
-        if !switched && workspace::active_session(s) == Some(session_id) {
-            detach_deleted_active_session(s, session_id);
+        if !switched && workspace::active_session(s) == Some(active_target) {
+            detach_deleted_active_session(s, active_target);
         }
     } else if let Some(target) = focus_fallback {
         tx.return_focus(format!("session-{target}"), tx.focus_visible());
     } else if let Some(target) = return_focus
-        && crate::shell::sidebar::parse_row_focus_id(&target) != Some(session_id)
+        && crate::shell::sidebar::parse_row_focus_id(&target)
+            .is_none_or(|id| !deleted_set.contains(id) && !deleting_subtrees.contains(id))
     {
         tx.return_focus(target, tx.focus_visible());
     }
-    workspace::schedule_catalogue_refresh(s);
+    if batch_done {
+        s.session_actions.delete_refresh_pending = false;
+        workspace::schedule_catalogue_refresh(s);
+    } else {
+        s.session_actions.delete_refresh_pending = true;
+    }
 }

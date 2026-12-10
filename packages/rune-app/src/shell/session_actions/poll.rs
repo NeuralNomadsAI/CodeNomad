@@ -316,23 +316,29 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     let del_writes = std::mem::take(&mut s.session_actions.delete_writes);
     for (id, return_focus, is_bulk, backend, rx) in del_writes {
         match rx.try_recv() {
-            Ok(Ok(())) => {
-                s.session_actions.deleting.remove(&id);
+            Ok(super::DeleteOutcome::Deleted) => {
                 deleted_ids.push((id, return_focus));
                 changed = true;
             }
-            Ok(Err(true)) => {
+            Ok(super::DeleteOutcome::Unauthorized) => {
                 s.session_actions.deleting.remove(&id);
+                s.session_actions.deleting_subtrees.remove(&id);
                 unauthorized_backend = unauthorized_backend.or(Some(backend));
                 changed = true;
             }
-            Ok(Err(false)) | Err(TryRecvError::Closed) => {
+            Ok(super::DeleteOutcome::Failed) | Err(TryRecvError::Closed) => {
                 s.session_actions.deleting.remove(&id);
+                s.session_actions.deleting_subtrees.remove(&id);
                 if is_bulk {
                     bulk_delete_failed += 1;
                 } else {
                     single_delete_failed = true;
                 }
+                changed = true;
+            }
+            Ok(super::DeleteOutcome::Aborted) => {
+                s.session_actions.deleting.remove(&id);
+                s.session_actions.deleting_subtrees.remove(&id);
                 changed = true;
             }
             Err(TryRecvError::Empty) => {
@@ -342,7 +348,15 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     }
     s.session_actions.delete_writes = remaining_del;
     for (id, return_focus) in deleted_ids {
+        s.session_actions.deleting.remove(&id);
         apply_deleted_session(s, &id, return_focus, tx);
+    }
+    if s.session_actions.delete_refresh_pending && s.session_actions.deleting.is_empty() {
+        s.session_actions.delete_refresh_pending = false;
+        if let Some(l) = s.screen.launcher_mut() {
+            l.search_results.invalidate();
+        }
+        workspace::schedule_catalogue_refresh(s);
     }
     if single_delete_failed {
         notifications::emit_outcome(

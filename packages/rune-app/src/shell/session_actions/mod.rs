@@ -185,6 +185,13 @@ struct ExpandAttemptKey {
     children_version: u64,
 }
 
+enum DeleteOutcome {
+    Deleted,
+    Failed,
+    Unauthorized,
+    Aborted,
+}
+
 #[derive(Default)]
 pub(crate) struct Host {
     scope_key: Option<(String, String, u64)>,
@@ -211,12 +218,14 @@ pub(crate) struct Host {
     archiving: HashSet<String>,
     archive_writes: Vec<(String, bool, Backend, Receiver<Result<(), bool>>)>,
     deleting: HashSet<String>,
+    deleting_subtrees: HashMap<String, Vec<String>>,
+    delete_refresh_pending: bool,
     delete_writes: Vec<(
         String,
         Option<String>,
         bool,
         Backend,
-        Receiver<Result<(), bool>>,
+        Receiver<DeleteOutcome>,
     )>,
     rename: Option<Box<RenameDialog>>,
     delete_confirm: Option<Box<DeleteDialog>>,
@@ -278,6 +287,8 @@ impl Host {
         self.archiving.clear();
         self.archive_writes.clear();
         self.deleting.clear();
+        self.deleting_subtrees.clear();
+        self.delete_refresh_pending = false;
         self.delete_writes.clear();
         self.rename = None;
         self.delete_confirm = None;
