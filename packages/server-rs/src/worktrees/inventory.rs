@@ -233,18 +233,15 @@ pub(crate) async fn root_supported_with(
 ) -> Option<(Arc<crate::opencode::Endpoint>, Physical, Physical)> {
     let deadline = tokio::time::Instant::now() + SCAN_TIMEOUT;
     let endpoint = app.native.acquire(deadline).await.ok()?;
+    let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+    if remaining.is_zero() {
+        return None;
+    }
     let ctx = ScanContext::from_app(app, w.id);
-    let root = crate::automation::diagnostics::suppress(root_at(
-        &ctx,
-        w,
-        true,
-        Some(&endpoint),
-        SCAN_TIMEOUT,
-        Some(local),
-        None,
-    ))
-    .await
-    .ok()?;
+    let root =
+        crate::automation::diagnostics::suppress(root_at(&ctx, w, true, Some(&endpoint), remaining, Some(local), None))
+            .await
+            .ok()?;
     Some((endpoint, root.local, root.main))
 }
 pub(crate) enum ScopeRoot {

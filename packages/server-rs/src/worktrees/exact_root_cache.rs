@@ -59,7 +59,7 @@ pub(super) async fn is_warm(app: &App, workspace: &Workspace) -> bool {
         return false;
     };
     let revision = super::inventory_revision(app);
-    let (local, main) = {
+    let (endpoint, at, local, main) = {
         let mut guard = cache().lock().unwrap_or_else(|e| e.into_inner());
         guard.clock = guard.clock.wrapping_add(1);
         let tick = guard.clock;
@@ -77,14 +77,18 @@ pub(super) async fn is_warm(app: &App, workspace: &Workspace) -> bool {
             return false;
         }
         entry.last_used = tick;
-        (entry.local.clone(), entry.main.clone())
+        (entry.endpoint.clone(), entry.at, entry.local.clone(), entry.main.clone())
     };
     let opened = workspace.path.clone();
     let live = tokio::task::spawn_blocking(move || local.live_for(&opened) && main.live()).await.unwrap_or(false);
     if !live {
-        cache().lock().unwrap_or_else(|e| e.into_inner()).entries.remove(&workspace.id);
+        let mut guard = cache().lock().unwrap_or_else(|e| e.into_inner());
+        if guard.entries.get(&workspace.id).is_some_and(|entry| entry.revision == revision && entry.at == at) {
+            guard.entries.remove(&workspace.id);
+        }
+        return false;
     }
-    live
+    super::inventory_revision(app) == revision && endpoint.upgrade().is_some_and(|ep| app.native.current(&ep))
 }
 
 pub(super) fn store(

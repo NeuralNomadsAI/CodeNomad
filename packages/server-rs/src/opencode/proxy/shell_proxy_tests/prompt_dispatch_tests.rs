@@ -403,21 +403,25 @@ async fn prompt_preflight_caches_environment_exact_root_and_eliminates_redundant
 
     let _git = crate::git::test_git_serial().await;
     let h = Harness::new("prompt-preflight-cache").await;
-    std::fs::write(&h.app.settings.location.config, "server: {environmentVariables: {CNOMAD_PREFLIGHT: first}}\n")
-        .unwrap();
+    let run_id = uuid::Uuid::new_v4();
+    let cfg_first = format!("server: {{environmentVariables: {{CNOMAD_PREFLIGHT: 'first_{run_id}'}}}}\n");
+    let cfg_secon = format!("server: {{environmentVariables: {{CNOMAD_PREFLIGHT: 'secon_{run_id}'}}}}\n");
+    assert_eq!(cfg_first.len(), cfg_secon.len());
+    std::fs::write(&h.app.settings.location.config, &cfg_first).unwrap();
     let trace = Trace::default();
-    let send = |label: &'static str, path: &'static str| {
+    let send = |label: &'static str, path: &'static str, expected_cfg: String| {
         let h = &h;
         let trace = trace.clone();
         async move {
             h.clear_calls();
             h.native.session_reads.store(0, Relaxed);
             h.native.location_reads.store(0, Relaxed);
-            let parses_before = crate::opencode::session_environment::test_parse_count();
+            let parses_before = crate::opencode::session_environment::test_parse_count_for(expected_cfg.as_bytes());
             let req = h.post_req(path, None, Some("application/json"), Some(br#"{"text":"hi"}"#.to_vec()), None);
             let res = REQUEST.scope((label, trace.clone()), proxy::relay(State(h.app.clone()), req)).await.unwrap();
             assert_eq!(res.status(), Status::OK, "{label}");
-            let parses = crate::opencode::session_environment::test_parse_count() - parses_before;
+            let parses =
+                crate::opencode::session_environment::test_parse_count_for(expected_cfg.as_bytes()) - parses_before;
             let rev_parses = trace
                 .lock()
                 .unwrap()
@@ -432,10 +436,13 @@ async fn prompt_preflight_caches_environment_exact_root_and_eliminates_redundant
     //    probes root once, and runs 5 session reads (admission + pre-env + memory::sync + permission_mode + dispatch,
     //    down from 7 before eliminating prepare.rs duplicate checks).
     let (calls1, session_reads1, loc_reads1, rev_parses1, parses1) =
-        send("prompt-1", "/api/session/ses_shell_owned/prompt").await;
+        send("prompt-1", "/api/session/ses_shell_owned/prompt", cfg_first.clone()).await;
     assert_eq!(calls1.len(), 2, "cold prompt must run PUT /environment then POST /prompt");
     assert_eq!(calls1[0].path, "/api/session/ses_shell_owned/environment");
-    assert_eq!(serde_json::from_slice::<Value>(&calls1[0].body).unwrap()["variables"]["CNOMAD_PREFLIGHT"], "first");
+    assert_eq!(
+        serde_json::from_slice::<Value>(&calls1[0].body).unwrap()["variables"]["CNOMAD_PREFLIGHT"],
+        format!("first_{run_id}")
+    );
     assert_eq!(calls1[1].path, "/api/session/ses_shell_owned/prompt");
     assert_eq!(parses1, 1, "first prompt parses config.yaml once");
     assert_eq!(rev_parses1, 1, "cold exact_root_supported probes git rev-parse once");
@@ -446,7 +453,7 @@ async fn prompt_preflight_caches_environment_exact_root_and_eliminates_redundant
     //    0 /api/location, while still applying PUT /environment per send (SESSION_ENVIRONMENT.md)
     //    and keeping all 5 fenced session reads.
     let (calls2, session_reads2, loc_reads2, rev_parses2, parses2) =
-        send("prompt-2", "/api/session/ses_shell_owned/prompt").await;
+        send("prompt-2", "/api/session/ses_shell_owned/prompt", cfg_first.clone()).await;
     assert_eq!(calls2.len(), 2, "every send must still apply PUT /environment before POST /prompt");
     assert_eq!(calls2[0].path, "/api/session/ses_shell_owned/environment");
     assert_eq!(calls2[1].path, "/api/session/ses_shell_owned/prompt");
@@ -460,7 +467,7 @@ async fn prompt_preflight_caches_environment_exact_root_and_eliminates_redundant
     h.clear_calls();
     h.native.session_reads.store(0, Relaxed);
     h.native.location_reads.store(0, Relaxed);
-    let shell_parses_before = crate::opencode::session_environment::test_parse_count();
+    let shell_parses_before = crate::opencode::session_environment::test_parse_count_for(cfg_first.as_bytes());
     let shell_req = h.post_req(
         "/api/session/ses_shell_owned/shell",
         None,
@@ -474,17 +481,23 @@ async fn prompt_preflight_caches_environment_exact_root_and_eliminates_redundant
     assert_eq!(h.calls().len(), 2, "warm /shell still applies PUT /environment before POST /shell");
     assert_eq!(h.calls()[0].path, "/api/session/ses_shell_owned/environment");
     assert_eq!(h.calls()[1].path, "/api/session/ses_shell_owned/shell");
-    assert_eq!(crate::opencode::session_environment::test_parse_count() - shell_parses_before, 0);
+    assert_eq!(
+        crate::opencode::session_environment::test_parse_count_for(cfg_first.as_bytes()) - shell_parses_before,
+        0
+    );
     assert_eq!(h.native.session_reads.load(Relaxed), 4, "warm /shell keeps 4 fenced session reads (down from 6)");
     assert_eq!(h.native.location_reads.load(Relaxed), 0);
 
     // 3. Modifying config.yaml (same length overwrite) immediately re-parses and applies new value.
-    std::fs::write(&h.app.settings.location.config, "server: {environmentVariables: {CNOMAD_PREFLIGHT: secon}}\n")
-        .unwrap();
-    let (calls3, _, _, rev_parses3, parses3) = send("prompt-3", "/api/session/ses_shell_owned/prompt").await;
+    std::fs::write(&h.app.settings.location.config, &cfg_secon).unwrap();
+    let (calls3, _, _, rev_parses3, parses3) =
+        send("prompt-3", "/api/session/ses_shell_owned/prompt", cfg_secon.clone()).await;
     assert_eq!(calls3.len(), 2);
     assert_eq!(calls3[0].path, "/api/session/ses_shell_owned/environment");
-    assert_eq!(serde_json::from_slice::<Value>(&calls3[0].body).unwrap()["variables"]["CNOMAD_PREFLIGHT"], "secon");
+    assert_eq!(
+        serde_json::from_slice::<Value>(&calls3[0].body).unwrap()["variables"]["CNOMAD_PREFLIGHT"],
+        format!("secon_{run_id}")
+    );
     assert_eq!(parses3, 1);
     assert_eq!(rev_parses3, 0);
 
@@ -498,7 +511,8 @@ async fn prompt_preflight_caches_environment_exact_root_and_eliminates_redundant
             .unwrap();
     });
     h.app.native.replace_test_endpoint(addr);
-    let (calls4, _, loc_reads4, rev_parses4, parses4) = send("prompt-4", "/api/session/ses_shell_owned/prompt").await;
+    let (calls4, _, loc_reads4, rev_parses4, parses4) =
+        send("prompt-4", "/api/session/ses_shell_owned/prompt", cfg_secon.clone()).await;
     assert_eq!(calls4.len(), 2);
     assert_eq!(calls4[0].path, "/api/session/ses_shell_owned/environment");
     assert_eq!(parses4, 0);

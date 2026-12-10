@@ -140,27 +140,34 @@ pub(super) async fn strict_non_git_workspace(workspace: &Workspace) -> Result<bo
 }
 
 pub async fn exact_root_supported(app: &App, workspace: &Workspace) -> Result<bool, Error> {
-    if !exact_root_cache::has_discovery_env()
-        && let Some(snapshot) = inventory::warm_http_snapshot(app, workspace)
-    {
-        match snapshot {
-            inventory::HttpSnapshot::Git(cat) => {
-                let opened = workspace.path.clone();
-                if tokio::task::spawn_blocking(move || cat.root_live_for(&opened)).await.unwrap_or(false) {
-                    return Ok(true);
+    if !exact_root_cache::has_discovery_env() {
+        let warm_revision = inventory::revision(app);
+        if let Some(snapshot) = inventory::warm_http_snapshot(app, workspace) {
+            match snapshot {
+                inventory::HttpSnapshot::Git(cat) => {
+                    let opened = workspace.path.clone();
+                    if tokio::task::spawn_blocking(move || cat.root_and_main_live_for(&opened)).await.unwrap_or(false)
+                        && inventory::revision(app) == warm_revision
+                    {
+                        return Ok(true);
+                    }
                 }
-            }
-            inventory::HttpSnapshot::NonGit => {
-                let opened = workspace.path.clone();
-                let canonical_ok =
-                    tokio::task::spawn_blocking(move || dunce::canonicalize(&opened).ok().as_ref() == Some(&opened))
-                        .await
-                        .unwrap_or(false);
-                if canonical_ok && strict_non_git_workspace(workspace).await.is_ok() {
-                    return Ok(true);
+                inventory::HttpSnapshot::NonGit => {
+                    let opened = workspace.path.clone();
+                    let canonical_ok = tokio::task::spawn_blocking(move || {
+                        dunce::canonicalize(&opened).ok().as_ref() == Some(&opened)
+                    })
+                    .await
+                    .unwrap_or(false);
+                    if canonical_ok
+                        && strict_non_git_workspace(workspace).await.is_ok()
+                        && inventory::revision(app) == warm_revision
+                    {
+                        return Ok(true);
+                    }
                 }
+                inventory::HttpSnapshot::MissingGit => {}
             }
-            inventory::HttpSnapshot::MissingGit => {}
         }
     }
     if exact_root_cache::is_warm(app, workspace).await {

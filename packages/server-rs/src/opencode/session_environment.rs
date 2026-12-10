@@ -3,8 +3,6 @@ use axum::http::StatusCode as Status;
 use serde::de::{self, DeserializeSeed, MapAccess, SeqAccess, Visitor};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
-#[cfg(test)]
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
     fs,
@@ -67,11 +65,15 @@ fn config_cache() -> &'static Mutex<ConfigCache> {
 }
 
 #[cfg(test)]
-static PARSE_COUNT: AtomicU64 = AtomicU64::new(0);
+fn parse_counts() -> &'static Mutex<HashMap<[u8; 32], u64>> {
+    static COUNTS: OnceLock<Mutex<HashMap<[u8; 32], u64>>> = OnceLock::new();
+    COUNTS.get_or_init(|| Mutex::new(HashMap::new()))
+}
 
 #[cfg(test)]
-pub(crate) fn test_parse_count() -> u64 {
-    PARSE_COUNT.load(Ordering::Relaxed)
+pub(crate) fn test_parse_count_for(bytes: &[u8]) -> u64 {
+    let hash: [u8; 32] = Sha256::digest(bytes).into();
+    parse_counts().lock().unwrap_or_else(|e| e.into_inner()).get(&hash).copied().unwrap_or(0)
 }
 
 #[track_caller]
@@ -120,7 +122,7 @@ fn read(file: &Path) -> Option<BTreeMap<String, String>> {
             {
                 hit
             } else {
-                let (configured, secure) = parse_config(&input, fixture_active)?;
+                let (configured, secure) = parse_config(&input, content_hash, fixture_active)?;
                 config_cache().lock().unwrap_or_else(|e| e.into_inner()).insert(
                     content_hash,
                     fixture_active,
@@ -136,10 +138,16 @@ fn read(file: &Path) -> Option<BTreeMap<String, String>> {
     variables(configured, fixture, &secure)
 }
 
-fn parse_config(input: &[u8], fixture_active: bool) -> Option<(Vec<(String, String)>, BTreeSet<String>)> {
+fn parse_config(
+    input: &[u8],
+    #[cfg_attr(not(test), allow(unused_variables))] content_hash: [u8; 32],
+    fixture_active: bool,
+) -> Option<(Vec<(String, String)>, BTreeSet<String>)> {
     const LIMIT: u64 = 1024 * 1024;
     #[cfg(test)]
-    PARSE_COUNT.fetch_add(1, Ordering::Relaxed);
+    {
+        *parse_counts().lock().unwrap_or_else(|e| e.into_inner()).entry(content_hash).or_insert(0) += 1;
+    }
     let text = std::str::from_utf8(input).ok()?;
     // Bound both absolute materialization and amplification of short alias-heavy input.
     let mut expanded = (4 * LIMIT as usize).min(input.len().saturating_mul(24).saturating_add(256));
@@ -333,25 +341,27 @@ mod tests {
         let dir = crate::shared::test_dir("env-parse-cache");
         std::fs::create_dir_all(&dir).unwrap();
         let config = dir.join("config.yaml");
-        fs::write(&config, "server: {environmentVariables: {CNOMAD_CACHE_K: aaaa}}\n").unwrap();
+        let run_id = uuid::Uuid::new_v4();
+        let yaml_a = format!("server: {{environmentVariables: {{CNOMAD_CACHE_K: 'a_{run_id}'}}}}\n");
+        let yaml_b = format!("server: {{environmentVariables: {{CNOMAD_CACHE_K: 'b_{run_id}'}}}}\n");
+        assert_eq!(yaml_a.len(), yaml_b.len());
+        fs::write(&config, &yaml_a).unwrap();
 
-        let before = test_parse_count();
+        assert_eq!(test_parse_count_for(yaml_a.as_bytes()), 0);
         let first = read(&config).unwrap();
-        assert_eq!(first["CNOMAD_CACHE_K"], "aaaa");
-        let after_first = test_parse_count();
-        assert!(after_first > before, "first read must parse config.yaml");
+        assert_eq!(first["CNOMAD_CACHE_K"], format!("a_{run_id}"));
+        assert_eq!(test_parse_count_for(yaml_a.as_bytes()), 1, "first read must parse config.yaml once");
 
         // Second read of identical bytes: 0 YAML re-parses.
         let second = read(&config).unwrap();
-        assert_eq!(second["CNOMAD_CACHE_K"], "aaaa");
-        assert_eq!(test_parse_count(), after_first, "unchanged config.yaml must not re-parse");
+        assert_eq!(second["CNOMAD_CACHE_K"], format!("a_{run_id}"));
+        assert_eq!(test_parse_count_for(yaml_a.as_bytes()), 1, "unchanged config.yaml must not re-parse");
 
         // Same-length immediate overwrite: content SHA-256 changes, must immediately re-parse.
-        fs::write(&config, "server: {environmentVariables: {CNOMAD_CACHE_K: bbbb}}\n").unwrap();
+        fs::write(&config, &yaml_b).unwrap();
         let third = read(&config).unwrap();
-        assert_eq!(third["CNOMAD_CACHE_K"], "bbbb");
-        let after_third = test_parse_count();
-        assert!(after_third > after_first, "modified config.yaml must re-parse immediately");
+        assert_eq!(third["CNOMAD_CACHE_K"], format!("b_{run_id}"));
+        assert_eq!(test_parse_count_for(yaml_b.as_bytes()), 1, "modified config.yaml must re-parse immediately");
 
         // Corrupt file fails closed immediately.
         fs::write(&config, "server: [unclosed\n").unwrap();

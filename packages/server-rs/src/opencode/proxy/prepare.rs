@@ -5,7 +5,7 @@ use axum::{
     http::{Method, StatusCode as Status},
     response::{IntoResponse, Response},
 };
-use serde_json::json;
+use serde_json::{Value, json};
 
 use super::admission::{self, AdmittedSession, input_proof_error};
 use super::guards::{
@@ -378,7 +378,7 @@ pub(super) async fn prepare_relay(
         fork,
         root_permissions,
         input,
-        input_authority,
+        mut input_authority,
         rules_lock,
         mutation,
         account_manual,
@@ -426,6 +426,12 @@ pub(super) async fn prepare_relay(
     );
     if principal.0.is_cancelled() {
         return Ok(PreparedRelay::Response(crate::auth::unauthorized_before_dispatch()));
+    }
+    if send_input
+        && command
+        && let Some(Value::Object(input)) = &input
+    {
+        input_authority.extend(recheck.prompt_proof(Box::pin(prompt::validate(&app, &workspace, input))).await?);
     }
     if !app.native.current(&endpoint) || !crate::sessions::permission_mode::workspace_current(&app, &workspace) {
         return Err(if send_input { pre_dispatch_unavailable() } else { upstream_error() });
