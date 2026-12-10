@@ -28,6 +28,7 @@ mod stack_tests;
 pub use guards::verify_mutation;
 pub(crate) use guards::verify_ordinary_session_at;
 pub(crate) use guards::verify_ordinary_session_before;
+pub(crate) use session_list::invalidate_host_git_cache;
 
 use axum::{
     extract::{Request, State},

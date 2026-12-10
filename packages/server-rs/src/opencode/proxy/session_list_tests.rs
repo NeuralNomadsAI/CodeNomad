@@ -703,6 +703,7 @@ async fn filtered_session_lists_sanitize_malformed_and_error_upstream_responses(
 
 #[tokio::test]
 async fn live_host_git_probe_succeeds_and_respects_cancellation() {
+    let _git = crate::git::test_git_serial().await;
     let h = Harness::new("session-list-git-probe").await;
     let endpoint = h.app.native.acquire(tokio::time::Instant::now() + Duration::from_secs(5)).await.unwrap();
     let live_principal = Principal(CancellationToken::new());
@@ -818,4 +819,134 @@ async fn non_root_session_list_requests_probe_host_git_once_per_request() {
         assert_eq!(status, Status::OK, "{suffix}");
         assert_eq!(probes, 1, "each request must probe host git at most once: {suffix}");
     }
+}
+
+#[tokio::test]
+async fn host_git_cache_reuses_probe_coalesces_concurrent_callers_and_invalidates() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let cache = Arc::new(super::HostGitCache::new(Duration::from_secs(10)));
+    let runs = Arc::new(AtomicUsize::new(0));
+    let entered = Arc::new(tokio::sync::Notify::new());
+    let release = Arc::new(tokio::sync::Notify::new());
+
+    // 1. Concurrent callers coalesce onto a single probe flight.
+    let mut flights = Vec::new();
+    for _ in 0..6 {
+        let runs = Arc::clone(&runs);
+        let entered = Arc::clone(&entered);
+        let release = Arc::clone(&release);
+        let super::HostGitLookup::InFlight(flight) = cache.get_or_start(move || async move {
+            runs.fetch_add(1, Ordering::SeqCst);
+            entered.notify_one();
+            release.notified().await;
+            Ok(true)
+        }) else {
+            panic!("cold cache must start or join a flight");
+        };
+        flights.push(flight);
+    }
+    tokio::time::timeout(Duration::from_secs(2), entered.notified()).await.unwrap();
+    assert_eq!(runs.load(Ordering::SeqCst), 1, "concurrent callers must share one probe");
+    release.notify_waiters();
+    for flight in flights {
+        assert_eq!(flight.await, Some(Ok(true)));
+    }
+    assert_eq!(cache.cached(), Some(true));
+    assert!(matches!(
+        cache.get_or_start(|| async { unreachable!("cache hit must not probe") }),
+        super::HostGitLookup::Hit(true)
+    ));
+    assert_eq!(runs.load(Ordering::SeqCst), 1);
+
+    // 2. Explicit invalidation clears the cached value and forces a fresh probe.
+    cache.invalidate();
+    assert_eq!(cache.cached(), None);
+    let runs_after = Arc::clone(&runs);
+    let super::HostGitLookup::InFlight(fresh_flight) = cache.get_or_start(move || async move {
+        runs_after.fetch_add(1, Ordering::SeqCst);
+        Ok(false)
+    }) else {
+        panic!("invalidated cache must re-probe");
+    };
+    assert_eq!(fresh_flight.await, Some(Ok(false)));
+    assert_eq!(cache.cached(), Some(false));
+    assert_eq!(runs.load(Ordering::SeqCst), 2);
+
+    // 3. Invalidation mid-flight discards stale completion without poisoning the cache.
+    cache.invalidate();
+    let entered_mid = Arc::new(tokio::sync::Notify::new());
+    let release_mid = Arc::new(tokio::sync::Notify::new());
+    let entered_probe = Arc::clone(&entered_mid);
+    let release_probe = Arc::clone(&release_mid);
+    let super::HostGitLookup::InFlight(stale_flight) = cache.get_or_start(move || async move {
+        entered_probe.notify_one();
+        release_probe.notified().await;
+        Ok(true)
+    }) else {
+        panic!("invalidated cache must start a flight");
+    };
+    tokio::time::timeout(Duration::from_secs(2), entered_mid.notified()).await.unwrap();
+    cache.invalidate();
+    release_mid.notify_waiters();
+    assert_eq!(stale_flight.await, None, "superseded flight must signal retry instead of publishing stale data");
+    assert_eq!(cache.cached(), None, "superseded flight must not populate cache");
+
+    // 4. Transient probe errors are never cached.
+    let super::HostGitLookup::InFlight(err_flight) = cache.get_or_start(|| async { Err(()) }) else {
+        panic!("empty cache must start a flight");
+    };
+    assert_eq!(err_flight.await, Some(Err(())));
+    assert_eq!(cache.cached(), None, "transient probe failure must not be cached");
+
+    // 5. Short TTL expiry clears the cache hit.
+    let short = Arc::new(super::HostGitCache::new(Duration::from_millis(25)));
+    let super::HostGitLookup::InFlight(short_flight) = short.get_or_start(|| async { Ok(true) }) else {
+        panic!("empty short cache must start a flight");
+    };
+    assert_eq!(short_flight.await, Some(Ok(true)));
+    assert_eq!(short.cached(), Some(true));
+    tokio::time::sleep(Duration::from_millis(40)).await;
+    assert_eq!(short.cached(), None);
+
+    // 6. A panicked probe cleans up `inflight` via RAII guard so later callers can recover.
+    let panic_cache = Arc::new(super::HostGitCache::new(Duration::from_secs(10)));
+    let super::HostGitLookup::InFlight(panicked) = panic_cache.get_or_start(|| async {
+        panic!("simulated probe panic");
+    }) else {
+        panic!("empty panic cache must start a flight");
+    };
+    assert_eq!(panicked.await, Some(Err(())));
+    assert_eq!(panic_cache.cached(), None);
+    let super::HostGitLookup::InFlight(recovered) = panic_cache.get_or_start(|| async { Ok(true) }) else {
+        panic!("inflight slot must be cleared after panic");
+    };
+    assert_eq!(recovered.await, Some(Ok(true)));
+    assert_eq!(panic_cache.cached(), Some(true));
+}
+
+#[tokio::test]
+async fn live_host_git_probe_caches_spawns_and_invalidation_forces_reprobe() {
+    let _git = crate::git::test_git_serial().await;
+    let h = Harness::new("session-list-git-cache-live").await;
+    let endpoint = h.app.native.acquire(tokio::time::Instant::now() + Duration::from_secs(5)).await.unwrap();
+    let principal = Principal(CancellationToken::new());
+    let ws_id = h.ws.id.to_string();
+
+    super::invalidate_host_git_cache();
+    let before = super::test_host_git_spawn_count();
+
+    let first = host_git_available(&h.app, &endpoint, &principal, &ws_id, &h.ws).await.unwrap();
+    let second = host_git_available(&h.app, &endpoint, &principal, &ws_id, &h.ws).await.unwrap();
+    assert!(first && second);
+    assert_eq!(
+        super::test_host_git_spawn_count() - before,
+        1,
+        "repeated host_git_available calls within TTL must reuse cached result without spawning git again"
+    );
+
+    super::invalidate_host_git_cache();
+    let third = host_git_available(&h.app, &endpoint, &principal, &ws_id, &h.ws).await.unwrap();
+    assert!(third);
+    assert_eq!(super::test_host_git_spawn_count() - before, 2, "invalidation must force a fresh git --version spawn");
 }

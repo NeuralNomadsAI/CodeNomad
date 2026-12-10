@@ -161,6 +161,7 @@ fn coded(status: Status, msg: &str, code: &str) -> Error {
     (status, Json(json!({"error":msg,"code":code})))
 }
 fn missing_git() -> Error {
+    crate::opencode::proxy::invalidate_host_git_cache();
     coded(
         Status::SERVICE_UNAVAILABLE,
         "git_required: This Git/worktree operation requires Git in the CodeNomad backend's PATH. Conversations remain available in the explicitly opened folder. Ask your agent to help install Git, then restart CodeNomad after changing PATH.",

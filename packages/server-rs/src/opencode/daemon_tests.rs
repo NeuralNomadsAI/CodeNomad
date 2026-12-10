@@ -397,3 +397,432 @@ async fn restart_stops_running_daemon_and_passes_profile_env_on_start() {
     assert_eq!(fs::read_to_string(dir.join("stop.log")).unwrap().lines().count(), 1);
     fs::remove_dir_all(dir).unwrap();
 }
+
+async fn gated_fake_daemon(
+    password: &'static str,
+    pid: u64,
+    reached: Arc<tokio::sync::Notify>,
+    release: Arc<tokio::sync::Notify>,
+) -> (String, Arc<std::sync::atomic::AtomicUsize>) {
+    use tokio::io::AsyncWriteExt;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
+    let info_hits = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counter = info_hits.clone();
+    let auth = format!(
+        "basic {}",
+        base64::Engine::encode(&base64::engine::general_purpose::STANDARD, format!("opencode:{password}"))
+    );
+    tokio::spawn(async move {
+        while let Ok((mut socket, _)) = listener.accept().await {
+            let auth = auth.clone();
+            let counter = counter.clone();
+            let reached = reached.clone();
+            let release = release.clone();
+            tokio::spawn(async move {
+                let mut head = Vec::new();
+                let mut byte = [0u8; 1];
+                while !head.ends_with(b"\r\n\r\n") && socket.read(&mut byte).await.is_ok_and(|n| n == 1) {
+                    head.push(byte[0]);
+                }
+                let head = String::from_utf8_lossy(&head).to_ascii_lowercase();
+                let auth = auth.to_ascii_lowercase();
+                let (status, body) = if !head.contains(&auth) {
+                    ("401 Unauthorized", String::new())
+                } else if head.starts_with("get /api/info ") {
+                    counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    reached.notify_waiters();
+                    release.notified().await;
+                    ("200 OK", json!({"version": "2.4.2", "pid": pid, "urls": []}).to_string())
+                } else {
+                    ("404 Not Found", String::new())
+                };
+                let response =
+                    format!("HTTP/1.1 {status}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len());
+                let _ = socket.write_all(response.as_bytes()).await;
+            });
+        }
+    });
+    (url, info_hits)
+}
+
+#[tokio::test]
+async fn stale_recheck_serves_current_endpoint_without_blocking_and_replaces_in_background() {
+    let dir = scratch("native-swr");
+    let (first, _) = fake_daemon("secret", 101).await;
+    let reached = Arc::new(tokio::sync::Notify::new());
+    let release = Arc::new(tokio::sync::Notify::new());
+    let (second, second_hits) = gated_fake_daemon("secret", 202, reached.clone(), release.clone()).await;
+
+    fs::write(dir.join("password.txt"), "secret\n").unwrap();
+    fs::write(dir.join("status.txt"), format!("{first}\n")).unwrap();
+    let native = crate::opencode::Native::connect(&fake_cli(&dir)).unwrap();
+    let ep1 = native.acquire(soon()).await.unwrap();
+    assert_eq!(ep1.pid, 101);
+
+    // Expire validation past the 30 s RECHECK window while discovery points at the gated daemon.
+    fs::write(dir.join("status.txt"), format!("{second}\n")).unwrap();
+    native.expire_validation_for_test();
+
+    // Acquire must return `ep1` immediately (well under a tight deadline) without waiting on the
+    // blocked background discovery, and concurrent stale acquires coalesce onto one flight.
+    let reached_wait = reached.notified();
+    tokio::pin!(reached_wait);
+    reached_wait.as_mut().enable();
+    let short_deadline = Instant::now() + Duration::from_millis(200);
+    let swr_a = native.acquire(short_deadline).await.unwrap();
+    let swr_b = native.acquire(short_deadline).await.unwrap();
+    let swr_c = native.acquire(short_deadline).await.unwrap();
+    assert!(Arc::ptr_eq(&swr_a, &ep1));
+    assert!(Arc::ptr_eq(&swr_b, &ep1));
+    assert!(Arc::ptr_eq(&swr_c, &ep1));
+
+    // Confirm the single background discovery reached the replacement daemon.
+    tokio::time::timeout(Duration::from_secs(5), reached_wait).await.expect("background recheck must run discovery");
+    assert_eq!(second_hits.load(std::sync::atomic::Ordering::SeqCst), 1, "stale acquires must coalesce to one flight");
+
+    // Releasing the replacement daemon retires `ep1` and switches `native` to `ep2`.
+    let retired = {
+        let native = native.clone();
+        let ep1 = ep1.clone();
+        tokio::spawn(async move { native.wait_retired(&ep1).await })
+    };
+    release.notify_waiters();
+    tokio::time::timeout(Duration::from_secs(5), retired)
+        .await
+        .expect("background replacement must retire old endpoint")
+        .unwrap();
+    assert!(!native.current(&ep1));
+    let ep2 = native.acquire(soon()).await.unwrap();
+    assert_eq!(ep2.pid, 202);
+    assert!(native.current(&ep2));
+
+    // Failed/empty background recheck on unchanged generation must preserve the healthy endpoint.
+    fs::write(dir.join("status.txt"), "bad\nmultiline\n").unwrap();
+    native.expire_validation_for_test();
+    let preserved = native.acquire(soon()).await.unwrap();
+    assert!(Arc::ptr_eq(&preserved, &ep2));
+    let wait_until = Instant::now() + Duration::from_secs(5);
+    while native.has_inflight_acquire_for_test() && Instant::now() < wait_until {
+        tokio::time::sleep(Duration::from_millis(15)).await;
+    }
+    assert!(!native.has_inflight_acquire_for_test(), "background recheck should settle");
+    assert!(native.current(&ep2), "failed periodic recheck must preserve healthy endpoint");
+
+    // Explicit invalidation must still block until discovery resolves the replacement.
+    fs::write(dir.join("status.txt"), format!("{first}\n")).unwrap();
+    native.invalidate(&ep2);
+    assert!(!native.current(&ep2));
+    let recovered = native.acquire(soon()).await.unwrap();
+    assert_eq!(recovered.pid, 101);
+    assert!(native.current(&recovered));
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[tokio::test]
+async fn pool_idle_timeout_is_below_keep_alive_and_reused_socket_reset_does_not_invalidate_live_daemon() {
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use tokio::io::AsyncWriteExt;
+
+    assert!(
+        crate::opencode::POOL_IDLE_TIMEOUT < Duration::from_secs(4),
+        "reqwest pool_idle_timeout must be strictly shorter than OpenCode's 4 s keep-alive"
+    );
+
+    let dir = scratch("native-pool-reset");
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let url = format!("http://{addr}");
+    let info_hits = Arc::new(AtomicUsize::new(0));
+    let info_seen = Arc::new(tokio::sync::Notify::new());
+    let stop_accept = Arc::new(AtomicBool::new(false));
+    let stop_notify = Arc::new(tokio::sync::Notify::new());
+    let auth =
+        format!("basic {}", base64::Engine::encode(&base64::engine::general_purpose::STANDARD, "opencode:secret"));
+
+    let server = tokio::spawn({
+        let info_hits = info_hits.clone();
+        let info_seen = info_seen.clone();
+        let stop_accept = stop_accept.clone();
+        let stop_notify = stop_notify.clone();
+        async move {
+            loop {
+                if stop_accept.load(Ordering::SeqCst) {
+                    break;
+                }
+                let accepted = tokio::select! {
+                    biased;
+                    _ = stop_notify.notified() => break,
+                    res = listener.accept() => res,
+                };
+                let Ok((mut socket, _)) = accepted else { break };
+                let auth = auth.clone();
+                let info_hits = info_hits.clone();
+                let info_seen = info_seen.clone();
+                tokio::spawn(async move {
+                    let mut reqs_on_socket = 0usize;
+                    loop {
+                        let mut head = Vec::new();
+                        let mut byte = [0u8; 1];
+                        while !head.ends_with(b"\r\n\r\n") {
+                            match socket.read(&mut byte).await {
+                                Ok(1) => head.push(byte[0]),
+                                _ => return,
+                            }
+                        }
+                        reqs_on_socket += 1;
+                        let head = String::from_utf8_lossy(&head).to_ascii_lowercase();
+                        let auth_lc = auth.to_ascii_lowercase();
+                        if head.starts_with("get /api/keepalive-drop ") {
+                            if reqs_on_socket == 1 {
+                                let body = "{}";
+                                let response = format!(
+                                    "HTTP/1.1 200 OK\r\ncontent-length: {}\r\nconnection: keep-alive\r\n\r\n{body}",
+                                    body.len()
+                                );
+                                if socket.write_all(response.as_bytes()).await.is_err() {
+                                    return;
+                                }
+                                continue;
+                            }
+                            // Drop the reused keep-alive connection mid-request without a response.
+                            drop(socket);
+                            return;
+                        }
+                        let (status, body) = if !head.contains(&auth_lc) {
+                            ("401 Unauthorized", String::new())
+                        } else if head.starts_with("get /api/info ") {
+                            info_hits.fetch_add(1, Ordering::SeqCst);
+                            info_seen.notify_waiters();
+                            ("200 OK", json!({"version": "2.4.2", "pid": 303, "urls": []}).to_string())
+                        } else {
+                            ("404 Not Found", String::new())
+                        };
+                        let response = format!(
+                            "HTTP/1.1 {status}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                            body.len()
+                        );
+                        let _ = socket.write_all(response.as_bytes()).await;
+                        return;
+                    }
+                });
+            }
+            drop(listener);
+        }
+    });
+
+    fs::write(dir.join("password.txt"), "secret\n").unwrap();
+    fs::write(dir.join("status.txt"), format!("{url}\n")).unwrap();
+    let native = crate::opencode::Native::connect(&fake_cli(&dir)).unwrap();
+    let endpoint = native.acquire(soon()).await.unwrap();
+    assert_eq!(endpoint.pid, 303);
+
+    // 1. Prime a keep-alive connection in reqwest's pool, then trigger a reset on socket reuse.
+    let drop_url = endpoint.url.join("/api/keepalive-drop").unwrap();
+    let primed = native.client.get(drop_url.clone()).send().await.unwrap();
+    assert_eq!(primed.status(), reqwest::StatusCode::OK);
+    let _ = primed.bytes().await.unwrap();
+
+    let reset_err = native
+        .client
+        .get(drop_url)
+        .send()
+        .await
+        .expect_err("reused keep-alive socket closed by peer must return a transport error");
+    assert!(
+        !crate::opencode::is_connect_transport_error(&reset_err),
+        "reused-socket close must not classify as a fresh connect error: {reset_err}"
+    );
+
+    let info_before = info_hits.load(Ordering::SeqCst);
+    let info_wait = info_seen.notified();
+    tokio::pin!(info_wait);
+    info_wait.as_mut().enable();
+    native.handle_transport_error(&endpoint, &reset_err);
+    assert!(native.current(&endpoint), "reused-socket reset must not synchronously invalidate endpoint");
+    tokio::time::timeout(Duration::from_secs(3), info_wait)
+        .await
+        .expect("reused-socket reset should verify liveness via /api/info");
+    assert!(info_hits.load(Ordering::SeqCst) > info_before);
+    let settle_until = Instant::now() + Duration::from_secs(3);
+    while native.has_health_probe_for_test() && Instant::now() < settle_until {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    assert!(!native.has_health_probe_for_test(), "background liveness probe should settle");
+    assert!(native.current(&endpoint), "live daemon must stay valid after reused-socket reset");
+
+    // 2. If the daemon actually died, a reused-socket reset triggers the background health probe
+    // which retires the dead endpoint.
+    stop_accept.store(true, Ordering::SeqCst);
+    stop_notify.notify_waiters();
+    server.await.unwrap();
+
+    let retired = {
+        let native = native.clone();
+        let endpoint = endpoint.clone();
+        tokio::spawn(async move { native.wait_retired(&endpoint).await })
+    };
+    native.handle_transport_error(&endpoint, &reset_err);
+    tokio::time::timeout(Duration::from_secs(5), retired)
+        .await
+        .expect("background health probe must retire a dead daemon after reused-socket reset")
+        .unwrap();
+    assert!(!native.current(&endpoint));
+
+    // 3. Re-acquire against a new listener, stop it, and verify fresh connect failures invalidate
+    // synchronously without waiting on a background probe.
+    let (second_url, _) = fake_daemon("secret", 304).await;
+    fs::write(dir.join("status.txt"), format!("{second_url}\n")).unwrap();
+    let endpoint2 = native.acquire(soon()).await.unwrap();
+    assert_eq!(endpoint2.pid, 304);
+    let dead_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let dead_addr = dead_listener.local_addr().unwrap();
+    drop(dead_listener);
+    let connect_err = native
+        .client
+        .get(format!("http://{dead_addr}/api/info"))
+        .send()
+        .await
+        .expect_err("closed port must fail connect");
+    assert!(
+        crate::opencode::is_connect_transport_error(&connect_err),
+        "refused fresh connection must classify as connect error: {connect_err}"
+    );
+    native.handle_transport_error(&endpoint2, &connect_err);
+    assert!(!native.current(&endpoint2), "connect failure must invalidate endpoint immediately");
+
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[tokio::test]
+async fn reused_socket_reset_probe_invalidates_on_pid_change_or_non_2xx_status() {
+    use std::sync::atomic::{AtomicU8, Ordering};
+    use tokio::io::AsyncWriteExt;
+
+    // 0: healthy pid 401; 1: restarted on same port with pid 402; 2: 404 everywhere; 3: 500 on /api/info.
+    let mode = Arc::new(AtomicU8::new(0));
+    let dir = scratch("native-probe-identity");
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let auth =
+        format!("basic {}", base64::Engine::encode(&base64::engine::general_purpose::STANDARD, "opencode:secret"));
+
+    let server = tokio::spawn({
+        let mode = mode.clone();
+        async move {
+            while let Ok((mut socket, _)) = listener.accept().await {
+                let auth = auth.clone();
+                let mode = mode.clone();
+                tokio::spawn(async move {
+                    let mut reqs_on_socket = 0usize;
+                    loop {
+                        let mut head = Vec::new();
+                        let mut byte = [0u8; 1];
+                        while !head.ends_with(b"\r\n\r\n") {
+                            match socket.read(&mut byte).await {
+                                Ok(1) => head.push(byte[0]),
+                                _ => return,
+                            }
+                        }
+                        reqs_on_socket += 1;
+                        let head = String::from_utf8_lossy(&head).to_ascii_lowercase();
+                        let auth_lc = auth.to_ascii_lowercase();
+                        if head.starts_with("get /api/keepalive-drop ") {
+                            if reqs_on_socket == 1 {
+                                let response =
+                                    "HTTP/1.1 200 OK\r\ncontent-length: 2\r\nconnection: keep-alive\r\n\r\n{}";
+                                if socket.write_all(response.as_bytes()).await.is_err() {
+                                    return;
+                                }
+                                continue;
+                            }
+                            drop(socket);
+                            return;
+                        }
+                        let (status, body) = if !head.contains(&auth_lc) {
+                            ("401 Unauthorized", String::new())
+                        } else if head.starts_with("get /api/info ") {
+                            match mode.load(Ordering::SeqCst) {
+                                0 => ("200 OK", json!({"version": "2.4.2", "pid": 401, "urls": []}).to_string()),
+                                1 => ("200 OK", json!({"version": "2.4.2", "pid": 402, "urls": []}).to_string()),
+                                2 => ("404 Not Found", String::new()),
+                                _ => ("500 Internal Server Error", String::new()),
+                            }
+                        } else {
+                            ("404 Not Found", String::new())
+                        };
+                        let response = format!(
+                            "HTTP/1.1 {status}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                            body.len()
+                        );
+                        let _ = socket.write_all(response.as_bytes()).await;
+                        return;
+                    }
+                });
+            }
+        }
+    });
+
+    fs::write(dir.join("password.txt"), "secret\n").unwrap();
+    fs::write(dir.join("status.txt"), format!("{url}\n")).unwrap();
+    let native = crate::opencode::Native::connect(&fake_cli(&dir)).unwrap();
+    let ep1 = native.acquire(soon()).await.unwrap();
+    assert_eq!(ep1.pid, 401);
+
+    let drop_url = ep1.url.join("/api/keepalive-drop").unwrap();
+    let primed = native.client.get(drop_url.clone()).send().await.unwrap();
+    let _ = primed.bytes().await.unwrap();
+    let reset_err = native.client.get(drop_url).send().await.unwrap_err();
+    assert!(!crate::opencode::is_connect_transport_error(&reset_err));
+
+    // (a) Same port and password, but a new daemon PID: probe must invalidate.
+    mode.store(1, Ordering::SeqCst);
+    let retired = {
+        let native = native.clone();
+        let ep1 = ep1.clone();
+        tokio::spawn(async move { native.wait_retired(&ep1).await })
+    };
+    native.handle_transport_error(&ep1, &reset_err);
+    tokio::time::timeout(Duration::from_secs(5), retired)
+        .await
+        .expect("probe must invalidate when same-port daemon PID changed")
+        .unwrap();
+    assert!(!native.current(&ep1));
+
+    // (b) 404 across /api/info, /api/status, /api/health: probe must invalidate.
+    mode.store(0, Ordering::SeqCst);
+    let ep2 = native.acquire(soon()).await.unwrap();
+    assert_eq!(ep2.pid, 401);
+    mode.store(2, Ordering::SeqCst);
+    let retired = {
+        let native = native.clone();
+        let ep2 = ep2.clone();
+        tokio::spawn(async move { native.wait_retired(&ep2).await })
+    };
+    native.handle_transport_error(&ep2, &reset_err);
+    tokio::time::timeout(Duration::from_secs(5), retired)
+        .await
+        .expect("probe must invalidate on 404 across info/status/health")
+        .unwrap();
+    assert!(!native.current(&ep2));
+
+    // (c) 500 on /api/info: probe must invalidate.
+    mode.store(0, Ordering::SeqCst);
+    let ep3 = native.acquire(soon()).await.unwrap();
+    assert_eq!(ep3.pid, 401);
+    mode.store(3, Ordering::SeqCst);
+    let retired = {
+        let native = native.clone();
+        let ep3 = ep3.clone();
+        tokio::spawn(async move { native.wait_retired(&ep3).await })
+    };
+    native.handle_transport_error(&ep3, &reset_err);
+    tokio::time::timeout(Duration::from_secs(5), retired)
+        .await
+        .expect("probe must invalidate on 500 from /api/info")
+        .unwrap();
+    assert!(!native.current(&ep3));
+
+    server.abort();
+    fs::remove_dir_all(dir).unwrap();
+}

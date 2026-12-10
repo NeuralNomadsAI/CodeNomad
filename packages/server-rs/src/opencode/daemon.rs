@@ -391,57 +391,77 @@ impl Lifecycle {
 
     /// `server.info` on the authenticated endpoint; the older `status` then `health` only after a 404.
     async fn validate(&self, raw: &str, url: &Url, password: &str, deadline: Instant) -> Result<(String, u64), Health> {
-        let mut kind = "info";
-        let mut response = self.fetch(raw, url, password, kind, deadline).await?;
-        for older in ["status", "health"] {
-            if response.status() != 404 {
-                break;
-            }
-            kind = older;
-            response = self.fetch(raw, url, password, kind, deadline).await?;
-        }
-        if response.status() == 401 {
-            return Err(Health::Failed(format!("Host OpenCode service authentication failed at {raw} (HTTP 401)")));
-        }
-        if !response.status().is_success() {
-            let status = response.status().as_u16();
-            return Err(Health::Failed(format!("Host OpenCode service {kind} check failed at {raw} (HTTP {status})")));
-        }
-        let invalid = || Health::Failed(format!("Host OpenCode service returned an invalid {kind} response at {raw}"));
-        let left = remaining(deadline, &format!("{kind} response")).map_err(|_| invalid())?;
-        let body = tokio::time::timeout(left, super::read_json(response, MAX_OUTPUT)).await;
-        let payload = body.map_err(|_| invalid())?.map_err(|_| invalid())?;
-        let pid = payload["pid"].as_u64().filter(|p| *p < (1 << 53));
-        let version = payload["version"].as_str().filter(|v| !v.trim().is_empty());
-        let valid = if kind == "health" {
-            payload["healthy"] == true && pid.is_some_and(|p| p > 0)
-        } else {
-            pid.is_some() && payload["urls"].as_array().is_some_and(|u| u.iter().all(Value::is_string))
-        };
-        let (Some(version), Some(pid), true) = (version, pid, valid) else { return Err(invalid()) };
-        remaining(deadline, &format!("{kind} validation")).map_err(Health::Failed)?;
-        Ok((version.to_owned(), pid))
+        validate_with_client(&self.client, raw, url, password, deadline).await
     }
+}
 
-    async fn fetch(
-        &self,
-        raw: &str,
-        url: &Url,
-        password: &str,
-        kind: &str,
-        deadline: Instant,
-    ) -> Result<reqwest::Response, Health> {
-        let unreachable = || Health::Failed(format!("Cannot reach the Host OpenCode service at {raw}"));
-        let left = remaining(deadline, &format!("{kind} validation")).map_err(|_| unreachable())?;
-        let target = url.join(&format!("/api/{kind}")).map_err(|_| unreachable())?;
-        let sent = self.client.get(target).basic_auth("opencode", Some(password)).timeout(left).send().await;
-        match sent {
-            // `redirect: "error"`: a credentialed health read never follows a redirect.
-            Ok(response) if response.status().is_redirection() => Err(unreachable()),
-            Ok(response) => Ok(response),
-            Err(e) if refused(&e) => Err(Health::Refused),
-            Err(_) => Err(unreachable()),
+/// Validates that `endpoint` is still served by the same authenticated daemon identity
+/// (`version`, `pid`) using a caller-supplied (pool-free) HTTP client.
+pub(super) async fn verify_endpoint_live(client: &Client, endpoint: &Endpoint, deadline: Instant) -> bool {
+    let raw = endpoint.url.as_str().trim_end_matches('/');
+    match validate_with_client(client, raw, &endpoint.url, &endpoint.password, deadline).await {
+        Ok((version, pid)) => version == endpoint.version && pid == endpoint.pid,
+        Err(_) => false,
+    }
+}
+
+async fn validate_with_client(
+    client: &Client,
+    raw: &str,
+    url: &Url,
+    password: &str,
+    deadline: Instant,
+) -> Result<(String, u64), Health> {
+    let mut kind = "info";
+    let mut response = fetch_health(client, raw, url, password, kind, deadline).await?;
+    for older in ["status", "health"] {
+        if response.status() != 404 {
+            break;
         }
+        kind = older;
+        response = fetch_health(client, raw, url, password, kind, deadline).await?;
+    }
+    if response.status() == 401 {
+        return Err(Health::Failed(format!("Host OpenCode service authentication failed at {raw} (HTTP 401)")));
+    }
+    if !response.status().is_success() {
+        let status = response.status().as_u16();
+        return Err(Health::Failed(format!("Host OpenCode service {kind} check failed at {raw} (HTTP {status})")));
+    }
+    let invalid = || Health::Failed(format!("Host OpenCode service returned an invalid {kind} response at {raw}"));
+    let left = remaining(deadline, &format!("{kind} response")).map_err(|_| invalid())?;
+    let body = tokio::time::timeout(left, super::read_json(response, MAX_OUTPUT)).await;
+    let payload = body.map_err(|_| invalid())?.map_err(|_| invalid())?;
+    let pid = payload["pid"].as_u64().filter(|p| *p < (1 << 53));
+    let version = payload["version"].as_str().filter(|v| !v.trim().is_empty());
+    let valid = if kind == "health" {
+        payload["healthy"] == true && pid.is_some_and(|p| p > 0)
+    } else {
+        pid.is_some() && payload["urls"].as_array().is_some_and(|u| u.iter().all(Value::is_string))
+    };
+    let (Some(version), Some(pid), true) = (version, pid, valid) else { return Err(invalid()) };
+    remaining(deadline, &format!("{kind} validation")).map_err(Health::Failed)?;
+    Ok((version.to_owned(), pid))
+}
+
+async fn fetch_health(
+    client: &Client,
+    raw: &str,
+    url: &Url,
+    password: &str,
+    kind: &str,
+    deadline: Instant,
+) -> Result<reqwest::Response, Health> {
+    let unreachable = || Health::Failed(format!("Cannot reach the Host OpenCode service at {raw}"));
+    let left = remaining(deadline, &format!("{kind} validation")).map_err(|_| unreachable())?;
+    let target = url.join(&format!("/api/{kind}")).map_err(|_| unreachable())?;
+    let sent = client.get(target).basic_auth("opencode", Some(password)).timeout(left).send().await;
+    match sent {
+        // `redirect: "error"`: a credentialed health read never follows a redirect.
+        Ok(response) if response.status().is_redirection() => Err(unreachable()),
+        Ok(response) => Ok(response),
+        Err(e) if refused(&e) => Err(Health::Refused),
+        Err(_) => Err(unreachable()),
     }
 }
 

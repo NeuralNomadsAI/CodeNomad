@@ -136,8 +136,8 @@ pub(super) async fn stream_deferred_message_list(ctx: DeferContext<'_>) -> Resul
         _ = app.native.wait_retired(endpoint) => return Err(upstream_error()),
         sent = tokio::time::timeout(crate::opencode::PROXY_IDLE, upstream.send()) => match sent {
             Ok(Ok(response)) => response,
-            Ok(Err(_)) => {
-                app.native.invalidate(endpoint);
+            Ok(Err(err)) => {
+                app.native.handle_transport_error(endpoint, &err);
                 return Err(upstream_error());
             }
             Err(_) => return Err(interrupted()),
