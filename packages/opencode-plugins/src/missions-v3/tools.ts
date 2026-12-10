@@ -15,6 +15,26 @@ export const CODENOMAD_TOOL_NAMESPACE = "codenomad"
 export const MISSION_TICK_TOOL_NAME = "mission_tick"
 export const MISSION_TICK_PERMISSION = "codenomad_mission_tick"
 
+export const ALL_MISSION_TOOLS = [
+  `${MISSION_TOOL_NAMESPACE}_manage`,
+  `${MISSION_TOOL_NAMESPACE}_read`,
+  `${MISSION_TOOL_NAMESPACE}_task`,
+  `${MISSION_TOOL_NAMESPACE}_report`,
+] as const
+export const TASK_HIDDEN_MISSION_TOOLS = [
+  `${MISSION_TOOL_NAMESPACE}_manage`,
+  `${MISSION_TOOL_NAMESPACE}_task`,
+] as const
+export const ORDINARY_HIDDEN_MISSION_TOOLS = [
+  `${MISSION_TOOL_NAMESPACE}_task`,
+  `${MISSION_TOOL_NAMESPACE}_report`,
+] as const
+export const DESCENDANT_HIDDEN_MISSION_TOOLS = [
+  `${MISSION_TOOL_NAMESPACE}_manage`,
+  `${MISSION_TOOL_NAMESPACE}_task`,
+  `${MISSION_TOOL_NAMESPACE}_report`,
+] as const
+
 const ManageScheduleInputSchema = Schema.Struct({
   id: Schema.String,
   name: Schema.String,

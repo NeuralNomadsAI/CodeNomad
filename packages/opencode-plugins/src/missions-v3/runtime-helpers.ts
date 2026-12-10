@@ -104,6 +104,20 @@ export function buildOpeningPrompt(doc: MissionDocV3, triggerNote?: string): str
   ].join("\n")
 }
 
+function wrapMissionContext(body: string): string {
+  const wrap = (inner: string) => `<mission-context>\n${inner}\n</mission-context>`
+  let out = wrap(body)
+  if (Buffer.byteLength(out, "utf8") >= MISSION_CONTEXT_MAX_BYTES) {
+    const budget = MISSION_CONTEXT_MAX_BYTES - Buffer.byteLength(wrap("…"), "utf8") - 8
+    let trimmed = body
+    while (Buffer.byteLength(trimmed, "utf8") > budget && trimmed.length > 0) {
+      trimmed = trimmed.slice(0, Math.floor(trimmed.length * 0.85))
+    }
+    out = wrap(`${trimmed.trimEnd()}…`)
+  }
+  return out
+}
+
 export function renderMissionContext(mission: MissionDocV3, node?: MissionNodeV3): string {
   let body: string
   if (node && node.kind === "task") {
@@ -128,18 +142,16 @@ export function renderMissionContext(mission: MissionDocV3, node?: MissionNodeV3
       "Tools: mission_manage, mission_read, mission_task, mission_report.",
     ].join("\n")
   }
+  return wrapMissionContext(body)
+}
 
-  const wrap = (inner: string) => `<mission-context>\n${inner}\n</mission-context>`
-  let out = wrap(body)
-  if (Buffer.byteLength(out, "utf8") >= MISSION_CONTEXT_MAX_BYTES) {
-    const budget = MISSION_CONTEXT_MAX_BYTES - Buffer.byteLength(wrap("…"), "utf8") - 8
-    let trimmed = body
-    while (Buffer.byteLength(trimmed, "utf8") > budget && trimmed.length > 0) {
-      trimmed = trimmed.slice(0, Math.floor(trimmed.length * 0.85))
-    }
-    out = wrap(`${trimmed.trimEnd()}…`)
-  }
-  return out
+export function renderDescendantContext(mission: MissionDocV3): string {
+  const lines = [
+    `Mission: ${mission.title} (${mission.id}) | status=${mission.status}`,
+    "You are a native subagent descendant of this Mission. Return scoped results to your immediate parent; only the coordinator manages the Mission plan and reports. mission_read is read-only.",
+    ...(mission.status === "paused" ? ["This Mission is paused. Stop after your current step."] : []),
+  ]
+  return wrapMissionContext(lines.join("\n"))
 }
 
 export async function defaultRunShell(command: string, cwd: string): Promise<{ exitCode: number; output: string }> {

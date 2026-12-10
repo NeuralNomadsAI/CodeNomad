@@ -23,7 +23,8 @@ export interface MockHarness {
   readonly rpcEvents: Array<{ name: string; data: unknown }>
   readonly rpcHandlers: Record<string, (input: any, call: any) => Effect.Effect<any, any>>
   readonly tools: Map<string, MockToolEntry>
-  readonly contextHooks: Array<(event: { sessionID: string; system: Array<{ type: "text"; text: string }> }) => Effect.Effect<void, unknown>>
+  readonly sessions: Map<string, { id: string; title: string; parentID?: string; projectID?: string }>
+  readonly contextHooks: Array<(event: { sessionID: string; system: Array<{ type: "text"; text: string }>; tools?: Record<string, unknown> }) => Effect.Effect<void, unknown>>
   readonly idleHooks: Array<(event: { sessionID: string; background: ReadonlyArray<unknown> }) => Effect.Effect<void, unknown>>
   emitGoalChanged(sessionID: string, goal: Goal.State | null): Promise<void>
   callTool(name: string, input: Record<string, unknown>, sessionID: string): Promise<any>
@@ -40,6 +41,7 @@ export interface MockHarnessOptions {
   readonly failGoalRead?: (sessionID: string) => boolean
   readonly failStorageGet?: (key: string) => boolean
   readonly failStorageScan?: () => boolean
+  readonly failSessionGet?: (sessionID: string) => boolean
   readonly storageData?: Map<string, Schema.Json>
   /** Mirrors OpenCode's `Plugin.awaitActivation`: interruptibly blocks session commands/prompts until opened. */
   readonly activation?: Deferred.Deferred<void>
@@ -64,6 +66,7 @@ export async function createMockPluginHarness(options: MockHarnessOptions = {}):
   const rpcEvents: MockHarness["rpcEvents"] = []
   let rpcHandlers: MockHarness["rpcHandlers"] = {}
   const tools = new Map<string, MockToolEntry>()
+  const sessions = new Map<string, { id: string; title: string; parentID?: string; projectID?: string }>()
   const contextHooks: MockHarness["contextHooks"] = []
   const idleHooks: MockHarness["idleHooks"] = []
   const goalEventQueue = await Effect.runPromise(Queue.unbounded<{ data: { sessionID: string; goal: Goal.State | null } }>())
@@ -107,7 +110,22 @@ export async function createMockPluginHarness(options: MockHarnessOptions = {}):
       create: (input?: { title?: string; parentID?: string }) =>
         Effect.sync(() => {
           const id = `ses_mock_${++seq}`
-          return { id, title: input?.title ?? id, parentID: input?.parentID }
+          const info = { id, title: input?.title ?? id, parentID: input?.parentID, projectID: "prj_demo" }
+          sessions.set(id, info)
+          return info
+        }),
+      get: (input: { sessionID: string }) =>
+        Effect.suspend(() => {
+          if (options.failSessionGet?.(input.sessionID)) {
+            return Effect.fail(new Error(`session.get failed for ${input.sessionID}`))
+          }
+          const found = sessions.get(input.sessionID)
+          return found
+            ? Effect.succeed(found)
+            : Effect.fail(Object.assign(new Error(`Session ${input.sessionID} not found`), {
+                _tag: "Session.NotFoundError",
+                sessionID: input.sessionID,
+              }))
         }),
       prompt: (input: { sessionID: string; text: string; delivery?: string }) =>
         Effect.sync(() => {
@@ -150,6 +168,7 @@ export async function createMockPluginHarness(options: MockHarnessOptions = {}):
       remove: (input: { sessionID: string }) =>
         Effect.sync(() => {
           removedSessions.push(input.sessionID)
+          sessions.delete(input.sessionID)
         }),
       hook: (name: string, callback: any) =>
         Effect.sync(() => {
@@ -268,6 +287,7 @@ export async function createMockPluginHarness(options: MockHarnessOptions = {}):
     rpcEvents,
     rpcHandlers,
     tools,
+    sessions,
     contextHooks,
     idleHooks,
     async emitGoalChanged(sessionID, goal) {
