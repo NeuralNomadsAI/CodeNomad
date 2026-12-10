@@ -757,7 +757,26 @@ async fn control(
     let (before_opened, before_out) = call_rpc(&app, &wid, "get", json!({ "missionID": mission_id }), false).await?;
     let before_doc = &before_out["mission"];
     ensure_owned(&before_opened, before_doc)?;
-    if let (Some(exp), Some(cur)) = (expected_revision, before_doc["revision"].as_u64())
+    let before_status = before_doc["status"].as_str();
+    let before_rev = before_doc["revision"].as_u64();
+    let already_paused_by_calendar =
+        action == "pause" && before_status == Some("paused") && expected_revision.is_some_and(|exp| before_rev.is_some_and(|cur| cur > exp));
+    if already_paused_by_calendar {
+        return Ok(Json(build_control_response(
+            before_doc,
+            &before_opened.project,
+            &before_opened.canonical,
+            &before_opened.dir,
+            &mission_id,
+            action,
+            request_id,
+            expected_revision,
+            graceful,
+            None,
+            &json!([mission_id]),
+        )));
+    }
+    if let (Some(exp), Some(cur)) = (expected_revision, before_rev)
         && cur != exp
     {
         return Err((
@@ -773,7 +792,11 @@ async fn control(
         .filter(|s| valid_id(s, 240))
         .is_none()
         .then(|| coordinator_session_id(before_doc));
-    let rpc_action = if action == "start" && before_doc["status"].as_str() == Some("paused") {
+    let has_schedules = before_doc["schedules"].as_array().is_some_and(|arr| !arr.is_empty());
+    let has_running_run = before_doc["runs"]
+        .as_array()
+        .is_some_and(|runs| runs.iter().any(|run| run["status"].as_str() == Some("running")));
+    let rpc_action = if action == "start" && before_status == Some("paused") && (!has_schedules || has_running_run) {
         "resume"
     } else {
         action
@@ -839,10 +862,33 @@ async fn content(
     if query.get("offset").is_some_and(|raw| raw.parse::<u64>().is_err()) {
         return Err(error(Status::BAD_REQUEST, "Invalid content offset"));
     }
-    let (opened, out) = call_rpc(&app, &wid, "get", json!({ "missionID": mission_id }), false).await?;
-    let doc = &out["mission"];
-    ensure_owned(&opened, doc)?;
-    Ok(Json(build_content_response(&opened.project, &mission_id, doc, &query)))
+    match call_rpc(&app, &wid, "get", json!({ "missionID": mission_id }), false).await {
+        Ok((opened, out)) => {
+            let doc = &out["mission"];
+            if !opened.owns_doc(doc) {
+                return Ok(Json(json!({
+                    "available": true,
+                    "version": 1,
+                    "projectID": opened.project,
+                    "missionID": mission_id,
+                    "refused": "mission-not-found",
+                })));
+            }
+            Ok(Json(build_content_response(&opened.project, &mission_id, doc, &query)))
+        }
+        Err((Status::NOT_FOUND, _)) => {
+            let opened = open_workspace(&app, &wid).await?;
+            opened.verify_fence(&app, &wid)?;
+            Ok(Json(json!({
+                "available": true,
+                "version": 1,
+                "projectID": opened.project,
+                "missionID": mission_id,
+                "refused": "mission-not-found",
+            })))
+        }
+        Err(err) => Err(err),
+    }
 }
 
 async fn tasks(
@@ -1288,16 +1334,24 @@ fn extract_calendar_schedules(raw: &Value, cfg: &Value, calendar_id: Option<&str
     Ok(None)
 }
 
+fn calendar_missing() -> Error {
+    (Status::NOT_FOUND, Json(json!({ "error": "Calendar not found", "code": "calendar-missing" })))
+}
+
+fn calendar_invalid_input(message: &str) -> Error {
+    (Status::BAD_REQUEST, Json(json!({ "error": message, "code": "calendar-input-invalid" })))
+}
+
 fn build_calendar_create_input(raw: &Value, calendar_id: Option<&str>) -> Result<Value, Error> {
     let Some(obj) = raw.as_object() else {
-        return Err(error(Status::BAD_REQUEST, "Invalid calendar creation payload"));
+        return Err(calendar_invalid_input("Invalid calendar creation payload"));
     };
     let cfg = obj.get("configuration").filter(|v| v.is_object()).unwrap_or(raw);
     let objective = cfg["objective"]
         .as_str()
         .map(str::trim)
         .filter(|s| !s.is_empty())
-        .ok_or_else(|| error(Status::BAD_REQUEST, "Calendar objective is required"))?;
+        .ok_or_else(|| calendar_invalid_input("Calendar objective is required"))?;
     let title = cfg["title"]
         .as_str()
         .map(str::trim)
@@ -1362,11 +1416,11 @@ async fn calendars_create(
 
 fn build_calendar_save_input(mission_id: &str, calendar_id: &str, raw: &Value) -> Result<Value, Error> {
     let Some(root) = raw.as_object() else {
-        return Err(error(Status::BAD_REQUEST, "Invalid calendar update payload"));
+        return Err(calendar_invalid_input("Invalid calendar update payload"));
     };
     let cfg = root.get("configuration").filter(|v| v.is_object()).unwrap_or(raw);
     let Some(obj) = cfg.as_object() else {
-        return Err(error(Status::BAD_REQUEST, "Invalid calendar update payload"));
+        return Err(calendar_invalid_input("Invalid calendar update payload"));
     };
     let mut input = serde_json::Map::new();
     input.insert("missionID".into(), json!(mission_id));
@@ -1379,7 +1433,7 @@ fn build_calendar_save_input(mission_id: &str, calendar_id: &str, raw: &Value) -
         input.insert("schedules".into(), schedules);
     }
     if input.len() <= 1 {
-        return Err(error(Status::BAD_REQUEST, "Empty calendar update payload"));
+        return Err(calendar_invalid_input("Empty calendar update payload"));
     }
     Ok(Value::Object(input))
 }
@@ -1390,7 +1444,7 @@ async fn calendars_save(
     Json(raw): Json<Value>,
 ) -> Result<Json<Value>, Error> {
     if !valid_id(&calendar_id, 240) {
-        return Err(error(Status::BAD_REQUEST, "Invalid calendar ID"));
+        return Err(calendar_invalid_input("Invalid calendar ID"));
     }
     if let Some(mission_id) = resolve_calendar_mission_id(&app, &wid, &calendar_id).await? {
         let input = build_calendar_save_input(&mission_id, &calendar_id, &raw)?;
@@ -1402,7 +1456,7 @@ async fn calendars_save(
         ensure_owned(&opened, &doc)?;
         pause_created_calendar_if_requested(&app, &wid, &raw, &doc).await?;
     } else {
-        return Err(error(Status::NOT_FOUND, "Calendar not found"));
+        return Err(calendar_missing());
     }
     list_calendars_response(&app, &wid).await
 }
@@ -1412,11 +1466,9 @@ async fn calendars_delete(
     Path((wid, calendar_id)): Path<(String, String)>,
 ) -> Result<Json<Value>, Error> {
     if !valid_id(&calendar_id, 240) {
-        return Err(error(Status::BAD_REQUEST, "Invalid calendar ID"));
+        return Err(calendar_invalid_input("Invalid calendar ID"));
     }
-    let mission_id = resolve_calendar_mission_id(&app, &wid, &calendar_id)
-        .await?
-        .ok_or_else(|| error(Status::NOT_FOUND, "Calendar not found"))?;
+    let mission_id = resolve_calendar_mission_id(&app, &wid, &calendar_id).await?.ok_or_else(calendar_missing)?;
     let (opened, doc) =
         call_rpc(&app, &wid, "update", json!({ "missionID": mission_id, "schedules": [] }), true).await?;
     ensure_owned(&opened, &doc)?;
@@ -1438,11 +1490,9 @@ async fn calendars_action(
     Path((wid, calendar_id, action)): Path<(String, String, String)>,
 ) -> Result<Json<Value>, Error> {
     if !valid_id(&calendar_id, 240) || !matches!(action.as_str(), "pause" | "resume") {
-        return Err(error(Status::BAD_REQUEST, "Invalid calendar action"));
+        return Err(calendar_invalid_input("Invalid calendar action"));
     }
-    let mission_id = resolve_calendar_mission_id(&app, &wid, &calendar_id)
-        .await?
-        .ok_or_else(|| error(Status::NOT_FOUND, "Calendar not found"))?;
+    let mission_id = resolve_calendar_mission_id(&app, &wid, &calendar_id).await?.ok_or_else(calendar_missing)?;
     let (opened, out) =
         call_rpc(&app, &wid, "control", json!({ "missionID": mission_id, "action": action }), true).await?;
     if let Some(mission) = out.get("mission").filter(|v| v.is_object()) {

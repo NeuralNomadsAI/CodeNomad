@@ -676,4 +676,30 @@ fn content_response_matches_codenomad_client_envelope_and_refusals() {
     assert_eq!(v3_parsed[0]["id"], "rpt_real_1");
     assert_eq!(v3_parsed[0]["summary"], "Real v3 report summary");
     assert_eq!(v3_parsed[0]["evidence"], json!(["proof-1"]));
+
+    let mut with_emoji = with_v3_reports;
+    with_emoji["notes"] = json!("😀ok");
+    let mid_surrogate = build_content_response(
+        "proj_1",
+        "msn_root",
+        &with_emoji,
+        &HashMap::from([
+            ("kind".into(), "mission".into()),
+            ("field".into(), "notes".into()),
+            ("offset".into(), "1".into()),
+        ]),
+    );
+    assert_eq!(mid_surrogate["refused"], "content-changed");
+    let after_emoji = build_content_response(
+        "proj_1",
+        "msn_root",
+        &with_emoji,
+        &HashMap::from([
+            ("kind".into(), "mission".into()),
+            ("field".into(), "notes".into()),
+            ("offset".into(), "2".into()),
+        ]),
+    );
+    assert_eq!(after_emoji["content"]["text"], "ok");
+    assert_eq!(after_emoji["content"]["characters"], 4);
 }

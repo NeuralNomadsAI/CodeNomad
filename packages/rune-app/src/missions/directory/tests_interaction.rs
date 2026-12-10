@@ -748,7 +748,7 @@ fn clicking_sub_mission_node_selects_child_and_parent_breadcrumb_navigates_back(
             "historyTruncated": false, "bodies": {}
         },
         "tasks": {
-            "page": {"order": order, "offset": 0, "end": 1, "total": 1, "counts": {"ready": 1}, "reports": 0},
+            "page": {"order": order, "offset": 0, "end": 2, "total": 2, "counts": {"ready": 2}, "reports": 0},
             "pins": [], "reportPins": [], "version": order
         },
         "collections": {"actors": descriptor, "history": descriptor, "reports": descriptor}
