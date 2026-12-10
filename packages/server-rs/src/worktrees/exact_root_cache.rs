@@ -2,19 +2,17 @@
 //! worktree HTTP inventory has not yet been warmed (e.g. root-checkout prompts).
 use std::{
     collections::HashMap,
-    fs,
-    io::{ErrorKind, Read},
-    path::{Path, PathBuf},
+    path::PathBuf,
     sync::{Arc, Mutex, OnceLock, Weak},
-    time::{Duration, Instant, SystemTime},
+    time::{Duration, Instant},
 };
 use uuid::Uuid;
 
+use super::Physical;
 use crate::{App, Workspace, opencode::Endpoint};
 
 const TTL: Duration = Duration::from_secs(10);
 const MAX_ENTRIES: usize = 64;
-const MAX_MARKER_BYTES: u64 = 4096;
 
 const DISCOVERY_ENV: &[&str] = &[
     "GIT_DIR",
@@ -26,48 +24,6 @@ const DISCOVERY_ENV: &[&str] = &[
     "GIT_OBJECT_DIRECTORY",
 ];
 
-#[derive(Clone, PartialEq, Eq)]
-struct MetaStamp {
-    modified: SystemTime,
-    len: u64,
-    #[cfg(unix)]
-    extra: (u64, u64, i64, i64),
-    #[cfg(not(unix))]
-    extra: (u64, u64, u32),
-}
-
-#[derive(Clone)]
-enum GitMarkerStamp {
-    Main {
-        admin: PathBuf,
-        admin_id: String,
-        config: Option<MetaStamp>,
-        worktree_config: Option<MetaStamp>,
-    },
-    Linked {
-        gitfile: PathBuf,
-        gitfile_bytes: Vec<u8>,
-        admin: PathBuf,
-        admin_id: String,
-        gitdir_bytes: Vec<u8>,
-        commondir_bytes: Vec<u8>,
-        common: PathBuf,
-        common_id: String,
-        config: Option<MetaStamp>,
-        worktree_config: Option<MetaStamp>,
-    },
-}
-
-#[derive(Clone)]
-struct RootProofStamp {
-    opened: PathBuf,
-    opened_id: String,
-    checkout_root: PathBuf,
-    root_id: String,
-    marker: GitMarkerStamp,
-}
-
-#[derive(Clone)]
 struct CachedExactRoot {
     path: PathBuf,
     native_dir: String,
@@ -76,7 +32,8 @@ struct CachedExactRoot {
     revision: u64,
     at: Instant,
     last_used: u64,
-    stamp: RootProofStamp,
+    local: Physical,
+    main: Physical,
 }
 
 #[derive(Default)]
@@ -90,187 +47,8 @@ fn cache() -> &'static Mutex<Cache> {
     CACHE.get_or_init(|| Mutex::new(Cache::default()))
 }
 
-fn has_discovery_env() -> bool {
+pub(super) fn has_discovery_env() -> bool {
     DISCOVERY_ENV.iter().any(|key| std::env::var_os(key).is_some())
-}
-
-fn meta_stamp(path: &Path) -> Option<Option<MetaStamp>> {
-    match fs::symlink_metadata(path) {
-        Err(err) if err.kind() == ErrorKind::NotFound => Some(None),
-        Err(_) => None,
-        Ok(meta) => {
-            let modified = meta.modified().ok()?;
-            #[cfg(unix)]
-            let extra = {
-                use std::os::unix::fs::MetadataExt;
-                (meta.dev(), meta.ino(), meta.ctime(), meta.ctime_nsec())
-            };
-            #[cfg(not(unix))]
-            let extra = {
-                use std::os::windows::fs::MetadataExt;
-                (meta.last_write_time(), meta.creation_time(), meta.file_attributes())
-            };
-            Some(Some(MetaStamp { modified, len: meta.len(), extra }))
-        }
-    }
-}
-
-fn read_small(path: &Path) -> Option<Vec<u8>> {
-    let meta = fs::symlink_metadata(path).ok()?;
-    if !meta.is_file() || meta.len() > MAX_MARKER_BYTES {
-        return None;
-    }
-    let mut file = fs::File::open(path).ok()?;
-    let mut bytes = Vec::new();
-    file.by_ref().take(MAX_MARKER_BYTES + 1).read_to_end(&mut bytes).ok()?;
-    (bytes.len() as u64 <= MAX_MARKER_BYTES).then_some(bytes)
-}
-
-fn intermediate_markers_absent(opened: &Path, root: &Path) -> bool {
-    let mut cur = opened;
-    while cur != root {
-        for name in [".git", "HEAD", "commondir"] {
-            if !fs::symlink_metadata(cur.join(name)).is_err_and(|e| e.kind() == ErrorKind::NotFound) {
-                return false;
-            }
-        }
-        let Some(parent) = cur.parent() else { return false };
-        if parent == cur {
-            return false;
-        }
-        cur = parent;
-    }
-    true
-}
-
-impl RootProofStamp {
-    fn capture(opened: &Path) -> Option<Self> {
-        if has_discovery_env() {
-            return None;
-        }
-        if dunce::canonicalize(opened).ok().as_deref() != Some(opened) {
-            return None;
-        }
-        let opened_id = crate::files::directory_identity(opened).ok()?;
-        let mut cur = opened;
-        let checkout_root = loop {
-            let dot_git = cur.join(".git");
-            match fs::symlink_metadata(&dot_git) {
-                Ok(_) => break cur.to_path_buf(),
-                Err(e) if e.kind() == ErrorKind::NotFound => {
-                    for name in ["HEAD", "commondir"] {
-                        if !fs::symlink_metadata(cur.join(name)).is_err_and(|err| err.kind() == ErrorKind::NotFound) {
-                            return None;
-                        }
-                    }
-                    let parent = cur.parent()?;
-                    if parent == cur {
-                        return None;
-                    }
-                    cur = parent;
-                }
-                Err(_) => return None,
-            }
-        };
-        let root_id = crate::files::directory_identity(&checkout_root).ok()?;
-        let dot_git = checkout_root.join(".git");
-        let meta = fs::symlink_metadata(&dot_git).ok()?;
-        let marker = if meta.is_dir() {
-            if !fs::symlink_metadata(dot_git.join("commondir")).is_err_and(|e| e.kind() == ErrorKind::NotFound) {
-                return None;
-            }
-            let admin_id = crate::files::directory_identity(&dot_git).ok()?;
-            let config = meta_stamp(&dot_git.join("config"))?;
-            let worktree_config = meta_stamp(&dot_git.join("config.worktree"))?;
-            GitMarkerStamp::Main { admin: dot_git, admin_id, config, worktree_config }
-        } else if meta.is_file() {
-            let gitfile_bytes = read_small(&dot_git)?;
-            let text = std::str::from_utf8(&gitfile_bytes).ok()?;
-            let raw_dir = text.lines().find_map(|line| line.strip_prefix("gitdir:"))?.trim();
-            let admin_raw = Path::new(raw_dir);
-            let admin = dunce::canonicalize(if admin_raw.is_absolute() {
-                admin_raw.to_path_buf()
-            } else {
-                checkout_root.join(admin_raw)
-            })
-            .ok()?;
-            let admin_id = crate::files::directory_identity(&admin).ok()?;
-            let gitdir_bytes = read_small(&admin.join("gitdir"))?;
-            let commondir_bytes = read_small(&admin.join("commondir"))?;
-            let common_rel = std::str::from_utf8(&commondir_bytes).ok()?.trim();
-            let common_raw = Path::new(common_rel);
-            let common = dunce::canonicalize(if common_raw.is_absolute() {
-                common_raw.to_path_buf()
-            } else {
-                admin.join(common_raw)
-            })
-            .ok()?;
-            let common_id = crate::files::directory_identity(&common).ok()?;
-            let config = meta_stamp(&common.join("config"))?;
-            let worktree_config = meta_stamp(&admin.join("config.worktree"))?;
-            GitMarkerStamp::Linked {
-                gitfile: dot_git,
-                gitfile_bytes,
-                admin,
-                admin_id,
-                gitdir_bytes,
-                commondir_bytes,
-                common,
-                common_id,
-                config,
-                worktree_config,
-            }
-        } else {
-            return None;
-        };
-        Some(Self { opened: opened.to_path_buf(), opened_id, checkout_root, root_id, marker })
-    }
-
-    fn live(&self) -> bool {
-        if has_discovery_env() {
-            return false;
-        }
-        if dunce::canonicalize(&self.opened).ok().as_deref() != Some(self.opened.as_path()) {
-            return false;
-        }
-        if crate::files::directory_identity(&self.opened).ok().as_deref() != Some(self.opened_id.as_str()) {
-            return false;
-        }
-        if !intermediate_markers_absent(&self.opened, &self.checkout_root) {
-            return false;
-        }
-        if crate::files::directory_identity(&self.checkout_root).ok().as_deref() != Some(self.root_id.as_str()) {
-            return false;
-        }
-        match &self.marker {
-            GitMarkerStamp::Main { admin, admin_id, config, worktree_config } => {
-                crate::files::directory_identity(admin).ok().as_deref() == Some(admin_id.as_str())
-                    && fs::symlink_metadata(admin.join("commondir")).is_err_and(|e| e.kind() == ErrorKind::NotFound)
-                    && meta_stamp(&admin.join("config")).as_ref() == Some(config)
-                    && meta_stamp(&admin.join("config.worktree")).as_ref() == Some(worktree_config)
-            }
-            GitMarkerStamp::Linked {
-                gitfile,
-                gitfile_bytes,
-                admin,
-                admin_id,
-                gitdir_bytes,
-                commondir_bytes,
-                common,
-                common_id,
-                config,
-                worktree_config,
-            } => {
-                read_small(gitfile).as_ref() == Some(gitfile_bytes)
-                    && crate::files::directory_identity(admin).ok().as_deref() == Some(admin_id.as_str())
-                    && read_small(&admin.join("gitdir")).as_ref() == Some(gitdir_bytes)
-                    && read_small(&admin.join("commondir")).as_ref() == Some(commondir_bytes)
-                    && crate::files::directory_identity(common).ok().as_deref() == Some(common_id.as_str())
-                    && meta_stamp(&common.join("config")).as_ref() == Some(config)
-                    && meta_stamp(&admin.join("config.worktree")).as_ref() == Some(worktree_config)
-            }
-        }
-    }
 }
 
 pub(super) async fn is_warm(app: &App, workspace: &Workspace) -> bool {
@@ -281,7 +59,7 @@ pub(super) async fn is_warm(app: &App, workspace: &Workspace) -> bool {
         return false;
     };
     let revision = super::inventory_revision(app);
-    let stamp = {
+    let (local, main) = {
         let mut guard = cache().lock().unwrap_or_else(|e| e.into_inner());
         guard.clock = guard.clock.wrapping_add(1);
         let tick = guard.clock;
@@ -299,35 +77,37 @@ pub(super) async fn is_warm(app: &App, workspace: &Workspace) -> bool {
             return false;
         }
         entry.last_used = tick;
-        entry.stamp.clone()
+        (entry.local.clone(), entry.main.clone())
     };
-    let live = tokio::task::spawn_blocking(move || stamp.live()).await.unwrap_or(false);
+    let opened = workspace.path.clone();
+    let live = tokio::task::spawn_blocking(move || local.live_for(&opened) && main.live()).await.unwrap_or(false);
     if !live {
         cache().lock().unwrap_or_else(|e| e.into_inner()).entries.remove(&workspace.id);
     }
     live
 }
 
-pub(super) async fn store(app: &App, workspace: &Workspace, endpoint: &Arc<Endpoint>, revision: u64) {
+pub(super) fn store(
+    app: &App,
+    workspace: &Workspace,
+    endpoint: &Arc<Endpoint>,
+    revision: u64,
+    local: Physical,
+    main: Physical,
+) {
     if has_discovery_env() || super::inventory_revision(app) != revision || !app.native.current(endpoint) {
         return;
     }
     let Some(native_dir) = workspace.location["directory"].as_str().map(str::to_owned) else {
         return;
     };
-    let opened = workspace.path.clone();
-    let Some(stamp) = tokio::task::spawn_blocking(move || RootProofStamp::capture(&opened)).await.ok().flatten() else {
-        return;
-    };
-    if super::inventory_revision(app) != revision || !app.native.current(endpoint) {
-        return;
-    }
     let mut guard = cache().lock().unwrap_or_else(|e| e.into_inner());
     guard.entries.retain(|_, entry| entry.at.elapsed() < TTL && entry.endpoint.strong_count() > 0);
-    if !guard.entries.contains_key(&workspace.id) && guard.entries.len() >= MAX_ENTRIES {
-        if let Some(oldest) = guard.entries.iter().min_by_key(|(_, entry)| entry.last_used).map(|(key, _)| *key) {
-            guard.entries.remove(&oldest);
-        }
+    if !guard.entries.contains_key(&workspace.id)
+        && guard.entries.len() >= MAX_ENTRIES
+        && let Some(oldest) = guard.entries.iter().min_by_key(|(_, entry)| entry.last_used).map(|(key, _)| *key)
+    {
+        guard.entries.remove(&oldest);
     }
     guard.clock = guard.clock.wrapping_add(1);
     let tick = guard.clock;
@@ -341,7 +121,179 @@ pub(super) async fn store(app: &App, workspace: &Workspace, endpoint: &Arc<Endpo
             revision,
             at: Instant::now(),
             last_used: tick,
-            stamp,
+            local,
+            main,
         },
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{App, Workspace, auth::Auth, opencode::Native};
+    use axum::{Json, Router, http::StatusCode as Status, routing::get};
+    use serde_json::json;
+    use std::path::Path;
+
+    async fn git_run(path: &Path, args: &[&str]) {
+        let output = crate::git::command(path, args).output().await.unwrap();
+        assert!(output.status.success(), "{args:?}: {}", String::from_utf8_lossy(&output.stderr));
+    }
+
+    async fn setup_repo_app(
+        label: &str,
+        open_linked: bool,
+    ) -> (PathBuf, PathBuf, Option<PathBuf>, Arc<App>, Workspace, tokio::task::JoinHandle<()>) {
+        let dir = crate::shared::test_dir(label);
+        let main = dir.join("main");
+        std::fs::create_dir_all(&main).unwrap();
+        git_run(&main, &["init", "--quiet"]).await;
+        git_run(
+            &main,
+            &[
+                "-c",
+                "user.name=Fix",
+                "-c",
+                "user.email=fix@invalid",
+                "commit",
+                "--quiet",
+                "--allow-empty",
+                "-m",
+                "init",
+            ],
+        )
+        .await;
+        let linked = if open_linked {
+            let wt = dir.join("linked");
+            git_run(&main, &["worktree", "add", "--quiet", "--detach", wt.to_str().unwrap()]).await;
+            Some(dunce::canonicalize(&wt).unwrap())
+        } else {
+            None
+        };
+        let main = dunce::canonicalize(&main).unwrap();
+        let opened = linked.clone().unwrap_or_else(|| main.clone());
+
+        let loc_opened = opened.clone();
+        let loc_main = main.clone();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let router = Router::new().route(
+                "/api/location",
+                get(move || {
+                    let o = loc_opened.clone();
+                    let m = loc_main.clone();
+                    async move {
+                        Json(json!({
+                            "directory": o,
+                            "project": {"id": "prj_exact_root_cache", "directory": o, "canonical": m}
+                        }))
+                    }
+                }),
+            );
+            let _ = axum::serve(listener, router).await;
+        });
+
+        let auth = Auth::new(crate::auth::Settings {
+            username: "fixture".into(),
+            password: None,
+            file: None,
+            cookie: "fixture".into(),
+            token: false,
+            managed_local: false,
+            skip: true,
+            idle: Duration::from_secs(60),
+            absolute: Duration::from_secs(60),
+        })
+        .unwrap();
+        let (tx, _rx) = tokio::sync::mpsc::channel(1);
+        let settings = crate::settings::Settings::new(crate::settings::document::Location::resolve(
+            dir.join("config.yaml").to_str().unwrap(),
+        ));
+        let app = Arc::new(App::new(
+            auth,
+            0,
+            dir.clone(),
+            dunce::canonicalize(&dir).unwrap(),
+            true,
+            settings,
+            serde_json::Value::Null,
+            Native::test_connection(addr),
+            PathBuf::new(),
+            None,
+            crate::files::watch::Watches::new(tx),
+        ));
+        let ws_id = Uuid::new_v4();
+        let ws = Workspace {
+            id: ws_id,
+            request_id: None,
+            path: opened.clone(),
+            name: Some("repo".into()),
+            status: "ready",
+            proxy_path: format!("/workspaces/{ws_id}/instance"),
+            binary_id: PathBuf::new(),
+            binary_label: "opencode".into(),
+            created_at: "2026-01-01T00:00:00.000Z".into(),
+            updated_at: "2026-01-01T00:00:00.000Z".into(),
+            location: json!({"directory": opened}),
+            temporary: None,
+        };
+        app.inner.lock().unwrap().workspaces.push(ws.clone());
+        (dir, main, linked, app, ws, server)
+    }
+
+    #[tokio::test]
+    async fn exact_root_cache_invalidates_on_head_objects_config_and_main_checkout_mutations() {
+        let _git = crate::git::test_git_serial().await;
+
+        // 1. Removing .git/HEAD invalidates the cached Physical proof so the next check cannot reuse it.
+        let (dir, main, _, app, ws, server) = setup_repo_app("exact-root-head", false).await;
+        assert!(crate::worktrees::exact_root_supported(&app, &ws).await.unwrap());
+        assert!(is_warm(&app, &ws).await);
+        std::fs::remove_file(main.join(".git").join("HEAD")).unwrap();
+        assert!(!is_warm(&app, &ws).await, "removing .git/HEAD must invalidate exact_root_cache");
+        server.abort();
+        let _ = std::fs::remove_dir_all(&dir);
+
+        // 2. Removing .git/objects invalidates the cached Physical proof.
+        let (dir, main, _, app, ws, server) = setup_repo_app("exact-root-objects", false).await;
+        assert!(crate::worktrees::exact_root_supported(&app, &ws).await.unwrap());
+        assert!(is_warm(&app, &ws).await);
+        std::fs::remove_dir_all(main.join(".git").join("objects")).unwrap();
+        assert!(!is_warm(&app, &ws).await, "removing .git/objects must invalidate exact_root_cache");
+        server.abort();
+        let _ = std::fs::remove_dir_all(&dir);
+
+        // 3. Modifying .git/config invalidates the cached Physical proof.
+        let (dir, main, _, app, ws, server) = setup_repo_app("exact-root-config", false).await;
+        assert!(crate::worktrees::exact_root_supported(&app, &ws).await.unwrap());
+        assert!(is_warm(&app, &ws).await);
+        let cfg = main.join(".git").join("config");
+        let mut text = std::fs::read_to_string(&cfg).unwrap();
+        text.push_str("\n[codenomad]\n\ttest = 1\n");
+        std::fs::write(&cfg, text).unwrap();
+        assert!(!is_warm(&app, &ws).await, "modifying .git/config must invalidate exact_root_cache");
+        server.abort();
+        let _ = std::fs::remove_dir_all(&dir);
+
+        // 4. Replacing .git with an invalid gitfile invalidates the cache and fails closed with 503.
+        let (dir, main, _, app, ws, server) = setup_repo_app("exact-root-invalid-gitfile", false).await;
+        assert!(crate::worktrees::exact_root_supported(&app, &ws).await.unwrap());
+        assert!(is_warm(&app, &ws).await);
+        std::fs::remove_dir_all(main.join(".git")).unwrap();
+        std::fs::write(main.join(".git"), "not-a-gitdir-header\n").unwrap();
+        assert!(!is_warm(&app, &ws).await, "invalid gitfile must invalidate exact_root_cache");
+        assert_eq!(crate::worktrees::exact_root_supported(&app, &ws).await.unwrap_err().0, Status::SERVICE_UNAVAILABLE);
+        server.abort();
+        let _ = std::fs::remove_dir_all(&dir);
+
+        // 5. For a linked worktree workspace, removing the main checkout invalidates `main.live()`.
+        let (dir, main, _linked, app, ws, server) = setup_repo_app("exact-root-main-gone", true).await;
+        assert!(crate::worktrees::exact_root_supported(&app, &ws).await.unwrap());
+        assert!(is_warm(&app, &ws).await);
+        std::fs::remove_dir_all(&main).unwrap();
+        assert!(!is_warm(&app, &ws).await, "removing main checkout must invalidate linked exact_root_cache");
+        server.abort();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

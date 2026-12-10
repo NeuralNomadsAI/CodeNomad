@@ -205,13 +205,13 @@ impl Physical {
             }
     }
 
-    pub(super) fn live(&self) -> bool {
+    pub(in crate::worktrees) fn live(&self) -> bool {
         self.live_common() && self.live_with_verified_common()
     }
 
     /// Also verifies that `opened` still canonicalizes to itself and intermediate discovery markers
     /// (`.git`, `HEAD`, `commondir`) between `opened` and `self.root` are unchanged since probing.
-    pub(super) fn live_for(&self, opened: &Path) -> bool {
+    pub(in crate::worktrees) fn live_for(&self, opened: &Path) -> bool {
         self.live()
             && dunce::canonicalize(opened).ok().as_deref() == Some(opened)
             && ancestor_markers(opened, &self.root).as_ref() == Some(&self.ancestors)

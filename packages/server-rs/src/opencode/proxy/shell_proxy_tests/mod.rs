@@ -48,7 +48,6 @@ struct FakeNative {
     worktree_refreshes: std::sync::atomic::AtomicUsize,
     session_reads: std::sync::atomic::AtomicUsize,
     location_reads: std::sync::atomic::AtomicUsize,
-    override_owned_dir: Mutex<Option<PathBuf>>,
     linked_registered: std::sync::atomic::AtomicBool,
     upstream_error: Mutex<Option<(Status, Value)>>,
     fail_next_session_read: std::sync::atomic::AtomicBool,
@@ -120,9 +119,8 @@ async fn fake_native(State(f): State<Arc<FakeNative>>, request: Request) -> Resp
                 }
                 ok(json!({"data": data}))
             };
-            let owned_dir = f.override_owned_dir.lock().unwrap().clone().unwrap_or_else(|| f.root.clone());
             match id {
-                "ses_shell_owned" => session(&owned_dir, None, id),
+                "ses_shell_owned" => session(&f.root, None, id),
                 "ses_shell_sub" => session(&f.root_sub, None, id),
                 "ses_shell_linked" => session(&f.linked, None, id),
                 "ses_shell_foreign" => session(&f.foreign, None, id),
@@ -269,7 +267,6 @@ impl Harness {
             worktree_refreshes: std::sync::atomic::AtomicUsize::new(0),
             session_reads: std::sync::atomic::AtomicUsize::new(0),
             location_reads: std::sync::atomic::AtomicUsize::new(0),
-            override_owned_dir: Mutex::new(None),
             linked_registered: std::sync::atomic::AtomicBool::new(true),
             upstream_error: Mutex::new(None),
             fail_next_session_read: std::sync::atomic::AtomicBool::new(false),

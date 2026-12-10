@@ -140,7 +140,9 @@ pub(super) async fn strict_non_git_workspace(workspace: &Workspace) -> Result<bo
 }
 
 pub async fn exact_root_supported(app: &App, workspace: &Workspace) -> Result<bool, Error> {
-    if let Some(snapshot) = inventory::warm_http_snapshot(app, workspace) {
+    if !exact_root_cache::has_discovery_env()
+        && let Some(snapshot) = inventory::warm_http_snapshot(app, workspace)
+    {
         match snapshot {
             inventory::HttpSnapshot::Git(cat) => {
                 let opened = workspace.path.clone();
@@ -165,17 +167,17 @@ pub async fn exact_root_supported(app: &App, workspace: &Workspace) -> Result<bo
         return Ok(true);
     }
     let revision = inventory::revision(app);
-    let endpoint = app.native.endpoint();
     match inventory::probe_root_checkout(workspace).await? {
         inventory::RootCheckout::NonGit | inventory::RootCheckout::MissingGit => Ok(true),
         inventory::RootCheckout::FallbackNonGit => Err(probe_error()),
         inventory::RootCheckout::Git(Err(_)) => Ok(false),
         inventory::RootCheckout::Git(Ok(local)) => {
-            let supported = inventory::root_supported_with(app, workspace, *local).await;
-            if supported && let Some(endpoint) = endpoint.or_else(|| app.native.endpoint()) {
-                exact_root_cache::store(app, workspace, &endpoint, revision).await;
+            if let Some((endpoint, local, main)) = inventory::root_supported_with(app, workspace, *local).await {
+                exact_root_cache::store(app, workspace, &endpoint, revision, local, main);
+                Ok(true)
+            } else {
+                Ok(false)
             }
-            Ok(supported)
         }
     }
 }

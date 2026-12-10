@@ -1,39 +1,23 @@
-use crate::{Error, error, opencode::Endpoint};
+use crate::{Error, error};
 use axum::http::StatusCode as Status;
 use serde::de::{self, DeserializeSeed, MapAccess, SeqAccess, Visitor};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
+#[cfg(test)]
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
     fs,
     io::{self, Read},
     path::{Path, PathBuf},
-    sync::{
-        Arc, Mutex, OnceLock, Weak,
-        atomic::{AtomicU64, Ordering},
-    },
-    time::{Duration, SystemTime},
+    sync::{Mutex, OnceLock},
+    time::Duration,
 };
 
 const MAX_CONFIG_ENTRIES: usize = 32;
-const MAX_APPLIED_ENTRIES: usize = 1024;
-const RACY_MTIME_WINDOW: Duration = Duration::from_millis(50);
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct FileStamp {
-    mtime: Option<SystemTime>,
-    len: u64,
-    #[cfg(unix)]
-    identity: (u64, u64, i64, i64),
-    #[cfg(not(unix))]
-    identity: (u64, u64, u64, u32),
-}
 
 #[derive(Clone)]
 struct CachedConfig {
-    stamp: FileStamp,
-    fixture: bool,
-    content_hash: [u8; 32],
     configured: Vec<(String, String)>,
     secure: BTreeSet<String>,
     last_used: u64,
@@ -42,7 +26,7 @@ struct CachedConfig {
 #[derive(Default)]
 struct ConfigCache {
     clock: u64,
-    entries: HashMap<PathBuf, CachedConfig>,
+    entries: HashMap<([u8; 32], bool), CachedConfig>,
 }
 
 impl ConfigCache {
@@ -51,82 +35,35 @@ impl ConfigCache {
         self.clock
     }
 
-    fn get(&mut self, path: &Path, fixture: bool, stamp: &FileStamp) -> Option<CachedConfig> {
+    fn get(&mut self, content_hash: [u8; 32], fixture: bool) -> Option<(Vec<(String, String)>, BTreeSet<String>)> {
         let tick = self.next_tick();
-        let entry = self.entries.get_mut(path)?;
-        if entry.fixture == fixture && entry.stamp == *stamp {
-            entry.last_used = tick;
-            Some(entry.clone())
-        } else {
-            None
-        }
+        let entry = self.entries.get_mut(&(content_hash, fixture))?;
+        entry.last_used = tick;
+        Some((entry.configured.clone(), entry.secure.clone()))
     }
 
     fn insert(
         &mut self,
-        path: PathBuf,
-        stamp: FileStamp,
-        fixture: bool,
         content_hash: [u8; 32],
+        fixture: bool,
         configured: Vec<(String, String)>,
         secure: BTreeSet<String>,
     ) {
         let tick = self.next_tick();
-        if !self.entries.contains_key(&path) && self.entries.len() >= MAX_CONFIG_ENTRIES {
-            if let Some(oldest) =
-                self.entries.iter().min_by_key(|(_, entry)| entry.last_used).map(|(key, _)| key.clone())
-            {
-                self.entries.remove(&oldest);
-            }
+        let key = (content_hash, fixture);
+        if !self.entries.contains_key(&key)
+            && self.entries.len() >= MAX_CONFIG_ENTRIES
+            && let Some(oldest) = self.entries.iter().min_by_key(|(_, entry)| entry.last_used).map(|(k, _)| *k)
+        {
+            self.entries.remove(&oldest);
         }
-        self.entries.insert(path, CachedConfig { stamp, fixture, content_hash, configured, secure, last_used: tick });
-    }
-
-    fn evict(&mut self, path: &Path) {
-        self.entries.remove(path);
+        self.entries.insert(key, CachedConfig { configured, secure, last_used: tick });
     }
 }
 
 fn config_cache() -> &'static Mutex<ConfigCache> {
     static CACHE: OnceLock<Mutex<ConfigCache>> = OnceLock::new();
     CACHE.get_or_init(|| Mutex::new(ConfigCache::default()))
-}
-
-struct AppliedEntry {
-    endpoint: Weak<Endpoint>,
-    hash: Option<[u8; 32]>,
-    generation: u64,
-    last_used: u64,
-}
-
-#[derive(Default)]
-struct AppliedCache {
-    clock: u64,
-    generation: u64,
-    entries: HashMap<(usize, String, String), AppliedEntry>,
-}
-
-impl AppliedCache {
-    fn next_tick(&mut self) -> u64 {
-        self.clock = self.clock.wrapping_add(1);
-        self.clock
-    }
-
-    fn prune_and_cap(&mut self, cap: usize) {
-        self.entries.retain(|_, entry| entry.endpoint.strong_count() > 0);
-        while self.entries.len() >= cap {
-            let Some(oldest) = self.entries.iter().min_by_key(|(_, entry)| entry.last_used).map(|(key, _)| key.clone())
-            else {
-                break;
-            };
-            self.entries.remove(&oldest);
-        }
-    }
-}
-
-fn applied_cache() -> &'static Mutex<AppliedCache> {
-    static APPLIED: OnceLock<Mutex<AppliedCache>> = OnceLock::new();
-    APPLIED.get_or_init(|| Mutex::new(AppliedCache::default()))
 }
 
 #[cfg(test)]
@@ -142,81 +79,6 @@ pub(super) fn unavailable() -> Error {
     error(Status::BAD_GATEWAY, "session_environment_failed")
 }
 
-pub(super) fn payload_hash(variables: &BTreeMap<String, String>) -> [u8; 32] {
-    let mut hasher = Sha256::new();
-    for (key, value) in variables {
-        hasher.update((key.len() as u64).to_le_bytes());
-        hasher.update(key.as_bytes());
-        hasher.update((value.len() as u64).to_le_bytes());
-        hasher.update(value.as_bytes());
-    }
-    hasher.finalize().into()
-}
-
-pub(super) fn is_applied(endpoint: &Arc<Endpoint>, session: &str, directory: &str, hash: &[u8; 32]) -> bool {
-    let mut cache = applied_cache().lock().unwrap_or_else(|e| e.into_inner());
-    let key = (Arc::as_ptr(endpoint) as usize, session.to_owned(), directory.to_owned());
-    let tick = cache.next_tick();
-    let Some(entry) = cache.entries.get_mut(&key) else {
-        return false;
-    };
-    let same_endpoint = entry.endpoint.upgrade().is_some_and(|live| Arc::ptr_eq(&live, endpoint));
-    if !same_endpoint {
-        cache.entries.remove(&key);
-        return false;
-    }
-    if entry.hash.as_ref() == Some(hash) {
-        entry.last_used = tick;
-        true
-    } else {
-        false
-    }
-}
-
-pub(super) fn begin_apply(endpoint: &Arc<Endpoint>, session: &str, directory: &str) -> u64 {
-    let mut cache = applied_cache().lock().unwrap_or_else(|e| e.into_inner());
-    let key = (Arc::as_ptr(endpoint) as usize, session.to_owned(), directory.to_owned());
-    cache.generation = cache.generation.wrapping_add(1);
-    let generation = cache.generation;
-    let tick = cache.next_tick();
-    if !cache.entries.contains_key(&key) {
-        cache.prune_and_cap(MAX_APPLIED_ENTRIES);
-    }
-    cache
-        .entries
-        .insert(key, AppliedEntry { endpoint: Arc::downgrade(endpoint), hash: None, generation, last_used: tick });
-    generation
-}
-
-pub(super) fn finish_apply(endpoint: &Arc<Endpoint>, session: &str, directory: &str, hash: [u8; 32], generation: u64) {
-    let mut cache = applied_cache().lock().unwrap_or_else(|e| e.into_inner());
-    let key = (Arc::as_ptr(endpoint) as usize, session.to_owned(), directory.to_owned());
-    let tick = cache.next_tick();
-    if let Some(entry) = cache.entries.get_mut(&key) {
-        let same_endpoint = entry.endpoint.upgrade().is_some_and(|live| Arc::ptr_eq(&live, endpoint));
-        if same_endpoint && entry.generation == generation {
-            entry.hash = Some(hash);
-            entry.last_used = tick;
-        } else if same_endpoint {
-            // A concurrent PUT overlapped this one; leave the final daemon state uncached.
-            entry.hash = None;
-        } else {
-            cache.entries.remove(&key);
-        }
-    }
-}
-
-pub(super) fn fail_apply(endpoint: &Arc<Endpoint>, session: &str, directory: &str, generation: u64) {
-    let mut cache = applied_cache().lock().unwrap_or_else(|e| e.into_inner());
-    let key = (Arc::as_ptr(endpoint) as usize, session.to_owned(), directory.to_owned());
-    if let Some(entry) = cache.entries.get(&key) {
-        let same_endpoint = entry.endpoint.upgrade().is_some_and(|live| Arc::ptr_eq(&live, endpoint));
-        if !same_endpoint || entry.generation == generation {
-            cache.entries.remove(&key);
-        }
-    }
-}
-
 pub(super) async fn snapshot(file: PathBuf) -> Result<BTreeMap<String, String>, Error> {
     tokio::time::timeout(Duration::from_secs(2), tokio::task::spawn_blocking(move || read(&file)))
         .await
@@ -224,30 +86,6 @@ pub(super) async fn snapshot(file: PathBuf) -> Result<BTreeMap<String, String>, 
         .and_then(Result::ok)
         .flatten()
         .ok_or_else(|| unavailable())
-}
-
-fn file_stamp(handle: &fs::File, stat: &fs::Metadata) -> Option<FileStamp> {
-    let mtime = stat.modified().ok();
-    let len = stat.len();
-    #[cfg(unix)]
-    let identity = {
-        use std::os::unix::fs::MetadataExt;
-        (stat.dev(), stat.ino(), stat.ctime(), stat.ctime_nsec())
-    };
-    #[cfg(not(unix))]
-    let identity = {
-        use std::hash::{DefaultHasher, Hash, Hasher};
-        use std::os::windows::fs::MetadataExt;
-        let mut hasher = DefaultHasher::new();
-        same_file::Handle::from_file(handle.try_clone().ok()?).ok()?.hash(&mut hasher);
-        (hasher.finish(), stat.creation_time(), stat.last_write_time(), stat.file_attributes())
-    };
-    Some(FileStamp { mtime, len, identity })
-}
-
-fn mtime_settled(mtime: Option<SystemTime>) -> bool {
-    let Some(mtime) = mtime else { return false };
-    SystemTime::now().duration_since(mtime).is_ok_and(|age| age >= RACY_MTIME_WINDOW)
 }
 
 fn valid_env_entry(key: &str, value: &str) -> bool {
@@ -267,60 +105,33 @@ fn read(file: &Path) -> Option<BTreeMap<String, String>> {
     }
     let (configured, secure) = match options.open(file) {
         Ok(handle) => {
-            let Some(stat) = handle.metadata().ok() else {
-                config_cache().lock().unwrap_or_else(|e| e.into_inner()).evict(file);
-                return None;
-            };
+            let stat = handle.metadata().ok()?;
             if !stat.is_file() || stat.len() > LIMIT {
-                config_cache().lock().unwrap_or_else(|e| e.into_inner()).evict(file);
                 return None;
             }
-            let stamp = file_stamp(&handle, &stat);
-            let cached = stamp
-                .as_ref()
-                .and_then(|s| config_cache().lock().unwrap_or_else(|e| e.into_inner()).get(file, fixture_active, s));
-            if let Some(hit) = &cached
-                && mtime_settled(hit.stamp.mtime)
+            let mut input = Vec::new();
+            handle.take(LIMIT + 1).read_to_end(&mut input).ok()?;
+            if input.len() as u64 > LIMIT {
+                return None;
+            }
+            let content_hash: [u8; 32] = Sha256::digest(&input).into();
+            if let Some(hit) =
+                config_cache().lock().unwrap_or_else(|e| e.into_inner()).get(content_hash, fixture_active)
             {
-                (hit.configured.clone(), hit.secure.clone())
+                hit
             } else {
-                let mut input = Vec::new();
-                if handle.take(LIMIT + 1).read_to_end(&mut input).is_err() || input.len() as u64 > LIMIT {
-                    config_cache().lock().unwrap_or_else(|e| e.into_inner()).evict(file);
-                    return None;
-                }
-                let content_hash: [u8; 32] = Sha256::digest(&input).into();
-                if let Some(hit) = cached
-                    && hit.content_hash == content_hash
-                {
-                    (hit.configured, hit.secure)
-                } else {
-                    let Some((configured, secure)) = parse_config(&input, fixture_active) else {
-                        config_cache().lock().unwrap_or_else(|e| e.into_inner()).evict(file);
-                        return None;
-                    };
-                    if let Some(stamp) = stamp {
-                        config_cache().lock().unwrap_or_else(|e| e.into_inner()).insert(
-                            file.to_path_buf(),
-                            stamp,
-                            fixture_active,
-                            content_hash,
-                            configured.clone(),
-                            secure.clone(),
-                        );
-                    }
-                    (configured, secure)
-                }
+                let (configured, secure) = parse_config(&input, fixture_active)?;
+                config_cache().lock().unwrap_or_else(|e| e.into_inner()).insert(
+                    content_hash,
+                    fixture_active,
+                    configured.clone(),
+                    secure.clone(),
+                );
+                (configured, secure)
             }
         }
-        Err(error) if error.kind() == io::ErrorKind::NotFound && absent(file) => {
-            config_cache().lock().unwrap_or_else(|e| e.into_inner()).evict(file);
-            (Vec::new(), BTreeSet::new())
-        }
-        Err(_) => {
-            config_cache().lock().unwrap_or_else(|e| e.into_inner()).evict(file);
-            return None;
-        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound && absent(file) => (Vec::new(), BTreeSet::new()),
+        Err(_) => return None,
     };
     variables(configured, fixture, &secure)
 }
@@ -530,19 +341,19 @@ mod tests {
         let after_first = test_parse_count();
         assert!(after_first > before, "first read must parse config.yaml");
 
-        // Second immediate read (even inside racy mtime window): 0 YAML re-parses.
+        // Second read of identical bytes: 0 YAML re-parses.
         let second = read(&config).unwrap();
         assert_eq!(second["CNOMAD_CACHE_K"], "aaaa");
         assert_eq!(test_parse_count(), after_first, "unchanged config.yaml must not re-parse");
 
-        // Same-length immediate overwrite: must immediately re-parse and reflect new value.
+        // Same-length immediate overwrite: content SHA-256 changes, must immediately re-parse.
         fs::write(&config, "server: {environmentVariables: {CNOMAD_CACHE_K: bbbb}}\n").unwrap();
         let third = read(&config).unwrap();
         assert_eq!(third["CNOMAD_CACHE_K"], "bbbb");
         let after_third = test_parse_count();
         assert!(after_third > after_first, "modified config.yaml must re-parse immediately");
 
-        // Corrupt file fails closed and evicts cache.
+        // Corrupt file fails closed immediately.
         fs::write(&config, "server: [unclosed\n").unwrap();
         assert!(read(&config).is_none());
 
@@ -551,52 +362,5 @@ mod tests {
         let inherited = read(&config).unwrap();
         assert!(!inherited.contains_key("CNOMAD_CACHE_K"));
         fs::remove_dir(&dir).unwrap();
-    }
-
-    #[test]
-    fn applied_environment_cache_tracks_payload_endpoint_session_directory_and_failures() {
-        let ep1 = Arc::new(Endpoint {
-            url: reqwest::Url::parse("http://127.0.0.1:10001/").unwrap(),
-            password: "p1".into(),
-            version: String::new(),
-            pid: 1,
-        });
-        let ep2 = Arc::new(Endpoint {
-            url: reqwest::Url::parse("http://127.0.0.1:10002/").unwrap(),
-            password: "p2".into(),
-            version: String::new(),
-            pid: 2,
-        });
-        let mut vars_a = BTreeMap::new();
-        vars_a.insert("K".into(), "1".into());
-        let mut vars_b = BTreeMap::new();
-        vars_b.insert("K".into(), "2".into());
-        let hash_a = payload_hash(&vars_a);
-        let hash_b = payload_hash(&vars_b);
-        assert_ne!(hash_a, hash_b);
-
-        assert!(!is_applied(&ep1, "ses_1", "/repo/a", &hash_a));
-        let gen1 = begin_apply(&ep1, "ses_1", "/repo/a");
-        finish_apply(&ep1, "ses_1", "/repo/a", hash_a, gen1);
-        assert!(is_applied(&ep1, "ses_1", "/repo/a", &hash_a));
-        // Payload change, session change, worktree/directory change, or endpoint change must miss.
-        assert!(!is_applied(&ep1, "ses_1", "/repo/a", &hash_b));
-        assert!(!is_applied(&ep1, "ses_2", "/repo/a", &hash_a));
-        assert!(!is_applied(&ep1, "ses_1", "/repo/b", &hash_a));
-        assert!(!is_applied(&ep2, "ses_1", "/repo/a", &hash_a));
-
-        // Failed update must evict any previously applied hash.
-        let gen2 = begin_apply(&ep1, "ses_1", "/repo/a");
-        fail_apply(&ep1, "ses_1", "/repo/a", gen2);
-        assert!(!is_applied(&ep1, "ses_1", "/repo/a", &hash_a));
-
-        // Overlapping concurrent apply: stale completion must not overwrite newer state.
-        let gen_old = begin_apply(&ep1, "ses_1", "/repo/a");
-        let gen_new = begin_apply(&ep1, "ses_1", "/repo/a");
-        finish_apply(&ep1, "ses_1", "/repo/a", hash_b, gen_new);
-        assert!(is_applied(&ep1, "ses_1", "/repo/a", &hash_b));
-        finish_apply(&ep1, "ses_1", "/repo/a", hash_a, gen_old);
-        assert!(!is_applied(&ep1, "ses_1", "/repo/a", &hash_a));
-        assert!(!is_applied(&ep1, "ses_1", "/repo/a", &hash_b));
     }
 }

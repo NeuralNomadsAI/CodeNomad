@@ -862,5 +862,5 @@ async fn prompt_and_command_admission_rotates_exhausted_account_and_blocks_on_am
     assert_eq!(status, Status::BAD_GATEWAY);
     assert!(body.contains("PROVIDER_ACCOUNT_SELECTION_FAILED"));
     assert!(!body.contains("secret-upstream-token"));
-    assert_eq!(mock.lock().unwrap().events, vec!["activate"]);
+    assert_eq!(mock.lock().unwrap().events, vec!["environment", "activate"]);
 }
