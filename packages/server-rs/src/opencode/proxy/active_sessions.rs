@@ -38,6 +38,13 @@ const ACTIVE_FINAL_PROOF_RESERVE: Duration = Duration::from_secs(1);
 const ACTIVE_SCOPED_FALLBACK_RESERVE: Duration = Duration::from_secs(3);
 const PAGINATED_PAGE_BUDGET: Duration = Duration::from_secs(3);
 const PAGINATED_PAGE_LIMIT: usize = 128;
+/// Minimum target session count in non-paginated mode before switching from parallel per-ID
+/// `GET /api/session/{id}` lookups to scoped catalogue batching.
+const NON_PAGINATED_BATCH_MIN_SESSIONS: usize = 16;
+
+fn should_batch(active_paginated: bool, target_count: usize) -> bool {
+    active_paginated || target_count >= NON_PAGINATED_BATCH_MIN_SESSIONS
+}
 
 #[derive(Clone, Copy)]
 pub(crate) struct ActiveBudgets {
@@ -419,7 +426,7 @@ pub(super) async fn handle_active_sessions(
     let mut failed_lookup_ids: Vec<String> = Vec::new();
     let mut cursor_sid: Option<String> = None;
     let mut last_checked: Option<String> = None;
-    let batch = if !ids.is_empty() {
+    let batch = if !ids.is_empty() && should_batch(active_paginated, ids.len()) {
         // Reserve margin before `filter_points.deadline` so an unplaced `ids[0]` (for example a
         // `projectID: "global"` session) still has time for its point read if `batch_place` stalls.
         let point_window = filter_points.deadline.saturating_duration_since(tokio::time::Instant::now());
@@ -733,7 +740,7 @@ pub(super) async fn handle_active_sessions(
             let batch_recheck = if let Some(scope) = batch.scope() {
                 let target_set: HashSet<&str> =
                     target_sids.iter().filter(|sid| batch.has_placement(sid)).map(String::as_str).collect();
-                if target_set.is_empty() {
+                if target_set.is_empty() || !should_batch(active_paginated, target_set.len()) {
                     paged::LocationLookup::default()
                 } else {
                     tokio::select! {
@@ -946,8 +953,14 @@ pub(super) async fn handle_active_sessions(
                 // placement-epoch API; upgrade path: adopt an upstream epoch/snapshot contract),
                 // run forward then a separate reverse pass so an earlier session moving while a
                 // later session is checked is caught even with a delayed/withheld SSE event.
-                // Both paginated and non-paginated reads batch each pass via the scoped catalogue
-                // and fall back to `session_location_before` for any ID not covered by the batch.
+                // Paginated reads, and non-paginated reads at or above
+                // `NON_PAGINATED_BATCH_MIN_SESSIONS`, batch each pass via the scoped catalogue and
+                // fall back to `session_location_before` for any ID not covered by the batch;
+                // smaller non-paginated sets confirm directly per ID.
+                let confirm_batch_count =
+                    surviving_targets.iter().filter(|(sid, _)| catalogue_placed.contains(sid)).count();
+                let confirm_scope =
+                    should_batch(active_paginated, confirm_batch_count).then(|| batch.scope()).flatten();
                 let placement_confirmed: bool = tokio::select! {
                     biased;
                     _ = principal.0.cancelled() => return Err(crate::auth::unauthorized()),
@@ -957,7 +970,7 @@ pub(super) async fn handle_active_sessions(
                         if !Box::pin(paged::confirm_placements_batched(
                             &app,
                             &endpoint,
-                            batch.scope(),
+                            confirm_scope,
                             &catalogue_placed,
                             &surviving_targets,
                             false,
@@ -973,7 +986,7 @@ pub(super) async fn handle_active_sessions(
                             && !Box::pin(paged::confirm_placements_batched(
                                 &app,
                                 &endpoint,
-                                batch.scope(),
+                                confirm_scope,
                                 &catalogue_placed,
                                 &surviving_targets,
                                 true,
@@ -1136,7 +1149,8 @@ pub(super) async fn handle_active_sessions(
     } else {
         let abort_app = app.clone();
         let abort_endpoint = endpoint.clone();
-        let abort_scope = batch.scope().cloned();
+        let abort_batch_count = final_placements.iter().filter(|(sid, _)| catalogue_placed.contains(sid)).count();
+        let abort_scope = should_batch(active_paginated, abort_batch_count).then(|| batch.scope().cloned()).flatten();
         let abort_catalogue_placed = catalogue_placed;
         let abort_sids = published_sids;
         let abort_guard = publication_guard;
