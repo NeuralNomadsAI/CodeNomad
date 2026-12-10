@@ -92,16 +92,15 @@ impl Preferences {
     }
 
     #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) fn set_ui_zoom(&mut self, zoom: f32) -> bool {
+    pub(crate) fn set_ui_zoom(&mut self, zoom: f32) {
         let clamped = rune_theme_codenomad::shell::clamp_zoom(zoom);
         if (self.ui_zoom() - clamped).abs() < 1e-4 && self.ui_zoom.is_some() {
-            return false;
+            return;
         }
         self.ui_zoom = Some(clamped);
         if let Some(wake) = &self.window_wake {
             wake();
         }
-        true
     }
 
     #[cfg(not(target_arch = "wasm32"))]

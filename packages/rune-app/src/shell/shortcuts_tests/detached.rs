@@ -921,7 +921,10 @@ fn message_actions_guards_unsupported_multi_overrides_and_shadowed_tooltips() {
 
         // Closed conversation stream must not be treated as detached by set_detached_online.
         rt.state.show_chat();
-        rt.state.transcript_display.timeline.backend = Some(bound.clone());
+        rt.state
+            .transcript_display
+            .timeline
+            .fixture_set_backend(Some(bound.clone()));
         let (closed_tx, closed_rx) = codenomad_client::bounded(1);
         drop(closed_tx);
         rt.state.incoming = Some(closed_rx);

@@ -248,6 +248,11 @@ impl Timeline {
     }
 
     #[cfg(test)]
+    pub(crate) fn fixture_set_backend(&mut self, backend: Option<Backend>) {
+        self.backend = backend;
+    }
+
+    #[cfg(test)]
     pub(crate) fn fixture_set_outline(&mut self, outline: Arc<Outline>) {
         self.outline = Some(outline);
     }

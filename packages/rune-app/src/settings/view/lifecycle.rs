@@ -71,6 +71,11 @@ pub(in crate::settings) fn spec() -> AppSpec<Window> {
                 }
                 let updated =
                     prefs.revision != std::mem::replace(&mut s.seen_revision, prefs.revision);
+                let zoom = prefs.ui_zoom();
+                let zoom_changed = s
+                    .seen_ui_zoom
+                    .replace(zoom)
+                    .is_none_or(|prev| (prev - zoom).abs() >= 1e-4);
                 if !s.general.dirty()
                     || s.pending_section
                         .is_some_and(|next| !s.can_open_section(&prefs, next))
@@ -251,6 +256,7 @@ pub(in crate::settings) fn spec() -> AppSpec<Window> {
                 gallery_connected
                     | jump
                     | updated
+                    | zoom_changed
                     | palette_settled
                     | status_changed
                     | remote_changed

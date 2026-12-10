@@ -550,6 +550,18 @@ pub fn run<S: 'static>(spec: rune::AppSpec<S>, closing: fn(&mut S, &mut rune::Tx
         .on_quit(closing)
         .run();
 }
+#[cfg(not(target_arch = "wasm32"))]
+pub fn headless_popup_runtime<S: 'static>(
+    spec: rune::AppSpec<S>,
+    on_popup_menu: fn(&mut S, rune::PopupMenuRequest, &mut rune::Tx),
+    size: (f32, f32),
+    env: rune::Env,
+) -> rune::Runtime<S> {
+    rune::App::new(spec)
+        .on_popup_menu(on_popup_menu)
+        .in_window_popup_menus(true)
+        .headless_runtime(size, env)
+}
 /// Virtualized session sidebar rows with scroll anchoring disabled (`no_scroll_anchor`),
 /// so promoting a favorite or updating a badge above the active row never scrolls
 /// `session-list` down to hide the top row.
