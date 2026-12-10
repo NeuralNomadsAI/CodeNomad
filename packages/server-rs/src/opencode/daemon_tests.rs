@@ -644,7 +644,11 @@ async fn pool_idle_timeout_is_below_keep_alive_and_reused_socket_reset_does_not_
         .await
         .expect("reused-socket reset should verify liveness via /api/info");
     assert!(info_hits.load(Ordering::SeqCst) > info_before);
-    tokio::time::sleep(Duration::from_millis(50)).await;
+    let settle_until = Instant::now() + Duration::from_secs(3);
+    while native.has_health_probe_for_test() && Instant::now() < settle_until {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    assert!(!native.has_health_probe_for_test(), "background liveness probe should settle");
     assert!(native.current(&endpoint), "live daemon must stay valid after reused-socket reset");
 
     // 2. If the daemon actually died, a reused-socket reset triggers the background health probe

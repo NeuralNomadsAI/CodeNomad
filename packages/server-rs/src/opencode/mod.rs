@@ -189,6 +189,11 @@ impl Native {
         self.inner.inflight.lock().unwrap().is_some()
     }
 
+    #[cfg(test)]
+    pub(crate) fn has_health_probe_for_test(&self) -> bool {
+        self.inner.health_probing.lock().unwrap_or_else(|e| e.into_inner()).is_some()
+    }
+
     /// The bench's fixture daemon when the positional launch injects it, else the CLI lifecycle of `binary`.
     pub fn connect(binary: &str) -> Result<Self, Box<dyn std::error::Error>> {
         let client = Client::builder()
@@ -380,10 +385,25 @@ impl Native {
                 async move { rx.await.unwrap_or_else(|_| Err(Refusal::Failed("OpenCode acquisition stopped".into()))) }
                     .boxed()
                     .shared();
+            struct AcquireFlightGuard {
+                inner: Arc<NativeInner>,
+                id: u64,
+            }
+            impl Drop for AcquireFlightGuard {
+                fn drop(&mut self) {
+                    let mut slot = self.inner.inflight.lock().unwrap_or_else(|e| e.into_inner());
+                    if slot.as_ref().is_some_and(|(current_id, _)| *current_id == self.id) {
+                        *slot = None;
+                    }
+                }
+            }
             *slot = Some((id, shared.clone()));
+            drop(slot);
+            let flight_guard = AcquireFlightGuard { inner: Arc::clone(&inner), id };
             tokio::spawn(async move {
+                let _flight_guard = flight_guard;
                 let result = run_acquire(&inner, id, shared_deadline).await;
-                let mut slot = inner.inflight.lock().unwrap();
+                let mut slot = inner.inflight.lock().unwrap_or_else(|e| e.into_inner());
                 if slot.as_ref().is_some_and(|(current_id, _)| *current_id == id) {
                     *slot = None;
                 }
@@ -497,28 +517,29 @@ impl Native {
             return;
         }
         {
-            let mut probing = self.inner.health_probing.lock().unwrap();
+            let mut probing = self.inner.health_probing.lock().unwrap_or_else(|e| e.into_inner());
             if probing.as_ref().is_some_and(|active| Arc::ptr_eq(active, endpoint)) {
                 return;
             }
             *probing = Some(Arc::clone(endpoint));
         }
-        let native = self.clone();
-        let endpoint = Arc::clone(endpoint);
-        tokio::spawn(async move {
-            struct ProbeGuard {
-                inner: Arc<NativeInner>,
-                endpoint: Arc<Endpoint>,
-            }
-            impl Drop for ProbeGuard {
-                fn drop(&mut self) {
-                    let mut probing = self.inner.health_probing.lock().unwrap();
-                    if probing.as_ref().is_some_and(|active| Arc::ptr_eq(active, &self.endpoint)) {
-                        *probing = None;
-                    }
+        struct ProbeGuard {
+            inner: Arc<NativeInner>,
+            endpoint: Arc<Endpoint>,
+        }
+        impl Drop for ProbeGuard {
+            fn drop(&mut self) {
+                let mut probing = self.inner.health_probing.lock().unwrap_or_else(|e| e.into_inner());
+                if probing.as_ref().is_some_and(|active| Arc::ptr_eq(active, &self.endpoint)) {
+                    *probing = None;
                 }
             }
-            let _guard = ProbeGuard { inner: Arc::clone(&native.inner), endpoint: Arc::clone(&endpoint) };
+        }
+        let native = self.clone();
+        let endpoint = Arc::clone(endpoint);
+        let probe_guard = ProbeGuard { inner: Arc::clone(&native.inner), endpoint: Arc::clone(&endpoint) };
+        tokio::spawn(async move {
+            let _guard = probe_guard;
             if !native.current(&endpoint) {
                 return;
             }

@@ -102,23 +102,24 @@ impl HostGitCache {
         let cache = Arc::clone(self);
         let (tx, rx) = tokio::sync::oneshot::channel();
         let shared: HostGitProbeFlight = async move { rx.await.unwrap_or(Some(Err(()))) }.boxed().shared();
-        guard.inflight = Some((flight_id, shared.clone()));
-        drop(guard);
-
-        tokio::spawn(async move {
-            struct FlightGuard {
-                cache: Arc<HostGitCache>,
-                flight_id: u64,
-            }
-            impl Drop for FlightGuard {
-                fn drop(&mut self) {
-                    let mut guard = self.cache.state.lock().unwrap_or_else(|e| e.into_inner());
-                    if guard.inflight.as_ref().is_some_and(|(id, _)| *id == self.flight_id) {
-                        guard.inflight = None;
-                    }
+        struct FlightGuard {
+            cache: Arc<HostGitCache>,
+            flight_id: u64,
+        }
+        impl Drop for FlightGuard {
+            fn drop(&mut self) {
+                let mut guard = self.cache.state.lock().unwrap_or_else(|e| e.into_inner());
+                if guard.inflight.as_ref().is_some_and(|(id, _)| *id == self.flight_id) {
+                    guard.inflight = None;
                 }
             }
-            let _flight_guard = FlightGuard { cache: Arc::clone(&cache), flight_id };
+        }
+        guard.inflight = Some((flight_id, shared.clone()));
+        drop(guard);
+        let flight_guard = FlightGuard { cache: Arc::clone(&cache), flight_id };
+
+        tokio::spawn(async move {
+            let _flight_guard = flight_guard;
             let outcome = probe().await;
             let published = {
                 let mut guard = cache.state.lock().unwrap_or_else(|e| e.into_inner());
