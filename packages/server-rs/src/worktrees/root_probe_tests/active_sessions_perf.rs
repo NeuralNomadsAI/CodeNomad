@@ -296,5 +296,61 @@ async fn active_sessions_non_paginated_batches_owned_sessions_with_zero_point_re
         assert_eq!(err.0, StatusCode::BAD_GATEWAY, "in-flight brokered mutation must fence non-paginated response");
     }
 
+    shared_watcher().wait_pending_unwatches().await;
     server.abort();
+}
+
+#[tokio::test]
+async fn active_sessions_linked_owned_proof_watch_targets_carry_directory_identities() {
+    let h = Harness::new("active-linked-watch-targets", true, true).await;
+    let root = h.ws.path.clone();
+    let linked = h.linked.clone().unwrap();
+    let linked_str = linked.to_string_lossy().into_owned();
+
+    let proof = crate::worktrees::owns_proof(&h.app, &h.ws, &linked_str)
+        .await
+        .expect("owned linked worktree lookup must succeed")
+        .expect("linked worktree must be owned");
+
+    let targets = proof.watch_targets();
+    let lookup_id = |expected_path: &std::path::Path| {
+        let canonical = dunce::simplified(expected_path);
+        targets
+            .iter()
+            .find(|(p, _)| dunce::simplified(p) == canonical)
+            .and_then(|(_, id)| id.as_deref())
+            .map(str::to_owned)
+    };
+
+    let expected_linked_id = crate::files::directory_identity(&linked).unwrap();
+    let expected_root_id = crate::files::directory_identity(&root).unwrap();
+    let expected_common_id = crate::files::directory_identity(&root.join(".git")).unwrap();
+    let linked_admin = {
+        let git_text = std::fs::read_to_string(linked.join(".git")).unwrap();
+        let raw = git_text.trim().strip_prefix("gitdir:").unwrap().trim();
+        let p = std::path::Path::new(raw);
+        dunce::canonicalize(if p.is_absolute() { p.to_path_buf() } else { linked.join(p) }).unwrap()
+    };
+    let expected_admin_id = crate::files::directory_identity(&linked_admin).unwrap();
+
+    assert_eq!(
+        lookup_id(&linked).as_deref(),
+        Some(expected_linked_id.as_str()),
+        "OwnedProof::Linked::watch_targets must carry in-memory identity for linked checkout: {targets:?}"
+    );
+    assert_eq!(
+        lookup_id(&root).as_deref(),
+        Some(expected_root_id.as_str()),
+        "OwnedProof::Linked::watch_targets must carry in-memory identity for root checkout: {targets:?}"
+    );
+    assert_eq!(
+        lookup_id(&linked_admin).as_deref(),
+        Some(expected_admin_id.as_str()),
+        "OwnedProof::Linked::watch_targets must carry in-memory identity for linked admin dir: {targets:?}"
+    );
+    assert_eq!(
+        lookup_id(&root.join(".git")).as_deref(),
+        Some(expected_common_id.as_str()),
+        "OwnedProof::Linked::watch_targets must carry in-memory identity for common .git dir: {targets:?}"
+    );
 }

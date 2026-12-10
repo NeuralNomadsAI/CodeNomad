@@ -466,31 +466,28 @@ impl OwnedProof {
         }
     }
 
-    pub(crate) fn watch_paths(&self) -> Vec<std::path::PathBuf> {
-        match self {
-            Self::Root { path, .. } => vec![path.clone()],
-            Self::Linked { root, tree, root_tree, .. } => {
-                let mut paths = tree.watch_paths(None);
-                let root_paths = match root_tree {
-                    Some(rt) => rt.watch_paths(Some(root)),
-                    None => vec![root.clone()],
-                };
-                for path in root_paths {
-                    if !paths.iter().any(|existing| existing == &path) {
-                        paths.push(path);
-                    }
-                }
-                paths
-            }
-        }
-    }
-
     /// Watched checkout/admin paths paired with any directory identity already held in memory
     /// by this proof (zero extra filesystem syscalls).
     pub(crate) fn watch_targets(&self) -> Vec<(std::path::PathBuf, Option<String>)> {
         match self {
             Self::Root { path, identity, .. } => vec![(path.clone(), Some(identity.clone()))],
-            Self::Linked { .. } => self.watch_paths().into_iter().map(|path| (path, None)).collect(),
+            Self::Linked { root, tree, root_tree, .. } => {
+                let mut targets = tree.watch_targets(None);
+                let root_targets = match root_tree {
+                    Some(rt) => rt.watch_targets(Some(root)),
+                    None => vec![(root.clone(), None)],
+                };
+                for (path, id) in root_targets {
+                    if let Some((_, existing_id)) = targets.iter_mut().find(|(existing, _)| existing == &path) {
+                        if existing_id.is_none() && id.is_some() {
+                            *existing_id = id;
+                        }
+                    } else {
+                        targets.push((path, id));
+                    }
+                }
+                targets
+            }
         }
     }
 

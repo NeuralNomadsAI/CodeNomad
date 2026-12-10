@@ -400,8 +400,9 @@ impl CheckoutWatcherRegistry {
         };
         if !targets.iter().all(|(key, expected_id)| {
             state.has_live_watch(key)
-                && expected_id
-                    .is_none_or(|expected| state.entries.get(key).and_then(|e| e.identity.as_deref()) == Some(expected))
+                && state.entries.get(key).is_some_and(|e| {
+                    e.identity.is_some() && expected_id.is_none_or(|expected| e.identity.as_deref() == Some(expected))
+                })
         }) {
             return None;
         }
@@ -483,6 +484,19 @@ impl CheckoutWatcherRegistry {
             if needs_watch {
                 let existed = state.entries.contains_key(key);
                 if existed {
+                    // Trip any prior subscribers still holding this path before re-arming the OS
+                    // watch so a lease armed on an older directory identity cannot stay attached to
+                    // a recreated directory without noticing the replacement.
+                    let prior_subs: Vec<Subscriber> = {
+                        let map = self.subscriptions.lock().unwrap();
+                        map.by_path
+                            .get(key)
+                            .map(|ids| ids.iter().filter_map(|id| map.all.get(id).cloned()).collect())
+                            .unwrap_or_default()
+                    };
+                    for sub in prior_subs {
+                        sub.trip();
+                    }
                     state.unwatch_entry(key);
                 } else {
                     state.entries.insert(
@@ -524,7 +538,7 @@ impl CheckoutWatcherRegistry {
                 if let Some(entry) = state.entries.get_mut(key) {
                     entry.os_path = os_path.clone();
                     entry.watched = true;
-                    entry.identity = current_identity;
+                    entry.identity = crate::files::directory_identity(os_path).ok();
                 }
             }
         }
@@ -1015,9 +1029,15 @@ mod tests {
             "mismatched OwnedProof identity must bypass try_subscribe_fast even without a Remove event"
         );
 
-        // Fallback to `subscribe_blocking` detects the identity change and re-arms the OS watch
-        // on the recreated directory so real `.git` revocation fires immediately.
+        // Fallback to `subscribe_blocking` detects the identity change, trips the prior `lease1`
+        // armed on the old directory identity, and re-arms the OS watch on the recreated directory
+        // so real `.git` revocation fires immediately for `lease2`.
+        assert!(!lease1.revoked.load(Ordering::Acquire), "no Remove event was injected before re-subscribe");
         let lease2 = registry.subscribe_blocking(vec![dir.clone()]).unwrap();
+        assert!(
+            lease1.revoked.load(Ordering::Acquire),
+            "re-arming a watch after directory identity replacement must immediately trip prior leases"
+        );
         assert!(!lease2.revoked.load(Ordering::Acquire));
         assert_eq!(registry.path_refcount(&dir), 2);
         std::fs::write(dir.join(".git"), b"gitdir: /tmp/silent-recreated\n").unwrap();
