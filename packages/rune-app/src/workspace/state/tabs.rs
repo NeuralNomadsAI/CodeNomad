@@ -110,6 +110,7 @@ pub(super) fn activate(s: &mut State, tx: &mut Tx) {
             Tab::Workspace(w) => w.folder.as_str(),
             _ => "",
         });
+        crate::launcher::saved_server::ensure_browse_loaded(l);
         l.creation_uncertain = std::mem::take(&mut item.creation_uncertain);
         l.creation_uncertain_linked = std::mem::take(&mut item.creation_uncertain_linked);
         l.rebind_after_send = item.rebind_after_send.take();

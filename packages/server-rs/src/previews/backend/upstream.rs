@@ -1,4 +1,8 @@
-use std::{sync::Arc, time::Duration};
+use std::{
+    collections::HashMap,
+    sync::{Arc, LazyLock, Mutex},
+    time::{Duration, Instant},
+};
 
 use axum::http::{HeaderMap, Method, StatusCode as Status, header};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
@@ -193,11 +197,51 @@ pub(super) fn is_tls_error(err: &reqwest::Error) -> bool {
     is_certificate_error_chain(std::error::Error::source(err))
 }
 
-fn error_host(error: &reqwest::Error) -> String {
-    match error.url().and_then(|url| url.host_str().map(|host| (host, url.port()))) {
+pub(super) fn url_host(url: &Url) -> String {
+    match url.host_str().map(|host| (host, url.port())) {
         Some((host, Some(port))) => format!("{host}:{port}"),
         Some((host, None)) => host.to_owned(),
         None => "unknown".into(),
+    }
+}
+
+fn error_host(error: &reqwest::Error) -> String {
+    error.url().map_or_else(|| "unknown".into(), url_host)
+}
+
+const MAX_CAUSE_CHARS: usize = 200;
+const NETWORK_LOG_THROTTLE: Duration = Duration::from_secs(30);
+const NETWORK_LOG_MAX_ENTRIES: usize = 128;
+
+static NETWORK_LOG_LAST: LazyLock<Mutex<HashMap<(&'static str, String, String), Instant>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+fn sanitize_cause(raw: &str) -> String {
+    let mut out = String::new();
+    let mut prev_space = true;
+    for ch in raw.chars() {
+        if ch.is_control() || ch.is_whitespace() {
+            if !prev_space {
+                out.push(' ');
+                prev_space = true;
+            }
+        } else {
+            out.push(ch);
+            prev_space = false;
+        }
+    }
+    if out.ends_with(' ') {
+        out.pop();
+    }
+    if out.is_empty() {
+        return "unknown".into();
+    }
+    if out.chars().count() > MAX_CAUSE_CHARS {
+        let mut capped: String = out.chars().take(MAX_CAUSE_CHARS - 3).collect();
+        capped.push_str("...");
+        capped
+    } else {
+        out
     }
 }
 
@@ -208,7 +252,30 @@ fn root_error_cause(error: &reqwest::Error) -> String {
         deepest = Some(source);
         current = next_error_source(source);
     }
-    deepest.map(|source| source.to_string().replace(['\r', '\n'], " ")).unwrap_or_else(|| "unknown".into())
+    deepest.map(|source| sanitize_cause(&source.to_string())).unwrap_or_else(|| "unknown".into())
+}
+
+fn should_log_network_at(
+    cache: &mut HashMap<(&'static str, String, String), Instant>,
+    code: &'static str,
+    host: &str,
+    cause: &str,
+    now: Instant,
+) -> bool {
+    let key = (code, host.to_owned(), cause.to_owned());
+    if let Some(&last) = cache.get(&key)
+        && now.saturating_duration_since(last) < NETWORK_LOG_THROTTLE
+    {
+        return false;
+    }
+    if cache.len() >= NETWORK_LOG_MAX_ENTRIES {
+        cache.retain(|_, ts| now.saturating_duration_since(*ts) < NETWORK_LOG_THROTTLE);
+        if cache.len() >= NETWORK_LOG_MAX_ENTRIES {
+            cache.clear();
+        }
+    }
+    cache.insert(key, now);
+    true
 }
 
 pub(super) fn transport_failure(error: reqwest::Error) -> ssh::Error {
@@ -219,16 +286,21 @@ pub(super) fn transport_failure(error: reqwest::Error) -> ssh::Error {
     } else {
         ssh::Error::Network
     };
-    if matches!(classified, ssh::Error::Certificate | ssh::Error::PinMismatch) {
-        crate::host::log_file::info(
-            "remote-servers",
-            &format!(
-                "TLS verification failed: code={} host={} cause={}",
-                classified.code(),
-                error_host(&error),
-                root_error_cause(&error),
-            ),
-        );
+    let prefix = match classified {
+        ssh::Error::Certificate | ssh::Error::PinMismatch => "TLS verification failed",
+        _ => "Upstream transport failed",
+    };
+    let code = classified.code();
+    let host = error_host(&error);
+    let cause = root_error_cause(&error);
+    let should_log = if classified == ssh::Error::Network {
+        let mut cache = NETWORK_LOG_LAST.lock().unwrap_or_else(|e| e.into_inner());
+        should_log_network_at(&mut cache, code, &host, &cause, Instant::now())
+    } else {
+        true
+    };
+    if should_log {
+        crate::host::log_file::info("remote-servers", &format!("{prefix}: code={code} host={host} cause={cause}"));
     }
     classified
 }
@@ -586,5 +658,104 @@ mod tests {
         assert!(is_tls_error(&err), "cause: {}", root_error_cause(&err));
         assert_eq!(transport_failure(err), ssh::Error::Certificate);
         let _ = server.await;
+    }
+
+    #[tokio::test]
+    async fn transport_failure_logs_network_error_without_url_secrets() {
+        let _capture = crate::host::log_file::start_test_capture();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            if let Ok((mut socket, _)) = listener.accept().await {
+                let mut buf = [0u8; 64];
+                let _ = socket.read(&mut buf).await;
+                drop(socket);
+            }
+        });
+
+        let client = Client::builder().no_proxy().build().unwrap();
+        let err = client
+            .get(format!("https://alice:top-secret@127.0.0.1:{}/remote-pair?code=pair-secret#frag-secret", addr.port()))
+            .send()
+            .await
+            .unwrap_err();
+        assert_eq!(transport_failure(err), ssh::Error::Network);
+        let _ = server.await;
+
+        let logs = crate::host::log_file::take_test_capture();
+        assert_eq!(logs.len(), 1, "expected one remote-servers info log: {logs:?}");
+        let (level, component, message) = &logs[0];
+        assert_eq!(*level, crate::host::log_file::Level::Info);
+        assert_eq!(component, "remote-servers");
+        assert!(message.contains("code=unreachable"), "missing unreachable code: {message}");
+        assert!(message.contains(&format!("host=127.0.0.1:{}", addr.port())), "missing host: {message}");
+        assert!(message.contains("cause="), "missing cause: {message}");
+        for forbidden in ["alice", "top-secret", "remote-pair", "pair-secret", "frag-secret"] {
+            assert!(!message.contains(forbidden), "log leaked {forbidden:?}: {message}");
+        }
+    }
+
+    #[test]
+    fn sanitize_cause_strips_controls_and_caps_unicode_length() {
+        assert_eq!(sanitize_cause("\r\n\t\x1b\0  "), "unknown");
+        assert_eq!(sanitize_cause("line1\r\n\x1b[31mboom\0\tline2"), "line1 [31mboom line2");
+
+        let long_unicode = "é".repeat(250);
+        let capped = sanitize_cause(&long_unicode);
+        assert_eq!(capped.chars().count(), MAX_CAUSE_CHARS);
+        assert!(capped.ends_with("..."), "expected ellipsis: {capped}");
+        assert!(capped.chars().all(|c| !c.is_control()));
+
+        let exact = "a".repeat(MAX_CAUSE_CHARS);
+        assert_eq!(sanitize_cause(&exact), exact);
+    }
+
+    #[test]
+    fn network_log_throttle_suppresses_repeats_within_window_and_bounds_cache() {
+        let mut cache = HashMap::new();
+        let t0 = Instant::now();
+        assert!(should_log_network_at(&mut cache, "unreachable", "h1:9899", "eof", t0));
+        assert!(!should_log_network_at(&mut cache, "unreachable", "h1:9899", "eof", t0 + Duration::from_secs(5),));
+        assert!(should_log_network_at(&mut cache, "unreachable", "h2:9899", "eof", t0 + Duration::from_secs(5),));
+        assert!(should_log_network_at(&mut cache, "unreachable", "h1:9899", "timeout", t0 + Duration::from_secs(5),));
+        assert!(should_log_network_at(&mut cache, "unreachable", "h1:9899", "eof", t0 + NETWORK_LOG_THROTTLE,));
+
+        for idx in 0..=NETWORK_LOG_MAX_ENTRIES {
+            assert!(should_log_network_at(
+                &mut cache,
+                "unreachable",
+                &format!("host-{idx}:9899"),
+                "eof",
+                t0 + NETWORK_LOG_THROTTLE + Duration::from_secs(1),
+            ));
+        }
+        assert!(cache.len() <= NETWORK_LOG_MAX_ENTRIES);
+    }
+
+    #[tokio::test]
+    async fn transport_failure_throttles_repeated_identical_network_errors() {
+        let _capture = crate::host::log_file::start_test_capture();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            for _ in 0..2 {
+                if let Ok((mut socket, _)) = listener.accept().await {
+                    let mut buf = [0u8; 64];
+                    let _ = socket.read(&mut buf).await;
+                    drop(socket);
+                }
+            }
+        });
+
+        let client = Client::builder().no_proxy().build().unwrap();
+        let url = format!("https://127.0.0.1:{}/api/auth/status", addr.port());
+        let first = client.get(&url).send().await.unwrap_err();
+        let second = client.get(&url).send().await.unwrap_err();
+        assert_eq!(transport_failure(first), ssh::Error::Network);
+        assert_eq!(transport_failure(second), ssh::Error::Network);
+        let _ = server.await;
+
+        let logs = crate::host::log_file::take_test_capture();
+        assert_eq!(logs.len(), 1, "identical network failure within throttle window must log once: {logs:?}");
     }
 }

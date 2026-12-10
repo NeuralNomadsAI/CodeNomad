@@ -1,12 +1,17 @@
 //! Theme primitives for the CodeNomad New tab / Home launcher view.
 pub mod dialogs;
 mod icons;
+mod remote;
 mod stacked;
 pub use crate::settings::icons::SERVER;
 pub use crate::shell::icons::GLOBE;
 pub use icons::{
-    BRAND_LOGO, BRAND_LOGO_BACKING, DISCORD, FOLDER, GIT_BRANCH, GITHUB, HEART, LAPTOP,
-    MONITOR_SMARTPHONE, PLUS, SCAN_QR_CODE, TRASH,
+    ARROW_LEFT, ARROW_RIGHT, ARROW_UP, BRAND_LOGO, BRAND_LOGO_BACKING, DISCORD, FOLDER, GIT_BRANCH,
+    GITHUB, HEART, LAPTOP, MONITOR_SMARTPHONE, PLUS, REFRESH_CW, SCAN_QR_CODE, TRASH,
+};
+pub use remote::{
+    folder_current_heading, folder_row, remote_address_row, remote_error, remote_loading,
+    remote_navigation_header, remote_section,
 };
 pub use stacked::{
     BROWSE_CARD_KEY, RECENT_CARD_KEY, StackedMetrics, measure_stacked, solve_stacked_heights,
@@ -62,12 +67,15 @@ pub fn recent_header_right(
     retry: Option<El>,
     source_glyph: &'static Icon,
     source_label: &str,
+    show_source_name: bool,
 ) -> El {
-    let source = source_indicator(source_glyph, source_label);
+    let source = source_indicator(source_glyph, source_label, show_source_name);
     match retry {
         Some(retry) => row()
             .center_y()
             .separate(Space::Sm)
+            .min_w(0.0)
+            .shrink()
             .child(retry)
             .child(source),
         None => source,
@@ -491,14 +499,35 @@ pub fn server_add_field<S: 'static>(
     root
 }
 
-pub fn source_indicator(glyph: &'static Icon, label: &str) -> El {
+pub fn source_indicator(glyph: &'static Icon, label: &str, show_name: bool) -> El {
     let t = tokens(dark());
     let size = t.length(Length::Icon).px();
-    icon(glyph, size)
-        .color(t.color("text-muted"))
-        .role("img")
-        .label(label)
-        .help(label)
+    if show_name {
+        row()
+            .key("recent-source-indicator")
+            .center_y()
+            .separate(Space::Sm)
+            .min_w(0.0)
+            .shrink()
+            .child(icon(glyph, size).color(t.color("text-muted")).a11y_hidden())
+            .child(
+                text(label)
+                    .key("recent-source-name")
+                    .text_role(TextRole::Body)
+                    .color(t.color("text-secondary"))
+                    .truncate()
+                    .shrink()
+                    .min_w(0.0)
+                    .help(label),
+            )
+    } else {
+        icon(glyph, size)
+            .key("recent-source-indicator")
+            .color(t.color("text-muted"))
+            .role("img")
+            .label(label)
+            .help(label)
+    }
 }
 
 pub fn browse_row<S: 'static>(
