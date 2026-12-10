@@ -166,7 +166,7 @@ export function createMemoryToolDefinition() {
       required: ["action", "scope"],
       additionalProperties: false,
     },
-    options: { namespace: "codenomad", codemode: false },
+    options: { namespace: "codenomad", codemode: true },
     execute: (input: unknown, tool: { sessionID: string; signal: AbortSignal }) => executeMemoryTool(tool.sessionID, input, tool.signal),
   }
 }
@@ -189,7 +189,14 @@ export function desktopPlugin(presenceDirectory: string | readonly string[]): Pl
         const follows = typeof ctx.tool.reload === "function"
         let enabled = !follows || await request.read()
         const memoryTool = createMemoryToolDefinition()
-        const tools = await ctx.tool.transform(editor => enabled && editor.add(memoryTool))
+        const tools = await ctx.tool.transform(editor => {
+          if (!enabled) return
+          editor.namespace?.({
+            name: "codenomad",
+            description: "CodeNomad desktop app tools: persistent memory, past session search, desktop inspection/automation, and internal schedule ticks.",
+          })
+          editor.add(memoryTool)
+        })
         let stale = false
         // Reload only on an actual change; a failed reload retries at the next interval.
         const reconcile = () => pending ??= (async () => {

@@ -37,7 +37,7 @@ export async function registerSessionSearch(ctx: Plugin.Context) {
   return ctx.tool.transform(editor => {
     editor.namespace?.({
       name: "codenomad",
-      description: "CodeNomad desktop app tools: search past sessions, inspect/automate the connected desktop app, and run scheduled Mission ticks.",
+      description: "CodeNomad desktop app tools: persistent memory, past session search, desktop inspection/automation, and internal schedule ticks.",
     })
     editor.add({
     name: "session_search",

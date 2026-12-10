@@ -868,7 +868,7 @@ export function createDeveloperToolTransform() {
   return (draft: Pick<ToolDraft, "add"> & Partial<Pick<ToolDraft, "namespace">>) => {
     draft.namespace?.({
       name: "codenomad",
-      description: "CodeNomad desktop app inspection/automation, past session search, and internal schedule ticks.",
+      description: "CodeNomad desktop app tools: persistent memory, past session search, desktop inspection/automation, and internal schedule ticks.",
     })
     draft.add({
       name: "inspect",

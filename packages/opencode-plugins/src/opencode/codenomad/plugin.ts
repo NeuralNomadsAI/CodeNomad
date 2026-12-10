@@ -64,6 +64,12 @@ function createUnifiedPromisePlugin(
         let automationEnabled = await automationRequest.read()
         const memoryTool = createMemoryToolDefinition()
         tools = await ctx.tool.transform(editor => {
+          if (memoryEnabled || automationEnabled) {
+            editor.namespace?.({
+              name: "codenomad",
+              description: "CodeNomad desktop app tools: persistent memory, past session search, desktop inspection/automation, and internal schedule ticks.",
+            })
+          }
           if (memoryEnabled) editor.add(memoryTool)
           if (automationEnabled) addDeveloperTools(editor)
         })
