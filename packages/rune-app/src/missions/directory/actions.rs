@@ -1,4 +1,4 @@
-use super::{Panel, delete_target, title};
+use super::{Panel, delete_target};
 use crate::missions::{calendars, one_time};
 use codenomad_client::missions::{Cleanup, TaskMode, Template};
 
@@ -161,40 +161,43 @@ impl Panel {
 
     pub(in crate::missions) fn open_edit_mission(&mut self, id: &str) {
         self.overflow_menu_open = false;
-        let Some(summary) = self.summaries.iter().find(|row| row.id == id) else {
+        let Some(snap_root) = self
+            .detail
+            .snapshot
+            .as_ref()
+            .filter(|s| s.header.root.id == id)
+            .map(|s| &s.header.root)
+        else {
             return;
         };
-        let mission_title = title(summary).to_owned();
-        let revision = self
-            .detail
-            .snapshot
-            .as_ref()
-            .filter(|s| s.header.root.id == id)
-            .map(|s| s.header.root.revision)
-            .unwrap_or(summary.revision)
-            .max(1);
-        let snap_root = self
-            .detail
-            .snapshot
-            .as_ref()
-            .filter(|s| s.header.root.id == id)
-            .map(|s| &s.header.root);
-        let template = snap_root.map(|r| r.template()).unwrap_or(Template::Custom);
-        let task_mode = snap_root
-            .and_then(|r| r.task_mode())
-            .unwrap_or(TaskMode::Native);
-        let profiles = snap_root.and_then(|root| root.profiles());
-        let fetch_obj = snap_root
-            .and_then(|r| r.body("objective"))
-            .is_none_or(|b| b.characters > 0);
-        let notes_known_empty =
-            snap_root.is_some_and(|r| r.body("notes").is_none_or(|b| b.characters == 0));
+        if self
+            .summaries
+            .iter()
+            .find(|row| row.id == id)
+            .is_some_and(|row| row.revision > snap_root.revision)
+        {
+            return;
+        }
+        let mission_title = snap_root
+            .title
+            .as_deref()
+            .filter(|text| !text.is_empty())
+            .unwrap_or(&snap_root.excerpt)
+            .to_owned();
+        let revision = snap_root.revision.max(1);
+        let template = snap_root.template();
+        let task_mode = snap_root.task_mode().unwrap_or(TaskMode::Native);
+        let profiles = snap_root.profiles();
+        let fetch_obj = snap_root.body("objective").is_none_or(|b| b.characters > 0);
+        let notes_known_empty = snap_root.body("notes").is_none_or(|b| b.characters == 0);
         let fetch_notes = !notes_known_empty;
-        let notes_allow_not_found = snap_root.is_none();
         let project = self
             .project
             .clone()
-            .or_else(|| snap_root.map(|r| r.project_id().to_owned()))
+            .or_else(|| {
+                let pid = snap_root.project_id();
+                (!pid.is_empty()).then(|| pid.to_owned())
+            })
             .unwrap_or_default();
         self.briefs.close();
         self.one_time.open_edit(
@@ -209,7 +212,7 @@ impl Panel {
             task_mode,
             fetch_obj,
             fetch_notes,
-            notes_allow_not_found,
+            false,
         );
         if let Some(one_time::Mode::Edit(draft)) = &mut self.one_time.mode
             && draft.mission_id == id
