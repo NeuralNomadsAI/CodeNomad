@@ -10,7 +10,7 @@ use crate::{
     primitives::{TxAction, enter_or_space_action, enter_space_or_escape_action},
     tokens,
 };
-use rune::{Color, El, Icon, Key, KeyEvent, Mods, TextStyle, Tx, icon, row};
+use rune::{Color, Cursor, El, Icon, Key, KeyEvent, Mods, TextStyle, Tx, icon, row, text};
 pub use rune_kit::ControlSize;
 use rune_kit::{
     Button as KitButton, ButtonSkin, ButtonVariant as KitVariant, Kit, Link as KitLink,
@@ -269,19 +269,17 @@ impl<S: 'static> Button<S> {
     }
 
     fn build_link(self, dark: bool) -> El {
+        if self.label_with.is_some() || self.control_size == ControlSize::Mini {
+            return self.build_link_multiline(dark);
+        }
         let t = tokens(dark);
         let base_kit = kit(dark);
         let k: &Kit = match &self.kit_override {
             Some(custom) => custom,
             None => &base_kit,
         };
-        let ink = t.color(if self.disabled {
-            "text-muted"
-        } else {
-            "accent-primary"
-        });
+        let ink = t.color("accent-primary");
         let (style, py, default_icon_side) = match self.control_size {
-            ControlSize::Mini => (k.ty.small_medium, 2.0, 12.0),
             ControlSize::Small => (t.text(TextRole::Small), 0.0, 12.0),
             _ => (t.text(TextRole::Body), 4.0, 14.0),
         };
@@ -291,28 +289,21 @@ impl<S: 'static> Button<S> {
             .control_size(self.control_size)
             .font(style)
             .color(ink);
-        if self.control_size == ControlSize::Mini {
-            link = link.truncate();
-        }
         let mut leading = self.leading;
         if let Some(glyph) = self.icon {
-            if leading.is_none() && !self.mirror_icon_in_rtl && self.icon_size.is_none() {
-                link = link.leading_icon(glyph);
-            } else {
-                let side = self.icon_size.unwrap_or(default_icon_side);
-                let mut ic = icon(glyph, side).color(ink).a11y_hidden();
-                if self.mirror_icon_in_rtl {
-                    ic = ic.mirror_in_rtl();
-                }
-                leading = Some(match leading {
-                    Some(prev) => row()
-                        .center_y()
-                        .gap(t.space(Space::Xs).px())
-                        .child(prev)
-                        .child(ic),
-                    None => ic,
-                });
+            let side = self.icon_size.unwrap_or(default_icon_side);
+            let mut ic = icon(glyph, side).color(ink).a11y_hidden();
+            if self.mirror_icon_in_rtl {
+                ic = ic.mirror_in_rtl();
             }
+            leading = Some(match leading {
+                Some(prev) => row()
+                    .center_y()
+                    .gap(t.space(Space::Xs).px())
+                    .child(prev)
+                    .child(ic),
+                None => ic,
+            });
         }
         if let Some(leading) = leading {
             link = link.leading(leading);
@@ -355,7 +346,7 @@ impl<S: 'static> Button<S> {
             built
         };
 
-        btn = btn.px(2.0).py(py);
+        btn = btn.px(2.0).py(py).radius(0.0);
         if !self.navigation_link {
             btn = btn.role("button");
         }
@@ -371,6 +362,117 @@ impl<S: 'static> Button<S> {
         if let Some(on) = self.pressed {
             btn = btn.checked(on);
         }
+        if let Some(key) = self.key {
+            btn = btn.key(key);
+        }
+        if self.autofocus {
+            btn = btn.autofocus();
+        }
+        btn
+    }
+
+    /// Fallback for wrapping `ControlSize::Mini` links and custom `label_with` renderers
+    /// (`rune_kit::Link` currently supports single-line truncation only).
+    fn build_link_multiline(self, dark: bool) -> El {
+        let t = tokens(dark);
+        let base_kit = kit(dark);
+        let k: &Kit = match &self.kit_override {
+            Some(custom) => custom,
+            None => &base_kit,
+        };
+        let ink = t.color(if self.disabled {
+            "text-muted"
+        } else {
+            "accent-primary"
+        });
+        let (style, py, icon_side) = match self.control_size {
+            ControlSize::Mini => (k.ty.small_medium, 2.0, 12.0),
+            ControlSize::Small => (t.text(TextRole::Small), 0.0, 12.0),
+            _ => (t.text(TextRole::Body), 4.0, 14.0),
+        };
+        let icon_side = self.icon_size.unwrap_or(icon_side);
+        let a11y_label = self.accessible_label.unwrap_or_else(|| self.label.clone());
+        let mut btn = row()
+            .center_y()
+            .gap(t.space(Space::Xs).px())
+            .px(2.0)
+            .py(py)
+            .radius(0.0)
+            .role(if self.navigation_link {
+                "link"
+            } else {
+                "button"
+            })
+            .label(a11y_label);
+        if let Some(leading) = self.leading {
+            btn = btn.child(leading.a11y_hidden());
+        }
+        if let Some(glyph) = self.icon {
+            let mut ic = icon(glyph, icon_side).color(ink).a11y_hidden();
+            if self.mirror_icon_in_rtl {
+                ic = ic.mirror_in_rtl();
+            }
+            btn = btn.child(ic);
+        }
+        let label_el = if let Some(custom_label) = self.label_with {
+            custom_label(style, ink).a11y_hidden()
+        } else {
+            let mut el = text(self.label.as_str())
+                .key("label")
+                .font(style)
+                .color(ink)
+                .a11y_hidden();
+            if self.control_size == ControlSize::Mini {
+                el = el.wrap_anywhere().shrink().min_w(0.0);
+            }
+            el
+        };
+        btn = btn.child(label_el);
+        if let Some(trailing) = self.trailing {
+            btn = btn.child(trailing.a11y_hidden());
+        }
+        if let Some(help) = self.help {
+            btn = btn.help(help);
+        }
+        if let Some(desc) = self.description {
+            btn = btn.description(desc);
+        }
+        if let Some(open) = self.expanded {
+            btn = btn.expanded(open);
+        }
+        if let Some(on) = self.pressed {
+            btn = btn.checked(on);
+        }
+        if self.disabled && self.focusable_when_disabled {
+            btn = btn.disabled(false).focusable(true).aria_disabled(true);
+        } else {
+            btn = btn.disabled(self.disabled).focusable(!self.disabled);
+        }
+        if self.disabled {
+            if self.focusable_when_disabled
+                && let Some(escape) = self.on_escape
+            {
+                btn = btn.on_key(escape_only_action(escape));
+            }
+        } else {
+            btn = btn
+                .cursor(Cursor::Pointer)
+                .hover(t.color("surface-hover-overlay"));
+            if let Some(action) = self.press {
+                let click = action.clone();
+                btn = btn.on_press(move |s: &mut S, tx: &mut rune::Tx| click(s, tx));
+                if self.navigation_link {
+                    btn = btn.on_key(navigation_link_action(action, self.on_escape));
+                } else if self.on_escape.is_some() {
+                    btn = btn.on_key(enter_space_or_escape_action(action, self.on_escape));
+                } else {
+                    btn = btn.on_key(enter_or_space_action(action));
+                }
+            } else if let Some(escape) = self.on_escape {
+                btn = btn.on_key(escape_only_action(escape));
+            }
+        }
+        btn = btn.focus_ring(2.0, 2.0, k.c.border_focus);
         if let Some(key) = self.key {
             btn = btn.key(key);
         }
