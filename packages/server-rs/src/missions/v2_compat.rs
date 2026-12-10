@@ -759,8 +759,12 @@ async fn control(
     ensure_owned(&before_opened, before_doc)?;
     let before_status = before_doc["status"].as_str();
     let before_rev = before_doc["revision"].as_u64();
-    let already_paused_by_calendar =
-        action == "pause" && before_status == Some("paused") && expected_revision.is_some_and(|exp| before_rev.is_some_and(|cur| cur > exp));
+    let has_schedules = before_doc["schedules"].as_array().is_some_and(|arr| !arr.is_empty());
+    let already_paused_by_calendar = action == "pause"
+        && graceful == Some(true)
+        && has_schedules
+        && before_status == Some("paused")
+        && expected_revision.is_some_and(|exp| before_rev.is_some_and(|cur| cur > exp));
     if already_paused_by_calendar {
         return Ok(Json(build_control_response(
             before_doc,
@@ -792,7 +796,6 @@ async fn control(
         .filter(|s| valid_id(s, 240))
         .is_none()
         .then(|| coordinator_session_id(before_doc));
-    let has_schedules = before_doc["schedules"].as_array().is_some_and(|arr| !arr.is_empty());
     let has_running_run = before_doc["runs"]
         .as_array()
         .is_some_and(|runs| runs.iter().any(|run| run["status"].as_str() == Some("running")));

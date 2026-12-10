@@ -378,7 +378,7 @@ impl Lifecycle {
         !self.busy(source)
             && (self.intents.len() < CAPACITY || self.intents.contains_key(&source.mission))
             && self.intents.get(&source.mission).is_none_or(|intent| {
-                intent.target == source.target
+                same_or_materialized_target(&intent.target, &source.target)
                     && durable(header).as_ref() == Some(&intent.request)
                     && intent.acknowledged.is_none()
             })
@@ -386,7 +386,8 @@ impl Lifecycle {
 
     fn release_durable_intent(&mut self, source: &Source, header: &MapHeader) {
         if self.intents.get(&source.mission).is_some_and(|intent| {
-            intent.target == source.target && durable(header).as_ref() == Some(&intent.request)
+            same_or_materialized_target(&intent.target, &source.target)
+                && durable(header).as_ref() == Some(&intent.request)
         }) {
             self.intents.remove(&source.mission);
         }
@@ -405,7 +406,7 @@ impl Lifecycle {
     pub fn replayable(&self, source: &Source, revision: u64) -> bool {
         self.current.as_ref() == Some(source)
             && self.intents.get(&source.mission).is_some_and(|intent| {
-                intent.target == source.target
+                same_or_materialized_target(&intent.target, &source.target)
                     && intent.checked == Some(revision)
                     && intent.flight.is_none()
                     && intent.acknowledged.is_none()
@@ -453,7 +454,7 @@ impl Lifecycle {
                 .insert(source.mission.clone(), Intent::new(source, request, None));
         }
         if let Some(intent) = self.intents.get_mut(&source.mission)
-            && intent.target == source.target
+            && same_or_materialized_target(&intent.target, &source.target)
             && intent.flight.is_none()
         {
             intent.checked = None;
@@ -470,7 +471,7 @@ impl Lifecycle {
         observed: u64,
     ) -> Option<LifecycleRequest> {
         let intent = self.intents.get_mut(&source.mission)?;
-        if intent.flight.is_some() || intent.target != source.target {
+        if intent.flight.is_some() || !same_or_materialized_target(&intent.target, &source.target) {
             return None;
         }
         if header.is_some() && intent.checking.is_some_and(|(_, since)| observed <= since) {
@@ -746,6 +747,16 @@ fn durable(header: &MapHeader) -> Option<LifecycleRequest> {
         expected_revision: receipt.expected_revision,
         graceful: receipt.graceful,
     })
+}
+
+fn same_or_materialized_target(intent: &LifecycleTarget, source: &LifecycleTarget) -> bool {
+    intent == source
+        || (intent.mission == source.mission
+            && intent.project == source.project
+            && intent.canonical == source.canonical
+            && intent.coordinator_location == source.coordinator_location
+            && intent.coordinator.starts_with("pending:")
+            && !source.coordinator.starts_with("pending:"))
 }
 
 fn completed(receipt: &ControlReceipt, request: &LifecycleRequest) -> bool {
