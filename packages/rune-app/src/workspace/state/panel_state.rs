@@ -119,7 +119,12 @@ pub(crate) fn mission_panel(s: &State, touch: bool) -> El {
                 briefing_act,
                 open_mission_conversation,
             ));
-        missions::panel_body(
+        let prefs = s.settings.shared.borrow();
+        let model_prefs = (
+            prefs.saved(codenomad_client::settings::Owner::Config),
+            prefs.saved(codenomad_client::settings::Owner::State),
+        );
+        missions::panel_body_with_model_prefs(
             panel,
             mission_edit,
             actions,
@@ -127,6 +132,7 @@ pub(crate) fn mission_panel(s: &State, touch: bool) -> El {
             Some(std::rc::Rc::new(open_mission_question)),
             touch,
             on_mission_reader_open,
+            model_prefs,
         )
     })
 }

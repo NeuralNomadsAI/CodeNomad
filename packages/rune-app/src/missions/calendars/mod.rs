@@ -22,7 +22,7 @@ use codenomad_client::{
 use editor::{CalendarEditor, unsupported_error_key};
 
 pub(super) use coordinator::CoordinatorChoice;
-pub(super) use editor::{NewCalendar, ScheduleDraft};
+pub(super) use editor::{NewCalendar, ScheduleDraft, SchedulePicker};
 pub(super) use editor_view::schedule_view;
 pub(crate) use view::{delete_confirmation, inline_detail};
 

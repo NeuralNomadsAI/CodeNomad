@@ -61,6 +61,7 @@ pub(crate) fn panel<S: 'static>(ui: &Panel, owner: Owner<S>) -> El {
     panel_body(ui, owner, rune::el(), None, None, false, |_, _| {})
 }
 
+#[cfg(test)]
 pub(crate) fn panel_body<S: 'static>(
     ui: &Panel,
     owner: Owner<S>,
@@ -69,6 +70,29 @@ pub(crate) fn panel_body<S: 'static>(
     open_question: Option<OpenQuestion<S>>,
     touch: bool,
     on_reader_open: fn(&mut S, &mut Tx),
+) -> El {
+    panel_body_with_model_prefs(
+        ui,
+        owner,
+        actions,
+        open_task,
+        open_question,
+        touch,
+        on_reader_open,
+        (None, None),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn panel_body_with_model_prefs<S: 'static>(
+    ui: &Panel,
+    owner: Owner<S>,
+    actions: El,
+    open_task: Option<OpenTask<S>>,
+    open_question: Option<OpenQuestion<S>>,
+    touch: bool,
+    on_reader_open: fn(&mut S, &mut Tx),
+    model_prefs: (Option<&serde_json::Value>, Option<&serde_json::Value>),
 ) -> El {
     let staged = ui.toolbar_staging.take();
     let heading = t("missions.control.mapLabel");
@@ -79,6 +103,7 @@ pub(crate) fn panel_body<S: 'static>(
         scope: ui.scope.clone(),
     };
     let mut actions = Some(actions);
+    let mut editor_layers = Vec::new();
     let mut list = mtheme::column()
         .key("missions-list")
         .role("tree")
@@ -201,17 +226,21 @@ pub(crate) fn panel_body<S: 'static>(
                 actions,
                 open_question.clone(),
                 on_reader_open,
+                &mut editor_layers,
             )));
         }
     }
     let mut body = mtheme::panel_scroll();
-    let mut editor_layers = Vec::new();
     if let Some(brief) = super::briefs_view::view(ui, scoped.clone()) {
         body = body.child(brief);
     }
-    if let Some(editor_el) =
-        super::one_time_view::view(ui, scoped.clone(), on_reader_open, &mut editor_layers)
-    {
+    if let Some(editor_el) = super::one_time_view::view(
+        ui,
+        scoped.clone(),
+        on_reader_open,
+        model_prefs,
+        &mut editor_layers,
+    ) {
         body = body.child(editor_el);
     }
     body = body.child(list);
@@ -243,6 +272,7 @@ pub(crate) fn panel_body<S: 'static>(
             actions,
             open_question,
             on_reader_open,
+            &mut editor_layers,
         )));
     }
     // Mirrors MissionControl.tsx (`cleanupPending`): only pending cleanups belong in the

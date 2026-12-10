@@ -20,6 +20,7 @@ pub(super) fn detail<S: 'static>(
     actions: El,
     open_question: Option<OpenQuestion<S>>,
     on_reader_open: fn(&mut S, &mut Tx),
+    layers: &mut Vec<El>,
 ) -> El {
     let detail = &ui.detail;
     let mut result = mtheme::column()
@@ -73,6 +74,7 @@ pub(super) fn detail<S: 'static>(
             ui,
             calendar,
             owner.clone(),
+            layers,
         ));
     }
     if let Some(snapshot) = &detail.snapshot {

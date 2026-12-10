@@ -43,4 +43,6 @@ pub(crate) use recovery::{Recovery, controls as recovery_controls};
 pub(crate) use task_seen::TaskSeen;
 #[cfg(test)]
 pub(crate) use view::panel;
+#[cfg(test)]
 pub(crate) use view::panel_body;
+pub(crate) use view::panel_body_with_model_prefs;

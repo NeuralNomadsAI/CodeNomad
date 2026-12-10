@@ -36,6 +36,7 @@ pub(crate) fn inline_detail<S: 'static>(
     ui: &Panel,
     calendar: &CalendarView,
     owner: Scoped<S>,
+    layers: &mut Vec<El>,
 ) -> El {
     let loc = locale();
     let busy = ui.calendars.busy_mutation();
@@ -92,7 +93,12 @@ pub(crate) fn inline_detail<S: 'static>(
     }
 
     if editing && let Some(editor) = ui.calendars.editor.as_ref() {
-        detail = detail.child(editor_view(editor, busy || ui.briefs.mode.is_some(), owner));
+        detail = detail.child(editor_view(
+            editor,
+            busy || ui.briefs.mode.is_some(),
+            owner,
+            layers,
+        ));
     }
     let runs: Vec<String> = calendar
         .history()

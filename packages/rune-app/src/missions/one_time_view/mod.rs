@@ -10,7 +10,7 @@ use super::{
     briefs::Editor as BriefEditor,
     briefs_view,
     directory::Panel,
-    one_time::{CreateDraft, Mode},
+    one_time::{CreateDraft, CreatePicker, Mode},
     view::{Scoped, display_row_title, template_label},
 };
 use crate::strings::{locale, t};
@@ -39,11 +39,19 @@ pub(super) fn view<S: 'static>(
     ui: &Panel,
     owner: Scoped<S>,
     on_reader_open: fn(&mut S, &mut Tx),
+    model_prefs: (Option<&serde_json::Value>, Option<&serde_json::Value>),
     layers: &mut Vec<El>,
 ) -> Option<El> {
     let ctrl = &ui.one_time;
     match ctrl.mode.as_ref()? {
-        Mode::Create(draft) => Some(create_view(ui, draft, owner, on_reader_open, layers)),
+        Mode::Create(draft) => Some(create_view(
+            ui,
+            draft,
+            owner,
+            on_reader_open,
+            model_prefs,
+            layers,
+        )),
         Mode::Edit(draft) => Some(edit_view(ui, draft, owner, on_reader_open)),
         Mode::Delete(_) => None,
     }
@@ -95,6 +103,7 @@ fn create_view<S: 'static>(
     draft: &CreateDraft,
     owner: Scoped<S>,
     on_reader_open: fn(&mut S, &mut Tx),
+    model_prefs: (Option<&serde_json::Value>, Option<&serde_json::Value>),
     layers: &mut Vec<El>,
 ) -> El {
     let ctrl = &ui.one_time;
@@ -171,38 +180,54 @@ fn create_view<S: 'static>(
         .build(&field_kit(dark))
         .key("mission-one-time-notes");
 
-    let tpl_owner = owner.clone();
-    let template_row = rune_theme_codenomad::selection_controls::RadioGroup::new(
-        "mission-one-time-templates",
-        t("missions.control.template"),
-    )
-    .horizontal()
-    .disabled(locked)
-    .items(ALL_TEMPLATES.into_iter().map(|tpl| {
-        let key = format!("mission-one-time-template-{tpl:?}");
-        rune_theme_codenomad::selection_controls::Radio::new(
-            key.clone(),
-            template_label(tpl),
-            draft.template == tpl,
+    let template_labels: Vec<&'static str> =
+        ALL_TEMPLATES.into_iter().map(template_label).collect();
+    let tpl_open = draft.open_picker == Some(CreatePicker::Template) && !locked;
+    let tpl_toggle_owner = owner.clone();
+    let tpl_close_owner = owner.clone();
+    let tpl_choose_owner = owner.clone();
+    let template_row = chrome::build_picker(
+        chrome::full_picker(
+            "mission-one-time-template",
+            t("missions.control.template"),
+            &template_labels,
         )
-        .key(key)
-    }))
-    .on_select_tx(move |state: &mut S, index, _, tx| {
-        let Some(&tpl) = ALL_TEMPLATES.get(index) else {
-            return;
-        };
-        if let Some(panel) = tpl_owner.get(state).0 {
-            let prefs = panel.one_time.prefs.clone();
-            if let Some(Mode::Create(d)) = &mut panel.one_time.mode {
-                d.set_template(tpl, &prefs);
+        .current(Some(template_label(draft.template)))
+        .disabled(locked)
+        .open(tpl_open)
+        .on_toggle(move |state: &mut S| {
+            if let Some(panel) = tpl_toggle_owner.get(state).0
+                && let Some(Mode::Create(d)) = &mut panel.one_time.mode
+            {
+                d.set_open_picker((!tpl_open).then_some(CreatePicker::Template));
             }
-            if tpl == Template::Compare {
-                panel.ensure_one_time_catalog();
+        })
+        .on_close(move |state: &mut S| {
+            if let Some(panel) = tpl_close_owner.get(state).0
+                && let Some(Mode::Create(d)) = &mut panel.one_time.mode
+            {
+                d.set_open_picker(None);
             }
-            tx.instant();
-        }
-    })
-    .build();
+        })
+        .on_choose(move |state: &mut S, value, _| {
+            if let Some(panel) = tpl_choose_owner.get(state).0 {
+                let prefs = panel.one_time.prefs.clone();
+                let chosen = ALL_TEMPLATES
+                    .into_iter()
+                    .find(|&tpl| template_label(tpl) == value);
+                if let Some(Mode::Create(d)) = &mut panel.one_time.mode {
+                    d.open_picker = None;
+                    if let Some(tpl) = chosen {
+                        d.set_template(tpl, &prefs);
+                    }
+                }
+                if chosen == Some(Template::Compare) {
+                    panel.ensure_one_time_catalog();
+                }
+            }
+        }),
+        layers,
+    );
 
     let playbook_owner = owner.clone();
     let pb_tpl = draft.template;
@@ -224,15 +249,17 @@ fn create_view<S: 'static>(
     .key("mission-editor-playbook");
 
     let profiles_toggle_owner = owner.clone();
-    let profiles_toggle = theme::button(
+    let profiles_toggle = mtheme::reader_disclosure_trigger(
         t("missions.create.agents"),
-        Flat,
-        false,
+        draft.profiles_open,
         move |state: &mut S, tx| {
             if let Some(panel) = profiles_toggle_owner.get(state).0 {
                 let opening = match &mut panel.one_time.mode {
                     Some(Mode::Create(d)) => {
                         d.profiles_open = !d.profiles_open;
+                        if !d.profiles_open {
+                            d.open_picker = None;
+                        }
                         d.profiles_open
                     }
                     _ => false,
@@ -244,7 +271,6 @@ fn create_view<S: 'static>(
             }
         },
     )
-    .expanded(draft.profiles_open)
     .key("mission-one-time-profiles-toggle");
 
     let start_owner = owner.clone();
@@ -322,10 +348,17 @@ fn create_view<S: 'static>(
                 .wrap_anywhere(),
         )
         .child(mtheme::action_bar().child(playbook_btn))
-        .child(mtheme::action_bar().child(profiles_toggle));
+        .child(profiles_toggle);
 
     if draft.profiles_open {
-        body = body.child(profiles_section(ui, draft, locked, owner.clone()));
+        body = body.child(profiles_section(
+            ui,
+            draft,
+            locked,
+            owner.clone(),
+            model_prefs,
+            layers,
+        ));
     }
 
     body = body.child(chrome::setting_row_with_info(
@@ -340,6 +373,7 @@ fn create_view<S: 'static>(
                 &calendar.schedule,
                 locked,
                 owner.clone(),
+                layers,
             ))
             .child(coordinator_picker(
                 &calendar.coordinator,

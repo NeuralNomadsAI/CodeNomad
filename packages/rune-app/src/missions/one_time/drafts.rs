@@ -12,6 +12,14 @@ use codenomad_client::{
 };
 use rune::edit::TextEdit;
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(in crate::missions) enum CreatePicker {
+    Template,
+    RoleAgent(String),
+    RoleModel(String),
+    RoleVariant(String),
+}
+
 pub(in crate::missions) struct CreateDraft {
     pub(in crate::missions) parent_id: Option<String>,
     pub(in crate::missions) title: TextEdit,
@@ -23,6 +31,7 @@ pub(in crate::missions) struct CreateDraft {
     pub(in crate::missions) profiles_custom: bool,
     pub(in crate::missions) task_mode_custom: bool,
     pub(in crate::missions) profiles_open: bool,
+    pub(in crate::missions) open_picker: Option<CreatePicker>,
     pub(in crate::missions) start_on_creation: bool,
     pub(in crate::missions) request_id: String,
     pub(in crate::missions) last_payload: Option<String>,
@@ -51,6 +60,7 @@ impl CreateDraft {
             profiles_custom: false,
             task_mode_custom: false,
             profiles_open: false,
+            open_picker: None,
             start_on_creation: false,
             request_id: request_id().unwrap_or_else(|_| "req-create".into()),
             last_payload: None,
@@ -80,6 +90,7 @@ impl CreateDraft {
             return;
         }
         self.template = next;
+        self.open_picker = None;
         self.validation_error = None;
         if !self.profiles_custom && prefs.defaults_valid {
             self.profiles = mission_defaults_for(&prefs.defaults, to_settings_template(next), true);
@@ -125,6 +136,7 @@ impl CreateDraft {
             .task_mode
             .unwrap_or_else(|| default_task_mode(prefs, self.template));
         self.profiles_open |= self.template == Template::Compare;
+        self.open_picker = None;
         self.validation_error = None;
         self.brief_library.use_model(model);
     }
@@ -162,6 +174,26 @@ impl CreateDraft {
         let mut exec = self.execution_for(role).unwrap_or_default();
         exec.model = model;
         self.profiles = change_mission_profile(self.profiles.as_ref(), role, exec);
+    }
+
+    pub(in crate::missions) fn set_open_picker(&mut self, picker: Option<CreatePicker>) {
+        if picker.is_some()
+            && let Some(calendar) = self.calendar.as_deref_mut()
+        {
+            calendar.schedule.open_picker = None;
+            calendar.coordinator.picker_open = false;
+        }
+        self.open_picker = picker;
+    }
+
+    pub(in crate::missions) fn set_role_variant(&mut self, role: &str, variant: Option<String>) {
+        let mut exec = self.execution_for(role).unwrap_or_default();
+        if let Some(model) = exec.model.as_mut() {
+            self.profiles_custom = true;
+            self.validation_error = None;
+            model.variant = variant;
+            self.profiles = change_mission_profile(self.profiles.as_ref(), role, exec);
+        }
     }
 
     pub(in crate::missions) fn execution_for(&self, role: &str) -> Option<MissionExecution> {
