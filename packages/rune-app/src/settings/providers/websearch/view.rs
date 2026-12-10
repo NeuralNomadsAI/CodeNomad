@@ -247,20 +247,17 @@ fn connect_panel<S: 'static>(
         col()
             .full_width()
             .separate(Space::Sm)
-            .child(
-                layout::action_row()
-                    .child(text(&title).text_role(TextRole::Title).role("heading"))
-                    .child(
-                        chrome::secondary_action(
-                            t("settings.providers.actions.close"),
-                            locked,
-                            move |s: &mut S| {
-                                access(s).cancel_websearch_key();
-                            },
-                        )
-                        .key("websearch-connect-close"),
-                    ),
-            )
+            .child(chrome::card_header_control(
+                &title,
+                chrome::secondary_action(
+                    t("settings.providers.actions.close"),
+                    locked,
+                    move |s: &mut S| {
+                        access(s).cancel_websearch_key();
+                    },
+                )
+                .key("websearch-connect-close"),
+            ))
             .child(
                 col()
                     .full_width()
@@ -274,12 +271,14 @@ fn connect_panel<S: 'static>(
                     ),
             )
             .child(
-                chrome::primary_action(
-                    t("settings.providers.actions.connect"),
-                    locked || !key_ready,
-                    submit,
-                )
-                .key("websearch-connect-submit"),
+                layout::action_row().child(
+                    chrome::primary_action(
+                        t("settings.providers.actions.connect"),
+                        locked || !key_ready,
+                        submit,
+                    )
+                    .key("websearch-connect-submit"),
+                ),
             ),
     )
 }

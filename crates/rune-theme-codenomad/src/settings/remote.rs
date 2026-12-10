@@ -181,3 +181,263 @@ pub fn server_row(row_key: String, name: &str, base_url: &str, actions: Vec<El>)
         )
         .child(row().center_y().separate(Space::Xs).children(actions))
 }
+
+/// Card heading row for Remote Access sections with a leading icon and optional right-aligned control.
+pub fn remote_card_header(icon_key: &str, title: &str, trailing: Option<El>) -> El {
+    let glyph = match icon_key {
+        "shield-check" => &icons::SHIELD_CHECK,
+        "network" => &icons::NETWORK,
+        "monitor-up" => &icons::MONITOR_UP,
+        "server" => &icons::SERVER,
+        _ => &icons::INFO,
+    };
+    SectionHeader::new(title)
+        .scale(HeaderScale::Card)
+        .legacy_scale(legacy_scale())
+        .icon(glyph)
+        .maybe_trailing(trailing)
+        .build()
+}
+
+/// Direct HTTPS pairing row: single horizontal row on desktop (title left, picker + action right),
+/// stacked compactly only when `stacked_controls()` is active.
+pub fn remote_direct_pairing_row(title: &str, picker: El, action: El) -> El {
+    if super::stacked_controls() {
+        return col()
+            .key("remote-direct-pairing")
+            .full_width()
+            .min_w(0.0)
+            .py(4.0)
+            .separate(Space::Xs)
+            .child(text(title).font(setting_label_style()).wrap())
+            .child(el().full_width().min_w(0.0).child(picker))
+            .child(layout::action_row().child(action));
+    }
+    row()
+        .key("remote-direct-pairing")
+        .full_width()
+        .min_w(0.0)
+        .py(5.0)
+        .center_y()
+        .justify_between()
+        .flex_wrap()
+        .separate(Space::Md)
+        .child(text(title).font(setting_label_style()).shrink().wrap())
+        .child(
+            row()
+                .shrink()
+                .min_w(0.0)
+                .center_y()
+                .flex_wrap()
+                .separate(Space::Sm)
+                .child(picker)
+                .child(action),
+        )
+}
+
+/// Paired device card: device metadata stack on the left, revoke action vertically centered on the right.
+pub fn remote_device_card(
+    name: &str,
+    origin: &str,
+    approved: Option<&str>,
+    detail: &str,
+    detail_status: bool,
+    action: El,
+) -> El {
+    let t = tokens(layout::dark());
+    let copy = col()
+        .grow(1.0)
+        .shrink()
+        .min_w(0.0)
+        .separate(Space::Xxs)
+        .child(
+            text(name)
+                .font(setting_label_style())
+                .color(t.color("text-primary"))
+                .wrap(),
+        )
+        .child(
+            text(origin)
+                .text_role(TextRole::Small)
+                .color(t.color("text-muted"))
+                .wrap(),
+        )
+        .children(approved.map(|line| {
+            text(line)
+                .text_role(TextRole::Small)
+                .color(t.color("text-muted"))
+                .wrap()
+        }))
+        .child(
+            text(detail)
+                .text_role(TextRole::Small)
+                .color(t.color("text-muted"))
+                .role(if detail_status { "status" } else { "text" })
+                .wrap(),
+        );
+    Card::inset()
+        .pad_style(CardPadding::Compact)
+        .no_gap()
+        .child(
+            row()
+                .full_width()
+                .min_w(0.0)
+                .center_y()
+                .justify_between()
+                .flex_wrap()
+                .separate(Space::Md)
+                .child(copy)
+                .child(action),
+        )
+        .build()
+}
+
+/// Summary row pairing stacked copy lines on the left with an intrinsic-width action on the right
+/// (matching Solid `.settings-password-summary-row`).
+pub fn remote_summary_row(lines: impl IntoIterator<Item = El>, action: Option<El>) -> El {
+    row()
+        .full_width()
+        .min_w(0.0)
+        .center_y()
+        .justify_between()
+        .flex_wrap()
+        .separate(Space::Md)
+        .child(
+            col()
+                .grow(1.0)
+                .shrink()
+                .min_w(0.0)
+                .separate(Space::Xxs)
+                .children(lines),
+        )
+        .children(action)
+}
+
+/// Reachable address card: URL and scope metadata on the left, action buttons aligned on the right
+/// (wrapping cleanly on narrow widths), with optional QR code and error below.
+pub fn remote_address_card(
+    key: String,
+    url: &str,
+    subtitle: &str,
+    actions: impl IntoIterator<Item = El>,
+    qr: Option<El>,
+    error: Option<El>,
+) -> El {
+    let t = tokens(layout::dark());
+    let main_row = row()
+        .full_width()
+        .min_w(0.0)
+        .center_y()
+        .justify_between()
+        .flex_wrap()
+        .separate(Space::Sm)
+        .child(
+            col()
+                .grow(1.0)
+                .shrink()
+                .min_w(0.0)
+                .separate(Space::Xxs)
+                .child(
+                    text(url)
+                        .text_role(TextRole::Mono)
+                        .color(t.color("text-primary"))
+                        .wrap()
+                        .literal_direction(),
+                )
+                .child(
+                    text(subtitle)
+                        .text_role(TextRole::Small)
+                        .color(t.color("text-muted"))
+                        .wrap(),
+                ),
+        )
+        .child(
+            row()
+                .shrink()
+                .min_w(0.0)
+                .center_y()
+                .flex_wrap()
+                .separate(Space::Xs)
+                .children(actions),
+        );
+    let body = col()
+        .full_width()
+        .min_w(0.0)
+        .separate(Space::Sm)
+        .child(main_row)
+        .children(qr.map(|code| row().full_width().center().child(code)))
+        .children(error);
+    Card::inset()
+        .key(key)
+        .pad_style(CardPadding::Compact)
+        .no_gap()
+        .child(body)
+        .build()
+}
+
+/// Full-width bordered disclosure bar for secondary reachable addresses matching Solid
+/// `.remote-address-disclosure-trigger` (centered label, trailing animated chevron).
+pub fn remote_address_disclosure_toggle<S: 'static>(
+    key: &str,
+    label: &str,
+    expanded: bool,
+    on_toggle: impl Fn(&mut S) + 'static,
+) -> El {
+    let dark = layout::dark();
+    let t = tokens(dark);
+    let kit = &*crate::kit(dark);
+    let toggle = std::rc::Rc::new(on_toggle);
+    let press = toggle.clone();
+    let arrow = crate::disclosure::chevron_rtl(expanded, 14.0).color(t.color("text-secondary"));
+    row()
+        .key(key)
+        .role("button")
+        .label(label)
+        .expanded(expanded)
+        .focusable(true)
+        .cursor(rune::Cursor::Pointer)
+        .full_width()
+        .min_w(0.0)
+        .min_h(36.0)
+        .px(t.space(Space::Sm).px())
+        .py(t.space(Space::Xs).px())
+        .center_y()
+        .justify_between()
+        .separate(Space::Sm)
+        .fill(t.color("surface-inset"))
+        .border(1.0, t.color("border-base"))
+        .hover(t.color("surface-hover-overlay"))
+        .focus_ring(2.0, 2.0, kit.c.border_focus)
+        .child(el().w(16.0).a11y_hidden())
+        .child(
+            row().grow(1.0).shrink().min_w(0.0).center().child(
+                text(label)
+                    .font(setting_label_style())
+                    .color(t.color("text-primary"))
+                    .wrap()
+                    .a11y_hidden(),
+            ),
+        )
+        .child(el().size(16.0, 16.0).center().a11y_hidden().child(arrow))
+        .on_press(move |s| press(s))
+        .on_key(move |s, event, tx| {
+            if event.mods != rune::Mods::default() {
+                return false;
+            }
+            match event.key {
+                rune::Key::Enter => {
+                    if !tx.key_repeat() {
+                        toggle(s);
+                    }
+                    true
+                }
+                rune::Key::Text(ref ch) if ch == " " => {
+                    if !tx.key_repeat() {
+                        toggle(s);
+                    }
+                    true
+                }
+                _ => false,
+            }
+        })
+}

@@ -288,12 +288,18 @@ fn recognized_card<S: 'static>(
             );
         }
         choices = choices.child(
-            chrome::secondary_action(t("alertDialog.actions.cancel"), false, move |s: &mut S| {
-                if let Some(panel) = access(s) {
-                    panel.dismiss_overlay();
-                }
-            })
-            .key(format!("integration-offer-cancel-{id}")),
+            layout::action_row().child(
+                chrome::secondary_action(
+                    t("alertDialog.actions.cancel"),
+                    false,
+                    move |s: &mut S| {
+                        if let Some(panel) = access(s) {
+                            panel.dismiss_overlay();
+                        }
+                    },
+                )
+                .key(format!("integration-offer-cancel-{id}")),
+            ),
         );
         card = card.child(chrome::card(choices));
     }

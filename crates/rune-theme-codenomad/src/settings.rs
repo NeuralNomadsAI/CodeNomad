@@ -22,7 +22,8 @@ mod tests;
 
 pub use actions::{
     ActionIcon, icon_label_action, primary_action, primary_action_icon, primary_action_tx,
-    secondary_action, secondary_action_icon, secondary_action_tx, text_link_button,
+    secondary_action, secondary_action_icon, secondary_action_icon_tx, secondary_action_tx,
+    text_link_button,
 };
 use choices::{LANGUAGE_PICKER_WIDTH, table_width};
 pub use choices::{
@@ -44,8 +45,9 @@ pub use providers::{
     model_visibility_row, model_visibility_toolbar, provider_card_header, tool_icon_button,
 };
 pub use remote::{
-    refresh_icon_button, remote_header, remote_status_card, server_action_icon_button, server_row,
-    server_scope_badge,
+    refresh_icon_button, remote_address_card, remote_address_disclosure_toggle, remote_card_header,
+    remote_device_card, remote_direct_pairing_row, remote_header, remote_status_card,
+    remote_summary_row, server_action_icon_button, server_row, server_scope_badge,
 };
 pub(crate) use rows::setting_label_style;
 use rows::stacked_row;
