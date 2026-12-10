@@ -460,9 +460,21 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .unwrap_or_default();
     let (source_icon, source_label) = source_display(s, l);
     let (browse_count, browse_body) = if let Some(selected) = remote {
-        let count = l.folders.listing().map(|listing| {
-            recent::format_item_count(listing.folders.len() + remote_sidecars.len())
-        });
+        #[cfg(not(target_arch = "wasm32"))]
+        let approval_active = l.access_request.active();
+        #[cfg(target_arch = "wasm32")]
+        let approval_active = false;
+        let browse_ready = l.connection.is_some()
+            && !l.authentication_required
+            && !launcher::saved_server::can_forget(l)
+            && !approval_active;
+        let count = browse_ready
+            .then(|| {
+                l.folders.listing().map(|listing| {
+                    recent::format_item_count(listing.folders.len() + remote_sidecars.len())
+                })
+            })
+            .flatten();
         (
             count,
             remote::view(
@@ -615,6 +627,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         retry,
         source_icon,
         &source_label,
+        remote.is_some(),
     ));
 
     let recent_filter = has_recents.then(|| {

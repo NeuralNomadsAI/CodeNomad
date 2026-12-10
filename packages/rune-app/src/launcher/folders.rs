@@ -123,6 +123,8 @@ pub(super) fn poll(s: &mut State) -> bool {
         Some(listing) => {
             if let Some(path) = &listing.absolute {
                 l.folder = TextEdit::new(path);
+            } else {
+                l.folder = TextEdit::default();
             }
             l.folders.listing = Some(listing);
         }

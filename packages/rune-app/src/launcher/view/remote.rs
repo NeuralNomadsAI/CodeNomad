@@ -14,16 +14,21 @@ use rune_theme_codenomad::{
     layout::{self, Layout, literal_field},
 };
 
+fn supports_pairing_link(base_url: &str) -> bool {
+    url::Url::parse(base_url.trim()).ok().is_some_and(|parsed| {
+        parsed.scheme().eq_ignore_ascii_case("https") && parsed.host_str().is_some()
+    })
+}
+
 fn is_opentunnel(base_url: &str) -> bool {
-    let rest = base_url
-        .strip_prefix("https://")
-        .or_else(|| base_url.strip_prefix("http://"))
-        .unwrap_or(base_url);
-    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
-    let host = authority.split('@').next_back().unwrap_or("");
-    let host = host.split(':').next().unwrap_or("");
-    host.eq_ignore_ascii_case("opentunnel.xyz")
-        || host.to_ascii_lowercase().ends_with(".opentunnel.xyz")
+    let Ok(parsed) = url::Url::parse(base_url.trim()) else {
+        return false;
+    };
+    let Some(host) = parsed.host_str() else {
+        return false;
+    };
+    let lower = host.trim_end_matches('.').to_ascii_lowercase();
+    lower == "opentunnel.xyz" || lower.ends_with(".opentunnel.xyz")
 }
 
 fn connect_controls(
@@ -38,7 +43,7 @@ fn connect_controls(
         content = content.child(rune_theme_codenomad::feedback::inline_error(t(error)));
     }
     if saved_server::secrets(l) {
-        if selected.profile.base_url.starts_with("https://") {
+        if supports_pairing_link(&selected.profile.base_url) {
             content = content.child(text(t("remoteBrowse.pairingLink"))).child(
                 literal_field(&selected.pairing)
                     .label(t("remoteBrowse.pairingLink"))
@@ -155,13 +160,23 @@ pub(super) fn view(
 
     #[cfg(not(target_arch = "wasm32"))]
     if approval_active {
+        let mut section = col().full_width().separate(Space::Sm);
         if let Some(waiting_el) = l.access_request.waiting_view(screen::action(&scope, |s| {
             if let Some(l) = s.screen.launcher_mut() {
                 l.access_request.toggle_info();
             }
         })) {
-            body = body.child(theme::remote_section(waiting_el));
+            section = section.child(waiting_el);
         }
+        if approval_cancellable {
+            section = section.child(layout::action_row().child(button_tx(
+                "saved-server-cancel-approval",
+                t("alertDialog.actions.cancel"),
+                false,
+                screen::action_tx(&scope, saved_server::back),
+            )));
+        }
+        body = body.child(theme::remote_section(section));
         return body;
     }
 

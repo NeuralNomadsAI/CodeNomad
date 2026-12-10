@@ -156,3 +156,71 @@ fn a_listing_that_fails_keeps_the_folders_shown_and_says_so() {
     assert_eq!(l.folder.text, "/srv");
     assert!(rt.find("folder-0").is_some());
 }
+
+#[test]
+fn windows_drives_sentinel_clears_stale_folder_path() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://{}/", listener.local_addr().unwrap());
+    std::thread::spawn(move || {
+        for mut socket in listener.incoming().flatten() {
+            let mut request = [0u8; 4096];
+            let read = socket.read(&mut request).unwrap_or(0);
+            let head = String::from_utf8_lossy(&request[..read]);
+            let target = head.split_whitespace().nth(1).unwrap_or_default();
+            let (status, body) = match target {
+                "/api/filesystem?includeFiles=" => (
+                    "200 OK",
+                    serde_json::json!({
+                        "entries": [{"name": "Users", "path": "C:\\Users", "type": "directory"}],
+                        "metadata": {
+                            "scope": "unrestricted",
+                            "currentPath": "C:\\",
+                            "rootPath": "C:\\",
+                            "homePath": "C:\\Users\\me",
+                            "displayPath": "C:\\",
+                            "pathKind": "absolute",
+                            "parentPath": "__drives__"
+                        }
+                    }),
+                ),
+                "/api/filesystem?includeFiles=&path=__drives__" => (
+                    "200 OK",
+                    serde_json::json!({
+                        "entries": [{"name": "C:\\", "path": "C:\\", "type": "directory"}],
+                        "metadata": {
+                            "scope": "unrestricted",
+                            "currentPath": "__drives__",
+                            "rootPath": "__drives__",
+                            "displayPath": "Drives",
+                            "pathKind": "drives"
+                        }
+                    }),
+                ),
+                _ => ("400 Bad Request", serde_json::json!({"error": "ENOENT"})),
+            };
+            let body = body.to_string();
+            let _ = socket.write_all(
+                format!(
+                    "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                )
+                .as_bytes(),
+            );
+        }
+    });
+
+    let mut rt = rig(&base, "");
+    rt.update(|s, _| toggle(s));
+    settle(&mut rt);
+    assert_eq!(folder(&rt), "C:\\");
+    assert!(rt.find("folder-parent").is_some());
+
+    tap(&mut rt, "folder-parent");
+    settle(&mut rt);
+    assert_eq!(
+        folder(&rt),
+        "",
+        "navigating up from C:\\ to __drives__ must clear the stale folder path"
+    );
+    assert!(rt.find("folder-0").is_some());
+}

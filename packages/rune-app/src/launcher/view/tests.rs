@@ -3235,6 +3235,7 @@ fn saved_server_auth_failure_renders_inline_credentials_and_pairing_inside_brows
             ("https://studio.local:9899", true, true, true),
             ("http://127.0.0.1:9899", false, true, false),
             ("https://studio.opentunnel.xyz", true, false, true),
+            ("HTTPS://STUDIO.OPENTUNNEL.XYZ.", true, false, true),
         ] {
             let mut s = connected_home_state();
             {
@@ -3288,6 +3289,12 @@ fn saved_server_auth_failure_renders_inline_credentials_and_pairing_inside_brows
                 rt.find("saved-server-request-device-access").is_some(),
                 expect_request_access,
                 "{url}: Request access visibility"
+            );
+            assert!(
+                rt.elements()
+                    .iter()
+                    .all(|el| el.key.as_deref() != Some("launcher-browse-card-count")),
+                "{url}: Browse header count must stay hidden while auth controls are shown"
             );
             assert!(
                 rt.accessibility_json()
@@ -3412,6 +3419,229 @@ fn saved_server_folder_load_failure_shows_retry_and_server_root_controls() {
                 && rt.find("saved-server-folder").is_some()
                 && rt.find("saved-server-open-folder").is_some(),
             "failed subfolder navigation must show Retry, Server root, and the single-line address bar"
+        );
+    });
+}
+
+#[test]
+fn switching_back_to_connected_saved_server_tab_reloads_folders_cleanly() {
+    use std::{
+        io::{Read, Write},
+        net::TcpListener,
+        time::{Duration, Instant},
+    };
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    std::thread::spawn(move || {
+        for mut socket in listener.incoming().flatten() {
+            let mut req = [0u8; 4096];
+            let n = socket.read(&mut req).unwrap_or(0);
+            let head = String::from_utf8_lossy(&req[..n]);
+            let target = head.split_whitespace().nth(1).unwrap_or_default();
+            let (status, body) = if target == "/api/filesystem?includeFiles=" {
+                (
+                    "200 OK",
+                    serde_json::json!({
+                        "entries": [{"name": "repo", "path": "/srv/repo", "type": "directory"}],
+                        "metadata": {
+                            "scope": "unrestricted",
+                            "currentPath": "/srv",
+                            "rootPath": "/srv",
+                            "homePath": "/home/me",
+                            "displayPath": "/srv",
+                            "pathKind": "absolute",
+                            "parentPath": "/"
+                        }
+                    }),
+                )
+            } else {
+                ("404 Not Found", serde_json::json!({"error": "ENOENT"}))
+            };
+            let body = body.to_string();
+            let _ = socket.write_all(
+                format!(
+                    "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                )
+                .as_bytes(),
+            );
+        }
+    });
+
+    crate::strings::with_locale("en", || {
+        let mut s = connected_home_state();
+        settings::fixture_config(
+            &mut s,
+            &format!("http://{addr}/"),
+            serde_json::json!({ "locale": "en", "multiBackend": true }),
+        );
+        let backend = crate::backend::Backend::unauthenticated(&format!("http://{addr}/")).unwrap();
+        let profile = codenomad_client::settings::servers::RemoteServerProfile {
+            id: "srv-switch".into(),
+            name: "Studio".into(),
+            base_url: "https://studio.local:9899".into(),
+            skip_tls_verify: false,
+            tls_pin: None,
+            ssh: None,
+            extra: Default::default(),
+        };
+        let mut rt = Runtime::new(s, crate::view, (1120.0, 760.0), Env::new(false, 1.0));
+        rt.frame(0.0);
+        let remote_tab = rt.state.workspace.as_ref().unwrap().active_key().to_owned();
+        rt.update(|s, tx| {
+            let l = s.screen.launcher_mut().unwrap();
+            l.saved_server = Some(launcher::saved_server::Selection::fixture_connected(
+                profile.clone(),
+                backend.clone(),
+                "srv-remote".into(),
+            ));
+            launcher::apply_connected_for_test(s, backend.clone(), "srv-remote".into(), tx);
+        });
+        let settle = |rt: &mut Runtime<State>| {
+            let until = Instant::now() + Duration::from_secs(5);
+            while rt.state.screen.launcher().unwrap().folder.text.is_empty() {
+                assert!(Instant::now() < until, "folders did not reload");
+                rt.update(|s, tx| {
+                    let _ = launcher::poll(s, tx);
+                });
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            rt.frame(0.02);
+            rt.frame(0.02);
+        };
+        settle(&mut rt);
+        assert_eq!(rt.state.screen.launcher().unwrap().folder.text, "/srv");
+        assert!(rt.find("folder-0").is_some());
+
+        // Switch away to tab-0, then back to the connected saved-server browse tab.
+        rt.update(|s, tx| {
+            workspace::select(s, "tab-0", tx);
+        });
+        rt.frame(0.02);
+        rt.update(|s, tx| {
+            workspace::select(s, &remote_tab, tx);
+        });
+        rt.frame(0.02);
+
+        // Returning must immediately trigger folder reload (spinner, not dead empty address bar).
+        assert!(
+            rt.find("remote-server-loading").is_some() && rt.find("saved-server-folder").is_none(),
+            "returning to a connected saved-server browse tab must reload folders cleanly"
+        );
+        settle(&mut rt);
+        assert_eq!(rt.state.screen.launcher().unwrap().folder.text, "/srv");
+        assert!(rt.find("folder-0").is_some());
+    });
+}
+
+#[test]
+fn recent_tabs_header_shows_server_name_for_remote_and_icon_only_for_local() {
+    crate::strings::with_locale("en", || {
+        let mut s = connected_home_state();
+        settings::fixture_state(
+            &mut s,
+            serde_json::json!({
+                "locale": "en",
+                "remoteServers": [
+                    {
+                        "id": "srv-studio",
+                        "name": "Studio",
+                        "baseUrl": "https://studio.local:9899",
+                        "skipTlsVerify": false
+                    }
+                ]
+            }),
+        );
+        let mut rt = Runtime::new(s, crate::view, (1120.0, 760.0), Env::new(false, 1.0));
+        rt.frame(0.0);
+        rt.frame(0.02);
+
+        // Local This computer keeps icon-only Recent tabs header.
+        assert!(
+            rt.elements()
+                .iter()
+                .all(|el| el.key.as_deref() != Some("recent-source-name")),
+            "local Home must keep icon-only Recent tabs source indicator"
+        );
+
+        // Switching to a saved server shows the server display name in the Recent tabs header.
+        let profile = settings::remote_servers_snapshot(&rt.state).remove(0);
+        rt.update(|s, _| {
+            let l = s.screen.launcher_mut().unwrap();
+            l.saved_server = Some(launcher::saved_server::Selection::fixture_connected(
+                profile,
+                holding_backend(),
+                "srv-remote".into(),
+            ));
+        });
+        rt.frame(0.02);
+        let recent_name = rt
+            .elements()
+            .into_iter()
+            .find(|el| el.key.as_deref() == Some("recent-source-name"))
+            .expect("saved server Recent tabs header must show server display name");
+        assert_eq!(recent_name.text.as_deref(), Some("Studio"));
+    });
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn saved_server_device_approval_shows_explicit_cancel_button_and_hides_browse_count() {
+    crate::strings::with_locale("en", || {
+        let mut s = connected_home_state();
+        settings::fixture_config(
+            &mut s,
+            "http://127.0.0.1:1/",
+            serde_json::json!({ "locale": "en", "multiBackend": true }),
+        );
+        let backend = holding_backend();
+        let profile = codenomad_client::settings::servers::RemoteServerProfile {
+            id: "srv-approval".into(),
+            name: "Studio".into(),
+            base_url: "https://studio.opentunnel.xyz".into(),
+            skip_tls_verify: false,
+            tls_pin: None,
+            ssh: None,
+            extra: Default::default(),
+        };
+        let _updates = {
+            let l = s.screen.launcher_mut().unwrap();
+            l.saved_server = Some(launcher::saved_server::Selection::fixture_connected(
+                profile,
+                backend.clone(),
+                "srv-remote".into(),
+            ));
+            l.connection = Some(backend);
+            l.saved_server_connecting = true;
+            l.pending = true;
+            let (out, rx) = crate::bounded(1);
+            l.result = Some(rx);
+            let updates = l.access_request.begin();
+            (out, updates)
+        };
+        let mut rt = Runtime::new(s, crate::view, (1120.0, 760.0), Env::new(false, 1.0));
+        rt.frame(0.0);
+        rt.frame(0.02);
+
+        assert!(
+            rt.find("saved-server-cancel-approval").is_some(),
+            "device approval wait must render an explicit visible Cancel text button"
+        );
+        assert!(
+            rt.elements()
+                .iter()
+                .all(|el| el.key.as_deref() != Some("launcher-browse-card-count")),
+            "Browse header count must stay hidden during device approval"
+        );
+
+        let (cx, cy) = rt.find("saved-server-cancel-approval").unwrap();
+        rt.pointer_down(cx, cy);
+        rt.pointer_up(cx, cy);
+        rt.frame(0.02);
+        assert!(
+            !rt.state.screen.launcher().unwrap().saved_server_connecting,
+            "clicking Cancel during device approval must cancel the pending request"
         );
     });
 }

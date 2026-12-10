@@ -119,7 +119,11 @@ pub fn remote_address_row<S: 'static>(
         .width(None)
         .build(&crate::field_kit(dark_mode))
         .key(input_key);
-    let btn_size = t.length(Length::Control).px();
+    let btn_size = if crate::layout::touch_controls() {
+        t.length(Length::TouchTarget).px()
+    } else {
+        t.length(Length::Control).px()
+    };
     let open_btn = IconButton::action(&ARROW_RIGHT, open_label)
         .key(open_key)
         .help(open_label)
@@ -286,6 +290,119 @@ mod tests {
         assert!(
             (back[1] + back[3] * 0.5 - (info[1] + info[3] * 0.5)).abs() <= 2.0,
             "navigation controls must stay vertically centered on one row: back={back:?} info={info:?}"
+        );
+    }
+
+    #[test]
+    fn recent_header_right_shows_truncated_name_for_remote_and_icon_only_for_local() {
+        let mut remote_rt = Runtime::new(
+            (),
+            |_, _| {
+                super::super::card(
+                    "recent-test",
+                    "Recent tabs",
+                    "Recent tabs",
+                    Some("0 items".into()),
+                    Some(super::super::recent_header_right(
+                        None,
+                        &SERVER,
+                        "Very Long Saved Studio Server Name",
+                        true,
+                    )),
+                    rune::el(),
+                    None,
+                    false,
+                )
+            },
+            (240.0, 120.0),
+            Env::new(false, 1.0),
+        );
+        remote_rt.frame(0.0);
+        let remote_name = remote_rt
+            .elements()
+            .into_iter()
+            .find(|el| el.key.as_deref() == Some("recent-source-name"))
+            .expect("remote recent header must render visible server name");
+        assert_eq!(
+            remote_name.text.as_deref(),
+            Some("Very Long Saved Studio Server Name")
+        );
+        assert!(
+            remote_name.rect[0] + remote_name.rect[2] <= 240.0 + 1.0,
+            "truncated server name must stay inside narrow card width: {:?}",
+            remote_name.rect
+        );
+
+        let mut local_rt = Runtime::new(
+            (),
+            |_, _| {
+                super::super::card(
+                    "recent-test",
+                    "Recent tabs",
+                    "Recent tabs",
+                    Some("0 items".into()),
+                    Some(super::super::recent_header_right(
+                        None,
+                        &super::super::LAPTOP,
+                        "This computer",
+                        false,
+                    )),
+                    rune::el(),
+                    None,
+                    false,
+                )
+            },
+            (240.0, 120.0),
+            Env::new(false, 1.0),
+        );
+        local_rt.frame(0.0);
+        assert!(
+            local_rt
+                .elements()
+                .iter()
+                .all(|el| el.key.as_deref() != Some("recent-source-name")),
+            "local recent header must remain icon-only"
+        );
+        let indicator = local_rt
+            .elements()
+            .into_iter()
+            .find(|el| el.key.as_deref() == Some("recent-source-indicator"))
+            .expect("local recent header must keep accessible icon indicator");
+        assert_eq!(indicator.label.as_deref(), Some("This computer"));
+    }
+
+    #[test]
+    fn remote_address_row_scales_open_button_to_touch_target_in_touch_mode() {
+        let edit = TextEdit::new("/srv/app");
+        let mut rt = Runtime::new(
+            edit,
+            |edit, _| {
+                crate::layout::with_touch_controls(true, || {
+                    remote_address_row(
+                        literal_field(edit).label("Current folder"),
+                        "saved-server-folder",
+                        false,
+                        "saved-server-open-folder",
+                        "Open",
+                        false,
+                        |_: &mut TextEdit, _| {},
+                    )
+                })
+            },
+            (420.0, 200.0),
+            Env::new(false, 1.0),
+        );
+        rt.frame(0.0);
+        let open = rt
+            .elements()
+            .into_iter()
+            .find(|el| el.key.as_deref() == Some("saved-server-open-folder"))
+            .expect("open button");
+        let touch = tokens(dark()).length(Length::TouchTarget).px();
+        assert!(
+            open.rect[2] >= touch - 1.0 && open.rect[3] >= touch - 1.0,
+            "open button must scale to TouchTarget ({touch}) in touch mode: {:?}",
+            open.rect
         );
     }
 }
