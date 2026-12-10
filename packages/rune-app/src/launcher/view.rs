@@ -18,6 +18,7 @@ use rune_theme_codenomad::{
 };
 use std::rc::Rc;
 
+mod remote;
 #[cfg(test)]
 mod tests;
 
@@ -112,99 +113,6 @@ fn build_recent_menu(s: &State, entry: &recent::RecentEntry, disabled: bool) -> 
 
 fn connect_form(s: &State, l: &launcher::Launcher, busy: bool) -> El {
     let scope = s.input_scope.clone();
-    if let Some(selected) = &l.saved_server {
-        let mut content = col()
-            .full_width()
-            .separate(Space::Sm)
-            .child(text(&selected.profile.base_url).literal_direction());
-        if launcher::saved_server::secrets(l) {
-            content = content
-                .child(text(t("authRecovery.username")))
-                .child(
-                    literal_field(&selected.username)
-                        .label(t("authRecovery.username"))
-                        .disabled(busy)
-                        .on_edit(screen::edit(&scope, screen::Editor::ServerUsername))
-                        .build(&field_kit(layout::dark()))
-                        .key("saved-server-username"),
-                )
-                .child(text(t("authRecovery.password")))
-                .child(
-                    literal_field(&l.password)
-                        .label(t("authRecovery.password"))
-                        .secure()
-                        .disabled(busy)
-                        .on_edit(screen::edit(&scope, screen::Editor::Password))
-                        .on_submit(screen::action_tx(&scope, launcher::connect))
-                        .build(&field_kit(layout::dark()))
-                        .key("server-password"),
-                );
-            if selected.profile.base_url.starts_with("https://") {
-                content = content.child(text(t("remoteBrowse.pairingLink"))).child(
-                    literal_field(&selected.pairing)
-                        .label(t("remoteBrowse.pairingLink"))
-                        .secure()
-                        .disabled(busy)
-                        .on_edit(screen::edit(&scope, screen::Editor::ServerPairing))
-                        .on_submit(screen::action_tx(&scope, launcher::connect))
-                        .build(&field_kit(layout::dark()))
-                        .key("saved-server-pairing"),
-                );
-            }
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            content =
-                content.children(l.access_request.waiting_view(screen::action(&scope, |s| {
-                    if let Some(l) = s.screen.launcher_mut() {
-                        l.access_request.toggle_info();
-                    }
-                })));
-            if !l.access_request.active() && launcher::saved_server::can_request_access(l) {
-                content = content.child(button_tx(
-                    "saved-server-request-device-access",
-                    t("remoteControl.approval.request"),
-                    busy,
-                    screen::action_tx(&scope, launcher::saved_server::request_access),
-                ));
-            }
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        let (approval_active, approval_cancellable) =
-            (l.access_request.active(), l.access_request.cancellable());
-        #[cfg(target_arch = "wasm32")]
-        let (approval_active, approval_cancellable) = (false, false);
-        return theme::section_padding(
-            content.child(
-                layout::action_row()
-                    .children(launcher::saved_server::can_forget(l).then(|| {
-                        button_tx(
-                            "saved-server-forget-connection",
-                            t("rune.servers.forgetConnection"),
-                            busy,
-                            screen::action_tx(&scope, launcher::saved_server::forget),
-                        )
-                    }))
-                    .child(button_tx(
-                        "saved-server-back",
-                        t(if approval_cancellable {
-                            "alertDialog.actions.cancel"
-                        } else {
-                            "remoteBrowse.back"
-                        }),
-                        busy && (!l.saved_server_connecting
-                            || (approval_active && !approval_cancellable)),
-                        screen::action_tx(&scope, launcher::saved_server::back),
-                    ))
-                    .child(button_tx(
-                        "connect",
-                        t("folderSelection.servers.dialog.connect"),
-                        busy,
-                        screen::action_tx(&scope, launcher::connect),
-                    )),
-            ),
-        );
-    }
     #[cfg(target_arch = "wasm32")]
     let password = !crate::platform::pairing::available();
     #[cfg(not(target_arch = "wasm32"))]
@@ -331,21 +239,27 @@ fn hero_section(s: &State) -> El {
 /// The computer whose folders this launcher lists, as an icon and a name: a saved server
 /// profile, the computer a paired device remote-controls, a computer this client reaches
 /// from elsewhere, or this one.
-fn source_display(l: &launcher::Launcher) -> (&'static theme::SourceIcon, &str) {
+fn source_display(s: &State, l: &launcher::Launcher) -> (&'static theme::SourceIcon, String) {
     if let Some(selected) = l.saved_server.as_ref() {
-        (&theme::GLOBE, &selected.profile.name)
+        let all_servers = settings::remote_servers_snapshot(s);
+        let name =
+            codenomad_client::settings::servers::display_name(&selected.profile, &all_servers);
+        (&theme::SERVER, name)
     } else if l.is_paired_session() {
         (
             &theme::MONITOR_SMARTPHONE,
-            t("folderSelection.browseMenu.pairedComputer"),
+            t("folderSelection.browseMenu.pairedComputer").to_owned(),
         )
     } else if launcher::remote_client(l) {
         (
             &theme::LAPTOP,
-            t("folderSelection.browseMenu.remoteComputer"),
+            t("folderSelection.browseMenu.remoteComputer").to_owned(),
         )
     } else {
-        (&theme::LAPTOP, t("folderSelection.browseMenu.thisComputer"))
+        (
+            &theme::LAPTOP,
+            t("folderSelection.browseMenu.thisComputer").to_owned(),
+        )
     }
 }
 
@@ -392,7 +306,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let corner_actions = theme::uses_corner_actions(viewport_width);
     let hero = hero_section(s);
 
-    let status = if busy || l.error.is_some() {
+    let status = if l.saved_server.is_none() && (busy || l.error.is_some()) {
         let mut block = col().full_width().separate(Space::Xs);
         if busy {
             block = block.child(rune_theme_codenomad::loading::status(t("rune.loading")));
@@ -463,14 +377,10 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         })
     })();
 
-    if l.connection.is_none() || l.authentication_required || launcher::saved_server::can_forget(l)
-    {
+    if l.saved_server.is_none() && (l.connection.is_none() || l.authentication_required) {
         let card = theme::card(
             "launcher-connect-card",
-            l.saved_server.as_ref().map_or_else(
-                || t("folderSelection.servers.dialog.title"),
-                |selected| &selected.profile.name,
-            ),
+            t("folderSelection.servers.dialog.title"),
             t("folderSelection.servers.dialog.title"),
             None,
             None,
@@ -548,141 +458,112 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                 .collect()
         })
         .unwrap_or_default();
-    let (source_icon, source_label) = source_display(l);
-    let browse_count =
-        recent::format_item_count(1 + saved_servers.len() + sidecars.len() + remote_sidecars.len());
-    let browse_help = (crate::platform::folder_picker_available() || launcher::remote_host(l))
-        .then(|| settings::with_shortcut_label(s, source_label, "browse-folder"));
-    let folder_rows = launcher::folders::rows(l, &scope, l.pending || waiting);
-    let mut browse_body = col().full_width().child(theme::browse_row(
-        "browse",
-        source_icon,
-        source_label,
-        None,
-        browse_help,
-        l.pending || waiting,
-        screen::action_tx(&scope, launcher::browse),
-    ));
-    if remote.is_some() {
-        let label = t("directoryBrowser.currentFolder.inputAriaLabel");
-        let field = literal_field(&l.folder)
-            .label(label)
-            .disabled(busy || waiting)
-            .on_edit(screen::edit(&scope, screen::Editor::Folder))
-            .on_submit(screen::action_tx(&scope, launcher::open))
-            .build(&field_kit(layout::dark()))
-            .key("saved-server-folder");
-        browse_body = browse_body.child(theme::section_padding(
-            col()
-                .full_width()
-                .separate(Space::Xs)
-                .child(field)
-                .child(button_tx(
-                    "saved-server-open-folder",
-                    t("directoryBrowser.openCurrent"),
-                    busy || waiting || l.folder.text.trim().is_empty(),
-                    screen::action_tx(&scope, launcher::open),
-                )),
+    let (source_icon, source_label) = source_display(s, l);
+    let (browse_count, browse_body) = if let Some(selected) = remote {
+        let count = l.folders.listing().map(|listing| {
+            recent::format_item_count(listing.folders.len() + remote_sidecars.len())
+        });
+        (
+            count,
+            remote::view(
+                s,
+                l,
+                selected,
+                &source_label,
+                &remote_sidecars,
+                busy,
+                waiting,
+            ),
+        )
+    } else {
+        let count = Some(recent::format_item_count(
+            1 + saved_servers.len() + sidecars.len(),
         ));
-        browse_body = browse_body.child(button_tx(
-            "saved-server-back",
-            t("remoteBrowse.back"),
-            busy && !l.saved_server_connecting,
-            screen::action_tx(&scope, launcher::saved_server::back),
-        ));
-    }
-    if !folder_rows.is_empty() {
-        browse_body = browse_body.child(theme::section_padding(
-            col().full_width().separate(Space::Sm).children(folder_rows),
-        ));
-    }
-    for profile in &saved_servers {
-        let name = codenomad_client::settings::servers::display_name(profile, &saved_servers);
-        let a11y_label = rune_theme_codenomad::catalogue::format(
-            locale(),
-            "folderSelection.remoteProject.openProject",
-            &[("name", name.as_str())],
-        );
-        let row_key = format!("launcher-saved-server-{}", profile.id);
-        let target = profile.clone();
-        browse_body = browse_body.child(
-            theme::browse_row(
-                &row_key,
-                &theme::SERVER,
-                &name,
-                None,
-                Some(profile.base_url.clone()),
-                l.pending || waiting,
-                screen::action_tx(&scope, move |s, tx| {
-                    let Some((allow_secrets, allowed)) = s.screen.launcher().map(|l| {
-                        (
-                            launcher::server_add::secret_entry_allowed(l),
-                            saved_servers_supported(s, l),
-                        )
-                    }) else {
-                        return;
-                    };
-                    if allowed {
-                        launcher::saved_server::select(s, target.clone(), allow_secrets, tx);
-                    }
-                }),
-            )
-            .label(a11y_label),
-        );
-    }
-    let sidecar_rows = sidecars.into_iter().map(|sidecar| (sidecar, None)).chain(
-        remote_sidecars
-            .into_iter()
-            .map(|(sidecar, server)| (sidecar, Some(server))),
-    );
-    for (sidecar, server) in sidecar_rows {
-        let status_key = match sidecar.status {
-            codenomad_client::sidecars::SideCarStatus::Running => "sidecars.status.running",
-            codenomad_client::sidecars::SideCarStatus::Stopped => "sidecars.status.stopped",
-        };
-        let row_key = if server.is_some() {
-            format!("launcher-remote-sidecar-{}", sidecar.id)
-        } else {
-            format!("launcher-sidecar-{}", sidecar.id)
-        };
-        let name = sidecar.name.clone();
-        let row_disabled = l.pending || waiting || !sidecar.status.is_running();
-        let open_target = sidecar.clone();
-        browse_body = browse_body.child(theme::browse_row(
-            &row_key,
-            &theme::GLOBE,
-            &name,
-            Some(t(status_key)),
+        let browse_help = (crate::platform::folder_picker_available() || launcher::remote_host(l))
+            .then(|| settings::with_shortcut_label(s, &source_label, "browse-folder"));
+        let folder_rows = launcher::folders::rows(l, &scope, l.pending || waiting);
+        let mut body = col().full_width().child(theme::browse_row(
+            "browse",
+            source_icon,
+            &source_label,
             None,
-            row_disabled,
-            screen::action_tx(&scope, move |s, tx| match &server {
-                Some(server) => {
-                    crate::workspace::open_remote_sidecar_in_tab(
-                        s,
-                        open_target.clone(),
-                        server.clone(),
-                        tx,
-                    );
-                }
-                None => {
-                    crate::workspace::open_sidecar_in_tab(s, open_target.clone(), None, tx);
-                }
-            }),
-        ));
-    }
-    if sidecars_supported {
-        browse_body = browse_body.child(theme::browse_row(
-            "launcher-new-sidecar",
-            &theme::PLUS,
-            t("folderSelection.newSidecar"),
-            None,
-            None,
+            browse_help,
             l.pending || waiting,
-            screen::action_tx(&scope, |s, _| {
-                settings::open_sidecars(s);
-            }),
+            screen::action_tx(&scope, launcher::browse),
         ));
-    }
+        if !folder_rows.is_empty() {
+            body = body.children(folder_rows);
+        }
+        for profile in &saved_servers {
+            let name = codenomad_client::settings::servers::display_name(profile, &saved_servers);
+            let a11y_label = rune_theme_codenomad::catalogue::format(
+                locale(),
+                "folderSelection.remoteProject.openProject",
+                &[("name", name.as_str())],
+            );
+            let row_key = format!("launcher-saved-server-{}", profile.id);
+            let target = profile.clone();
+            body = body.child(
+                theme::browse_row(
+                    &row_key,
+                    &theme::SERVER,
+                    &name,
+                    None,
+                    Some(profile.base_url.clone()),
+                    l.pending || waiting,
+                    screen::action_tx(&scope, move |s, tx| {
+                        let Some((allow_secrets, allowed)) = s.screen.launcher().map(|l| {
+                            (
+                                launcher::server_add::secret_entry_allowed(l),
+                                saved_servers_supported(s, l),
+                            )
+                        }) else {
+                            return;
+                        };
+                        if allowed {
+                            launcher::saved_server::select(s, target.clone(), allow_secrets, tx);
+                        }
+                    }),
+                )
+                .label(a11y_label),
+            );
+        }
+        for sidecar in sidecars {
+            let status_key = match sidecar.status {
+                codenomad_client::sidecars::SideCarStatus::Running => "sidecars.status.running",
+                codenomad_client::sidecars::SideCarStatus::Stopped => "sidecars.status.stopped",
+            };
+            let row_key = format!("launcher-sidecar-{}", sidecar.id);
+            let name = sidecar.name.clone();
+            let row_disabled = l.pending || waiting || !sidecar.status.is_running();
+            let open_target = sidecar.clone();
+            body = body.child(theme::browse_row(
+                &row_key,
+                &theme::GLOBE,
+                &name,
+                Some(t(status_key)),
+                None,
+                row_disabled,
+                screen::action_tx(&scope, move |s, tx| {
+                    crate::workspace::open_sidecar_in_tab(s, open_target.clone(), None, tx);
+                }),
+            ));
+        }
+        if sidecars_supported {
+            body = body.child(theme::browse_row(
+                "launcher-new-sidecar",
+                &theme::PLUS,
+                t("folderSelection.newSidecar"),
+                None,
+                None,
+                l.pending || waiting,
+                screen::action_tx(&scope, |s, _| {
+                    settings::open_sidecars(s);
+                }),
+            ));
+        }
+        (count, body)
+    };
     let allows_server_add = server_add_supported(s, l);
     let stacked_metrics = theme::measure_stacked(
         cx,
@@ -698,7 +579,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         theme::BROWSE_CARD_KEY,
         t("folderSelection.browseMenu.title"),
         t("folderSelection.browseMenu.title"),
-        Some(browse_count),
+        browse_count,
         None,
         browse_body,
         browse_footer,
@@ -730,7 +611,11 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
             }),
         )
     });
-    let recent_header_right = Some(theme::recent_header_right(retry, source_icon, source_label));
+    let recent_header_right = Some(theme::recent_header_right(
+        retry,
+        source_icon,
+        &source_label,
+    ));
 
     let recent_filter = has_recents.then(|| {
         let field = SearchField::boxed(
@@ -779,6 +664,8 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         )
     } else {
         let mut list = col().full_width().role("list");
+        let recent_disabled =
+            l.pending || waiting || l.connection.is_none() || l.authentication_required;
         for entry in &recents {
             let primary_key = match &entry.project_id {
                 Some(id) => format!("project-{id}"),
@@ -800,7 +687,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                     t("folderSelection.recent.openBadge"),
                     &badge_a11y,
                     t("folderSelection.recent.switchToOpenProject"),
-                    l.pending || waiting,
+                    recent_disabled,
                     screen::action_tx(&scope, move |s: &mut State, tx: &mut Tx| {
                         workspace::select(s, &target, tx);
                     }),
@@ -809,7 +696,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
             let open_elsewhere = entry
                 .open_elsewhere
                 .then(|| t("folderSelection.recent.openElsewhere"));
-            let (trigger, _popover) = build_recent_menu(s, entry, l.pending || waiting);
+            let (trigger, _popover) = build_recent_menu(s, entry, recent_disabled);
             let open_path = entry.path.clone();
             list = list.child(theme::recent_row(
                 &primary_key,
@@ -822,7 +709,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                 open_elsewhere,
                 trigger,
                 &a11y_label,
-                l.pending || waiting,
+                recent_disabled,
                 screen::action_tx(&scope, move |s: &mut State, tx: &mut Tx| {
                     launcher::choose_project(s, &open_path, tx);
                 }),

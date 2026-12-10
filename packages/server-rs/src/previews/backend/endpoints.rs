@@ -23,7 +23,7 @@ use super::{
     deny, enabled, guard, id_ok, proof, refused, ssh,
     upstream::{
         attest_before_credentials, auth_status, login, pairing_destination, remote_metadata, server_id,
-        settle_reused_connection, transport_failure, verified_destination, verify_forward,
+        settle_reused_connection, transport_failure, url_host, verified_destination, verify_forward,
     },
 };
 use crate::{Shared, auth::Principal};
@@ -67,6 +67,67 @@ fn pairing_failures_keep_invalid_link_for_a_refused_code_only() {
         [Status::FORBIDDEN, Status::MISDIRECTED_REQUEST, Status::BAD_GATEWAY, Status::BAD_REQUEST, Status::CONFLICT]
     {
         assert_eq!(pairing_failure(status, None), "invalid_server", "{status}");
+    }
+}
+
+#[cfg(test)]
+mod redeem_logging_tests {
+    use super::*;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    async fn mock_pair_server(status: &'static str, body: &'static str) -> reqwest::Url {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            if let Ok((mut socket, _)) = listener.accept().await {
+                let mut buf = [0u8; 4096];
+                let _ = socket.read(&mut buf).await;
+                let reply = format!(
+                    "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = socket.write_all(reply.as_bytes()).await;
+            }
+        });
+        reqwest::Url::parse(&format!(
+            "http://user:pw-secret@127.0.0.1:{}/ignored?token=q-secret#frag-secret",
+            addr.port()
+        ))
+        .unwrap()
+    }
+
+    #[tokio::test]
+    async fn redeem_pairing_logs_status_and_decode_failures_without_secrets() {
+        let _capture = crate::host::log_file::start_test_capture();
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        let pair_secret = "pairing-secret-code-1234567890ab";
+
+        for (http_status, body, expected_status, expected_code) in [
+            ("401 Unauthorized", r#"{"error":"expired"}"#, 401u16, "pairing_expired"),
+            ("409 Conflict", r#"{"code":"approval_full"}"#, 409u16, "approval_full"),
+            ("503 Service Unavailable", r#"{"error":"offline"}"#, 503u16, "pairing_unavailable"),
+            ("200 OK", "not-valid-json-cred-secret", 200u16, "invalid_server"),
+            ("200 OK", r#"{"credential":"short"}"#, 200u16, "invalid_server"),
+        ] {
+            let origin = mock_pair_server(http_status, body).await;
+            let host = url_host(&origin);
+            let err = redeem_pairing(&client, &origin, pair_secret, None).await.err().expect("expected error");
+            let err_bytes = axum::body::to_bytes(err.into_body(), 4096).await.unwrap();
+            let err_json: Value = serde_json::from_slice(&err_bytes).unwrap();
+            assert_eq!(err_json["error"].as_str(), Some(expected_code));
+
+            let logs = crate::host::log_file::take_test_capture();
+            assert_eq!(logs.len(), 1, "expected one log for {http_status}: {logs:?}");
+            let (level, component, message) = &logs[0];
+            assert_eq!(*level, crate::host::log_file::Level::Info);
+            assert_eq!(component, "remote-servers");
+            assert!(message.contains(&format!("host={host}")), "missing host in {message}");
+            assert!(message.contains(&format!("status={expected_status}")), "missing status in {message}");
+            assert!(message.contains(&format!("code={expected_code}")), "missing code in {message}");
+            for forbidden in [pair_secret, "pw-secret", "q-secret", "frag-secret", "cred-secret", "short"] {
+                assert!(!message.contains(forbidden), "log leaked {forbidden:?}: {message}");
+            }
+        }
     }
 }
 
@@ -773,6 +834,13 @@ pub(super) async fn connect(State(app): State<Shared>, Path(id): Path<String>, r
     }
 }
 
+fn log_pairing_failure(origin: &reqwest::Url, status: Status, code: &str) {
+    crate::host::log_file::info(
+        "remote-servers",
+        &format!("Server pairing failed: host={} status={} code={code}", url_host(origin), status.as_u16()),
+    );
+}
+
 async fn redeem_pairing(
     client: &reqwest::Client,
     origin: &reqwest::Url,
@@ -787,16 +855,26 @@ async fn redeem_pairing(
         .timeout(Duration::from_secs(8));
     let request = if let Some(server) = expected { request.header(EXPECTED_SERVER, server) } else { request };
     let response = request.send().await.map_err(|error| ssh_failure(transport_failure(error)))?;
-    if !response.status().is_success() {
-        let status = response.status();
+    let status = response.status();
+    if !status.is_success() {
         let body =
             if status == Status::CONFLICT { crate::opencode::read_json(response, 4096).await.ok() } else { None };
-        let code = pairing_failure(status, body.as_ref().and_then(|body| body["code"].as_str()));
-        return Err(endpoint_error(Status::CONFLICT, code));
+        let mapped = pairing_failure(status, body.as_ref().and_then(|body| body["code"].as_str()));
+        log_pairing_failure(origin, status, mapped);
+        return Err(endpoint_error(Status::CONFLICT, mapped));
     }
-    let receipt = crate::opencode::read_json(response, 16 * 1024).await.map_err(|_| invalid())?;
+    let receipt = match crate::opencode::read_json(response, 16 * 1024).await {
+        Ok(receipt) => receipt,
+        Err(_) => {
+            log_pairing_failure(origin, status, "invalid_server");
+            return Err(invalid());
+        }
+    };
     settle_reused_connection().await;
-    let cookie = receipt["credential"].as_str().filter(|s| super::sound_proof(s)).ok_or_else(invalid)?;
+    let Some(cookie) = receipt["credential"].as_str().filter(|s| super::sound_proof(s)) else {
+        log_pairing_failure(origin, status, "invalid_server");
+        return Err(invalid());
+    };
     Ok(Secret::Device { cookie: format!("{}={cookie}", crate::auth::devices::COOKIE) })
 }
 

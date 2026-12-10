@@ -12,6 +12,7 @@ pub(crate) struct Selection {
     pub(super) recent_folders: Option<Vec<serde_json::Value>>,
     pub(crate) username: TextEdit,
     pub(crate) pairing: TextEdit,
+    pub(crate) info_open: bool,
 }
 
 #[cfg(test)]
@@ -38,6 +39,7 @@ impl Selection {
             recent_folders: None,
             username: TextEdit::default(),
             pairing: TextEdit::default(),
+            info_open: false,
         }
     }
 }
@@ -121,6 +123,7 @@ pub(crate) fn capture(l: &Launcher) -> Option<Selection> {
     selected.connection = Connection::capture(l);
     selected.username = TextEdit::default();
     selected.pairing = TextEdit::default();
+    selected.info_open = false;
     Some(selected)
 }
 
@@ -241,6 +244,8 @@ pub(crate) fn select(
     {
         if l.connection.is_none() && !l.pending {
             connect(l);
+        } else if l.connection.is_some() && l.project.is_none() && !l.folders.is_open() {
+            super::folders::open_at_root(l);
         }
         return true;
     }
@@ -264,6 +269,7 @@ pub(crate) fn select(
             recent_folders: None,
             username: TextEdit::default(),
             pairing: TextEdit::default(),
+            info_open: false,
         }),
     );
     l.folder = TextEdit::default();
@@ -272,7 +278,7 @@ pub(crate) fn select(
         s.session_snapshots.clear();
     }
     s.show_launcher();
-    tx.focus("browse", true);
+    tx.focus("saved-server-back", true);
     true
 }
 
@@ -512,6 +518,7 @@ pub(crate) fn restore(
             recent_folders: None,
             username: TextEdit::default(),
             pairing: TextEdit::default(),
+            info_open: false,
         }),
     );
     connect(l);
@@ -533,7 +540,7 @@ pub(crate) fn reconnect(s: &mut State) -> bool {
 pub(super) fn selected(l: &mut Launcher, tx: &mut Tx) {
     if l.saved_server.is_some() && l.project.is_none() {
         super::folders::open_at_root(l);
-        tx.focus("browse", true);
+        tx.focus("saved-server-back", true);
     }
 }
 

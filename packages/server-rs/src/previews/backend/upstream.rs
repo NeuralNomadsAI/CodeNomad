@@ -193,12 +193,16 @@ pub(super) fn is_tls_error(err: &reqwest::Error) -> bool {
     is_certificate_error_chain(std::error::Error::source(err))
 }
 
-fn error_host(error: &reqwest::Error) -> String {
-    match error.url().and_then(|url| url.host_str().map(|host| (host, url.port()))) {
+pub(super) fn url_host(url: &Url) -> String {
+    match url.host_str().map(|host| (host, url.port())) {
         Some((host, Some(port))) => format!("{host}:{port}"),
         Some((host, None)) => host.to_owned(),
         None => "unknown".into(),
     }
+}
+
+fn error_host(error: &reqwest::Error) -> String {
+    error.url().map_or_else(|| "unknown".into(), url_host)
 }
 
 fn root_error_cause(error: &reqwest::Error) -> String {
@@ -219,17 +223,14 @@ pub(super) fn transport_failure(error: reqwest::Error) -> ssh::Error {
     } else {
         ssh::Error::Network
     };
-    if matches!(classified, ssh::Error::Certificate | ssh::Error::PinMismatch) {
-        crate::host::log_file::info(
-            "remote-servers",
-            &format!(
-                "TLS verification failed: code={} host={} cause={}",
-                classified.code(),
-                error_host(&error),
-                root_error_cause(&error),
-            ),
-        );
-    }
+    let prefix = match classified {
+        ssh::Error::Certificate | ssh::Error::PinMismatch => "TLS verification failed",
+        _ => "Upstream transport failed",
+    };
+    crate::host::log_file::info(
+        "remote-servers",
+        &format!("{prefix}: code={} host={} cause={}", classified.code(), error_host(&error), root_error_cause(&error),),
+    );
     classified
 }
 
@@ -586,5 +587,40 @@ mod tests {
         assert!(is_tls_error(&err), "cause: {}", root_error_cause(&err));
         assert_eq!(transport_failure(err), ssh::Error::Certificate);
         let _ = server.await;
+    }
+
+    #[tokio::test]
+    async fn transport_failure_logs_network_error_without_url_secrets() {
+        let _capture = crate::host::log_file::start_test_capture();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            if let Ok((mut socket, _)) = listener.accept().await {
+                let mut buf = [0u8; 64];
+                let _ = socket.read(&mut buf).await;
+                drop(socket);
+            }
+        });
+
+        let client = Client::builder().no_proxy().build().unwrap();
+        let err = client
+            .get(format!("https://alice:top-secret@127.0.0.1:{}/remote-pair?code=pair-secret#frag-secret", addr.port()))
+            .send()
+            .await
+            .unwrap_err();
+        assert_eq!(transport_failure(err), ssh::Error::Network);
+        let _ = server.await;
+
+        let logs = crate::host::log_file::take_test_capture();
+        assert_eq!(logs.len(), 1, "expected one remote-servers info log: {logs:?}");
+        let (level, component, message) = &logs[0];
+        assert_eq!(*level, crate::host::log_file::Level::Info);
+        assert_eq!(component, "remote-servers");
+        assert!(message.contains("code=unreachable"), "missing unreachable code: {message}");
+        assert!(message.contains(&format!("host=127.0.0.1:{}", addr.port())), "missing host: {message}");
+        assert!(message.contains("cause="), "missing cause: {message}");
+        for forbidden in ["alice", "top-secret", "remote-pair", "pair-secret", "frag-secret"] {
+            assert!(!message.contains(forbidden), "log leaked {forbidden:?}: {message}");
+        }
     }
 }

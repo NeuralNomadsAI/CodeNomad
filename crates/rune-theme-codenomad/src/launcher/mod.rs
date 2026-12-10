@@ -1,12 +1,17 @@
 //! Theme primitives for the CodeNomad New tab / Home launcher view.
 pub mod dialogs;
 mod icons;
+mod remote;
 mod stacked;
 pub use crate::settings::icons::SERVER;
 pub use crate::shell::icons::GLOBE;
 pub use icons::{
-    BRAND_LOGO, BRAND_LOGO_BACKING, DISCORD, FOLDER, GIT_BRANCH, GITHUB, HEART, LAPTOP,
-    MONITOR_SMARTPHONE, PLUS, SCAN_QR_CODE, TRASH,
+    ARROW_LEFT, ARROW_RIGHT, ARROW_UP, BRAND_LOGO, BRAND_LOGO_BACKING, DISCORD, FOLDER, GIT_BRANCH,
+    GITHUB, HEART, LAPTOP, MONITOR_SMARTPHONE, PLUS, REFRESH_CW, SCAN_QR_CODE, TRASH,
+};
+pub use remote::{
+    folder_current_heading, folder_row, remote_address_row, remote_error, remote_loading,
+    remote_navigation_header, remote_section,
 };
 pub use stacked::{
     BROWSE_CARD_KEY, RECENT_CARD_KEY, StackedMetrics, measure_stacked, solve_stacked_heights,

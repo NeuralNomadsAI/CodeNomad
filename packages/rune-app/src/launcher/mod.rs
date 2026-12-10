@@ -134,7 +134,11 @@ pub fn browse(s: &mut State, tx: &mut Tx) {
         return;
     };
     if l.saved_server.is_some() {
-        folders::toggle(s);
+        if l.folders.is_open() {
+            tx.focus("saved-server-folder", true);
+        } else if let Some(l) = s.screen.launcher_mut() {
+            folders::open_at_root(l);
+        }
     } else if remote_host(l) {
         crate::shell::directory_browser::open(s, None, tx);
     } else if local_picker(s) {

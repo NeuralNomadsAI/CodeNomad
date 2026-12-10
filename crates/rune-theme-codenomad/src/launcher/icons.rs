@@ -1,6 +1,18 @@
 //! Icons for the CodeNomad New tab / Home launcher view.
-pub use crate::icons::{FOLDER, GIT_BRANCH, PLUS, TRASH_2 as TRASH};
+pub use crate::icons::{ARROW_LEFT, FOLDER, GIT_BRANCH, PLUS, REFRESH_CW, TRASH_2 as TRASH};
 use rune::Icon;
+
+pub static ARROW_RIGHT: Icon = Icon {
+    name: "lucide-arrow-right",
+    view: 24.0,
+    body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></g>"#,
+};
+
+pub static ARROW_UP: Icon = Icon {
+    name: "lucide-arrow-up",
+    view: 24.0,
+    body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 7-7 7 7"/><path d="M12 19V5"/></g>"#,
+};
 
 pub static BRAND_LOGO_BACKING: Icon = Icon {
     name: "codenomad-logo-backing",

@@ -23,6 +23,33 @@ static ACTIVE_LEVEL: AtomicU8 = AtomicU8::new(u8::MAX);
 
 thread_local! {
     static IN_LOG: Cell<bool> = const { Cell::new(false) };
+    #[cfg(test)]
+    static TEST_CAPTURE: std::cell::RefCell<Option<Vec<(Level, String, String)>>> = const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+pub(crate) struct TestCaptureGuard;
+
+#[cfg(test)]
+impl Drop for TestCaptureGuard {
+    fn drop(&mut self) {
+        TEST_CAPTURE.with(|cell| {
+            *cell.borrow_mut() = None;
+        });
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn start_test_capture() -> TestCaptureGuard {
+    TEST_CAPTURE.with(|cell| {
+        *cell.borrow_mut() = Some(Vec::new());
+    });
+    TestCaptureGuard
+}
+
+#[cfg(test)]
+pub(crate) fn take_test_capture() -> Vec<(Level, String, String)> {
+    TEST_CAPTURE.with(|cell| cell.borrow_mut().as_mut().map(std::mem::take).unwrap_or_default())
 }
 
 /// Prevents self-deadlock if a panic fires while the current thread holds `GLOBAL`
@@ -329,6 +356,12 @@ pub fn log(level: Level, component: &str, message: &str) {
     let Some(_reentry) = ReentrancyGuard::enter() else {
         return;
     };
+    #[cfg(test)]
+    TEST_CAPTURE.with(|cell| {
+        if let Some(entries) = cell.borrow_mut().as_mut() {
+            entries.push((level, component.to_owned(), message.to_owned()));
+        }
+    });
     // Format outside the mutex so timestamping never holds the lock.
     let line = format_line(Utc::now(), level, component, message);
     let mut guard = GLOBAL.lock().unwrap_or_else(|e| e.into_inner());
