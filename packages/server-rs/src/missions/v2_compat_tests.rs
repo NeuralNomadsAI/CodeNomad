@@ -558,3 +558,96 @@ fn control_response_emits_v2_lifecycle_receipt_for_client_settlement() {
     assert_eq!(pause_resp["mission"]["actors"][0]["sessionId"], "pending:msn_root");
     assert_eq!(pause_resp["mission"]["control"]["graceful"], true);
 }
+
+#[test]
+fn content_response_matches_codenomad_client_envelope_and_refusals() {
+    let doc = parent_doc();
+    let objective = build_content_response(
+        "proj_1",
+        "msn_root",
+        &doc,
+        &HashMap::from([
+            ("kind".into(), "mission".into()),
+            ("field".into(), "objective".into()),
+            ("offset".into(), "0".into()),
+        ]),
+    );
+    assert_eq!(objective["available"], true);
+    assert_eq!(objective["version"], 1);
+    assert_eq!(objective["projectID"], "proj_1");
+    assert_eq!(objective["missionID"], "msn_root");
+    assert_eq!(objective["revision"], 4);
+    assert!(objective.get("refused").is_none());
+    let slice = &objective["content"];
+    assert_eq!(slice["kind"], "mission");
+    assert_eq!(slice["field"], "objective");
+    assert_eq!(slice["text"], "Ship recursive missions");
+    assert_eq!(slice["characters"], "Ship recursive missions".encode_utf16().count());
+    assert_eq!(slice["digest"], utf16_digest("Ship recursive missions"));
+    assert_eq!(slice["offset"], 0);
+    assert_eq!(slice["json"], false);
+    assert!(slice["next"].is_null());
+
+    let missing_summary = build_content_response(
+        "proj_1",
+        "msn_root",
+        &doc,
+        &HashMap::from([("kind".into(), "mission".into()), ("field".into(), "summary".into())]),
+    );
+    assert_eq!(missing_summary["version"], 1);
+    assert_eq!(missing_summary["refused"], "content-not-found");
+    assert!(missing_summary.get("content").is_none());
+
+    let stale_digest = build_content_response(
+        "proj_1",
+        "msn_root",
+        &doc,
+        &HashMap::from([
+            ("kind".into(), "mission".into()),
+            ("field".into(), "notes".into()),
+            ("digest".into(), "stale".into()),
+        ]),
+    );
+    assert_eq!(stale_digest["refused"], "content-changed");
+
+    let task_brief = build_content_response(
+        "proj_1",
+        "msn_root",
+        &doc,
+        &HashMap::from([
+            ("kind".into(), "task".into()),
+            ("taskKey".into(), "api".into()),
+            ("field".into(), "brief".into()),
+        ]),
+    );
+    assert_eq!(task_brief["content"]["taskKey"], "api");
+    assert_eq!(task_brief["content"]["text"], "Wire endpoints");
+
+    let report_summary = build_content_response(
+        "proj_1",
+        "msn_root",
+        &doc,
+        &HashMap::from([
+            ("kind".into(), "report".into()),
+            ("reportId".into(), "rep-node_task_1".into()),
+            ("field".into(), "summary".into()),
+        ]),
+    );
+    assert_eq!(report_summary["content"]["reportId"], "rep-node_task_1");
+    assert_eq!(report_summary["content"]["text"], "Implemented routes");
+
+    let task_reports = build_content_response(
+        "proj_1",
+        "msn_root",
+        &doc,
+        &HashMap::from([
+            ("kind".into(), "task".into()),
+            ("taskKey".into(), "api".into()),
+            ("field".into(), "reports".into()),
+        ]),
+    );
+    assert_eq!(task_reports["content"]["json"], true);
+    let parsed: Value = serde_json::from_str(task_reports["content"]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(parsed[0]["id"], "rep-node_task_1");
+    assert_eq!(parsed[0]["summary"], "Implemented routes");
+}

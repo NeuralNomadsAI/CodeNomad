@@ -1,0 +1,226 @@
+//! Projection of v3 Mission/task/report bodies into the v2 `ContentEnvelope` + `ContentSlice`
+//! wire contract expected by `crates/codenomad-client/src/missions/content.rs`.
+use super::v2_compat::{JS_MAX, map_node_status, truncate_utf16, utf16_digest};
+use super::v3_rpc::valid_id;
+use serde_json::{Value, json};
+use std::collections::HashMap;
+
+const CONTENT_SLICE_LIMIT: u64 = 32_768;
+
+fn slice_utf16(text: &str, offset: u64, limit: u64) -> Option<(String, u64, Option<u64>)> {
+    let total = text.encode_utf16().count() as u64;
+    if total > JS_MAX || offset > total || (offset == total && total > 0) {
+        return None;
+    }
+    let mut pos = 0u64;
+    let mut out = String::new();
+    let mut taken = 0u64;
+    for ch in text.chars() {
+        let len = ch.len_utf16() as u64;
+        if pos < offset {
+            if pos + len > offset {
+                return None;
+            }
+            pos += len;
+            continue;
+        }
+        if taken > 0 && taken + len > limit {
+            break;
+        }
+        out.push(ch);
+        taken += len;
+        pos += len;
+        if taken >= limit {
+            break;
+        }
+    }
+    let end = offset + taken;
+    let next = (end < total).then_some(end);
+    Some((out, total, next))
+}
+
+fn node_report_id(node: &Value, index: usize) -> String {
+    let id =
+        node["id"].as_str().filter(|s| valid_id(s, 240)).map(str::to_owned).unwrap_or_else(|| format!("node-{index}"));
+    truncate_utf16(&format!("rep-{id}"), 240)
+}
+
+fn node_outcome(node: &Value) -> &'static str {
+    match map_node_status(node["status"].as_str().unwrap_or("ready")) {
+        "failed" => "failed",
+        "needs-input" => "blocked",
+        _ => "completed",
+    }
+}
+
+fn resolve_task_reports_json(doc: &Value, task_key: &str) -> Option<String> {
+    let mut items: Vec<Value> = Vec::new();
+    if let Some(reports) = doc["reports"].as_array() {
+        for rep in reports {
+            if rep["taskKey"].as_str() != Some(task_key) {
+                continue;
+            }
+            let id = rep["id"].as_str().filter(|s| !s.is_empty()).unwrap_or("rep");
+            let outcome = match rep["outcome"].as_str().unwrap_or("completed") {
+                "failed" => "failed",
+                "blocked" => "blocked",
+                _ => "completed",
+            };
+            let created_at = rep["createdAt"].as_u64().unwrap_or(0).min(JS_MAX);
+            items.push(json!({
+                "id": truncate_utf16(id, 240),
+                "taskKey": task_key,
+                "outcome": outcome,
+                "late": false,
+                "createdAt": created_at,
+                "summary": rep["summary"].as_str().unwrap_or_default(),
+                "evidence": rep["evidence"].as_array().cloned().unwrap_or_default(),
+                "next": rep["next"].as_array().cloned().unwrap_or_default(),
+                "artifact": rep.get("artifact").cloned().unwrap_or(Value::Null),
+            }));
+        }
+    }
+    if items.is_empty()
+        && let Some(nodes) = doc["nodes"].as_array()
+    {
+        for (index, node) in nodes.iter().enumerate() {
+            if node["key"].as_str() != Some(task_key) {
+                continue;
+            }
+            if let Some(summary) = node["summary"].as_str().filter(|s| !s.is_empty()) {
+                let updated_at =
+                    node["updatedAt"].as_u64().or_else(|| node["createdAt"].as_u64()).unwrap_or(0).min(JS_MAX);
+                items.push(json!({
+                    "id": node_report_id(node, index),
+                    "taskKey": task_key,
+                    "outcome": node_outcome(node),
+                    "late": false,
+                    "createdAt": updated_at,
+                    "summary": summary,
+                    "evidence": [],
+                    "next": [],
+                    "artifact": Value::Null,
+                }));
+            }
+        }
+    }
+    if items.is_empty() { None } else { serde_json::to_string(&items).ok() }
+}
+
+fn resolve_body(
+    doc: &Value,
+    kind: &str,
+    field: &str,
+    task_key: Option<&str>,
+    report_id: Option<&str>,
+) -> Option<(String, bool)> {
+    match kind {
+        "mission" => match field {
+            "objective" => doc["objective"].as_str().filter(|s| !s.is_empty()).map(|s| (s.to_owned(), false)),
+            "notes" => doc["notes"].as_str().filter(|s| !s.is_empty()).map(|s| (s.to_owned(), false)),
+            "summary" => doc["summary"].as_str().filter(|s| !s.is_empty()).map(|s| (s.to_owned(), false)),
+            _ => None,
+        },
+        "task" => {
+            let key = task_key.filter(|s| !s.is_empty())?;
+            match field {
+                "brief" => doc["nodes"]
+                    .as_array()?
+                    .iter()
+                    .find(|n| n["key"].as_str() == Some(key))
+                    .and_then(|n| n["brief"].as_str())
+                    .filter(|s| !s.is_empty())
+                    .map(|s| (s.to_owned(), false)),
+                "reports" => resolve_task_reports_json(doc, key).map(|s| (s, true)),
+                _ => None,
+            }
+        }
+        "report" => {
+            let rid = report_id.filter(|s| !s.is_empty())?;
+            if let Some(rep) = doc["reports"].as_array().and_then(|arr| arr.iter().find(|r| r["id"].as_str() == Some(rid)))
+            {
+                return match field {
+                    "summary" => rep["summary"].as_str().filter(|s| !s.is_empty()).map(|s| (s.to_owned(), false)),
+                    "evidence" => rep["evidence"].as_array().and_then(|a| serde_json::to_string(a).ok()).map(|s| (s, true)),
+                    "next" => rep["next"].as_array().and_then(|a| serde_json::to_string(a).ok()).map(|s| (s, true)),
+                    "artifact" => rep
+                        .get("artifact")
+                        .filter(|v| !v.is_null())
+                        .and_then(|v| serde_json::to_string(v).ok())
+                        .map(|s| (s, true)),
+                    _ => None,
+                };
+            }
+            if field == "summary"
+                && let Some(nodes) = doc["nodes"].as_array()
+            {
+                for (index, node) in nodes.iter().enumerate() {
+                    if node_report_id(node, index) == rid {
+                        return node["summary"].as_str().filter(|s| !s.is_empty()).map(|s| (s.to_owned(), false));
+                    }
+                }
+            }
+            None
+        }
+        _ => None,
+    }
+}
+
+fn refused_envelope(project: &str, mission_id: &str, revision: u64, refusal: &str) -> Value {
+    json!({
+        "available": true,
+        "version": 1,
+        "projectID": project,
+        "missionID": mission_id,
+        "revision": revision,
+        "refused": refusal,
+    })
+}
+
+pub(super) fn build_content_response(
+    project: &str,
+    mission_id: &str,
+    doc: &Value,
+    query: &HashMap<String, String>,
+) -> Value {
+    let revision = doc["revision"].as_u64().unwrap_or(1).min(JS_MAX);
+    let kind = query.get("kind").map(String::as_str).unwrap_or("mission");
+    let field = query.get("field").map(String::as_str).unwrap_or("objective");
+    let task_key = (kind == "task").then(|| query.get("taskKey").map(String::as_str)).flatten();
+    let report_id = (kind == "report").then(|| query.get("reportId").map(String::as_str)).flatten();
+    let change = (kind == "change").then(|| query.get("change").and_then(|s| s.parse::<u64>().ok())).flatten();
+    let offset = query.get("offset").and_then(|s| s.parse::<u64>().ok()).unwrap_or(0);
+    let expected_digest = query.get("digest").map(String::as_str).filter(|s| !s.is_empty());
+
+    let Some((full_text, is_json)) = resolve_body(doc, kind, field, task_key, report_id) else {
+        return refused_envelope(project, mission_id, revision, "content-not-found");
+    };
+    let digest = utf16_digest(&full_text);
+    if expected_digest.is_some_and(|want| want != digest) {
+        return refused_envelope(project, mission_id, revision, "content-changed");
+    }
+    let Some((text, characters, next)) = slice_utf16(&full_text, offset, CONTENT_SLICE_LIMIT) else {
+        return refused_envelope(project, mission_id, revision, "content-changed");
+    };
+
+    json!({
+        "available": true,
+        "version": 1,
+        "projectID": project,
+        "missionID": mission_id,
+        "revision": revision,
+        "content": {
+            "kind": kind,
+            "field": field,
+            "taskKey": task_key,
+            "reportId": report_id,
+            "change": change,
+            "digest": digest,
+            "offset": offset,
+            "characters": characters,
+            "json": is_json,
+            "text": text,
+            "next": next,
+        },
+    })
+}

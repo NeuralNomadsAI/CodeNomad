@@ -3,6 +3,7 @@
 use super::v2_compat_calendars::{
     CAL_ID_PREFIX, calendar_view_id, fetch_live_automations, project_calendar_view,
 };
+use super::v2_compat_content::build_content_response;
 use super::v3_rpc::{OpenedWorkspace, call_rpc, open_workspace, valid_id};
 use crate::{Error, Shared, error};
 use axum::{
@@ -81,7 +82,7 @@ pub(super) fn truncate_utf16(text: &str, max_units: usize) -> String {
     out
 }
 
-fn utf16_digest(text: &str) -> String {
+pub(super) fn utf16_digest(text: &str) -> String {
     let mut hash = Sha256::new();
     let mut buffer = [0u8; 2048];
     let mut written = 0;
@@ -155,7 +156,7 @@ fn map_status_and_run_state(doc: &Value) -> (&'static str, &'static str) {
     }
 }
 
-fn map_node_status(v3_status: &str) -> &'static str {
+pub(super) fn map_node_status(v3_status: &str) -> &'static str {
     match v3_status {
         "pending" => "blocked",
         "ready" => "ready",
@@ -835,23 +836,13 @@ async fn content(
     if !valid_id(&mission_id, 240) {
         return Err(error(Status::BAD_REQUEST, "Invalid Mission ID"));
     }
+    if query.get("offset").is_some_and(|raw| raw.parse::<u64>().is_err()) {
+        return Err(error(Status::BAD_REQUEST, "Invalid content offset"));
+    }
     let (opened, out) = call_rpc(&app, &wid, "get", json!({ "missionID": mission_id }), false).await?;
     let doc = &out["mission"];
     ensure_owned(&opened, doc)?;
-    let field = query.get("field").map(String::as_str).unwrap_or("objective");
-    let text = match field {
-        "notes" => doc["notes"].as_str().unwrap_or_default(),
-        "summary" => doc["summary"].as_str().unwrap_or_default(),
-        _ => doc["objective"].as_str().unwrap_or_default(),
-    };
-    Ok(Json(json!({
-        "available": true,
-        "missionID": mission_id,
-        "field": field,
-        "text": text,
-        "digest": utf16_digest(text),
-        "characters": text.encode_utf16().count(),
-    })))
+    Ok(Json(build_content_response(&opened.project, &mission_id, doc, &query)))
 }
 
 async fn tasks(
