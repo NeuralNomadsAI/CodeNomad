@@ -170,7 +170,18 @@ pub(super) fn detail<S: 'static>(
                 }
             },
         );
-        result = result.child(snapshot.tasks.view_tasks::<S>(
+        let mounted_children: std::collections::HashSet<String> =
+            if ui.is_mission_expanded(&header.id) || !ui.filter.text.trim().is_empty() {
+                ui.shown_rows()
+                    .filter(|row| {
+                        row.id != header.id && row.parent_id.as_deref() == Some(header.id.as_str())
+                    })
+                    .map(|row| row.id.clone())
+                    .collect()
+            } else {
+                std::collections::HashSet::new()
+            };
+        result = result.child(snapshot.tasks.view_tasks_in_tree::<S>(
             selected_task_id,
             Some(on_select),
             Some((
@@ -179,6 +190,7 @@ pub(super) fn detail<S: 'static>(
             )),
             Some(marks),
             Rc::new(ui.questions().by_task.into_keys().collect()),
+            &mounted_children,
         ));
     }
     if detail.busy() || detail.snapshot.is_none() && !detail.failed {

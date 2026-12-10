@@ -238,7 +238,7 @@ fn calendar_create_and_view_preserve_parent_id_and_match_client_schema() {
 
     let mut tagged_doc = child_draft_doc();
     tagged_doc["schedules"][0]["id"] = json!("cal:cal_client_9");
-    let view = project_calendar_view(&tagged_doc).unwrap();
+    let view = project_calendar_view(&tagged_doc, &HashMap::new()).unwrap();
     assert_eq!(view["id"], "cal_client_9");
     assert_eq!(view["paused"], false);
     assert_eq!(view["missionID"], "msn_child");
@@ -288,4 +288,418 @@ fn calendars_save_rejects_all_null_or_empty_payload() {
     let parent_only =
         build_calendar_save_input("msn_cal_1", "cal_client_1", &json!({ "parentID": "msn_root" })).unwrap_err();
     assert_eq!(parent_only.0, Status::BAD_REQUEST);
+}
+
+#[test]
+fn calendar_view_projects_event_conditions_live_next_due_and_run_history() {
+    use super::super::v2_compat_calendars::AutomationLive;
+
+    let runs: Vec<Value> = (0..25u64)
+        .map(|i| {
+            json!({
+                "id": format!("run_{i}"),
+                "trigger": "schedule",
+                "status": if i == 23 { "failed" } else { "completed" },
+                "startedAt": 1_700_000_000_000u64 + i * 1_000,
+                "endedAt": 1_700_000_000_500u64 + i * 1_000,
+            })
+        })
+        .collect();
+    let doc = json!({
+        "version": 3,
+        "id": "msn_dep",
+        "projectID": "proj_1",
+        "projectCanonical": "D:\\CodeNomad",
+        "parentID": Value::Null,
+        "rootID": "msn_dep",
+        "title": "Admin sécurité · Dependabot",
+        "objective": "Watch security PRs and alerts",
+        "template": "custom",
+        "status": "idle",
+        "sessionID": "ses_coord",
+        "revision": 9,
+        "createdAt": 1_700_000_000_000u64,
+        "updatedAt": 1_796_864_202_889u64,
+        "nodes": [],
+        "runs": runs,
+        "schedules": [{
+            "id": "cal:msn_cal_dep",
+            "name": "Admin sécurité · Dependabot",
+            "kind": "mission",
+            "enabled": true,
+            "trigger": { "type": "every", "every": "15 minutes", "tz": "Europe/Paris" },
+            "automationID": "aut_dep",
+            "conditions": [
+                {
+                    "kind": "repository-activity",
+                    "provider": "github",
+                    "host": "github.com",
+                    "repository": "NeuralNomadsAI/CodeNomad",
+                    "event": "pull-request-opened",
+                    "author": "dependabot[bot]",
+                },
+                {
+                    "kind": "github-security-alert",
+                    "repository": "neuralnomadsai/codenomad",
+                },
+                {
+                    "kind": "repository-activity",
+                    "provider": "github",
+                    "host": "github.com",
+                    "repository": "NeuralNomadsAI/CodeNomad",
+                    "event": "pull-request-opened",
+                    "author": "github-actions[bot]",
+                },
+            ],
+            "lastTickAt": 1_796_864_201_310u64,
+            "lastOutcome": "waiting",
+        }],
+    });
+    let mut live = HashMap::new();
+    live.insert(
+        "aut_dep".to_owned(),
+        AutomationLive {
+            tz: Some("Europe/Paris".to_owned()),
+            next_due_at: Some(1_796_865_101_295),
+            last_run_at: Some(1_796_864_201_310),
+            last_outcome: Some("fired".to_owned()),
+            run_count: 4,
+        },
+    );
+
+    let view = project_calendar_view(&doc, &live).unwrap();
+    assert_eq!(view["id"], "msn_cal_dep");
+    assert_eq!(view["paused"], false);
+    assert_eq!(view["rules"][0]["nextDueAt"], 1_796_865_101_295u64);
+    assert_eq!(view["rules"][0]["runCount"], 4);
+    assert_eq!(
+        view["launch"]["when"],
+        json!([
+            {
+                "kind": "repository-activity",
+                "provider": "github",
+                "host": "github.com",
+                "repository": "NeuralNomadsAI/CodeNomad",
+                "event": "pull-request-created",
+                "author": "dependabot[bot]",
+            },
+            {
+                "kind": "github-security-alert",
+                "repository": "neuralnomadsai/codenomad",
+            },
+            {
+                "kind": "repository-activity",
+                "provider": "github",
+                "host": "github.com",
+                "repository": "NeuralNomadsAI/CodeNomad",
+                "event": "pull-request-created",
+                "author": "github-actions[bot]",
+            },
+        ])
+    );
+    assert_eq!(view["last"]["outcome"], "waiting");
+    assert_eq!(view["last"]["missionID"], "msn_dep");
+    assert_eq!(view["last"]["coordinatorSessionID"], "ses_coord");
+    assert_eq!(view["last"]["launches"], 25);
+    assert_eq!(view["last"]["at"], 1_796_864_201_310u64);
+    let history = view["last"]["history"].as_array().unwrap();
+    assert_eq!(history.len(), 20);
+    assert_eq!(history[0]["at"], 1_700_000_005_500u64);
+    assert_eq!(history[19]["at"], 1_700_000_024_500u64);
+
+    let summary = project_summary(&doc);
+    assert_eq!(summary["status"], "completed");
+    assert_eq!(summary["runState"], "running");
+
+    let mut never_ran = doc.clone();
+    never_ran["runs"] = json!([]);
+    let prepared = project_summary(&never_ran);
+    assert_eq!(prepared["status"], "active");
+    assert_eq!(prepared["runState"], "prepared");
+
+    let mut paused = doc.clone();
+    paused["status"] = json!("paused");
+    let paused_view = project_calendar_view(&paused, &live).unwrap();
+    assert_eq!(paused_view["paused"], true);
+    assert!(paused_view["rules"][0].get("nextDueAt").is_none());
+    let paused_between = project_summary(&paused);
+    assert_eq!(paused_between["status"], "completed");
+    assert_eq!(paused_between["runState"], "running");
+
+    let mut paused_never_ran = never_ran.clone();
+    paused_never_ran["status"] = json!("paused");
+    let paused_prepared = project_summary(&paused_never_ran);
+    assert_eq!(paused_prepared["status"], "active");
+    assert_eq!(paused_prepared["runState"], "prepared");
+
+    let mut paused_mid_run = doc.clone();
+    paused_mid_run["status"] = json!("paused");
+    paused_mid_run["runs"].as_array_mut().unwrap().push(json!({
+        "id": "run_active",
+        "trigger": "schedule",
+        "status": "running",
+        "startedAt": 1_796_864_200_000u64,
+    }));
+    let paused_active = project_summary(&paused_mid_run);
+    assert_eq!(paused_active["status"], "active");
+    assert_eq!(paused_active["runState"], "paused");
+
+    let mut stopped = doc.clone();
+    stopped["status"] = json!("stopped");
+    assert!(project_calendar_view(&stopped, &live).is_none());
+    let stopped_summary = project_summary(&stopped);
+    assert_eq!(stopped_summary["status"], "stopped");
+    assert_eq!(stopped_summary["runState"], "stopped");
+
+    let active_create = json!({
+        "configuration": {
+            "title": "Morning Sync",
+            "objective": "Run daily",
+            "launch": { "when": [{ "kind": "cron", "expression": "0 9 * * *", "zone": "UTC" }] }
+        },
+        "paused": false
+    });
+    assert_eq!(build_calendar_create_input(&active_create, None).unwrap()["start"], false);
+
+    let mut failed_tick = doc.clone();
+    failed_tick["schedules"][0]["lastOutcome"] = json!("failed");
+    failed_tick["runs"].as_array_mut().unwrap().push(json!({
+        "id": "run_skip",
+        "trigger": "schedule",
+        "status": "skipped",
+        "startedAt": 1_796_864_200_000u64,
+    }));
+    let failed_tick_view = project_calendar_view(&failed_tick, &live).unwrap();
+    assert_eq!(failed_tick_view["last"]["outcome"], "unread");
+    assert_eq!(failed_tick_view["last"]["launches"], 25);
+    assert_eq!(project_summary(&failed_tick)["status"], "completed");
+
+    let mut unmapped = doc;
+    unmapped["schedules"][0]["conditions"] = json!([{
+        "kind": "repository-activity",
+        "provider": "github",
+        "host": "github.com",
+        "repository": "NeuralNomadsAI/CodeNomad",
+        "activity": "all",
+    }]);
+    let unmapped_view = project_calendar_view(&unmapped, &live).unwrap();
+    assert!(unmapped_view.get("launch").is_none());
+    assert_eq!(unmapped_view["rules"][0]["nextDueAt"], 1_796_865_101_295u64);
+
+    let mixed_save = json!({
+        "configuration": {
+            "title": "Cron With Event",
+            "objective": "Run only when PR opens",
+            "launch": {
+                "when": [
+                    { "kind": "cron", "expression": "0 9 * * *", "zone": "UTC" },
+                    { "kind": "github-security-alert", "repository": "org/repo" }
+                ]
+            }
+        }
+    });
+    let mixed_err = build_calendar_create_input(&mixed_save, Some("cal_mixed")).unwrap_err();
+    assert_eq!(mixed_err.0, Status::UNPROCESSABLE_ENTITY);
+    assert_eq!(mixed_err.1.0["code"], "calendar-unsupported");
+}
+
+#[test]
+fn control_response_emits_v2_lifecycle_receipt_for_client_settlement() {
+    let mut running = parent_doc();
+    running["revision"] = json!(5);
+    let response = build_control_response(
+        &running,
+        "proj_1",
+        "/repo",
+        "/repo",
+        "msn_root",
+        "start",
+        Some("req-123"),
+        Some(4),
+        None,
+        None,
+        &json!(["msn_root"]),
+    );
+    assert_eq!(response["ok"], true);
+    let mission = &response["mission"];
+    assert_eq!(mission["id"], "msn_root");
+    assert_eq!(mission["projectID"], "proj_1");
+    assert_eq!(mission["projectCanonical"], "/repo");
+    assert_eq!(mission["coordinatorSessionId"], "ses_root");
+    assert_eq!(mission["revision"], 5);
+    assert_eq!(mission["actors"][0]["kind"], "coordinator");
+    assert_eq!(mission["actors"][0]["sessionId"], "ses_root");
+    assert_eq!(mission["actors"][0]["location"]["directory"], "/repo");
+    let control = &mission["control"];
+    assert_eq!(control["missionID"], "msn_root");
+    assert_eq!(control["requestID"], "req-123");
+    assert_eq!(control["expectedRevision"], 4);
+    assert_eq!(control["action"], "start");
+    assert!(control.get("graceful").is_none());
+    assert_eq!(control["pending"], json!([]));
+    assert_eq!(control["unconfirmedReceipts"], 0);
+    assert_eq!(control["receipts"], json!([]));
+    assert_eq!(control["completedRevision"], 5);
+
+    let pause_resp = build_control_response(
+        &running,
+        "proj_1",
+        "/repo",
+        "/repo",
+        "msn_root",
+        "pause",
+        Some("req-456"),
+        Some(4),
+        Some(true),
+        Some("pending:msn_root"),
+        &json!(["msn_root"]),
+    );
+    assert_eq!(pause_resp["mission"]["coordinatorSessionId"], "pending:msn_root");
+    assert_eq!(pause_resp["mission"]["actors"][0]["sessionId"], "pending:msn_root");
+    assert_eq!(pause_resp["mission"]["control"]["graceful"], true);
+}
+
+#[test]
+fn content_response_matches_codenomad_client_envelope_and_refusals() {
+    let doc = parent_doc();
+    let objective = build_content_response(
+        "proj_1",
+        "msn_root",
+        &doc,
+        &HashMap::from([
+            ("kind".into(), "mission".into()),
+            ("field".into(), "objective".into()),
+            ("offset".into(), "0".into()),
+        ]),
+    );
+    assert_eq!(objective["available"], true);
+    assert_eq!(objective["version"], 1);
+    assert_eq!(objective["projectID"], "proj_1");
+    assert_eq!(objective["missionID"], "msn_root");
+    assert_eq!(objective["revision"], 4);
+    assert!(objective.get("refused").is_none());
+    let slice = &objective["content"];
+    assert_eq!(slice["kind"], "mission");
+    assert_eq!(slice["field"], "objective");
+    assert_eq!(slice["text"], "Ship recursive missions");
+    assert_eq!(slice["characters"], "Ship recursive missions".encode_utf16().count());
+    assert_eq!(slice["digest"], utf16_digest("Ship recursive missions"));
+    assert_eq!(slice["offset"], 0);
+    assert_eq!(slice["json"], false);
+    assert!(slice["next"].is_null());
+
+    let missing_summary = build_content_response(
+        "proj_1",
+        "msn_root",
+        &doc,
+        &HashMap::from([("kind".into(), "mission".into()), ("field".into(), "summary".into())]),
+    );
+    assert_eq!(missing_summary["version"], 1);
+    assert_eq!(missing_summary["refused"], "content-not-found");
+    assert!(missing_summary.get("content").is_none());
+
+    let stale_digest = build_content_response(
+        "proj_1",
+        "msn_root",
+        &doc,
+        &HashMap::from([
+            ("kind".into(), "mission".into()),
+            ("field".into(), "notes".into()),
+            ("digest".into(), "stale".into()),
+        ]),
+    );
+    assert_eq!(stale_digest["refused"], "content-changed");
+
+    let task_brief = build_content_response(
+        "proj_1",
+        "msn_root",
+        &doc,
+        &HashMap::from([
+            ("kind".into(), "task".into()),
+            ("taskKey".into(), "api".into()),
+            ("field".into(), "brief".into()),
+        ]),
+    );
+    assert_eq!(task_brief["content"]["taskKey"], "api");
+    assert_eq!(task_brief["content"]["text"], "Wire endpoints");
+
+    let report_summary = build_content_response(
+        "proj_1",
+        "msn_root",
+        &doc,
+        &HashMap::from([
+            ("kind".into(), "report".into()),
+            ("reportId".into(), "rep-node_task_1".into()),
+            ("field".into(), "summary".into()),
+        ]),
+    );
+    assert_eq!(report_summary["content"]["reportId"], "rep-node_task_1");
+    assert_eq!(report_summary["content"]["text"], "Implemented routes");
+
+    let task_reports = build_content_response(
+        "proj_1",
+        "msn_root",
+        &doc,
+        &HashMap::from([
+            ("kind".into(), "task".into()),
+            ("taskKey".into(), "api".into()),
+            ("field".into(), "reports".into()),
+        ]),
+    );
+    assert_eq!(task_reports["content"]["json"], true);
+    let parsed: Value = serde_json::from_str(task_reports["content"]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(parsed[0]["id"], "rep-node_task_1");
+    assert_eq!(parsed[0]["summary"], "Implemented routes");
+
+    let mut with_v3_reports = doc;
+    with_v3_reports["reports"] = json!([{
+        "id": "rpt_real_1",
+        "nodeKey": "api",
+        "sessionID": "ses_worker_1",
+        "outcome": "completed",
+        "summary": "Real v3 report summary",
+        "evidence": ["proof-1"],
+        "next": ["step-2"],
+        "createdAt": 1600
+    }]);
+    let v3_task_reports = build_content_response(
+        "proj_1",
+        "msn_root",
+        &with_v3_reports,
+        &HashMap::from([
+            ("kind".into(), "task".into()),
+            ("taskKey".into(), "api".into()),
+            ("field".into(), "reports".into()),
+        ]),
+    );
+    let v3_parsed: Value = serde_json::from_str(v3_task_reports["content"]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(v3_parsed[0]["id"], "rpt_real_1");
+    assert_eq!(v3_parsed[0]["summary"], "Real v3 report summary");
+    assert_eq!(v3_parsed[0]["evidence"], json!(["proof-1"]));
+
+    let mut with_emoji = with_v3_reports;
+    with_emoji["notes"] = json!("😀ok");
+    let mid_surrogate = build_content_response(
+        "proj_1",
+        "msn_root",
+        &with_emoji,
+        &HashMap::from([
+            ("kind".into(), "mission".into()),
+            ("field".into(), "notes".into()),
+            ("offset".into(), "1".into()),
+        ]),
+    );
+    assert_eq!(mid_surrogate["refused"], "content-changed");
+    let after_emoji = build_content_response(
+        "proj_1",
+        "msn_root",
+        &with_emoji,
+        &HashMap::from([
+            ("kind".into(), "mission".into()),
+            ("field".into(), "notes".into()),
+            ("offset".into(), "2".into()),
+        ]),
+    );
+    assert_eq!(after_emoji["content"]["text"], "ok");
+    assert_eq!(after_emoji["content"]["characters"], 4);
 }

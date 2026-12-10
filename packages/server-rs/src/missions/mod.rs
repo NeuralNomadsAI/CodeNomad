@@ -2,6 +2,8 @@
 pub mod activity;
 pub mod time_zone;
 mod v2_compat;
+mod v2_compat_calendars;
+mod v2_compat_content;
 mod v3_routes;
 mod v3_rpc;
 

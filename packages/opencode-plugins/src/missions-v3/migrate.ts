@@ -245,8 +245,16 @@ function replayJournalEvents(missionID: string, events: JsonObj[]): ReplayedJour
         createdAt: num(r.createdAt) ?? ts,
       })
       const node = taskKey ? st.nodes.get(taskKey) : undefined
+      const reportSid = str(r.sessionId)
+      const workerSid = reportSid && reportSid !== st.sessionID ? reportSid : undefined
       if (node?.kind === "task") {
-        st.nodes.set(node.key, { ...node, status: mapLegacyTaskStatus(outcome), ...(str(r.summary) ? { summary: str(r.summary) } : {}), updatedAt: num(r.createdAt) ?? ts })
+        st.nodes.set(node.key, {
+          ...node,
+          status: mapLegacyTaskStatus(outcome),
+          ...(workerSid && !node.sessionID ? { sessionID: workerSid } : {}),
+          ...(str(r.summary) ? { summary: str(r.summary) } : {}),
+          updatedAt: num(r.createdAt) ?? ts,
+        })
       }
     } else if (type === "mission.control-requested") {
       const action = str(evt.action)
@@ -458,6 +466,10 @@ export async function migrateLegacyMissionsV2ToV3(
     if (!pId || !byId.has(pId) || hasParentCycle([...byId.values()], item.doc.id, pId)) continue
     const parent = byId.get(pId)!
     const current = byId.get(item.doc.id)!
+    const parentEndedBeforeChild =
+      (parent.status === "completed" || parent.status === "failed" || parent.status === "stopped")
+      && parent.updatedAt <= current.createdAt
+    if (parentEndedBeforeChild) continue
     const child: MissionDocV3 = { ...current, parentID: pId, rootID: parent.rootID, autoReport: true }
     byId.set(child.id, child)
     if (

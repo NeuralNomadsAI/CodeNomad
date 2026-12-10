@@ -417,4 +417,49 @@ describe("migrateLegacyMissionsV2ToV3 (anonymized codenomad-career fixture)", ()
     assert.equal(grand.nodes.some(n => n.kind === "mission" && n.childMissionID === "msn_b_parent"), true)
     assert.equal(parent.nodes.some(n => n.kind === "mission" && n.childMissionID === "msn_a_child"), true)
   })
+
+  it("does not attach a new Mission to a parent that already finished earlier, and preserves distinct worker sessionIDs", async () => {
+    const storage = createMemoryStorage()
+    const projectID = "proj_finished_parent"
+    const projectCanonical = "/workspace/repo"
+    const token = projectTokenFor(projectID, projectCanonical)
+    const journalPrefix = `codenomad-missions/v2/${token}`
+    const t0 = 1_700_000_000_000
+
+    await storage.set(`${journalPrefix}/msn_old_done/evt_001`, {
+      version: 1, id: "evt_001", missionID: "msn_old_done", projectID, type: "mission.created",
+      createdAt: t0, projectCanonical, title: "Old Finished", objective: "Done long ago", template: "custom",
+      coordinator: { sessionID: "ses_shared", title: "Old Finished", location: { directory: projectCanonical } },
+    })
+    await storage.set(`${journalPrefix}/msn_old_done/evt_002`, {
+      version: 1, id: "evt_002", missionID: "msn_old_done", projectID, type: "task.created", createdAt: t0 + 100,
+      task: { key: "audit", title: "Audit", brief: "Check" },
+    })
+    await storage.set(`${journalPrefix}/msn_old_done/evt_003`, {
+      version: 1, id: "evt_003", missionID: "msn_old_done", projectID, type: "task.reported", createdAt: t0 + 200,
+      report: { id: "rpt_1", taskKey: "audit", sessionId: "ses_worker_distinct", outcome: "completed", summary: "Done", createdAt: t0 + 200 },
+    })
+    await storage.set(`${journalPrefix}/msn_old_done/evt_004`, {
+      version: 1, id: "evt_004", missionID: "msn_old_done", projectID, type: "mission.finished",
+      createdAt: t0 + 500, outcome: "completed", summary: "All done",
+    })
+    await storage.set(`${journalPrefix}/msn_later_new/evt_001`, {
+      version: 1, id: "evt_001", missionID: "msn_later_new", projectID, type: "mission.created",
+      createdAt: t0 + 10_000, projectCanonical, title: "Later Unrelated", objective: "New work", template: "custom",
+      coordinator: { sessionID: "ses_new", title: "Later Unrelated", location: { directory: projectCanonical } },
+      preparedBy: { missionID: "msn_old_done", coordinatorSessionID: "ses_shared" },
+    })
+
+    const report = await migrateLegacyMissionsV2ToV3(storage, projectID, projectCanonical, () => t0 + 20_000)
+    assert.equal(report.migrated, 2)
+
+    const store = new MissionStoreV3(storage, projectID, projectCanonical)
+    const oldDone = await store.get("msn_old_done")
+    const laterNew = await store.get("msn_later_new")
+    assert.ok(oldDone && laterNew)
+    assert.equal(laterNew.parentID, null)
+    assert.equal(laterNew.rootID, "msn_later_new")
+    assert.equal(oldDone.nodes.some(n => n.kind === "mission"), false)
+    assert.equal(oldDone.nodes.find(n => n.key === "audit")?.sessionID, "ses_worker_distinct")
+  })
 })

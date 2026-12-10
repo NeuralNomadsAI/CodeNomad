@@ -1,5 +1,9 @@
 //! Temporary v2 HTTP compatibility adapter over `missions-v3` RPCs.
 //! Keeps `codenomad-client` and `rune-app` working until they switch to native `/missions/v3` routes.
+use super::v2_compat_calendars::{
+    CAL_ID_PREFIX, calendar_view_id, fetch_live_automations, project_calendar_view,
+};
+use super::v2_compat_content::build_content_response;
 use super::v3_rpc::{OpenedWorkspace, call_rpc, open_workspace, valid_id};
 use crate::{Error, Shared, error};
 use axum::{
@@ -21,7 +25,7 @@ use std::{
 const NATIVE_PLAYBOOKS: &str = include_str!("../../contracts/mission-playbooks-native.json");
 const PANEL_PAGE_LIMIT: usize = 50;
 const ACTOR_PAGE_LIMIT: usize = 160;
-const JS_MAX: u64 = (1 << 53) - 1;
+pub(super) const JS_MAX: u64 = (1 << 53) - 1;
 
 static RECEIPTS: OnceLock<Mutex<HashMap<(String, String, String), Value>>> = OnceLock::new();
 
@@ -64,7 +68,7 @@ async fn playbooks(RawQuery(raw): RawQuery) -> Result<Response, Error> {
     Ok(([(axum::http::header::CONTENT_TYPE, "application/json")], NATIVE_PLAYBOOKS).into_response())
 }
 
-fn truncate_utf16(text: &str, max_units: usize) -> String {
+pub(super) fn truncate_utf16(text: &str, max_units: usize) -> String {
     let mut out = String::new();
     let mut used = 0;
     for ch in text.chars() {
@@ -78,7 +82,7 @@ fn truncate_utf16(text: &str, max_units: usize) -> String {
     out
 }
 
-fn utf16_digest(text: &str) -> String {
+pub(super) fn utf16_digest(text: &str) -> String {
     let mut hash = Sha256::new();
     let mut buffer = [0u8; 2048];
     let mut written = 0;
@@ -117,19 +121,42 @@ fn rows_digest(rows: &[String]) -> String {
     URL_SAFE_NO_PAD.encode(hash.finalize())
 }
 
-fn map_status_and_run_state(v3_status: &str) -> (&'static str, &'static str) {
-    match v3_status {
+fn between_runs_status_and_run_state(doc: &Value) -> (&'static str, &'static str) {
+    let last_run = doc["runs"]
+        .as_array()
+        .and_then(|runs| runs.iter().rev().find(|run| run["status"].as_str() != Some("skipped")));
+    match last_run {
+        Some(last) if last["status"].as_str() == Some("failed") => ("failed", "running"),
+        Some(last) if last["status"].as_str() == Some("stopped") => ("stopped", "running"),
+        Some(_) => ("completed", "running"),
+        None => ("active", "prepared"),
+    }
+}
+
+fn map_status_and_run_state(doc: &Value) -> (&'static str, &'static str) {
+    match doc["status"].as_str().unwrap_or("running") {
         "draft" => ("active", "prepared"),
-        "running" | "idle" => ("active", "running"),
-        "paused" => ("active", "paused"),
-        "stopped" => ("active", "stopped"),
+        "running" => ("active", "running"),
+        "idle" => between_runs_status_and_run_state(doc),
+        "paused" => {
+            let has_schedules = doc["schedules"].as_array().is_some_and(|arr| !arr.is_empty());
+            let has_running_run = doc["runs"]
+                .as_array()
+                .is_some_and(|runs| runs.iter().any(|run| run["status"].as_str() == Some("running")));
+            if has_schedules && !has_running_run {
+                between_runs_status_and_run_state(doc)
+            } else {
+                ("active", "paused")
+            }
+        }
+        "stopped" => ("stopped", "stopped"),
         "completed" => ("completed", "running"),
         "failed" => ("failed", "running"),
         _ => ("active", "running"),
     }
 }
 
-fn map_node_status(v3_status: &str) -> &'static str {
+pub(super) fn map_node_status(v3_status: &str) -> &'static str {
     match v3_status {
         "pending" => "blocked",
         "ready" => "ready",
@@ -142,7 +169,7 @@ fn map_node_status(v3_status: &str) -> &'static str {
     }
 }
 
-fn normalize_template(raw: Option<&str>) -> &'static str {
+pub(super) fn normalize_template(raw: Option<&str>) -> &'static str {
     match raw.unwrap_or("custom") {
         "debug" => "debug",
         "wayfinder" => "wayfinder",
@@ -176,7 +203,7 @@ fn actor_count(doc: &Value) -> u64 {
 }
 
 fn project_summary(doc: &Value) -> Value {
-    let (status, run_state) = map_status_and_run_state(doc["status"].as_str().unwrap_or("running"));
+    let (status, run_state) = map_status_and_run_state(doc);
     let nodes = doc["nodes"].as_array().map(Vec::as_slice).unwrap_or(&[]);
     let title = doc["title"].as_str().map(str::trim).filter(|s| !s.is_empty()).map(|s| truncate_utf16(s, 60));
     let objective = truncate_utf16(doc["objective"].as_str().unwrap_or_default(), 1004);
@@ -205,10 +232,13 @@ fn project_summary(doc: &Value) -> Value {
 
 fn project_created_mission(doc: &Value, project: &str, canonical: &str, dir: &str) -> Value {
     let coord_sid = coordinator_session_id(doc);
+    let raw_canonical = doc["projectCanonical"].as_str().filter(|s| !s.is_empty()).unwrap_or(canonical);
+    let project_canonical =
+        if raw_canonical.is_empty() { "/".to_owned() } else { truncate_utf16(raw_canonical, 20_000) };
     let mut mission = project_summary(doc);
     if let Some(obj) = mission.as_object_mut() {
         obj.insert("projectID".into(), json!(project));
-        obj.insert("projectCanonical".into(), json!(doc["projectCanonical"].as_str().unwrap_or(canonical)));
+        obj.insert("projectCanonical".into(), json!(project_canonical));
         obj.insert(
             "actors".into(),
             json!([{
@@ -337,7 +367,7 @@ fn project_tasks_and_reports(doc: &Value) -> (Vec<Value>, Vec<Value>, serde_json
 }
 
 fn project_map_header(doc: &Value, project: &str, canonical: &str, dir: &str) -> Value {
-    let (status, run_state) = map_status_and_run_state(doc["status"].as_str().unwrap_or("running"));
+    let (status, run_state) = map_status_and_run_state(doc);
     let coord_sid = coordinator_session_id(doc);
     let title = doc["title"].as_str().map(str::trim).filter(|s| !s.is_empty()).map(|s| truncate_utf16(s, 60));
     let objective = doc["objective"].as_str().unwrap_or_default();
@@ -650,6 +680,60 @@ async fn delete_mission(
     Ok(Json(json!({ "deleted": true, "affectedIDs": out["affectedIDs"] })))
 }
 
+#[allow(clippy::too_many_arguments)]
+fn build_control_response(
+    doc: &Value,
+    project: &str,
+    canonical: &str,
+    dir: &str,
+    mission_id: &str,
+    action: &str,
+    request_id: Option<&str>,
+    expected_revision: Option<u64>,
+    graceful: Option<bool>,
+    ack_coordinator: Option<&str>,
+    affected_ids: &Value,
+) -> Value {
+    let mut mission = project_created_mission(doc, project, canonical, dir);
+    if let (Some(coord), Some(obj)) = (ack_coordinator, mission.as_object_mut()) {
+        obj.insert("coordinatorSessionId".into(), json!(coord));
+        obj.insert(
+            "actors".into(),
+            json!([{
+                "kind": "coordinator",
+                "sessionId": coord,
+                "location": { "directory": dir },
+            }]),
+        );
+    }
+    let revision = doc["revision"].as_u64().unwrap_or(1).min(JS_MAX);
+    let mut receipt = json!({
+        "missionID": mission_id,
+        "action": action,
+        "pending": [],
+        "unconfirmedReceipts": 0,
+        "receipts": [],
+        "completedRevision": revision,
+    });
+    if let Some(req_id) = request_id {
+        receipt["requestID"] = json!(req_id);
+    }
+    if let Some(exp) = expected_revision {
+        receipt["expectedRevision"] = json!(exp.min(JS_MAX));
+    }
+    if graceful == Some(true) {
+        receipt["graceful"] = json!(true);
+    }
+    if let Some(obj) = mission.as_object_mut() {
+        obj.insert("control".into(), receipt);
+    }
+    json!({
+        "ok": true,
+        "affectedIDs": affected_ids,
+        "mission": mission,
+    })
+}
+
 async fn control(
     State(app): State<Shared>,
     Path((wid, mission_id)): Path<(String, String)>,
@@ -662,12 +746,85 @@ async fn control(
         .as_str()
         .filter(|a| matches!(*a, "start" | "pause" | "resume" | "stop"))
         .ok_or_else(|| error(Status::BAD_REQUEST, "Invalid Mission control action"))?;
-    let (opened, out) =
-        call_rpc(&app, &wid, "control", json!({ "missionID": mission_id, "action": action }), true).await?;
-    if let Some(mission) = out.get("mission").filter(|v| v.is_object()) {
-        ensure_owned(&opened, mission)?;
+    let request_id = raw["requestId"]
+        .as_str()
+        .or_else(|| raw["requestID"].as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let expected_revision = raw["expectedRevision"].as_u64();
+    let graceful = raw.get("graceful").and_then(Value::as_bool).filter(|&b| b);
+
+    let (before_opened, before_out) = call_rpc(&app, &wid, "get", json!({ "missionID": mission_id }), false).await?;
+    let before_doc = &before_out["mission"];
+    ensure_owned(&before_opened, before_doc)?;
+    let before_status = before_doc["status"].as_str();
+    let before_rev = before_doc["revision"].as_u64();
+    let has_schedules = before_doc["schedules"].as_array().is_some_and(|arr| !arr.is_empty());
+    let already_paused_by_calendar = action == "pause"
+        && graceful == Some(true)
+        && has_schedules
+        && before_status == Some("paused")
+        && expected_revision.is_some_and(|exp| before_rev.is_some_and(|cur| cur > exp));
+    if already_paused_by_calendar {
+        return Ok(Json(build_control_response(
+            before_doc,
+            &before_opened.project,
+            &before_opened.canonical,
+            &before_opened.dir,
+            &mission_id,
+            action,
+            request_id,
+            expected_revision,
+            graceful,
+            None,
+            &json!([mission_id]),
+        )));
     }
-    Ok(Json(json!({ "ok": true, "affectedIDs": out["affectedIDs"], "mission": out["mission"] })))
+    if let (Some(exp), Some(cur)) = (expected_revision, before_rev)
+        && cur != exp
+    {
+        return Err((
+            Status::CONFLICT,
+            Json(json!({
+                "error": "Mission revision conflict",
+                "code": "revision-conflict",
+            })),
+        ));
+    }
+    let ack_coordinator = before_doc["sessionID"]
+        .as_str()
+        .filter(|s| valid_id(s, 240))
+        .is_none()
+        .then(|| coordinator_session_id(before_doc));
+    let has_running_run = before_doc["runs"]
+        .as_array()
+        .is_some_and(|runs| runs.iter().any(|run| run["status"].as_str() == Some("running")));
+    let rpc_action = if action == "start" && before_status == Some("paused") && (!has_schedules || has_running_run) {
+        "resume"
+    } else {
+        action
+    };
+
+    let (opened, out) =
+        call_rpc(&app, &wid, "control", json!({ "missionID": mission_id, "action": rpc_action }), true).await?;
+    let mission_doc = out
+        .get("mission")
+        .filter(|v| v.is_object())
+        .ok_or_else(|| error(Status::BAD_GATEWAY, "Malformed Mission control response"))?;
+    ensure_owned(&opened, mission_doc)?;
+    Ok(Json(build_control_response(
+        mission_doc,
+        &opened.project,
+        &opened.canonical,
+        &opened.dir,
+        &mission_id,
+        action,
+        request_id,
+        expected_revision,
+        graceful,
+        ack_coordinator.as_deref(),
+        &out["affectedIDs"],
+    )))
 }
 
 async fn recover(
@@ -705,23 +862,36 @@ async fn content(
     if !valid_id(&mission_id, 240) {
         return Err(error(Status::BAD_REQUEST, "Invalid Mission ID"));
     }
-    let (opened, out) = call_rpc(&app, &wid, "get", json!({ "missionID": mission_id }), false).await?;
-    let doc = &out["mission"];
-    ensure_owned(&opened, doc)?;
-    let field = query.get("field").map(String::as_str).unwrap_or("objective");
-    let text = match field {
-        "notes" => doc["notes"].as_str().unwrap_or_default(),
-        "summary" => doc["summary"].as_str().unwrap_or_default(),
-        _ => doc["objective"].as_str().unwrap_or_default(),
-    };
-    Ok(Json(json!({
-        "available": true,
-        "missionID": mission_id,
-        "field": field,
-        "text": text,
-        "digest": utf16_digest(text),
-        "characters": text.encode_utf16().count(),
-    })))
+    if query.get("offset").is_some_and(|raw| raw.parse::<u64>().is_err()) {
+        return Err(error(Status::BAD_REQUEST, "Invalid content offset"));
+    }
+    match call_rpc(&app, &wid, "get", json!({ "missionID": mission_id }), false).await {
+        Ok((opened, out)) => {
+            let doc = &out["mission"];
+            if !opened.owns_doc(doc) {
+                return Ok(Json(json!({
+                    "available": true,
+                    "version": 1,
+                    "projectID": opened.project,
+                    "missionID": mission_id,
+                    "refused": "mission-not-found",
+                })));
+            }
+            Ok(Json(build_content_response(&opened.project, &mission_id, doc, &query)))
+        }
+        Err((Status::NOT_FOUND, _)) => {
+            let opened = open_workspace(&app, &wid).await?;
+            opened.verify_fence(&app, &wid)?;
+            Ok(Json(json!({
+                "available": true,
+                "version": 1,
+                "projectID": opened.project,
+                "missionID": mission_id,
+                "refused": "mission-not-found",
+            })))
+        }
+        Err(err) => Err(err),
+    }
 }
 
 async fn tasks(
@@ -922,7 +1092,7 @@ fn build_task_marks_envelope(project: &str, mission_id: &str, doc: &Value, req: 
 
 fn build_activity_envelope(project: &str, dir: &str, mission_id: &str, doc: &Value, req: &Value) -> Value {
     let rev = doc["revision"].as_u64().unwrap_or(1).min(JS_MAX);
-    let (status, run_state) = map_status_and_run_state(doc["status"].as_str().unwrap_or("running"));
+    let (status, run_state) = map_status_and_run_state(doc);
     let coord_sid = coordinator_session_id(doc);
     let title = doc["title"].as_str().filter(|s| !s.is_empty()).unwrap_or("Coordinator");
     let all_actors = vec![json!({
@@ -1042,19 +1212,6 @@ async fn panel_page(
     }
 }
 
-const CAL_ID_PREFIX: &str = "cal:";
-
-fn calendar_view_id(doc: &Value) -> Option<&str> {
-    let mission_id = doc["id"].as_str().filter(|s| valid_id(s, 240))?;
-    let tagged = doc["schedules"]
-        .as_array()
-        .and_then(|arr| arr.first())
-        .and_then(|s| s["id"].as_str())
-        .and_then(|s| s.strip_prefix(CAL_ID_PREFIX))
-        .filter(|s| valid_id(s, 240));
-    Some(tagged.unwrap_or(mission_id))
-}
-
 fn calendar_unsupported_event() -> Error {
     (
         Status::UNPROCESSABLE_ENTITY,
@@ -1066,84 +1223,9 @@ fn calendar_unsupported_event() -> Error {
     )
 }
 
-fn project_calendar_view(doc: &Value) -> Option<Value> {
-    let schedules = doc["schedules"].as_array()?;
-    if schedules.is_empty() {
-        return None;
-    }
-    let mission_id = doc["id"].as_str().filter(|s| valid_id(s, 240))?;
-    let view_id = calendar_view_id(doc)?;
-    let title = doc["title"]
-        .as_str()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .or_else(|| doc["objective"].as_str().map(str::trim).filter(|s| !s.is_empty()))
-        .unwrap_or(mission_id);
-    let mut launch_when = Vec::new();
-    let rules: Vec<Value> = schedules
-        .iter()
-        .enumerate()
-        .filter_map(|(index, sched)| {
-            let trigger = sched.get("trigger").filter(|v| v.is_object())?;
-            let automation_id = sched["automationID"]
-                .as_str()
-                .or_else(|| sched["id"].as_str())
-                .filter(|s| valid_id(s, 240))
-                .map(str::to_owned)
-                .unwrap_or_else(|| format!("aut_{mission_id}_{index}"));
-            let tz = trigger["tz"].as_str().filter(|s| !s.trim().is_empty()).unwrap_or("UTC");
-            if trigger["type"].as_str() == Some("cron")
-                && let Some(expr) = trigger["cron"].as_str().map(str::trim).filter(|s| !s.is_empty())
-            {
-                launch_when.push(json!({
-                    "kind": "cron",
-                    "expression": expr,
-                    "zone": tz,
-                }));
-            }
-            let mut rule = json!({
-                "automationID": automation_id,
-                "trigger": trigger,
-                "tz": tz,
-                "runCount": 0,
-            });
-            if let Some(last_run) = sched["lastTickAt"].as_u64() {
-                rule["lastRunAt"] = json!(last_run.min(JS_MAX));
-            }
-            if let Some(outcome) = sched["lastOutcome"].as_str().filter(|s| !s.is_empty()) {
-                rule["lastOutcome"] = json!(outcome);
-            }
-            Some(rule)
-        })
-        .collect();
-    if rules.is_empty() {
-        return None;
-    }
-    let mut mission = json!({
-        "title": doc["title"],
-        "objective": doc["objective"],
-        "notes": doc["notes"],
-        "template": normalize_template(doc["template"].as_str()),
-        "taskMode": "native",
-    });
-    if let Some(sid) = doc["sessionID"].as_str().filter(|s| valid_id(s, 240)) {
-        mission["coordinatorSessionID"] = json!(sid);
-    }
-    if let Some(parent_id) = doc["parentID"].as_str().filter(|s| valid_id(s, 240)) {
-        mission["parentID"] = json!(parent_id);
-    }
-    let mut view = json!({
-        "id": view_id,
-        "title": truncate_utf16(title, 240),
-        "paused": doc["status"] == "paused",
-        "missionID": mission_id,
-        "mission": mission,
-        "rules": rules,
-    });
-    if !launch_when.is_empty() {
-        view["launch"] = json!({ "when": launch_when });
-    }
-    Some(view)
+fn is_active_calendar_doc(doc: &Value) -> bool {
+    !matches!(doc["status"].as_str(), Some("completed" | "failed" | "stopped"))
+        && doc["schedules"].as_array().is_some_and(|arr| !arr.is_empty())
 }
 
 async fn resolve_calendar_mission_id(app: &Shared, wid: &str, calendar_id: &str) -> Result<Option<String>, Error> {
@@ -1151,7 +1233,7 @@ async fn resolve_calendar_mission_id(app: &Shared, wid: &str, calendar_id: &str)
     let found = out["missions"].as_array().and_then(|items| {
         items.iter().find_map(|item| {
             let doc = &item["mission"];
-            if !opened.owns_doc(doc) {
+            if !opened.owns_doc(doc) || !is_active_calendar_doc(doc) {
                 return None;
             }
             let mission_id = doc["id"].as_str()?;
@@ -1167,18 +1249,36 @@ async fn resolve_calendar_mission_id(app: &Shared, wid: &str, calendar_id: &str)
 
 async fn list_calendars_response(app: &Shared, wid: &str) -> Result<Json<Value>, Error> {
     let (opened, out) = call_rpc(app, wid, "list", json!({}), false).await?;
-    let calendars: Vec<Value> = out["missions"]
+    let owned_docs: Vec<&Value> = out["missions"]
         .as_array()
         .map(|items| {
             items
                 .iter()
-                .filter_map(|item| {
-                    let doc = &item["mission"];
-                    opened.owns_doc(doc).then(|| project_calendar_view(doc)).flatten()
-                })
+                .map(|item| &item["mission"])
+                .filter(|doc| opened.owns_doc(doc) && is_active_calendar_doc(doc))
                 .collect()
         })
         .unwrap_or_default();
+    let mut automation_ids: HashSet<String> = HashSet::new();
+    for doc in &owned_docs {
+        if let Some(schedules) = doc["schedules"].as_array() {
+            for sched in schedules {
+                if let Some(aid) = sched["automationID"].as_str().filter(|s| valid_id(s, 240)) {
+                    automation_ids.insert(aid.to_owned());
+                }
+            }
+        }
+    }
+    let automations = fetch_live_automations(app, &opened, &automation_ids).await;
+    if !automation_ids.is_empty() {
+        opened.verify_fence(app, wid)?;
+    }
+    let mut seen_ids: HashSet<String> = HashSet::new();
+    let calendars: Vec<Value> = owned_docs
+        .into_iter()
+        .filter_map(|doc| project_calendar_view(doc, &automations))
+        .filter(|view| view["id"].as_str().is_some_and(|id| seen_ids.insert(id.to_owned())))
+        .collect();
     Ok(Json(json!({ "calendars": calendars })))
 }
 
@@ -1196,13 +1296,13 @@ fn tag_calendar_schedules(mut schedules: Vec<Value>, calendar_id: Option<&str>) 
 }
 
 fn schedules_from_launch_when(when: &[Value], calendar_id: Option<&str>) -> Vec<Value> {
+    if when.iter().any(|item| item["kind"].as_str() != Some("cron")) {
+        return Vec::new();
+    }
     let schedules: Vec<Value> = when
         .iter()
         .enumerate()
         .filter_map(|(index, item)| {
-            if item["kind"].as_str() != Some("cron") {
-                return None;
-            }
             let cron = item["expression"].as_str().map(str::trim).filter(|s| !s.is_empty())?;
             let tz = item["zone"].as_str().map(str::trim).filter(|s| !s.is_empty()).unwrap_or("UTC");
             Some(json!({
@@ -1214,6 +1314,9 @@ fn schedules_from_launch_when(when: &[Value], calendar_id: Option<&str>) -> Vec<
             }))
         })
         .collect();
+    if schedules.len() != when.len() {
+        return Vec::new();
+    }
     tag_calendar_schedules(schedules, calendar_id)
 }
 
@@ -1234,23 +1337,30 @@ fn extract_calendar_schedules(raw: &Value, cfg: &Value, calendar_id: Option<&str
     Ok(None)
 }
 
+fn calendar_missing() -> Error {
+    (Status::NOT_FOUND, Json(json!({ "error": "Calendar not found", "code": "calendar-missing" })))
+}
+
+fn calendar_invalid_input(message: &str) -> Error {
+    (Status::BAD_REQUEST, Json(json!({ "error": message, "code": "calendar-input-invalid" })))
+}
+
 fn build_calendar_create_input(raw: &Value, calendar_id: Option<&str>) -> Result<Value, Error> {
     let Some(obj) = raw.as_object() else {
-        return Err(error(Status::BAD_REQUEST, "Invalid calendar creation payload"));
+        return Err(calendar_invalid_input("Invalid calendar creation payload"));
     };
     let cfg = obj.get("configuration").filter(|v| v.is_object()).unwrap_or(raw);
     let objective = cfg["objective"]
         .as_str()
         .map(str::trim)
         .filter(|s| !s.is_empty())
-        .ok_or_else(|| error(Status::BAD_REQUEST, "Calendar objective is required"))?;
+        .ok_or_else(|| calendar_invalid_input("Calendar objective is required"))?;
     let title = cfg["title"]
         .as_str()
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(str::to_owned)
         .unwrap_or_else(|| truncate_utf16(objective, 80));
-    let paused = obj.get("paused").and_then(Value::as_bool).unwrap_or(false);
     let schedules = extract_calendar_schedules(raw, cfg, calendar_id)?
         .filter(|v| v.as_array().is_some_and(|arr| !arr.is_empty()))
         .ok_or_else(calendar_unsupported_event)?;
@@ -1258,7 +1368,7 @@ fn build_calendar_create_input(raw: &Value, calendar_id: Option<&str>) -> Result
         "title": title,
         "objective": objective,
         "template": normalize_template(cfg["template"].as_str()),
-        "start": !paused,
+        "start": false,
         "schedules": schedules,
     });
     if let Some(notes) = cfg["notes"].as_str().filter(|s| !s.is_empty()) {
@@ -1280,6 +1390,21 @@ fn build_calendar_create_input(raw: &Value, calendar_id: Option<&str>) -> Result
     Ok(input)
 }
 
+async fn pause_created_calendar_if_requested(app: &Shared, wid: &str, raw: &Value, doc: &Value) -> Result<(), Error> {
+    if raw.get("paused").and_then(Value::as_bool) != Some(true) {
+        return Ok(());
+    }
+    let Some(mission_id) = doc["id"].as_str().filter(|s| valid_id(s, 240)) else {
+        return Ok(());
+    };
+    let (opened, out) =
+        call_rpc(app, wid, "control", json!({ "missionID": mission_id, "action": "pause" }), true).await?;
+    if let Some(mission) = out.get("mission").filter(|v| v.is_object()) {
+        ensure_owned(&opened, mission)?;
+    }
+    Ok(())
+}
+
 async fn calendars_create(
     State(app): State<Shared>,
     Path(wid): Path<String>,
@@ -1288,16 +1413,17 @@ async fn calendars_create(
     let input = build_calendar_create_input(&raw, None)?;
     let (opened, doc) = call_rpc(&app, &wid, "create", input, true).await?;
     ensure_owned(&opened, &doc)?;
+    pause_created_calendar_if_requested(&app, &wid, &raw, &doc).await?;
     list_calendars_response(&app, &wid).await
 }
 
 fn build_calendar_save_input(mission_id: &str, calendar_id: &str, raw: &Value) -> Result<Value, Error> {
     let Some(root) = raw.as_object() else {
-        return Err(error(Status::BAD_REQUEST, "Invalid calendar update payload"));
+        return Err(calendar_invalid_input("Invalid calendar update payload"));
     };
     let cfg = root.get("configuration").filter(|v| v.is_object()).unwrap_or(raw);
     let Some(obj) = cfg.as_object() else {
-        return Err(error(Status::BAD_REQUEST, "Invalid calendar update payload"));
+        return Err(calendar_invalid_input("Invalid calendar update payload"));
     };
     let mut input = serde_json::Map::new();
     input.insert("missionID".into(), json!(mission_id));
@@ -1310,7 +1436,7 @@ fn build_calendar_save_input(mission_id: &str, calendar_id: &str, raw: &Value) -
         input.insert("schedules".into(), schedules);
     }
     if input.len() <= 1 {
-        return Err(error(Status::BAD_REQUEST, "Empty calendar update payload"));
+        return Err(calendar_invalid_input("Empty calendar update payload"));
     }
     Ok(Value::Object(input))
 }
@@ -1321,7 +1447,7 @@ async fn calendars_save(
     Json(raw): Json<Value>,
 ) -> Result<Json<Value>, Error> {
     if !valid_id(&calendar_id, 240) {
-        return Err(error(Status::BAD_REQUEST, "Invalid calendar ID"));
+        return Err(calendar_invalid_input("Invalid calendar ID"));
     }
     if let Some(mission_id) = resolve_calendar_mission_id(&app, &wid, &calendar_id).await? {
         let input = build_calendar_save_input(&mission_id, &calendar_id, &raw)?;
@@ -1331,8 +1457,9 @@ async fn calendars_save(
         let create_input = build_calendar_create_input(&raw, Some(&calendar_id))?;
         let (opened, doc) = call_rpc(&app, &wid, "create", create_input, true).await?;
         ensure_owned(&opened, &doc)?;
+        pause_created_calendar_if_requested(&app, &wid, &raw, &doc).await?;
     } else {
-        return Err(error(Status::NOT_FOUND, "Calendar not found"));
+        return Err(calendar_missing());
     }
     list_calendars_response(&app, &wid).await
 }
@@ -1342,12 +1469,22 @@ async fn calendars_delete(
     Path((wid, calendar_id)): Path<(String, String)>,
 ) -> Result<Json<Value>, Error> {
     if !valid_id(&calendar_id, 240) {
-        return Err(error(Status::BAD_REQUEST, "Invalid calendar ID"));
+        return Err(calendar_invalid_input("Invalid calendar ID"));
     }
-    let mission_id = resolve_calendar_mission_id(&app, &wid, &calendar_id)
-        .await?
-        .ok_or_else(|| error(Status::NOT_FOUND, "Calendar not found"))?;
-    let _ = call_rpc(&app, &wid, "delete", json!({ "missionID": mission_id }), true).await?;
+    let mission_id = resolve_calendar_mission_id(&app, &wid, &calendar_id).await?.ok_or_else(calendar_missing)?;
+    let (opened, doc) =
+        call_rpc(&app, &wid, "update", json!({ "missionID": mission_id, "schedules": [] }), true).await?;
+    ensure_owned(&opened, &doc)?;
+    let has_running_run = doc["runs"]
+        .as_array()
+        .is_some_and(|runs| runs.iter().any(|run| run["status"].as_str() == Some("running")));
+    if doc["status"].as_str() == Some("paused") && !has_running_run {
+        let (stop_opened, stop_out) =
+            call_rpc(&app, &wid, "control", json!({ "missionID": mission_id, "action": "stop" }), true).await?;
+        if let Some(mission) = stop_out.get("mission").filter(|v| v.is_object()) {
+            ensure_owned(&stop_opened, mission)?;
+        }
+    }
     list_calendars_response(&app, &wid).await
 }
 
@@ -1356,11 +1493,9 @@ async fn calendars_action(
     Path((wid, calendar_id, action)): Path<(String, String, String)>,
 ) -> Result<Json<Value>, Error> {
     if !valid_id(&calendar_id, 240) || !matches!(action.as_str(), "pause" | "resume") {
-        return Err(error(Status::BAD_REQUEST, "Invalid calendar action"));
+        return Err(calendar_invalid_input("Invalid calendar action"));
     }
-    let mission_id = resolve_calendar_mission_id(&app, &wid, &calendar_id)
-        .await?
-        .ok_or_else(|| error(Status::NOT_FOUND, "Calendar not found"))?;
+    let mission_id = resolve_calendar_mission_id(&app, &wid, &calendar_id).await?.ok_or_else(calendar_missing)?;
     let (opened, out) =
         call_rpc(&app, &wid, "control", json!({ "missionID": mission_id, "action": action }), true).await?;
     if let Some(mission) = out.get("mission").filter(|v| v.is_object()) {

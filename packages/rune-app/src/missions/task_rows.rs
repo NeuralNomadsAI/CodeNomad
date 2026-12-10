@@ -153,6 +153,7 @@ impl TaskRows {
         self.view_tasks::<S>(None, None, None, None, Rc::default())
     }
 
+    #[cfg(test)]
     pub fn view_tasks<S: 'static>(
         self: &Rc<Self>,
         selected_task_id: Option<String>,
@@ -161,16 +162,49 @@ impl TaskRows {
         marks: Option<TaskMarks<S>>,
         asked_tasks: Rc<HashSet<String>>,
     ) -> El {
+        self.view_tasks_in_tree(
+            selected_task_id,
+            on_select,
+            actor_states,
+            marks,
+            asked_tasks,
+            &HashSet::new(),
+        )
+    }
+
+    pub fn view_tasks_in_tree<S: 'static>(
+        self: &Rc<Self>,
+        selected_task_id: Option<String>,
+        on_select: Option<TaskSelect<S>>,
+        actor_states: Option<(String, Rc<HashMap<String, ActorState>>)>,
+        marks: Option<TaskMarks<S>>,
+        asked_tasks: Rc<HashSet<String>>,
+        mounted_child_missions: &HashSet<String>,
+    ) -> El {
         let language = locale();
         let rtl = catalogue::direction(language) == "rtl";
+        let visible_indices: Vec<usize> = self
+            .rows
+            .iter()
+            .enumerate()
+            .filter_map(|(index, task)| {
+                let duplicate_child = task
+                    .child_mission_id()
+                    .is_some_and(|cid| mounted_child_missions.contains(cid))
+                    && task.blocked_by.is_empty()
+                    && task.dependents() == 0;
+                (!duplicate_child).then_some(index)
+            })
+            .collect();
         // Keep ordinary task pages (<= 60 rows) in a direct flow column so intrinsic
         // row heights never collide with sibling mission rows inside the shared panel
         // scroller; keep virtual_rows for oversized plans (e.g. 2,400 tasks).
-        if self.rows.len() <= 60 {
+        if visible_indices.len() <= 60 {
             let mut list = mtheme::column()
                 .role("tree")
                 .label(t("missionsPanel.tasks"));
-            for (index, task) in self.rows.iter().enumerate() {
+            for index in visible_indices {
+                let task = &self.rows[index];
                 let row_el = crate::strings::with_locale(language, || {
                     self.row(
                         index,
@@ -187,16 +221,19 @@ impl TaskRows {
             }
             return list;
         }
+        let indices = Rc::new(visible_indices);
+        let key_indices = indices.clone();
         let keys = self.clone();
         let rows = self.clone();
         layout::transcript_rows(
-            rows.rows.len(),
-            move |_: &S, i| Cow::Owned(format!("mission-task-{}", keys.rows[i].id)),
+            indices.len(),
+            move |_: &S, i| Cow::Owned(format!("mission-task-{}", keys.rows[key_indices[i]].id)),
             move |_: &S, i| {
-                let task = &rows.rows[i];
+                let index = indices[i];
+                let task = &rows.rows[index];
                 crate::strings::with_locale(language, || {
                     rows.row(
-                        i,
+                        index,
                         task,
                         selected_task_id.as_deref(),
                         on_select.as_ref(),
