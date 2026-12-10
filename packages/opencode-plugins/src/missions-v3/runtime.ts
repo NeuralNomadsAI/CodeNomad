@@ -8,8 +8,8 @@ import type { EventEvaluatorDeps } from "./events"
 import {
   MISSION_GOAL_ARMING_GRACE_MS, MISSION_GOAL_RESTART_REASON, MISSION_MAX_RESTART_RESUMES,
   MISSION_SESSION_PERMISSIONS, MissionNativeBridge, buildOpeningPrompt, defaultRunShell,
-  formatUpwardNotice, mapMissionStatusToNodeStatus, mapReportToNodeStatus, renderMissionContext,
-  stripScheduleServerFields, type MissionScheduleInput,
+  formatUpwardNotice, mapMissionStatusToNodeStatus, mapReportToNodeStatus, renderDescendantContext,
+  renderMissionContext, stripScheduleServerFields, type MissionScheduleInput,
 } from "./runtime-helpers"
 import { withMissionLifecycleLock } from "./runtime-locks"
 import { runScheduleTick, type ScheduleTickResult } from "./runtime-schedule"
@@ -726,9 +726,49 @@ export class MissionRuntimeV3 {
     return "noop"
   }
 
+  async resolveSessionContext(
+    sessionID: string,
+  ): Promise<{ readonly role: "coordinator" | "task" | "descendant" | "none"; readonly snippet?: string }> {
+    const docs = await this.store.list()
+    if (docs.length === 0 || this.isAborted()) return { role: "none" }
+    const findDirectOwner = (id: string): { role: "coordinator"; mission: MissionDocV3 } | { role: "task"; mission: MissionDocV3; node: MissionNodeV3 } | undefined => {
+      for (const doc of docs) if (doc.sessionID === id) return { role: "coordinator", mission: doc }
+      for (const doc of docs) {
+        const node = doc.nodes.find(item => item.kind === "task" && item.sessionID === id)
+        if (node) return { role: "task", mission: doc, node }
+      }
+      return undefined
+    }
+    const direct = findDirectOwner(sessionID)
+    if (direct) {
+      return direct.role === "coordinator"
+        ? { role: "coordinator", snippet: renderMissionContext(direct.mission) }
+        : { role: "task", snippet: renderMissionContext(direct.mission, direct.node) }
+    }
+    if (typeof this.ctx.session?.get !== "function") return { role: "none" }
+    const seen = new Set<string>([sessionID])
+    let cursor = sessionID
+    for (let depth = 0; depth < 32; depth += 1) {
+      if (this.isAborted()) return { role: "none" }
+      const info = await this.native.run(
+        this.ctx.session
+          .get({ sessionID: Session.ID.make(cursor) })
+          .pipe(Effect.catch(() => Effect.succeed(undefined))),
+      )
+      const parentID = info && (!info.projectID || info.projectID === this.store.projectID) ? info.parentID : undefined
+      if (!parentID || seen.has(parentID)) return { role: "none" }
+      seen.add(parentID)
+      const ancestor = findDirectOwner(parentID)
+      if (ancestor) {
+        return { role: "descendant", snippet: renderDescendantContext(ancestor.mission) }
+      }
+      cursor = parentID
+    }
+    return { role: "none" }
+  }
+
   async buildContextInjection(sessionID: string): Promise<string | undefined> {
-    const owner = await this.store.findOwnerBySessionID(sessionID)
-    return owner ? renderMissionContext(owner.mission, owner.node) : undefined
+    return (await this.resolveSessionContext(sessionID)).snippet
   }
 
   async handleSessionIdle(sessionID: string, backgroundCount: number): Promise<void> {

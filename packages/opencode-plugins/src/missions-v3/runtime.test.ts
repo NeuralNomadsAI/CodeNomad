@@ -688,4 +688,116 @@ describe("MissionRuntimeV3 & missionsV3Plugin", () => {
       await h.dispose()
     }
   })
+
+  it("filters mission_* tools per session role in the context hook (coordinator, task worker, native descendant, ordinary chat, cycles, errors, abort)", async () => {
+    let failScan = false
+    const h = await createMockPluginHarness({ failStorageScan: () => failScan, skipStartupReconcile: true })
+    const makeTools = () => ({
+      mission_manage: { description: "manage" },
+      mission_read: { description: "read" },
+      mission_task: { description: "task" },
+      mission_report: { description: "report" },
+      read: { description: "unrelated read" },
+      shell: { description: "unrelated shell" },
+    })
+    try {
+      // 1. Project with zero Missions: ordinary session loses all mission_* tools and keeps unrelated tools.
+      const emptyTools = makeTools()
+      const emptySystem: Array<{ type: "text"; text: string }> = []
+      await Effect.runPromise(h.contextHooks[0]!({ sessionID: "ses_empty_project", system: emptySystem, tools: emptyTools }))
+      assert.deepEqual(Object.keys(emptyTools).sort(), ["read", "shell"])
+      assert.equal(emptySystem.length, 0)
+
+      // Create root Mission, child sub-Mission, and assigned task worker.
+      const root: MissionDocV3 = await h.callRpc("create", {
+        title: "Root Mission",
+        objective: "Coordinate work",
+        template: "delivery",
+      })
+      const child: MissionDocV3 = await h.callRpc("create", {
+        parentID: root.id,
+        title: "Child Mission",
+        objective: "Handle subsystem",
+      })
+      await h.callTool(
+        "mission_task",
+        { action: "create", key: "worker_1", title: "Implement parser", status: "running", sessionID: "ses_task_worker" },
+        root.sessionID!,
+      )
+      h.sessions.set("ses_task_worker", { id: "ses_task_worker", title: "Worker", parentID: root.sessionID!, projectID: "prj_demo" })
+      h.sessions.set("ses_subagent_coord", { id: "ses_subagent_coord", title: "Subagent", parentID: root.sessionID!, projectID: "prj_demo" })
+      h.sessions.set("ses_subagent_grand", { id: "ses_subagent_grand", title: "Grandchild", parentID: "ses_task_worker", projectID: "prj_demo" })
+      h.sessions.set("ses_ordinary_root", { id: "ses_ordinary_root", title: "Ordinary", projectID: "prj_demo" })
+      h.sessions.set("ses_ordinary_child", { id: "ses_ordinary_child", title: "Ordinary Sub", parentID: "ses_ordinary_root", projectID: "prj_demo" })
+      h.sessions.set("ses_cycle_a", { id: "ses_cycle_a", title: "Cycle A", parentID: "ses_cycle_b", projectID: "prj_demo" })
+      h.sessions.set("ses_cycle_b", { id: "ses_cycle_b", title: "Cycle B", parentID: "ses_cycle_a", projectID: "prj_demo" })
+      h.sessions.set("ses_other_project", { id: "ses_other_project", title: "Other Proj", parentID: root.sessionID!, projectID: "prj_other" })
+
+      // 2. Root and child coordinators keep all 4 mission_* tools.
+      for (const sid of [root.sessionID!, child.sessionID!]) {
+        const tools = makeTools()
+        const system: Array<{ type: "text"; text: string }> = []
+        await Effect.runPromise(h.contextHooks[0]!({ sessionID: sid, system, tools }))
+        assert.deepEqual(Object.keys(tools).sort(), ["mission_manage", "mission_read", "mission_report", "mission_task", "read", "shell"])
+        assert.equal(system.length, 1)
+        assert.equal(system[0]!.text.includes("<mission-context>"), true)
+      }
+
+      // 3. Assigned task worker keeps mission_read + mission_report and loses mission_manage + mission_task.
+      const workerTools = makeTools()
+      const workerSystem: Array<{ type: "text"; text: string }> = []
+      await Effect.runPromise(h.contextHooks[0]!({ sessionID: "ses_task_worker", system: workerSystem, tools: workerTools }))
+      assert.deepEqual(Object.keys(workerTools).sort(), ["mission_read", "mission_report", "read", "shell"])
+      assert.equal(workerSystem.length, 1)
+      assert.equal(workerSystem[0]!.text.includes("Assigned Task: worker_1"), true)
+
+      // 4. Native subagent descendants (of coordinator or task worker) keep only read-only mission_read.
+      for (const sid of ["ses_subagent_coord", "ses_subagent_grand"]) {
+        const tools = makeTools()
+        const system: Array<{ type: "text"; text: string }> = []
+        await Effect.runPromise(h.contextHooks[0]!({ sessionID: sid, system, tools }))
+        assert.deepEqual(Object.keys(tools).sort(), ["mission_read", "read", "shell"])
+        assert.equal(system.length, 1)
+        assert.equal(system[0]!.text.includes("mission_read is read-only"), true)
+        assert.equal(system[0]!.text.includes("This Mission is paused"), false)
+      }
+
+      // 5. Descendant of a paused Mission also gets the paused reminder while keeping only mission_read.
+      await h.callRpc("control", { missionID: root.id, action: "pause" })
+      const pausedDescTools = makeTools()
+      const pausedDescSystem: Array<{ type: "text"; text: string }> = []
+      await Effect.runPromise(h.contextHooks[0]!({ sessionID: "ses_subagent_coord", system: pausedDescSystem, tools: pausedDescTools }))
+      assert.deepEqual(Object.keys(pausedDescTools).sort(), ["mission_read", "read", "shell"])
+      assert.equal(pausedDescSystem.length, 1)
+      assert.equal(pausedDescSystem[0]!.text.includes("This Mission is paused"), true)
+
+      // 6. Ordinary conversations (root, child, cyclic parentID, foreign project) lose all 4 mission_* tools.
+      for (const sid of ["ses_ordinary_root", "ses_ordinary_child", "ses_cycle_a", "ses_other_project", "ses_unknown"]) {
+        const tools = makeTools()
+        const system: Array<{ type: "text"; text: string }> = []
+        await Effect.runPromise(h.contextHooks[0]!({ sessionID: sid, system, tools }))
+        assert.deepEqual(Object.keys(tools).sort(), ["read", "shell"], `unexpected tools for ${sid}`)
+        assert.equal(system.length, 0, `unexpected system context for ${sid}`)
+      }
+
+      // 7. Storage error fails closed on tools without throwing or blocking the turn.
+      failScan = true
+      const errTools = makeTools()
+      const errSystem: Array<{ type: "text"; text: string }> = []
+      await Effect.runPromise(h.contextHooks[0]!({ sessionID: root.sessionID!, system: errSystem, tools: errTools }))
+      assert.deepEqual(Object.keys(errTools).sort(), ["read", "shell"])
+      assert.equal(errSystem.length, 0)
+      failScan = false
+
+      // 8. Disposed/aborted plugin strips all mission_* tools and injects nothing.
+      await h.dispose()
+      const abortedTools = makeTools()
+      const abortedSystem: Array<{ type: "text"; text: string }> = []
+      await Effect.runPromise(h.contextHooks[0]!({ sessionID: root.sessionID!, system: abortedSystem, tools: abortedTools }))
+      assert.deepEqual(Object.keys(abortedTools).sort(), ["read", "shell"])
+      assert.equal(abortedSystem.length, 0)
+    } finally {
+      await h.dispose()
+    }
+  })
 })

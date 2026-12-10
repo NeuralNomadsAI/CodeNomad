@@ -5,7 +5,12 @@ import { migrateLegacyMissionsV2ToV3 } from "./migrate"
 import { emitMissionChanged, registerMissionsV3Rpc } from "./rpc"
 import { MissionRuntimeV3, type MissionChangedEvent, type MissionRuntimeOptions } from "./runtime"
 import { MissionStoreV3, type MissionStorageAdapter } from "./store"
-import { registerMissionsV3Tools } from "./tools"
+import {
+  ALL_MISSION_TOOLS,
+  COORDINATOR_MISSION_TOOLS,
+  DESCENDANT_HIDDEN_MISSION_TOOLS,
+  registerMissionsV3Tools,
+} from "./tools"
 
 function createStorageAdapter(ctx: Plugin.Context): MissionStorageAdapter {
   return {
@@ -69,13 +74,30 @@ export function missionsV3Plugin(options: MissionsV3PluginOptions = {}) {
         emitRpc = event => emitMissionChanged(rpcRegistration, event)
         yield* registerMissionsV3Tools(ctx, runtime)
 
-        // Inject compact `<mission-context>` (< 2 KB) for Mission & Task sessions only.
+        // Inject compact `<mission-context>` (< 2 KB) and filter `mission_*` tools per session role.
+        const hideTools = (tools: Record<string, unknown> | undefined, names: readonly string[]) => {
+          if (!tools) return
+          for (const name of names) delete tools[name]
+        }
         yield* ctx.session.hook("context", event =>
           Effect.promise(async () => {
-            if (controller.signal.aborted) return
-            const snippet = await runtime.buildContextInjection(event.sessionID).catch(() => undefined)
-            if (!snippet) return
-            event.system.push({ type: "text", text: snippet })
+            if (controller.signal.aborted) {
+              hideTools(event.tools, ALL_MISSION_TOOLS)
+              return
+            }
+            const resolved = await runtime.resolveSessionContext(event.sessionID).catch(() => undefined)
+            if (controller.signal.aborted || !resolved || resolved.role === "none") {
+              hideTools(event.tools, ALL_MISSION_TOOLS)
+              return
+            }
+            if (resolved.role === "task") {
+              hideTools(event.tools, COORDINATOR_MISSION_TOOLS)
+            } else if (resolved.role === "descendant") {
+              hideTools(event.tools, DESCENDANT_HIDDEN_MISSION_TOOLS)
+            }
+            if (resolved.snippet) {
+              event.system.push({ type: "text", text: resolved.snippet })
+            }
           }),
         )
 

@@ -23,7 +23,8 @@ export interface MockHarness {
   readonly rpcEvents: Array<{ name: string; data: unknown }>
   readonly rpcHandlers: Record<string, (input: any, call: any) => Effect.Effect<any, any>>
   readonly tools: Map<string, MockToolEntry>
-  readonly contextHooks: Array<(event: { sessionID: string; system: Array<{ type: "text"; text: string }> }) => Effect.Effect<void, unknown>>
+  readonly sessions: Map<string, { id: string; title: string; parentID?: string; projectID?: string }>
+  readonly contextHooks: Array<(event: { sessionID: string; system: Array<{ type: "text"; text: string }>; tools?: Record<string, unknown> }) => Effect.Effect<void, unknown>>
   readonly idleHooks: Array<(event: { sessionID: string; background: ReadonlyArray<unknown> }) => Effect.Effect<void, unknown>>
   emitGoalChanged(sessionID: string, goal: Goal.State | null): Promise<void>
   callTool(name: string, input: Record<string, unknown>, sessionID: string): Promise<any>
@@ -64,6 +65,7 @@ export async function createMockPluginHarness(options: MockHarnessOptions = {}):
   const rpcEvents: MockHarness["rpcEvents"] = []
   let rpcHandlers: MockHarness["rpcHandlers"] = {}
   const tools = new Map<string, MockToolEntry>()
+  const sessions = new Map<string, { id: string; title: string; parentID?: string; projectID?: string }>()
   const contextHooks: MockHarness["contextHooks"] = []
   const idleHooks: MockHarness["idleHooks"] = []
   const goalEventQueue = await Effect.runPromise(Queue.unbounded<{ data: { sessionID: string; goal: Goal.State | null } }>())
@@ -107,7 +109,14 @@ export async function createMockPluginHarness(options: MockHarnessOptions = {}):
       create: (input?: { title?: string; parentID?: string }) =>
         Effect.sync(() => {
           const id = `ses_mock_${++seq}`
-          return { id, title: input?.title ?? id, parentID: input?.parentID }
+          const info = { id, title: input?.title ?? id, parentID: input?.parentID, projectID: "prj_demo" }
+          sessions.set(id, info)
+          return info
+        }),
+      get: (input: { sessionID: string }) =>
+        Effect.suspend(() => {
+          const found = sessions.get(input.sessionID)
+          return found ? Effect.succeed(found) : Effect.fail({ _tag: "Session.NotFoundError", sessionID: input.sessionID })
         }),
       prompt: (input: { sessionID: string; text: string; delivery?: string }) =>
         Effect.sync(() => {
@@ -268,6 +277,7 @@ export async function createMockPluginHarness(options: MockHarnessOptions = {}):
     rpcEvents,
     rpcHandlers,
     tools,
+    sessions,
     contextHooks,
     idleHooks,
     async emitGoalChanged(sessionID, goal) {
