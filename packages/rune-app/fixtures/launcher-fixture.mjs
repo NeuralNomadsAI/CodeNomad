@@ -26,12 +26,13 @@ const webMoreActions=process.argv.includes('--web-mobile-more-actions')
 const webAndroid=process.argv.includes('--web-android'),webMobile=webAndroid||webMoreActions||process.argv.includes('--web-mobile')
 const webMobileDrawers=process.argv.includes('--web-mobile-drawers')
 const webKeyboard=process.argv.includes('--web-keyboard-viewport')
+const webSubsessions=process.argv.includes('--web-subsessions')
 const mobileSessionSearch=process.argv.includes('--mobile-session-search')
 const historyReturnOnly=process.argv.includes('--history-return-only')
 assert(!mobileSessionSearch||webMobile&&!webAndroid,'Session search isolation requires the Chromium mobile smoke')
 assert(!historyReturnOnly || webMobile&&!webAndroid)
 assert(!webMoreActions||!webAndroid&&!historyReturnOnly&&!process.argv.includes('--web-mobile'))
-if(needsOwnedWindowsWorker(process.argv)||((webMobile||webKeyboard||webMobileDrawers)&&!process.argv.includes('--owned-mobile-worker'))){
+if(needsOwnedWindowsWorker(process.argv)||((webMobile||webKeyboard||webMobileDrawers||webSubsessions)&&!process.argv.includes('--owned-mobile-worker'))){
   const worker=spawnFixtureChild(process.execPath,[...process.execArgv,...process.argv.slice(1),'--owned-mobile-worker'],{windowsHide:true,stdio:'inherit'})
   const closed=new Promise(resolve=>worker.once('close',resolve))
   const stop=()=>void stopFixtureChild(worker,closed).catch(error=>console.error(error.message))
@@ -42,7 +43,6 @@ if(needsOwnedWindowsWorker(process.argv)||((webMobile||webKeyboard||webMobileDra
 }
 const webMissions=process.argv.includes('--web-missions')
 const webGitImages=process.argv.includes('--web-git-images')
-const webSubsessions=process.argv.includes('--web-subsessions')
 const solid=webAndroid&&process.env.RUNE_ANDROID_SOLID_DIR
 const compare=webAndroid&&process.env.RUNE_ANDROID_COMPARE
 const probeGpu=webAndroid&&process.env.RUNE_ANDROID_GPU_PROBE==='only'

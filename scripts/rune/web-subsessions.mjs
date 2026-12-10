@@ -1,13 +1,22 @@
 // Connected paired-HTTPS Chromium verification for web sidebar sub-sessions, linked retry, and live SSE children.
 import assert from 'node:assert/strict'
-import {mkdir, readFile, writeFile} from 'node:fs/promises'
+import {chmod, mkdir, readFile, realpath} from 'node:fs/promises'
 import path from 'node:path'
 import {fileURLToPath} from 'node:url'
 import {parseArgs} from 'node:util'
 import {verifyLoopbackListenerOwner, verifyPrivateFixtureServer} from '../native-fixture-http.mjs'
 import {activateControl, launchOwnedChromium} from './web-chromium.mjs'
 import {command, navigatePair} from './web-live.mjs'
-import {bundleAssetPaths, privateChromiumEnv, workspacePolicy} from './web-workspace-policy.mjs'
+import {
+  assertWorktreeTestRoot,
+  bundleAssetPaths,
+  createPrivateOutputDir,
+  fulfillWorkspaceCreation,
+  privateChromiumEnv,
+  privateWebFixture,
+  workspacePolicy,
+  writePrivateFile,
+} from './web-workspace-policy.mjs'
 
 const root = fileURLToPath(new URL('../../', import.meta.url))
 const {values} = parseArgs({
@@ -18,8 +27,7 @@ const {values} = parseArgs({
     locale: {type: 'string', default: 'en'},
     'target-pid': {type: 'string'},
     'launcher-pid': {type: 'string'},
-    profile: {type: 'string'},
-    workspace: {type: 'string'},
+    'storage-state': {type: 'string'},
     project: {type: 'string'},
   },
 })
@@ -30,23 +38,38 @@ const targetPid = Number(values['target-pid'])
 const launcherPid = Number(values['launcher-pid'])
 assert(Number.isSafeInteger(targetPid) && targetPid > 0, 'Attested --target-pid required')
 assert(Number.isSafeInteger(launcherPid) && launcherPid > 0, 'Attested --launcher-pid required')
-assert(values.profile && values.workspace && values.project && values.out, 'Missing required fixture arguments')
+assert(values['storage-state'] && values.project && values.out, 'Missing required fixture arguments')
+
+const catalogueIndex = JSON.parse(await readFile(path.join(root, 'crates/rune-theme-codenomad/assets/catalogues.json'), 'utf8'))
+assert(catalogueIndex.locales.includes(values.locale), 'Select a supported locale from the generated catalogue')
+const messages = JSON.parse(await readFile(path.join(root, `crates/rune-theme-codenomad/assets/catalogues/${values.locale}.json`), 'utf8'))
+
+const inside = (parent, value) => {
+  const rel = path.relative(parent, value)
+  return Boolean(rel) && !path.isAbsolute(rel) && rel !== '..' && !rel.startsWith(`..${path.sep}`)
+}
+const {testsReal} = await assertWorktreeTestRoot(root)
+const projectReal = await realpath(values.project)
+const profileReal = path.dirname(path.dirname(projectReal))
+assert(inside(testsReal, profileReal) && path.basename(profileReal).startsWith('launcher-') && path.basename(projectReal) === 'synthetic', 'Use the isolated launcher fixture project')
+const storagePath = path.resolve(values['storage-state'])
+assert(await realpath(path.dirname(storagePath)) === profileReal, 'Storage state must stay inside the isolated fixture profile')
 
 await verifyLoopbackListenerOwner(Number(url.port), targetPid)
-const attested = await verifyPrivateFixtureServer({targetPid, launcherPid, profile: values.profile, root})
-const messages = JSON.parse(await readFile(path.join(root, `crates/rune-theme-codenomad/assets/catalogues/${values.locale}.json`), 'utf8'))
+const attested = await verifyPrivateFixtureServer({targetPid, launcherPid, profile: profileReal, root})
 const uiDir = path.resolve(root, process.env.RUNE_WEB_DIR ?? 'target/rune-web-connected')
 const assets = await bundleAssetPaths(uiDir)
 assets.add('/remote-pair')
-await mkdir(values.out, {recursive: true})
+const outReal = await createPrivateOutputDir(values.out, profileReal)
 
-const browserProfile = path.join(values.profile, 'subsessions-chromium')
+const browserProfile = path.join(profileReal, 'subsessions-chromium')
 await mkdir(browserProfile, {recursive: true})
 const env = await privateChromiumEnv(browserProfile)
-const linkedDir = path.join(path.dirname(values.project), 'linked')
+const linkedDir = path.join(path.dirname(projectReal), 'linked')
 
 const normDir = value => (process.platform === 'win32' ? value?.replace(/^\\\\\?\\/, '').replaceAll('\\', '/').toLowerCase() : value)
 const sameDir = (a, b) => Boolean(a && b) && normDir(a) === normDir(b)
+const ownedDir = dir => sameDir(dir, projectReal) || sameDir(dir, linkedDir)
 
 let ownedBrowser
 try {
@@ -72,19 +95,36 @@ try {
   const pairUrl = new URL(rawPairUrl)
   assert.equal(pairUrl.origin, url.origin)
   pairUrl.searchParams.set('locale', values.locale)
-  await navigatePair(page, pairUrl, {fromLink: true, assets})
+  await navigatePair(page, pairUrl, {fromLink: true, assets, waitForRune: false})
   const cookies = await context.cookies(url.origin)
   assert(cookies.some(c => c.name === '__Host-codenomad_device' && c.secure && c.httpOnly && c.sameSite === 'Lax'), 'Expected paired device cookie')
+  await context.storageState({path: storagePath})
+  await chmod(storagePath, 0o600).catch(() => {})
+  await privateWebFixture({root, project: projectReal, storageState: storagePath, out: outReal, origin: url.origin})
 
-  // Step 2: Enforce strict workspacePolicy (no /instance/api/location, no /git/worktrees, no /api/project).
-  const policy = workspacePolicy({origin: url.origin, project: values.project, assets, mobilePreferences: true, subsessions: true})
-  policy.workspaces.add(values.workspace)
-  const extraReadAllowed = async (req, u) => {
-    if (req.method() !== 'GET' || !(await req.allHeaders()).cookie) return false
+  // Step 2: Park before installing strict workspacePolicy so every post-pairing boot request is checked.
+  await page.goto('about:blank')
+  const policy = workspacePolicy({origin: url.origin, project: projectReal, assets, mobilePreferences: true, subsessions: true})
+  const extraReadAllowed = (req, u) => {
+    if (req.method() !== 'GET') return false
+    const keys = [...u.searchParams.keys()]
+    if (keys.length !== new Set(keys).size) return false
     const scoped = u.pathname.match(/^\/workspaces\/([^/]+)\/instance\/api\/(.*)$/)
-    if (scoped && policy.workspaces.has(scoped[1])) return scoped[2] === 'session/active' || scoped[2] === 'agent'
+    if (scoped && policy.workspaces.has(scoped[1])) {
+      if (scoped[2] === 'session/active') return keys.every(k => k === 'paginated') && (u.searchParams.get('paginated') ?? '1') === '1'
+      if (scoped[2] === 'agent') return keys.length === 1 && keys[0] === 'location[directory]' && ownedDir(u.searchParams.get('location[directory]'))
+      return false
+    }
     const owned = u.pathname.match(/^\/api\/workspaces\/([^/]+)\/(.*)$/)
-    return Boolean(owned && policy.workspaces.has(owned[1]) && ['session-favorites', 'background-shells', 'files'].includes(owned[2]))
+    if (!owned || !policy.workspaces.has(owned[1])) return false
+    if (owned[2] === 'session-favorites') return keys.every(k => k === 'reconcile') && (u.searchParams.get('reconcile') ?? '1') === '1'
+    if (owned[2] === 'background-shells') return keys.length === 1 && keys[0] === 'directory' && ownedDir(u.searchParams.get('directory'))
+    if (owned[2] === 'files') {
+      return keys.every(k => k === 'path' || k === 'directory')
+        && ['', '.'].includes(u.searchParams.get('path') ?? '')
+        && ownedDir(u.searchParams.get('directory'))
+    }
+    return false
   }
   const errors = []
   const forbiddenRequests = []
@@ -102,33 +142,45 @@ try {
   await context.route('**/*', async route => {
     const req = route.request()
     const u = new URL(req.url())
-    if (u.origin !== url.origin) {
+    if (u.origin !== url.origin) return route.abort('blockedbyclient')
+    const protectedRoute = /^\/(api|workspaces)(?:\/|$)/.test(u.pathname)
+    const hasCookie = Boolean((await req.allHeaders()).cookie)
+    if (protectedRoute && !hasCookie) {
+      forbiddenRequests.push(`${req.method()} ${u.pathname}${u.search} (no-cookie)`)
       return route.abort('blockedbyclient')
-    }
-    if ((u.pathname === '/api/sidecars' || u.pathname === '/api/panel-scripts') && req.method() === 'GET') {
-      return route.fulfill({status: 200, contentType: 'application/json', body: '[]'})
-    }
-    if (u.pathname === '/api/speech/capabilities' && req.method() === 'GET') {
-      return route.fulfill({status: 200, contentType: 'application/json', body: '{}'})
-    }
-    if (u.pathname === '/api/storage/state/ui' && req.method() === 'PATCH') {
-      return route.fulfill({status: 204, body: ''})
     }
     if (u.pathname === '/api/workspaces' && req.method() === 'POST') {
       const allowed = await policy.request(req, {allowApi: true})
       if (!allowed) {
         forbiddenRequests.push(`${req.method()} ${u.pathname}${u.search}`)
-        return route.abort()
+        return route.abort('blockedbyclient')
       }
-      const res = await route.fetch({maxRedirects: 0, timeout: 30000})
-      const bytes = await res.body()
-      if (res.ok()) policy.admit(req.postDataJSON(), JSON.parse(bytes.toString('utf8')), res.url())
-      return route.fulfill({response: res, body: bytes})
+      try {
+        await fulfillWorkspaceCreation(route, policy)
+        return
+      } catch (err) {
+        errors.push(`WorkspaceAdmission: ${err.message}`)
+        return route.abort('blockedbyclient')
+      }
     }
-    const allowed = (await policy.request(req, {allowApi: true})) || (await extraReadAllowed(req, u))
+    if (u.search === '' && req.method() === 'GET' && (u.pathname === '/api/sidecars' || u.pathname === '/api/panel-scripts')) {
+      return route.fulfill({status: 200, contentType: 'application/json', body: '[]'})
+    }
+    if (u.search === '' && req.method() === 'GET' && u.pathname === '/api/speech/capabilities') {
+      return route.fulfill({status: 200, contentType: 'application/json', body: '{}'})
+    }
+    if (u.search === '' && req.method() === 'PATCH' && u.pathname === '/api/storage/state/ui') {
+      const body = req.postDataBuffer()
+      if (body && body.length > 32768) {
+        forbiddenRequests.push(`${req.method()} ${u.pathname} (oversized)`)
+        return route.abort('blockedbyclient')
+      }
+      return route.fulfill({status: 204, body: ''})
+    }
+    const allowed = (await policy.request(req, {allowApi: true})) || extraReadAllowed(req, u)
     if (!allowed) {
       forbiddenRequests.push(`${req.method()} ${u.pathname}${u.search}`)
-      return route.abort()
+      return route.abort('blockedbyclient')
     }
     if (u.pathname.endsWith('/instance/api/session') && req.method() === 'GET') {
       const dir = u.searchParams.get('directory')
@@ -146,7 +198,7 @@ try {
     return route.continue()
   })
 
-  // Reload into the routed paired session so every API call is policy-checked.
+  // Boot the routed paired session so every API call is policy-checked.
   await page.goto(`${url.origin}/?locale=${values.locale}`, {waitUntil: 'domcontentloaded'})
   await page.waitForFunction(() => globalThis.__codenomadRuneBoot?.state === 'ready', undefined, {timeout: 60000})
 
@@ -158,26 +210,22 @@ try {
     await activateControl(page, locator, {touch: false, rect: box})
   }
 
-  try {
-    // Step 3: Browse to and open the isolated synthetic project folder.
-    const projectBase = path.basename(values.project)
-    const connectBtn = page.getByRole('button', {name: messages['folderSelection.servers.dialog.connect'], exact: true})
-    const browseBtn = page
-      .getByRole('button', {name: messages['folderSelection.browseMenu.remoteComputer'], exact: true})
-      .or(page.getByRole('button', {name: messages['folderSelection.browseMenu.thisComputer'], exact: true}))
-      .first()
-    await connectBtn.or(browseBtn).first().waitFor({state: 'attached', timeout: 20000})
-    if (await connectBtn.count()) await clickControl(connectBtn)
-    await clickControl(browseBtn)
-    await clickControl(page.getByRole('option', {name: projectBase, exact: true}))
-    await clickControl(page.getByRole('button', {name: messages['directoryBrowser.openCurrent'], exact: true}))
-  } catch (err) {
-    const a11y = await page.evaluate(() => [...document.querySelectorAll('[data-rune-a11y] button, [data-rune-a11y] [role="textbox"]')].map(el => ({id: el.id, role: el.getAttribute('role') || el.tagName, text: el.textContent, label: el.getAttribute('aria-label')}))).catch(() => '<eval-err>')
-    throw new Error(`${err.message}\nforbidden=${JSON.stringify(forbiddenRequests)}\nerrors=${JSON.stringify(errors)}\ncontrols=${JSON.stringify(a11y)}`, {cause: err})
-  }
+  // Step 3: Browse to and open the isolated synthetic project folder (admitted via fulfillWorkspaceCreation).
+  const projectBase = path.basename(projectReal)
+  const connectBtn = page.getByRole('button', {name: messages['folderSelection.servers.dialog.connect'], exact: true})
+  const browseBtn = page
+    .getByRole('button', {name: messages['folderSelection.browseMenu.remoteComputer'], exact: true})
+    .or(page.getByRole('button', {name: messages['folderSelection.browseMenu.thisComputer'], exact: true}))
+    .first()
+  await connectBtn.or(browseBtn).first().waitFor({state: 'attached', timeout: 20000})
+  if (await connectBtn.count()) await clickControl(connectBtn)
+  await clickControl(browseBtn)
+  await clickControl(page.getByRole('option', {name: projectBase, exact: true}))
+  await clickControl(page.getByRole('button', {name: messages['directoryBrowser.openCurrent'], exact: true}))
 
   const sidebar = page.getByRole('region', {name: messages['window.menu.leftPanel'], exact: true})
   await sidebar.waitFor({state: 'attached'})
+  assert.equal(policy.workspaces.size, 1, 'Expected one admitted private workspace')
   const treeItem = name => sidebar.getByRole('treeitem', {name, exact: true})
   const expandLabel = messages['sessionList.expand.expandAriaLabel']
   const collapseLabel = messages['sessionList.expand.collapseAriaLabel']
@@ -253,8 +301,8 @@ try {
   assert.deepEqual(forbiddenRequests, [], `Unexpected forbidden requests: ${JSON.stringify(forbiddenRequests)}`)
   assert.deepEqual(errors, [], `Unexpected page errors: ${JSON.stringify(errors)}`)
 
-  await writeFile(
-    path.join(values.out, 'subsessions-proof.json'),
+  await writePrivateFile(
+    path.join(outReal, 'subsessions-proof.json'),
     JSON.stringify({
       originType: 'direct-https-paired',
       paired: true,
@@ -268,6 +316,7 @@ try {
       forbiddenRequests,
       errors,
     }, null, 2),
+    profileReal,
   )
   await context.close()
 } finally {

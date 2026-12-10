@@ -34,7 +34,7 @@ export async function launchWeb({
     await chmod(storage,0o600).catch(()=>{})
   }
   let workspace
-  if(!webRestore){
+  if(!webRestore&&!webSubsessions){
     const opened=await http.post('/api/workspaces',{data:{path:project}})
     assert(opened.ok(),`Open isolated workspace: ${await opened.text()}`)
     workspace=(await opened.json()).id
@@ -51,7 +51,7 @@ export async function launchWeb({
   const args=webAndroid
     ?[uiOrigin,profile,project,ui,String(serverPid),String(process.pid)]
     :webSubsessions
-      ?['--url',`${uiOrigin}/`,...(Number.isSafeInteger(serverPid)&&serverPid>0?['--target-pid',String(serverPid)]:[]),'--launcher-pid',String(process.pid),'--profile',profile,'--workspace',workspace,'--project',project,'--out',browserOutput,'--executable',process.env.CODENOMAD_BROWSER_PATH||chromium.executablePath()]
+      ?['--url',`${uiOrigin}/`,...(Number.isSafeInteger(serverPid)&&serverPid>0?['--target-pid',String(serverPid)]:[]),'--launcher-pid',String(process.pid),'--storage-state',storage,'--project',project,'--out',browserOutput,'--executable',process.env.CODENOMAD_BROWSER_PATH||chromium.executablePath()]
       :['--url',`${uiOrigin}/`,...(Number.isSafeInteger(serverPid)&&serverPid>0?['--target-pid',String(serverPid)]:[]),'--launcher-pid',String(process.pid),...(webMobile?['--mobile']:[]),...(webMissions?['--missions']:[]),...(sameOriginPairing?['--same-origin-pairing']:[]),...(webPending?['--pending-open']:[]),...(webFileWrap?['--file-wrap']:[]),...(webMobileDrawers?['--mobile-drawers']:[]),...(webRestore?[]:['--connected','--workspace',workspace]),'--project',project,'--storage-state',storage,'--out',browserOutput,'--executable',process.env.CODENOMAD_BROWSER_PATH||chromium.executablePath()]
   if(webTimeline)args.push(webTouchHistory?'--touch-history':'--timeline')
   if(webSearch)args.push('--history-search')
