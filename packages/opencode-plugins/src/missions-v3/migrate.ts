@@ -1,0 +1,533 @@
+import type { Automation } from "@opencode/schema/automation"
+import type { Schema } from "effect"
+import {
+  MISSION_MAX_NODES, MISSION_MAX_REPORTS, MISSION_MAX_RUNS, MISSION_MAX_SCHEDULES,
+  MISSION_OBJECTIVE_MAX, MISSION_TITLE_MAX, MISSION_V3_VERSION,
+  decodeMissionDocOption, missionDocKey, missionMigratedKey, projectTokenFor, stableToken, stripUndefined,
+  trimText, validateMissionDocInvariants,
+  type MissionDocV3, type MissionEventConditionV3, type MissionGoalStateV3, type MissionNodeStatus, type MissionNodeV3,
+  type MissionReportV3, type MissionRunV3, type MissionScheduleV3, type MissionStatus, type MissionTemplateId, type MissionTriggerV3,
+} from "./schema"
+import { hasBlockedByCycle, hasParentCycle, recomputeNodeReadiness, type MissionStorageAdapter } from "./store"
+
+const LEGACY_DOCS_PREFIX = "codenomad-missions/documents-v1"
+const LEGACY_JOURNAL_PREFIX = "codenomad-missions/v2"
+const LEGACY_CALENDAR_PREFIX = "codenomad-missions/calendar-v1"
+const LEGACY_GOAL_PREFIX = "codenomad-missions/coordinator-goal-v1"
+const LEGACY_CALENDAR_CODE = "return { state: { last: await tools.codenomad.mission_calendar_run(args) } }"
+const VALID_TEMPLATES = new Set<MissionTemplateId>(["custom", "debug", "wayfinder", "delivery", "compare"])
+
+export interface MigrationReport {
+  readonly skipped: boolean
+  readonly migrated: number
+  readonly skippedTombstones: number
+  readonly deduplicated: number
+  readonly missionIDs: string[]
+}
+
+type JsonObj = Record<string, unknown>
+type LegacyAutomation = Pick<Automation.Info,
+  "id" | "projectID" | "sessionID" | "directory" | "name" | "trigger" | "tz" | "status" | "action">
+const isObj = (v: unknown): v is JsonObj => typeof v === "object" && v !== null && !Array.isArray(v)
+const str = (v: unknown): string | undefined => (typeof v === "string" && v.trim() ? v.trim() : undefined)
+const num = (v: unknown): number | undefined => (typeof v === "number" && Number.isFinite(v) ? v : undefined)
+const toTemplate = (v: unknown): MissionTemplateId =>
+  typeof v === "string" && VALID_TEMPLATES.has(v as MissionTemplateId) ? (v as MissionTemplateId) : "custom"
+
+async function scanAll(storage: MissionStorageAdapter, prefix: string): Promise<Array<{ key: string; value: Schema.Json }>> {
+  const entries: Array<{ key: string; value: Schema.Json }> = []
+  let after: string | undefined
+  do {
+    const page = await storage.scan({ prefix, after, limit: 100 })
+    entries.push(...page.entries)
+    after = page.next
+  } while (after)
+  return entries
+}
+
+function mapLegacyTaskStatus(status: unknown): MissionNodeStatus {
+  if (status === "completed" || status === "failed" || status === "ready") return status
+  if (status === "withdrawn") return "cancelled"
+  if (status === "dispatching" || status === "queued") return "running"
+  if (status === "blocked" || status === "needs-input") return "blocked"
+  return "pending"
+}
+
+function parseLegacyCondition(raw: unknown): MissionEventConditionV3 | undefined {
+  if (!isObj(raw)) return undefined
+  const kind = str(raw.kind)
+  if (kind === "files-changed" && Array.isArray(raw.paths)) {
+    const paths = raw.paths.filter((p): p is string => typeof p === "string" && p.length > 0)
+    return paths.length ? { kind: "files-changed", paths } : undefined
+  }
+  if (kind === "branch-commits" && str(raw.ref)) {
+    return { kind: "branch-commits", ref: str(raw.ref)!, ...(str(raw.directory) ? { directory: str(raw.directory) } : {}) }
+  }
+  if (kind === "remote-branch-commits" && str(raw.host) && str(raw.repository) && str(raw.ref)) {
+    const provider = raw.provider === "gitlab" || raw.provider === "gitea" ? raw.provider : "github"
+    return { kind: "remote-branch-commits", provider, host: str(raw.host)!, repository: str(raw.repository)!, ref: str(raw.ref)! }
+  }
+  if (kind === "repository-activity" && str(raw.host) && str(raw.repository)) {
+    const provider = raw.provider === "gitlab" || raw.provider === "gitea" ? raw.provider : "github"
+    const identity = { kind, provider, host: str(raw.host)!, repository: str(raw.repository)!, ...(str(raw.author) ? { author: str(raw.author)!.toLowerCase() } : {}) } as const
+    const event = raw.event === "pull-request-created" ? "pull-request-opened" : raw.event
+    if (event === "issue-created" || event === "pull-request-opened" || event === "pull-request-merged") return { ...identity, event }
+    if (raw.event !== undefined) return undefined
+    if (raw.activity === "issues" || raw.activity === "pull-requests" || raw.activity === "releases" || raw.activity === "all") {
+      return { ...identity, activity: raw.activity }
+    }
+  }
+  if (kind === "github-issue" || kind === "github-pull-request" || kind === "github-security-alert" || kind === "github-notification") {
+    return { kind, ...(str(raw.repository) ? { repository: str(raw.repository) } : {}), ...(str(raw.author) ? { author: str(raw.author) } : {}) }
+  }
+  return undefined
+}
+
+function legacyCalendarID(raw: unknown): string | undefined {
+  return typeof raw === "string" && /^[A-Za-z0-9_-]{3,100}$/.test(raw) ? raw : undefined
+}
+
+/** The native Automation owns the recurring rule; a calendar's last launch is a one-time Mission. */
+function readLegacyCalendars(
+  projectID: string,
+  automations: readonly LegacyAutomation[],
+  slots: ReadonlyMap<string, JsonObj>,
+  tombstoned: ReadonlySet<string>,
+) {
+  const calendars = new Map<string, { directory: string; args: JsonObj; slot?: JsonObj; schedules: MissionScheduleV3[] }>()
+  for (const { id, projectID: owner, sessionID, directory, name, trigger, tz, status, action } of automations) {
+    if (owner !== projectID || status === "done" || action.type !== "code"
+      || action.code !== LEGACY_CALENDAR_CODE || !isObj(action.args)) continue
+    if (trigger.type !== "cron" && trigger.type !== "every") continue
+    // v2 reserved a calendar carrier per project and directory.
+    if (sessionID !== `ses_cn_schedule_calendar_${stableToken(`${projectID}\0${directory}`)}`) continue
+
+    const args = action.args
+    const calendarID = legacyCalendarID(args.calendar) ?? id
+    const slot = slots.get(calendarID)
+    const launched = isObj(slot?.launched) ? legacyCalendarID(slot.launched.missionID) : undefined
+    const linked = launched ?? legacyCalendarID(args.prepared)
+    const missionID = linked && !tombstoned.has(linked) ? linked : `msn_cal_${stableToken(calendarID)}`
+    const conditions = Array.isArray(args.when)
+      ? args.when.map(parseLegacyCondition).filter(condition => condition !== undefined)
+      : []
+    // An unsupported condition must never turn a conditional launch into an unconditional one.
+    if (Array.isArray(args.when) && conditions.length !== args.when.length) continue
+
+    const calendar = calendars.get(missionID) ?? { directory, args, ...(slot ? { slot } : {}), schedules: [] }
+    if (calendar.schedules.length >= MISSION_MAX_SCHEDULES) continue
+    calendar.schedules.push({
+      id: calendar.schedules.length ? `sch_${stableToken(id)}` : `cal:${calendarID}`,
+      name: trimText(name, 80),
+      kind: "mission",
+      enabled: status === "active",
+      trigger: { ...trigger, tz: trigger.tz ?? tz },
+      ...(conditions.length ? { conditions } : {}),
+    })
+    calendars.set(missionID, calendar)
+  }
+  return calendars
+}
+
+function extractSchedules(missionID: string, title: string, launch: unknown, enabled: boolean): MissionScheduleV3[] {
+  if (!isObj(launch)) return []
+  const triggers: MissionTriggerV3[] = []
+  const conditions: MissionEventConditionV3[] = []
+  if (Array.isArray(launch.when)) {
+    for (const item of launch.when) {
+      if (!isObj(item)) return []
+      if (item.kind === "cron" && str(item.expression)) triggers.push({ type: "cron", cron: str(item.expression)!, tz: str(item.zone) ?? "UTC" })
+      else {
+        const condition = parseLegacyCondition(item)
+        if (!condition) return []
+        conditions.push(condition)
+      }
+    }
+    if (triggers.length === 0 && conditions.length > 0) triggers.push({ type: "every", every: "15 minutes" })
+  } else if (isObj(launch.timing)) {
+    const t = launch.timing
+    if (t.kind === "cron" && str(t.expression)) triggers.push({ type: "cron", cron: str(t.expression)!, tz: str(t.zone) ?? "UTC" })
+    else if (t.kind === "every" && num(t.intervalMs)) {
+      const ms = Math.max(60_000, Math.floor(num(t.intervalMs)!))
+      triggers.push({ type: "every", every: ms % 60_000 === 0 ? `${ms / 60_000} minutes` : `${ms} millis` })
+    } else if (t.kind === "at" && num(t.at)) {
+      triggers.push({ type: "at", at: new Date(num(t.at)!).toISOString(), ...(str(t.zone) ? { tz: str(t.zone) } : {}) })
+    } else if (t.kind === "multi" && Array.isArray(t.calendars)) {
+      for (const cal of t.calendars) {
+        if (isObj(cal) && str(cal.expression)) triggers.push({ type: "cron", cron: str(cal.expression)!, tz: str(cal.zone) ?? "UTC" })
+      }
+    }
+    if (launch.condition != null) {
+      const condition = parseLegacyCondition(launch.condition)
+      if (!condition) return []
+      conditions.push(condition)
+    }
+  }
+  return triggers.slice(0, MISSION_MAX_SCHEDULES).map((trigger, i) => ({
+    id: `sch_${stableToken(`${missionID}\0${i}\0${JSON.stringify(trigger)}`, 16)}`,
+    name: triggers.length > 1 ? `${trimText(title, 60)} #${i + 1}` : trimText(title, 80),
+    kind: "mission", enabled, trigger, ...(conditions.length > 0 ? { conditions } : {}),
+  }))
+}
+
+function breakBlockedByCycles(nodes: readonly MissionNodeV3[]): MissionNodeV3[] {
+  if (!hasBlockedByCycle(nodes)) return [...nodes]
+  const byKey = new Map(nodes.map(n => [n.key, [...n.blockedBy]]))
+  const state = new Map<string, 0 | 1 | 2>()
+  const visit = (key: string) => {
+    state.set(key, 1)
+    const kept: string[] = []
+    for (const dep of byKey.get(key) ?? []) {
+      if (!byKey.has(dep)) { kept.push(dep); continue }
+      const depState = state.get(dep) ?? 0
+      if (depState === 1) continue
+      kept.push(dep)
+      if (depState === 0) visit(dep)
+    }
+    byKey.set(key, kept)
+    state.set(key, 2)
+  }
+  for (const node of nodes) if ((state.get(node.key) ?? 0) === 0) visit(node.key)
+  return nodes.map(node => ({ ...node, blockedBy: byKey.get(node.key) ?? [] }))
+}
+
+interface ReplayedJournal {
+  id: string; deleted: boolean; title?: string; objective?: string; notes?: string; template?: MissionTemplateId
+  sessionID?: string; preparedByMissionID?: string; status?: MissionStatus; runState?: string; summary?: string
+  createdAt?: number; updatedAt?: number; nodes: Map<string, MissionNodeV3>; reports: MissionReportV3[]
+}
+
+function replayJournalEvents(missionID: string, events: JsonObj[]): ReplayedJournal {
+  events.sort((a, b) => (num(a.createdAt) ?? 0) - (num(b.createdAt) ?? 0) || String(a.id ?? "").localeCompare(String(b.id ?? "")))
+  const st: ReplayedJournal = { id: missionID, deleted: false, nodes: new Map(), reports: [] }
+  const upsertTask = (task: JsonObj, ts: number) => {
+    const key = str(task.key)
+    if (!key) return
+    st.nodes.set(key, {
+      id: str(task.id) ?? `nod_${stableToken(`${missionID}\0${key}`, 16)}`, key, kind: "task",
+      title: str(task.title) ?? key, brief: str(task.brief) ?? "", role: str(task.role) ?? "worker",
+      status: "pending", blockedBy: Array.isArray(task.blockedBy) ? task.blockedBy.filter((x): x is string => typeof x === "string") : [],
+      createdAt: ts, updatedAt: ts,
+    })
+  }
+  for (const evt of events) {
+    const type = str(evt.type), ts = num(evt.createdAt) ?? 0
+    if (ts > 0) { st.createdAt = st.createdAt === undefined ? ts : Math.min(st.createdAt, ts); st.updatedAt = Math.max(st.updatedAt ?? 0, ts) }
+    if (type === "mission.deleted" || num(evt.deletedAt) !== undefined) { st.deleted = true; continue }
+    if (type === "mission.created" || type === "mission.prepared") {
+      st.title = str(evt.title) ?? st.title; st.objective = str(evt.objective) ?? st.objective
+      if (typeof evt.notes === "string") st.notes = evt.notes
+      st.template = toTemplate(evt.template)
+      if (isObj(evt.coordinator) && str(evt.coordinator.sessionID)) st.sessionID = str(evt.coordinator.sessionID)
+      if (isObj(evt.preparedBy) && str(evt.preparedBy.missionID)) st.preparedByMissionID = str(evt.preparedBy.missionID)
+      st.status = st.status ?? (evt.prepared === true ? "draft" : "running")
+    } else if (type === "mission.updated" || type === "mission.revised") {
+      if (str(evt.objective)) st.objective = str(evt.objective)
+      if (evt.notesSpecified === true) st.notes = typeof evt.notes === "string" ? evt.notes : undefined
+      if (Array.isArray(evt.addedTasks)) for (const t of evt.addedTasks) if (isObj(t)) upsertTask(t, ts)
+    } else if (type === "task.created" && isObj(evt.task)) {
+      upsertTask(evt.task, ts)
+    } else if ((type === "task.dispatching" || type === "task.native-bound") && str(evt.taskKey)) {
+      const node = st.nodes.get(str(evt.taskKey)!)
+      if (node?.kind === "task") {
+        const sid = isObj(evt.actor) ? str(evt.actor.sessionID) : undefined
+        st.nodes.set(node.key, { ...node, status: "running", ...(sid ? { sessionID: sid } : {}), updatedAt: ts })
+      }
+    } else if (type === "task.reported" && isObj(evt.report)) {
+      const r = evt.report, taskKey = str(r.taskKey)
+      const outcome = r.outcome === "completed" || r.outcome === "failed" || r.outcome === "blocked" ? r.outcome : "progress"
+      st.reports.push({
+        id: str(r.id) ?? `rpt_${stableToken(`${missionID}\0${ts}\0${st.reports.length}`, 16)}`,
+        ...(taskKey ? { nodeKey: taskKey } : {}), sessionID: str(r.sessionId) ?? st.sessionID ?? "unknown",
+        outcome, summary: str(r.summary) ?? "",
+        evidence: Array.isArray(r.evidence) ? r.evidence.filter((x): x is string => typeof x === "string") : [],
+        next: Array.isArray(r.next) ? r.next.filter((x): x is string => typeof x === "string") : [],
+        createdAt: num(r.createdAt) ?? ts,
+      })
+      const node = taskKey ? st.nodes.get(taskKey) : undefined
+      const reportSid = str(r.sessionId)
+      const workerSid = reportSid && reportSid !== st.sessionID ? reportSid : undefined
+      if (node?.kind === "task") {
+        st.nodes.set(node.key, {
+          ...node,
+          status: mapLegacyTaskStatus(outcome),
+          ...(workerSid && !node.sessionID ? { sessionID: workerSid } : {}),
+          ...(str(r.summary) ? { summary: str(r.summary) } : {}),
+          updatedAt: num(r.createdAt) ?? ts,
+        })
+      }
+    } else if (type === "mission.control-requested") {
+      const action = str(evt.action)
+      if (action === "pause") st.runState = "paused"
+      else if (action === "stop") st.runState = "stopped"
+      else if (action === "resume" || action === "start") st.runState = "running"
+    } else if (type === "mission.finished") {
+      st.status = evt.outcome === "failed" ? "failed" : "completed"
+      if (str(evt.summary)) st.summary = str(evt.summary)
+    } else if (type === "mission.reopened") {
+      st.status = "running"; st.runState = "running"
+    }
+  }
+  return st
+}
+
+export async function migrateLegacyMissionsV2ToV3(
+  storage: MissionStorageAdapter,
+  projectID: string,
+  projectCanonical: string,
+  now: () => number = Date.now,
+  listAutomations?: () => Promise<readonly LegacyAutomation[]>,
+): Promise<MigrationReport> {
+  const token = projectTokenFor(projectID, projectCanonical)
+  const migratedKey = missionMigratedKey(token)
+  if ((await storage.get(migratedKey)) !== undefined) {
+    return { skipped: true, migrated: 0, skippedTombstones: 0, deduplicated: 0, missionIDs: [] }
+  }
+
+  const docsBase = `${LEGACY_DOCS_PREFIX}/project/${token}`
+  const [tombstonesRaw, docEntries, journalEntries, calendarEntries, goalEntries, automations] = await Promise.all([
+    storage.get(`${docsBase}/tombstones`),
+    scanAll(storage, `${docsBase}/missions/`),
+    scanAll(storage, `${LEGACY_JOURNAL_PREFIX}/${token}/`),
+    scanAll(storage, `${LEGACY_CALENDAR_PREFIX}/${token}/`),
+    scanAll(storage, `${LEGACY_GOAL_PREFIX}/${token}/`),
+    listAutomations?.() ?? [],
+  ])
+
+  const tombstoned = new Set<string>()
+  if (isObj(tombstonesRaw) && Array.isArray(tombstonesRaw.entries)) {
+    for (const e of tombstonesRaw.entries) if (isObj(e) && str(e.id)) tombstoned.add(str(e.id)!)
+  }
+
+  const journalPrefix = `${LEGACY_JOURNAL_PREFIX}/${token}/`
+  const eventsByMission = new Map<string, JsonObj[]>()
+  for (const entry of journalEntries) {
+    const rel = entry.key.slice(journalPrefix.length), slash = rel.indexOf("/")
+    if (slash <= 0 || !isObj(entry.value)) continue
+    const id = rel.slice(0, slash)
+    const list = eventsByMission.get(id) ?? []
+    list.push(entry.value)
+    eventsByMission.set(id, list)
+  }
+
+  const replayed = new Map<string, ReplayedJournal>()
+  for (const [id, evts] of eventsByMission) {
+    const view = replayJournalEvents(id, evts)
+    if (view.deleted) tombstoned.add(id)
+    replayed.set(id, view)
+  }
+
+  const legacyDocs = new Map<string, JsonObj>()
+  let skippedTombstones = tombstoned.size
+  for (const entry of docEntries) {
+    if (!isObj(entry.value)) continue
+    const id = str(entry.value.id) ?? entry.key.slice(`${docsBase}/missions/`.length)
+    if (!id) continue
+    if (num(entry.value.deletedAt) !== undefined || (entry.value.deletion !== null && entry.value.deletion !== undefined)) {
+      if (!tombstoned.has(id)) { tombstoned.add(id); skippedTombstones++ }
+      continue
+    }
+    if (!tombstoned.has(id)) legacyDocs.set(id, entry.value)
+  }
+
+  const calendarByMission = new Map<string, JsonObj>()
+  const calendarBySession = new Map<string, JsonObj>()
+  const calendarSlots = new Map<string, JsonObj>()
+  for (const entry of calendarEntries) {
+    if (!isObj(entry.value)) continue
+    calendarSlots.set(entry.key.slice(`${LEGACY_CALENDAR_PREFIX}/${token}/`.length), entry.value)
+    const launched = isObj(entry.value.launched) ? entry.value.launched : undefined
+    if (launched && str(launched.missionID)) calendarByMission.set(str(launched.missionID)!, entry.value)
+    if (str(entry.value.coordinatorSessionID)) calendarBySession.set(str(entry.value.coordinatorSessionID)!, entry.value)
+  }
+  const nativeCalendars = readLegacyCalendars(projectID, automations, calendarSlots, tombstoned)
+
+  const goalByMission = new Map<string, MissionGoalStateV3>()
+  for (const entry of goalEntries) {
+    if (!isObj(entry.value) || !str(entry.value.missionID)) continue
+    const g = entry.value
+    goalByMission.set(str(g.missionID)!, {
+      ...(str(g.goalID) ? { goalID: str(g.goalID) } : {}),
+      restartResumes: num(g.restartResumes) ?? 0,
+      ...(str(g.lastResumedBoot) ? { lastResumedBoot: str(g.lastResumedBoot) } : {}),
+      updatedAt: num(g.updatedAt) ?? now(),
+    })
+  }
+
+  const candidates: Array<{ doc: MissionDocV3; preparedByMissionID?: string; nativeCalendar: boolean; score: number }> = []
+  const timestamp = now()
+  for (const id of new Set([...legacyDocs.keys(), ...replayed.keys(), ...nativeCalendars.keys()])) {
+    if (tombstoned.has(id)) continue
+    const rawDoc = legacyDocs.get(id), journal = replayed.get(id)
+    const cfg = rawDoc && isObj(rawDoc.configuration) ? rawDoc.configuration : undefined
+    const calendar = nativeCalendars.get(id)
+    const title = str(calendar?.args.title) ?? str(cfg?.title) ?? journal?.title
+      ?? trimText(str(cfg?.objective) ?? journal?.objective ?? id, 80)
+    const objective = str(calendar?.args.objective) ?? str(cfg?.objective) ?? journal?.objective ?? title
+    const notes = str(calendar?.args.notes) ?? (typeof cfg?.notes === "string" ? cfg.notes : journal?.notes)
+    const oneTime = rawDoc && isObj(rawDoc.oneTime) ? rawDoc.oneTime : undefined
+    const pending = rawDoc && isObj(rawDoc.pending) ? rawDoc.pending : undefined
+    const calSlot = calendar?.slot ?? calendarByMission.get(id)
+      ?? (str(oneTime?.coordinatorSessionID) ? calendarBySession.get(str(oneTime?.coordinatorSessionID)!) : undefined)
+      ?? (journal?.sessionID ? calendarBySession.get(journal.sessionID) : undefined)
+    const sessionID = str(pending?.coordinatorSessionID) ?? str(oneTime?.coordinatorSessionID)
+      ?? journal?.sessionID ?? str(cfg?.coordinatorSessionID) ?? str(calSlot?.coordinatorSessionID)
+      ?? str(calendar?.args.coordinatorSessionID)
+
+    const rawDocState = rawDoc ? str(rawDoc.state) : undefined
+    const schedulesEnabled = rawDocState !== "paused" && rawDocState !== "stopped" && rawDocState !== "finished"
+    const calendarPaused = calendar?.schedules.every(schedule => !schedule.enabled) ?? false
+    // The Mission owns a whole-calendar pause; resuming it re-enables all its rules.
+    const schedules = calendar
+      ? calendar.schedules.map(schedule => calendarPaused ? { ...schedule, enabled: true } : schedule)
+      : extractSchedules(id, title, cfg?.launch, schedulesEnabled)
+
+    const runs: MissionRunV3[] = []
+    if (rawDoc && Array.isArray(rawDoc.history) && (!calendar || !Array.isArray(calSlot?.history))) {
+      for (const h of rawDoc.history) {
+        if (!isObj(h)) continue
+        const o = str(h.outcome)
+        runs.push({
+          id: str(h.id) ?? `run_${stableToken(`${id}\0${runs.length}`, 16)}`, trigger: "schedule",
+          status: o === "completed" ? "completed" : o === "failed" ? "failed" : "stopped",
+          startedAt: num(h.createdAt) ?? num(h.dueAt) ?? timestamp, endedAt: num(h.settledAt) ?? num(h.createdAt) ?? timestamp,
+        })
+      }
+    } else if (calSlot && Array.isArray(calSlot.history)) {
+      for (const h of calSlot.history) {
+        if (!isObj(h)) continue
+        const at = num(h.at) ?? timestamp, o = str(h.outcome)
+        runs.push({
+          id: `run_${stableToken(`${id}\0cal\0${at}\0${runs.length}`, 16)}`, trigger: "schedule",
+          status: o === "completed" ? "completed" : o === "failed" ? "failed" : "stopped", startedAt: at, endedAt: at,
+        })
+      }
+    }
+
+    let status: MissionStatus
+    if (calendar) {
+      const launch = isObj(calendar.slot?.launched) ? calendar.slot.launched : undefined
+      const settled = str(launch?.outcome) || journal?.status === "completed" || journal?.status === "failed"
+      const activeLaunch = pending || (launch && launch.placeholder !== true && rawDocState === "running"
+        && journal?.runState !== "paused" && journal?.runState !== "stopped")
+      status = calendarPaused ? "paused" : activeLaunch && !settled ? "running" : "idle"
+    } else if (journal?.status === "completed" || journal?.status === "failed") {
+      status = schedules.some(s => s.enabled) && journal.status === "completed" ? "idle" : journal.status
+    } else if (journal?.runState === "stopped" || rawDocState === "stopped") status = "stopped"
+    else if (journal?.runState === "paused" || rawDocState === "paused") status = "paused"
+    else if (rawDocState === "finished") status = "completed"
+    else if (schedules.length > 0 && !pending) status = schedulesEnabled ? "idle" : "paused"
+    else status = journal?.status ?? (rawDocState === "running" ? "running" : "draft")
+
+    const minCreated = Math.min(num(rawDoc?.createdAt) ?? Number.MAX_SAFE_INTEGER, journal?.createdAt ?? Number.MAX_SAFE_INTEGER)
+    const createdAt = minCreated === Number.MAX_SAFE_INTEGER ? timestamp : minCreated
+    const updatedAt = Math.max(createdAt, journal?.updatedAt ?? 0, num(rawDoc?.firstPlayedAt) ?? 0)
+    const goal = goalByMission.get(id)
+    const safeTitle = trimText(title, MISSION_TITLE_MAX) || trimText(id, MISSION_TITLE_MAX)
+    const safeObjective = trimText(objective, MISSION_OBJECTIVE_MAX) || safeTitle
+    const safeNodes = recomputeNodeReadiness(
+      breakBlockedByCycles(journal ? [...journal.nodes.values()].slice(0, MISSION_MAX_NODES) : []),
+    )
+    const doc: MissionDocV3 = {
+      version: MISSION_V3_VERSION, id, projectID, projectCanonical, parentID: null, rootID: id,
+      title: safeTitle, objective: safeObjective, ...(notes ? { notes } : {}),
+      template: toTemplate(calendar?.args.template ?? cfg?.template ?? journal?.template),
+      status, ...(sessionID ? { sessionID } : {}), autoReport: false,
+      ...(calendar ? { migrationCalendarDirectory: calendar.directory } : {}),
+      nodes: safeNodes,
+      schedules: schedules.slice(0, MISSION_MAX_SCHEDULES), runs: runs.slice(-MISSION_MAX_RUNS), reports: (journal?.reports ?? []).slice(-MISSION_MAX_REPORTS),
+      ...(goal ? { goal } : {}), ...(journal?.summary ? { summary: journal.summary } : {}),
+      revision: Math.max(1, Math.floor(num(rawDoc?.revision) ?? 1)), createdAt, updatedAt,
+    }
+    const score = (schedules.length > 0 ? 1_000_000 : 0) + runs.length * 1000 + doc.revision * 10 + (goal ? 50 : 0)
+    candidates.push({ doc, preparedByMissionID: journal?.preparedByMissionID, nativeCalendar: Boolean(calendar), score })
+  }
+
+  const dedupedByKey = new Map<string, typeof candidates[number]>()
+  const unkeyed: typeof candidates = []
+  let deduplicated = 0
+  for (const item of candidates) {
+    if (!item.doc.sessionID) { unkeyed.push(item); continue }
+    const dedupKey = `${item.doc.title.trim().toLowerCase()}\0${item.doc.sessionID}`
+    const existing = dedupedByKey.get(dedupKey)
+    if (!existing) { dedupedByKey.set(dedupKey, item); continue }
+    if (existing.nativeCalendar && item.nativeCalendar) { unkeyed.push(item); continue }
+    deduplicated++
+    const pickNew = item.nativeCalendar !== existing.nativeCalendar ? item.nativeCalendar
+      : item.score !== existing.score ? item.score > existing.score
+      : item.doc.updatedAt !== existing.doc.updatedAt ? item.doc.updatedAt > existing.doc.updatedAt : item.doc.id < existing.doc.id
+    if (pickNew) dedupedByKey.set(dedupKey, item)
+  }
+
+  const survivors = [...dedupedByKey.values(), ...unkeyed]
+  const byId = new Map(survivors.map(item => [item.doc.id, item.doc]))
+  for (const item of survivors) {
+    const pId = item.preparedByMissionID
+    if (!pId || !byId.has(pId) || hasParentCycle([...byId.values()], item.doc.id, pId)) continue
+    const parent = byId.get(pId)!
+    const current = byId.get(item.doc.id)!
+    const parentEndedBeforeChild =
+      (parent.status === "completed" || parent.status === "failed" || parent.status === "stopped")
+      && parent.updatedAt <= current.createdAt
+    if (parentEndedBeforeChild) continue
+    const child: MissionDocV3 = { ...current, parentID: pId, rootID: parent.rootID, autoReport: true }
+    byId.set(child.id, child)
+    if (
+      parent.nodes.length < MISSION_MAX_NODES &&
+      !parent.nodes.some(n => n.kind === "mission" && n.childMissionID === child.id)
+    ) {
+      const nodeStatus: MissionNodeStatus = child.status === "completed" ? "completed"
+        : child.status === "failed" ? "failed" : child.status === "running" ? "running" : "pending"
+      byId.set(parent.id, {
+        ...parent,
+        nodes: [...parent.nodes, {
+          id: `nod_${stableToken(`${parent.id}\0${child.id}`, 16)}`, key: `sub_${stableToken(child.id, 10)}`,
+          kind: "mission", title: child.title, brief: trimText(child.objective, 240), status: nodeStatus,
+          blockedBy: [], childMissionID: child.id, ...(child.sessionID ? { sessionID: child.sessionID } : {}),
+          createdAt: child.createdAt, updatedAt: child.updatedAt,
+        }],
+      })
+    }
+  }
+
+  const resolveRoot = (id: string): string => {
+    let cursor = byId.get(id)
+    const seen = new Set<string>()
+    while (cursor && cursor.parentID && !seen.has(cursor.id)) {
+      seen.add(cursor.id)
+      const next = byId.get(cursor.parentID)
+      if (!next) break
+      cursor = next
+    }
+    return cursor?.id ?? id
+  }
+
+  const writtenIDs: string[] = []
+  for (const doc of byId.values()) {
+    const fixed: MissionDocV3 = stripUndefined({
+      ...doc,
+      rootID: resolveRoot(doc.id),
+      nodes: doc.nodes.slice(0, MISSION_MAX_NODES),
+      schedules: doc.schedules.slice(0, MISSION_MAX_SCHEDULES),
+    })
+    const key = missionDocKey(token, fixed.id)
+    if ((await storage.get(key)) !== undefined) continue
+    const validated = decodeMissionDocOption(fixed)
+    if (validated._tag === "Some") {
+      try {
+        validateMissionDocInvariants(validated.value)
+      } catch {
+        continue
+      }
+      await storage.set(key, validated.value as unknown as Schema.Json)
+      writtenIDs.push(validated.value.id)
+    }
+  }
+
+  writtenIDs.sort()
+  await storage.set(migratedKey, {
+    version: MISSION_V3_VERSION, migratedAt: timestamp, count: writtenIDs.length,
+    skippedTombstones, deduplicated, missionIDs: writtenIDs,
+  })
+  return { skipped: false, migrated: writtenIDs.length, skippedTombstones, deduplicated, missionIDs: writtenIDs }
+}

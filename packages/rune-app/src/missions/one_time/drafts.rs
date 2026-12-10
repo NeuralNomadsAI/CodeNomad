@@ -1,7 +1,4 @@
-use super::{
-    followed,
-    wire::{default_task_mode, from_wire_profiles, to_settings_template, to_wire_profiles},
-};
+use super::wire::{default_task_mode, from_wire_profiles, to_settings_template, to_wire_profiles};
 use crate::missions::briefs::DraftLibrary;
 use codenomad_client::{
     missions::{
@@ -15,7 +12,16 @@ use codenomad_client::{
 };
 use rune::edit::TextEdit;
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(in crate::missions) enum CreatePicker {
+    Template,
+    RoleAgent(String),
+    RoleModel(String),
+    RoleVariant(String),
+}
+
 pub(in crate::missions) struct CreateDraft {
+    pub(in crate::missions) parent_id: Option<String>,
     pub(in crate::missions) title: TextEdit,
     pub(in crate::missions) objective: TextEdit,
     pub(in crate::missions) notes: TextEdit,
@@ -25,10 +31,8 @@ pub(in crate::missions) struct CreateDraft {
     pub(in crate::missions) profiles_custom: bool,
     pub(in crate::missions) task_mode_custom: bool,
     pub(in crate::missions) profiles_open: bool,
+    pub(in crate::missions) open_picker: Option<CreatePicker>,
     pub(in crate::missions) start_on_creation: bool,
-    pub(in crate::missions) coordinator_goal: bool,
-    pub(in crate::missions) coordinator_goal_hint_open: bool,
-    pub(in crate::missions) followed: followed::Followed,
     pub(in crate::missions) request_id: String,
     pub(in crate::missions) last_payload: Option<String>,
     pub(in crate::missions) uncertain_request: Option<String>,
@@ -46,6 +50,7 @@ impl CreateDraft {
             .flatten();
         let task_mode = default_task_mode(prefs, template);
         Self {
+            parent_id: None,
             title: TextEdit::new(""),
             objective: TextEdit::new(""),
             notes: TextEdit::new(""),
@@ -55,10 +60,8 @@ impl CreateDraft {
             profiles_custom: false,
             task_mode_custom: false,
             profiles_open: false,
+            open_picker: None,
             start_on_creation: false,
-            coordinator_goal: false,
-            coordinator_goal_hint_open: false,
-            followed: Default::default(),
             request_id: request_id().unwrap_or_else(|_| "req-create".into()),
             last_payload: None,
             uncertain_request: None,
@@ -87,6 +90,7 @@ impl CreateDraft {
             return;
         }
         self.template = next;
+        self.open_picker = None;
         self.validation_error = None;
         if !self.profiles_custom && prefs.defaults_valid {
             self.profiles = mission_defaults_for(&prefs.defaults, to_settings_template(next), true);
@@ -132,6 +136,7 @@ impl CreateDraft {
             .task_mode
             .unwrap_or_else(|| default_task_mode(prefs, self.template));
         self.profiles_open |= self.template == Template::Compare;
+        self.open_picker = None;
         self.validation_error = None;
         self.brief_library.use_model(model);
     }
@@ -149,12 +154,6 @@ impl CreateDraft {
             }),
             task_mode: self.task_mode_custom.then_some(self.task_mode),
         }
-    }
-
-    pub(in crate::missions) fn set_task_mode(&mut self, next: TaskMode) {
-        self.task_mode = next;
-        self.task_mode_custom = true;
-        self.validation_error = None;
     }
 
     pub(in crate::missions) fn set_role_agent(&mut self, role: &str, agent: Option<String>) {
@@ -175,6 +174,26 @@ impl CreateDraft {
         let mut exec = self.execution_for(role).unwrap_or_default();
         exec.model = model;
         self.profiles = change_mission_profile(self.profiles.as_ref(), role, exec);
+    }
+
+    pub(in crate::missions) fn set_open_picker(&mut self, picker: Option<CreatePicker>) {
+        if picker.is_some()
+            && let Some(calendar) = self.calendar.as_deref_mut()
+        {
+            calendar.schedule.open_picker = None;
+            calendar.coordinator.picker_open = false;
+        }
+        self.open_picker = picker;
+    }
+
+    pub(in crate::missions) fn set_role_variant(&mut self, role: &str, variant: Option<String>) {
+        let mut exec = self.execution_for(role).unwrap_or_default();
+        if let Some(model) = exec.model.as_mut() {
+            self.profiles_custom = true;
+            self.validation_error = None;
+            model.variant = variant;
+            self.profiles = change_mission_profile(self.profiles.as_ref(), role, exec);
+        }
     }
 
     pub(in crate::missions) fn execution_for(&self, role: &str) -> Option<MissionExecution> {
@@ -207,7 +226,9 @@ impl CreateDraft {
             .and_then(|p| to_wire_profiles(self.template, p))
     }
 
-    pub(super) fn build_request(&mut self) -> Result<CreateMissionRequest, &'static str> {
+    pub(in crate::missions) fn build_request(
+        &mut self,
+    ) -> Result<CreateMissionRequest, &'static str> {
         let objective = self.objective.text.trim().to_owned();
         let obj_len = objective.chars().count();
         if obj_len == 0 || obj_len > MISSION_OBJECTIVE_MAX {
@@ -234,41 +255,17 @@ impl CreateDraft {
             self.profiles_open = true;
             return Err(err);
         }
-        if self.followed.exceeds_budget(&objective) {
-            return Err("missions.recurrence.sourceInputTooLong");
-        }
-        let watched_conversation_ids: Vec<_> = self
-            .followed
-            .selected
-            .iter()
-            .map(|row| row.id.clone())
-            .collect();
-        let directory = if watched_conversation_ids.is_empty() {
-            None
-        } else {
-            Some(
-                self.followed
-                    .page
-                    .as_ref()
-                    .ok_or("missions.recurrence.sourceLocationUnavailable")?
-                    .scope
-                    .directory()
-                    .to_owned(),
-            )
-        };
         let profiles = self
             .wire_profiles()
             .or_else(|| self.profiles_custom.then(Profiles::default));
         let payload_key = serde_json::json!({
+            "parentID": &self.parent_id,
             "objective": &objective,
             "title": &title,
             "notes": &notes,
             "template": self.template,
             "profiles": &profiles,
-            "taskMode": self.task_mode,
-            "coordinatorGoal": self.coordinator_goal,
-            "watchedConversationIDs": &watched_conversation_ids,
-            "directory": &directory,
+            "taskMode": TaskMode::Native,
         })
         .to_string();
         if self.last_payload.as_deref() != Some(payload_key.as_str()) {
@@ -286,10 +283,9 @@ impl CreateDraft {
             notes,
             template: self.template,
             profiles,
-            task_mode: Some(self.task_mode),
-            coordinator_goal: self.coordinator_goal.then_some(true),
-            watched_conversation_ids,
-            directory,
+            task_mode: Some(TaskMode::Native),
+            directory: None,
+            parent_id: self.parent_id.clone(),
         };
         req.validate()
             .map_err(|_| "missions.control.mutation.error")?;
@@ -399,7 +395,10 @@ pub(in crate::missions) enum Mode {
 
 pub(in crate::missions) enum PollEffect {
     None,
-    Created(String),
+    Created {
+        id: String,
+        parent_id: Option<String>,
+    },
     Updated,
     Deleted(String),
     RefreshDirectory,

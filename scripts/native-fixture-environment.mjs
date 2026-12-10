@@ -144,13 +144,20 @@ const daemonVariables = [
   "OPENCODE_FLAGS", "OPENCODE_SERVER_PASSWORD",
 ]
 
-export function assertNoSystemOpenCodeConfig() {
-  if (process.platform === "win32") return
-  const paths = process.platform === "darwin"
-    ? ["/Library/Application Support/opencode",
-       path.join("/Library/Managed Preferences", os.userInfo().username, "ai.opencode.managed.plist"),
-       "/Library/Managed Preferences/ai.opencode.managed.plist"]
-    : ["/etc/opencode"]
+export function systemOpenCodeConfigPaths(platform = process.platform, env = process.env) {
+  if (platform === "win32") {
+    const root = path.win32.parse(env.SystemRoot || env.WINDIR || "C:\\Windows").root || "C:\\"
+    return [path.win32.join(root, "ProgramData", "opencode")]
+  }
+  if (platform === "darwin") {
+    return ["/Library/Application Support/opencode",
+      path.join("/Library/Managed Preferences", os.userInfo().username, "ai.opencode.managed.plist"),
+      "/Library/Managed Preferences/ai.opencode.managed.plist"]
+  }
+  return ["/etc/opencode"]
+}
+
+export function assertNoSystemOpenCodeConfig(paths = systemOpenCodeConfigPaths()) {
   for (const candidate of paths) {
     const stat = lstatSync(candidate, { throwIfNoEntry: false })
     if (!stat) continue
@@ -231,5 +238,6 @@ export function prepareFixtureDaemonEnvironment(executable, cwd, supplied, direc
     env.PATH = bin + path.delimiter + env.PATH
   }
   prependFixtureForgeStubs(env, toolTemp)
+  for (const key of Object.keys(env)) if (/^bun_be_bun$/i.test(key)) delete env[key]
   return env
 }

@@ -6,7 +6,7 @@ use crate::{
 use codenomad_client::{Receiver, Sender, bounded, settings::info::metadata};
 use rune::{El, Waker, col, text};
 use rune_theme_codenomad::{
-    Space, TextRole,
+    Space, TextRole, info_trigger,
     layout::{self, Layout},
     settings as chrome,
 };
@@ -520,11 +520,13 @@ impl Info {
             "settings.info.runtime.os",
             Some(&self.diagnostics.os()),
         ));
-        let about = card_with_heading(chrome::card_title_with_icon(
-            t("settings.section.info.title"),
-            chrome::INFO_CARD_ICON,
-        ))
-        .child(chrome::divided_rows(about_rows));
+        let about = rune_theme_codenomad::card::Card::section()
+            .child(chrome::card_title_with_icon(
+                t("settings.section.info.title"),
+                chrome::INFO_CARD_ICON,
+            ))
+            .child(chrome::divided_rows(about_rows))
+            .build();
 
         let update = shared.clone();
         let mut update_actions = layout::action_row();
@@ -615,35 +617,37 @@ impl Info {
                 .role("status")
                 .wrap(),
             DesktopUpdateStatus::Restarting => {
-                text(t("releases.desktop.restarting")).role("status").wrap()
+                rune_theme_codenomad::feedback::inline_status(t("releases.desktop.restarting"))
             }
-            DesktopUpdateStatus::Busy => text(t("releases.desktop.busy")).role("status").wrap(),
+            DesktopUpdateStatus::Busy => {
+                rune_theme_codenomad::feedback::inline_status(t("releases.desktop.busy"))
+            }
             DesktopUpdateStatus::Failed { .. } => {
-                text(t("releases.desktop.failed")).role("alert").wrap()
+                rune_theme_codenomad::feedback::inline_error(t("releases.desktop.failed"))
             }
         });
         #[cfg(target_arch = "wasm32")]
         let desktop_notice: Option<El> = None;
-        let updates = card("settings.info.updates.title")
+        let updates = rune_theme_codenomad::card::Card::section()
+            .child(chrome::card_title(t("settings.info.updates.title")))
             .child(chrome::divided_rows([row(
                 "settings.info.updates.latest",
                 latest,
             )]))
             .child(update_actions)
-            .children(desktop_notice)
-            .children(
-                self.release_open
-                    .failed()
-                    .then(|| text(t("settings.info.actions.failed")).wrap().role("alert")),
-            )
-            .children(feed.map(|feed| {
+            .maybe_child(desktop_notice)
+            .maybe_child(self.release_open.failed().then(|| {
+                rune_theme_codenomad::feedback::inline_error(t("settings.info.actions.failed"))
+            }))
+            .maybe_child(feed.map(|feed| {
                 let feed_labels = [
                     t("settings.info.updates.feed.stable"),
                     t("settings.info.updates.feed.preview"),
                     t("settings.info.updates.feed.alpha"),
                 ];
                 let feed_disabled = busy || self.failed;
-                let feed_info = chrome::info_link(
+                let feed_info = info_trigger::link(
+                    t("settings.info.updates.feed"),
                     t("settings.info.updates.feed.help"),
                     move |s: &mut S, tx| {
                         if let Some(info) = access(s) {
@@ -655,7 +659,8 @@ impl Info {
                                 .open(&url, tx, move |s| access(s).map(|i| &mut i.release_open));
                         }
                     },
-                );
+                )
+                .key("info-update-feed-info");
                 let feed_picker = chrome::build_stacked_picker(
                     chrome::stepping_picker(
                         "info-update-feed",
@@ -695,21 +700,23 @@ impl Info {
                     feed_picker,
                 )
             }))
-            .children(prefs.update_feed_failed().then(|| {
-                text(t("settings.info.updates.feed.saveFailed"))
-                    .role("alert")
-                    .wrap()
-            }));
+            .maybe_child(prefs.update_feed_failed().then(|| {
+                rune_theme_codenomad::feedback::inline_error(t(
+                    "settings.info.updates.feed.saveFailed",
+                ))
+            }))
+            .build();
 
         let sponsor = format!(
             "https://codenomad.neuralnomadsai.org/{}/sponsor.html",
             locale()
         );
-        let support = card("settings.info.support.title")
-            .children(self.support_open.failed().then(|| {
-                text(t("commands.openSponsor.failed").replace("{url}", &sponsor))
-                    .role("alert")
-                    .wrap()
+        let support = rune_theme_codenomad::card::Card::section()
+            .child(chrome::card_title(t("settings.info.support.title")))
+            .maybe_child(self.support_open.failed().then(|| {
+                rune_theme_codenomad::feedback::inline_error(
+                    t("commands.openSponsor.failed").replace("{url}", &sponsor),
+                )
             }))
             .child(layout::action_row().child(layout::button_tx(
                 t("settings.info.support.open"),
@@ -721,45 +728,40 @@ impl Info {
                         });
                     }
                 },
-            )));
+            )))
+            .build();
 
-        let connectivity = card_with_heading(chrome::card_title_with_icon(
-            t("settings.info.connectivity.title"),
-            chrome::CONNECTIVITY_CARD_ICON,
-        ))
-        .children(self.failed.then(|| {
-            text(t("settings.info.connectivity.loadFailed"))
-                .role("alert")
-                .wrap()
-        }))
-        .children(
-            self.flight
-                .is_some()
-                .then(|| text(t("remoteAccess.addresses.loading")).role("status")),
-        )
-        .children(value.as_object().map(|_| connectivity(value)))
-        .children(remote.map(|open| {
-            layout::action_row().child(
-                layout::button(t("settings.nav.remote"), false, open).key("info-open-remote"),
+        let connectivity = rune_theme_codenomad::card::Card::section()
+            .child(chrome::card_title_with_icon(
+                t("settings.info.connectivity.title"),
+                chrome::CONNECTIVITY_CARD_ICON,
+            ))
+            .maybe_child(self.failed.then(|| {
+                rune_theme_codenomad::feedback::inline_error(t(
+                    "settings.info.connectivity.loadFailed",
+                ))
+            }))
+            .maybe_child(
+                self.flight
+                    .is_some()
+                    .then(|| text(t("remoteAccess.addresses.loading")).role("status")),
             )
-        }));
+            .maybe_child(value.as_object().map(|_| connectivity(value)))
+            .maybe_child(remote.map(|open| {
+                layout::action_row().child(
+                    layout::button(t("settings.nav.remote"), false, open).key("info-open-remote"),
+                )
+            }))
+            .build();
         col()
             .full_width()
-            .children([about, updates, support].map(chrome::card))
+            .children([about, updates, support])
             .child(
                 self.diagnostics
                     .view(shared, access, value.as_object().is_some()),
             )
-            .child(chrome::card(connectivity))
+            .child(connectivity)
     }
-}
-
-fn card(title: &str) -> El {
-    card_with_heading(chrome::card_title(t(title)))
-}
-
-fn card_with_heading(heading: El) -> El {
-    col().full_width().separate(Space::Sm).child(heading)
 }
 
 fn row(label: &str, value: Option<&str>) -> El {
@@ -924,7 +926,9 @@ fn connectivity(value: &Value) -> El {
             "remoteAccess.sections.addresses.label",
         )));
     if addresses.is_empty() {
-        block = block.child(chrome::empty_box(t("remoteAccess.addresses.none")));
+        block = block.child(rune_theme_codenomad::feedback::empty_box(t(
+            "remoteAccess.addresses.none",
+        )));
     } else {
         block = block.child(chrome::divided_rows(
             addresses

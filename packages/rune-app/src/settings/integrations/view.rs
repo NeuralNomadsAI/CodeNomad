@@ -8,7 +8,7 @@ use crate::strings::{locale, t};
 use codenomad_client::settings::integrations::{CatalogState, IntegrationView};
 use rune::{El, col, text};
 use rune_theme_codenomad::{
-    Space, TextRole,
+    Space, TextRole, info_trigger,
     layout::{self, Layout},
     settings as chrome,
 };
@@ -30,25 +30,27 @@ pub(in crate::settings) fn view<S: 'static>(
             Some((t("integrations.connection.unsupported").to_owned(), false))
         }
         LoadState::Error => Some((t("integrations.catalogUnavailable").to_owned(), true)),
-        LoadState::Ready(snapshot) => match snapshot.catalog_state {
-            CatalogState::Unavailable => {
-                Some((t("integrations.catalogUnavailable").to_owned(), true))
-            }
-            CatalogState::Stale => Some((
-                catalog_date(snapshot.fetched_at.as_deref()).map_or_else(
-                    || t("integrations.catalogUnavailable").to_owned(),
-                    |date| format_template("integrations.catalogStale", &[("date", date)]),
-                ),
-                false,
-            )),
-            CatalogState::Fresh if panel.refresh_error => {
+        LoadState::Ready(snapshot) => {
+            if panel.refresh_error {
                 Some((t("integrations.error.retry").to_owned(), true))
-            }
-            CatalogState::Fresh if panel.reading() || panel.stale => {
+            } else if panel.reading() || panel.stale {
                 Some((t("rune.loading").to_owned(), false))
+            } else {
+                match snapshot.catalog_state {
+                    CatalogState::Unavailable => {
+                        Some((t("integrations.catalogUnavailable").to_owned(), true))
+                    }
+                    CatalogState::Stale => Some((
+                        catalog_date(snapshot.fetched_at.as_deref()).map_or_else(
+                            || t("integrations.catalogUnavailable").to_owned(),
+                            |date| format_template("integrations.catalogStale", &[("date", date)]),
+                        ),
+                        false,
+                    )),
+                    CatalogState::Fresh => None,
+                }
             }
-            CatalogState::Fresh => None,
-        },
+        }
     };
     body = body.child(chrome::card(
         layout::action_row()
@@ -62,11 +64,11 @@ pub(in crate::settings) fn view<S: 'static>(
                         }
                     },
                 )
-                .key("integrations-refresh"),
+                .key("integrations-panel-refresh"),
             )
             .children(header_status.map(|(label, alert)| {
                 if alert {
-                    chrome::palette::save_error(&label)
+                    rune_theme_codenomad::feedback::inline_error(&label)
                 } else {
                     text(label).text_role(TextRole::Small).wrap().role("status")
                 }
@@ -76,7 +78,7 @@ pub(in crate::settings) fn view<S: 'static>(
     if let Some(notice) = &panel.notice {
         body = body.child(
             if notice.error {
-                chrome::palette::save_error(&notice.text)
+                rune_theme_codenomad::feedback::inline_error(&notice.text)
             } else {
                 text(&notice.text)
                     .text_role(TextRole::Small)
@@ -87,7 +89,9 @@ pub(in crate::settings) fn view<S: 'static>(
         );
     }
     if panel.docs_link.failed() {
-        body = body.child(chrome::palette::save_error(t("rune.connect_error")));
+        body = body.child(rune_theme_codenomad::feedback::inline_error(t(
+            "rune.connect_error",
+        )));
     }
 
     if let LoadState::Ready(snapshot) = &panel.load
@@ -222,7 +226,7 @@ fn recognized_card<S: 'static>(
                     .key(format!("integration-detach-{id}")),
                 )
         }
-        None if line.warning => chrome::palette::save_error(&line.text),
+        None if line.warning => rune_theme_codenomad::feedback::inline_error(&line.text),
         None => text(&line.text)
             .text_role(TextRole::Small)
             .wrap()
@@ -284,12 +288,18 @@ fn recognized_card<S: 'static>(
             );
         }
         choices = choices.child(
-            chrome::secondary_action(t("alertDialog.actions.cancel"), false, move |s: &mut S| {
-                if let Some(panel) = access(s) {
-                    panel.dismiss_overlay();
-                }
-            })
-            .key(format!("integration-offer-cancel-{id}")),
+            layout::action_row().child(
+                chrome::secondary_action(
+                    t("alertDialog.actions.cancel"),
+                    false,
+                    move |s: &mut S| {
+                        if let Some(panel) = access(s) {
+                            panel.dismiss_overlay();
+                        }
+                    },
+                )
+                .key(format!("integration-offer-cancel-{id}")),
+            ),
         );
         card = card.child(chrome::card(choices));
     }
@@ -308,7 +318,7 @@ fn entry_header<S: 'static>(
     let summary = localized_summary(entry, current_locale);
     let info = (!summary.is_empty()).then(|| {
         let info_id = id.clone();
-        chrome::info_tip(
+        info_trigger::tip(
             &about_label,
             summary,
             panel.open_info.as_deref() == Some(entry.id.as_str()),

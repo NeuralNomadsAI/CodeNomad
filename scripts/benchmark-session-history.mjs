@@ -6,7 +6,7 @@ import { DatabaseSync } from "node:sqlite"
 import { readFileSync } from "node:fs"
 import { dirname, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
-import { build } from "esbuild"
+import { bundleWithBun } from "../packages/opencode-plugins/scripts/native-plugin-build.mjs"
 
 const root = fileURLToPath(new URL("..", import.meta.url))
 const source = "packages/opencode-plugins/src/opencode/session-pruning/history-store.ts"
@@ -18,9 +18,9 @@ for (const [name, contents] of [
   [baseline, showAt(baseline, source)],
   ["working tree", readFileSync(resolve(root, source), "utf8")],
 ]) {
-  const result = await build({ stdin: { contents, resolveDir: dirname(resolve(root, source)), loader: "ts" },
-    bundle: true, write: false, format: "esm", platform: "node" })
-  const { queryHistoryPage } = await import(`data:text/javascript;base64,${Buffer.from(result.outputFiles[0].text).toString("base64")}`)
+  const result = await bundleWithBun({ stdin: { contents, resolveDir: dirname(resolve(root, source)), loader: "ts" },
+    write: false, format: "esm", target: "node" })
+  const { queryHistoryPage } = await import(`data:text/javascript;base64,${Buffer.from(result.text).toString("base64")}`)
   implementations.push([name, queryHistoryPage])
 }
 const db = new DatabaseSync(":memory:")

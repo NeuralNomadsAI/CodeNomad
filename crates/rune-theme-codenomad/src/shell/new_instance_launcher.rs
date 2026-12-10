@@ -3,6 +3,7 @@
 use crate::{
     Length, Space, TextRole, kit,
     layout::{self, Layout},
+    search_field::SearchField,
     tokens,
 };
 use rune::{El, Icon, KeyEvent, ScrollSpec, TextStyle, Tx, col, el, icon, row, text};
@@ -52,7 +53,10 @@ pub fn popover<S: 'static>(
     description: &str,
     viewport: (f32, f32),
     header_action: Option<El>,
-    search_field: El,
+    search_field: rune_kit::TextInput,
+    search_key: &str,
+    clear_label: Option<&str>,
+    on_clear: impl Fn(&mut S, &mut Tx) + 'static,
     list_key: &'static str,
     rows: Vec<El>,
     on_key: impl Fn(&mut S, &KeyEvent, &mut Tx) -> bool + 'static,
@@ -68,7 +72,6 @@ pub fn popover<S: 'static>(
     let list_max_height = (vh - 140.0).clamp(160.0, LIST_MAX_HEIGHT);
     let pad_x = t.space(Space::Md).px();
     let pad_y = t.space(Space::Sm).px();
-    let glyph = t.length(Length::Icon).px();
 
     let title_size = t.number("font-size-sm").px();
     let title_style = TextStyle::new(title_size, t.number("font-weight-semibold").px())
@@ -97,22 +100,15 @@ pub fn popover<S: 'static>(
         header = header.child(action);
     }
 
-    let search_row = row()
-        .key("new-instance-launcher-search-row")
-        .full_width()
-        .px(pad_x)
-        .py(pad_y)
-        .center_y()
-        .separate(Space::Sm)
-        .fill(t.color("surface-field"))
-        .border_sides([0.0, 0.0, 1.0, 0.0], t.color("border-row"))
-        .border_layout()
-        .child(
-            icon(&super::icons::SEARCH, glyph)
-                .color(t.color("text-muted"))
-                .a11y_hidden(),
+    let search_row = SearchField::row(search_field, search_key)
+        .row_key("new-instance-launcher-search-row")
+        .clear_button(
+            clear_label.is_some(),
+            clear_label.unwrap_or_default(),
+            on_clear,
         )
-        .child(search_field.remaining());
+        .bottom_border("border-row")
+        .build();
 
     let list = col()
         .key(list_key)
@@ -126,22 +122,17 @@ pub fn popover<S: 'static>(
         })
         .children(rows);
 
-    let surface = col()
+    let surface = crate::window_frame::WindowFrame::new(title)
         .key(key)
-        .role("dialog")
-        .label(title)
         .description(description)
-        .w(width)
-        .radius(0.0)
-        .fill(t.color("surface-overlay"))
-        .border(1.0, t.color("border-base"))
-        .border_layout()
+        .width_px(width)
+        .header(header)
+        .child(search_row)
+        .child(list)
+        .build_surface()
         .preserve_focus_on_press(true)
         .on_press(|_: &mut S| {})
-        .on_key(on_key)
-        .child(header)
-        .child(search_row)
-        .child(list);
+        .on_key(on_key);
 
     layer.push(scrim_tx(scrim_key, on_dismiss));
     let elevated = k.elevate(surface, &k.elevation.md);
@@ -216,53 +207,59 @@ pub fn recent_row<S: 'static>(
         )
         .child(path_row);
 
-    let mut primary = row()
-        .key(key)
-        .role("button")
-        .label(a11y_label)
-        .help(help)
-        .disabled(disabled)
-        .grow(1.0)
-        .shrink()
-        .min_w(0.0)
-        .center_y()
-        .separate(Space::Sm)
-        .px(pad_x)
-        .py(pad_y)
-        .child(
-            icon(glyph, icon_size)
-                .color(t.color("text-muted"))
-                .a11y_hidden(),
-        )
-        .child(details);
+    let mut primary = crate::list_row::apply_focus_ring(
+        row()
+            .key(key)
+            .role("button")
+            .label(a11y_label)
+            .help(help)
+            .disabled(disabled)
+            .grow(1.0)
+            .shrink()
+            .min_w(0.0)
+            .center_y()
+            .separate(Space::Sm)
+            .px(pad_x)
+            .py(pad_y),
+        dark,
+        crate::list_row::RowFocusRing::Default,
+    )
+    .child(
+        icon(glyph, icon_size)
+            .color(t.color("text-muted"))
+            .a11y_hidden(),
+    )
+    .child(details);
 
-    if selected {
-        primary = primary.fill(t.color("menu-item-selected-bg"));
+    let (selected_fill, hover_fill, _) =
+        crate::list_row::RowSelection::Menu.resolve(dark, selected);
+    if selected_fill != rune::Color::TRANSPARENT {
+        primary = primary.fill(selected_fill);
     }
     if !disabled {
         let action = Rc::new(on_select);
         let press = action.clone();
+        if let Some(hover) = hover_fill {
+            primary = primary.hover(hover);
+        }
         primary = primary
-            .hover(if selected {
-                t.color("menu-item-selected-bg")
-            } else {
-                t.color("menu-item-hover-bg")
-            })
             .on_hover_change(on_hover)
             .on_pointer_move(move |s, p| on_pointer_move(s, (p.x, p.y)))
-            .on_press_tx(move |s, tx| press(s, tx))
+            .on_press(move |s: &mut S, tx: &mut rune::Tx| press(s, tx))
             .on_key(layout::enter_action(action));
     }
 
-    let mut line = row()
-        .role("listitem")
-        .full_width()
-        .center_y()
-        .border_sides([0.0, 0.0, 1.0, 0.0], t.color("border-row"))
-        .border_layout()
-        .child(primary);
-    if selected {
-        line = line.fill(t.color("menu-item-selected-bg"));
+    let mut line = crate::list_row::apply_divider(
+        row()
+            .role("listitem")
+            .full_width()
+            .center_y()
+            .child(primary),
+        dark,
+        crate::list_row::RowDivider::Subtle,
+    );
+    if selected_fill != rune::Color::TRANSPARENT {
+        line = line.fill(selected_fill);
     }
     if let Some(trailing) = trailing {
         line = line
@@ -286,21 +283,8 @@ pub fn trailing_meta(relative_time: Option<&str>, open_elsewhere: Option<&str>) 
         );
     }
     if open_elsewhere.is_some() {
-        meta = meta.child(
-            el().size(8.0, 8.0)
-                .radius(4.0)
-                .fill(t.color("status-success"))
-                .a11y_hidden(),
-        );
+        meta = meta
+            .child(crate::status_dot::StatusDot::new(crate::status_dot::DotTone::Success).build());
     }
     Some(meta)
-}
-
-pub fn empty_state(message: &str) -> El {
-    let t = tokens(layout::dark());
-    row().full_width().pad(Space::Md).child(
-        text(message)
-            .text_role(TextRole::Body)
-            .color(t.color("text-muted")),
-    )
 }

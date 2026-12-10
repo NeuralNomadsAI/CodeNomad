@@ -71,9 +71,8 @@ pub(crate) fn overlay(s: &State) -> Option<El> {
             move |s: &mut State, event, tx| {
                 s.current_scope(&scope) && with_locale(render_locale, || handle_key(s, event, tx))
             }
-        })
-        .build(&theme::search_field_kit(layout::dark()))
-        .key(FIELD);
+        });
+    let clear_label = (!palette.query.text.is_empty()).then(|| t("sessionList.status.clear"));
     use rune_theme_codenomad::window_control::{CloseKind, close_button};
     let close_control = close_button(
         CloseKind::Window,
@@ -85,7 +84,11 @@ pub(crate) fn overlay(s: &State) -> Option<El> {
     if items.is_empty() {
         let query = palette.query.text.trim();
         let message = catalogue::format(render_locale, "commandPalette.empty", &[("query", query)]);
-        rows.push(theme::empty_state(&message));
+        rows.push(
+            rune_theme_codenomad::feedback::EmptyState::row(&message)
+                .centered()
+                .build(),
+        );
     } else {
         let mut active_category: Option<Category> = None;
         for (index, item) in items.iter().enumerate() {
@@ -143,6 +146,15 @@ pub(crate) fn overlay(s: &State) -> Option<El> {
     Some(theme::modal(
         title,
         search_field,
+        FIELD,
+        clear_label,
+        screen::action_tx(&scope, |s, tx| {
+            s.command_palette.query = rune::TextEdit::new("");
+            s.command_palette.selected_id = None;
+            s.command_palette.ignore_pointer_hover = true;
+            tx.scroll_to_instant(theme::LIST, 0.0, 0.0);
+            tx.focus(FIELD, tx.focus_visible());
+        }),
         close_control,
         list,
         palette.viewport,

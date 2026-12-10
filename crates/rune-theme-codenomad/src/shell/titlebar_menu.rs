@@ -4,13 +4,14 @@
 //! Escape and outside-click dismissal via `scrim_tx`) instead of Win32 `TrackPopupMenuEx`, avoiding
 //! native modal loop lockups that leave pointer presses cancelled.
 use crate::{
-    Space, TextRole, kit,
-    layout::{self, enter_action},
+    Length, Space, TextRole,
+    button::{Button, ControlSize},
+    kit, layout,
     shell::icons,
     tokens,
 };
 use rune::{El, Key, KeyEvent, Mods, Tx, col, el, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize, Placement, popover, scrim_tx};
+use rune_kit::{Placement, popover, scrim_tx};
 use std::rc::Rc;
 
 const MENU_MIN_WIDTH: f32 = 220.0;
@@ -80,29 +81,52 @@ pub fn titlebar_menu_button<S: 'static>(
 ) -> El {
     let dark = layout::dark();
     let t = tokens(dark);
-    let activate = Rc::new(activate);
-    let press = activate.clone();
     let mut k = kit(dark).clone();
     if active {
         k.c.text_muted = t.color("text-primary");
         k.c.hover = t.color("menu-item-hover-bg");
     }
-    let btn = Button::new(label)
-        .variant(ButtonVariant::GhostMuted)
+    let btn = Button::ghost(label)
+        .muted(true)
         .control_size(ControlSize::Small)
-        .on_press_tx(move |s, tx| press(s, tx))
-        .build(&k)
+        .kit_override(k)
         .key(key)
+        .on_press_tx(activate)
+        .build()
+        .focus_ring(
+            t.metric("windowIconFocus", "outlineWidth").px(),
+            t.metric("windowIconFocus", "outlineOffset").px(),
+            t.color("focus-ring-color"),
+        )
         .expanded(active)
         .has_popup(rune::HasPopup::Menu)
         .preserve_focus_on_press(true)
-        .on_hover_change(on_hover)
-        .on_key(enter_action(activate));
+        .on_hover_change(on_hover);
     if active {
         btn.fill(t.color("menu-item-hover-bg"))
     } else {
         btn
     }
+}
+
+/// Compact titlebar menu trigger shown at narrow widths so top-level menus never collide with
+/// window caption buttons.
+pub fn titlebar_menu_compact_button<S: 'static>(
+    key: &'static str,
+    label: &str,
+    active: bool,
+    activate: impl Fn(&mut S, &mut Tx) + 'static,
+) -> El {
+    let size = tokens(layout::dark()).length(Length::ControlSmall).px();
+    crate::icon_button::IconButton::disclosure(&icons::MORE_HORIZONTAL, label, active)
+        .profile(crate::icon_button::IconButtonProfile::Compact)
+        .size(size)
+        .key(key)
+        .no_help()
+        .on_press_tx(activate)
+        .build()
+        .has_popup(rune::HasPopup::Menu)
+        .preserve_focus_on_press(true)
 }
 
 /// Anchored in-window titlebar dropdown menu with optional nested submenu support.
@@ -205,7 +229,7 @@ pub fn titlebar_menu_popover<S: 'static>(
                 );
                 if enabled {
                     item = item
-                        .on_press_tx(move |s: &mut S, tx: &mut Tx| {
+                        .on_press(move |s: &mut S, tx: &mut Tx| {
                             click_open(s, true, tx);
                             if let Some(first) = click_first {
                                 tx.focus(first, false);
@@ -469,7 +493,7 @@ fn build_item_row<S: 'static>(
         if let Some(action) = on_select {
             let press = action.clone();
             item = item
-                .on_press_tx(move |s: &mut S, tx: &mut Tx| press(s, tx))
+                .on_press(move |s: &mut S, tx: &mut Tx| press(s, tx))
                 .on_key(crate::primitives::enter_or_space_action(action));
         }
     }

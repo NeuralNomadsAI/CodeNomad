@@ -70,7 +70,7 @@ discarding the profile and exiting.
   options go to `withProductRuntime`. Rust's OpenCode installer uses the same loopback `registry`
   and requires it for update checks. Use `plugins: true` for the default bundled set,
   or pass a comma-separated selection (also accepted via `CNRS_PROVISION_PLUGINS`).
-  Build those assets first with `npm run build --workspace @codenomad/opencode-plugins`.
+  Build those assets first with `bun run --cwd packages/opencode-plugins build`.
   `fixturePluginAssets` selects assets prepared under the private fixture root.
   The synthetic `fixture` provider accepts additional models from
   `prepare`'s `providers.fixture.models`. `respond(request, kind, response)` can
@@ -126,25 +126,25 @@ discarding the profile and exiting.
   `httpConnections` can reserve additional attested connections for parallel
   read and heartbeat traffic.
 
-Use the checkout's Node version (`.node-version`) and Git on `PATH`.
-Run `npm ci --ignore-scripts --no-audit --no-fund`, then build the server and,
+Use the checkout's pinned OpenCode Bun (`.opencode-bun`) and Git on `PATH`.
+Run `bun install --frozen-lockfile --ignore-scripts`, then build the server and,
 on Windows and macOS, the owned-process launcher:
 
 ```sh
 cargo +1.99.1 build --locked --manifest-path packages/server-rs/Cargo.toml
 cargo +1.99.1 build --locked -p codenomad-host-process --bin codenomad-fixture-job
 # Set CODENOMAD_NATIVE_CLI_ROOT to the absolute private npm prefix.
-node scripts/test-session-goal-native.mjs <absolute-path-to-private-opencode-binary>
+bun scripts/test-session-goal-native.mjs <absolute-path-to-private-opencode-binary>
 ```
 
 `RUNE_SERVER_EXE` and `CODENOMAD_FIXTURE_JOB_EXE` select absolute paths to binaries built from the checkout.
 With `CARGO_TARGET_DIR` set, both debug binaries are read from that directory.
 Otherwise the server uses `packages/server-rs/target/debug` and the launcher uses
-`target/debug` at the checkout root. Install the OpenCode 2.4.6 platform package in
+`target/debug` at the checkout root. Install the OpenCode 2.5.0 platform package in
 a private prefix and pass its native executable. For Windows x64:
 
 ```sh
-npm install --prefix <private-prefix> --ignore-scripts @opencode/cli-windows-x64@2.4.6
+npm install --prefix <private-prefix> --ignore-scripts @opencode/cli-windows-x64@2.5.0
 ```
 
 Use `<private-prefix>/node_modules/@opencode/cli-windows-x64/bin/opencode.exe`.
@@ -155,7 +155,7 @@ or `CODENOMAD_NATIVE_CLI_ROOT`; the private npm prefix is separate from the user
 other per-user directories. A relative `cli` can select an executable
 prepared inside the fixture itself. Native fixture daemons and the Rust backend inherit only
 allowlisted system variables and use a PATH restricted to system and Git/Node tool directories.
-Daemon launch takes an absolute executable, checks the host's system OpenCode config on Unix,
+Daemon launch takes an absolute executable, checks the host's system OpenCode config,
 and accepts only a loopback npm registry. Private PATH stubs for `gh`, `glab` and `tea` refuse
 execution and keep co-located tools available. A private PATH entry takes precedence over
 OpenCode names found beside the system or developer tools. These executables live under the
@@ -165,11 +165,11 @@ discards after each run. PATH entries must be free of the platform's PATH delimi
 ### Missions
 
 After building the server, launcher and bundled plugins, run each script with
-`npm run <script> -- <absolute-path-to-private-opencode-binary>`:
+`bun run <script> -- <absolute-path-to-private-opencode-binary>`:
 
 | Script | Coverage |
 |---|---|
-| `test:missions-native-contract` | Installed bundle, native tool loop, and empty schedule read. Run with both OpenCode 2.4.2 and 2.4.6 in separate private prefixes. |
+| `test:missions-native-contract` | Installed bundle, native tool loop, and empty schedule read. Run with both OpenCode 2.4.2 and 2.5.0 in separate private prefixes. |
 | `test:mission-document-native` | Prepared document, creation receipt, and authenticated exactly-once Play. |
 | `test:missions-activation-native` | Global plugin controls, two Locations, and tool visibility in one existing conversation. |
 | `test:missions-native-family-control` | Depth-three Pause, Play and Stop with parked native child results. |
@@ -183,7 +183,7 @@ and closes it before the next case.
 ### Workspace and session fixtures
 
 Run each workspace fixture separately with
-`npm run test:native:<name> -- <absolute-path-to-private-opencode-binary>`.
+`bun run test:native:<name> -- <absolute-path-to-private-opencode-binary>`.
 
 | Area | Fixture names |
 |---|---|
@@ -206,7 +206,7 @@ session's next shell send and restores inherited values when cleared.
 
 ### Plugins, integrations and settings
 
-Run the cases serially: `npm run test:native:<case> -- <absolute-path-to-private-opencode-binary>`.
+Run the cases serially: `bun run test:native:<case> -- <absolute-path-to-private-opencode-binary>`.
 Build plugin assets for `plugin-packages` and `automation`. Set
 `CODENOMAD_NATIVE_FIXTURE_PARENT` to an ancestor without project config outside your home
 for `opencode-settings`, `subagent-nesting`, `automation` and `memory-tool`.
@@ -232,12 +232,12 @@ containing the built `packages/integration-kit` package.
 Run each case separately. Pass the approved private executable as `<cli>`:
 
 ```sh
-npm run test:native:opencode-install
-npm run test:native:opencode-replacement -- <cli>
-npm run test:native:opencode-upgrade
-npm run test:native:opencode-reload -- <cli>
-npm run test:native:opencode-location -- <cli>
-npm run test:native:event-relay -- <cli>
+bun run test:native:opencode-install
+bun run test:native:opencode-replacement -- <cli>
+bun run test:native:opencode-upgrade
+bun run test:native:opencode-reload -- <cli>
+bun run test:native:opencode-location -- <cli>
+bun run test:native:event-relay -- <cli>
 ```
 
 The worktree and relay cases are also Cargo integration tests. Set
@@ -261,15 +261,15 @@ swap and explicit restart from the admitted minimum and from OpenCode 2.0.15.
 
 ### Conversation scale
 
-Build the bundled plugins (`npm run build --workspace @codenomad/opencode-plugins`)
+Build the bundled plugins (`bun run --cwd packages/opencode-plugins build`)
 and the server in release mode (`cargo +1.99.1 build --release --locked --manifest-path
 packages/server-rs/Cargo.toml`). Set `RUNE_SERVER_EXE` to that server binary and
 leave the fixture-job launcher configured as above.
 
 ```sh
-npm run --silent test:native:scale -- <cli> > scale.jsonl
-npm run --silent test:native:scale -- <cli> --counts=2
-npm run --silent test:native:scale -- <cli> --active-only
+bun run --silent test:native:scale -- <cli> > scale.jsonl
+bun run --silent test:native:scale -- <cli> --counts=2
+bun run --silent test:native:scale -- <cli> --active-only
 ```
 
 The default sweep starts 20, 50 and 100 root conversations in separate private
@@ -316,10 +316,10 @@ directories. Linux records the planned unit and port before installation so
 Cleanup does not restore the disposable account's CodeNomad automation registry.
 
 ```sh
-npm run test:native:login-start-windows -- <absolute-cli>
-npm run test:native:login-start-windows -- --wsl CodeNomad-Native-Fixture <absolute-linux-cli>
-npm run test:native:login-start-linux -- install <absolute-cli>
-npm run test:native:login-start-linux -- run <absolute-cli>
+bun run test:native:login-start-windows -- <absolute-cli>
+bun run test:native:login-start-windows -- --wsl CodeNomad-Native-Fixture <absolute-linux-cli>
+bun run test:native:login-start-linux -- install <absolute-cli>
+bun run test:native:login-start-linux -- run <absolute-cli>
 ```
 
 On Windows, run from the disposable account's interactive session. For WSL,

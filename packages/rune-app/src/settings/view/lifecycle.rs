@@ -1,5 +1,5 @@
 use super::{Section, Window, chrome, layout, t, view};
-use rune::{AppSpec, Cx, El, col, text};
+use rune::{AppSpec, Cx, El, col};
 use rune_theme_codenomad::layout::Layout;
 
 #[cfg(all(feature = "test-support", not(target_arch = "wasm32")))]
@@ -71,6 +71,11 @@ pub(in crate::settings) fn spec() -> AppSpec<Window> {
                 }
                 let updated =
                     prefs.revision != std::mem::replace(&mut s.seen_revision, prefs.revision);
+                let zoom = prefs.ui_zoom();
+                let zoom_changed = s
+                    .seen_ui_zoom
+                    .replace(zoom)
+                    .is_none_or(|prev| (prev - zoom).abs() >= 1e-4);
                 if !s.general.dirty()
                     || s.pending_section
                         .is_some_and(|next| !s.can_open_section(&prefs, next))
@@ -251,6 +256,7 @@ pub(in crate::settings) fn spec() -> AppSpec<Window> {
                 gallery_connected
                     | jump
                     | updated
+                    | zoom_changed
                     | palette_settled
                     | status_changed
                     | remote_changed
@@ -472,14 +478,16 @@ fn settings_warning(locale: &&'static str, cx: &mut Cx<&'static str>, key: &str)
                 .reading_surface()
                 .pad(Space::Lg)
                 .separate(Space::Md)
-                .child(text(t(key)).role("alert"))
-                .child(layout::button_tx(
-                    t("alertDialog.actions.ok"),
-                    false,
-                    |_: &mut &str, tx| {
-                        tx.close_window();
-                    },
-                ))
+                .child(rune_theme_codenomad::feedback::inline_alert(t(key)))
+                .child(rune_theme_codenomad::button::modal_footer([
+                    layout::primary_button_tx(
+                        t("alertDialog.actions.ok"),
+                        false,
+                        |_: &mut &str, tx| {
+                            tx.close_window();
+                        },
+                    ),
+                ]))
         })
         .locale_direction(locale)
     })

@@ -209,10 +209,7 @@ pub(super) fn close_hidden_window(rt: Runtime<State>, closed: fn(&mut State, &mu
             "file-draft-restart",
             crate::layout::app_spec("Rune", init, view),
         )
-        .options(rune::WindowOptions {
-            visible: false,
-            ..Default::default()
-        })
+        .options(rune::WindowOptions::default().visible(false))
         .state(state)
         .inactive()
         .on_created(|handle| handle.close())

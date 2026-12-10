@@ -8,8 +8,8 @@
 //          proven, with lineage and pixels.
 //   AC-52: a completed generation without read-back, its reference, the request sent, a read
 //          more than 32 messages later, shown with its pixels and an unverifiable origin.
-// Usage: node scripts/test-design-companion-native.mjs <absolute opencode executable>
-// Requires the session-pruning bundle (npm run build:pruning --workspace @codenomad/opencode-plugins).
+// Usage: bun scripts/test-design-companion-native.mjs <absolute opencode executable>
+// Requires the unified codenomad bundle (bun run --cwd packages/opencode-plugins build).
 import assert from "node:assert/strict"
 import { spawnSync } from "node:child_process"
 import { createHash, randomUUID } from "node:crypto"
@@ -19,12 +19,11 @@ import { temporaryFixtureRoot } from "./native-fixture-root.mjs"
 import path from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
 import { crc32, deflateSync } from "node:zlib"
-import { tsImport } from "tsx/esm/api"
 import { OpenCode } from "@opencode/client"
 import { clearFixtureGitEnvironment, spawnFixtureChild as spawn, stopFixtureChild } from "./native-fixture-guards.mjs"
 import { fixtureEnvironment, fixtureParent } from "./native-product-fixture.mjs"
 
-const load = file => tsImport(`../packages/opencode-plugins/src/${file}`, import.meta.url)
+const load = file => import(`../packages/opencode-plugins/src/${file}`)
 const { DesktopPluginLifecycle, prepareDesktopPluginPresence } = await load("opencode/desktop-plugin-lifecycle.ts")
 const { resolveDesktopPluginPaths } = await load("opencode/desktop-plugin-paths.ts")
 const { locationRequestOptions } = await load("opencode/compatibility/location.ts")
@@ -181,7 +180,7 @@ const daemon = spawn(cli, ["serve", "--hostname", "127.0.0.1", "--port", "0", "-
 const daemonStopped = new Promise(resolve => daemon.once("close", resolve))
 daemon.stdout.on("data", data => { output += data })
 daemon.stderr.on("data", data => { output += data })
-const lifecycle = new DesktopPluginLifecycle("session-pruning")
+const lifecycle = new DesktopPluginLifecycle("codenomad")
 const results = { version }
 let passed = false
 

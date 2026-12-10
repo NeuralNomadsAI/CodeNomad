@@ -2,7 +2,7 @@ use crate::{Length, Space, TextRole, Tokens, kit, layout::Layout, tokens};
 use rune::{El, Icon, ScrollSpec, TextStyle};
 pub use rune_kit::markdown::CodeFrame;
 use rune_kit::markdown::{Block, parse};
-use rune_kit::{MarkdownStyle, syntax};
+use rune_kit::{MarkdownStyle, code_editor, syntax};
 
 mod details;
 pub mod editor;
@@ -171,21 +171,21 @@ fn source_spans(
     highlights: Option<SearchHighlights<'_>>,
 ) -> Vec<rune::Span> {
     let t = tokens(dark);
-    let syntax: Vec<(std::ops::Range<usize>, rune::Color)> =
-        syntax::highlight(syntax::lang_for_path(path), text)
-            .into_iter()
-            .filter_map(|(range, paint)| {
-                use syntax::Syntax::*;
-                let role = match paint {
-                    syntax::Paint::Kind(Comment | Punctuation) => "text-muted",
-                    syntax::Paint::Kind(Keyword | Type | Property) => "accent-primary",
-                    syntax::Paint::Kind(String) => "status-success",
-                    syntax::Paint::Kind(Number | Attribute) => "status-warning",
-                    _ => return None,
-                };
-                Some((range.clone(), t.color(role)))
-            })
-            .collect();
+    let syntax: Vec<(std::ops::Range<usize>, rune::Color)> = syntax::Highlighter::builtin()
+        .highlight(syntax::lang_for_path(path), text)
+        .iter()
+        .filter_map(|(range, paint)| {
+            use syntax::Syntax::*;
+            let role = match paint {
+                syntax::Paint::Kind(Comment | Punctuation) => "text-muted",
+                syntax::Paint::Kind(Keyword | Type | Property) => "accent-primary",
+                syntax::Paint::Kind(String) => "status-success",
+                syntax::Paint::Kind(Number | Attribute) => "status-warning",
+                _ => return None,
+            };
+            Some((range.clone(), t.color(role)))
+        })
+        .collect();
     layer_search_spans(dark, text.len(), &syntax, highlights)
 }
 
@@ -258,6 +258,16 @@ pub fn source(dark: bool, path: &str, text: &str, wrap: bool, view_width: Option
     source_with_highlights(dark, path, text, wrap, view_width, None)
 }
 
+const MIN_GUTTER_DIGITS: usize = 5;
+
+fn line_count(contents: &str) -> usize {
+    contents.as_bytes().iter().filter(|&&c| c == b'\n').count() + 1
+}
+
+fn digit_count(n: usize) -> usize {
+    if n < 10 { 1 } else { (n.ilog10() as usize) + 1 }
+}
+
 pub fn source_with_highlights(
     dark: bool,
     path: &str,
@@ -266,11 +276,29 @@ pub fn source_with_highlights(
     view_width: Option<f32>,
     highlights: Option<SearchHighlights<'_>>,
 ) -> El {
+    let style = source_font(dark);
+    let gap = tokens(dark).space(Space::Sm).px();
+    let gutter_w = code_editor::gutter_width_for_digits(
+        digit_count(line_count(text)).max(MIN_GUTTER_DIGITS),
+        style,
+    );
+    let wrap_width = wrap
+        .then_some(view_width)
+        .flatten()
+        .filter(|view| view.is_finite())
+        .map(|view| (view - gutter_w - gap).max(1.0));
+    let gutter = code_editor::LineNumberGutter::new(text)
+        .style(style)
+        .width(gutter_w)
+        .wrap_width(wrap_width)
+        .wrap_anywhere(wrap)
+        .build(&editor::code_kit(dark))
+        .mr(gap);
     let source = rune::rich(text, source_spans(dark, path, text, highlights))
         .key("file-source-text")
         .selectable(true)
         .literal_direction()
-        .font(source_font(dark));
+        .font(style);
     let source = if wrap {
         source.grow(1.0).min_w(0.0).wrap_anywhere()
     } else {
@@ -279,7 +307,7 @@ pub fn source_with_highlights(
     rune::row()
         .w_full()
         .literal_direction()
-        .child(gutter(dark, text, wrap.then_some(view_width).flatten()))
+        .child(gutter)
         .child(source)
 }
 pub fn source_view(dark: bool, content: El, wrap: bool) -> El {
@@ -296,9 +324,6 @@ pub fn source_font(dark: bool) -> TextStyle {
     style.size = 13.0;
     style.line_height = 19.0;
     style
-}
-fn gutter(dark: bool, contents: &str, view_width: Option<f32>) -> El {
-    gutter_style(dark, contents, view_width, source_font(dark), 0.0)
 }
 fn gutter_width(style: TextStyle, lines: usize) -> f32 {
     rune::text::advance("00000", style).max(rune::text::advance(&lines.to_string(), style))
@@ -330,7 +355,7 @@ fn gutter_style(
     body_inset: f32,
 ) -> El {
     use std::fmt::Write;
-    let lines = contents.as_bytes().iter().filter(|&&c| c == b'\n').count() + 1;
+    let lines = line_count(contents);
     let t = tokens(dark);
     let width = gutter_width(style, lines);
     let gap = t.space(Space::Lg).px() - body_inset;
@@ -383,10 +408,9 @@ pub fn mermaid_error(dark: bool, message: &str, source: &str) -> El {
     let t = tokens(dark);
     rune::col()
         .child(
-            rune::text(message)
+            crate::feedback::Feedback::inline(crate::feedback::FeedbackTone::Info, message)
                 .role("alert")
-                .font(t.text(TextRole::Small))
-                .color(t.color("text-secondary")),
+                .build_for(dark),
         )
         .child(
             rune::text(source)
@@ -705,5 +729,63 @@ mod mermaid_tests {
                 "E5 file preview must keep readerMarkdown body font: {debug}"
             );
         }
+    }
+
+    #[test]
+    fn readonly_source_uses_code_editor_gutter_and_preserves_text_key() {
+        struct Scene {
+            text: String,
+            wrap: bool,
+        }
+        fn view(s: &Scene, _: &mut rune::Cx<Scene>) -> El {
+            surface(true).child(source(true, "main.rs", &s.text, s.wrap, Some(220.0)))
+        }
+        let mut rt = rune::Runtime::new(
+            Scene {
+                text: "fn main() {}\n".into(),
+                wrap: false,
+            },
+            view,
+            (220.0, 200.0),
+            rune::Env::new(true, 1.0),
+        );
+        rt.frame(0.02);
+        let nodes = rt.elements();
+        let gutter = nodes
+            .iter()
+            .find(|el| el.key.as_deref() == Some("gutter"))
+            .expect("code_editor gutter");
+        let numbers = nodes
+            .iter()
+            .find(|el| el.key.as_deref() == Some("gutter-numbers"))
+            .expect("code_editor gutter numbers");
+        let body = nodes
+            .iter()
+            .find(|el| el.key.as_deref() == Some("file-source-text"))
+            .expect("selectable source text");
+        assert_eq!(numbers.text.as_deref(), Some("1\n2"));
+        assert_eq!(body.text.as_deref(), Some("fn main() {}\n"));
+        assert!(body.rect[0] > gutter.rect[0]);
+        assert!(
+            !rt.accessibility_json()
+                .to_string()
+                .contains("gutter-numbers")
+        );
+
+        rt.update(|s, _| {
+            s.text = format!("{}\ntail", "a".repeat(200));
+            s.wrap = true;
+        });
+        rt.frame(0.02);
+        let numbers = rt
+            .elements()
+            .into_iter()
+            .find(|el| el.key.as_deref() == Some("gutter-numbers"))
+            .expect("wrapped gutter numbers");
+        let gutter_text = numbers.text.as_deref().expect("gutter text");
+        assert!(
+            gutter_text.starts_with("1\n\n") && gutter_text.ends_with("\n2"),
+            "wrapped read-only gutter must leave continuation rows blank: {gutter_text:?}"
+        );
     }
 }

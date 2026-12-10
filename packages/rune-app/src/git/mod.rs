@@ -17,10 +17,10 @@ pub(crate) use binding::{
     Binding, PlacementHold, SessionDirectory, can_open_worktree_menu, can_place, close_preview,
     connected, connected_placed, conversation_checkout, defer_panel_reads, detach_session,
     diff_preferences, dismiss_panel_overlays, event, file_link_scope, files_checkout, has_preview,
-    hold_placement, is_composing, mode, online, overlay_open, panel_overlay_open, placeable,
-    placement, placement_hold, placement_unconfirmed, poll, project_opened, release_placement,
-    restore_reading_if_closed, session_directory, set_diff_preferences, set_mode, show,
-    worktrees_inventory,
+    hold_placement, is_composing, mode, observe_file_write, online, overlay_open,
+    panel_overlay_open, placeable, placement, placement_hold, placement_unconfirmed, poll,
+    project_opened, release_placement, restore_reading_if_closed, session_directory,
+    set_diff_preferences, set_mode, show, worktrees_inventory,
 };
 #[cfg(test)]
 pub(crate) use binding::{
@@ -214,6 +214,8 @@ pub(crate) struct Ui {
     root: Option<String>,
     inventory: Option<Worktrees>,
     inventory_revision: u64,
+    worktrees_fresh: bool,
+    worktrees_fresh_inflight: bool,
     choices_cache: std::cell::RefCell<Option<CachedChoices>>,
     slug: String,
     session_slug: String,
@@ -262,6 +264,22 @@ pub(crate) struct Ui {
 }
 
 impl Ui {
+    #[cfg(test)]
+    pub(crate) fn clear_worktrees_dirty_for_test(&mut self) {
+        self.requests.slot_mut(Lane::Worktrees).dirty = false;
+        self.worktrees_fresh = false;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn worktrees_dirty_for_test(&self) -> bool {
+        self.requests.slot(Lane::Worktrees).dirty
+    }
+
+    #[cfg(test)]
+    pub(crate) fn worktrees_fresh_for_test(&self) -> bool {
+        self.worktrees_fresh
+    }
+
     pub(crate) fn new(backend: Backend, root: Option<String>, reads: Reads, wake: Wake) -> Self {
         Self {
             requests: Requests::new(backend.clone(), reads, wake.clone()),
@@ -270,6 +288,8 @@ impl Ui {
             root,
             inventory: None,
             inventory_revision: 0,
+            worktrees_fresh: false,
+            worktrees_fresh_inflight: false,
             choices_cache: std::cell::RefCell::new(None),
             slug: "root".into(),
             session_slug: "root".into(),
@@ -746,21 +766,24 @@ impl Ui {
 
     pub(crate) fn load_empty_scene(&mut self, state: &str) {
         self.close_preview();
-        let error = match state {
-            "no-git" => {
-                Some("Git is missing from the backend PATH. Restart CodeNomad after changing PATH.")
-            }
-            "error" if self.mode == Mode::Changes => Some("fixture status refused"),
-            "error" => Some("fixture history refused"),
+        let refusal = match state {
+            "no-git" => Some(Refusal::new(503, Some("git_required".into()), None)),
+            "error" if self.mode == Mode::Changes => Some(Refusal::new(
+                500,
+                None,
+                Some("fixture status refused".into()),
+            )),
+            "error" => Some(Refusal::new(
+                500,
+                None,
+                Some("fixture history refused".into()),
+            )),
             _ => None,
         };
         if self.mode == Mode::Changes {
             self.changes = Changes::default();
-            if let Some(error) = error {
-                self.read_failed(
-                    Lane::Changes,
-                    Refusal::new(500, None, Some(error.into())).into(),
-                );
+            if let Some(refusal) = refusal {
+                self.read_failed(Lane::Changes, refusal.into());
             } else {
                 self.accept(
                     Lane::Changes,
@@ -769,11 +792,8 @@ impl Ui {
             }
         } else if self.mode == Mode::History {
             self.history = History::default();
-            if let Some(error) = error {
-                self.read_failed(
-                    Lane::History,
-                    Refusal::new(500, None, Some(error.into())).into(),
-                );
+            if let Some(refusal) = refusal {
+                self.read_failed(Lane::History, refusal.into());
             } else {
                 self.accept(
                     Lane::History,

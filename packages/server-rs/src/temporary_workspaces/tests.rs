@@ -666,6 +666,19 @@ async fn discard_enforces_only_if_empty_atomicity_guards_null_body_and_failed_re
     assert!(Path::new(&ws_id_folder).exists(), "empty next cursor must abort before deletion");
 
     h.mock.lock().unwrap().malformed_cursor = false;
+    // With `sub/` present on disk, `onlyIfEmpty` fast-fails before scanning sessions.
+    let blocked_dir = h
+        .client
+        .post(format!("{}/api/workspaces/{ws_id}/discard", h.base))
+        .json(&json!({ "onlyIfEmpty": true }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(blocked_dir.status(), Status::CONFLICT);
+    assert_eq!(blocked_dir.json::<Value>().await.unwrap()["error"], "temporary_not_empty");
+
+    // Once the folder is empty on disk, `onlyIfEmpty` still discovers subfolder + `workspaceID` sessions.
+    fs::remove_dir(&ws_sub).unwrap();
     let blocked_wsid = h
         .client
         .post(format!("{}/api/workspaces/{ws_id}/discard", h.base))
@@ -675,6 +688,7 @@ async fn discard_enforces_only_if_empty_atomicity_guards_null_body_and_failed_re
         .unwrap();
     assert_eq!(blocked_wsid.status(), Status::CONFLICT);
     assert_eq!(blocked_wsid.json::<Value>().await.unwrap()["error"], "temporary_has_conversations");
+    fs::create_dir_all(&ws_sub).unwrap();
 
     // External moved descendant missed by global pagination is still discovered via `parentID=`
     // BFS and blocks full discard so recursive native delete never wipes a foreign child.
@@ -898,5 +912,33 @@ async fn discard_completes_when_caller_disconnects_mid_flight() {
     assert!(
         h.app.inner.lock().unwrap().workspaces.iter().all(|w| w.id.to_string() != ws_id),
         "detached discard must close the workspace tab"
+    );
+}
+
+#[tokio::test]
+async fn only_if_empty_rejects_non_empty_folder_before_scanning_sessions() {
+    let h = Harness::new(true).await;
+    let created = h.client.post(format!("{}/api/workspaces/temporary", h.base)).send().await.unwrap();
+    assert_eq!(created.status(), Status::CREATED);
+    let folder = created.json::<Value>().await.unwrap()["path"].as_str().unwrap().to_owned();
+    let ws = h.open_workspace(&folder, None).await;
+    let ws_id = ws["id"].as_str().unwrap().to_owned();
+
+    // Put a file in the temporary folder and clear recorded session queries.
+    fs::write(Path::new(&folder).join("notes.txt"), "keep").unwrap();
+    h.mock.lock().unwrap().session_list_queries.clear();
+
+    let res = h
+        .client
+        .post(format!("{}/api/workspaces/{ws_id}/discard", h.base))
+        .json(&json!({ "onlyIfEmpty": true }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), Status::CONFLICT);
+    assert_eq!(res.json::<Value>().await.unwrap()["error"], "temporary_not_empty");
+    assert!(
+        h.mock.lock().unwrap().session_list_queries.is_empty(),
+        "onlyIfEmpty must reject non-empty folders before scanning all daemon sessions"
     );
 }

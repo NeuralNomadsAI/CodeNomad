@@ -1,90 +1,17 @@
-use super::{INLINE_ACTION_TARGET, MENU_ITEM_GLYPH};
+use super::MENU_ITEM_GLYPH;
 use crate::{
-    Length, Space, TextRole, kit,
+    Length, Space, TextRole,
     layout::{self, Layout},
     shell::icons,
     tokens,
 };
 use rune::{El, Tx, row, text};
-use std::rc::Rc;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SelectAllState {
     None,
     Partial,
     All,
-}
-
-/// Square row selection checkbox shown at the left of each session row when the filter bar is active.
-pub fn row_checkbox<S: 'static>(
-    key: &str,
-    checked: bool,
-    label: &str,
-    on_toggle: impl Fn(&mut S, &mut Tx) + 'static,
-) -> El {
-    let dark = layout::dark();
-    let t = tokens(dark);
-    let k = kit(dark);
-    let (box_fill, box_border) = if checked {
-        (t.color("accent-primary"), t.color("accent-primary"))
-    } else {
-        (t.color("surface-control"), t.color("border-base"))
-    };
-    let indicator = rune::el()
-        .size(14.0, 14.0)
-        .center()
-        .radius(0.0)
-        .fill(box_fill)
-        .border(1.0, box_border)
-        .border_layout()
-        .child(
-            rune::icon(k.glyph.check, 10.0)
-                .color(t.color("text-on-accent"))
-                .opacity(if checked { 1.0 } else { 0.0 }),
-        )
-        .a11y_hidden();
-    let toggle = Rc::new(on_toggle);
-    let key_toggle = toggle.clone();
-    row()
-        .key(key)
-        .role("checkbox")
-        .checked(checked)
-        .label(label)
-        .help(label)
-        .focusable(true)
-        .size(INLINE_ACTION_TARGET, INLINE_ACTION_TARGET)
-        .center()
-        .hover(t.color("surface-hover"))
-        .focus_ring(
-            t.metric("windowIconFocus", "outlineWidth").px(),
-            -1.0,
-            t.color("accent-primary"),
-        )
-        .child(indicator)
-        .on_press_tx(move |s, tx| toggle(s, tx))
-        .on_key(move |s: &mut S, key, tx| {
-            let activate =
-                key.key == rune::Key::Enter || matches!(&key.key, rune::Key::Text(ch) if ch == " ");
-            if !activate || key.mods != rune::Mods::default() {
-                return false;
-            }
-            if !tx.key_repeat() {
-                key_toggle(s, tx);
-            }
-            true
-        })
-}
-
-/// Search field + select-all button row matching Solid `session-list.tsx` filter bar header.
-pub fn search_input_row(input: El, select_all: El) -> El {
-    let t = tokens(layout::dark());
-    row()
-        .w_full()
-        .min_w(0.0)
-        .items_center()
-        .gap(t.space(Space::Xs).px())
-        .child(input.grow(1.0).shrink().min_w(0.0))
-        .child(select_all)
 }
 
 /// Square tertiary icon button toggling selection of all visible sessions (`Square`/`MinusSquare`/`CheckSquare`).
@@ -102,16 +29,19 @@ pub fn select_all_button<S: 'static>(
         SelectAllState::Partial => &icons::MINUS_SQUARE,
         SelectAllState::All => &icons::CHECK_SQUARE,
     };
-    let side = t.length(Length::ControlSmall).px();
+    let side = t
+        .length(if layout::touch_controls() {
+            Length::TouchTarget
+        } else {
+            Length::Control
+        })
+        .px();
     crate::icon_button::IconButton::action(glyph, label)
+        .profile(crate::icon_button::IconButtonProfile::CompactBordered)
         .key(key)
         .help(tooltip)
         .size(side)
         .icon_size(MENU_ITEM_GLYPH)
-        .surface(crate::icon_button::IconButtonSurface::Bordered {
-            fill_role: "surface-control",
-            border_width: 1.0,
-        })
         .disabled(disabled)
         .disabled_opacity(0.45)
         .focus_ring_role("accent-primary")
@@ -130,45 +60,10 @@ pub fn search_toggle<S: 'static>(
     on_press: impl Fn(&mut S) + 'static,
 ) -> El {
     crate::icon_button::IconButton::disclosure(&crate::shell::icons::SEARCH, label, open)
+        .profile(crate::icon_button::IconButtonProfile::Header { touch })
         .help(help)
-        .control_size(if touch {
-            rune_kit::ControlSize::Large
-        } else {
-            rune_kit::ControlSize::Regular
-        })
         .on_press_tx(move |s, _| on_press(s))
         .build()
-}
-
-/// Sidebar search input with an embedded magnifying-glass icon inside the `--surface-field` box,
-/// matching Solid `session-list.tsx`.
-pub fn search_input(input: rune_kit::TextInput, key: &str) -> El {
-    let dark = layout::dark();
-    let t = tokens(dark);
-    let mut k = crate::field_kit(dark).clone();
-    k.c.hover = rune::Color::TRANSPARENT;
-    k.c.border_focus = rune::Color::TRANSPARENT;
-    k.elevation = k.elevation.with_input(Vec::new());
-    row()
-        .key(format!("{key}-box"))
-        .full_width()
-        .min_w(0.0)
-        .min_h(33.0)
-        .center_y()
-        .pl(t.space(Space::Sm).px())
-        .pr(t.space(Space::Xs).px())
-        .gap(t.space(Space::Xs).px())
-        .fill(t.color("surface-field"))
-        .border(1.0, t.color("border-base"))
-        .border_layout()
-        .focus_within_ring(1.0, -1.0, t.color("focus-ring-color"))
-        .child(
-            rune::icon(&crate::shell::icons::SEARCH, t.length(Length::Icon).px())
-                .key(format!("{key}-icon"))
-                .color(t.color("text-muted"))
-                .a11y_hidden(),
-        )
-        .child(input.build(&k).key(key).grow(1.0).shrink().min_w(0.0))
 }
 
 /// Shared sidebar filter `<select>` control (`surface-control` trigger, `surface-overlay` menu).
@@ -186,22 +81,21 @@ pub fn filter_select<S: 'static>(
     choose: impl Fn(&mut S, &str, &mut Tx) + Clone + 'static,
     overlays: &mut Vec<El>,
 ) -> El {
-    crate::disclosure::field_select(
-        id,
-        labels,
-        current,
-        aria_label,
-        selector_w,
-        Some(33.0),
-        menu_w,
-        "text-secondary",
-        open,
-        false,
-        toggle,
-        close,
-        choose,
-        overlays,
-    )
+    let t = tokens(layout::dark());
+    crate::select::Select::new(id, labels)
+        .label(aria_label)
+        .current(current)
+        .width(selector_w)
+        .height(33.0)
+        .menu_width(menu_w)
+        .value_role("text-secondary")
+        .trigger_font(t.text(TextRole::Small))
+        .open(open)
+        .step_closed(true)
+        .on_toggle(toggle)
+        .on_close(close)
+        .on_choose(choose)
+        .build(overlays)
 }
 
 /// Computes `(trigger_width, menu_width)` for two side-by-side filter selects (Sort + Worktree).
@@ -252,72 +146,6 @@ pub fn archive_filter_select<S: 'static>(
         choose,
         overlays,
     )
-}
-
-/// Square labeled filter checkbox (`Main sessions` / `Subsessions`) matching Solid scope toggles.
-pub fn filter_checkbox<S: 'static>(
-    key: &str,
-    label: &str,
-    checked: bool,
-    on_toggle: impl Fn(&mut S, &mut Tx) + 'static,
-) -> El {
-    let dark = layout::dark();
-    let t = tokens(dark);
-    let k = kit(dark);
-    let (box_fill, box_border) = if checked {
-        (t.color("accent-primary"), t.color("accent-primary"))
-    } else {
-        (t.color("surface-control"), t.color("border-base"))
-    };
-    let indicator = rune::el()
-        .size(14.0, 14.0)
-        .center()
-        .radius(0.0)
-        .fill(box_fill)
-        .border(1.0, box_border)
-        .border_layout()
-        .child(
-            rune::icon(k.glyph.check, 10.0)
-                .color(t.color("text-on-accent"))
-                .opacity(if checked { 1.0 } else { 0.0 }),
-        )
-        .a11y_hidden();
-    let toggle = Rc::new(on_toggle);
-    let key_toggle = toggle.clone();
-    row()
-        .key(key)
-        .role("checkbox")
-        .checked(checked)
-        .label(label)
-        .focusable(true)
-        .items_center()
-        .gap(t.space(Space::Xs).px())
-        .py(t.space(Space::Xxs).px())
-        .px(t.space(Space::Xxs).px())
-        .hover(t.color("surface-hover"))
-        .focus_ring(
-            t.metric("windowIconFocus", "outlineWidth").px(),
-            -1.0,
-            t.color("accent-primary"),
-        )
-        .child(indicator)
-        .child(
-            text(label)
-                .text_role(TextRole::Small)
-                .color(t.color("text-secondary")),
-        )
-        .on_press_tx(move |s, tx| toggle(s, tx))
-        .on_key(move |s: &mut S, key, tx| {
-            let activate =
-                key.key == rune::Key::Enter || matches!(&key.key, rune::Key::Text(ch) if ch == " ");
-            if !activate || key.mods != rune::Mods::default() {
-                return false;
-            }
-            if !tx.key_repeat() {
-                key_toggle(s, tx);
-            }
-            true
-        })
 }
 
 /// Wrapping row for `Main sessions` and `Subsessions` checkboxes.
@@ -382,7 +210,13 @@ pub fn filter_reset_button<S: 'static>(
     label: &str,
     on_reset: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
-    crate::git_panel::tertiary_button(label, false, on_reset).key("session-filter-reset")
+    crate::button::Button::secondary(label)
+        .control_size(crate::button::ControlSize::Small)
+        .muted(true)
+        .surface(crate::button::ButtonSurface::Outline)
+        .on_press_tx(on_reset)
+        .build()
+        .key("session-filter-reset")
 }
 
 /// Full-width tertiary button revealing search matches hidden by the scope toggles.

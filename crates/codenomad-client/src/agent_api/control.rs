@@ -335,6 +335,40 @@ impl Backend {
         .ok()
     }
 
+    pub async fn permissions_snapshot_for(&self, session: &str) -> Option<Vec<Permission>> {
+        if !valid_id(session) {
+            return None;
+        }
+        let response = self
+            .client
+            .get(self.control_url(&format!("session/{session}/permission")))
+            .header("x-codenomad-permission-diff", "summary-v1")
+            .timeout(CONTROL_READ_BUDGET)
+            .send()
+            .await
+            .ok()?;
+        match response.status().as_u16() {
+            404 => {
+                // Confirmed absent session: retire any stale permissions for this owner.
+                return Some(Vec::new());
+            }
+            403 => {
+                // Moved-out session no longer belongs to this workspace; generic/auth 403 fails closed.
+                if read_json(response).await.ok().is_some_and(|body| {
+                    body["reason"].as_str() == Some("session_located_elsewhere")
+                }) {
+                    return Some(Vec::new());
+                }
+                return None;
+            }
+            _ => {}
+        }
+        let response = response.error_for_status().ok()?;
+        crate::agent_permissions::read_permissions(response, session)
+            .await
+            .ok()
+    }
+
     pub async fn permission_detail(&self, id: &str) -> Result<Permission> {
         self.permission_detail_for(None, id).await
     }

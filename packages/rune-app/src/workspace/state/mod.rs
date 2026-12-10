@@ -2,9 +2,10 @@ mod tabs;
 use tabs::{activate, close_blocked};
 pub use tabs::{
     active_project_title, can_close_active, can_new, can_switch_tabs, close, close_ordinary,
-    new_tab, open_tab_for_folder, remove_closed_recent, rename_folder, rename_tab, select,
-    select_index, select_relative, tab_folder, tab_rename_seed, temporary_recent_folder,
-    workspace_recent_folders,
+    has_tab_key, hidden_temporary_recent_folders, local_temporary_recent_folder, new_tab,
+    open_tab_for_folder, open_tab_for_workspace, open_tab_for_workspace_or_unbound_folder,
+    remove_closed_recent, rename_folder, rename_tab, select, select_index, select_relative,
+    tab_folder, tab_rename_seed, workspace_recent_folders,
 };
 pub(crate) use tabs::{
     active_sidecar_tab_key, allows_active_sidecar, close_unlisted_sidecar_tabs,
@@ -22,12 +23,14 @@ mod drafts;
 mod idle_markers;
 #[cfg(test)]
 pub(crate) use idle_markers::Tracker;
-#[cfg(test)]
-pub(crate) use idle_markers::fixture_session_marker;
 pub(crate) use idle_markers::{
-    SessionRowStatus, clear_session_badge, publish_icon_status, session_badge_state,
-    session_children_ids, session_parent_id, session_parent_version, viewed_session,
+    SessionRowStatus, active_has_clearable_badges, clear_session_badge,
+    forget_deleted_session_markers, publish_icon_status, session_badge_state, session_children_ids,
+    session_live_ids, session_parent_id, session_parent_version, session_pending_input_ids,
+    session_status_version, viewed_session,
 };
+#[cfg(test)]
+pub(crate) use idle_markers::{fixture_confirm_session_absent, fixture_session_marker};
 mod lifecycle;
 mod notification;
 mod observation;
@@ -53,6 +56,7 @@ pub(crate) use blank_cleanup::{
     abort_if_protected as auto_cleanup_abort_if_protected,
     is_deleting_session as auto_cleanup_is_deleting_session, schedule as schedule_blank_cleanup,
 };
+pub(crate) use catalogue::refresh_in_flight as catalogue_refresh_in_flight;
 #[cfg(test)]
 pub(crate) use drafts::adopt_recovered_draft;
 #[cfg(any(test, target_arch = "wasm32", feature = "test-support"))]
@@ -60,15 +64,14 @@ pub(crate) use drafts::bound;
 pub(crate) use drafts::{
     MAX_WINDOW_DEVICE_FILES, attachment_draft_admissible, bound_with_adopt, capture,
     check_restored_draft_sessions, confirm_unconfirmed, draft_changed, finish_saved_command,
-    has_unconfirmed, matches_saved_command, note_restored_draft_sessions_present,
-    note_session_deleted, note_unconfirmed, pasted_draft_admissible, pending_prompt_ids,
-    prompt_post_pending, prompt_receipts_full, reconcile_saved_shells,
-    recover_missing_session_draft, release_prompt, resume_restored_draft_checks,
-    session_deleted_hook, sync_no_session_draft, unconfirmed_drafts_full,
-    window_inline_usage_without_history,
+    has_saved_command, has_unconfirmed, matches_saved_command,
+    note_restored_draft_sessions_present, note_session_deleted, note_unconfirmed,
+    pasted_draft_admissible, pending_prompt_ids, prompt_post_pending, prompt_receipts_full,
+    reconcile_saved_shells, recover_missing_session_draft, release_prompt,
+    resume_restored_draft_checks, session_deleted_hook, sync_no_session_draft,
+    unconfirmed_drafts_full, window_inline_usage_without_history,
 };
-pub(super) use lifecycle::backend_scope;
-use lifecycle::busy;
+pub(crate) use lifecycle::busy;
 #[cfg(not(any(target_arch = "wasm32", mobile)))]
 pub(crate) use lifecycle::profile_policy_changed;
 #[cfg(target_arch = "wasm32")]
@@ -86,6 +89,7 @@ pub(crate) use lifecycle::{
     active_workspace, cancel_saved_server_restore, clear_failed_background_restore,
     contains_project, renew_connection, resume_saved_server, waiting_saved_server,
 };
+pub(super) use lifecycle::{backend_scope, primary_backend_scope};
 #[cfg(test)]
 pub use lifecycle::{conversation_stream_clients, has_conversation_stream};
 #[cfg(not(target_arch = "wasm32"))]
@@ -498,7 +502,32 @@ impl Ui {
     pub(crate) fn active_key(&self) -> &str {
         &self.entries[self.active].key
     }
-    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn active_is_blank(&self) -> bool {
+        self.entries
+            .get(self.active)
+            .is_some_and(|entry| matches!(entry.saved, Tab::Blank))
+    }
+    pub(crate) fn clear_active_selected_server(&mut self) {
+        if let Some(entry) = self.entries.get_mut(self.active) {
+            entry.selected_server = None;
+        }
+    }
+    #[cfg(test)]
+    pub(crate) fn fixture_push_closed(
+        &mut self,
+        mut workspace: Workspace,
+        hidden_from_recents: bool,
+    ) {
+        workspace.view.hidden_from_recents = hidden_from_recents;
+        self.closed.push(workspace);
+        self.closed_restored.push(Default::default());
+        self.closed_derived_from.push(Default::default());
+        self.closed_unconfirmed_attempts.push(Default::default());
+    }
+    #[cfg(test)]
+    pub(crate) fn fixture_tab_saved(&self, index: usize) -> Option<&Tab> {
+        self.entries.get(index).map(|entry| &entry.saved)
+    }
     pub(crate) fn has_tab_key(&self, key: &str) -> bool {
         self.entries.iter().any(|entry| entry.key == key)
     }
@@ -510,8 +539,22 @@ impl Ui {
                 let Tab::Workspace(saved) = &entry.saved else {
                     return None;
                 };
-                (!saved.temporary && !entry.project.as_ref().is_some_and(|p| p.temporary))
-                    .then_some((index, saved))
+                let is_primary_host =
+                    matches!(saved.backend_id.as_deref(), None | Some("external" | "web"))
+                        && entry.selected_server.is_none();
+                (is_primary_host
+                    && !saved.temporary
+                    && !entry.project.as_ref().is_some_and(|p| p.temporary))
+                .then_some((index, saved))
+            })
+    }
+    pub(crate) fn open_host_sidecars(&self) -> impl Iterator<Item = (usize, &str)> {
+        self.entries
+            .iter()
+            .enumerate()
+            .filter_map(|(index, entry)| match &entry.saved {
+                Tab::SideCar(id) if entry.remote_sidecar.is_none() => Some((index, id.as_str())),
+                _ => None,
             })
     }
     #[cfg(test)]

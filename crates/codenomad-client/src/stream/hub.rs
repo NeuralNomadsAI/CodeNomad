@@ -36,8 +36,10 @@ enum SubscriberScope {
 
 struct InstanceEventRoute<'a> {
     workspace: Option<std::borrow::Cow<'a, str>>,
+    native_kind: Option<std::borrow::Cow<'a, str>>,
     session: Option<std::borrow::Cow<'a, str>>,
     is_streaming_delta: bool,
+    is_tool_delta: bool,
 }
 
 #[derive(serde::Deserialize)]
@@ -75,13 +77,23 @@ fn route_instance_event<'a>(kind: &str, data: &'a str) -> Option<InstanceEventRo
     if header.kind.as_deref() != Some("instance.event") {
         return None;
     }
-    let is_streaming_delta = header
-        .event
-        .as_ref()
-        .and_then(|event| event.kind.as_deref())
-        .is_some_and(|native_kind| {
-            matches!(
-                native_kind,
+    let (native_kind, session) = match header.event {
+        Some(event) => (event.kind, event.data.and_then(|data| data.session_id)),
+        None => (None, None),
+    };
+    let is_tool_delta = matches!(
+        native_kind.as_deref(),
+        Some(
+            "session.tool.input.started"
+                | "session.tool.input.delta"
+                | "session.tool.input.ended"
+                | "session.tool.progress"
+        )
+    );
+    let is_streaming_delta = is_tool_delta
+        || matches!(
+            native_kind.as_deref(),
+            Some(
                 "session.text.delta"
                     | "session.text.started"
                     | "session.text.ended"
@@ -89,15 +101,13 @@ fn route_instance_event<'a>(kind: &str, data: &'a str) -> Option<InstanceEventRo
                     | "session.reasoning.started"
                     | "session.reasoning.ended"
             )
-        });
-    let session = header
-        .event
-        .and_then(|event| event.data)
-        .and_then(|data| data.session_id);
+        );
     Some(InstanceEventRoute {
         workspace: header.workspace,
+        native_kind,
         session,
         is_streaming_delta,
+        is_tool_delta,
     })
 }
 
@@ -236,11 +246,25 @@ impl Subscriber {
                 {
                     return true;
                 }
-                route.is_streaming_delta
-                    && route
-                        .session
-                        .as_deref()
-                        .is_some_and(|event_ses| event_ses != session.as_str())
+                if !route.is_streaming_delta {
+                    return false;
+                }
+                let Some(event_ses) = route.session.as_deref() else {
+                    return false;
+                };
+                if event_ses == session.as_str() {
+                    return false;
+                }
+                if route.is_tool_delta
+                    && self.guard_hook.as_ref().is_some_and(|hook| {
+                        hook.http
+                            .children()
+                            .watches_child(workspace, session, event_ses)
+                    })
+                {
+                    return false;
+                }
+                true
             }
         }
     }
@@ -631,8 +655,12 @@ impl SharedStream {
 
     pub(super) fn broadcast_frame(&self, hub: &Hub, kind: String, data: String) {
         let frame = Arc::new((kind, data));
-        let class = classify_frame(&frame.0, &frame.1);
         let route = route_instance_event(&frame.0, &frame.1);
+        let class = if route.as_ref().is_some_and(|route| route.is_streaming_delta) {
+            FrameClass::None
+        } else {
+            classify_frame(&frame.0, &frame.1)
+        };
         let notify_quota = frame.0.is_empty() || frame.0 == "message";
         let mut wakes = Vec::new();
         let mut deleted_hooks = Vec::new();
@@ -642,7 +670,7 @@ impl SharedStream {
                 return;
             }
             if notify_quota {
-                hub.note_window_change(&frame.1);
+                hub.note_window_change_routed(&frame.1, route.as_ref());
             }
             match &class {
                 FrameClass::ReplayStatus { id, connected } => {
@@ -1046,10 +1074,38 @@ impl Hub {
         Some(self.watch_window(&backend.workspace, &backend.session))
     }
 
+    #[cfg(all(test, not(target_arch = "wasm32")))]
     fn note_window_change(&self, data: &str) {
+        self.note_window_change_routed(data, route_instance_event("message", data).as_ref());
+    }
+
+    fn note_window_change_routed(&self, data: &str, route: Option<&InstanceEventRoute<'_>>) {
         let mut watches = self.window_watches.lock().unwrap();
         watches.retain(|(_, _, watch)| !watch.is_closed());
         if watches.is_empty() {
+            return;
+        }
+        if let Some(route) = route {
+            if matches!(
+                route.native_kind.as_deref(),
+                Some(
+                    "session.renamed"
+                        | "session.archived"
+                        | "session.unarchived"
+                        | "session.usage.updated"
+                        | "session.permissions"
+                        | "session.model.selected"
+                        | "session.agent.selected"
+                )
+            ) {
+                return;
+            }
+            let is_connected = route.native_kind.as_deref() == Some("server.connected");
+            watches.retain(|(workspace, session, watch)| {
+                !watch.is_closed()
+                    && !(route.workspace.as_deref() == Some(workspace.as_str())
+                        && (is_connected || route.session.as_deref() == Some(session.as_str())))
+            });
             return;
         }
         if !data.contains("\"session.")
@@ -1079,6 +1135,7 @@ impl Hub {
                         | "session.usage.updated"
                         | "session.permissions"
                         | "session.model.selected"
+                        | "session.agent.selected"
                 )
             )
         {

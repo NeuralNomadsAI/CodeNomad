@@ -29,12 +29,13 @@
 
 ## Сборка из исходников {#build-from-source}
 
-В Windows установите Visual Studio Build Tools с инструментарием C++ MSVC. В macOS установите инструменты командной строки Xcode (`xcode-select --install`). Используйте Rust `1.99.1` (`rustup`), Git, совместимый OpenCode CLI и версию Node.js, закреплённую в `.node-version` (для сценариев сборки бандлов и справки). На настольных хостах x86_64 и в Linux установите `nasm` для ассемблера AVIF; в Linux также требуются заголовочные файлы разработки Vulkan, Wayland/X11, `libxkbcommon`, GTK 3, WebKitGTK 4.1 и `pkg-config`. Выполните команды из рабочей копии разработки:
+В Windows установите Visual Studio Build Tools с инструментарием C++ MSVC. В macOS установите инструменты командной строки Xcode (`xcode-select --install`). Используйте Rust `1.99.1` (`rustup`), Git, совместимый OpenCode CLI и встроенный Bun из OpenCode, закреплённый в `.opencode-bun` (для сценариев сборки бандлов и справки; Node.js не требуется). На настольных хостах x86_64 и в Linux установите `nasm` для ассемблера AVIF; в Linux также требуются заголовочные файлы разработки Vulkan, Wayland/X11, `libxkbcommon`, GTK 3, WebKitGTK 4.1 и `pkg-config`. Выполните команды из рабочей копии разработки:
 
 ```sh
 git clone --branch dev https://github.com/NeuralNomadsAI/CodeNomad.git
 cd CodeNomad
-npm ci --ignore-scripts
+export PATH="$(bash scripts/setup-opencode-bun.sh):$PATH"
+bun install --frozen-lockfile --ignore-scripts
 cargo build --locked -p codenomad-rune-app --bin codenomad-rune
 cargo build --locked --manifest-path packages/server-rs/Cargo.toml
 ```
@@ -56,8 +57,8 @@ cargo build --locked --manifest-path packages/server-rs/Cargo.toml
 | `cargo fmt --all -- --check` | Проверить форматирование рабочего пространства Rust (`--manifest-path packages/server-rs/Cargo.toml` для сервера). |
 | `cargo clippy --locked --workspace --all-targets -- -D clippy::correctness -D clippy::suspicious` | Запустить проверки Clippy на корректность и подозрительный код. |
 | `cargo run --locked -p rune-style-policy` | Проверить соблюдение токенов темы и политики стилей. |
-| `npm run test:help` | Проверить все локали общедоступной справки и ссылки. |
-| `npm run build:help` | Собрать отдельную общедоступную справку в `dist/help`. |
+| `bun run test:help` | Проверить все локали общедоступной справки и ссылки. |
+| `bun run build:help` | Собрать отдельную общедоступную справку в `dist/help`. |
 
 Сборке справки не нужна работающая служба CodeNomad или OpenCode. Упаковка описана в [BUILD.md](../../../BUILD.md), проверки по областям и правила PR — в [CONTRIBUTING.md](../../../CONTRIBUTING.md).
 

@@ -91,7 +91,7 @@ impl Reader {
                             let reordered = !history::order_consistent(&self.resident, &page.rows);
                             self.historical = page.newer.is_some();
                             self.fence = stamp;
-                            self.resident = page.rows.clone();
+                            self.replace_resident(page.rows.clone());
                             self.first = self.resident.first().map(|r| r.id.clone());
                             self.known = self.resident.iter().map(|r| r.id.clone()).collect();
                             self.owed.retain(|(id, _)| self.known.contains(id));
@@ -208,7 +208,7 @@ impl Reader {
                 self.older = page.older.clone();
                 self.newer = page.newer.clone();
                 self.known = page.rows.iter().map(|row| row.id.clone()).collect();
-                self.resident = page.rows;
+                self.replace_resident(page.rows);
                 self.owed.retain(|(id, _)| self.known.contains(id));
                 self.owed_tools.retain(|(id, call), _| {
                     self.known.contains(id) && !tool_settled(&raw_rows, id, call)

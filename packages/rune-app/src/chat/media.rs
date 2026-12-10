@@ -43,6 +43,7 @@ pub(crate) struct Pictures {
     preview: Option<(String, String, Image)>,
     hover: Option<(String, String)>,
     access_tick: u64,
+    state_revision: u64,
 }
 
 struct Entry {
@@ -299,6 +300,21 @@ impl Pictures {
         self.cache = None;
         self.preview = None;
         self.hover = None;
+        self.state_revision = self.state_revision.wrapping_add(1);
+    }
+
+    pub(super) fn local_images_stamp(&self) -> (u64, bool, usize) {
+        let sentinel_ready = self
+            .sentinel
+            .borrow()
+            .as_ref()
+            .is_some_and(|image| image.is_ready() && image.error().is_none());
+        let ready_count = self
+            .images
+            .values()
+            .filter(|entry| entry.image.as_ref().is_some_and(Image::is_ready))
+            .count();
+        (self.state_revision, sentinel_ready, ready_count)
     }
 
     pub(crate) fn retained_bytes(&self) -> usize {
@@ -346,6 +362,7 @@ impl Pictures {
     }
 
     fn retry_interrupted_with(&mut self, view: Option<(&Clock, [f32; 4])>) {
+        let mut changed = false;
         for (key, entry) in &mut self.images {
             if entry.image.is_none()
                 && (entry.settled || entry.request.is_some())
@@ -358,10 +375,14 @@ impl Pictures {
             {
                 entry.request = None;
                 entry.settled = false;
+                changed = true;
                 if entry_in_view(entry, view) && !self.waiting.iter().any(|queued| queued == key) {
                     self.waiting.push_back(key.clone());
                 }
             }
+        }
+        if changed {
+            self.state_revision = self.state_revision.wrapping_add(1);
         }
     }
 
@@ -756,6 +777,9 @@ impl Pictures {
                 }
             });
         }
+        if changed {
+            self.state_revision = self.state_revision.wrapping_add(1);
+        }
         changed
     }
 
@@ -1060,15 +1084,13 @@ fn view_on_platform(
     if let Some(url) = external {
         let url = url.to_owned();
         content = content.child(
-            layout::button_tx(
-                t("toolCall.image.openExternal"),
-                false,
-                screen::action_tx(&s.input_scope, move |_, tx| {
+            rune_theme_codenomad::button::Button::link(t("toolCall.image.openExternal"))
+                .navigation_link(true)
+                .key(format!("{key}-external"))
+                .on_press_tx(screen::action_tx(&s.input_scope, move |_, tx| {
                     let _ = tx.open_url(&url);
-                }),
-            )
-            .key(format!("{key}-external"))
-            .role("link"),
+                }))
+                .build(),
         );
     }
     if attachment

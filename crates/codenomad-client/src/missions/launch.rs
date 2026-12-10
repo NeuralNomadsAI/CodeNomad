@@ -52,7 +52,6 @@ pub enum CalendarUnsupportedReason {
     FallbackSchedule,
     Ending,
     Event,
-    FollowedConversations,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -388,10 +387,7 @@ impl LaunchPolicy {
     }
 
     /// Mirrors `missionCalendarAutomations` support checks in `calendar-automation.ts`.
-    pub fn calendar_unsupported_reason(
-        &self,
-        watched_conversations: &[String],
-    ) -> Option<CalendarUnsupportedReason> {
+    pub fn calendar_unsupported_reason(&self) -> Option<CalendarUnsupportedReason> {
         if !self.requires_calendar()
             || self
                 .when
@@ -402,9 +398,6 @@ impl LaunchPolicy {
         }
         if self.structure().has_fallback {
             return Some(CalendarUnsupportedReason::FallbackSchedule);
-        }
-        if !watched_conversations.is_empty() {
-            return Some(CalendarUnsupportedReason::FollowedConversations);
         }
         if self
             .when

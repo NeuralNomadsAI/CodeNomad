@@ -8,9 +8,9 @@ Everyone taking part in the project follows the [Code of Conduct](CODE_OF_CONDUC
 
 - **Rust `1.99.1`** (`rustup`) with `rustfmt` and `clippy`. Add the [target toolchains](BUILD.md#core-toolchain) for browser and mobile builds.
 - **Platform build tools**: `nasm` on x86_64 desktop and Linux; Linux also needs Vulkan, Wayland/X11, `libxkbcommon`, GTK 3, WebKitGTK 4.1, and `pkg-config` development packages (see [BUILD.md](BUILD.md#platform-dependencies)).
-- **Node.js** from [`.node-version`](.node-version) and npm for generator scripts, bundling, bundled OpenCode plugin builds, and public help checks.
+- **Pinned OpenCode Bun** from [`.opencode-bun`](.opencode-bun) (`scripts/setup-opencode-bun.sh` / `scripts/setup-opencode-bun.ps1`) for package installation (`bun.lock`), bundled OpenCode plugin builds, helper scripts, and public help checks. No Node.js or npm installation is required.
 - **Git** available in the backend's `PATH`.
-- **OpenCode V2 CLI** (`opencode`) in your `PATH` or selected in CodeNomad settings; see [Requirements](README.md#requirements) for minimum (`2.4.2`) and recommended (`2.4.6`) versions. CodeNomad connects to one shared native V2 service for all workspace locations.
+- **OpenCode V2 CLI** (`opencode`) in your `PATH` or selected in CodeNomad settings; see [Requirements](README.md#requirements) for minimum (`2.4.2`) and recommended (`2.5.0`) versions. CodeNomad connects to one shared native V2 service for all workspace locations.
 
 ## Quick Start
 
@@ -86,12 +86,12 @@ cargo +1.99.1 test --locked --workspace --no-fail-fast
 cargo +1.99.1 test --locked --manifest-path packages/server-rs/Cargo.toml
 cargo +1.99.1 build --locked --target wasm32-unknown-unknown -p codenomad-rune-app --bin codenomad-rune
 
-# Public help (install locked Node modules first)
-npm ci --ignore-scripts --no-audit --no-fund
-npm run test:help
+# Public help (install locked packages with pinned OpenCode Bun first)
+bun install --frozen-lockfile --ignore-scripts
+bun run test:help
 
 # Bundled OpenCode plugins
-npm run typecheck --workspace @codenomad/opencode-plugins
+bun run typecheck
 ```
 
 ### 4. Commit
@@ -134,7 +134,7 @@ Then open a pull request on GitHub targeting `dev`.
 | `crates/codenomad-windows-webview` | Windows WebView2 integration crate |
 | `crates/codenomad-panel-script` | Sandboxed JavaScript/TypeScript right-panel extension runtime (`rune-psychoscript`) |
 | `crates/codenomad-desktop-updater` | Signed desktop and Android updater (`latest-rune.json` + minisign Ed25519) |
-| `crates/codenomad-host-process` | Confined child-process management, wake locks, second-launch coordination, and `codenomad-fixture-job` |
+| `crates/codenomad-host-process` | Confined child-process management, second-launch coordination, and `codenomad-fixture-job` |
 | `crates/codenomad-windows-notifications` | Profile-scoped Windows WinRT toast notifications |
 | `crates/codenomad-windows-install` | Per-user Windows install registration, Start menu shortcut, and uninstall support |
 | `crates/codenomad-rune-setup` | Windows per-user self-extracting installer (`codenomad-rune-setup.exe`) |
@@ -144,7 +144,7 @@ Then open a pull request on GitHub targeting `dev`.
 
 ### OpenCode V2 Boundaries
 
-- The runtime CLI minimum (`2.4.2`) and qualification recommendation (`2.4.6`) live in [`packages/server-rs/src/opencode/admission.rs`](packages/server-rs/src/opencode/admission.rs) and [`packages/server-rs/src/opencode/update.rs`](packages/server-rs/src/opencode/update.rs) (mirrored in `packages/opencode-plugins/src/opencode/runtime-support.ts`). Unfamiliar newer or custom labels undergo authenticated `/openapi.json` contract inspection.
+- The runtime CLI minimum (`2.4.2`) and qualification recommendation (`2.5.0`) live in [`packages/server-rs/src/opencode/admission.rs`](packages/server-rs/src/opencode/admission.rs) and [`packages/server-rs/src/opencode/update.rs`](packages/server-rs/src/opencode/update.rs) (mirrored in `packages/opencode-plugins/src/opencode/runtime-support.ts`). Unfamiliar newer or custom labels undergo authenticated `/openapi.json` contract inspection.
 - Upgrade references: [OpenCode V2 changelog](https://opencode.ai/changelog) and [OpenCode V2 documentation](https://opencode.ai/v2/docs/).
 - `packages/server-rs/src/opencode/` uses the host CLI's `service status`, `service start`, and `service get password` lifecycle to connect to one externally owned global daemon. Backend shutdown leaves the daemon running.
 - On Windows, a WSL executable selection supports [Launch at startup](dev-docs/SETTINGS.md#agent-conventions) through a distro-specific `wsl.exe` command. Daemon acquisition and explicit service actions require a host executable.

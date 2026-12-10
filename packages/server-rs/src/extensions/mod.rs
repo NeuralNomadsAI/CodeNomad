@@ -38,6 +38,7 @@ use std::{
 
 const ZIP_LIMIT: usize = 2 * 1024 * 1024;
 const STORE_LIMIT: usize = 16 * 1024 * 1024;
+const STORE_LOCK: &str = "panel-extensions.lock";
 const REQUEST_LIMIT: usize = ZIP_LIMIT.div_ceil(3) * 4 + 4096;
 static ID: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[a-z][a-z0-9-]{1,39}\.[a-z][a-z0-9-]{1,39}$").unwrap());
 static VERSION: LazyLock<Regex> =
@@ -113,7 +114,10 @@ fn archive(value: String) -> Result<Record, Failure> {
         return Err(LIMIT);
     }
     let bytes = STANDARD.decode(value).map_err(|_| INVALID)?;
-    if bytes.is_empty() || bytes.len() > ZIP_LIMIT {
+    if bytes.is_empty() {
+        return Err(INVALID);
+    }
+    if bytes.len() > ZIP_LIMIT {
         return Err(LIMIT);
     }
     let mut zip = zip::ZipArchive::new(Cursor::new(&bytes)).map_err(|_| INVALID)?;
@@ -200,6 +204,25 @@ fn read(app: &App) -> Result<Vec<Record>, Failure> {
         return Err(UNAVAILABLE);
     }
     Ok(parsed.records)
+}
+fn lock_store(app: &App) -> Result<std::fs::File, Failure> {
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(app.data.join(STORE_LOCK))
+        .map_err(|_| UNAVAILABLE)?;
+    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(250);
+    loop {
+        match file.try_lock() {
+            Ok(()) => return Ok(file),
+            Err(_) if std::time::Instant::now() < deadline => {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            Err(_) => return Err(UNAVAILABLE),
+        }
+    }
 }
 fn save(app: &App, records: &[Record]) -> Result<(), Failure> {
     let value = json!({"version":1,"records":records});
@@ -293,20 +316,27 @@ pub async fn root(State(app): State<Shared>, Extension(principal): Extension<Pri
         if record.digest != p.digest {
             return Err(CONFLICT);
         }
-        let mut data = read(&app)?;
-        let position = data.iter().position(|row| row.manifest.id == record.manifest.id);
-        if position.map(|i| data[i].digest.as_str()) != p.previous_digest.as_deref() {
-            return Err(CONFLICT);
-        }
-        if let Some(position) = position {
-            if data[position].digest == record.digest {
-                return Ok(json!({"installed":true}));
+        let app = app.clone();
+        let previous_digest = p.previous_digest;
+        tokio::task::spawn_blocking(move || {
+            let _locked = lock_store(&app)?;
+            let mut data = read(&app)?;
+            let position = data.iter().position(|row| row.manifest.id == record.manifest.id);
+            if position.map(|i| data[i].digest.as_str()) != previous_digest.as_deref() {
+                return Err(CONFLICT);
             }
-            data.remove(position);
-        }
-        data.push(record);
-        save(&app, &data)?;
-        Ok(json!({"installed":true}))
+            if let Some(position) = position {
+                if data[position].digest == record.digest {
+                    return Ok(json!({"installed":true}));
+                }
+                data.remove(position);
+            }
+            data.push(record);
+            save(&app, &data)?;
+            Ok(json!({"installed":true}))
+        })
+        .await
+        .map_err(|_| UNAVAILABLE)?
     }
     .await;
     response(result)
@@ -348,20 +378,26 @@ pub async fn change(
             if !digest(&selected) {
                 return Err(INVALID);
             }
-            let mut data = read(&app)?;
-            let pos = data.iter().position(|r| r.manifest.id == id).ok_or(MISSING)?;
-            if data[pos].digest != selected {
-                return Err(CONFLICT);
-            }
-            let result = if let Some(enabled) = enabled {
-                data[pos].global = enabled;
-                json!({"updated":true})
-            } else {
-                data.remove(pos);
-                json!({"removed":true})
-            };
-            save(&app, &data)?;
-            Ok(result)
+            let app = app.clone();
+            tokio::task::spawn_blocking(move || {
+                let _locked = lock_store(&app)?;
+                let mut data = read(&app)?;
+                let pos = data.iter().position(|r| r.manifest.id == id).ok_or(MISSING)?;
+                if data[pos].digest != selected {
+                    return Err(CONFLICT);
+                }
+                let result = if let Some(enabled) = enabled {
+                    data[pos].global = enabled;
+                    json!({"updated":true})
+                } else {
+                    data.remove(pos);
+                    json!({"removed":true})
+                };
+                save(&app, &data)?;
+                Ok(result)
+            })
+            .await
+            .map_err(|_| UNAVAILABLE)?
         }
         .await,
     )
@@ -394,7 +430,86 @@ pub async fn panel(
 
 #[cfg(test)]
 mod tests {
-    use super::ported_permissions;
+    use super::*;
+    use crate::{auth, files::watch::Watches, opencode, settings};
+    use std::{fs, io::Write, sync::Arc, time::Duration};
+    use tokio_util::sync::CancellationToken;
+
+    fn zip_html(entries: &[(&str, &str)]) -> Vec<u8> {
+        let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        for (name, text) in entries {
+            writer
+                .start_file(
+                    *name,
+                    zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated),
+                )
+                .unwrap();
+            writer.write_all(text.as_bytes()).unwrap();
+        }
+        writer.finish().unwrap().into_inner()
+    }
+
+    fn html_manifest(id: &str, version: &str) -> String {
+        format!(
+            r#"{{"id":"{id}","name":"Sample","version":"{version}","author":"Example","license":"MIT","repository":"https://github.com/NeuralNomadsAI/CodeNomad","apiVersion":1,"permissions":["session.context"]}}"#
+        )
+    }
+
+    fn test_app(dir: &std::path::Path) -> Shared {
+        let auth = auth::Auth::new(auth::Settings {
+            username: "test".into(),
+            password: None,
+            file: None,
+            cookie: "html_test".into(),
+            token: false,
+            managed_local: false,
+            skip: true,
+            idle: Duration::from_secs(60),
+            absolute: Duration::from_secs(60),
+        })
+        .unwrap();
+        let settings =
+            settings::Settings::new(settings::document::Location::resolve(dir.join("config.yaml").to_str().unwrap()));
+        let (tx, _) = tokio::sync::mpsc::channel(1);
+        Arc::new(App::new(
+            auth,
+            0,
+            dir.to_path_buf(),
+            dir.to_path_buf(),
+            false,
+            settings,
+            serde_json::Value::Null,
+            opencode::Native::test_connection(([127, 0, 0, 1], 9).into()),
+            std::path::PathBuf::new(),
+            None,
+            Watches::new(tx),
+        ))
+    }
+
+    async fn start_router(app: Shared) -> (String, tokio::task::JoinHandle<()>) {
+        let router = routes().layer(Extension(Principal(CancellationToken::new()))).with_state(app);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = format!("http://{}", listener.local_addr().unwrap());
+        let task = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        (addr, task)
+    }
+
+    async fn send(
+        client: &reqwest::Client,
+        base: &str,
+        method: Method,
+        path: &str,
+        body: Option<serde_json::Value>,
+    ) -> (Status, serde_json::Value) {
+        let mut req = client.request(method, format!("{base}{path}"));
+        if let Some(v) = body {
+            req = req.json(&v);
+        }
+        let resp = req.send().await.unwrap();
+        let status = resp.status();
+        let parsed = resp.json().await.unwrap_or(serde_json::Value::Null);
+        (status, parsed)
+    }
 
     #[test]
     fn only_permissions_with_a_ported_surface_are_admitted() {
@@ -408,5 +523,118 @@ mod tests {
         assert!(!ported_permissions(4, &p(&["session.context", "session.images.read"])));
         assert!(!ported_permissions(1, &p(&["session.context", "opencode.designAgent"])));
         assert!(!ported_permissions(2, &p(&["session.context", "session.assets.read"])));
+    }
+
+    #[tokio::test]
+    async fn empty_archive_returns_invalid_rather_than_payload_too_large() {
+        let dir = std::env::temp_dir().join(format!("cn-html-empty-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&dir).unwrap();
+        let (base, task) = start_router(test_app(&dir)).await;
+        let client = reqwest::Client::new();
+
+        let (status, body) =
+            send(&client, &base, Method::POST, "/api/panel-extensions/inspect", Some(json!({"archiveBase64": ""})))
+                .await;
+        assert_eq!(status, Status::BAD_REQUEST, "empty archive must be 400 invalid, got {status}: {body}");
+        assert_eq!(body["error"], "panel-extension-invalid");
+
+        let oversized = STANDARD.encode(vec![0u8; ZIP_LIMIT + 1]);
+        let (status, body) = send(
+            &client,
+            &base,
+            Method::POST,
+            "/api/panel-extensions/inspect",
+            Some(json!({"archiveBase64": oversized})),
+        )
+        .await;
+        assert_eq!(status, Status::PAYLOAD_TOO_LARGE);
+        assert_eq!(body["error"], "panel-extension-limit");
+
+        task.abort();
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn html_store_mutations_serialize_on_lock_and_enforce_error_states() {
+        let dir = std::env::temp_dir().join(format!("cn-html-lock-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&dir).unwrap();
+        let (base, task) = start_router(test_app(&dir)).await;
+        let client = reqwest::Client::new();
+
+        let z1 = zip_html(&[("manifest.json", &html_manifest("audit.one", "1.0.0")), ("panel.html", "<p>1</p>")]);
+        let d1 = format!("{:x}", Sha256::digest(&z1));
+
+        // Hold panel-extensions.lock exclusively: a concurrent POST must fail with 503 unavailable
+        // instead of performing an unlocked read-modify-write.
+        let lock_file = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(dir.join("panel-extensions.lock"))
+            .unwrap();
+        lock_file.lock().unwrap();
+        let (status, body) = send(
+            &client,
+            &base,
+            Method::POST,
+            "/api/panel-extensions",
+            Some(json!({"archiveBase64": STANDARD.encode(&z1), "digest": d1, "acknowledged": true})),
+        )
+        .await;
+        assert_eq!(status, Status::SERVICE_UNAVAILABLE, "write must honor store lock, got {status}: {body}");
+        drop(lock_file);
+
+        // Once unlocked, install -> enable -> replace -> remove succeeds cleanly.
+        let (status, _) = send(
+            &client,
+            &base,
+            Method::POST,
+            "/api/panel-extensions",
+            Some(json!({"archiveBase64": STANDARD.encode(&z1), "digest": d1, "acknowledged": true})),
+        )
+        .await;
+        assert_eq!(status, Status::OK);
+        let (status, _) = send(
+            &client,
+            &base,
+            Method::PATCH,
+            "/api/panel-extensions/audit.one",
+            Some(json!({"digest": d1, "enabled": true})),
+        )
+        .await;
+        assert_eq!(status, Status::OK);
+        let (status, body) =
+            send(&client, &base, Method::GET, "/api/panel-extensions/audit.one/panel?instanceId=ws1", None).await;
+        assert_eq!(status, Status::BAD_REQUEST);
+        assert_eq!(body["error"], "panel-extension-invalid");
+        let (status, _) = send(
+            &client,
+            &base,
+            Method::GET,
+            &format!("/api/panel-extensions/audit.one/panel?instanceId=missing&digest={d1}"),
+            None,
+        )
+        .await;
+        assert_eq!(status, Status::NOT_FOUND);
+        fs::write(
+            dir.join("panel-extensions.json"),
+            json!({"version": 1, "records": [{"manifest": {"id": "audit.old", "name": "Old", "version": "1.0.0", "author": "A", "license": "MIT", "repository": "https://github.com/NeuralNomadsAI/CodeNomad", "apiVersion": 2, "permissions": ["session.context", "session.assets.read"]}, "html": "<p>old</p>", "digest": "a".repeat(64), "global": false}]}).to_string(),
+        )
+        .unwrap();
+        let (status, _) = send(&client, &base, Method::GET, "/api/panel-extensions", None).await;
+        assert_eq!(status, Status::SERVICE_UNAVAILABLE);
+        let (status, _) = send(
+            &client,
+            &base,
+            Method::POST,
+            "/api/panel-extensions/inspect",
+            Some(json!({"archiveBase64": STANDARD.encode(&z1)})),
+        )
+        .await;
+        assert_eq!(status, Status::OK);
+
+        task.abort();
+        let _ = fs::remove_dir_all(&dir);
     }
 }

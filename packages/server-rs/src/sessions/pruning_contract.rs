@@ -15,12 +15,15 @@ use serde_json::{Map, Value, json};
 use crate::{Error, auth::Principal, error};
 
 const MAX_SAFE_INT: u64 = 9_007_199_254_740_991;
+pub(super) const MAX_BATCH_CANDIDATES: usize = 512;
+pub(super) const LEGACY_BATCH_CANDIDATES: usize = 16;
 const SINGLE_BODY_LIMIT: usize = 1024 * 1024;
-const BATCH_BODY_LIMIT: usize = 16_384;
+const BATCH_BODY_LIMIT: usize = 256 * 1024;
 const SINGLE_TIMEOUT: Duration = Duration::from_secs(15);
 const BATCH_TIMEOUT: Duration = Duration::from_secs(30);
 const PREVIEW_RPC_BODY_LIMIT: usize = 16 * 1024 * 1024;
 const MUTATION_RPC_BODY_LIMIT: usize = 256 * 1024;
+const BATCH_RPC_BODY_LIMIT: usize = 512 * 1024;
 const PREVIEW_RPC_NODE_LIMIT: usize = 1_000_000;
 const MUTATION_RPC_NODE_LIMIT: usize = 10_000;
 
@@ -54,7 +57,8 @@ impl Action {
     pub(super) fn rpc_body_limit(self) -> usize {
         match self {
             Self::Preview => PREVIEW_RPC_BODY_LIMIT,
-            Self::Prune | Self::Batch => MUTATION_RPC_BODY_LIMIT,
+            Self::Prune => MUTATION_RPC_BODY_LIMIT,
+            Self::Batch => BATCH_RPC_BODY_LIMIT,
         }
     }
     pub(super) fn rpc_node_limit(self) -> usize {
@@ -292,7 +296,7 @@ fn validate_input(action: Action, value: &Value) -> Option<ParsedInput> {
             }
             let session_id = valid_id(obj.get("sessionID")?)?.to_owned();
             let raw_candidates = obj.get("candidates")?.as_array()?;
-            if raw_candidates.is_empty() || raw_candidates.len() > 16 {
+            if raw_candidates.is_empty() || raw_candidates.len() > MAX_BATCH_CANDIDATES {
                 return None;
             }
             let mut candidates = Vec::with_capacity(raw_candidates.len());
@@ -395,7 +399,7 @@ pub(super) fn validate_output(parsed: &ParsedInput, output: &Value) -> Option<Va
                 return None;
             }
             let raw_results = obj.get("results")?.as_array()?;
-            if raw_results.len() != candidates.len() || raw_results.len() > 16 {
+            if raw_results.len() != candidates.len() || raw_results.len() > MAX_BATCH_CANDIDATES {
                 return None;
             }
             let mut results = Vec::with_capacity(raw_results.len());

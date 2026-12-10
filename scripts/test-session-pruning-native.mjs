@@ -12,14 +12,14 @@ import { DatabaseSync } from "node:sqlite"
 import { setTimeout as delay } from "node:timers/promises"
 import { fileURLToPath, pathToFileURL } from "node:url"
 import { OpenCode } from "@opencode/client"
-import { tsImport } from "tsx/esm/api"
 import { createNativeFixtureReporter } from "./native-fixture-diagnostics.mjs"
 import { fixtureEnvironment } from "./native-product-fixture.mjs"
 import { waitNativePruningPlugin } from "./native-pruning-ready.mjs"
 
 const cli = process.argv[2]
 if (!cli || !path.isAbsolute(cli)) throw new Error("Pass an absolute path to the CLI executable to test in isolation")
-const runtimeVersion = execFileSync(cli, ["--version"], { encoding: "utf8", windowsHide: true }).trim().replace(/^opencode2? v/, "")
+const probeEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^bun_be_bun$/i.test(key)))
+const runtimeVersion = execFileSync(cli, ["--version"], { env: probeEnv, encoding: "utf8", windowsHide: true }).trim().replace(/^opencode2? v/, "")
 const splitParts = process.argv.includes("--part-rows")
 // OpenCode's full-text index adds derived triggers on session rows that pruning must keep intact.
 const searchIndex = process.argv.includes("--sqlite-fts")
@@ -44,13 +44,13 @@ const bundled = !pluginArgument
 let closePresence
 let openPresence
 if (bundled) {
-  const { installPruningPresence } = await tsImport("../packages/opencode-plugins/src/opencode/pruning-installation.ts", import.meta.url)
+  const { installPruningPresence } = await import("../packages/opencode-plugins/src/opencode/pruning-installation.ts")
   const { readFile } = await import("node:fs/promises")
-  const bundle = await readFile(new URL("../packages/opencode-plugins/dist/plugins/session-pruning/plugin.mjs", import.meta.url))
+  const bundle = await readFile(new URL("../packages/opencode-plugins/dist/plugins/codenomad/plugin.mjs", import.meta.url))
   openPresence = () => installPruningPresence(bundle, { config: env.OPENCODE_CONFIG_DIR, data: path.join(root, "codenomad") })
 } else {
   await mkdir(path.join(env.OPENCODE_CONFIG_DIR, "plugins"))
-  await writeFile(path.join(env.OPENCODE_CONFIG_DIR, "plugins", "codenomad-session-pruning.ts"),
+  await writeFile(path.join(env.OPENCODE_CONFIG_DIR, "plugins", "codenomad.ts"),
     `export { default } from ${JSON.stringify(pathToFileURL(path.join(pluginDirectory, "index.ts")).href)}\n`)
 }
 await mkdir(path.join(root, "plugin"))
@@ -156,8 +156,8 @@ const ready = ({ client, location, locationOptions }) => waitNativePruningPlugin
 try {
   await until(() => /http:\/\/127\.0\.0\.1:\d+/.test(output))
   const baseUrl = output.match(/http:\/\/127\.0\.0\.1:\d+/)[0]
-  const { OpenCodeCliService } = await tsImport("../packages/opencode-plugins/src/workspaces/opencode-cli-service.ts", import.meta.url)
-  const { OpenCodeSharedService } = await tsImport("../packages/opencode-plugins/src/workspaces/opencode-service.ts", import.meta.url)
+  const { OpenCodeCliService } = await import("../packages/opencode-plugins/src/workspaces/opencode-cli-service.ts")
+  const { OpenCodeSharedService } = await import("../packages/opencode-plugins/src/workspaces/opencode-service.ts")
   const lifecycle = new OpenCodeCliService({ label: "Isolated native", timeoutMs: 5000,
     command: args => ({ command: cli, args, options: {} }),
   }, { execFile: async (_file, args) => ({ stdout: args.join(" ") === "service get password" ? "isolated-pruning-fixture" : baseUrl, stderr: "" }) })
@@ -166,9 +166,9 @@ try {
   const connection = await sharedService.acquire()
   const runtimeFetch = connection.fetch
   // Independently verify the authenticated schema even for the known minimum.
-  const { negotiateRuntime } = await tsImport("../packages/opencode-plugins/src/opencode/compatibility/negotiate.ts", import.meta.url)
-  const { rememberRuntime } = await tsImport("../packages/opencode-plugins/src/opencode/compatibility/runtime.ts", import.meta.url)
-  const { createRuntimeFetch } = await tsImport("../packages/opencode-plugins/src/opencode/compatibility/transport.ts", import.meta.url)
+  const { negotiateRuntime } = await import("../packages/opencode-plugins/src/opencode/compatibility/negotiate.ts")
+  const { rememberRuntime } = await import("../packages/opencode-plugins/src/opencode/compatibility/runtime.ts")
+  const { createRuntimeFetch } = await import("../packages/opencode-plugins/src/opencode/compatibility/transport.ts")
   assert.equal(await negotiateRuntime(connection.endpoint, fetch, AbortSignal.timeout(10_000)), "modern")
   const makeClient = () => OpenCode.make({ baseUrl, headers: {
     Authorization: `Basic ${Buffer.from("opencode:isolated-pruning-fixture").toString("base64")}`,
@@ -177,14 +177,14 @@ try {
   console.log(`Testing official runtime ${runtimeVersion}`)
   primaryCount = 0
   const location = { directory: root }
-  const { locationRequestOptions } = await tsImport("../packages/opencode-plugins/src/opencode/compatibility/location.ts", import.meta.url)
+  const { locationRequestOptions } = await import("../packages/opencode-plugins/src/opencode/compatibility/location.ts")
   const locationOptions = locationRequestOptions(location)
   const session = await client.session.create({ location }, locationOptions)
   assert.equal(session.location.workspaceID, location.workspaceID)
   // Install after the daemon and location exist: desktop startup must not need a restart.
   if (bundled) {
     const beforeInstallation = (await client.plugin.list({ location }, locationOptions)).data
-    assert(!beforeInstallation.some(item => item.id === "codenomad-session-pruning"), "Bundled plugin must be absent before late installation")
+    assert(!beforeInstallation.some(item => item.id === "codenomad"), "Bundled plugin must be absent before late installation")
     closePresence = await openPresence()
   }
   try {
@@ -369,7 +369,7 @@ try {
     await until(async () => { try { await preview(); return true } catch { return false } })
     await closePresence()
     const { writeFile, rm } = await import("node:fs/promises")
-    const crashLease = path.join(root, "codenomad", "session-pruning", "presence", "dead.lease")
+    const crashLease = path.join(root, "codenomad", "codenomad", "presence", "dead.lease")
     await writeFile(crashLease, "") // A crashed backend leaves a lease with no heartbeat.
     await preview()
     await until(async () => { try { await preview(); return false } catch { return true } })

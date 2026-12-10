@@ -5,12 +5,17 @@ use rune::El;
 
 mod barrier;
 mod mcp;
+mod mcp_oauth;
 mod plugins;
 mod plugins_cards;
 mod plugins_view;
 pub(super) use plugins_view::catalog::layers as integration_layers;
 #[cfg(all(test, not(target_arch = "wasm32")))]
+mod integration_recovery_tests;
+#[cfg(all(test, not(target_arch = "wasm32")))]
 mod integration_tests;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod mcp_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -139,6 +144,10 @@ impl Services {
         self.mcp.invalidate();
     }
 
+    pub(crate) fn cancel_mcp_oauth(&mut self) {
+        self.mcp.cancel_oauth();
+    }
+
     pub(crate) fn invalidate_plugins(&mut self, directory: Option<&str>) {
         self.plugins.invalidate(directory);
         self.goal.invalidate_for_directory(directory);
@@ -259,7 +268,7 @@ impl Services {
         if !visible {
             self.goal.hide();
             self.open_info = None;
-            self.customize.dragging_section = None;
+            self.customize.section_drag.cancel();
         }
     }
 
@@ -321,7 +330,7 @@ pub(crate) fn poll(s: &mut State, now: f64, tx: &mut rune::Tx) -> bool {
         .launcher()
         .and_then(|l| l.project.as_ref())
         .map(|p| p.path.clone());
-    let mcp_changed = s.status_services.mcp.poll(&s.reads, &s.wake);
+    let mcp_changed = s.status_services.mcp.poll(now, &s.reads, &s.wake, tx);
     let missions_activation_changed = super::right_panel_customize::poll(s);
     let plugins_changed = s.status_services.plugins.poll(now, &s.reads, &s.wake, tx);
     if let Some((key, error)) = s

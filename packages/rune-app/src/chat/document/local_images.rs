@@ -975,6 +975,71 @@ type LocalOccurrence = (String, String, String);
 
 const LIFTED_CACHE_LIMIT: usize = 256;
 const CHILD_CACHE_LIMIT: usize = 32;
+const BLOCK_DEPS_LIMIT: usize = 512;
+
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
+pub(super) struct FrameStamp {
+    active: bool,
+    candidates: (u8, u64, u64, usize, bool),
+    pictures: (u64, bool, usize),
+}
+
+#[derive(Clone, Copy)]
+enum BlockImageDep {
+    None(FrameStamp),
+    Tracked,
+}
+
+fn live_frame_stamp(s: &State, conversation: Conversation<'_>) -> FrameStamp {
+    if matches!(conversation, Conversation::None) || crate::launcher::pending_selection(s).is_some()
+    {
+        return FrameStamp {
+            active: false,
+            candidates: (0, 0, 0, 0, false),
+            pictures: (0, false, 0),
+        };
+    }
+    let candidates = match conversation {
+        Conversation::Root => (
+            1,
+            s.transcript_display.groups_revision(s.revision),
+            s.transcript_display.session_candidates_revision(),
+            crate::chat::anchors::visible_rows(s).len(),
+            !s.can_older && !s.history_detached,
+        ),
+        Conversation::Child { parent, id } => {
+            let tool_state = s
+                .transcript_display
+                .children
+                .verified_tool_state(parent, id);
+            (2, tool_state.generation, 0, 0, !tool_state.older_pages)
+        }
+        Conversation::None => (0, 0, 0, 0, false),
+    };
+    FrameStamp {
+        active: true,
+        candidates,
+        pictures: s.transcript_display.pictures.local_images_stamp(),
+    }
+}
+
+pub(super) fn frame_stamp(s: &State, group: &str, conversation: Conversation<'_>) -> FrameStamp {
+    let live = live_frame_stamp(s, conversation);
+    if !live.active {
+        return live;
+    }
+    if let Some(BlockImageDep::None(frozen)) = s
+        .transcript_display
+        .local_images_cache
+        .borrow()
+        .block_deps
+        .get(group)
+        .copied()
+    {
+        return frozen;
+    }
+    live
+}
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 struct LiftedKey {
@@ -1063,6 +1128,7 @@ pub(in crate::chat) struct Cache {
     lifted: LiftedCache,
     session: Option<(SessionCandidatesKey, Rc<[Candidate]>)>,
     children: VecDeque<(ChildCandidatesKey, Rc<[Candidate]>)>,
+    block_deps: HashMap<String, BlockImageDep>,
     #[cfg(test)]
     session_scans: usize,
     #[cfg(test)]
@@ -1075,6 +1141,14 @@ impl Cache {
         self.lifted.order.clear();
         self.session = None;
         self.children.clear();
+        self.block_deps.clear();
+    }
+
+    fn set_block_dep(&mut self, group: &str, dep: BlockImageDep) {
+        if !self.block_deps.contains_key(group) && self.block_deps.len() >= BLOCK_DEPS_LIMIT {
+            self.block_deps.clear();
+        }
+        self.block_deps.insert(group.to_owned(), dep);
     }
 
     pub(in crate::chat) fn invalidate_session(&mut self) {
@@ -1167,10 +1241,16 @@ pub(super) fn prepare(
     conversation: Conversation<'_>,
 ) -> Plan {
     let clip = s.transcript_display.tool_clock.current_clip();
-    if matches!(conversation, Conversation::None)
-        || !shown.contains("![")
-        || crate::launcher::pending_selection(s).is_some()
+    if matches!(conversation, Conversation::None) || crate::launcher::pending_selection(s).is_some()
     {
+        return Plan::empty(clip);
+    }
+    if !shown.contains("![") {
+        let frozen = frame_stamp(s, group, conversation);
+        s.transcript_display
+            .local_images_cache
+            .borrow_mut()
+            .set_block_dep(group, BlockImageDep::None(frozen));
         return Plan::empty(clip);
     }
     let local_occurrences = s
@@ -1180,8 +1260,17 @@ pub(super) fn prepare(
         .lifted
         .get_or_parse(shown, truncated);
     if local_occurrences.is_empty() {
+        let frozen = frame_stamp(s, group, conversation);
+        s.transcript_display
+            .local_images_cache
+            .borrow_mut()
+            .set_block_dep(group, BlockImageDep::None(frozen));
         return Plan::empty(clip);
     }
+    s.transcript_display
+        .local_images_cache
+        .borrow_mut()
+        .set_block_dep(group, BlockImageDep::Tracked);
     let (candidates, allow_relative) = match conversation {
         Conversation::Root => (
             s.transcript_display

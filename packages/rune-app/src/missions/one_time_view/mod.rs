@@ -3,18 +3,18 @@
 mod create_parts;
 mod edit_delete;
 use self::{
-    create_parts::{coordinator_picker, followed_sources, profiles_section},
+    create_parts::{coordinator_picker, profiles_section},
     edit_delete::edit_view,
 };
 use super::{
     briefs::Editor as BriefEditor,
     briefs_view,
     directory::Panel,
-    one_time::{CreateDraft, Mode},
-    view::{Scoped, template_label},
+    one_time::{CreateDraft, CreatePicker, Mode},
+    view::{Scoped, display_row_title, template_label},
 };
 use crate::strings::{locale, t};
-use codenomad_client::missions::{TaskMode, Template, WATCHED_INPUT_LIMIT};
+use codenomad_client::missions::{TaskMode, Template};
 use rune::{El, Tx, text};
 use rune_theme_codenomad::{
     TextRole, catalogue, field_kit,
@@ -39,11 +39,19 @@ pub(super) fn view<S: 'static>(
     ui: &Panel,
     owner: Scoped<S>,
     on_reader_open: fn(&mut S, &mut Tx),
+    model_prefs: (Option<&serde_json::Value>, Option<&serde_json::Value>),
     layers: &mut Vec<El>,
 ) -> Option<El> {
     let ctrl = &ui.one_time;
     match ctrl.mode.as_ref()? {
-        Mode::Create(draft) => Some(create_view(ui, draft, owner, on_reader_open, layers)),
+        Mode::Create(draft) => Some(create_view(
+            ui,
+            draft,
+            owner,
+            on_reader_open,
+            model_prefs,
+            layers,
+        )),
         Mode::Edit(draft) => Some(edit_view(ui, draft, owner, on_reader_open)),
         Mode::Delete(_) => None,
     }
@@ -68,14 +76,17 @@ pub(crate) fn delete_confirmation<S: 'static>(
         extra.push(theme::note(t(err_key), "alert").key("mission-delete-error"));
     }
     extra.push(
-        rune_kit::Checkbox::new(draft.dont_ask_again)
-            .label(t("missions.control.dontAskAgain"))
-            .on_toggle(toggle_dont_ask)
-            .build(&rune_theme_codenomad::kit(dark))
-            .key("mission-delete-dont-ask"),
+        rune_theme_codenomad::selection_controls::Checkbox::new(
+            t("missions.control.dontAskAgain"),
+            draft.dont_ask_again,
+        )
+        .primary_label()
+        .on_toggle(toggle_dont_ask)
+        .build()
+        .key("mission-delete-dont-ask"),
     );
     Some(
-        rune_theme_codenomad::document_reader::editor::confirmation_with(
+        rune_theme_codenomad::document_reader::editor::confirmation_with_danger(
             dark,
             &message,
             extra,
@@ -92,6 +103,7 @@ fn create_view<S: 'static>(
     draft: &CreateDraft,
     owner: Scoped<S>,
     on_reader_open: fn(&mut S, &mut Tx),
+    model_prefs: (Option<&serde_json::Value>, Option<&serde_json::Value>),
     layers: &mut Vec<El>,
 ) -> El {
     let ctrl = &ui.one_time;
@@ -121,7 +133,7 @@ fn create_view<S: 'static>(
 
     let obj_owner = owner.clone();
     let objective_field =
-        mtheme::hinted_textarea(&draft.objective, t("missions.create.objectivePlaceholder"))
+        layout::hinted_textarea(&draft.objective, t("missions.create.objectivePlaceholder"))
             .label(t("missions.create.objective"))
             .disabled(locked)
             .on_edit(move |state: &mut S| {
@@ -168,40 +180,57 @@ fn create_view<S: 'static>(
         .build(&field_kit(dark))
         .key("mission-one-time-notes");
 
-    let mut template_row = mtheme::action_bar()
-        .role("radiogroup")
-        .label(t("missions.control.template"));
-    for tpl in ALL_TEMPLATES {
-        let active = draft.template == tpl;
-        let tpl_owner = owner.clone();
-        template_row = template_row.child(
-            theme::button(
-                template_label(tpl),
-                if active { Submit } else { Flat },
-                locked,
-                move |state: &mut S, tx| {
-                    if let Some(panel) = tpl_owner.get(state).0 {
-                        let prefs = panel.one_time.prefs.clone();
-                        if let Some(Mode::Create(d)) = &mut panel.one_time.mode {
-                            d.set_template(tpl, &prefs);
-                        }
-                        if tpl == Template::Compare {
-                            panel.ensure_one_time_catalog();
-                        }
-                        tx.instant();
+    let template_labels: Vec<&'static str> =
+        ALL_TEMPLATES.into_iter().map(template_label).collect();
+    let tpl_open = draft.open_picker == Some(CreatePicker::Template) && !locked;
+    let tpl_toggle_owner = owner.clone();
+    let tpl_close_owner = owner.clone();
+    let tpl_choose_owner = owner.clone();
+    let template_row = chrome::build_picker(
+        chrome::full_picker(
+            "mission-one-time-template",
+            t("missions.control.template"),
+            &template_labels,
+        )
+        .current(Some(template_label(draft.template)))
+        .disabled(locked)
+        .open(tpl_open)
+        .on_toggle(move |state: &mut S| {
+            if let Some(panel) = tpl_toggle_owner.get(state).0
+                && let Some(Mode::Create(d)) = &mut panel.one_time.mode
+            {
+                d.set_open_picker((!tpl_open).then_some(CreatePicker::Template));
+            }
+        })
+        .on_close(move |state: &mut S| {
+            if let Some(panel) = tpl_close_owner.get(state).0
+                && let Some(Mode::Create(d)) = &mut panel.one_time.mode
+            {
+                d.set_open_picker(None);
+            }
+        })
+        .on_choose(move |state: &mut S, value, _| {
+            if let Some(panel) = tpl_choose_owner.get(state).0 {
+                let prefs = panel.one_time.prefs.clone();
+                let chosen = ALL_TEMPLATES
+                    .into_iter()
+                    .find(|&tpl| template_label(tpl) == value);
+                if let Some(Mode::Create(d)) = &mut panel.one_time.mode {
+                    d.open_picker = None;
+                    if let Some(tpl) = chosen {
+                        d.set_template(tpl, &prefs);
                     }
-                },
-            )
-            .role("radio")
-            .checked(active)
-            .focus_selected(active)
-            .key(format!("mission-one-time-template-{tpl:?}")),
-        );
-    }
+                }
+                if chosen == Some(Template::Compare) {
+                    panel.ensure_one_time_catalog();
+                }
+            }
+        }),
+        layers,
+    );
 
     let playbook_owner = owner.clone();
     let pb_tpl = draft.template;
-    let pb_mode = draft.task_mode;
     let playbook_btn = mtheme::action_button(
         &mtheme::BOOK_OPEN,
         t("missions.control.template"),
@@ -210,7 +239,7 @@ fn create_view<S: 'static>(
         false,
         move |state: &mut S, tx| {
             if let Some(panel) = playbook_owner.get(state).0 {
-                panel.open_playbook(pb_tpl, pb_mode, "mission-editor-playbook");
+                panel.open_playbook(pb_tpl, TaskMode::Native, "mission-editor-playbook");
                 on_reader_open(state, tx);
                 tx.focus("mission-reader-close", tx.focus_visible());
                 tx.instant();
@@ -219,46 +248,18 @@ fn create_view<S: 'static>(
     )
     .key("mission-editor-playbook");
 
-    let mut mode_row = mtheme::action_bar()
-        .role("radiogroup")
-        .label(t("missions.taskMode.label"));
-    for (mode, key) in [
-        (TaskMode::Native, "missions.taskMode.native"),
-        (TaskMode::Independent, "missions.taskMode.independent"),
-    ] {
-        let active = draft.task_mode == mode;
-        let mode_owner = owner.clone();
-        mode_row = mode_row.child(
-            theme::button(
-                t(key),
-                if active { Submit } else { Flat },
-                locked,
-                move |state: &mut S, tx| {
-                    if let Some(panel) = mode_owner.get(state).0
-                        && let Some(Mode::Create(d)) = &mut panel.one_time.mode
-                    {
-                        d.set_task_mode(mode);
-                        tx.instant();
-                    }
-                },
-            )
-            .role("radio")
-            .checked(active)
-            .focus_selected(active)
-            .key(format!("mission-one-time-task-mode-{mode:?}")),
-        );
-    }
-
     let profiles_toggle_owner = owner.clone();
-    let profiles_toggle = theme::button(
+    let profiles_toggle = mtheme::reader_disclosure_trigger(
         t("missions.create.agents"),
-        Flat,
-        false,
+        draft.profiles_open,
         move |state: &mut S, tx| {
             if let Some(panel) = profiles_toggle_owner.get(state).0 {
                 let opening = match &mut panel.one_time.mode {
                     Some(Mode::Create(d)) => {
                         d.profiles_open = !d.profiles_open;
+                        if !d.profiles_open {
+                            d.open_picker = None;
+                        }
                         d.profiles_open
                     }
                     _ => false,
@@ -270,62 +271,63 @@ fn create_view<S: 'static>(
             }
         },
     )
-    .expanded(draft.profiles_open)
     .key("mission-one-time-profiles-toggle");
 
     let start_owner = owner.clone();
     let start_label = t("missions.scheduling.startOnCreation");
-    let start_checkbox = chrome::checkbox_cell(
-        start_label.into(),
+    let start_checkbox = rune_theme_codenomad::selection_controls::Checkbox::cell(
+        start_label,
         draft.start_on_creation,
-        locked,
-        move |state: &mut S| {
-            if let Some(panel) = start_owner.get(state).0
-                && let Some(Mode::Create(d)) = &mut panel.one_time.mode
-            {
-                d.start_on_creation = !d.start_on_creation;
-            }
-        },
     )
+    .disabled(locked)
+    .on_toggle(move |state: &mut S| {
+        if let Some(panel) = start_owner.get(state).0
+            && let Some(Mode::Create(d)) = &mut panel.one_time.mode
+        {
+            d.start_on_creation = !d.start_on_creation;
+        }
+    })
+    .build()
     .key("mission-one-time-start");
 
-    let goal_owner = owner.clone();
-    let goal_label = t("missions.scheduling.coordinatorGoal");
-    let goal_checkbox = chrome::checkbox_cell(
-        goal_label.into(),
-        draft.coordinator_goal,
+    let mut body = mtheme::editor_body().child(briefs_view::choose_button(
+        BriefEditor::Create,
         locked,
-        move |state: &mut S| {
-            if let Some(panel) = goal_owner.get(state).0
-                && let Some(Mode::Create(d)) = &mut panel.one_time.mode
-            {
-                d.coordinator_goal = !d.coordinator_goal;
-            }
-        },
-    )
-    .key("mission-one-time-goal");
-
-    let goal_hint_owner = owner.clone();
-    let goal_info = chrome::info_tip(
-        goal_label,
-        t("missions.scheduling.coordinatorGoalHint"),
-        draft.coordinator_goal_hint_open,
-        move |state: &mut S| {
-            if let Some(panel) = goal_hint_owner.get(state).0
-                && let Some(Mode::Create(d)) = &mut panel.one_time.mode
-            {
-                d.coordinator_goal_hint_open = !d.coordinator_goal_hint_open;
-            }
-        },
-    )
-    .key("mission-one-time-goal-info");
-
-    let mut body = mtheme::editor_body()
-        .child(briefs_view::choose_button(
-            BriefEditor::Create,
+        owner.clone(),
+    ));
+    if let Some(parent_id) = draft.parent_id.as_deref() {
+        let parent_title = ui
+            .summaries
+            .iter()
+            .find(|row| row.id == parent_id)
+            .map(|row| display_row_title(row).into_owned())
+            .unwrap_or_else(|| parent_id.to_owned());
+        let clear_owner = owner.clone();
+        let clear_btn = theme::button(
+            t("missions.create.parentNone"),
+            Flat,
             locked,
-            owner.clone(),
-        ))
+            move |state: &mut S, tx| {
+                if let Some(panel) = clear_owner.get(state).0
+                    && let Some(Mode::Create(d)) = &mut panel.one_time.mode
+                {
+                    d.parent_id = None;
+                    d.validation_error = None;
+                    tx.instant();
+                }
+            },
+        )
+        .key("mission-one-time-parent-clear");
+        body = body
+            .child(mtheme::editor_field_label(t("missions.create.parent")))
+            .child(
+                mtheme::action_bar()
+                    .key("mission-one-time-parent")
+                    .child(mtheme::truncated_small(&parent_title))
+                    .child(clear_btn),
+            );
+    }
+    body = body
         .child(mtheme::editor_field_label(t("missions.create.objective")))
         .child(objective_field)
         .child(mtheme::editor_field_label(t("missions.create.title")))
@@ -340,12 +342,17 @@ fn create_view<S: 'static>(
                 .wrap_anywhere(),
         )
         .child(mtheme::action_bar().child(playbook_btn))
-        .child(mtheme::editor_field_label(t("missions.taskMode.label")))
-        .child(mode_row)
-        .child(mtheme::action_bar().child(profiles_toggle));
+        .child(profiles_toggle);
 
     if draft.profiles_open {
-        body = body.child(profiles_section(ui, draft, locked, owner.clone()));
+        body = body.child(profiles_section(
+            ui,
+            draft,
+            locked,
+            owner.clone(),
+            model_prefs,
+            layers,
+        ));
     }
 
     body = body.child(chrome::setting_row_with_info(
@@ -360,6 +367,7 @@ fn create_view<S: 'static>(
                 &calendar.schedule,
                 locked,
                 owner.clone(),
+                layers,
             ))
             .child(coordinator_picker(
                 &calendar.coordinator,
@@ -367,49 +375,31 @@ fn create_view<S: 'static>(
                 owner.clone(),
                 layers,
             ));
-    } else {
+    } else if !ui.calendars.unavailable {
+        let schedule_owner = owner.clone();
         body = body
-            .child(chrome::setting_row_with_info(
-                goal_label,
-                Some(goal_info),
-                goal_checkbox,
-            ))
-            .child(followed_sources(draft, locked, owner.clone()));
-        if !ui.calendars.unavailable {
-            let schedule_owner = owner.clone();
-            body = body
-                .child(mtheme::editor_field_label(t("missions.scheduling.when")))
-                .child(
-                    mtheme::action_bar().child(
-                        theme::button(
-                            t("missions.scheduling.group.schedule"),
-                            Flat,
-                            locked || ui.calendars.busy_mutation(),
-                            move |state, tx| {
-                                if let Some(panel) = schedule_owner.get(state).0 {
-                                    panel.schedule_new_mission();
-                                    tx.instant();
-                                }
-                            },
-                        )
-                        .key("mission-create-schedule"),
-                    ),
-                );
-        }
+            .child(mtheme::editor_field_label(t("missions.scheduling.when")))
+            .child(
+                mtheme::action_bar().child(
+                    theme::button(
+                        t("missions.scheduling.group.schedule"),
+                        Flat,
+                        locked || ui.calendars.busy_mutation(),
+                        move |state, tx| {
+                            if let Some(panel) = schedule_owner.get(state).0 {
+                                panel.schedule_new_mission();
+                                tx.instant();
+                            }
+                        },
+                    )
+                    .key("mission-create-schedule"),
+                ),
+            );
     }
 
     if let Some(err_key) = draft.validation_error.or_else(|| draft.compare_error()) {
-        let label = if err_key == "missions.recurrence.sourceInputTooLong" {
-            catalogue::format(
-                locale(),
-                err_key,
-                &[("limit", &WATCHED_INPUT_LIMIT.to_string())],
-            )
-        } else {
-            t(err_key).to_owned()
-        };
         body = body.child(
-            mtheme::callout(&label, CalloutTone::Danger, "alert")
+            mtheme::callout(t(err_key), CalloutTone::Danger, "alert")
                 .key("mission-one-time-validation-error"),
         );
     }
@@ -452,9 +442,7 @@ fn create_view<S: 'static>(
         let submit_disabled = busy
             || ui.briefs.mode.is_some()
             || !calendar_held
-                && ((programmed.is_none() && draft.followed.loading())
-                    || draft.objective.text.trim().is_empty()
-                    || draft.compare_error().is_some());
+                && (draft.objective.text.trim().is_empty() || draft.compare_error().is_some());
         let submit_owner = owner.clone();
         footer = footer.child(
             theme::button(

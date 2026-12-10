@@ -16,18 +16,18 @@ mod tests;
 
 pub use crate::file_row_actions::icons::TRASH;
 pub use crate::git_panel::PLUS;
-pub use crate::shell::icons::{CONVERSATION, MORE_HORIZONTAL, PENCIL, SETTINGS};
+pub use crate::shell::icons::{CONVERSATION, PENCIL, SETTINGS};
 pub use crate::workspace_tree::icons::{CHEVRON_DOWN, CHEVRON_RIGHT, EYE, REFRESH_CW};
 pub use badges::{
     ActionTone, CalloutTone, StatusTone, callout, chip, status_badge, status_icon, unseen_task_mark,
 };
 pub use chrome::{
-    action_bar, action_button, header_band, idle_action_bar, overflow_menu, overflow_menu_item,
-    search_field_height, selection_toolbar, toolbar_icon_button, toolbar_menu_button,
+    action_bar, action_button, header_band, idle_action_bar, selection_toolbar,
+    toolbar_icon_button, toolbar_menu_trigger,
 };
 pub use editor::{
-    compare_verdict_card, editor_body, editor_card, editor_field_label, followed_source_list,
-    hinted_textarea, playbook_chip, playbook_role_row, playbook_section,
+    compare_verdict_card, editor_body, editor_card, editor_field_label, playbook_chip,
+    playbook_role_row, playbook_section, truncated_small,
 };
 pub use graph::{
     FIRST_LANE, LANE_MARGIN, LANE_STEP, MISSION_GRAPH_WIDTH, ROW_ANCHOR_Y, RailLane, RailVertical,
@@ -47,7 +47,7 @@ pub use reader::{
     reader_open_conversation_button, reader_section_heading, reader_status_line, reader_task_link,
     reader_technical_meta,
 };
-pub use rows::{empty_state, mission_row, task_row};
+pub use rows::{empty_state, mission_row, mission_row_indented, task_row};
 pub use rune::Icon as Glyph;
 
 const TASK_STATUS_ICON_SIZE: f32 = 14.0;

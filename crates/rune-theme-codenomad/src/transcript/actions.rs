@@ -5,14 +5,13 @@ use crate::{
     Length, Space, TextRole,
     file_row_actions::icons as file_icons,
     git_panel,
-    icon_button::{IconButton, IconButtonTemplate},
+    icon_button::{IconButton, IconButtonProfile, IconButtonTemplate},
     kit,
     layout::{Layout, dark},
     shell::icons as shell_icons,
     tokens,
 };
-use rune::{El, Icon, Tx, col, row, text};
-use rune_kit::ControlSize;
+use rune::{El, Icon, Tx, text};
 use std::rc::Rc;
 
 fn bare_action_with_template<S: 'static>(
@@ -24,7 +23,7 @@ fn bare_action_with_template<S: 'static>(
     press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
     let mut btn = IconButton::with_template(glyph, label, template)
-        .control_size(ControlSize::Small)
+        .profile(IconButtonProfile::Toolbar)
         .help(description.unwrap_or(label))
         .disabled(disabled)
         .activate_on_space(false)
@@ -87,7 +86,7 @@ impl QueuedActionIcon {
     }
 
     pub fn menu_icon(self) -> El {
-        crate::launcher::menu_icon(self.glyph())
+        crate::action_menu::item_icon(self.glyph())
     }
 }
 
@@ -133,12 +132,10 @@ pub fn prune_action<S: 'static>(
     )
 }
 
-pub fn pruning_menu_trigger(label: &str, description: &str) -> El {
-    IconButton::<()>::action(&LOADER, label)
-        .control_size(ControlSize::Small)
-        .no_help()
+pub fn pruning_menu_trigger(label: &str, description: &str) -> crate::action_menu::MenuTrigger {
+    crate::action_menu::MenuTrigger::compact(label)
+        .glyph(&LOADER)
         .description(description)
-        .build()
 }
 
 /// Modal error alert dialog for failed message actions with accessible `alertdialog` role,
@@ -152,26 +149,20 @@ pub fn error_dialog<S: 'static>(
     let dark = dark();
     let t = tokens(dark);
     let dismiss = Rc::new(dismiss);
-    let ok = rune_kit::Button::new(ok_label)
-        .variant(rune_kit::ButtonVariant::Submit)
+    let ok = crate::button::Button::primary(ok_label)
+        .key("message-action-error-ok")
+        .autofocus(true)
         .on_press_tx({
             let dismiss = dismiss.clone();
             move |s, tx| dismiss(s, tx)
         })
-        .build(&kit(dark))
-        .key("message-action-error-ok")
-        .autofocus();
+        .build_for(dark);
     let enter = dismiss.clone();
-    let card = col()
-        .w_full()
-        .max_w(t.length(Length::TouchTarget).px() * 10.0)
-        .pad(Space::Lg)
+    let card = crate::window_frame::WindowFrame::new(title)
+        .alert()
+        .max_width_px(t.length(Length::TouchTarget).px() * 10.0)
+        .pad_style(crate::card::CardPadding::Comfortable)
         .separate(Space::Md)
-        .role("alertdialog")
-        .label(title)
-        .fill(t.color("surface-overlay"))
-        .border(1.0, t.color("border-base"))
-        .border_layout()
         .child(
             text(title)
                 .text_role(TextRole::Title)
@@ -179,13 +170,9 @@ pub fn error_dialog<S: 'static>(
                 .role("heading")
                 .wrap(),
         )
-        .child(
-            text(message)
-                .key("message-action-error")
-                .role("alert")
-                .wrap(),
-        )
-        .child(row().w_full().justify_end().child(ok))
+        .child(crate::feedback::inline_alert(message).key("message-action-error"))
+        .child(crate::button::modal_footer([ok]))
+        .build_surface_for(dark)
         .on_key(move |s: &mut S, key, tx| {
             if key.key != rune::Key::Enter || key.mods != rune::Mods::default() {
                 return false;
@@ -196,11 +183,7 @@ pub fn error_dialog<S: 'static>(
             true
         })
         .modal_tx(true, move |s, tx| dismiss(s, tx));
-    col()
-        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-        .center()
-        .fill(t.color("overlay-scrim"))
-        .child(card)
+    crate::window_frame::centered_backdrop("message-action-error-backdrop", card)
 }
 
 /// Borderless message header TTS read-aloud toggle matching Solid `SpeechActionButton`.
@@ -238,7 +221,7 @@ pub fn icon_toggle<S: 'static>(
     press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
     IconButton::toggle(glyph, label, active)
-        .control_size(ControlSize::Small)
+        .profile(IconButtonProfile::Toolbar)
         .disabled(disabled)
         .activate_on_space(false)
         .on_press_tx(press)

@@ -1,10 +1,11 @@
 import assert from "node:assert/strict"
 import { randomUUID } from "node:crypto"
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
+import http from "node:http"
+import type { AddressInfo } from "node:net"
 import os from "node:os"
 import path from "node:path"
 import test from "node:test"
-import Fastify from "fastify"
 import { AUTOMATION_BRIDGE_PATH, createAutomationBridgeRegistration, publishAutomationBridge } from "../automation-plugin"
 import { desktopPlugin } from "./desktop-plugin"
 import { memoryLeaseContent } from "./activation"
@@ -29,7 +30,7 @@ async function fixture(t: test.TestContext, { enabled = true, backendCount = 1 }
   process.env.LOCALAPPDATA = root
   process.env.XDG_RUNTIME_DIR = root
   delete process.env.WSL_DISTRO_NAME
-  const app = Fastify({ forceCloseConnections: true }), calls: Array<{ sessionID: string; command: unknown }> = []
+  const calls: Array<{ sessionID: string; command: unknown }> = []
   // The registered transform, replayed like the native registry on every read.
   let transform: ((editor: { add(definition: Definition): void }) => void) | undefined
   let reloads = 0
@@ -45,7 +46,7 @@ async function fixture(t: test.TestContext, { enabled = true, backendCount = 1 }
     sessionID: string
     agent: string
     model: { providerID: string; id: string; variant?: string }
-    error: { type: string; message: string; status?: number; response?: { body: string } }
+    error: { type: string; message: string; status?: number; retryAfterMs?: number; response?: { body: string } }
     attempt: number
     decision: { retry: false } | { retry: true; delay: number }
   }) => Promise<void>) | undefined
@@ -57,32 +58,52 @@ async function fixture(t: test.TestContext, { enabled = true, backendCount = 1 }
   let beforeProbe = async () => {}, beforeContext = async () => {}
   let beforeInstruction = async (_kind: string) => {}
   const registrations = Array.from({ length: backendCount }, () => createAutomationBridgeRegistration("http://127.0.0.1"))
-  app.post(AUTOMATION_BRIDGE_PATH, async (request, reply) => {
-    assert(registrations.some(registration => registration.token === request.headers["x-codenomad-automation-token"]))
-    const body = request.body as { mode: string; sessionID: string; command: unknown }
-    if (body.mode === "memory-probe" || body.mode === "quota-probe") {
-      probes++
-      await beforeProbe()
-      return owned ? { result: { available: true } } : reply.code(400).send({ code: "invalid" })
+  const app = http.createServer((request, reply) => {
+    if (request.method !== "POST" || request.url !== AUTOMATION_BRIDGE_PATH) {
+      reply.writeHead(404)
+      reply.end()
+      return
     }
-    if (body.mode === "quota-retry") {
-      quotaRetries.push(body)
-      if (!owned) return reply.code(404).send({ error: "Session is not owned" })
-      if (quotaRetryResponse === "lost") { reply.hijack(); reply.raw.destroy(); return }
-      return reply.code(quotaRetryResponse.status).send(quotaRetryResponse.body)
-    }
-    if (body.mode === "memory-context") {
-      contexts.push(body.sessionID)
-      await beforeContext()
-      if (!owned) return reply.code(400).send({ code: "invalid" })
-      return context === "unavailable" ? reply.code(503).send({ code: "unreadable" }) : { result: context }
-    }
-    assert.equal(body.mode, "memory-input")
-    calls.push({ sessionID: body.sessionID, command: body.command })
-    if (response === "lost") { reply.hijack(); reply.raw.destroy(); return }
-    return reply.code(response.status).send(response.body)
+    const chunks: Buffer[] = []
+    request.on("data", chunk => chunks.push(Buffer.from(chunk)))
+    request.on("end", () => {
+      void (async () => {
+        const send = (status: number, payload: unknown) => {
+          reply.writeHead(status, { "Content-Type": "application/json" })
+          reply.end(JSON.stringify(payload))
+        }
+        try {
+          assert(registrations.some(registration => registration.token === request.headers["x-codenomad-automation-token"]))
+          const body = JSON.parse(Buffer.concat(chunks).toString("utf8")) as { mode: string; sessionID: string; command: unknown }
+          if (body.mode === "memory-probe" || body.mode === "quota-probe") {
+            probes++
+            await beforeProbe()
+            return owned ? send(200, { result: { available: true } }) : send(400, { code: "invalid" })
+          }
+          if (body.mode === "quota-retry") {
+            quotaRetries.push(body)
+            if (!owned) return send(404, { error: "Session is not owned" })
+            if (quotaRetryResponse === "lost") { reply.destroy(); return }
+            return send(quotaRetryResponse.status, quotaRetryResponse.body)
+          }
+          if (body.mode === "memory-context") {
+            contexts.push(body.sessionID)
+            await beforeContext()
+            if (!owned) return send(400, { code: "invalid" })
+            return context === "unavailable" ? send(503, { code: "unreadable" }) : send(200, { result: context })
+          }
+          assert.equal(body.mode, "memory-input")
+          calls.push({ sessionID: body.sessionID, command: body.command })
+          if (response === "lost") { reply.destroy(); return }
+          send(response.status, response.body)
+        } catch (error) {
+          if (!reply.headersSent && !reply.destroyed) send(500, { error: String(error) })
+        }
+      })()
+    })
   })
-  const url = await app.listen({ host: "127.0.0.1", port: 0 })
+  await new Promise<void>(resolve => app.listen(0, "127.0.0.1", resolve))
+  const url = `http://127.0.0.1:${(app.address() as AddressInfo).port}`
   const remove = await Promise.all(registrations.map(registration =>
     publishAutomationBridge({ ...registration, url: `${url}${AUTOMATION_BRIDGE_PATH}` })))
   const presence = path.join(root, "presence")
@@ -114,7 +135,9 @@ async function fixture(t: test.TestContext, { enabled = true, backendCount = 1 }
     reload: async () => { reloads++ },
   } } as never) as () => Promise<void>
   t.after(async () => {
-    await cleanup(); await Promise.all(remove.map(dispose => dispose())); await app.close()
+    await cleanup(); await Promise.all(remove.map(dispose => dispose()))
+    app.closeAllConnections()
+    await new Promise<void>(resolve => app.close(() => resolve()))
     for (const [key, value] of Object.entries(previous)) { if (value === undefined) delete process.env[key]; else process.env[key] = value }
     await rm(root, { recursive: true, force: true })
   })
@@ -334,6 +357,19 @@ test("retry hook delegates quota failures to the owning backend and fails open o
   }
   await f.retry(paused)
   assert.deepEqual(paused.decision, { retry: false })
+
+  f.setQuotaRetryResponse({ status: 200, body: { result: { decision: "retry", delayMs: 9_000 } } })
+  const goLimit = {
+    sessionID: "ses_retry",
+    agent: "build",
+    model: { providerID: "opencode-go", id: "big-pickle" },
+    error: { type: "provider.go-limit", message: "OpenCode Go usage limit reached", retryAfterMs: 7_000 },
+    attempt: 1,
+    decision: { retry: false as const },
+  }
+  await f.retry(goLimit)
+  assert.deepEqual(goLimit.decision, { retry: true, delay: 9_000 }, "limit types other than provider.quota reach the bridge")
+  assert.equal((f.quotaRetries.at(-1) as { error: { retryAfterMs?: number } }).error.retryAfterMs, 7_000)
 
   f.setQuotaRetryResponse("lost")
   const lost = {

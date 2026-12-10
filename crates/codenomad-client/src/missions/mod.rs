@@ -16,6 +16,7 @@ mod one_time;
 mod playbooks;
 mod recovery;
 mod task_marks;
+pub mod v3;
 pub use activity::{
     Activity, Actor, ActorState, Coverage, MissionQuestion, NativeChild, RequestIdentity,
 };
@@ -66,7 +67,3 @@ pub use playbooks::{
 };
 pub use recovery::{RecoveryOutcome, RecoveryTarget};
 pub use task_marks::{TaskMark, TaskMarks};
-mod watched;
-pub use watched::{
-    MAX_WATCHED_CONVERSATIONS, WATCHED_INPUT_LIMIT, WatchedSourcePage, WatchedSourceScope,
-};

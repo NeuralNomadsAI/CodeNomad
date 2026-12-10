@@ -1231,8 +1231,9 @@ fn idle_boundary_shell_is_unpainted_not_bookmarked_and_ignored_by_get_last_reply
 
     // 3. GetLastReply ignores a trailing idle boundary shell and returns the real assistant reply.
     s.messages = vec![real_reply, boundary];
-    let payload: serde_json::Value =
-        serde_json::from_str(&crate::composer::live_voice::last_reply_tool_for_test(&mut s))
-            .unwrap();
+    let payload: serde_json::Value = serde_json::from_str(
+        &crate::composer::live_voice::last_reply_tool_for_test(&mut s),
+    )
+    .unwrap();
     assert_eq!(payload["text"], "Actual assistant answer");
 }

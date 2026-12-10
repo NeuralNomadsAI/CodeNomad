@@ -186,6 +186,14 @@ impl Refresh {
     }
 }
 
+pub(crate) fn refresh_in_flight(s: &State) -> bool {
+    s.workspace.as_ref().is_some_and(|ui| {
+        ui.entries
+            .get(ui.active)
+            .is_some_and(|entry| entry.catalogue.request.is_some())
+    })
+}
+
 pub(super) fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     let visible = s.shell.visible(0)
         || s.screen
@@ -547,6 +555,54 @@ mod tests {
                 "urgent must remain set while a coalesced trailing read is queued"
             );
             assert!(entry.catalogue.due.is_some());
+        });
+    }
+
+    #[test]
+    fn auto_page_defers_while_catalogue_refresh_is_in_flight() {
+        let mut rt = rune::Runtime::new(
+            crate::init(),
+            |_, _| rune::el(),
+            (800.0, 600.0),
+            rune::Env::new(false, 1.0),
+        );
+        rt.update(|s, tx| {
+            crate::gallery::shell::fixture(s);
+            let mut ui = crate::workspace::Ui::new();
+            ui.fixture_ready();
+            s.workspace = Some(ui);
+            let project = Project {
+                id: "p1".into(),
+                path: "/repo".into(),
+                temporary: false,
+            };
+            let backend =
+                crate::backend::Backend::unauthenticated("http://127.0.0.1:9999").unwrap();
+            if let Some(l) = s.screen.launcher_mut() {
+                l.connection = Some(backend);
+                l.project = Some(project.clone());
+                l.next = Some("cursor-2".into());
+                l.pending = false;
+            }
+            workspace::opened(s, &project);
+            let (_out, rx) = codenomad_client::bounded(1);
+            let generation = s.screen.launcher().unwrap().catalogue_generation;
+            let conn_gen = s.screen.launcher().unwrap().connection_generation;
+            let ui = s.workspace.as_mut().unwrap();
+            ui.entries[ui.active].catalogue.request = Some((generation, conn_gen, rx));
+
+            let _ = crate::shell::session_actions::poll(s, tx);
+            assert!(
+                !crate::shell::session_actions::auto_page_in_flight(s),
+                "auto_page must defer while a catalogue refresh is in flight"
+            );
+
+            s.workspace.as_mut().unwrap().entries[0].catalogue.request = None;
+            let _ = crate::shell::session_actions::poll(s, tx);
+            assert!(
+                crate::shell::session_actions::auto_page_in_flight(s),
+                "auto_page must start once catalogue refresh clears"
+            );
         });
     }
 }

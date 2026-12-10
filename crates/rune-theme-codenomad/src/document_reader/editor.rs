@@ -1,6 +1,7 @@
 use super::*;
+use crate::button::{Button, ButtonVariant, confirm_footer};
 use rune::{TextEdit, Tx};
-use rune_kit::{ButtonVariant, TextArea};
+use rune_kit::TextArea;
 use std::sync::OnceLock;
 
 mod anchor;
@@ -17,7 +18,7 @@ pub fn metrics(dark: bool) -> rune_kit::TextAreaMetrics {
 }
 fn drawing_width(dark: bool, text: &str, viewport_width: f32) -> f32 {
     let m = metrics(dark);
-    let lines = text.as_bytes().iter().filter(|&&c| c == b'\n').count() + 1;
+    let lines = line_count(text);
     (source_width(dark, viewport_width)
         - gutter_width(m.style, lines)
         - tokens(dark).space(Space::Lg).px()
@@ -105,7 +106,10 @@ pub(crate) fn build_code_kit(
     let mut kit = base.clone();
     let style = source_font(dark);
     kit.ty.ui = style;
+    kit.ty.mono = style;
     kit.c.bg_base = inset_bg;
+    kit.c.layer_01 = inset_bg;
+    kit.c.border_muted = rune::Color::TRANSPARENT;
     kit.metrics.text_area = Some(rune_kit::TextAreaMetrics {
         style,
         padding: tokens(dark).space(Space::Sm).px(),
@@ -147,7 +151,13 @@ pub fn save<S: 'static>(
     press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
     let t = tokens(dark);
-    let side = t.length(Length::IconButton).px();
+    let side = t
+        .length(if crate::layout::touch_controls() {
+            Length::TouchTarget
+        } else {
+            Length::ControlSmall
+        })
+        .px();
     let border = t.metric("gitContext", "borderBottomWidth").px();
     let help = if shortcut.is_empty() {
         label.to_owned()
@@ -176,7 +186,34 @@ pub fn confirmation<S: 'static>(
     confirm: &str,
     decide: impl Fn(&mut S, bool, &mut Tx) + 'static,
 ) -> El {
-    confirmation_with(dark, message, Vec::new(), cancel, confirm, decide)
+    confirmation_with_variant(
+        dark,
+        message,
+        Vec::new(),
+        cancel,
+        confirm,
+        ButtonVariant::Primary,
+        decide,
+    )
+}
+
+/// Destructive [`confirmation`] whose confirm action uses the shared Danger button variant.
+pub fn confirmation_danger<S: 'static>(
+    dark: bool,
+    message: &str,
+    cancel: &str,
+    confirm: &str,
+    decide: impl Fn(&mut S, bool, &mut Tx) + 'static,
+) -> El {
+    confirmation_with_variant(
+        dark,
+        message,
+        Vec::new(),
+        cancel,
+        confirm,
+        ButtonVariant::Danger,
+        decide,
+    )
 }
 
 /// [`confirmation`] with `extra` rows (an error line, an option) between the message and the
@@ -189,46 +226,74 @@ pub fn confirmation_with<S: 'static>(
     confirm: &str,
     decide: impl Fn(&mut S, bool, &mut Tx) + 'static,
 ) -> El {
+    confirmation_with_variant(
+        dark,
+        message,
+        extra,
+        cancel,
+        confirm,
+        ButtonVariant::Primary,
+        decide,
+    )
+}
+
+/// Destructive [`confirmation_with`] whose confirm action uses the shared Danger button variant.
+pub fn confirmation_with_danger<S: 'static>(
+    dark: bool,
+    message: &str,
+    extra: Vec<El>,
+    cancel: &str,
+    confirm: &str,
+    decide: impl Fn(&mut S, bool, &mut Tx) + 'static,
+) -> El {
+    confirmation_with_variant(
+        dark,
+        message,
+        extra,
+        cancel,
+        confirm,
+        ButtonVariant::Danger,
+        decide,
+    )
+}
+
+fn confirmation_with_variant<S: 'static>(
+    dark: bool,
+    message: &str,
+    extra: Vec<El>,
+    cancel: &str,
+    confirm: &str,
+    confirm_variant: ButtonVariant,
+    decide: impl Fn(&mut S, bool, &mut Tx) + 'static,
+) -> El {
     let t = tokens(dark);
     let decide = std::rc::Rc::new(decide);
-    let cancel = rune_kit::Button::new(cancel)
+    let cancel = Button::secondary(cancel)
+        .key("file-decision-cancel")
+        .autofocus(true)
         .on_press_tx({
             let decide = decide.clone();
             move |s, tx| decide(s, false, tx)
         })
-        .build(&kit(dark))
-        .key("file-decision-cancel")
-        .autofocus();
-    let confirm = rune_kit::Button::new(confirm)
-        .variant(ButtonVariant::Submit)
+        .build_for(dark);
+    let confirm = Button::new(confirm, confirm_variant)
+        .key("file-decision-confirm")
         .on_press_tx({
             let decide = decide.clone();
             move |s, tx| decide(s, true, tx)
         })
-        .build(&kit(dark))
-        .key("file-decision-confirm");
+        .build_for(dark);
     let enter = decide.clone();
-    let mut card = rune::col()
-        .w_full()
-        .max_w(t.length(Length::TouchTarget).px() * 10.0)
-        .pad(Space::Lg)
+    let card = crate::window_frame::WindowFrame::new(message)
+        .alert()
+        .max_width_px(t.length(Length::TouchTarget).px() * 10.0)
+        .frame_border(crate::card::CardBorder::None)
+        .pad_style(crate::card::CardPadding::Comfortable)
         .separate(Space::Md)
-        .role("alertdialog")
-        .label(message)
-        .fill(t.color("surface-overlay"))
-        .child(rune::text(message).wrap());
-    for row in extra {
-        card = card.child(row);
-    }
-    let card = card
-        .child(
-            rune::row()
-                .w_full()
-                .justify_end()
-                .gap(t.space(Space::Sm).px())
-                .child(cancel)
-                .child(confirm),
-        )
+        .child(rune::text(message).wrap())
+        .children(extra)
+        .child(confirm_footer(cancel, confirm))
+        .build_surface_for(dark)
         .on_key(move |s: &mut S, key, tx| {
             if key.key != rune::Key::Enter || key.mods != rune::Mods::default() {
                 return false;
@@ -239,11 +304,7 @@ pub fn confirmation_with<S: 'static>(
             true
         })
         .modal_tx(true, move |s, tx| decide(s, false, tx));
-    rune::col()
-        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-        .center()
-        .fill(t.color("overlay-scrim"))
-        .child(card)
+    crate::window_frame::centered_backdrop_for("file-decision-backdrop", card, dark)
 }
 
 #[cfg(test)]
@@ -267,6 +328,9 @@ mod code_kit_tests {
         let (first_bg, first_fg) = with_palette(Some(first), || {
             let k = code_kit(true);
             assert!(k.metrics.text_area.is_some());
+            assert_eq!(k.ty.mono, source_font(true));
+            assert_eq!(k.c.layer_01, k.c.bg_base);
+            assert_eq!(k.c.border_muted, rune::Color::TRANSPARENT);
             (k.c.bg_base, k.c.text_base)
         });
         let (second_bg, second_fg) = with_palette(Some(second), || {

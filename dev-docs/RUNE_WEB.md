@@ -14,9 +14,9 @@ The session list publishes the first page for the opened directory and follows d
 
 After a stream drop with unavailable history, the authenticated workspace inventory confirms whether the occurrence is absent. `packages/rune-app/src/chat/` and `workspace/state/` recover the same native session, reopening its folder on the attested server if needed. Preserve the open document and draft, reload the ordinary session catalogue even while search is open, and never replay a pending mutation as part of recovery.
 
-**Settings → General** writes host contrast, with **Auto** following `prefers-contrast: more` (`packages/rune-app/src/settings/web_contrast.rs`). **Providers** reads the captured project's catalogue even without an open conversation and cancels on invalidation before refreshing the same project. `node packages/rune-app/fixtures/providers-web-fixture.mjs target/rune-web-connected` exercises Providers and verifies saving contrast from **On** to **Off** in Chromium against a built WASM bundle.
+**Settings → General** writes host contrast, with **Auto** following `prefers-contrast: more` (`packages/rune-app/src/settings/web_contrast.rs`). **Providers** reads the captured project's catalogue even without an open conversation and cancels on invalidation before refreshing the same project. `bun packages/rune-app/fixtures/providers-web-fixture.mjs target/rune-web-connected` exercises Providers and verifies saving contrast from **On** to **Off** in Chromium against a built WASM bundle.
 
-**Stats** reads the OpenCode service cache and aggregate through the project's backend in the browser's time zone. Hiding the document cancels reads and pending requests; returning to the foreground revalidates. Activity counts stay readable in the accessibility mirror. `node packages/rune-app/fixtures/providers-web-fixture.mjs target/rune-web-connected --stats` exercises Stats.
+**Stats** reads the OpenCode service cache and aggregate through the project's backend in the browser's time zone. Hiding the document cancels reads and pending requests; returning to the foreground revalidates. Activity counts stay readable in the accessibility mirror. `bun packages/rune-app/fixtures/providers-web-fixture.mjs target/rune-web-connected --stats` exercises Stats.
 
 ## Qualification risks
 
@@ -26,7 +26,7 @@ The root [`Cargo.toml`](../Cargo.toml) pins Rune. Qualify browser adapters on th
 | --- | --- | --- |
 | Mobile keyboard and IME | Rune's browser text bridge and `packages/rune-app/src/composer/` | Android and iOS phones: focus, keyboard open/close, IME composition, autocorrect, draft and selection preservation |
 | Accessibility | Rune's browser accessibility mirror and the application's localized roles and live regions | Traversal, reading order, focus, roles, states, streaming announcements, and permission requests with a screen reader |
-| Phone usable viewport | `packages/rune-app/src/platform/` reads browser viewport state; the generated HTML requests `interactive-widget=resizes-content` | Portrait and landscape, open keyboard, browser bar, safe area, zoom and resize |
+| Phone usable viewport | Rune's `Cx` viewport and keyboard metrics (`visible_viewport`, `unoccluded_viewport_size`, `keyboard_inset`, `keyboard_resizes_viewport`); the generated HTML requests `interactive-widget=resizes-content` | Portrait and landscape, open keyboard, browser bar, safe area, zoom and resize |
 | Touch scrolling | Rune pointer adapters and `packages/rune-app/src/chat/` transcript scrolling | Streaming reads, inertia, selection, jump-to-bottom and anchor-preserving pagination |
 | Load time and transfer size | WebAssembly target and asynchronous graphics initialization | Raw and compressed byte sizes per asset, throttled network, cold/warm start, first useful paint |
 | Performance and power | Single-threaded web loop with demand-driven rendering | Physical phone: frame times, streaming responsiveness, memory, thermals, and battery drain over a representative session |
@@ -40,7 +40,7 @@ On touch layouts, fixed project-bar controls need non-overlapping targets of at 
 
 ## Reproducible verification
 
-`node packages/rune-app/fixtures/launcher-fixture.mjs --web` checks cookie sign-in, two session pages, exact history and unauthenticated refusal against a private Rust server and simulated OpenCode. Run the same command with `--web-mobile` for touch targets, IME input, resize, SSE recovery and draft preservation across re-pairing. The paired-browser smoke also checks that the HTTPS launcher and pairing recovery keep the hidden password proxy out of the accessibility tree and Tab order (`scripts/rune/web-live.mjs`).
+`bun packages/rune-app/fixtures/launcher-fixture.mjs --web` checks cookie sign-in, two session pages, exact history and unauthenticated refusal against a private Rust server and simulated OpenCode. Run the same command with `--web-mobile` for touch targets, IME input, resize, SSE recovery and draft preservation across re-pairing. The paired-browser smoke also checks that the HTTPS launcher and pairing recovery keep the hidden password proxy out of the accessibility tree and Tab order (`scripts/rune/web-live.mjs`).
 
 The same launcher with `--web-keyboard-viewport` exercises `320`, `360`, and `390` CSS px (short edge) in portrait and landscape touch-emulated contexts with active permission and question requests—verifying top-of-stack return, inner top-edge conversation anchoring (`<= 2 px`) across shrink/restore, continuous composer focus and draft retention, partial interruption inputs, unclipped canvas rendering of interruption and send buttons, and real pointer activation (model picker toggle, composer focus, permission deny `POST 200`, and question cancel `DELETE 200`). On the Android emulator, `interactive-widget=resizes-content` resizes the layout viewport when Gboard opens. Detailed harness commands and limits live in [`scripts/rune/web-README.md`](../scripts/rune/web-README.md).
 
@@ -56,18 +56,18 @@ Install [`wasm-bindgen-cli` at the version locked in `Cargo.lock`](../BUILD.md#c
 
 ```powershell
 $env:CARGO_TARGET_DIR = Join-Path $PWD.Path 'target'
-npm ci --ignore-scripts --no-audit --no-fund
+bun install --frozen-lockfile --ignore-scripts
 cargo +1.99.1 build --locked --target wasm32-unknown-unknown --profile wasm-dist --no-default-features -p codenomad-rune-app
-rustup run 1.99.1 node scripts/rune/bundle-web.mjs --wasm "$env:CARGO_TARGET_DIR/wasm32-unknown-unknown/wasm-dist/codenomad-rune.wasm" --out target/rune-web-connected
+rustup run 1.99.1 bun scripts/rune/bundle-web.mjs --wasm "$env:CARGO_TARGET_DIR/wasm32-unknown-unknown/wasm-dist/codenomad-rune.wasm" --out target/rune-web-connected
 ```
 
 For the launcher fixture, build the debug backend at its default path or set `RUNE_SERVER_EXE` to an absolute executable path:
 
 ```powershell
 cargo +1.99.1 build --locked --manifest-path packages/server-rs/Cargo.toml --target-dir packages/server-rs/target
-npx playwright install chromium
+bun ./node_modules/playwright/cli.js install chromium
 ```
 
 Set `CODENOMAD_BROWSER_PATH` to use an existing Chromium instead. On Windows and macOS, also run `cargo +1.99.1 build --locked -p codenomad-host-process --bin codenomad-fixture-job` or set `CODENOMAD_FIXTURE_JOB_EXE` to the built executable's absolute path.
 
-`node scripts/rune/web-loopback-links.mjs <bundle>` uses the `transcript-loopback` scene from a `test-support` bundle in mobile Chromium. It verifies that loopback conversation links open on the reader’s device and that link help on a remote browser origin says **Opens on your device, not the server**.
+`bun scripts/rune/web-loopback-links.mjs <bundle>` uses the `transcript-loopback` scene from a `test-support` bundle in mobile Chromium. It verifies that loopback conversation links open on the reader’s device and that link help on a remote browser origin says **Opens on your device, not the server**.

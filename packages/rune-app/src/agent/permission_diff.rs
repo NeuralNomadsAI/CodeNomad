@@ -172,7 +172,7 @@ pub(super) fn view(agent: &super::Ui, scope: &Rc<()>, permission: &Permission) -
                 }),
             ));
         }
-        return Some(form_controls::field_description(t("rune.loading")).role("status"));
+        return Some(rune_theme_codenomad::loading::status(t("rune.loading")));
     }
     let PermissionDiff::Source { text: source, path } = diff else {
         return Some(form_controls::field_error(

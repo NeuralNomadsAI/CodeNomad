@@ -4,47 +4,57 @@ import { tmpdir } from "node:os"
 import path from "node:path"
 import { spawnSync } from "node:child_process"
 import { fileURLToPath } from "node:url"
+import { resolveOpencodeBun } from "../packages/opencode-plugins/scripts/opencode-bun.mjs"
 
 const root = fileURLToPath(new URL("../", import.meta.url))
 const readJson = (file) => JSON.parse(readFileSync(file, "utf8"))
+function readBunLock(file) {
+  const raw = readFileSync(file, "utf8")
+  if (typeof globalThis.Bun !== "undefined") return Bun.JSONC.parse(raw)
+  return JSON.parse(raw.replace(/,(\s*[}\]])/g, "$1"))
+}
 const manifest = readJson(path.join(root, "package.json"))
 const workspaces = manifest.workspaces.packages
-const committedLock = readJson(path.join(root, "package-lock.json"))
-for (const workspace of ["", ...workspaces]) {
-  assert.equal(readJson(path.join(root, workspace, "package.json")).version, manifest.version, `${workspace || "root"} version`)
-  assert.equal(committedLock.packages[workspace].version, manifest.version, `${workspace || "root"} lock version`)
+const committedLock = readBunLock(path.join(root, "bun.lock"))
+for (const workspace of workspaces) {
+  assert.equal(readJson(path.join(root, workspace, "package.json")).version, manifest.version, `${workspace} version`)
+  assert.equal(committedLock.workspaces[workspace].version, manifest.version, `${workspace} lock version`)
 }
+
+const { command, env } = resolveOpencodeBun()
 const directory = mkdtempSync(path.join(tmpdir(), "codenomad-release-version-"))
 
-function npm(args) {
-  const windows = process.platform === "win32"
-  const result = spawnSync(windows ? "cmd.exe" : "npm", windows ? ["/d", "/s", "/c", "npm", ...args] : args, {
+function bun(args) {
+  const result = spawnSync(command, args, {
     cwd: directory,
+    env: { ...process.env, ...env },
     encoding: "utf8",
     timeout: 60_000,
+    windowsHide: true,
   })
   assert.equal(result.status, 0, `${args.join(" ")}\n${result.error ?? ""}\n${result.stdout}\n${result.stderr}`)
 }
 
 try {
-  writeFileSync(path.join(directory, "package.json"), JSON.stringify({
-    name: manifest.name, version: manifest.version, private: true, workspaces,
-  }))
-  for (const workspace of workspaces) {
-    const source = readJson(path.join(root, workspace, "package.json"))
-    const target = { name: source.name, version: source.version, private: true }
-    mkdirSync(path.join(directory, workspace), { recursive: true })
-    writeFileSync(path.join(directory, workspace, "package.json"), JSON.stringify(target))
-  }
-
+  writeFileSync(path.join(directory, "bunfig.toml"), readFileSync(path.join(root, "bunfig.toml"), "utf8"))
   for (const version of [manifest.version, `${manifest.version}-dev-20261124-1d6c3888`]) {
-    npm(["version", version, "--workspaces", "--include-workspace-root", "--no-git-tag-version", "--allow-same-version", "--offline"])
-    const lock = readJson(path.join(directory, "package-lock.json"))
-    for (const workspace of ["", ...workspaces]) {
-      assert.equal(readJson(path.join(directory, workspace, "package.json")).version, version)
-      assert.equal(lock.packages[workspace].version, version)
+    writeFileSync(path.join(directory, "package.json"), JSON.stringify({
+      name: manifest.name, version, private: true, workspaces,
+    }))
+    for (const workspace of workspaces) {
+      const source = readJson(path.join(root, workspace, "package.json"))
+      const target = { name: source.name, version, private: true }
+      mkdirSync(path.join(directory, workspace), { recursive: true })
+      writeFileSync(path.join(directory, workspace, "package.json"), JSON.stringify(target))
     }
-    npm(["ci", "--workspaces", "--include=optional", "--ignore-scripts", "--offline", "--no-audit", "--no-fund"])
+    bun(["install", "--ignore-scripts", "--offline"])
+    const lock = readBunLock(path.join(directory, "bun.lock"))
+    for (const workspace of workspaces) {
+      assert.equal(readJson(path.join(directory, workspace, "package.json")).version, version)
+      assert.equal(lock.workspaces[workspace].version, version)
+    }
+    rmSync(path.join(directory, "node_modules"), { recursive: true, force: true })
+    bun(["install", "--frozen-lockfile", "--ignore-scripts", "--offline"])
     for (const workspace of workspaces) {
       const { name } = readJson(path.join(directory, workspace, "package.json"))
       assert.equal(realpathSync(path.join(directory, "node_modules", name)), realpathSync(path.join(directory, workspace)))

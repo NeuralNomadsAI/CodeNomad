@@ -94,7 +94,7 @@ See the [standalone server guide](docs/help/en/server.md) for CLI flags, environ
 
 ## OpenCode V2
 
-CodeNomad requires **OpenCode V2 2.4.2 or later** (**2.4.6** recommended). Newer or custom version labels undergo authenticated `/openapi.json` contract inspection. See [`packages/server-rs/src/opencode/admission.rs`](packages/server-rs/src/opencode/admission.rs), [`packages/server-rs/src/opencode/update.rs`](packages/server-rs/src/opencode/update.rs), and the [OpenCode setup guide](docs/help/en/opencode.md).
+CodeNomad requires **OpenCode V2 2.4.2 or later** (**2.5.0** recommended). Newer or custom version labels undergo authenticated `/openapi.json` contract inspection. See [`packages/server-rs/src/opencode/admission.rs`](packages/server-rs/src/opencode/admission.rs), [`packages/server-rs/src/opencode/update.rs`](packages/server-rs/src/opencode/update.rs), and the [OpenCode setup guide](docs/help/en/opencode.md).
 
 - **One shared OpenCode service** owns sessions and messages. Closing a CodeNomad tab, window, or backend leaves that service running. Desktop tabs, drafts, and layout are restored per window.
 - **OpenCode selection.** Automatic discovery normally picks the first `opencode2` or `opencode` on `PATH`, then checks compatibility. If an incompatible executable shadows a compatible one, select the compatible executable in **Preferences → OpenCode**.
@@ -168,9 +168,9 @@ Add SideCar as:
 
 ## Requirements
 
-- **[OpenCode V2](https://opencode.ai/v2/docs/)** — **2.4.2** minimum, **2.4.6** recommended. Install or select it through setup or provide a compatible CLI on the server host.
+- **[OpenCode V2](https://opencode.ai/v2/docs/)** — **2.4.2** minimum, **2.5.0** recommended. Install or select it through setup or provide a compatible CLI on the server host.
 - **[Git](https://git-scm.com/downloads)** — required in the CodeNomad backend's `PATH` for repository identity, Git operations, and worktrees. Git is not bundled with CodeNomad.
-- **Source build toolchain** *(source builds only)* — Rust `1.99.1`, Git, `nasm` (x86_64 desktop and Linux AVIF assembly), Linux graphics/WebKitGTK development libraries on Linux, and Node.js pinned in [`.node-version`](.node-version) for generator, bundling, plugin-build, and help scripts. Desktop releases and standalone `codenomad-rs` binaries require no Node.js installation at runtime.
+- **Source build toolchain** *(source builds only)* — Rust `1.99.1`, Git, `nasm` (x86_64 desktop and Linux AVIF assembly), Linux graphics/WebKitGTK development libraries on Linux, and the OpenCode embedded Bun pinned in [`.opencode-bun`](.opencode-bun) (`scripts/setup-opencode-bun.{sh,ps1}`) for generator, bundling, plugin-build, and help scripts. Desktop releases, standalone `codenomad-rs` binaries, and source builds require no Node.js installation.
 
 On Windows, install [Git for Windows](https://gitforwindows.org/) with the option to use Git from the command line and third-party software. A per-user installation is sufficient and requires no administrator rights; install into a user-writable directory and make Git available in the user `PATH`. On macOS or Linux, follow the [platform installation instructions](https://git-scm.com/downloads). Fully quit and restart CodeNomad after installation so its backend inherits the updated `PATH`. For a remote server, install Git on the server host for the account running `codenomad-rs` and restart that server process. A Git installation available only inside WSL does not satisfy a Windows backend's requirement.
 
@@ -180,7 +180,7 @@ On Windows, install [Git for Windows](https://gitforwindows.org/) with the optio
 
 ## Development
 
-CodeNomad is built primarily in Rust with supporting Node.js tooling for web bundling, bundled OpenCode plugins, and public help:
+CodeNomad is built primarily in Rust with supporting tooling on OpenCode's embedded Bun for web bundling, bundled OpenCode plugins, and public help:
 
 | Package / Crate | Description |
 | --- | --- |
@@ -191,7 +191,7 @@ CodeNomad is built primarily in Rust with supporting Node.js tooling for web bun
 | **[crates/codenomad-desktop-webview](crates/codenomad-desktop-webview)** | Native child webviews (Windows WebView2, macOS WKWebView, Linux WebKitGTK 4.1, Android WebView) |
 | **[crates/codenomad-panel-script](crates/codenomad-panel-script)** | Sandboxed JavaScript/TypeScript right-panel extension runtime (`rune-psychoscript`, native builds) |
 | **[crates/codenomad-desktop-updater](crates/codenomad-desktop-updater)** | Signed desktop and Android updater (`latest-rune.json` + minisign verification) |
-| **[crates/codenomad-host-process](crates/codenomad-host-process)** | Confined child-process supervision, wake locks, and second-launch coordination |
+| **[crates/codenomad-host-process](crates/codenomad-host-process)** | Confined child-process supervision and second-launch coordination |
 | **[crates/codenomad-rune-setup](crates/codenomad-rune-setup)** | Windows per-user installer and `codenomad-windows-{install,notifications,webview}` helpers |
 | **[crates/rune-style-policy](crates/rune-style-policy)** | AST checker for style literals in `packages/rune-app/src/` |
 | **[packages/opencode-plugins](packages/opencode-plugins)** | Bundled OpenCode plugin sources and Rune's page automation scripts |
@@ -207,7 +207,7 @@ cargo +1.99.1 build --locked --manifest-path packages/server-rs/Cargo.toml
 
 By default the binaries are in `target/debug/` and `packages/server-rs/target/debug/`. For desktop autolaunch, copy `codenomad-rs` beside `codenomad-rune` and set `CLI_CONFIG` to the absolute path of a separate directory such as `target/codenomad-dev-desktop` before starting Rune. For a separately launched server, set `RUNE_BACKEND` to its printed **Local Connection URL**. See [Contributing](CONTRIBUTING.md#quick-start) for the plugin assets and local sign-in.
 
-Use Rust `1.99.1`, Git, a compatible OpenCode V2 CLI, and Node.js from [`.node-version`](.node-version) for bundling and generator scripts. See [BUILD.md](BUILD.md) for desktop, WebAssembly and mobile packaging and [CONTRIBUTING.md](CONTRIBUTING.md) for the test and PR workflow.
+Use Rust `1.99.1`, Git, a compatible OpenCode V2 CLI, and OpenCode's embedded Bun pinned in [`.opencode-bun`](.opencode-bun) for bundling and generator scripts. See [BUILD.md](BUILD.md) for desktop, WebAssembly and mobile packaging and [CONTRIBUTING.md](CONTRIBUTING.md) for the test and PR workflow.
 
 ---
 

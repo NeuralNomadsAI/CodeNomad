@@ -6,7 +6,7 @@ use codenomad_client::{
 };
 use rune::{El, col, text};
 use rune_theme_codenomad::{
-    Space, TextRole,
+    Space, TextRole, info_trigger,
     layout::{self, Layout},
     output_window, settings as chrome,
 };
@@ -145,8 +145,8 @@ impl State {
         .key("opencode-logs-open")
         .expanded(self.open)
         .controls("opencode-logs-window");
-        let info = chrome::info_tip(
-            t("settings.opencode.logs.info"),
+        let info = info_trigger::tip(
+            t("settings.opencode.logs.title"),
             t("settings.opencode.logs.info"),
             self.info_open,
             move |s: &mut S| {
@@ -181,8 +181,10 @@ impl State {
             }
             if self.error {
                 body = body.child(
-                    chrome::palette::save_error(t("settings.opencode.logs.failed"))
-                        .key("opencode-logs-error"),
+                    rune_theme_codenomad::feedback::inline_error(t(
+                        "settings.opencode.logs.failed",
+                    ))
+                    .key("opencode-logs-error"),
                 );
             }
             if let Some(snapshot) = &self.snapshot {

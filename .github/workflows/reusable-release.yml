@@ -49,10 +49,10 @@ jobs:
         with:
           ref: ${{ inputs.ref || github.ref }}
 
-      - name: Setup Node
-        uses: actions/setup-node@v7.1.0
+      - name: Setup pinned OpenCode Bun
+        uses: ./.github/actions/setup-opencode-bun
         with:
-          node-version-file: .node-version
+          cache: "false"
 
       - name: Compute release versions
         id: versions
@@ -60,7 +60,7 @@ jobs:
           BASE_VERSION_INPUT: ${{ inputs.base_version }}
           VERSION_SUFFIX: ${{ inputs.version_suffix }}
         run: |
-          BASE_VERSION=${BASE_VERSION_INPUT:-$(node -p "require('./package.json').version")}
+          BASE_VERSION=${BASE_VERSION_INPUT:-$(bun -e "console.log(require('./package.json').version)")}
           VERSION="${BASE_VERSION}${VERSION_SUFFIX}"
           TAG="v${VERSION}"
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
@@ -95,7 +95,7 @@ jobs:
             else
               payload_args+=(-F prerelease=false)
               pr_body="$(gh api "repos/${GITHUB_REPOSITORY}/pulls?state=closed&base=main&sort=updated&direction=desc&per_page=50" \
-                | node .github/scripts/release-pr-notes.cjs "${GITHUB_SHA}")"
+                | bun .github/scripts/release-pr-notes.cjs "${GITHUB_SHA}")"
               if [ -n "$pr_body" ]; then
                 payload_args+=(-f body="$pr_body")
               fi

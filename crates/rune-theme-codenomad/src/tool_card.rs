@@ -1,7 +1,7 @@
 //! Tool-call card, collapsible IO header, Solid JSON highlighting, thin small mono output pane,
 //! bottom-left wrap rail, and desktop hover/focus-revealed header actions.
 use crate::{
-    Length, Space, TextRole, git_panel, kit,
+    Space, git_panel, kit,
     layout::{self, Layout, dark},
     tokens, transcript,
 };
@@ -92,7 +92,7 @@ pub fn tool_header<S: 'static>(
         .expanded(expanded)
         .focusable(true)
         .focus_ring(outline, -outline, t.color("focus-ring-color"))
-        .on_press_tx(move |s, tx| on_press(s, tx))
+        .on_press(move |s: &mut S, tx: &mut rune::Tx| on_press(s, tx))
         .on_key(layout::enter_action(action))
         .child(crate::disclosure::transcript_chevron(expanded))
         .child(transcript::part_header_text(tool_type, detail))
@@ -134,12 +134,11 @@ pub fn card(header: El, body: Option<El>, diagnostics: Option<El>) -> El {
     let card = if let Some(body) = body {
         card.child(
             col().w_full().px(inset).pb(t.space(Space::Xs).px()).child(
-                col()
-                    .w_full()
-                    .fill(t.color("surface-code"))
-                    .border(1.0, t.color("border-base"))
-                    .border_layout()
-                    .child(body),
+                crate::card::Card::code()
+                    .pad_style(crate::card::CardPadding::None)
+                    .no_gap()
+                    .child(body)
+                    .build(),
             ),
         )
     } else {
@@ -160,41 +159,17 @@ pub fn card(header: El, body: Option<El>, diagnostics: Option<El>) -> El {
 
 /// Neutral pill metadata chip (`--chip-radius`) for Task tool card agent/model metadata.
 pub fn task_meta_chip(label: &str) -> El {
-    let t = tokens(dark());
-    let size = t.number("font-size-xs").px();
-    let weight = t.number("font-weight-medium").px();
-    let lh = (size * t.number("line-height-tight").px()).ceil();
-    row()
-        .center_y()
-        .shrink()
-        .min_w(0.0)
-        .px(t.space(Space::Sm).px())
-        .py(t.space(Space::Xxs).px())
-        .radius(t.length(Length::ChipRadius).px())
-        .fill(t.color("badge-neutral-bg"))
-        .child(
-            text(label)
-                .font(TextStyle::new(size, weight).lh(lh))
-                .color(t.color("text-secondary"))
-                .truncate(),
-        )
+    crate::chip::metadata(label)
 }
 
 /// Task section header pairing a section title (e.g. Prompt / Output) with an optional agent/model chip.
 pub fn task_section_header(title: &str, meta: Option<&str>) -> El {
-    let t = tokens(dark());
-    row()
-        .w_full()
-        .min_w(0.0)
-        .items_center()
-        .justify_between()
-        .gap(t.space(Space::Sm).px())
-        .child(
-            text(title)
-                .font(t.text(TextRole::Label))
-                .color(t.color("text-secondary")),
-        )
-        .children(meta.map(task_meta_chip))
+    crate::section_header::SectionHeader::new(title)
+        .scale(crate::section_header::HeaderScale::Label)
+        .heading_role(false)
+        .wrap_row(false)
+        .maybe_trailing(meta.map(task_meta_chip))
+        .build()
 }
 
 /// Collapsible IO section header matching Solid `.tool-call-io-header`: chevron, title, optional
@@ -224,7 +199,7 @@ pub fn io_section_header<S: 'static>(
         .focusable(true)
         .hover(t.color("message-part-hover"))
         .focus_ring(outline, -outline, t.color("focus-ring-color"))
-        .on_press_tx(move |s, tx| on_press(s, tx))
+        .on_press(move |s: &mut S, tx: &mut rune::Tx| on_press(s, tx))
         .on_key(layout::enter_action(action))
         .child(crate::disclosure::transcript_chevron(expanded))
         .child(
@@ -396,8 +371,10 @@ pub fn search_code(
         if language.eq_ignore_ascii_case("json") {
             json_spans(source, dark)
         } else {
-            let mut highlighted = syntax::SyntaxTheme::from_kit(&kit(dark))
-                .spans(&syntax::highlight(Some(language), source), 0);
+            let mut highlighted = syntax::SyntaxTheme::from_kit(&kit(dark)).spans(
+                &syntax::Highlighter::builtin().highlight(Some(language), source),
+                0,
+            );
             for span in &mut highlighted {
                 span.weight = None;
             }

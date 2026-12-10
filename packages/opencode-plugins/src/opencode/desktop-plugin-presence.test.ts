@@ -7,8 +7,17 @@ import { fileURLToPath, pathToFileURL } from "node:url"
 import os from "node:os"
 import path from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
-import { build } from "esbuild"
-import { followPresence, hasPresence, PRESENCE_EXPIRY_MS, PRESENCE_INTERVAL_MS } from "./desktop-plugin-presence"
+import { bundleWithBun } from "../../scripts/native-plugin-build.mjs"
+import {
+  followPresence,
+  hasPresence,
+  observeAgentsRequest,
+  observeAutomationRequest,
+  observeMemoryRequest,
+  PRESENCE_EXPIRY_MS,
+  PRESENCE_INTERVAL_MS,
+} from "./desktop-plugin-presence"
+import { AGENTS_LEASE_MAX_BYTES } from "./extension-agents"
 
 async function fixture(t: TestContext) {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), "codenomad-presence-"))
@@ -126,7 +135,7 @@ test("independently bundled plugins share scans in the same native process", asy
   const f = await fixture(t)
   const source = fileURLToPath(new URL("./desktop-plugin-presence.ts", import.meta.url))
   const outputs = [path.join(f.directory, "one.mjs"), path.join(f.directory, "two.mjs")]
-  await Promise.all(outputs.map(outfile => build({ entryPoints: [source], outfile, bundle: true, platform: "node", format: "esm" })))
+  await Promise.all(outputs.map(outfile => bundleWithBun({ entryPoint: source, outfile, target: "node", format: "esm" })))
   const [one, two] = await Promise.all(outputs.map(file => import(pathToFileURL(file).href)))
   const cleanups = await Promise.all([one.followPresence(f.directory, async () => () => {}), two.followPresence(f.directory, async () => () => {})])
   assert.equal(f.scans(), 1)
@@ -257,7 +266,7 @@ test("separate bundles retain overlapping readers and evict only finally unsubsc
   t.mock.method(performance, "now", () => monotonic)
   const source = fileURLToPath(new URL("./desktop-plugin-presence.ts", import.meta.url))
   const outputs = [path.join(first.directory, "overlap-one.mjs"), path.join(first.directory, "overlap-two.mjs")]
-  await Promise.all(outputs.map(outfile => build({ entryPoints: [source], outfile, bundle: true, platform: "node", format: "esm" })))
+  await Promise.all(outputs.map(outfile => bundleWithBun({ entryPoint: source, outfile, target: "node", format: "esm" })))
   const [one, two] = await Promise.all(outputs.map(file => import(pathToFileURL(file).href)))
   const cleanups: Array<() => Promise<void>> = []
   t.after(() => Promise.all(cleanups.map(cleanup => cleanup())))
@@ -298,4 +307,82 @@ test("a follower registers without presence on request and keeps its registratio
   retained = false
   await stop.reconcile()
   assert.deepEqual([registered, disposed], [1, 1])
+})
+
+test("lease content readers share one scan, reassemble short reads, and reject non-files or oversized growth", async t => {
+  const f = await fixture(t)
+  const payload = JSON.stringify({
+    version: 1,
+    memory: true,
+    automation: true,
+    opencode: { "agents/design.md": "---\ndescription: 日本語デザイン\nmode: primary\n---\n本文テスト" },
+  })
+  await fs.writeFile(f.lease, payload)
+
+  let mode: "chunked" | "non-file" | "oversized" = "chunked"
+  const originalOpen = fs.open
+  t.mock.method(fs, "open", async (...args: Parameters<typeof fs.open>) => {
+    const handle = await originalOpen(...args)
+    if (args[0] !== f.lease) return handle
+    const originalRead = handle.read.bind(handle)
+    const originalStat = handle.stat.bind(handle)
+    return new Proxy(handle, {
+      get(target, prop, receiver) {
+        if (prop === "stat" && mode === "non-file") {
+          return async () => Object.assign(await originalStat(), { isFile: () => false })
+        }
+        if (prop === "read") {
+          return async (buffer: Buffer, offset: number, length: number, position: number | null) => {
+            if (mode === "chunked") {
+              return originalRead(buffer, offset, Math.min(length, 5), position)
+            }
+            if (mode === "oversized") {
+              const fill = Math.min(length, AGENTS_LEASE_MAX_BYTES + 1 - (position ?? 0))
+              if (fill <= 0) return { bytesRead: 0, buffer }
+              buffer.fill(0x20, offset, offset + fill)
+              return { bytesRead: fill, buffer }
+            }
+            return originalRead(buffer, offset, length, position)
+          }
+        }
+        const value = Reflect.get(target, prop, target)
+        return typeof value === "function" ? value.bind(target) : value
+      },
+    })
+  })
+  syncBuiltinESMExports()
+
+  // 1. Short reads (including split multi-byte UTF-8) are reassembled, and all 3 observers share 1 scan.
+  const mem = observeMemoryRequest(f.directory)
+  const auto = observeAutomationRequest(f.directory)
+  const agents = observeAgentsRequest(f.directory)
+  try {
+    const [m, a, files] = await Promise.all([mem.read(), auto.read(), agents.read()])
+    assert.equal(m, true)
+    assert.equal(a, true)
+    assert.equal(files["agents/design.md"], "---\ndescription: 日本語デザイン\nmode: primary\n---\n本文テスト")
+    assert.equal(f.scans(), 1, "memory, automation and agents observers share one directory scan per interval")
+  } finally {
+    mem.release()
+    auto.release()
+    agents.release()
+  }
+
+  // 2. Non-regular file opened via handle.stat().isFile() === false is rejected.
+  mode = "non-file"
+  const memNonFile = observeMemoryRequest(f.directory)
+  try {
+    assert.equal(await memNonFile.read(), false)
+  } finally {
+    memNonFile.release()
+  }
+
+  // 3. File that grows past AGENTS_LEASE_MAX_BYTES during looped reads is rejected.
+  mode = "oversized"
+  const memOversized = observeMemoryRequest(f.directory)
+  try {
+    assert.equal(await memOversized.read(), false)
+  } finally {
+    memOversized.release()
+  }
 })

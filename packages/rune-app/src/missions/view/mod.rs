@@ -17,10 +17,11 @@ use crate::strings::{locale, t};
 use codenomad_client::missions::{Status, Summary};
 use rune::{El, Tx, edit::TextEdit, text};
 use rune_theme_codenomad::{
-    Space, TextRole, catalogue, field_kit,
+    Space, TextRole, catalogue,
     git_panel::{self as theme, ButtonLook::Flat},
     layout::{self, Layout},
     missions::{self as mtheme, ActionTone, CalloutTone},
+    search_field::{FieldSize, SearchField},
     shell::{
         self,
         notices::sidebar::{self, SessionBadgeKind},
@@ -60,6 +61,7 @@ pub(crate) fn panel<S: 'static>(ui: &Panel, owner: Owner<S>) -> El {
     panel_body(ui, owner, rune::el(), None, None, false, |_, _| {})
 }
 
+#[cfg(test)]
 pub(crate) fn panel_body<S: 'static>(
     ui: &Panel,
     owner: Owner<S>,
@@ -68,6 +70,29 @@ pub(crate) fn panel_body<S: 'static>(
     open_question: Option<OpenQuestion<S>>,
     touch: bool,
     on_reader_open: fn(&mut S, &mut Tx),
+) -> El {
+    panel_body_with_model_prefs(
+        ui,
+        owner,
+        actions,
+        open_task,
+        open_question,
+        touch,
+        on_reader_open,
+        (None, None),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn panel_body_with_model_prefs<S: 'static>(
+    ui: &Panel,
+    owner: Owner<S>,
+    actions: El,
+    open_task: Option<OpenTask<S>>,
+    open_question: Option<OpenQuestion<S>>,
+    touch: bool,
+    on_reader_open: fn(&mut S, &mut Tx),
+    model_prefs: (Option<&serde_json::Value>, Option<&serde_json::Value>),
 ) -> El {
     let staged = ui.toolbar_staging.take();
     let heading = t("missions.control.mapLabel");
@@ -78,13 +103,16 @@ pub(crate) fn panel_body<S: 'static>(
         scope: ui.scope.clone(),
     };
     let mut actions = Some(actions);
+    let mut editor_layers = Vec::new();
     let mut list = mtheme::column()
         .key("missions-list")
         .role("tree")
         .label(heading);
+    let filter_active = !ui.filter.text.trim().is_empty();
     let mut shown = false;
     let mut selected_mounted = false;
-    for item in ui.shown_rows() {
+    for node in ui.visible_mission_tree() {
+        let item = node.summary;
         shown = true;
         let id = item.id.clone();
         let expand_id = item.id.clone();
@@ -97,8 +125,8 @@ pub(crate) fn panel_body<S: 'static>(
                 .as_ref()
                 .is_none_or(|st| st.mission_id != id);
         let (_mark, row_status, row_tone, row_flag, programming) = mission_row_state(ui, item);
-        let leaf = item.task_count == Some(0) && programming.is_none();
-        let expanded = ui.is_mission_expanded(&id);
+        let leaf = item.task_count == Some(0) && programming.is_none() && !node.has_children;
+        let expanded = ui.is_mission_expanded(&id) || (filter_active && node.has_children);
         let scoped_row = scoped.clone();
         let open_row_question = open_question.clone();
         let scoped_expand = scoped.clone();
@@ -162,9 +190,10 @@ pub(crate) fn panel_body<S: 'static>(
             )
         });
         let desc = row_description(row_status, item, programming);
-        list = list.child(mtheme::mission_row(
+        list = list.child(mtheme::mission_row_indented(
             format!("mission-row-container-{}", item.id),
             format!("mission-row-{}", item.id),
+            node.depth,
             row_highlighted,
             chevron,
             row_flag,
@@ -197,17 +226,21 @@ pub(crate) fn panel_body<S: 'static>(
                 actions,
                 open_question.clone(),
                 on_reader_open,
+                &mut editor_layers,
             )));
         }
     }
     let mut body = mtheme::panel_scroll();
-    let mut editor_layers = Vec::new();
     if let Some(brief) = super::briefs_view::view(ui, scoped.clone()) {
         body = body.child(brief);
     }
-    if let Some(editor_el) =
-        super::one_time_view::view(ui, scoped.clone(), on_reader_open, &mut editor_layers)
-    {
+    if let Some(editor_el) = super::one_time_view::view(
+        ui,
+        scoped.clone(),
+        on_reader_open,
+        model_prefs,
+        &mut editor_layers,
+    ) {
         body = body.child(editor_el);
     }
     body = body.child(list);
@@ -239,6 +272,7 @@ pub(crate) fn panel_body<S: 'static>(
             actions,
             open_question,
             on_reader_open,
+            &mut editor_layers,
         )));
     }
     // Mirrors MissionControl.tsx (`cleanupPending`): only pending cleanups belong in the
@@ -326,24 +360,36 @@ pub(crate) fn panel_body<S: 'static>(
     let toolbar_scoped = scoped.clone();
     let mut field = layout::hinted_field(&ui.filter, search)
         .label(search)
-        .height(mtheme::search_field_height(touch))
-        .input_mode(rune::InputMode::Search);
+        .input_mode(rune::InputMode::Search)
+        .autofill(rune::Autofill::Off);
     if partial {
         field = field.description(t("missionsPanel.pages.searchLoaded"));
     }
     let search_scoped = scoped.clone();
-    let field = field
-        .on_edit(move |s: &mut S| {
+    let clear_scoped = scoped.clone();
+    let mut search_field = SearchField::boxed(
+        field.on_edit(move |s: &mut S| {
             let (panel, fallback) = search_scoped.get(s);
             panel.map_or(fallback, |panel| &mut panel.filter)
-        })
-        .build(&field_kit(layout::dark()))
-        .key("missions-search");
-    let field = if partial {
-        field.help(t("missionsPanel.pages.searchLoaded"))
-    } else {
-        field
-    };
+        }),
+        "missions-search",
+    )
+    .field_size(FieldSize::Compact)
+    .touch(touch)
+    .clear_button(
+        !ui.filter.text.is_empty(),
+        t("sessionList.status.clear"),
+        move |s: &mut S, tx| {
+            if let Some(panel) = clear_scoped.get(s).0 {
+                panel.filter = TextEdit::new("");
+                tx.focus("missions-search", tx.focus_visible());
+            }
+        },
+    );
+    if partial {
+        search_field = search_field.input_help(t("missionsPanel.pages.searchLoaded"));
+    }
+    let field = search_field.build();
     let create_scoped = scoped.clone();
     let create_btn = mtheme::toolbar_icon_button(
         &mtheme::PLUS,
@@ -479,6 +525,8 @@ mod tests {
         let now_ms = crate::launcher::recent::now_epoch_ms();
         let make_summary = |updated_at: f64| Summary {
             id: "mis_1".into(),
+            parent_id: None,
+            root_id: None,
             title: None,
             objective: "Check".into(),
             status: Status::Completed,

@@ -2,13 +2,79 @@ use crate::{Error, error};
 use axum::http::StatusCode as Status;
 use serde::de::{self, DeserializeSeed, MapAccess, SeqAccess, Visitor};
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, HashMap},
     fs,
     io::{self, Read},
     path::{Path, PathBuf},
+    sync::{Mutex, OnceLock},
     time::Duration,
 };
+
+const MAX_CONFIG_ENTRIES: usize = 32;
+
+#[derive(Clone)]
+struct CachedConfig {
+    configured: Vec<(String, String)>,
+    secure: BTreeSet<String>,
+    last_used: u64,
+}
+
+#[derive(Default)]
+struct ConfigCache {
+    clock: u64,
+    entries: HashMap<([u8; 32], bool), CachedConfig>,
+}
+
+impl ConfigCache {
+    fn next_tick(&mut self) -> u64 {
+        self.clock = self.clock.wrapping_add(1);
+        self.clock
+    }
+
+    fn get(&mut self, content_hash: [u8; 32], fixture: bool) -> Option<(Vec<(String, String)>, BTreeSet<String>)> {
+        let tick = self.next_tick();
+        let entry = self.entries.get_mut(&(content_hash, fixture))?;
+        entry.last_used = tick;
+        Some((entry.configured.clone(), entry.secure.clone()))
+    }
+
+    fn insert(
+        &mut self,
+        content_hash: [u8; 32],
+        fixture: bool,
+        configured: Vec<(String, String)>,
+        secure: BTreeSet<String>,
+    ) {
+        let tick = self.next_tick();
+        let key = (content_hash, fixture);
+        if !self.entries.contains_key(&key)
+            && self.entries.len() >= MAX_CONFIG_ENTRIES
+            && let Some(oldest) = self.entries.iter().min_by_key(|(_, entry)| entry.last_used).map(|(k, _)| *k)
+        {
+            self.entries.remove(&oldest);
+        }
+        self.entries.insert(key, CachedConfig { configured, secure, last_used: tick });
+    }
+}
+
+fn config_cache() -> &'static Mutex<ConfigCache> {
+    static CACHE: OnceLock<Mutex<ConfigCache>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(ConfigCache::default()))
+}
+
+#[cfg(test)]
+fn parse_counts() -> &'static Mutex<HashMap<[u8; 32], u64>> {
+    static COUNTS: OnceLock<Mutex<HashMap<[u8; 32], u64>>> = OnceLock::new();
+    COUNTS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+#[cfg(test)]
+pub(crate) fn test_parse_count_for(bytes: &[u8]) -> u64 {
+    let hash: [u8; 32] = Sha256::digest(bytes).into();
+    parse_counts().lock().unwrap_or_else(|e| e.into_inner()).get(&hash).copied().unwrap_or(0)
+}
 
 #[track_caller]
 pub(super) fn unavailable() -> Error {
@@ -16,33 +82,22 @@ pub(super) fn unavailable() -> Error {
 }
 
 pub(super) async fn snapshot(file: PathBuf) -> Result<BTreeMap<String, String>, Error> {
-    static READER: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
-    tokio::time::timeout(Duration::from_secs(2), async {
-        #[cfg(test)]
-        crate::worktrees::fence_test_trace::record("environment semaphore", "waiting");
-        let slot = READER.acquire().await.ok()?;
-        #[cfg(test)]
-        let trace = crate::worktrees::fence_test_trace::held("environment semaphore");
-        tokio::task::spawn_blocking(move || {
-            let _slot = slot;
-            #[cfg(test)]
-            let _trace = trace;
-            read(&file)
-        })
+    tokio::time::timeout(Duration::from_secs(2), tokio::task::spawn_blocking(move || read(&file)))
         .await
         .ok()
+        .and_then(Result::ok)
         .flatten()
-    })
-    .await
-    .ok()
-    .flatten()
-    .ok_or_else(|| unavailable())
+        .ok_or_else(|| unavailable())
+}
+
+fn valid_env_entry(key: &str, value: &str) -> bool {
+    !key.is_empty() && !key.contains(['=', '\0']) && !value.contains('\0')
 }
 
 fn read(file: &Path) -> Option<BTreeMap<String, String>> {
     const LIMIT: u64 = 1024 * 1024;
     let fixture = crate::bench::fixture_root();
-    let mut secure = BTreeSet::new();
+    let fixture_active = fixture.is_some();
     let mut options = fs::OpenOptions::new();
     options.read(true);
     #[cfg(unix)]
@@ -50,7 +105,7 @@ fn read(file: &Path) -> Option<BTreeMap<String, String>> {
         use std::os::unix::fs::OpenOptionsExt;
         options.custom_flags(libc::O_NONBLOCK);
     }
-    let configured = match options.open(file) {
+    let (configured, secure) = match options.open(file) {
         Ok(handle) => {
             let stat = handle.metadata().ok()?;
             if !stat.is_file() || stat.len() > LIMIT {
@@ -61,47 +116,81 @@ fn read(file: &Path) -> Option<BTreeMap<String, String>> {
             if input.len() as u64 > LIMIT {
                 return None;
             }
-            let text = std::str::from_utf8(&input).ok()?;
-            // Bound both absolute materialization and amplification of short alias-heavy input.
-            let mut expanded = (4 * LIMIT as usize).min(input.len().saturating_mul(24).saturating_add(256));
-            let Value::Object(mut document) =
-                Limited(&mut expanded, text).deserialize(serde_norway::Deserializer::from_str(text)).ok()?
-            else {
-                return None;
-            };
-            if document.contains_key("preferences") {
-                return None;
-            }
-            let current = match document.remove("server") {
-                None => None,
-                Some(Value::Object(mut owner)) => {
-                    if fixture.is_some()
-                        && let Some(Value::Array(keys)) = owner.remove("secureEnvVars")
-                    {
-                        secure.extend(keys.iter().filter_map(Value::as_str).map(str::to_uppercase));
-                    }
-                    owner.remove("environmentVariables")
-                }
-                _ => return None,
-            };
-            match current {
-                None => Default::default(),
-                Some(Value::Object(vars)) => vars,
-                _ => return None,
+            let content_hash: [u8; 32] = Sha256::digest(&input).into();
+            if let Some(hit) =
+                config_cache().lock().unwrap_or_else(|e| e.into_inner()).get(content_hash, fixture_active)
+            {
+                hit
+            } else {
+                let (configured, secure) = parse_config(&input, content_hash, fixture_active)?;
+                config_cache().lock().unwrap_or_else(|e| e.into_inner()).insert(
+                    content_hash,
+                    fixture_active,
+                    configured.clone(),
+                    secure.clone(),
+                );
+                (configured, secure)
             }
         }
-        Err(error) if error.kind() == io::ErrorKind::NotFound && absent(file) => Default::default(),
+        Err(error) if error.kind() == io::ErrorKind::NotFound && absent(file) => (Vec::new(), BTreeSet::new()),
         Err(_) => return None,
     };
     variables(configured, fixture, &secure)
 }
 
+fn parse_config(
+    input: &[u8],
+    #[cfg_attr(not(test), allow(unused_variables))] content_hash: [u8; 32],
+    fixture_active: bool,
+) -> Option<(Vec<(String, String)>, BTreeSet<String>)> {
+    const LIMIT: u64 = 1024 * 1024;
+    #[cfg(test)]
+    {
+        *parse_counts().lock().unwrap_or_else(|e| e.into_inner()).entry(content_hash).or_insert(0) += 1;
+    }
+    let text = std::str::from_utf8(input).ok()?;
+    // Bound both absolute materialization and amplification of short alias-heavy input.
+    let mut expanded = (4 * LIMIT as usize).min(input.len().saturating_mul(24).saturating_add(256));
+    let Value::Object(mut document) =
+        Limited(&mut expanded, text).deserialize(serde_norway::Deserializer::from_str(text)).ok()?
+    else {
+        return None;
+    };
+    if document.contains_key("preferences") {
+        return None;
+    }
+    let mut secure = BTreeSet::new();
+    let current = match document.remove("server") {
+        None => None,
+        Some(Value::Object(mut owner)) => {
+            if fixture_active && let Some(Value::Array(keys)) = owner.remove("secureEnvVars") {
+                secure.extend(keys.iter().filter_map(Value::as_str).map(str::to_uppercase));
+            }
+            owner.remove("environmentVariables")
+        }
+        _ => return None,
+    };
+    let vars = match current {
+        None => serde_json::Map::new(),
+        Some(Value::Object(vars)) => vars,
+        _ => return None,
+    };
+    let mut configured = Vec::with_capacity(vars.len());
+    for (key, value) in vars {
+        let Value::String(value) = value else { return None };
+        if !valid_env_entry(&key, &value) {
+            return None;
+        }
+        configured.push((key, value));
+    }
+    Some((configured, secure))
+}
+
 fn variables(
-    configured: serde_json::Map<String, Value>,
+    configured: Vec<(String, String)>,
     fixture: Option<&Path>,
     secure: &BTreeSet<String>,
 ) -> Option<BTreeMap<String, String>> {
-    let valid = |key: &str, value: &str| !key.is_empty() && !key.contains(['=', '\0']) && !value.contains('\0');
     let mut snapshot = BTreeMap::new();
     let mut put = |key: String, value: String| {
         let upper = key.to_ascii_uppercase();
@@ -114,14 +203,13 @@ fn variables(
     let environment = fixture.map_or_else(|| std::env::vars_os().collect(), crate::bench::session_environment);
     for (key, value) in environment {
         if let (Ok(key), Ok(value)) = (key.into_string(), value.into_string())
-            && valid(&key, &value)
+            && valid_env_entry(&key, &value)
         {
             put(key, value);
         }
     }
     for (key, value) in configured {
-        let Value::String(value) = value else { return None };
-        if !valid(&key, &value) {
+        if !valid_env_entry(&key, &value) {
             return None;
         }
         if fixture.is_some()
@@ -245,6 +333,44 @@ mod tests {
         ).unwrap();
         assert!(read(&config).is_none());
         fs::remove_file(&config).unwrap();
+        fs::remove_dir(&dir).unwrap();
+    }
+
+    #[test]
+    fn config_parse_cache_reuses_unchanged_yaml_and_reloads_on_same_length_edit_or_error() {
+        let dir = crate::shared::test_dir("env-parse-cache");
+        std::fs::create_dir_all(&dir).unwrap();
+        let config = dir.join("config.yaml");
+        let run_id = uuid::Uuid::new_v4();
+        let yaml_a = format!("server: {{environmentVariables: {{CNOMAD_CACHE_K: 'a_{run_id}'}}}}\n");
+        let yaml_b = format!("server: {{environmentVariables: {{CNOMAD_CACHE_K: 'b_{run_id}'}}}}\n");
+        assert_eq!(yaml_a.len(), yaml_b.len());
+        fs::write(&config, &yaml_a).unwrap();
+
+        assert_eq!(test_parse_count_for(yaml_a.as_bytes()), 0);
+        let first = read(&config).unwrap();
+        assert_eq!(first["CNOMAD_CACHE_K"], format!("a_{run_id}"));
+        assert_eq!(test_parse_count_for(yaml_a.as_bytes()), 1, "first read must parse config.yaml once");
+
+        // Second read of identical bytes: 0 YAML re-parses.
+        let second = read(&config).unwrap();
+        assert_eq!(second["CNOMAD_CACHE_K"], format!("a_{run_id}"));
+        assert_eq!(test_parse_count_for(yaml_a.as_bytes()), 1, "unchanged config.yaml must not re-parse");
+
+        // Same-length immediate overwrite: content SHA-256 changes, must immediately re-parse.
+        fs::write(&config, &yaml_b).unwrap();
+        let third = read(&config).unwrap();
+        assert_eq!(third["CNOMAD_CACHE_K"], format!("b_{run_id}"));
+        assert_eq!(test_parse_count_for(yaml_b.as_bytes()), 1, "modified config.yaml must re-parse immediately");
+
+        // Corrupt file fails closed immediately.
+        fs::write(&config, "server: [unclosed\n").unwrap();
+        assert!(read(&config).is_none());
+
+        // Deleting config restores inherited environment cleanly.
+        fs::remove_file(&config).unwrap();
+        let inherited = read(&config).unwrap();
+        assert!(!inherited.contains_key("CNOMAD_CACHE_K"));
         fs::remove_dir(&dir).unwrap();
     }
 }

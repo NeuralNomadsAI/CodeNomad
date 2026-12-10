@@ -5,7 +5,10 @@ use std::{
     collections::{HashMap, HashSet},
     sync::{
         Arc, Mutex,
-        atomic::{AtomicU64, Ordering::SeqCst},
+        atomic::{
+            AtomicU64, AtomicUsize,
+            Ordering::{Acquire, Release, SeqCst},
+        },
     },
     time::Duration,
 };
@@ -209,7 +212,10 @@ pub(crate) enum ChildSignal {
 }
 
 #[derive(Default)]
-pub(crate) struct Children(Mutex<Vec<Watch>>);
+pub(crate) struct Children {
+    watches: Mutex<Vec<Watch>>,
+    active_count: AtomicUsize,
+}
 
 struct Watch {
     workspace: String,
@@ -220,13 +226,39 @@ struct Watch {
 }
 
 impl Children {
+    pub(crate) fn watches_child(&self, workspace: &str, root: &str, child: &str) -> bool {
+        if self.active_count.load(Acquire) == 0 {
+            return false;
+        }
+        let Ok(mut watches) = self.watches.lock() else {
+            return false;
+        };
+        let mut has_closed = false;
+        let mut matched = false;
+        for watch in watches.iter() {
+            if watch.dirty.is_closed() {
+                has_closed = true;
+                continue;
+            }
+            if watch.workspace == workspace && watch.root == root && watch.child == child {
+                matched = true;
+            }
+        }
+        if has_closed {
+            watches.retain(|watch| !watch.dirty.is_closed());
+            self.active_count.store(watches.len(), Release);
+        }
+        matched
+    }
+
     pub(crate) fn invalidate_all(&self, b: &Backend) {
         self.invalidate(b, None, ChildSignal::Dirty);
     }
 
     pub(crate) fn invalidate(&self, b: &Backend, child: Option<&str>, signal: ChildSignal) {
-        if let Ok(mut watches) = self.0.lock() {
+        if let Ok(mut watches) = self.watches.lock() {
             watches.retain(|watch| !watch.dirty.is_closed());
+            self.active_count.store(watches.len(), Release);
             for watch in watches.iter().filter(|watch| {
                 watch.workspace == b.workspace
                     && watch.root == b.session
@@ -244,9 +276,11 @@ impl Backend {
         if child == self.session || !history::valid_id(child) {
             return None;
         }
-        let mut watches = self.client.children().0.lock().ok()?;
+        let children = self.client.children();
+        let mut watches = children.watches.lock().ok()?;
         watches.retain(|watch| !watch.dirty.is_closed());
         if watches.len() >= 32 {
+            children.active_count.store(watches.len(), Release);
             return None;
         }
         let (dirty, rx) = crate::bounded(1);
@@ -258,6 +292,7 @@ impl Backend {
             dirty,
             settlement: settlement.clone(),
         });
+        children.active_count.store(watches.len(), Release);
         Some((rx, settlement))
     }
 

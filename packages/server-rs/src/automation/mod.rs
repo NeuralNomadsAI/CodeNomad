@@ -17,9 +17,8 @@ use std::{
 
 use axum::{
     Json, Router,
-    body::{Body, Bytes},
     extract::{Request, State},
-    http::{HeaderMap, StatusCode as Status, request::Parts},
+    http::{HeaderMap, StatusCode as Status},
     middleware::from_fn,
     response::{IntoResponse, Response},
     routing::post,
@@ -118,28 +117,19 @@ pub(crate) async fn handle(State(app): State<Shared>, request: Request) -> Respo
         Err(refusal) => return refusal.into_response(),
     };
     match body["mode"].as_str().unwrap_or_default() {
-        "human-answer-verify" => match crate::missions::human_answer::verify(&app, &body).await {
-            Some(()) => result(json!({ "admitted": true })),
-            None => refuse(Status::FORBIDDEN, "Human answer admission unavailable"),
-        },
         mode @ ("memory-probe" | "memory-input" | "memory-context") => match body["sessionID"].as_str() {
             Some(session) => {
                 crate::memory::bridge(&app, mode, session, body.get("command").cloned()).await.into_response()
             }
             None => invalid(),
         },
-        _ => session(app, parts, bytes, body).await,
+        _ => session(app, body).await,
     }
 }
 
-/// The Missions bridge, unchanged while its contract is revised.
-async fn missions(app: Shared, parts: Parts, bytes: Bytes) -> Response {
-    crate::missions::run::dispatch(State(app), Request::from_parts(parts, Body::from(bytes))).await.into_response()
-}
-
 /// Modes of one OpenCode session owned by an open workspace.
-async fn session(app: Shared, parts: Parts, bytes: Bytes, body: Value) -> Response {
-    const MODES: [&str; 10] = [
+async fn session(app: Shared, body: Value) -> Response {
+    const MODES: [&str; 9] = [
         "developer-probe",
         "developer-execute",
         "developer-restart",
@@ -147,7 +137,6 @@ async fn session(app: Shared, parts: Parts, bytes: Bytes, body: Value) -> Respon
         "browser-claim",
         "browser-probe",
         "browser-execute",
-        "mission-input",
         "quota-probe",
         "quota-retry",
     ];
@@ -173,56 +162,30 @@ async fn session(app: Shared, parts: Parts, bytes: Bytes, body: Value) -> Respon
     } else {
         None
     };
-    let (purpose, kind) = (body["purpose"].as_str(), body["command"]["kind"].as_str());
-    let mission_claim =
-        mode == "browser-claim" && matches!(purpose, Some("mission" | "mission-preferences" | "mission-prepare"));
-    if mode.starts_with("browser-") && !mission_claim {
+    if mode.starts_with("browser-") {
         return browser::handle(&app, mode, id, &body).await;
     }
-    // A Missions preference read distinguishes "not this backend" from "cannot tell".
-    let preference = mode == "browser-claim" && matches!(purpose, Some("mission-preferences" | "mission-prepare"))
-        || mode == "mission-input" && matches!(kind, Some("profile-defaults" | "configurations" | "settings"));
     let not_owner = |message: &str| {
         if let Some(reconnect) = &reconnect {
             return reconnect.pending();
         }
-        let mut refusal = json!({ "error": message });
-        if preference {
-            refusal["code"] = json!("mission-not-owner");
-        }
-        (Status::NOT_FOUND, Json(refusal)).into_response()
+        (Status::NOT_FOUND, Json(json!({ "error": message }))).into_response()
     };
     // The desktop window can be ready before the successor has discovered OpenCode.
     // Developer discovery treats an unavailable endpoint as a retry, not a proxy fault.
     let developer = mode.starts_with("developer-");
-    let lifecycle_lookup = crate::missions::run::uses_lifecycle_owner_timeout(
-        mode,
-        purpose,
-        body.get("purpose").is_some_and(|v| !v.is_null()),
-        body.get("command").filter(|v| !v.is_null()),
-    );
     let record = if developer {
         let Some(record) = crate::opencode::probe_session_record(&app.native, id).await else {
             return not_owner("Session not found");
         };
         record
     } else {
-        let lookup = if lifecycle_lookup {
-            crate::opencode::session_record_with_timeout(&app, id, crate::missions::run::LIFECYCLE_OWNER_TIMEOUT).await
-        } else {
-            crate::opencode::session_record(&app, id).await
-        };
-        match lookup {
+        match crate::opencode::session_record(&app, id).await {
             Ok(record) => record,
-            Err((status, Json(e)))
-                if preference && !(status == Status::NOT_FOUND && e["_tag"] == "SessionNotFoundError") =>
-            {
-                return preferences_unavailable();
-            }
             Err(_) => return not_owner("Session not found"),
         }
     };
-    let ownership = owned(&app, &record["location"], preference);
+    let ownership = owned(&app, &record["location"], false);
     let ownership = if developer {
         crate::worktrees::linked::AUTOMATION_OWNERSHIP_PROBE.scope((), ownership).await
     } else {
@@ -230,17 +193,13 @@ async fn session(app: Shared, parts: Parts, bytes: Bytes, body: Value) -> Respon
     };
     match ownership {
         Some(true) => {}
-        Some(false) => return not_owner("Session is not owned by this CodeNomad instance"),
-        None => return preferences_unavailable(),
+        Some(false) | None => return not_owner("Session is not owned by this CodeNomad instance"),
     }
     if mode == "quota-probe" {
         return result(json!({ "available": true }));
     }
     if mode == "quota-retry" {
         return crate::provider_usage::quota_recovery::handle_retry(&app, id, &record, &body).await;
-    }
-    if mode == "mission-input" || mission_claim {
-        return missions(app, parts, bytes).await;
     }
     if let Some(reconnect) = reconnect {
         return reconnect.inspect(&app.automation_pins, id, &body).await;
@@ -249,11 +208,6 @@ async fn session(app: Shared, parts: Parts, bytes: Bytes, body: Value) -> Respon
         return developer::restart::dispatch(&app.automation_pins, id, &body).await;
     }
     developer::handle(&app.automation_pins, id, mode, &body, inspection).await
-}
-
-fn preferences_unavailable() -> Response {
-    let refusal = json!({ "error": "CodeNomad backend discovery, ownership or preference reading failed; restore the backend and reload Missions preferences", "code": "mission-preferences-unavailable" });
-    (Status::SERVICE_UNAVAILABLE, Json(refusal)).into_response()
 }
 
 /// `ownsLocation` of any open workspace: linked worktrees and subfolders included, or the strict

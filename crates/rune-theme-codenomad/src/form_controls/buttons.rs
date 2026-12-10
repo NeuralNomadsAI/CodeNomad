@@ -10,7 +10,7 @@ use crate::{
     layout::{self, Layout},
     tokens,
 };
-use rune::{Color, El, el, row, text};
+use rune::{Color, El, row, text};
 
 pub fn clear_choice_button<S: 'static>(
     key: &str,
@@ -131,7 +131,7 @@ pub fn clear_choice_button<S: 'static>(
         let click = action.clone();
         button = button
             .hover(hover)
-            .on_press_tx(move |s, tx| click(s, tx))
+            .on_press(move |s: &mut S, tx: &mut rune::Tx| click(s, tx))
             .on_key(layout::enter_action(action));
     }
     button
@@ -139,28 +139,18 @@ pub fn clear_choice_button<S: 'static>(
 
 pub fn actions_row(actions: impl IntoIterator<Item = El>) -> El {
     let t = tokens(layout::dark());
-    let mut r = row()
-        .w_full()
-        .flex_wrap()
-        .justify_end()
-        .center_y()
-        .gap(t.space(Space::Sm).px())
+    crate::button::modal_footer(actions)
         .pt(t.space(Space::Sm).px())
         .border_sides([1.0, 0.0, 0.0, 0.0], t.color("border-base"))
-        .border_layout();
-    for action in actions {
-        r = r.child(action);
-    }
-    r
+        .border_layout()
 }
 
 pub fn form_actions_row(cancel: El, submit: El) -> El {
     actions_row([cancel, submit])
 }
 
-/// Primary submit action button for interruption forms, matching Solid
-/// `.selector-button.selector-button-primary` (`--accent-primary` fill, `--text-on-accent` ink)
-/// while preserving WCAG 4.5:1 label contrast across all palettes.
+/// Primary submit action button for interruption forms, built through the shared themed
+/// `Button::primary` matrix while enforcing WCAG 4.5:1 label contrast across all palettes.
 pub fn primary_button<S: 'static>(
     key: &str,
     label: &str,
@@ -210,55 +200,20 @@ pub fn primary_button<S: 'static>(
         &[base, fill_bgs[0], fill_bgs[1]],
         3.0,
     );
-    let action = std::rc::Rc::new(on_press);
-    let click = action.clone();
-    let mut btn = el()
-        .key(key.to_string())
-        .role("button")
-        .label(label)
+    let mut k = crate::kit(dark).clone();
+    k.c.bg_icon_button_contrast = fill;
+    k.c.bg_contrast = fill;
+    k.c.submit_highlight = Color::TRANSPARENT;
+    k.c.submit_hover = hover_fill;
+    k.c.contrast_hover = hover_fill;
+    k.c.contrast_pressed = hover_fill;
+    k.c.submit_fg = ink;
+    k.c.submit_icon = ink;
+    k.c.border_focus = focus_color;
+    crate::button::Button::primary(label)
+        .kit_override(k)
         .disabled(disabled)
-        .focusable(!disabled)
-        .min_h(t.length(crate::Length::Control).px())
-        .px(t.space(Space::Md).px())
-        .center()
-        .fill(fill)
-        .border(1.0, fill)
-        .motion(rune::Spring::NONE)
-        .child(
-            text(label)
-                .key("label")
-                .text_role(TextRole::UiSmall)
-                .color(ink)
-                .nowrap()
-                .a11y_hidden(),
-        );
-    if disabled {
-        btn = btn.opacity(0.55);
-    } else {
-        btn = btn
-            .cursor(rune::Cursor::Pointer)
-            .hover(hover_fill)
-            .on_press(move |s: &mut S| click(s))
-            .on_key(move |s: &mut S, event, tx| {
-                if event.mods != rune::Mods::default() {
-                    return false;
-                }
-                match event.key {
-                    rune::Key::Enter => {
-                        if !tx.key_repeat() {
-                            action(s);
-                        }
-                        true
-                    }
-                    rune::Key::Text(ref ch) if ch == " " => {
-                        if !tx.key_repeat() {
-                            action(s);
-                        }
-                        true
-                    }
-                    _ => false,
-                }
-            });
-    }
-    btn.focus_ring(2.0, 2.0, focus_color)
+        .key(key)
+        .on_press(on_press)
+        .build()
 }

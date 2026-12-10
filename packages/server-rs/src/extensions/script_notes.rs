@@ -4,14 +4,15 @@
 
 use std::{collections::HashSet, path::PathBuf, sync::Arc};
 
+use futures_util::stream::{self, StreamExt};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::{
     Failure, INVALID, UNAVAILABLE,
-    scripts::{Call, granted, lock_store},
+    scripts::{Call, granted_check, with_store_lock},
 };
-use crate::{App, Workspace, opencode, storage};
+use crate::{App, Shared, Workspace, opencode, storage};
 
 const NOTE_BYTES: usize = 32 * 1024;
 // JSON can use six bytes to represent a single control character.
@@ -120,7 +121,7 @@ fn now() -> u64 {
 /// Answers a `notes.*` call of package `id`, for the displayed conversation `session` (else the
 /// workspace's folder, for `list` and `open`).
 pub(super) async fn call(
-    app: &App,
+    app: &Shared,
     endpoint: &Arc<opencode::Endpoint>,
     workspace: &Workspace,
     id: &str,
@@ -176,58 +177,77 @@ pub(super) async fn call(
                 }
                 target
             };
-            let text = input["text"].as_str().ok_or(INVALID)?;
+            let text = input["text"].as_str().ok_or(INVALID)?.to_owned();
             let revision = input["revision"].as_u64().ok_or(INVALID)?;
             crate::opencode_settings::assert_current(app, endpoint, workspace, None).map_err(|_| UNAVAILABLE)?;
-            let _locked = lock_store(app)?;
-            granted(app, id, &request.digest)?;
-            let mut notes = load(app, id, &project)?;
-            let (answer, changed) = notes.set(target, title(&target_record), text, revision, now());
-            if changed {
-                let document = json!(notes);
-                if document.to_string().len() > STORE_BYTES {
-                    return Ok(json!({"status": "full"}));
+            let target = target.to_owned();
+            let note_title = title(&target_record);
+            let pkg_id = id.to_owned();
+            let digest = request.digest.clone();
+            let project_id = project.clone();
+            with_store_lock(app, move |app| {
+                granted_check(app, &pkg_id, &digest)?;
+                let mut notes = load(app, &pkg_id, &project_id)?;
+                let (answer, changed) = notes.set(&target, note_title, &text, revision, now());
+                if changed {
+                    let document = json!(notes);
+                    if document.to_string().len() > STORE_BYTES {
+                        return Ok(json!({"status": "full"}));
+                    }
+                    save(app, &pkg_id, &project_id, &document)?;
                 }
-                save(app, id, &project, &document)?;
-            }
-            Ok(answer)
+                Ok(answer)
+            })
+            .await
         }
         "notes.list" => {
+            const ORPHAN_CONCURRENCY: usize = 8;
             let mut notes = load(app, id, &project)?.notes;
             notes.sort_by(|a, b| b.updated.cmp(&a.updated).then(b.revision.cmp(&a.revision)));
             let start = input.as_str().and_then(|cursor| cursor.parse::<usize>().ok()).unwrap_or(0);
             let page: Vec<Note> = notes.iter().skip(start).take(PAGE).cloned().collect();
-            let mut listed = Vec::with_capacity(page.len());
-            for note in page {
-                // A conversation that no longer exists leaves its note an orphan.
-                let orphan = matches!(
-                    opencode::session_record_at(app, endpoint, &note.session_id).await,
-                    Err((status, _)) if status == axum::http::StatusCode::NOT_FOUND
-                );
-                listed.push(json!({"sessionID": note.session_id, "title": note.title, "text": note.text,
-                    "revision": note.revision, "updated": note.updated, "orphan": orphan}));
-            }
+            let listed: Vec<Value> = stream::iter(page)
+                .map(|note| async move {
+                    // A conversation that no longer exists leaves its note an orphan.
+                    let orphan = matches!(
+                        opencode::session_record_at(app, endpoint, &note.session_id).await,
+                        Err((status, _)) if status == axum::http::StatusCode::NOT_FOUND
+                    );
+                    json!({"sessionID": note.session_id, "title": note.title, "text": note.text,
+                        "revision": note.revision, "updated": note.updated, "orphan": orphan})
+                })
+                .buffered(ORPHAN_CONCURRENCY)
+                .collect()
+                .await;
             let next = start + listed.len();
             Ok(json!({"notes": listed, "cursor": (next < notes.len()).then(|| next.to_string())}))
         }
         "notes.delete" => {
-            let session = input["sessionID"].as_str().ok_or(INVALID)?;
+            let session = input["sessionID"].as_str().ok_or(INVALID)?.to_owned();
             let revision = input["revision"].as_u64().ok_or(INVALID)?;
-            let _locked = lock_store(app)?;
-            granted(app, id, &request.digest)?;
-            let mut notes = load(app, id, &project)?;
-            if !notes.delete(session, revision) {
-                return Ok(json!({"status": "conflict"}));
-            }
-            save(app, id, &project, &json!(notes))?;
-            Ok(json!({"status": "deleted"}))
+            let pkg_id = id.to_owned();
+            let digest = request.digest.clone();
+            let project_id = project.clone();
+            with_store_lock(app, move |app| {
+                granted_check(app, &pkg_id, &digest)?;
+                let mut notes = load(app, &pkg_id, &project_id)?;
+                if !notes.delete(&session, revision) {
+                    return Ok(json!({"status": "conflict"}));
+                }
+                save(app, &pkg_id, &project_id, &json!(notes))?;
+                Ok(json!({"status": "deleted"}))
+            })
+            .await
         }
         "notes.open" => {
             // A conversation with a note here, still in this project: never another project's.
             let session = input.as_str().ok_or(INVALID)?;
             let noted = load(app, id, &project)?.notes.iter().any(|note| note.session_id == session);
+            if !noted {
+                return Ok(json!({"opened": false}));
+            }
             let here = match opencode::session_record_at(app, endpoint, session).await {
-                Ok(record) if noted => match record["location"]["directory"].as_str() {
+                Ok(record) => match record["location"]["directory"].as_str() {
                     Some(directory) => {
                         match crate::worktrees::ownership::resolve_checked(app, workspace, directory, true).await {
                             Ok(Some(target)) => {

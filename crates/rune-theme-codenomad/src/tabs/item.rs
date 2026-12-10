@@ -1,5 +1,5 @@
 use crate::{
-    Length, catalogue,
+    catalogue,
     icons::FOLDER_OPEN as FOLDER,
     kit,
     layout::{self, Layout},
@@ -180,7 +180,7 @@ pub(super) fn tab_with_interaction<S: 'static>(
             }
             content.child(title)
         })
-        .on_press_tx(move |s, tx| {
+        .on_press(move |s: &mut S, tx: &mut rune::Tx| {
             action(s, &id, tx);
             tx.scroll_into_view_in("project-tabs-scroll", format!("t-{id}"));
         })
@@ -196,7 +196,8 @@ pub(super) fn tab_with_interaction<S: 'static>(
         .no_focus_ring();
     if tab.closable {
         let (id, action) = (tab.id.to_owned(), close.clone());
-        select_button = select_button.on_middle_press(move |s, tx| action(s, &id, tx));
+        select_button =
+            select_button.on_middle_press(move |s: &mut S, tx: &mut rune::Tx| action(s, &id, tx));
     }
     if tab.temporary {
         select_button =
@@ -283,7 +284,7 @@ pub(super) fn tab_with_interaction<S: 'static>(
             t.color("tab-border"),
         )
         .border_layout()
-        .on_press_tx(move |s, tx| action(s, &id, tx))
+        .on_press(move |s: &mut S, tx: &mut rune::Tx| action(s, &id, tx))
         .role("group")
         .label(tab.title)
         .child(
@@ -303,12 +304,7 @@ pub(super) fn tab_with_interaction<S: 'static>(
                     .a11y_hidden()
             }
             Status::Idle | Status::Unavailable => {
-                let side = t.length(Length::Icon).px() / 2.0;
-                rune::el()
-                    .size(side, side)
-                    .radius(side / 2.0)
-                    .fill(color)
-                    .a11y_hidden()
+                crate::status_dot::StatusDot::color(color).build()
             }
         };
         slot = slot.child(indicator);
@@ -350,16 +346,7 @@ pub(super) fn tab_with_interaction<S: 'static>(
         .key(format!("tab-slot-{}", tab.id))
         .locale_direction(locale);
     if let Some((dragging, offset_x)) = drag_transform {
-        wrapped = wrapped.offset(offset_x, 0.0).offset_motion(if dragging {
-            rune::Anim::INSTANT
-        } else {
-            super::scroll::sibling_slide_anim()
-        });
-        if dragging {
-            wrapped = wrapped
-                .opacity(super::scroll::DRAGGED_TAB_OPACITY)
-                .paint_order(super::scroll::DRAGGED_TAB_PAINT_ORDER);
-        }
+        wrapped = super::scroll::apply_drag_transform(wrapped, dragging, offset_x);
     }
     wrapped
 }

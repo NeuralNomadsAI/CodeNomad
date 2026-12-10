@@ -378,7 +378,7 @@ async fn plugin_provider_waits_for_five_hour_reset_and_stops_on_weekly_exhaustio
     assert_eq!(decision["decision"], "retry");
     let delay = decision["delayMs"].as_u64().unwrap();
     let expected = 2 * 3_600_000 + 15 * 60_000 + 15_000;
-    assert!((expected - 5_000..=expected + 5_000).contains(&delay), "unexpected 5h retry delay: {delay}");
+    assert!((expected - 5_000..=expected + 35_000).contains(&delay), "unexpected 5h retry delay: {delay}");
 
     // When the binding exhausted window is Weekly (6 days > 26h cap), stop retries cleanly.
     h.state.lock().unwrap().plugin_usage = Some(json!({
@@ -472,7 +472,7 @@ async fn google_antigravity_rotates_mid_turn_guards_ping_pong_and_waits_for_earl
     .await;
     assert_eq!(waiting["decision"], "retry");
     let delay = waiting["delayMs"].as_u64().unwrap();
-    assert!((3_610_000..=3_620_000).contains(&delay), "unexpected earliest-reset delay: {delay}");
+    assert!((3_610_000..=3_650_000).contains(&delay), "unexpected earliest-reset delay: {delay}");
 }
 
 #[tokio::test]

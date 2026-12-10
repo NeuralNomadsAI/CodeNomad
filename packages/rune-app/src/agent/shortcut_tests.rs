@@ -745,3 +745,50 @@ fn permission_without_save_hides_always_allow_and_blocks_shift_a() {
             if id == "perm-nosave" && decision == "once"
     ));
 }
+
+#[test]
+fn closed_model_picker_ime_does_not_block_agent_dock_shortcuts() {
+    let (mut rt, _perm_rx, _form_rx) = runtime_with_channels(
+        |ui| {
+            ui.permissions = vec![permission("p1", true), permission("p2", true)];
+            ui.reasons.insert("p1".into(), TextEdit::new(""));
+            ui.reasons.insert("p2".into(), TextEdit::new(""));
+            ui.selected = "p1".into();
+        },
+        view_en,
+    );
+    rt.update(|_, tx| tx.focus("allow_once", true));
+    rt.frame(0.02);
+
+    rt.update(|s, _| {
+        let a = s.agent.as_mut().unwrap();
+        a.picker = true;
+        a.search
+            .ime(&rune::edit::Ime::Preedit("ni".into(), None, Vec::new()));
+    });
+    assert!(
+        super::view::any_agent_composing(&rt.state),
+        "open model picker with IME preedit must report agent composing"
+    );
+
+    rt.update(|s, _| s.agent.as_mut().unwrap().picker = false);
+    assert!(rt.state.agent.as_ref().unwrap().search.is_composing());
+    assert!(
+        !super::view::any_agent_composing(&rt.state),
+        "closed model picker must not report agent composing"
+    );
+
+    rt.key(KeyEvent {
+        key: Key::Right,
+        mods: Mods {
+            alt: true,
+            ..Mods::default()
+        },
+    });
+    rt.frame(0.02);
+    assert_eq!(
+        rt.state.agent.as_ref().unwrap().selected,
+        "p2",
+        "agent dock Alt+Right must step pending requests when picker is closed even if search had IME preedit"
+    );
+}

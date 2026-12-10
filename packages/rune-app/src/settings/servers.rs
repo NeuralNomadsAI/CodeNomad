@@ -11,7 +11,7 @@ use codenomad_client::{
 };
 use rune::{El, TextEdit, col, text};
 use rune_theme_codenomad::{
-    Space, TextRole,
+    Space, TextRole, info_trigger,
     layout::{self, Layout},
     settings as chrome,
 };
@@ -91,6 +91,7 @@ pub(super) struct Servers {
     editor: ServerEditorDraft,
     confirm_remove: Option<RemoteServerProfile>,
     flight: Option<Receiver<FlightResult>>,
+    flight_binding: u64,
     opening: Option<Rc<Cell<Option<bool>>>>,
     opened: bool,
     #[cfg(any(test, feature = "test-support"))]
@@ -204,6 +205,9 @@ impl Servers {
                 Ok(result) => {
                     self.flight = None;
                     self.busy = false;
+                    if self.flight_binding != prefs.binding_epoch() {
+                        return true;
+                    }
                     match result {
                         FlightResult::Saved {
                             snapshot,
@@ -411,6 +415,7 @@ impl Servers {
         let name = link_default_name(&base_url);
         let (tx, rx) = bounded(1);
         self.flight = Some(rx);
+        self.flight_binding = prefs.binding_epoch();
         self.busy = true;
         #[cfg(mobile)]
         let marker_gen = crate::platform::storage::android_startup_generation();
@@ -606,6 +611,7 @@ impl Servers {
         let original = editor.original.clone();
         let (tx, rx) = bounded(1);
         self.flight = Some(rx);
+        self.flight_binding = prefs.binding_epoch();
         self.busy = true;
         #[cfg(mobile)]
         let marker_gen = crate::platform::storage::android_startup_generation();
@@ -703,6 +709,7 @@ impl Servers {
         self.row_error = None;
         let (tx, rx) = bounded(1);
         self.flight = Some(rx);
+        self.flight_binding = prefs.binding_epoch();
         self.busy = true;
         #[cfg(mobile)]
         let marker_gen = crate::platform::storage::android_startup_generation();
@@ -839,26 +846,29 @@ impl Servers {
                     Some(name) => format!("{name} · {}", t(err_key)),
                     None => t(err_key).to_owned(),
                 };
-                content = content.child(chrome::palette::save_error(&message));
+                content = content.child(rune_theme_codenomad::feedback::inline_error(&message));
             }
             if self.tls_failed_for.is_some() {
-                content = content.child(chrome::checkbox_leading(
-                    t("folderSelection.browseMenu.skipTls"),
-                    self.add_skip_tls,
-                    !can_mutate,
-                    move |s: &mut S| {
+                content = content.child(
+                    rune_theme_codenomad::selection_controls::Checkbox::setting_row(
+                        t("folderSelection.browseMenu.skipTls"),
+                        self.add_skip_tls,
+                    )
+                    .disabled(!can_mutate)
+                    .on_toggle(move |s: &mut S| {
                         if !interactive {
                             return;
                         }
                         let servers = access(s);
                         servers.add_skip_tls = !servers.add_skip_tls;
-                    },
-                ));
+                    })
+                    .build(),
+                );
             }
         }
 
         if let Some(err_key) = self.row_error {
-            content = content.child(chrome::palette::save_error(t(err_key)));
+            content = content.child(rune_theme_codenomad::feedback::inline_error(t(err_key)));
         }
 
         if let Some(target) = &self.confirm_remove {
@@ -873,35 +883,37 @@ impl Servers {
                     .key("server-confirm-remove")
                     .full_width()
                     .separate(Space::Xs)
-                    .child(text(prompt).text_role(TextRole::Label).role("alert").wrap())
-                    .child(
-                        layout::action_row()
-                            .child(chrome::secondary_action(
-                                t("folderSelection.servers.remove"),
-                                !interactive || !state_loaded || self.busy,
-                                move |s: &mut S| {
-                                    if !interactive {
-                                        return;
-                                    }
-                                    let prefs = remove_shared.borrow();
-                                    access(s).remove_server(
-                                        remove_profile.clone(),
-                                        &prefs,
-                                        remove_wake.clone(),
-                                    );
-                                },
-                            ))
-                            .child(chrome::secondary_action(
-                                t("folderSelection.servers.dialog.cancel"),
-                                !interactive || self.busy,
-                                move |s: &mut S| access(s).confirm_remove = None,
-                            )),
-                    ),
+                    .child(rune_theme_codenomad::feedback::inline_alert(prompt))
+                    .child(rune_theme_codenomad::button::confirm_footer(
+                        chrome::secondary_action(
+                            t("folderSelection.servers.dialog.cancel"),
+                            !interactive || self.busy,
+                            move |s: &mut S| access(s).confirm_remove = None,
+                        )
+                        .autofocus(),
+                        layout::danger_button(
+                            t("folderSelection.servers.remove"),
+                            !interactive || !state_loaded || self.busy,
+                            move |s: &mut S| {
+                                if !interactive {
+                                    return;
+                                }
+                                let prefs = remove_shared.borrow();
+                                access(s).remove_server(
+                                    remove_profile.clone(),
+                                    &prefs,
+                                    remove_wake.clone(),
+                                );
+                            },
+                        ),
+                    )),
             );
         }
 
         if list.is_empty() {
-            content = content.child(chrome::empty_box(t("folderSelection.servers.empty.title")));
+            content = content.child(rune_theme_codenomad::feedback::empty_box(t(
+                "folderSelection.servers.empty.title",
+            )));
         } else {
             let mut rows = Vec::with_capacity(list.len());
             for server in &list {
@@ -1014,7 +1026,7 @@ impl Servers {
                         .separate(Space::Xxs)
                         .child(chrome::label_with_info(
                             text(t("settings.servers.dialog.url")).text_role(TextRole::Label),
-                            chrome::info_tip(
+                            info_trigger::tip(
                                 t("settings.servers.dialog.url"),
                                 t("folderSelection.servers.dialog.urlHint"),
                                 editor.url_help_open,
@@ -1061,7 +1073,7 @@ impl Servers {
                         .child(chrome::label_with_info(
                             text(t("folderSelection.servers.dialog.sshHost"))
                                 .text_role(TextRole::Label),
-                            chrome::info_tip(
+                            info_trigger::tip(
                                 t("folderSelection.servers.dialog.sshHost"),
                                 t("folderSelection.servers.dialog.sshHint"),
                                 editor.ssh_help_open,
@@ -1088,26 +1100,29 @@ impl Servers {
                         .children(aliases),
                 )
                 .child(chrome::label_with_info(
-                    chrome::checkbox_leading(
+                    rune_theme_codenomad::selection_controls::Checkbox::setting_row(
                         t("folderSelection.browseMenu.skipTls"),
                         editor.skip_tls_verify,
+                    )
+                    .disabled(
                         !interactive
                             || self.busy
                             || editor
                                 .original
                                 .as_ref()
                                 .is_some_and(|p| p.tls_pin.is_some()),
-                        move |s: &mut S| {
-                            if !interactive {
-                                return;
-                            }
-                            let e = &mut access(s).editor;
-                            e.skip_tls_verify = !e.skip_tls_verify;
-                            e.confirm_change = false;
-                            e.error = None;
-                        },
-                    ),
-                    chrome::info_tip(
+                    )
+                    .on_toggle(move |s: &mut S| {
+                        if !interactive {
+                            return;
+                        }
+                        let e = &mut access(s).editor;
+                        e.skip_tls_verify = !e.skip_tls_verify;
+                        e.confirm_change = false;
+                        e.error = None;
+                    })
+                    .build(),
+                    info_trigger::tip(
                         t("folderSelection.browseMenu.skipTls"),
                         t("settings.servers.dialog.skipTls"),
                         editor.tls_help_open,
@@ -1123,49 +1138,41 @@ impl Servers {
                     ),
                 ));
             if editor.confirm_change {
-                body = body.child(
-                    text(t("remoteRestore.confirmChange"))
-                        .text_role(TextRole::Label)
-                        .role("alert")
-                        .wrap(),
-                );
+                body = body.child(rune_theme_codenomad::feedback::inline_alert(t(
+                    "remoteRestore.confirmChange",
+                )));
             }
             if let Some(err_key) = editor.error {
-                body = body.child(chrome::palette::save_error(t(err_key)));
+                body = body.child(rune_theme_codenomad::feedback::inline_error(t(err_key)));
             }
-            body = body.child(
-                chrome::trailing_action_row()
-                    .child(chrome::secondary_action(
-                        t("folderSelection.servers.dialog.cancel"),
-                        !interactive || self.busy,
-                        move |s: &mut S| {
-                            if !interactive {
-                                return;
-                            }
-                            let servers = access(s);
-                            if servers.editor.confirm_change {
-                                servers.editor.confirm_change = false;
-                            } else {
-                                servers.dismiss_overlay();
-                            }
-                        },
-                    ))
-                    .child(chrome::secondary_action(
-                        t("folderSelection.servers.dialog.save"),
-                        !interactive || self.busy,
-                        move |s: &mut S| {
-                            if !interactive {
-                                return;
-                            }
-                            let prefs = save_shared.borrow();
-                            access(s).submit_editor(
-                                &prefs,
-                                secret_entry_allowed,
-                                save_wake.clone(),
-                            );
-                        },
-                    )),
-            );
+            body = body.child(rune_theme_codenomad::button::confirm_footer(
+                chrome::secondary_action(
+                    t("folderSelection.servers.dialog.cancel"),
+                    !interactive || self.busy,
+                    move |s: &mut S| {
+                        if !interactive {
+                            return;
+                        }
+                        let servers = access(s);
+                        if servers.editor.confirm_change {
+                            servers.editor.confirm_change = false;
+                        } else {
+                            servers.dismiss_overlay();
+                        }
+                    },
+                ),
+                chrome::primary_action(
+                    t("folderSelection.servers.dialog.save"),
+                    !interactive || self.busy,
+                    move |s: &mut S| {
+                        if !interactive {
+                            return;
+                        }
+                        let prefs = save_shared.borrow();
+                        access(s).submit_editor(&prefs, secret_entry_allowed, save_wake.clone());
+                    },
+                ),
+            ));
             use rune_theme_codenomad::window_control::{CloseKind, close_button_with_disabled};
             let close_btn = close_button_with_disabled(
                 CloseKind::Window,

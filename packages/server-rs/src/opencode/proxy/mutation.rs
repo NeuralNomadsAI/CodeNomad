@@ -4,15 +4,15 @@ use std::{path::PathBuf, sync::Arc, time::Duration};
 use axum::{
     body::Body,
     http::{Method, StatusCode as Status},
-    response::{IntoResponse, Response},
+    response::Response,
 };
 use serde_json::{Value, json};
 
 use super::guards::{
-    carrier_denied, directory_identity, foreign, is_account_mutation, is_account_no_store_route, is_json_content_type,
-    is_mcp_toggle, is_workspace_location_mutation, marker, one_location, same_directory, same_target, schedule_input,
+    carrier_denied, directory_identity, foreign, is_account_mutation, is_account_no_store_route, is_carrier_session,
+    is_json_content_type, is_mcp_toggle, is_workspace_location_mutation, one_location, same_directory, same_target,
+    schedule_input,
 };
-use crate::missions::human_answer;
 use crate::opencode::{Endpoint, controls, proof_read::ProofReadBudget, upstream_error};
 use crate::worktrees::ownership::DirectoryAuthority;
 use crate::{Error, Shared, Workspace, error, not_found, unavailable};
@@ -85,14 +85,10 @@ impl InputRecheck<'_> {
         .map_err(|err| if err.0.is_server_error() { crate::opencode::pre_dispatch_unavailable() } else { err })?
         .filter(|current| admitted.same_checkout(current))
         .ok_or_else(foreign)?;
-        let fresh = crate::opencode::session_record_before(
-            self.app,
-            self.endpoint,
-            self.session.ok_or_else(|| crate::opencode::pre_dispatch_unavailable())?,
-            self.proof_budget,
-        )
-        .await
-        .map_err(|e| if e.0 == Status::BAD_GATEWAY { crate::opencode::pre_dispatch_unavailable() } else { e })?;
+        let session_id = self.session.ok_or_else(|| crate::opencode::pre_dispatch_unavailable())?;
+        let fresh = crate::opencode::session_record_before(self.app, self.endpoint, session_id, self.proof_budget)
+            .await
+            .map_err(|e| if e.0 == Status::BAD_GATEWAY { crate::opencode::pre_dispatch_unavailable() } else { e })?;
         let fresh_dir = fresh["location"]["directory"].as_str();
         let bound_ok = self
             .bound_directory
@@ -104,7 +100,7 @@ impl InputRecheck<'_> {
         {
             return Err(foreign());
         }
-        if marker(&fresh) {
+        if is_carrier_session(session_id, &fresh) {
             return Err(carrier_denied());
         }
         self.principal.live()?;
@@ -428,7 +424,7 @@ pub(super) async fn prepare_mutation(ctx: MutationContext<'_>) -> Result<Mutatio
     if send_input {
         crate::worktrees::fence_test_trace::before_admission().await;
     }
-    let mut mutation = if !matches!(head.method, Method::GET | Method::HEAD) {
+    let mutation = if !matches!(head.method, Method::GET | Method::HEAD) {
         use crate::worktrees::fence;
         let physical = match crate::files::paths::canonical(&app.scope, directory) {
             Some(physical) => physical,
@@ -716,28 +712,6 @@ pub(super) async fn prepare_mutation(ctx: MutationContext<'_>) -> Result<Mutatio
     } else {
         None
     };
-    if session.is_some()
-        && let Some(form) = human_answer::form_reply(route, &head.method)
-    {
-        if human_answer::reply(
-            app,
-            workspace,
-            endpoint,
-            &head,
-            &principal,
-            actual.as_ref().ok_or_else(|| upstream_error())?,
-            form,
-            input.as_ref().ok_or_else(|| upstream_error())?,
-            &mut mutation,
-        )
-        .await?
-        {
-            return Ok(MutationOutcome::Early(Status::NO_CONTENT.into_response()));
-        }
-        if !app.native.endpoint().is_some_and(|current| std::sync::Arc::ptr_eq(&current, endpoint)) {
-            return Err(upstream_error());
-        }
-    }
     let receipt = if let Some(request) = permission_snapshot {
         Some(
             crate::sessions::receipts::prepare(
@@ -763,7 +737,7 @@ pub(super) async fn prepare_mutation(ctx: MutationContext<'_>) -> Result<Mutatio
             if actual.as_ref().is_none_or(|record| !same_target(record, &fresh)) {
                 return Err(foreign());
             }
-            if marker(&fresh) {
+            if is_carrier_session(session, &fresh) {
                 return Err(carrier_denied());
             }
             let fresh_dir = fresh["location"]["directory"].as_str().ok_or_else(foreign)?;

@@ -13,17 +13,25 @@ use crate::{
 use codenomad_client::prompt::{Delivery, message_id};
 use rune::{Tx, edit::TextEdit};
 
-pub(crate) fn command_held(s: &State) -> bool {
+fn command_held_inner(s: &State, unconfirmed_only: bool) -> bool {
     (!s.composer.shell_mode
         && s.composer.holds_shell_draft(
             &s.draft,
             &s.composer.draft,
             s.composer.attachments_missing,
         ))
-        || command_receipts::repeats_unconfirmed(s)
+        || if unconfirmed_only {
+            command_receipts::repeats_unconfirmed(s)
+        } else {
+            command_receipts::repeats(s)
+        }
         || s.command_receipts.full()
             && (s.composer.shell_mode
                 || s.composer.picker.selected_command(&s.draft.text).is_some())
+}
+
+pub(crate) fn command_held(s: &State) -> bool {
+    command_held_inner(s, true)
 }
 
 pub fn can_send(s: &State) -> bool {
@@ -84,9 +92,8 @@ pub fn can_send(s: &State) -> bool {
         && !s.composer.attachments_missing
         && s.composer.unconfirmed.is_none()
         && !workspace::has_unconfirmed(s)
-        && !command_held(s)
+        && !command_held_inner(s, false)
         && !workspace::prompt_receipts_full(s)
-        && !command_receipts::repeats(s)
         && payload_ready
         && s.commands.as_ref().is_some_and(|tx| !tx.is_closed())
         && s.agent
@@ -264,7 +271,7 @@ pub fn send(s: &mut State, tx: &mut Tx, alternate: bool) {
     s.composer.thinking_picker = None;
     s.composer.model_picker_active = None;
     if let Some(agent) = s.agent.as_mut() {
-        agent.picker = false;
+        agent.close_picker();
     }
     if s.no_session_composer_active() {
         auto_session::start(s, alternate);
@@ -545,11 +552,12 @@ fn focus_conversation_after_send(s: &mut State, tx: &mut Tx) {
     }
 }
 
-fn renew_editor(_s: &mut State, _tx: &mut Tx) {
+fn renew_editor(s: &mut State, _tx: &mut Tx) {
+    s.composer.clear_undo_prefill_marker();
     #[cfg(target_arch = "wasm32")]
     {
-        _s.rotate_composer_input();
-        if _s.draft.focused {
+        s.rotate_composer_input();
+        if s.draft.focused {
             _tx.focus_when_shown("composer", false);
         }
     }

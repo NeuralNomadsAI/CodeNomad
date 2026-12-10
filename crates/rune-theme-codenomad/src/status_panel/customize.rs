@@ -1,12 +1,11 @@
-use super::{COMPACT_ICON_BTN, DETACH_WINDOW, DOCK_BACK, SETTINGS_2};
+use super::{DETACH_WINDOW, DOCK_BACK, SETTINGS_2};
 use crate::{
     Length, Space,
-    icon_button::IconButton,
+    icon_button::{IconButton, IconButtonProfile},
     layout::{self, Layout, enter_action},
     tokens,
 };
 use rune::{El, Icon, TextStyle, Tx, col, row, text};
-use rune_kit::ControlSize;
 use std::rc::Rc;
 
 /// Right-panel customize trigger (`.icon-toggle` button with Settings2 sliders icon).
@@ -17,11 +16,7 @@ pub fn customize_trigger<S: 'static>(
     press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
     IconButton::disclosure(&SETTINGS_2, label, open)
-        .control_size(if touch {
-            ControlSize::Large
-        } else {
-            ControlSize::Regular
-        })
+        .profile(IconButtonProfile::Header { touch })
         .key("right-panel-customize-toggle")
         .on_press_tx(press)
         .build()
@@ -34,11 +29,7 @@ pub fn detach_trigger<S: 'static>(
     press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
     IconButton::action(&DETACH_WINDOW, label)
-        .control_size(if touch {
-            ControlSize::Large
-        } else {
-            ControlSize::Regular
-        })
+        .profile(IconButtonProfile::Header { touch })
         .key("right-panel-detach-toggle")
         .on_press_tx(press)
         .build()
@@ -47,7 +38,7 @@ pub fn detach_trigger<S: 'static>(
 /// Reattach a floating extension window back to the main window's right panel.
 pub fn reattach_trigger<S: 'static>(label: &str, press: impl Fn(&mut S, &mut Tx) + 'static) -> El {
     IconButton::action(&DOCK_BACK, label)
-        .control_size(ControlSize::Regular)
+        .profile(IconButtonProfile::Header { touch: false })
         .key("detached-panel-reattach")
         .on_press_tx(press)
         .build()
@@ -56,32 +47,19 @@ pub fn reattach_trigger<S: 'static>(label: &str, press: impl Fn(&mut S, &mut Tx)
 /// Shell chrome for a detached floating right-panel extension window.
 pub fn detached_panel_window(title: &str, reattach_btn: El, body: El) -> El {
     let t = tokens(layout::dark());
-    let border = t.metric("tabActive", "borderBottomWidth").px();
-    let edge = t.color("tab-border");
+    let header = crate::window_frame::UtilityHeader::new(title)
+        .surface(crate::window_frame::HeaderSurface::PanelBar)
+        .height_px(t.length(Length::PanelHeader).px())
+        .pad_xy(Space::Sm, Space::Xs)
+        .title_style(customize_font("font-weight-semibold"))
+        .heading_role(false)
+        .action(reattach_btn)
+        .build();
     col()
         .full_width()
         .full_height()
         .reading_surface()
-        .child(
-            row()
-                .w_full()
-                .h(t.length(Length::PanelHeader).px())
-                .px(t.space(Space::Sm).px())
-                .gap(t.space(Space::Sm).px())
-                .items_center()
-                .fill(t.color("surface-shade-light"))
-                .border_sides([0.0, 0.0, border, 0.0], edge)
-                .border_layout()
-                .child(
-                    text(title)
-                        .font(customize_font("font-weight-semibold"))
-                        .color(t.color("text-primary"))
-                        .truncate()
-                        .grow(1.0)
-                        .min_w(0.0),
-                )
-                .child(reattach_btn),
-        )
+        .child(header)
         .child(body.remaining())
 }
 
@@ -139,7 +117,7 @@ pub fn right_panel_header_with_action(
                 .h_full()
                 .pr(inset(right))
                 .justify_end()
-                .items_center()
+                .items_start()
                 .border_sides([0.0, 0.0, border, 0.0], edge)
                 .border_layout()
                 .children(trailing_action.map(|btn| {
@@ -194,48 +172,21 @@ pub(super) fn customize_paragraph(message: &str, color: &str) -> El {
         .min_w(0.0)
 }
 
-/// The app's own checkbox, as in Settings, rather than the browser's that Solid shows here.
-pub(super) fn customize_check(checked: bool) -> El {
-    crate::settings::checkbox_box(checked, false).a11y_hidden()
-}
-
-/// Solid's `.window-action`: a small bordered text button.
+/// Small bordered text button for right-panel customization actions.
 pub(super) fn customize_action<S: 'static>(
     key: &str,
     label: &str,
     disabled: bool,
     press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
-    let t = tokens(layout::dark());
-    let action = Rc::new(press);
-    let on_press = action.clone();
-    let button = row()
+    crate::button::Button::secondary(label)
         .key(key)
-        .min_h(COMPACT_ICON_BTN)
-        .center()
-        .px(t.space(Space::Sm).px())
-        .role("button")
-        .label(label)
+        .control_size(rune_kit::ControlSize::Small)
+        .surface(crate::button::ButtonSurface::Outline)
+        .muted(true)
         .disabled(disabled)
-        .focusable(!disabled)
-        .border(1.0, t.color("border-base"))
-        .border_layout()
-        .child(
-            text(label)
-                .font(TextStyle::new(
-                    t.number("font-size-xs").px(),
-                    t.number("font-weight-medium").px(),
-                ))
-                .color(t.color("text-secondary")),
-        );
-    if disabled {
-        return button.opacity(0.5);
-    }
-    button
-        .hover(t.color("surface-hover"))
-        .focus_ring(1.0, -1.0, t.color("focus-ring-color"))
-        .on_press_tx(move |s, tx| on_press(s, tx))
-        .on_key(enter_action(action))
+        .on_press_tx(press)
+        .build()
 }
 
 /// Floating popover for right-panel tabs and Status sections customization, following
@@ -253,29 +204,15 @@ pub fn customization_popover<S: 'static>(
 ) -> El {
     let t = tokens(layout::dark());
     let sm = t.space(Space::Sm).px();
-    let reset = Rc::new(on_reset);
-    let reset_press = reset.clone();
-    let reset_btn = row()
+    let reset_btn = crate::button::Button::secondary(reset_label)
         .key("right-panel-customize-reset")
+        .control_size(rune_kit::ControlSize::Small)
+        .surface(crate::button::ButtonSurface::Outline)
+        .muted(true)
+        .on_press_tx(on_reset)
+        .build()
         .w_full()
-        .center()
-        .mt(sm)
-        .px(sm)
-        .py(t.space(Space::Xs).px())
-        .role("button")
-        .label(reset_label)
-        .focusable(true)
-        .border(1.0, t.color("border-base"))
-        .border_layout()
-        .hover(t.color("surface-hover"))
-        .focus_ring(1.0, -1.0, t.color("focus-ring-color"))
-        .on_press_tx(move |s, tx| reset_press(s, tx))
-        .on_key(enter_action(reset))
-        .child(
-            text(reset_label)
-                .font(customize_font("font-weight-medium"))
-                .color(t.color("text-secondary")),
-        );
+        .mt(sm);
     let popover = col()
         .key("right-panel-customization-popover")
         .role("dialog")
@@ -298,7 +235,7 @@ pub fn customization_popover<S: 'static>(
         .on_mount(|_: &mut S, tx| {
             tx.focus("right-panel-customization-popover", tx.focus_visible());
         })
-        .on_background_press_tx(|_: &mut S, tx| tx.live_only())
+        .on_background_press(|_: &mut S, tx: &mut rune::Tx| tx.live_only())
         .child(
             col()
                 .key("right-panel-customization-grid")
@@ -400,7 +337,7 @@ pub fn customization_status_parent_row_movable<S: 'static>(
         .expanded(expanded)
         .focusable(true)
         .focus_ring(1.0, 2.0, t.color("focus-ring-color"))
-        .on_press_tx(move |s, tx| on_press(s, tx))
+        .on_press(move |s: &mut S, tx: &mut rune::Tx| on_press(s, tx))
         .on_key(move |s: &mut S, event, tx| {
             if event.mods == rune::Mods::default() {
                 let step = match event.key {
@@ -458,39 +395,24 @@ pub fn customization_item_row<S: 'static>(
 ) -> El {
     let t = tokens(layout::dark());
     let key_for_touch = key.clone();
-    let item = row()
-        .key(key)
-        .w_full()
-        .items_center()
-        .gap(t.space(Space::Sm).px())
-        .py(t.space(Space::Xs).px())
-        .pl(if indented { CUSTOMIZE_INDENT } else { 0.0 })
-        .role("checkbox")
-        .checked(checked)
-        .label(label)
-        .disabled(disabled)
-        .focusable(!disabled)
-        .child(customize_check(checked))
-        .child(customize_text(label));
+    let mut item =
+        crate::selection_controls::Checkbox::custom(label, checked, customize_text(label))
+            .disabled(disabled)
+            .locked(locked)
+            .on_toggle_tx(on_toggle)
+            .build()
+            .key(key)
+            .py(t.space(Space::Xs).px())
+            .pl(if indented { CUSTOMIZE_INDENT } else { 0.0 });
     if disabled {
-        return item.opacity(0.55);
+        return item;
     }
-    // A locked box cannot be unchecked, yet it keeps the focus: its row still moves.
-    let mut item = item.aria_disabled(locked);
     if on_move.is_some() {
         item = item.shortcut_hint("ArrowUp ArrowDown");
     }
     let touch_move = on_move.clone();
-    let toggle = Rc::new(on_toggle);
-    let press = toggle.clone();
-    let trigger = item
-        .focus_ring(1.0, 2.0, t.color("focus-ring-color"))
-        .on_press_tx(move |s, tx| {
-            if !locked {
-                press(s, tx);
-            }
-        })
-        .on_key(move |s: &mut S, key, tx| {
+    let trigger = if let Some(on_move) = on_move {
+        item.on_key(move |s: &mut S, key, tx| {
             if key.mods != rune::Mods::default() {
                 return false;
             }
@@ -499,23 +421,15 @@ pub fn customization_item_row<S: 'static>(
                 rune::Key::Down => 1,
                 _ => 0,
             };
-            if step != 0 {
-                let Some(on_move) = &on_move else {
-                    return false;
-                };
-                on_move(s, step, tx);
-                return true;
-            }
-            let activate =
-                key.key == rune::Key::Enter || matches!(&key.key, rune::Key::Text(ch) if ch == " ");
-            if !activate {
+            if step == 0 {
                 return false;
             }
-            if !locked && !tx.key_repeat() {
-                toggle(s, tx);
-            }
+            on_move(s, step, tx);
             true
-        });
+        })
+    } else {
+        item
+    };
     if let Some(on_move) = touch_move
         && layout::touch_controls()
     {
@@ -569,7 +483,7 @@ pub fn customization_disclosure<S: 'static>(
         .expanded(expanded)
         .focusable(true)
         .focus_ring(1.0, 2.0, t.color("focus-ring-color"))
-        .on_press_tx(move |s, tx| on_press(s, tx))
+        .on_press(move |s: &mut S, tx: &mut rune::Tx| on_press(s, tx))
         .on_key(enter_action(action))
         .child(marker)
         .child(customize_text(label))

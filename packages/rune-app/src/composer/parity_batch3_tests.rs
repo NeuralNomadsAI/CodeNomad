@@ -683,6 +683,7 @@ fn ba73_thinking_menu_renders_40px_rows_and_blue_checkmark_on_current_value() {
 #[test]
 fn model_picker_clears_search_on_close_and_reopen() {
     let (mut rt, _rx) = chat_runtime((1080.0, 720.0));
+    rt.on_key = Some(crate::shell::keys);
     let (ui, _jobs_rx, _confirm) = sample_agent_ui();
     rt.update(|s, _| {
         s.agent = Some(ui);
@@ -727,17 +728,131 @@ fn model_picker_clears_search_on_close_and_reopen() {
         "favorites-only toggle must be re-enabled after reopening picker"
     );
 
-    // Also verify toggling closed via trigger clears an active search.
+    // Verify Escape dismissal clears search text.
     rt.update(|s, _| {
         if let Some(a) = s.agent.as_mut() {
             a.search.replace_text("sonnet");
         }
     });
     rt.frame(0.02);
-    click(&mut rt, "composer-model-selector");
+    press_key(&mut rt, Key::Escape);
     assert!(rt.find("composer-model-menu").is_none());
     assert!(
         rt.state.agent.as_ref().unwrap().search.text.is_empty(),
-        "toggling model picker closed must clear search text"
+        "Escape dismissal must clear search text"
     );
+
+    // Verify shell-level Escape path (when focus is outside the picker popover) clears search.
+    click(&mut rt, "composer-model-selector");
+    rt.update(|s, tx| {
+        if let Some(a) = s.agent.as_mut() {
+            a.search.replace_text("opus");
+        }
+        tx.focus("composer-model-selector", false);
+    });
+    rt.frame(0.02);
+    assert!(rt.state.agent.as_ref().unwrap().picker);
+    press_key(&mut rt, Key::Escape);
+    assert!(rt.find("composer-model-menu").is_none());
+    assert!(
+        rt.state.agent.as_ref().unwrap().search.text.is_empty(),
+        "shell-level Escape dismissal must clear search text"
+    );
+
+    // Verify Tab dismissal clears search text.
+    click(&mut rt, "composer-model-selector");
+    rt.update(|s, _| {
+        if let Some(a) = s.agent.as_mut() {
+            a.search.replace_text("opus");
+        }
+    });
+    rt.frame(0.02);
+    press_key(&mut rt, Key::Tab);
+    assert!(rt.find("composer-model-menu").is_none());
+    assert!(
+        rt.state.agent.as_ref().unwrap().search.text.is_empty(),
+        "Tab dismissal must clear search text"
+    );
+
+    // Verify choose_model directly clears search text.
+    click(&mut rt, "composer-model-selector");
+    rt.update(|s, _| {
+        if let Some(a) = s.agent.as_mut() {
+            a.busy = false;
+            a.fixture_ready();
+            a.search.replace_text("gpt");
+            a.choose_model(json!({"providerID": "openai", "id": "gpt-5"}));
+        }
+    });
+    rt.frame(0.02);
+    assert!(rt.find("composer-model-menu").is_none());
+    assert!(
+        rt.state.agent.as_ref().unwrap().search.text.is_empty(),
+        "choose_model must clear search text"
+    );
+
+    // Verify toggle_picker directly (not scrim click) clears search text when toggling closed.
+    click(&mut rt, "composer-model-selector");
+    rt.update(|s, _| {
+        if let Some(a) = s.agent.as_mut() {
+            a.search.replace_text("sonnet");
+            a.toggle_picker();
+        }
+    });
+    rt.frame(0.02);
+    assert!(rt.find("composer-model-menu").is_none());
+    assert!(
+        rt.state.agent.as_ref().unwrap().search.text.is_empty(),
+        "toggle_picker closing must clear search text"
+    );
+
+    // Verify opening another selector / external close paths clear search and IME composition,
+    // and never leave IME composition blocking shortcuts once closed.
+    click(&mut rt, "composer-model-selector");
+    rt.update(|s, _| {
+        if let Some(a) = s.agent.as_mut() {
+            a.busy = false;
+            a.fixture_ready();
+            a.search.replace_text("sonnet");
+            a.search
+                .ime(&rune::edit::Ime::Preedit("ni".into(), None, Vec::new()));
+        }
+    });
+    rt.frame(0.02);
+    assert!(rt.state.agent.as_ref().unwrap().search.is_composing());
+    rt.update(|s, tx| {
+        super::selectors::open_agent_selector(s, tx);
+    });
+    rt.frame(0.02);
+    assert!(!rt.state.agent.as_ref().unwrap().picker);
+    assert!(
+        rt.state.agent.as_ref().unwrap().search.text.is_empty(),
+        "opening agent selector must close model picker via close_picker and clear search"
+    );
+    assert!(
+        !rt.state.agent.as_ref().unwrap().search.is_composing(),
+        "closing model picker via external selector must clear active IME composition"
+    );
+
+    // Verify renew_scope (screen.rs) also clears search and composition.
+    // Close the agent menu opened above so its scrim does not intercept the model-selector click.
+    rt.update(|s, _| s.composer.agent_picker = None);
+    rt.frame(0.02);
+    click(&mut rt, "composer-model-selector");
+    assert!(
+        rt.state.agent.as_ref().unwrap().picker,
+        "model picker must be open before renew_scope"
+    );
+    rt.update(|s, _| {
+        if let Some(a) = s.agent.as_mut() {
+            a.search.replace_text("gpt");
+            a.search
+                .ime(&rune::edit::Ime::Preedit("ka".into(), None, Vec::new()));
+        }
+        s.renew_scope();
+    });
+    rt.frame(0.02);
+    assert!(!rt.state.agent.as_ref().unwrap().picker);
+    assert!(rt.state.agent.as_ref().unwrap().search.text.is_empty());
+    assert!(!rt.state.agent.as_ref().unwrap().search.is_composing());
 }

@@ -1,11 +1,10 @@
 //! One-time Mission create, edit (`mission.configure`), delete (`mission.delete`),
 //! and cleanup-retry controller owned by `missions::Panel`.
 mod drafts;
-mod followed;
 mod poll;
 mod wire;
 pub(super) use self::drafts::{
-    CreateDraft, DeleteDraft, EditDraft, Mode, PollEffect, ReadFieldError,
+    CreateDraft, CreatePicker, DeleteDraft, EditDraft, Mode, PollEffect, ReadFieldError,
 };
 use self::wire::read_whole_field;
 pub(super) use self::wire::{
@@ -147,11 +146,10 @@ impl OneTimeController {
     }
 
     pub(super) fn cancel_reads(&mut self) {
-        if let Some(Mode::Create(draft)) = &mut self.mode {
-            if let Some(calendar) = draft.calendar.as_mut() {
-                calendar.coordinator.cancel();
-            }
-            draft.followed.cancel();
+        if let Some(Mode::Create(draft)) = &mut self.mode
+            && let Some(calendar) = draft.calendar.as_mut()
+        {
+            calendar.coordinator.cancel();
         }
         if let Some(cancel) = self.read_cancel.take() {
             cancel.cancel();
@@ -188,11 +186,6 @@ impl OneTimeController {
         }
         match &mut self.mode {
             Some(Mode::Create(draft)) => {
-                if draft.uncertain_request.is_none()
-                    && let Some(more) = draft.followed.resume_needed()
-                {
-                    draft.followed.load(backend, project_hint, wake, more);
-                }
                 if draft.profiles_open
                     && self.catalog.is_none()
                     && !self.catalog_loading
@@ -250,15 +243,6 @@ impl OneTimeController {
         self.prefs_loading = false;
     }
 
-    pub(super) fn reset_followed_scope(&mut self) {
-        if !self.busy
-            && let Some(Mode::Create(draft)) = &mut self.mode
-            && draft.uncertain_request.is_none()
-        {
-            draft.followed = Default::default();
-        }
-    }
-
     pub(super) fn close(&mut self) {
         if self.busy {
             return;
@@ -278,6 +262,16 @@ impl OneTimeController {
     }
 
     pub(super) fn open_create(&mut self, backend: &Backend, reads: &Reads, wake: &Wake) {
+        self.open_create_with_parent(backend, reads, wake, None);
+    }
+
+    pub(super) fn open_create_with_parent(
+        &mut self,
+        backend: &Backend,
+        reads: &Reads,
+        wake: &Wake,
+        parent_id: Option<String>,
+    ) {
         if self.busy || self.is_open() {
             return;
         }
@@ -294,7 +288,9 @@ impl OneTimeController {
             return;
         }
         self.error = None;
-        self.mode = Some(Mode::Create(Box::new(CreateDraft::new(&self.prefs))));
+        let mut draft = CreateDraft::new(&self.prefs);
+        draft.parent_id = parent_id;
+        self.mode = Some(Mode::Create(Box::new(draft)));
         if !self.prefs_loaded {
             self.load_prefs(backend, reads, wake);
         }

@@ -15,7 +15,7 @@ pub use menu_bar::{MenuBar, MenuBarPick};
 pub mod transcript_filters;
 use crate::{
     Length, Space, TextRole, kit,
-    layout::{self, Layout, enter_action},
+    layout::{self, Layout},
     tokens,
 };
 pub use header_tabs::{
@@ -24,12 +24,10 @@ pub use header_tabs::{
 };
 pub use popup_fallback::{PopupMenuRequest, popup_fallback};
 use rune::{App, AppSpec, Cx, El, Icon, Tx, col, el, row, text};
-use rune_kit::{
-    Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, SidebarRow, WindowTitlebar,
-};
-use std::rc::Rc;
+use rune_kit::{ControlSize, SidebarRow, WindowTitlebar};
 pub use titlebar_menu::{
-    TitlebarMenuEntry, focused_titlebar_editor, titlebar_menu_button, titlebar_menu_popover,
+    TitlebarMenuEntry, focused_titlebar_editor, titlebar_menu_button, titlebar_menu_compact_button,
+    titlebar_menu_popover,
 };
 
 // Shell layout breakpoints; `assets/theme.json` (`layout`) copies the right drawer's for fixtures.
@@ -338,6 +336,27 @@ pub fn application_quitting() -> bool {
     rune::quitting()
 }
 
+/// Minimum logical menu-strip width required to display all five top-level desktop menus
+/// comfortably across supported locales without crowding the window caption buttons.
+const TITLEBAR_MENUS_MIN_WIDTH: f32 = 320.0;
+const TITLEBAR_LOGO_SIZE: f32 = 16.0;
+
+pub fn titlebar_compact_menus<S>(cx: &Cx<S>) -> bool {
+    if !cfg!(any(target_os = "windows", target_os = "linux")) {
+        return false;
+    }
+    let (window_w, _) = cx.window_size();
+    if !window_w.is_finite() || window_w <= 0.0 {
+        return false;
+    }
+    let t = tokens(layout::dark());
+    let gutter = t.space(Space::Md).px();
+    let gap = t.space(Space::Sm).px();
+    let insets = cx.chrome_insets();
+    let reserved = insets.leading + insets.trailing + 2.0 * gutter + TITLEBAR_LOGO_SIZE + gap;
+    (window_w - reserved) < TITLEBAR_MENUS_MIN_WIDTH
+}
+
 pub fn titlebar<S>(cx: &mut Cx<S>, title: &str, rtl: bool, menus: El) -> El {
     let t = tokens(layout::dark());
     let gutter = t.space(Space::Md).px();
@@ -361,14 +380,10 @@ pub fn titlebar<S>(cx: &mut Cx<S>, title: &str, rtl: bool, menus: El) -> El {
         })
         .fill(t.color("surface-shade-strong"));
     if cfg!(any(target_os = "windows", target_os = "linux")) {
-        let logo = crate::empty_state::brand_logo_icon(16.0).key("titlebar-app-logo");
-        bar = bar.leading(
-            row()
-                .center_y()
-                .gap(t.space(Space::Sm).px())
-                .child(logo)
-                .child(menus),
-        );
+        let logo = crate::empty_state::brand_logo_icon(TITLEBAR_LOGO_SIZE).key("titlebar-app-logo");
+        bar = bar
+            .leading(logo)
+            .tabs(menus.shrink().min_w(0.0).clip_rounded(0.0));
     } else {
         bar = bar
             .leading(
@@ -384,15 +399,12 @@ pub fn titlebar<S>(cx: &mut Cx<S>, title: &str, rtl: bool, menus: El) -> El {
 }
 
 pub fn titlebar_menu<S: 'static>(label: &str, activate: impl Fn(&mut S, &mut Tx) + 'static) -> El {
-    let activate = Rc::new(activate);
-    let press = activate.clone();
-    Button::new(label)
-        .variant(ButtonVariant::GhostMuted)
+    crate::button::Button::ghost(label)
+        .muted(true)
         .control_size(ControlSize::Small)
-        .on_press_tx(move |s, tx| press(s, tx))
-        .build(&kit(layout::dark()))
+        .on_press_tx(activate)
+        .build()
         .preserve_focus_on_press(true)
-        .on_key(enter_action(activate))
 }
 
 pub fn open_titlebar_menu<S: 'static>(
@@ -435,65 +447,9 @@ pub fn empty_conversation(title: &str) -> El {
 }
 
 /// Non-black progressive loading placeholder inside the conversation reading area:
-/// uses `--surface-canvas` with understated square-cornered `--surface-inset` skeleton rows
-/// and a screen-reader-accessible `role="status"` loading indicator.
+/// delegates to the shared `loading::conversation_skeleton` primitive.
 pub fn loading_conversation(loading_label: &'static str) -> El {
-    let t = tokens(layout::dark());
-    let pad = t.space(Space::Lg).px();
-    let gap = t.space(Space::Md).px();
-    let card_pad = t.space(Space::Md).px();
-    let bar_gap = t.space(Space::Sm).px();
-    let border = t.color("border-base");
-    let card_bg = t.color("surface-inset");
-    let muted = t.color("text-muted");
-    let skeleton_bar = |width_frac: f32, height: f32| {
-        el().w_frac(width_frac)
-            .h(height)
-            .fill(border)
-            .opacity(0.32)
-            .a11y_hidden()
-    };
-    let skeleton_card = |lines: &[(f32, f32)]| {
-        let mut card = col()
-            .w_full()
-            .padding(card_pad)
-            .gap(bar_gap)
-            .fill(card_bg)
-            .border(1.0, border)
-            .a11y_hidden();
-        for &(w, h) in lines {
-            card = card.child(skeleton_bar(w, h));
-        }
-        card
-    };
-    col()
-        .key("history-loading-skeleton")
-        .w_full()
-        .h_full()
-        .reading_surface()
-        .padding(pad)
-        .gap(gap)
-        .justify_end()
-        .child(skeleton_card(&[(0.22, 12.0), (0.86, 14.0), (0.64, 14.0)]))
-        .child(skeleton_card(&[
-            (0.18, 12.0),
-            (0.92, 14.0),
-            (0.78, 14.0),
-            (0.45, 14.0),
-        ]))
-        .child(
-            row()
-                .w_full()
-                .justify_center()
-                .pt(t.space(Space::Xs).px())
-                .child(
-                    text(loading_label)
-                        .font(t.text(TextRole::Small))
-                        .color(muted)
-                        .role("status")
-                        .label_static(loading_label),
-                ),
-        )
+    crate::loading::conversation_skeleton(loading_label)
 }
 
 /// Non-interactive composer chrome shown during pending session selection so the
@@ -652,154 +608,13 @@ pub fn header_two_row(
         )
 }
 
-pub fn header_overflow_trigger<S: 'static>(
-    label: &'static str,
-    open: bool,
-    touch: bool,
-    first_item: &'static str,
-    last_item: &'static str,
-    toggle: impl Fn(&mut S, &mut Tx) + 'static,
-    open_menu: impl Fn(&mut S, &mut Tx) + 'static,
-) -> El {
-    crate::icon_button::IconButton::disclosure(&crate::icons::MORE_HORIZONTAL, label, open)
-        .control_size(if touch {
-            ControlSize::Large
-        } else {
-            ControlSize::Regular
-        })
-        .on_press_tx(move |s, tx| {
-            toggle(s, tx);
-            if !open {
-                if tx.by_keys() || tx.press_point().is_none() {
-                    tx.focus(first_item, true);
-                } else {
-                    tx.focus("session-header-actions-popover", false);
-                }
-            }
-        })
-        .build()
-        .on_key(move |s, event, tx| {
-            if event.mods != rune::Mods::default() {
-                return false;
-            }
-            let target = match event.key {
-                rune::Key::Down | rune::Key::Enter => first_item,
-                rune::Key::Up => last_item,
-                _ => return false,
-            };
-            open_menu(s, tx);
-            tx.focus(target, true);
-            true
-        })
-}
-
-pub fn header_overflow_menu<S: 'static>(
-    anchor: &str,
-    bounds: &str,
-    label: &str,
-    items: Vec<El>,
-    dismiss: impl Fn(&mut S, &mut Tx) + 'static,
-) -> El {
-    let dark = layout::dark();
-    let t = tokens(dark);
-    let body = col()
-        .key("session-header-actions-popover")
-        .role("menu")
-        .label(label)
-        .focus_group()
-        .focusable(true)
-        .tab_index(-1)
-        .focus_return(anchor)
-        .modal_tx(true, dismiss)
-        .w(220.0)
-        .py(t.space(Space::Xs).px())
-        .fill(t.color("surface-overlay"))
-        .border(1.0, t.color("border-base"))
-        .children(items);
-    rune_kit::popover::anchored(
-        &kit(dark),
-        body,
-        anchor,
-        rune_kit::Placement::BottomEnd,
-        t.popover_gap(),
-    )
-    .anchored_in(bounds)
-}
-
-pub fn header_overflow_item<S: 'static>(
-    key: &'static str,
-    glyph: &'static Icon,
-    label: &str,
-    active: bool,
-    press: impl Fn(&mut S, &mut Tx) + 'static,
-) -> El {
-    let t = tokens(layout::dark());
-    let press = Rc::new(press);
-    let click = press.clone();
-    let min_h = if layout::touch_controls() {
-        t.length(Length::TouchTarget).px()
-    } else {
-        32.0
-    };
-    row()
-        .key(key)
-        .w_full()
-        .min_h(min_h)
-        .px(t.space(Space::Sm).px())
-        .py(t.space(Space::Xs).px())
-        .items_center()
-        .gap(t.space(Space::Sm).px())
-        .role("menuitem")
-        .label(label)
-        .focusable(true)
-        .cursor(rune::Cursor::Pointer)
-        .no_focus_ring()
-        .focus_highlight(t.color("menu-item-hover-bg"))
-        .fill(if active {
-            t.color("menu-item-selected-bg")
-        } else {
-            rune::Color::TRANSPARENT
-        })
-        .hover(t.color("menu-item-hover-bg"))
-        .child(
-            rune::icon(glyph, t.length(Length::Icon).px())
-                .color(if active {
-                    t.color("text-primary")
-                } else {
-                    t.color("text-secondary")
-                })
-                .a11y_hidden(),
-        )
-        .child(
-            text(label)
-                .font(t.text(TextRole::Body))
-                .color(t.color("text-primary"))
-                .grow(1.0)
-                .shrink()
-                .truncate(),
-        )
-        .on_press_tx(move |s, tx| click(s, tx))
-        .on_key(enter_action(press))
-}
-
-pub fn control(icon: &'static Icon, label: &'static str, touch: bool) -> IconButton {
-    IconButton::new(icon)
-        .label(label)
-        .variant(IconButtonVariant::GhostMuted)
-        .control_size(if touch {
-            ControlSize::Large
-        } else {
-            ControlSize::Regular
-        })
-}
-
 pub fn older_button<S: 'static>(
     label: &'static str,
     busy: bool,
     activate: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
     crate::icon_button::IconButton::action(&icons::UP, label)
-        .control_size(ControlSize::Regular)
+        .profile(crate::icon_button::IconButtonProfile::Header { touch: false })
         .disabled(busy)
         .key("older")
         .on_press_tx(activate)
@@ -842,12 +657,8 @@ pub fn toggle<S: 'static>(
     let side = t.space(Space::Xs).px();
     let top = t.number("panel-header-action-center").px() - control_size(touch) / 2.0;
     let button = crate::icon_button::IconButton::disclosure(icon, label, open)
+        .profile(crate::icon_button::IconButtonProfile::Header { touch })
         .no_help()
-        .control_size(if touch {
-            ControlSize::Large
-        } else {
-            ControlSize::Regular
-        })
         .activate_on_space(false)
         .key(key)
         .on_press_tx(activate)
@@ -880,43 +691,7 @@ pub fn spacer() -> El {
     el().grow(1.0).min_w(0.0)
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ServiceDot {
-    Ready,
-    Pending,
-    Error,
-    Stopped,
-}
-
-pub fn status_dot(state: ServiceDot) -> El {
-    let t = tokens(layout::dark());
-    let size = t.space(Space::Sm).px();
-    let color = match state {
-        ServiceDot::Ready => t.color("status-ready-fg"),
-        ServiceDot::Pending => t.color("status-starting-fg"),
-        ServiceDot::Error => t.color("status-error-fg"),
-        ServiceDot::Stopped => t.color("text-muted"),
-    };
-    el().size(size, size)
-        .radius(size * 0.5)
-        .fill(color)
-        .a11y_hidden()
-}
-
-pub fn compact_switch<S: 'static>(
-    label: &str,
-    checked: bool,
-    disabled: bool,
-    toggle: impl Fn(&mut S) + 'static,
-) -> El {
-    rune_kit::Switch::new(checked)
-        .control_size(ControlSize::Small)
-        .label(label)
-        .hide_label()
-        .disabled(disabled)
-        .on_toggle(toggle)
-        .build(&kit(layout::dark()))
-}
+pub use crate::status_dot::ServiceDot;
 
 pub fn service_row(leading: Option<El>, title: &str, trailing: impl IntoIterator<Item = El>) -> El {
     let mut line = row().full_width().center_y().separate(Space::Xs);
@@ -937,20 +712,13 @@ pub fn service_header(trailing: impl IntoIterator<Item = El>) -> El {
 }
 
 pub fn service_heading_row(title: &str, trailing: impl IntoIterator<Item = El>) -> El {
-    row()
-        .full_width()
-        .center_y()
+    crate::section_header::SectionHeader::new(title)
+        .scale(crate::section_header::HeaderScale::Service)
+        .truncate_title(true)
+        .wrap_row(false)
         .separate(Space::Xs)
-        .child(
-            text(title)
-                .text_role(TextRole::Button)
-                .role("heading")
-                .truncate()
-                .min_w(0.0)
-                .grow(1.0)
-                .shrink(),
-        )
-        .children(trailing)
+        .trailing_items(trailing)
+        .build()
 }
 
 #[cfg(test)]

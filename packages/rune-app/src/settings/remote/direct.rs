@@ -9,7 +9,7 @@ use codenomad_client::{
 };
 use rune::{El, TextEdit, Waker, col, text};
 use rune_theme_codenomad::{
-    Space, TextRole, field_kit,
+    Space, TextRole, field_kit, info_trigger,
     layout::{self, Layout},
     settings as chrome,
 };
@@ -710,8 +710,9 @@ impl DirectAccess {
         let local_request = self.meta.as_ref().is_none_or(|m| m.local_request);
         let allow_external = self.allow_external();
         let refresh_shared = shared.clone();
-        let refresh = chrome::secondary_action(
+        let refresh = chrome::secondary_action_icon(
             t("remoteAccess.refresh"),
+            chrome::ActionIcon::Refresh,
             !available || loading || applying,
             move |s: &mut S| {
                 let Some(state) = access(s) else { return };
@@ -727,7 +728,7 @@ impl DirectAccess {
         .key("remote-access-refresh");
 
         let info = locked.then(|| {
-            chrome::info_tip(
+            info_trigger::tip(
                 t("remoteAccess.toggle.title"),
                 t("remoteAccess.toggle.locked"),
                 self.locked_info_open,
@@ -744,9 +745,11 @@ impl DirectAccess {
         } else {
             ListeningMode::All
         };
-        let switch = chrome::setting_switch(
+        let switch = rune_theme_codenomad::selection_controls::Switch::new(
             t("remoteAccess.toggle.title"),
             allow_external,
+        )
+        .disabled(
             !available
                 || loading
                 || applying
@@ -754,28 +757,25 @@ impl DirectAccess {
                 || !local_request
                 || !self.meta_verified
                 || self.meta.is_none(),
-            move |s: &mut S| {
-                if let Some(state) = access(s) {
-                    state.direct.disclosure_override = Some(true);
-                    state.direct.mode_error = None;
-                    state.direct.confirm_mode = Some(next_mode);
-                }
-            },
         )
+        .on_toggle(move |s: &mut S| {
+            if let Some(state) = access(s) {
+                state.direct.disclosure_override = Some(true);
+                state.direct.mode_error = None;
+                state.direct.confirm_mode = Some(next_mode);
+            }
+        })
+        .build()
         .key("remote-listening-mode-switch");
 
         let mut card = col()
             .full_width()
             .separate(Space::Sm)
-            .child(
-                layout::action_row()
-                    .child(
-                        text(t("remoteAccess.sections.listeningMode.label"))
-                            .text_role(TextRole::Title)
-                            .role("heading"),
-                    )
-                    .child(refresh),
-            )
+            .child(chrome::remote_card_header(
+                "shield-check",
+                t("remoteAccess.sections.listeningMode.label"),
+                Some(refresh),
+            ))
             .child(chrome::setting_row_with_info(
                 t("remoteAccess.toggle.title"),
                 info,
@@ -813,43 +813,36 @@ impl DirectAccess {
                             .text_role(TextRole::Small)
                             .wrap(),
                     )
-                    .child(
-                        layout::action_row()
-                            .child(
-                                chrome::primary_action(
-                                    t("alertDialog.actions.confirm"),
-                                    !available || loading || applying || !self.meta_verified,
-                                    move |s: &mut S| {
-                                        let Some(state) = access(s) else { return };
-                                        let prefs = confirm_shared.borrow();
-                                        if let Some(backend) =
-                                            prefs.backend.as_ref().filter(|_| prefs.can_retry())
-                                            && let Some(wake) = prefs
-                                                .window_wake
-                                                .as_ref()
-                                                .or(prefs.main_wake.as_ref())
-                                        {
-                                            state.direct.start_listening_mode(
-                                                &prefs, backend, wake, target,
-                                            );
-                                        }
-                                    },
-                                )
-                                .key("remote-listening-confirm-apply"),
-                            )
-                            .child(
-                                chrome::secondary_action(
-                                    t("remoteAccess.listeningMode.restartConfirm.cancelLabel"),
-                                    applying,
-                                    move |s: &mut S| {
-                                        if let Some(state) = access(s) {
-                                            state.direct.confirm_mode = None;
-                                        }
-                                    },
-                                )
-                                .key("remote-listening-confirm-cancel"),
-                            ),
-                    ),
+                    .child(rune_theme_codenomad::button::confirm_footer(
+                        chrome::secondary_action(
+                            t("remoteAccess.listeningMode.restartConfirm.cancelLabel"),
+                            applying,
+                            move |s: &mut S| {
+                                if let Some(state) = access(s) {
+                                    state.direct.confirm_mode = None;
+                                }
+                            },
+                        )
+                        .key("remote-listening-confirm-cancel"),
+                        chrome::primary_action(
+                            t("alertDialog.actions.confirm"),
+                            !available || loading || applying || !self.meta_verified,
+                            move |s: &mut S| {
+                                let Some(state) = access(s) else { return };
+                                let prefs = confirm_shared.borrow();
+                                if let Some(backend) =
+                                    prefs.backend.as_ref().filter(|_| prefs.can_retry())
+                                    && let Some(wake) =
+                                        prefs.window_wake.as_ref().or(prefs.main_wake.as_ref())
+                                {
+                                    state
+                                        .direct
+                                        .start_listening_mode(&prefs, backend, wake, target);
+                                }
+                            },
+                        )
+                        .key("remote-listening-confirm-apply"),
+                    )),
             );
         }
         if self.restart_notice {
@@ -861,7 +854,7 @@ impl DirectAccess {
             );
         }
         if let Some(err) = &self.mode_error {
-            card = card.child(chrome::palette::save_error(err.as_str()));
+            card = card.child(rune_theme_codenomad::feedback::inline_error(err.as_str()));
         }
         chrome::card(card)
     }
@@ -873,11 +866,14 @@ impl DirectAccess {
         access: fn(&mut S) -> Option<&mut Remote>,
         edit: fn(&mut S) -> &mut Remote,
     ) -> El {
-        let mut card = col().full_width().separate(Space::Sm).child(
-            text(t("remoteAccess.sections.serverPassword.label"))
-                .text_role(TextRole::Title)
-                .role("heading"),
-        );
+        let mut card = col()
+            .full_width()
+            .separate(Space::Sm)
+            .child(chrome::remote_card_header(
+                "shield-check",
+                t("remoteAccess.sections.serverPassword.label"),
+                None,
+            ));
 
         let Some(auth) = self.auth.as_ref().filter(|a| a.authenticated) else {
             let message = self
@@ -890,7 +886,7 @@ impl DirectAccess {
                     .children(
                         self.password_error
                             .as_ref()
-                            .map(|err| chrome::palette::save_error(err.as_str())),
+                            .map(|err| rune_theme_codenomad::feedback::inline_error(err.as_str())),
                     ),
             );
         };
@@ -899,13 +895,10 @@ impl DirectAccess {
         let saving = self.password_flight.is_some();
         let mutating = self.mutating(&shared.borrow());
         let local_request = self.meta.as_ref().is_some_and(|m| m.local_request);
-        card = card.child(
-            text(t("remoteAccess.username").replace("{username}", username))
-                .text_role(TextRole::Small)
-                .wrap(),
-        );
-
-        if local_request {
+        let username_line = text(t("remoteAccess.username").replace("{username}", username))
+            .text_role(TextRole::Small)
+            .wrap();
+        let toggle_action = local_request.then(|| {
             let toggle_label = t(if self.password_form_open {
                 "remoteAccess.password.actions.cancel"
             } else if auth.password_user_provided {
@@ -913,23 +906,22 @@ impl DirectAccess {
             } else {
                 "remoteAccess.password.actions.set"
             });
-            card = card.child(
-                chrome::secondary_action(
-                    toggle_label,
-                    !available || mutating || !self.meta_verified,
-                    move |s: &mut S| {
-                        if let Some(state) = access(s) {
-                            state.direct.password_form_open = !state.direct.password_form_open;
-                            state.direct.password_error = None;
-                            if !state.direct.password_form_open {
-                                state.direct.wipe_password_fields();
-                            }
+            chrome::secondary_action(
+                toggle_label,
+                !available || mutating || !self.meta_verified,
+                move |s: &mut S| {
+                    if let Some(state) = access(s) {
+                        state.direct.password_form_open = !state.direct.password_form_open;
+                        state.direct.password_error = None;
+                        if !state.direct.password_form_open {
+                            state.direct.wipe_password_fields();
                         }
-                    },
-                )
-                .key("remote-password-toggle"),
-            );
-        }
+                    }
+                },
+            )
+            .key("remote-password-toggle")
+        });
+        card = card.child(chrome::remote_summary_row([username_line], toggle_action));
 
         if local_request && self.password_form_open {
             let new_label = t("remoteAccess.password.form.newPassword");
@@ -972,29 +964,31 @@ impl DirectAccess {
                 .children(
                     self.password_error
                         .as_ref()
-                        .map(|err| chrome::palette::save_error(err.as_str())),
+                        .map(|err| rune_theme_codenomad::feedback::inline_error(err.as_str())),
                 )
                 .child(
-                    chrome::primary_action(
-                        t(if saving {
-                            "remoteAccess.password.save.saving"
-                        } else {
-                            "remoteAccess.password.save.label"
-                        }),
-                        !available || mutating || !self.meta_verified,
-                        move |s: &mut S| {
-                            let Some(state) = access(s) else { return };
-                            let prefs = save_shared.borrow();
-                            if let Some(backend) =
-                                prefs.backend.as_ref().filter(|_| prefs.can_retry())
-                                && let Some(wake) =
-                                    prefs.window_wake.as_ref().or(prefs.main_wake.as_ref())
-                            {
-                                state.direct.submit_password(&prefs, backend, wake);
-                            }
-                        },
-                    )
-                    .key("remote-password-save"),
+                    chrome::trailing_action_row().child(
+                        chrome::primary_action(
+                            t(if saving {
+                                "remoteAccess.password.save.saving"
+                            } else {
+                                "remoteAccess.password.save.label"
+                            }),
+                            !available || mutating || !self.meta_verified,
+                            move |s: &mut S| {
+                                let Some(state) = access(s) else { return };
+                                let prefs = save_shared.borrow();
+                                if let Some(backend) =
+                                    prefs.backend.as_ref().filter(|_| prefs.can_retry())
+                                    && let Some(wake) =
+                                        prefs.window_wake.as_ref().or(prefs.main_wake.as_ref())
+                                {
+                                    state.direct.submit_password(&prefs, backend, wake);
+                                }
+                            },
+                        )
+                        .key("remote-password-save"),
+                    ),
                 );
         }
 
@@ -1007,14 +1001,19 @@ impl DirectAccess {
         available: bool,
         access: fn(&mut S) -> Option<&mut Remote>,
     ) -> El {
-        let mut card = col().full_width().separate(Space::Sm).child(
-            text(t("remoteAccess.sections.addresses.label"))
-                .text_role(TextRole::Title)
-                .role("heading"),
-        );
+        let mut card = col()
+            .full_width()
+            .separate(Space::Sm)
+            .child(chrome::remote_card_header(
+                "network",
+                t("remoteAccess.sections.addresses.label"),
+                None,
+            ));
 
         if let Some(err) = &self.meta_error {
-            return chrome::card(card.child(chrome::palette::save_error(err.as_str())));
+            return chrome::card(
+                card.child(rune_theme_codenomad::feedback::inline_error(err.as_str())),
+            );
         }
         if !self.meta_verified {
             return chrome::card(
@@ -1060,15 +1059,16 @@ impl DirectAccess {
                 t("remoteAccess.addresses.actions.showOther")
                     .replace("{count}", &hidden.len().to_string())
             };
-            card = card.child(
-                chrome::secondary_action(&label, false, move |s: &mut S| {
+            card = card.child(chrome::remote_address_disclosure_toggle(
+                "remote-addresses-toggle-other",
+                &label,
+                self.show_other_addresses,
+                move |s: &mut S| {
                     if let Some(state) = access(s) {
                         state.direct.show_other_addresses = !state.direct.show_other_addresses;
                     }
-                })
-                .expanded(self.show_other_addresses)
-                .key("remote-addresses-toggle-other"),
-            );
+                },
+            ));
             if self.show_other_addresses {
                 for address in hidden {
                     card = card.child(self.network_address_row(address, shared, available, access));
@@ -1076,7 +1076,7 @@ impl DirectAccess {
             }
         }
         if self.open_failed {
-            card = card.child(chrome::palette::save_error(t(
+            card = card.child(rune_theme_codenomad::feedback::inline_error(t(
                 "settings.info.actions.failed",
             )));
         }
@@ -1135,14 +1135,19 @@ impl DirectAccess {
             } else {
                 "remoteAccess.address.showQr"
             });
-            chrome::secondary_action(label, false, move |s: &mut S| {
-                if let Some(state) = access(s)
-                    && state.direct.address_qrs.remove(&qr_url).is_none()
-                    && let Some(matrix) = qr::encode(&qr_url)
-                {
-                    state.direct.address_qrs.insert(qr_url.clone(), matrix);
-                }
-            })
+            chrome::secondary_action_icon(
+                label,
+                chrome::ActionIcon::Link,
+                false,
+                move |s: &mut S| {
+                    if let Some(state) = access(s)
+                        && state.direct.address_qrs.remove(&qr_url).is_none()
+                        && let Some(matrix) = qr::encode(&qr_url)
+                    {
+                        state.direct.address_qrs.insert(qr_url.clone(), matrix);
+                    }
+                },
+            )
             .label(&format!("{label} · {url}"))
             .expanded(matrix.is_some())
             .key(format!("remote-address-qr-{url}"))
@@ -1152,81 +1157,71 @@ impl DirectAccess {
         } else {
             "remoteControl.pairing.copy"
         });
-        col()
-            .full_width()
-            .key(format!("remote-address-{url}"))
-            .inset_surface()
-            .pad(Space::Sm)
-            .separate(Space::Xs)
-            .child(
-                text(url)
-                    .text_role(TextRole::Mono)
-                    .wrap()
-                    .literal_direction(),
+        let mut actions = vec![
+            chrome::secondary_action_icon_tx(
+                open_label,
+                chrome::ActionIcon::ExternalLink,
+                !available || !self.meta_verified,
+                move |s: &mut S, tx| {
+                    if crate::settings::refuse_external_activation() {
+                        return;
+                    }
+                    let Some(state) = access(s) else { return };
+                    if !state.direct.meta_verified {
+                        return;
+                    }
+                    state.direct.open_seq = state.direct.open_seq.wrapping_add(1);
+                    state.direct.open_failed = false;
+                    let seq = state.direct.open_seq;
+                    let launch = tx.open_url_then(&open_url, move |s: &mut S, result, _| {
+                        if let Some(state) = access(s)
+                            && state.direct.open_seq == seq
+                        {
+                            state.direct.open_failed = result.is_err();
+                        }
+                    });
+                    if launch.is_err() {
+                        state.direct.open_failed = true;
+                    }
+                },
             )
-            .child(text(subtitle).text_role(TextRole::Small).wrap())
-            .child(
-                layout::action_row()
-                    .child(
-                        chrome::secondary_action_tx(
-                            open_label,
-                            !available || !self.meta_verified,
-                            move |s: &mut S, tx| {
-                                if crate::settings::refuse_external_activation() {
-                                    return;
-                                }
-                                let Some(state) = access(s) else { return };
-                                if !state.direct.meta_verified {
-                                    return;
-                                }
-                                state.direct.open_seq = state.direct.open_seq.wrapping_add(1);
-                                state.direct.open_failed = false;
-                                let seq = state.direct.open_seq;
-                                let launch =
-                                    tx.open_url_then(&open_url, move |s: &mut S, result, _| {
-                                        if let Some(state) = access(s)
-                                            && state.direct.open_seq == seq
-                                        {
-                                            state.direct.open_failed = result.is_err();
-                                        }
-                                    });
-                                if launch.is_err() {
-                                    state.direct.open_failed = true;
-                                }
-                            },
-                        )
-                        .label(&format!("{open_label} · {url}")),
-                    )
-                    .child(
-                        chrome::secondary_action_tx(
-                            copy_label,
-                            !available || !self.meta_verified,
-                            move |s: &mut S, tx| {
-                                let Some(state) = access(s) else { return };
-                                if !state.direct.meta_verified {
-                                    return;
-                                }
-                                let prefs = copy_shared.borrow();
-                                state.direct.address_copy.write(&copy_url, &prefs, tx);
-                            },
-                        )
-                        .label(&format!("{copy_label} · {url}")),
-                    )
-                    .children(toggle_qr),
+            .label(&format!("{open_label} · {url}")),
+            chrome::secondary_action_tx(
+                copy_label,
+                !available || !self.meta_verified,
+                move |s: &mut S, tx| {
+                    let Some(state) = access(s) else { return };
+                    if !state.direct.meta_verified {
+                        return;
+                    }
+                    let prefs = copy_shared.borrow();
+                    state.direct.address_copy.write(&copy_url, &prefs, tx);
+                },
             )
-            .children(matrix.map(|matrix| {
-                chrome::qr::code(
-                    matrix.side,
-                    &matrix.modules,
-                    &t("remoteAccess.address.qrAlt").replace("{url}", url),
-                )
-                .key(format!("remote-address-qr-image-{url}"))
-            }))
-            .children(
-                self.address_copy
-                    .failed(url)
-                    .then(|| chrome::palette::save_error(t("messageSection.quote.copyFailed"))),
+            .label(&format!("{copy_label} · {url}")),
+        ];
+        if let Some(toggle_qr) = toggle_qr {
+            actions.push(toggle_qr);
+        }
+        let qr = matrix.map(|matrix| {
+            chrome::qr::code(
+                matrix.side,
+                &matrix.modules,
+                &t("remoteAccess.address.qrAlt").replace("{url}", url),
             )
+            .key(format!("remote-address-qr-image-{url}"))
+        });
+        let copy_error = self.address_copy.failed(url).then(|| {
+            rune_theme_codenomad::feedback::inline_error(t("messageSection.quote.copyFailed"))
+        });
+        chrome::remote_address_card(
+            format!("remote-address-{url}"),
+            url,
+            subtitle,
+            actions,
+            qr,
+            copy_error,
+        )
     }
 
     #[cfg(test)]

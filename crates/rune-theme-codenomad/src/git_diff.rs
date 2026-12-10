@@ -5,7 +5,7 @@ pub use rune_kit::diff::LineRef;
 pub use rune_kit::diff::{
     DiffMode, DiffOptions, DiffState, FileDiff, LineKind, LineRange, Side, parse,
 };
-pub use rune_kit::syntax::highlight;
+pub use rune_kit::syntax::{Highlighter, lang_for_path};
 use std::ops::Range;
 use std::rc::Rc;
 
@@ -749,7 +749,7 @@ mod tests {
     #[test]
     fn ba71_yaml_diff_syntax_colors_keys_blue_and_string_values_green() {
         let sample = "name: \"codenomad\"\nport: 4096\n";
-        let tokens = highlight(Some("yaml"), sample);
+        let tokens = Highlighter::builtin().highlight(Some("yaml"), sample);
         let name_range = 0..4;
         let value_range = sample.find("\"codenomad\"").unwrap();
         let key_paint = tokens

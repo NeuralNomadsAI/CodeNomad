@@ -30,20 +30,87 @@ fn decode(value: &str) -> Option<String> {
     percent_decode_str(value).decode_utf8().ok().map(|s| s.into_owned())
 }
 
-pub(super) fn safe_route(value: &str) -> Option<String> {
+fn decode_strict_segment(segment: &str) -> Option<String> {
+    let mut decoded = segment.to_owned();
+    for _ in 0..3 {
+        decoded = decode(&decoded)?;
+        if decoded == "." || decoded == ".." || decoded.contains(['/', '\\', '\0']) {
+            return None;
+        }
+    }
+    Some(decoded)
+}
+
+pub(super) fn valid_mcp_server_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.encode_utf16().count() <= 256
+        && !name.contains('\\')
+        && !name.chars().any(char::is_control)
+        && !name.split('/').any(|part| part.is_empty() || part == "." || part == "..")
+}
+
+fn decode_mcp_server_segment(raw_segment: &str) -> Option<String> {
+    if raw_segment.contains(['/', '\\']) {
+        return None;
+    }
+    let decoded = decode(raw_segment)?;
+    if !valid_mcp_server_name(&decoded) {
+        return None;
+    }
+    let mut check = decoded.clone();
+    for _ in 0..2 {
+        let next = decode(&check)?;
+        if next != check
+            && (next.contains(['/', '\\', '\0'])
+                || next.chars().any(char::is_control)
+                || next.split('/').any(|part| part.is_empty() || part == "." || part == ".."))
+        {
+            return None;
+        }
+        check = next;
+    }
+    Some(decoded)
+}
+
+pub(super) fn valid_mcp_route_segment(seg: &str) -> bool {
+    !seg.contains('/') && decode_mcp_server_segment(seg).is_some()
+}
+
+pub(super) fn safe_route_with_segments(value: &str) -> Option<(String, Vec<String>)> {
     if value.contains('\\') {
         return None;
     }
-    for segment in value.split('/') {
-        let mut decoded = segment.to_owned();
-        for _ in 0..3 {
-            decoded = decode(&decoded)?;
-            if decoded == "." || decoded == ".." || decoded.contains(['/', '\\', '\0']) {
-                return None;
+    let trimmed = if value.len() > 1 { value.strip_suffix('/').unwrap_or(value) } else { value };
+    if let Some(rest) = trimmed.strip_prefix('/') {
+        let raw_segs: Vec<&str> = rest.split('/').collect();
+        if raw_segs.len() == 5 {
+            if let (Some(s0), Some(s1), Some(s2), Some(s4)) = (
+                decode_strict_segment(raw_segs[0]),
+                decode_strict_segment(raw_segs[1]),
+                decode_strict_segment(raw_segs[2]),
+                decode_strict_segment(raw_segs[4]),
+            ) {
+                if s0 == "api" && s1 == "experimental" && s2 == "mcp" && matches!(s4.as_str(), "connect" | "disconnect")
+                {
+                    let server = decode_mcp_server_segment(raw_segs[3])?;
+                    let normalized = format!("/api/experimental/mcp/{}/{s4}", server.replace('/', "%2F"));
+                    let segments = vec![s0, s1, s2, server, s4];
+                    return Some((normalized, segments));
+                }
             }
         }
     }
-    decode(value)
+    for segment in value.split('/') {
+        let _ = decode_strict_segment(segment)?;
+    }
+    let decoded = decode(value)?;
+    let normalized = if decoded.len() > 1 { decoded.strip_suffix('/').unwrap_or(&decoded) } else { &decoded };
+    let segments = normalized.trim_start_matches('/').split('/').map(str::to_owned).collect();
+    Some((decoded, segments))
+}
+
+pub(super) fn safe_route(value: &str) -> Option<String> {
+    safe_route_with_segments(value).map(|(route, _)| route)
 }
 
 pub(super) fn valid_segment(seg: &str) -> bool {
@@ -95,7 +162,7 @@ pub(super) fn is_mcp_toggle(route: &str, method: &Method) -> bool {
         && route
             .strip_prefix("/api/experimental/mcp/")
             .and_then(|rest| rest.strip_suffix("/connect").or_else(|| rest.strip_suffix("/disconnect")))
-            .is_some_and(valid_segment)
+            .is_some_and(valid_mcp_route_segment)
 }
 
 pub(super) fn is_plugin_package_action(route: &str, method: &Method) -> bool {
@@ -487,4 +554,53 @@ fn deferred_message_list_headers_and_location_context_validation() {
     let mut ok = axum::http::HeaderMap::new();
     ok.insert("x-codenomad-location", "%7B%22directory%22%3A%22%2Frepo%22%7D".parse().unwrap());
     assert_eq!(parse_location_context(&ok).unwrap(), Some(json!({"directory": "/repo"})));
+}
+
+#[test]
+fn mcp_slash_names_allow_encoded_slash_and_block_traversal_or_raw_slash() {
+    for valid in [
+        "/api/experimental/mcp/org%2Fserver/connect",
+        "/api/experimental/mcp/org%2Fserver/disconnect",
+        "/api/experimental/mcp/%40scope%2Fpkg%2Fv2/connect",
+    ] {
+        let route = safe_route(valid).unwrap_or_else(|| panic!("expected safe_route to accept {valid}"));
+        assert!(
+            ALLOWED.iter().any(|(m, pat)| *m == "POST" && pat.is_match(&route)),
+            "expected allowlist to accept {route} (from {valid})"
+        );
+        assert!(is_mcp_toggle(&route, &Method::POST), "expected is_mcp_toggle for {route}");
+        assert!(guarded(&route, &Method::POST), "expected guarded for {route}");
+    }
+
+    // Raw unencoded slashes must never pass allowlist or is_mcp_toggle.
+    let raw = "/api/experimental/mcp/org/server/connect";
+    if let Some(route) = safe_route(raw) {
+        assert!(!ALLOWED.iter().any(|(m, pat)| *m == "POST" && pat.is_match(&route)));
+        assert!(!is_mcp_toggle(&route, &Method::POST));
+    }
+
+    // Traversal, double-encoding, backslashes, NUL, empty slash parts, and encoded slashes on other routes fail closed.
+    for rejected in [
+        "/api/experimental/mcp/..%2Fadmin/connect",
+        "/api/experimental/mcp/org%2F..%2Fadmin/connect",
+        "/api/experimental/mcp/org%2F.%2Fserver/connect",
+        "/api/experimental/mcp/org%2F%2e%2e%2Fadmin/connect",
+        "/api/experimental/mcp/org%252Fserver/connect",
+        "/api/experimental/mcp/org%25252Fserver/connect",
+        "/api/experimental/mcp/org%5Cserver/connect",
+        "/api/experimental/mcp/org%00server/connect",
+        "/api/experimental/mcp/org%0Aserver/connect",
+        "/api/experimental/mcp/%2Fserver/connect",
+        "/api/experimental/mcp/server%2F/connect",
+        "/api/experimental/mcp/org%2F%2Fserver/connect",
+        "/api/session/ses%2F1/prompt",
+        "/api/credential/cred%2F1",
+        "/api/integration/int%2F1/connect/oauth",
+    ] {
+        assert!(safe_route(rejected).is_none(), "expected safe_route to reject {rejected}");
+    }
+
+    // Single-integration lookup for MCP OAuth discovery is allowlisted and guarded.
+    assert!(ALLOWED.iter().any(|(m, pat)| *m == "GET" && pat.is_match("/api/integration/mcp_deadbeef12345678")));
+    assert!(guarded("/api/integration/mcp_deadbeef12345678", &Method::GET));
 }

@@ -177,6 +177,8 @@ fn footer_exposes_accessible_names_and_tooltips_for_navigation_stop_and_send() {
             }
             .into(),
         ];
+        s.can_older = true;
+        s.history_detached = true;
         s.draft = TextEdit::new("follow-up");
     });
     rt.frame(0.0);
@@ -226,7 +228,11 @@ fn footer_exposes_accessible_names_and_tooltips_for_navigation_stop_and_send() {
             .is_some_and(|h| h.starts_with(t("promptInput.send.queueAriaLabel")))
     );
 
-    // Keyboard Enter on the primary Send button submits the prompt.
+    // Re-attach history so Send is enabled, then keyboard Enter on Send submits the prompt.
+    rt.update(|s, _| {
+        s.history_detached = false;
+    });
+    rt.frame(0.0);
     rt.update(|_, tx| tx.focus("send", true));
     rt.frame(0.0);
     press_key(&mut rt, Key::Enter);
@@ -255,6 +261,8 @@ fn footer_shows_reading_status_badge_and_keeps_narrow_mobile_layout_unclipped() 
             }
             .into(),
         ];
+        s.can_older = true;
+        s.history_detached = true;
         assert!(s.composer.draft.attach(Attachment::Project {
             name: "view.rs".into(),
             path: "packages/rune-app/src/composer/very/deep/nested/path/view.rs".into(),
@@ -1749,4 +1757,112 @@ fn attachment_error_banner_can_be_dismissed_by_button_and_clears_on_edit() {
     rt.frame(0.0);
     assert!(rt.state.composer.device.notice.is_none());
     assert!(rt.find("composer-device-notice").is_none());
+}
+
+#[test]
+fn model_picker_catalog_cache_and_large_pasted_shell_can_send() {
+    use crate::agent_api::Model;
+
+    let (handle, _jobs, _results) = crate::agent::Handle::test_with_jobs();
+    let mut ui = crate::agent::Ui::new(handle);
+    ui.fixture_ready();
+    let mut models = Vec::with_capacity(1500);
+    for p in 0..20 {
+        let provider_id = format!("provider-{p:02}");
+        ui.provider_names
+            .insert(provider_id.clone(), format!("Provider {p:02}"));
+        for m in 0..25 {
+            let model_id = format!("model-{m:02}-preview");
+            let label_base = format!("Provider {p:02} · Model {m:02} Preview");
+            for variant in [None, Some("low"), Some("high")] {
+                let reference = match variant {
+                    None => json!({"providerID": provider_id, "id": model_id}),
+                    Some(v) => json!({"providerID": provider_id, "id": model_id, "variant": v}),
+                };
+                let label = match variant {
+                    None => label_base.clone(),
+                    Some(v) => format!("{label_base} · {v}"),
+                };
+                models.push(Model {
+                    reference,
+                    label,
+                    included: false,
+                    limit: None,
+                });
+            }
+        }
+    }
+    ui.models = models;
+    ui.current = Some(json!({"providerID": "provider-00", "id": "model-00-preview"}));
+    ui.picker = true;
+    ui.search = Box::new(rune::edit::TextEdit::new("model-1"));
+
+    let (mut rt, _rx) = chat_runtime((1280.0, 800.0));
+    rt.update(|s, _| {
+        s.agent = Some(ui);
+        crate::settings::fixture_state(
+            s,
+            json!({
+                "models": {
+                    "favorites": [
+                        {"providerId": "provider-00", "modelId": "model-10-preview"},
+                        {"providerId": "provider-05", "modelId": "model-12-preview"}
+                    ]
+                }
+            }),
+        );
+    });
+    // Populate and hit the model-picker catalog cache across frames.
+    let mut layer = Vec::new();
+    super::model_picker::overlay(&rt.state, &mut layer);
+    layer.clear();
+    super::model_picker::overlay(&rt.state, &mut layer);
+
+    // Large pasted shell draft with no held/saved commands evaluates can_send without blocking.
+    rt.update(|s, _| {
+        s.composer.shell_mode = true;
+        s.draft = rune::edit::TextEdit::new("echo [pasted #1]");
+        s.composer.draft.attach(super::draft::Attachment::Pasted {
+            id: 1,
+            text: std::sync::Arc::from("x".repeat(64 * 1024)),
+        });
+    });
+    assert!(super::can_send(&rt.state));
+
+    // Verify catalog cache invalidates when models or unavailable current change.
+    rt.update(|s, _| {
+        s.composer.shell_mode = false;
+        let agent = s.agent.as_mut().unwrap();
+        agent.search = Box::new(rune::edit::TextEdit::new("fresh-added"));
+        agent.models.push(Model {
+            reference: json!({"providerID": "provider-99", "id": "fresh-added"}),
+            label: "Provider 99 · Fresh Added".into(),
+            included: false,
+            limit: None,
+        });
+    });
+    rt.frame(0.0);
+    let fresh_key = format!(
+        "model-{}",
+        json!({"providerID": "provider-99", "id": "fresh-added"})
+    );
+    assert!(
+        rt.find(&fresh_key).is_some(),
+        "catalog cache must invalidate when agent.models changes"
+    );
+
+    rt.update(|s, _| {
+        let agent = s.agent.as_mut().unwrap();
+        agent.search = Box::new(rune::edit::TextEdit::new("missing-model"));
+        agent.current = Some(json!({"providerID": "provider-99", "id": "missing-model"}));
+    });
+    rt.frame(0.0);
+    let missing_key = format!(
+        "model-{}",
+        json!({"providerID": "provider-99", "id": "missing-model"})
+    );
+    assert!(
+        rt.find(&missing_key).is_some(),
+        "catalog cache must invalidate when an unavailable current model changes"
+    );
 }

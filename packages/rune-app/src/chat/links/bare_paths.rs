@@ -11,10 +11,11 @@ use codenomad_client::{
     files::{Entry, EntryKind},
     history::Result,
 };
-use rune_theme_codenomad::markdown::bare_paths::collect_markdown_candidates;
+use rune_theme_codenomad::markdown::bare_paths::{CollectedBarePath, collect_markdown_candidates};
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{HashMap, HashSet, VecDeque},
     hash::{DefaultHasher, Hash, Hasher},
+    rc::Rc,
 };
 
 pub(crate) const MAX_CACHE_ENTRIES: usize = 512;
@@ -24,6 +25,75 @@ pub(crate) const TTL_SECS: f64 = 30.0;
 pub(crate) const LISTING_DEADLINE_SECS: f64 = 15.0;
 pub(crate) const STREAMING_DEBOUNCE_SECS: f64 = 0.25;
 const MAX_STREAMING_BLOCKS: usize = 128;
+const CANDIDATES_CACHE_LIMIT: usize = 256;
+const BLOCK_DEPS_LIMIT: usize = 512;
+
+#[derive(Clone, Copy)]
+enum BlockDep {
+    None(u64),
+    Tracked,
+}
+
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
+struct CandidatesKey {
+    len: usize,
+    hash_a: u64,
+    hash_b: u64,
+    streaming: bool,
+}
+
+impl CandidatesKey {
+    fn new(shown: &str, streaming: bool) -> Self {
+        let mut a = DefaultHasher::new();
+        shown.hash(&mut a);
+        let mut b = DefaultHasher::new();
+        0x9e37_79b9_7f4a_7c15_u64.hash(&mut b);
+        shown.len().hash(&mut b);
+        shown.as_bytes().hash(&mut b);
+        Self {
+            len: shown.len(),
+            hash_a: a.finish(),
+            hash_b: b.finish(),
+            streaming,
+        }
+    }
+}
+
+#[derive(Default)]
+struct CandidatesCache {
+    entries: HashMap<CandidatesKey, Rc<[CollectedBarePath]>>,
+    order: VecDeque<CandidatesKey>,
+    #[cfg(test)]
+    scans: usize,
+}
+
+impl CandidatesCache {
+    fn clear(&mut self) {
+        self.entries.clear();
+        self.order.clear();
+    }
+
+    fn get_or_collect(&mut self, shown: &str, streaming: bool) -> (Rc<[CollectedBarePath]>, u64) {
+        let key = CandidatesKey::new(shown, streaming);
+        if let Some(cached) = self.entries.get(&key) {
+            return (Rc::clone(cached), key.hash_a);
+        }
+        #[cfg(test)]
+        {
+            self.scans += 1;
+        }
+        let collected: Rc<[CollectedBarePath]> =
+            collect_markdown_candidates(shown, streaming).into();
+        if self.entries.len() >= CANDIDATES_CACHE_LIMIT
+            && let Some(oldest) = self.order.pop_front()
+        {
+            self.entries.remove(&oldest);
+        }
+        self.entries.insert(key, Rc::clone(&collected));
+        self.order.push_back(key);
+        (collected, key.hash_a)
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 struct ScopeKey {
@@ -77,12 +147,15 @@ pub(in crate::chat) struct Cache {
     now: Option<f64>,
     tick: u64,
     next_flight_id: u64,
+    dirs_generation: u64,
     active_scope: Option<ScopeKey>,
     pass_revision: u64,
     pass_parents: HashSet<DirKey>,
     dirs: HashMap<DirKey, CachedDir>,
     immediate: HashSet<DirKey>,
     streaming_blocks: HashMap<String, StreamingDemand>,
+    block_deps: HashMap<String, BlockDep>,
+    candidates: CandidatesCache,
     out: Sender<ListingOutcome>,
     incoming: Receiver<ListingOutcome>,
 }
@@ -94,12 +167,15 @@ impl Default for Cache {
             now: None,
             tick: 0,
             next_flight_id: 0,
+            dirs_generation: 0,
             active_scope: None,
             pass_revision: 0,
             pass_parents: HashSet::new(),
             dirs: HashMap::new(),
             immediate: HashSet::new(),
             streaming_blocks: HashMap::new(),
+            block_deps: HashMap::new(),
+            candidates: CandidatesCache::default(),
             out,
             incoming,
         }
@@ -110,6 +186,13 @@ impl Cache {
     fn next_tick(&mut self) -> u64 {
         self.tick = self.tick.wrapping_add(1);
         self.tick
+    }
+
+    fn set_block_dep(&mut self, block_key: &str, dep: BlockDep) {
+        if !self.block_deps.contains_key(block_key) && self.block_deps.len() >= BLOCK_DEPS_LIMIT {
+            self.block_deps.clear();
+        }
+        self.block_deps.insert(block_key.to_owned(), dep);
     }
 
     fn cancel_all_flights(&mut self) {
@@ -123,12 +206,15 @@ impl Cache {
     pub(in crate::chat) fn clear(&mut self) {
         self.cancel_all_flights();
         self.now = None;
+        self.dirs_generation = self.dirs_generation.wrapping_add(1);
         self.active_scope = None;
         self.pass_revision = 0;
         self.pass_parents.clear();
         self.dirs.clear();
         self.immediate.clear();
         self.streaming_blocks.clear();
+        self.block_deps.clear();
+        self.candidates.clear();
     }
 
     fn evict_oldest_idle(&mut self) {
@@ -159,13 +245,17 @@ impl Cache {
     pub(crate) fn cached_dir_count(&self) -> usize {
         self.dirs.len()
     }
+
+    #[cfg(test)]
+    pub(in crate::chat) fn candidates_scans(&self) -> usize {
+        self.candidates.scans
+    }
 }
 
 #[derive(Default)]
 pub(in crate::chat) struct Plan {
     prose: HashMap<String, String>,
     inline: HashMap<String, String>,
-    pub(in crate::chat) stamp: u64,
 }
 
 impl Plan {
@@ -204,27 +294,28 @@ fn split_parent_leaf(resolved: &str) -> (&str, &str) {
     }
 }
 
-fn hash_source(source: &str) -> u64 {
+/// Returns an O(1) stamp capturing the active bare-path resolution scope and directory
+/// listing generation so `markdown::hold_frame` can skip `prepare()` on cache hits.
+pub(in crate::chat) fn frame_stamp(s: &State, block_key: &str) -> Option<(u64, u64)> {
+    let (backend, host) = git::file_link_scope(s)?;
+    if !files::can_list_backend(s, backend) {
+        return None;
+    }
+    let native = backend.session_directory.as_deref().unwrap_or(host);
+    let allow_dirs = project::can_open_local_paths(s);
     let mut h = DefaultHasher::new();
-    source.hash(&mut h);
-    h.finish()
-}
-
-fn compute_plan_stamp(prose: &HashMap<String, String>, inline: &HashMap<String, String>) -> u64 {
-    if prose.is_empty() && inline.is_empty() {
-        return 0;
-    }
-    let mut pairs: Vec<(bool, &str, &str)> = Vec::with_capacity(prose.len() + inline.len());
-    for (k, v) in prose {
-        pairs.push((false, k.as_str(), v.as_str()));
-    }
-    for (k, v) in inline {
-        pairs.push((true, k.as_str(), v.as_str()));
-    }
-    pairs.sort_unstable();
-    let mut h = DefaultHasher::new();
-    pairs.hash(&mut h);
-    h.finish()
+    backend.base.hash(&mut h);
+    backend.workspace.hash(&mut h);
+    host.hash(&mut h);
+    native.hash(&mut h);
+    allow_dirs.hash(&mut h);
+    let scope_hash = h.finish();
+    let cache = s.transcript_display.bare_paths.borrow();
+    let dirs_gen = match cache.block_deps.get(block_key).copied() {
+        Some(BlockDep::None(frozen)) => frozen,
+        Some(BlockDep::Tracked) | None => cache.dirs_generation,
+    };
+    Some((scope_hash, dirs_gen))
 }
 
 /// Scans `shown` for bare-path candidates in prose and inline code, records any uncached
@@ -238,24 +329,15 @@ pub(in crate::chat) fn prepare(s: &State, block_key: &str, shown: &str, streamin
         return Plan::default();
     }
     if !shown.contains(['.', '/', '\\']) {
+        let mut cache = s.transcript_display.bare_paths.borrow_mut();
         if !streaming {
-            s.transcript_display
-                .bare_paths
-                .borrow_mut()
-                .streaming_blocks
-                .remove(block_key);
+            cache.streaming_blocks.remove(block_key);
         }
-        return Plan::default();
-    }
-    let candidates = collect_markdown_candidates(shown, streaming);
-    if candidates.is_empty() {
-        if !streaming {
-            s.transcript_display
-                .bare_paths
-                .borrow_mut()
-                .streaming_blocks
-                .remove(block_key);
-        }
+        let frozen = match cache.block_deps.get(block_key).copied() {
+            Some(BlockDep::None(frozen_gen)) => frozen_gen,
+            _ => cache.dirs_generation,
+        };
+        cache.set_block_dep(block_key, BlockDep::None(frozen));
         return Plan::default();
     }
     let native = backend.session_directory.as_deref().unwrap_or(host);
@@ -270,12 +352,25 @@ pub(in crate::chat) fn prepare(s: &State, block_key: &str, shown: &str, streamin
 
     {
         let mut cache = s.transcript_display.bare_paths.borrow_mut();
+        let (candidates, source_hash) = cache.candidates.get_or_collect(shown, streaming);
+        if candidates.is_empty() {
+            if !streaming {
+                cache.streaming_blocks.remove(block_key);
+            }
+            let frozen = match cache.block_deps.get(block_key).copied() {
+                Some(BlockDep::None(frozen_gen)) => frozen_gen,
+                _ => cache.dirs_generation,
+            };
+            cache.set_block_dep(block_key, BlockDep::None(frozen));
+            return Plan::default();
+        }
+        cache.set_block_dep(block_key, BlockDep::Tracked);
         if cache.pass_revision != s.revision {
             cache.pass_parents.clear();
             cache.pass_revision = s.revision;
         }
         let now = cache.now;
-        for candidate in candidates {
+        for candidate in candidates.iter() {
             let Some(resolved) = project::path_in_scope(native, host, &candidate.path) else {
                 continue;
             };
@@ -318,9 +413,9 @@ pub(in crate::chat) fn prepare(s: &State, block_key: &str, shown: &str, streamin
                         format!("{resolved}{suffix}")
                     };
                     if candidate.inline {
-                        inline.insert(candidate.href, dest);
+                        inline.insert(candidate.href.clone(), dest);
                     } else {
-                        prose.insert(candidate.href, dest);
+                        prose.insert(candidate.href.clone(), dest);
                     }
                 }
                 if entry.flight.is_some() || Cache::is_fresh(entry, now) {
@@ -342,7 +437,6 @@ pub(in crate::chat) fn prepare(s: &State, block_key: &str, shown: &str, streamin
         } else if needed_keys.is_empty() {
             cache.streaming_blocks.remove(block_key);
         } else {
-            let source_hash = hash_source(shown);
             match cache.streaming_blocks.get_mut(block_key) {
                 Some(existing) if existing.source_hash == source_hash => {
                     existing.keys = needed_keys;
@@ -385,12 +479,7 @@ pub(in crate::chat) fn prepare(s: &State, block_key: &str, shown: &str, streamin
         (s.wake)();
     }
 
-    let stamp = compute_plan_stamp(&prose, &inline);
-    Plan {
-        prose,
-        inline,
-        stamp,
-    }
+    Plan { prose, inline }
 }
 
 /// Drains completed bare-path directory listings, enforces flight deadlines and streaming
@@ -431,6 +520,7 @@ pub(in crate::chat) fn poll(s: &mut State, now: f64, tx: &mut rune::Tx) -> bool 
                 }
                 if entry.entries != next {
                     entry.entries = next;
+                    cache.dirs_generation = cache.dirs_generation.wrapping_add(1);
                     changed = true;
                 }
             }

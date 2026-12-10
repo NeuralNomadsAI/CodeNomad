@@ -509,3 +509,139 @@ fn top_padded_row_at_scroll_zero_replaces_stale_bottom_bookmark() {
     );
     drop((row0_alive, row1_alive));
 }
+
+#[test]
+fn user_jump_clears_on_manual_scroll_and_hold_respects_revert_and_uses_loaded_outline() {
+    use codenomad_client::timeline::{Entry, Kind, Outline};
+    use std::sync::Arc;
+
+    let msg = |id: &str, role: &str| -> crate::history::Row {
+        crate::Message {
+            usage: None,
+            id: id.into(),
+            role: role.into(),
+            completed: true,
+            body: id.into(),
+            parts: vec![],
+        }
+        .into()
+    };
+
+    let mut s = crate::init();
+    s.phase = crate::Phase::Ready;
+    s.messages = vec![
+        msg("u1", "user"),
+        msg("a1", "assistant"),
+        msg("u2", "user"),
+        msg("a2", "assistant"),
+        msg("u3", "user"),
+        msg("a3", "assistant"),
+    ];
+    let mut tx = rune::Tx::default();
+
+    // 1. Bottom-clamped jump stays active for immediate follow-up jumps, then expires on manual scroll.
+    assert!(jump_user(&mut s, true, &mut tx));
+    assert_eq!(s.transcript_display.reading().jump_target(), Some("u3"));
+    // Simulate viewport staying at u1 (clamped near bottom) and then user manually scrolling.
+    s.transcript_display.reading_mut().following = false;
+    s.transcript_display.reading_mut().top = Some(("u1".into(), 0.0, 80.0));
+    s.transcript_display
+        .reading()
+        .scroll_state
+        .set(ScrollObserved {
+            manual_seq: 1,
+            ..ScrollObserved::default()
+        });
+    assert_eq!(
+        s.transcript_display.reading().jump_target(),
+        None,
+        "manual scroll must expire a clamped jump target"
+    );
+    assert_eq!(
+        navigation::user_target(&s, false).as_deref(),
+        Some("u2"),
+        "Next user message after manual scroll must advance from top (u1 -> u2), not stale jump u3"
+    );
+
+    // 2. Reading::hold (e.g. timeline rail click) clears active jump target.
+    assert!(jump_user(&mut s, false, &mut tx));
+    assert_eq!(s.transcript_display.reading().jump_target(), Some("u2"));
+    s.transcript_display.reading_mut().hold("u1".into());
+    assert_eq!(s.transcript_display.reading().jump_target(), None);
+
+    // 3. Revert boundary hides reverted user messages from user_target.
+    s.transcript_display
+        .messages
+        .fixture_set_boundary(Some("u3"));
+    s.transcript_display.reading_mut().hold("u2".into());
+    assert_eq!(
+        navigation::user_target(&s, false),
+        None,
+        "reverted user message u3 must not be targeted by Next user message"
+    );
+    s.transcript_display.messages.fixture_set_boundary(None);
+
+    // 4. Out-of-window jump reuses already-loaded timeline outline and cancels active paging.
+    let (reader, _lane) = crate::chat::reader::Reader::open();
+    s.reader = Some(reader);
+    s.can_older = true;
+    s.paging = true;
+    let (cancel_tx, _cancel_rx) = codenomad_client::bounded(1);
+    s.transcript_display.timeline.paging = Some((cancel_tx, crate::transport::HistoryEdge::Before));
+    s.transcript_display
+        .timeline
+        .fixture_set_outline(Arc::new(Outline {
+            entries: vec![
+                Entry {
+                    id: "u0-older".into(),
+                    seq: 1,
+                    kind: Kind::User,
+                    tools: 0,
+                    reasoning: 0,
+                    text: Some(1),
+                    tool_name: None,
+                    layout: None,
+                    omitted: None,
+                },
+                Entry {
+                    id: "u1".into(),
+                    seq: 2,
+                    kind: Kind::User,
+                    tools: 0,
+                    reasoning: 0,
+                    text: Some(1),
+                    tool_name: None,
+                    layout: None,
+                    omitted: None,
+                },
+            ],
+            total: 2,
+            cacheable: true,
+            saved: None,
+        }));
+    s.transcript_display.reading_mut().hold("u1".into());
+    // A dirty/refreshing outline must not be reused; jump_user falls through to backend fetch.
+    s.transcript_display.timeline.fixture_set_refresh(true);
+    assert!(
+        !jump_user(&mut s, true, &mut tx),
+        "dirty/refreshing outline must not be reused by jump_user"
+    );
+    assert!(
+        s.paging,
+        "declined dirty-outline jump must leave paging untouched"
+    );
+    s.transcript_display.timeline.fixture_set_refresh(false);
+    assert!(jump_user(&mut s, true, &mut tx));
+    assert!(
+        !s.paging && s.transcript_display.timeline.paging.is_none(),
+        "out-of-window user jump must cancel in-flight page load"
+    );
+    assert_eq!(
+        s.reader.as_ref().unwrap().bookmark(),
+        &Bookmark::Message {
+            id: "u0-older".into(),
+            offset: 0.0,
+        },
+        "out-of-window user jump must resume directly from loaded timeline outline"
+    );
+}

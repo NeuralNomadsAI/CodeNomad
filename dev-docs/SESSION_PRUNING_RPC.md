@@ -34,8 +34,6 @@ generic RPC access closed.
 - `message-storage.ts`: bounded native message relation for inline content and ordinal `session_part` rows followed by any inline tail; schema inspection selects the stored representation. Headers account for both stores before JSON materialization. Invalid part ownership, type or call identity is refused. Metadata-only rowid/sequence seeks retain their native tables.
 - `claim-fence.ts`: native execution-claim and database-identity checks.
 - `service.ts`: database connection and a fresh `ctx.storage` challenge.
-- `isolated-store.ts`: test adapter that starts its own transaction on a
-  single in-memory database.
 - `plugin.ts`: native RPC registration and post-commit notifications.
 - `assets-store.ts`, `assets-gallery*.ts`, `assets-conversation.ts`: tool-file
   assets, the [image gallery](#image-gallery) and the [Images conversation](#images-conversation).
@@ -44,7 +42,7 @@ generic RPC access closed.
   the 16 MiB stored-message limit returns `blocked: missing`. An invalid slot,
   digest mismatch or file that fails embedding returns `blocked: unavailable`.
 - `history-ranked-service.ts`: the presence-owned Code Mode `codenomad.session_search` tool and versioned ranked-history RPC; ranking, scope and bounds are specified in [full-history queries](SESSION_HISTORY_QUERIES.md).
-- `desktop-plugin.ts` / `presence.ts`: register RPC while a CodeNomad backend is present; dispose on final close or lease expiry. The entry also registers backend-requested agents and skills at load (`packages/opencode-plugins/src/opencode/extension-agents.ts`).
+- `../codenomad/plugin.ts` / `../desktop-plugin-presence.ts`: register RPC while a CodeNomad backend is present; dispose on final close or lease expiry. The entry also registers backend-requested agents and skills at load (`packages/opencode-plugins/src/opencode/extension-agents.ts`).
   The initial effect awaits registration reconciliation before native activation completes. Each successful presence registration acquires a fresh scope incarnation for the Location's `ctx.location.directory`. Targeted preparation observes that incarnation through a nonce-correlated ACK, a live owned backend lease and the scope's presence record. The wire format, quantitative bounds and cleanup ownership are specified in the compatibility contract; `packages/opencode-plugins/src/opencode/desktop-plugin-readiness.test.ts` exercises that protocol.
   Closing the native plugin scope stops its follower and joins that follower's admitted readiness writes before releasing its observations. Other live followers retain their registrations and writes; backend shutdown removes its own lease while OpenCode continues independently.
   Readiness cleanup uses the creator's file identity. Backends own requests;
@@ -53,9 +51,9 @@ generic RPC access closed.
   including crash residues. Presence leases and other Locations retain their
   own capacity.
 
-`packages/opencode-plugins/scripts/build-session-pruning.mjs` builds
-`dist/plugins/session-pruning/` within the plugin workspace.
-`packages/server-rs/src/extensions/` provisions the bundled entry, owns
+`packages/opencode-plugins/scripts/build-codenomad-plugin.mjs` builds the unified
+bundle into `dist/plugins/codenomad/plugin.mjs` within the plugin workspace.
+`packages/server-rs/src/extensions/` provisions `codenomad.ts`, owns
 backend leases and obtains per-Location readiness proofs. See
 [OpenCode compatibility](OPENCODE_COMPATIBILITY.md).
 
@@ -316,11 +314,11 @@ On Windows and macOS, build `codenomad-fixture-job` or set
 check (see [native fixture setup](NATIVE_FIXTURES.md#rust-server-fixtures)).
 
 ```powershell
-node --import tsx --test 'packages/opencode-plugins/src/opencode/session-pruning/*.test.ts'
+bun test ./packages/opencode-plugins/src/opencode/session-pruning/
 cargo +1.99.1 test --manifest-path packages/server-rs/Cargo.toml sessions::pruning
-npm run build:pruning --workspace @codenomad/opencode-plugins
-node scripts/run-session-pruning-native.mjs C:/isolated-install/opencode2.exe
-npm run test:native:pruning-location-ready -- <isolated-cli>
+bun run --cwd packages/opencode-plugins build
+bun scripts/run-session-pruning-native.mjs C:/isolated-install/opencode2.exe
+bun run test:native:pruning-location-ready -- <isolated-cli>
 ```
 
 The separate native test creates its own DB/config/home and supplies a local
@@ -328,7 +326,7 @@ provider. The [fixture launcher](NATIVE_FIXTURES.md) starts `serve --port 0`
 and owns its shutdown. The test retains its synthetic fixture/logs for inspection.
 The optional second script argument, immediately after the CLI path, selects
 an independently installed plugin package by absolute directory.
-The pruning driver awaits the exact `codenomad-session-pruning` active catalogue
+The pruning driver awaits the exact `codenomad` active catalogue
 entry in each captured Location, with that client's location options and a 60-second
 abort deadline, before its first useful RPC and after daemon restart. The shared
 `scripts/native-pruning-ready.mjs` keeps missing/failed activation diagnostics and

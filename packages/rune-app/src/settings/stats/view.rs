@@ -3,7 +3,7 @@ use crate::strings::{locale, t};
 use codenomad_client::settings::stats::{PERIODS, Stats};
 use rune::{Cx, El, col};
 use rune_theme_codenomad::{
-    Space,
+    Space, info_trigger,
     layout::Layout,
     settings::{self as chrome, stats as style},
     usage::numbers,
@@ -80,15 +80,16 @@ pub(in crate::settings) fn view<S: 'static>(
     }
     if stats.failed {
         let label = t("settings.usage.error");
-        body = body.child(chrome::palette::save_error(label).label(label));
+        body = body.child(rune_theme_codenomad::feedback::inline_error(label).label(label));
     }
     if let Some(snapshot) = &stats.snapshot {
         let hint = t("settings.usage.costHint");
-        let help = chrome::info_tip(hint, hint, stats.help, move |s| {
+        let help = info_trigger::tip(t("settings.usage.cost"), hint, stats.help, move |s| {
             if let Some(stats) = access(s) {
                 stats.help = !stats.help;
             }
-        });
+        })
+        .key("stats-cost-info");
         body = body.children(contents(
             &snapshot.stats,
             stats.zone.as_deref().unwrap_or("UTC"),

@@ -139,10 +139,29 @@ fn active_agent_index(s: &State, agent: &crate::agent::Ui, items: &[SelectableAg
         .unwrap_or(0)
 }
 
+fn has_selectable_agent(s: &State, agent: &crate::agent::Ui) -> bool {
+    if agent
+        .current_agent
+        .as_deref()
+        .is_some_and(|id| !id.trim().is_empty())
+    {
+        return true;
+    }
+    let is_child = is_child_session(s, agent);
+    let current = agent
+        .current_agent
+        .as_deref()
+        .map(|value| codenomad_client::prompt_catalogue::resolve_agent_id(&agent.agents, value));
+    agent
+        .agents
+        .iter()
+        .any(|entry| is_child || entry.primary || current == Some(entry.id.as_str()))
+}
+
 pub(super) fn agent_can_open(s: &State) -> bool {
     matches!(s.phase, Phase::Ready | Phase::Streaming)
         && s.agent.as_ref().is_some_and(|agent| {
-            !agent.model_locked() && (!selectable_agents(s, agent).is_empty() || agent.known)
+            !agent.model_locked() && (agent.known || has_selectable_agent(s, agent))
         })
 }
 
@@ -276,7 +295,7 @@ pub(super) fn agent_selector_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -
                     s.composer.agent_search = TextEdit::new("");
                     s.composer.agent_picker = Some(initial);
                     if let Some(agent) = s.agent.as_mut() {
-                        agent.picker = false;
+                        agent.close_picker();
                         agent.request_agents();
                     }
                     tx.focus("agent-search", true);
@@ -365,7 +384,7 @@ pub(super) fn agent_trigger(
                 let initial = active_agent_index(s, agent, &items);
                 if let Some(agent) = s.agent.as_mut() {
                     agent.request_agents();
-                    agent.picker = false;
+                    agent.close_picker();
                 }
                 s.composer.thinking_picker = None;
                 s.composer.agent_search = TextEdit::new("");
@@ -492,12 +511,21 @@ pub(super) fn agent_overlay(s: &State, layer: &mut Vec<El>) {
         }
     };
 
+    let clear_scope = scope.clone();
     model_picker::agent_picker_popover(
         "composer-agent-selector",
         &label,
         &s.composer.agent_search,
         t("agentSelector.placeholder"),
+        t("sessionList.status.clear"),
         screen::edit(&scope, screen::Editor::Agent),
+        move |s: &mut State, tx| {
+            if s.current_scope(&clear_scope) {
+                s.composer.agent_search = TextEdit::new("");
+                s.composer.agent_picker = Some(0);
+                tx.focus("agent-search", tx.focus_visible());
+            }
+        },
         on_key_preview,
         move |s: &mut State, tx| {
             if s.current_scope(&dismiss_scope) {
@@ -520,7 +548,7 @@ pub(crate) fn open_agent_selector(s: &mut State, tx: &mut Tx) {
         let initial = active_agent_index(s, agent, &items);
         if let Some(agent) = s.agent.as_mut() {
             agent.request_agents();
-            agent.picker = false;
+            agent.close_picker();
         }
         s.composer.thinking_picker = None;
         s.composer.agent_search = TextEdit::new("");
@@ -553,7 +581,7 @@ pub(crate) fn open_thinking_selector(s: &mut State, tx: &mut Tx) {
         let variants = super::view::thinking_variants(agent);
         let initial = super::view::active_variant_index(s, agent, &variants);
         if let Some(agent) = s.agent.as_mut() {
-            agent.picker = false;
+            agent.close_picker();
         }
         s.composer.agent_picker = None;
         s.composer.thinking_picker = Some(initial);

@@ -1,7 +1,7 @@
 use super::{Preferences, preferences::behavior::GeneralToggle};
 use crate::strings::{locale, t};
 use rune::{El, col};
-use rune_theme_codenomad::{Space, layout::Layout, settings as chrome};
+use rune_theme_codenomad::{Space, info_trigger, layout::Layout, settings as chrome};
 use std::{cell::RefCell, rc::Rc};
 
 const BEFORE_PERMISSIONS: [GeneralToggle; 4] = [
@@ -37,7 +37,7 @@ impl General {
             let pending = prefs.general_toggle_pending(toggle);
             let info = toggle.help().map(|(info_key, page)| {
                 let url = format!("https://codenomad.neuralnomadsai.org/{}/{page}", locale());
-                chrome::info_link(t(info_key), move |s: &mut S, tx| {
+                info_trigger::link(title, t(info_key), move |s: &mut S, tx| {
                     access(s)
                         .help_open
                         .open(&url, tx, move |s| Some(&mut access(s).help_open));
@@ -45,13 +45,15 @@ impl General {
                 .key(format!("behavior-help-{}", toggle.key()))
             });
             let owner = shared.clone();
-            let control =
-                chrome::checkbox_cell(title.into(), checked, unavailable, move |_: &mut S| {
+            let control = rune_theme_codenomad::selection_controls::Checkbox::cell(title, checked)
+                .disabled(unavailable)
+                .on_toggle(move |_: &mut S| {
                     let mut prefs = owner.borrow_mut();
                     if let Some(current) = prefs.general_toggle(toggle) {
                         prefs.set_general_toggle(toggle, !current);
                     }
                 })
+                .build()
                 .busy(pending)
                 .key(format!("behavior-{}", toggle.key()));
             chrome::setting_row_with_info(title, info, control)
@@ -65,7 +67,7 @@ impl General {
             "https://codenomad.neuralnomadsai.org/{}/permissions.html#conversation-mode",
             locale()
         );
-        let info = chrome::info_link(hint, move |s: &mut S, tx| {
+        let info = info_trigger::link(title, hint, move |s: &mut S, tx| {
             access(s)
                 .help_open
                 .open(&help, tx, move |s| Some(&mut access(s).help_open));
@@ -73,17 +75,20 @@ impl General {
         .key("behavior-help-newConversationPermissions");
         let owner = shared.clone();
         let permissions_control =
-            chrome::checkbox_cell(title.into(), checked, unavailable, move |_: &mut S| {
-                let mut prefs = owner.borrow_mut();
-                let next = if prefs.new_conversation_permissions() == "autonomous" {
-                    "supervised"
-                } else {
-                    "autonomous"
-                };
-                prefs.set_new_conversation_permissions(next);
-            })
-            .busy(pending)
-            .key("behavior-newConversationPermissions");
+            rune_theme_codenomad::selection_controls::Checkbox::cell(title, checked)
+                .disabled(unavailable)
+                .on_toggle(move |_: &mut S| {
+                    let mut prefs = owner.borrow_mut();
+                    let next = if prefs.new_conversation_permissions() == "autonomous" {
+                        "supervised"
+                    } else {
+                        "autonomous"
+                    };
+                    prefs.set_new_conversation_permissions(next);
+                })
+                .build()
+                .busy(pending)
+                .key("behavior-newConversationPermissions");
         let mut rows: Vec<El> = BEFORE_PERMISSIONS.into_iter().map(&toggle_row).collect();
         rows.push(chrome::setting_row_with_info(
             title,
@@ -101,15 +106,13 @@ impl General {
                 .separate(Space::Sm)
                 .child(chrome::divided_rows(rows))
                 .children(prefs.new_conversation_permissions_failed().then(|| {
-                    chrome::palette::save_error(t(
+                    rune_theme_codenomad::feedback::inline_error(t(
                         "settings.behavior.newConversationPermissions.saveFailed",
                     ))
                 }))
-                .children(
-                    self.help_open
-                        .failed()
-                        .then(|| chrome::palette::save_error(t("commands.openHelp.failed"))),
-                ),
+                .children(self.help_open.failed().then(|| {
+                    rune_theme_codenomad::feedback::inline_error(t("commands.openHelp.failed"))
+                })),
         )
     }
 }

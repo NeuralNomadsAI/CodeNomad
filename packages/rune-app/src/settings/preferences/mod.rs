@@ -33,7 +33,7 @@ use serde_json::json;
 use std::sync::{Arc, atomic::AtomicU64};
 
 #[derive(Default)]
-pub(super) struct Preferences {
+pub(crate) struct Preferences {
     pub(super) backend: Option<Backend>,
     pub(super) device_approval: super::remote::approval::Approval,
     pub(super) provider_target: Option<super::providers::Target>,
@@ -77,11 +77,36 @@ pub(super) struct Preferences {
     native_stream_offline: std::collections::HashSet<String>,
     pending_native_outage: bool,
     direct_access_lock: std::sync::Mutex<Option<(String, codenomad_client::Receiver<()>)>>,
+    #[cfg(not(target_arch = "wasm32"))]
+    last_system_dark: std::cell::Cell<bool>,
+    #[cfg(not(target_arch = "wasm32"))]
+    ui_zoom: Option<f32>,
     #[cfg(test)]
     theme_override: Option<Option<bool>>,
 }
 
 impl Preferences {
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn ui_zoom(&self) -> f32 {
+        self.ui_zoom.unwrap_or(1.0)
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn set_ui_zoom(&mut self, zoom: f32) {
+        let clamped = rune_theme_codenomad::shell::clamp_zoom(zoom);
+        if (self.ui_zoom() - clamped).abs() < 1e-4 && self.ui_zoom.is_some() {
+            return;
+        }
+        self.ui_zoom = Some(clamped);
+        if let Some(wake) = &self.window_wake {
+            wake();
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn revision(&self) -> u64 {
+        self.revision
+    }
     fn server_active(&self) -> bool {
         self.show_server
             || self.show_environment

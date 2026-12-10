@@ -25,7 +25,7 @@ function option(name, fallback) {
   assert.ok(value, `${name} needs a value`)
   return value
 }
-const content = resolve(option("--content", resolve(root, "docs/help")))
+const content = resolve(option("--content", process.env.CODENOMAD_HELP_CONTENT ?? resolve(root, "docs/help")))
 const onlyLocale = option("--locale", process.env.CODENOMAD_HELP_LOCALE)
 assert.deepEqual(args, [], "unknown help test options")
 const LOCALES = ["en", "fr", "de", "es", "he", "ja", "ne", "ru", "tr", "zh-Hans"]
@@ -892,7 +892,7 @@ test("the help workflow republishes after successful releases and keeps pull req
   const builds = build.steps.filter((step) => step.run?.includes("scripts/build-help.mjs"))
   assert.deepEqual(builds.map((step) => [step.if, step.run.includes("--release")]), [["github.event_name != 'pull_request'", true], ["github.event_name == 'pull_request'", false]])
   const order = (predicate) => build.steps.findIndex(predicate)
-  assert.ok(order((step) => step.run === "npm run test:help") < order((step) => step === resolver[0]) && order((step) => step === resolver[0]) < order((step) => step === builds[0]))
+  assert.ok(order((step) => step.run === "bun run test:help") < order((step) => step === resolver[0]) && order((step) => step === resolver[0]) < order((step) => step === builds[0]))
 })
 
 test("help builds and checks never call fetch", () => {

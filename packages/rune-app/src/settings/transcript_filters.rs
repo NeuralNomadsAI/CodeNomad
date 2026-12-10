@@ -849,7 +849,7 @@ fn custom_preset_kept_in_popup_and_settings_across_reload_and_replacement() {
         let button = rt
             .elements()
             .into_iter()
-            .find(|el| el.role == "button" && el.label.as_deref() == Some(label))
+            .find(|el| el.role == "radio" && el.label.as_deref() == Some(label))
             .unwrap_or_else(|| panic!("missing Settings -> Chat preset button {label}"));
         let [bx, by, bw, bh] = button.rect;
         rt.pointer_down(bx + bw / 2.0, by + bh / 2.0);

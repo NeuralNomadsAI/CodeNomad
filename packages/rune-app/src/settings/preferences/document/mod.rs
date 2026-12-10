@@ -271,6 +271,13 @@ impl Document {
             || self.read.failed
     }
 
+    pub(super) fn apply_authoritative_mutation_snapshot(&mut self, snapshot: Value) {
+        self.snapshot = Some(snapshot);
+        self.read.failed = false;
+        self.publish_seq = self.publish_seq.wrapping_add(1);
+        self.invalidate_authoritative();
+    }
+
     pub(super) fn apply_external_snapshot(
         &mut self,
         snapshot: Value,

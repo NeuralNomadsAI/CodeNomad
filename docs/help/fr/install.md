@@ -41,10 +41,10 @@ Pour les problèmes de pilotes graphiques Linux ou de lancement FUSE, voir [Grap
 
 | Prérequis | Où il doit être disponible | Exigence actuelle |
 | --- | --- | --- |
-| CLI OpenCode | Hôte d’exécution sélectionné, y compris la distribution WSL choisie le cas échéant | Minimum **2.4.2** ; **2.4.6** est la cible recommandée/qualifiée. Les versions plus récentes ou personnalisées passent une validation des contrats plutôt qu’une interdiction des versions non testées. |
+| CLI OpenCode | Hôte d’exécution sélectionné, y compris la distribution WSL choisie le cas échéant | Minimum **2.4.2** ; **2.5.0** est la cible recommandée/qualifiée. Les versions plus récentes ou personnalisées passent une validation des contrats plutôt qu’une interdiction des versions non testées. |
 | Git | `PATH` du compte du backend CodeNomad | Requis pour l’identité des dépôts, les opérations Git et les worktrees. Non fourni avec CodeNomad. |
 | Dossier de travail | Disque accessible au backend | Dossier physique explicitement ouvert, pas un dossier local à l’appareil déduit par un navigateur distant ou un téléphone. |
-| Chaîne d’outils de compilation *(compilations depuis les sources uniquement)* | Hôte de compilation | Rust `1.99.1`, Git et la version de Node.js épinglée dans `.node-version` pour les scripts d’empaquetage et d’aide ; voir [Compiler depuis les sources](support.md#build-from-source). Les versions de bureau et les binaires autonomes `codenomad-rs` ne nécessitent ni Node.js ni npm. |
+| Chaîne d’outils de compilation *(compilations depuis les sources uniquement)* | Hôte de compilation | Rust `1.99.1`, Git et le Bun embarqué dans OpenCode épinglé dans `.opencode-bun` pour les scripts d’empaquetage et d’aide ; voir [Compiler depuis les sources](support.md#build-from-source). Les versions de bureau, les binaires autonomes `codenomad-rs` et les compilations depuis les sources ne nécessitent ni Node.js ni npm. |
 
 Sous Windows, installez [Git for Windows](https://gitforwindows.org/) avec l’accès en ligne de commande/par les logiciels tiers activé. Une installation par utilisateur, modifiable par celui-ci, suffit. Sous macOS/Linux, suivez les [instructions Git pour votre plateforme](https://git-scm.com/downloads).
 

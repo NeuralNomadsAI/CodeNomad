@@ -4,14 +4,17 @@ use super::{
 use crate::{
     Length, Space, TextRole, attachment,
     layout::{self, enter_action},
+    list_row::{
+        ROW_INLINE_ACTION_GLYPH as INLINE_ACTION_GLYPH, RowActionReveal, RowActions, RowDivider,
+        RowFocusRing, RowSelection, TOUCH_ROW_MIN_HEIGHT as COMPACT_ROW_MIN_HEIGHT, apply_divider,
+        apply_focus_ring, row_title, selectable_row_shell,
+    },
     shell::icons,
     tokens,
 };
-use rune::{Color, Direction, El, Icon, TextStyle, Tx, row, text};
+use rune::{Direction, El, Icon, TextStyle, Tx, row, text};
 use std::rc::Rc;
 
-const COMPACT_ROW_MIN_HEIGHT: f32 = 52.0;
-const INLINE_ACTION_GLYPH: f32 = 12.0;
 const EXPANDER_SIZE: f32 = 20.0;
 const EXPANDER_GLYPH: f32 = 14.0;
 const TREE_STEP_PX: f32 = 16.0;
@@ -121,14 +124,6 @@ pub fn title(label: &str) -> El {
         .label(label)
 }
 
-/// Icon rendered inside `action_menu::Item` entries for session row actions.
-pub fn menu_icon(icon: &'static Icon) -> El {
-    let t = tokens(layout::dark());
-    rune::icon(icon, MENU_ITEM_GLYPH)
-        .color(t.color("text-secondary"))
-        .a11y_hidden()
-}
-
 pub fn menu_favorite(favorite: bool) -> El {
     crate::favorite_star::mark(favorite, MENU_ITEM_GLYPH)
 }
@@ -140,12 +135,7 @@ pub fn row_favorite<S: 'static>(
     favorite: bool,
     activate: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
-    inline_action(
-        crate::favorite_star::toggle(label, favorite),
-        key,
-        disabled,
-        activate,
-    )
+    crate::list_row::row_favorite(key, label, disabled, favorite, activate)
 }
 
 /// Inline action button shown on docked desktop rows (active / hovered).
@@ -157,49 +147,13 @@ pub fn row_action<S: 'static>(
     tone: RowActionTone,
     activate: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
-    let button = match tone {
-        RowActionTone::Default => crate::icon_button::IconButton::action(icon, label),
-        RowActionTone::Danger => crate::icon_button::IconButton::danger(icon, label),
-    };
-    inline_action(button, key, disabled, activate)
-}
-
-fn inline_action<S: 'static>(
-    button: crate::icon_button::IconButton<S>,
-    key: &str,
-    disabled: bool,
-    activate: impl Fn(&mut S, &mut Tx) + 'static,
-) -> El {
-    button
-        .key(key)
-        .size(INLINE_ACTION_TARGET)
-        .icon_size(INLINE_ACTION_GLYPH)
-        .disabled(disabled)
-        .disabled_opacity(0.3)
-        .focusable_when_disabled(true)
-        .focus_ring_role("accent-primary")
-        .activate_on_space(false)
-        .on_press_tx(activate)
-        .build()
+    crate::list_row::row_action(key, icon, label, disabled, tone, activate)
 }
 
 /// Visible `…` trigger for the session row overflow action menu on phone / floating drawers
 /// or compact docked desktop rows (e.g. badged rows, matching Solid `useSessionRowOverflow`).
-pub fn overflow_trigger(label: &str, comfortable: bool) -> El {
-    let t = tokens(layout::dark());
-    let (side, glyph) = if comfortable {
-        (
-            t.length(Length::TouchTarget).px(),
-            t.length(Length::Icon).px(),
-        )
-    } else {
-        (INLINE_ACTION_TARGET, MENU_ITEM_GLYPH)
-    };
-    crate::icon_button::IconButton::<()>::action(&icons::MORE_HORIZONTAL, label)
-        .size(side)
-        .icon_size(glyph)
-        .focus_ring_role("accent-primary")
-        .build()
+pub fn overflow_trigger(label: &str, comfortable: bool) -> crate::action_menu::MenuTrigger {
+    crate::list_row::row_overflow_trigger(label, comfortable)
 }
 
 #[derive(Default)]
@@ -324,8 +278,8 @@ pub fn session_row<S: 'static>(
     slots: SessionRowSlots,
     select: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
-    let t = tokens(layout::dark());
-    let border_w = t.metric("tabActive", "borderBottomWidth").px();
+    let dark = layout::dark();
+    let t = tokens(dark);
     let min_h = if comfortable {
         COMPACT_ROW_MIN_HEIGHT
     } else {
@@ -367,44 +321,37 @@ pub fn session_row<S: 'static>(
 
     let select = Rc::new(select);
     let press = select.clone();
-    let mut select_btn = row()
-        .key(row_key)
-        .role("treeitem")
-        .focusable(true)
-        .focus_selected(selected)
-        .disabled(disabled)
-        .label(title)
-        .grow(1.0)
-        .shrink()
-        .min_w(0.0)
-        .min_h(min_h)
-        .py(pad_y)
-        .items_center()
-        .gap(t.space(Space::Sm).px())
-        .focus_ring(
-            t.metric("windowIconFocus", "outlineWidth").px(),
-            -1.0,
-            t.color("accent-primary"),
-        )
-        .child(icon_el)
-        .child(
-            text(title)
-                .font(t.text(TextRole::UiSmall))
-                .color(ink)
-                .truncate()
-                .help_when_truncated(title)
-                .min_w(0.0)
-                .grow(1.0)
-                .shrink()
-                .dir(Direction::Auto),
-        );
+    let mut select_btn = apply_focus_ring(
+        row()
+            .key(row_key)
+            .role("treeitem")
+            .focusable(true)
+            .focus_selected(selected)
+            .disabled(disabled)
+            .label(title)
+            .grow(1.0)
+            .shrink()
+            .min_w(0.0)
+            .min_h(min_h)
+            .py(pad_y)
+            .items_center()
+            .gap(t.space(Space::Sm).px()),
+        dark,
+        RowFocusRing::Accent,
+    )
+    .child(icon_el)
+    .child(
+        row_title(title, t.text(TextRole::UiSmall), ink)
+            .help_when_truncated(title)
+            .dir(Direction::Auto),
+    );
     let archived_el = if let Some((mut pill, archived_desc)) = slots.archived_pill {
         if slots.status_pill.is_none() {
             select_btn = select_btn.description(archived_desc);
         }
         if !disabled {
             let archived_select = select.clone();
-            pill = pill.on_press_tx(move |s, tx| archived_select(s, tx));
+            pill = pill.on_press(move |s: &mut S, tx: &mut rune::Tx| archived_select(s, tx));
         }
         Some(pill)
     } else {
@@ -416,7 +363,7 @@ pub fn session_row<S: 'static>(
         // never swallow clicks; clicking them selects/opens the session row.
         if !disabled && !slots.status_clearable {
             let status_select = select.clone();
-            pill = pill.on_press_tx(move |s, tx| status_select(s, tx));
+            pill = pill.on_press(move |s: &mut S, tx: &mut rune::Tx| status_select(s, tx));
         }
         Some(pill)
     } else {
@@ -427,12 +374,12 @@ pub fn session_row<S: 'static>(
             pin
         } else {
             let pin_select = select.clone();
-            pin.on_press_tx(move |s, tx| pin_select(s, tx))
+            pin.on_press(move |s: &mut S, tx: &mut rune::Tx| pin_select(s, tx))
         }
     });
     if !disabled {
         select_btn = select_btn
-            .on_press_tx(move |s, tx| press(s, tx))
+            .on_press(move |s: &mut S, tx: &mut rune::Tx| press(s, tx))
             .on_key(enter_action(select.clone()));
     }
 
@@ -456,23 +403,20 @@ pub fn session_row<S: 'static>(
 
     let inline_overlay =
         if slots.overflow_trigger.is_none() && !slots.inline_actions.is_empty() && reveal_actions {
-            let strip = row()
-                .h_full()
-                .items_center()
-                .pl(t.space(Space::Xs).px())
-                .gap(t.space(Space::Xxs).px())
-                .fill(if selected {
-                    active_bg
-                } else {
-                    t.color("surface-hover-overlay")
-                })
-                .children(slots.inline_actions);
             Some(
-                row()
-                    .pin(None, Some(0.0), Some(pad_x), Some(0.0))
-                    .items_center()
-                    .fill(t.color("surface-secondary"))
-                    .child(strip),
+                RowActions::new(RowActionReveal::Always)
+                    .gap(t.space(Space::Xxs).px())
+                    .overlay(
+                        pad_x,
+                        t.color("surface-secondary"),
+                        if selected {
+                            active_bg
+                        } else {
+                            t.color("surface-hover-overlay")
+                        },
+                    )
+                    .children(slots.inline_actions)
+                    .build_for(dark),
             )
         } else {
             None
@@ -501,43 +445,32 @@ pub fn session_row<S: 'static>(
         top = top.child(pin);
     }
 
-    let mut inner = row()
-        .w_full()
-        .min_w(0.0)
-        .min_h(min_h)
-        .pl(indent)
-        .pr(pad_x)
-        .items_center()
-        .hover_group()
-        .fill(if selected {
-            active_bg
-        } else {
-            Color::TRANSPARENT
-        })
-        .hover(if selected {
-            active_bg
-        } else {
-            t.color("surface-hover-overlay")
-        })
-        .child(top)
-        .children(inline_overlay);
+    let inner = selectable_row_shell(
+        dark,
+        selected,
+        RowSelection::Custom {
+            selected_fill: active_bg,
+            hover_fill: t.color("surface-hover-overlay"),
+            selected_border: Some(t.color("list-item-highlight-border")),
+        },
+        RowDivider::None,
+        false,
+    )
+    .min_h(min_h)
+    .pl(indent)
+    .pr(pad_x)
+    .child(top)
+    .children(inline_overlay);
 
-    if selected {
-        inner = inner
-            .border(border_w, t.color("list-item-highlight-border"))
-            .border_layout();
-    }
-
-    let mut wrapper = row()
+    let wrapper = row()
         .role("group")
         .label(title)
         .w_full()
         .min_w(0.0)
         .child(inner);
     if !is_last {
-        wrapper = wrapper
-            .border_sides([0.0, 0.0, border_w, 0.0], t.color("border-base"))
-            .border_layout();
+        apply_divider(wrapper, dark, RowDivider::Base)
+    } else {
+        wrapper
     }
-    wrapper
 }

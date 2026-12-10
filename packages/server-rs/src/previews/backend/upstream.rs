@@ -149,36 +149,88 @@ async fn upstream_request(
     request.timeout(Duration::from_secs(8)).send().await.map_err(transport_failure)
 }
 
-pub(super) fn is_tls_error(err: &reqwest::Error) -> bool {
-    // Walk `err.source()` rather than `err` itself so the request URL in `reqwest::Error`'s
-    // display text (e.g. a hostname containing "tls" or "ssl") never triggers a false positive.
-    let mut current = std::error::Error::source(err);
+fn next_error_source<'a>(
+    error: &'a (dyn std::error::Error + 'static),
+) -> Option<&'a (dyn std::error::Error + 'static)> {
+    // std::io::Error::source() skips its wrapped custom error; inspect get_ref() first.
+    error
+        .downcast_ref::<std::io::Error>()
+        .and_then(std::io::Error::get_ref)
+        .map(|inner| inner as &(dyn std::error::Error + 'static))
+        .or_else(|| error.source())
+}
+
+fn is_certificate_error_chain(start: Option<&(dyn std::error::Error + 'static)>) -> bool {
+    // Prefer typed rustls errors first so non-certificate alerts (e.g. UnrecognizedName or
+    // BadCertificate) never fall through to string matching on an outer std::io::Error.
+    let mut current = start;
     while let Some(source) = current {
-        if source.is::<rustls::Error>() {
-            return true;
+        if let Some(tls) = source.downcast_ref::<rustls::Error>() {
+            return matches!(tls, rustls::Error::InvalidCertificate(_) | rustls::Error::InvalidCertRevocationList(_));
         }
+        current = next_error_source(source);
+    }
+    let mut current = start;
+    while let Some(source) = current {
         let msg = source.to_string().to_ascii_lowercase();
         if msg.contains("certificate")
-            || msg.contains("tls")
-            || msg.contains("ssl")
             || msg.contains("invalidpeer")
             || msg.contains("unknownissuer")
+            || msg.contains("self signed")
+            || msg.contains("notvalidforname")
+            || msg.contains("expired")
         {
             return true;
         }
-        current = source.source();
+        current = next_error_source(source);
     }
     false
 }
 
+pub(super) fn is_tls_error(err: &reqwest::Error) -> bool {
+    // Walk `err.source()` rather than `err` itself so the request URL in `reqwest::Error`'s
+    // display text never triggers a false positive.
+    is_certificate_error_chain(std::error::Error::source(err))
+}
+
+fn error_host(error: &reqwest::Error) -> String {
+    match error.url().and_then(|url| url.host_str().map(|host| (host, url.port()))) {
+        Some((host, Some(port))) => format!("{host}:{port}"),
+        Some((host, None)) => host.to_owned(),
+        None => "unknown".into(),
+    }
+}
+
+fn root_error_cause(error: &reqwest::Error) -> String {
+    let mut current = std::error::Error::source(error);
+    let mut deepest = current;
+    while let Some(source) = current {
+        deepest = Some(source);
+        current = next_error_source(source);
+    }
+    deepest.map(|source| source.to_string().replace(['\r', '\n'], " ")).unwrap_or_else(|| "unknown".into())
+}
+
 pub(super) fn transport_failure(error: reqwest::Error) -> ssh::Error {
-    if codenomad_tls_pin::is_pin_mismatch(&error) {
+    let classified = if codenomad_tls_pin::is_pin_mismatch(&error) {
         ssh::Error::PinMismatch
     } else if is_tls_error(&error) {
         ssh::Error::Certificate
     } else {
         ssh::Error::Network
+    };
+    if matches!(classified, ssh::Error::Certificate | ssh::Error::PinMismatch) {
+        crate::host::log_file::info(
+            "remote-servers",
+            &format!(
+                "TLS verification failed: code={} host={} cause={}",
+                classified.code(),
+                error_host(&error),
+                root_error_cause(&error),
+            ),
+        );
     }
+    classified
 }
 
 // hyper-util returns a drained HTTP/1.1 keep-alive connection to its idle pool asynchronously
@@ -421,5 +473,118 @@ pub async fn control(
     tokio::select! {
         _ = g.signal.cancelled() => None,
         r = tokio::time::timeout(Duration::from_secs(10), call) => r.ok().flatten(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io;
+
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    use super::*;
+
+    #[test]
+    fn certificate_error_chain_matches_only_certificate_failures() {
+        for cert_err in [
+            rustls::CertificateError::UnknownIssuer,
+            rustls::CertificateError::NotValidForName,
+            rustls::CertificateError::Expired,
+        ] {
+            let bare = rustls::Error::InvalidCertificate(cert_err.clone());
+            assert!(is_certificate_error_chain(Some(&bare)), "bare {cert_err:?}");
+            let wrapped = io::Error::new(io::ErrorKind::InvalidData, rustls::Error::InvalidCertificate(cert_err));
+            assert!(is_certificate_error_chain(Some(&wrapped)), "wrapped {wrapped}");
+        }
+
+        for non_cert in [
+            rustls::Error::AlertReceived(rustls::AlertDescription::UnrecognisedName),
+            rustls::Error::AlertReceived(rustls::AlertDescription::BadCertificate),
+            rustls::Error::General("tls handshake failed".into()),
+            rustls::Error::NoApplicationProtocol,
+        ] {
+            assert!(!is_certificate_error_chain(Some(&non_cert)), "bare {non_cert:?}");
+            let wrapped = io::Error::new(io::ErrorKind::InvalidData, non_cert);
+            assert!(!is_certificate_error_chain(Some(&wrapped)), "wrapped {wrapped}");
+        }
+
+        let eof = io::Error::new(io::ErrorKind::UnexpectedEof, "tls handshake eof");
+        assert!(!is_certificate_error_chain(Some(&eof)));
+        let generic_ssl = io::Error::other("ssl handshake dropped");
+        assert!(!is_certificate_error_chain(Some(&generic_ssl)));
+        let self_signed = io::Error::other("self signed certificate");
+        assert!(is_certificate_error_chain(Some(&self_signed)));
+    }
+
+    #[tokio::test]
+    async fn transport_failure_classifies_unrecognized_name_and_handshake_eof_as_network() {
+        let eof_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let eof_addr = eof_listener.local_addr().unwrap();
+        let eof_server = tokio::spawn(async move {
+            if let Ok((mut socket, _)) = eof_listener.accept().await {
+                let mut buf = [0u8; 64];
+                let _ = socket.read(&mut buf).await;
+                drop(socket);
+            }
+        });
+
+        let client = Client::builder().no_proxy().build().unwrap();
+        let eof_err = client.get(format!("https://{eof_addr}/api/auth/status")).send().await.unwrap_err();
+        assert!(!is_tls_error(&eof_err), "eof cause: {}", root_error_cause(&eof_err));
+        assert_eq!(transport_failure(eof_err), ssh::Error::Network);
+        let _ = eof_server.await;
+
+        let alert_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let alert_addr = alert_listener.local_addr().unwrap();
+        let alert_server = tokio::spawn(async move {
+            if let Ok((mut socket, _)) = alert_listener.accept().await {
+                let mut buf = [0u8; 256];
+                let _ = socket.read(&mut buf).await;
+                // TLS fatal alert: UnrecognizedName (112 = 0x70).
+                let _ = socket.write_all(&[0x15, 0x03, 0x03, 0x00, 0x02, 0x02, 0x70]).await;
+                let _ = socket.shutdown().await;
+            }
+        });
+
+        let alert_err = client.get(format!("https://{alert_addr}/api/auth/status")).send().await.unwrap_err();
+        let cause = root_error_cause(&alert_err);
+        assert!(cause.contains("UnrecognisedName"), "unexpected alert cause: {cause}");
+        assert!(!is_tls_error(&alert_err), "UnrecognisedName must not be classified as certificate error");
+        assert_eq!(transport_failure(alert_err), ssh::Error::Network);
+        let _ = alert_server.await;
+    }
+
+    #[tokio::test]
+    async fn transport_failure_classifies_untrusted_cert_and_strips_url_secrets_from_host() {
+        let key = rcgen::KeyPair::generate().unwrap();
+        let cert = rcgen::CertificateParams::new(vec!["127.0.0.1".into()]).unwrap().self_signed(&key).unwrap();
+        let cfg = rustls::ServerConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_no_client_auth()
+            .with_single_cert(
+                vec![cert.der().clone()],
+                rustls::pki_types::PrivatePkcs8KeyDer::from(key.serialize_der()).into(),
+            )
+            .unwrap();
+        let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(cfg));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            if let Ok((socket, _)) = listener.accept().await {
+                let _ = acceptor.accept(socket).await;
+            }
+        });
+
+        let client = Client::builder().no_proxy().build().unwrap();
+        let err = client
+            .get(format!("https://user:secret@127.0.0.1:{}/private?token=abc#frag", addr.port()))
+            .send()
+            .await
+            .unwrap_err();
+        assert_eq!(error_host(&err), format!("127.0.0.1:{}", addr.port()));
+        assert!(is_tls_error(&err), "cause: {}", root_error_cause(&err));
+        assert_eq!(transport_failure(err), ssh::Error::Certificate);
+        let _ = server.await;
     }
 }

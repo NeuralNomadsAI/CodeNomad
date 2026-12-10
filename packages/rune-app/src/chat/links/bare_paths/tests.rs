@@ -591,3 +591,45 @@ fn fresh_or_rebound_cache_debounces_streaming_demands_before_first_poll() {
             .await;
     });
 }
+
+#[test]
+fn prepare_reuses_cached_markdown_candidates_across_frames_and_bounds_cache() {
+    crate::platform::block_on(async {
+        let http = Http::new().await;
+        let mut bound = http.backend.clone();
+        bound.session_directory = Some("/repo".into());
+        let mut s = crate::init();
+        s.phase = crate::Phase::Ready;
+        s.files = Some(http.ui(Default::default(), "cand").with_shell(false));
+        crate::git::connected_placed(&mut s, &bound, "root");
+
+        let md = "Review src/app.ts and `src/lib.rs` carefully.";
+        for _ in 0..10 {
+            let _ = prepare(&s, "m-settled", md, false);
+        }
+        assert_eq!(
+            s.transcript_display.bare_paths.borrow().candidates.scans,
+            1,
+            "repeated frames on identical settled markdown must reuse cached candidates"
+        );
+
+        // Changing streaming flag is a distinct cache key.
+        let _ = prepare(&s, "m-settled", md, true);
+        assert_eq!(s.transcript_display.bare_paths.borrow().candidates.scans, 2);
+
+        // Exceeding CANDIDATES_CACHE_LIMIT stays bounded.
+        for i in 0..CANDIDATES_CACHE_LIMIT + 32 {
+            let text = format!("Check dir{i}/file.rs ");
+            let _ = prepare(&s, "m-many", &text, false);
+        }
+        assert_eq!(
+            s.transcript_display
+                .bare_paths
+                .borrow()
+                .candidates
+                .entries
+                .len(),
+            CANDIDATES_CACHE_LIMIT
+        );
+    });
+}

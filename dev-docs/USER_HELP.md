@@ -144,18 +144,18 @@ offers a contribution link for that locale; existing pages link to their editor.
 
 The full check fails for missing translations, heading-id drift, unresolved
 links/anchors/images, duplicate or missing heading ids and invalid page
-structure. `--locale en` checks English alone while translation is pending.
+structure. `CODENOMAD_HELP_LOCALE=en` checks English alone while translation is pending.
 
 ## Build and check
 
 ```sh
-npm ci --ignore-scripts
-npm run test:help -- --locale en
-npm run test:help
-npm run build:help
+bun install --frozen-lockfile --ignore-scripts
+CODENOMAD_HELP_LOCALE=en bun run test:help
+bun run test:help
+bun run build:help
 # Optional browser checks: install Chromium or set CODENOMAD_BROWSER_PATH.
-npx playwright install chromium
-node scripts/test-help-browser.mjs
+bun ./node_modules/playwright/cli.js install chromium
+bun scripts/test-help-browser.mjs
 ```
 
 Output is `dist/help/<locale>/<page>.html`, with `index.html` also serving each
@@ -165,9 +165,9 @@ needed. The builder uses the `marked` dependency. To exercise a
 throwaway source tree without editing real content:
 
 ```sh
-node scripts/build-help.mjs <output-directory> --content <source-directory>
-node scripts/build-help.mjs <output-directory> --release scripts/fixtures/help-release.json
-node scripts/test-help.mjs --locale en --content <source-directory>
+bun scripts/build-help.mjs <output-directory> --content <source-directory>
+bun scripts/build-help.mjs <output-directory> --release scripts/fixtures/help-release.json
+CODENOMAD_HELP_LOCALE=en CODENOMAD_HELP_CONTENT=<source-directory> bun test --timeout 120000 ./scripts/test-help.mjs
 ```
 
 The source override needs its own `site.json` and locale directories; site CSS,
@@ -247,7 +247,7 @@ and completed **Release Binaries** (`release.yml`, pushes to `main`) and
 **Rune Stable Release** (`rune-release.yml`) runs. It deploys only from `main`
 (pushes to `main`, manual runs from `main` and accepted release events, which always check out
 `main`). Help sources, screenshots, images, help scripts, the
-`scripts/fixtures/help-*.json` fixtures, manifests and lockfile, `.node-version`,
+`scripts/fixtures/help-*.json` fixtures, manifests, lockfile and `.opencode-bun`,
 and the Pages workflow itself are in the push and pull-request path filters.
 
 - **Rune Stable Release** starts by manual dispatch. The separate Pages gate admits
@@ -262,11 +262,11 @@ and the Pages workflow itself are in the push and pull-request path filters.
   resolution, build and deployment for every `main` / release run without cancelling the one in
   progress. Pull requests use per-PR groups that cancel superseded runs; rejected
   release events use a per-run group, leaving a pending production run in place.
-- Pull requests run `npm run test:help` and build without release data, skipping
+- Pull requests run `bun run test:help` and build without release data, skipping
   resolution and deployment.
 
 Every other admitted run calls `scripts/resolve-help-release.mjs "$RUNNER_TEMP/help-release.json"`
-after the tests, then `node scripts/build-help.mjs --release` on that file.
+after the tests, then `bun scripts/build-help.mjs --release` on that file.
 Release resolution requires `GITHUB_ACTIONS=true` and `GH_TOKEN`. For local builds,
 omit `--release` or pass the fixture. The resolver lists every release page
 (`per_page=100`, at most 10 pages, 20-second timeout per request, no redirects) and

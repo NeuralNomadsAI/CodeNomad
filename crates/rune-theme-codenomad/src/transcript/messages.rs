@@ -3,7 +3,7 @@ use super::{
     typography::{HEADER_BAR_MIN_HEIGHT, TIMESTAMP_FONT_SIZE, focus_outline, hover_actions},
 };
 use crate::{
-    Length, Space, TextRole,
+    Space,
     layout::{self, Layout, dark},
     shell::icons as shell_icons,
     timeline::icons as timeline_icons,
@@ -82,29 +82,15 @@ pub fn message_header_with_status(
 pub fn queued_badge(label: &str) -> El {
     let t = tokens(dark());
     let size = t.number("font-size-xs").px();
-    row()
-        .center_y()
-        .px(t.space(Space::Md).px())
-        .py(t.space(Space::Xs).px())
-        .radius(t.length(Length::ChipRadius).px())
-        .fill(t.color("accent-primary"))
-        .child(
-            text(label)
-                .font(
-                    TextStyle::new(size, t.number("font-weight-bold").px())
-                        .lh(size)
-                        .tracking(size * 0.025),
-                )
-                .color(t.color("text-inverted")),
+    crate::chip::Chip::new(label)
+        .tone(crate::chip::ChipTone::AccentSolid)
+        .padding(t.space(Space::Md).px(), t.space(Space::Xs).px())
+        .font(
+            TextStyle::new(size, t.number("font-weight-bold").px())
+                .lh(size)
+                .tracking(size * 0.025),
         )
-}
-
-pub fn message_action_error(label: &str) -> El {
-    text(label)
-        .text_role(TextRole::Small)
-        .color(tokens(dark()).color("status-error"))
-        .wrap()
-        .role("alert")
+        .build()
 }
 
 /// Message stream block matching Solid `.message-stream-block` (1px vertical gap + bottom hairline
@@ -198,7 +184,7 @@ pub fn system_card<S: 'static>(
         .focusable(true)
         .hover(t.color("message-part-hover"))
         .focus_ring(outline, -outline, t.color("focus-ring-color"))
-        .on_press_tx(move |s, tx| on_press(s, tx))
+        .on_press(move |s: &mut S, tx: &mut rune::Tx| on_press(s, tx))
         .on_key(layout::enter_action(action))
         .child(crate::disclosure::transcript_chevron(expanded))
         .child(
@@ -215,28 +201,24 @@ pub fn system_card<S: 'static>(
                 .grow(1.0)
                 .truncate()
         }));
-    let card = col()
+    let body_el = body.map(|body| {
+        col()
+            .w_full()
+            .border_sides([1.0, 0.0, 0.0, 0.0], t.color("border-base"))
+            .border_layout()
+            .fill(t.color("surface-inset"))
+            .pad(Space::Md)
+            .child(body)
+    });
+    crate::card::Card::secondary()
         .key(key)
-        .w_full()
         .role("region")
         .label(label)
-        .fill(t.color("surface-secondary"))
-        .border(1.0, t.color("border-base"))
-        .border_layout()
-        .child(toggle);
-    if let Some(body) = body {
-        card.child(
-            col()
-                .w_full()
-                .border_sides([1.0, 0.0, 0.0, 0.0], t.color("border-base"))
-                .border_layout()
-                .fill(t.color("surface-inset"))
-                .pad(Space::Md)
-                .child(body),
-        )
-    } else {
-        card
-    }
+        .pad_style(crate::card::CardPadding::None)
+        .no_gap()
+        .child(toggle)
+        .maybe_child(body_el)
+        .build()
 }
 
 pub fn scroll_button<S: 'static>(
@@ -265,9 +247,11 @@ pub fn scroll_button<S: 'static>(
         .on_press_tx(press)
         .build_for(dark)
         .border(1.0, t.color("border-base"))
+        .wheel_passes_below()
         .motion(rune::Spring::NONE);
     crate::kit(dark)
         .elevate(inner, &t.shadows("scroll-elevation-shadow"))
+        .wheel_passes_below()
         .motion(rune::Spring::NONE)
 }
 

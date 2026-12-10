@@ -42,19 +42,41 @@ pub(crate) struct VersionMeta {
     pub update: Option<UpdateOffer>,
     pub update_feed: Option<String>,
     pub update_pending: bool,
+    pub servers_usable: Option<bool>,
     pub servers_manageable: Option<bool>,
     pub secret_entry_allowed: Option<bool>,
+    pub saved_profile_open: bool,
     /// The server saw this client on its own machine (`localRequest`).
     pub local_request: Option<bool>,
 }
 
 impl VersionMeta {
+    #[cfg(test)]
+    pub(crate) fn fixture_local_servers() -> Self {
+        Self {
+            servers_usable: Some(true),
+            servers_manageable: Some(true),
+            secret_entry_allowed: Some(true),
+            saved_profile_open: true,
+            local_request: Some(true),
+            ..Default::default()
+        }
+    }
+
+    pub(crate) fn allows_servers(&self) -> bool {
+        self.servers_usable.unwrap_or(false)
+    }
+
+    pub(crate) fn allows_saved_profile_open(&self) -> bool {
+        self.allows_servers() && self.saved_profile_open
+    }
+
     pub(crate) fn allows_server_add(&self) -> bool {
-        self.servers_manageable.unwrap_or(true)
+        self.allows_servers() && self.servers_manageable.unwrap_or(false)
     }
 
     pub(crate) fn allows_secret_entry(&self) -> bool {
-        self.secret_entry_allowed.unwrap_or(false)
+        self.allows_servers() && self.secret_entry_allowed.unwrap_or(false)
     }
 
     pub(super) fn from_json(value: &serde_json::Value) -> Option<Self> {
@@ -90,27 +112,32 @@ impl VersionMeta {
         let update_pending = update_feed.as_deref().is_some_and(|feed| {
             feed.eq_ignore_ascii_case("preview") || feed.eq_ignore_ascii_case("alpha")
         }) && value.get("update").is_none();
-        let local = value
+        let local_request = value
             .get("localRequest")
             .and_then(serde_json::Value::as_bool);
-        let servers_usable = value
+        let local = local_request == Some(true);
+        let servers_usable_bool = value
             .get("serversUsable")
             .and_then(serde_json::Value::as_bool)
-            .or(local);
-        let servers_manageable_flag = value
-            .get("serversManageable")
-            .and_then(serde_json::Value::as_bool)
-            .or(local);
-        let servers_manageable = match (servers_usable, servers_manageable_flag) {
-            (Some(u), Some(m)) => Some(u && m),
-            (Some(u), None) => Some(u),
-            (None, Some(m)) => Some(m),
-            (None, None) => None,
-        };
-        let secret_entry_allowed = value
-            .get("secretEntryAllowed")
-            .and_then(serde_json::Value::as_bool)
-            .or(local);
+            .unwrap_or(local);
+        let servers_manageable_bool = servers_usable_bool
+            && value
+                .get("serversManageable")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(local);
+        let secret_entry_allowed_bool = servers_usable_bool
+            && value
+                .get("secretEntryAllowed")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(local);
+        let saved_profile_open = value["capabilities"]
+            .as_array()
+            .is_some_and(|items| items.iter().any(|cap| cap == "saved-profile-open"));
+        let has_policy = value.get("localRequest").is_some()
+            || value.get("serversUsable").is_some()
+            || value.get("serversManageable").is_some()
+            || value.get("secretEntryAllowed").is_some()
+            || value.get("capabilities").is_some();
         let meta = Self {
             server_version: non_empty(&value["serverVersion"]),
             ui_version: non_empty(&value["ui"]["version"]),
@@ -118,16 +145,19 @@ impl VersionMeta {
             update,
             update_feed,
             update_pending,
-            servers_manageable,
-            secret_entry_allowed,
-            local_request: local,
+            servers_usable: Some(servers_usable_bool),
+            servers_manageable: Some(servers_manageable_bool),
+            secret_entry_allowed: Some(secret_entry_allowed_bool),
+            saved_profile_open,
+            local_request,
         };
         (meta.server_version.is_some()
             || meta.ui_version.is_some()
             || meta.ui_source.is_some()
             || meta.update.is_some()
             || meta.update_feed.is_some()
-            || meta.update_pending)
+            || meta.update_pending
+            || has_policy)
             .then_some(meta)
     }
 }
@@ -193,5 +223,90 @@ mod tests {
         }))
         .expect("meta parses without non-Rune offer");
         assert_eq!(tauri_stable.update, None);
+    }
+
+    #[test]
+    fn from_json_tracks_servers_usable_and_secret_entry_policy() {
+        let incomplete = VersionMeta::from_json(&json!({
+            "serverVersion": "1.2.0"
+        }))
+        .unwrap();
+        assert!(!incomplete.allows_servers());
+        assert!(!incomplete.allows_saved_profile_open());
+        assert!(!incomplete.allows_server_add());
+        assert!(!incomplete.allows_secret_entry());
+
+        let plaintext_local = VersionMeta::from_json(&json!({
+            "localRequest": true,
+            "capabilities": ["saved-profile-open"]
+        }))
+        .unwrap();
+        assert!(plaintext_local.allows_servers());
+        assert!(plaintext_local.allows_saved_profile_open());
+        assert!(plaintext_local.allows_server_add());
+        assert!(plaintext_local.allows_secret_entry());
+
+        let local_without_open_cap = VersionMeta::from_json(&json!({
+            "serverVersion": "1.2.0",
+            "localRequest": true,
+            "capabilities": ["workspaces"]
+        }))
+        .unwrap();
+        assert!(local_without_open_cap.allows_servers());
+        assert!(!local_without_open_cap.allows_saved_profile_open());
+        assert!(local_without_open_cap.allows_server_add());
+
+        let paired_browser = VersionMeta::from_json(&json!({
+            "serverVersion": "1.2.0",
+            "localRequest": false,
+            "serversUsable": true,
+            "serversManageable": true,
+            "secretEntryAllowed": true,
+            "capabilities": ["saved-profile-open"]
+        }))
+        .unwrap();
+        assert!(paired_browser.allows_servers());
+        assert!(paired_browser.allows_saved_profile_open());
+        assert!(paired_browser.allows_server_add());
+        assert!(paired_browser.allows_secret_entry());
+
+        let read_only = VersionMeta::from_json(&json!({
+            "serverVersion": "1.2.0",
+            "localRequest": false,
+            "serversUsable": true,
+            "serversManageable": false,
+            "secretEntryAllowed": false,
+            "capabilities": ["saved-profile-open"]
+        }))
+        .unwrap();
+        assert!(read_only.allows_servers());
+        assert!(read_only.allows_saved_profile_open());
+        assert!(!read_only.allows_server_add());
+        assert!(!read_only.allows_secret_entry());
+
+        let disabled = VersionMeta::from_json(&json!({
+            "serverVersion": "1.2.0",
+            "localRequest": false,
+            "serversUsable": false,
+            "serversManageable": true,
+            "secretEntryAllowed": true,
+            "capabilities": ["saved-profile-open"]
+        }))
+        .unwrap();
+        assert!(!disabled.allows_servers());
+        assert!(!disabled.allows_saved_profile_open());
+        assert!(!disabled.allows_server_add());
+        assert!(!disabled.allows_secret_entry());
+
+        let remote_legacy = VersionMeta::from_json(&json!({
+            "serverVersion": "1.2.0",
+            "localRequest": false,
+            "capabilities": ["saved-profile-open"]
+        }))
+        .unwrap();
+        assert!(!remote_legacy.allows_servers());
+        assert!(!remote_legacy.allows_saved_profile_open());
+        assert!(!remote_legacy.allows_server_add());
+        assert!(!remote_legacy.allows_secret_entry());
     }
 }

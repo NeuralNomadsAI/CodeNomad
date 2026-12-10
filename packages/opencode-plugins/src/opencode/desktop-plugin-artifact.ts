@@ -1,8 +1,8 @@
 import { createHash, randomUUID } from "node:crypto"
 import { constants, type BigIntStats } from "node:fs"
-import { lstat, open, rename, rm, rmdir, writeFile } from "node:fs/promises"
+import fs from "node:fs/promises"
 import { setTimeout as delay } from "node:timers/promises"
-import { parseWslUncPath } from "../workspaces/spawn"
+import { parseWslUncPath } from "../workspaces/wsl-path"
 
 // Waits before each verify-and-publish pass (about 3 s in all). Concurrent installers of
 // the same bytes converge within the first passes; the later ones outlast short Windows
@@ -16,7 +16,7 @@ function errorCode(error: unknown): string | undefined {
 }
 
 async function lstatOrUndefined(file: string) {
-  return lstat(file, { bigint: true }).catch((error: NodeJS.ErrnoException) => {
+  return fs.lstat(file, { bigint: true }).catch((error: NodeJS.ErrnoException) => {
     if (error.code === "ENOENT") return undefined
     throw error
   })
@@ -29,7 +29,7 @@ function singleFile(info: BigIntStats | undefined): info is BigIntStats {
 }
 
 async function openBundle(plugin: string) {
-  return open(plugin, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0)).catch((error: NodeJS.ErrnoException) => {
+  return fs.open(plugin, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0)).catch((error: NodeJS.ErrnoException) => {
     if (error.code === "ENOENT" || error.code === "ELOOP" || error.code === "EISDIR") return undefined
     throw error
   })
@@ -123,9 +123,9 @@ async function publishBundle(plugin: string, bundle: Uint8Array) {
   refuseDirectory(await lstatOrUndefined(plugin))
   const temporary = `${plugin}.${randomUUID()}.tmp`
   try {
-    await writeFile(temporary, bundle, { flag: "wx" })
+    await fs.writeFile(temporary, bundle, { flag: "wx" })
     try {
-      await rename(temporary, plugin)
+      await fs.rename(temporary, plugin)
       return
     } catch (error) {
       const code = errorCode(error)
@@ -136,13 +136,13 @@ async function publishBundle(plugin: string, bundle: Uint8Array) {
       if (!named?.isSymbolicLink()) throw error
     }
     await bundleRepairSchedule.beforeLinkRemoval?.(plugin)
-    const removed = await rmdir(plugin).then(() => true, (error: NodeJS.ErrnoException) => {
+    const removed = await fs.rmdir(plugin).then(() => true, (error: NodeJS.ErrnoException) => {
       // The link is gone or became something else: another installer repaired the name.
       if (error.code === "ENOENT" || error.code === "ENOTDIR" || error.code === "ENOTEMPTY" || error.code === "EEXIST") return false
       throw error
     })
-    if (removed) await rename(temporary, plugin)
-  } finally { await rm(temporary, { force: true }) }
+    if (removed) await fs.rename(temporary, plugin)
+  } finally { await fs.rm(temporary, { force: true }) }
 }
 
 /** Atomically publish or repair a payload, then verify it again before shim publication. */
@@ -174,7 +174,7 @@ export async function installDesktopPluginArtifact(plugin: string, bundle: Uint8
       + "Check filesystem access and other CodeNomad servers using this OpenCode configuration, then reconnect."), { cause: failure })
   }
   return async () => {
-    const named = await lstat(plugin, { bigint: true })
+    const named = await fs.lstat(plugin, { bigint: true })
     if (singleFile(named) && named.size === BigInt(bundle.byteLength)
       && named.dev === identity!.dev && named.ino === identity!.ino
       && !(process.platform === "win32" && identity!.dev === 0n)) return

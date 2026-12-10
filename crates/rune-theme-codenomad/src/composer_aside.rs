@@ -36,12 +36,6 @@ pub struct Props<'a> {
     pub rtl: bool,
 }
 
-fn button_key<S: 'static>(
-    action: Action<S>,
-) -> impl Fn(&mut S, &KeyEvent, &mut Tx) -> bool + 'static {
-    crate::primitives::enter_or_space_action(action)
-}
-
 fn label_style() -> TextStyle {
     crate::primitives::secondary_label_style()
 }
@@ -62,58 +56,17 @@ fn window_action<S: 'static>(
     icon: Option<&'static rune::Icon>,
     press: Action<S>,
 ) -> El {
-    let dark = layout::dark();
-    let t = tokens(dark);
-    let kit = &*crate::kit(dark);
-    let mut inner = row().center_y().separate(Space::Xs);
-    if let Some(glyph) = icon {
-        inner = inner.child(
-            rune::icon(glyph, 14.0)
-                .color(if disabled {
-                    t.color("text-muted")
-                } else {
-                    t.color("text-primary")
-                })
-                .a11y_hidden(),
-        );
-    }
-    inner = inner.child(
-        text(label)
-            .font(label_style())
-            .color(if disabled {
-                t.color("text-muted")
-            } else {
-                t.color("text-primary")
-            })
-            .a11y_hidden(),
-    );
-    let mut btn = row()
-        .key(key)
-        .role("button")
-        .label(label)
+    let mut btn = crate::button::Button::secondary(label)
         .disabled(disabled)
-        .aria_disabled(disabled)
-        .focusable(!disabled)
-        .min_h(t.length(crate::Length::Control).px())
-        .px(t.space(Space::Sm).px())
-        .center_y()
-        .fill(t.color("surface-control"))
-        .border(1.0, t.color("border-base"))
-        .motion(rune::Spring::NONE)
-        .child(inner);
+        .key(key)
+        .on_press_rc(press);
+    if let Some(glyph) = icon {
+        btn = btn.icon(glyph).icon_size(14.0);
+    }
     if let Some(tip) = help {
         btn = btn.help(tip);
     }
-    if disabled {
-        btn = btn.opacity(t.metric("actionMenuDisabled", "opacity").px());
-    } else {
-        let click = press.clone();
-        btn = btn
-            .hover(t.color("surface-interactive-hover"))
-            .on_press_tx(move |s, tx| click(s, tx))
-            .on_key(button_key(press));
-    }
-    btn.focus_ring(1.0, -1.0, kit.c.border_focus)
+    btn.build()
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -158,16 +111,12 @@ pub fn overlay<S: 'static>(
         on_drag,
     );
 
-    let header = row()
+    let header = crate::window_frame::UtilityHeader::custom_heading(drag_title)
         .key("composer-btw-header")
-        .w_full()
-        .min_w(0.0)
-        .px(t.space(Space::Md).px())
-        .py(t.space(Space::Sm).px())
-        .center_y()
-        .separate(Space::Sm)
-        .child(drag_title)
-        .child(close_btn);
+        .surface(crate::window_frame::HeaderSurface::Plain)
+        .pad_xy(Space::Md, Space::Sm)
+        .close_control(close_btn)
+        .build();
 
     let question_field = layout::textarea(props.question)
         .label(props.question_label)
@@ -179,42 +128,32 @@ pub fn overlay<S: 'static>(
         .key("composer-btw-question");
 
     let actions = if props.pending {
-        row()
-            .key("composer-btw-actions")
-            .w_full()
-            .justify_end()
-            .center_y()
-            .separate(Space::Sm)
-            .child(
-                text(props.loading_label)
-                    .key("composer-btw-loading")
-                    .role("status")
-                    .font(label_style())
-                    .color(t.color("text-muted")),
-            )
-            .child(window_action(
+        crate::button::modal_footer([
+            text(props.loading_label)
+                .key("composer-btw-loading")
+                .role("status")
+                .font(label_style())
+                .color(t.color("text-muted")),
+            window_action(
                 "composer-btw-cancel",
                 props.cancel_label,
                 None,
                 false,
                 None,
                 Rc::new(on_cancel),
-            ))
+            ),
+        ])
+        .key("composer-btw-actions")
     } else {
-        row()
-            .key("composer-btw-actions")
-            .w_full()
-            .justify_end()
-            .center_y()
-            .separate(Space::Sm)
-            .child(window_action(
-                "composer-btw-ask",
-                props.ask_label,
-                Some(props.ask_help),
-                !props.can_ask,
-                None,
-                Rc::new(on_ask),
-            ))
+        crate::button::modal_footer([window_action(
+            "composer-btw-ask",
+            props.ask_label,
+            Some(props.ask_help),
+            !props.can_ask,
+            None,
+            Rc::new(on_ask),
+        )])
+        .key("composer-btw-actions")
     };
 
     let mut body = col()
@@ -294,19 +233,15 @@ pub fn overlay<S: 'static>(
     };
     let mut panel = floating
         .track_frame::<S>(
-            col()
+            crate::window_frame::WindowFrame::new(props.title)
                 .key("composer-btw-window")
-                .role("dialog")
-                .label(props.title)
                 .description(dialog_description)
-                .w(width)
-                .max_w(width)
-                .max_h(max_height)
-                .min_w(0.0)
-                .min_h(0.0)
-                .shrink()
-                .fill(t.color("surface-overlay"))
-                .border(1.0, t.color("border-base"))
+                .width_px(width)
+                .max_width_px(width)
+                .max_height_px(max_height)
+                .min_height_px(0.0)
+                .shrink_content()
+                .build_surface()
                 .on_press(|_: &mut S| {})
                 .on_key_preview(on_escape),
         )
@@ -315,22 +250,14 @@ pub fn overlay<S: 'static>(
         .child(body);
 
     if props.has_answer {
-        let mut footer = row()
-            .key("composer-btw-footer")
-            .w_full()
-            .min_w(0.0)
-            .px(t.space(Space::Md).px())
-            .py(t.space(Space::Sm).px())
-            .justify_end()
-            .center_y()
-            .separate(Space::Sm);
+        let mut footer_items = Vec::new();
         if props.copy_failed {
-            footer = footer.child(form_controls::field_error(
+            footer_items.push(form_controls::field_error(
                 "composer-btw-copy-error",
                 props.copy_failed_label,
             ));
         }
-        footer = footer.child(window_action(
+        footer_items.push(window_action(
             "composer-btw-copy",
             props.copy_label,
             None,
@@ -338,6 +265,11 @@ pub fn overlay<S: 'static>(
             Some(&icons::COPY),
             Rc::new(on_copy),
         ));
+        let footer = crate::button::modal_footer(footer_items)
+            .key("composer-btw-footer")
+            .min_w(0.0)
+            .px(t.space(Space::Md).px())
+            .py(t.space(Space::Sm).px());
         panel = panel.child(divider()).child(footer);
     }
 

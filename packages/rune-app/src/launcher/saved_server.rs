@@ -16,6 +16,10 @@ pub(crate) struct Selection {
 
 #[cfg(test)]
 impl Selection {
+    pub(crate) fn allows_secrets(&self) -> bool {
+        self.allow_secrets
+    }
+
     pub(crate) fn fixture_connected(
         profile: RemoteServerProfile,
         backend: Backend,
@@ -27,6 +31,7 @@ impl Selection {
                 backend,
                 server: server.clone(),
                 projects: Vec::new(),
+                version_meta: None,
             }),
             allow_secrets: false,
             expected_server: Some(server),
@@ -42,6 +47,7 @@ pub(super) struct Connection {
     backend: Backend,
     server: String,
     projects: Vec<Project>,
+    version_meta: Option<super::VersionMeta>,
 }
 
 impl Connection {
@@ -50,7 +56,16 @@ impl Connection {
             backend: l.connection.clone()?,
             server: l.server_id.clone()?,
             projects: l.projects.clone(),
+            version_meta: l.version_meta.clone(),
         })
+    }
+}
+
+pub(crate) fn has_restorable_home(l: &Launcher) -> bool {
+    if l.saved_server.is_some() {
+        l.home_server.is_some()
+    } else {
+        l.connection.is_some() && l.server_id.is_some()
     }
 }
 
@@ -59,6 +74,26 @@ pub(crate) fn host(l: &Launcher) -> Option<&Backend> {
         l.home_server.as_ref().map(|connection| &connection.backend)
     } else {
         l.connection.as_ref()
+    }
+}
+
+pub(crate) fn host_projects(l: &Launcher) -> &[Project] {
+    if l.saved_server.is_some() {
+        l.home_server
+            .as_ref()
+            .map_or(&[], |connection| connection.projects.as_slice())
+    } else {
+        l.projects.as_slice()
+    }
+}
+
+pub(crate) fn host_server_id(l: &Launcher) -> Option<&str> {
+    if l.saved_server.is_some() {
+        l.home_server
+            .as_ref()
+            .map(|connection| connection.server.as_str())
+    } else {
+        l.server_id.as_deref()
     }
 }
 
@@ -93,6 +128,45 @@ pub(crate) fn activate(l: &mut Launcher, selected: Option<Selection>) -> bool {
     if l.saved_server.is_none() && selected.is_none() {
         return false;
     }
+    let reuse = matches!(
+        (
+            l.saved_server.as_ref(),
+            selected.as_ref(),
+            l.connection.as_ref(),
+            l.server_id.as_deref(),
+        ),
+        (Some(current), Some(next), Some(active_conn), Some(active_server))
+            if same_destination(&current.profile, &next.profile)
+                && !l.authentication_required
+                && !l.password_required
+                && next
+                    .expected_server
+                    .as_deref()
+                    .is_none_or(|expected| expected == active_server)
+                && next.connection.as_ref().is_none_or(|conn| {
+                    conn.server == active_server
+                        && active_conn.client.same_connection(&conn.backend.client)
+                })
+    );
+    if reuse {
+        if let Some(mut next) = selected {
+            if l.projects.is_empty()
+                && let Some(conn) = &next.connection
+            {
+                l.projects = conn.projects.clone();
+            }
+            if next.recent_folders.is_none() {
+                next.recent_folders = l
+                    .saved_server
+                    .as_ref()
+                    .and_then(|current| current.recent_folders.clone());
+            }
+            connection::watch_catalogue(l);
+            next.connection = Connection::capture(l);
+            l.saved_server = Some(next);
+        }
+        return false;
+    }
     if let Some(selection) = l.cold_selection.as_mut() {
         selection.clear_warm();
     }
@@ -113,6 +187,7 @@ pub(crate) fn activate(l: &mut Launcher, selected: Option<Selection>) -> bool {
     }
     l.connection = connection.as_ref().map(|c| c.backend.clone());
     l.server_id = connection.as_ref().map(|c| c.server.clone());
+    l.version_meta = connection.as_ref().and_then(|c| c.version_meta.clone());
     l.projects = connection.map_or_else(Vec::new, |c| c.projects);
     l.address = TextEdit::new(
         display
@@ -122,7 +197,6 @@ pub(crate) fn activate(l: &mut Launcher, selected: Option<Selection>) -> bool {
     l.password = TextEdit::default();
     l.password_required = false;
     l.authentication_required = false;
-    l.version_meta = None;
     l.catalogue_watch = None;
     l.workspace_stream_generation = 0;
     l.detached_reconcile = None;
@@ -150,13 +224,17 @@ pub(crate) fn select(
     allow_secrets: bool,
     tx: &mut Tx,
 ) -> bool {
-    if s.screen.launcher().and_then(host).is_none() || !crate::workspace::server_browse_slot(s, tx)
+    if !s.screen.launcher().is_some_and(has_restorable_home)
+        || !crate::workspace::server_browse_slot(s, tx)
     {
         return false;
     }
     let Some(l) = s.screen.launcher_mut() else {
         return false;
     };
+    if !has_restorable_home(l) {
+        return false;
+    }
     if l.saved_server
         .as_ref()
         .is_some_and(|selected| same_destination(&selected.profile, &profile))
@@ -229,6 +307,9 @@ pub(crate) fn back(s: &mut State, tx: &mut Tx) {
     l.error = None;
     if switched {
         s.session_snapshots.clear();
+        if let Some(ui) = &mut s.workspace {
+            ui.clear_active_selected_server();
+        }
     }
     if restore {
         crate::workspace::cancel_saved_server_restore(s);
@@ -418,7 +499,7 @@ pub(crate) fn restore(
     let Some(l) = s.screen.launcher_mut() else {
         return false;
     };
-    if l.saved_server.is_some() || l.pending || l.project.is_some() || host(l).is_none() {
+    if l.saved_server.is_some() || l.pending || l.project.is_some() || !has_restorable_home(l) {
         return false;
     }
     activate(
@@ -496,4 +577,79 @@ pub(super) fn forget(s: &mut State, _: &mut Tx) {
             .map_err(|error| error.error_key())?;
         Ok(Reply::SavedServerForgotten)
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn profile(id: &str, url: &str) -> RemoteServerProfile {
+        RemoteServerProfile {
+            id: id.into(),
+            name: id.into(),
+            base_url: url.into(),
+            skip_tls_verify: false,
+            tls_pin: None,
+            ssh: None,
+            extra: Default::default(),
+        }
+    }
+
+    #[test]
+    fn switching_between_tabs_on_same_saved_server_preserves_connection_and_generation() {
+        let mut s = crate::init();
+        crate::gallery::shell::fixture(&mut s);
+        let l = s.screen.launcher_mut().unwrap();
+        let backend = Backend::unauthenticated("http://127.0.0.1:9999").unwrap();
+        let first = Selection::fixture_connected(
+            profile("srv-a", "http://127.0.0.1:9999"),
+            backend.clone(),
+            "server-1".into(),
+        );
+        assert!(activate(l, Some(first)));
+        let gen_after_first = l.connection_generation;
+        l.projects = vec![Project {
+            id: "ws-1".into(),
+            path: "/srv/one".into(),
+            temporary: false,
+        }];
+
+        // Switching to a second tab bound to the same saved server must short-circuit without
+        // bumping connection_generation or dropping cached projects.
+        let second = Selection::fixture_connected(
+            profile("srv-a", "http://127.0.0.1:9999"),
+            backend.clone(),
+            "server-1".into(),
+        );
+        assert!(
+            !activate(l, Some(second)),
+            "same-server tab switch must reuse active connection without tearing down SSE"
+        );
+        assert_eq!(l.connection_generation, gen_after_first);
+        assert_eq!(l.projects.len(), 1);
+
+        // When re-authentication is required, same-server activation must still reset auth state.
+        l.authentication_required = true;
+        let auth_retry = Selection::fixture_connected(
+            profile("srv-a", "http://127.0.0.1:9999"),
+            backend.clone(),
+            "server-1".into(),
+        );
+        assert!(activate(l, Some(auth_retry)));
+        assert!(!l.authentication_required);
+        let gen_after_auth_reset = l.connection_generation;
+        assert_eq!(gen_after_auth_reset, gen_after_first.wrapping_add(1));
+
+        // Switching to a different saved server must still tear down and bump generation.
+        let other = Selection::fixture_connected(
+            profile("srv-b", "http://127.0.0.1:9998"),
+            Backend::unauthenticated("http://127.0.0.1:9998").unwrap(),
+            "server-2".into(),
+        );
+        assert!(activate(l, Some(other)));
+        assert_eq!(
+            l.connection_generation,
+            gen_after_auth_reset.wrapping_add(1)
+        );
+    }
 }

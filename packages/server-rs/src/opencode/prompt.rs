@@ -10,7 +10,7 @@ use std::{
 };
 
 pub const BODY_LIMIT: usize = 32 * 1024 * 1024;
-const FILE_LIMIT: usize = 5 * 1024 * 1024;
+const FILE_LIMIT: usize = TOTAL_LIMIT;
 const TOTAL_LIMIT: usize = 20 * 1024 * 1024;
 
 pub(super) fn parse(headers: &HeaderMap, bytes: &[u8]) -> Result<Value, Error> {
@@ -126,6 +126,34 @@ pub(super) fn context(value: &Value) -> Result<&str, Error> {
         .ok_or_else(invalid)
 }
 
+fn valid_file_query(query: &str) -> bool {
+    if query.is_empty() {
+        return false;
+    }
+    let (mut start, mut end) = (None, None);
+    for pair in query.split('&') {
+        let Some((key, raw)) = pair.split_once('=') else { return false };
+        if raw.is_empty() || !raw.bytes().all(|b| b.is_ascii_digit()) {
+            return false;
+        }
+        let Ok(value) = raw.parse::<u64>() else { return false };
+        if value == 0 {
+            return false;
+        }
+        match key {
+            "start" if start.is_none() => start = Some(value),
+            "end" if end.is_none() => end = Some(value),
+            _ => return false,
+        }
+    }
+    matches!((start, end), (Some(_), None)) || matches!((start, end), (Some(s), Some(e)) if s <= e)
+}
+
+fn is_valid_media_ref(uri: &str) -> bool {
+    uri.strip_prefix("media:")
+        .is_some_and(|hash| hash.len() == 64 && hash.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')))
+}
+
 fn file_path(uri: &str) -> Result<Option<String>, Error> {
     use crate::files::node_path::Style;
     if Style::host().is_absolute(uri) || Style::Win32.is_absolute(uri) {
@@ -134,9 +162,16 @@ fn file_path(uri: &str) -> Result<Option<String>, Error> {
     let parsed = reqwest::Url::parse(uri).map_err(|_| invalid_file())?;
     match parsed.scheme() {
         "data" | "http" | "https" => Ok(None),
+        "media" => {
+            if is_valid_media_ref(uri) {
+                Ok(None)
+            } else {
+                Err(invalid_file())
+            }
+        }
         "file" => {
             if parsed.host_str().is_some_and(|s| s != "localhost")
-                || parsed.query().is_some()
+                || parsed.query().is_some_and(|query| !valid_file_query(query))
                 || parsed.fragment().is_some()
                 || parsed.path().to_ascii_lowercase().contains("%2f")
                 || parsed.path().to_ascii_lowercase().contains("%5c")
@@ -364,19 +399,56 @@ mod tests {
         }
         assert_eq!(inline_budget(&vec![json!({"uri":"data:,a"}); 10]).is_ok(), true);
         assert_eq!(inline_budget(&vec![json!({"uri":"data:,a"}); 11]).unwrap_err().0, Status::PAYLOAD_TOO_LARGE);
+
+        let six_mib = format!("data:video/mp4;base64,{}", "A".repeat((6 * 1024 * 1024 / 3) * 4));
+        assert!(inline_budget(&[json!({"uri": six_mib})]).is_ok());
+
+        let twenty_mib = format!("data:video/mp4;base64,{}", "A".repeat(20 * 1024 * 1024 / 3 * 4));
+        assert!(inline_budget(&[json!({"uri": twenty_mib})]).is_ok());
+
+        let over_twenty_mib = format!("data:video/mp4;base64,{}", "A".repeat((20 * 1024 * 1024 / 3 + 1) * 4));
+        assert_eq!(inline_budget(&[json!({"uri": over_twenty_mib})]).unwrap_err().0, Status::PAYLOAD_TOO_LARGE);
     }
 
     #[test]
     fn file_uri_paths_preserve_encoded_names() {
         assert_eq!(file_path("file:///D:/a%20b%23%25.txt").unwrap(), Some("D:/a b#%.txt".into()));
+        assert_eq!(file_path("file:///D:/src/main.rs?start=10&end=25").unwrap(), Some("D:/src/main.rs".into()));
+        assert_eq!(file_path("file:///D:/src/main.rs?start=7").unwrap(), Some("D:/src/main.rs".into()));
+        assert_eq!(file_path("file:///D:/src/main.rs?start=7&end=7").unwrap(), Some("D:/src/main.rs".into()));
+        assert_eq!(file_path("file:///D:/src/main.rs?end=25&start=10").unwrap(), Some("D:/src/main.rs".into()));
         assert!(file_path("https://fixture.invalid/a").unwrap().is_none());
+        assert!(file_path(&format!("media:{}", "0123456789abcdef".repeat(4))).unwrap().is_none());
+        let bad_media_upper = format!("media:{}", "A".repeat(64));
+        let bad_media_query = format!("media:{}?x=1", "a".repeat(64));
+        let bad_media_frag = format!("media:{}#x", "a".repeat(64));
+        let bad_media_auth = format!("media://host/{}", "a".repeat(64));
+        let bad_media_scheme = format!("MEDIA:{}", "a".repeat(64));
         for uri in [
             "relative.txt",
             "file://foreign/a",
+            "file://foreign/a?start=1&end=2",
             "file:///D:/a%2fb",
+            "file:///D:/a%2fb?start=1&end=2",
             "file:///D:/a?x",
+            "file:///D:/a?",
+            "file:///D:/a?start=0",
+            "file:///D:/a?start=-1",
+            "file:///D:/a?start=10&end=5",
+            "file:///D:/a?end=5",
+            "file:///D:/a?start=1&start=2",
+            "file:///D:/a?start=1&extra=2",
+            "file:///D:/a?start=1#x",
             "file:///D:/a#x",
             "file:///D:/%zz",
+            "media:",
+            "media:abc",
+            "media:../etc/passwd",
+            bad_media_upper.as_str(),
+            bad_media_query.as_str(),
+            bad_media_frag.as_str(),
+            bad_media_auth.as_str(),
+            bad_media_scheme.as_str(),
         ] {
             assert!(file_path(uri).is_err(), "{uri}");
         }

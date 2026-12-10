@@ -111,7 +111,9 @@ pub(super) fn collect(s: &State) -> Vec<CommandItem> {
     let project_open = shortcuts::has_project(s);
     let session_open = shortcuts::has_active_session(s);
     let launcher_pending = s.screen.launcher().is_some_and(|l| l.pending);
-    let session_nav_allowed = launcher::can_change_session(s) && !launcher_pending;
+    let session_create_allowed = launcher::can_change_session(s) && !launcher_pending;
+    let session_select_allowed = launcher::can_change_session(s)
+        && s.screen.launcher().is_some_and(|l| l.can_select_session());
 
     // Instance commands (exact Solid order from packages/ui/src/lib/hooks/use-commands.ts)
     if has_workspace {
@@ -252,7 +254,7 @@ pub(super) fn collect(s: &State) -> Vec<CommandItem> {
 
     // Session commands
     if project_open {
-        let can_create_session = session_nav_allowed
+        let can_create_session = session_create_allowed
             && !crate::git::placement_unconfirmed(s)
             && s.screen.launcher().is_some_and(|l| {
                 !l.creation_uncertain && l.connection.is_some() && l.project.is_some()
@@ -286,7 +288,7 @@ pub(super) fn collect(s: &State) -> Vec<CommandItem> {
             Some("cleanup-blank-sessions"),
             !super::super::blank_cleanup::can_start(s),
         ));
-        if sidebar::visible_session_ids(s).len() > 1 {
+        if sidebar::has_multiple_visible_sessions(s) {
             items.push(static_item(
                 "next-session",
                 t("commands.nextSession.label"),
@@ -294,7 +296,7 @@ pub(super) fn collect(s: &State) -> Vec<CommandItem> {
                 t("commands.nextSession.keywords"),
                 Category::Session,
                 Some("session-next"),
-                !session_nav_allowed,
+                !session_select_allowed,
             ));
             items.push(static_item(
                 "previous-session",
@@ -303,7 +305,7 @@ pub(super) fn collect(s: &State) -> Vec<CommandItem> {
                 t("commands.previousSession.keywords"),
                 Category::Session,
                 Some("session-prev"),
-                !session_nav_allowed,
+                !session_select_allowed,
             ));
         }
     }
@@ -319,7 +321,6 @@ pub(super) fn collect(s: &State) -> Vec<CommandItem> {
         ));
     }
     if session_open {
-        let has_user_messages = s.messages.iter().any(|m| m.role == "user");
         items.push(static_item(
             "user-message-prev",
             t("commands.previousUserMessage.label"),
@@ -327,7 +328,7 @@ pub(super) fn collect(s: &State) -> Vec<CommandItem> {
             t("commands.previousUserMessage.keywords"),
             Category::Session,
             Some("user-message-prev"),
-            !has_user_messages,
+            !crate::chat::reading::can_jump_user(s, true),
         ));
         items.push(static_item(
             "user-message-next",
@@ -336,7 +337,7 @@ pub(super) fn collect(s: &State) -> Vec<CommandItem> {
             t("commands.nextUserMessage.keywords"),
             Category::Session,
             Some("user-message-next"),
-            !has_user_messages,
+            !crate::chat::reading::can_jump_user(s, false),
         ));
         items.push(CommandItem {
             id: "compact",
@@ -401,7 +402,6 @@ pub(super) fn collect(s: &State) -> Vec<CommandItem> {
 
     // Agent & Model commands (Solid order: Model, Variant, Agent)
     if session_open {
-        let can_open_selector = s.agent.as_ref().is_some_and(|a| !a.busy);
         items.push(static_item(
             "open-model-selector",
             t("commands.openModelSelector.label"),
@@ -409,7 +409,7 @@ pub(super) fn collect(s: &State) -> Vec<CommandItem> {
             t("commands.openModelSelector.keywords"),
             Category::AgentModel,
             Some("focus-model"),
-            !can_open_selector,
+            !crate::composer::view::can_open_model_selector(s),
         ));
         items.push(static_item(
             "open-variant-selector",
@@ -418,7 +418,7 @@ pub(super) fn collect(s: &State) -> Vec<CommandItem> {
             t("commands.selectModelVariant.keywords"),
             Category::AgentModel,
             Some("focus-variant"),
-            !can_open_selector,
+            !crate::composer::view::can_open_thinking_selector(s),
         ));
         items.push(static_item(
             "open-agent-selector",
@@ -427,7 +427,7 @@ pub(super) fn collect(s: &State) -> Vec<CommandItem> {
             t("commands.openAgentSelector.keywords"),
             Category::AgentModel,
             Some("open-agent-selector"),
-            !can_open_selector,
+            !crate::composer::view::can_open_agent_selector(s),
         ));
     }
 
@@ -525,21 +525,23 @@ pub(super) fn collect(s: &State) -> Vec<CommandItem> {
                 "sessionPreview.open.button"
             }),
             Some(t("sessionPreview.title")),
-            "web,preview,browser,url",
+            t("commands.openWebPreview.keywords"),
             Category::Session,
             None,
             false,
         ));
     }
-    items.push(static_item(
-        "open-sidecars",
-        t("settings.nav.sidecars"),
-        Some(t("sidecars.settings.listTitle")),
-        "sidecars,preview,proxy,port",
-        Category::System,
-        None,
-        false,
-    ));
+    if has_workspace || settings::bound_backend(s).is_some() {
+        items.push(static_item(
+            "open-sidecars",
+            t("settings.nav.sidecars"),
+            Some(t("sidecars.settings.listTitle")),
+            t("commands.openSidecars.keywords"),
+            Category::System,
+            None,
+            false,
+        ));
+    }
     items.push(static_item(
         "open-about",
         t("commands.openAbout.label"),

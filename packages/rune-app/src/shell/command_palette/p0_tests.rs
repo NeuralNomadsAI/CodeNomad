@@ -582,3 +582,323 @@ fn prune_scan_error_surfaces_failure_instead_of_empty() {
             .error_dialog_open(&rt.state.input_scope)
     );
 }
+
+#[test]
+fn palette_enablement_matches_reading_selector_and_sidecars_guards() {
+    let (base, _seen, _handle) = mock_router(
+        |line| {
+            if line.contains("/api/meta") {
+                (
+                    "200 OK",
+                    r#"{"apiContract":1,"serverId":"palette-guard","capabilities":["history-prefetch"]}"#
+                        .into(),
+                )
+            } else {
+                ("200 OK", r#"{"data":{}}"#.into())
+            }
+        },
+        4,
+    );
+    let mut s = active_session_state(&base);
+    let conn = s.screen.launcher().unwrap().connection.clone().unwrap();
+    let _ = crate::platform::block_on(conn.attest_server());
+    if let Some(l) = s.screen.launcher_mut()
+        && !l.sessions.iter().any(|row| row.id == "ses-2")
+    {
+        l.sessions.push(codenomad_client::catalog::Session {
+            id: "ses-2".into(),
+            title: "Session 2".into(),
+        });
+    }
+    let (mut reader, _lane) = crate::chat::reader::Reader::fixture_open();
+    reader.install(false);
+    s.reader = Some(reader);
+    s.phase = crate::Phase::Ready;
+
+    let item = |s: &State, id: &str| {
+        strings::with_locale("en", || commands::collect(s))
+            .into_iter()
+            .find(|item| item.id == id)
+    };
+
+    // 1. user-message-prev/next match chat::reading::can_jump_user:
+    // - Disabled while reconnecting even if messages contains a user row.
+    s.phase = crate::Phase::Reconnecting;
+    assert!(item(&s, "user-message-prev").unwrap().disabled);
+    assert!(item(&s, "user-message-next").unwrap().disabled);
+    // - Enabled when older history exists outside the loaded window even with no user row loaded.
+    s.phase = crate::Phase::Ready;
+    s.messages.retain(|m| m.role != "user");
+    s.can_older = true;
+    s.history_detached = false;
+    assert!(!item(&s, "user-message-prev").unwrap().disabled);
+    assert!(item(&s, "user-message-next").unwrap().disabled);
+    s.can_older = false;
+    s.history_detached = true;
+    assert!(item(&s, "user-message-prev").unwrap().disabled);
+    assert!(!item(&s, "user-message-next").unwrap().disabled);
+
+    // 2. Model/variant/agent selectors match composer::view guards:
+    // - Disabled while reconnecting even when !agent.busy.
+    s.phase = crate::Phase::Reconnecting;
+    assert!(item(&s, "open-model-selector").unwrap().disabled);
+    assert!(item(&s, "open-variant-selector").unwrap().disabled);
+    assert!(item(&s, "open-agent-selector").unwrap().disabled);
+    // - Model selector disabled when !agent.online even when phase is Ready and !agent.busy.
+    s.phase = crate::Phase::Ready;
+    s.agent.as_mut().unwrap().online = false;
+    assert!(item(&s, "open-model-selector").unwrap().disabled);
+    s.agent.as_mut().unwrap().online = true;
+    assert!(!item(&s, "open-model-selector").unwrap().disabled);
+    assert!(!item(&s, "open-variant-selector").unwrap().disabled);
+    assert!(!item(&s, "open-agent-selector").unwrap().disabled);
+
+    // 3. next/previous-session stay enabled during cold selection (l.can_select_session()),
+    // while new-session remains disabled while l.pending is true.
+    let mut tx = rune::Tx::default();
+    crate::launcher::choose(&mut s, "ses-2".into(), &mut tx);
+    assert!(
+        s.screen
+            .launcher()
+            .is_some_and(|l| l.pending && l.can_select_session())
+    );
+    assert!(!item(&s, "next-session").unwrap().disabled);
+    assert!(!item(&s, "previous-session").unwrap().disabled);
+    assert!(item(&s, "new-session").unwrap().disabled);
+
+    // 4. open-sidecars is hidden when neither workspace nor bound backend exists.
+    let bare = init();
+    assert!(item(&bare, "open-sidecars").is_none());
+    assert!(item(&s, "open-sidecars").is_some());
+
+    // 5. Localized French keywords match open-sidecars and open-web-preview.
+    let fr_items = strings::with_locale("fr", || commands::filter("aperçu", commands::collect(&s)));
+    let fr_ids: Vec<&str> = fr_items.iter().map(|i| i.id).collect();
+    assert!(fr_ids.contains(&"open-sidecars"), "got {fr_ids:?}");
+    assert!(fr_ids.contains(&"open-web-preview"), "got {fr_ids:?}");
+}
+
+#[test]
+fn remote_desktop_browse_folder_preserves_palette_return_focus() {
+    let mut s = init();
+    let backend = Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
+    let mut launcher = crate::launcher::Launcher::fixture();
+    let profile = codenomad_client::settings::servers::RemoteServerProfile {
+        id: "srv-remote".into(),
+        name: "Remote".into(),
+        base_url: "https://remote.example:4443".into(),
+        skip_tls_verify: false,
+        tls_pin: None,
+        ssh: None,
+        extra: Default::default(),
+    };
+    launcher.saved_server = Some(crate::launcher::saved_server::Selection::fixture_connected(
+        profile,
+        backend.clone(),
+        "remote-docs".into(),
+    ));
+    launcher.connection = Some(backend);
+    s.screen = crate::Screen::Launcher(Box::new(launcher));
+    let mut ui = workspace::Ui::new();
+    ui.mark_ready();
+    s.workspace = Some(ui);
+    assert!(
+        !crate::launcher::local_picker(&s),
+        "remote desktop host must use server directory browser"
+    );
+
+    let mut rt = Runtime::new(s, english, (1400.0, 900.0), Env::new(true, 1.0));
+    rt.on_key =
+        Some(|s, event, tx| strings::with_locale("en", || crate::shell::keys(s, event, tx)));
+    settle(&mut rt);
+
+    rt.update(|_, tx| {
+        tx.focus("open-preferences", true);
+    });
+    settle(&mut rt);
+    rt.update(|s, tx| {
+        strings::with_locale("en", || {
+            open(s, tx);
+            assert!(execute_by_id(s, "browse-folder", tx));
+        });
+    });
+    settle(&mut rt);
+    assert!(crate::shell::directory_browser::is_open(&rt.state));
+
+    // Closing the directory browser with Escape returns focus to the prior focused control.
+    send_key(&mut rt, Key::Escape, Mods::default());
+    assert!(!crate::shell::directory_browser::is_open(&rt.state));
+    let focused = rt
+        .elements()
+        .into_iter()
+        .find(|el| el.focused)
+        .and_then(|el| el.key);
+    assert_eq!(focused.as_deref(), Some("open-preferences"));
+}
+
+#[test]
+fn action_busy_is_scoped_to_current_input_scope() {
+    let (base, _seen, _handle) = mock_router(|_| ("200 OK", r#"{}"#.into()), 4);
+    let mut s = active_session_state(&base);
+    s.workspace = None;
+    let mut rt = Runtime::new(s, english, (1400.0, 900.0), Env::new(true, 1.0));
+    settle(&mut rt);
+
+    assert!(actions::can_compact(&rt.state));
+    rt.update(|s, tx| actions::run_compact(s, tx));
+    assert!(
+        !actions::can_compact(&rt.state),
+        "active compact flight must block actions in the same scope"
+    );
+
+    // Switching conversations renews input_scope; the old scope's flight must not block the new scope.
+    rt.update(|s, _| s.renew_scope());
+    assert!(
+        actions::can_compact(&rt.state),
+        "stale flight from a previous scope must not block the active scope"
+    );
+    assert!(actions::can_prune(&rt.state));
+}
+
+#[test]
+fn palette_undo_prefill_preserves_stashed_recall_and_syncs_draft_was_empty() {
+    let (base, _seen, _handle) = mock_router(
+        |line| {
+            if line.contains("/revert/stage ") {
+                ("200 OK", r#"{"data":{"messageID":"msg-1"}}"#.into())
+            } else if line.starts_with("GET ") && line.contains("/session/ses-1 ") {
+                ("200 OK", r#"{"data":{"id":"ses-1","revert":null}}"#.into())
+            } else {
+                ("200 OK", r#"{}"#.into())
+            }
+        },
+        8,
+    );
+    let mut s = active_session_state(&base);
+    s.workspace = None;
+    let mut rt = Runtime::new(s, english, (1400.0, 900.0), Env::new(true, 1.0));
+    rt.poll = Some(|s, _, tx| crate::shell::poll(s, tx));
+    settle(&mut rt);
+
+    // First: empty draft with a stashed recall must NOT be overwritten by async Undo prefill.
+    rt.update(|s, tx| {
+        s.draft = rune::edit::TextEdit::new("stashed prompt");
+        assert!(crate::composer::recall::fixture_record(
+            s,
+            "older".into(),
+            false,
+            crate::workspace::memory_budget::Limits::DEFAULT,
+        ));
+        assert!(crate::composer::recall::step(s, true, true, tx));
+        s.draft = rune::edit::TextEdit::new("");
+        assert!(s.composer.recall.is_some());
+        actions::run_undo(s, tx);
+    });
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while rt.state.command_palette.actions.busy() {
+        assert!(Instant::now() < deadline, "undo timed out");
+        rt.frame(1.0 / 60.0);
+        thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(
+        rt.state.transcript_display.messages.confirmed_revert(),
+        Some("msg-1")
+    );
+    assert!(
+        rt.state.draft.text.is_empty(),
+        "palette undo must not overwrite composer when recall stash is active"
+    );
+    assert!(rt.state.composer.recall.is_some());
+
+    // Second: with no recall stash, palette undo prefills and clears draft_was_empty.
+    rt.update(|s, tx| {
+        s.composer.recall = None;
+        s.composer.draft_was_empty.set(true);
+        actions::run_undo(s, tx);
+    });
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while rt.state.command_palette.actions.busy() {
+        assert!(Instant::now() < deadline, "second undo timed out");
+        rt.frame(1.0 / 60.0);
+        thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(rt.state.draft.text, "Please summarize the diff");
+    assert!(!rt.state.composer.draft_was_empty.get());
+}
+
+#[test]
+fn palette_redo_clears_undo_prefill_unless_edited() {
+    let staged = std::sync::Arc::new(std::sync::Mutex::new(false));
+    let staged_c = std::sync::Arc::clone(&staged);
+    let (base, _seen, _handle) = mock_router(
+        move |line| {
+            if line.contains("/revert/stage ") {
+                *staged_c.lock().unwrap() = true;
+                ("200 OK", r#"{"data":{"messageID":"msg-1"}}"#.into())
+            } else if line.starts_with("DELETE ") && line.contains("/revert ") {
+                *staged_c.lock().unwrap() = false;
+                ("204 No Content", String::new())
+            } else if line.starts_with("GET ") && line.contains("/session/ses-1 ") {
+                if *staged_c.lock().unwrap() {
+                    (
+                        "200 OK",
+                        r#"{"data":{"id":"ses-1","revert":{"messageID":"msg-1"}}}"#.into(),
+                    )
+                } else {
+                    ("200 OK", r#"{"data":{"id":"ses-1","revert":null}}"#.into())
+                }
+            } else {
+                ("200 OK", r#"{}"#.into())
+            }
+        },
+        16,
+    );
+    let mut s = active_session_state(&base);
+    s.workspace = None;
+    let mut rt = Runtime::new(s, english, (1400.0, 900.0), Env::new(true, 1.0));
+    rt.poll = Some(|s, _, tx| crate::shell::poll(s, tx));
+    settle(&mut rt);
+
+    // 1. Undo prefills draft; Redo clears untouched prefill.
+    rt.update(|s, tx| actions::run_undo(s, tx));
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while rt.state.command_palette.actions.busy() {
+        assert!(Instant::now() < deadline, "undo timed out");
+        rt.frame(1.0 / 60.0);
+        thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(rt.state.draft.text, "Please summarize the diff");
+
+    rt.update(|s, tx| actions::run_redo(s, tx));
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while rt.state.command_palette.actions.busy() {
+        assert!(Instant::now() < deadline, "redo timed out");
+        rt.frame(1.0 / 60.0);
+        thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(rt.state.draft.text, "");
+    assert!(rt.state.composer.draft_was_empty.get());
+
+    // 2. Undo prefills draft; user edits it; Redo preserves the user's edited draft.
+    rt.update(|s, tx| actions::run_undo(s, tx));
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while rt.state.command_palette.actions.busy() {
+        assert!(Instant::now() < deadline, "second undo timed out");
+        rt.frame(1.0 / 60.0);
+        thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(rt.state.draft.text, "Please summarize the diff");
+
+    rt.update(|s, tx| {
+        s.draft.replace_text("Custom follow-up");
+        crate::composer::view::changed(s, tx);
+        actions::run_redo(s, tx);
+    });
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while rt.state.command_palette.actions.busy() {
+        assert!(Instant::now() < deadline, "second redo timed out");
+        rt.frame(1.0 / 60.0);
+        thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(rt.state.draft.text, "Custom follow-up");
+}

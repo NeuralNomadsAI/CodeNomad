@@ -12,8 +12,7 @@ import path from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
 import { fileURLToPath } from "node:url"
 import { OpenCode } from "@opencode/client"
-import { build } from "esbuild"
-import { tsImport } from "tsx/esm/api"
+import { bundleWithBun } from "../packages/opencode-plugins/scripts/native-plugin-build.mjs"
 
 const cli = process.argv[2]
 if (!cli || !path.isAbsolute(cli)) throw new Error("Pass an absolute isolated CLI executable")
@@ -34,16 +33,16 @@ const env = prepareFixtureDaemonEnvironment(cli, root, {
 }, root)
 const runtimeVersion = execFileSync(cli, ["--version"], { cwd: root, env, encoding: "utf8", windowsHide: true }).trim().replace(/^opencode2? v/, "")
 // Follows the technical minimum: any published release at or above it, patches included.
-const { MINIMUM_OPENCODE_VERSION, isBelowOpenCodeMinimum } = await tsImport("../packages/opencode-plugins/src/opencode/runtime-support.ts", import.meta.url)
+const { MINIMUM_OPENCODE_VERSION, isBelowOpenCodeMinimum } = await import("../packages/opencode-plugins/src/opencode/runtime-support.ts")
 assert.ok(/^\d+\.\d+\.\d+$/.test(runtimeVersion) && !isBelowOpenCodeMinimum(runtimeVersion),
   `This fixture qualifies published OpenCode ${MINIMUM_OPENCODE_VERSION} or newer, not ${runtimeVersion}`)
 await Promise.all(["config", "plugin", "pruning"].map(name => mkdir(path.join(root, name), { recursive: true })))
-const bundle = await build({
-  entryPoints: [fileURLToPath(new URL("../packages/opencode-plugins/src/opencode/session-pruning/plugin.ts", import.meta.url))],
-  bundle: true, platform: "node", format: "esm", target: "node22", write: false,
-  banner: { js: 'import { createRequire as __createRequire } from "node:module"; const require = __createRequire(import.meta.url);' },
+const bundle = await bundleWithBun({
+  entryPoint: fileURLToPath(new URL("../packages/opencode-plugins/src/opencode/session-pruning/plugin.ts", import.meta.url)),
+  target: "node", format: "esm", write: false,
+  banner: 'import { createRequire as __createRequire } from "node:module"; const require = __createRequire(import.meta.url);',
 })
-await writeFile(path.join(root, "pruning", "index.mjs"), bundle.outputFiles[0].contents)
+await writeFile(path.join(root, "pruning", "index.mjs"), bundle.text)
 await writeFile(path.join(root, "plugin", "index.ts"), `
 export default { id:'private-compaction-fixture', async setup(ctx) {
   await ctx.session.hook('http.request', event => {
@@ -127,7 +126,7 @@ child.stderr.on("data", data => { output += data })
 const streams = new AbortController(), events = [], measurements = []
 let phase = "setup"
 const report = { runtimeVersion, root, pid: await fixtureChildPid(child), contextMiB, skipOutline, measurements, requests, outline: undefined,
-  pruningBundleSha256: createHash("sha256").update(bundle.outputFiles[0].contents).digest("hex") }
+  pruningBundleSha256: createHash("sha256").update(bundle.text).digest("hex") }
 let observer, client, releaseA, releaseB
 const options = () => ({ signal: AbortSignal.timeout(15_000) })
 async function until(predicate, timeout = 30_000) {
@@ -175,7 +174,7 @@ try {
     const plugins = (await client.plugin.list({ location }, options())).data
     const failed = plugins.filter(item => item.source.type !== "builtin" && item.state.status === "failed")
     assert.equal(failed.length, 0, JSON.stringify(failed))
-    return plugins.some(item => item.id === "codenomad-session-pruning" && item.state.status === "active")
+    return plugins.some(item => item.id === "codenomad" && item.state.status === "active")
   })
   phase = "seed"
   for (const session of [a, b]) {

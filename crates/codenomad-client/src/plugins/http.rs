@@ -394,7 +394,7 @@ pub async fn run_package_action(
         ))
         .query(&[("location[directory]", directory)])
         .json(&body)
-        .timeout(REQUEST_TIMEOUT)
+        .timeout(super::PACKAGE_ACTION_TIMEOUT)
         .send()
         .await
         .map_err(|_| ActionError::Failed)?;

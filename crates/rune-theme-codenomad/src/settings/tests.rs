@@ -1,6 +1,6 @@
 use super::{choices::PICKER_WIDTH, *};
-use crate::layout;
-use rune::{Cx, El, col, el};
+use crate::layout::{self, Layout};
+use rune::{Cx, El, col, el, text};
 
 #[test]
 fn stepping_picker_steps_while_closed_and_opens_with_alt_down() {
@@ -276,21 +276,22 @@ fn picker_row_stacks_full_width_while_language_row_stays_horizontal() {
                         .key("long-disc"),
                     )
                     .child(
-                        checkbox_leading(
+                        crate::selection_controls::Checkbox::setting_row(
                             "Supprimer une mission supprime aussi les conversations de ses tâches",
                             s.toggled % 2 == 0,
-                            false,
-                            |s: &mut WrapState| s.toggled += 1,
                         )
+                        .on_toggle(|s: &mut WrapState| s.toggled += 1)
+                        .build()
                         .key("long-check"),
                     )
                     .child(
-                        checkbox_leading(
+                        crate::selection_controls::Checkbox::setting_row(
                             "Disabled wrapping checkbox",
                             false,
-                            true,
-                            |s: &mut WrapState| s.disabled_toggled += 1,
                         )
+                        .disabled(true)
+                        .on_toggle(|s: &mut WrapState| s.disabled_toggled += 1)
+                        .build()
                         .key("disabled-check"),
                     )
             })
@@ -308,7 +309,7 @@ fn picker_row_stacks_full_width_while_language_row_stays_horizontal() {
     );
     assert!(
         check_bounds[0] + check_bounds[2] <= 380.5 && check_bounds[3] > 28.0,
-        "long checkbox_leading must wrap onto multiple lines inside 380pt: {check_bounds:?}"
+        "long Checkbox::setting_row must wrap onto multiple lines inside 380pt: {check_bounds:?}"
     );
     assert!(
         wrap_tree.to_string().contains("\"checked\""),
@@ -384,5 +385,167 @@ fn ba78_stats_period_fits_narrow_stacked_width() {
     assert!(
         refresh.rect[0] + refresh.rect[2] <= 280.5,
         "BA78: stats refresh button must stay inside 280px: {refresh:?}"
+    );
+}
+
+#[test]
+fn remote_access_helpers_keep_horizontal_desktop_alignment_and_intrinsic_button_widths() {
+    const ORIGINS: [&str; 2] = ["https://192.168.1.48:9898", "https://10.0.0.5:9898"];
+
+    fn render(stacked: bool, expanded: bool, width: f32) -> rune::Runtime<(bool, bool, f32)> {
+        let mut rt = rune::Runtime::new(
+            (stacked, expanded, width),
+            |&(stacked, expanded, width), cx| {
+                layout::render_with_dark(cx, true, |_| {
+                    with_stacked(stacked, || {
+                        let mut layers = Vec::new();
+                        let picker = build_stacked_picker(
+                            wide_stepping_picker("remote-origin", "HTTPS address", &ORIGINS)
+                                .current(Some(ORIGINS[0])),
+                            &mut layers,
+                        );
+                        let pairing = remote_direct_pairing_row(
+                            "Direct HTTPS pairing",
+                            picker,
+                            secondary_action_icon(
+                                "Create HTTPS pairing link",
+                                ActionIcon::Link,
+                                false,
+                                |_: &mut (bool, bool, f32)| {},
+                            )
+                            .key("pairing-btn"),
+                        );
+                        let device = remote_device_card(
+                            "Android · Firefox",
+                            "Remote Control",
+                            None,
+                            "Last seen 12/4/2026",
+                            false,
+                            secondary_action("Revoke", false, |_: &mut (bool, bool, f32)| {})
+                                .key("revoke-btn"),
+                        );
+                        let summary = remote_summary_row(
+                            [text("Username: codenomad")
+                                .text_role(crate::TextRole::Small)
+                                .wrap()
+                                .key("username-line")],
+                            Some(
+                                secondary_action(
+                                    "Change password",
+                                    false,
+                                    |_: &mut (bool, bool, f32)| {},
+                                )
+                                .key("password-btn"),
+                            ),
+                        );
+                        let address = remote_address_card(
+                            "addr-card".into(),
+                            "http://127.0.0.1:9899",
+                            "Loopback",
+                            [
+                                secondary_action_icon_tx(
+                                    "Open",
+                                    ActionIcon::ExternalLink,
+                                    false,
+                                    |_: &mut (bool, bool, f32), _| {},
+                                )
+                                .key("open-btn"),
+                                secondary_action(
+                                    "Copy link",
+                                    false,
+                                    |_: &mut (bool, bool, f32)| {},
+                                )
+                                .key("copy-btn"),
+                            ],
+                            None,
+                            None,
+                        );
+                        let disclosure = remote_address_disclosure_toggle(
+                            "other-addrs",
+                            "Other addresses (3)",
+                            expanded,
+                            |s: &mut (bool, bool, f32)| {
+                                s.1 = !s.1;
+                            },
+                        );
+                        col()
+                            .w(width)
+                            .separate(crate::Space::Sm)
+                            .child(pairing)
+                            .child(device)
+                            .child(summary)
+                            .child(address)
+                            .child(disclosure)
+                    })
+                })
+            },
+            (width, 640.0),
+            rune::Env::new(true, 1.0),
+        );
+        rt.frame(0.0);
+        rt
+    }
+
+    let mut wide = render(false, false, 720.0);
+    let find = |rt: &rune::Runtime<(bool, bool, f32)>, key: &str| {
+        rt.elements()
+            .into_iter()
+            .find(|el| el.key.as_deref() == Some(key))
+            .unwrap_or_else(|| panic!("missing element {key}"))
+            .rect
+    };
+
+    // Direct HTTPS pairing sits on a single horizontal row on desktop.
+    let trigger = find(&wide, "remote-origin-trigger");
+    let pairing_btn = find(&wide, "pairing-btn");
+    assert!(
+        (trigger[1] - pairing_btn[1]).abs() < 6.0 && pairing_btn[0] >= trigger[0] + trigger[2],
+        "desktop direct pairing picker and action must share one row: trigger={trigger:?} btn={pairing_btn:?}"
+    );
+
+    // Paired device card keeps Revoke intrinsic width on the right.
+    let revoke_btn = find(&wide, "revoke-btn");
+    assert!(
+        revoke_btn[2] < 160.0 && revoke_btn[0] > 400.0,
+        "Revoke button must stay intrinsic width on the right of device card: {revoke_btn:?}"
+    );
+
+    // Server password summary keeps intrinsic width for Change password on the right.
+    let username = find(&wide, "username-line");
+    let password_btn = find(&wide, "password-btn");
+    assert!(
+        password_btn[2] < 240.0 && password_btn[0] > username[0] + username[2],
+        "Change password button must stay intrinsic width to the right of Username: user={username:?} btn={password_btn:?}"
+    );
+
+    // Reachable address card aligns Open and Copy link on the right of the URL.
+    let open_btn = find(&wide, "open-btn");
+    let copy_btn = find(&wide, "copy-btn");
+    assert!(
+        (open_btn[1] - copy_btn[1]).abs() < 4.0 && copy_btn[0] > open_btn[0] + open_btn[2],
+        "address actions must sit horizontally side by side: open={open_btn:?} copy={copy_btn:?}"
+    );
+
+    // Other addresses disclosure bar toggles via click and keyboard.
+    assert!(!wide.state.1);
+    wide.click("other-addrs");
+    wide.frame(0.0);
+    assert!(wide.state.1);
+    wide.update(|_, tx| tx.focus("other-addrs", true));
+    wide.frame(0.0);
+    wide.key(rune::KeyEvent {
+        key: rune::Key::Enter,
+        mods: rune::Mods::default(),
+    });
+    wide.frame(0.0);
+    assert!(!wide.state.1);
+
+    // Stacked mobile mode stacks Direct HTTPS pairing cleanly inside 360px.
+    let narrow = render(true, false, 360.0);
+    let narrow_trigger = find(&narrow, "remote-origin-trigger");
+    let narrow_btn = find(&narrow, "pairing-btn");
+    assert!(
+        narrow_btn[1] >= narrow_trigger[1] + narrow_trigger[3] && narrow_trigger[2] >= 300.0,
+        "stacked direct pairing must expand picker and place action below: trigger={narrow_trigger:?} btn={narrow_btn:?}"
     );
 }

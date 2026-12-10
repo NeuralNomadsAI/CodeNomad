@@ -2,7 +2,6 @@
 use super::ServiceDot;
 use crate::{Length, Space, TextRole, layout, tabs::scroll, tokens};
 use rune::{El, Icon, Tx, el, icon, row, text};
-use rune_kit::ScrollBar;
 use std::rc::Rc;
 
 pub const RIGHT_PANEL_TABS_SCROLL_KEY: &str = "right-panel-tabs-scroll";
@@ -335,7 +334,7 @@ pub fn panel_tabs_interactive<S: 'static>(
             )
             .border_layout()
             .focus_ring(ring_width, -ring_width, ring_color)
-            .on_press_tx(move |s, tx| {
+            .on_press(move |s: &mut S, tx: &mut rune::Tx| {
                 if let Some(state_mut) = state_mut_click
                     && (state_mut)(s).take_suppressed_press(&click_tab_id)
                 {
@@ -346,98 +345,56 @@ pub fn panel_tabs_interactive<S: 'static>(
                 tx.scroll_into_view_in(scroll_key, press_key.clone());
             })
             .on_key(move |s, event, tx| {
-                if event.mods.alt
-                    && event.mods.shift
-                    && !event.mods.ctrl
-                    && !event.mods.cmd
-                    && matches!(event.key, rune::Key::Left | rune::Key::Right)
-                    && let Some((state_mut, on_move)) = &key_reorder
-                {
-                    (state_mut)(s).cancel_drag();
-                    let move_forward = if rtl {
-                        event.key == rune::Key::Left
-                    } else {
-                        event.key == rune::Key::Right
-                    };
-                    let moved = if move_forward && index + 1 < tab_count {
-                        let from = &nav_ids[index];
-                        let target = &nav_ids[index + 1];
-                        on_move(s, from, target, true, tx);
-                        Some(from.clone())
-                    } else if !move_forward && index > 0 {
-                        let from = &nav_ids[index];
-                        let target = &nav_ids[index - 1];
-                        on_move(s, from, target, false, tx);
-                        Some(from.clone())
-                    } else {
-                        None
-                    };
-                    if let Some(moved_id) = moved {
-                        let target_key = format!("right-panel-tab-{moved_id}");
-                        tx.focus(target_key.clone(), true);
-                        tx.scroll_into_view_in(scroll_key, target_key);
-                    }
-                    return true;
-                }
-                if event.mods != rune::Mods::default() {
-                    return false;
-                }
-                if event.key == rune::Key::Escape
-                    && let Some(state_mut) = state_mut_esc
-                    && (state_mut)(s).cancel_drag()
-                {
-                    tx.instant();
-                    return true;
-                }
-                match event.key {
-                    rune::Key::Enter => {
-                        activate_key(s, index, tx);
-                        true
-                    }
-                    rune::Key::Text(ref value) if value == " " => {
-                        activate_key(s, index, tx);
-                        true
-                    }
-                    rune::Key::Left if tab_count > 1 => {
-                        let target = if rtl {
-                            (index + 1) % tab_count
+                match scroll::resolve_tab_key(
+                    &event,
+                    index,
+                    tab_count,
+                    rtl,
+                    key_reorder.is_some(),
+                    true,
+                ) {
+                    scroll::TabKeyAction::None => false,
+                    scroll::TabKeyAction::CancelDrag => {
+                        if state_mut_esc.is_some_and(|state_mut| (state_mut)(s).cancel_drag()) {
+                            tx.instant();
+                            true
                         } else {
-                            (index + tab_count - 1) % tab_count
-                        };
+                            false
+                        }
+                    }
+                    scroll::TabKeyAction::Consume => {
+                        if let Some((state_mut, _)) = &key_reorder {
+                            (state_mut)(s).cancel_drag();
+                        }
+                        true
+                    }
+                    scroll::TabKeyAction::Move {
+                        from,
+                        target,
+                        after,
+                    } => {
+                        if let Some((state_mut, on_move)) = &key_reorder {
+                            (state_mut)(s).cancel_drag();
+                            let moved_id = &nav_ids[from];
+                            on_move(s, moved_id, &nav_ids[target], after, tx);
+                            let target_key = format!("right-panel-tab-{moved_id}");
+                            tx.focus(target_key.clone(), true);
+                            tx.scroll_into_view_in(scroll_key, target_key);
+                        }
+                        true
+                    }
+                    scroll::TabKeyAction::Select {
+                        index: target,
+                        focus,
+                    } => {
                         activate_key(s, target, tx);
-                        let target_key = format!("right-panel-tab-{}", nav_ids[target]);
-                        tx.focus(target_key.clone(), true);
-                        tx.scroll_into_view_in(scroll_key, target_key);
+                        if focus {
+                            let target_key = format!("right-panel-tab-{}", nav_ids[target]);
+                            tx.focus(target_key.clone(), true);
+                            tx.scroll_into_view_in(scroll_key, target_key);
+                        }
                         true
                     }
-                    rune::Key::Right if tab_count > 1 => {
-                        let target = if rtl {
-                            (index + tab_count - 1) % tab_count
-                        } else {
-                            (index + 1) % tab_count
-                        };
-                        activate_key(s, target, tx);
-                        let target_key = format!("right-panel-tab-{}", nav_ids[target]);
-                        tx.focus(target_key.clone(), true);
-                        tx.scroll_into_view_in(scroll_key, target_key);
-                        true
-                    }
-                    rune::Key::Home if tab_count > 0 => {
-                        activate_key(s, 0, tx);
-                        let target_key = format!("right-panel-tab-{}", nav_ids[0]);
-                        tx.focus(target_key.clone(), true);
-                        tx.scroll_into_view_in(scroll_key, target_key);
-                        true
-                    }
-                    rune::Key::End if tab_count > 0 => {
-                        let last = tab_count - 1;
-                        activate_key(s, last, tx);
-                        let target_key = format!("right-panel-tab-{}", nav_ids[last]);
-                        tx.focus(target_key.clone(), true);
-                        tx.scroll_into_view_in(scroll_key, target_key);
-                        true
-                    }
-                    _ => false,
                 }
             })
             .child(text(label).font(label_font).color(ink).a11y_hidden());
@@ -449,16 +406,7 @@ pub fn panel_tabs_interactive<S: 'static>(
             let offset_x = drag_preview
                 .as_ref()
                 .map_or(0.0, |p| p.offset_for(&tab_id, index));
-            tab = tab.offset(offset_x, 0.0).offset_motion(if dragging {
-                rune::Anim::INSTANT
-            } else {
-                scroll::sibling_slide_anim()
-            });
-            if dragging {
-                tab = tab
-                    .opacity(scroll::DRAGGED_TAB_OPACITY)
-                    .paint_order(scroll::DRAGGED_TAB_PAINT_ORDER);
-            }
+            tab = scroll::apply_drag_transform(tab, dragging, offset_x);
             if ix.can_reorder && tab_count > 1 {
                 let state_mut = ix.state_mut;
                 let on_move = ix.on_move.clone();
@@ -488,46 +436,17 @@ pub fn panel_tabs_interactive<S: 'static>(
         items.push(tab);
     }
 
-    let mut list = row().focus_group().items_end().children(items);
+    let list = row().focus_group().items_end().children(items);
     let bar_rect = interaction.as_ref().map(|ix| ix.state.bar_rect().clone());
     let scroller_height = height + scroll::scrollbar_lane(dark);
-    let scroller = if let Some(ix) = interaction {
-        let state_mut = ix.state_mut;
-        list = list.drawn_rect_into(ix.state.content_rect()).on_layout_tx(
-            move |s: &mut S, rect, tx| {
-                if !(state_mut)(s).note_content_layout(rect, rtl, tx) {
-                    tx.live_only();
-                }
-            },
-        );
-        row()
-            .key(scroll_key)
-            .shrink()
-            .min_w(0.0)
-            .h(scroller_height)
-            .items_end()
-            .scroll_x()
-            .drawn_rect_into(ix.state.viewport_rect())
-            .on_scroll_offset(scroll::observe_scroll(ix.state.live_scroll_handle(), None))
-            .on_layout_tx(move |s: &mut S, rect, tx| {
-                if !(state_mut)(s).note_viewport_layout(rect, tx) {
-                    tx.live_only();
-                }
-            })
-            .on_wheel(move |s: &mut S, ev, tx| (state_mut)(s).handle_wheel(ev, tx))
-            .child(list)
-            .scroll_bar_styled(scroll::overlay_scrollbar_style(dark, height))
-    } else {
-        row()
-            .key(scroll_key)
-            .shrink()
-            .min_w(0.0)
-            .h(scroller_height)
-            .items_end()
-            .scroll_x()
-            .child(list)
-            .scroll_bar_styled(scroll::overlay_scrollbar_style(dark, height))
-    };
+    let scroller = scroll::horizontal_scroller(
+        dark,
+        rtl,
+        height,
+        scroll_key,
+        list,
+        interaction.as_ref().map(|ix| (ix.state, ix.state_mut)),
+    );
 
     let mut host = row()
         .role("tablist")
@@ -694,19 +613,9 @@ pub fn context_meter(
 
 pub fn connection_indicator(state: ServiceDot, label: &str, show_label: bool) -> El {
     let t = tokens(layout::dark());
-    let dot_size = t.space(Space::Sm).px();
-    let dot_color = match state {
-        ServiceDot::Ready => t.color("status-success"),
-        ServiceDot::Pending => t.color("status-warning"),
-        ServiceDot::Error => t.color("status-error"),
-        ServiceDot::Stopped => t.color("text-muted"),
-    };
-    let dot = el()
+    let dot = crate::status_dot::StatusDot::connection(state)
         .key("connection-status-dot")
-        .size(dot_size, dot_size)
-        .radius(dot_size * 0.5)
-        .fill(dot_color)
-        .a11y_hidden();
+        .build();
     row()
         .key("connection-status")
         .center_y()

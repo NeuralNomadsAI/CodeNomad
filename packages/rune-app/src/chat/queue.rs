@@ -407,6 +407,9 @@ fn restore_draft(s: &mut State, text: &str, tx: &mut Tx) {
     s.composer.exit_shell_mode();
     s.composer.draft = Default::default();
     s.composer.attachments_missing = false;
+    s.composer.recall = None;
+    s.composer.builtin_slash.notice = None;
+    s.composer.clear_undo_prefill_marker();
     s.draft.replace_text(text);
     s.composer.picker.changed(&s.draft, &s.reads, &s.wake);
     tx.focus("composer", false);
@@ -812,5 +815,5 @@ pub(in crate::chat) fn error(s: &State) -> Option<El> {
 }
 
 fn error_view(error: &'static str) -> El {
-    transcript::message_action_error(t(error)).key("queued-prompt-error")
+    rune_theme_codenomad::feedback::inline_error(t(error)).key("queued-prompt-error")
 }

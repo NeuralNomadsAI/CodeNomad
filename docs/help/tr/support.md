@@ -29,12 +29,13 @@ CodeNomad kontrolleri yerine yerel OpenCode yapılandırmasıyla ilgili sorunlar
 
 ## Kaynaktan derleyin {#build-from-source}
 
-Windows’ta MSVC C++ araç zinciriyle Visual Studio Build Tools’u kurun. macOS’ta Xcode Command Line Tools’u (`xcode-select --install`) kurun. Rust `1.99.1` (`rustup`), Git, uyumlu OpenCode CLI ve `.node-version` dosyasında sabitlenen Node.js sürümünü (paketleme ve yardım betikleri için) kullanın. x86_64 masaüstü makinelerde ve Linux'ta AVIF derlemesi için `nasm` kurun; Linux ayrıca Vulkan, Wayland/X11, `libxkbcommon`, GTK 3, WebKitGTK 4.1 ve `pkg-config` geliştirme başlıklarını gerektirir. Komutları geliştirme çalışma kopyasında çalıştırın:
+Windows’ta MSVC C++ araç zinciriyle Visual Studio Build Tools’u kurun. macOS’ta Xcode Command Line Tools’u (`xcode-select --install`) kurun. Rust `1.99.1` (`rustup`), Git, uyumlu OpenCode CLI ve `.opencode-bun` dosyasında sabitlenen OpenCode yerleşik Bun'ını (paketleme ve yardım betikleri için; Node.js gerekmez) kullanın. x86_64 masaüstü makinelerde ve Linux'ta AVIF derlemesi için `nasm` kurun; Linux ayrıca Vulkan, Wayland/X11, `libxkbcommon`, GTK 3, WebKitGTK 4.1 ve `pkg-config` geliştirme başlıklarını gerektirir. Komutları geliştirme çalışma kopyasında çalıştırın:
 
 ```sh
 git clone --branch dev https://github.com/NeuralNomadsAI/CodeNomad.git
 cd CodeNomad
-npm ci --ignore-scripts
+export PATH="$(bash scripts/setup-opencode-bun.sh):$PATH"
+bun install --frozen-lockfile --ignore-scripts
 cargo build --locked -p codenomad-rune-app --bin codenomad-rune
 cargo build --locked --manifest-path packages/server-rs/Cargo.toml
 ```
@@ -56,8 +57,8 @@ Yerel paketlemenin uygun hedef araçlara ihtiyacı vardır; hedef işletim siste
 | `cargo fmt --all -- --check` | Rust çalışma alanı biçimlendirmesini denetleyin (sunucu için `--manifest-path packages/server-rs/Cargo.toml`). |
 | `cargo clippy --locked --workspace --all-targets -- -D clippy::correctness -D clippy::suspicious` | Clippy doğruluk ve şüpheli kod denetimlerini çalıştırın. |
 | `cargo run --locked -p rune-style-policy` | Tema belirteci ve stil politikası uyumluluğunu doğrulayın. |
-| `npm run test:help` | Tüm genel yardım yerel ayarlarını ve bağlantılarını doğrulayın. |
-| `npm run build:help` | `dist/help`'de bağımsız kamu yardımını oluşturun. |
+| `bun run test:help` | Tüm genel yardım yerel ayarlarını ve bağlantılarını doğrulayın. |
+| `bun run build:help` | `dist/help`'de bağımsız kamu yardımını oluşturun. |
 
 Yardım derlemesi çalışan CodeNomad veya OpenCode hizmeti gerektirmez. Paketleme için [BUILD.md](../../../BUILD.md), kapsamlı doğrulama ve PR kuralları için [CONTRIBUTING.md](../../../CONTRIBUTING.md) sayfalarına bakın.
 

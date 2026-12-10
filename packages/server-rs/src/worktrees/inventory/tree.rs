@@ -170,27 +170,33 @@ impl Tree {
         self.layout.live_for(opened)
     }
 
-    /// Every checkout and Git administration directory verified by `live` / `live_for` so a
-    /// publication guard can watch both `.git` markers and worktree admin files (`gitdir`,
-    /// `commondir`, `HEAD`, `config`, `config.worktree`).
-    pub(crate) fn watch_paths(&self, opened: Option<&Path>) -> Vec<PathBuf> {
-        let mut paths = Vec::new();
-        let mut push = |p: PathBuf| {
-            if !paths.iter().any(|existing| existing == &p) {
-                paths.push(p);
+    /// Every checkout and Git administration directory verified by `live` / `live_for` paired with
+    /// any directory identity already held in memory (zero extra filesystem syscalls), so a
+    /// publication guard can watch `.git` markers and worktree admin files (`gitdir`, `commondir`,
+    /// `HEAD`, `config`, `config.worktree`) and detect silent directory replacement on the fast path.
+    pub(crate) fn watch_targets(&self, opened: Option<&Path>) -> Vec<(PathBuf, Option<String>)> {
+        let non_empty = |s: &str| (!s.is_empty()).then(|| s.to_owned());
+        let mut targets: Vec<(PathBuf, Option<String>)> = Vec::new();
+        let mut push = |p: PathBuf, id: Option<String>| {
+            if let Some((_, existing_id)) = targets.iter_mut().find(|(existing, _)| existing == &p) {
+                if existing_id.is_none() && id.is_some() {
+                    *existing_id = id;
+                }
+            } else {
+                targets.push((p, id));
             }
         };
-        push(self.path.clone());
-        push(self.layout.root.clone());
-        push(self.layout.admin.clone());
-        push(self.layout.common.clone());
+        push(self.path.clone(), self.identity.as_deref().and_then(non_empty));
+        push(self.layout.root.clone(), non_empty(&self.layout.root_id));
+        push(self.layout.admin.clone(), non_empty(&self.layout.admin_id));
+        push(self.layout.common.clone(), non_empty(&self.layout.common_id));
         if let Some(parent) = self.layout.admin.parent() {
-            push(parent.to_path_buf());
+            push(parent.to_path_buf(), None);
         }
         if let Some(opened) = opened {
             let mut cur = opened;
             loop {
-                push(cur.to_path_buf());
+                push(cur.to_path_buf(), None);
                 if cur == self.layout.root {
                     break;
                 }
@@ -201,7 +207,7 @@ impl Tree {
                 cur = parent;
             }
         }
-        paths
+        targets
     }
 
     pub(crate) fn owns_path_live(&self, dir: &Path) -> bool {
@@ -386,6 +392,12 @@ impl Catalogue {
     /// the cached layout and ancestor markers.
     pub(crate) fn root_live_for(&self, opened: &Path) -> bool {
         self.get("root").is_ok_and(|root| root.layout.live_for(opened))
+    }
+
+    /// Re-verifies locally (no Git subprocess) that both the workspace root checkout and its
+    /// main checkout still match the cached layout and ancestor markers.
+    pub(crate) fn root_and_main_live_for(&self, opened: &Path) -> bool {
+        self.root_live_for(opened) && self.registered_projection(&self.main).is_some_and(|main| main.layout.live())
     }
 }
 

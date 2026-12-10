@@ -148,10 +148,10 @@ pub struct CalendarMission {
     pub task_mode: Option<TaskMode>,
     #[serde(default)]
     pub profiles: Option<Profiles>,
-    #[serde(default)]
-    pub coordinator_goal: Option<bool>,
     #[serde(rename = "coordinatorSessionID", default)]
     pub coordinator_session_id: Option<String>,
+    #[serde(rename = "parentID", default)]
+    pub parent_id: Option<String>,
     #[serde(default)]
     pub when: Option<Vec<LaunchCriterion>>,
     #[serde(flatten)]
@@ -159,10 +159,6 @@ pub struct CalendarMission {
 }
 
 impl CalendarMission {
-    pub fn coordinator_goal(&self) -> bool {
-        self.coordinator_goal.unwrap_or(false)
-    }
-
     fn validate(&self) -> Result<()> {
         if let Some(when) = &self.when {
             for item in when {
@@ -173,6 +169,11 @@ impl CalendarMission {
             && !panel_id(session_id)
         {
             return Err("invalid calendar mission coordinatorSessionID".into());
+        }
+        if let Some(parent_id) = &self.parent_id
+            && !panel_id(parent_id)
+        {
+            return Err("invalid calendar mission parentID".into());
         }
         if let Some(profiles) = &self.profiles {
             if let Some(template) = self.template {
@@ -270,10 +271,6 @@ impl CalendarView {
             .or(self.mission.coordinator_session_id.as_deref())
     }
 
-    pub fn coordinator_goal(&self) -> bool {
-        self.mission.coordinator_goal()
-    }
-
     pub fn history(&self) -> &[CalendarLaunchHistoryEntry] {
         self.last
             .as_ref()
@@ -358,16 +355,14 @@ pub struct CalendarConfiguration {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub profiles: Option<Profiles>,
     pub task_mode: TaskMode,
-    #[serde(rename = "watchedConversationIDs")]
-    pub watched_conversation_ids: Vec<String>,
     #[serde(
         rename = "coordinatorSessionID",
         default,
         skip_serializing_if = "Option::is_none"
     )]
     pub coordinator_session_id: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub coordinator_goal: Option<bool>,
+    #[serde(rename = "parentID", default, skip_serializing_if = "Option::is_none")]
+    pub parent_id: Option<String>,
     pub launch: LaunchPolicy,
 }
 
@@ -389,14 +384,8 @@ impl CalendarConfiguration {
         {
             return Err("invalid Mission calendar text fields".into());
         }
-        if self.watched_conversation_ids.len() > 64 {
-            return Err("too many watched conversations".into());
-        }
-        let mut watched = HashSet::with_capacity(self.watched_conversation_ids.len());
-        for id in &self.watched_conversation_ids {
-            if !native_document_id_valid(id) || !watched.insert(id.as_str()) {
-                return Err("invalid watchedConversationIDs".into());
-            }
+        if self.parent_id.as_deref().is_some_and(|id| !panel_id(id)) {
+            return Err("invalid Mission parent ID".into());
         }
         self.launch.validate()?;
         if let Some(session_id) = &self.coordinator_session_id {
@@ -406,12 +395,10 @@ impl CalendarConfiguration {
             if !self.launch.requires_calendar() {
                 return Err("coordinatorSessionID requires calendar launch criteria".into());
             }
-            if watched.contains(session_id.as_str())
-                || self.launch.when.iter().any(|item| {
-                    matches!(item, LaunchCriterion::ConversationMessage { conversation_id } if conversation_id == session_id)
-                })
-            {
-                return Err("coordinatorSessionID cannot be a watched source".into());
+            if self.launch.when.iter().any(|item| {
+                matches!(item, LaunchCriterion::ConversationMessage { conversation_id } if conversation_id == session_id)
+            }) {
+                return Err("coordinatorSessionID cannot be a conversation event source".into());
             }
         }
         if self.launch.requires_calendar() {

@@ -821,3 +821,93 @@ fn missing_resume_anchor_fallback_preserves_presync_bookmark_for_rollback() {
         "missing-anchor rollback must re-request Target::Around(dest)"
     );
 }
+
+#[test]
+fn install_page_and_anchor_clear_stale_resume_scroll_state() {
+    let msg = |id: &str| -> crate::history::Row {
+        crate::Message {
+            usage: None,
+            id: id.into(),
+            role: "assistant".into(),
+            completed: true,
+            body: id.into(),
+            parts: vec![],
+        }
+        .into()
+    };
+
+    let mut s = init();
+    s.phase = Phase::Ready;
+    s.messages = vec![msg("m-10"), msg("m-11")];
+    let (mut reader, _lane) = Reader::open();
+    // Simulate a previous interrupted resume that left resume_manual_seq behind, followed by a
+    // manual scroll so user_scrolled_while_resuming() would be true if not cleared.
+    reader.resume_watching(
+        Bookmark::Message {
+            id: "m-10".into(),
+            offset: 0.0,
+        },
+        s.transcript_display.reading(),
+    );
+    s.transcript_display.reading().note_pending_manual_scroll();
+    assert!(reader.user_scrolled_while_resuming(s.transcript_display.reading()));
+    s.reader = Some(reader);
+
+    // Explicit Oldest page install must clear stale resume_manual_seq so renderer_ready restores
+    // the oldest row bookmark instead of clobbering it with live_bookmark_fresh.
+    let oldest_page = crate::history::Page {
+        rows: vec![msg("m-00"), msg("m-01")],
+        older: None,
+        newer: Some(serde_json::json!("newer")),
+        running: false,
+        user_file_references: false,
+    };
+    install_page(
+        &mut s,
+        oldest_page,
+        Some(crate::transport::HistoryEdge::Oldest),
+    );
+    let reader = s.reader.as_ref().unwrap();
+    assert_eq!(
+        reader.bookmark,
+        Bookmark::Message {
+            id: "m-00".into(),
+            offset: 0.0,
+        }
+    );
+    assert!(
+        !reader.user_scrolled_while_resuming(s.transcript_display.reading()),
+        "install_page must clear stale resume_manual_seq"
+    );
+
+    // install_anchor must also clear stale resume_manual_seq.
+    s.reader.as_mut().unwrap().resume_watching(
+        Bookmark::Message {
+            id: "m-01".into(),
+            offset: 0.0,
+        },
+        s.transcript_display.reading(),
+    );
+    s.transcript_display.reading().note_pending_manual_scroll();
+    assert!(
+        s.reader
+            .as_ref()
+            .unwrap()
+            .user_scrolled_while_resuming(s.transcript_display.reading())
+    );
+    let anchor_page = crate::history::Page {
+        rows: vec![msg("m-05"), msg("m-06")],
+        older: Some(serde_json::json!("older")),
+        newer: Some(serde_json::json!("newer")),
+        running: false,
+        user_file_references: false,
+    };
+    install_anchor(&mut s, anchor_page);
+    assert!(
+        !s.reader
+            .as_ref()
+            .unwrap()
+            .user_scrolled_while_resuming(s.transcript_display.reading()),
+        "install_anchor must clear stale resume_manual_seq"
+    );
+}

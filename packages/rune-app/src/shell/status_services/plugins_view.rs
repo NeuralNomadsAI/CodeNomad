@@ -19,9 +19,9 @@ use codenomad_client::{
 };
 use rune::{El, Tx, col, row};
 use rune_theme_codenomad::{
-    Space, attachment, git_panel,
+    Space, git_panel,
     layout::Layout,
-    settings, shell,
+    shell,
     status_panel::{self, PluginStateTone},
 };
 
@@ -88,12 +88,16 @@ pub(super) fn view(s: &State) -> Option<El> {
         body = body.child(header_row(s, panel, reading, locked, controls_available));
 
         if let Some(err) = &panel.feedback_error {
-            body = body.child(settings::palette::save_error(err).key("plugins-feedback-error"));
+            body = body.child(
+                rune_theme_codenomad::feedback::inline_error(err).key("plugins-feedback-error"),
+            );
         }
         if panel.failed && panel.snapshot.is_some() {
             body = body.child(
-                settings::palette::save_error(t("instanceServiceStatus.plugins.errors.refresh"))
-                    .key("plugins-refresh-error"),
+                rune_theme_codenomad::feedback::inline_error(t(
+                    "instanceServiceStatus.plugins.errors.refresh",
+                ))
+                .key("plugins-refresh-error"),
             );
         }
 
@@ -119,8 +123,10 @@ pub(super) fn view(s: &State) -> Option<El> {
         if panel.snapshot.is_none() {
             if panel.failed && !reading {
                 body = body.child(
-                    settings::palette::save_error(t("instanceServiceStatus.plugins.errors.load"))
-                        .key("plugins-load-error"),
+                    rune_theme_codenomad::feedback::inline_error(t(
+                        "instanceServiceStatus.plugins.errors.load",
+                    ))
+                    .key("plugins-load-error"),
                 );
             }
         } else if let Some(snap) = &panel.snapshot {
@@ -311,9 +317,13 @@ fn control_row(
         )
     });
 
-    let leading = failed.then(|| shell::status_dot(shell::ServiceDot::Error));
-    let badge = failed
-        .then(|| settings::palette::save_error(t("instanceServiceStatus.plugins.runtime.failed")));
+    let leading =
+        failed.then(|| rune_theme_codenomad::status_dot::service(shell::ServiceDot::Error));
+    let badge = failed.then(|| {
+        rune_theme_codenomad::feedback::inline_error(t(
+            "instanceServiceStatus.plugins.runtime.failed",
+        ))
+    });
 
     status_panel::plugin_control_row(
         format!("plugin-row-{}", control.id),
@@ -376,9 +386,13 @@ fn runtime_row(
         locked,
     );
     let state_line = integration.map(integration_state_line);
-    let leading = failed.then(|| shell::status_dot(shell::ServiceDot::Error));
-    let badge = failed
-        .then(|| settings::palette::save_error(t("instanceServiceStatus.plugins.runtime.failed")));
+    let leading =
+        failed.then(|| rune_theme_codenomad::status_dot::service(shell::ServiceDot::Error));
+    let badge = failed.then(|| {
+        rune_theme_codenomad::feedback::inline_error(t(
+            "instanceServiceStatus.plugins.runtime.failed",
+        ))
+    });
 
     status_panel::plugin_control_row(
         format!("plugin-rt-{}", entry.key),
@@ -424,13 +438,22 @@ fn source_row(
     } else {
         Vec::new()
     };
-    let details = t("instanceServiceStatus.plugins.source.package").replace("{source}", target);
+    let source_key = if is_local_source_target(target) {
+        "instanceServiceStatus.plugins.source.local"
+    } else {
+        "instanceServiceStatus.plugins.source.package"
+    };
+    let mut details = t(source_key).replace("{source}", target);
+    if !installing {
+        details.push('\n');
+        details.push_str(t("instanceServiceStatus.plugins.sources.unconfirmed"));
+    }
     let status_key = if installing {
         "instanceServiceStatus.plugins.sources.pendingLabel"
     } else {
         "instanceServiceStatus.plugins.sources.unconfirmedLabel"
     };
-    let badge = Some(attachment::status_badge(t(status_key)));
+    let badge = Some(rune_theme_codenomad::chip::status_badge(t(status_key)));
     let overflow_key = format!("src:{target}");
     let overflow_trigger = menu::button(
         s,
@@ -483,17 +506,15 @@ fn scope_switch(
         &format!("{display_name} — {}", t(scope.i18n_key())),
     );
     let tone = if is_integration {
-        status_panel::SwitchTone::Accent
+        rune_theme_codenomad::selection_controls::SwitchTone::Accent
     } else {
-        status_panel::SwitchTone::Success
+        rune_theme_codenomad::selection_controls::SwitchTone::Success
     };
-    let mut sw = status_panel::activation_switch(
-        &aria,
-        checked,
-        locked || !available,
-        scope_locked,
-        tone,
-        screen::action(&s.input_scope, move |s| {
+    let mut sw = rune_theme_codenomad::selection_controls::Switch::new(&aria, checked)
+        .compact()
+        .tone(tone)
+        .disabled(locked || !available || scope_locked)
+        .on_toggle(screen::action(&s.input_scope, move |s| {
             let wake = s.wake.clone();
             s.status_services.plugins.toggle_activation(
                 plugin_id.clone(),
@@ -502,9 +523,9 @@ fn scope_switch(
                 managed,
                 &wake,
             );
-        }),
-    )
-    .key(format!("plugin-switch-{}-{}", control.id, scope.as_str()));
+        }))
+        .build()
+        .key(format!("plugin-switch-{}-{}", control.id, scope.as_str()));
     if let Some(reason) = locked_reason {
         sw = sw.help(reason).description(reason);
     } else if scope == Scope::Global && control.project != ScopeRuleState::Default {
@@ -730,4 +751,22 @@ fn runtime_detail_lines(entry: &RuntimeEntry) -> Vec<String> {
         }
     }
     lines
+}
+
+fn is_local_source_target(target: &str) -> bool {
+    let b = target.as_bytes();
+    target.starts_with("./")
+        || target.starts_with(".\\")
+        || target.starts_with("../")
+        || target.starts_with("..\\")
+        || target.starts_with('/')
+        || target.starts_with('\\')
+        || target.starts_with('~')
+        || (b.len() >= 3
+            && b[0].is_ascii_alphabetic()
+            && b[1] == b':'
+            && matches!(b[2], b'/' | b'\\'))
+        || b.get(..5).is_some_and(|p| p.eq_ignore_ascii_case(b"file:"))
+        || b.get(..9)
+            .is_some_and(|p| p.eq_ignore_ascii_case(b"git+file:"))
 }

@@ -8,8 +8,29 @@ use crate::{
 };
 use codenomad_client::missions::{RunState, Status};
 use rune::{El, Tx};
-use rune_theme_codenomad::missions::{self as mtheme, ActionTone};
-use std::any::Any;
+use rune_theme_codenomad::{
+    action_menu::{self, SurfaceOptions},
+    missions::{self as mtheme, ActionTone},
+};
+use std::{any::Any, rc::Rc};
+
+const MENU_TRIGGER: &str = "mission-toolbar-more";
+const MENU_SURFACE: &str = "mission-toolbar-more-menu";
+
+fn mission_menu_item<S: 'static>(
+    key: &'static str,
+    glyph: &'static mtheme::Glyph,
+    label: &str,
+    help: Option<&str>,
+    disabled: bool,
+    press: impl Fn(&mut S, &mut Tx) + 'static,
+) -> action_menu::Item<S> {
+    let mut item = action_menu::Item::new(key, label, press);
+    item.icon = Some(Rc::new(move || action_menu::item_icon(glyph)));
+    item.description = help.map(Into::into);
+    item.disabled = disabled;
+    item
+}
 
 pub(super) fn build_selection_toolbar<S: 'static>(
     ui: &Panel,
@@ -155,16 +176,10 @@ pub(super) fn build_selection_toolbar<S: 'static>(
                 .key("mission-toolbar-delete"),
             )
             .child(
-                mtheme::toolbar_icon_button(
-                    &mtheme::MORE_HORIZONTAL,
-                    t("messageItem.actions.more"),
-                    ActionTone::Neutral,
-                    true,
-                    false,
-                    None,
-                    |_: &mut S, _: &mut Tx| {},
-                )
-                .key("mission-toolbar-more"),
+                mtheme::toolbar_menu_trigger(t("messageItem.actions.more"))
+                    .disabled(true)
+                    .build(false, Some(MENU_SURFACE))
+                    .key(MENU_TRIGGER),
             );
         return (bar, None);
     }
@@ -411,17 +426,27 @@ pub(super) fn build_selection_toolbar<S: 'static>(
     // 6. More actions (`…`) overflow menu trigger
     let more_open = ui.overflow_menu_open;
     let more_scoped = scoped.clone();
-    let more_btn = mtheme::toolbar_menu_button(
-        t("messageItem.actions.more"),
+    let more_btn = action_menu::trigger_view(
+        mtheme::toolbar_menu_trigger(t("messageItem.actions.more")),
         more_open,
-        move |state, tx| {
+        MENU_TRIGGER,
+        MENU_SURFACE,
+        Some("mission-menu-request".into()),
+        Some("mission-menu-save-brief".into()),
+        move |state, toggle, tx| {
             if let Some(panel) = more_scoped.get(state).0 {
-                panel.overflow_menu_open = !panel.overflow_menu_open;
+                panel.overflow_menu_open = if toggle {
+                    !panel.overflow_menu_open
+                } else {
+                    true
+                };
                 tx.instant();
+                panel.overflow_menu_open
+            } else {
+                false
             }
         },
-    )
-    .key("mission-toolbar-more");
+    );
 
     let bar = mtheme::selection_toolbar(t("missionsPanel.picker.actions"))
         .child(primary_btn)
@@ -437,7 +462,7 @@ pub(super) fn build_selection_toolbar<S: 'static>(
         if let Some(req) = staged.request_update {
             let press = req.press;
             let owner = scoped.clone();
-            items.push(mtheme::overflow_menu_item(
+            items.push(mission_menu_item(
                 "mission-menu-request",
                 req.glyph,
                 req.label,
@@ -454,7 +479,7 @@ pub(super) fn build_selection_toolbar<S: 'static>(
                 },
             ));
         } else {
-            items.push(mtheme::overflow_menu_item(
+            items.push(mission_menu_item(
                 "mission-menu-request",
                 &mtheme::REFRESH_CW,
                 t("missionsPanel.action.requestUpdate"),
@@ -467,7 +492,7 @@ pub(super) fn build_selection_toolbar<S: 'static>(
         if let Some(interrupt) = staged.interrupt {
             let press = interrupt.press;
             let owner = scoped.clone();
-            items.push(mtheme::overflow_menu_item(
+            items.push(mission_menu_item(
                 "mission-menu-interrupt",
                 interrupt.glyph,
                 interrupt.label,
@@ -484,7 +509,7 @@ pub(super) fn build_selection_toolbar<S: 'static>(
                 },
             ));
         } else {
-            items.push(mtheme::overflow_menu_item(
+            items.push(mission_menu_item(
                 "mission-menu-interrupt",
                 &mtheme::PAUSE_CIRCLE,
                 t("missionsPanel.action.interruptNow"),
@@ -497,7 +522,7 @@ pub(super) fn build_selection_toolbar<S: 'static>(
         if let Some(replay) = staged.replay {
             let press = replay.press;
             let owner = scoped.clone();
-            items.push(mtheme::overflow_menu_item(
+            items.push(mission_menu_item(
                 "mission-menu-replay",
                 replay.glyph,
                 replay.label,
@@ -519,7 +544,7 @@ pub(super) fn build_selection_toolbar<S: 'static>(
         let edit_owner = scoped.clone();
         if let Some(cal) = selected_cal {
             let cal_id = cal.id.clone();
-            items.push(mtheme::overflow_menu_item(
+            items.push(mission_menu_item(
                 "mission-menu-edit",
                 &mtheme::PENCIL,
                 t("missionsPanel.picker.edit"),
@@ -534,7 +559,7 @@ pub(super) fn build_selection_toolbar<S: 'static>(
             ));
         } else {
             let edit_id = selected_id.clone();
-            items.push(mtheme::overflow_menu_item(
+            items.push(mission_menu_item(
                 "mission-menu-edit",
                 &mtheme::PENCIL,
                 t("missionsPanel.picker.edit"),
@@ -548,9 +573,24 @@ pub(super) fn build_selection_toolbar<S: 'static>(
                 },
             ));
         }
+        let sub_id = selected_id.clone();
+        let sub_owner = scoped.clone();
+        items.push(mission_menu_item(
+            "mission-menu-new-sub-mission",
+            &mtheme::PLUS,
+            t("missions.action.newSubMission"),
+            None,
+            ui.one_time.busy || form_open || ui.briefs.mode.is_some(),
+            move |state, tx| {
+                if let Some(panel) = sub_owner.get(state).0 {
+                    panel.open_create_sub_mission(&sub_id);
+                    tx.instant();
+                }
+            },
+        ));
         let save_id = selected_id.clone();
         let save_owner = scoped.clone();
-        items.push(mtheme::overflow_menu_item(
+        items.push(mission_menu_item(
             "mission-menu-save-brief",
             &mtheme::BOOK_OPEN,
             t("missions.create.brief.saveAs"),
@@ -565,11 +605,16 @@ pub(super) fn build_selection_toolbar<S: 'static>(
             },
         ));
         let dismiss_owner = scoped;
-        mtheme::overflow_menu(
-            "mission-toolbar-more",
-            "missions-panel",
+        action_menu::surface(
+            MENU_SURFACE.into(),
             t("messageItem.actions.more"),
-            items,
+            MENU_TRIGGER,
+            SurfaceOptions {
+                bounds: Some("missions-panel"),
+                min_width: Some(action_menu::COMPACT_OVERLAY_MIN_WIDTH),
+                ..Default::default()
+            },
+            action_menu::controlled_rows(items, true),
             move |state, tx| {
                 if let Some(panel) = dismiss_owner.get(state).0 {
                     panel.overflow_menu_open = false;

@@ -1,16 +1,55 @@
 use crate::{
     State,
-    backend::Backend,
-    catalog::Project,
     launcher::{self, search::Search},
     shell::session_actions::{self, ArchiveFilter, SessionSort},
-    strings::t,
-    workspace::{self, SessionRowStatus},
+    strings::{locale, t},
+    workspace,
 };
-use codenomad_client::http::ChildSession;
-use std::collections::{HashMap, HashSet};
+use codenomad_client::http::{ChildSession, SessionMeta};
+use std::{
+    collections::{HashMap, HashSet, hash_map::DefaultHasher},
+    hash::{Hash, Hasher},
+    rc::Rc,
+};
 
 const MAX_TREE_DEPTH: usize = 8;
+
+#[derive(PartialEq, Eq)]
+struct SearchProjectionKey {
+    filter: String,
+    archive_filter: ArchiveFilter,
+    sort_by: SessionSort,
+    include_main: bool,
+    include_sub: bool,
+    favorites_only: bool,
+    raw_wt_filter: String,
+    worktree_options_hash: u64,
+    remote_hash: u64,
+    meta_version: u64,
+    locale: &'static str,
+}
+
+#[derive(PartialEq, Eq)]
+struct ProjectionKey {
+    scope: Option<(String, String, u64)>,
+    tab_key: Option<String>,
+    show_search: bool,
+    selected_id: Option<String>,
+    catalogue_hash: u64,
+    archived_version: u64,
+    children_version: u64,
+    favorites_version: u64,
+    expanded_version: u64,
+    status_version: u64,
+    agent_rev: (u64, u64, u64, u64, u64),
+    search: Option<SearchProjectionKey>,
+}
+
+pub(in crate::shell) struct ProjectionCache {
+    key: ProjectionKey,
+    rows: Rc<Vec<VisibleRow>>,
+    hidden_match_count: usize,
+}
 
 pub(super) struct VisibleRow {
     pub(super) id: String,
@@ -34,20 +73,8 @@ struct ProjectedNode {
     descendants: Vec<(String, bool)>,
 }
 
-fn node_is_live(s: &State, id: &str, selected_id: Option<&str>) -> bool {
-    if selected_id == Some(id) {
-        return true;
-    }
-    matches!(
-        workspace::session_badge_state(s, id),
-        Some(
-            SessionRowStatus::NeedsPermission
-                | SessionRowStatus::NeedsInput
-                | SessionRowStatus::Retrying { .. }
-                | SessionRowStatus::Working
-                | SessionRowStatus::Compacting
-        )
-    )
+fn node_is_live(live_ids: &HashSet<&str>, id: &str, selected_id: Option<&str>) -> bool {
+    selected_id == Some(id) || live_ids.contains(id)
 }
 
 /// Single-pass bottom-up tree projection matching Solid `projectUnarchivedSessionThreads`:
@@ -56,7 +83,7 @@ fn node_is_live(s: &State, id: &str, selected_id: Option<&str>) -> bool {
 /// subtree walks when many subsessions are unfolded.
 #[allow(clippy::too_many_arguments)]
 fn project_node(
-    s: &State,
+    live_ids: &HashSet<&str>,
     archived_set: &HashSet<String>,
     children_map: &HashMap<String, Vec<ChildSession>>,
     id: String,
@@ -71,7 +98,7 @@ fn project_node(
         return None;
     }
     let archived = inherited_archived || archived_set.contains(&id);
-    let mut branch_live = node_is_live(s, &id, selected_id);
+    let mut branch_live = node_is_live(live_ids, &id, selected_id);
     let mut children = Vec::new();
     let mut descendants = Vec::new();
     if depth < MAX_TREE_DEPTH
@@ -79,7 +106,7 @@ fn project_node(
     {
         for child in child_rows {
             if let Some(projected) = project_node(
-                s,
+                live_ids,
                 archived_set,
                 children_map,
                 child.id.clone(),
@@ -246,8 +273,10 @@ struct FilterCandidate {
 #[allow(clippy::too_many_arguments)]
 fn collect_filter_candidates(
     s: &State,
-    backend: Option<&Backend>,
-    project: Option<&Project>,
+    archived_set: &HashSet<String>,
+    children_map: &HashMap<String, Vec<ChildSession>>,
+    meta_map: &HashMap<String, SessionMeta>,
+    pending_input_ids: &HashSet<&str>,
     worktree_labels: &HashMap<(bool, String), String>,
     active_worktree: Option<&WorktreeOption>,
     archive_filter: ArchiveFilter,
@@ -255,6 +284,7 @@ fn collect_filter_candidates(
     filter: &str,
     remote_search: bool,
     local_id_only: bool,
+    title_pass_only_complete: bool,
     remote_ids: &HashSet<&str>,
     untitled: &str,
     selected_id: Option<&str>,
@@ -269,22 +299,14 @@ fn collect_filter_candidates(
     if id.starts_with("ses_cn_schedule_") || !visited.insert(id.clone()) {
         return;
     }
-    let archived = backend
-        .zip(project)
-        .is_some_and(|(b, p)| b.is_session_archived(p, &id));
-    let directory = backend
-        .zip(project)
-        .and_then(|(b, p)| b.cached_session_directory(p, &id))
-        .unwrap_or_default();
-    let updated = child_updated.max(
-        backend
-            .zip(project)
-            .map_or(0, |(b, p)| b.cached_session_updated(p, &id)),
-    );
+    let archived = archived_set.contains(&id);
+    let meta = meta_map.get(&id);
+    let directory = meta.map_or("", |m| m.directory.as_str());
+    let updated = child_updated.max(meta.map_or(0, |m| m.updated));
     let archive_ok = archive_filter
         .constraint()
         .is_none_or(|want| want == archived);
-    let worktree_ok = active_worktree.is_none_or(|wt| worktree_matches_dir(wt, &directory));
+    let worktree_ok = active_worktree.is_none_or(|wt| worktree_matches_dir(wt, directory));
     let favorite = session_actions::is_favorite(s, &id);
     let favorite_ok = !favorites_only || favorite;
     let query_ok = filter.is_empty() || {
@@ -294,10 +316,7 @@ fn collect_filter_candidates(
         } else {
             trimmed
         };
-        let exempt_untitled = trimmed.is_empty()
-            && s.screen
-                .launcher()
-                .is_some_and(|l| Search::title_pass_only_complete(s, l));
+        let exempt_untitled = trimmed.is_empty() && title_pass_only_complete;
         ((!local_id_only || exempt_untitled) && display.to_lowercase().contains(filter))
             || id.to_lowercase().contains(filter)
     };
@@ -307,13 +326,11 @@ fn collect_filter_candidates(
         && query_ok
         && (remote_search || !remote_ids.contains(id.as_str()))
     {
-        let needs_input = matches!(
-            workspace::session_badge_state(s, &id),
-            Some(SessionRowStatus::NeedsPermission | SessionRowStatus::NeedsInput)
-        ) || (selected_id == Some(id.as_str())
-            && s.agent
-                .as_ref()
-                .is_some_and(|a| a.has_own_permissions() || a.has_own_forms()));
+        let needs_input = pending_input_ids.contains(id.as_str())
+            || (selected_id == Some(id.as_str())
+                && s.agent
+                    .as_ref()
+                    .is_some_and(|a| a.has_own_permissions() || a.has_own_forms()));
         let priority_rank = if needs_input {
             2
         } else if favorite {
@@ -321,7 +338,7 @@ fn collect_filter_candidates(
         } else {
             0
         };
-        let worktree_label = worktree_label_for_dir(worktree_labels, &directory);
+        let worktree_label = worktree_label_for_dir(worktree_labels, directory);
         let index = out.len();
         out.push(FilterCandidate {
             id: id.clone(),
@@ -337,12 +354,14 @@ fn collect_filter_candidates(
     if remote_search || depth >= MAX_TREE_DEPTH {
         return;
     }
-    if let (Some(b), Some(p)) = (backend, project) {
-        for child in b.session_children(p, &id) {
+    if let Some(child_rows) = children_map.get(&id) {
+        for child in child_rows {
             collect_filter_candidates(
                 s,
-                Some(b),
-                Some(p),
+                archived_set,
+                children_map,
+                meta_map,
+                pending_input_ids,
                 worktree_labels,
                 active_worktree,
                 archive_filter,
@@ -350,11 +369,12 @@ fn collect_filter_candidates(
                 filter,
                 remote_search,
                 local_id_only,
+                title_pass_only_complete,
                 remote_ids,
                 untitled,
                 selected_id,
-                child.id,
-                child.title,
+                child.id.clone(),
+                child.title.clone(),
                 true,
                 child.updated,
                 depth + 1,
@@ -365,7 +385,54 @@ fn collect_filter_candidates(
     }
 }
 
-fn visible_rows(s: &State, l: &launcher::Launcher) -> (Vec<VisibleRow>, usize) {
+fn hash_catalogue(l: &launcher::Launcher) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    l.sessions.len().hash(&mut hasher);
+    for row in &l.sessions {
+        row.id.hash(&mut hasher);
+        row.title.hash(&mut hasher);
+    }
+    l.linked.rows.len().hash(&mut hasher);
+    for row in &l.linked.rows {
+        row.id.hash(&mut hasher);
+        row.title.hash(&mut hasher);
+    }
+    hasher.finish()
+}
+
+fn hash_worktree_options(options: &[WorktreeOption]) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    options.len().hash(&mut hasher);
+    for opt in options {
+        opt.value.hash(&mut hasher);
+        opt.host_directory.hash(&mut hasher);
+        opt.service_directory.hash(&mut hasher);
+        opt.label.hash(&mut hasher);
+    }
+    hasher.finish()
+}
+
+fn hash_remote_search(
+    remote_rows: Option<&[codenomad_client::catalog::Session]>,
+    remote_complete: bool,
+    title_pass_only_complete: bool,
+    l: &launcher::Launcher,
+) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    remote_complete.hash(&mut hasher);
+    title_pass_only_complete.hash(&mut hasher);
+    if let Some(rows) = remote_rows {
+        rows.len().hash(&mut hasher);
+        for row in rows {
+            row.id.hash(&mut hasher);
+            row.title.hash(&mut hasher);
+            l.search_results.is_child(&row.id).hash(&mut hasher);
+        }
+    }
+    hasher.finish()
+}
+
+fn visible_rows(s: &State, l: &launcher::Launcher) -> (Rc<Vec<VisibleRow>>, usize) {
     let worktree_options = if l.show_search {
         worktree_filter_options(s)
     } else {
@@ -378,10 +445,93 @@ pub(super) fn visible_rows_with_options(
     s: &State,
     l: &launcher::Launcher,
     worktree_options: &[WorktreeOption],
-) -> (Vec<VisibleRow>, usize) {
+) -> (Rc<Vec<VisibleRow>>, usize) {
     let backend = l.connection.as_ref();
     let project = l.project.as_ref();
     let selected_id = selected_session(s);
+    let remote_rows = if l.show_search {
+        Search::current_rows(s, l)
+    } else {
+        None
+    };
+    let remote_complete = l.show_search && Search::exhaustive(s, l);
+    let title_pass_only_complete = l.show_search && Search::title_pass_only_complete(s, l);
+    let key = ProjectionKey {
+        scope: backend
+            .zip(project)
+            .map(|(b, p)| (b.base.clone(), p.id.clone(), l.connection_generation())),
+        tab_key: s.workspace.as_ref().map(|ui| ui.active_key().to_owned()),
+        show_search: l.show_search,
+        selected_id: selected_id.map(str::to_owned),
+        catalogue_hash: hash_catalogue(l),
+        archived_version: backend.map_or(0, |b| b.archived_sessions_version()),
+        children_version: backend.map_or(0, |b| b.session_children_version()),
+        favorites_version: session_actions::favorites_version(s),
+        expanded_version: session_actions::expanded_version(s),
+        status_version: workspace::session_status_version(s),
+        agent_rev: s.agent.as_ref().map_or((0, 0, 0, 0, 0), |a| {
+            (
+                a.instance_id,
+                a.own_permissions_rev,
+                a.own_forms_rev,
+                a.external_requests_rev,
+                a.pending_mutation_rev,
+            )
+        }),
+        search: l.show_search.then(|| SearchProjectionKey {
+            filter: l.search.text.clone(),
+            archive_filter: session_actions::archive_filter(s),
+            sort_by: session_actions::sort_by(s),
+            include_main: session_actions::include_main_sessions(s),
+            include_sub: session_actions::include_subsessions(s),
+            favorites_only: session_actions::favorites_only(s),
+            raw_wt_filter: session_actions::worktree_filter(s).to_owned(),
+            worktree_options_hash: hash_worktree_options(worktree_options),
+            remote_hash: hash_remote_search(
+                remote_rows,
+                remote_complete,
+                title_pass_only_complete,
+                l,
+            ),
+            meta_version: backend.map_or(0, |b| b.session_meta_version()),
+            locale: locale(),
+        }),
+    };
+    if let Some(cached) = s.session_actions.projection_cache.borrow().as_ref()
+        && cached.key == key
+    {
+        return (Rc::clone(&cached.rows), cached.hidden_match_count);
+    }
+
+    let (rows, hidden_match_count) = compute_visible_rows(
+        s,
+        l,
+        worktree_options,
+        selected_id,
+        remote_rows,
+        remote_complete,
+        title_pass_only_complete,
+    );
+    let rows = Rc::new(rows);
+    *s.session_actions.projection_cache.borrow_mut() = Some(ProjectionCache {
+        key,
+        rows: Rc::clone(&rows),
+        hidden_match_count,
+    });
+    (rows, hidden_match_count)
+}
+
+fn compute_visible_rows(
+    s: &State,
+    l: &launcher::Launcher,
+    worktree_options: &[WorktreeOption],
+    selected_id: Option<&str>,
+    remote_rows: Option<&[codenomad_client::catalog::Session]>,
+    remote_complete: bool,
+    title_pass_only_complete: bool,
+) -> (Vec<VisibleRow>, usize) {
+    let backend = l.connection.as_ref();
+    let project = l.project.as_ref();
     let catalogue = || l.sessions.iter().chain(&l.linked.rows);
     if !l.show_search {
         let mut seen_roots = HashSet::new();
@@ -401,12 +551,13 @@ pub(super) fn visible_rows_with_options(
             .zip(project)
             .map(|(backend, project)| backend.project_session_tree_snapshot(project))
             .unwrap_or_default();
+        let live_ids = workspace::session_live_ids(s);
         let mut emitted = HashSet::new();
         let mut active_path = HashSet::new();
         let mut rows = Vec::with_capacity(favorites.len() + others.len());
         for row in favorites.into_iter().chain(others) {
             if let Some(projected) = project_node(
-                s,
+                &live_ids,
                 &archived_set,
                 &children_map,
                 row.id.clone(),
@@ -441,8 +592,11 @@ pub(super) fn visible_rows_with_options(
     let include_sub = session_actions::include_subsessions(s);
     let favorites_only = session_actions::favorites_only(s);
 
-    let remote_rows = Search::current_rows(s, l);
-    let remote_complete = Search::exhaustive(s, l);
+    let (archived_set, children_map, meta_map) = backend
+        .zip(project)
+        .map(|(backend, project)| backend.project_session_filter_snapshot(project))
+        .unwrap_or_default();
+    let pending_input_ids = workspace::session_pending_input_ids(s);
     let remote_ids: HashSet<_> = remote_rows
         .into_iter()
         .flatten()
@@ -457,8 +611,10 @@ pub(super) fn visible_rows_with_options(
     for (row, remote) in remote.chain(catalogue().map(|row| (row, false))) {
         collect_filter_candidates(
             s,
-            backend,
-            project,
+            &archived_set,
+            &children_map,
+            &meta_map,
+            &pending_input_ids,
             &worktree_labels,
             active_worktree,
             archive_filter,
@@ -466,6 +622,7 @@ pub(super) fn visible_rows_with_options(
             &filter,
             remote,
             !remote && remote_complete,
+            title_pass_only_complete,
             &remote_ids,
             untitled,
             selected_id,
@@ -550,7 +707,38 @@ pub(in crate::shell) fn visible_session_ids(s: &State) -> Vec<String> {
     let Some(l) = s.screen.launcher() else {
         return Vec::new();
     };
-    visible_rows(s, l).0.into_iter().map(|row| row.id).collect()
+    visible_rows(s, l)
+        .0
+        .iter()
+        .map(|row| row.id.clone())
+        .collect()
+}
+
+pub(in crate::shell) fn has_multiple_visible_sessions(s: &State) -> bool {
+    let Some(l) = s.screen.launcher() else {
+        return false;
+    };
+    if !l.show_search {
+        let backend = l.connection.as_ref();
+        let project = l.project.as_ref();
+        let mut first_visible: Option<&str> = None;
+        for row in l.sessions.iter().chain(&l.linked.rows) {
+            let id = row.id.as_str();
+            if first_visible == Some(id) {
+                continue;
+            }
+            let archived = backend
+                .zip(project)
+                .is_some_and(|(backend, project)| backend.is_session_archived(project, id));
+            if !archived {
+                if first_visible.is_some() {
+                    return true;
+                }
+                first_visible = Some(id);
+            }
+        }
+    }
+    visible_rows(s, l).0.len() > 1
 }
 
 pub(in crate::shell) fn visible_session_titles(
@@ -561,8 +749,8 @@ pub(in crate::shell) fn visible_session_titles(
     };
     visible_rows(s, l)
         .0
-        .into_iter()
-        .map(|row| (row.id, row.title))
+        .iter()
+        .map(|row| (row.id.clone(), row.title.clone()))
         .collect()
 }
 
@@ -607,5 +795,174 @@ mod worktree_label_tests {
             assert_eq!(worktree_label_for_dir(&map, "/other/dir"), "/other/dir");
             assert_eq!(worktree_label_for_dir(&map, ""), "");
         });
+    }
+
+    #[test]
+    fn projection_cache_reuses_rows_and_invalidates_on_mutations() {
+        use crate::backend::Backend;
+        use codenomad_client::{
+            catalog::{Project, Session},
+            http::ChildSession,
+        };
+        use std::time::Instant;
+
+        let mut s = crate::init();
+        crate::gallery::shell::fixture(&mut s);
+        let backend = Backend::unauthenticated("http://127.0.0.1:1").unwrap();
+        let project = Project {
+            id: "ws-cache".into(),
+            path: "/repo".into(),
+            temporary: false,
+        };
+        let mut sessions = Vec::with_capacity(400);
+        let mut children = Vec::with_capacity(400);
+        for i in 0..400 {
+            let root = format!("ses_root_{i:04}");
+            sessions.push(Session {
+                id: root.clone(),
+                title: format!("Root {i:04}"),
+            });
+            children.push(ChildSession {
+                id: format!("ses_child_{i:04}"),
+                title: format!("Child {i:04}"),
+                parent_id: root,
+                updated: 1_000 + i as u64,
+            });
+        }
+        backend
+            .client
+            .record_session_children(&project.id, children);
+        let l = s.screen.launcher_mut().unwrap();
+        l.connection = Some(backend.clone());
+        l.project = Some(project.clone());
+        l.sessions = sessions;
+
+        let uncached_start = Instant::now();
+        for _ in 0..200 {
+            s.session_actions.projection_cache.borrow_mut().take();
+            let _ = visible_rows_with_options(&s, s.screen.launcher().unwrap(), &[]);
+        }
+        let uncached_ms = uncached_start.elapsed().as_secs_f64() * 1000.0;
+
+        let (first, _) = visible_rows_with_options(&s, s.screen.launcher().unwrap(), &[]);
+        let cached_start = Instant::now();
+        for _ in 0..200 {
+            let _ = visible_rows_with_options(&s, s.screen.launcher().unwrap(), &[]);
+        }
+        let cached_ms = cached_start.elapsed().as_secs_f64() * 1000.0;
+        eprintln!(
+            "sidebar_projection_800_sessions_200_frames: uncached={uncached_ms:.2}ms cached={cached_ms:.2}ms"
+        );
+
+        let (second, _) = visible_rows_with_options(&s, s.screen.launcher().unwrap(), &[]);
+        assert!(
+            Rc::ptr_eq(&first, &second),
+            "unchanged inputs should hit projection cache"
+        );
+        assert_eq!(first.len(), 400);
+
+        // Expanding a parent invalidates the cache immediately.
+        session_actions::toggle_expanded(&mut s, "ses_root_0000".into());
+        let (after_expand, _) = visible_rows_with_options(&s, s.screen.launcher().unwrap(), &[]);
+        assert!(!Rc::ptr_eq(&first, &after_expand));
+        assert_eq!(after_expand.len(), 401);
+
+        // Favorites mutation invalidates the cache immediately.
+        session_actions::seed_favorites_for_test(&mut s, &["ses_root_0399"]);
+        let (after_fav, _) = visible_rows_with_options(&s, s.screen.launcher().unwrap(), &[]);
+        assert!(!Rc::ptr_eq(&after_expand, &after_fav));
+        assert_eq!(after_fav[0].id, "ses_root_0399");
+
+        // Archiving invalidates the cache immediately.
+        backend
+            .client
+            .set_session_archived_flag(&project.id, "ses_root_0399", true);
+        let (after_arch, _) = visible_rows_with_options(&s, s.screen.launcher().unwrap(), &[]);
+        assert!(!Rc::ptr_eq(&after_fav, &after_arch));
+        assert_ne!(after_arch[0].id, "ses_root_0399");
+
+        // Unmutated repeat calls in filter mode also reuse cached projection.
+        s.screen.launcher_mut().unwrap().show_search = true;
+        let (search_first, _) = visible_rows_with_options(&s, s.screen.launcher().unwrap(), &[]);
+        let (search_second, _) = visible_rows_with_options(&s, s.screen.launcher().unwrap(), &[]);
+        assert!(Rc::ptr_eq(&search_first, &search_second));
+    }
+
+    #[test]
+    fn has_multiple_visible_sessions_matches_full_projection_and_exits_early() {
+        use codenomad_client::catalog::Session;
+        use std::time::Instant;
+
+        let mut s = crate::init();
+        crate::gallery::shell::fixture(&mut s);
+
+        // 0 and 1 sessions -> false, duplicate single ID -> false.
+        s.screen.launcher_mut().unwrap().sessions = Vec::new();
+        assert!(!has_multiple_visible_sessions(&s));
+        assert_eq!(
+            has_multiple_visible_sessions(&s),
+            visible_session_ids(&s).len() > 1
+        );
+
+        s.screen.launcher_mut().unwrap().sessions = vec![
+            Session {
+                id: "ses-only".into(),
+                title: "Only".into(),
+            },
+            Session {
+                id: "ses-only".into(),
+                title: "Only duplicate".into(),
+            },
+        ];
+        assert!(!has_multiple_visible_sessions(&s));
+        assert_eq!(
+            has_multiple_visible_sessions(&s),
+            visible_session_ids(&s).len() > 1
+        );
+
+        // 2 distinct unarchived sessions -> true via early exit.
+        s.screen.launcher_mut().unwrap().sessions = (0..1_000)
+            .map(|i| Session {
+                id: format!("ses-{i:04}"),
+                title: format!("Session {i}"),
+            })
+            .collect();
+        assert!(has_multiple_visible_sessions(&s));
+        assert_eq!(
+            has_multiple_visible_sessions(&s),
+            visible_session_ids(&s).len() > 1
+        );
+
+        // Search narrowing 1,000 sessions down to 1 -> false, matching full projection.
+        {
+            let l = s.screen.launcher_mut().unwrap();
+            l.show_search = true;
+            l.search = rune::edit::TextEdit::new("ses-0042");
+        }
+        crate::strings::with_locale("en", || {
+            assert!(!has_multiple_visible_sessions(&s));
+            assert_eq!(
+                has_multiple_visible_sessions(&s),
+                visible_session_ids(&s).len() > 1
+            );
+        });
+
+        // Measure 200 palette frames/keystrokes on 1,000 unsearched sessions: early exit vs full projection.
+        s.screen.launcher_mut().unwrap().show_search = false;
+        let full_start = Instant::now();
+        for _ in 0..200 {
+            assert!(visible_session_ids(&s).len() > 1);
+        }
+        let full_us = full_start.elapsed().as_micros();
+        let fast_start = Instant::now();
+        for _ in 0..200 {
+            assert!(has_multiple_visible_sessions(&s));
+        }
+        let fast_us = fast_start.elapsed().as_micros();
+        eprintln!("1000-session palette check x200: full={full_us} us, fast={fast_us} us");
+        assert!(
+            fast_us < full_us,
+            "expected early exit ({fast_us} us) to be faster than full projection ({full_us} us)"
+        );
     }
 }

@@ -1,5 +1,6 @@
 //! The checkouts a workspace owns: its folder and linked worktrees (`inventory`,
 //! `linked`), location ownership (`ownership`) and the deletion fence (`fence`).
+mod exact_root_cache;
 pub mod fence;
 #[cfg(test)]
 pub(crate) mod fence_test_trace;
@@ -139,11 +140,52 @@ pub(super) async fn strict_non_git_workspace(workspace: &Workspace) -> Result<bo
 }
 
 pub async fn exact_root_supported(app: &App, workspace: &Workspace) -> Result<bool, Error> {
+    if !exact_root_cache::has_discovery_env() {
+        let warm_revision = inventory::revision(app);
+        if let Some(snapshot) = inventory::warm_http_snapshot(app, workspace) {
+            match snapshot {
+                inventory::HttpSnapshot::Git(cat) => {
+                    let opened = workspace.path.clone();
+                    if tokio::task::spawn_blocking(move || cat.root_and_main_live_for(&opened)).await.unwrap_or(false)
+                        && inventory::revision(app) == warm_revision
+                    {
+                        return Ok(true);
+                    }
+                }
+                inventory::HttpSnapshot::NonGit => {
+                    let opened = workspace.path.clone();
+                    let canonical_ok = tokio::task::spawn_blocking(move || {
+                        dunce::canonicalize(&opened).ok().as_ref() == Some(&opened)
+                    })
+                    .await
+                    .unwrap_or(false);
+                    if canonical_ok
+                        && strict_non_git_workspace(workspace).await.is_ok()
+                        && inventory::revision(app) == warm_revision
+                    {
+                        return Ok(true);
+                    }
+                }
+                inventory::HttpSnapshot::MissingGit => {}
+            }
+        }
+    }
+    if exact_root_cache::is_warm(app, workspace).await {
+        return Ok(true);
+    }
+    let revision = inventory::revision(app);
     match inventory::probe_root_checkout(workspace).await? {
         inventory::RootCheckout::NonGit | inventory::RootCheckout::MissingGit => Ok(true),
         inventory::RootCheckout::FallbackNonGit => Err(probe_error()),
         inventory::RootCheckout::Git(Err(_)) => Ok(false),
-        inventory::RootCheckout::Git(Ok(local)) => Ok(inventory::root_supported_with(app, workspace, *local).await),
+        inventory::RootCheckout::Git(Ok(local)) => {
+            if let Some((endpoint, local, main)) = inventory::root_supported_with(app, workspace, *local).await {
+                exact_root_cache::store(app, workspace, &endpoint, revision, local, main);
+                Ok(true)
+            } else {
+                Ok(false)
+            }
+        }
     }
 }
 
@@ -466,21 +508,27 @@ impl OwnedProof {
         }
     }
 
-    pub(crate) fn watch_paths(&self) -> Vec<std::path::PathBuf> {
+    /// Watched checkout/admin paths paired with any directory identity already held in memory
+    /// by this proof (zero extra filesystem syscalls).
+    pub(crate) fn watch_targets(&self) -> Vec<(std::path::PathBuf, Option<String>)> {
         match self {
-            Self::Root { path, .. } => vec![path.clone()],
+            Self::Root { path, identity, .. } => vec![(path.clone(), Some(identity.clone()))],
             Self::Linked { root, tree, root_tree, .. } => {
-                let mut paths = tree.watch_paths(None);
-                let root_paths = match root_tree {
-                    Some(rt) => rt.watch_paths(Some(root)),
-                    None => vec![root.clone()],
+                let mut targets = tree.watch_targets(None);
+                let root_targets = match root_tree {
+                    Some(rt) => rt.watch_targets(Some(root)),
+                    None => vec![(root.clone(), None)],
                 };
-                for path in root_paths {
-                    if !paths.iter().any(|existing| existing == &path) {
-                        paths.push(path);
+                for (path, id) in root_targets {
+                    if let Some((_, existing_id)) = targets.iter_mut().find(|(existing, _)| existing == &path) {
+                        if existing_id.is_none() && id.is_some() {
+                            *existing_id = id;
+                        }
+                    } else {
+                        targets.push((path, id));
                     }
                 }
-                paths
+                targets
             }
         }
     }

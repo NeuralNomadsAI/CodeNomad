@@ -1,17 +1,33 @@
 use super::{
     Offer, TRASH_2, compact_ghost_button, compact_ghost_danger_button,
     customize::{
-        FILE_ARCHIVE, customize_action, customize_check, customize_font, customize_paragraph,
-        customize_text,
+        FILE_ARCHIVE, customize_action, customize_font, customize_paragraph, customize_text,
     },
 };
 use crate::{
-    Space,
+    Length, Space,
+    icon_button::{IconButton, IconButtonProfile},
     layout::{self, enter_action},
     tokens,
 };
-use rune::{El, TextStyle, Tx, col, row, text};
+use rune::{El, Icon, TextStyle, Tx, col, row, text};
 use std::rc::Rc;
+
+fn toolbar_ghost_button<S: 'static>(
+    glyph: &'static Icon,
+    label: &str,
+    disabled: bool,
+    press: impl Fn(&mut S, &mut Tx) + 'static,
+) -> El {
+    let mut button = IconButton::action(glyph, label)
+        .profile(IconButtonProfile::Toolbar)
+        .disabled(disabled)
+        .on_press_tx(press);
+    if layout::touch_controls() {
+        button = button.size(tokens(layout::dark()).length(Length::TouchTarget).px() + 2.0);
+    }
+    button.build()
+}
 
 /// The Extensions section's search field with its refresh and install-from-file buttons.
 /// `install` is `None` where the host cannot read a package file.
@@ -32,7 +48,7 @@ pub fn extension_toolbar<S: 'static>(
         .mb(t.space(Space::Sm).px())
         .child(search.grow(1.0).shrink().min_w(0.0))
         .child(
-            compact_ghost_button(
+            toolbar_ghost_button(
                 &crate::workspace_tree::icons::REFRESH_CW,
                 refresh_label,
                 refreshing,
@@ -42,7 +58,7 @@ pub fn extension_toolbar<S: 'static>(
         );
     if let Some((label, disabled, press)) = install {
         bar = bar.child(
-            compact_ghost_button(&FILE_ARCHIVE, label, disabled, move |s, tx| press(s, tx))
+            toolbar_ghost_button(&FILE_ARCHIVE, label, disabled, move |s, tx| press(s, tx))
                 .key("panel-extension-zip"),
         );
     }
@@ -115,10 +131,17 @@ pub fn extension_row<S: 'static>(
 
 /// A line of the Extensions section that reports its state: `alert` for a failure.
 pub fn extension_note(key: &str, message: &str, alert: bool) -> El {
-    customize_paragraph(message, if alert { "text-primary" } else { "text-muted" })
+    let t = tokens(layout::dark());
+    let tone = if alert {
+        crate::feedback::FeedbackTone::Error
+    } else {
+        crate::feedback::FeedbackTone::Neutral
+    };
+    crate::feedback::Feedback::inline(tone, message)
         .key(key)
-        .role(if alert { "alert" } else { "status" })
-        .my(tokens(layout::dark()).space(Space::Sm).px())
+        .color(t.color(if alert { "text-primary" } else { "text-muted" }))
+        .my(Space::Sm)
+        .build()
 }
 
 /// The question an installed extension's removal asks, inside its row.
@@ -138,14 +161,15 @@ pub fn extension_removal<S: 'static>(
         .py(sm)
         .gap(sm)
         .child(customize_paragraph(message, "text-primary"))
-        .child(
-            row()
-                .w_full()
-                .flex_wrap()
-                .gap(sm)
-                .child(customize_action("confirm", confirm_label, busy, on_confirm))
-                .child(customize_action("cancel", cancel_label, busy, on_cancel)),
-        )
+        .child(crate::button::confirm_footer(
+            customize_action("cancel", cancel_label, busy, on_cancel),
+            crate::button::Button::danger(confirm_label)
+                .control_size(crate::button::ControlSize::Small)
+                .disabled(busy)
+                .key("confirm")
+                .on_press_tx(on_confirm)
+                .build(),
+        ))
 }
 
 /// What an extension asks before it is installed: who made it, each permission it declares,
@@ -173,8 +197,6 @@ pub fn extension_review<S: 'static>(
     let t = tokens(layout::dark());
     let sm = t.space(Space::Sm).px();
     let xs = t.space(Space::Xs).px();
-    let trust = Rc::new(on_trust);
-    let trust_press = trust.clone();
     let details_toggle = Rc::new(on_details);
     let details_press = details_toggle.clone();
     let marker =
@@ -219,7 +241,7 @@ pub fn extension_review<S: 'static>(
                 .expanded(details.is_some())
                 .focusable(true)
                 .focus_ring(1.0, 2.0, t.color("focus-ring-color"))
-                .on_press_tx(move |s, tx| details_press(s, tx))
+                .on_press(move |s: &mut S, tx: &mut rune::Tx| details_press(s, tx))
                 .on_key(enter_action(details_toggle))
                 .child(row().min_h(16.0).items_center().child(marker))
                 .child(
@@ -251,35 +273,21 @@ pub fn extension_review<S: 'static>(
         .child(col().w_full().gap(xs).pl(xs).children(bullets))
         .child(customize_paragraph(warning, "text-primary"))
         .child(
-            row()
-                .key("panel-extension-trust")
-                .w_full()
-                .gap(xs)
-                .role("checkbox")
-                .checked(trusted)
-                .label(trust_label)
-                .focusable(true)
-                .focus_ring(1.0, 2.0, t.color("focus-ring-color"))
-                .on_press_tx(move |s, tx| trust_press(s, tx))
-                .on_key(enter_action(trust))
-                .child(customize_check(trusted).mt(2.0))
-                .child(
-                    customize_paragraph(trust_label, "text-primary")
-                        .grow(1.0)
-                        .shrink(),
-                ),
+            crate::selection_controls::Checkbox::new(trust_label, trusted)
+                .primary_label()
+                .wrapping_label()
+                .top_aligned()
+                .on_toggle_tx(on_trust)
+                .build()
+                .key("panel-extension-trust"),
         )
-        .child(
-            row()
-                .w_full()
-                .flex_wrap()
-                .gap(sm)
-                .child(customize_action(
-                    "confirm",
-                    confirm_label,
-                    busy || !trusted,
-                    on_confirm,
-                ))
-                .child(customize_action("cancel", cancel_label, busy, on_cancel)),
-        )
+        .child(crate::button::confirm_footer(
+            customize_action("cancel", cancel_label, busy, on_cancel),
+            crate::button::Button::primary(confirm_label)
+                .control_size(crate::button::ControlSize::Small)
+                .disabled(busy || !trusted)
+                .key("confirm")
+                .on_press_tx(on_confirm)
+                .build(),
+        ))
 }

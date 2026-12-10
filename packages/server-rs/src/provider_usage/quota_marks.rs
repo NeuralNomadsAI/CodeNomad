@@ -69,6 +69,23 @@ pub(super) fn quota_mark_ttl(limit_name: Option<&str>) -> u64 {
     24 * HOUR_MS
 }
 
+/// OpenCode's usage-limit error types; keep in step with `LIMIT_ERROR_TYPES` in
+/// packages/opencode-plugins/src/opencode/memory/desktop-plugin.ts.
+pub(super) fn is_limit_error(kind: Option<&str>) -> bool {
+    matches!(
+        kind,
+        Some(
+            "provider.quota"
+                | "provider.free-limit"
+                | "provider.go-limit"
+                | "provider.chatgpt-limit"
+                | "provider.chatgpt-workspace-limit"
+                | "provider.budget-limit"
+                | "provider.model-budget-limit"
+        )
+    )
+}
+
 pub(super) fn parse_quota_failure(event: &Value) -> Option<QuotaFailure> {
     let kind = event["type"].as_str()?;
     if kind != "session.step.failed" && kind != "session.execution.failed" {
@@ -76,7 +93,7 @@ pub(super) fn parse_quota_failure(event: &Value) -> Option<QuotaFailure> {
     }
     let data = event.get("data")?;
     let error = data.get("error")?;
-    if error["type"].as_str() != Some("provider.quota") {
+    if !is_limit_error(error["type"].as_str()) {
         return None;
     }
     let session_id = data["sessionID"].as_str()?;

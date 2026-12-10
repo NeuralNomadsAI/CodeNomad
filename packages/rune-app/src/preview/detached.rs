@@ -106,7 +106,7 @@ pub(crate) fn detach_active(s: &mut State, tx: &mut Tx) {
     if s.preview.platform.active_key() == Some(&(ViewKind::WebPreview, session_id.clone())) {
         s.preview.platform.close();
     }
-    s.preview.parked.remove(&session_id);
+    s.preview.parked.close_and_remove(&session_id);
     s.preview.viewport_bounds = None;
     let locale = crate::settings::app_locale(s);
     let connection = active_backend(s);
@@ -719,6 +719,7 @@ fn body(s: &State) -> El {
         t("sessionPreview.forward"),
         t("sidecars.refresh"),
         t("sidecars.go"),
+        t("sessionList.status.clear"),
         |s: &mut State, tx: &mut Tx| step(s, false, tx),
         |s: &mut State, tx: &mut Tx| step(s, true, tx),
         reload,
@@ -738,7 +739,7 @@ fn body(s: &State) -> El {
         close,
     );
     let content = if let Some(error) = entry.error.as_deref() {
-        theme::error_banner(error)
+        rune_theme_codenomad::feedback::error_banner("web-preview-error", error)
     } else if entry.loading {
         theme::status_card(t("rune.loading"), Some(&entry.target_url), Vec::new())
     } else if !entry.can_navigate_resolved() {

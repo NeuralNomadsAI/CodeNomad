@@ -1,9 +1,12 @@
 use crate::{
-    Space, TextRole, kit,
+    Space, kit,
     layout::{self, Layout},
-    tokens, window_control,
+    window_control,
+    window_frame::{HeaderSurface, UtilityHeader, WindowFrame},
 };
-use rune::{El, Phase, ScrollSpec, col, el, row, text};
+#[cfg(test)]
+use rune::text;
+use rune::{El, Phase, ScrollSpec, col, el, row};
 use std::{cell::Cell, rc::Rc};
 
 type Point = [f32; 2];
@@ -62,7 +65,6 @@ pub fn view<S: 'static>(
     close: impl Fn(&mut S) + 'static,
 ) -> El {
     let dark = layout::dark();
-    let t = tokens(dark);
     let kit = kit(dark);
     let [w, h] = position.0.viewport.get();
     let width = (w - 32.0).clamp(w.min(280.0), 960.0);
@@ -74,22 +76,6 @@ pub fn view<S: 'static>(
         .unwrap_or([(w - width) / 2.0, (h - height) / 2.0]);
     let left = left.clamp(0.0, (w - width).max(0.0));
     let top = top.clamp(0.0, (h - height).max(0.0));
-
-    let mut heading = col().grow(1.0).min_w(0.0).child(
-        text(title)
-            .text_role(TextRole::Title)
-            .role("heading")
-            .truncate(),
-    );
-    if let Some(subtitle) = subtitle {
-        heading = heading.child(
-            text(single_line(subtitle))
-                .text_role(TextRole::Small)
-                .color(t.color("text-secondary"))
-                .literal_direction()
-                .truncate(),
-        );
-    }
 
     let close_key = format!("{key}-close");
     let return_focus = return_focus.map(str::to_owned);
@@ -105,13 +91,15 @@ pub fn view<S: 'static>(
     })
     .key(close_key.clone());
     let drag_position = position.0.clone();
-    let header = row()
+    let header = UtilityHeader::new(title)
         .key(format!("{key}-drag"))
-        .full_width()
-        .center_y()
-        .pad(Space::Sm)
-        .separate(Space::Sm)
-        .border_sides([0.0, 0.0, 1.0, 0.0], t.color("border-divider"))
+        .surface(HeaderSurface::Plain)
+        .bottom_divider(true)
+        .pad_uniform(Space::Sm)
+        .maybe_subtitle(subtitle.map(single_line))
+        .action(actions.shrink())
+        .close_control(button)
+        .build_for(dark)
         .cursor(rune::Cursor::Grab)
         .preserve_focus_on_press(true)
         .touch_drags_at_once()
@@ -146,21 +134,28 @@ pub fn view<S: 'static>(
                     tx.instant();
                 }
             }
+        });
+    let scroll_body = col()
+        // Keyed so the reading position survives each rebuild; streaming output keeps
+        // following its end while the reader stays at the bottom.
+        .key(format!("{key}-body"))
+        .full_width()
+        .remaining()
+        .scroll(ScrollSpec {
+            stick_bottom: follow_tail,
         })
-        .child(heading)
-        .child(actions.shrink())
-        .child(button);
-    let window = col()
+        .pad(Space::Md)
+        .separate(Space::Sm)
+        .child(body);
+    let window = WindowFrame::new(title)
         .key(key)
+        .header(header)
+        .child(scroll_body)
+        .build_surface_for(dark)
         .absolute(left, top)
         .unmirrored()
         .size(width, height)
-        .role("dialog")
-        .label(title)
-        .fill(t.color("surface-overlay"))
-        .border(1.0, t.color("border-base"))
-        .border_layout()
-        .on_background_press_tx(|_: &mut S, tx| tx.live_only())
+        .on_background_press(|_: &mut S, tx: &mut rune::Tx| tx.live_only())
         .on_secondary_press(|_: &mut S, _, tx| tx.live_only())
         .on_mount(move |_: &mut S, tx| tx.focus(close_key.clone(), tx.focus_visible()))
         .on_key(move |s, event, tx| {
@@ -172,22 +167,7 @@ pub fn view<S: 'static>(
             }
             close(s, tx);
             true
-        })
-        .child(header)
-        .child(
-            // Keyed so the reading position survives each rebuild; streaming output keeps
-            // following its end while the reader stays at the bottom.
-            col()
-                .key(format!("{key}-body"))
-                .full_width()
-                .remaining()
-                .scroll(ScrollSpec {
-                    stick_bottom: follow_tail,
-                })
-                .pad(Space::Md)
-                .separate(Space::Sm)
-                .child(body),
-        );
+        });
     let geometry = position.0.clone();
     el().key(format!("{key}-layer"))
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))

@@ -29,12 +29,13 @@ Bei Problemen mit nativer OpenCode-Konfiguration statt CodeNomad-Steuerung beach
 
 ## Aus Quellcode bauen {#build-from-source}
 
-Installieren Sie unter Windows Visual Studio Build Tools mit der MSVC-C++-Toolchain. Installieren Sie unter macOS die Xcode Command Line Tools (`xcode-select --install`). Verwenden Sie Rust `1.99.1` (`rustup`), Git, eine kompatible OpenCode-CLI sowie die in `.node-version` festgelegte Node.js-Version (für Paketierungs- und Hilfe-Skripte). Installieren Sie auf x86_64-Desktop-Hosts und Linux `nasm` für die AVIF-Assemblierung; Linux benötigt zudem Entwicklungsheader für Vulkan, Wayland/X11, `libxkbcommon`, GTK 3, WebKitGTK 4.1 und `pkg-config`. Führen Sie die Befehle aus einem Entwicklungs-Checkout aus:
+Installieren Sie unter Windows Visual Studio Build Tools mit der MSVC-C++-Toolchain. Installieren Sie unter macOS die Xcode Command Line Tools (`xcode-select --install`). Verwenden Sie Rust `1.99.1` (`rustup`), Git, eine kompatible OpenCode-CLI sowie das in `.opencode-bun` festgelegte eingebettete Bun von OpenCode (für Paketierungs- und Hilfe-Skripte; kein Node.js erforderlich). Installieren Sie auf x86_64-Desktop-Hosts und Linux `nasm` für die AVIF-Assemblierung; Linux benötigt zudem Entwicklungsheader für Vulkan, Wayland/X11, `libxkbcommon`, GTK 3, WebKitGTK 4.1 und `pkg-config`. Führen Sie die Befehle aus einem Entwicklungs-Checkout aus:
 
 ```sh
 git clone --branch dev https://github.com/NeuralNomadsAI/CodeNomad.git
 cd CodeNomad
-npm ci --ignore-scripts
+export PATH="$(bash scripts/setup-opencode-bun.sh):$PATH"
+bun install --frozen-lockfile --ignore-scripts
 cargo build --locked -p codenomad-rune-app --bin codenomad-rune
 cargo build --locked --manifest-path packages/server-rs/Cargo.toml
 ```
@@ -56,8 +57,8 @@ Native Paketierung benötigt passende Zielwerkzeuge; bevorzugen Sie Builds auf d
 | `cargo fmt --all -- --check` | Formatierung des Rust-Workspace prüfen (`--manifest-path packages/server-rs/Cargo.toml` für den Server). |
 | `cargo clippy --locked --workspace --all-targets -- -D clippy::correctness -D clippy::suspicious` | Clippy-Prüfungen auf Korrektheit und verdächtigen Code ausführen. |
 | `cargo run --locked -p rune-style-policy` | Einhaltung von Theme-Tokens und Stilrichtlinien prüfen. |
-| `npm run test:help` | Alle öffentlichen Hilfesprachen und Links validieren. |
-| `npm run build:help` | Eigenständige öffentliche Hilfe nach `dist/help` bauen. |
+| `bun run test:help` | Alle öffentlichen Hilfesprachen und Links validieren. |
+| `bun run build:help` | Eigenständige öffentliche Hilfe nach `dist/help` bauen. |
 
 Der Hilfe-Build benötigt keinen laufenden CodeNomad- oder OpenCode-Dienst. Paketierungsdetails siehe [BUILD.md](../../../BUILD.md), gezielte Validierung und PR-Konventionen [CONTRIBUTING.md](../../../CONTRIBUTING.md).
 

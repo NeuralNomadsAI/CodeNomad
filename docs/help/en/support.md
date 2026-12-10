@@ -29,12 +29,13 @@ For issues with native OpenCode configuration rather than CodeNomad controls, co
 
 ## Build from source {#build-from-source}
 
-Use Rust `1.99.1` (`rustup`), Git, a compatible OpenCode CLI and the Node.js version pinned in `.node-version` (for bundling and help scripts). On Windows, install Visual Studio Build Tools with the MSVC C++ toolchain. On macOS, install Xcode Command Line Tools (`xcode-select --install`). On x86_64 desktop hosts and Linux, install `nasm` for AVIF assembly; Linux also requires Vulkan, Wayland/X11, `libxkbcommon`, GTK 3, WebKitGTK 4.1 and `pkg-config` development headers. Run the commands from a development checkout:
+Use Rust `1.99.1` (`rustup`), Git, a compatible OpenCode CLI and OpenCode's embedded Bun pinned in `.opencode-bun` (for bundling and help scripts; no Node.js required). On Windows, install Visual Studio Build Tools with the MSVC C++ toolchain. On macOS, install Xcode Command Line Tools (`xcode-select --install`). On x86_64 desktop hosts and Linux, install `nasm` for AVIF assembly; Linux also requires Vulkan, Wayland/X11, `libxkbcommon`, GTK 3, WebKitGTK 4.1 and `pkg-config` development headers. Run the commands from a development checkout:
 
 ```sh
 git clone --branch dev https://github.com/NeuralNomadsAI/CodeNomad.git
 cd CodeNomad
-npm ci --ignore-scripts
+export PATH="$(bash scripts/setup-opencode-bun.sh):$PATH"
+bun install --frozen-lockfile --ignore-scripts
 cargo build --locked -p codenomad-rune-app --bin codenomad-rune
 cargo build --locked --manifest-path packages/server-rs/Cargo.toml
 ```
@@ -56,8 +57,8 @@ Native packaging needs the appropriate target tools; prefer builds on the target
 | `cargo fmt --all -- --check` | Check Rust workspace formatting (`--manifest-path packages/server-rs/Cargo.toml` for the server). |
 | `cargo clippy --locked --workspace --all-targets -- -D clippy::correctness -D clippy::suspicious` | Run Clippy correctness and suspicious-code lints. |
 | `cargo run --locked -p rune-style-policy` | Verify theme token and style-policy compliance. |
-| `npm run test:help` | Validate all public-help locales and links. |
-| `npm run build:help` | Build the standalone public help into `dist/help`. |
+| `bun run test:help` | Validate all public-help locales and links. |
+| `bun run build:help` | Build the standalone public help into `dist/help`. |
 
 The help build does not need a running CodeNomad or OpenCode service. See [BUILD.md](../../../BUILD.md) for packaging details and [CONTRIBUTING.md](../../../CONTRIBUTING.md) for scoped validation and PR conventions.
 

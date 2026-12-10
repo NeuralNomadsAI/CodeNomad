@@ -38,10 +38,9 @@ function assertPolicy(config) {
   assert.equal(actions.allow, undefined)
   assert.equal(actions.groups, undefined)
   assert.equal(cargo.groups, undefined, "Cargo updates stay individual")
-  assert.deepEqual(Object.keys(npm.groups), ["fastify-security", "opencode-sdk"],
+  assert.deepEqual(Object.keys(npm.groups), ["opencode-sdk"],
     "only related families share a group")
   assert.deepEqual(npm.groups, {
-    "fastify-security": { "applies-to": "security-updates", patterns: ["fastify", "@fastify/*"] },
     "opencode-sdk": versionGroup(["@opencode/client", "@opencode/schema", "@opencode/plugin"]),
   })
 }
@@ -61,14 +60,11 @@ test("policy check rejects security restrictions, broad majors and incorrect gro
     (config) => { config.updates[2].allow.pop() },
     (config) => { config.updates[2].ignore = [{ "dependency-name": "*" }] },
     (config) => { config.updates[0].groups = { catchall: versionGroup(["*"]) } },
-    (config) => { config.updates[2].groups["fastify-security"].patterns = ["*"] },
-    (config) => { config.updates[2].groups["fastify-security"]["update-types"] = ["minor", "patch"] },
-    (config) => { delete config.updates[2].groups["fastify-security"] },
+    (config) => { delete config.updates[2].groups["opencode-sdk"] },
     (config) => { config.updates.pop() },
     (config) => { config.updates[2].directories = ["/", "/packages/server"]; delete config.updates[2].directory },
     (config) => { config.updates[2].groups.catchall = versionGroup(["*"]) },
     (config) => { config.updates[2].groups["opencode-sdk"]["update-types"].push("major") },
-    (config) => { config.updates[2].groups = Object.fromEntries(Object.entries(config.updates[2].groups).reverse()) },
   ]
   for (const mutate of mutations) {
     const config = parse(source)

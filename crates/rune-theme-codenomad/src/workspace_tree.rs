@@ -120,17 +120,18 @@ pub fn rows<S: 'static>(
     key: impl for<'a> Fn(&'a S, usize) -> std::borrow::Cow<'a, str> + 'static,
     build: impl Fn(&S, usize) -> El + 'static,
 ) -> El {
-    let appearance = crate::layout::dark();
-    let palette = crate::palettes::current();
-    let estimated_height = tokens(appearance).metric("workspaceRow", "minHeight").px();
+    let overrides = crate::theme_context::capture_overrides();
+    let estimated_height = tokens(crate::layout::dark())
+        .metric("workspaceRow", "minHeight")
+        .px();
     rune::col()
         .w_full()
         .growth(rune::GrowthSpec::default())
         .no_scroll_anchor()
         .instant_changes()
         .virtual_rows(count, estimated_height, key, move |state, index| {
-            crate::palettes::with_resolved(palette.clone(), || {
-                crate::layout::with_appearance(appearance, || build(state, index))
+            crate::theme_context::with_captured_overrides(overrides.as_ref(), || {
+                build(state, index)
             })
         })
 }
@@ -146,32 +147,31 @@ pub fn row(dark: bool, rtl: bool, row: Row<'_>) -> El {
         "text-secondary"
     });
     let muted = t.color("text-muted");
-    let mut e = rune::row()
-        .dir(if rtl {
-            rune::Direction::Rtl
-        } else {
-            rune::Direction::Ltr
-        })
-        .role("treeitem")
-        .label(row.label)
-        .level(row.depth)
-        .focus_selected(row.selected)
-        .busy(row.busy)
-        .w_full()
-        .min_h(m("minHeight"))
-        .pt(m("paddingTop"))
-        .pb(m("paddingBottom"))
-        .pl(start)
-        .pr(end)
-        .gap(m("columnGap"))
-        .center_y()
-        .focusable(true)
-        .hover_group()
-        .focus_ring(
-            m("outlineWidth"),
-            m("outlineOffset"),
-            t.color("accent-primary"),
-        );
+    let mut e = crate::list_row::apply_focus_ring(
+        rune::row()
+            .dir(if rtl {
+                rune::Direction::Rtl
+            } else {
+                rune::Direction::Ltr
+            })
+            .role("treeitem")
+            .label(row.label)
+            .level(row.depth)
+            .focus_selected(row.selected)
+            .busy(row.busy)
+            .w_full()
+            .min_h(m("minHeight"))
+            .pt(m("paddingTop"))
+            .pb(m("paddingBottom"))
+            .pl(start)
+            .pr(end)
+            .gap(m("columnGap"))
+            .center_y()
+            .focusable(true)
+            .hover_group(),
+        dark,
+        crate::list_row::RowFocusRing::Accent,
+    );
     if row.selected {
         e = e.fill(t.color("selection-neutral-strong-bg"));
     }
@@ -199,23 +199,18 @@ pub fn row(dark: bool, rtl: bool, row: Row<'_>) -> El {
                 .a11y_hidden(),
         )
         .child(
-            rune::text(row.label)
+            crate::list_row::row_title(row.label, row_label_style(t), ink)
                 .key("label")
-                .grow(1.0)
-                .shrink()
-                .min_w(0.0)
-                .truncate()
-                .font(row_label_style(t))
-                .color(ink)
                 .a11y_hidden(),
         );
     if row.busy {
         e = e.child(
-            icon(&icons::REFRESH_CW, m("busy"))
-                .key("busy")
+            crate::loading::LoadingIndicator::spinner()
+                .size(crate::loading::LoaderSize::Custom(m("busy")))
+                .seconds(m("spinSeconds") as f64)
                 .color(muted)
-                .a11y_hidden()
-                .looping(rune::LoopSpec::rotation(m("spinSeconds") as f64)),
+                .key("busy")
+                .build_for(dark),
         );
     }
     e.children(row.actions)

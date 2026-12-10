@@ -167,60 +167,52 @@ pub(crate) fn append_overlay(s: &State, layer: &mut Vec<El>) {
             )
             .child(name_field);
         if let Some(err) = &browser.create_error {
-            panel = panel.child(
-                text(err.as_str())
-                    .text_role(TextRole::Small)
-                    .wrap()
-                    .role("alert"),
-            );
+            panel = panel.child(rune_theme_codenomad::feedback::inline_error(err.as_str()));
         }
-        panel.child(
-            layout::action_row()
-                .separate(Space::Sm)
-                .child(button_tx(
-                    NEW_FOLDER_CANCEL,
-                    t("directoryBrowser.createFolder.cancelLabel"),
-                    creating,
-                    screen::action_tx(&scope, move |s, tx| {
-                        with_locale(render_locale, || cancel_create_folder(s, tx));
-                    }),
-                ))
-                .child(button_tx(
-                    NEW_FOLDER_CONFIRM,
-                    if creating {
-                        t("directoryBrowser.creating")
-                    } else {
-                        t("directoryBrowser.createFolder.confirmLabel")
-                    },
-                    creating || browser.create_name.text.trim().is_empty(),
-                    screen::action_tx(&scope, move |s, tx| {
-                        with_locale(render_locale, || submit_create_folder(s, tx));
-                    }),
-                )),
-        )
+        panel.child(rune_theme_codenomad::button::confirm_footer(
+            button_tx(
+                NEW_FOLDER_CANCEL,
+                t("directoryBrowser.createFolder.cancelLabel"),
+                creating,
+                screen::action_tx(&scope, move |s, tx| {
+                    with_locale(render_locale, || cancel_create_folder(s, tx));
+                }),
+            ),
+            layout::primary_button_tx(
+                if creating {
+                    t("directoryBrowser.creating")
+                } else {
+                    t("directoryBrowser.createFolder.confirmLabel")
+                },
+                creating || browser.create_name.text.trim().is_empty(),
+                screen::action_tx(&scope, move |s, tx| {
+                    with_locale(render_locale, || submit_create_folder(s, tx));
+                }),
+            )
+            .key(NEW_FOLDER_CONFIRM),
+        ))
     });
 
     let mut rows: Vec<El> = Vec::new();
     if let Some(error) = &browser.error {
-        rows.push(
-            col()
-                .full_width()
-                .pad(Space::Sm)
-                .separate(Space::Sm)
-                .child(text(error.as_str()).wrap().role("alert"))
-                .child(layout::action_row().child(button_tx(
-                    RETRY_BUTTON,
-                    t("sessionList.loadError.retry"),
-                    loading,
-                    screen::action_tx(&scope, move |s, tx| {
-                        with_locale(render_locale, || retry(s, tx));
-                    }),
-                ))),
-        );
+        rows.push(rune_theme_codenomad::feedback::retry_block(
+            error.as_str(),
+            None,
+            Some(button_tx(
+                RETRY_BUTTON,
+                t("sessionList.loadError.retry"),
+                loading,
+                screen::action_tx(&scope, move |s, tx| {
+                    with_locale(render_locale, || retry(s, tx));
+                }),
+            )),
+        ));
     } else if loading && browser.folders.is_empty() && browser.parent_path.is_none() {
-        rows.push(list_theme::empty_state(t(
-            "directoryBrowser.loadingFolders",
-        )));
+        rows.push(
+            rune_theme_codenomad::feedback::EmptyState::row(t("directoryBrowser.loadingFolders"))
+                .centered()
+                .build(),
+        );
     } else {
         if let Some(parent) = browser.parent_path.clone() {
             let hover_scope = scope.clone();
@@ -263,7 +255,11 @@ pub(crate) fn append_overlay(s: &State, layer: &mut Vec<El>) {
             rows.push(up_row);
         }
         if browser.folders.is_empty() {
-            rows.push(list_theme::empty_state(t("directoryBrowser.noFolders")));
+            rows.push(
+                rune_theme_codenomad::feedback::EmptyState::row(t("directoryBrowser.noFolders"))
+                    .centered()
+                    .build(),
+            );
         } else {
             for (index, folder) in browser.folders.iter().enumerate() {
                 let path = folder.path.clone();
@@ -312,9 +308,8 @@ pub(crate) fn append_overlay(s: &State, layer: &mut Vec<El>) {
 
     let list = list_theme::list(title, browser.viewport.1, rows).key(LIST_KEY);
     let can_confirm = !busy && browser.effective_target_path().is_some();
-    let footer = layout::action_row()
-        .separate(Space::Sm)
-        .child(button_tx(
+    let footer = rune_theme_codenomad::button::modal_footer([
+        button_tx(
             NEW_FOLDER_BUTTON,
             if creating {
                 t("directoryBrowser.creating")
@@ -325,21 +320,22 @@ pub(crate) fn append_overlay(s: &State, layer: &mut Vec<El>) {
             screen::action_tx(&scope, move |s, tx| {
                 with_locale(render_locale, || open_create_folder(s, tx));
             }),
-        ))
-        .child(button_tx(
+        ),
+        button_tx(
             CANCEL_BUTTON,
             t("directoryBrowser.close"),
             false,
             screen::action_tx(&scope, close),
-        ))
-        .child(button_tx(
-            OPEN_BUTTON,
+        ),
+        layout::primary_button_tx(
             t("directoryBrowser.openCurrent"),
             !can_confirm,
             screen::action_tx(&scope, move |s, tx| {
                 with_locale(render_locale, || confirm_current(s, tx));
             }),
-        ));
+        )
+        .key(OPEN_BUTTON),
+    ]);
 
     let key_scope = scope.clone();
     let body = col()

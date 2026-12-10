@@ -1,4 +1,4 @@
-use super::{bordered_control, changes};
+use super::changes;
 use crate::{
     Space, TextRole,
     layout::{Layout, dark},
@@ -8,27 +8,20 @@ use rune::{El, Tx, col, row, text};
 use std::rc::Rc;
 
 pub fn file_row(selected: bool) -> El {
-    let t = tokens(dark());
-    let body = row()
-        .full_width()
-        .items_center()
-        .hover_group()
-        .hover_motion(rune::Anim::INSTANT, rune::Anim::INSTANT);
-    if selected {
-        body.fill(t.color("selection-neutral-bg"))
-    } else {
-        body.hover(t.color("surface-hover-overlay"))
-    }
+    crate::list_row::selectable_row_shell(
+        dark(),
+        selected,
+        crate::list_row::RowSelection::Neutral,
+        crate::list_row::RowDivider::None,
+        true,
+    )
 }
 
 pub fn file_row_actions(reveal: bool) -> El {
     let t = tokens(dark());
-    row()
-        .items_center()
+    crate::list_row::RowActions::new(crate::list_row::RowActionReveal::from_always(reveal))
         .pr(t.space(Space::Xs).px())
-        .gap(t.metric("fileRowActions", "gap").px())
-        .motion(rune::Spring::NONE)
-        .group_opacity(if reveal { 1.0 } else { 0.0 }, 1.0)
+        .build()
 }
 
 pub fn change_section_button<S: 'static>(
@@ -39,26 +32,12 @@ pub fn change_section_button<S: 'static>(
 ) -> El {
     let t = tokens(dark());
     let title = |property| t.metric("gitSectionTitle", property).px();
-    let chip = |property| t.metric("gitSectionCount", property).px();
     let title_font =
         rune::TextStyle::new(title("fontSize"), title("fontWeight")).lh(title("lineHeight"));
     let focus_width = t.metric("windowIconFocus", "outlineWidth").px();
     let label = format!("{name} · {count}");
     let ink = t.color("text-secondary");
-    let counter = text(count.to_string())
-        .font(
-            rune::TextStyle::new(chip("fontSize"), t.number("font-weight-regular").px())
-                .lh(chip("lineHeight")),
-        )
-        .color(t.color("text-muted"))
-        .fill(t.color("surface-inset"))
-        .radius(t.number("chip-radius").px())
-        .opacity(chip("opacity"))
-        .px(chip("paddingLeft"))
-        .py(chip("paddingTop"))
-        .border(chip("borderTopWidth"), t.color("border-base"))
-        .border_layout()
-        .a11y_hidden();
+    let counter = crate::chip::section_counter(count, true);
     let press = Rc::new(press);
     let key_press = press.clone();
     row()
@@ -84,7 +63,7 @@ pub fn change_section_button<S: 'static>(
                 .a11y_hidden(),
         )
         .child(counter)
-        .on_press_tx(move |s, tx| press(s, tx))
+        .on_press(move |s: &mut S, tx: &mut rune::Tx| press(s, tx))
         .on_key(move |s: &mut S, key, tx| {
             if key.key != rune::Key::Enter || key.mods != rune::Mods::default() {
                 return false;
@@ -133,7 +112,7 @@ pub fn panel_more_button<S: 'static>(
         let key_press = press.clone();
         button
             .hover(t.color("surface-hover"))
-            .on_press_tx(move |s, tx| press(s, tx))
+            .on_press(move |s: &mut S, tx: &mut rune::Tx| press(s, tx))
             .on_key(move |s: &mut S, key, tx| {
                 let activate = key.key == rune::Key::Enter
                     || matches!(&key.key, rune::Key::Text(ch) if ch == " ");
@@ -223,7 +202,7 @@ pub fn stage_action_button<S: 'static>(
         button
             .cursor(rune::Cursor::Pointer)
             .hover(t.color("surface-hover"))
-            .on_press_tx(move |s, tx| press(s, tx))
+            .on_press(move |s: &mut S, tx: &mut rune::Tx| press(s, tx))
             .on_key(move |s: &mut S, key, tx| {
                 let activate = key.key == rune::Key::Enter
                     || matches!(&key.key, rune::Key::Text(ch) if ch == " ");
@@ -252,7 +231,6 @@ pub fn file_item<S: 'static>(
 ) -> El {
     let t = tokens(dark());
     let small = t.text(TextRole::Small);
-    let focus_width = t.metric("windowIconFocus", "outlineWidth").px();
     let label = counts.map_or_else(
         || format!("{kind} {path}"),
         |(a, d)| format!("{kind} {path} +{a} −{d}"),
@@ -266,52 +244,45 @@ pub fn file_item<S: 'static>(
     } else {
         t.color("text-muted")
     };
-    let mut item = row()
-        .remaining()
-        .shrink()
-        .min_w(0.0)
-        .min_h(t.length(crate::Length::TouchCompact).px())
-        .items_center()
-        .px(t.space(Space::Md).px())
-        .py(t.space(Space::Sm).px())
-        .gap(t.space(Space::Sm).px())
-        .role("option")
-        .label(label)
-        .help(help)
-        .focusable(!disabled)
-        .disabled(disabled)
-        .checked(selected)
-        .focus_ring(focus_width, -focus_width, t.color("focus-ring-color"))
-        .child(
-            text(kind)
-                .w(t.length(crate::Length::Icon).px())
-                .font(small.mono())
-                .color(status_ink)
-                .a11y_hidden(),
-        )
-        .child(
-            text(path)
-                .font(small)
-                .color(t.color("text-primary"))
-                .truncate()
-                .remaining()
-                .shrink()
-                .min_w(0.0)
-                .literal_direction()
-                .a11y_hidden(),
-        )
-        .child(counts.map_or_else(rune::el, |(plus, minus)| {
-            changes(plus, minus)
-                .opacity(t.metric("gitCount", "opacity").px())
-                .a11y_hidden()
-        }));
+    let mut item = crate::list_row::apply_focus_ring(
+        row()
+            .remaining()
+            .shrink()
+            .min_w(0.0)
+            .min_h(t.length(crate::Length::TouchCompact).px())
+            .items_center()
+            .px(t.space(Space::Md).px())
+            .py(t.space(Space::Sm).px())
+            .gap(t.space(Space::Sm).px())
+            .role("option")
+            .label(label)
+            .help(help)
+            .focusable(!disabled)
+            .disabled(disabled)
+            .checked(selected),
+        dark(),
+        crate::list_row::RowFocusRing::Default,
+    )
+    .child(
+        text(kind)
+            .w(t.length(crate::Length::Icon).px())
+            .font(small.mono())
+            .color(status_ink)
+            .a11y_hidden(),
+    )
+    .child(crate::list_row::row_literal(&path, small, t.color("text-primary")).a11y_hidden())
+    .child(counts.map_or_else(rune::el, |(plus, minus)| {
+        changes(plus, minus)
+            .opacity(t.metric("gitCount", "opacity").px())
+            .a11y_hidden()
+    }));
     if disabled {
         item.opacity(0.5)
     } else {
         let click = Rc::new(click);
         let key_click = click.clone();
         item = item
-            .on_press_tx(move |s, tx| click(s, tx.mods(), tx))
+            .on_press(move |s: &mut S, tx: &mut rune::Tx| click(s, tx.mods(), tx))
             .on_key(move |s: &mut S, key, tx| {
                 let activate = key.key == rune::Key::Enter
                     || matches!(&key.key, rune::Key::Text(ch) if ch == " ");
@@ -339,26 +310,4 @@ pub fn filter_bar(input: El) -> El {
         .px(t.space(Space::Md).px())
         .py(t.space(Space::Sm).px())
         .child(input)
-}
-
-pub fn filter_input<S: 'static>(
-    value: &rune::edit::TextEdit,
-    label: &str,
-    edit: impl for<'a> Fn(&'a mut S) -> &'a mut rune::edit::TextEdit + 'static,
-) -> El {
-    let dark = dark();
-    let t = tokens(dark);
-    let small = t.text(TextRole::Small);
-    let height = small.line_px() + 2.0 * t.space(Space::Xs).px();
-    bordered_control(
-        crate::layout::hinted_field(value, label)
-            .label(label)
-            .text_style(small)
-            .height(height)
-            .input_mode(rune::InputMode::Search)
-            .autofill(rune::Autofill::Off)
-            .on_edit(edit)
-            .build(&crate::field_kit(dark)),
-    )
-    .key("git-filter")
 }

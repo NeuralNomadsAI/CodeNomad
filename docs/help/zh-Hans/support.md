@@ -29,12 +29,13 @@
 
 ## 从源码构建 {#build-from-source}
 
-在 Windows 上，请安装 Visual Studio Build Tools 和 MSVC C++ 工具链。在 macOS 上，请安装 Xcode 命令行工具（`xcode-select --install`）。使用 Rust `1.99.1`（`rustup`）、Git、兼容的 OpenCode CLI 以及 `.node-version` 固定的 Node.js 版本（用于打包和帮助脚本）。在 x86_64 桌面主机和 Linux 上需安装用于 AVIF 汇编的 `nasm`；Linux 还需要 Vulkan、Wayland/X11、`libxkbcommon`、GTK 3、WebKitGTK 4.1 和 `pkg-config` 开发头文件。在开发检出目录运行：
+在 Windows 上，请安装 Visual Studio Build Tools 和 MSVC C++ 工具链。在 macOS 上，请安装 Xcode 命令行工具（`xcode-select --install`）。使用 Rust `1.99.1`（`rustup`）、Git、兼容的 OpenCode CLI 以及 `.opencode-bun` 固定的 OpenCode 内置 Bun（用于打包和帮助脚本；无需 Node.js）。在 x86_64 桌面主机和 Linux 上需安装用于 AVIF 汇编的 `nasm`；Linux 还需要 Vulkan、Wayland/X11、`libxkbcommon`、GTK 3、WebKitGTK 4.1 和 `pkg-config` 开发头文件。在开发检出目录运行：
 
 ```sh
 git clone --branch dev https://github.com/NeuralNomadsAI/CodeNomad.git
 cd CodeNomad
-npm ci --ignore-scripts
+export PATH="$(bash scripts/setup-opencode-bun.sh):$PATH"
+bun install --frozen-lockfile --ignore-scripts
 cargo build --locked -p codenomad-rune-app --bin codenomad-rune
 cargo build --locked --manifest-path packages/server-rs/Cargo.toml
 ```
@@ -56,8 +57,8 @@ cargo build --locked --manifest-path packages/server-rs/Cargo.toml
 | `cargo fmt --all -- --check` | 检查 Rust 工作区代码格式（服务器使用 `--manifest-path packages/server-rs/Cargo.toml`）。 |
 | `cargo clippy --locked --workspace --all-targets -- -D clippy::correctness -D clippy::suspicious` | 运行 Clippy 正确性与可疑代码检查。 |
 | `cargo run --locked -p rune-style-policy` | 验证主题令牌与样式策略合规性。 |
-| `npm run test:help` | 验证所有公共帮助语言和链接。 |
-| `npm run build:help` | 将独立公共帮助构建到 `dist/help`。 |
+| `bun run test:help` | 验证所有公共帮助语言和链接。 |
+| `bun run build:help` | 将独立公共帮助构建到 `dist/help`。 |
 
 帮助构建不需要运行 CodeNomad 或 OpenCode 服务。打包详情参阅 [BUILD.md](../../../BUILD.md)，范围验证和 PR 约定参阅 [CONTRIBUTING.md](../../../CONTRIBUTING.md)。
 

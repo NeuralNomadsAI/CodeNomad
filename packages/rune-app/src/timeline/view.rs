@@ -24,8 +24,6 @@ pub(super) struct Scroll {
     pub rail_glide_interrupted: bool,
     pub halt_rail_glide: bool,
     pub rail_wheel: timeline::RailWheelOverride,
-    pub transcript_wheel_target: Option<f32>,
-    pub transcript_wheel_momentum: bool,
     pub last_hand_rail: bool,
     pub wheel_last_rail: Option<bool>,
     pub wheel_pending_commit: Option<f64>,
@@ -49,7 +47,7 @@ pub(crate) fn poll_edge(s: &mut State, tx: &mut rune::Tx) -> bool {
     s.transcript_display.timeline.scroll_seen_messages = msg_count;
     let next_edges = if msg_count == 0 {
         (false, false, false)
-    } else if prev_seen == 0 {
+    } else if prev_seen == 0 && position.viewport.max[1] <= 0.5 {
         // Wait one layout pass after messages first populate so viewport/max reflect them.
         tx.wake_after(std::time::Duration::ZERO);
         (false, false, false)
@@ -168,8 +166,6 @@ pub(crate) fn observe_history_wheel(
     let wheel_scroll = s.transcript_display.timeline.scroll.clone();
     let mut state = wheel_scroll.get();
     let (dx, dy) = crate::chat::reading::effective_wheel_delta(event);
-    state.rail_wheel.note_phase(event.phase, tx);
-    state.transcript_wheel_momentum = false;
     state.last_hand_rail = false;
     if dy != 0.0 {
         state.wheel_last_rail = Some(false);
@@ -205,17 +201,18 @@ fn scroll_edge_flags(pos: timeline::ScrollPosition) -> (bool, bool, bool) {
 
 pub(crate) fn scroll_button_visibility(s: &State) -> (bool, bool) {
     let has_items = !s.messages.is_empty();
-    let (measured, not_at_top, not_at_bottom) = s.transcript_display.timeline.scroll_edges;
-    if !measured {
-        return (has_items || s.can_older, has_items || s.history_detached);
-    }
+    let (measured, not_at_top, not_at_bottom) = if s.transcript_display.timeline.scroll_edges.0 {
+        s.transcript_display.timeline.scroll_edges
+    } else {
+        scroll_edge_flags(s.transcript_display.timeline.scroll.get().viewport)
+    };
     let show_oldest = s.can_older
         || (has_items
-            && (not_at_top
+            && ((measured && not_at_top)
                 || s.reader
                     .as_ref()
                     .is_some_and(crate::chat::reader::Reader::resuming_latest)));
-    let show_latest = s.history_detached || (has_items && not_at_bottom);
+    let show_latest = s.history_detached || (has_items && measured && not_at_bottom);
     (show_oldest, show_latest)
 }
 
@@ -226,7 +223,6 @@ pub(crate) fn observe_history_scroll(s: &State) -> impl Fn(timeline::ScrollPosit
         let mut gesture = scroll.get();
         let previous = gesture.viewport;
         let edges_changed = scroll_edge_flags(previous) != scroll_edge_flags(at);
-        gesture.transcript_wheel_target = None;
         gesture.wheel_pending_commit = None;
         gesture.viewport = at;
         // A virtual_rows commit during EdgeReturn clamps offset to 0.0 in Rune without
@@ -237,13 +233,12 @@ pub(crate) fn observe_history_scroll(s: &State) -> impl Fn(timeline::ScrollPosit
                 if gesture.in_edge_return => {}
             _ => gesture.in_edge_return = false,
         }
-        let forwarded_momentum = std::mem::take(&mut gesture.transcript_wheel_momentum);
         if !gesture.in_edge_return && timeline::user_scrolled(at) {
             gesture.last_hand_rail = false;
             gesture.transcript = gesture.transcript.wrapping_add(1);
             if let Some(delta) = directed_delta(previous, at) {
                 gesture.direction = Some(if delta < 0.0 { Before } else { After });
-                if !forwarded_momentum {
+                if at.source != timeline::ScrollSource::Momentum {
                     gesture.edge = boundary(at, delta);
                 }
             }
@@ -256,15 +251,6 @@ pub(crate) fn observe_history_scroll(s: &State) -> impl Fn(timeline::ScrollPosit
             }
         }
     }
-}
-
-fn point_in_rect(rect: [f32; 4], x: f32, y: f32) -> bool {
-    rect[2] > 0.0
-        && rect[3] > 0.0
-        && x >= rect[0]
-        && x <= rect[0] + rect[2]
-        && y >= rect[1]
-        && y <= rect[1] + rect[3]
 }
 
 fn rail_scroll(s: &State, el: El) -> El {
@@ -327,82 +313,32 @@ fn rail_scroll(s: &State, el: El) -> El {
                 let inside = !covered
                     && timeline::RailWheelOverride::contains_point(state.at, event.x, event.y);
                 if !inside {
-                    let owned = state.rail_wheel.forward_outside(event, tx);
-                    if owned && covered {
-                        let _ = super::preview::forward_wheel(s, wx, wy, event.dy, tx)
-                            || super::search::forward_wheel(s, wx, wy, event.dy, tx);
+                    state.rail_wheel.clear_frame();
+                    #[cfg(test)]
+                    {
+                        state.last_rail_wheel_taken = false;
+                    }
+                    wheel_scroll.set(state);
+                    tx.release_wheel_owner();
+                    return false;
+                }
+                if state.at.viewport[1] > 0.0 && state.at.max[1] <= 0.5 {
+                    let (dx, dy) = crate::chat::reading::effective_wheel_delta(&event);
+                    if !event.touch && dy != 0.0 && dy.abs() > dx.abs() {
+                        state.rail_wheel.clear_frame();
                         #[cfg(test)]
                         {
                             state.last_rail_wheel_taken = false;
                         }
                         wheel_scroll.set(state);
-                        return true;
-                    }
-                    let hist_rect = s.tool_diff_preferences.history_bounds.get();
-                    let in_transcript = owned
-                        && !covered
-                        && if has_rail_rect && hist_rect[2] > 0.0 && hist_rect[3] > 0.0 {
-                            point_in_rect(hist_rect, wx, wy)
-                        } else {
-                            let rail_h = if state.at.drawn[1] > 0.0 {
-                                state.at.drawn[1]
-                            } else {
-                                state.at.viewport[1]
-                            };
-                            let hist_w = if state.viewport.drawn[0] > 0.0 {
-                                state.viewport.drawn[0]
-                            } else {
-                                state.viewport.viewport[0]
-                            };
-                            !super::search::is_open(s)
-                                && !super::preview::is_shown(s)
-                                && event.x < 0.0
-                                && (hist_w <= 0.0 || event.x >= -hist_w)
-                                && event.y >= 0.0
-                                && (rail_h <= 0.0 || event.y <= rail_h)
-                        };
-                    #[cfg(test)]
-                    {
-                        state.last_rail_wheel_taken = false;
-                    }
-                    if in_transcript && event.dy != 0.0 {
-                        super::navigation::hand_scrolled(s, false);
-                        let base = state
-                            .transcript_wheel_target
-                            .unwrap_or(state.viewport.offset[1]);
-                        let target = (base - event.dy).clamp(0.0, state.viewport.max[1].max(0.0));
-                        state.transcript_wheel_target = Some(target);
-                        state.transcript_wheel_momentum = event.momentum;
-                        state.last_hand_rail = false;
-                        state.wheel_last_rail = Some(false);
-                        state.wheel_pending_commit = Some(tx.clock());
-                        wheel_scroll.set(state);
-                        if (target - state.viewport.offset[1]).abs() > 0.5
-                            && s.reader
-                                .as_ref()
-                                .is_some_and(crate::chat::reader::Reader::defers_scroll)
-                        {
-                            s.transcript_display
-                                .reading_mut()
-                                .note_pending_manual_scroll();
+                        let handled =
+                            crate::chat::reading::handle_forwarded_history_wheel(s, &event, tx);
+                        observe_history_wheel(s, &scope, &event, tx, !handled);
+                        if handled {
+                            return true;
                         }
-                        tx.scroll_to_instant("history", state.viewport.offset[0], target);
-                        if event.dy.abs() > event.dx.abs() {
-                            let direction = if event.dy > 0.0 { Before } else { After };
-                            turn_page_gesture(s, direction);
-                            let mut pos = state.viewport;
-                            pos.offset[1] = target;
-                            if !s.history_error
-                                && !event.momentum
-                                && let Some(edge) = boundary(pos, -event.dy)
-                                && crate::chat::reader::request_page(s, edge)
-                            {
-                                crate::chat::reader::announce_paging(tx);
-                            }
-                        }
-                        return true;
+                        tx.forward_wheel_to("history");
                     }
-                    wheel_scroll.set(state);
                     return false;
                 }
                 if event.dy != 0.0 {

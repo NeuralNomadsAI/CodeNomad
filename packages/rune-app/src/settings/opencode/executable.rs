@@ -400,8 +400,10 @@ impl State {
                     .key("opencode-binary-add"),
                 ));
         if let Some(error) = &self.validation_error {
-            custom_body = custom_body
-                .child(chrome::palette::save_error(error).key("opencode-binary-validation-error"));
+            custom_body = custom_body.child(
+                rune_theme_codenomad::feedback::inline_error(error)
+                    .key("opencode-binary-validation-error"),
+            );
         }
 
         let default_label = rune_theme_codenomad::catalogue::format(
@@ -460,7 +462,7 @@ impl State {
             let retry_shared = shared.clone();
             body = body.child(
                 layout::action_row()
-                    .child(chrome::palette::save_error(t(error)))
+                    .child(rune_theme_codenomad::feedback::inline_error(t(error)))
                     .child(chrome::secondary_action(
                         t("sessionList.loadError.retry"),
                         !prefs.can_retry() || prefs.opencode_binary_pending(),

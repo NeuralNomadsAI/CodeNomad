@@ -30,7 +30,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
 fn body(s: &State) -> El {
     let mut action = rune_kit::Button::new("Action")
         .disabled(s.disabled)
-        .on_press_tx(|s: &mut State, tx| {
+        .on_press(|s: &mut State, tx: &mut rune::Tx| {
             s.presses += 1;
             s.receipts
                 .push(json!({"keys":tx.by_keys(),"repeat":tx.key_repeat(),"focused":tx.focused()}));

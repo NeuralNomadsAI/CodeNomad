@@ -35,11 +35,6 @@ impl CriterionKind {
         Self::RemoteBranchCommits,
     ];
 
-    pub(crate) fn next(self) -> Self {
-        let index = Self::ALL.iter().position(|&item| item == self).unwrap_or(0);
-        Self::ALL[(index + 1) % Self::ALL.len()]
-    }
-
     pub(crate) fn label_key(self) -> &'static str {
         match self {
             Self::Cron => "missions.scheduling.shortcut.cron",
@@ -195,22 +190,6 @@ impl CriterionDraft {
         };
     }
 
-    pub(crate) fn cycle_provider(&mut self) {
-        self.provider = match self.provider {
-            RepositoryProvider::Github => RepositoryProvider::Gitlab,
-            RepositoryProvider::Gitlab => RepositoryProvider::Gitea,
-            RepositoryProvider::Gitea => RepositoryProvider::Github,
-        };
-    }
-
-    pub(crate) fn cycle_event(&mut self) {
-        self.event = match self.event {
-            RepositoryEvent::PullRequestCreated => RepositoryEvent::PullRequestMerged,
-            RepositoryEvent::PullRequestMerged => RepositoryEvent::IssueCreated,
-            RepositoryEvent::IssueCreated => RepositoryEvent::PullRequestCreated,
-        };
-    }
-
     pub(crate) fn is_composing(&self) -> bool {
         self.primary.is_composing()
             || self.secondary.is_composing()
@@ -320,8 +299,7 @@ pub(crate) struct CalendarEditor {
     pub(crate) profiles: Option<Profiles>,
     pub(crate) task_mode: TaskMode,
     pub(crate) coordinator_session_id: Option<String>,
-    pub(crate) coordinator_goal: bool,
-    pub(crate) coordinator_goal_hint_open: bool,
+    pub(crate) parent_id: Option<String>,
     pub(crate) schedule: ScheduleDraft,
     pub(crate) validation_error: Option<&'static str>,
 }
@@ -346,6 +324,7 @@ impl NewCalendar {
                 criteria: vec![CriterionDraft::new_cron(&zone)],
                 default_zone: zone,
                 retained_opaque: false,
+                open_picker: None,
             },
             coordinator: Default::default(),
             last_request: None,
@@ -381,10 +360,9 @@ impl NewCalendar {
                 notes: (!draft.notes.text.is_empty()).then(|| draft.notes.text.clone()),
                 template: draft.template,
                 profiles: draft.wire_profiles(),
-                task_mode: draft.task_mode,
-                watched_conversation_ids: Vec::new(),
+                task_mode: TaskMode::Native,
                 coordinator_session_id: self.coordinator.selected_id().map(str::to_owned),
-                coordinator_goal: None,
+                parent_id: draft.parent_id.clone(),
                 launch: self.schedule.build_policy()?,
             },
             Some(!draft.start_on_creation),
@@ -392,10 +370,18 @@ impl NewCalendar {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SchedulePicker {
+    Kind(usize),
+    Provider(usize),
+    Event(usize),
+}
+
 pub(crate) struct ScheduleDraft {
     pub(crate) default_zone: String,
     pub(crate) retained_opaque: bool,
     pub(crate) criteria: Vec<CriterionDraft>,
+    pub(crate) open_picker: Option<SchedulePicker>,
 }
 
 impl CalendarEditor {
@@ -452,12 +438,12 @@ impl CalendarEditor {
             profiles: view.mission.profiles.clone(),
             task_mode: view.mission.task_mode.unwrap_or(TaskMode::Native),
             coordinator_session_id: view.mission.coordinator_session_id.clone(),
-            coordinator_goal: view.coordinator_goal(),
-            coordinator_goal_hint_open: false,
+            parent_id: view.mission.parent_id.clone(),
             schedule: ScheduleDraft {
                 default_zone,
                 retained_opaque,
                 criteria,
+                open_picker: None,
             },
             validation_error: None,
         }
@@ -486,9 +472,8 @@ impl CalendarEditor {
                 template: self.template,
                 profiles: self.profiles.clone(),
                 task_mode: self.task_mode,
-                watched_conversation_ids: Vec::new(),
                 coordinator_session_id: self.coordinator_session_id.clone(),
-                coordinator_goal: self.coordinator_goal.then_some(true),
+                parent_id: self.parent_id.clone(),
                 launch: self.schedule.build_policy()?,
             },
             None,
@@ -504,18 +489,21 @@ impl ScheduleDraft {
     pub(crate) fn replace_retained(&mut self) {
         self.retained_opaque = false;
         self.criteria = vec![CriterionDraft::new_cron(&self.default_zone)];
+        self.open_picker = None;
     }
 
     pub(crate) fn add_criterion(&mut self) {
         if self.criteria.len() < MISSION_LAUNCH_CRITERIA_MAX {
             self.criteria
                 .push(CriterionDraft::new_cron(&self.default_zone));
+            self.open_picker = None;
         }
     }
 
     pub(crate) fn remove_criterion(&mut self, index: usize) {
         if index < self.criteria.len() {
             self.criteria.remove(index);
+            self.open_picker = None;
         }
     }
 
@@ -525,6 +513,7 @@ impl ScheduleDraft {
         };
         if index < self.criteria.len() && target < self.criteria.len() {
             self.criteria.swap(index, target);
+            self.open_picker = None;
         }
     }
 
@@ -550,7 +539,7 @@ impl ScheduleDraft {
                 "missions.scheduling.error.source"
             });
         }
-        if let Some(reason) = launch.calendar_unsupported_reason(&[]) {
+        if let Some(reason) = launch.calendar_unsupported_reason() {
             return Err(unsupported_error_key(reason));
         }
         Ok(launch)
@@ -583,6 +572,5 @@ pub(crate) fn unsupported_error_key(reason: CalendarUnsupportedReason) -> &'stat
         CalendarUnsupportedReason::FallbackSchedule => "missions.scheduling.error.unsupported",
         CalendarUnsupportedReason::Ending => "missions.scheduling.error.unsupported",
         CalendarUnsupportedReason::Event => "missions.scheduling.error.source",
-        CalendarUnsupportedReason::FollowedConversations => "missions.scheduling.error.unsupported",
     }
 }

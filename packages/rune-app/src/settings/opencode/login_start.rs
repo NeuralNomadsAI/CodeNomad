@@ -10,7 +10,7 @@ use codenomad_client::{
 };
 use rune::{El, col, text};
 use rune_theme_codenomad::{
-    Space, TextRole,
+    Space, TextRole, info_trigger,
     layout::{self, Layout},
     settings as chrome,
 };
@@ -397,13 +397,16 @@ impl State {
             || !online;
         let toggle_shared = shared.clone();
         let toggle_wake = wake.clone();
-        let switch = chrome::setting_switch(title, checked, disabled, move |s: &mut S| {
-            let prefs = toggle_shared.borrow();
-            access(s).toggle_login_start(&prefs, toggle_wake.clone(), !checked);
-        })
-        .key("opencode-login-start-switch");
-        let info = chrome::info_tip(
-            t("settings.loginStart.info"),
+        let switch = rune_theme_codenomad::selection_controls::Switch::new(title, checked)
+            .disabled(disabled)
+            .on_toggle(move |s: &mut S| {
+                let prefs = toggle_shared.borrow();
+                access(s).toggle_login_start(&prefs, toggle_wake.clone(), !checked);
+            })
+            .build()
+            .key("opencode-login-start-switch");
+        let info = info_trigger::tip(
+            title,
             t("settings.loginStart.info"),
             self.info_open,
             move |s: &mut S| {
@@ -429,7 +432,8 @@ impl State {
         }
         if let Some(failure) = self.failure {
             let mut row = layout::action_row().child(
-                chrome::palette::save_error(t(failure.key())).key("opencode-login-start-error"),
+                rune_theme_codenomad::feedback::inline_error(t(failure.key()))
+                    .key("opencode-login-start-error"),
             );
             if failure == Failure::Read {
                 let retry_shared = shared.clone();

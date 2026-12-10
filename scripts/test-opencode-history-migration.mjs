@@ -8,7 +8,6 @@ import { temporaryFixtureRoot } from "./native-fixture-root.mjs"
 import path from "node:path"
 import os from "node:os"
 import { setTimeout as delay } from "node:timers/promises"
-import { tsImport } from "tsx/esm/api"
 import { OpenCode } from "@opencode/client"
 import { Service } from "@opencode/client/service"
 import { SessionLegacy } from "@opencode/schema/session-legacy"
@@ -27,7 +26,7 @@ git("init"); git("config", "user.name", "Synthetic fixture"); git("config", "use
 await writeFile(path.join(repo, "fixture.txt"), "synthetic")
 git("add", "."); git("commit", "-m", "fixture"); git("worktree", "add", "-b", "fixture-worktree", worktree)
 const env = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
-  !/^(OPENCODE_|XDG_)/.test(key) && key.toLowerCase() !== "npm_config_registry"))
+  !/^(OPENCODE_|XDG_|BUN_BE_BUN$)/i.test(key) && key.toLowerCase() !== "npm_config_registry"))
 for (const key of ["XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME"]) env[key] = path.join(root, key)
 const password = randomUUID()
 Object.assign(env, { HOME: root, USERPROFILE: root, OPENCODE_TEST_HOME: root,
@@ -39,7 +38,7 @@ const providerConfig = JSON.stringify({ providers: { openai: { settings: { apiKe
 const configFile = path.join(env.OPENCODE_CONFIG_DIR, "opencode.json")
 await writeFile(configFile, providerConfig)
 const authorization = `Basic ${Buffer.from(`opencode:${password}`).toString("base64")}`
-const versions = [oldCli, newCli].map(cli => execFileSync(cli, ["--version"], { encoding: "utf8", timeout: 15_000 }).trim())
+const versions = [oldCli, newCli].map(cli => execFileSync(cli, ["--version"], { env, encoding: "utf8", timeout: 15_000 }).trim())
 const hashes = await Promise.all([oldCli, newCli].map(async cli => createHash("sha256").update(await readFile(cli)).digest("hex")))
 await writeFile(path.join(root, "artifacts.json"), JSON.stringify({ versions, hashes }, null, 2))
 
@@ -228,8 +227,8 @@ await writeFile(path.join(root, "forms-restart-control.json"), JSON.stringify(fo
 const target = await start(newCli, migratedDb, "target")
 let shared
 try {
-  const { OpenCodeCliService } = await tsImport("../packages/opencode-plugins/src/workspaces/opencode-cli-service.ts", import.meta.url)
-  const { OpenCodeSharedService } = await tsImport("../packages/opencode-plugins/src/workspaces/opencode-service.ts", import.meta.url)
+  const { OpenCodeCliService } = await import("../packages/opencode-plugins/src/workspaces/opencode-cli-service.ts")
+  const { OpenCodeSharedService } = await import("../packages/opencode-plugins/src/workspaces/opencode-service.ts")
   const lifecycle = new OpenCodeCliService({ label: "Migration fixture", timeoutMs: 30_000, command: args => ({ command: newCli, args, options: {} }) },
     { execFile: async (_file, args) => ({ stdout: args.at(-1) === "password" ? password : target.baseUrl, stderr: "" }) })
   shared = new OpenCodeSharedService({ headers: Service.headers, makeClient: options => OpenCode.make({ ...options,

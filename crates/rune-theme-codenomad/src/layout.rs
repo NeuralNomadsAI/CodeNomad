@@ -2,44 +2,27 @@
 //! Layout assembly remains subject to native/browser screenshot qualification.
 use crate::{Space, TextRole, kit, tokens};
 use rune::{El, GrowthSpec, edit::TextEdit};
-use std::{borrow::Cow, cell::Cell, rc::Rc};
+use std::{borrow::Cow, rc::Rc};
 
-thread_local! { static APPEARANCE: Cell<bool> = const { Cell::new(false) }; }
-thread_local! { static TOUCH_CONTROLS: Cell<bool> = const { Cell::new(false) }; }
 pub type DrawnRect = rune::Live<[f32; 4]>;
 
 pub fn touch_controls() -> bool {
-    TOUCH_CONTROLS.get()
+    crate::theme_context::touch_controls()
 }
 
 pub fn with_touch_controls<T>(touch: bool, render: impl FnOnce() -> T) -> T {
-    struct Restore(bool);
-    impl Drop for Restore {
-        fn drop(&mut self) {
-            TOUCH_CONTROLS.set(self.0);
-        }
-    }
-    let _restore = Restore(TOUCH_CONTROLS.replace(touch));
-    render()
+    crate::theme_context::with_touch_controls(touch, render)
 }
 
-thread_local! { static SOURCE_PALETTE: Cell<bool> = const { Cell::new(false) }; }
 pub(crate) fn source_palette() -> bool {
-    SOURCE_PALETTE.get()
+    crate::theme_context::source_palette()
 }
 /// Use Solid's product defaults where the app hasn't selected a palette.
 pub fn with_source_palette<T>(render: impl FnOnce() -> T) -> T {
-    struct Restore(bool);
-    impl Drop for Restore {
-        fn drop(&mut self) {
-            SOURCE_PALETTE.set(self.0);
-        }
-    }
-    let _restore = Restore(SOURCE_PALETTE.replace(true));
-    render()
+    crate::theme_context::with_source_palette(render)
 }
 pub fn dark() -> bool {
-    APPEARANCE.get()
+    crate::theme_context::dark()
 }
 pub fn appearance_key() -> (bool, bool, Option<crate::palettes::PaletteKey>) {
     let dark = dark();
@@ -68,26 +51,17 @@ pub(crate) fn render_with_dark<S, T>(
     dark: bool,
     build: impl FnOnce(&mut rune::Cx<S>) -> T,
 ) -> T {
-    let touch = cx.touch_controls() || cx.hover_none();
-    cx.web_focus();
-    cx.foreground(tokens(dark).color("text-primary"));
-    cx.help_look(tooltip_look(dark).on_focus(!touch));
-    with_touch_controls(touch, || with_appearance(dark, || build(cx)))
+    let palette = crate::palettes::current();
+    crate::theme_context::render_with_scope(cx, dark, palette, build)
 }
-/// Install Rune's inherited ink and shared keyboard focus mode for every render.
+/// Install Rune's subtree theme context, Kit theme, inherited ink, anchored help look and shared
+/// keyboard focus mode for every render.
 pub fn render<S, T>(cx: &mut rune::Cx<S>, build: impl FnOnce(&mut rune::Cx<S>) -> T) -> T {
     render_with_dark(cx, cx.system_dark(), build)
 }
 /// Bind one render's adapters to Rune's current system/CLI appearance.
 pub fn with_appearance<T>(dark: bool, render: impl FnOnce() -> T) -> T {
-    struct Restore(bool);
-    impl Drop for Restore {
-        fn drop(&mut self) {
-            APPEARANCE.set(self.0);
-        }
-    }
-    let _restore = Restore(APPEARANCE.replace(dark));
-    render()
+    crate::theme_context::with_dark(dark, render)
 }
 pub fn button<S: 'static>(label: &str, disabled: bool, press: impl Fn(&mut S) + 'static) -> El {
     button_tx(label, disabled, move |s, _| press(s))
@@ -97,8 +71,10 @@ pub fn button_tx<S: 'static>(
     disabled: bool,
     press: impl Fn(&mut S, &mut rune::Tx) + 'static,
 ) -> El {
-    let action = (!disabled).then(|| Rc::new(press) as ButtonAction<S>);
-    build_button(label, rune_kit::ButtonVariant::Neutral, action)
+    crate::button::Button::secondary(label)
+        .disabled(disabled)
+        .on_press_tx(press)
+        .build()
 }
 pub fn primary_button<S: 'static>(
     label: &str,
@@ -116,23 +92,15 @@ pub fn disclosure_button_tx<S: 'static>(
     button_tx(label, disabled, press).expanded(open)
 }
 
-pub fn option_button_tx<S: 'static>(
-    label: &str,
-    selected: bool,
-    press: impl Fn(&mut S, &mut rune::Tx) + 'static,
-) -> El {
-    crate::icon_button::SelectionRole::Option
-        .apply(button_tx(label, false, press), selected)
-        .focus_selected(selected)
-}
-
 pub fn primary_button_tx<S: 'static>(
     label: &str,
     disabled: bool,
     press: impl Fn(&mut S, &mut rune::Tx) + 'static,
 ) -> El {
-    let action = (!disabled).then(|| Rc::new(press) as ButtonAction<S>);
-    build_button(label, rune_kit::ButtonVariant::Submit, action)
+    crate::button::Button::primary(label)
+        .disabled(disabled)
+        .on_press_tx(press)
+        .build()
 }
 pub fn danger_button<S: 'static>(
     label: &str,
@@ -146,43 +114,21 @@ pub fn danger_button_tx<S: 'static>(
     disabled: bool,
     press: impl Fn(&mut S, &mut rune::Tx) + 'static,
 ) -> El {
-    let action = (!disabled).then(|| Rc::new(press) as ButtonAction<S>);
-    build_button(label, rune_kit::ButtonVariant::Danger, action)
+    crate::button::Button::danger(label)
+        .disabled(disabled)
+        .on_press_tx(press)
+        .build()
 }
 
-type ButtonAction<S> = Rc<dyn Fn(&mut S, &mut rune::Tx)>;
-
-// Keep the widget construction shared by callers with different action closures.
-#[inline(never)]
-fn build_button<S: 'static>(
-    label: &str,
-    variant: rune_kit::ButtonVariant,
-    action: Option<ButtonAction<S>>,
-) -> El {
-    let button = rune_kit::Button::new(label).variant(variant);
-    let kit = kit(dark());
-    match action {
-        Some(action) => {
-            let press = action.clone();
-            button
-                .on_press_tx(move |s, tx| press(s, tx))
-                .build(&kit)
-                .on_key(enter_action(action))
-        }
-        None => button.disabled(true).build(&kit),
-    }
-}
 pub fn clear_focus(tx: &mut rune::Tx) {
     tx.blur();
 }
 /// Disabled kit button visuals that remain keyboard-focusable (`aria-disabled`).
 pub fn focusable_disabled_button(label: &str) -> El {
-    rune_kit::Button::new(label)
+    crate::button::Button::<()>::secondary(label)
         .disabled(true)
-        .build(&kit(dark()))
-        .disabled(false)
-        .focusable(true)
-        .aria_disabled(true)
+        .focusable_when_disabled(true)
+        .build()
 }
 
 pub(crate) fn enter_action<S: 'static>(
@@ -217,8 +163,14 @@ pub fn literal_field(edit: &TextEdit) -> rune_kit::TextInput {
 pub fn hinted_field(edit: &TextEdit, hint: &str) -> rune_kit::TextInput {
     field(edit).placeholder(hint)
 }
+pub fn hinted_literal_field(edit: &TextEdit, hint: &str) -> rune_kit::TextInput {
+    literal_field(edit).placeholder(hint)
+}
 pub fn textarea(edit: &TextEdit) -> rune_kit::TextArea {
     rune_kit::TextArea::new(edit).width(None).auto_grow(1, 1)
+}
+pub fn hinted_textarea(edit: &TextEdit, hint: &str) -> rune_kit::TextArea {
+    textarea(edit).placeholder(hint).auto_grow(1, 6)
 }
 pub fn dialog<S: 'static>(
     key: &str,
@@ -226,33 +178,30 @@ pub fn dialog<S: 'static>(
     close_label: &str,
     on_close: impl Fn(&mut S) + Clone + 'static,
 ) -> rune_kit::Dialog {
-    use crate::window_control::{CloseKind, close_button};
+    use crate::window_control::CloseKind;
     let press = on_close.clone();
     rune_kit::Dialog::new(key, title)
         .header(false)
         .close_button(false)
         .on_close(on_close)
         .child(
-            rune::row()
+            crate::window_frame::UtilityHeader::new(title)
                 .key("header")
-                .full_width()
-                .center_y()
-                .pad(Space::Md)
-                .separate(Space::Sm)
-                .child(
-                    rune::text(title)
-                        .text_role(TextRole::Title)
-                        .role("heading")
-                        .grow(1.0),
+                .surface(crate::window_frame::HeaderSurface::Plain)
+                .pad_uniform(Space::Md)
+                .close_button(
+                    CloseKind::Window,
+                    close_label,
+                    Some("close"),
+                    move |s, _| press(s),
                 )
-                .child(
-                    close_button(CloseKind::Window, close_label, move |s, _| press(s)).key("close"),
-                ),
+                .build(),
         )
 }
 pub fn waiting_dialog(key: &str, title: &str) -> rune_kit::Dialog {
     rune_kit::Dialog::new(key, title).close_button(false)
 }
+pub use crate::select::Combobox;
 pub use rune_kit::{ComboboxOption, ComboboxState};
 
 pub fn combobox<S: 'static>(
@@ -262,11 +211,8 @@ pub fn combobox<S: 'static>(
     state: &rune_kit::ComboboxState,
     options: &[rune_kit::ComboboxOption],
     access: impl for<'a> Fn(&'a mut S) -> &'a mut rune_kit::ComboboxState + 'static,
-) -> rune_kit::Combobox<S> {
-    rune_kit::Combobox::new(key, state, options, access)
-        .label(label)
-        .search_label(search_label)
-        .search_placeholder(search_label)
+) -> crate::select::Combobox<S> {
+    crate::select::combobox(key, label, search_label, state, options, access)
 }
 pub fn composer_input(edit: &TextEdit, placeholder: &str) -> El {
     base_editor(edit).hint(placeholder)
@@ -401,20 +347,13 @@ pub fn shell_send_button_tx<S: 'static>(
     theme.c.submit_icon = ink;
     theme.c.text_contrast = ink;
     theme.c.icon_contrast = ink;
-    let action = Rc::new(press);
-    let press = action.clone();
-    let button = rune_kit::Button::new(label)
+    crate::button::Button::primary(label)
         .icon(&SHELL_PROMPT)
-        .variant(rune_kit::ButtonVariant::Submit)
+        .kit_override(theme)
         .disabled(disabled)
-        .on_press_tx(move |s, tx| press(s, tx))
-        .build(&theme)
-        .label(aria_label);
-    if disabled {
-        button
-    } else {
-        button.on_key(enter_action(action))
-    }
+        .accessible_label(aria_label)
+        .on_press_tx(press)
+        .build()
 }
 fn caret_pin(key: &'static str, top: f32, height: f32) -> El {
     let top = if top.is_finite() { top.max(0.0) } else { 0.0 };
@@ -499,12 +438,13 @@ pub fn composer_field_with_status(
                 ),
         );
     }
+    let fm = crate::kit::field_metrics(dark());
     if shell_mode && focused {
         box_el.outline(2.0, -2.0, t.color("status-success-ring"))
     } else if shell_mode {
         box_el.outline(1.0, -1.0, t.color("status-success-ring"))
     } else if focused {
-        box_el.outline(1.0, -1.0, t.color("focus-ring-color"))
+        box_el.outline(fm.focus_width, fm.focus_offset, t.color("focus-ring-color"))
     } else {
         box_el
     }
@@ -529,32 +469,11 @@ pub fn announce_alert(tx: &mut rune::Tx, message: &str) {
     tx.announce(message, rune::LiveRegion::Assertive);
 }
 
-pub fn suggestion_list<S: 'static>(
-    key: &str,
-    anchor: &str,
-    label: &str,
-    empty: &str,
-    active: usize,
-    items: impl IntoIterator<Item = (String, String)>,
-) -> rune_kit::PopupList<S> {
-    rune_kit::PopupList::new(key, anchor)
-        .label(label)
-        .empty_message(empty)
-        .active(Some(active))
-        .items(
-            items
-                .into_iter()
-                .enumerate()
-                .map(|(index, (name, description))| {
-                    rune_kit::PopupItem::new(index.to_string(), name).description(description)
-                }),
-        )
-}
 pub fn with_overlays(base: El, layers: Vec<El>) -> El {
     rune_kit::root(base, layers)
 }
 /// Stable web root keeping the shell and its embedded modal at one Rune path while clearing an
-/// overlaying soft keyboard reported via `visualViewport`.
+/// overlaying soft keyboard reported via `Cx::keyboard_inset`.
 pub fn web_root(body: El, modal: Option<El>, keyboard_inset: f32) -> El {
     let bottom = if keyboard_inset.is_finite() && keyboard_inset > 0.0 {
         keyboard_inset
@@ -631,6 +550,18 @@ pub fn run<S: 'static>(spec: rune::AppSpec<S>, closing: fn(&mut S, &mut rune::Tx
         .on_quit(closing)
         .run();
 }
+#[cfg(not(target_arch = "wasm32"))]
+pub fn headless_popup_runtime<S: 'static>(
+    spec: rune::AppSpec<S>,
+    on_popup_menu: fn(&mut S, rune::PopupMenuRequest, &mut rune::Tx),
+    size: (f32, f32),
+    env: rune::Env,
+) -> rune::Runtime<S> {
+    rune::App::new(spec)
+        .on_popup_menu(on_popup_menu)
+        .in_window_popup_menus(true)
+        .headless_runtime(size, env)
+}
 /// Virtualized session sidebar rows with scroll anchoring disabled (`no_scroll_anchor`),
 /// so promoting a favorite or updating a badge above the active row never scrolls
 /// `session-list` down to hide the top row.
@@ -639,8 +570,7 @@ pub fn session_rows<S: 'static>(
     key: impl for<'a> Fn(&'a S, usize) -> Cow<'a, str> + 'static,
     build: impl Fn(&S, usize) -> El + 'static,
 ) -> El {
-    let appearance = dark();
-    let palette = crate::palettes::current();
+    let overrides = crate::theme_context::capture_overrides();
     rune::col()
         .w_full()
         .growth(GrowthSpec::default())
@@ -651,8 +581,8 @@ pub fn session_rows<S: 'static>(
             crate::shell::notices::sidebar::DESKTOP_ROW_MIN_HEIGHT,
             key,
             move |state, index| {
-                crate::palettes::with_resolved(palette.clone(), || {
-                    with_appearance(appearance, || build(state, index))
+                crate::theme_context::with_captured_overrides(overrides.as_ref(), || {
+                    build(state, index)
                 })
             },
         )
@@ -673,8 +603,7 @@ pub fn transcript_rows_with_mode<S: 'static>(
 ) -> El {
     // Solid virtual-follow-measurements.ts uses a 40px first-row fallback;
     // the matching CSS touch-target token keeps this estimate in the shared scale.
-    let appearance = dark();
-    let palette = crate::palettes::current();
+    let overrides = crate::theme_context::capture_overrides();
     let rows = rune::col()
         .w_full()
         .growth(GrowthSpec::default())
@@ -683,8 +612,8 @@ pub fn transcript_rows_with_mode<S: 'static>(
             tokens(dark()).length(crate::Length::TouchTarget).px(),
             key,
             move |state, index| {
-                crate::palettes::with_resolved(palette.clone(), || {
-                    with_appearance(appearance, || build(state, index))
+                crate::theme_context::with_captured_overrides(overrides.as_ref(), || {
+                    build(state, index)
                 })
             },
         );

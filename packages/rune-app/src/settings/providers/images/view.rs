@@ -1,11 +1,9 @@
 use super::Images;
-use crate::{settings::providers::attach_picker_keys, strings::t};
+use crate::strings::t;
 use codenomad_client::settings::images::{self, GenerationSelection, Mutation};
 use rune::{El, col, text};
 use rune_theme_codenomad::{
-    Space, TextRole,
-    layout::{self, Layout},
-    settings as chrome,
+    Space, TextRole, info_trigger, layout::Layout, select::SelectOption, settings as chrome,
 };
 use std::{cell::RefCell, rc::Rc};
 
@@ -65,6 +63,7 @@ fn generation_options(
 pub(in crate::settings::providers) fn view<S: 'static>(
     state_rc: &Rc<RefCell<Images>>,
     available: bool,
+    layers: &mut Vec<El>,
 ) -> El {
     let state = state_rc.borrow();
     let expanded = state.expanded;
@@ -73,51 +72,45 @@ pub(in crate::settings::providers) fn view<S: 'static>(
 
     if expanded {
         if !available {
-            body = body
-                .child(chrome::empty_box(t("settings.providers.empty.noInstance")).role("status"));
+            body = body.child(
+                rune_theme_codenomad::feedback::empty_box(t("settings.providers.empty.noInstance"))
+                    .role("status"),
+            );
         } else {
             if state.error {
                 let refresh_rc = state_rc.clone();
-                body = body.child(
-                    layout::action_row()
-                        .child(text(t("settings.images.error")).wrap().role("alert"))
-                        .child(
-                            chrome::secondary_action(
-                                t("settings.providers.refresh"),
-                                busy,
-                                move |_: &mut S| {
-                                    refresh_rc.borrow_mut().request_refresh();
-                                },
-                            )
-                            .key("images-refresh"),
-                        ),
-                );
+                body = body.child(rune_theme_codenomad::feedback::retry_row(
+                    t("settings.images.error"),
+                    chrome::secondary_action(
+                        t("settings.providers.refresh"),
+                        busy,
+                        move |_: &mut S| {
+                            refresh_rc.borrow_mut().request_refresh();
+                        },
+                    )
+                    .key("images-refresh"),
+                ));
             }
             if state.snapshot.is_none() && !state.unsupported && busy {
                 body = body.child(
-                    col()
-                        .full_width()
-                        .pad(Space::Sm)
-                        .inset_surface()
-                        .role("status")
-                        .key("images-loading")
-                        .child(
-                            text(t("settings.providers.loading"))
-                                .wrap()
-                                .text_role(TextRole::Small),
-                        ),
+                    rune_theme_codenomad::loading::card(t("settings.providers.loading"))
+                        .key("images-loading"),
                 );
             }
             if state.unsupported {
-                body =
-                    body.child(chrome::empty_box(t("settings.images.unsupported")).role("status"));
+                body = body.child(
+                    rune_theme_codenomad::feedback::empty_box(t("settings.images.unsupported"))
+                        .role("status"),
+                );
             }
             if let Some(snapshot) = &state.snapshot {
                 let blocked = snapshot.blocked_by.is_some();
                 let disabled = state.mutations_disabled() || blocked;
                 if snapshot.generation.is_none() && snapshot.media_storage.is_none() {
-                    body = body
-                        .child(chrome::empty_box(t("settings.images.unsupported")).role("status"));
+                    body = body.child(
+                        rune_theme_codenomad::feedback::empty_box(t("settings.images.unsupported"))
+                            .role("status"),
+                    );
                 }
                 if let Some(blocked_by) = &snapshot.blocked_by {
                     let mut note = text(t("settings.images.blocked"))
@@ -130,7 +123,7 @@ pub(in crate::settings::providers) fn view<S: 'static>(
                 }
                 if let Some(generation) = &snapshot.generation {
                     body = body.child(generation_section::<S>(
-                        &state, generation, state_rc, disabled,
+                        &state, generation, state_rc, disabled, layers,
                     ));
                 }
                 if let Some(storage) = &snapshot.media_storage {
@@ -157,18 +150,26 @@ fn generation_section<S: 'static>(
     generation: &images::GenerationSettings,
     state_rc: &Rc<RefCell<Images>>,
     disabled: bool,
+    layers: &mut Vec<El>,
 ) -> El {
     let models = generation.models.as_deref();
     let current = generation_label(&generation.global, models);
     let options = generation_options(generation);
-    let first_focus = options
+    let selected_index = options
         .iter()
-        .find(|(choice, _, _)| *choice == generation.global)
-        .or_else(|| options.first())
-        .map(|(_, _, suffix)| format!("images-generation-{suffix}"));
+        .position(|(choice, _, _)| *choice == generation.global);
+    let select_options: Vec<SelectOption> = options
+        .iter()
+        .map(|(_, label, suffix)| {
+            SelectOption::new(suffix, label).key(format!("images-generation-{suffix}"))
+        })
+        .collect();
+    let choices: Vec<GenerationSelection> =
+        options.into_iter().map(|(choice, _, _)| choice).collect();
+    let current_choice = generation.global.clone();
 
     let info_rc = state_rc.clone();
-    let info = chrome::info_tip(
+    let info = info_trigger::tip(
         t("settings.images.generation.title"),
         t("settings.images.generation.info"),
         state.generation_info_open,
@@ -179,24 +180,39 @@ fn generation_section<S: 'static>(
     )
     .key("images-generation-info");
 
-    let trigger_rc = state_rc.clone();
-    let trigger = layout::button_tx(&current, disabled, move |_: &mut S, tx| {
-        let mut img = trigger_rc.borrow_mut();
-        if img.generation_picker_open {
-            img.generation_picker_open = false;
-        } else {
-            img.generation_picker_open = true;
-            if let Some(key) = &first_focus {
-                tx.focus(key.clone(), true);
+    let toggle_rc = state_rc.clone();
+    let close_rc = state_rc.clone();
+    let save_rc = state_rc.clone();
+    let trigger = chrome::build_stacked_picker(
+        chrome::wide_options_picker(
+            "images-generation",
+            t("settings.images.generation.title"),
+            select_options,
+        )
+        .trigger_key("images-generation-picker")
+        .selected_index(selected_index)
+        .current_label(Some(current))
+        .open(state.generation_picker_open)
+        .disabled(disabled)
+        .on_toggle(move |_: &mut S| {
+            let mut img = toggle_rc.borrow_mut();
+            img.generation_picker_open = !img.generation_picker_open;
+        })
+        .on_close(move |_: &mut S| {
+            close_rc.borrow_mut().generation_picker_open = false;
+        })
+        .on_choose_index(move |_: &mut S, index, _, _| {
+            if let Some(choice) = choices.get(index) {
+                let mut img = save_rc.borrow_mut();
+                if *choice == current_choice {
+                    img.generation_picker_open = false;
+                } else {
+                    img.save(Mutation::Generation(choice.clone()));
+                }
             }
-        }
-    })
-    .label(format!(
-        "{}: {current}",
-        t("settings.images.generation.title")
-    ))
-    .expanded(state.generation_picker_open)
-    .key("images-generation-picker");
+        }),
+        layers,
+    );
 
     let mut section = col()
         .full_width()
@@ -206,51 +222,6 @@ fn generation_section<S: 'static>(
             Some(info),
             trigger,
         ));
-
-    if state.generation_picker_open && !disabled {
-        let mut option_keys = Vec::with_capacity(options.len());
-        let mut list = col()
-            .full_width()
-            .separate(Space::Xs)
-            .role("listbox")
-            .label(t("settings.images.generation.title"));
-        for (choice, label, suffix) in options {
-            let selected = generation.global == choice;
-            let opt_key = format!("images-generation-{suffix}");
-            option_keys.push(opt_key.clone());
-            let save_rc = state_rc.clone();
-            list = list.child(
-                layout::option_button_tx(&label, selected, move |_: &mut S, tx| {
-                    if selected {
-                        save_rc.borrow_mut().generation_picker_open = false;
-                    } else {
-                        save_rc
-                            .borrow_mut()
-                            .save(Mutation::Generation(choice.clone()));
-                    }
-                    tx.focus("images-generation-picker", true);
-                })
-                .key(opt_key),
-            );
-        }
-        let close_rc = state_rc.clone();
-        let esc_rc = state_rc.clone();
-        section = section
-            .child(attach_picker_keys(
-                list,
-                "images-generation-picker".into(),
-                option_keys,
-                move |_: &mut S| close_rc.borrow_mut().generation_picker_open = false,
-            ))
-            .on_key(move |_: &mut S, event, tx| {
-                if event.key == rune::Key::Escape && event.mods == rune::Mods::default() {
-                    esc_rc.borrow_mut().generation_picker_open = false;
-                    tx.focus("images-generation-picker", true);
-                    return true;
-                }
-                false
-            });
-    }
 
     if let Some(overridden) = &generation.overridden {
         let effective = generation_label(&generation.effective, models);
@@ -294,7 +265,7 @@ fn media_storage_section<S: 'static>(
     };
     let next = !checked;
     let info_rc = state_rc.clone();
-    let info = chrome::info_tip(
+    let info = info_trigger::tip(
         t("settings.images.storage.title"),
         t("settings.images.storage.info"),
         state.storage_info_open,
@@ -306,14 +277,15 @@ fn media_storage_section<S: 'static>(
     .key("images-storage-info");
 
     let save_rc = state_rc.clone();
-    let switch = chrome::setting_switch(
+    let switch = rune_theme_codenomad::selection_controls::Switch::new(
         t("settings.images.storage.title"),
         checked,
-        disabled,
-        move |_: &mut S| {
-            save_rc.borrow_mut().save(Mutation::MediaStorage(next));
-        },
     )
+    .disabled(disabled)
+    .on_toggle(move |_: &mut S| {
+        save_rc.borrow_mut().save(Mutation::MediaStorage(next));
+    })
+    .build()
     .key("images-storage-switch");
 
     let mut section = col()

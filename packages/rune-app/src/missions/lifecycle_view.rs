@@ -205,7 +205,7 @@ pub(crate) fn controls(panel: &Panel, owner: &Lifecycle, occurrence: &str, act: 
 
 pub(crate) fn confirmation(owner: &Lifecycle, act: Act) -> Option<El> {
     let (source, _) = owner.confirmation.clone()?;
-    Some(editor::confirmation(
+    Some(editor::confirmation_danger(
         layout::dark(),
         t("missions.control.run.stopConfirm"),
         t("missions.control.cancel"),

@@ -1,9 +1,9 @@
 //! Semantic theme primitives for Web Preview and SideCar surfaces.
 use crate::{
-    Space, TextRole, field_kit,
-    icon_button::IconButton,
+    Space, TextRole,
+    icon_button::{IconButton, IconButtonProfile},
     layout::{self, Layout},
-    primitives::{BorderedIconButtonSpec, bordered_icon_button},
+    search_field::SearchField,
     shell::icons::{BACK, FORWARD, GLOBE, PENCIL, PICTURE_IN_PICTURE, ROTATE_CW},
     tokens,
     workspace_tree::icons::REFRESH_CW,
@@ -43,18 +43,14 @@ fn toolbar_button<S: 'static>(
     press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
     let dark = layout::dark();
-    let t = tokens(dark);
-    let glyph_size = t.space(Space::Lg).px();
-    let spec = BorderedIconButtonSpec {
-        dark,
-        side: glyph_size * 2.0,
-        glyph_size,
-        border_width: t.metric("windowIconFocus", "outlineWidth").px(),
-        idle_fill_role: "surface-control",
-        ink_role: None,
-        disabled,
-    };
-    bordered_icon_button(button, spec, press).key(key)
+    let glyph_size = tokens(dark).space(Space::Lg).px();
+    button
+        .profile(IconButtonProfile::ControlToolbar)
+        .size(glyph_size * 2.0)
+        .disabled(disabled)
+        .on_press_tx(press)
+        .build_for(dark)
+        .key(key)
 }
 
 /// Session header globe button toggling Web Preview <-> Chat.
@@ -67,11 +63,7 @@ pub fn header_toggle<S: 'static>(
     press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
     IconButton::disclosure(&GLOBE, label, active)
-        .control_size(if touch {
-            rune_kit::ControlSize::Large
-        } else {
-            rune_kit::ControlSize::Regular
-        })
+        .profile(IconButtonProfile::Header { touch })
         .disabled(disabled)
         .activate_on_space(false)
         .key("session-preview-toggle")
@@ -95,6 +87,7 @@ pub fn toolbar<S: 'static>(
     forward_label: &str,
     refresh_label: &str,
     go_label: &str,
+    clear_label: &str,
     on_back: impl Fn(&mut S, &mut Tx) + 'static,
     on_forward: impl Fn(&mut S, &mut Tx) + 'static,
     on_refresh: impl Fn(&mut S, &mut Tx) + 'static,
@@ -105,27 +98,41 @@ pub fn toolbar<S: 'static>(
 ) -> El {
     let dark = layout::dark();
     let t = tokens(dark);
+    let edit = Rc::new(on_edit);
+    let edit_for_input = Rc::clone(&edit);
+    let edit_for_clear = edit;
     let submit = Rc::new(on_submit);
     let submit_for_key = submit.clone();
     let submit_for_btn = move |s: &mut S, tx: &mut Tx| submit(s, tx);
 
-    let address_input = layout::hinted_field(address, address_placeholder)
-        .label(address_label)
-        .input_mode(rune::InputMode::Url)
-        .autofill(rune::Autofill::Off)
-        .disabled(navigating)
-        .on_edit(on_edit)
-        .on_key(move |s: &mut S, event, tx| {
-            if event.key == rune::Key::Enter && event.mods == rune::Mods::default() {
-                if !navigating && !tx.key_repeat() {
-                    submit_for_key(s, tx);
+    let address_input = SearchField::boxed(
+        layout::hinted_field(address, address_placeholder)
+            .label(address_label)
+            .input_mode(rune::InputMode::Url)
+            .autofill(rune::Autofill::Off)
+            .disabled(navigating)
+            .on_edit(move |s: &mut S| edit_for_input(s))
+            .on_key(move |s: &mut S, event, tx| {
+                if event.key == rune::Key::Enter && event.mods == rune::Mods::default() {
+                    if !navigating && !tx.key_repeat() {
+                        submit_for_key(s, tx);
+                    }
+                    return true;
                 }
-                return true;
-            }
-            false
-        })
-        .build(&field_kit(dark))
-        .key("web-preview-address");
+                false
+            }),
+        "web-preview-address",
+    )
+    .without_leading_icon()
+    .clear_button(
+        !navigating && !address.text.is_empty(),
+        clear_label,
+        move |s: &mut S, tx| {
+            *edit_for_clear(s) = TextEdit::new("");
+            tx.focus("web-preview-address", tx.focus_visible());
+        },
+    )
+    .build();
 
     let mut address_row = row()
         .grow(1.0)
@@ -367,16 +374,16 @@ pub fn viewport_picker<S: 'static>(
     let t = tokens(dark);
     let kit = crate::kit(dark);
     if let Some(overlays) = overlays.filter(|_| open) {
-        // Keep the Kit listbox anchored to the toolbar's icon-only trigger.
-        let _ = rune_kit::Select::new(VIEWPORT_PICKER, labels)
+        // Keep the shared listbox anchored to the toolbar's icon-only trigger.
+        crate::select::Select::new(VIEWPORT_PICKER, labels)
             .label(label)
             .current(Some(selected))
             .open(true)
+            .placement(rune_kit::Placement::BottomEnd)
             .menu_width(t.space(Space::Lg).px() * 16.0)
-            .surface_fill(t.color("surface-overlay"))
             .on_close_tx(dismiss)
             .on_choose(choose)
-            .build(&kit, overlays);
+            .build_overlay(overlays);
     }
     let selected_option = labels
         .iter()
@@ -396,7 +403,7 @@ pub fn viewport_picker<S: 'static>(
                 .child(icon(device.glyph(), side).color(ink))
                 .child(crate::disclosure::selector_chevron(open, chevron_size).color(ink))
         })
-        .on_press_tx(move |s, tx| {
+        .on_press(move |s: &mut S, tx: &mut rune::Tx| {
             toggle(s, tx);
             if !open {
                 tx.focus_when_shown(selected_key.clone(), tx.focus_visible());
@@ -409,25 +416,6 @@ pub fn viewport_picker<S: 'static>(
         .controls(VIEWPORT_LIST)
         .a11y_value(selected)
         .description(hint)
-}
-
-/// Terse error banner inside the preview shell.
-pub fn error_banner(message: &str) -> El {
-    let t = tokens(layout::dark());
-    row()
-        .key("web-preview-error")
-        .role("alert")
-        .full_width()
-        .px(t.space(Space::Md).px())
-        .py(t.space(Space::Xs).px())
-        .fill(t.color("surface-inset"))
-        .border_sides([0.0, 0.0, 1.0, 0.0], t.color("border-divider"))
-        .child(
-            text(message)
-                .text_role(TextRole::UiSmall)
-                .color(t.color("status-error"))
-                .wrap(),
-        )
 }
 
 /// Measured canvas host where the native child WebView2 (or WASM iframe) attaches.
@@ -462,14 +450,10 @@ pub fn viewport_shell<S: 'static>(
 /// Centered status card inside the viewport (ownership conflict, fallback, or occluded backdrop).
 pub fn status_card(title: &str, detail: Option<&str>, actions: Vec<El>) -> El {
     let t = tokens(layout::dark());
-    let mut card = col()
-        .full_width()
-        .min_w(0.0)
-        .max_w(480.0)
-        .pad(Space::Lg)
+    let mut card = crate::card::Card::inset()
+        .max_width_px(480.0)
+        .pad_style(crate::card::CardPadding::Comfortable)
         .separate(Space::Sm)
-        .fill(t.color("surface-inset"))
-        .border(1.0, t.color("border-base"))
         .child(
             text(title)
                 .role("status")
@@ -498,26 +482,24 @@ pub fn status_card(title: &str, detail: Option<&str>, actions: Vec<El>) -> El {
         .min_w(0.0)
         .center()
         .pad(Space::Lg)
-        .child(card)
+        .child(card.build())
 }
 
 /// Compact SideCar status badge (rounded pill via `--chip-radius` per AGENTS.md).
 pub fn sidecar_status_badge(label: &str, running: bool) -> El {
     let t = tokens(layout::dark());
-    let radius = t.number("pill-radius").px();
     let ink = t.color(if running {
         "status-success"
     } else {
         "text-muted"
     });
-    row()
-        .center_y()
-        .px(t.space(Space::Sm).px())
-        .py(2.0)
-        .radius(radius)
-        .fill(t.color("surface-inset"))
-        .border(1.0, t.color("border-base"))
-        .child(text(label).text_role(TextRole::Small).color(ink))
+    crate::chip::Chip::new(label)
+        .tone(crate::chip::ChipTone::InsetBordered)
+        .ink(ink)
+        .padding(t.space(Space::Sm).px(), 2.0)
+        .text_role(TextRole::Small)
+        .live_status()
+        .build()
 }
 
 /// Configured SideCar list row inside Settings -> SideCars.
@@ -583,16 +565,6 @@ pub fn sidecar_caption(text_value: &str) -> El {
         .text_role(TextRole::Small)
         .color(t.color("text-muted"))
         .literal_direction()
-        .wrap()
-}
-
-/// Terse inline form error message for SideCars.
-pub fn sidecar_error(message: &str) -> El {
-    let t = tokens(layout::dark());
-    text(message)
-        .role("alert")
-        .text_role(TextRole::UiSmall)
-        .color(t.color("status-error"))
         .wrap()
 }
 
@@ -677,25 +649,19 @@ pub fn floating_window_spec<S: 'static>(
     on_close: fn(&mut S, &mut Tx),
     on_created: Option<Box<dyn FnOnce(rune::WindowHandle) + Send + 'static>>,
 ) -> rune::SharedWindowSpec<S> {
-    let spec = crate::shell::shared_window(rune::SharedWindowSpec::new(
-        key,
-        title,
-        default_size,
-        view,
-    ))
-    .min_size(min_size)
-    .keep_running()
-    .on_ready(on_ready)
-    .on_visibility(on_visibility)
-    .on_close(on_close);
-    #[cfg(target_os = "linux")]
-    let spec = if let Some(main) = main {
-        spec.configured_options(rune::WindowOptions::default().transient_for(main.clone()))
-    } else {
-        spec
+    let spec =
+        crate::shell::shared_window(rune::SharedWindowSpec::new(key, title, default_size, view))
+            .min_size(min_size)
+            .keep_running()
+            .on_ready(on_ready)
+            .on_visibility(on_visibility)
+            .on_close(on_close);
+    let spec = match main {
+        Some(main) if cfg!(target_os = "linux") => {
+            spec.options(rune::WindowOptions::default().transient_for(main.clone()))
+        }
+        _ => spec,
     };
-    #[cfg(not(target_os = "linux"))]
-    let _ = main;
     if let Some(on_created) = on_created {
         spec.on_created(move |window| on_created(window))
     } else {
@@ -855,6 +821,7 @@ mod tests {
                         "Forward",
                         "Refresh",
                         "Go",
+                        "Clear",
                         |_, _| {},
                         |_, _| {},
                         |_, _| {},

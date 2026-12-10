@@ -308,11 +308,10 @@ impl Placement {
 
     pub(in crate::sessions) async fn latest(&self, app: &App, id: &str, session: &str) -> Result<Value, Error> {
         let changed = || error(Status::CONFLICT, "Session location changed");
-        if !self.operation_current(app, id).await {
-            return Err(crate::opencode::upstream_error());
-        }
-        if !self.live(app, id).await {
-            return Err(changed());
+        match self.live_checked(app, id).await {
+            LiveState::Ok(_) => {}
+            LiveState::Unavailable => return Err(crate::opencode::upstream_error()),
+            LiveState::Conflict => return Err(changed()),
         }
         // Match TS `session-media.ts:65-90` and `session-navigation.ts:64-87` exact order:
         // re-read `session.get`, then verify fresh worktree catalogue ownership (OpenCode has
@@ -330,7 +329,8 @@ impl Placement {
             )
             .await?
         });
-        if !self.operation_current(app, id).await {
+        let mid_state = self.live_checked(app, id).await;
+        if matches!(mid_state, LiveState::Unavailable) {
             return Err(crate::opencode::upstream_error());
         }
         // Validate `newest.location` shape BEFORE comparing against `self.source` so a malformed
@@ -346,19 +346,13 @@ impl Placement {
             || newest["location"]["directory"] != self.source["location"]["directory"]
             || newest["location"].get("workspaceID") != self.source["location"].get("workspaceID")
             || (!self.strict_media && newest["projectID"] != self.source["projectID"])
-            || !self.live(app, id).await
         {
             return Err(changed());
         }
-        let cur_anchor = {
-            let path = self.path.clone();
-            tokio::task::spawn_blocking(move || {
-                crate::worktrees::ownership::directory_anchor(&path).ok().flatten().map(std::path::PathBuf::from)
-            })
-            .await
-            .ok()
-            .flatten()
-            .ok_or_else(changed)?
+        let cur_anchor = match mid_state {
+            LiveState::Ok(anchor) => anchor,
+            LiveState::Conflict => return Err(changed()),
+            LiveState::Unavailable => return Err(crate::opencode::upstream_error()),
         };
         let current = crate::worktrees::ownership::media_directory(
             app,
@@ -370,22 +364,27 @@ impl Placement {
         )
         .await
         .map_err(|_| crate::opencode::upstream_error())?;
-        if !self.operation_current(app, id).await {
+        let end_state = self.live_checked(app, id).await;
+        if matches!(end_state, LiveState::Unavailable) {
             return Err(crate::opencode::upstream_error());
         }
         let current = current.ok_or_else(changed)?;
-        if !self.checkout.same_checkout(&current) || !self.live(app, id).await {
+        if !self.checkout.same_checkout(&current) || !matches!(end_state, LiveState::Ok(_)) {
             return Err(changed());
         }
         Ok(newest)
     }
 
     pub(in crate::sessions) async fn live(&self, app: &App, id: &str) -> bool {
-        if !self.operation_current_fast(app, id) || !self.displays.iter().all(|display| display.load(Relaxed)) {
-            return false;
+        matches!(self.live_checked(app, id).await, LiveState::Ok(_))
+    }
+
+    async fn live_checked(&self, app: &App, id: &str) -> LiveState {
+        if !self.operation_current_fast(app, id) {
+            return LiveState::Unavailable;
         }
         let Some(raw_dir) = self.source["location"]["directory"].as_str().map(str::to_owned) else {
-            return false;
+            return LiveState::Conflict;
         };
         let scope = app.scope.clone();
         let workspace_path = self.workspace.path.clone();
@@ -394,18 +393,19 @@ impl Placement {
         let anchor = self.anchor.clone();
         let physical = self.physical.clone();
         let checkout = self.checkout.clone();
-        let (ok, reprove_anchor) = tokio::task::spawn_blocking(move || {
+        let probe = tokio::task::spawn_blocking(move || {
             let workspace_ok = workspace_physical
                 .as_ref()
                 .is_none_or(|expected| directory_identity(&workspace_path).is_ok_and(|current| &current == expected));
-            if !workspace_ok
-                || crate::worktrees::ownership::resolve_media_path(&scope, &raw_dir).map(|(p, _)| p).as_ref()
-                    != Some(&path)
+            if !workspace_ok {
+                return Probe::Unavailable;
+            }
+            if crate::worktrees::ownership::resolve_media_path(&scope, &raw_dir).map(|(p, _)| p).as_ref() != Some(&path)
             {
-                return (false, None);
+                return Probe::Conflict;
             }
             let Ok(Some(cur_anchor)) = crate::worktrees::ownership::directory_anchor(&path) else {
-                return (false, None);
+                return Probe::Conflict;
             };
             let anchor_ok = if cur_anchor == anchor.as_path() || cur_anchor.starts_with(&anchor) {
                 // Workspace root identity is checked via `workspace_ok` (and `physical` when
@@ -421,40 +421,61 @@ impl Placement {
                     && std::fs::symlink_metadata(&path).is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
             };
             if !anchor_ok {
-                return (false, None);
+                return Probe::Conflict;
             }
+            let cur_anchor = cur_anchor.to_path_buf();
             if checkout.live(&path) {
-                (true, None)
+                Probe::Ok(cur_anchor)
             } else {
                 // A benign Git config edit (e.g. `user.name`) invalidates the cached config stamp
                 // without changing ownership; fall back to a fresh ownership recheck (TS
                 // `session-navigation.ts:64-96`).
-                (false, Some(cur_anchor.to_path_buf()))
+                Probe::Reprove(cur_anchor)
             }
         })
         .await
-        .unwrap_or((false, None));
-        let owned_ok = if ok {
-            true
-        } else if let Some(cur_anchor) = reprove_anchor
-            && self.operation_current_fast(app, id)
-        {
-            crate::worktrees::ownership::media_directory(
-                app,
-                &self.workspace,
-                &self.endpoint,
-                &self.path,
-                &cur_anchor,
-                self.strict_media,
-            )
-            .await
-            .ok()
-            .flatten()
-            .is_some_and(|fresh| self.checkout.same_checkout(&fresh))
-        } else {
-            false
-        };
-        owned_ok && self.operation_current_fast(app, id) && self.displays.iter().all(|display| display.load(Relaxed))
+        .unwrap_or(Probe::Conflict);
+        match probe {
+            Probe::Unavailable => LiveState::Unavailable,
+            Probe::Conflict => {
+                if self.operation_current_fast(app, id) {
+                    LiveState::Conflict
+                } else {
+                    LiveState::Unavailable
+                }
+            }
+            Probe::Ok(cur_anchor) => {
+                if self.operation_current_fast(app, id) {
+                    LiveState::Ok(cur_anchor)
+                } else {
+                    LiveState::Unavailable
+                }
+            }
+            Probe::Reprove(cur_anchor) => {
+                if !self.operation_current_fast(app, id) {
+                    return LiveState::Unavailable;
+                }
+                let ok = crate::worktrees::ownership::media_directory(
+                    app,
+                    &self.workspace,
+                    &self.endpoint,
+                    &self.path,
+                    &cur_anchor,
+                    self.strict_media,
+                )
+                .await
+                .ok()
+                .flatten()
+                .is_some_and(|fresh| self.checkout.same_checkout(&fresh));
+                if !self.operation_current_fast(app, id) {
+                    LiveState::Unavailable
+                } else if ok {
+                    LiveState::Ok(cur_anchor)
+                } else {
+                    LiveState::Conflict
+                }
+            }
+        }
     }
 
     pub(super) async fn prepare_readiness(&self, app: &Shared, id: &str) -> Result<&str, Recheck> {
@@ -477,7 +498,7 @@ impl Placement {
             crate::sessions::pending::PluginPollMode::Builtin
         };
         crate::sessions::pending::await_plugin_with_mode(
-            crate::sessions::pending::SESSION_PRUNING_PLUGIN,
+            crate::sessions::pending::CODENOMAD_PLUGIN,
             directory,
             deadline,
             mode,
@@ -488,11 +509,10 @@ impl Placement {
         )
         .await
         .map_err(|_| Recheck::Unavailable)?;
-        if !self.operation_current(app, id).await {
-            return Err(Recheck::Unavailable);
-        }
-        if !self.live(app, id).await {
-            return Err(Recheck::Conflict);
+        match self.live_checked(app, id).await {
+            LiveState::Ok(_) => {}
+            LiveState::Unavailable => return Err(Recheck::Unavailable),
+            LiveState::Conflict => return Err(Recheck::Conflict),
         }
         crate::extensions::lifecycle::ready_at(app, &self.endpoint, directory, deadline, still_valid)
             .await
@@ -540,6 +560,19 @@ pub(super) enum Recheck {
     Unavailable,
 }
 
+enum LiveState {
+    Ok(std::path::PathBuf),
+    Conflict,
+    Unavailable,
+}
+
+enum Probe {
+    Ok(std::path::PathBuf),
+    Reprove(std::path::PathBuf),
+    Conflict,
+    Unavailable,
+}
+
 async fn same_identity_async(path: std::path::PathBuf, expected: Option<DirIdentity>) -> bool {
     let Some(expected) = expected else {
         return true;
@@ -566,7 +599,7 @@ pub(in crate::sessions) async fn prepare(
         crate::sessions::pending::PluginPollMode::Builtin
     };
     crate::sessions::pending::await_plugin_with_mode(
-        crate::sessions::pending::SESSION_PRUNING_PLUGIN,
+        crate::sessions::pending::CODENOMAD_PLUGIN,
         directory,
         deadline,
         mode,

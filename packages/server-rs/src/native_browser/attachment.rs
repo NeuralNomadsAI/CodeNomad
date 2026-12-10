@@ -59,7 +59,10 @@ pub(super) async fn run(
             result = attempt(&app, &session, &source, holders.clone(), projects) => result,
         };
         let retry = match result {
-            Attempt::Replaced => return,
+            Attempt::Replaced => {
+                app.native_browser.retire_replaced(&session, holders);
+                return;
+            }
             Attempt::Retarget => continue,
             Attempt::Incompatible => UNAVAILABLE_RETRY,
             Attempt::Retry { missing } => {

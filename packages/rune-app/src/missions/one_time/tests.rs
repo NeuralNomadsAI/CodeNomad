@@ -30,6 +30,8 @@ fn make_panel(http: &Http) -> Panel {
 fn summary(id: &str, title: &str, revision: u64) -> Summary {
     Summary {
         id: id.into(),
+        parent_id: None,
+        root_id: None,
         title: Some(title.into()),
         objective: "Ship parity".into(),
         status: Status::Active,
@@ -269,54 +271,11 @@ fn uncertain_creation_reconciles_via_creation_receipt() {
             draft.objective = TextEdit::new("Recover uncertain creation");
             draft.start_on_creation = false;
         }
-        panel.load_followed_sources(false);
-        let location = http.accept().await;
-        assert!(location.header.starts_with("GET /workspaces/fixture/instance/api/location "));
-        location.reply(200, json!({"directory":"/repo","project":{"id":"project"}})).await;
-        let sources = http.accept().await;
-        assert!(sources.header.contains("/instance/api/session?directory=%2Frepo"));
-        sources.reply(200, json!({"data":[
-            {"id":"ses_a","projectID":"project","title":"A","location":{"directory":"/repo"}},
-            {"id":"ses_b","projectID":"project","title":"B","location":{"directory":"/repo"}},
-            {"id":"ses_denied","parentID":"ses_child","projectID":"project","title":"Denied","location":{"directory":"/repo"}}
-        ],"cursor":null})).await;
-        poll_until(&mut panel, |p| {
-            matches!(&p.one_time.mode, Some(Mode::Create(d)) if d.followed.page.is_some())
-        }).await;
-        for id in ["ses_a", "ses_b", "ses_denied"] {
-            if let Some(Mode::Create(draft)) = &mut panel.one_time.mode {
-                draft.followed.toggle(id, &panel.backend, &panel.wake);
-            }
-            let point = http.accept().await;
-            assert!(point.header.contains(&format!("/instance/api/session/{id} ")));
-            let parent = (id == "ses_denied").then_some("ses_child");
-            point.reply(200, json!({"data":{
-                "id":id,"parentID":parent,"projectID":"project","location":{"directory":"/repo"}
-            }})).await;
-            if id == "ses_denied" {
-                let ancestor = http.accept().await;
-                assert!(ancestor.header.contains("/instance/api/session/ses_child "));
-                ancestor.reply(200, json!({"data":{
-                    "id":"ses_child","parentID":"ses_cn_schedule_private","projectID":"project",
-                    "location":{"directory":"/repo"}
-                }})).await;
-            }
-            poll_until(&mut panel, |p| {
-                matches!(&p.one_time.mode, Some(Mode::Create(d)) if !d.followed.loading())
-            }).await;
-        }
-        if let Some(Mode::Create(draft)) = &mut panel.one_time.mode {
-            assert!(draft.followed.failed);
-            assert_eq!(draft.followed.selected.len(), 2);
-            assert!(!draft.followed.page.as_ref().unwrap().rows.iter().any(|row| row.id == "ses_denied"));
-            draft.followed.toggle("ses_a", &panel.backend, &panel.wake);
-            draft.followed.toggle("ses_foreign", &panel.backend, &panel.wake);
-        }
         panel.submit_one_time();
 
         let create_req = http.accept().await;
-        assert_eq!(create_req.body["watchedConversationIDs"], json!(["ses_b"]));
-        assert_eq!(create_req.body["directory"], "/repo");
+        assert!(create_req.body.get("watchedConversationIDs").is_none());
+        assert!(create_req.body.get("coordinatorGoal").is_none());
         let req_id = create_req.body["requestId"].as_str().unwrap().to_owned();
         // Server returns 409 {"code": "creation-uncertain"} when dispatch outcome is unproven.
         create_req
@@ -385,7 +344,7 @@ fn uncertain_creation_reconciles_via_creation_receipt() {
         // Re-submit -> 502 uncertain -> receipt returns "created" with matching requestId.
         panel.submit_one_time();
         let retry_create = http.accept().await;
-        assert_eq!(retry_create.body["watchedConversationIDs"], json!(["ses_b"]));
+        assert!(retry_create.body.get("watchedConversationIDs").is_none());
         let retry_req_id = retry_create.body["requestId"].as_str().unwrap().to_owned();
         assert_ne!(retry_req_id, req_id);
         retry_create.reply(502, json!({ "error": "gateway" })).await;
@@ -673,9 +632,15 @@ fn one_time_editor_and_delete_dialog_render_without_overlap() {
     let create_tree = rt.accessibility_json().to_string();
     assert!(create_tree.contains("mission-one-time-editor"));
     assert!(rt.find("mission-one-time-objective").is_some());
-    assert!(rt.find("mission-one-time-template-Compare").is_some());
+    assert!(rt.find("mission-one-time-template-trigger").is_some());
     assert!(rt.find("mission-editor-playbook").is_some());
     assert!(rt.find("mission-one-time-submit").is_some());
+
+    // Template selector is a Select dropdown containing Compare (not a row of radio buttons).
+    rt.click("mission-one-time-template-trigger");
+    rt.frame(0.02);
+    assert!(rt.find("mission-one-time-template-content").is_some());
+    assert!(rt.accessibility_json().to_string().contains("Compare"));
 
     // Deletion never confirms inline in the panel.
     rt.update(|s, _| {
@@ -1014,4 +979,93 @@ fn edit_blocks_save_until_complete_bodies_load_and_recovers_after_failure_or_hid
         ));
         drop(cancelled_req);
     });
+}
+
+#[test]
+fn create_profile_pickers_use_select_dropdowns_and_respect_model_visibility() {
+    use codenomad_client::settings::missions::{MissionCatalog, ProfileAgent, ProfileModel};
+    use std::collections::BTreeMap;
+
+    let rt_io = tokio::runtime::Runtime::new().unwrap();
+    let http = rt_io.block_on(Http::new());
+    let mut panel = make_panel(&http);
+    panel.one_time.prefs_loaded = true;
+    panel.one_time.catalog = Some(MissionCatalog {
+        directory: "/repo".into(),
+        agents: vec![ProfileAgent {
+            id: "build".into(),
+            mode: "primary".into(),
+            hidden: false,
+        }],
+        models: vec![
+            ProfileModel {
+                provider_id: "anthropic".into(),
+                provider_name: "Anthropic".into(),
+                id: "claude".into(),
+                name: "Claude".into(),
+                variants: vec!["high".into()],
+            },
+            ProfileModel {
+                provider_id: "openai".into(),
+                provider_name: "OpenAI".into(),
+                id: "hidden-m".into(),
+                name: "Hidden".into(),
+                variants: Vec::new(),
+            },
+        ],
+        all_model_names: BTreeMap::new(),
+    });
+    let mut draft = CreateDraft::new(&panel.one_time.prefs);
+    draft.profiles_open = true;
+    panel.one_time.mode = Some(Mode::Create(Box::new(draft)));
+
+    let config = json!({
+        "settings": {
+            "modelVisibility": {
+                "openai": { "hiddenModelIds": ["hidden-m"] }
+            }
+        }
+    });
+
+    let mut rt = Runtime::new(
+        (panel, TextEdit::new(""), config),
+        |s, _| {
+            crate::strings::with_locale("en", || {
+                crate::missions::panel_body_with_model_prefs(
+                    &s.0,
+                    |s: &mut (Panel, TextEdit, serde_json::Value)| (Some(&mut s.0), &mut s.1),
+                    rune::el(),
+                    None,
+                    None,
+                    false,
+                    |_, _| {},
+                    (Some(&s.2), None),
+                )
+            })
+        },
+        (380.0, 720.0),
+        Env::new(true, 1.0),
+    );
+    rt.frame(0.0);
+    assert!(
+        rt.find("mission-one-time-agent-coordinator-trigger")
+            .is_some()
+    );
+    assert!(
+        rt.find("mission-one-time-model-coordinator-trigger")
+            .is_some()
+    );
+
+    rt.click("mission-one-time-model-coordinator-trigger");
+    rt.frame(0.02);
+    let tree = rt.accessibility_json().to_string();
+    assert!(tree.contains("Anthropic · Claude"), "{tree}");
+    assert!(!tree.contains("OpenAI · Hidden"), "{tree}");
+
+    rt.click("option1");
+    rt.frame(0.02);
+    assert!(
+        rt.find("mission-one-time-variant-coordinator-trigger")
+            .is_some()
+    );
 }

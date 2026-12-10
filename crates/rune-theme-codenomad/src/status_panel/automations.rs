@@ -32,13 +32,15 @@ pub fn status_badge_pill(status_label: &str, tone: AutomationBadgeTone) -> El {
     let t = tokens(layout::dark());
     let (badge_bg, badge_fg) = tone.colors();
     let badge_font = TextStyle::new(10.0, t.number("font-weight-medium").px());
-    row()
-        .center()
-        .px(t.space(Space::Xs).px() + 2.0)
-        .py(2.0)
-        .radius(t.length(Length::ChipRadius).px())
-        .fill(t.color(badge_bg))
-        .child(text(status_label).font(badge_font).color(t.color(badge_fg)))
+    crate::chip::Chip::new(status_label)
+        .tone(crate::chip::ChipTone::Custom {
+            bg: t.color(badge_bg),
+            fg: t.color(badge_fg),
+            border: None,
+        })
+        .padding(t.space(Space::Xs).px() + 2.0, 2.0)
+        .font(badge_font)
+        .build()
 }
 
 /// Container block inside the Automations Status section (uses `--surface-secondary`, never black canvas).
@@ -71,16 +73,7 @@ pub fn automation_row<S: 'static>(
     on_delete: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
     let t = tokens(layout::dark());
-    let (badge_bg, badge_fg) = tone.colors();
-    let badge_font = TextStyle::new(10.0, t.number("font-weight-medium").px());
-    let badge = row()
-        .key(format!("automation-badge-{id}"))
-        .center()
-        .px(t.space(Space::Xs).px() + 2.0)
-        .py(2.0)
-        .radius(t.length(Length::ChipRadius).px())
-        .fill(t.color(badge_bg))
-        .child(text(status_label).font(badge_font).color(t.color(badge_fg)));
+    let badge = status_badge_pill(status_label, tone).key(format!("automation-badge-{id}"));
 
     let detail_action = Rc::new(on_detail);
     let detail_press = detail_action.clone();
@@ -107,7 +100,7 @@ pub fn automation_row<S: 'static>(
         .description(tooltip)
         .focusable(true)
         .hover(t.color("message-part-hover"))
-        .on_press_tx(move |s, tx| detail_press(s, tx))
+        .on_press(move |s: &mut S, tx: &mut rune::Tx| detail_press(s, tx))
         .child(badge)
         .child(
             text(name)
@@ -218,7 +211,7 @@ pub fn automations_done_toggle_with_clear<S: 'static>(
             t.color("focus-ring-color"),
         )
         .hover(t.color("surface-hover-overlay"))
-        .on_press_tx(move |s, tx| on_press(s, tx))
+        .on_press(move |s: &mut S, tx: &mut rune::Tx| on_press(s, tx))
         .on_key(enter_action(action))
         .child(chev)
         .child(

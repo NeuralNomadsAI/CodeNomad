@@ -14,6 +14,37 @@ pub fn is_unauthorized(err: &(dyn std::error::Error + 'static)) -> bool {
         == Some(reqwest::StatusCode::UNAUTHORIZED)
 }
 
+/// Classification of a `read_session_favorites` failure.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FavoritesReadError {
+    Unauthorized,
+    Transient,
+    Permanent,
+}
+
+/// Classifies a session-favorites read error into unauthorized (401), transient
+/// (network/transport, 408, 429, or 5xx), or permanent (other 4xx/3xx or parse errors).
+pub fn classify_favorites_read_error(
+    err: &(dyn std::error::Error + 'static),
+) -> FavoritesReadError {
+    let Some(req_err) = err.downcast_ref::<reqwest::Error>() else {
+        return FavoritesReadError::Permanent;
+    };
+    match req_err.status() {
+        Some(reqwest::StatusCode::UNAUTHORIZED) => FavoritesReadError::Unauthorized,
+        Some(status)
+            if status.is_server_error()
+                || status == reqwest::StatusCode::REQUEST_TIMEOUT
+                || status == reqwest::StatusCode::TOO_MANY_REQUESTS =>
+        {
+            FavoritesReadError::Transient
+        }
+        Some(_) => FavoritesReadError::Permanent,
+        None if !req_err.is_builder() && !req_err.is_decode() => FavoritesReadError::Transient,
+        None => FavoritesReadError::Permanent,
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SessionFavoritesSnapshot {
     pub source: String,
@@ -139,6 +170,21 @@ impl Backend {
         self.client.archived_sessions_version()
     }
 
+    /// Monotonic version bumped whenever cached interrupted-session boundaries change.
+    pub fn interrupted_sessions_version(&self) -> u64 {
+        self.client.interrupted_sessions_version()
+    }
+
+    /// Monotonic version bumped whenever cached session metadata changes.
+    pub fn session_meta_version(&self) -> u64 {
+        self.client.session_meta_version()
+    }
+
+    /// Returns true when `project` has at least one cached interrupted-session boundary.
+    pub fn has_interrupted_sessions(&self, project: &Project) -> bool {
+        self.client.has_interrupted_sessions(&project.id)
+    }
+
     /// Snapshots archived flags and child-session edges for `project` in one lock per table.
     pub fn project_session_tree_snapshot(
         &self,
@@ -148,6 +194,19 @@ impl Backend {
         std::collections::HashMap<String, Vec<crate::http::ChildSession>>,
     ) {
         self.client.project_session_tree_snapshot(&project.id)
+    }
+
+    /// Snapshots archived flags, child-session edges and session metadata for `project`
+    /// in one lock per table for sidebar search/filter projection.
+    pub fn project_session_filter_snapshot(
+        &self,
+        project: &Project,
+    ) -> (
+        std::collections::HashSet<String>,
+        std::collections::HashMap<String, Vec<crate::http::ChildSession>>,
+        std::collections::HashMap<String, crate::http::SessionMeta>,
+    ) {
+        self.client.project_session_filter_snapshot(&project.id)
     }
 
     /// Replaces the child-session map for `project` with an authoritative workspace projection.
@@ -534,5 +593,84 @@ mod tests {
             );
         });
         worker.join().unwrap();
+    }
+
+    #[test]
+    fn classify_favorites_read_error_distinguishes_unauthorized_transient_and_permanent() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = format!("http://{}/", listener.local_addr().unwrap());
+        let worker = thread::spawn(move || {
+            let responses = [
+                ("401 Unauthorized", r#"{"error":"unauthorized"}"#),
+                ("503 Service Unavailable", r#"{"error":"busy"}"#),
+                ("500 Internal Server Error", r#"{"error":"boom"}"#),
+                ("408 Request Timeout", r#"{"error":"timeout"}"#),
+                ("429 Too Many Requests", r#"{"error":"slow down"}"#),
+                ("400 Bad Request", r#"{"error":"bad"}"#),
+                ("403 Forbidden", r#"{"error":"forbidden"}"#),
+                ("404 Not Found", r#"{"error":"missing"}"#),
+                ("200 OK", "not valid json{"),
+                ("200 OK", r#"{"source":"","revision":1,"records":{}}"#),
+            ];
+            for (status, body) in responses {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut buf = [0u8; 2048];
+                let _ = stream.read(&mut buf);
+                let resp = format!(
+                    "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = stream.write_all(resp.as_bytes());
+            }
+        });
+
+        let project = Project {
+            id: "ws_1".into(),
+            path: "/repo".into(),
+            temporary: false,
+        };
+        let backend = Backend::unauthenticated(&addr).unwrap();
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        rt.block_on(async {
+            let expected = [
+                FavoritesReadError::Unauthorized,
+                FavoritesReadError::Transient,
+                FavoritesReadError::Transient,
+                FavoritesReadError::Transient,
+                FavoritesReadError::Transient,
+                FavoritesReadError::Permanent,
+                FavoritesReadError::Permanent,
+                FavoritesReadError::Permanent,
+                FavoritesReadError::Permanent,
+                FavoritesReadError::Permanent,
+            ];
+            for want in expected {
+                let err = backend
+                    .read_session_favorites(&project, false)
+                    .await
+                    .unwrap_err();
+                assert_eq!(classify_favorites_read_error(err.as_ref()), want);
+            }
+        });
+        worker.join().unwrap();
+
+        // Connection refused / transport failure (closed ephemeral port) classifies as Transient.
+        let closed_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let closed_addr = format!("http://{}/", closed_listener.local_addr().unwrap());
+        drop(closed_listener);
+        let offline_backend = Backend::unauthenticated(&closed_addr).unwrap();
+        rt.block_on(async {
+            let err = offline_backend
+                .read_session_favorites(&project, false)
+                .await
+                .unwrap_err();
+            assert_eq!(
+                classify_favorites_read_error(err.as_ref()),
+                FavoritesReadError::Transient
+            );
+        });
     }
 }

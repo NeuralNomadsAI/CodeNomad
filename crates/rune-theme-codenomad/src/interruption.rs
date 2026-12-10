@@ -23,6 +23,43 @@ pub fn clamp_composer_height(height: f32, viewport: f32) -> (f32, f32) {
     (height.clamp(min_h, max_h), max_h)
 }
 
+/// Recovers the pre-keyboard session reference height from Rune's `Cx` viewport metrics so the
+/// composer minimum and custom height ratio stay stable across overlay and `resizes-content`
+/// keyboards. Set `subtract_safe_bottom` when the host wraps the shell in `layout::safe_area`.
+pub fn reference_viewport_height<S>(
+    cx: &Cx<S>,
+    visible_height: Option<f32>,
+    subtract_safe_bottom: bool,
+) -> Option<f32> {
+    let (_, unoccluded_h) = cx.unoccluded_viewport_size();
+    let [_, vis_y, _, vis_h] = cx.visible_viewport();
+    if !unoccluded_h.is_finite() || unoccluded_h <= 0.0 || !vis_y.is_finite() || !vis_h.is_finite()
+    {
+        return visible_height;
+    }
+    let vis_bottom = (vis_y.max(0.0) + vis_h.max(0.0)).min(unoccluded_h);
+    let raw_occluded = (unoccluded_h - vis_bottom).max(0.0);
+    let keyboard_loss = if subtract_safe_bottom {
+        let safe_bottom = cx.safe_area()[2];
+        let resting = if safe_bottom.is_finite() && safe_bottom > 0.0 {
+            safe_bottom
+        } else {
+            0.0
+        };
+        (raw_occluded - resting).max(0.0)
+    } else {
+        raw_occluded
+    };
+    if keyboard_loss > 0.0 {
+        Some(match visible_height.filter(|h| h.is_finite() && *h > 0.0) {
+            Some(visible) => (visible + keyboard_loss).min(unoccluded_h),
+            None => unoccluded_h,
+        })
+    } else {
+        visible_height
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SessionLayout {
     pub(crate) scroll_stack: bool,
@@ -518,39 +555,28 @@ pub fn dock_header<S: 'static>(spec: DockHeader<'_, S>) -> El {
             let font_size = (t.number("font-size-xs").px() * 0.87).max(10.0);
             let font =
                 rune::TextStyle::new(font_size, t.number("font-weight-medium").px()).lh(font_size);
-            let press = pill.on_open.clone();
-            let enter = pill.on_open;
-            let enter_action = std::rc::Rc::new(move |s: &mut S, _: &mut rune::Tx| enter(s));
+            let open = pill.on_open;
             actions = actions.child(
-                rune::row()
+                crate::chip::Chip::new(pill.label)
                     .key("pending-collapsed-pill")
-                    .role("button")
-                    .label(pill.label)
-                    .expanded(false)
-                    .focusable(true)
-                    .center_y()
-                    .min_h(19.0)
-                    .gap(t.space(Space::Xs).px())
-                    .px(t.space(Space::Sm).px())
-                    .py(t.space(Space::Xxs).px())
-                    .radius(t.length(crate::Length::ChipRadius).px())
-                    .fill(pill_bg)
-                    .hover(fg.alpha(0.22))
-                    .border(1.0, fg.alpha(0.28))
+                    .tone(crate::chip::ChipTone::Custom {
+                        bg: pill_bg,
+                        fg,
+                        border: Some(fg.alpha(0.28)),
+                    })
                     .border_layout()
-                    .focus_ring(
-                        t.metric("windowIconFocus", "outlineWidth").px(),
-                        -1.0,
-                        accent,
+                    .min_height(19.0)
+                    .uppercase()
+                    .font(font)
+                    .leading_icon(&crate::shell::icons::SHIELD_ALERT, 12.0)
+                    .build_button(
+                        pill.label,
+                        false,
+                        Some(fg.alpha(0.22)),
+                        true,
+                        move |s: &mut S, _| open(s),
                     )
-                    .on_press(move |s: &mut S| press(s))
-                    .on_key(layout::enter_action(enter_action))
-                    .child(
-                        rune::icon(&crate::shell::icons::SHIELD_ALERT, 12.0)
-                            .color(fg)
-                            .a11y_hidden(),
-                    )
-                    .child(rune::text(pill.label.to_uppercase()).font(font).color(fg)),
+                    .expanded(false),
             );
         }
         if let Some(nav) = spec.navigation {
@@ -669,14 +695,7 @@ pub fn dock_body() -> El {
         .padding(gap)
 }
 
-pub fn panel<S>(
-    cx: &Cx<S>,
-    picker: bool,
-    pending: bool,
-    has_error: bool,
-    collapsed: bool,
-    layout_viewport_height: Option<f32>,
-) -> El {
+pub fn panel<S>(cx: &Cx<S>, picker: bool, pending: bool, has_error: bool, collapsed: bool) -> El {
     let t = tokens(layout::dark());
     let gap = t.space(Space::Sm).px();
     let control = t.metric("button", "minHeight").px();
@@ -729,9 +748,7 @@ pub fn panel<S>(
         + gap * (sections + 1) as f32;
     let session = measured(cx, "session-stack", minimum);
     let shell = measured(cx, "application-shell", session);
-    let window = layout_viewport_height
-        .filter(|height| height.is_finite() && *height > 0.0)
-        .map_or(shell, |height| height.max(shell));
+    let window = finite_positive(cx.window_size().1).map_or(shell, |height| height.max(shell));
     // .interruption-dock max-height:min(60%,45vh), with the measured minimum winning.
     let bound = dock_bound(session, window, minimum);
     let natural_fields = if pending {
@@ -900,5 +917,198 @@ mod tests {
         assert!((dock_bound(700.0, 800.0, 120.0) - 360.0).abs() < 1e-3);
         // Measured usable minimum wins over both percentage bounds on short viewports.
         assert!((dock_bound(200.0, 320.0, 180.0) - 180.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn panel_uses_cx_window_size_for_45vh_across_overlay_and_resizes_content() {
+        #[derive(Default)]
+        struct Measured {
+            panel_h: f32,
+        }
+        fn view(_: &Measured, cx: &mut rune::Cx<Measured>) -> El {
+            crate::layout::render(cx, |cx| {
+                let dock = panel(cx, false, true, false, false)
+                    .on_layout_tx(|s: &mut Measured, bounds, _| s.panel_h = bounds[3])
+                    .child(rune::el().key("pending-header").w_full().h(32.0))
+                    .child(rune::el().key("pending-fields").w_full().h(400.0))
+                    .child(rune::el().key("pending-actions").w_full().h(32.0));
+                crate::layout::web_root(
+                    rune::col()
+                        .key("application-shell")
+                        .w_full()
+                        .h_full()
+                        .child(rune::el().w_full().h(104.0))
+                        .child(
+                            rune::col()
+                                .key("session-stack")
+                                .w_full()
+                                .grow(1.0)
+                                .min_h(0.0)
+                                .child(dock),
+                        ),
+                    None,
+                    cx.keyboard_inset(),
+                )
+            })
+        }
+        let mut rt = rune::Runtime::new(
+            Measured::default(),
+            view,
+            (390.0, 844.0),
+            rune::Env::default(),
+        );
+        let mut at = 0.0;
+        let mut settle = |rt: &mut rune::Runtime<Measured>| {
+            for _ in 0..4 {
+                rt.frame(at);
+                at += 16.0;
+            }
+        };
+        // Overlay keyboard (330 px): shell shrinks to 514 px, session-stack to 410 px,
+        // while Cx::window_size().1 stays 844 px -> min(60% of 410 = 246, 45% of 844 = 379.8) = 246.
+        rt.set_keyboard_inset(330.0);
+        settle(&mut rt);
+        assert!(
+            (rt.state.panel_h - 246.0).abs() < 0.5,
+            "overlay keyboard dock bound should use 60% of session (246), got {}",
+            rt.state.panel_h
+        );
+        // resizes-content (window shrinks to 514 px, keyboard_inset = 0):
+        // min(60% of 410 = 246, 45% of 514 = 231.3) = 231.3.
+        rt.set_keyboard_inset(0.0);
+        rt.set_viewport((390.0, 514.0), 1.0);
+        rt.set_unoccluded_viewport_size(Some((390.0, 844.0)));
+        rt.set_keyboard_resizes_viewport(true);
+        settle(&mut rt);
+        assert!(
+            (rt.state.panel_h - 231.3).abs() < 0.5,
+            "resizes-content dock bound should use 45vh of shrunken window (231.3), got {}",
+            rt.state.panel_h
+        );
+    }
+
+    #[test]
+    fn reference_viewport_height_tracks_overlay_resizes_content_safe_area_and_zoom() {
+        use std::cell::Cell;
+
+        struct Probe {
+            visible_height: Option<f32>,
+            subtract_safe_bottom: bool,
+            zoom: f32,
+            out: Cell<Option<f32>>,
+        }
+
+        fn view(s: &Probe, cx: &mut Cx<Probe>) -> El {
+            if (s.zoom - 1.0).abs() > 1e-4 {
+                cx.zoom(s.zoom);
+            }
+            s.out.set(reference_viewport_height(
+                cx,
+                s.visible_height,
+                s.subtract_safe_bottom,
+            ));
+            rune::el().size(10.0, 10.0)
+        }
+
+        fn sample(
+            size: (f32, f32),
+            visible_height: Option<f32>,
+            subtract_safe_bottom: bool,
+            zoom: f32,
+            configure: impl FnOnce(&mut rune::Runtime<Probe>),
+        ) -> Option<f32> {
+            let mut rt = rune::Runtime::new(
+                Probe {
+                    visible_height,
+                    subtract_safe_bottom,
+                    zoom,
+                    out: Cell::new(None),
+                },
+                view,
+                size,
+                rune::Env::default(),
+            );
+            configure(&mut rt);
+            rt.frame(0.0);
+            rt.state.out.get()
+        }
+
+        // Desktop / closed keyboard keeps visible height unchanged.
+        assert_eq!(
+            sample((390.0, 844.0), Some(764.0), false, 1.0, |_| {}),
+            Some(764.0)
+        );
+        assert_eq!(sample((390.0, 844.0), None, false, 1.0, |_| {}), None);
+
+        // Overlay keyboard (iOS Safari / Chrome Android resizes-visual): 340 px inset.
+        assert_eq!(
+            sample((390.0, 844.0), Some(424.0), false, 1.0, |rt| {
+                rt.set_keyboard_inset(340.0);
+            }),
+            Some(764.0)
+        );
+        // Frame 0 before session-shell lays out falls back to unoccluded viewport height.
+        assert_eq!(
+            sample((390.0, 844.0), None, false, 1.0, |rt| {
+                rt.set_keyboard_inset(340.0);
+            }),
+            Some(844.0)
+        );
+        // Stale pre-shrink layout height never overshoots unoccluded viewport height.
+        assert_eq!(
+            sample((390.0, 844.0), Some(764.0), false, 1.0, |rt| {
+                rt.set_keyboard_inset(340.0);
+            }),
+            Some(844.0)
+        );
+
+        // Overlay keyboard with visualViewport.offsetTop pan (y = 20, h = 504 -> bottom = 524, loss = 320).
+        assert_eq!(
+            sample((390.0, 844.0), Some(444.0), false, 1.0, |rt| {
+                rt.set_visible_viewport(Some([0.0, 20.0, 390.0, 504.0]));
+            }),
+            Some(764.0)
+        );
+
+        // resizes-content (Firefox Android PWA / Chrome Android resizes-content):
+        // window shrinks from 845 to 475, keyboard_inset stays 0, unoccluded retains 845.
+        assert_eq!(
+            sample((390.0, 475.0), Some(420.0), false, 1.0, |rt| {
+                rt.set_unoccluded_viewport_size(Some((390.0, 845.0)));
+                rt.set_keyboard_resizes_viewport(true);
+            }),
+            Some(790.0)
+        );
+        assert_eq!(
+            sample((390.0, 475.0), None, false, 1.0, |rt| {
+                rt.set_unoccluded_viewport_size(Some((390.0, 845.0)));
+                rt.set_keyboard_resizes_viewport(true);
+            }),
+            Some(845.0)
+        );
+
+        // Native mobile safe_area pads by safe_bottom.max(keyboard_inset): only excess over safe_bottom is added back.
+        assert_eq!(
+            sample((411.0, 890.0), Some(450.0), true, 1.0, |rt| {
+                rt.set_safe_area([48.0, 0.0, 34.0, 0.0]);
+                rt.set_keyboard_inset(312.0);
+            }),
+            Some(728.0)
+        );
+        assert_eq!(
+            sample((411.0, 890.0), Some(728.0), true, 1.0, |rt| {
+                rt.set_safe_area([48.0, 0.0, 34.0, 0.0]);
+                rt.set_keyboard_inset(20.0);
+            }),
+            Some(728.0)
+        );
+
+        // View zoom divides unoccluded and visible viewports together.
+        assert_eq!(
+            sample((600.0, 800.0), Some(210.0), false, 2.0, |rt| {
+                rt.set_keyboard_inset(300.0);
+            }),
+            Some(360.0)
+        );
     }
 }

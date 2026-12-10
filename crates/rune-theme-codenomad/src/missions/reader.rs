@@ -1,14 +1,10 @@
-use super::{
-    ARROW_UP_RIGHT, META_ICON_SIZE, StatusTone, TOOLBAR_BUTTON_SIZE, TOOLBAR_ICON_SIZE,
-    status_badge,
-};
+use super::{ARROW_UP_RIGHT, META_ICON_SIZE, StatusTone, TOOLBAR_ICON_SIZE, status_badge};
 use crate::{
-    Space, TextRole,
-    icon_button::IconButton,
+    Space, TextRole, info_trigger,
     layout::{self, Layout, dark},
     tokens,
 };
-use rune::{El, TextStyle, Tx, col, icon, row, text};
+use rune::{El, TextStyle, Tx, col, row, text};
 use std::rc::Rc;
 
 /// Left-aligned narrow reading column (`~640px`, matching Solid `.mission-reader article` `90ch`).
@@ -24,26 +20,12 @@ pub fn reader_column(content: El) -> El {
     )
 }
 
-/// Standalone info icon row rendered below the Mission Reader header band. Like every "i", it
-/// shows its tip on click only.
+/// Standalone info icon row rendered below the Mission Reader header band.
 pub fn reader_info_row<S: 'static>(tip: &str, open: bool, toggle: impl Fn(&mut S) + 'static) -> El {
-    let toggle: crate::primitives::TxAction<S> = std::rc::Rc::new(move |s, _| toggle(s));
-    let button = IconButton::disclosure(&crate::timeline::icons::INFO, tip, open)
-        .neutral_treatment()
-        .key("mission-reader-info")
-        .size(20.0)
-        .icon_size(14.0)
-        .no_help()
-        .description(tip)
-        .activate_on_space(false)
-        .on_press_rc(toggle.clone())
-        .build();
-    let button = if open {
-        crate::settings::pinned_info(button, tip, toggle)
-    } else {
-        button
-    };
-    row().full_width().center_y().child(button)
+    row()
+        .full_width()
+        .center_y()
+        .child(info_trigger::tip(tip, tip, open, toggle).key("mission-reader-info"))
 }
 
 /// Section heading inside the Mission Reader body, rendered in white body text.
@@ -117,40 +99,18 @@ pub fn reader_header(
     bar.child(close_button)
 }
 
-/// Compact header action button in Mission Reader (`Open conversation`, matching Solid
-/// `.window-action.mission-reader-open`).
+/// Compact header action button in Mission Reader (`Open conversation`).
 pub fn reader_open_conversation_button<S: 'static>(
     label: &str,
     on_press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
-    let t = tokens(dark());
-    let size = t.number("font-size-sm").px();
-    let style = TextStyle::new(size, t.number("font-weight-regular").px())
-        .lh(size * t.number("line-height-tight").px());
-    let action = Rc::new(on_press);
-    let click = action.clone();
-    row()
+    crate::button::Button::secondary(label)
+        .control_size(rune_kit::ControlSize::Small)
+        .icon(&ARROW_UP_RIGHT)
+        .icon_size(TOOLBAR_ICON_SIZE)
+        .on_press_tx(on_press)
+        .build()
         .shrink()
-        .min_h(TOOLBAR_BUTTON_SIZE)
-        .center_y()
-        .px(t.space(Space::Sm).px())
-        .py(t.space(Space::Xxs).px())
-        .gap(t.space(Space::Xs).px())
-        .fill(t.color("surface-control"))
-        .border(1.0, t.color("border-base"))
-        .hover(t.color("surface-hover-overlay"))
-        .focus_ring(1.0, -1.0, t.color("focus-ring-color"))
-        .focusable(true)
-        .role("button")
-        .label(label)
-        .on_press_tx(move |s, tx| click(s, tx))
-        .on_key(layout::enter_action(action))
-        .child(
-            icon(&ARROW_UP_RIGHT, TOOLBAR_ICON_SIZE)
-                .color(t.color("text-primary"))
-                .a11y_hidden(),
-        )
-        .child(text(label).font(style).color(t.color("text-primary")))
 }
 
 /// Native `<details><summary>` disclosure trigger inside the Mission Reader (`▸ Brief de tâche`,
@@ -182,7 +142,7 @@ pub fn reader_disclosure_trigger<S: 'static>(
         .role("button")
         .label(label)
         .expanded(open)
-        .on_press_tx(move |s, tx| click(s, tx))
+        .on_press(move |s: &mut S, tx: &mut rune::Tx| click(s, tx))
         .on_key(layout::enter_action(action))
         .child(crate::disclosure::chevron(open, META_ICON_SIZE).color(t.color("text-secondary")))
         .child(
@@ -204,52 +164,20 @@ pub fn reader_status_line(label: &str) -> El {
         .wrap_anywhere()
 }
 
-/// Inline dependency / task navigation link matching Solid `.mission-task-link`.
+/// Inline dependency / task navigation button inside the Mission Reader.
 pub fn reader_task_link<S: 'static>(
     label: &str,
     disabled: bool,
     on_press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
-    let t = tokens(dark());
-    let size = t.number("font-size-sm").px();
-    let style = TextStyle::new(size, t.number("font-weight-regular").px())
-        .lh(size * t.number("line-height-normal").px());
-    let mut link_text = text(label)
-        .font(style)
-        .color(t.color(if disabled {
-            "text-muted"
-        } else {
-            "text-secondary"
-        }))
-        .wrap_anywhere()
-        .shrink()
-        .min_w(0.0);
-    if !disabled {
-        link_text = link_text.group_color(t.color("accent-primary"));
-    }
-    let mut btn = row()
+    crate::button::Button::link(label)
+        .control_size(rune_kit::ControlSize::Mini)
+        .disabled(disabled)
+        .on_press_tx(on_press)
+        .build()
         .self_start()
         .shrink()
         .min_w(0.0)
-        .center_y()
-        .py(2.0)
-        .role("button")
-        .label(label)
-        .disabled(disabled)
-        .focusable(!disabled)
-        .focus_ring(1.0, -1.0, t.color("focus-ring-color"))
-        .child(link_text);
-    if disabled {
-        return btn.opacity(0.5);
-    }
-    let action = Rc::new(on_press);
-    let click = action.clone();
-    btn = btn
-        .hover(t.color("surface-hover-overlay"))
-        .hover_group()
-        .on_press_tx(move |s, tx| click(s, tx))
-        .on_key(layout::enter_action(action));
-    btn
 }
 
 /// Compact technical metadata line (`key · role · status`) inside `▸ Détails techniques`.

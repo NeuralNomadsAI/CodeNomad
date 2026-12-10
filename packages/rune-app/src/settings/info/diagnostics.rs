@@ -1,4 +1,4 @@
-use super::{Info, Preferences, addresses, card, listening_mode, server_os, value_text};
+use super::{Info, Preferences, addresses, listening_mode, server_os, value_text};
 use crate::{
     backend::Backend,
     platform::{self, diagnostics as device},
@@ -165,110 +165,104 @@ impl Diagnostics {
         let save = shared.clone();
         let bug = shared.clone();
         let disabled = !ready || self.saving || self.copy.is_some();
-        chrome::card(
-            card("settings.info.diagnostics.title")
-                .child(chrome::note_box(t("settings.info.diagnostics.privacy")))
-                .child(
-                    layout::action_row()
-                        .child(layout::button_tx(
-                            t("settings.info.diagnostics.copy"),
-                            disabled,
-                            move |s, tx| {
-                                let Some(info) = access(s) else {
-                                    return;
-                                };
-                                let prefs = copy.borrow();
-                                let Some(meta) = info.current(&prefs) else {
-                                    return;
-                                };
-                                let report = report(
-                                    meta,
-                                    info.diagnostics.opencode.as_ref(),
-                                    &info.diagnostics.os(),
-                                );
-                                let seq = info.diagnostics.begin_feedback();
-                                copy_report(info, &prefs, tx, access, seq, report);
-                            },
-                        ))
-                        .child(layout::button_tx(
-                            t("settings.info.diagnostics.download"),
-                            disabled,
-                            move |s, tx| {
-                                let Some(info) = access(s) else {
-                                    return;
-                                };
-                                let prefs = save.borrow();
-                                let Some(meta) = info.current(&prefs) else {
-                                    return;
-                                };
-                                let report = report(
-                                    meta,
-                                    info.diagnostics.opencode.as_ref(),
-                                    &info.diagnostics.os(),
-                                );
-                                let name = utc_stamp().map_or_else(
-                                    || "codenomad-diagnostics.txt".into(),
-                                    |stamp| {
-                                        format!(
-                                            "codenomad-diagnostics-{}.txt",
-                                            stamp.replace(':', "-")
-                                        )
-                                    },
-                                );
-                                let seq = info.diagnostics.begin_feedback();
-                                save_report(info, &prefs, tx, access, seq, name, report);
-                            },
-                        ))
-                        .child(chrome::primary_action_tx(
-                            t("settings.info.diagnostics.reportBug"),
-                            !ready,
-                            move |s, tx| {
-                                if crate::settings::refuse_external_activation() {
-                                    return;
-                                }
-                                let Some(info) = access(s) else {
-                                    return;
-                                };
-                                let prefs = bug.borrow();
-                                let Some(meta) = info.current(&prefs) else {
-                                    return;
-                                };
-                                let link = bug_link(
-                                    meta,
-                                    info.diagnostics.opencode.as_ref(),
-                                    info.diagnostics.form,
-                                    info.diagnostics.client_os.as_deref(),
-                                );
-                                let owner = info.owner.clone();
-                                let seq = info.diagnostics.begin_feedback();
-                                let launch =
-                                    tx.open_url_then(&link, move |s: &mut S, result, _| {
-                                        if let Some(info) = access(s)
-                                            && info.owner == owner
-                                            && info.diagnostics.feedback_seq == seq
-                                        {
-                                            info.diagnostics.feedback = result
-                                                .is_err()
-                                                .then_some("settings.info.actions.failed");
-                                        }
-                                    });
-                                if launch.is_err() {
+        rune_theme_codenomad::card::Card::section()
+            .child(chrome::card_title(t("settings.info.diagnostics.title")))
+            .child(chrome::note_box(t("settings.info.diagnostics.privacy")))
+            .child(
+                layout::action_row()
+                    .child(layout::button_tx(
+                        t("settings.info.diagnostics.copy"),
+                        disabled,
+                        move |s, tx| {
+                            let Some(info) = access(s) else {
+                                return;
+                            };
+                            let prefs = copy.borrow();
+                            let Some(meta) = info.current(&prefs) else {
+                                return;
+                            };
+                            let report = report(
+                                meta,
+                                info.diagnostics.opencode.as_ref(),
+                                &info.diagnostics.os(),
+                            );
+                            let seq = info.diagnostics.begin_feedback();
+                            copy_report(info, &prefs, tx, access, seq, report);
+                        },
+                    ))
+                    .child(layout::button_tx(
+                        t("settings.info.diagnostics.download"),
+                        disabled,
+                        move |s, tx| {
+                            let Some(info) = access(s) else {
+                                return;
+                            };
+                            let prefs = save.borrow();
+                            let Some(meta) = info.current(&prefs) else {
+                                return;
+                            };
+                            let report = report(
+                                meta,
+                                info.diagnostics.opencode.as_ref(),
+                                &info.diagnostics.os(),
+                            );
+                            let name = utc_stamp().map_or_else(
+                                || "codenomad-diagnostics.txt".into(),
+                                |stamp| {
+                                    format!("codenomad-diagnostics-{}.txt", stamp.replace(':', "-"))
+                                },
+                            );
+                            let seq = info.diagnostics.begin_feedback();
+                            save_report(info, &prefs, tx, access, seq, name, report);
+                        },
+                    ))
+                    .child(chrome::primary_action_tx(
+                        t("settings.info.diagnostics.reportBug"),
+                        !ready,
+                        move |s, tx| {
+                            if crate::settings::refuse_external_activation() {
+                                return;
+                            }
+                            let Some(info) = access(s) else {
+                                return;
+                            };
+                            let prefs = bug.borrow();
+                            let Some(meta) = info.current(&prefs) else {
+                                return;
+                            };
+                            let link = bug_link(
+                                meta,
+                                info.diagnostics.opencode.as_ref(),
+                                info.diagnostics.form,
+                                info.diagnostics.client_os.as_deref(),
+                            );
+                            let owner = info.owner.clone();
+                            let seq = info.diagnostics.begin_feedback();
+                            let launch = tx.open_url_then(&link, move |s: &mut S, result, _| {
+                                if let Some(info) = access(s)
+                                    && info.owner == owner
+                                    && info.diagnostics.feedback_seq == seq
+                                {
                                     info.diagnostics.feedback =
-                                        Some("settings.info.actions.failed");
+                                        result.is_err().then_some("settings.info.actions.failed");
                                 }
-                            },
-                        )),
-                )
-                .children(self.feedback.map(|key| {
-                    text(t(key))
-                        .role(if key.ends_with(".copied") {
-                            "status"
-                        } else {
-                            "alert"
-                        })
-                        .wrap()
-                })),
-        )
+                            });
+                            if launch.is_err() {
+                                info.diagnostics.feedback = Some("settings.info.actions.failed");
+                            }
+                        },
+                    )),
+            )
+            .maybe_child(self.feedback.map(|key| {
+                text(t(key))
+                    .role(if key.ends_with(".copied") {
+                        "status"
+                    } else {
+                        "alert"
+                    })
+                    .wrap()
+            }))
+            .build()
     }
 }
 

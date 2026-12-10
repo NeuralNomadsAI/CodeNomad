@@ -72,8 +72,8 @@ pub(crate) use connection::{
 };
 pub(super) use menus::current_recent_rows;
 pub(crate) use menus::{
-    dismiss_recent_menu, persist_recent_name, recent_menu_open, recent_menu_state, remove_recent,
-    rename_recent,
+    dismiss_recent_menu, persist_recent_name, recent_menu_open, recent_menu_state,
+    remember_kept_recent, remove_recent, rename_recent,
 };
 pub(crate) use placement::place;
 use poll::apply_connected;
@@ -186,7 +186,7 @@ pub struct Launcher {
     recent_save_job: Option<(u64, Receiver<codenomad_client::settings::PatchOutcome>)>,
     pending_recent_save: Option<Vec<serde_json::Value>>,
     last_patched_recents: Option<Vec<serde_json::Value>>,
-    pub(crate) recent_menu: rune_theme_codenomad::launcher::menu::State<State>,
+    pub(crate) recent_menu: rune_theme_codenomad::action_menu::State<State>,
     pub(crate) open_recent_menu: Option<String>,
     pub(crate) clone: clone::CloneState,
     pub(crate) disconnected: disconnected::DisconnectedState,
@@ -202,6 +202,7 @@ pub struct Launcher {
     pub(crate) linked: linked::Linked,
     pub(crate) consumed_cursors: HashSet<u64>,
     pub(crate) listing_epoch: u64,
+    pub(crate) sessions_revision: u64,
     pub pending: bool,
     listing: bool,
     pub error: Option<&'static str>,
@@ -377,15 +378,18 @@ impl Launcher {
                 || self.workspace_stream_generation == 0
                 || self.workspace_stream_generation % 2 == 1)
     }
-    pub fn local_connection(&self) -> bool {
+    pub(crate) fn has_local_host(&self) -> bool {
         #[cfg(not(target_arch = "wasm32"))]
         {
-            self.host.is_some() && self.saved_server.is_none()
+            self.host.is_some()
         }
         #[cfg(target_arch = "wasm32")]
         {
             false
         }
+    }
+    pub fn local_connection(&self) -> bool {
+        self.has_local_host() && self.saved_server.is_none()
     }
     #[cfg(not(target_arch = "wasm32"))]
     pub fn state_directory(&self) -> Option<std::path::PathBuf> {
@@ -517,6 +521,7 @@ impl Launcher {
             linked: Default::default(),
             consumed_cursors: HashSet::new(),
             listing_epoch: 0,
+            sessions_revision: 0,
             pending: starting,
             listing: false,
             error: None,
@@ -565,6 +570,10 @@ impl Launcher {
         self.pending = false;
         self.result = None;
         self.cold_selection = None;
+    }
+
+    pub(crate) fn bump_sessions_revision(&mut self) {
+        self.sessions_revision = self.sessions_revision.wrapping_add(1);
     }
 
     pub(crate) fn renewing_managed_session(&self) -> bool {

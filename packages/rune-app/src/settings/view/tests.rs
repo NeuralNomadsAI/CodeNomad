@@ -323,7 +323,7 @@ fn contrast_control_changes_only_the_contrast_choice() {
     rt.frame(0.02);
     let tree = rt.accessibility_json();
     let group = node(&tree, "contrast-mode").unwrap();
-    let off = node(group, "segment2").unwrap();
+    let off = node(group, "contrast-mode-segment2").unwrap();
     let bounds = off["bounds"].as_array().unwrap();
     let center =
         |i: usize| (bounds[i].as_f64().unwrap() + bounds[i + 2].as_f64().unwrap() / 2.0) as f32;
@@ -631,9 +631,9 @@ fn settings_mode_keeps_keyboard_focus_while_the_choice_is_unconfirmed() {
     drop(prefs);
     let mut runtime = Runtime::new(state, view, chrome::WINDOW_SIZE, Env::new(false, 1.0));
     runtime.frame(0.0);
-    runtime.update(|_, tx| tx.focus("segment0", true));
+    runtime.update(|_, tx| tx.focus("theme-mode-segment0", true));
     runtime.frame(0.02);
-    for key in ["segment1", "segment2"] {
+    for key in ["theme-mode-segment1", "theme-mode-segment2"] {
         let event = rune::KeyEvent {
             key: rune::Key::Right,
             mods: rune::Mods::default(),
@@ -1104,7 +1104,7 @@ fn conversation_preferences_render_presets_headers_and_all_21_rows_in_solid_orde
             "heading" if !name.is_empty() => headings.push(name.to_owned()),
             "column-header" => columns.push(name.to_owned()),
             "row-header" => rowheaders.push(name.to_owned()),
-            "button" if matches!(name, "Nothing" | "Minimal" | "Balanced" | "Everything") => {
+            "radio-button" if matches!(name, "Nothing" | "Minimal" | "Balanced" | "Everything") => {
                 let checked = node["states"]
                     .as_array()
                     .is_some_and(|states| states.iter().any(|s| s == "checked"));

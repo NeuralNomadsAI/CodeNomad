@@ -1,5 +1,4 @@
 use super::{
-    icons::LOADER,
     tool_parts::{ToolStatus, tool_status},
     typography::{
         HEADER_BAR_MIN_HEIGHT, duration_font, focus_outline, header_label_font, header_mono,
@@ -11,7 +10,7 @@ use crate::{
     layout::{self, Layout, dark},
     tokens,
 };
-use rune::{El, Tx, col, icon, row, text};
+use rune::{El, Tx, col, row, text};
 use std::rc::Rc;
 
 pub fn io_section_header<S: 'static>(
@@ -38,7 +37,7 @@ pub fn io_section_header<S: 'static>(
         .focusable(true)
         .hover(t.color("message-part-hover"))
         .focus_ring(outline, -outline, t.color("focus-ring-color"))
-        .on_press_tx(move |s, tx| on_press(s, tx))
+        .on_press(move |s: &mut S, tx: &mut rune::Tx| on_press(s, tx))
         .on_key(layout::enter_action(action))
         .child(crate::disclosure::transcript_chevron(expanded))
         .child(
@@ -129,7 +128,7 @@ pub fn nested_tool_header<S: 'static>(
         .focusable(true)
         .hover(t.color("message-part-hover"))
         .focus_ring(outline, -outline, t.color("focus-ring-color"))
-        .on_press_tx(move |s, tx| on_press(s, tx))
+        .on_press(move |s: &mut S, tx: &mut rune::Tx| on_press(s, tx))
         .on_key(layout::enter_action(action))
         .child(crate::disclosure::transcript_chevron(expanded))
         .child(
@@ -203,11 +202,11 @@ pub fn group_header_with_actions<S: 'static>(
         .focus_ring(outline, -outline, t.color("focus-ring-color"))
         .child(crate::disclosure::transcript_chevron(expanded))
         .children(running.then(|| {
-            icon(&LOADER, t.length(crate::Length::Icon).px())
-                .key("tool-group-spinner")
+            crate::loading::LoadingIndicator::spinner()
+                .size(crate::loading::LoaderSize::Icon)
                 .color(t.color("text-secondary"))
-                .a11y_hidden()
-                .looping(rune::LoopSpec::rotation(1.0))
+                .key("tool-group-spinner")
+                .build()
         }));
     if let Some(meta) = agent_meta.map(str::trim).filter(|m| !m.is_empty()) {
         trigger = trigger.child(
@@ -238,7 +237,7 @@ pub fn group_header_with_actions<S: 'static>(
         trigger
     } else {
         trigger
-            .on_press_tx(move |s, tx| on_press(s, tx))
+            .on_press(move |s: &mut S, tx: &mut rune::Tx| on_press(s, tx))
             .on_key(layout::enter_action(action))
     };
     row()
@@ -287,7 +286,7 @@ pub fn patch_file_card<S: 'static>(
                 .focusable(true)
                 .hover(t.color("message-part-hover"))
                 .focus_ring(outline, -outline, t.color("focus-ring-color"))
-                .on_press_tx(move |s, tx| on_press(s, tx))
+                .on_press(move |s: &mut S, tx: &mut rune::Tx| on_press(s, tx))
                 .on_key(layout::enter_action(action))
                 .child(crate::disclosure::transcript_chevron(expanded)),
         );
@@ -320,31 +319,28 @@ pub fn patch_file_card<S: 'static>(
         }
         header = header.child(counts);
     }
-    let mut card = col()
+    let body_el = body.map(|body| {
+        col()
+            .w_full()
+            .pad(Space::Sm)
+            .separate(Space::Sm)
+            .child(body)
+    });
+    let diag_el = diagnostics.map(|diag| {
+        col()
+            .w_full()
+            .px(t.space(Space::Sm).px())
+            .pb(t.space(Space::Sm).px())
+            .child(diag)
+    });
+    crate::card::Card::transparent()
         .key(card_key)
-        .w_full()
-        .border(1.0, t.color("border-base"))
-        .border_layout()
-        .child(header);
-    if let Some(body) = body {
-        card = card.child(
-            col()
-                .w_full()
-                .pad(Space::Sm)
-                .separate(Space::Sm)
-                .child(body),
-        );
-    }
-    if let Some(diag) = diagnostics {
-        card = card.child(
-            col()
-                .w_full()
-                .px(t.space(Space::Sm).px())
-                .pb(t.space(Space::Sm).px())
-                .child(diag),
-        );
-    }
-    card
+        .pad_style(crate::card::CardPadding::None)
+        .no_gap()
+        .child(header)
+        .maybe_child(body_el)
+        .maybe_child(diag_el)
+        .build()
 }
 
 pub fn code_block_frame(language: Option<&str>, actions: Vec<El>, body: El) -> El {
@@ -372,12 +368,7 @@ pub fn code_block_frame(language: Option<&str>, actions: Vec<El>, body: El) -> E
                 .min_w(0.0),
         )
         .children(actions);
-    col()
-        .w_full()
-        .border(1.0, t.color("border-base"))
-        .border_layout()
-        .child(header)
-        .child(body)
+    crate::card::framed(crate::card::CardSurface::Transparent, header, body)
 }
 
 pub fn diff_frame(aria_label: &str, title: Option<&str>, actions: Vec<El>, body: El) -> El {
@@ -404,10 +395,5 @@ pub fn diff_frame(aria_label: &str, title: Option<&str>, actions: Vec<El>, body:
                 .min_w(0.0),
         )
         .children(actions);
-    col()
-        .w_full()
-        .border(1.0, t.color("border-base"))
-        .border_layout()
-        .child(header)
-        .child(body)
+    crate::card::framed(crate::card::CardSurface::Transparent, header, body)
 }

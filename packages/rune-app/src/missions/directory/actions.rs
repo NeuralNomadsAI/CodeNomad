@@ -55,6 +55,18 @@ impl Panel {
         (self.wake)();
     }
 
+    pub(in crate::missions) fn open_create_sub_mission(&mut self, parent_id: &str) {
+        self.overflow_menu_open = false;
+        self.briefs.close();
+        self.one_time.open_create_with_parent(
+            &self.backend,
+            &self.reads,
+            &self.wake,
+            Some(parent_id.to_owned()),
+        );
+        (self.wake)();
+    }
+
     pub(in crate::missions) fn schedule_new_mission(&mut self) {
         if self.one_time.busy || self.calendars.unavailable {
             return;
@@ -94,6 +106,31 @@ impl Panel {
         let editor = self.calendars.editor.as_mut()?;
         editor.validation_error = None;
         Some(&mut editor.schedule)
+    }
+
+    pub(in crate::missions) fn set_calendar_schedule_picker(
+        &mut self,
+        picker: Option<calendars::SchedulePicker>,
+    ) {
+        if self.calendars.busy_mutation() {
+            return;
+        }
+        if let Some(draft) = self.one_time.create_draft_mut()
+            && let Some(calendar) = draft.calendar.as_mut()
+        {
+            if calendar.last_request.is_some() {
+                return;
+            }
+            if picker.is_some() {
+                draft.open_picker = None;
+                calendar.coordinator.picker_open = false;
+            }
+            calendar.schedule.open_picker = picker;
+            return;
+        }
+        if let Some(editor) = self.calendars.editor.as_mut() {
+            editor.schedule.open_picker = picker;
+        }
     }
 
     pub(in crate::missions) fn coordinator_choice(
@@ -285,19 +322,6 @@ impl Panel {
     pub(in crate::missions) fn ensure_one_time_catalog(&mut self) {
         self.one_time
             .ensure_catalog(&self.backend, &self.reads, &self.wake);
-    }
-
-    pub(in crate::missions) fn load_followed_sources(&mut self, more: bool) {
-        if self.one_time.busy {
-            return;
-        }
-        if let Some(one_time::Mode::Create(draft)) = &mut self.one_time.mode
-            && draft.uncertain_request.is_none()
-        {
-            draft
-                .followed
-                .load(&self.backend, self.project.as_deref(), &self.wake, more);
-        }
     }
 
     pub(in crate::missions) fn submit_one_time(&mut self) {

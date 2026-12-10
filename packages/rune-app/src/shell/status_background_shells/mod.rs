@@ -16,7 +16,6 @@ use rune::{El, Tx, col, text};
 use rune_theme_codenomad::{
     Space, TextRole, git_panel,
     layout::{self, Layout},
-    settings,
     shell_output::{self, ShellRowState},
 };
 
@@ -623,35 +622,30 @@ fn confirm_remove_card(s: &State, shell: &ShellInfo, busy: bool) -> El {
                 .wrap(),
         )
         .child(text(&message).text_role(TextRole::Small).wrap())
-        .child(
-            layout::action_row()
-                .child(
-                    layout::button_tx(
-                        t("alertDialog.actions.cancel"),
-                        busy,
-                        screen::action_tx(&scope_cancel, |s, tx| {
-                            s.status_services
-                                .background_shells
-                                .cancel_remove_confirm(tx);
-                        }),
-                    )
-                    .key("background-shell-confirm-cancel")
-                    .autofocus(),
-                )
-                .child(
-                    layout::button(
-                        confirm_label,
-                        busy,
-                        screen::action(&scope_confirm, move |s| {
-                            let wake = s.wake.clone();
-                            s.status_services
-                                .background_shells
-                                .terminate_shell(id.clone(), &wake);
-                        }),
-                    )
-                    .key("background-shell-confirm-ok"),
-                ),
-        )
+        .child(rune_theme_codenomad::button::confirm_footer(
+            layout::button_tx(
+                t("alertDialog.actions.cancel"),
+                busy,
+                screen::action_tx(&scope_cancel, |s, tx| {
+                    s.status_services
+                        .background_shells
+                        .cancel_remove_confirm(tx);
+                }),
+            )
+            .key("background-shell-confirm-cancel")
+            .autofocus(),
+            layout::danger_button(
+                confirm_label,
+                busy,
+                screen::action(&scope_confirm, move |s| {
+                    let wake = s.wake.clone();
+                    s.status_services
+                        .background_shells
+                        .terminate_shell(id.clone(), &wake);
+                }),
+            )
+            .key("background-shell-confirm-ok"),
+        ))
         .on_key(move |s: &mut State, key, tx| {
             if s.current_scope(&escape_scope)
                 && !tx.key_repeat()
@@ -716,8 +710,10 @@ pub(super) fn view(s: &State) -> Option<El> {
         let mut content = col().full_width().separate(Space::Xs);
 
         if let Some(err) = &panel.error {
-            content = content
-                .child(settings::palette::save_error(err).key("background-shells-action-error"));
+            content = content.child(
+                rune_theme_codenomad::feedback::inline_error(err)
+                    .key("background-shells-action-error"),
+            );
         }
 
         if let Some(confirm_id) = &panel.confirm_remove_id

@@ -1,6 +1,6 @@
 use std::{
     cell::{Cell, RefCell},
-    collections::HashMap,
+    collections::{HashMap, VecDeque},
     rc::Rc,
     sync::{Arc, Mutex},
 };
@@ -37,14 +37,138 @@ pub(super) fn open_work_item(url: &str, done: Completer, tx: &mut Tx) {
     done.complete(status);
 }
 
+fn cancel_requests(requests: Vec<Request>) {
+    for request in requests {
+        match request {
+            Request::Prefill(_, done) => done.complete("cancelled"),
+            Request::Show(_) => {}
+            Request::OpenWorkItem(_, done) => done.complete("unavailable"),
+            Request::ConfirmWorktree(pending) => pending.refuse("changed"),
+        }
+    }
+}
+
+const MAX_CACHED_IMAGES: usize = 128;
+
+#[derive(Default)]
+struct ImageBytesCache {
+    entries: HashMap<String, Option<Arc<[u8]>>>,
+    /// LRU order of settled (`Some`) image byte entries; in-flight/failed `None` sentinels are
+    /// never evicted while a conversation is active so deduplication cannot storm.
+    settled_order: VecDeque<String>,
+}
+
+impl ImageBytesCache {
+    fn get_and_touch(&mut self, key: &str) -> Option<Option<Arc<[u8]>>> {
+        let entry = self.entries.get(key)?.clone();
+        if entry.is_some() && self.settled_order.back().map(String::as_str) != Some(key) {
+            self.settled_order.retain(|existing| existing != key);
+            self.settled_order.push_back(key.to_owned());
+        }
+        Some(entry)
+    }
+
+    fn insert_pending(&mut self, key: String) {
+        self.entries.entry(key).or_insert(None);
+    }
+
+    fn insert_settled(&mut self, key: String, bytes: Arc<[u8]>) {
+        self.settled_order.retain(|existing| existing != &key);
+        while self.settled_order.len() >= MAX_CACHED_IMAGES {
+            if let Some(oldest) = self.settled_order.pop_front()
+                && matches!(self.entries.get(&oldest), Some(Some(_)))
+            {
+                self.entries.remove(&oldest);
+            }
+        }
+        self.settled_order.push_back(key.clone());
+        self.entries.insert(key, Some(bytes));
+    }
+
+    fn clear(&mut self) {
+        self.entries.clear();
+        self.settled_order.clear();
+    }
+
+    #[cfg(test)]
+    fn is_empty(&self) -> bool {
+        self.entries.is_empty() && self.settled_order.is_empty()
+    }
+
+    #[cfg(test)]
+    fn settled_len(&self) -> usize {
+        self.settled_order.len()
+    }
+
+    #[cfg(test)]
+    fn contains_key(&self, key: &str) -> bool {
+        self.entries.contains_key(key)
+    }
+}
+
+#[derive(Default)]
+struct DecodedImageCache {
+    entries: HashMap<String, rune::Image>,
+    order: VecDeque<String>,
+}
+
+impl DecodedImageCache {
+    fn get(&mut self, key: &str) -> Option<rune::Image> {
+        let image = self.entries.get(key)?.clone();
+        if self.order.back().map(String::as_str) != Some(key) {
+            self.order.retain(|existing| existing != key);
+            self.order.push_back(key.to_owned());
+        }
+        Some(image)
+    }
+
+    fn insert(&mut self, key: String, image: rune::Image) {
+        self.order.retain(|existing| existing != &key);
+        while self.order.len() >= MAX_CACHED_IMAGES {
+            if let Some(oldest) = self.order.pop_front() {
+                self.entries.remove(&oldest);
+            }
+        }
+        self.order.push_back(key.clone());
+        self.entries.insert(key, image);
+    }
+
+    fn clear(&mut self) {
+        self.entries.clear();
+        self.order.clear();
+    }
+
+    fn ready_count(&self) -> usize {
+        self.entries
+            .values()
+            .filter(|image| image.is_ready())
+            .count()
+    }
+
+    #[cfg(test)]
+    fn is_empty(&self) -> bool {
+        self.entries.is_empty() && self.order.is_empty()
+    }
+
+    #[cfg(test)]
+    fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    #[cfg(test)]
+    fn contains_key(&self, key: &str) -> bool {
+        self.entries.contains_key(key)
+    }
+}
+
 pub(super) struct Lent {
     backend: Backend,
     id: String,
     digest: String,
-    shared: Arc<Shared>,
+    pub(super) shared: Arc<Shared>,
     session: Rc<RefCell<Option<String>>>,
     cache: ImageCache,
-    images: RefCell<HashMap<String, rune::Image>>,
+    images: RefCell<DecodedImageCache>,
     viewport_images: RefCell<HashMap<String, (Arc<[u8]>, rune::Image)>>,
     ready: Cell<usize>,
     wake: codenomad_client::Wake,
@@ -54,7 +178,7 @@ pub(super) struct Lent {
 #[derive(Default)]
 pub(super) struct Shared {
     /// An image's bytes by target digest; `None` while they are read or when they cannot be.
-    bytes: Mutex<HashMap<String, Option<Arc<[u8]>>>>,
+    bytes: Mutex<ImageBytesCache>,
     /// Persistent streaming RGBA surfaces for integration viewports (zero decode, atlas reuse).
     pub(super) viewport_rgba: Mutex<HashMap<String, (ViewportBuffer, [u32; 2], u64)>>,
     /// Fallback encoded frame bytes for integration viewports when raw RGBA is unavailable.
@@ -170,16 +294,28 @@ impl Services for Lent {
                 .unwrap_or("default")
                 .to_owned();
             let payload = input.to_json();
-            let sent_direct = shared
+            let outcome = shared
                 .direct_streams
                 .lock()
                 .unwrap()
                 .get(&key)
                 .filter(|stream| stream.serves(session.as_deref()))
-                .is_some_and(|stream| stream.send_input(&payload));
-            if sent_direct {
-                done.complete(data(&serde_json::json!({ "status": "ok", "direct": true })));
-                return;
+                .map_or(super::viewport_stream::SendInput::Fallback, |stream| {
+                    stream.send_input(&payload)
+                });
+            match outcome {
+                super::viewport_stream::SendInput::Sent => {
+                    done.complete(data(&serde_json::json!({ "status": "ok", "direct": true })));
+                    return;
+                }
+                super::viewport_stream::SendInput::Full => {
+                    // Backpressure: drop excess input without falling through to an HTTP RPC storm.
+                    done.complete(data(
+                        &serde_json::json!({ "status": "dropped", "direct": true }),
+                    ));
+                    return;
+                }
+                super::viewport_stream::SendInput::Fallback => {}
             }
         }
         if method == Method::ViewportFrame {
@@ -422,20 +558,21 @@ impl Services for Lent {
     }
 
     fn image(&self, target: &Data, _thumbnail: bool) -> Option<rune::Image> {
+        self.follow_session();
         let key = target.get("digest").as_str()?.to_owned();
-        if let Some(image) = self.images.borrow().get(&key) {
-            return Some(image.clone());
+        if let Some(image) = self.images.borrow_mut().get(&key) {
+            return Some(image);
         }
         let mut bytes = self.shared.bytes.lock().unwrap();
-        match bytes.get(&key) {
+        match bytes.get_and_touch(&key) {
             Some(Some(found)) => {
-                let image = self.cache.load(found.clone());
+                let image = self.cache.load(found);
                 self.images.borrow_mut().insert(key, image.clone());
                 Some(image)
             }
             Some(None) => None,
             None => {
-                bytes.insert(key.clone(), None);
+                bytes.insert_pending(key.clone());
                 let (backend, id, digest, shared) = (
                     self.backend.clone(),
                     self.id.clone(),
@@ -463,13 +600,19 @@ impl Services for Lent {
                                 .ok()
                         });
                     if let Some(decoded) = decoded {
-                        shared
-                            .bytes
-                            .lock()
-                            .unwrap()
-                            .insert(key, Some(Arc::from(decoded)));
-                        *shared.arrived.lock().unwrap() = true;
-                        wake();
+                        let current_session = shared.viewport_session.lock().unwrap();
+                        if *current_session == session
+                            && !shared.closed.load(std::sync::atomic::Ordering::SeqCst)
+                        {
+                            shared
+                                .bytes
+                                .lock()
+                                .unwrap()
+                                .insert_settled(key, Arc::from(decoded));
+                            drop(current_session);
+                            *shared.arrived.lock().unwrap() = true;
+                            wake();
+                        }
                     }
                 });
                 None
@@ -508,12 +651,7 @@ impl Lent {
     /// Whether a picture arrived or finished decoding since the last look.
     pub(super) fn changed(&self) -> bool {
         let arrived = std::mem::take(&mut *self.shared.arrived.lock().unwrap());
-        let ready = self
-            .images
-            .borrow()
-            .values()
-            .filter(|image| image.is_ready())
-            .count()
+        let ready = self.images.borrow().ready_count()
             + self
                 .viewport_images
                 .borrow()
@@ -523,7 +661,6 @@ impl Lent {
         arrived || self.ready.replace(ready) != ready
     }
 
-    #[cfg(not(test))]
     pub(super) fn drain_requests(&self) -> Vec<Request> {
         std::mem::take(&mut *self.shared.requests.lock().unwrap())
     }
@@ -531,6 +668,83 @@ impl Lent {
     pub(super) fn drain_pushed_states(&self) -> Vec<(String, serde_json::Value)> {
         self.follow_session();
         std::mem::take(&mut *self.shared.pushed_states.lock().unwrap())
+    }
+
+    /// Re-fetches `viewport.state` for `integration` so a docked copy returning from detach
+    /// reconnects its direct stream and refreshes its viewport state even when the script only
+    /// queries state on startup or context changes.
+    fn refresh_viewport(&self, integration: &str) {
+        self.follow_session();
+        let Some(session) = self.session.borrow().clone() else {
+            return;
+        };
+        let key = integration.to_owned();
+        let epoch = {
+            let mut epochs = self.shared.viewport_epochs.lock().unwrap();
+            let entry = epochs.entry(key.clone()).or_default();
+            *entry += 1;
+            *entry
+        };
+        let (backend, id, digest, shared, wake) = (
+            self.backend.clone(),
+            self.id.clone(),
+            self.digest.clone(),
+            self.shared.clone(),
+            self.wake.clone(),
+        );
+        platform::spawn(async move {
+            let answer = backend
+                .call_panel_script(
+                    &id,
+                    &digest,
+                    "viewport.state",
+                    Some(session.as_str()),
+                    serde_json::json!({ "integration": key }),
+                )
+                .await
+                .ok();
+            let mut epochs = shared.viewport_epochs.lock().unwrap();
+            if epochs.get(&key) == Some(&epoch)
+                && !shared.closed.load(std::sync::atomic::Ordering::SeqCst)
+            {
+                epochs.insert(key.clone(), epoch + 1);
+                match answer
+                    .as_ref()
+                    .and_then(super::viewport_stream::DirectEndpoint::from_state)
+                {
+                    Some(endpoint) => super::viewport_stream::ensure_connected(
+                        &shared,
+                        &key,
+                        endpoint,
+                        Some(session),
+                        wake.clone(),
+                    ),
+                    None => super::viewport_stream::close(
+                        &shared,
+                        &key,
+                        answer
+                            .as_ref()
+                            .is_some_and(|answer| answer["status"] == "unavailable"),
+                    ),
+                }
+                if let Some(state) = answer.filter(|state| state["status"] != "unavailable") {
+                    let mut pushed = shared.pushed_states.lock().unwrap();
+                    shared
+                        .viewport_states
+                        .lock()
+                        .unwrap()
+                        .insert(key.clone(), state.clone());
+                    if let Some(existing) = pushed.iter_mut().find(|(k, _)| k == &key) {
+                        existing.1 = state;
+                    } else {
+                        pushed.push((key, state));
+                    }
+                    drop(pushed);
+                    *shared.arrived.lock().unwrap() = true;
+                }
+                wake();
+            }
+        });
     }
 
     /// On a conversation switch, drops the previous conversation's viewport streams, pictures and states and
@@ -551,17 +765,22 @@ impl Lent {
         }
         super::viewport_stream::reset(&self.shared);
         drop(epochs);
+        self.shared.bytes.lock().unwrap().clear();
+        self.images.borrow_mut().clear();
         self.viewport_images.borrow_mut().clear();
     }
 }
 
 impl Drop for Lent {
-    /// Stream tasks hold `Shared`, which holds the streams: close them when the panel goes away.
+    /// Stream tasks hold `Shared`, which holds the streams and cached image bytes: release them
+    /// when the panel goes away.
     fn drop(&mut self) {
         self.shared
             .closed
             .store(true, std::sync::atomic::Ordering::SeqCst);
         super::viewport_stream::reset(&self.shared);
+        let _session = self.shared.viewport_session.lock().unwrap();
+        self.shared.bytes.lock().unwrap().clear();
     }
 }
 
@@ -570,7 +789,92 @@ pub(super) struct Running {
     package: Package,
     modules: Vec<(String, String)>,
     pub(super) panel: Panel,
-    lent: Rc<Lent>,
+    pub(super) lent: Rc<Lent>,
+    pending_resume: Cell<bool>,
+    suspended_worktrees_changed: Cell<bool>,
+    suspended_notes_changed: Cell<bool>,
+    suspended_viewports: RefCell<Vec<String>>,
+}
+
+impl Running {
+    /// Suspends the docked copy while a detached floating window owns execution: closes any
+    /// direct viewport streams, supersedes in-flight viewport RPCs, and cancels pending requests.
+    pub(super) fn suspend(&self) {
+        self.pending_resume.set(false);
+        let mut epochs = self.lent.shared.viewport_epochs.lock().unwrap();
+        let mut viewports = self.suspended_viewports.borrow_mut();
+        let mut record_key = |key: &String| {
+            if !viewports.iter().any(|existing| existing == key) {
+                viewports.push(key.clone());
+            }
+        };
+        for key in epochs.keys() {
+            record_key(key);
+        }
+        for key in self.lent.shared.direct_streams.lock().unwrap().keys() {
+            record_key(key);
+        }
+        for key in self.lent.shared.viewport_states.lock().unwrap().keys() {
+            record_key(key);
+        }
+        for key in self.lent.shared.viewport_rgba.lock().unwrap().keys() {
+            record_key(key);
+        }
+        for key in self.lent.shared.viewport_frames.lock().unwrap().keys() {
+            record_key(key);
+        }
+        drop(viewports);
+        for epoch in epochs.values_mut() {
+            *epoch += 1;
+        }
+        super::viewport_stream::reset(&self.lent.shared);
+        drop(epochs);
+        self.lent.viewport_images.borrow_mut().clear();
+        self.drain_cancelled_requests();
+        *self.lent.shared.arrived.lock().unwrap() = false;
+    }
+
+    pub(super) fn drain_cancelled_requests(&self) {
+        let pending = std::mem::take(&mut *self.lent.shared.requests.lock().unwrap());
+        cancel_requests(pending);
+    }
+
+    pub(super) fn note_suspended_worktrees_changed(&self) {
+        self.suspended_worktrees_changed.set(true);
+    }
+
+    pub(super) fn note_suspended_notes_changed(&self) {
+        self.suspended_notes_changed.set(true);
+    }
+
+    /// Marks the docked copy to resume on the next `poll_panels` pass, after `set_context` updates
+    /// the displayed session.
+    pub(super) fn mark_resumed(&self) {
+        self.pending_resume.set(true);
+    }
+
+    /// Completes resume after `set_context` has updated the session: cancels any stale in-flight
+    /// requests pushed while detached, replays missed signals, and restores suspended viewports.
+    fn resume_after_context(&self) -> bool {
+        if !self.pending_resume.replace(false) {
+            return false;
+        }
+        self.drain_cancelled_requests();
+        self.lent.follow_session();
+        if self.suspended_worktrees_changed.replace(false) {
+            self.panel.worktrees_changed();
+        }
+        if self.suspended_notes_changed.replace(false) {
+            self.panel.notes_changed();
+        }
+        let viewports = std::mem::take(&mut *self.suspended_viewports.borrow_mut());
+        for integration in viewports {
+            self.lent.refresh_viewport(&integration);
+            self.panel.viewport_changed(&integration);
+        }
+        self.panel.redraw();
+        true
+    }
 }
 
 pub(super) fn build_panel<S: 'static>(
@@ -578,6 +882,7 @@ pub(super) fn build_panel<S: 'static>(
     package: &Package,
     modules: Vec<(String, String)>,
     session: Rc<RefCell<Option<String>>>,
+    dark: bool,
     wake: &codenomad_client::Wake,
     fields: fn(&mut S) -> &mut codenomad_panel_script::Fields,
 ) -> (Panel, Rc<Lent>) {
@@ -605,7 +910,7 @@ pub(super) fn build_panel<S: 'static>(
     let context = Context {
         session_id: session.borrow().clone(),
         locale: strings::locale().to_owned(),
-        dark: rune_theme_codenomad::layout::dark(),
+        dark,
         ..Context::default()
     };
     let panel = Panel::with_fields::<S>(
@@ -642,19 +947,23 @@ impl Host {
     }
 
     #[cfg(test)]
-    pub(super) fn start_for_test(
+    pub(crate) fn start_for_test(
         &mut self,
         package: &Package,
         modules: Vec<(String, String)>,
         wake: &codenomad_client::Wake,
     ) {
-        self.start(package, modules, wake);
+        if !self.packages.iter().any(|p| p.id == package.id) {
+            self.packages.push(package.clone());
+        }
+        self.start(package, modules, false, wake);
     }
 
     fn start(
         &mut self,
         package: &Package,
         modules: Vec<(String, String)>,
+        dark: bool,
         wake: &codenomad_client::Wake,
     ) {
         let Some(backend) = self.backend.clone() else {
@@ -665,6 +974,7 @@ impl Host {
             package,
             modules.clone(),
             self.session.clone(),
+            dark,
             wake,
             |s: &mut State| &mut s.panel_scripts.fields,
         );
@@ -676,6 +986,10 @@ impl Host {
                 modules,
                 panel,
                 lent,
+                pending_resume: Cell::new(false),
+                suspended_worktrees_changed: Cell::new(false),
+                suspended_notes_changed: Cell::new(false),
+                suspended_viewports: RefCell::new(Vec::new()),
             },
         );
     }
@@ -685,6 +999,7 @@ pub(super) fn poll_panels(
     s: &mut State,
     session: Option<String>,
     followed: bool,
+    dark: bool,
     now: f64,
     tx: &mut Tx,
 ) -> bool {
@@ -746,7 +1061,7 @@ pub(super) fn poll_panels(
             .cloned();
         match (package, modules) {
             (Some(package), Ok(modules)) => {
-                host.start(&package, modules, &wake);
+                host.start(&package, modules, dark, &wake);
                 changed = true;
             }
             (Some(_), Err(())) => {
@@ -767,10 +1082,13 @@ pub(super) fn poll_panels(
     }
     let _ = followed;
     let locale = strings::locale().to_owned();
-    let dark = rune_theme_codenomad::layout::dark();
     let wide = s.shell.right_panel_width() >= 560.0;
     let mut requests = Vec::new();
-    for running in host.panels.values() {
+    for (id, running) in &host.panels {
+        if host.detached.contains_key(id) {
+            running.drain_cancelled_requests();
+            continue;
+        }
         running.panel.set_context(Context {
             session_id: session.clone(),
             locale: locale.clone(),
@@ -778,6 +1096,7 @@ pub(super) fn poll_panels(
             floating: false,
             wide,
         });
+        changed |= running.resume_after_context();
         for (integration, state) in running.lent.drain_pushed_states() {
             running
                 .panel
@@ -817,4 +1136,230 @@ pub(crate) fn view(s: &State) -> Option<El> {
             .script()
             .render_uncached::<State>("render", rune_theme_codenomad::layout::dark()),
     )
+}
+
+#[cfg(test)]
+mod image_cache_tests {
+    use super::*;
+
+    #[test]
+    fn follow_session_clears_image_caches_and_lru_eviction_preserves_inflight_sentinels() {
+        let backend = Backend::unauthenticated("http://127.0.0.1:9898/").unwrap();
+        let session = Rc::new(RefCell::new(Some("ses-1".to_owned())));
+        let wake: codenomad_client::Wake = Arc::new(|| {});
+        let lent = Lent {
+            backend,
+            id: "test.design".into(),
+            digest: "d1".into(),
+            shared: Arc::default(),
+            session: session.clone(),
+            cache: ImageCache::new(wake.clone()),
+            images: RefCell::default(),
+            viewport_images: RefCell::default(),
+            ready: Cell::new(0),
+            wake,
+        };
+        lent.follow_session();
+
+        // Seed cached bytes and decoded image entries, including an in-flight (None) sentinel.
+        let sample = Arc::<[u8]>::from(vec![0u8; 8]);
+        {
+            let mut bytes = lent.shared.bytes.lock().unwrap();
+            bytes.insert_pending("inflight-img".into());
+            for i in 0..160 {
+                bytes.insert_settled(format!("img-{i}"), sample.clone());
+            }
+            assert_eq!(
+                bytes.settled_len(),
+                MAX_CACHED_IMAGES,
+                "settled byte cache must cap at MAX_CACHED_IMAGES via per-entry eviction"
+            );
+            assert!(
+                bytes.contains_key("inflight-img"),
+                "per-entry eviction must never wipe in-flight None deduplication sentinels"
+            );
+            assert!(
+                bytes.contains_key("img-159") && !bytes.contains_key("img-0"),
+                "oldest settled entries are evicted while recent ones stay cached"
+            );
+        }
+        lent.images
+            .borrow_mut()
+            .insert("img-159".into(), lent.cache.load(sample.clone()));
+
+        // Switching conversations must drop cached image bytes and decoded handles so neither
+        // RAM nor transient failed entries accumulate across sessions.
+        *session.borrow_mut() = Some("ses-2".to_owned());
+        lent.follow_session();
+        assert!(
+            lent.shared.bytes.lock().unwrap().is_empty(),
+            "follow_session must clear shared image byte cache on conversation switch"
+        );
+        assert!(
+            lent.images.borrow().is_empty(),
+            "follow_session must clear decoded image handles on conversation switch"
+        );
+
+        // Filling more than 128 cached image lookups evicts only the oldest decoded handles (LRU),
+        // keeping hot entries instead of wiping the whole cache.
+        {
+            let mut bytes = lent.shared.bytes.lock().unwrap();
+            bytes.insert_pending("sentinel-2".into());
+            for i in 0..128 {
+                bytes.insert_settled(format!("bounded-{i}"), sample.clone());
+            }
+        }
+        for i in 0..128 {
+            let target = data(&serde_json::json!({ "digest": format!("bounded-{i}") }));
+            assert!(lent.image(&target, false).is_some());
+        }
+        // Touch bounded-0 so it becomes most recently used before adding 12 more settled entries.
+        let hot = data(&serde_json::json!({ "digest": "bounded-0" }));
+        assert!(lent.image(&hot, false).is_some());
+        for i in 128..140 {
+            lent.shared
+                .bytes
+                .lock()
+                .unwrap()
+                .insert_settled(format!("bounded-{i}"), sample.clone());
+            let target = data(&serde_json::json!({ "digest": format!("bounded-{i}") }));
+            assert!(lent.image(&target, false).is_some());
+        }
+        {
+            let decoded = lent.images.borrow();
+            assert_eq!(
+                decoded.len(),
+                MAX_CACHED_IMAGES,
+                "LRU decoded cache must stay at 128 entries instead of clearing all handles"
+            );
+            assert!(
+                decoded.contains_key("bounded-0"),
+                "recently accessed image must remain cached under LRU eviction"
+            );
+            assert!(
+                !decoded.contains_key("bounded-1"),
+                "least recently used image must be evicted"
+            );
+        }
+        assert!(
+            lent.shared.bytes.lock().unwrap().contains_key("sentinel-2"),
+            "in-flight None sentinel must survive settled evictions"
+        );
+
+        // Dropping Lent releases shared cached bytes and sets closed.
+        let shared = lent.shared.clone();
+        drop(lent);
+        assert!(shared.closed.load(std::sync::atomic::Ordering::SeqCst));
+        assert!(
+            shared.bytes.lock().unwrap().is_empty(),
+            "Drop for Lent must clear shared image bytes"
+        );
+    }
+
+    #[test]
+    fn viewport_input_when_direct_stream_is_full_does_not_fall_back_to_http() {
+        use crate::files::test_http::Http;
+        use tokio::sync::mpsc;
+
+        crate::platform::block_on(async {
+            let http = Http::new().await;
+            let mut backend = http.backend.clone();
+            backend.workspace = "ws-1".into();
+            backend.session = "ses-1".into();
+            let session = Rc::new(RefCell::new(Some("ses-1".to_owned())));
+            let wake: codenomad_client::Wake = Arc::new(|| {});
+
+            let pkg = Package {
+                id: "neuralnomads.usd".into(),
+                name: "USD".into(),
+                version: "0.1.0".into(),
+                api_version: 1,
+                digest: "d1".into(),
+                author: "NeuralNomadsAI".into(),
+                license: "MIT".into(),
+                repository: "https://github.com/NeuralNomadsAI/opencode-integrations".into(),
+                description: String::new(),
+                permissions: vec!["session.context".into(), "integration.viewport".into()],
+                enabled: true,
+                integration_id: None,
+            };
+            let script = r#"
+                const ui = require('@rune/ui');
+                const cn = require('@codenomad');
+                let results = [];
+                module.exports = {
+                    sendInput() {
+                        cn.viewport.input({ integration: "usd", kind: "orbit", dx: 1 }).then((r) => {
+                            results.push(r ? `${r.status}:${Boolean(r.direct)}` : "null");
+                        });
+                    },
+                    results() { return results.join(","); },
+                    render() { return ui.text("vp"); }
+                };
+            "#;
+            let (panel, lent) = build_panel::<State>(
+                backend,
+                &pkg,
+                vec![("init.js".to_owned(), script.to_owned())],
+                session,
+                false,
+                &wake,
+                |s: &mut State| &mut s.panel_scripts.fields,
+            );
+            lent.follow_session();
+
+            // Attach a direct stream with a 1-slot queue that is already full.
+            let (tx, rx) = mpsc::channel::<String>(1);
+            tx.try_send("{\"kind\":\"orbit\"}\n".into()).unwrap();
+            lent.shared.direct_streams.lock().unwrap().insert(
+                "usd".into(),
+                super::super::viewport_stream::DirectStream::test_stream(
+                    Some("ses-1".into()),
+                    tx,
+                    Some(vec!["orbit".into()]),
+                ),
+            );
+
+            let mut rune_tx = Tx::default();
+            panel.script().call("sendInput", []).unwrap();
+            panel.script().poll(0.01, &mut rune_tx);
+            assert_eq!(
+                panel.script().query("results", []).unwrap().as_str(),
+                Some("dropped:true"),
+                "full direct stream must complete as dropped without HTTP fallback"
+            );
+
+            // Confirm no HTTP call was spawned when the direct stream queue was full.
+            assert!(
+                tokio::time::timeout(std::time::Duration::from_millis(60), http.accept())
+                    .await
+                    .is_err(),
+                "full direct stream must never fall back to HTTP viewport.input"
+            );
+
+            // Dropping the receiver closes the stream; the next input must fall back to HTTP.
+            drop(rx);
+            panel.script().call("sendInput", []).unwrap();
+            let req = http.accept().await;
+            assert!(
+                req.header
+                    .starts_with("POST /api/panel-scripts/neuralnomads.usd/call ")
+            );
+            assert_eq!(req.body["method"], "viewport.input");
+            req.reply(200, serde_json::json!({ "status": "ok" })).await;
+            for _ in 0..40 {
+                panel.script().poll(0.05, &mut rune_tx);
+                if panel.script().query("results", []).unwrap().as_str()
+                    == Some("dropped:true,ok:false")
+                {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+            assert_eq!(
+                panel.script().query("results", []).unwrap().as_str(),
+                Some("dropped:true,ok:false")
+            );
+        });
+    }
 }

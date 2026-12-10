@@ -31,6 +31,7 @@ fn a_cold_window_loses_freshness_only_for_its_watched_session() {
     hub.note_window_change(&frame("session.usage.updated"));
     hub.note_window_change(&frame("session.permissions"));
     hub.note_window_change(&frame("session.model.selected"));
+    hub.note_window_change(&frame("session.agent.selected"));
     assert!(!first.is_closed());
     hub.note_window_change(&frame("session.text.delta"));
     assert!(first.is_closed());
@@ -2039,5 +2040,170 @@ fn broadcast_frame_prefilters_cross_workspace_and_streaming_deltas_per_scope() {
     for sub in [&ws_a, &ws_b, &catalogue, &prefs] {
         assert!(matches!(sub.pop(), Some(HubItem::Frame(f)) if f.1 == cfg));
     }
+    shared.finish(&hub, false);
+}
+
+#[test]
+fn hub_filters_tool_deltas_from_inactive_tabs_and_catalogue_while_keeping_own_and_watched_child() {
+    let hub = Arc::new(Hub::default());
+    let (stop_tx, _stop_rx) = bounded(1);
+    let (_done_tx, done_rx) = bounded(1);
+    let mut backend_a = Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
+    backend_a.workspace = "ws-a".into();
+    backend_a.session = "ses-a".into();
+    let http = backend_a.client.clone();
+
+    let hook = |http: &crate::http::Http| {
+        Some(GuardHook {
+            http: http.clone(),
+            guard: Arc::new(http.track_stream("sub")),
+            count_open_stream: false,
+        })
+    };
+    let ws_a = Subscriber::with_scope(
+        1,
+        None,
+        hook(&http),
+        SubscriberSignals::default(),
+        SubscriberScope::Conversation {
+            workspace: "ws-a".into(),
+            session: "ses-a".into(),
+        },
+    );
+    let ws_a_idle = Subscriber::with_scope(
+        2,
+        None,
+        hook(&http),
+        SubscriberSignals::default(),
+        SubscriberScope::Conversation {
+            workspace: "ws-a".into(),
+            session: "ses-idle".into(),
+        },
+    );
+    let ws_b = Subscriber::with_scope(
+        3,
+        None,
+        hook(&http),
+        SubscriberSignals::default(),
+        SubscriberScope::Conversation {
+            workspace: "ws-b".into(),
+            session: "ses-b".into(),
+        },
+    );
+    let catalogue = Subscriber::with_scope(
+        4,
+        None,
+        None,
+        SubscriberSignals::default(),
+        SubscriberScope::Catalogue,
+    );
+    let prefs = Subscriber::with_scope(
+        5,
+        None,
+        None,
+        SubscriberSignals::default(),
+        SubscriberScope::Preferences,
+    );
+    let shared = Arc::new(SharedStream {
+        base: "http://127.0.0.1:9/".into(),
+        inner: Mutex::new(StreamInner {
+            phase: Phase::Connecting,
+            subscribers: vec![
+                ws_a.clone(),
+                ws_a_idle.clone(),
+                ws_b.clone(),
+                catalogue.clone(),
+                prefs.clone(),
+            ],
+            replays: HashMap::new(),
+            replays_overflowed: false,
+            chunk_active: false,
+            stop: Some(stop_tx),
+        }),
+        done: done_rx,
+    });
+    assert!(shared.mark_open());
+    for sub in [&ws_a, &ws_a_idle, &ws_b, &catalogue, &prefs] {
+        assert!(matches!(sub.pop(), Some(HubItem::Opened)));
+    }
+
+    // Tool streaming deltas for ws-a/ses-a reach only ws_a (including unicode-escaped payloads).
+    let tool_deltas_a = [
+        r#"{"type":"instance.event","instanceId":"ws-a","event":{"type":"session.tool.input.started","data":{"sessionID":"ses-a","id":"call-1","name":"write"}}}"#,
+        r#"{"type":"instance.event","instanceId":"ws-a","event":{"type":"session.tool.input.delta","data":{"sessionID":"ses-a","id":"call-1","delta":"\u0041chunk"}}}"#,
+        r#"{"type":"instance.event","instanceId":"ws-a","event":{"type":"session.tool.input.ended","data":{"sessionID":"ses-a","id":"call-1"}}}"#,
+        r#"{"type":"instance.event","instanceId":"ws-a","event":{"type":"session.tool.progress","data":{"sessionID":"ses-a","id":"call-1","output":"line"}}}"#,
+    ];
+    for frame in &tool_deltas_a {
+        shared.broadcast_frame(&hub, "message".into(), (*frame).into());
+        assert!(matches!(ws_a.pop(), Some(HubItem::Frame(f)) if f.1 == *frame));
+    }
+    assert!(
+        ws_a_idle.pop().is_none(),
+        "inactive sibling tab must skip tool deltas"
+    );
+    assert!(
+        ws_b.pop().is_none(),
+        "other workspace tab must skip tool deltas"
+    );
+    assert!(catalogue.pop().is_none(), "catalogue must skip tool deltas");
+    assert!(prefs.pop().is_none(), "preferences must skip tool deltas");
+
+    // Unwatched child session tool deltas are skipped by every tab and catalogue.
+    let child_deltas = [
+        r#"{"type":"instance.event","instanceId":"ws-a","event":{"type":"session.tool.input.started","data":{"sessionID":"ses-child","id":"c1","name":"bash"}}}"#,
+        r#"{"type":"instance.event","instanceId":"ws-a","event":{"type":"session.tool.input.delta","data":{"sessionID":"ses-child","id":"c1","delta":"echo hi"}}}"#,
+        r#"{"type":"instance.event","instanceId":"ws-a","event":{"type":"session.tool.input.ended","data":{"sessionID":"ses-child","id":"c1"}}}"#,
+        r#"{"type":"instance.event","instanceId":"ws-a","event":{"type":"session.tool.progress","data":{"sessionID":"ses-child","id":"c1","output":"hi\n"}}}"#,
+    ];
+    for frame in &child_deltas {
+        shared.broadcast_frame(&hub, "message".into(), (*frame).into());
+    }
+    for sub in [&ws_a, &ws_a_idle, &ws_b, &catalogue, &prefs] {
+        assert!(
+            sub.pop().is_none(),
+            "unwatched child tool deltas must be filtered"
+        );
+    }
+
+    // Once ws_a actively watches ses-child, its live child tool deltas are delivered to ws_a only.
+    let watch = backend_a
+        .watch_child("ses-child")
+        .expect("child watch must register");
+    for frame in &child_deltas {
+        shared.broadcast_frame(&hub, "message".into(), (*frame).into());
+        assert!(matches!(ws_a.pop(), Some(HubItem::Frame(f)) if f.1 == *frame));
+    }
+    assert!(
+        ws_a_idle.pop().is_none(),
+        "non-watching sibling tab must still skip child tool deltas"
+    );
+    assert!(ws_b.pop().is_none());
+    assert!(
+        catalogue.pop().is_none(),
+        "catalogue must still skip watched child tool deltas"
+    );
+    assert!(prefs.pop().is_none());
+
+    // Dropping the child watch restores filtering immediately.
+    drop(watch);
+    shared.broadcast_frame(&hub, "message".into(), child_deltas[1].into());
+    shared.broadcast_frame(&hub, "message".into(), child_deltas[3].into());
+    for sub in [&ws_a, &ws_a_idle, &ws_b, &catalogue, &prefs] {
+        assert!(
+            sub.pop().is_none(),
+            "dropped child watch must restore tool delta filtering"
+        );
+    }
+
+    // Structural tool events (session.tool.called) remain unfiltered for same workspace & catalogue.
+    let called = r#"{"type":"instance.event","instanceId":"ws-a","event":{"type":"session.tool.called","data":{"sessionID":"ses-child","id":"c1"}}}"#;
+    shared.broadcast_frame(&hub, "message".into(), called.into());
+    assert!(matches!(ws_a.pop(), Some(HubItem::Frame(f)) if f.1 == called));
+    assert!(matches!(ws_a_idle.pop(), Some(HubItem::Frame(f)) if f.1 == called));
+    assert!(matches!(catalogue.pop(), Some(HubItem::Frame(f)) if f.1 == called));
+    assert!(ws_b.pop().is_none());
+    assert!(prefs.pop().is_none());
+
     shared.finish(&hub, false);
 }

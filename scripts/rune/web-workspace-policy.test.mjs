@@ -197,3 +197,17 @@ test('session inbox reads stay read-only on admitted fixture sessions',()=>{
   assert(!p.allows('GET','/workspaces/foreign/instance/api/session/ses_existing/inbox'))
   assert(!p.allows('GET','/workspaces/one/instance/api/session/ses_foreign/inbox'))
 })
+test('subsessions mode admits only fixture sub-session reads without widening inventory routes',()=>{
+  for(const subsessions of [false,true]){
+    const p=workspacePolicy({origin,project,subsessions}),input=creation('own')
+    p.allows('POST','/api/workspaces',input);p.admit(input,response('one','own'),origin)
+    for(const sid of ['ses_child','ses_linked_child','ses_child_live']){
+      assert.equal(p.allows('GET',`/workspaces/one/instance/api/session/${sid}`),subsessions)
+      assert.equal(p.allows('GET',`/api/workspaces/one/sessions/${sid}/permission-mode`),subsessions)
+      assert.equal(p.allows('POST','/api/workspaces/one/session-history/window',{sessionID:sid}),subsessions)
+      assert(!p.allows('POST',`/workspaces/one/instance/api/session/${sid}/prompt`,{text:'x'}))
+    }
+    assert(!p.allows('GET','/workspaces/one/instance/api/location'))
+    assert(!p.allows('GET','/workspaces/one/instance/api/session/ses_foreign'))
+  }
+})

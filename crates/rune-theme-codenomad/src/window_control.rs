@@ -67,7 +67,7 @@ pub fn close_button_with_disabled<S: 'static>(
     let on_close = Rc::new(on_close);
     let on_key = on_close.clone();
     button
-        .on_press_tx(move |s, tx| on_close(s, tx))
+        .on_press(move |s: &mut S, tx: &mut rune::Tx| on_close(s, tx))
         .on_key(move |s, event, tx| {
             // Shift+Enter and repeated Enter work like ordinary window dismissal.
             if event.key == Key::Enter

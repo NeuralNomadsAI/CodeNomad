@@ -1,7 +1,10 @@
 //! Serialized command and SSE transport, epoch ownership and reconnect scheduling.
 use super::{
     Input, ReadingLane,
-    reader::{InboxReply, Lane, Reader, Turn, can_restart, reader_event, reader_inbox_delta},
+    reader::{
+        InboxReply, Lane, Reader, Turn, can_restart, reader_event, reader_event_deferred,
+        reader_inbox_delta,
+    },
     receipts,
 };
 use crate::{
@@ -17,6 +20,98 @@ use std::{
     sync::{Arc, atomic::Ordering::SeqCst},
     time::Duration,
 };
+
+pub(super) const DELTA_WAKE_INTERVAL: Duration = Duration::from_millis(16);
+
+#[derive(Default)]
+pub(super) struct WakeCoalescer {
+    last_delta_wake: Option<Instant>,
+    pending_at: Option<Instant>,
+}
+
+impl WakeCoalescer {
+    pub(super) fn deadline(&self) -> Option<Instant> {
+        self.pending_at
+    }
+
+    pub(super) fn should_wake_now(&mut self, now: Instant) -> bool {
+        match self.last_delta_wake {
+            None => {
+                self.last_delta_wake = Some(now);
+                self.pending_at = None;
+                true
+            }
+            Some(last) => match now.checked_duration_since(last) {
+                Some(elapsed) if elapsed >= DELTA_WAKE_INTERVAL => {
+                    self.last_delta_wake = Some(now);
+                    self.pending_at = None;
+                    true
+                }
+                _ => {
+                    self.pending_at.get_or_insert(last + DELTA_WAKE_INTERVAL);
+                    false
+                }
+            },
+        }
+    }
+
+    pub(super) fn note_backpressure_wake(&mut self, now: Instant) {
+        self.last_delta_wake = Some(now);
+        self.pending_at = None;
+    }
+
+    pub(super) fn note_immediate_wake(&mut self) {
+        self.pending_at = None;
+        self.last_delta_wake = None;
+    }
+
+    pub(super) fn flush_if_due(&mut self, now: Instant, wake: &crate::Wake) -> bool {
+        if self.pending_at.is_some_and(|at| now >= at) {
+            self.pending_at = None;
+            self.last_delta_wake = Some(now);
+            wake();
+            true
+        } else {
+            false
+        }
+    }
+
+    pub(super) fn flush_now(&mut self, wake: &crate::Wake) -> bool {
+        self.last_delta_wake = None;
+        if self.pending_at.take().is_some() {
+            wake();
+            true
+        } else {
+            false
+        }
+    }
+}
+
+async fn emit_reader_event(
+    reading: Option<&ReadingLane>,
+    generation: u64,
+    out: &Sender<Event>,
+    wake: &crate::Wake,
+    coalescer: &mut WakeCoalescer,
+    coalesce_delta: bool,
+    event: Event,
+) -> bool {
+    if coalesce_delta {
+        if coalescer.should_wake_now(Instant::now()) {
+            reader_event(reading, generation, out, wake, event).await
+        } else {
+            let (ok, woke_now) = reader_event_deferred(reading, generation, out, wake, event).await;
+            if woke_now {
+                coalescer.note_backpressure_wake(Instant::now());
+            }
+            ok
+        }
+    } else {
+        let ok = reader_event(reading, generation, out, wake, event).await;
+        coalescer.note_immediate_wake();
+        ok
+    }
+}
 
 async fn reject_command(command: Command, out: &Sender<Event>, wake: &crate::Wake) {
     let attempted = match command {
@@ -360,8 +455,10 @@ pub(crate) async fn run_with_reading_fenced(
     let mut shell_checks = std::collections::BTreeSet::new();
     let mut shell_check_running = false;
     let mut shell_check_owed = false;
+    let mut wake_coalescer = WakeCoalescer::default();
     loop {
         reader.demand(reading);
+        wake_coalescer.flush_if_due(Instant::now(), &wake);
         if shell_check_owed && !shell_check_running {
             shell_check_owed = false;
             if !shell_checks.is_empty() {
@@ -380,6 +477,7 @@ pub(crate) async fn run_with_reading_fenced(
             retry,
             reader.next_sync_at(opened, &wire, reading),
             reader.inbox_deadline(opened, &wire, reading),
+            wake_coalescer.deadline(),
         ]
         .into_iter()
         .flatten()
@@ -395,7 +493,9 @@ pub(crate) async fn run_with_reading_fenced(
         )
         .await;
         reader.demand(reading);
+        wake_coalescer.flush_if_due(Instant::now(), &wake);
         if let Some(reply) = inbox_reply {
+            wake_coalescer.flush_now(&wake);
             let lane = Lane {
                 backend: &backend,
                 reading,
@@ -448,6 +548,23 @@ pub(crate) async fn run_with_reading_fenced(
             reader.settlement_reads = 0;
             wire = make_wire();
             stream::start(backend.clone(), epoch, tx.clone(), wire.clone());
+        }
+        let is_coalesced_delta = matches!(
+            &input,
+            Some(Input::Native(e, _, _, native))
+                if *e == epoch
+                    && matches!(
+                        native["type"].as_str(),
+                        Some(
+                            "session.text.delta"
+                                | "session.reasoning.delta"
+                                | "session.tool.input.delta"
+                                | "session.tool.progress"
+                        )
+                    )
+        );
+        if !is_coalesced_delta && input.is_some() {
+            wake_coalescer.flush_now(&wake);
         }
         match input {
             Some(Input::Workspace(e, event)) if e == epoch => {
@@ -1317,9 +1434,7 @@ pub(crate) async fn run_with_reading_fenced(
                                             );
                                         }
                                         let row = item.into_message();
-                                        reader.resident.push(row.clone().into());
-                                        if history::check(&reader.resident).is_err() {
-                                            reader.resident.pop();
+                                        if !reader.push_resident_checked(row.clone().into()) {
                                             reader.known.remove(&row.id);
                                         } else {
                                             reader_event(
@@ -1498,9 +1613,7 @@ pub(crate) async fn run_with_reading_fenced(
                             .iter()
                             .filter(|existing| super::reader::same_synthetic_report(existing, &row))
                             .count();
-                        reader.resident.push(row.clone().into());
-                        if history::check(&reader.resident).is_err() {
-                            reader.resident.pop();
+                        if !reader.push_resident_checked(row.clone().into()) {
                             reader.known.remove(&row.id);
                         } else {
                             if !crate::http::filter_hides_task(backend.window_filter().as_deref())
@@ -1637,7 +1750,15 @@ pub(crate) async fn run_with_reading_fenced(
                                     if reader.resident.len() >= history::MAX_ROWS {
                                         return Err("resident row budget reached".into());
                                     }
-                                    reader.resident.push(row.clone().into());
+                                    let row_arc: history::Row = row.clone().into();
+                                    reader
+                                        .totals
+                                        .add_assign(history::RowTotals::of_row(&row_arc));
+                                    reader.resident.push(row_arc);
+                                    debug_assert_eq!(
+                                        reader.totals,
+                                        history::RowTotals::of_rows(&reader.resident)
+                                    );
                                     reader_event(
                                         reading,
                                         reader.generation,
@@ -1675,50 +1796,75 @@ pub(crate) async fn run_with_reading_fenced(
                             else {
                                 continue;
                             };
-                            let row = reader.resident.iter_mut().find(|r| r.id == id);
+                            let row_idx = reader.resident.iter().rposition(|r| r.id == id);
                             let ordinal = event.ordinal().or_else(|| {
-                                row.as_ref().and_then(|r| {
-                                    r.parts
+                                row_idx.and_then(|idx| {
+                                    reader.resident[idx]
+                                        .parts
                                         .iter()
                                         .filter(|p| matches!(p, Part::Text(_)))
                                         .count()
                                         .checked_sub(1)
                                 })
                             });
-                            let fit = match row {
-                                Some(row) => content::apply_text(Arc::make_mut(row), &event)?,
-                                None => TextFit::Repair,
+                            let (fit, ok) = match row_idx {
+                                Some(idx) => content::apply_text_checked_with_totals(
+                                    &mut reader.resident,
+                                    &mut reader.totals,
+                                    idx,
+                                    &event,
+                                )?,
+                                None => (TextFit::Repair, true),
                             };
-                            if event.is_end() && fit == TextFit::Applied {
-                                if let Some(ordinal) = ordinal {
-                                    reader.owed.remove(&(id.into(), ordinal));
-                                }
+                            if ok && event.is_end() {
+                                debug_assert_eq!(
+                                    reader.totals,
+                                    history::RowTotals::of_rows(&reader.resident)
+                                );
                             }
-                            if matches!(fit, TextFit::Repair | TextFit::Settlement) {
-                                if let Some(ordinal) = ordinal {
-                                    if reader.owed.len() >= 4096
-                                        && !reader.owed.contains(&(id.into(), ordinal))
-                                    {
-                                        return Err("text repair target limit reached".into());
-                                    }
+                            if !ok {
+                                if let Some(ordinal) = ordinal
+                                    && (reader.owed.len() < 4096
+                                        || reader.owed.contains(&(id.into(), ordinal)))
+                                {
                                     reader.owed.insert((id.into(), ordinal));
                                 }
-                            }
-                            if fit == TextFit::Repair && !reader.dirty && reader.repairs < 3 {
-                                reader.repairs += 1;
-                                reader.dirty = true;
-                                reader.quiet = Instant::now() + Duration::from_millis(100);
-                            }
-                            if matches!(fit, TextFit::Applied | TextFit::Settlement) {
-                                history::check(&reader.resident)?;
-                                reader_event(
-                                    reading,
-                                    reader.generation,
-                                    &out,
-                                    &wake,
-                                    Event::Text(id.into(), event),
-                                )
-                                .await;
+                                reader.request_latest_resync();
+                            } else {
+                                if event.is_end() && fit == TextFit::Applied {
+                                    if let Some(ordinal) = ordinal {
+                                        reader.owed.remove(&(id.into(), ordinal));
+                                    }
+                                }
+                                if matches!(fit, TextFit::Repair | TextFit::Settlement) {
+                                    if let Some(ordinal) = ordinal {
+                                        if reader.owed.len() >= 4096
+                                            && !reader.owed.contains(&(id.into(), ordinal))
+                                        {
+                                            return Err("text repair target limit reached".into());
+                                        }
+                                        reader.owed.insert((id.into(), ordinal));
+                                    }
+                                }
+                                if fit == TextFit::Repair && !reader.dirty && reader.repairs < 3 {
+                                    reader.repairs += 1;
+                                    reader.dirty = true;
+                                    reader.quiet = Instant::now() + Duration::from_millis(100);
+                                }
+                                if matches!(fit, TextFit::Applied | TextFit::Settlement) {
+                                    let coalesce_delta =
+                                        matches!(&event, content::TextEvent::Delta { .. });
+                                    emit_reader_event(
+                                        reading,
+                                        reader.generation,
+                                        &out,
+                                        &wake,
+                                        &mut wake_coalescer,
+                                        coalesce_delta,
+                                        Event::Text(id.into(), event),
+                                    )
+                                    .await;
+                                }
                             }
                         }
                         "session.reasoning.started"
@@ -1729,19 +1875,40 @@ pub(crate) async fn run_with_reading_fenced(
                             else {
                                 continue;
                             };
-                            match content::apply_reasoning(&mut reader.resident, &id, &event) {
-                                TextFit::Applied => {
-                                    history::check(&reader.resident)?;
-                                    reader_event(
+                            let row_idx = reader.resident.iter().rposition(|row| row.id == id);
+                            let outcome = row_idx.map_or((TextFit::Repair, true), |idx| {
+                                content::apply_reasoning_checked_with_totals(
+                                    &mut reader.resident,
+                                    &mut reader.totals,
+                                    idx,
+                                    &event,
+                                )
+                            });
+                            if outcome.1 && matches!(event, content::ReasoningEvent::End { .. }) {
+                                debug_assert_eq!(
+                                    reader.totals,
+                                    history::RowTotals::of_rows(&reader.resident)
+                                );
+                            }
+                            match outcome {
+                                (TextFit::Applied, false) => {
+                                    reader.request_latest_resync();
+                                }
+                                (TextFit::Applied, true) => {
+                                    let coalesce_delta =
+                                        matches!(&event, content::ReasoningEvent::Delta { .. });
+                                    emit_reader_event(
                                         reading,
                                         reader.generation,
                                         &out,
                                         &wake,
+                                        &mut wake_coalescer,
+                                        coalesce_delta,
                                         Event::Reasoning(id, event),
                                     )
                                     .await;
                                 }
-                                TextFit::Repair if !reader.dirty && reader.repairs < 3 => {
+                                (TextFit::Repair, _) if !reader.dirty && reader.repairs < 3 => {
                                     reader.repairs += 1;
                                     reader.dirty = true;
                                     reader.quiet = Instant::now() + Duration::from_millis(100);
@@ -1751,33 +1918,67 @@ pub(crate) async fn run_with_reading_fenced(
                         }
                         "session.tool.durable" => {}
                         kind if kind.starts_with("session.tool.") => {
-                            let row_idx = reader.resident.iter().position(|row| row.id == id);
+                            let row_idx = reader.resident.iter().rposition(|row| row.id == id);
                             let (fit, ok) = row_idx.map_or((content::ToolFit::Repair, true), |i| {
-                                content::apply_tool_checked(
+                                content::apply_tool_checked_with_totals(
                                     &mut reader.resident,
+                                    &mut reader.totals,
                                     i,
                                     kind,
                                     &native["data"],
                                     native["created"].as_u64(),
                                 )
                             });
+                            if ok
+                                && matches!(
+                                    kind,
+                                    "session.tool.called"
+                                        | "session.tool.success"
+                                        | "session.tool.failed"
+                                )
+                            {
+                                debug_assert_eq!(
+                                    reader.totals,
+                                    history::RowTotals::of_rows(&reader.resident)
+                                );
+                            }
                             match fit {
                                 content::ToolFit::Applied(tool) => {
                                     if kind == "session.tool.called" {
                                         reader.execution_settlement = 0;
                                     }
                                     if !ok {
+                                        if matches!(
+                                            kind,
+                                            "session.tool.success" | "session.tool.failed"
+                                        ) && !crate::http::filter_hides_tool(
+                                            backend.window_filter().as_deref(),
+                                            &tool.name,
+                                        ) && history::valid_id(id)
+                                            && reader.owed_tools.len() < 64
+                                        {
+                                            reader
+                                                .owed_tools
+                                                .entry((id.into(), tool.id.clone()))
+                                                .or_insert(0);
+                                        }
                                         if !reader.dirty {
                                             reader.dirty = true;
                                             reader.quiet =
                                                 Instant::now() + Duration::from_millis(100);
                                         }
                                     } else {
-                                        reader_event(
+                                        let coalesce_delta = matches!(
+                                            kind,
+                                            "session.tool.input.delta" | "session.tool.progress"
+                                        );
+                                        emit_reader_event(
                                             reading,
                                             reader.generation,
                                             &out,
                                             &wake,
+                                            &mut wake_coalescer,
+                                            coalesce_delta,
                                             Event::Tool(id.into(), tool),
                                         )
                                         .await;
@@ -1893,6 +2094,12 @@ pub(crate) async fn run_with_reading_fenced(
                 }
             }
             _ => {}
+        }
+        if reader
+            .next_sync_at(opened, &wire, reading)
+            .is_some_and(|at| Instant::now() >= at)
+        {
+            wake_coalescer.flush_now(&wake);
         }
         let lane = Lane {
             backend: &backend,
@@ -2125,4 +2332,116 @@ fn auth_close_preserves_inbox_evidence_for_the_current_session_and_epoch() {
         Event::AuthenticationRequired(_)
     ));
     assert!(events.is_empty());
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[test]
+fn wake_coalescer_preserves_first_token_coalesces_burst_at_60hz_and_flushes_terminals() {
+    use std::sync::atomic::AtomicUsize;
+
+    let wakes = Arc::new(AtomicUsize::new(0));
+    let wake_count = wakes.clone();
+    let wake: crate::Wake = Arc::new(move || {
+        wake_count.fetch_add(1, SeqCst);
+    });
+    let mut coalescer = WakeCoalescer::default();
+    let t0 = Instant::now();
+
+    // First token wakes immediately (0 ms latency).
+    assert!(coalescer.should_wake_now(t0));
+    assert!(coalescer.deadline().is_none());
+
+    // Subsequent rapid deltas inside the 16 ms window are coalesced.
+    for ms in 1..16 {
+        assert!(!coalescer.should_wake_now(t0 + Duration::from_millis(ms)));
+        assert_eq!(coalescer.deadline(), Some(t0 + DELTA_WAKE_INTERVAL));
+    }
+    assert!(!coalescer.flush_if_due(t0 + Duration::from_millis(15), &wake));
+    assert_eq!(wakes.load(SeqCst), 0);
+
+    // At 16 ms, one coalesced wake fires.
+    assert!(coalescer.flush_if_due(t0 + DELTA_WAKE_INTERVAL, &wake));
+    assert_eq!(wakes.load(SeqCst), 1);
+    assert!(coalescer.deadline().is_none());
+
+    // Another burst followed by a terminal event flushes immediately and resets first-token window.
+    assert!(!coalescer.should_wake_now(t0 + Duration::from_millis(18)));
+    assert!(!coalescer.should_wake_now(t0 + Duration::from_millis(20)));
+    assert!(coalescer.flush_now(&wake));
+    assert_eq!(wakes.load(SeqCst), 2);
+    assert!(coalescer.deadline().is_none());
+
+    // After terminal flush, the next stream's very first delta wakes immediately again.
+    assert!(coalescer.should_wake_now(t0 + Duration::from_millis(21)));
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[test]
+fn reader_event_deferred_coalesces_when_space_available_and_wakes_on_backpressure() {
+    use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize};
+
+    futures_lite::future::block_on(async {
+        let wakes = Arc::new(AtomicUsize::new(0));
+        let wake_count = wakes.clone();
+        let wake: crate::Wake = Arc::new(move || {
+            wake_count.fetch_add(1, SeqCst);
+        });
+        let (out_tx, _out_rx) = crate::bounded(4);
+        let (events_tx, events_rx) = crate::bounded(3);
+        let (_demand, observer) = super::demand::open();
+        let reading = ReadingLane {
+            demand: observer,
+            events: events_tx,
+            connection: Arc::new(AtomicU64::new(1)),
+            revoked: Arc::new(AtomicBool::new(false)),
+            on_session_deleted: None,
+        };
+        for i in 0..3 {
+            let (ok, woke_now) = reader_event_deferred(
+                Some(&reading),
+                0,
+                &out_tx,
+                &wake,
+                Event::Text(
+                    "m1".into(),
+                    content::TextEvent::Delta {
+                        ordinal: Some(0),
+                        text: format!("tok{i}"),
+                    },
+                ),
+            )
+            .await;
+            assert!(ok);
+            assert!(
+                !woke_now,
+                "buffered deltas must not wake while channel has room"
+            );
+        }
+        assert_eq!(wakes.load(SeqCst), 0);
+
+        // 4th send hits channel capacity -> must wake consumer immediately and deliver once drained.
+        let send_4 = reader_event_deferred(
+            Some(&reading),
+            0,
+            &out_tx,
+            &wake,
+            Event::Text(
+                "m1".into(),
+                content::TextEvent::Delta {
+                    ordinal: Some(0),
+                    text: "tok3".into(),
+                },
+            ),
+        );
+        let drain_one = async {
+            let _ = events_rx.recv().await.unwrap();
+        };
+        let ((ok, woke_now), ()) = futures_lite::future::zip(send_4, drain_one).await;
+        assert!(ok);
+        assert!(
+            woke_now,
+            "full bounded channel must wake immediately to prevent stalls"
+        );
+        assert!(wakes.load(SeqCst) >= 1);
+    });
 }

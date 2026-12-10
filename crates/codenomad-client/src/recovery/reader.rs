@@ -11,7 +11,8 @@ use crate::{
 };
 use serde_json::Value;
 use std::{
-    collections::{HashMap, HashSet, VecDeque},
+    collections::{HashMap, HashSet, VecDeque, hash_map::DefaultHasher},
+    hash::Hasher,
     sync::{
         Arc,
         atomic::{AtomicBool, AtomicU64, Ordering::SeqCst},
@@ -31,6 +32,7 @@ pub(super) struct Reader {
     anchored: Option<demand::Target>,
     pub(super) historical: bool,
     pub(super) resident: Vec<history::Row>,
+    pub(super) totals: history::RowTotals,
     pub(super) known: HashSet<String>,
     pub(super) owed: HashSet<(String, usize)>,
     pub(super) owed_tools: HashMap<(String, String), u8>,
@@ -76,12 +78,52 @@ impl Reader {
         self.anchored == Some(demand::Target::JumpLatest)
     }
 
+    pub(super) fn request_latest_resync(&mut self) {
+        if self.resident.len() <= 1 || self.repairs >= 3 {
+            return;
+        }
+        let soon = Instant::now() + Duration::from_millis(100);
+        let was_reconcile = std::mem::take(&mut self.streaming_reconcile);
+        self.first = None;
+        if !self.dirty || self.quiet > soon {
+            self.quiet = soon;
+        }
+        if !self.dirty || was_reconcile {
+            self.repairs += 1;
+            self.dirty = true;
+        }
+    }
+
+    pub(super) fn replace_resident(&mut self, rows: Vec<history::Row>) {
+        self.totals = history::RowTotals::of_rows(&rows);
+        self.resident = rows;
+    }
+
+    pub(super) fn clear_resident(&mut self) {
+        self.resident.clear();
+        self.totals = history::RowTotals::default();
+    }
+
+    pub(super) fn push_resident_checked(&mut self, row: history::Row) -> bool {
+        if self.resident.len() >= history::MAX_ROWS {
+            return false;
+        }
+        let next = self.totals.add(history::RowTotals::of_row(&row));
+        if next.within_limits().is_err() {
+            return false;
+        }
+        self.totals = next;
+        self.resident.push(row);
+        true
+    }
+
     pub(super) fn new() -> Self {
         Self {
             active_reader: true,
             anchored: None,
             historical: false,
             resident: Vec::new(),
+            totals: history::RowTotals::default(),
             known: HashSet::new(),
             owed: HashSet::new(),
             owed_tools: HashMap::new(),
@@ -89,10 +131,7 @@ impl Reader {
             frozen_tools: HashMap::new(),
             execution_settlement: 0,
             execution_ended_at: None,
-            seen: Seen {
-                entries: VecDeque::new(),
-                bytes: 0,
-            },
+            seen: Seen::new(),
             first: None,
             older: None,
             newer: None,
@@ -187,7 +226,7 @@ impl Reader {
                 self.active_reader = !closed && want.target.is_some();
                 self.anchored = if closed { None } else { want.target };
                 self.historical = false;
-                self.resident = Vec::new();
+                self.clear_resident();
                 self.known = HashSet::new();
                 self.owed = HashSet::new();
                 self.owed_tools = HashMap::new();
@@ -197,8 +236,7 @@ impl Reader {
                     self.execution_settlement = 0;
                     self.execution_ended_at = None;
                 }
-                self.seen.entries.clear();
-                self.seen.bytes = 0;
+                self.seen.clear();
                 self.first = None;
                 self.older = None;
                 self.newer = None;
@@ -234,7 +272,7 @@ impl Reader {
         self.first = None;
         self.older = None;
         self.newer = None;
-        self.resident.clear();
+        self.clear_resident();
         self.known.clear();
         self.owed.clear();
         self.owed_tools.clear();
@@ -251,7 +289,7 @@ impl Reader {
         if self.anchored != Some(demand::Target::Oldest) {
             self.anchored = None;
         }
-        self.resident.clear();
+        self.clear_resident();
         self.first = None;
         self.older = None;
         self.newer = None;
@@ -592,7 +630,7 @@ impl Reader {
                     self.older = page.older.clone();
                     self.newer = page.newer.clone();
                     self.known = page.rows.iter().map(|r| r.id.clone()).collect();
-                    self.resident = page.rows.clone();
+                    self.replace_resident(page.rows.clone());
                     if is_quiescent {
                         self.dirty = false;
                         self.overlap_fence = None;
@@ -1075,22 +1113,124 @@ pub(super) struct Lane<'a> {
     pub(super) wake: &'a Wake,
 }
 
-pub(super) struct Seen {
-    entries: VecDeque<String>,
-    bytes: usize,
+const SEEN_LIMIT: usize = 256;
+
+pub(crate) struct Seen {
+    order: VecDeque<(u64, u64)>,
+    index: HashSet<(u64, u64)>,
 }
 impl Seen {
-    pub(super) fn insert(&mut self, event: &Value) -> bool {
-        let key = event.to_string();
-        if self.entries.contains(&key) {
+    pub(crate) fn new() -> Self {
+        Self {
+            order: VecDeque::with_capacity(SEEN_LIMIT),
+            index: HashSet::with_capacity(SEEN_LIMIT),
+        }
+    }
+
+    pub(super) fn clear(&mut self) {
+        self.order.clear();
+        self.index.clear();
+    }
+
+    pub(crate) fn insert(&mut self, event: &Value) -> bool {
+        let key = event_digest(event);
+        if self.index.contains(&key) {
             return false;
         }
-        self.bytes += key.len();
-        self.entries.push_back(key);
-        while self.entries.len() > 256 || self.bytes > 1024 * 1024 {
-            self.bytes -= self.entries.pop_front().unwrap().len();
+        if self.order.len() == SEEN_LIMIT
+            && let Some(oldest) = self.order.pop_front()
+        {
+            self.index.remove(&oldest);
         }
+        self.index.insert(key);
+        self.order.push_back(key);
         true
+    }
+}
+
+struct DualHasher {
+    lo: DefaultHasher,
+    hi: DefaultHasher,
+}
+
+impl DualHasher {
+    fn new() -> Self {
+        let mut lo = DefaultHasher::new();
+        let mut hi = DefaultHasher::new();
+        lo.write_u64(0x9e37_79b9_7f4a_7c15);
+        hi.write_u64(0xbf58_476d_1ce4_e5b9);
+        Self { lo, hi }
+    }
+
+    fn write_u8(&mut self, v: u8) {
+        self.lo.write_u8(v);
+        self.hi.write_u8(v ^ 0xa5);
+    }
+
+    fn write_u64(&mut self, v: u64) {
+        self.lo.write_u64(v);
+        self.hi.write_u64(v.rotate_left(17));
+    }
+
+    fn write_bytes(&mut self, bytes: &[u8]) {
+        self.lo.write(bytes);
+        self.hi.write(bytes);
+    }
+
+    fn finish(self) -> (u64, u64) {
+        (self.lo.finish(), self.hi.finish())
+    }
+}
+
+fn event_digest(event: &Value) -> (u64, u64) {
+    let mut hasher = DualHasher::new();
+    hash_json_value(event, &mut hasher);
+    hasher.finish()
+}
+
+fn hash_json_value(value: &Value, hasher: &mut DualHasher) {
+    match value {
+        Value::Null => hasher.write_u8(0),
+        Value::Bool(b) => {
+            hasher.write_u8(1);
+            hasher.write_u8(u8::from(*b));
+        }
+        Value::Number(n) => {
+            hasher.write_u8(2);
+            if let Some(u) = n.as_u64() {
+                hasher.write_u8(0);
+                hasher.write_u64(u);
+            } else if let Some(i) = n.as_i64() {
+                hasher.write_u8(1);
+                hasher.write_u64(i as u64);
+            } else if let Some(f) = n.as_f64() {
+                hasher.write_u8(2);
+                hasher.write_u64(f.to_bits());
+            } else {
+                hasher.write_u8(3);
+            }
+        }
+        Value::String(s) => {
+            hasher.write_u8(3);
+            hasher.write_u64(s.len() as u64);
+            hasher.write_bytes(s.as_bytes());
+        }
+        Value::Array(items) => {
+            hasher.write_u8(4);
+            hasher.write_u64(items.len() as u64);
+            for item in items {
+                hash_json_value(item, hasher);
+            }
+        }
+        Value::Object(map) => {
+            hasher.write_u8(5);
+            hasher.write_u64(map.len() as u64);
+            for (k, v) in map {
+                hasher.write_u64(k.len() as u64);
+                hasher.write_bytes(k.as_bytes());
+                hash_json_value(v, hasher);
+            }
+        }
     }
 }
 pub struct InitialWindow {
@@ -1382,6 +1522,55 @@ pub(super) async fn reader_event(
         },
     )
     .await
+}
+
+/// Enqueues a streaming delta without immediately calling `wake()` when channel capacity allows.
+/// Returns `(ok, woke_now)`; if the bounded channel is full, wakes immediately to prevent backpressure stalls.
+pub(super) async fn reader_event_deferred(
+    reading: Option<&ReadingLane>,
+    generation: u64,
+    out: &Sender<Event>,
+    wake: &crate::Wake,
+    event: Event,
+) -> (bool, bool) {
+    let Some(reading) = reading else {
+        return match out.try_send(event) {
+            Ok(()) => (true, false),
+            Err(async_channel::TrySendError::Full(event)) => {
+                wake();
+                (publish(out, wake, event).await, true)
+            }
+            Err(async_channel::TrySendError::Closed(_)) => (false, false),
+        };
+    };
+    let connection = reading.connection.load(SeqCst);
+    match reading.events.try_send((generation, connection, event)) {
+        Ok(()) => (true, false),
+        Err(async_channel::TrySendError::Full((generation, connection, event))) => {
+            wake();
+            let ok = futures_lite::future::race(
+                async {
+                    reading.demand.changed_after(generation).await;
+                    true
+                },
+                async {
+                    if reading
+                        .events
+                        .send((generation, connection, event))
+                        .await
+                        .is_err()
+                    {
+                        return false;
+                    }
+                    wake();
+                    true
+                },
+            )
+            .await;
+            (ok, true)
+        }
+        Err(async_channel::TrySendError::Closed(_)) => (false, false),
+    }
 }
 
 pub(super) fn can_restart(row: &crate::Message) -> bool {

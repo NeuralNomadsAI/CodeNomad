@@ -28,6 +28,8 @@ pub use worker::{Handle, start};
 #[cfg(test)]
 mod external_form_reconcile_tests;
 #[cfg(test)]
+mod form_reply_dedup_tests;
+#[cfg(test)]
 mod tests;
 pub(crate) mod view;
 #[cfg(test)]
@@ -48,6 +50,7 @@ pub(crate) enum Job {
 }
 enum PendingJob {
     Read(u64),
+    ReadSession(String, u64),
     ReconcileFormOwner(crate::agent_api::FormOwner, u64),
     Act(Action, u64),
     PermissionDetail(Option<String>, String, u64),
@@ -62,6 +65,12 @@ enum Result {
     Read(Snapshot, bool, u64),
     Session(Snapshot, Option<String>, bool, u64),
     Permissions(Option<Vec<Permission>>, u64),
+    ExternalSessionPermissions(
+        String,
+        Option<Vec<Permission>>,
+        Option<Vec<Permission>>,
+        u64,
+    ),
     PermissionDetail(String, u64, Option<Permission>),
     SessionForms(Option<Vec<Form>>, u64),
     GlobalForms(FormsSnapshot, u64),
@@ -76,7 +85,12 @@ enum Result {
     ),
     ProviderNames(std::collections::BTreeMap<String, String>, String, u64),
     Act(bool, Snapshot, Option<String>, u64),
-    ActPermission(bool, Option<String>, Option<Vec<Permission>>, u64),
+    ActPermission(
+        bool,
+        Option<(String, String, Option<Vec<Permission>>)>,
+        Option<Vec<Permission>>,
+        u64,
+    ),
     #[cfg(test)]
     ActForm(
         crate::agent_api::FormReplyOutcome,
@@ -196,6 +210,8 @@ pub struct Ui {
     permission_detail_job: Option<(String, u64)>,
     permission_detail_loaded: Option<String>,
     permission_detail_failed: Option<String>,
+    reconcile_permission_session: Option<String>,
+    pending_permission_mutation_id: Option<String>,
     pub forms: Vec<Form>,
     settled_requests: Box<SettledRequests>,
     confirmed_forms_generation: u64,
@@ -238,8 +254,8 @@ pub struct Ui {
     session_retry_at: Option<f64>,
     reconcile_retry_attempts: u8,
     reconcile_retry_at: Option<f64>,
-    permissions_lane: RequestLane,
-    forms_lane: RequestLane,
+    permissions_lane: Box<RequestLane>,
+    forms_lane: Box<RequestLane>,
     session_forms_reading: bool,
     session_forms_trailing: bool,
     session_forms_started: u64,
@@ -253,7 +269,7 @@ pub struct Ui {
     forms_followup_pending: bool,
     forms_followup_attempts: u16,
     forms_followup_stalls: u8,
-    forms_followup_seen_dirs: std::collections::HashSet<String>,
+    forms_followup_seen_dirs: Box<std::collections::HashSet<String>>,
     pub(crate) external_request_dirs: std::collections::HashMap<String, String>,
     pub(crate) external_form_ids:
         std::collections::HashMap<String, std::collections::HashSet<String>>,
@@ -262,7 +278,7 @@ pub struct Ui {
         std::collections::HashMap<String, std::collections::HashSet<String>>,
     pub(crate) external_permission_ids_known: bool,
     pub(crate) forms_dir_coverage: Vec<(String, u64)>,
-    pub(crate) forms_session_coverage: std::collections::HashMap<String, u64>,
+    pub(crate) forms_session_coverage: Box<std::collections::HashMap<String, u64>>,
     pub(crate) external_perms_dir_coverage: Vec<(String, u64)>,
     forms_followup_at: Option<f64>,
     pending_deferred_submission: Option<Box<PendingDeferredSubmission>>,
@@ -284,6 +300,7 @@ pub struct Ui {
     pub(crate) own_permissions_rev: u64,
     pub(crate) own_forms_rev: u64,
     pub(crate) external_requests_rev: u64,
+    pub(crate) pending_mutation_rev: u64,
     pub(crate) instance_id: u64,
 }
 
@@ -450,6 +467,8 @@ impl Ui {
             permission_detail_job: None,
             permission_detail_loaded: None,
             permission_detail_failed: None,
+            reconcile_permission_session: None,
+            pending_permission_mutation_id: None,
             forms: vec![],
             settled_requests: Box::default(),
             confirmed_forms_generation: 0,
@@ -490,8 +509,8 @@ impl Ui {
             session_retry_at: None,
             reconcile_retry_attempts: 0,
             reconcile_retry_at: None,
-            permissions_lane: RequestLane::default(),
-            forms_lane: RequestLane::default(),
+            permissions_lane: Box::default(),
+            forms_lane: Box::default(),
             session_forms_reading: false,
             session_forms_trailing: false,
             session_forms_started: 0,
@@ -502,14 +521,14 @@ impl Ui {
             forms_followup_pending: false,
             forms_followup_attempts: 0,
             forms_followup_stalls: 0,
-            forms_followup_seen_dirs: std::collections::HashSet::new(),
+            forms_followup_seen_dirs: Box::default(),
             external_request_dirs: std::collections::HashMap::new(),
             external_form_ids: std::collections::HashMap::new(),
             external_form_ids_known: false,
             external_permission_ids: std::collections::HashMap::new(),
             external_permission_ids_known: false,
             forms_dir_coverage: Vec::new(),
-            forms_session_coverage: std::collections::HashMap::new(),
+            forms_session_coverage: Box::default(),
             external_perms_dir_coverage: Vec::new(),
             forms_followup_at: None,
             pending_deferred_submission: None,
@@ -531,6 +550,7 @@ impl Ui {
             own_permissions_rev: 0,
             own_forms_rev: 0,
             external_requests_rev: 0,
+            pending_mutation_rev: 0,
             instance_id: NEXT_AGENT_INSTANCE_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             mission_question: None,
         };

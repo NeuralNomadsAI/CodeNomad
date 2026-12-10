@@ -10,11 +10,7 @@ use crate::{
 };
 use codenomad_client::{Receiver, bounded};
 use rune::{El, Key, KeyEvent, Mods, Tx, edit::TextEdit};
-use rune_theme_codenomad::{
-    field_kit,
-    launcher::{self as theme, dialogs},
-    layout,
-};
+use rune_theme_codenomad::{field_kit, launcher::dialogs, layout};
 use std::{rc::Rc, time::Duration};
 
 pub(crate) const CLONE_BUTTON_KEY: &str = "clone-repository";
@@ -667,7 +663,7 @@ pub(crate) fn overlay(s: &State, viewport: (f32, f32)) -> Option<El> {
     let render_locale = locale();
     let busy = l.clone.in_flight.is_some();
 
-    let repo_field = theme::hinted_literal_field(
+    let repo_field = layout::hinted_literal_field(
         &l.clone.repository_url,
         t("folderSelection.clone.dialog.repositoryUrlPlaceholder"),
     )
@@ -695,7 +691,7 @@ pub(crate) fn overlay(s: &State, viewport: (f32, f32)) -> Option<El> {
     .build(&field_kit(layout::dark()))
     .key(dialogs::CLONE_REPO_FIELD);
 
-    let dest_field = theme::hinted_literal_field(
+    let dest_field = layout::hinted_literal_field(
         &l.clone.destination_path,
         t("folderSelection.clone.dialog.destinationPathPlaceholder"),
     )

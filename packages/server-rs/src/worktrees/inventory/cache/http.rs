@@ -5,7 +5,7 @@ use super::super::{
 };
 use super::{
     AuthorityObservation, CachedError, CachedHttp, HttpEntry, HttpFlight, HttpFlightResult, HttpKey, HttpLane,
-    HttpRead, HttpSnapshot, MAX_AGE, ReadMode, next_observation,
+    HttpRead, HttpSnapshot, MAX_AGE, ReadMode, RefreshFlight, next_observation,
 };
 use crate::{App, Error, Shared, Workspace, error};
 use axum::{Json, http::StatusCode as Status};
@@ -17,8 +17,8 @@ use uuid::Uuid;
 const RESTART_LIMIT: usize = 3;
 
 type HttpScanOutcome = Result<
-    (HttpSnapshot, Option<Arc<crate::opencode::Endpoint>>, u64),
-    (Error, Option<Arc<crate::opencode::Endpoint>>),
+    (HttpSnapshot, Option<Arc<crate::opencode::Endpoint>>, u64, u64),
+    (Error, Option<Arc<crate::opencode::Endpoint>>, u64),
 >;
 
 fn from_error(err: Error, recorded: bool) -> CachedError {
@@ -136,24 +136,24 @@ async fn run_http_scan(
                 Ok(res) => res,
                 Err(_) => {
                     phases.timed_out = true;
-                    return Err((crate::opencode::upstream_error(), None));
+                    return Err((crate::opencode::upstream_error(), None, 0));
                 }
             };
             match probed {
-                Err(err) => Err((err, None)),
+                Err(err) => Err((err, None, 0)),
                 Ok(RootCheckout::FallbackNonGit) if lane == HttpLane::Registered => {
-                    Err((crate::opencode::upstream_error(), None))
+                    Err((crate::opencode::upstream_error(), None, 0))
                 }
                 Ok(RootCheckout::NonGit | RootCheckout::FallbackNonGit) => {
-                    Ok((HttpSnapshot::NonGit, None, root_observation))
+                    Ok((HttpSnapshot::NonGit, None, root_observation, 0))
                 }
-                Ok(RootCheckout::MissingGit) => Ok((HttpSnapshot::MissingGit, None, root_observation)),
-                Ok(RootCheckout::Git(Err(err))) => Err((err, None)),
+                Ok(RootCheckout::MissingGit) => Ok((HttpSnapshot::MissingGit, None, root_observation, 0)),
+                Ok(RootCheckout::Git(Err(err))) => Err((err, None, 0)),
                 Ok(RootCheckout::Git(Ok(local))) => {
                     let endpoint = match pinned_endpoint {
                         Some(ep) => {
                             if !ctx.native().current(ep) {
-                                return Err((crate::opencode::upstream_error(), Some(Arc::clone(ep))));
+                                return Err((crate::opencode::upstream_error(), Some(Arc::clone(ep)), 0));
                             }
                             Arc::clone(ep)
                         }
@@ -169,14 +169,14 @@ async fn run_http_scan(
                             };
                             match acquired {
                                 Ok(ep) => ep,
-                                Err(_) => return Err((crate::opencode::upstream_error(), None)),
+                                Err(_) => return Err((crate::opencode::upstream_error(), None, 0)),
                             }
                         }
                     };
                     let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
                     if remaining.is_zero() {
                         phases.timed_out = true;
-                        return Err((crate::opencode::upstream_error(), Some(endpoint)));
+                        return Err((crate::opencode::upstream_error(), Some(endpoint), 0));
                     }
                     match Box::pin(catalogue_in_at_timed(
                         ctx,
@@ -192,9 +192,9 @@ async fn run_http_scan(
                     {
                         Ok(cat) => {
                             let observation = cat.observation;
-                            Ok((HttpSnapshot::Git(Arc::new(cat)), Some(endpoint), observation))
+                            Ok((HttpSnapshot::Git(Arc::new(cat)), Some(endpoint), observation, ctx.observed_epoch()))
                         }
-                        Err(err) => Err((err, Some(endpoint))),
+                        Err(err) => Err((err, Some(endpoint), ctx.observed_epoch())),
                     }
                 }
             }
@@ -220,9 +220,9 @@ fn finish_http_scan(
     epoch: u64,
     outcome: HttpScanOutcome,
 ) -> HttpFlightResult {
-    let outcome = outcome.map(|(snapshot, endpoint, observation)| {
+    let outcome = outcome.map(|(snapshot, endpoint, observation, observed_epoch)| {
         let fingerprint = snapshot.authority_fingerprint();
-        (snapshot, endpoint, observation, fingerprint)
+        (snapshot, endpoint, observation, observed_epoch, fingerprint)
     });
     // Keep `workspaces` (`app.inner`) locked through `app.emit` (after dropping `cache`), matching
     // `App::remove` so `workspace.worktreesChanged` can never be emitted after `workspace.stopped`.
@@ -232,18 +232,23 @@ fn finish_http_scan(
     if !alive {
         cache.http_entries.remove(&key);
         cache.http_authority.remove(&w.id);
-        return Some(Err((from_error(error(Status::NOT_FOUND, "Workspace not found"), true), None)));
+        return Some(Err((from_error(error(Status::NOT_FOUND, "Workspace not found"), true), None, epoch)));
     }
     let owns_flight = cache.http_entries.get(&key).and_then(|e| e.loading.as_ref()).is_some_and(|f| f.id == flight_id);
     let (result, emit_changed, notify_authority) = match outcome {
-        Ok((snapshot, endpoint, observation, fingerprint)) => {
+        Ok((snapshot, endpoint, observation, observed_epoch, fingerprint)) => {
+            let effective_epoch = observed_epoch.max(epoch);
             let endpoint_current = endpoint.as_ref().is_none_or(|ep| app.native.current(ep));
             let latest = cache.http_authority.get(&w.id).and_then(|authority| authority.latest.as_ref());
             let overtaken_with_change =
                 latest.is_some_and(|latest| latest.observation > observation && latest.fingerprint != fingerprint);
             let older_same_authority =
                 latest.is_some_and(|latest| latest.observation > observation && latest.fingerprint == fingerprint);
-            if !owns_flight || overtaken_with_change || !endpoint_current || !cache.valid(epoch, snapshot.project()) {
+            if !owns_flight
+                || overtaken_with_change
+                || !endpoint_current
+                || !cache.valid_since(epoch, effective_epoch, snapshot.project())
+            {
                 if owns_flight && let Some(entry) = cache.http_entries.get_mut(&key) {
                     entry.loading = None;
                     entry.pending_refreshed_on_miss = false;
@@ -291,15 +296,16 @@ fn finish_http_scan(
                 }
                 cache.evict_http_if_full(key);
                 (
-                    Some(Ok((snapshot, endpoint, generation, refreshed_on_miss))),
+                    Some(Ok((snapshot, endpoint, generation, refreshed_on_miss, effective_epoch))),
                     changed && key.1 == HttpLane::Discovery,
                     authority_changed,
                 )
             }
         }
-        Err((err, endpoint)) => {
+        Err((err, endpoint, observed_epoch)) => {
+            let effective_epoch = observed_epoch.max(epoch);
             let endpoint_current = endpoint.as_ref().is_none_or(|ep| app.native.current(ep));
-            let valid = endpoint_current && cache.valid(epoch, None);
+            let valid = endpoint_current && cache.valid_since(epoch, effective_epoch, None);
             if owns_flight && let Some(entry) = cache.http_entries.get_mut(&key) {
                 entry.loading = None;
                 entry.pending_refreshed_on_miss = false;
@@ -311,7 +317,11 @@ fn finish_http_scan(
                 }
             }
             let recorded = !crate::automation::diagnostics::is_suppressed();
-            if !valid { (None, false, false) } else { (Some(Err((from_error(err, recorded), endpoint))), false, false) }
+            if !valid {
+                (None, false, false)
+            } else {
+                (Some(Err((from_error(err, recorded), endpoint, effective_epoch))), false, false)
+            }
         }
     };
     drop(cache);
@@ -370,30 +380,32 @@ pub(in crate::worktrees) async fn http_list(
                         let (shared, w_owned) = (app.clone(), w.clone());
                         #[cfg(test)]
                         let capture = crate::automation::diagnostics::test_capture_current();
-                        let task = crate::automation::diagnostics::suppress(async move {
-                            let mut guard = HttpFlightGuard { app: &shared, key, flight_id, committed: false };
-                            let ctx = ScanContext::from_app(&shared, w_owned.id);
-                            let outcome = run_http_scan(&ctx, &w_owned, None, key.1, None).await;
-                            guard.committed = true;
-                            let res = finish_http_scan(&shared, &w_owned, key, flight_id, epoch, outcome);
-                            let retry = res.is_none();
-                            let _ = done.send(res);
-                            if retry {
-                                // An invalidation or endpoint rotation overtook the passive
-                                // refresh: follow up immediately without waiting for another
-                                // display request; passive follow-ups are not capped by the
-                                // strict-read restart budget (TS `worktree-inventory.ts:61-78`).
-                                let _ = Box::pin(http_read_core(
-                                    &shared,
-                                    &w_owned,
-                                    ReadMode::Validated,
-                                    None,
-                                    None,
-                                    usize::MAX,
-                                ))
-                                .await;
-                            }
-                        });
+                        let task =
+                            crate::automation::diagnostics::suppress(async move {
+                                let mut guard = HttpFlightGuard { app: &shared, key, flight_id, committed: false };
+                                let ctx = ScanContext::from_app(&shared, w_owned.id)
+                                    .with_refresh_flight(RefreshFlight { key, id: flight_id, start_epoch: epoch });
+                                let outcome = run_http_scan(&ctx, &w_owned, None, key.1, None).await;
+                                guard.committed = true;
+                                let res = finish_http_scan(&shared, &w_owned, key, flight_id, epoch, outcome);
+                                let retry = res.is_none();
+                                let _ = done.send(res);
+                                if retry {
+                                    // An invalidation or endpoint rotation overtook the passive
+                                    // refresh: follow up immediately without waiting for another
+                                    // display request; passive follow-ups are not capped by the
+                                    // strict-read restart budget (TS `worktree-inventory.ts:61-78`).
+                                    let _ = Box::pin(http_read_core(
+                                        &shared,
+                                        &w_owned,
+                                        ReadMode::Validated,
+                                        None,
+                                        None,
+                                        usize::MAX,
+                                    ))
+                                    .await;
+                                }
+                            });
                         #[cfg(test)]
                         let task = crate::automation::diagnostics::with_test_capture(capture, task);
                         tokio::spawn(task);
@@ -716,9 +728,9 @@ async fn http_read_core(
                     return Err(crate::opencode::upstream_error());
                 }
                 match outcome {
-                    Some(Ok((snapshot, ep, generation, refreshed_on_miss)))
+                    Some(Ok((snapshot, ep, generation, refreshed_on_miss, published_epoch)))
                         if ep.as_ref().is_none_or(|e| app.native.current(e))
-                            && cache.valid(epoch, snapshot.project())
+                            && cache.valid_since(epoch, published_epoch, snapshot.project())
                             && cache
                                 .http_entries
                                 .get(&key)
@@ -732,8 +744,9 @@ async fn http_read_core(
                             registered_only,
                         });
                     }
-                    Some(Err((err, ep)))
-                        if ep.as_ref().is_none_or(|e| app.native.current(e)) && cache.valid(epoch, None) =>
+                    Some(Err((err, ep, published_epoch)))
+                        if ep.as_ref().is_none_or(|e| app.native.current(e))
+                            && cache.valid_since(epoch, published_epoch, None) =>
                     {
                         let recorded = err.2;
                         let error = to_error(err);
@@ -758,7 +771,10 @@ async fn http_read_core(
             }
             Step::RunInline { flight_id, epoch, done } => {
                 let mut guard = HttpFlightGuard { app, key, flight_id, committed: false };
-                let ctx = ScanContext::from_app(app, w.id);
+                let mut ctx = ScanContext::from_app(app, w.id);
+                if key.1 == HttpLane::Discovery {
+                    ctx = ctx.with_refresh_flight(RefreshFlight { key, id: flight_id, start_epoch: epoch });
+                }
                 let w_owned = w.clone();
                 let endpoint_owned = pinned_endpoint.cloned();
                 let prechecked_owned = prechecked_local.cloned();
@@ -788,13 +804,13 @@ async fn http_read_core(
                 let mut task = AbortOnDrop(tokio::spawn(scan));
                 let outcome = match (&mut task.0).await {
                     Ok(outcome) => outcome,
-                    Err(_) => Err((crate::opencode::upstream_error(), pinned_endpoint.cloned())),
+                    Err(_) => Err((crate::opencode::upstream_error(), pinned_endpoint.cloned(), 0)),
                 };
                 guard.committed = true;
                 let res = finish_http_scan(app, w, key, flight_id, epoch, outcome);
                 let _ = done.send(res.clone());
                 match res {
-                    Some(Ok((snapshot, _, generation, refreshed_on_miss))) => {
+                    Some(Ok((snapshot, _, generation, refreshed_on_miss, _))) => {
                         return Ok(CachedHttp {
                             snapshot,
                             from_cache: false,
@@ -803,7 +819,7 @@ async fn http_read_core(
                             registered_only,
                         });
                     }
-                    Some(Err((err, _))) => return Err(to_error(err)),
+                    Some(Err((err, _, _))) => return Err(to_error(err)),
                     None => {
                         restarts += 1;
                         if restarts > max_restarts {

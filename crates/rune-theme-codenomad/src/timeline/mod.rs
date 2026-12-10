@@ -3,7 +3,7 @@ pub mod icons;
 pub mod preview;
 pub mod search;
 mod wheel;
-use crate::{catalogue, generated_layout::TIMELINE_MIN_WIDTH, layout, palettes, tokens};
+use crate::{catalogue, generated_layout::TIMELINE_MIN_WIDTH, layout, tokens};
 use rune::{El, GrowthSpec, Icon, ScrollSpec, Tx};
 use std::{borrow::Cow, cell::Cell, rc::Rc};
 
@@ -76,7 +76,7 @@ pub fn status_notice<S: 'static>(
 
 /// Compact left-aligned bordered alert matching the timeline status surface role.
 pub fn filtered_notice(key: &'static str, message: &str) -> El {
-    use crate::{Space, TextRole, layout::Layout};
+    use crate::{Space, TextRole};
     let t = tokens(layout::dark());
     let border = t.metric("gitContext", "borderBottomWidth").px();
     rune::row()
@@ -85,19 +85,17 @@ pub fn filtered_notice(key: &'static str, message: &str) -> El {
         .px(t.space(Space::Sm).px())
         .pt(t.space(Space::Xxs).px())
         .child(
-            rune::text(message)
+            crate::feedback::Feedback::inline(crate::feedback::FeedbackTone::Error, message)
                 .key(key)
-                .role("alert")
                 .text_role(TextRole::Label)
-                .color(t.color("status-error"))
+                .build()
                 .fill(t.color("surface-secondary"))
                 .px(t.space(Space::Sm).px())
                 .py(t.space(Space::Xxs).px())
                 .border(border, t.color("border-base"))
                 .border_layout()
                 .shrink()
-                .min_w(0.0)
-                .wrap(),
+                .min_w(0.0),
         )
 }
 
@@ -115,6 +113,7 @@ pub fn navigation_status(label: &'static str) -> El {
             .child(rune::text(label).text_role(TextRole::Label)),
         0.0,
     )
+    .wheel_passes_below()
     .anchored(
         "oldest",
         rune::Side::Top,
@@ -391,7 +390,7 @@ pub fn view<S: 'static>(
         return None;
     }
     let dark = layout::dark();
-    let palette = palettes::current();
+    let overrides = crate::theme_context::capture_overrides();
     let t = tokens(dark);
     let (height, gap) = geometry();
     let pitch = height + gap;
@@ -417,19 +416,19 @@ pub fn view<S: 'static>(
     let build = Rc::new(move |s: &S, first: usize, len: usize| {
         let last = first + len;
         let extent = len as f32 * pitch - if last == count { gap } else { 0.0 };
-        rune::col()
-            .w_full()
-            .h(extent)
-            .children((first..last).map(|i| {
-                let id = key(s, i).into_owned();
-                let enter = id.clone();
-                let on_enter = activate.clone();
-                let activate = activate.clone();
-                palettes::with_resolved(palette.clone(), || {
+        crate::theme_context::with_captured_overrides(overrides.as_ref(), || {
+            rune::col()
+                .w_full()
+                .h(extent)
+                .children((first..last).map(|i| {
+                    let id = key(s, i).into_owned();
+                    let enter = id.clone();
+                    let on_enter = activate.clone();
+                    let activate = activate.clone();
                     let button = button(dark, marker(s, i))
                         .key(id.clone())
                         .pin(Some(0.0), Some((i - first) as f32 * pitch), Some(0.0), None)
-                        .on_press_tx(move |s, tx| activate(s, &id, tx))
+                        .on_press(move |s: &mut S, tx: &mut rune::Tx| activate(s, &id, tx))
                         // Match HTML button activation; Rune reserves Return for default actions.
                         .on_key(move |s, event, tx| {
                             if event.key != rune::Key::Enter {
@@ -439,8 +438,8 @@ pub fn view<S: 'static>(
                             true
                         });
                     decorate(s, i, button)
-                })
-            }))
+                }))
+        })
     });
     let band_count = count.div_ceil(BAND);
     let expected = ((f64::from(height) + f64::from(gap)) * count as f64 - f64::from(gap)) as f32;

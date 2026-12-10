@@ -46,6 +46,8 @@ struct FakeNative {
     fail_environment: Mutex<bool>,
     worktree_status: Mutex<Status>,
     worktree_refreshes: std::sync::atomic::AtomicUsize,
+    session_reads: std::sync::atomic::AtomicUsize,
+    location_reads: std::sync::atomic::AtomicUsize,
     linked_registered: std::sync::atomic::AtomicBool,
     upstream_error: Mutex<Option<(Status, Value)>>,
     fail_next_session_read: std::sync::atomic::AtomicBool,
@@ -74,10 +76,13 @@ async fn fake_native(State(f): State<Arc<FakeNative>>, request: Request) -> Resp
     }
 
     match (method.clone(), path.as_str()) {
-        (Method::GET, "/api/location") => ok(json!({
-            "directory": f.root,
-            "project": {"id": "project_shell_proxy", "directory": f.root, "canonical": f.root}
-        })),
+        (Method::GET, "/api/location") => {
+            f.location_reads.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            ok(json!({
+                "directory": f.root,
+                "project": {"id": "project_shell_proxy", "directory": f.root, "canonical": f.root}
+            }))
+        }
         (Method::GET, "/api/worktree") => {
             let status = *f.worktree_status.lock().unwrap();
             if status == Status::OK {
@@ -95,6 +100,7 @@ async fn fake_native(State(f): State<Arc<FakeNative>>, request: Request) -> Resp
             Status::NO_CONTENT.into_response()
         }
         (Method::GET, p) if p.starts_with("/api/session/") => {
+            f.session_reads.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             if f.fail_next_session_read.swap(false, std::sync::atomic::Ordering::Relaxed) {
                 return Status::SERVICE_UNAVAILABLE.into_response();
             }
@@ -175,6 +181,25 @@ async fn fake_native(State(f): State<Arc<FakeNative>>, request: Request) -> Resp
                 return (status, Json(payload)).into_response();
             }
             if p.ends_with("/shell") { Status::NO_CONTENT.into_response() } else { ok(json!({"ok": true})) }
+        }
+        (Method::GET, p) if p.starts_with("/api/integration/mcp_") => {
+            f.calls.lock().unwrap().push(RecordedCall {
+                method: method.to_string(),
+                path: path.clone(),
+                query,
+                dir_header,
+                content_type,
+                body,
+            });
+            ok(json!({
+                "location": { "directory": f.root },
+                "data": {
+                    "id": p.trim_start_matches("/api/integration/"),
+                    "name": "org/linear",
+                    "methods": [{ "id": p.trim_start_matches("/api/integration/"), "type": "oauth", "label": "org/linear" }],
+                    "connections": []
+                }
+            }))
         }
         (Method::GET | Method::POST, p)
             if p.starts_with("/api/provider")
@@ -259,6 +284,8 @@ impl Harness {
             fail_environment: Mutex::new(false),
             worktree_status: Mutex::new(Status::OK),
             worktree_refreshes: std::sync::atomic::AtomicUsize::new(0),
+            session_reads: std::sync::atomic::AtomicUsize::new(0),
+            location_reads: std::sync::atomic::AtomicUsize::new(0),
             linked_registered: std::sync::atomic::AtomicBool::new(true),
             upstream_error: Mutex::new(None),
             fail_next_session_read: std::sync::atomic::AtomicBool::new(false),
@@ -349,6 +376,26 @@ impl Harness {
             builder = builder.header("x-codenomad-location", encoded);
         }
         let mut req = builder.body(body.map(Body::from).unwrap_or_else(Body::empty)).unwrap();
+        req.extensions_mut().insert(Principal(CancellationToken::new()));
+        req
+    }
+
+    fn get_req(&self, api_path: &str, query: Option<&str>, location_header: Option<&Path>) -> Request {
+        let mut uri = format!("/workspaces/{}/instance{api_path}", self.ws_id);
+        if let Some(q) = query {
+            uri.push('?');
+            uri.push_str(q);
+        }
+        let mut builder = Request::builder().method(Method::GET).uri(uri);
+        if let Some(dir) = location_header {
+            let encoded = percent_encoding::utf8_percent_encode(
+                &json!({"directory": dir}).to_string(),
+                percent_encoding::NON_ALPHANUMERIC,
+            )
+            .to_string();
+            builder = builder.header("x-codenomad-location", encoded);
+        }
+        let mut req = builder.body(Body::empty()).unwrap();
         req.extensions_mut().insert(Principal(CancellationToken::new()));
         req
     }

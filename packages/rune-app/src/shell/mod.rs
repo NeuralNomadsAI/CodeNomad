@@ -32,11 +32,8 @@ pub(crate) mod workspace_open;
 pub(crate) mod worktree_dialogs;
 
 use crate::{Phase, Screen, State, components::button_tx, launcher_view, strings::t, workspace};
-use rune::{Cx, El, Tx, col, text};
-use rune_theme_codenomad::{
-    Space,
-    layout::{self, Layout},
-};
+use rune::{Cx, El, Tx, col};
+use rune_theme_codenomad::layout::Layout;
 
 pub(crate) fn shortcut_blocked_for_menu(s: &State) -> bool {
     shortcuts::modal_open(s) || shortcuts::authentication_required(s)
@@ -117,33 +114,25 @@ pub fn view(
     }
     if let Some(ui) = &s.workspace {
         root = root.child(
-            workspace::strip(s, touch, skip_tab).on_background_press_tx(Panels::dismiss_outside),
+            workspace::strip(s, touch, skip_tab).on_background_press(Panels::dismiss_outside),
         );
         let primary = workspace::status(s);
         let secondary = workspace::file_draft_status(s).filter(|&draft| primary != Some(draft));
         if let Some(error) = primary {
-            let mut banner = col()
-                .full_width()
-                .pad(Space::Sm)
-                .separate(Space::Sm)
-                .child(text(t(error)).wrap().role("alert"));
-            if let Some(draft_error) = secondary {
-                banner = banner.child(text(t(draft_error)).wrap().role("alert"));
-            }
-            if ui.can_retry_persistence() {
-                banner = banner.child(
-                    layout::action_row().child(
-                        button_tx(
-                            "workspace-retry",
-                            t("sessionList.loadError.retry"),
-                            false,
-                            crate::screen::action_tx(&s.input_scope, workspace::retry),
-                        )
-                        .tab_index(if skip_tab { -1 } else { 0 }),
-                    ),
-                );
-            }
-            root = root.child(banner);
+            let retry = ui.can_retry_persistence().then(|| {
+                button_tx(
+                    "workspace-retry",
+                    t("sessionList.loadError.retry"),
+                    false,
+                    crate::screen::action_tx(&s.input_scope, workspace::retry),
+                )
+                .tab_index(if skip_tab { -1 } else { 0 })
+            });
+            root = root.child(rune_theme_codenomad::feedback::retry_block(
+                t(error),
+                secondary.map(t),
+                retry,
+            ));
         }
         let body = body(s, cx, conversation).key(format!("tab-body-{}", ui.active_key()));
         root.child(body.remaining())
@@ -151,7 +140,7 @@ pub fn view(
         root.child(
             rune::row()
                 .full_width()
-                .on_background_press_tx(Panels::dismiss_outside)
+                .on_background_press(Panels::dismiss_outside)
                 .child(crate::settings::direct_entry(s, touch, skip_tab))
                 .child(notifications::direct_history_entry(s, touch, skip_tab))
                 .children(direct_remote_control_entry(s, touch, skip_tab)),
@@ -326,6 +315,7 @@ pub(crate) fn set_zoom(s: &mut State, zoom: f32, tx: &mut Tx) {
     if (s.ui_zoom - clamped).abs() >= 1e-4 {
         s.ui_zoom = clamped;
         crate::platform::window_placement::set_live_zoom(clamped);
+        s.settings.shared.borrow_mut().set_ui_zoom(clamped);
         tx.instant();
     }
 }
@@ -397,7 +387,7 @@ pub fn keys(s: &mut State, event: &rune::KeyEvent, tx: &mut Tx) -> bool {
         && s.agent.as_ref().is_some_and(|a| a.picker)
     {
         if let Some(agent) = s.agent.as_mut() {
-            agent.picker = false;
+            agent.close_picker();
         }
         s.composer.model_picker_active = None;
         tx.focus("composer-model-selector", true);

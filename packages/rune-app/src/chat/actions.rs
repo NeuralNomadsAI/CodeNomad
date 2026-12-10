@@ -53,11 +53,17 @@ pub struct Display {
     >,
     pub(super) local_images_cache: RefCell<super::document::LocalImagesCache>,
     pub(super) bare_paths: RefCell<super::links::bare_paths::Cache>,
+    pub(super) window_measure_cache: RefCell<super::document::WindowMeasureCache>,
     in_place_row_updates: u64,
     in_place_group_neutral_deltas: u64,
     session_candidates_revision: u64,
+    non_append_content_revision: u64,
     #[cfg(test)]
     pub(crate) task_row_builds: std::cell::Cell<usize>,
+    #[cfg(test)]
+    pub(crate) markdown_builds: std::cell::Cell<usize>,
+    #[cfg(test)]
+    pub(crate) reasoning_body_builds: std::cell::Cell<usize>,
 }
 
 #[derive(Default)]
@@ -260,7 +266,9 @@ impl Display {
         self.groups_cache.get_mut().take();
         self.local_images_cache.get_mut().clear();
         self.bare_paths.get_mut().clear();
+        self.window_measure_cache.get_mut().clear();
         self.session_candidates_revision = self.session_candidates_revision.wrapping_add(1);
+        self.non_append_content_revision = self.non_append_content_revision.wrapping_add(1);
     }
     pub(crate) fn reading_mut(&mut self) -> &mut super::reading::Reading {
         &mut self.active.reading
@@ -296,6 +304,39 @@ impl Display {
             .map(|(server, workspace)| (server.as_str(), workspace.as_str(), self.session.as_str()))
     }
 
+    pub(crate) fn clear_session(&mut self, forget: bool) {
+        let previous = std::mem::take(&mut self.session);
+        let prev_active = std::mem::take(&mut self.active);
+        if !previous.is_empty() {
+            if forget {
+                self.saved.remove(&previous);
+            } else {
+                self.saved.insert(previous, prev_active);
+            }
+        }
+        self.messages = Default::default();
+        self.queue = Default::default();
+        self.timeline = Default::default();
+        self.search_highlight = None;
+        self.stream = StreamRender::default();
+        self.live_ansi.get_mut().clear();
+        self.children.clear();
+        self.task_deliveries.get_mut().clear();
+        self.tool_clock.reset();
+        self.usage_family = Default::default();
+        self.pictures.clear();
+        self.receipts.clear();
+        self.diffs = Default::default();
+        self.focused_key = None;
+        self.task_focus_pinned.set(false);
+        self.groups_cache.get_mut().take();
+        self.local_images_cache.get_mut().clear();
+        self.bare_paths.get_mut().clear();
+        self.window_measure_cache.get_mut().clear();
+        self.session_candidates_revision = self.session_candidates_revision.wrapping_add(1);
+        self.non_append_content_revision = self.non_append_content_revision.wrapping_add(1);
+    }
+
     pub fn bind(&mut self, server: &str, workspace: &str, session: &str) {
         if !self
             .workspace
@@ -314,13 +355,15 @@ impl Display {
             self.search_highlight = None;
             let mut next = self.saved.remove(session).unwrap_or_default();
             next.reading.clear_row_guard();
-            self.saved.insert(
-                std::mem::replace(&mut self.session, session.into()),
-                std::mem::replace(&mut self.active, next),
-            );
+            let previous = std::mem::replace(&mut self.session, session.into());
+            let prev_active = std::mem::replace(&mut self.active, next);
+            if !previous.is_empty() {
+                self.saved.insert(previous, prev_active);
+            }
             self.stream = StreamRender::default();
             self.live_ansi.get_mut().clear();
             self.children.clear();
+            self.task_deliveries.get_mut().clear();
             self.tool_clock.reset();
             self.usage_family.close();
             self.pictures.clear();
@@ -331,7 +374,9 @@ impl Display {
             self.groups_cache.get_mut().take();
             self.local_images_cache.get_mut().clear();
             self.bare_paths.get_mut().clear();
+            self.window_measure_cache.get_mut().clear();
             self.session_candidates_revision = self.session_candidates_revision.wrapping_add(1);
+            self.non_append_content_revision = self.non_append_content_revision.wrapping_add(1);
         }
     }
 
@@ -509,11 +554,20 @@ impl Display {
 
     pub(crate) fn note_session_candidates_changed(&mut self) {
         self.session_candidates_revision = self.session_candidates_revision.wrapping_add(1);
+        self.non_append_content_revision = self.non_append_content_revision.wrapping_add(1);
         self.local_images_cache.get_mut().invalidate_session();
     }
 
     pub(super) fn session_candidates_revision(&self) -> u64 {
         self.session_candidates_revision
+    }
+
+    pub(super) fn note_non_append_content_change(&mut self) {
+        self.non_append_content_revision = self.non_append_content_revision.wrapping_add(1);
+    }
+
+    pub(super) fn non_append_content_revision(&self) -> u64 {
+        self.non_append_content_revision
     }
 
     pub(super) fn row_keys_version(
@@ -687,6 +741,19 @@ impl Display {
         self.stream.version
     }
 
+    pub(super) fn note_throttled_stream_delta(&mut self) {
+        self.stream.pending = true;
+    }
+
+    pub(super) fn stream_throttle_active(&self, now: Option<f64>) -> bool {
+        self.stream.due > 0.0 && now.is_none_or(|t| t < self.stream.due)
+    }
+
+    pub(super) fn reset_stream_throttle(&mut self) {
+        self.stream.due = 0.0;
+        self.stream.pending = false;
+    }
+
     pub fn poll(s: &mut State, changed: bool, now: f64, tx: &mut rune::Tx) -> bool {
         let next_focus = tx.focused().map(str::to_owned);
         let mut focus_changed = false;
@@ -716,20 +783,25 @@ impl Display {
             | clock;
         let dirty = timeline | focus_changed;
         if changed {
-            s.transcript_display.stream.pending = s.messages.last().is_some_and(|row| {
-                let index = s.messages.len() - 1;
-                !row.completed
-                    && row.parts.iter().enumerate().any(|(part_index, part)| {
-                        matches!(part, crate::content::Part::Text(t)
-                    if t.provenance != crate::content::TextProvenance::Closed
-                        && super::transcript::paints_part(s, index, part_index)
-                        && t.text.encode_utf16().nth(super::document::TOOL_LIMIT).is_some())
-                            || matches!(part, crate::content::Part::Reasoning(t)
+            s.transcript_display.stream.pending |=
+                s.messages.iter().enumerate().rev().any(|(index, row)| {
+                    !row.completed
+                        && row.parts.iter().enumerate().any(|(part_index, part)| {
+                            matches!(part, crate::content::Part::Text(t)
                             if t.provenance != crate::content::TextProvenance::Closed
-                                && t.units > super::document::TOOL_LIMIT
-                                && super::transcript::reasoning_body_visible(s, index, part_index))
-                    })
-            });
+                                && super::transcript::paints_part(s, index, part_index)
+                                && super::document::exceeds_units(
+                                    &t.text,
+                                    super::document::TOOL_LIMIT,
+                                ))
+                                || matches!(part, crate::content::Part::Reasoning(t)
+                                if t.provenance != crate::content::TextProvenance::Closed
+                                    && t.units > super::document::TOOL_LIMIT
+                                    && super::transcript::reasoning_body_visible(
+                                        s, index, part_index,
+                                    ))
+                        })
+                });
         }
         let stream = &mut s.transcript_display.stream;
         if !stream.pending {
@@ -744,6 +816,9 @@ impl Display {
         stream.version += 1;
         s.transcript_display.note_in_place_row_update();
         s.transcript_display.note_group_neutral_delta();
+        s.transcript_display
+            .reading_mut()
+            .note_content_layout_change();
         s.revision += 1;
         true
     }
@@ -857,4 +932,92 @@ fn disclosure_survives_session_switch_and_never_crosses_workspaces() {
     assert!(s.transcript_display.toggled(key));
     s.transcript_display.bind("other", "project", "a");
     assert_eq!(s.transcript_display.steps(key), 0);
+}
+
+#[cfg(test)]
+#[test]
+fn stream_clock_ticks_when_trailing_row_follows_streaming_reply() {
+    use rune::{Env, Runtime};
+    use serde_json::json;
+
+    let mut s = crate::init();
+    s.phase = crate::Phase::Streaming;
+    let streaming_reply: crate::history::Row = crate::history::decode_message(&json!({
+        "id": "live-reply",
+        "type": "assistant",
+        "time": {"created": 1},
+        "content": [{"type": "text", "text": "a".repeat(super::document::TOOL_LIMIT + 64)}]
+    }))
+    .unwrap()
+    .into();
+    let steer: crate::history::Row = crate::history::decode_message(&json!({
+        "id": "steer-user",
+        "type": "user",
+        "time": {"created": 2},
+        "text": "Follow-up steer"
+    }))
+    .unwrap()
+    .into();
+    s.messages = vec![streaming_reply, steer];
+
+    let mut rt = Runtime::new(s, |_, _| rune::col(), (800.0, 600.0), Env::new(false, 1.0));
+    let before = rt.state.transcript_display.stream_version();
+    rt.update(|s, tx| {
+        Display::poll(s, true, 1.0, tx);
+        Display::poll(s, false, 1.0 + RENDER_INTERVAL + 0.05, tx);
+    });
+    assert!(
+        rt.state.transcript_display.stream_version() > before,
+        "200ms stream clock must tick when a trailing steer/report row follows a >10k streaming reply"
+    );
+}
+
+#[cfg(test)]
+#[test]
+fn bind_clears_task_deliveries_on_session_switch() {
+    use serde_json::json;
+
+    let mut s = crate::init();
+    s.transcript_display.bind("server", "project", "a");
+    let launch: crate::history::Row = crate::history::decode_message(&json!({
+        "id": "m-task",
+        "type": "assistant",
+        "time": {"created": 1, "completed": 2},
+        "content": [{
+            "type": "tool",
+            "id": "call-task",
+            "name": "task",
+            "time": {"ran": 1},
+            "state": {
+                "status": "completed",
+                "input": {"description": "child"},
+                "metadata": {"sessionId": "child-1", "status": "running"}
+            }
+        }]
+    }))
+    .unwrap()
+    .into();
+    let tool = match &launch.parts[0] {
+        crate::content::Part::Tool(t) => t.clone(),
+        _ => unreachable!(),
+    };
+    s.messages = vec![launch];
+    let _ = crate::strings::with_locale("en", || super::tools::view(&s, "m-task", &tool, false));
+    assert!(
+        s.transcript_display
+            .task_deliveries
+            .borrow()
+            .retained_bytes()
+            > 0,
+        "precondition: task_deliveries cache should be populated"
+    );
+    s.transcript_display.bind("server", "project", "b");
+    assert_eq!(
+        s.transcript_display
+            .task_deliveries
+            .borrow()
+            .retained_bytes(),
+        0,
+        "same-workspace session switch must clear task_deliveries cache"
+    );
 }

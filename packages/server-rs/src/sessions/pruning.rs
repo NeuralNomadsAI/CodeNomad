@@ -36,6 +36,8 @@ const READY_CAP: Duration = Duration::from_secs(5);
 const DETACHED_RPC_DRAIN: Duration = Duration::from_secs(60);
 const SESSION_BODY_LIMIT: usize = 2 * 1024 * 1024;
 const PLUGIN_LIST_LIMIT: usize = 1024 * 1024;
+const RPC_ERROR_BODY_LIMIT: usize = 8 * 1024;
+const RPC_ERROR_NODE_LIMIT: usize = 128;
 
 pub async fn preview(
     State(app): State<Shared>,
@@ -244,7 +246,7 @@ async fn execute(
                 || !displays_rpc.iter().all(|d| d.load(Relaxed))
                 || Instant::now() >= deadline
             {
-                let _ = tx.send((Err(()), entered));
+                let _ = tx.send((Err(RpcCallError::Failed), entered));
                 return;
             }
             let rpc = call_pruning_rpc(&app_rpc, &endpoint_rpc, &dir_rpc, action, &input_rpc);
@@ -259,10 +261,18 @@ async fn execute(
             };
             let _ = tx.send((res, entered));
         });
-        let Ok((Ok(body), entered)) = rx.await else {
-            return parsed.blocked_response();
-        };
-        (body, entered)
+        match rx.await {
+            Ok((Ok(body), entered)) => (body, entered),
+            Ok((Err(RpcCallError::InvalidInput), _entered)) => {
+                if !is_current(&displays) || principal.0.is_cancelled() {
+                    return parsed.blocked_response();
+                }
+                // Rejected by an older plugin's 16-candidate schema before any write ran; signal
+                // 400 so the client falls back to bounded 16-candidate requests with full fences.
+                return action.invalid_error().into_response();
+            }
+            _ => return parsed.blocked_response(),
+        }
     } else {
         // Read-only preview has no mutation to protect on disconnect or timeout; run inline so
         // `entered` releases immediately instead of blocking worktree deletion for the drain window.
@@ -393,7 +403,7 @@ async fn prepare_pruning(
         let rows = catalogue["data"].as_array().ok_or(())?;
         let status = rows
             .iter()
-            .find(|p| p["id"] == super::pending::SESSION_PRUNING_PLUGIN)
+            .find(|p| p["id"] == super::pending::CODENOMAD_PLUGIN)
             .and_then(|p| p["state"]["status"].as_str());
         match status {
             Some("active") => break,
@@ -541,15 +551,22 @@ fn is_ordinary_session(session_id: &str, record: &Value) -> bool {
         && record["title"] != "Mission schedule carrier"
 }
 
+enum RpcCallError {
+    InvalidInput,
+    Failed,
+}
+
 async fn call_pruning_rpc(
     app: &App,
     endpoint: &Endpoint,
     directory: &str,
     action: Action,
     input: &Value,
-) -> Result<Vec<u8>, ()> {
-    let url =
-        endpoint.url.join(&format!("/api/rpc/codenomad.session-pruning/{}", action.rpc_method())).map_err(|_| ())?;
+) -> Result<Vec<u8>, RpcCallError> {
+    let url = endpoint
+        .url
+        .join(&format!("/api/rpc/codenomad.session-pruning/{}", action.rpc_method()))
+        .map_err(|_| RpcCallError::Failed)?;
     let response = app
         .native
         .client
@@ -559,10 +576,31 @@ async fn call_pruning_rpc(
         .json(&json!({ "input": input }))
         .send()
         .await
-        .map_err(|_| ())?;
-    let ok = response.status() == Status::OK && is_json_content_type(response.headers());
-    let body = opencode::read_bytes(response, action.rpc_body_limit()).await;
-    if ok { body } else { Err(()) }
+        .map_err(|_| RpcCallError::Failed)?;
+    let status = response.status();
+    let json_ct = is_json_content_type(response.headers());
+    if status == Status::OK && json_ct {
+        return opencode::read_bytes(response, action.rpc_body_limit()).await.map_err(|_| RpcCallError::Failed);
+    }
+    if status == Status::BAD_REQUEST
+        && json_ct
+        && action == Action::Batch
+        && input
+            .get("candidates")
+            .and_then(Value::as_array)
+            .is_some_and(|c| c.len() > contract::LEGACY_BATCH_CANDIDATES)
+    {
+        let body = opencode::read_bytes(response, RPC_ERROR_BODY_LIMIT).await.map_err(|_| RpcCallError::Failed)?;
+        if super::media_stream::json_node_count_within(&body, RPC_ERROR_NODE_LIMIT)
+            && serde_json::from_slice::<Value>(&body).ok().is_some_and(|v| {
+                v.get("_tag").and_then(Value::as_str) == Some("RpcError")
+                    && v.get("type").and_then(Value::as_str) == Some("rpc.invalid_input")
+            })
+        {
+            return Err(RpcCallError::InvalidInput);
+        }
+    }
+    Err(RpcCallError::Failed)
 }
 
 /// One fixed method of the bundled pruning plugin for a panel script: at the directory of a

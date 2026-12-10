@@ -132,15 +132,21 @@ pub(super) fn view<S: 'static>(
                 let target_url = url.clone();
                 let fk = field_key.clone();
                 let mut block = col().full_width().separate(Space::Xs).child(
-                    layout::button_tx(&field.title, disabled, move |s: &mut S, tx| {
-                        access(s)
-                            .manager
-                            .open_external_link(&fk, &target_url, tx, access);
-                    })
-                    .key(format!("provider-form-link-{}", field.key)),
+                    rune_theme_codenomad::button::Button::link(field.title.as_str())
+                        .navigation_link(true)
+                        .disabled(disabled)
+                        .key(format!("provider-form-link-{}", field.key))
+                        .on_press_tx(move |s: &mut S, tx| {
+                            access(s)
+                                .manager
+                                .open_external_link(&fk, &target_url, tx, access);
+                        })
+                        .build(),
                 );
                 if catalog.manager.external_link_failed(&field.key) {
-                    block = block.child(text(t("toastHistory.openLinkError")).wrap().role("alert"));
+                    block = block.child(rune_theme_codenomad::feedback::inline_error(t(
+                        "toastHistory.openLinkError",
+                    )));
                 }
                 if let Some(desc) = &field.description {
                     block = block.child(text(desc).wrap().text_role(TextRole::Small));
@@ -151,22 +157,19 @@ pub(super) fn view<S: 'static>(
             FormFieldKind::Boolean { .. } => {
                 let checked = answers.get(&field.key).and_then(Value::as_bool) == Some(true);
                 let fk = field_key.clone();
-                let control = chrome::checkbox_cell(
+                let control = rune_theme_codenomad::selection_controls::Checkbox::setting_row(
                     field.title.clone(),
                     checked,
-                    disabled,
-                    move |s: &mut S| {
-                        access(s)
-                            .manager
-                            .set_form_value(&fk, Some(Value::Bool(!checked)));
-                    },
                 )
+                .disabled(disabled)
+                .on_toggle(move |s: &mut S| {
+                    access(s)
+                        .manager
+                        .set_form_value(&fk, Some(Value::Bool(!checked)));
+                })
+                .build()
                 .key(format!("provider-form-bool-{}", field.key));
-                let mut block = col().full_width().separate(Space::Xs).child(
-                    layout::action_row()
-                        .child(control)
-                        .child(text(&field.title).wrap()),
-                );
+                let mut block = col().full_width().separate(Space::Xs).child(control);
                 if let Some(desc) = &field.description {
                     block = block.child(text(desc).wrap().text_role(TextRole::Small));
                 }
@@ -303,20 +306,17 @@ pub(super) fn view<S: 'static>(
                     let is_selected = current.contains(&opt.value);
                     let fk = field_key.clone();
                     let val = opt.value.clone();
-                    let box_el = chrome::checkbox_cell(
+                    let box_el = rune_theme_codenomad::selection_controls::Checkbox::setting_row(
                         opt.label.clone(),
                         is_selected,
-                        disabled,
-                        move |s: &mut S| {
-                            access(s).manager.toggle_multiselect_option(&fk, &val);
-                        },
                     )
+                    .disabled(disabled)
+                    .on_toggle(move |s: &mut S| {
+                        access(s).manager.toggle_multiselect_option(&fk, &val);
+                    })
+                    .build()
                     .key(format!("provider-form-multi-{}-{}", field.key, opt.value));
-                    block = block.child(
-                        layout::action_row()
-                            .child(box_el)
-                            .child(text(&opt.label).wrap()),
-                    );
+                    block = block.child(box_el);
                 }
                 if *custom {
                     let edit_model = catalog.manager.form_text_edit(&field.key);

@@ -360,23 +360,21 @@ impl DataProfiles {
                     .key("data-profile-confirm-delete")
                     .full_width()
                     .separate(Space::Xs)
-                    .child(text(title).text_role(TextRole::Label).role("alert").wrap())
+                    .child(rune_theme_codenomad::feedback::inline_alert(title))
                     .child(text(note).text_role(TextRole::Small).wrap())
-                    .child(
-                        layout::action_row()
-                            .child(chrome::secondary_action(
-                                t("settings.appearance.startup.profiles.confirmAction"),
-                                self.busy,
-                                move |s: &mut S| {
-                                    access(s).start_delete(id.clone(), del_wake.clone())
-                                },
-                            ))
-                            .child(chrome::secondary_action(
-                                t("settings.appearance.startup.profiles.cancel"),
-                                self.busy,
-                                move |s: &mut S| access(s).confirm_delete = None,
-                            )),
-                    ),
+                    .child(rune_theme_codenomad::button::confirm_footer(
+                        chrome::secondary_action(
+                            t("settings.appearance.startup.profiles.cancel"),
+                            self.busy,
+                            move |s: &mut S| access(s).confirm_delete = None,
+                        )
+                        .autofocus(),
+                        layout::danger_button(
+                            t("settings.appearance.startup.profiles.confirmAction"),
+                            self.busy,
+                            move |s: &mut S| access(s).start_delete(id.clone(), del_wake.clone()),
+                        ),
+                    )),
             );
         }
 
@@ -483,7 +481,7 @@ impl DataProfiles {
         body = body.child(actions);
 
         if self.draft_invalid {
-            body = body.child(chrome::palette::save_error(t(
+            body = body.child(rune_theme_codenomad::feedback::inline_error(t(
                 "settings.appearance.startup.profiles.invalidName",
             )));
         }
@@ -499,7 +497,7 @@ impl DataProfiles {
         }
         if let Some((message, is_error)) = &self.feedback {
             body = body.child(if *is_error {
-                chrome::palette::save_error(message)
+                rune_theme_codenomad::feedback::inline_error(message)
             } else {
                 text(message)
                     .text_role(TextRole::Small)

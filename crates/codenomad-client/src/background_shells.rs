@@ -49,6 +49,12 @@ pub struct ShellOutput {
     pub truncated: bool,
 }
 
+impl ShellOutput {
+    pub fn byte_len(&self) -> u64 {
+        self.size
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum BackgroundShellsListOutcome {
     Ok {

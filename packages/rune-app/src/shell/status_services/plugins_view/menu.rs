@@ -129,15 +129,23 @@ pub(super) fn button(
         item.description = Some(t("settings.pluginPackages.shared").to_owned());
         items.push(item);
     }
-    for removal in actions.removals {
+    let mut seen_removals = std::collections::HashSet::new();
+    for (idx, removal) in actions.removals.iter().enumerate() {
         let label = t("instanceServiceStatus.plugins.sources.remove")
             .replace("{scope}", t(removal.scope.i18n_key()));
+        let base_key = format!(
+            "plugin-remove-{}-{}",
+            removal.scope.as_str(),
+            removal.target
+        );
+        let item_key = if seen_removals.insert((removal.scope, removal.target.as_str())) {
+            base_key
+        } else {
+            let suffix = removal.entry_index.unwrap_or(idx as u64);
+            format!("{base_key}#{suffix}")
+        };
         items.push(action(
-            &format!(
-                "plugin-remove-{}-{}",
-                removal.scope.as_str(),
-                removal.target
-            ),
+            &item_key,
             &label,
             &status_panel::TRASH_2,
             locked || package_busy,

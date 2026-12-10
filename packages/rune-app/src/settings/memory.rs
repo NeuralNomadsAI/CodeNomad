@@ -4,9 +4,9 @@ use crate::{
     strings::{locale, t},
 };
 use codenomad_client::{Receiver, backend::Backend, bounded, settings::memory};
-use rune::{El, col, text};
+use rune::{El, col};
 use rune_theme_codenomad::{
-    Space,
+    Space, info_trigger,
     layout::{self, Layout},
     settings as chrome,
 };
@@ -486,11 +486,12 @@ pub(super) fn view<S: 'static>(
         "https://codenomad.neuralnomadsai.org/{}/settings.html#agent-memory",
         locale()
     );
-    let info = chrome::info_link(hint, move |s, tx| {
+    let info = info_trigger::link(title, hint, move |s, tx| {
         if let Some(link) = help_link(s) {
             link.open(&url, tx, help_link);
         }
-    });
+    })
+    .key("memory-info");
     let next = !setting.current.unwrap_or(false);
     let set = apply.clone();
     let verified = prefs.can_retry()
@@ -507,11 +508,14 @@ pub(super) fn view<S: 'static>(
             .child(chrome::setting_row_with_info(
                 title,
                 Some(info),
-                chrome::setting_switch(title, !next, !enabled, move |s| set(s, Some(next))),
+                rune_theme_codenomad::selection_controls::Switch::new(title, !next)
+                    .disabled(!enabled)
+                    .on_toggle(move |s| set(s, Some(next)))
+                    .build(),
             ))
             .children(setting.failed.then(|| {
                 layout::action_row()
-                    .child(chrome::palette::save_error(t(
+                    .child(rune_theme_codenomad::feedback::inline_error(t(
                         "settings.memory.error.unavailable",
                     )))
                     .child(chrome::secondary_action(
@@ -520,10 +524,9 @@ pub(super) fn view<S: 'static>(
                         move |s| apply(s, None),
                     ))
             }))
-            .children(
-                help.failed()
-                    .then(|| chrome::palette::save_error(t("commands.openHelp.failed"))),
-            )
+            .children(help.failed().then(|| {
+                rune_theme_codenomad::feedback::inline_error(t("commands.openHelp.failed"))
+            }))
             .children(
                 (setting.current == Some(true) && (prefs.can_retry() || setting.fixture_enabled()))
                     .then(|| {

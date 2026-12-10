@@ -1,5 +1,6 @@
 mod actions;
 mod paging_and_shell;
+mod projection_cache;
 mod row_interaction;
 mod status_badges;
 mod surfaces;

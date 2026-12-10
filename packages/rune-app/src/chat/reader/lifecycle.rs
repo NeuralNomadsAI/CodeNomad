@@ -145,13 +145,17 @@ impl Reader {
         self.offline_send = false;
     }
 
-    pub(crate) fn anchor_in_place(&mut self, bookmark: Bookmark) {
-        self.bookmark = bookmark;
+    pub(super) fn clear_scroll_restore_state(&mut self) {
         self.bookmark_width = 0.0;
         self.width_grew_while_deferred = false;
         self.resume_manual_seq = None;
         self.reconciled_manual_scroll = false;
         self.awaiting_manual_probe = ManualProbeWait::Idle;
+    }
+
+    pub(crate) fn anchor_in_place(&mut self, bookmark: Bookmark) {
+        self.bookmark = bookmark;
+        self.clear_scroll_restore_state();
         self.pending_scroll = true;
     }
 

@@ -1,10 +1,15 @@
 //! Centered modal dialogs with dark translucent backdrop.
 use crate::{
-    Space, TextRole, kit,
-    layout::{self, Layout, enter_action},
+    Space, TextRole,
+    button::{Button, confirm_footer},
+    layout::{self, Layout},
     tokens,
+    window_frame::{
+        HeaderSurface, UtilityHeader, WindowElevation, WindowFrame, centered_backdrop,
+        clamped_modal_width,
+    },
 };
-use rune::{El, KeyEvent, Tx, col, row, text};
+use rune::{El, KeyEvent, Tx, col, text};
 use std::rc::Rc;
 
 pub const RENAME_DIALOG: &str = "session-rename-dialog";
@@ -16,15 +21,7 @@ pub const DELETE_CONFIRM: &str = "session-delete-confirm";
 
 /// Full-viewport dark scrim backdrop centering a modal dialog card horizontally and vertically.
 pub(crate) fn centered_modal_backdrop(dialog_key: &str, card: El) -> El {
-    let t = tokens(layout::dark());
-    col()
-        .key(format!("{dialog_key}-backdrop"))
-        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-        .center()
-        .pad(Space::Md)
-        .fill(t.color("overlay-scrim"))
-        .child(card)
-        .raise()
+    centered_backdrop(format!("{dialog_key}-backdrop"), card)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -44,38 +41,23 @@ pub(in crate::shell) fn rename_dialog_card<S: 'static>(
 ) -> (El, f32) {
     let dark = layout::dark();
     let t = tokens(dark);
-    let k = kit(dark);
-    let inset = t.space(Space::Md).px();
-    let vw = if viewport.0 > 0.0 { viewport.0 } else { 1400.0 };
-    let width = (vw - inset * 2.0).clamp(0.0, 420.0);
-    let header = row()
-        .full_width()
-        .center_y()
-        .justify_between()
-        .pad(Space::Sm)
-        .separate(Space::Sm)
-        .fill(t.color("surface-chrome"))
-        .border_sides([0.0, 0.0, 1.0, 0.0], t.color("border-divider"))
-        .border_layout()
-        .child(
-            text(title)
-                .text_role(TextRole::Label)
-                .color(t.color("text-primary"))
-                .role("heading")
-                .truncate(),
-        )
-        .child(close_control);
-    let on_confirm = Rc::new(on_confirm);
-    let confirm_press = on_confirm.clone();
-    let confirm_btn = rune_kit::Button::new(confirm_label)
-        .variant(rune_kit::ButtonVariant::Submit)
+    let width = clamped_modal_width(viewport.0, 420.0, 1400.0);
+    let header = UtilityHeader::new(title)
+        .surface(HeaderSurface::Chrome)
+        .title_role(TextRole::Label)
+        .pad_uniform(Space::Sm)
+        .close_control(close_control)
+        .build_for(dark);
+    let confirm_btn = Button::primary(confirm_label)
         .disabled(confirm_disabled)
-        .on_press_tx(move |s, tx| confirm_press(s, tx))
-        .build(&k)
-        .on_key(enter_action(on_confirm))
-        .key(RENAME_CONFIRM);
-    let cancel_btn = layout::button_tx(cancel_label, submitting, move |s, tx| on_cancel(s, tx))
-        .key(RENAME_CANCEL);
+        .key(RENAME_CONFIRM)
+        .on_press_tx(on_confirm)
+        .build();
+    let cancel_btn = Button::secondary(cancel_label)
+        .disabled(submitting)
+        .key(RENAME_CANCEL)
+        .on_press_tx(move |s, tx| on_cancel(s, tx))
+        .build();
     let body = col()
         .full_width()
         .pad(Space::Md)
@@ -92,25 +74,15 @@ pub(in crate::shell) fn rename_dialog_card<S: 'static>(
                 .color(t.color("text-secondary")),
         )
         .child(input)
-        .child(
-            row()
-                .full_width()
-                .justify_end()
-                .separate(Space::Sm)
-                .child(cancel_btn)
-                .child(confirm_btn),
-        );
-    let surface = col()
+        .child(confirm_footer(cancel_btn, confirm_btn));
+    let dialog = WindowFrame::new(title)
         .key(RENAME_DIALOG)
-        .role("dialog")
-        .label(title)
-        .w(width)
-        .fill(t.color("surface-overlay"))
-        .border(1.0, t.color("border-base"))
-        .border_layout()
-        .child(header)
-        .child(body);
-    (k.elevate(surface, &k.elevation.overlay), width)
+        .width_px(width)
+        .header(header)
+        .child(body)
+        .elevation(WindowElevation::Overlay)
+        .build_for(dark);
+    (dialog, width)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -163,39 +135,21 @@ pub(in crate::shell) fn delete_dialog_card<S: 'static>(
 ) -> (El, f32) {
     let dark = layout::dark();
     let t = tokens(dark);
-    let k = kit(dark);
-    let inset = t.space(Space::Md).px();
-    let vw = if viewport.0 > 0.0 { viewport.0 } else { 1400.0 };
-    let width = (vw - inset * 2.0).clamp(0.0, 440.0);
-    let on_cancel = Rc::new(on_cancel);
-    let cancel_press = on_cancel.clone();
-    let on_confirm = Rc::new(on_confirm);
-    let confirm_press = on_confirm.clone();
-    let cancel_btn = layout::button_tx(cancel_label, false, move |s, tx| cancel_press(s, tx))
+    let width = clamped_modal_width(viewport.0, 440.0, 1400.0);
+    let cancel_btn = Button::secondary(cancel_label)
         .key(DELETE_CANCEL)
-        .autofocus();
-    let confirm_btn = rune_kit::Button::new(confirm_label)
-        .variant(rune_kit::ButtonVariant::Danger)
-        .on_press_tx(move |s, tx| confirm_press(s, tx))
-        .build(&k)
+        .autofocus(true)
+        .on_press_tx(on_cancel)
+        .build();
+    let confirm_btn = Button::danger(confirm_label)
         .key(DELETE_CONFIRM)
-        .on_key(enter_action(on_confirm));
-    let header = row()
-        .full_width()
-        .center_y()
-        .justify_between()
-        .pad(Space::Sm)
-        .separate(Space::Sm)
-        .fill(t.color("surface-chrome"))
-        .border_sides([0.0, 0.0, 1.0, 0.0], t.color("border-divider"))
-        .border_layout()
-        .child(
-            text(title)
-                .text_role(TextRole::Label)
-                .color(t.color("text-primary"))
-                .role("heading")
-                .truncate(),
-        );
+        .on_press_tx(on_confirm)
+        .build();
+    let header = UtilityHeader::new(title)
+        .surface(HeaderSurface::Chrome)
+        .title_role(TextRole::Label)
+        .pad_uniform(Space::Sm)
+        .build_for(dark);
     let mut body = col().full_width().pad(Space::Md).separate(Space::Md).child(
         text(message)
             .text_role(TextRole::Small)
@@ -210,26 +164,17 @@ pub(in crate::shell) fn delete_dialog_card<S: 'static>(
                 .wrap(),
         );
     }
-    let body = body.child(
-        row()
-            .full_width()
-            .justify_end()
-            .separate(Space::Sm)
-            .child(cancel_btn)
-            .child(confirm_btn),
-    );
+    let body = body.child(confirm_footer(cancel_btn, confirm_btn));
     // Solid opens the delete confirmation with dismissible: false, so outside clicks stay inert.
-    let surface = col()
+    let dialog = WindowFrame::new(title)
+        .alert()
         .key(DELETE_DIALOG)
-        .role("alertdialog")
-        .label(title)
-        .w(width)
-        .fill(t.color("surface-overlay"))
-        .border(1.0, t.color("border-base"))
-        .border_layout()
-        .child(header)
-        .child(body);
-    (k.elevate(surface, &k.elevation.overlay), width)
+        .width_px(width)
+        .header(header)
+        .child(body)
+        .elevation(WindowElevation::Overlay)
+        .build_for(dark);
+    (dialog, width)
 }
 
 #[allow(clippy::too_many_arguments)]

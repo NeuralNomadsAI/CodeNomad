@@ -253,3 +253,81 @@ fn header_meta_formats_all_agent_and_model_variants() {
         );
     });
 }
+
+#[test]
+fn delivery_cache_skips_rescan_on_repeated_frames_and_group_neutral_streaming_deltas() {
+    use crate::{content::Part, history};
+    use serde_json::json;
+
+    let mut s = crate::init();
+    let task_msg = history::decode_message(&json!({
+        "id": "m-task",
+        "type": "assistant",
+        "time": { "created": 100, "completed": 101 },
+        "content": [{
+            "type": "tool",
+            "id": "t-1",
+            "name": "task",
+            "state": {
+                "status": "completed",
+                "input": { "description": "run check" },
+                "metadata": { "sessionId": "ses-child", "status": "running" },
+                "time": { "start": 100, "end": 101 }
+            }
+        }]
+    }))
+    .unwrap();
+    let tool = match &task_msg.parts[0] {
+        Part::Tool(tool) => std::sync::Arc::clone(tool),
+        _ => panic!("expected tool"),
+    };
+    s.messages.push(task_msg.into());
+    for i in 0..40 {
+        s.messages.push(
+            history::decode_message(&json!({
+                "id": format!("m-{i}"),
+                "type": "assistant",
+                "time": { "created": 200 + i, "completed": 201 + i },
+                "content": [{ "type": "text", "text": "body" }]
+            }))
+            .unwrap()
+            .into(),
+        );
+    }
+    s.revision = 1;
+
+    // First call scans once; repeated calls in the same frame hit in O(1).
+    for _ in 0..8 {
+        let d = super::delivery(&s, "m-task", &tool, &[]).expect("delivery");
+        assert!(d.running);
+        assert!(d.report.is_none());
+    }
+    assert_eq!(s.transcript_display.task_deliveries.borrow().scans, 1);
+
+    // Group-neutral streaming text deltas keep groups_revision unchanged -> zero rescans.
+    for _ in 0..10 {
+        s.transcript_display.note_group_neutral_delta();
+        s.revision += 1;
+        let d = super::delivery(&s, "m-task", &tool, &[]).expect("delivery");
+        assert!(d.running);
+    }
+    assert_eq!(s.transcript_display.task_deliveries.borrow().scans, 1);
+
+    // Adding a SubagentReport message invalidates and resolves the completed report.
+    s.messages.push(
+        history::decode_message(&json!({
+            "id": "m-report",
+            "type": "synthetic",
+            "time": { "created": 300 },
+            "text": "<subagent sessionID=\"ses-child\" state=\"completed\">\nall green\n</subagent>"
+        }))
+        .unwrap()
+        .into(),
+    );
+    s.transcript_display.note_session_candidates_changed();
+    s.revision += 1;
+    let d = super::delivery(&s, "m-task", &tool, &[]).expect("delivery");
+    assert!(!d.running);
+    assert_eq!(d.report.map(|r| r.body.as_str()), Some("all green"));
+    assert_eq!(s.transcript_display.task_deliveries.borrow().scans, 2);
+}

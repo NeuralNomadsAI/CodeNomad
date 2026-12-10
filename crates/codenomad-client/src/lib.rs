@@ -100,6 +100,8 @@ mod prompt_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod prompt_transport_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
+mod streaming_perf_tests;
+#[cfg(all(test, not(target_arch = "wasm32")))]
 mod transport_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod workspaces_clone_tests;

@@ -29,12 +29,13 @@ CodeNomad の操作ではなく、OpenCode ネイティブ設定の問題は、[
 
 ## ソースからビルドする {#build-from-source}
 
-Windows では Visual Studio Build Tools と MSVC C++ ツールチェーンをインストールします。macOS では Xcode Command Line Tools（`xcode-select --install`）をインストールします。Rust `1.99.1`（`rustup`）、Git、互換性のある OpenCode CLI、および `.node-version` に固定された Node.js（バンドルおよびヘルプスクリプト用）を使用します。x86_64 のデスクトップ環境および Linux では AVIF アセンブリ用に `nasm` が必要です。Linux ではさらに Vulkan、Wayland/X11、`libxkbcommon`、GTK 3、WebKitGTK 4.1、`pkg-config` の開発ヘッダーが必要です。開発用チェックアウトから実行します。
+Windows では Visual Studio Build Tools と MSVC C++ ツールチェーンをインストールします。macOS では Xcode Command Line Tools（`xcode-select --install`）をインストールします。Rust `1.99.1`（`rustup`）、Git、互換性のある OpenCode CLI、および `.opencode-bun` に固定された OpenCode 内蔵の Bun（バンドルおよびヘルプスクリプト用。Node.js は不要）を使用します。x86_64 のデスクトップ環境および Linux では AVIF アセンブリ用に `nasm` が必要です。Linux ではさらに Vulkan、Wayland/X11、`libxkbcommon`、GTK 3、WebKitGTK 4.1、`pkg-config` の開発ヘッダーが必要です。開発用チェックアウトから実行します。
 
 ```sh
 git clone --branch dev https://github.com/NeuralNomadsAI/CodeNomad.git
 cd CodeNomad
-npm ci --ignore-scripts
+export PATH="$(bash scripts/setup-opencode-bun.sh):$PATH"
+bun install --frozen-lockfile --ignore-scripts
 cargo build --locked -p codenomad-rune-app --bin codenomad-rune
 cargo build --locked --manifest-path packages/server-rs/Cargo.toml
 ```
@@ -56,8 +57,8 @@ cargo build --locked --manifest-path packages/server-rs/Cargo.toml
 | `cargo fmt --all -- --check` | Rust ワークスペースの書式を確認（サーバーは `--manifest-path packages/server-rs/Cargo.toml`）。 |
 | `cargo clippy --locked --workspace --all-targets -- -D clippy::correctness -D clippy::suspicious` | Clippy の正確性および疑わしいコードのリントを実行。 |
 | `cargo run --locked -p rune-style-policy` | テーマトークンとスタイル規約の適合性を検証。 |
-| `npm run test:help` | 公開ヘルプの全言語とリンクを検証。 |
-| `npm run build:help` | スタンドアロンの公開ヘルプを `dist/help` にビルド。 |
+| `bun run test:help` | 公開ヘルプの全言語とリンクを検証。 |
+| `bun run build:help` | スタンドアロンの公開ヘルプを `dist/help` にビルド。 |
 
 ヘルプのビルドに、稼働中の CodeNomad や OpenCode サービスは不要です。パッケージ化の詳細は [BUILD.md](../../../BUILD.md)、対象を絞った検証と PR の規約は [CONTRIBUTING.md](../../../CONTRIBUTING.md) を参照してください。
 

@@ -15,7 +15,7 @@ rustup target add --toolchain 1.99.1 aarch64-linux-android    # Android arm64 AP
 rustup target add --toolchain 1.99.1 aarch64-apple-ios aarch64-apple-ios-sim # macOS host
 ```
 
-- **Node.js and npm** — Use [`.node-version`](.node-version) and [`.npm-version`](.npm-version) for generator scripts, bundling, bundled OpenCode plugins and public help validation. Desktop releases and standalone `codenomad-rs` binaries have no Node.js runtime dependency.
+- **Pinned OpenCode Bun** — Package installation (`bun.lock`), bundled OpenCode plugin builds, web/mobile packaging, generator scripts, and public help validation use the Bun runtime embedded in the OpenCode CLI pinned in [`.opencode-bun`](.opencode-bun) (`BUN_BE_BUN=1`). Prepend the verified shim directory to `PATH` with `export PATH="$(bash scripts/setup-opencode-bun.sh):$PATH"` (POSIX/Git Bash) or `$env:PATH = "$(pwsh -NoProfile -File scripts/setup-opencode-bun.ps1);$env:PATH"` (Windows PowerShell). Desktop releases, standalone `codenomad-rs` binaries, and source builds require no Node.js or npm installation.
 - **Git** — Required in `PATH` for source checkouts and backend Git/worktree tests.
 - **`wasm-bindgen-cli`** *(WebAssembly bundle only)* — Must match the exact `wasm-bindgen` version pinned in `Cargo.lock`:
 
@@ -68,18 +68,18 @@ The root [`Cargo.toml`](Cargo.toml) lists the client, shared crates and vendored
 
 ## Generated sources and bundled OpenCode plugins
 
-Install locked Node.js dependencies first (required by `bundle-web.mjs` and the plugin builds):
+Install locked build dependencies first (required by `bundle-web.mjs` and the plugin builds):
 
 ```bash
-npm ci --ignore-scripts --no-audit --no-fund
+bun install --frozen-lockfile --ignore-scripts
 ```
 
 Theme tokens (`assets/theme.json`), palettes (`assets/palettes.json`), hotkey definitions (`assets/hotkeys.json`) and the ten locale catalogues (`assets/catalogues/`) are edited directly in `crates/rune-theme-codenomad`.
 
-Desktop packages and standalone user-service installs bundle the four OpenCode plugins (`session-pruning`, `automation`, `missions`, `memory`) into `packages/opencode-plugins/dist/plugins`:
+Desktop packages and standalone user-service installs bundle the unified OpenCode plugin payload (`codenomad/plugin.mjs`, exporting both `desktopPlugin` and `missionsPlugin`) into `packages/opencode-plugins/dist/plugins`:
 
 ```bash
-npm run build --workspace @codenomad/opencode-plugins
+bun run --cwd packages/opencode-plugins build
 ```
 
 ## Building targets
@@ -104,13 +104,13 @@ cargo +1.99.1 --config scripts/rune/windows-dist.toml build --locked --profile d
 
 ### Web / WebAssembly bundle
 
-Ensure `npm ci --ignore-scripts --no-audit --no-fund` has run (`bundle-web.mjs` imports `sharp`), set `CARGO_TARGET_DIR` to an absolute path, compile the `wasm32-unknown-unknown` binary, and package the bundle with `scripts/rune/bundle-web.mjs`:
+Ensure `bun install --frozen-lockfile --ignore-scripts` has run (`bundle-web.mjs` imports `sharp`), set `CARGO_TARGET_DIR` to an absolute path, compile the `wasm32-unknown-unknown` binary, and package the bundle with `scripts/rune/bundle-web.mjs`:
 
 ```bash
 export CARGO_TARGET_DIR="$PWD/target"
 export CODENOMAD_RUNE_VERSION=2.0.0 # Set to the package version before bundling.
 cargo +1.99.1 build --locked --target wasm32-unknown-unknown --profile wasm-dist --no-default-features -p codenomad-rune-app
-rustup run 1.99.1 node scripts/rune/bundle-web.mjs \
+rustup run 1.99.1 bun scripts/rune/bundle-web.mjs \
   --wasm "$CARGO_TARGET_DIR/wasm32-unknown-unknown/wasm-dist/codenomad-rune.wasm" \
   --brotli-only-wasm \
   --out target/rune-web
@@ -141,7 +141,7 @@ if ($LASTEXITCODE -ne 0) { throw 'codenomad-rs build failed' }
 cargo +1.99.1 --config scripts/rune/windows-dist.toml build --locked --profile dist -p codenomad-rune-app
 if ($LASTEXITCODE -ne 0) { throw 'codenomad-rune build failed' }
 
-rustup run 1.99.1 node scripts/rune/package-windows-installer.mjs `
+rustup run 1.99.1 bun scripts/rune/package-windows-installer.mjs `
   --rune-exe target/dist/codenomad-rune.exe `
   --server-exe packages/server-rs/target/dist/codenomad-rs.exe `
   --plugins-dir packages/opencode-plugins/dist/plugins `
@@ -181,7 +181,7 @@ version=2.0.0
 export CODENOMAD_RUNE_VERSION="$version"
 version_code=20000 # For release updates, increase this beyond the last published code.
 cargo +1.99.1 build --locked --profile dist --target aarch64-linux-android --features android --example android -p codenomad-rune-app
-rustup run 1.99.1 node scripts/rune/bundle-android.mjs \
+rustup run 1.99.1 bun scripts/rune/bundle-android.mjs \
   --lib "$CARGO_TARGET_DIR/aarch64-linux-android/dist/examples/libandroid.so" \
   --abi arm64-v8a \
   --version "$version" \
@@ -242,8 +242,8 @@ Release asset naming convention and signing conditions:
 Validate all ten locales and build the standalone static site into `dist/help`:
 
 ```bash
-npm run test:help
-npm run build:help
+bun run test:help
+bun run build:help
 ```
 
 See [dev-docs/USER_HELP.md](dev-docs/USER_HELP.md) for the help contract and GitHub Pages publishing workflow.
@@ -255,4 +255,4 @@ The logo is a hexagon framing a C and an n, drawn in equal bands: ring, gap, let
 - `images/CodeNomad-Icon.svg` — vector source for the app icon (white ring and letters with black gaps on a transparent square canvas, legible on light and dark taskbars, docks, and tabs)
 - `crates/rune-theme-codenomad/src/empty_state.rs` — Rune's in-app logos as SVG paths: cropped hexagon for dark palettes, negative (black ring and letters, white gaps) for light palettes
 
-After changing `images/CodeNomad-Icon.svg`, run `node scripts/generate-icons.mjs` from the repository root (requires Playwright's Chromium: `npx playwright install chromium`). It renders every target size directly from the SVG and writes Rune's `images/CodeNomad-Icon.png`, `.ico`, `.icns` and `-32.png`.
+After changing `images/CodeNomad-Icon.svg`, run `bun scripts/generate-icons.mjs` from the repository root (requires Playwright's Chromium: `bun ./node_modules/playwright/cli.js install chromium`). It renders every target size directly from the SVG and writes Rune's `images/CodeNomad-Icon.png`, `.ico`, `.icns` and `-32.png`.

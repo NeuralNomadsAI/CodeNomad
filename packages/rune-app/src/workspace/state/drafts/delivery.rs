@@ -29,6 +29,9 @@ pub fn bound_with_adopt(s: &mut State, backend: &Backend, adopt_recovered: bool)
     if !same_session || reloading_inflight {
         settle_outgoing_prompt(s);
     }
+    if !same_session {
+        s.composer.clear_undo_prefill_marker();
+    }
     capture(s);
     let outgoing_deleted = if !same_session {
         drain_window_deleted_sessions(s);

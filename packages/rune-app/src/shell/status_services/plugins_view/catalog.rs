@@ -8,7 +8,7 @@ use rune::{El, Tx, col, text};
 use rune_theme_codenomad::{
     Space,
     layout::{self, Layout},
-    settings, status_panel,
+    status_panel,
 };
 
 pub(in crate::shell) fn layers(s: &State, layer: &mut Vec<El>) {
@@ -83,14 +83,14 @@ pub(in crate::shell) fn layers(s: &State, layer: &mut Vec<El>) {
     }
     if let Some((install, ready)) = actions.confirmation() {
         let (title, message, label) = install.prompt();
-        let cancel = settings::secondary_action_tx(
+        let cancel = layout::button_tx(
             t("alertDialog.actions.cancel"),
             false,
             screen::action_tx(&s.input_scope, dismiss),
         )
         .key(CONFIRM_CANCEL)
         .autofocus();
-        let confirm = layout::button_tx(
+        let confirm = layout::primary_button_tx(
             label,
             !ready || !panel.integrations_writable(),
             screen::action_tx(&s.input_scope, |s, tx| {
@@ -110,7 +110,9 @@ pub(in crate::shell) fn layers(s: &State, layer: &mut Vec<El>) {
                 .full_width()
                 .separate(Space::Md)
                 .child(text(&message).wrap())
-                .child(settings::trailing_action_row().child(cancel).child(confirm)),
+                .child(rune_theme_codenomad::button::confirm_footer(
+                    cancel, confirm,
+                )),
             screen::action_tx(&s.input_scope, dismiss),
         ));
     }

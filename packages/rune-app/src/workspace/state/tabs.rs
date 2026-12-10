@@ -103,6 +103,7 @@ pub(super) fn activate(s: &mut State, tx: &mut Tx) {
         l.listed_sessions = std::mem::take(&mut item.listed_sessions);
         l.next = item.next.take();
         l.linked = std::mem::take(&mut item.linked);
+        l.bump_sessions_revision();
         l.consumed_cursors = std::mem::take(&mut item.consumed_cursors);
         l.visits = std::mem::take(&mut item.visits);
         l.folder = TextEdit::new(match &item.saved {
@@ -794,6 +795,63 @@ fn current_backend_scope(s: &State) -> (Option<String>, Option<String>) {
         .map_or((None, None), super::backend_scope)
 }
 
+pub fn has_tab_key(s: &State, key: &str) -> bool {
+    s.workspace.as_ref().is_some_and(|ui| ui.has_tab_key(key))
+}
+
+fn find_tab_preferring_active(ui: &Ui, matches: impl Fn(&super::Entry) -> bool) -> Option<String> {
+    if let Some(active) = ui.entries.get(ui.active)
+        && matches(active)
+    {
+        return Some(active.key.clone());
+    }
+    ui.entries
+        .iter()
+        .find(|entry| matches(entry))
+        .map(|entry| entry.key.clone())
+}
+
+pub fn open_tab_for_workspace(s: &State, workspace_id: &str) -> Option<String> {
+    let ui = s.workspace.as_ref()?;
+    let (backend_id, server_id) = current_backend_scope(s);
+    find_tab_preferring_active(ui, |entry| {
+        let Tab::Workspace(w) = &entry.saved else {
+            return false;
+        };
+        if w.backend_id != backend_id || (backend_id.is_some() && w.server_id != server_id) {
+            return false;
+        }
+        entry
+            .project
+            .as_ref()
+            .map(|p| p.id.as_str())
+            .or(w.workspace_id.as_deref())
+            == Some(workspace_id)
+    })
+}
+
+pub fn open_tab_for_workspace_or_unbound_folder(
+    s: &State,
+    workspace_id: &str,
+    folder: Option<&str>,
+) -> Option<String> {
+    open_tab_for_workspace(s, workspace_id).or_else(|| {
+        let folder = folder?;
+        let ui = s.workspace.as_ref()?;
+        let (backend_id, server_id) = current_backend_scope(s);
+        find_tab_preferring_active(ui, |entry| {
+            let Tab::Workspace(w) = &entry.saved else {
+                return false;
+            };
+            entry.project.is_none()
+                && w.workspace_id.is_none()
+                && super::same_folder(&w.folder, folder)
+                && w.backend_id == backend_id
+                && (backend_id.is_none() || w.server_id == server_id)
+        })
+    })
+}
+
 pub fn open_tab_for_folder(s: &State, folder: &str) -> Option<String> {
     let ui = s.workspace.as_ref()?;
     let (backend_id, server_id) = current_backend_scope(s);
@@ -838,8 +896,31 @@ pub fn workspace_recent_folders(s: &State) -> Vec<(String, Option<String>, bool,
     rows
 }
 
-pub fn temporary_recent_folder(s: &State, folder: &str) -> bool {
+pub fn hidden_temporary_recent_folders(s: &State) -> Vec<String> {
+    let Some(ui) = s.workspace.as_ref() else {
+        return Vec::new();
+    };
     let (backend_id, server_id) = current_backend_scope(s);
+    ui.closed
+        .iter()
+        .filter(|w| {
+            w.temporary
+                && w.view.hidden_from_recents
+                && w.backend_id == backend_id
+                && (backend_id.is_none() || w.server_id == server_id)
+        })
+        .map(|w| w.folder.clone())
+        .collect()
+}
+
+fn primary_host_backend_scope(s: &State) -> (Option<String>, Option<String>) {
+    s.screen
+        .launcher()
+        .map_or((None, None), super::primary_backend_scope)
+}
+
+pub fn local_temporary_recent_folder(s: &State, folder: &str) -> bool {
+    let (backend_id, server_id) = primary_host_backend_scope(s);
     let matches = |w: &Workspace| {
         w.backend_id == backend_id
             && (backend_id.is_none() || w.server_id == server_id)
@@ -851,7 +932,7 @@ pub fn temporary_recent_folder(s: &State, folder: &str) -> bool {
                 && (w.temporary || e.project.as_ref().is_some_and(|p| p.temporary)))
         }) || ui.closed.iter().any(|w| w.temporary && matches(w))
     }) || s.screen.launcher().is_some_and(|l| {
-        l.projects
+        crate::launcher::saved_server::host_projects(l)
             .iter()
             .any(|p| p.temporary && super::same_folder(&p.path, folder))
     })
@@ -922,7 +1003,38 @@ pub(super) fn close_with_uuid(
         return;
     }
     if super::temporary::temporary_tab_info(s, id).is_some() {
-        crate::shell::temporary::request_close(s, id, tx);
+        let _ = crate::shell::temporary::request_close(s, id, tx);
+        return;
+    }
+    let can_restore_unopened_temporary = s.workspace.as_ref().is_some_and(|ui| {
+        if ui.active == index {
+            return false;
+        }
+        let Some(entry) = ui.entries.get(index) else {
+            return false;
+        };
+        if entry.binding.is_some() || entry.project.is_some() || entry.cache.is_some() {
+            return false;
+        }
+        let Tab::Workspace(saved) = &entry.saved else {
+            return false;
+        };
+        if !saved.temporary || saved.folder.trim().is_empty() {
+            return false;
+        }
+        s.screen.launcher().is_some_and(|l| {
+            l.saved_server.is_none()
+                && !l.authentication_required
+                && l.connection.as_ref().is_some_and(|backend| {
+                    backend.client.supports("temporary-workspaces")
+                        && !(l.server_id.is_none() && backend.client.needs_capability_recheck())
+                })
+                && crate::launcher::matches_saved_backend(l, saved)
+        })
+    });
+    if can_restore_unopened_temporary {
+        select(s, id, tx);
+        crate::shell::temporary::queue_close_after_restore(s, id);
         return;
     }
     close_ordinary_with_uuid(s, id, tx, next_uuid);

@@ -77,6 +77,32 @@ pub(crate) fn model_favorites_only(s: &crate::State) -> bool {
     s.settings.shared.borrow().model_favorites_only()
 }
 
+pub(crate) fn hidden_models(
+    s: &crate::State,
+) -> std::collections::HashMap<String, std::collections::HashSet<String>> {
+    let preferences = s.settings.shared.borrow();
+    let Some(vis) = preferences
+        .saved(codenomad_client::settings::Owner::Config)
+        .and_then(|doc| doc["settings"]["modelVisibility"].as_object())
+    else {
+        return std::collections::HashMap::new();
+    };
+    let mut hidden = std::collections::HashMap::new();
+    for (provider_id, entry) in vis {
+        if let Some(ids) = entry["hiddenModelIds"].as_array() {
+            let set: std::collections::HashSet<String> = ids
+                .iter()
+                .filter_map(serde_json::Value::as_str)
+                .map(str::to_owned)
+                .collect();
+            if !set.is_empty() {
+                hidden.insert(provider_id.clone(), set);
+            }
+        }
+    }
+    hidden
+}
+
 pub(crate) fn is_model_visible(s: &crate::State, provider_id: &str, model_id: &str) -> bool {
     let preferences = s.settings.shared.borrow();
     !preferences
@@ -231,6 +257,13 @@ pub(crate) fn recent_folders_raw(s: &crate::State) -> Option<Vec<serde_json::Val
     s.settings.shared.borrow().recent_folders_raw()
 }
 
+pub(crate) fn update_recent_folders_optimistic(s: &mut crate::State, value: &serde_json::Value) {
+    s.settings
+        .shared
+        .borrow_mut()
+        .update_recent_folders_optimistic(value);
+}
+
 pub(crate) fn apply_recent_folders_snapshot(s: &mut crate::State, value: &serde_json::Value) {
     s.settings
         .shared
@@ -238,11 +271,34 @@ pub(crate) fn apply_recent_folders_snapshot(s: &mut crate::State, value: &serde_
         .apply_recent_folders_snapshot(value);
 }
 
+pub(crate) fn apply_remote_servers_snapshot_for_owner(
+    s: &mut crate::State,
+    owner: &str,
+    value: serde_json::Value,
+) {
+    s.settings
+        .shared
+        .borrow_mut()
+        .apply_remote_servers_snapshot_for_owner(owner, value);
+}
+
+pub(crate) fn invalidate_remote_servers_for_owner(s: &mut crate::State, owner: &str) {
+    s.settings
+        .shared
+        .borrow_mut()
+        .invalidate_remote_servers_for_owner(owner);
+}
+
 pub(crate) fn invalidate_state_snapshot(s: &mut crate::State) {
     s.settings
         .shared
         .borrow_mut()
         .invalidate_from_sse(codenomad_client::settings::Owner::State);
+}
+
+#[cfg(test)]
+pub(crate) fn fixture_backend(s: &mut crate::State, backend: crate::backend::Backend) {
+    s.settings.shared.borrow_mut().backend = Some(backend);
 }
 
 #[cfg(test)]
@@ -260,12 +316,14 @@ mod web_contrast;
 #[cfg(test)]
 mod web_tests;
 
-mod appearance;
+pub(crate) mod appearance;
 mod connection;
 mod delivery;
 pub(crate) mod shortcuts;
 mod window;
 
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use appearance::app_dark;
 use appearance::awaiting_appearance;
 #[cfg(test)]
 use appearance::effective_contrast;
@@ -410,6 +468,16 @@ pub(crate) fn reread_stale_sidecars(s: &State) {
     }
 }
 
+pub(crate) fn multi_backend(s: &State) -> bool {
+    s.settings.shared.borrow().multi_backend()
+}
+
+pub(crate) fn remote_servers_snapshot(
+    s: &State,
+) -> Vec<codenomad_client::settings::servers::RemoteServerProfile> {
+    s.settings.shared.borrow().remote_servers()
+}
+
 pub(crate) fn sidecars_snapshot(s: &State) -> Vec<codenomad_client::sidecars::SideCar> {
     let mut items = s.settings.shared.borrow().sidecars.items().to_vec();
     items.sort_by(|a, b| {
@@ -465,7 +533,7 @@ pub(crate) fn apply_sidecar_event(
 use window::{launch_preferences, settle_close, warn_save_failed};
 
 use crate::{State, backend::Backend, strings};
-use preferences::Preferences;
+pub(crate) use preferences::Preferences;
 #[cfg(not(any(target_arch = "wasm32", mobile)))]
 use std::cell::Cell;
 use std::{cell::RefCell, rc::Rc};
@@ -577,7 +645,7 @@ impl Default for UnconfirmedStartupCheck {
 
 #[derive(Default)]
 pub(crate) struct Host {
-    shared: Rc<RefCell<Preferences>>,
+    pub(crate) shared: Rc<RefCell<Preferences>>,
     sidecar_host_support: host_support::HostSupport,
     #[cfg(not(any(target_arch = "wasm32", mobile)))]
     window: Option<(rune::WindowHandle, Rc<Cell<bool>>, Rc<view::CloseRequest>)>,
@@ -871,6 +939,8 @@ pub(crate) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
         launch_preferences(s, request, editor);
     }
     let mut shared = s.settings.shared.borrow_mut();
+    #[cfg(not(target_arch = "wasm32"))]
+    shared.set_ui_zoom(s.ui_zoom);
     if shared.main_wake.is_none() {
         shared.main_wake = Some(s.wake.clone());
         #[cfg(target_arch = "wasm32")]
@@ -1485,12 +1555,12 @@ pub(crate) fn fixture_config(s: &mut State, url: &str, settings: serde_json::Val
 }
 
 #[derive(Default)]
-pub(super) struct ExternalLink {
+pub(crate) struct ExternalLink {
     failed: bool,
     seq: u64,
 }
 
-fn refuse_external_activation() -> bool {
+pub(crate) fn refuse_external_activation() -> bool {
     #[cfg(not(target_arch = "wasm32"))]
     return rune_theme_codenomad::automation::refuse_native_activation(
         "Automation cannot open an external application",
@@ -1500,16 +1570,16 @@ fn refuse_external_activation() -> bool {
 }
 
 impl ExternalLink {
-    pub(super) fn failed(&self) -> bool {
+    pub(crate) fn failed(&self) -> bool {
         self.failed
     }
 
-    pub(super) fn clear(&mut self) {
+    pub(crate) fn clear(&mut self) {
         self.seq = self.seq.wrapping_add(1);
         self.failed = false;
     }
 
-    pub(super) fn open<S: 'static>(
+    pub(crate) fn open<S: 'static>(
         &mut self,
         url: &str,
         tx: &mut rune::Tx,

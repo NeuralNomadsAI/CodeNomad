@@ -13,6 +13,8 @@ mod state;
 #[cfg(not(any(target_arch = "wasm32", mobile)))]
 mod tauri_import;
 #[cfg(test)]
+pub(crate) use cache::Cache;
+#[cfg(test)]
 pub(crate) use memory_budget::enforce as enforce_memory_budget;
 pub(crate) use memory_budget::enforce_for_poll as enforce_memory_budget_for_poll;
 pub(crate) use persistence::finish;
@@ -23,13 +25,12 @@ pub(crate) use state::Tracker;
 pub(crate) use state::active_workspace;
 #[cfg(any(test, target_arch = "wasm32", feature = "test-support"))]
 pub(crate) use state::bound;
+pub(crate) use state::busy;
 pub(crate) use state::contains_project;
 #[cfg(test)]
 pub(crate) use state::conversation_stream_clients;
 #[cfg(all(feature = "test-support", not(target_arch = "wasm32")))]
 pub(crate) use state::evict_for_probe;
-#[cfg(test)]
-pub(crate) use state::fixture_session_marker;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use state::has_wake_lock_eligible_work;
 #[cfg(not(target_arch = "wasm32"))]
@@ -53,13 +54,15 @@ pub(crate) use state::{
     auto_cleanup_abort_for_project, auto_cleanup_abort_for_session,
     auto_cleanup_abort_if_protected, auto_cleanup_is_deleting_session, bound_with_adopt,
     can_close_active, can_new, can_switch_tabs, capture, capture_files_mode,
-    check_restored_draft_sessions, clear_failed_background_restore, clear_temporary_mark, close,
-    close_after_keep, close_ordinary, confirm_unconfirmed, connected,
+    catalogue_refresh_in_flight, check_restored_draft_sessions, clear_failed_background_restore,
+    clear_temporary_mark, close, close_after_keep, close_ordinary, confirm_unconfirmed, connected,
     conversation_stream_clients_for, detach_dead_temporary, detach_stopped_temporary,
     draft_changed, file_draft_status, file_wrap, files_tab, finish_discarded, finish_saved_command,
-    has_conversation_stream_for, has_temporary_tabs, has_unconfirmed, input_ready,
+    has_conversation_stream_for, has_saved_command, has_tab_key, has_temporary_tabs,
+    has_unconfirmed, hidden_temporary_recent_folders, input_ready, local_temporary_recent_folder,
     matches_saved_command, new_tab, note_restored_draft_sessions_present, note_session_deleted,
-    note_unconfirmed, open_tab_for_folder, opened, panel_width, pasted_draft_admissible,
+    note_unconfirmed, open_tab_for_folder, open_tab_for_workspace,
+    open_tab_for_workspace_or_unbound_folder, opened, panel_width, pasted_draft_admissible,
     pending_prompt_ids, poll, poll_file_drafts, prepare_open, prompt_post_pending,
     prompt_receipts_full, reconcile_saved_shells, reconcile_temporary_folders,
     recover_missing_session_draft, release_prompt, remove_cleaned_session, remove_closed_recent,
@@ -67,13 +70,15 @@ pub(crate) use state::{
     resume_restored_draft_checks, retry, schedule_blank_cleanup, schedule_catalogue,
     schedule_catalogue_refresh, select, select_index, select_relative, session_cleanup_protected,
     session_deleted_hook, stash_for_discard, stashed_has_in_memory_state, status, strip,
-    sync_no_session_draft, tab_folder, tab_rename_seed, temporary_recent_folder,
-    temporary_tab_info, toggle_file_wrap, unconfirmed_drafts_full, unselect_missing,
-    unselect_session, window_inline_usage_without_history, workspace_recent_folders,
+    sync_no_session_draft, tab_folder, tab_rename_seed, temporary_tab_info, toggle_file_wrap,
+    unconfirmed_drafts_full, unselect_missing, unselect_session,
+    window_inline_usage_without_history, workspace_recent_folders,
 };
 pub(crate) use state::{
-    SessionRowStatus, clear_session_badge, publish_icon_status, session_badge_state,
-    session_children_ids, session_parent_id, session_parent_version, viewed_session,
+    SessionRowStatus, active_has_clearable_badges, clear_session_badge,
+    forget_deleted_session_markers, publish_icon_status, session_badge_state, session_children_ids,
+    session_live_ids, session_parent_id, session_parent_version, session_pending_input_ids,
+    session_status_version, viewed_session,
 };
 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
 pub(crate) use state::{TabHoldState, browser_projects, browser_sessions, inactive_tab_hold_state};
@@ -91,6 +96,8 @@ pub(crate) use state::{
     reconcile_detached_online, restore_mission_reader_focus, right_panel_tab, set_detached_online,
     set_right_panel_tab, stop_unlisted_detached, suspend_mission_briefing, suspend_missions,
 };
+#[cfg(test)]
+pub(crate) use state::{fixture_confirm_session_absent, fixture_session_marker};
 
 use crate::composer::draft_storage::SavedParts;
 use save_snapshot::encode_for_save;

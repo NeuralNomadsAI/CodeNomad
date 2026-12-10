@@ -4,16 +4,15 @@
 
 use crate::{
     Space, TextRole, ansi, composer,
-    icon_button::{IconButton, IconButtonTemplate},
+    icon_button::{IconButton, IconButtonProfile, IconButtonTemplate},
     icons::{CHECK, MINUS, REFRESH_CW, X_MARK},
     layout::{self, Layout, enter_action},
     output_window, status_panel, tokens,
 };
-use rune::{Cursor, El, ScrollSpec, TextStyle, Tx, col, el, icon, row, text};
+use rune::{Cursor, El, ScrollSpec, TextStyle, Tx, col, icon, row, text};
 use std::rc::Rc;
 
 const ROW_HEIGHT: f32 = 28.0;
-const COMPACT_ICON_BTN: f32 = 24.0;
 const COMMAND_MAX_HEIGHT: f32 = 140.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -32,7 +31,7 @@ pub fn background_shells_toolbar<S: 'static>(
     on_refresh: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
     let btn = IconButton::action(&REFRESH_CW, refresh_label)
-        .size(COMPACT_ICON_BTN)
+        .profile(IconButtonProfile::Compact)
         .disabled(refreshing)
         .activate_on_space(false)
         .key("background-shells-refresh")
@@ -71,12 +70,12 @@ pub fn background_shell_row<S: 'static>(
     let t = tokens(layout::dark());
 
     let indicator = match state {
-        ShellRowState::Running => el()
-            .w(6.0)
-            .h(6.0)
-            .radius(3.0)
-            .fill(t.color("status-ready-fg"))
-            .mx(2.0),
+        ShellRowState::Running => {
+            crate::status_dot::StatusDot::new(crate::status_dot::DotTone::Ready)
+                .compact()
+                .build()
+                .mx(2.0)
+        }
         ShellRowState::Killed => icon(&MINUS, 10.0).color(t.color("text-muted")),
         ShellRowState::Failed | ShellRowState::Timeout => {
             icon(&X_MARK, 10.0).color(t.color("status-error-fg"))
@@ -123,31 +122,35 @@ pub fn background_shell_row<S: 'static>(
     let open_click = open_action.clone();
     let accessible = format!("{full_command} — {status_label}");
     let command_key = format!("background-shell-open-{id}");
-    let command_btn = row()
-        .key(&command_key)
-        .grow(1.0)
-        .shrink()
-        .min_w(0.0)
-        .h(ROW_HEIGHT)
-        .items_center()
-        .gap(t.space(Space::Sm).px())
-        .px(t.space(Space::Sm).px())
-        .py(t.space(Space::Xs).px())
-        .fill(t.color("surface-control"))
-        .hover(t.color("surface-hover-overlay"))
-        .border(1.0, t.color("border-base").alpha(0.5))
-        .border_layout()
-        .cursor(Cursor::Pointer)
-        .focusable(true)
-        .role("button")
-        .label(accessible)
-        .on_press_tx(move |s: &mut S, tx| open_click(s, tx))
-        .on_key(enter_action(open_action))
-        .child(indicator)
-        .child(label_row);
+    let command_btn = crate::list_row::apply_focus_ring(
+        row()
+            .key(&command_key)
+            .grow(1.0)
+            .shrink()
+            .min_w(0.0)
+            .h(ROW_HEIGHT)
+            .items_center()
+            .gap(t.space(Space::Sm).px())
+            .px(t.space(Space::Sm).px())
+            .py(t.space(Space::Xs).px())
+            .fill(t.color("surface-control"))
+            .hover(t.color("surface-hover-overlay"))
+            .border(1.0, t.color("border-base").alpha(0.5))
+            .border_layout()
+            .cursor(Cursor::Pointer)
+            .focusable(true)
+            .role("button")
+            .label(accessible)
+            .on_press(move |s: &mut S, tx: &mut rune::Tx| open_click(s, tx))
+            .on_key(enter_action(open_action)),
+        layout::dark(),
+        crate::list_row::RowFocusRing::Default,
+    )
+    .child(indicator)
+    .child(label_row);
 
     let remove_btn = IconButton::danger(&status_panel::TRASH_2, remove_label)
-        .size(COMPACT_ICON_BTN)
+        .profile(IconButtonProfile::Compact)
         .disabled(removing)
         .activate_on_space(false)
         .key(format!("background-shell-remove-{id}"))
@@ -173,24 +176,11 @@ fn header_icon_button<S: 'static>(
     template: IconButtonTemplate,
     on_press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
-    let t = tokens(layout::dark());
-    let (w, h) = if layout::touch_controls() {
-        let side = t.length(crate::Length::TouchTarget).px();
-        (side, side)
-    } else {
-        (
-            t.metric("windowIcon", "width").px(),
-            t.metric("windowIcon", "height").px(),
-        )
-    };
     IconButton::with_template(glyph, label, template)
+        .profile(IconButtonProfile::Window)
         .key(key)
         .help(label)
-        .dimensions(w, h)
-        .icon_size(t.metric("windowIconGlyph", "width").px())
-        .radius(t.metric("windowIcon", "borderRadius").px())
         .disabled(disabled)
-        .activate_on_space(false)
         .on_press_tx(on_press)
         .build()
 }
@@ -251,34 +241,30 @@ pub fn shell_output_dialog<S: 'static>(
 
     if !command.is_empty() {
         body = body.child(
-            col()
+            crate::card::Card::inset()
                 .key("shell-output-command")
-                .full_width()
-                .max_h(COMMAND_MAX_HEIGHT)
-                .scroll(ScrollSpec {
+                .max_height_px(COMMAND_MAX_HEIGHT)
+                .scrollable(ScrollSpec {
                     stick_bottom: false,
                 })
-                .inset_surface()
-                .border(1.0, t.color("border-base"))
-                .border_layout()
-                .pad(Space::Sm)
+                .pad_style(crate::card::CardPadding::Compact)
+                .no_gap()
                 .child(
                     text(command)
                         .text_role(TextRole::MonoSmall)
                         .color(t.color("text-primary"))
                         .literal_direction()
                         .wrap(),
-                ),
+                )
+                .build(),
         );
     }
 
     if let Some(msg) = loading_notice {
         body = body.child(
-            text(msg)
-                .text_role(TextRole::Small)
-                .color(t.color("text-secondary"))
-                .role("status")
-                .key("shell-output-loading"),
+            crate::feedback::Feedback::inline(crate::feedback::FeedbackTone::Info, msg)
+                .key("shell-output-loading")
+                .build(),
         );
     }
     if let Some(msg) = truncated_notice {
@@ -294,25 +280,21 @@ pub fn shell_output_dialog<S: 'static>(
     if loading_notice.is_none() && (error_notice.is_none() || !output_text.is_empty()) {
         let code_body = ansi::code(output_text, true);
         body = body.child(
-            col()
+            crate::card::Card::inset()
                 .key("shell-output-content")
-                .full_width()
-                .min_h(120.0)
-                .inset_surface()
-                .border(1.0, t.color("border-base"))
-                .border_layout()
-                .pad(Space::Md)
-                .child(code_body),
+                .min_height_px(120.0)
+                .pad_style(crate::card::CardPadding::Regular)
+                .no_gap()
+                .child(code_body)
+                .build(),
         );
     }
     if let Some(err) = error_notice {
         body = body.child(
-            text(err)
-                .text_role(TextRole::Small)
+            crate::feedback::Feedback::inline(crate::feedback::FeedbackTone::Error, err)
                 .color(t.color("status-error-fg"))
-                .role("alert")
-                .wrap()
-                .key("shell-output-error"),
+                .key("shell-output-error")
+                .build(),
         );
     }
 

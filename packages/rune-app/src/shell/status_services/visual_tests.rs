@@ -3,9 +3,9 @@ use crate::{files::test_http::Http, strings::t};
 use codenomad_client::plugins::mcp::{McpServer, McpSnapshot, McpState};
 use rune::{Env, Runtime, Tx, col};
 use rune_theme_codenomad::{
-    attachment, git_panel,
+    git_panel,
     layout::{self, Layout},
-    settings, shell,
+    shell,
 };
 use serde_json::json;
 use std::time::{Duration, Instant};
@@ -20,9 +20,9 @@ fn render_with_refs(s: &State, cx: &mut rune::Cx<State>) -> El {
             .child(col().secondary_surface().key("ref-secondary"))
             .child(col().field_surface().key("ref-field"))
             .child(git_panel::note("ref-muted", "status").key("ref-muted"))
-            .child(settings::palette::save_error("ref-error").key("ref-error"))
+            .child(rune_theme_codenomad::feedback::inline_error("ref-error").key("ref-error"))
             .child(shell::panel_title("ref-title").key("ref-title"))
-            .child(attachment::status_badge("ref-badge").key("ref-badge"))
+            .child(rune_theme_codenomad::chip::status_badge("ref-badge").key("ref-badge"))
     })
 }
 
@@ -147,11 +147,27 @@ fn status_services_cards_surfaces_geometry_errors_and_tooltips_in_both_themes() 
             servers: vec![
                 McpServer {
                     name: "docs-server".into(),
+                    title: None,
+                    integration_id: None,
                     status: McpState::Running,
                 },
                 McpServer {
                     name: "failing-mcp-with-very-long-identifier".into(),
+                    title: None,
+                    integration_id: None,
                     status: McpState::Error(Some("connection refused".into())),
+                },
+                McpServer {
+                    name: "org/linear".into(),
+                    title: Some("Linear".into()),
+                    integration_id: Some("mcp_deadbeef12345678".into()),
+                    status: McpState::NeedsAuth(Some("OAuth token expired".into())),
+                },
+                McpServer {
+                    name: "org/github".into(),
+                    title: None,
+                    integration_id: None,
+                    status: McpState::Pending,
                 },
             ],
         };
@@ -248,6 +264,19 @@ fn status_services_cards_surfaces_geometry_errors_and_tooltips_in_both_themes() 
                 assert_eq!(find("mcp-load-error").role, "alert");
                 assert_eq!(find("mcp-load-error").text_color, ref_error.text_color);
                 assert_eq!(find("mcp-switch-docs-server").role, "switch");
+                let linear_row = find("mcp-row-org/linear");
+                assert!(
+                    linear_row.help.as_deref().is_some_and(|help| {
+                        help.contains("Linear")
+                            && help.contains("org/linear")
+                            && help.contains("OAuth token expired")
+                    }),
+                    "MCP needs_auth row tooltip must keep title, name, and error: {:?}",
+                    linear_row.help
+                );
+                assert_eq!(find("mcp-signin-org/linear").role, "button");
+                assert!(find("mcp-status-org/linear").text_color.is_some());
+                assert!(find("mcp-status-org/github").text_color.is_some());
 
                 // Plugins scope labels use muted ink and remain visible beside the refresh action.
                 let refresh = find("plugins-refresh");
@@ -322,14 +351,27 @@ fn status_services_cards_surfaces_geometry_errors_and_tooltips_in_both_themes() 
                     .filter(|n| n.path.starts_with(&sw_prefix))
                     .collect();
                 assert!(
-                    sw_parts.iter().any(|n| (n.rect[2] - 14.0).abs() <= 0.5
-                        && (n.rect[3] - 14.0).abs() <= 0.5
-                        && n.radius >= 6.5
-                        && n.fill.g > n.fill.r),
-                    "ST19: active plain-plugin switch must render green 14px circular thumb: {:?}",
+                    sw_parts.iter().any(|n| n.key.as_deref() == Some("control")
+                        && (n.rect[2] - 32.0).abs() <= 0.5
+                        && (n.rect[3] - 20.0).abs() <= 0.5
+                        && (n.radius - 10.0).abs() <= 0.5
+                        && n.fill.g > n.fill.r
+                        && n.fill.g > n.fill.b),
+                    "ST19: active plain-plugin switch must render green 32×20 capsule track: {:?}",
                     sw_parts
                         .iter()
-                        .map(|n| (n.rect, n.radius, n.fill))
+                        .map(|n| (n.key.as_deref(), n.rect, n.radius, n.fill))
+                        .collect::<Vec<_>>()
+                );
+                assert!(
+                    sw_parts.iter().any(|n| n.key.as_deref() == Some("thumb")
+                        && (n.rect[2] - 16.0).abs() <= 0.5
+                        && (n.rect[3] - 16.0).abs() <= 0.5
+                        && (n.radius - 8.0).abs() <= 0.5),
+                    "ST19: active plain-plugin switch must render 16px circular thumb: {:?}",
+                    sw_parts
+                        .iter()
+                        .map(|n| (n.key.as_deref(), n.rect, n.radius, n.fill))
                         .collect::<Vec<_>>()
                 );
 

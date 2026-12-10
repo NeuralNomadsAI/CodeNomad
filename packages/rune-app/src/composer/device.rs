@@ -29,11 +29,6 @@ pub struct Device {
     #[cfg(target_arch = "wasm32")]
     pub(crate) browser: Option<platform::device_picker::Choice>,
     pub notice: Option<String>,
-    /// Counts raised notices, so a paste can tell whether it raised one.
-    raised: u64,
-    /// The draft text a paste lands beside the notice its image raised: composer edits that
-    /// leave exactly this text keep the notice, any other edit clears it.
-    pub(crate) keep_notice: Option<String>,
 }
 
 impl Device {
@@ -51,42 +46,23 @@ impl Device {
 
     pub fn clear_notice(&mut self) {
         self.notice = None;
-        self.keep_notice = None;
     }
 
     pub fn set_notice(&mut self, notice: String) {
         self.notice = Some(notice);
-        self.keep_notice = None;
-        self.raised = self.raised.wrapping_add(1);
     }
 
     pub fn cancel(&mut self) {
         *self = Self {
             generation: self.generation.wrapping_add(1),
-            raised: self.raised,
             ..Self::default()
         };
     }
 }
 
-/// Attaches `content`'s files or image; returns whether that consumed the paste and the notice
-/// this paste raised, if any.
-pub fn paste(s: &mut State, content: &rune::clipboard::ClipboardContent) -> (bool, Option<String>) {
-    let raised = s.composer.device.raised;
-    let consumed = platform::device_picker::paste(s, content);
-    let device = &s.composer.device;
-    let notice = (device.raised != raised)
-        .then(|| device.notice.clone())
-        .flatten();
-    (consumed, notice)
-}
-
-/// Keeps `notice`, raised by a pasted image, while the draft holds the text its paste landed.
-pub fn hold_notice(s: &mut State, notice: Option<String>) {
-    if notice.is_some() {
-        s.composer.device.notice = notice;
-        s.composer.device.keep_notice = Some(s.draft.text.clone());
-    }
+/// Attaches `content`'s files or image; returns whether that consumed the paste.
+pub fn paste(s: &mut State, content: &rune::clipboard::ClipboardContent) -> bool {
+    platform::device_picker::paste(s, content)
 }
 
 pub fn available(s: &State) -> bool {

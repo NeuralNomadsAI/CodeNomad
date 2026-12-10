@@ -41,14 +41,9 @@ pub struct CreateMissionRequest {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub task_mode: Option<TaskMode>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub coordinator_goal: Option<bool>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub directory: Option<String>,
-    #[serde(
-        rename = "watchedConversationIDs",
-        skip_serializing_if = "Vec::is_empty"
-    )]
-    pub watched_conversation_ids: Vec<String>,
+    #[serde(rename = "parentID", skip_serializing_if = "Option::is_none")]
+    pub parent_id: Option<String>,
 }
 
 impl CreateMissionRequest {
@@ -56,8 +51,8 @@ impl CreateMissionRequest {
         if !request_id_valid(&self.request_id) {
             return Err("invalid Mission creation request ID".into());
         }
-        if !super::watched::valid_watched_ids(&self.watched_conversation_ids) {
-            return Err("invalid watchedConversationIDs".into());
+        if self.parent_id.as_deref().is_some_and(|id| !panel_id(id)) {
+            return Err("invalid Mission parent ID".into());
         }
         if self.directory.as_deref().is_some_and(|directory| {
             directory.encode_utf16().count() > 4096 || !crate::absolute_server_path(directory)
@@ -636,18 +631,21 @@ mod tests {
             template: Template::Custom,
             profiles: None,
             task_mode: Some(TaskMode::Native),
-            coordinator_goal: Some(true),
             directory: None,
-            watched_conversation_ids: vec!["ses_a".into(), "ses_b".into()],
+            parent_id: None,
         };
         req.validate().unwrap();
-        assert_eq!(
-            serde_json::to_value(&req).unwrap()["watchedConversationIDs"],
-            json!(["ses_a", "ses_b"])
-        );
-        req.watched_conversation_ids.push("ses_a".into());
+        let raw_root = serde_json::to_value(&req).unwrap();
+        assert!(raw_root.get("parentID").is_none());
+
+        req.parent_id = Some("msn_parent_1".into());
+        req.validate().unwrap();
+        let raw_child = serde_json::to_value(&req).unwrap();
+        assert_eq!(raw_child["parentID"], "msn_parent_1");
+
+        req.parent_id = Some(String::new());
         assert!(req.validate().is_err());
-        req.watched_conversation_ids.clear();
+        req.parent_id = None;
 
         req.objective = "   ".into();
         assert!(req.validate().is_err());

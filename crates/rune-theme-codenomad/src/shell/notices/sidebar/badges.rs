@@ -1,17 +1,12 @@
 use crate::{
-    Length, Space,
-    layout::{self, enter_action},
+    chip::{Chip, ChipTone},
+    layout,
     shell::icons,
+    status_dot::StatusDot,
     tokens,
 };
-use rune::{Color, El, TextStyle, Tx, row, text};
+use rune::{Color, El, TextStyle, Tx};
 use std::rc::Rc;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum RowActionTone {
-    Default,
-    Danger,
-}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SessionBadgeKind {
@@ -66,48 +61,36 @@ pub fn session_status_pill<S: 'static>(
     let (fg, bg) = kind.colors(t);
     let font_size = (t.number("font-size-xs").px() * 0.87).max(10.0);
     let font = TextStyle::new(font_size, t.number("font-weight-medium").px()).lh(font_size);
-    let leading = if kind == SessionBadgeKind::Permission {
-        rune::icon(&icons::SHIELD_ALERT, 12.0)
-            .color(fg)
-            .a11y_hidden()
-    } else {
-        rune::el().size(6.0, 6.0).radius(3.0).fill(fg).a11y_hidden()
-    };
-    let mut pill = row()
+    let mut chip = Chip::new(label)
         .key(key)
-        .center_y()
-        .min_h(19.0)
-        .gap(t.space(Space::Xs).px())
-        .px(t.space(Space::Sm).px())
-        .py(t.space(Space::Xxs).px())
-        .radius(t.length(Length::ChipRadius).px())
-        .fill(bg)
-        .border(1.0, fg.alpha(0.28))
+        .tone(ChipTone::Custom {
+            bg,
+            fg,
+            border: Some(fg.alpha(0.28)),
+        })
+        .min_height(19.0)
         .border_layout()
-        .child(leading)
-        .child(text(label.to_uppercase()).font(font).color(fg));
+        .uppercase()
+        .font(font);
+    chip = if kind == SessionBadgeKind::Permission {
+        chip.leading_icon(&icons::SHIELD_ALERT, 12.0)
+    } else {
+        chip.leading(StatusDot::color(fg).compact().build())
+    };
     if let Some(tip) = tooltip {
-        pill = pill.help(tip);
+        chip = chip.help(tip);
     }
     if let Some(clear) = on_clear {
-        let press = clear.clone();
-        let enter = Rc::new(move |s: &mut S, tx: &mut Tx| clear(s, tx));
-        pill = pill
-            .role("button")
-            .focusable(true)
-            .label(clear_aria.unwrap_or(label))
-            .hover(fg.alpha(0.22))
-            .focus_ring(
-                t.metric("windowIconFocus", "outlineWidth").px(),
-                -1.0,
-                t.color("accent-primary"),
-            )
-            .on_press_tx(move |s, tx| press(s, tx))
-            .on_key(enter_action(enter));
+        chip.build_button(
+            clear_aria.unwrap_or(label),
+            false,
+            Some(fg.alpha(0.22)),
+            true,
+            move |s, tx| clear(s, tx),
+        )
     } else {
-        pill = pill.role("status").label(label);
+        chip.live_status().a11y_label(label).build()
     }
-    pill
 }
 
 /// Styled uppercase pill badge matching Solid `.status-indicator.session-status-list` for archived sessions.
@@ -120,20 +103,20 @@ pub fn session_archived_pill(key: &str, label: &str, selected: bool) -> El {
     });
     let font_size = (t.number("font-size-xs").px() * 0.87).max(10.0);
     let font = TextStyle::new(font_size, t.number("font-weight-medium").px()).lh(font_size);
-    row()
+    Chip::new(label)
         .key(key)
-        .role("status")
-        .label(label)
-        .help(label)
-        .center_y()
-        .min_h(19.0)
-        .gap(t.space(Space::Xs).px())
-        .px(t.space(Space::Sm).px())
-        .py(t.space(Space::Xxs).px())
-        .radius(t.length(Length::ChipRadius).px())
-        .fill(fg.alpha(0.08))
-        .border(1.0, fg.alpha(0.28))
+        .tone(ChipTone::Custom {
+            bg: fg.alpha(0.08),
+            fg,
+            border: Some(fg.alpha(0.28)),
+        })
+        .min_height(19.0)
         .border_layout()
-        .child(rune::icon(&icons::ARCHIVE, 12.0).color(fg).a11y_hidden())
-        .child(text(label.to_uppercase()).font(font).color(fg))
+        .uppercase()
+        .font(font)
+        .leading_icon(&icons::ARCHIVE, 12.0)
+        .help(label)
+        .live_status()
+        .a11y_label(label)
+        .build()
 }

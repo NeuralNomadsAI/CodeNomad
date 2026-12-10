@@ -1,14 +1,9 @@
-import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto"
-import { execFile, spawn } from "node:child_process"
+import { randomBytes, randomUUID } from "node:crypto"
+import childProcess from "node:child_process"
 import { mkdir, open, opendir, readFile, rename, rm, writeFile } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
 import type { Plugin } from "@opencode/plugin"
-import { MissionControlError } from "../missions/control-error"
-import { recurrenceSchedulePrincipal, signNativeRecurrenceControl, type RecurrenceControlProofBody } from "../missions/recurrence-control-proof"
-import { missionRecoveryControlError, missionRecoveryError } from "../missions/recovery-error"
-import { parseMissionCreationDefaultsInput } from "../missions/creation-defaults"
-import { MISSION_PREFERENCES_UNAVAILABLE, resolveMissionCreationDefaults } from "../missions/profile-defaults"
 import { isConnectionRefused } from "./connection-errors"
 import { PAGE_ACTION_PROPERTIES, PAGE_ACTIONS, parsePageAction, type RefAction } from "../automation/page/parse"
 import { MemoryError } from "../memory/model"
@@ -21,8 +16,7 @@ import { isRestartSuccessor, readDeveloperTarget,
 export const AUTOMATION_BRIDGE_PATH = "/api/opencode-plugin/automation"
 const REQUEST_TIMEOUT_MS = 95_000
 const PROBE_TIMEOUT_MS = 5_000
-// Mission ownership may require a cold, validated linked-worktree inventory.
-const MISSION_PROBE_TIMEOUT_MS = 30_000
+const OWNERSHIP_PROBE_TIMEOUT_MS = 30_000
 const INSPECTION_TIMEOUT_MS = 15_000
 const RECONNECT_INTERVAL_MS = 250
 const MAX_REGISTRATIONS = 64
@@ -133,7 +127,7 @@ export async function discoverAutomationBridgeDirectories(signal?: AbortSignal, 
 
 function windowsDiscoveryOutput(file: string, args: string[], encoding: "utf8" | "utf16le",
   env: NodeJS.ProcessEnv, signal?: AbortSignal): Promise<string> {
-  return new Promise((resolve, reject) => execFile(file, args, { env, signal, encoding, timeout: 2_000, maxBuffer: MAX_REGISTRATION_BYTES, windowsHide: true },
+  return new Promise((resolve, reject) => childProcess.execFile(file, args, { env, signal, encoding, timeout: 2_000, maxBuffer: MAX_REGISTRATION_BYTES, windowsHide: true },
     (error, stdout) => error ? reject(error) : resolve(stdout)))
 }
 
@@ -327,22 +321,6 @@ function inspectionScope(value: Record<string, unknown>, action: string): { ref?
     ...(typeof value.query === "string" && value.query.trim() ? { query: value.query } : {}) }
 }
 
-/** Fixed human-answer proof callback. The cookie exists only in this private
- * transport envelope; native storage/model output never receives it. */
-export async function verifyHumanAnswerBridge(body: import("../missions/human-answer").HumanAnswerProof, proof: string): Promise<boolean> {
-  const { assertHumanAnswerFresh, humanAnswerProof } = await import("../missions/human-answer")
-  assertHumanAnswerFresh(body)
-  for (const registration of await registrations()) {
-    if (humanAnswerProof(body, registration.token) !== proof) continue
-    try {
-      const result = await callBridge(registration, { mode: "human-answer-verify", sessionID: body.sessionID, command: body })
-      assertHumanAnswerFresh(body)
-      return result.status === 200 && (result.body.result as { admitted?: unknown } | undefined)?.admitted === true
-    } catch { return false }
-  }
-  return false
-}
-
 async function registrations({ pruneStale = true, strict }: { pruneStale?: boolean; strict?: "mission" } = {},
   signal?: AbortSignal, checkCurrent = () => signal?.throwIfAborted()): Promise<DiscoveredBridgeRegistration[]> {
   const found: DiscoveredBridgeRegistration[] = []
@@ -403,24 +381,6 @@ async function registrations({ pruneStale = true, strict }: { pruneStale?: boole
   return found.sort((left, right) => right.startedAt - left.startedAt).slice(0, MAX_REGISTRATIONS)
 }
 
-/** An HMAC alone could identify an old registration. Demand a fresh response
- * from the selected live backend's existing authenticated bridge as well. */
-export async function verifyRecurrenceBridge(body: RecurrenceControlProofBody, proof: string): Promise<boolean> {
-  if (!/^[a-f0-9]{64}$/.test(proof)) return false
-  for (const registration of await registrations({ pruneStale: false })) {
-    const digest = Buffer.from(signNativeRecurrenceControl(body, registration.token), "hex")
-    if (!timingSafeEqual(digest, Buffer.from(proof, "hex"))) continue
-    try {
-      const principal = recurrenceSchedulePrincipal(body)
-      const reply = await callBridge(registration, { mode: "recurrence-control-verify",
-        sessionID: principal.kind === "human" ? principal.sessionID : principal.author.coordinatorSessionID, command: body })
-      if (reply.status === 200 && reply.body.result && typeof reply.body.result === "object"
-        && "admitted" in reply.body.result && reply.body.result.admitted === true) return true
-    } catch { /* Missing backend is not a reusable human grant. */ }
-  }
-  return false
-}
-
 async function callBridge(
   registration: DiscoveredBridgeRegistration,
   body: Record<string, unknown>,
@@ -472,7 +432,7 @@ function callWindowsBridge(
 ): Promise<{ status: number; body: BridgeResponse }> {
   signal?.throwIfAborted()
   return new Promise((resolve, reject) => {
-    const child = spawn("curl.exe", [
+    const child = childProcess.spawn("curl.exe", [
       // First argument disables curlrc, which can turn on redirect following.
       ...(rejectRedirects ? ["--disable", "--globoff"] : []),
       "--verbose", "--silent", "--show-error", "--max-time", String(timeoutMs / 1_000),
@@ -620,107 +580,6 @@ async function probeBridges(
   return found
 }
 
-async function probeMissionBridges(
-  active: DiscoveredBridgeRegistration[],
-  sessionID: string,
-  purpose: "mission" | "mission-preferences" | "mission-prepare",
-  /** Counts backends that neither claimed nor disowned the session (a refused connection is no backend). */
-  unknown?: { count: number },
-): Promise<DiscoveredBridgeRegistration[]> {
-  const strict = purpose === "mission-preferences" || purpose === "mission-prepare"
-  const found: DiscoveredBridgeRegistration[] = []
-  for (let index = 0; index < active.length && found.length < 2; index += PROBE_CONCURRENCY) {
-    const batch = await Promise.all(active.slice(index, index + PROBE_CONCURRENCY).map(async (registration) => {
-      try {
-        const response = await callBridge(registration, { mode: "browser-claim", sessionID, purpose }, MISSION_PROBE_TIMEOUT_MS)
-        const result = response.body.result as { available?: unknown; missionCreationDefaults?: unknown; missionPreparationStart?: unknown } | undefined
-        if (response.status === 200 && (!strict || result?.available === true)) {
-          if (purpose === "mission-prepare" && (result?.missionCreationDefaults !== true || result.missionPreparationStart !== true))
-            throw missionRecoveryControlError("mission-preferences-update-required")
-          return registration
-        }
-        if (strict && response.status === 404 && response.body.code === undefined) throw missionRecoveryControlError("mission-preferences-update-required")
-        if (strict && !(response.status === 404 && response.body.code === "mission-not-owner")) throw new Error("Mission backend ownership is unavailable")
-        if (unknown && response.status !== 404) unknown.count++
-        return undefined
-      } catch (error) {
-        if (isConnectionRefused(error)) return undefined
-        if (strict) throw error
-        if (unknown) unknown.count++
-        return undefined
-      }
-    }))
-    for (const registration of batch) {
-      if (registration) found.push(registration)
-    }
-  }
-  return found.slice(0, 2)
-}
-
-async function callMissionInput(target: DiscoveredBridgeRegistration, sessionID: string, kind: string, input: unknown): Promise<unknown> {
-  const response = await callBridge(target, { mode: "mission-input", sessionID, command: { kind, input } }, REQUEST_TIMEOUT_MS)
-  if (response.status !== 200) {
-    const recovery = missionRecoveryError(response.body.code, response.body.error)
-    if (recovery && recovery.status === response.status) throw missionRecoveryControlError(recovery.code, response.body.error)
-    if (["profile-defaults", "configurations"].includes(kind) && response.body.code === "mission-not-owner") throw missionRecoveryControlError("mission-preferences-unavailable")
-    if (["profile-defaults", "configurations"].includes(kind) && [400, 404, 405, 501].includes(response.status)) {
-      throw missionRecoveryControlError("mission-preferences-update-required")
-    }
-    throw new Error("CodeNomad could not admit the mission input; inspect ownership/environment and retry the same task")
-  }
-  return response.body.result
-}
-
-export async function resolveMissionProfileDefaults(sessionID: string, input: unknown): Promise<unknown> {
-  try {
-    const request = parseMissionCreationDefaultsInput(input)
-    const targets = await probeMissionBridges(await registrations({ strict: "mission" }), sessionID, "mission-preferences")
-    if (targets.length === 0) return {
-      ...resolveMissionCreationDefaults({ ...request, preferences: undefined }), preferences: MISSION_PREFERENCES_UNAVAILABLE,
-    }
-    if (targets.length !== 1) throw new Error("Mission preferences require exactly one owning CodeNomad backend")
-    return await callMissionInput(targets[0], sessionID, "profile-defaults", input)
-  } catch (error) {
-    if (error instanceof MissionControlError && missionRecoveryError(error.code)) throw error
-    throw missionRecoveryControlError("mission-preferences-unavailable")
-  }
-}
-
-export async function readMissionConfigurations(sessionID: string): Promise<unknown> {
-  try {
-    const targets = await probeMissionBridges(await registrations({ strict: "mission" }), sessionID, "mission-preferences")
-    if (targets.length !== 1) throw new Error("Saved configurations require exactly one owning CodeNomad backend")
-    return await callMissionInput(targets[0], sessionID, "configurations", {})
-  } catch (error) {
-    if (error instanceof MissionControlError && missionRecoveryError(error.code)) throw error
-    throw missionRecoveryControlError("mission-preferences-unavailable")
-  }
-}
-
-export async function sendMissionInput(sessionID: string,
-  kind: "prompt" | "synthetic" | "cleanup" | "lifecycle" | "create-root" | "prepare" | "schedule" | "settings" | "project-read" | "project-control" | "project-control-verify" | "project-update" | "task-sessions" | "interrupt", input: unknown,
-  /** Runs instead when no single CodeNomad backend owns the session (none runs, every one disowns it, or
-   * several claim it): the caller's own native effect, which picks no backend's profile. Root creation
-   * keeps refusing when several claim it: a backend may hold that creation, and only it sets the root's rules. */
-  unowned?: () => Promise<unknown>): Promise<unknown> {
-  let targets: DiscoveredBridgeRegistration[]
-  const requiresDefaults = kind === "prepare" || kind === "schedule" || kind === "settings" || kind === "project-read" || kind.startsWith("project-control") || kind === "project-update"
-  try {
-    // A backend without native browsers can still claim the session for dispatch.
-    const unknown = { count: 0 }
-    targets = await probeMissionBridges(await registrations({ strict: requiresDefaults ? "mission" : undefined }), sessionID, requiresDefaults ? "mission-prepare" : "mission", unknown)
-    if (unowned && (targets.length > 1 && kind !== "create-root" || !targets.length && !unknown.count)) return unowned()
-    if (targets.length !== 1) throw new Error("Mission dispatch requires exactly one owning CodeNomad backend")
-  } catch (error) {
-    if (error instanceof MissionControlError && error.code === "mission-preferences-update-required") throw error
-    if (kind === "prepare") {
-      throw missionRecoveryControlError("prepare-refused")
-    }
-    throw error
-  }
-  return callMissionInput(targets[0], sessionID, kind, input)
-}
-
 /** Discover independently of desktop capabilities; never pick between owning backends. */
 export async function sendMemoryInput(sessionID: string, command: MemoryOperation, signal?: AbortSignal): Promise<MemoryResult> {
   return sendMemoryBridge(sessionID, "memory-input", command, signal) as Promise<MemoryResult>
@@ -734,7 +593,7 @@ const QUOTA_RETRY_TIMEOUT_MS = 18_000
 
 export interface QuotaRetryRequest {
   model: { providerID: string; id: string; variant?: string }
-  error: { type: string; message: string; status?: number; body?: string }
+  error: { type: string; message: string; status?: number; retryAfterMs?: number; body?: string }
   attempt: number
   proposed: { retry: false } | { retry: true; delay: number }
 }
@@ -801,7 +660,7 @@ async function sendMemoryBridge(sessionID: string, mode: "memory-input" | "memor
     signal?.throwIfAborted()
     const batch = await Promise.all(active.slice(index, index + PROBE_CONCURRENCY).map(async registration => {
       try {
-        const response = await callBridge(registration, { mode: "memory-probe", sessionID }, MISSION_PROBE_TIMEOUT_MS, signal)
+        const response = await callBridge(registration, { mode: "memory-probe", sessionID }, OWNERSHIP_PROBE_TIMEOUT_MS, signal)
         if (response.status === 400 && response.body.code === "invalid") unowned++
         return response.status === 200 ? registration : undefined
       } catch { return undefined }

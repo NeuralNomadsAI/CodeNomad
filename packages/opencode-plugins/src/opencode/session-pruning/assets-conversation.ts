@@ -46,7 +46,8 @@ export async function imagesConversationRpc(ctx: Plugin.Context, input: ImagesCo
   signal.throwIfAborted()
   try {
     const result = await withHistoryDatabase(ctx, undefined, signal,
-      (db, scope) => imagesConversation(db, scope, input, session => ctx.session.create(session as never) as Promise<{ id: string }>, signal))
+      (db, scope) => imagesConversation(db, scope, input, session => ctx.session.create(session as never) as Promise<{ id: string }>, signal),
+      { reuseBinding: true })
     if (result.status !== "blocked") return result
   } catch {}
   signal.throwIfAborted()

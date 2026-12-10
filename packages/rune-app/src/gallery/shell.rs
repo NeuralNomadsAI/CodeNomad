@@ -45,5 +45,6 @@ pub fn run() {
         crate::view,
     );
     spec.on_key = Some(crate::shell::keys);
+    spec.poll = Some(crate::poll);
     crate::platform::titlebar::run(spec, |_, _| {});
 }

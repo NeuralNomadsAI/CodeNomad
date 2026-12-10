@@ -6,8 +6,8 @@ mod anchor_tests;
 #[cfg(test)]
 mod tests;
 
-pub(in crate::chat) use delivery::DeliveryCache;
-pub(super) use delivery::{child, delivery, detail, is_task, output, parent_child};
+pub(in crate::chat) use delivery::{DeliveryCache, delivery, is_task};
+pub(super) use delivery::{child, detail, output, parent_child};
 
 #[cfg(test)]
 use steps::{key_matches_row, legacy_identities, step_contains_link};

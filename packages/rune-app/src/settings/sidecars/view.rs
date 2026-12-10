@@ -6,7 +6,7 @@ use crate::{
 use codenomad_client::sidecars::{self, PrefixMode};
 use rune::{El, col};
 use rune_theme_codenomad::{
-    Space,
+    Space, info_trigger,
     layout::{self, Layout},
     settings as chrome, web_preview as theme,
 };
@@ -120,7 +120,7 @@ impl SideCarsSection {
             t("sidecars.form.prefixMode.strip"),
             t("sidecars.form.prefixMode.preserve"),
         ];
-        let prefix_info = chrome::info_tip(
+        let prefix_info = info_trigger::tip(
             t("sidecars.form.prefixMode"),
             t("sidecars.form.prefixMode.help"),
             self.prefix_help_open,
@@ -212,7 +212,7 @@ impl SideCarsSection {
                 prefix_control,
             ));
         if let Some(error) = self.form_error.as_deref() {
-            form_body = form_body.child(theme::sidecar_error(error));
+            form_body = form_body.child(rune_theme_codenomad::feedback::inline_error(error));
         }
         form_body = form_body.child(form_actions);
 
@@ -243,14 +243,18 @@ impl SideCarsSection {
             .as_deref()
             .or_else(|| prefs.sidecars.error())
         {
-            list_body = list_body.child(theme::sidecar_error(error));
+            list_body = list_body.child(rune_theme_codenomad::feedback::inline_error(error));
         }
 
         let items = prefs.sidecars.items();
         if prefs.sidecars.loading() && items.is_empty() {
-            list_body = list_body.child(chrome::empty_box(t("sidecars.picker.loading")));
+            list_body = list_body.child(rune_theme_codenomad::loading::card(t(
+                "sidecars.picker.loading",
+            )));
         } else if items.is_empty() {
-            list_body = list_body.child(chrome::empty_box(t("sidecars.settings.empty")));
+            list_body = list_body.child(rune_theme_codenomad::feedback::empty_box(t(
+                "sidecars.settings.empty",
+            )));
         } else {
             let backend_base = prefs
                 .backend
@@ -406,7 +410,7 @@ impl SideCarsSection {
             let checked = prefs.sidecars_over_direct_https();
             let pending = prefs.sidecars_over_direct_https_pending();
             let toggle_shared = shared.clone();
-            let info = chrome::info_tip(
+            let info = info_trigger::tip(
                 t("sidecars.directHttps.title"),
                 t("sidecars.directHttps.info"),
                 self.direct_https_help_open,
@@ -416,16 +420,17 @@ impl SideCarsSection {
                 },
             )
             .key("sidecars-direct-https-help");
-            let switch = chrome::setting_switch(
+            let switch = rune_theme_codenomad::selection_controls::Switch::new(
                 t("sidecars.directHttps.title"),
                 checked,
-                pending || !prefs.can_retry(),
-                move |_: &mut S| {
-                    toggle_shared
-                        .borrow_mut()
-                        .set_sidecars_over_direct_https(!checked);
-                },
             )
+            .disabled(pending || !prefs.can_retry())
+            .on_toggle(move |_: &mut S| {
+                toggle_shared
+                    .borrow_mut()
+                    .set_sidecars_over_direct_https(!checked);
+            })
+            .build()
             .key("sidecars-direct-https-switch");
             stack = stack.child(chrome::card(chrome::setting_row_with_info(
                 t("sidecars.directHttps.title"),

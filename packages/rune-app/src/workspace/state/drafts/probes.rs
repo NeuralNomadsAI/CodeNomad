@@ -311,15 +311,30 @@ fn pump_restored_draft_probes(s: &mut State) {
         launched
     };
     let wake = s.wake.clone();
+    let reads = s.reads.clone();
     for (scope, backend, project, presence_epoch, ids, out) in batches {
         let wake = wake.clone();
+        let reads = reads.clone();
         let backend_base = backend.base.clone();
         crate::platform::spawn(async move {
+            let (_cancel_tx, cancel_rx) = codenomad_client::bounded::<()>(1);
             for id in ids {
-                let started_epoch = presence_epoch
-                    .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
-                    .wrapping_add(1);
-                let absence = backend.probe_session_absence(&project, &id).await;
+                if out.is_closed() {
+                    return;
+                }
+                let work = async {
+                    let _permit = reads.background(&cancel_rx).await?;
+                    let started_epoch = presence_epoch
+                        .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+                        .wrapping_add(1);
+                    let absence = backend.probe_session_absence(&project, &id).await;
+                    Some((started_epoch, absence))
+                };
+                let Some(Some((started_epoch, absence))) =
+                    codenomad_client::runtime::until_closed(&out, work).await
+                else {
+                    return;
+                };
                 if out
                     .send(RestoredProbeResult {
                         scope: scope.clone(),

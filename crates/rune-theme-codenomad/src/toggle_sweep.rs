@@ -78,7 +78,7 @@ impl<K: Clone + Eq + Send + Sync + 'static> Sweep<K> {
             .data(target)
             // Let vertical touch scrolling win on the first contact of a hybrid device.
             .touch_drag_axis(true)
-            .on_press_tx(move |s, tx| {
+            .on_press(move |s: &mut S, tx: &mut rune::Tx| {
                 if tx.press_point().is_some() && press.replace(false) && !tx.touch_tap() {
                     tx.live_only();
                 } else {

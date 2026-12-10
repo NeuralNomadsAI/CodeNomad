@@ -35,7 +35,8 @@ pub use url::{
 pub use url::{https_endpoint, loopback_endpoint};
 
 use session_cache::{
-    ArchivedSessions, ChildSessionMap, MessageMetaTable, MessageTimestamps, SessionMetaMap,
+    ArchivedSessions, ChildSessionMap, InterruptedSessions, MessageMetaTable, MessageTimestamps,
+    SessionMetaStore,
 };
 
 pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
@@ -65,10 +66,12 @@ struct CapabilityState {
     attested_drop_epoch: AtomicU64,
     archived_sessions: Arc<Mutex<ArchivedSessions>>,
     archived_sessions_version: AtomicU64,
-    interrupted_sessions: Mutex<std::collections::HashMap<(String, String), u64>>,
+    interrupted_sessions: Mutex<InterruptedSessions>,
+    interrupted_sessions_version: AtomicU64,
     session_children: Mutex<ChildSessionMap>,
     session_children_version: AtomicU64,
-    session_meta: Mutex<SessionMetaMap>,
+    session_meta: Mutex<SessionMetaStore>,
+    session_meta_version: AtomicU64,
     workspace_names: Mutex<std::collections::HashMap<String, String>>,
     pending_scan_states: Mutex<std::collections::HashMap<String, PendingScanState>>,
     message_timestamps: Mutex<MessageTimestamps>,

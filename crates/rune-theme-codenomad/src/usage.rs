@@ -23,7 +23,7 @@ pub struct Metric<'a> {
 }
 
 pub fn metric(label: &str, value: &str, full: &str) -> El {
-    crate::status_panel::token_metric_chip(label, value, full)
+    crate::chip::metric(label, value, full)
 }
 
 fn metrics_caption(items: &[Metric<'_>]) -> String {
@@ -115,7 +115,7 @@ pub fn disclosure<S: 'static>(
         .help(metrics_caption(items))
         .expanded(expanded)
         .focusable(true)
-        .on_press_tx(move |s, tx| on_press(s, tx))
+        .on_press(move |s: &mut S, tx: &mut rune::Tx| on_press(s, tx))
         .on_key(layout::enter_action(action))
         .key(format!("toggle-{key}"));
 

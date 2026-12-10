@@ -1,5 +1,5 @@
-use crate::{Space, TextRole, kit, layout, settings::INFO_ICON, tokens};
-use rune::{El, Key, Mods, Span, Tx, col, icon, text};
+use crate::{Space, TextRole, kit, layout, tokens};
+use rune::{El, Key, Mods, Span, Tx, col, text};
 use rune_kit::{Placement, popover};
 use std::{cell::RefCell, rc::Rc, time::Duration};
 
@@ -29,11 +29,11 @@ impl Hints {
         shown
     }
 
-    fn pinned(&self, key: &str) -> bool {
+    pub(crate) fn pinned(&self, key: &str) -> bool {
         self.0.borrow().pinned.as_deref() == Some(key)
     }
 
-    fn toggle(&self, key: &str) {
+    pub(crate) fn toggle(&self, key: &str) {
         if self.pinned(key) {
             self.dismiss();
         } else {
@@ -90,7 +90,7 @@ fn set_active(slot: &mut Option<String>, key: &str, active: bool) {
     }
 }
 
-fn current_hints() -> Option<Hints> {
+pub(crate) fn current_hints() -> Option<Hints> {
     STATUS_LAYER.with_borrow(|scope| scope.as_ref().map(|scope| scope.hints.clone()))
 }
 
@@ -320,7 +320,7 @@ pub(crate) fn row_hint<S: 'static>(
         activate(s, tx);
     });
     let enter = layout::enter_action(activate.clone());
-    let trigger = trigger.on_press_tx(move |s, tx| activate(s, tx));
+    let trigger = trigger.on_press(move |s: &mut S, tx: &mut rune::Tx| activate(s, tx));
     trigger.on_key(move |s, event, tx| {
         if kind == HintKind::Command
             && event.key == Key::Down
@@ -337,57 +337,25 @@ pub(crate) fn row_hint<S: 'static>(
     })
 }
 
-pub fn info_tip<S: 'static>(
-    label: &str,
+pub(crate) fn attach_info_popover<S: 'static>(
+    key: &str,
+    button: El,
+    hints: &Hints,
     paragraphs: &[(&str, &str)],
     open: bool,
-    toggle: impl Fn(&mut S) + 'static,
+    activate: crate::primitives::TxAction<S>,
 ) -> El {
-    let t = tokens(layout::dark());
-    let description = paragraphs
-        .iter()
-        .flat_map(|&(term, body)| [term, body])
-        .filter(|text| !text.is_empty())
-        .collect::<Vec<_>>()
-        .join("\n");
-    // Keep the caller's key on the button and anchor the tooltip to its icon.
-    let key = format!("status-hint-{label}");
-    let hints = current_hints();
-    let open = hints.as_ref().map_or(open, |hints| hints.pinned(&key));
-    let activate: crate::primitives::TxAction<S> = {
+    let (button, scroll) = hint(key, button, hints, paragraphs, HintKind::Info);
+    let dismiss = open.then(|| {
         let hints = hints.clone();
-        let key = key.clone();
-        Rc::new(move |s: &mut S, _: &mut Tx| match &hints {
-            Some(hints) => hints.toggle(&key),
-            None => toggle(s),
-        })
-    };
-    let side = if layout::touch_controls() {
-        t.length(crate::Length::TouchTarget).px()
-    } else {
-        20.0
-    };
-    let glyph = icon(&INFO_ICON, 12.0).key(&key).a11y_hidden();
-    let button = crate::icon_button::IconButton::disclosure(&INFO_ICON, label, open)
-        .neutral_treatment()
-        .custom_glyph(glyph)
-        .no_help()
-        .description(&description)
-        .size(side)
-        .activate_on_space(false)
-        .on_press_rc(activate.clone())
-        .build();
-    let enter = layout::enter_action(activate);
-    match hints {
-        Some(hints) => {
-            let (button, scroll) = hint(&key, button, &hints, paragraphs, HintKind::Info);
-            button.on_key(move |s, event, tx| {
-                scroll_key(scroll.as_deref(), event, tx) || enter(s, event, tx)
-            })
-        }
-        None if open => button.help(description).help_open(true).on_key(enter),
-        None => button.on_key(enter),
-    }
+        Rc::new(move |_: &mut S, _: &mut Tx| {
+            hints.dismiss();
+        }) as crate::primitives::TxAction<S>
+    });
+    let key_handler = crate::primitives::enter_space_or_escape_action(activate, dismiss);
+    button.on_key(move |s, event, tx| {
+        scroll_key(scroll.as_deref(), event, tx) || key_handler(s, event, tx)
+    })
 }
 
 pub(crate) fn in_status() -> bool {
@@ -413,7 +381,7 @@ mod tests {
                     let (panel, overlays) = collect_overlays(&s.hints, || {
                         col()
                             .child(
-                                info_tip(
+                                crate::info_trigger::structured_tip(
                                     "Permissions",
                                     &[("Supervised", "Asks first.")],
                                     false,
@@ -469,6 +437,12 @@ mod tests {
         rt.key(key(Key::Enter));
         rt.frame(0.25);
         assert!(!shown(&rt), "a second activation closes the hint");
+        rt.key(key(Key::Text(" ".into())));
+        rt.frame(0.26);
+        assert!(shown(&rt), "Space activation shows the hint");
+        rt.key(key(Key::Text(" ".into())));
+        rt.frame(0.265);
+        assert!(!shown(&rt), "a second Space activation closes the hint");
         rt.key(key(Key::Enter));
         rt.frame(0.27);
         rt.key(key(Key::Escape));

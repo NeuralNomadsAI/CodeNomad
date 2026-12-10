@@ -93,7 +93,7 @@ impl State {
         self.composer.thinking_picker = None;
         self.composer.model_picker_active = None;
         if let Some(a) = self.agent.as_mut() {
-            a.picker = false;
+            a.close_picker();
         }
         if let Some(l) = self.screen.launcher_mut() {
             l.recent_menu = Default::default();

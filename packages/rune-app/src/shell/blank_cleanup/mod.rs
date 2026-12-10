@@ -21,6 +21,10 @@ use std::{
 };
 
 const MAX_MANUAL_CANDIDATES: usize = 2_000;
+/// Bounded sweep concurrency: keeps the server's 4-slot cleanup semaphore headroom (at most 3
+/// concurrent deletes) while overlapping per-candidate verification round trips.
+const MAX_IN_FLIGHT: usize = 4;
+const MAX_IN_FLIGHT_DELETES: usize = 3;
 
 struct ConfirmDialog {
     scope: Rc<()>,
@@ -56,7 +60,11 @@ struct Sweep {
     project: Project,
     connection_generation: u64,
     candidates: VecDeque<String>,
-    in_flight: Option<InFlight>,
+    pending_deletes: VecDeque<String>,
+    in_flight: Vec<InFlight>,
+    /// Starts at 1 in flight until the first candidate proves auth and reachability (and the
+    /// cleanup route when blank), then ramps up to `MAX_IN_FLIGHT`.
+    probed: bool,
     deleted_count: usize,
 }
 
@@ -93,8 +101,8 @@ pub(crate) fn is_deleting_session(s: &State, project_id: &str, session_id: &str)
         sweep.project.id == project_id
             && sweep
                 .in_flight
-                .as_ref()
-                .is_some_and(|active| active.deleting && active.session_id == session_id)
+                .iter()
+                .any(|active| active.deleting && active.session_id == session_id)
     }) || workspace::auto_cleanup_is_deleting_session(s, project_id, session_id)
 }
 
@@ -104,18 +112,22 @@ pub(crate) fn is_deleting_session(s: &State, project_id: &str, session_id: &str)
 pub(crate) fn abort_for_session(s: &mut State, session_id: &str) {
     if let Some(sweep) = s.blank_cleanup.sweep.as_mut() {
         sweep.candidates.retain(|id| id != session_id);
-        if let Some(active) = sweep.in_flight.as_mut()
-            && !active.deleting
-            && active.session_id == session_id
-        {
-            // Drop `cancel` to abort any in-flight HTTP preflight and atomically close `rx`
-            // before checking emptiness so no producer can race a 401 in after the check.
-            active.cancel = None;
-            active.rx.close();
-            active.aborted = true;
-            if active.rx.is_empty() {
-                sweep.in_flight = None;
+        sweep.pending_deletes.retain(|id| id != session_id);
+        let mut aborted_any = false;
+        for active in &mut sweep.in_flight {
+            if !active.deleting && active.session_id == session_id {
+                // Drop `cancel` to abort any in-flight HTTP preflight and atomically close `rx`
+                // before checking emptiness so no producer can race a 401 in after the check.
+                active.cancel = None;
+                active.rx.close();
+                active.aborted = true;
+                aborted_any = true;
             }
+        }
+        if aborted_any {
+            sweep
+                .in_flight
+                .retain(|active| !(active.aborted && active.rx.is_empty()));
             (s.wake)();
         }
     }
@@ -145,13 +157,27 @@ pub(crate) fn abort_for_project(s: &mut State, project_id: &str) {
 /// Synchronously aborts the current in-flight blank-cleanup request if its target
 /// just became locally protected (e.g. a draft, attachment, or unconfirmed prompt appeared).
 pub(crate) fn abort_if_protected(s: &mut State) {
-    let target = s.blank_cleanup.sweep.as_ref().and_then(|sweep| {
-        let active = sweep.in_flight.as_ref()?;
-        Some((sweep.project.id.clone(), active.session_id.clone()))
-    });
-    if let Some((project_id, session_id)) = target
-        && workspace::session_cleanup_protected(s, &project_id, &session_id)
-    {
+    let targets: Vec<String> = s
+        .blank_cleanup
+        .sweep
+        .as_ref()
+        .map(|sweep| {
+            sweep
+                .in_flight
+                .iter()
+                .filter(|active| {
+                    !active.deleting
+                        && workspace::session_cleanup_protected(
+                            s,
+                            &sweep.project.id,
+                            &active.session_id,
+                        )
+                })
+                .map(|active| active.session_id.clone())
+                .collect()
+        })
+        .unwrap_or_default();
+    for session_id in targets {
         abort_for_session(s, &session_id);
     }
     workspace::auto_cleanup_abort_if_protected(s);
@@ -310,7 +336,9 @@ fn confirm(s: &mut State, tx: &mut Tx) {
         project: dialog.project,
         connection_generation: dialog.connection_generation,
         candidates,
-        in_flight: None,
+        pending_deletes: VecDeque::new(),
+        in_flight: Vec::new(),
+        probed: false,
         deleted_count: 0,
     }));
     let _ = advance(s, tx);
@@ -465,17 +493,47 @@ fn advance(s: &mut State, tx: &mut Tx) -> bool {
     if !sweep_current(s, &sweep) {
         return true;
     }
-    while let Some(session_id) = sweep.candidates.pop_front() {
+    let max_total = if sweep.probed { MAX_IN_FLIGHT } else { 1 };
+    let max_deletes = if sweep.probed {
+        MAX_IN_FLIGHT_DELETES
+    } else {
+        1
+    };
+    let mut deleting = sweep.in_flight.iter().filter(|a| a.deleting).count();
+    let mut spawned = false;
+
+    while sweep.in_flight.len() < max_total && deleting < max_deletes {
+        let Some(session_id) = sweep.pending_deletes.pop_front() else {
+            break;
+        };
         if workspace::session_cleanup_protected(s, &sweep.project.id, &session_id) {
             continue;
         }
-        let in_flight = spawn_verify(s, sweep.backend.clone(), sweep.project.clone(), session_id);
-        sweep.in_flight = Some(in_flight);
-        s.blank_cleanup.sweep = Some(sweep);
+        let next = spawn_delete(s, sweep.backend.clone(), sweep.project.clone(), session_id);
+        sweep.in_flight.push(next);
+        deleting += 1;
+        spawned = true;
+    }
+
+    while sweep.in_flight.len() < max_total {
+        let Some(session_id) = sweep.candidates.pop_front() else {
+            break;
+        };
+        if workspace::session_cleanup_protected(s, &sweep.project.id, &session_id) {
+            continue;
+        }
+        let next = spawn_verify(s, sweep.backend.clone(), sweep.project.clone(), session_id);
+        sweep.in_flight.push(next);
+        spawned = true;
+    }
+
+    if sweep.in_flight.is_empty() && sweep.pending_deletes.is_empty() && sweep.candidates.is_empty()
+    {
+        finish_sweep(s, *sweep, None, tx);
         return true;
     }
-    finish_sweep(s, *sweep, None, tx);
-    true
+    s.blank_cleanup.sweep = Some(sweep);
+    spawned
 }
 
 pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
@@ -485,89 +543,114 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     if !sweep_current(s, &sweep) {
         return true;
     }
-    let Some(mut active) = sweep.in_flight.take() else {
+    if sweep.in_flight.is_empty() {
         s.blank_cleanup.sweep = Some(sweep);
         return advance(s, tx);
-    };
-    if !active.deleting
-        && workspace::session_cleanup_protected(s, &sweep.project.id, &active.session_id)
-    {
-        // Drop `active.cancel` to abort the HTTP preflight, then close `rx` (only `rx.close()` is
-        // atomic with respect to the producer) before draining any already-queued outcome so no
-        // late 401 can race in and a completed preflight never triggers POST.
-        active.cancel = None;
-        active.rx.close();
-        active.aborted = true;
     }
-    let outcome = match active.rx.try_recv() {
-        Ok(outcome) => outcome,
-        Err(TryRecvError::Empty) => {
-            sweep.in_flight = Some(active);
-            s.blank_cleanup.sweep = Some(sweep);
-            return false;
+
+    let mut remaining = Vec::with_capacity(sweep.in_flight.len());
+    let mut completed = Vec::new();
+    let mut progressed = false;
+    for mut active in sweep.in_flight.drain(..) {
+        if !active.deleting
+            && workspace::session_cleanup_protected(s, &sweep.project.id, &active.session_id)
+        {
+            // Drop `active.cancel` to abort the HTTP preflight, then close `rx` (only `rx.close()`
+            // is atomic with respect to the producer) before draining any already-queued outcome
+            // so no late 401 can race in and a completed preflight never triggers POST.
+            active.cancel = None;
+            active.rx.close();
+            active.aborted = true;
         }
-        Err(TryRecvError::Closed) => {
-            if active.aborted {
-                s.blank_cleanup.sweep = Some(sweep);
-                return advance(s, tx);
+        match active.rx.try_recv() {
+            Ok(outcome) => {
+                progressed = true;
+                completed.push((active.aborted, outcome));
             }
-            return true;
+            Err(TryRecvError::Empty) => {
+                remaining.push(active);
+            }
+            Err(TryRecvError::Closed) => {
+                progressed = true;
+            }
         }
-    };
-    match outcome {
-        StepOutcome::Verified { session_id, result } => match result {
-            Err(BlankCleanupError::Unauthorized) => {
-                let backend = sweep.backend.clone();
-                handle_unauthorized(s, &backend);
-                true
+    }
+    sweep.in_flight = remaining;
+
+    if !progressed {
+        s.blank_cleanup.sweep = Some(sweep);
+        return false;
+    }
+
+    // Surface 401 before any sibling outcome and abort all remaining in-flight tasks.
+    if completed.iter().any(|(_, outcome)| {
+        matches!(
+            outcome,
+            StepOutcome::Verified {
+                result: Err(BlankCleanupError::Unauthorized),
+                ..
+            } | StepOutcome::Deleted {
+                result: Err(BlankCleanupError::Unauthorized),
+                ..
             }
-            Err(err) if err.is_unavailable() => {
-                finish_sweep(s, *sweep, Some(&err), tx);
-                true
-            }
-            Ok(true) => {
-                if !active.aborted
-                    && !workspace::session_cleanup_protected(s, &sweep.project.id, &session_id)
-                {
-                    let next =
-                        spawn_delete(s, sweep.backend.clone(), sweep.project.clone(), session_id);
-                    sweep.in_flight = Some(next);
-                    s.blank_cleanup.sweep = Some(sweep);
-                    true
-                } else {
-                    s.blank_cleanup.sweep = Some(sweep);
-                    advance(s, tx)
+        )
+    }) {
+        let backend = sweep.backend.clone();
+        drop(sweep);
+        handle_unauthorized(s, &backend);
+        return true;
+    }
+
+    // Apply any already-completed deletions first so counts/sidebar stay accurate even if a
+    // sibling reports route unavailability or a server outage in the same poll cycle.
+    let mut unavailable: Option<BlankCleanupError> = None;
+    for (aborted, outcome) in completed {
+        match outcome {
+            StepOutcome::Verified { session_id, result } => match result {
+                Err(err) if err.is_unavailable() => {
+                    if unavailable.is_none() {
+                        unavailable = Some(err);
+                    }
                 }
-            }
-            Ok(false) | Err(_) => {
-                s.blank_cleanup.sweep = Some(sweep);
-                advance(s, tx)
-            }
-        },
-        StepOutcome::Deleted { session_id, result } => match result {
-            Err(BlankCleanupError::Unauthorized) => {
-                let backend = sweep.backend.clone();
-                handle_unauthorized(s, &backend);
-                true
-            }
-            Err(err) if err.is_unavailable() => {
-                // Route unavailable or server/network outage: stop sweeping and notify the user.
-                finish_sweep(s, *sweep, Some(&err), tx);
-                true
-            }
-            Ok(true) => {
-                sweep.deleted_count += 1;
-                crate::preview::on_session_deleted(s, &session_id);
-                let _ = workspace::remove_cleaned_session(s, &sweep.project.id, &session_id);
-                s.blank_cleanup.sweep = Some(sweep);
-                advance(s, tx)
-            }
-            Ok(false) | Err(_) => {
-                s.blank_cleanup.sweep = Some(sweep);
-                advance(s, tx)
-            }
-        },
+                Ok(true) => {
+                    if !aborted
+                        && !workspace::session_cleanup_protected(s, &sweep.project.id, &session_id)
+                    {
+                        sweep.pending_deletes.push_back(session_id);
+                    }
+                }
+                Ok(false) | Err(_) => {
+                    sweep.probed = true;
+                }
+            },
+            StepOutcome::Deleted { session_id, result } => match result {
+                Err(err) if err.is_unavailable() => {
+                    if unavailable.is_none() {
+                        unavailable = Some(err);
+                    }
+                }
+                Ok(true) => {
+                    sweep.probed = true;
+                    sweep.deleted_count += 1;
+                    crate::preview::on_session_deleted(s, &session_id);
+                    let _ = workspace::remove_cleaned_session(s, &sweep.project.id, &session_id);
+                }
+                Ok(false) | Err(_) => {
+                    sweep.probed = true;
+                }
+            },
+        }
     }
+
+    if let Some(err) = unavailable {
+        sweep.in_flight.clear();
+        finish_sweep(s, *sweep, Some(&err), tx);
+        return true;
+    }
+
+    s.blank_cleanup.sweep = Some(sweep);
+    let _ = advance(s, tx);
+    true
 }
 
 pub(crate) fn handle_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {

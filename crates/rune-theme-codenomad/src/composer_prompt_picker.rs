@@ -1,7 +1,11 @@
 //! Full-width composer `/` command and `@` mention picker, matching Solid
 //! `UnifiedPicker` and `dropdown.css`.
-use crate::{Space, TextRole, kit, layout, tokens};
-use rune::{Color, El, Icon, ScrollSource, TextStyle, Tx, col, el, row, text};
+use crate::{
+    Space, TextRole, layout,
+    select::{anchor_overlay, option_row_colors, overlay_surface},
+    tokens,
+};
+use rune::{El, Icon, ScrollSource, TextStyle, Tx, col, el, row, text};
 use rune_kit::{Placement, popover};
 
 const LIST_MAX_HEIGHT: f32 = 240.0;
@@ -76,29 +80,7 @@ pub enum RowKind {
 
 /// Section header inside the full-width prompt picker (`COMMANDS`, `FILES`, `AGENTS`, `SKILLS`).
 pub fn section_heading(key: String, title: &str, top_border: bool) -> El {
-    let t = tokens(layout::dark());
-    let style = TextStyle::new(
-        t.number("font-size-xs").px(),
-        t.number("font-weight-semibold").px(),
-    )
-    .lh((t.number("font-size-xs").px() * t.number("line-height-normal").px()).ceil());
-    row()
-        .key(key)
-        .w_full()
-        .px(t.space(Space::Md).px())
-        .py(t.space(Space::Xs).px())
-        .fill(t.color("surface-secondary"))
-        .border_sides(
-            [if top_border { 1.0 } else { 0.0 }, 0.0, 1.0, 0.0],
-            t.color("border-base"),
-        )
-        .border_layout()
-        .child(
-            text(title.to_uppercase())
-                .font(style)
-                .color(t.color("text-muted"))
-                .truncate(),
-        )
+    crate::select::section_heading(key, title, top_border, true)
 }
 
 /// Compact single-line row or an expanded row for entries with secondary text.
@@ -151,17 +133,16 @@ pub fn picker_row<S: 'static>(
         )
         .lh((t.number("font-size-xs").px() * t.number("line-height-normal").px()).ceil());
         heading = heading.child(
-            el().px(6.0)
-                .py(1.0)
-                .radius(t.number("pill-radius").px())
-                .fill(t.color("surface-secondary"))
-                .border(1.0, t.color("border-base"))
-                .a11y_hidden()
-                .child(
-                    text(badge_text)
-                        .font(badge_style)
-                        .color(t.color("text-muted")),
-                ),
+            crate::chip::Chip::new(badge_text)
+                .tone(crate::chip::ChipTone::Custom {
+                    bg: t.color("surface-secondary"),
+                    fg: t.color("text-muted"),
+                    border: Some(t.color("border-base")),
+                })
+                .padding(6.0, 1.0)
+                .font(badge_style)
+                .build()
+                .a11y_hidden(),
         );
     }
 
@@ -182,11 +163,7 @@ pub fn picker_row<S: 'static>(
         );
     }
 
-    let bg = if selected {
-        t.color("menu-item-selected-bg")
-    } else {
-        Color::TRANSPARENT
-    };
+    let (bg, hover) = option_row_colors(dark, selected, false, false);
 
     let row = row();
     let (row, icon_height, icon_top) = if secondary.is_some() {
@@ -201,7 +178,8 @@ pub fn picker_row<S: 'static>(
         (row.py(COMPACT_ROW_PADDING_Y).items_center(), 16.0, 0.0)
     };
 
-    row.key(key)
+    let mut row = row
+        .key(key)
         .w_full()
         .min_w(0.0)
         .px(t.space(Space::Md).px())
@@ -210,13 +188,8 @@ pub fn picker_row<S: 'static>(
         .label(accessible_label)
         .focus_selected(selected)
         .fill(bg)
-        .hover(if selected {
-            t.color("menu-item-selected-bg")
-        } else {
-            t.color("menu-item-hover-bg")
-        })
         .cursor(rune::Cursor::Pointer)
-        .on_press_tx(on_press)
+        .on_press(on_press)
         .child(
             el().w(16.0)
                 .h(icon_height)
@@ -225,23 +198,16 @@ pub fn picker_row<S: 'static>(
                 .a11y_hidden()
                 .child(rune::icon(glyph, 16.0).color(icon_color)),
         )
-        .child(body)
+        .child(body);
+    if let Some(hover) = hover {
+        row = row.hover(hover);
+    }
+    row
 }
 
 /// Empty/loading/error state shown when no entries match.
 pub fn empty_row(message: &str) -> El {
-    let t = tokens(layout::dark());
-    row()
-        .key("prompt-picker-empty")
-        .w_full()
-        .px(t.space(Space::Md).px())
-        .py(t.space(Space::Md).px())
-        .justify_center()
-        .child(
-            text(message)
-                .font(t.text(TextRole::Small))
-                .color(t.color("text-muted")),
-        )
+    crate::select::empty_row("prompt-picker-empty", message, true)
 }
 
 /// Full composer-width floating panel anchored directly above the composer.
@@ -256,7 +222,6 @@ pub fn popover<S: 'static>(
 ) {
     let dark = layout::dark();
     let t = tokens(dark);
-    let k = kit(dark);
 
     let title_style = TextStyle::new(
         t.number("font-size-xs").px(),
@@ -291,24 +256,18 @@ pub fn popover<S: 'static>(
 
     let scroll = col().w_full().max_h(LIST_MAX_HEIGHT).min_h(0.0).child(list);
 
-    let surface = col()
-        .key(key)
-        .role("listbox")
-        .label(title)
+    let surface = overlay_surface(key, title)
         .w(width.max(280.0))
-        .radius(0.0)
-        .fill(t.color("surface-overlay"))
-        .border(1.0, t.color("border-base"))
         .on_press(|_: &mut S| {})
         .child(header)
         .child(scroll);
 
-    let elevated = k.elevate(surface, &k.elevation.md);
-    layer.push(popover::anchored(
-        &k,
-        elevated,
+    layer.push(anchor_overlay(
+        surface,
         anchor,
         Placement::TopStart,
         t.popover_gap(),
+        None,
+        false,
     ));
 }

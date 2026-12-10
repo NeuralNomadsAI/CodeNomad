@@ -583,12 +583,30 @@ async fn repo_target_and_worktrees_list_avoid_duplicate_root_probe() {
         h.trace.lock().unwrap()
     );
 
-    // 3. exact_root_supported on a Git repo: 1 rev-parse only.
+    // 3. exact_root_supported reuses warm HTTP inventory (0 rev-parse, 0 /api/location), falls back to
+    //    1 rev-parse when cold after invalidation, and reuses the cached root proof on repeated calls.
+    let location_before_warm = h.native_calls("native GET /api/location");
     assert!(
-        REQUEST.scope(("exact-root", h.trace.clone()), exact_root_supported(&h.app, &h.ws)).await.unwrap(),
-        "exact_root_supported must succeed on the opened Git checkout"
+        REQUEST.scope(("exact-root-warm", h.trace.clone()), exact_root_supported(&h.app, &h.ws)).await.unwrap(),
+        "warm exact_root_supported must succeed on the opened Git checkout"
     );
-    assert_eq!(h.rev_parse_runs("exact-root"), 1);
+    assert_eq!(h.rev_parse_runs("exact-root-warm"), 0);
+    assert_eq!(h.native_calls("native GET /api/location"), location_before_warm);
+
+    linked::invalidate_blocking(&h.app);
+    assert!(
+        REQUEST.scope(("exact-root-cold", h.trace.clone()), exact_root_supported(&h.app, &h.ws)).await.unwrap(),
+        "cold exact_root_supported must succeed on the opened Git checkout"
+    );
+    assert_eq!(h.rev_parse_runs("exact-root-cold"), 1);
+
+    let location_before_repeat = h.native_calls("native GET /api/location");
+    assert!(
+        REQUEST.scope(("exact-root-repeat", h.trace.clone()), exact_root_supported(&h.app, &h.ws)).await.unwrap(),
+        "repeated exact_root_supported must reuse its root proof cache"
+    );
+    assert_eq!(h.rev_parse_runs("exact-root-repeat"), 0);
+    assert_eq!(h.native_calls("native GET /api/location"), location_before_repeat);
 
     // 4. Non-Git workspace still rejects with 400 and never hits native HTTP.
     let non_git = Harness::new("no-dup-non-git", false, false).await;
@@ -771,3 +789,4 @@ mod active_sessions_fences;
 mod active_sessions_guards;
 mod active_sessions_paged;
 mod active_sessions_paged_bounds;
+mod active_sessions_perf;

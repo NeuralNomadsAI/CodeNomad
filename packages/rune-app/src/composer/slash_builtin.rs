@@ -279,9 +279,14 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
             s.composer.builtin_slash.pending = None;
             if valid {
                 match result {
-                    SlashResult::Compacted | SlashResult::Redone => {
+                    SlashResult::Compacted => {
                         s.composer.builtin_slash.notice = None;
                         crate::chat::reader::invalidate(s);
+                    }
+                    SlashResult::Redone => {
+                        s.composer.builtin_slash.notice = None;
+                        crate::chat::reader::invalidate(s);
+                        super::clear_undo_prefill(s);
                     }
                     SlashResult::Undone { restored_text } => {
                         s.composer.builtin_slash.notice = None;
@@ -297,6 +302,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                             s.composer.exit_shell_mode();
                             s.draft.replace_text(&text);
                             s.composer.draft_was_empty.set(s.draft.text.is_empty());
+                            super::record_undo_prefill(s);
                             s.composer.mark_edited();
                             s.composer.picker.changed(&s.draft, &s.reads, &s.wake);
                             tx.focus("composer", false);

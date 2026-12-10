@@ -235,8 +235,8 @@ pub(super) async fn dispatch_upstream(ctx: DispatchContext) -> Result<Response, 
                 _ = ws_closed_headers, if !dispatched_mutation && !message_list => return Err(not_found()),
                 response = tokio::time::timeout_at(headers_deadline, upstream.send()) => match response {
                     Ok(Ok(response)) => response,
-                    Ok(Err(_)) => {
-                        app.native.invalidate(&endpoint);
+                    Ok(Err(err)) => {
+                        app.native.handle_transport_error(&endpoint, &err);
                         return Err(upstream_error());
                     }
                     Err(_) => return Err(upstream_error()),

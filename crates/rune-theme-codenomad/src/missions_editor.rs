@@ -1,42 +1,29 @@
 //! Theme primitives for the one-time Mission editor, Compare report and Playbook reader.
 use crate::{
     Space, TextRole,
+    card::{Card, CardPadding},
     layout::{Layout, dark},
+    section_header::{HeaderScale, SectionHeader, heading_style},
     tokens,
+    window_frame::{HeaderSurface, UtilityHeader},
 };
-use rune::{El, TextStyle, col, row, text};
+use rune::{El, TextStyle, col, text};
 
 /// Framed panel card for the one-time Mission create/edit form.
 pub fn editor_card(title: &str, close_button: El) -> El {
-    let t = tokens(dark());
-    let title_size = t.number("font-size-sm").px();
-    let title_style = TextStyle::new(title_size, t.number("font-weight-semibold").px())
-        .lh(title_size * t.number("line-height-tight").px());
-    let header = row()
-        .full_width()
-        .min_w(0.0)
-        .center_y()
-        .gap(t.space(Space::Xs).px())
-        .px(t.space(Space::Sm).px())
-        .py(t.space(Space::Xs).px())
-        .fill(t.color("surface-secondary"))
-        .border_sides([0.0, 0.0, 1.0, 0.0], t.color("border-base"))
-        .child(
-            text(title)
-                .font(title_style)
-                .color(t.color("text-primary"))
-                .role("heading")
-                .truncate()
-                .remaining()
-                .min_w(0.0),
-        )
-        .child(close_button);
-    col()
-        .full_width()
-        .min_w(0.0)
-        .fill(t.color("surface-overlay"))
-        .border(1.0, t.color("border-base"))
+    let is_dark = dark();
+    let header = UtilityHeader::new(title)
+        .surface(HeaderSurface::Secondary)
+        .title_style(heading_style(HeaderScale::Compact, false, is_dark))
+        .pad_xy(Space::Sm, Space::Xs)
+        .separate(Space::Xs)
+        .close_control(close_button)
+        .build_for(is_dark);
+    Card::overlay()
+        .pad_style(CardPadding::None)
+        .no_gap()
         .child(header)
+        .build_for(is_dark)
 }
 
 /// Inner padded body for the one-time Mission editor card.
@@ -50,35 +37,29 @@ pub fn editor_body() -> El {
         .fill(t.color("surface-overlay"))
 }
 
-pub fn followed_source_list() -> El {
-    let t = tokens(dark());
-    crate::git_panel::scroll()
-        .h(4.0 * t.number("control-height").px())
-        .fill(t.color("surface-overlay"))
-        .border(1.0, t.color("border-base"))
+/// Truncated single-line small label filling remaining space inside an inline action row.
+pub fn truncated_small(label: &str) -> El {
+    text(label)
+        .text_role(TextRole::Small)
+        .truncate()
+        .remaining()
+        .min_w(0.0)
 }
 
 /// Compare mission verdict card (`MissionComparisonVerdict` parity).
 pub fn compare_verdict_card(heading: &str, verdict_text: &str, model_a: &str, model_b: &str) -> El {
     let t = tokens(dark());
-    let title_size = t.number("font-size-sm").px();
-    let title_style = TextStyle::new(title_size, t.number("font-weight-semibold").px())
-        .lh(title_size * t.number("line-height-tight").px());
     let models_line = format!("A: {model_a} · B: {model_b}");
-    col()
-        .full_width()
-        .min_w(0.0)
-        .pad(Space::Sm)
+    Card::inset()
+        .pad_style(CardPadding::Compact)
         .separate(Space::Xs)
-        .fill(t.color("surface-inset"))
-        .border(1.0, t.color("border-base"))
         .role("region")
         .label(heading)
         .child(
-            text(heading)
-                .font(title_style)
-                .color(t.color("text-primary"))
-                .role("heading"),
+            SectionHeader::new(heading)
+                .scale(HeaderScale::Compact)
+                .wrap_row(false)
+                .build(),
         )
         .child(
             text(verdict_text)
@@ -92,29 +73,23 @@ pub fn compare_verdict_card(heading: &str, verdict_text: &str, model_a: &str, mo
                 .color(t.color("text-secondary"))
                 .wrap_anywhere(),
         )
+        .build()
 }
 
 /// Section container for Playbook steps, roles, and folded English instructions.
 pub fn playbook_section(heading: &str) -> El {
-    let t = tokens(dark());
-    let title_size = t.number("font-size-sm").px();
-    let title_style = TextStyle::new(title_size, t.number("font-weight-semibold").px())
-        .lh(title_size * t.number("line-height-tight").px());
-    col()
-        .full_width()
-        .min_w(0.0)
-        .pad(Space::Sm)
+    Card::inset()
+        .pad_style(CardPadding::Compact)
         .separate(Space::Xs)
-        .fill(t.color("surface-inset"))
-        .border(1.0, t.color("border-base"))
         .role("region")
         .label(heading)
         .child(
-            text(heading)
-                .font(title_style)
-                .color(t.color("text-primary"))
-                .role("heading"),
+            SectionHeader::new(heading)
+                .scale(HeaderScale::Compact)
+                .wrap_row(false)
+                .build(),
         )
+        .build()
 }
 
 /// Role name + English purpose row inside the Playbook reader.
@@ -163,27 +138,10 @@ pub fn playbook_chip<S: 'static>(
     let size = t.number("font-size-xs").px();
     let style = TextStyle::new(size, t.number("font-weight-medium").px())
         .lh(size * t.number("line-height-tight").px());
-    let action = std::rc::Rc::new(press);
-    let on_press = action.clone();
-    row()
-        .center_y()
-        .px(t.space(Space::Xs).px())
-        .py(t.space(Space::Xxs).px())
-        .radius(t.number("chip-radius").px())
-        .fill(t.color("surface-inset"))
-        .border(1.0, t.color("border-base"))
-        .hover(t.color("surface-hover-overlay"))
-        .role("button")
-        .label(tooltip)
+    crate::chip::Chip::new(label)
+        .tone(crate::chip::ChipTone::AccentOutline)
+        .padding(t.space(Space::Xs).px(), t.space(Space::Xxs).px())
+        .font(style)
         .help(tooltip)
-        .on_press_tx(move |s, tx| on_press(s, tx))
-        .on_key(crate::layout::enter_action(action))
-        .child(text(label).font(style).color(t.color("accent-primary")))
-}
-
-/// Multi-line text area with placeholder hint for Mission editor fields.
-pub fn hinted_textarea(edit: &rune::edit::TextEdit, hint: &str) -> rune_kit::TextArea {
-    crate::layout::textarea(edit)
-        .placeholder(hint)
-        .auto_grow(1, 6)
+        .build_button(tooltip, false, None, false, press)
 }

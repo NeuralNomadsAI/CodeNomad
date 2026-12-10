@@ -11,11 +11,7 @@ pub(super) static X_CIRCLE: Icon = Icon {
     view: 24.0,
     body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="m15 9-6 6"/><path d="m9 9 6 6"/></g>"#,
 };
-pub(super) static LOADER: Icon = Icon {
-    name: "lucide-loader-circle",
-    view: 24.0,
-    body: r#"<path d="M21 12a9 9 0 1 1-6.219-8.56" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>"#,
-};
+pub(super) use crate::icons::LOADER_CIRCLE as LOADER;
 pub(super) static ARROW_RIGHT_SQUARE: Icon = Icon {
     name: "lucide-square-arrow-right",
     view: 24.0,

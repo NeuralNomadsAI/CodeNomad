@@ -1,7 +1,7 @@
 //! Native direct-launch login recovery. Browser pairing stays in the web platform.
 use crate::{State, backend::Backend, platform, strings::t};
 use codenomad_client::{Receiver, bounded, transport::Authentication};
-use rune::{El, edit::TextEdit, text};
+use rune::{El, edit::TextEdit};
 use rune_theme_codenomad::{
     field_kit,
     layout::{self, literal_field},
@@ -632,9 +632,9 @@ pub(crate) fn dialog(s: &State) -> Option<El> {
             .autofocus();
         vec![account, field]
     };
-    let error = challenge
-        .error
-        .map(|error| text(t(error)).role("alert").key("direct-recovery-error"));
+    let error = challenge.error.map(|error| {
+        rune_theme_codenomad::feedback::inline_error(t(error)).key("direct-recovery-error")
+    });
     let mut actions = Vec::new();
     if challenge.target == Target::HomeServer {
         actions.push(
@@ -648,7 +648,7 @@ pub(crate) fn dialog(s: &State) -> Option<El> {
     }
     if managed_retry {
         actions.push(
-            layout::button(
+            layout::primary_button(
                 t(if waiting {
                     "authRecovery.pending"
                 } else {
@@ -689,7 +689,7 @@ pub(crate) fn dialog(s: &State) -> Option<El> {
         } else {
             !waiting && !username.text.is_empty() && !password.text.is_empty()
         };
-        let button = layout::button(
+        let button = layout::primary_button(
             t(if waiting {
                 "authRecovery.pending"
             } else {

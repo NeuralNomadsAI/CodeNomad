@@ -33,6 +33,12 @@ pub enum SessionActivityKind {
         attempt: u32,
         message: String,
     },
+    ChildCreated {
+        parent_id: String,
+        title: String,
+        updated: u64,
+    },
+    Renamed(String),
     Deleted,
     Moved,
     Archived,
@@ -177,6 +183,7 @@ pub(super) struct Signals {
     workspace_stopped: Mutex<std::collections::HashMap<String, (bool, bool)>>,
     temporary_folders: Mutex<Option<Vec<String>>>,
     workspace_overflow: std::sync::atomic::AtomicBool,
+    session_favorites: std::sync::atomic::AtomicBool,
     disconnect_notice: std::sync::atomic::AtomicBool,
     authentication_required: std::sync::atomic::AtomicBool,
     wake: Wake,
@@ -193,6 +200,7 @@ struct StatsChanges {
 impl Signals {
     pub(super) fn invalidate_all(&self) {
         let workspace = !self.workspace_overflow.swap(true, SeqCst);
+        let favorites = !self.session_favorites.swap(true, SeqCst);
         if self.mark(&self.pending, None)
             | self.mark(&self.providers, None)
             | self.mark(&self.provider_locations, None)
@@ -200,6 +208,7 @@ impl Signals {
             | self.mark(&self.integrations, None)
             | mark_session_changes(&mut self.integration_sessions.lock().unwrap(), None)
             | workspace
+            | favorites
         {
             (self.wake)();
         }
@@ -212,6 +221,7 @@ impl Signals {
         self.mark(&self.mission_catalog, None);
         self.mark(&self.integrations, None);
         mark_session_changes(&mut self.integration_sessions.lock().unwrap(), None);
+        self.session_favorites.store(true, SeqCst);
         self.generation.fetch_add(1, SeqCst);
         let _ = self
             .workspace_generation
@@ -382,6 +392,9 @@ impl Signals {
         let account_config_changed = frame["type"] == "storage.configChanged"
             && matches!(frame["owner"].as_str(), Some("providerAccounts" | "*"))
             && self.mark(&self.providers, None);
+        let favorites_changed = frame["type"] == "storage.stateChanged"
+            && matches!(frame["owner"].as_str(), Some("sessionFavorites" | "*"))
+            && !self.session_favorites.swap(true, SeqCst);
         let provider_changed = crate::settings::provider_change(frame).is_some_and(|id| {
             let mut marked = self.mark(&self.providers, Some(id));
             if frame["type"] == "instance.eventStatus"
@@ -416,7 +429,11 @@ impl Signals {
             _ => &frame["instanceId"],
         };
         let Some(id) = workspace.as_str().filter(|id| valid_id(id)) else {
-            if workspace_event || provider_changed || mission_catalog_changed || integration_changed
+            if workspace_event
+                || provider_changed
+                || mission_catalog_changed
+                || integration_changed
+                || favorites_changed
             {
                 (self.wake)();
             }
@@ -481,6 +498,7 @@ impl Signals {
             | provider_changed
             | mission_catalog_changed
             | integration_changed
+            | favorites_changed
             | workspace_event
             | stopped
             | attention
@@ -599,6 +617,51 @@ impl Signals {
                 let sid = data["sessionID"].as_str().filter(|sid| *sid != "global");
                 (sid, SessionActivityKind::FormResolved(id.to_owned()))
             }
+            Some("session.created" | "session.forked") => {
+                if event["location"].get("workspaceID").is_some() {
+                    return false;
+                }
+                let Some(parent_id) = data["parentID"]
+                    .as_str()
+                    .filter(|pid| valid_id(pid) && !pid.starts_with("ses_cn_schedule_"))
+                else {
+                    return false;
+                };
+                let Some(sid) = data["sessionID"].as_str().filter(|sid| {
+                    valid_id(sid) && !sid.starts_with("ses_cn_schedule_") && *sid != parent_id
+                }) else {
+                    return false;
+                };
+                let title = data["title"]
+                    .as_str()
+                    .map(|s| s.chars().take(512).collect())
+                    .unwrap_or_default();
+                let updated = data["time"]["updated"]
+                    .as_u64()
+                    .or_else(|| data["time"]["created"].as_u64())
+                    .or_else(|| event["created"].as_u64())
+                    .unwrap_or(0);
+                (
+                    Some(sid),
+                    SessionActivityKind::ChildCreated {
+                        parent_id: parent_id.to_owned(),
+                        title,
+                        updated,
+                    },
+                )
+            }
+            Some("session.renamed") => {
+                if event["location"].get("workspaceID").is_some() {
+                    return false;
+                }
+                let Some(title) = data["title"].as_str() else {
+                    return false;
+                };
+                (
+                    data["sessionID"].as_str(),
+                    SessionActivityKind::Renamed(title.chars().take(512).collect()),
+                )
+            }
             Some("session.deleted") => (data["sessionID"].as_str(), SessionActivityKind::Deleted),
             Some("session.moved") => (data["sessionID"].as_str(), SessionActivityKind::Moved),
             Some("session.archived") => (data["sessionID"].as_str(), SessionActivityKind::Archived),
@@ -677,6 +740,7 @@ impl CatalogueWatch {
             workspace_stopped: Mutex::default(),
             temporary_folders: Mutex::default(),
             workspace_overflow: std::sync::atomic::AtomicBool::new(false),
+            session_favorites: std::sync::atomic::AtomicBool::new(false),
             disconnect_notice: std::sync::atomic::AtomicBool::new(false),
             authentication_required: std::sync::atomic::AtomicBool::new(false),
             generation: Default::default(),
@@ -751,6 +815,15 @@ impl CatalogueWatch {
 
     pub fn take_temporary_folders(&self) -> Option<Vec<String>> {
         self.signals.temporary_folders.lock().unwrap().take()
+    }
+
+    pub fn take_session_favorites_changed(&self) -> bool {
+        self.signals.session_favorites.swap(false, SeqCst)
+    }
+
+    pub fn is_offline(&self) -> bool {
+        let generation = self.signals.workspace_generation.load(SeqCst);
+        generation > 0 && generation % 2 == 0
     }
 
     pub fn take_workspace_events(&self) -> (u64, bool, VecDeque<WorkspaceEvent>) {
@@ -1014,6 +1087,22 @@ mod tests {
             Some(WorkspaceEvent::WorktreesChanged { workspace_id }) if workspace_id == "proj-1"
         ));
 
+        assert!(
+            watch.take_session_favorites_changed(),
+            "reconnecting the event stream must trigger a favorites refresh"
+        );
+        assert!(!watch.take_session_favorites_changed());
+        watch.signals.observe(&json!({
+            "type": "storage.stateChanged",
+            "owner": "sessionFavorites",
+            "value": {}
+        }));
+        assert!(
+            watch.take_session_favorites_changed(),
+            "storage.stateChanged for sessionFavorites must trigger a cross-window favorites refresh"
+        );
+        assert!(!watch.take_session_favorites_changed());
+
         let (failed_watch, _) = CatalogueWatch::new(
             Backend::unauthenticated("http://127.0.0.1:9/").unwrap(),
             Arc::new(|| {}),
@@ -1053,6 +1142,7 @@ mod tests {
             workspace_stopped: Mutex::default(),
             temporary_folders: Mutex::default(),
             workspace_overflow: std::sync::atomic::AtomicBool::new(false),
+            session_favorites: std::sync::atomic::AtomicBool::new(false),
             disconnect_notice: std::sync::atomic::AtomicBool::new(false),
             authentication_required: std::sync::atomic::AtomicBool::new(false),
             generation: 3.into(),
@@ -1076,8 +1166,17 @@ mod tests {
             CatalogueChanges::None
         ));
         assert!(signals.workspace_overflow.load(SeqCst));
+        assert!(signals.session_favorites.load(SeqCst));
         assert_eq!(signals.generation.load(SeqCst), 3);
         assert_eq!(count.load(SeqCst), 1);
+
+        // Clearing only session_favorites and invalidating again must flip it back and wake once.
+        assert!(signals.session_favorites.swap(false, SeqCst));
+        signals.invalidate_all();
+        assert!(signals.session_favorites.load(SeqCst));
+        assert_eq!(count.load(SeqCst), 2);
+        signals.invalidate_all();
+        assert_eq!(count.load(SeqCst), 2);
     }
 
     #[test]
@@ -1135,6 +1234,7 @@ mod tests {
             workspace_stopped: Mutex::default(),
             temporary_folders: Mutex::default(),
             workspace_overflow: std::sync::atomic::AtomicBool::new(false),
+            session_favorites: std::sync::atomic::AtomicBool::new(false),
             disconnect_notice: std::sync::atomic::AtomicBool::new(false),
             authentication_required: std::sync::atomic::AtomicBool::new(false),
             generation: Default::default(),
@@ -1210,6 +1310,7 @@ mod tests {
             workspace_stopped: Mutex::default(),
             temporary_folders: Mutex::default(),
             workspace_overflow: std::sync::atomic::AtomicBool::new(false),
+            session_favorites: std::sync::atomic::AtomicBool::new(false),
             disconnect_notice: std::sync::atomic::AtomicBool::new(false),
             authentication_required: std::sync::atomic::AtomicBool::new(false),
             generation: Default::default(),
@@ -1256,6 +1357,7 @@ mod tests {
             workspace_stopped: Mutex::default(),
             temporary_folders: Mutex::default(),
             workspace_overflow: std::sync::atomic::AtomicBool::new(false),
+            session_favorites: std::sync::atomic::AtomicBool::new(false),
             disconnect_notice: std::sync::atomic::AtomicBool::new(false),
             authentication_required: std::sync::atomic::AtomicBool::new(false),
             generation: Default::default(),
@@ -1290,6 +1392,7 @@ mod tests {
             workspace_stopped: Mutex::default(),
             temporary_folders: Mutex::default(),
             workspace_overflow: std::sync::atomic::AtomicBool::new(false),
+            session_favorites: std::sync::atomic::AtomicBool::new(false),
             disconnect_notice: std::sync::atomic::AtomicBool::new(false),
             authentication_required: std::sync::atomic::AtomicBool::new(false),
             generation: Default::default(),
@@ -1531,6 +1634,113 @@ mod tests {
             Some(&SessionActivityKind::ActivityOverflow),
             "evicting an activity hint must prepend ActivityOverflow so in-flight hydration is invalidated"
         );
+    }
+
+    #[test]
+    fn child_created_and_renamed_sse_hints_respect_location_and_id_guards() {
+        let (watch, _task) = CatalogueWatch::new(
+            Backend::unauthenticated("http://127.0.0.1:9/").unwrap(),
+            Arc::new(|| {}),
+        );
+        for frame in [
+            json!({"type":"instance.event","instanceId":"ws1","event":{"type":"session.created","created":100,"location":{"directory":"/repo"},"data":{"sessionID":"ses_child","parentID":"ses_root","title":"Explore"}}}),
+            json!({"type":"instance.event","instanceId":"ws1","event":{"type":"session.forked","created":200,"location":{"directory":"/repo"},"data":{"sessionID":"ses_fork","parentID":"ses_root"}}}),
+            json!({"type":"instance.event","instanceId":"ws1","event":{"type":"session.renamed","location":{"directory":"/repo"},"data":{"sessionID":"ses_child","title":"Renamed child"}}}),
+            // Rejected: root session (no parentID), self-parent, scheduled session, foreign workspaceID.
+            json!({"type":"instance.event","instanceId":"ws1","event":{"type":"session.created","location":{"directory":"/repo"},"data":{"sessionID":"ses_root_only","parentID":null}}}),
+            json!({"type":"instance.event","instanceId":"ws1","event":{"type":"session.created","location":{"directory":"/repo"},"data":{"sessionID":"ses_self","parentID":"ses_self"}}}),
+            json!({"type":"instance.event","instanceId":"ws1","event":{"type":"session.created","location":{"directory":"/repo"},"data":{"sessionID":"ses_cn_schedule_1","parentID":"ses_root"}}}),
+            json!({"type":"instance.event","instanceId":"ws1","event":{"type":"session.created","location":{"directory":"/repo","workspaceID":"remote-1"},"data":{"sessionID":"ses_foreign","parentID":"ses_root"}}}),
+            json!({"type":"instance.event","instanceId":"ws1","event":{"type":"session.renamed","location":{"directory":"/repo","workspaceID":"remote-1"},"data":{"sessionID":"ses_child","title":"Foreign rename"}}}),
+        ] {
+            watch.signals.observe(&frame);
+        }
+        let (_, hints) = watch.take_session_activity();
+        let observed: Vec<_> = hints
+            .into_iter()
+            .map(|h| (h.workspace, h.session, h.kind, h.directory))
+            .collect();
+        assert_eq!(
+            observed,
+            vec![
+                (
+                    "ws1".into(),
+                    "ses_child".into(),
+                    SessionActivityKind::ChildCreated {
+                        parent_id: "ses_root".into(),
+                        title: "Explore".into(),
+                        updated: 100,
+                    },
+                    Some("/repo".into()),
+                ),
+                (
+                    "ws1".into(),
+                    "ses_fork".into(),
+                    SessionActivityKind::ChildCreated {
+                        parent_id: "ses_root".into(),
+                        title: String::new(),
+                        updated: 200,
+                    },
+                    Some("/repo".into()),
+                ),
+                (
+                    "ws1".into(),
+                    "ses_child".into(),
+                    SessionActivityKind::Renamed("Renamed child".into()),
+                    Some("/repo".into()),
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn session_favorites_state_changed_and_offline_track_wakes_and_owners() {
+        let count = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let wakes = count.clone();
+        let (watch, _task) = CatalogueWatch::new(
+            Backend::unauthenticated("http://127.0.0.1:9/").unwrap(),
+            Arc::new(move || {
+                wakes.fetch_add(1, SeqCst);
+            }),
+        );
+
+        // Unrelated storage.stateChanged owner must neither mark favorites nor wake.
+        watch.signals.observe(&json!({
+            "type": "storage.stateChanged",
+            "owner": "ui"
+        }));
+        assert!(!watch.take_session_favorites_changed());
+        assert_eq!(count.load(SeqCst), 0);
+
+        // owner: "sessionFavorites" marks and wakes once; duplicate before take does not re-wake.
+        watch.signals.observe(&json!({
+            "type": "storage.stateChanged",
+            "owner": "sessionFavorites"
+        }));
+        watch.signals.observe(&json!({
+            "type": "storage.stateChanged",
+            "owner": "sessionFavorites"
+        }));
+        assert_eq!(count.load(SeqCst), 1);
+        assert!(watch.take_session_favorites_changed());
+        assert!(!watch.take_session_favorites_changed());
+
+        // owner: "*" marks and wakes once.
+        watch.signals.observe(&json!({
+            "type": "storage.stateChanged",
+            "owner": "*"
+        }));
+        assert_eq!(count.load(SeqCst), 2);
+        assert!(watch.take_session_favorites_changed());
+        assert!(!watch.take_session_favorites_changed());
+
+        // Offline/online transitions track workspace_generation.
+        assert!(!watch.is_offline());
+        watch.signals.disconnected();
+        assert!(watch.is_offline());
+        watch.signals.reconnected();
+        assert!(!watch.is_offline());
+        assert!(watch.take_session_favorites_changed());
     }
 
     fn activity_rows(hints: VecDeque<SessionActivityHint>) -> Vec<(String, SessionActivityKind)> {

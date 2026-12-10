@@ -85,7 +85,7 @@ pub(crate) fn no_session_view(s: &State, cx: &mut Cx<State>) -> El {
         .or_else(|| cx.layout_size("session-stack"))
         .map(|size| size[1]);
     let reference_height =
-        crate::platform::reference_viewport_height(visible_viewport, s.draft.focused);
+        interruption::reference_viewport_height(cx, visible_viewport, cfg!(mobile));
     s.composer
         .set_resize_viewport_height(reference_height.or(visible_viewport).unwrap_or(640.0));
     let layout = interruption::session_layout_with_height(
@@ -136,7 +136,7 @@ pub(crate) fn pending_selection_view(s: &State, cx: &mut Cx<State>) -> El {
         .or_else(|| cx.layout_size("session-stack"))
         .map(|size| size[1]);
     let reference_height =
-        crate::platform::reference_viewport_height(visible_viewport, s.draft.focused);
+        interruption::reference_viewport_height(cx, visible_viewport, cfg!(mobile));
     s.composer
         .set_resize_viewport_height(reference_height.or(visible_viewport).unwrap_or(640.0));
     let layout = interruption::session_layout_with_height(
@@ -187,12 +187,10 @@ pub(crate) fn chat_view(s: &State, cx: &mut Cx<State>) -> El {
         .layout_size("session-shell")
         .or_else(|| cx.layout_size("session-stack"))
         .map(|size| size[1]);
-    let shell_height = cx.layout_size("application-shell").map(|size| size[1]);
-    let editing = s.draft.focused || crate::agent::focused_field_key(s).is_some();
-    let reference_height = crate::platform::reference_viewport_height(visible_viewport, editing);
+    let reference_height =
+        interruption::reference_viewport_height(cx, visible_viewport, cfg!(mobile));
     s.composer
         .set_resize_viewport_height(reference_height.or(visible_viewport).unwrap_or(640.0));
-    let layout_viewport_height = crate::platform::layout_viewport_height(shell_height);
     let composer_width = cx
         .layout_size("session-composer")
         .or_else(|| cx.layout_size("session-stack"))
@@ -354,20 +352,13 @@ pub(crate) fn chat_view(s: &State, cx: &mut Cx<State>) -> El {
                 )
             }))
             .child(
-                agent_view::view(s, cx, layout_viewport_height).on_layout_tx(
-                    move |s: &mut State, rect, tx| {
-                        if !s.screen.is_launcher() {
-                            chat::ToolDiffPreferences::agent_panel_layout(
-                                s,
-                                rect,
-                                scroll_stack,
-                                tx,
-                            );
-                        } else {
-                            tx.live_only();
-                        }
-                    },
-                ),
+                agent_view::view(s, cx).on_layout_tx(move |s: &mut State, rect, tx| {
+                    if !s.screen.is_launcher() {
+                        chat::ToolDiffPreferences::agent_panel_layout(s, rect, scroll_stack, tx);
+                    } else {
+                        tx.live_only();
+                    }
+                }),
             )
             .children(chat::attachments::error(s))
             .child(

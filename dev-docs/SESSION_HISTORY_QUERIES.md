@@ -12,7 +12,7 @@ See [bounded navigation](SESSION_HISTORY_NAVIGATION.md).
 
 Rune's `packages/rune-app/src/timeline/search/` uses `crates/codenomad-client/src/search/`.
 The fixed authenticated CodeNomad routes in `packages/server-rs/src/sessions/`
-call the bundled `codenomad-session-pruning` plugin:
+call the bundled `codenomad` plugin:
 
 - `POST /api/workspaces/:id/session-history/query` → `history`
 - `POST /api/workspaces/:id/session-history/ranked` → version-1 `historyRanked`
@@ -312,18 +312,24 @@ history contract for conversation search; generic RPC proxy access stays closed.
 
 ## Cleanup semantics
 
-Planning reads compact candidates containing message IDs, content hashes and
-technical-part counts. The confirmation reports eligible
-tools/reasoning and explicitly reports skipped content. Execution sends at most
-16 candidates per RPC. Each message independently uses the synchronous
-write transaction, fresh DB challenge, durable native claim/ownership checks,
-content revision comparison and atomic receipt. Part indexes are computed from
-the authorized stored content inside that transaction.
+Planning reads compact candidates from assistant rows containing message IDs,
+content hashes and technical-part counts, reusing the verified database binding
+across pages. The confirmation reports eligible tools/reasoning and explicitly
+reports skipped content. Execution sends at most 512 candidates per RPC (falling
+back to 16-candidate chunks against an older broker or plugin instance). Each
+batch opens one database connection with one fresh DB challenge and runs
+bounded synchronous `BEGIN IMMEDIATE` slices (yielding between slices and
+rechecking the durable native claim/ownership fence on each slice), isolating
+every candidate behind a `SAVEPOINT` with its own content revision comparison
+and atomic per-message receipt, and emitting at most one `pruned` event after
+commit. Part indexes are computed from the authorized stored content inside that
+transaction.
 
 Text and message/session metadata remain intact. A changed message is refused
 rather than silently expanding what the user confirmed. Pre-compaction messages
-are included; active/incomplete content is skipped. Whole-session cleanup commits
-per message: a later conflict leaves earlier successful messages pruned.
+are included; active/incomplete content is skipped. Each candidate is isolated
+inside the batch transaction: a conflict rolls back only that message while
+earlier and later valid messages commit.
 Rune confirms the plan before sending it and keeps the confirmation busy
 during submission. Any successful item triggers a history refresh in the
 current view. The result reports the failure count, including skipped

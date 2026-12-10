@@ -333,13 +333,17 @@ impl Preferences {
         }
     }
 
-    pub(in crate::settings) fn apply_recent_folders_snapshot(&mut self, value: &Value) {
+    pub(in crate::settings) fn update_recent_folders_optimistic(&mut self, value: &Value) {
         if let Some(recents) = value.get("recentFolders").filter(|v| v.is_array())
             && let Some(state) = self.state.snapshot.as_mut().and_then(Value::as_object_mut)
         {
             state.insert("recentFolders".into(), recents.clone());
             self.revision += 1;
         }
+    }
+
+    pub(in crate::settings) fn apply_recent_folders_snapshot(&mut self, value: &Value) {
+        self.update_recent_folders_optimistic(value);
         self.invalidate_from_sse(Owner::State);
     }
 
@@ -355,13 +359,43 @@ impl Preferences {
         }
     }
 
+    fn matches_remote_servers_owner(&self, owner: &str) -> bool {
+        !self.authentication_required
+            && self
+                .backend
+                .as_ref()
+                .is_some_and(|backend| backend.client_id == owner)
+    }
+
     pub(in crate::settings) fn apply_remote_servers_snapshot(&mut self, value: serde_json::Value) {
-        self.state.snapshot = Some(value);
-        self.invalidate_from_sse(Owner::State);
+        self.state.apply_authoritative_mutation_snapshot(value);
+        self.revision += 1;
+        for wake in [&self.main_wake, &self.window_wake].into_iter().flatten() {
+            wake();
+        }
+    }
+
+    pub(in crate::settings) fn apply_remote_servers_snapshot_for_owner(
+        &mut self,
+        owner: &str,
+        value: serde_json::Value,
+    ) {
+        if self.matches_remote_servers_owner(owner) {
+            self.apply_remote_servers_snapshot(value);
+        }
     }
 
     pub(in crate::settings) fn invalidate_remote_servers(&mut self) {
-        self.invalidate_from_sse(Owner::State);
+        self.state.invalidate_authoritative();
+        for wake in [&self.main_wake, &self.window_wake].into_iter().flatten() {
+            wake();
+        }
+    }
+
+    pub(in crate::settings) fn invalidate_remote_servers_for_owner(&mut self, owner: &str) {
+        if self.matches_remote_servers_owner(owner) {
+            self.invalidate_remote_servers();
+        }
     }
 
     pub(in crate::settings) fn remote_servers(

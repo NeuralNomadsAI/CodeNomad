@@ -14,21 +14,11 @@ pub fn header_icon_button<S: 'static>(
     active: Option<bool>,
     press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
-    let dark = dark();
-    let t = tokens(dark);
-    crate::primitives::bordered_icon_button(
-        IconButton::new(glyph, name, ButtonIntent::value_toggle(active)),
-        crate::primitives::BorderedIconButtonSpec {
-            dark,
-            side: t.length(crate::Length::IconButton).px(),
-            glyph_size: t.length(crate::Length::Icon).px(),
-            border_width: t.metric("gitContext", "borderBottomWidth").px(),
-            idle_fill_role: "surface-canvas",
-            ink_role: None,
-            disabled,
-        },
-        press,
-    )
+    IconButton::new(glyph, name, ButtonIntent::value_toggle(active))
+        .profile(crate::icon_button::IconButtonProfile::CanvasToolbar)
+        .disabled(disabled)
+        .on_press_tx(press)
+        .build()
 }
 
 pub fn diff_title(path: impl Into<String>) -> El {
@@ -102,31 +92,25 @@ pub fn chrome() -> El {
 pub fn diff_notice(label: impl Into<String>) -> El {
     let t = tokens(dark());
     let border = t.metric("gitContext", "borderBottomWidth").px();
-    text(label)
-        .role("status")
+    crate::feedback::Feedback::banner(crate::feedback::FeedbackTone::Info, label)
         .text_role(TextRole::Label)
-        .color(t.color("text-secondary"))
-        .full_width()
-        .px(t.space(Space::Md).px())
-        .py(t.space(Space::Sm).px())
-        .border_sides([0.0, 0.0, border, 0.0], t.color("border-base"))
+        .padded(Space::Sm)
+        .bottom_border(border, "border-base")
+        .fill_token("surface-canvas")
+        .build()
         .border_layout()
-        .wrap()
 }
 
 pub fn note(label: impl Into<String>, role: &'static str) -> El {
-    let token = if role == "alert" {
-        "status-error"
+    let tone = if role == "alert" {
+        crate::feedback::FeedbackTone::Error
     } else {
-        "text-muted"
+        crate::feedback::FeedbackTone::Neutral
     };
-    text(label)
+    crate::feedback::Feedback::inline(tone, label)
         .role(role)
-        .text_role(TextRole::Small)
-        .color(tokens(dark()).color(token))
-        .full_width()
-        .pad(Space::Md)
-        .wrap()
+        .padded(Space::Md)
+        .build()
 }
 
 pub(crate) fn changes_count_style(t: &crate::Tokens) -> rune::TextStyle {

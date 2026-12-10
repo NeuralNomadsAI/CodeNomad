@@ -2,6 +2,14 @@ pub(super) use super::selectors::agent_menu_eligible;
 pub(crate) use super::selectors::{
     open_agent_selector, open_model_selector, open_thinking_selector,
 };
+
+pub(crate) fn can_open_model_selector(s: &State) -> bool {
+    super::model_picker::can_open(s)
+}
+
+pub(crate) fn can_open_agent_selector(s: &State) -> bool {
+    super::selectors::agent_can_open(s)
+}
 use super::{
     can_send,
     picker::{Item, item_key},
@@ -190,6 +198,10 @@ pub(super) fn active_variant_index(
         .unwrap_or(0)
 }
 
+pub(crate) fn can_open_thinking_selector(s: &State) -> bool {
+    thinking_can_open(s)
+}
+
 pub(super) fn thinking_can_open(s: &State) -> bool {
     matches!(s.phase, Phase::Ready | Phase::Streaming)
         && s.agent.as_ref().is_some_and(|agent| !agent.model_locked())
@@ -229,7 +241,7 @@ fn thinking_selector_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
                     s.composer.agent_picker = None;
                     s.composer.thinking_picker = Some(initial);
                     if let Some(agent) = s.agent.as_mut() {
-                        agent.picker = false;
+                        agent.close_picker();
                     }
                 }
                 return true;
@@ -513,7 +525,7 @@ pub fn view(
                         let variants = thinking_variants(agent);
                         let initial = active_variant_index(s, agent, &variants);
                         if let Some(agent) = s.agent.as_mut() {
-                            agent.picker = false;
+                            agent.close_picker();
                         }
                         s.composer.agent_picker = None;
                         s.composer.thinking_picker = Some(initial);
@@ -582,7 +594,8 @@ pub fn view(
     }
 
     let reading_badge = s.composer.device.busy().then(|| {
-        attachment::status_badge(t("promptInput.attachFiles.reading")).key("composer-reading-files")
+        rune_theme_codenomad::chip::status_badge(t("promptInput.attachFiles.reading"))
+            .key("composer-reading-files")
     });
     let stop_active = s.phase == Phase::Streaming && s.agent.is_some();
     let stop_disabled = !stop_active || s.agent.as_ref().is_some_and(|agent| agent.stopping);
@@ -944,23 +957,10 @@ fn editor(
             }
             // Native Ctrl+V reads the clipboard itself (`clipboard::request`); this hook hears the
             // field's edit-menu paste (the Android selection toolbar) and every web paste.
-            let (consumed, notice) = super::device::paste(s, content);
-            if consumed {
+            if super::device::paste(s, content) {
                 return true;
             }
-            // A refused image's notice outlives the edits that land the text beside it.
-            if super::long_paste::paste(s, content.text(), tx) {
-                super::device::hold_notice(s, notice);
-                return true;
-            }
-            if notice.is_none() {
-                return false;
-            }
-            // Paste here so the notice is held against the real result; Rune reports the edit
-            // through `on_input_change` when the text changed.
-            s.draft.paste(content.text());
-            super::device::hold_notice(s, notice);
-            true
+            super::long_paste::paste(s, content.text(), tx)
         });
     #[cfg(not(target_arch = "wasm32"))]
     let input = {
@@ -1289,10 +1289,9 @@ pub(crate) fn changed(s: &mut State, tx: &mut Tx) {
     if enter_shell_from_edit(s, tx, super::web_bang::take()) {
         return;
     }
-    if s.composer.device.keep_notice.as_ref() != Some(&s.draft.text) {
-        s.composer.device.clear_notice();
-    }
+    s.composer.device.clear_notice();
     s.composer.builtin_slash.notice = None;
+    s.composer.sync_undo_prefill_after_edit(&s.draft.text);
     s.composer.draft_was_empty.set(s.draft.text.is_empty());
     if s.composer.shell_mode {
         s.composer.picker.reset();

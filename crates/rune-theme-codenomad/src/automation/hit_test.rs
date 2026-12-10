@@ -15,7 +15,7 @@ pub(super) fn resolve_wheel_point<S: 'static>(
     if let Some(target) = target {
         return resolve_visible_unoccluded_point(rt, target, "scroll");
     }
-    let (vw, vh) = rt.viewport;
+    let (vw, vh) = rt.viewport();
     if vw <= 0.0 || vh <= 0.0 {
         return Err("CodeNomad window viewport has zero size".to_owned());
     }
@@ -85,7 +85,7 @@ pub(super) fn resolve_point<S: 'static>(
     } else {
         find_live_element(&elements, target)
     };
-    let (vw, vh) = rt.viewport;
+    let (vw, vh) = rt.viewport();
 
     let (raw_rect, visible_rect, target_path) = if let Some(el) = matched {
         if el.exiting {

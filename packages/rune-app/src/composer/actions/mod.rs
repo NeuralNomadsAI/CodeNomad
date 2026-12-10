@@ -42,11 +42,12 @@ pub struct Owner {
     pub(crate) agent_search: TextEdit,
     pub(crate) thinking_picker: Option<usize>,
     pub(crate) model_picker_active: Option<usize>,
+    pub(super) model_picker_cache: std::cell::RefCell<Option<super::model_picker::CatalogCache>>,
     pub(crate) height_ratio: Option<f32>,
     pub(super) resizing: bool,
     pub(super) resize_start_height: f32,
     pub(super) resize_viewport_height: std::cell::Cell<f32>,
-    pub(super) draft_was_empty: std::cell::Cell<bool>,
+    pub(crate) draft_was_empty: std::cell::Cell<bool>,
     sending: Option<PendingSend>,
     queued_input: Option<(
         codenomad_client::Sender<Command>,
@@ -66,6 +67,54 @@ pub struct Owner {
     pub(crate) no_session_bound: bool,
     pub(crate) recall: Option<super::recall::Recall>,
     pub(crate) escape_abort_at: Option<codenomad_client::runtime::Instant>,
+    undo_prefill: Option<UndoPrefill>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct UndoPrefill {
+    session: Option<(String, String)>,
+    text: String,
+}
+
+fn undo_prefill_session(s: &State) -> Option<(String, String)> {
+    let backend = s
+        .composer
+        .picker
+        .backend()
+        .or_else(|| s.transcript_display.messages.backend())?;
+    if backend.workspace.is_empty() || backend.session.is_empty() {
+        return None;
+    }
+    Some((backend.workspace.clone(), backend.session.clone()))
+}
+
+pub(crate) fn record_undo_prefill(s: &mut State) {
+    s.composer.undo_prefill = (!s.draft.text.is_empty()).then(|| UndoPrefill {
+        session: undo_prefill_session(s),
+        text: s.draft.text.clone(),
+    });
+}
+
+pub(crate) fn clear_undo_prefill(s: &mut State) {
+    let Some(prefill) = s.composer.undo_prefill.take() else {
+        return;
+    };
+    if prefill.session != undo_prefill_session(s)
+        || s.draft.text != prefill.text
+        || !s.composer.draft.attachments.is_empty()
+        || s.composer.attachments_missing
+        || s.composer.recall.is_some()
+        || s.composer.device.busy()
+        || s.composer_editing_locked()
+    {
+        return;
+    }
+    s.composer.exit_shell_mode();
+    s.draft.clear();
+    s.composer.draft_was_empty.set(true);
+    s.composer.mark_edited();
+    s.composer.picker.changed(&s.draft, &s.reads, &s.wake);
+    crate::workspace::capture(s);
 }
 impl Default for Owner {
     fn default() -> Self {
@@ -83,6 +132,7 @@ impl Default for Owner {
             agent_search: TextEdit::new(""),
             thinking_picker: None,
             model_picker_active: None,
+            model_picker_cache: std::cell::RefCell::new(None),
             height_ratio: None,
             resizing: false,
             resize_start_height: 0.0,
@@ -103,6 +153,7 @@ impl Default for Owner {
             no_session_bound: false,
             recall: None,
             escape_abort_at: None,
+            undo_prefill: None,
         }
     }
 }
@@ -299,8 +350,21 @@ impl Owner {
         self.live_voice.reset();
         self.builtin_slash.reset();
         self.escape_abort_at = None;
+        self.undo_prefill = None;
         if let Some(send) = &mut self.sending {
             send.stashed = true;
+        }
+    }
+    pub(crate) fn clear_undo_prefill_marker(&mut self) {
+        self.undo_prefill = None;
+    }
+    pub(crate) fn sync_undo_prefill_after_edit(&mut self, draft_text: &str) {
+        if self
+            .undo_prefill
+            .as_ref()
+            .is_some_and(|prefill| prefill.text != draft_text)
+        {
+            self.undo_prefill = None;
         }
     }
     pub fn unconfirmed_id(&self) -> Option<&str> {

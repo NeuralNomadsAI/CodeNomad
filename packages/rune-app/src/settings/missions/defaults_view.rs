@@ -10,7 +10,7 @@ use codenomad_client::settings::missions::{
 };
 use rune::{El, col, text};
 use rune_theme_codenomad::{
-    Space, TextRole, catalogue,
+    Space, TextRole, catalogue, info_trigger,
     layout::{self, Layout},
     settings as chrome,
 };
@@ -57,7 +57,7 @@ impl Missions {
                     .role("heading"),
             )
             .child(
-                chrome::info_tip(
+                info_trigger::tip(
                     t("missions.defaults.title"),
                     t("missions.defaults.hint"),
                     self.info_open == Some(InfoTip::Defaults),
@@ -106,7 +106,9 @@ impl Missions {
         if loaded && !valid && !writing {
             let shared_repair = shared.clone();
             defaults_card = defaults_card
-                .child(text(t("missions.defaults.invalid")).wrap().role("alert"))
+                .child(rune_theme_codenomad::feedback::inline_error(t(
+                    "missions.defaults.invalid",
+                )))
                 .child(
                     layout::action_row()
                         .child(
@@ -234,7 +236,7 @@ impl Missions {
                 }
             }
         });
-        let task_mode_info = chrome::info_tip(
+        let task_mode_info = info_trigger::tip(
             t("missions.taskMode.label"),
             t("missions.taskMode.hint"),
             self.info_open == Some(InfoTip::TaskMode),
@@ -330,8 +332,9 @@ impl Missions {
         ));
 
         if prefs.missions.defaults.failed {
-            defaults_card =
-                defaults_card.child(text(t("missions.defaults.error")).wrap().role("alert"));
+            defaults_card = defaults_card.child(rune_theme_codenomad::feedback::inline_error(t(
+                "missions.defaults.error",
+            )));
         }
         if needs_reload && valid {
             defaults_card = defaults_card.child(
@@ -351,26 +354,25 @@ impl Missions {
         let delete_checked = prefs.missions.defaults.delete_sessions_shown(snapshot);
         let shared_delete = shared.clone();
         defaults_card = defaults_card.child(
-            chrome::checkbox_leading(
+            rune_theme_codenomad::selection_controls::Checkbox::setting_row(
                 t("missions.preferences.deleteSessions"),
                 delete_checked,
-                !active || !loaded || prefs.missions.defaults.busy_delete(),
-                move |s: &mut S| {
-                    let Some(m) = access(s) else { return };
-                    let mut prefs = shared_delete.borrow_mut();
-                    if let Some(wake) = m.resolve_wake(&prefs) {
-                        prefs.toggle_mission_delete_sessions(!delete_checked, &wake);
-                    }
-                },
             )
+            .disabled(!active || !loaded || prefs.missions.defaults.busy_delete())
+            .on_toggle(move |s: &mut S| {
+                let Some(m) = access(s) else { return };
+                let mut prefs = shared_delete.borrow_mut();
+                if let Some(wake) = m.resolve_wake(&prefs) {
+                    prefs.toggle_mission_delete_sessions(!delete_checked, &wake);
+                }
+            })
+            .build()
             .key("mission-delete-sessions"),
         );
         if prefs.missions.defaults.delete_failed {
-            defaults_card = defaults_card.child(
-                text(t("settings.preferenceSaveFailed"))
-                    .wrap()
-                    .role("alert"),
-            );
+            defaults_card = defaults_card.child(rune_theme_codenomad::feedback::inline_error(t(
+                "settings.preferenceSaveFailed",
+            )));
         }
 
         chrome::card(defaults_card)

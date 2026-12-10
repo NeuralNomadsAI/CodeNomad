@@ -8,7 +8,7 @@ const REFRESH_INTERVAL_MS: u64 = 10 * 60 * 1_000;
 
 #[derive(Default)]
 pub(crate) struct Refresh {
-    owner: Option<(String, Option<u64>)>,
+    owner: Option<(String, Option<u64>, bool)>,
     flight: Option<(Sender<()>, Receiver<Option<VersionMeta>>)>,
     retry_count: usize,
     pub(super) direct: Option<VersionMeta>,
@@ -44,15 +44,29 @@ pub(super) fn sync(s: &mut State) -> bool {
             .launcher()
             .is_none_or(|l| l.connection_generation != 0)
     });
+    let multi_backend = crate::settings::multi_backend(s);
     let owner = backend.as_ref().map(|backend| {
         (
             backend.client_id.clone(),
             s.screen.launcher().map(|l| l.connection_generation),
+            multi_backend,
         )
     });
     if s.version_refresh.owner != owner {
+        let same_backend = s
+            .version_refresh
+            .owner
+            .as_ref()
+            .zip(owner.as_ref())
+            .is_some_and(|((a_id, a_gen, _), (b_id, b_gen, _))| a_id == b_id && a_gen == b_gen);
+        let direct = if same_backend {
+            s.version_refresh.direct.clone()
+        } else {
+            None
+        };
         *s.version_refresh = Refresh {
             owner,
+            direct,
             ..Refresh::default()
         };
         if let Some(backend) = backend {
@@ -61,6 +75,40 @@ pub(super) fn sync(s: &mut State) -> bool {
         return true;
     }
     false
+}
+
+fn next_refresh_delay_ms(
+    next: Option<&VersionMeta>,
+    missing_meta: bool,
+    retry_count: &mut usize,
+) -> Option<u64> {
+    match next {
+        Some(next) if next.update_pending => {
+            let i = *retry_count;
+            *retry_count = (i + 1).min(STARTUP_RETRY_MS.len());
+            Some(
+                STARTUP_RETRY_MS
+                    .get(i)
+                    .copied()
+                    .unwrap_or(REFRESH_INTERVAL_MS),
+            )
+        }
+        Some(next) => {
+            *retry_count = 0;
+            (next.update_feed.is_some() || next.update.is_some()).then_some(REFRESH_INTERVAL_MS)
+        }
+        None if missing_meta => {
+            let i = *retry_count;
+            *retry_count = (i + 1).min(STARTUP_RETRY_MS.len());
+            Some(
+                STARTUP_RETRY_MS
+                    .get(i)
+                    .copied()
+                    .unwrap_or(REFRESH_INTERVAL_MS),
+            )
+        }
+        None => Some(REFRESH_INTERVAL_MS),
+    }
 }
 
 pub(super) fn poll(s: &mut State) -> bool {
@@ -83,23 +131,15 @@ pub(super) fn poll(s: &mut State) -> bool {
     );
     #[cfg(target_arch = "wasm32")]
     let feed_changed = false;
-    let delay = match &next {
-        Some(next) if next.update_pending => {
-            let i = s.version_refresh.retry_count;
-            s.version_refresh.retry_count = (i + 1).min(STARTUP_RETRY_MS.len());
-            Some(
-                STARTUP_RETRY_MS
-                    .get(i)
-                    .copied()
-                    .unwrap_or(REFRESH_INTERVAL_MS),
-            )
-        }
-        Some(next) => {
-            s.version_refresh.retry_count = 0;
-            (next.update_feed.is_some() || next.update.is_some()).then_some(REFRESH_INTERVAL_MS)
-        }
-        None => Some(REFRESH_INTERVAL_MS),
+    let missing_meta = match s.screen.launcher() {
+        Some(l) => l.version_meta.is_none(),
+        None => s.version_refresh.direct.is_none(),
     };
+    let delay = next_refresh_delay_ms(
+        next.as_ref(),
+        missing_meta,
+        &mut s.version_refresh.retry_count,
+    );
     if let Some(delay) = delay
         && let Some(backend) = update_backend(s)
     {
@@ -129,10 +169,96 @@ pub(super) fn flight_generation(s: &State) -> Option<u64> {
 #[cfg(all(test, not(target_arch = "wasm32")))]
 pub(super) fn fixture_reply(s: &mut State, value: Option<serde_json::Value>) {
     let backend = update_backend(s).unwrap();
-    s.version_refresh.owner = Some((backend.client_id, None));
+    s.version_refresh.owner = Some((backend.client_id, None, crate::settings::multi_backend(s)));
     let (cancel, _cancelled) = bounded(1);
     let (send, reply) = bounded(1);
     send.try_send(value.as_ref().and_then(VersionMeta::from_json))
         .unwrap();
     s.version_refresh.flight = Some((cancel, reply));
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[test]
+fn multi_backend_toggle_reprobes_meta_without_clobbering_current_meta() {
+    let mut s = crate::init();
+    let mut launcher = super::Launcher::fixture();
+    let backend = crate::backend::Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
+    launcher.connection = Some(backend);
+    launcher.connection_generation = 1;
+    let initial = VersionMeta {
+        servers_usable: Some(false),
+        local_request: Some(false),
+        ..Default::default()
+    };
+    launcher.version_meta = Some(initial.clone());
+    s.screen = crate::Screen::Launcher(Box::new(launcher));
+    crate::settings::fixture_config_doc(
+        &mut s,
+        serde_json::json!({ "settings": { "multiBackend": false } }),
+    );
+
+    assert!(sync(&mut s));
+    assert!(!sync(&mut s), "unchanged multi_backend must not refetch");
+    assert_eq!(
+        s.screen.launcher().unwrap().version_meta.as_ref(),
+        Some(&initial)
+    );
+
+    crate::settings::fixture_config_doc(
+        &mut s,
+        serde_json::json!({ "settings": { "multiBackend": true } }),
+    );
+    assert!(
+        sync(&mut s),
+        "enabling multi_backend must re-probe /api/meta"
+    );
+    assert!(s.version_refresh.flight.is_some());
+    assert_eq!(
+        s.screen.launcher().unwrap().version_meta.as_ref(),
+        Some(&initial),
+        "re-probing must not clobber existing version_meta while in flight"
+    );
+    assert!(!sync(&mut s));
+
+    crate::settings::fixture_config_doc(
+        &mut s,
+        serde_json::json!({ "settings": { "multiBackend": false } }),
+    );
+    assert!(
+        sync(&mut s),
+        "disabling multi_backend must also re-probe /api/meta"
+    );
+    assert_eq!(
+        s.screen.launcher().unwrap().version_meta.as_ref(),
+        Some(&initial)
+    );
+}
+
+#[cfg(test)]
+#[test]
+fn missing_initial_meta_retries_with_bounded_startup_backoff_and_resets_on_success() {
+    let mut retries = 0;
+    assert_eq!(next_refresh_delay_ms(None, true, &mut retries), Some(2_000));
+    assert_eq!(next_refresh_delay_ms(None, true, &mut retries), Some(4_000));
+    assert_eq!(next_refresh_delay_ms(None, true, &mut retries), Some(8_000));
+    assert_eq!(
+        next_refresh_delay_ms(None, true, &mut retries),
+        Some(16_000)
+    );
+    assert_eq!(
+        next_refresh_delay_ms(None, true, &mut retries),
+        Some(REFRESH_INTERVAL_MS)
+    );
+    assert_eq!(retries, STARTUP_RETRY_MS.len());
+
+    let loaded = VersionMeta::fixture_local_servers();
+    assert_eq!(
+        next_refresh_delay_ms(Some(&loaded), false, &mut retries),
+        None
+    );
+    assert_eq!(retries, 0);
+    assert_eq!(
+        next_refresh_delay_ms(None, false, &mut retries),
+        Some(REFRESH_INTERVAL_MS)
+    );
 }

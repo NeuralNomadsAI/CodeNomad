@@ -33,6 +33,9 @@ export async function withTui(cli, daemon, session, run) {
       name: "xterm-256color", cols, rows, cwd: daemon.project,
       env: withoutFixtureProxy({
         ...daemon.env,
+        ...(!isWin && typeof globalThis.Bun !== "undefined"
+          ? { BUN_BE_BUN: "1", CODENOMAD_SUPERVISOR_CHILD_BUN: "" }
+          : {}),
         CODENOMAD_FIXTURE_PARENT_PID: String(process.pid),
         TERM: "xterm-256color",
         COLORTERM: "truecolor",

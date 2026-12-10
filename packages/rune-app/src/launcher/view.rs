@@ -9,8 +9,11 @@ use crate::{
 };
 use rune::{Cx, El, Tx, col, text};
 use rune_theme_codenomad::{
-    Space, field_kit, git_panel, launcher as theme,
+    Space,
+    action_menu::{self, MenuTrigger},
+    field_kit, launcher as theme,
     layout::{self, Layout, literal_field},
+    search_field::SearchField,
     shell::icons,
 };
 use std::rc::Rc;
@@ -40,7 +43,7 @@ fn build_recent_menu(s: &State, entry: &recent::RecentEntry, disabled: bool) -> 
     let rename_tab_key = entry.open_tab_key.clone();
     let rename_seed = entry.display_name.clone();
     let rename_return = trigger_key.clone();
-    let mut rename_item = theme::menu::Item::new(
+    let mut rename_item = action_menu::Item::new(
         "rename",
         t("folderSelection.recent.rename"),
         screen::action_tx(&scope, move |s: &mut State, tx: &mut Tx| {
@@ -64,25 +67,27 @@ fn build_recent_menu(s: &State, entry: &recent::RecentEntry, disabled: bool) -> 
             }
         }),
     );
-    rename_item.icon = Some(Rc::new(|| theme::menu_icon(&icons::PENCIL)));
+    rename_item.icon = Some(Rc::new(|| action_menu::item_icon(&icons::PENCIL)));
     rename_item.disabled = disabled;
 
     let remove_path = entry.path.clone();
-    let mut remove_item = theme::menu::Item::new(
+    let mut remove_item = action_menu::Item::new(
         "remove",
         t("folderSelection.recent.remove"),
         screen::action_tx(&scope, move |s: &mut State, tx: &mut Tx| {
             launcher::remove_recent(s, &remove_path, tx);
         }),
     );
-    remove_item.icon = Some(Rc::new(|| theme::menu_icon(&theme::TRASH)));
+    remove_item.icon = Some(Rc::new(|| action_menu::item_icon(&theme::TRASH)));
     remove_item.disabled = disabled;
 
-    let mut menu = theme::menu::Menu::new(
+    let mut menu = action_menu::Menu::new(
         &key,
         &label,
         vec![Rc::new(rename_item), Rc::new(remove_item)],
     );
+    menu.min_width = Some(action_menu::WIDE_MIN_WIDTH);
+    menu.single_line_labels = true;
     let open_key = key.clone();
     let open_scope = scope;
     menu.on_open_change = Some(Rc::new(move |s: &mut State, open, _| {
@@ -96,11 +101,11 @@ fn build_recent_menu(s: &State, entry: &recent::RecentEntry, disabled: bool) -> 
             }
         }
     }));
-    theme::menu::view(
+    action_menu::view(
         &l.recent_menu,
         launcher::recent_menu_state,
         Rc::new(menu),
-        git_panel::overflow_trigger(&label),
+        MenuTrigger::compact(&label),
         theme::menu_viewport_width(s.shell.width()),
     )
 }
@@ -344,6 +349,33 @@ fn source_display(l: &launcher::Launcher) -> (&'static theme::SourceIcon, &str) 
     }
 }
 
+fn saved_servers_supported(s: &State, l: &launcher::Launcher) -> bool {
+    l.saved_server.is_none()
+        && !l.authentication_required
+        && settings::multi_backend(s)
+        && launcher::saved_server::has_restorable_home(l)
+        && l.connection.as_ref().is_some_and(|backend| {
+            settings::ServerOwner::backend_verified(backend)
+                && (backend.client.server_identity().is_none()
+                    || backend.client.supports("saved-profile-open"))
+        })
+        && l.version_meta
+            .as_ref()
+            .is_some_and(launcher::VersionMeta::allows_saved_profile_open)
+}
+
+fn server_add_supported(s: &State, l: &launcher::Launcher) -> bool {
+    l.saved_server.is_none()
+        && !l.authentication_required
+        && settings::multi_backend(s)
+        && l.connection
+            .as_ref()
+            .is_some_and(settings::ServerOwner::backend_verified)
+        && l.version_meta
+            .as_ref()
+            .is_some_and(launcher::VersionMeta::allows_server_add)
+}
+
 pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let Some(l) = s.screen.launcher() else {
         return rune::el();
@@ -363,10 +395,10 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let status = if busy || l.error.is_some() {
         let mut block = col().full_width().separate(Space::Xs);
         if busy {
-            block = block.child(theme::status_text(t("rune.loading")));
+            block = block.child(rune_theme_codenomad::loading::status(t("rune.loading")));
         }
         if let Some(error) = l.error {
-            block = block.child(theme::error_text(t(error)));
+            block = block.child(rune_theme_codenomad::feedback::inline_error(t(error)));
         }
         Some(block)
     } else {
@@ -489,8 +521,13 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let top_actions = (temp_action.is_some() || clone_action.is_some())
         .then(|| theme::top_actions(temp_action, clone_action));
 
-    // Left card: Browse (This computer + SideCars + + New SideCar + bottom server-add field
-    // matching Solid BrowseMenu).
+    // Left card: Browse (This computer + saved servers + SideCars + + New SideCar + bottom
+    // server-add field matching Solid BrowseMenu).
+    let saved_servers = if saved_servers_supported(s, l) {
+        settings::remote_servers_snapshot(s)
+    } else {
+        Vec::new()
+    };
     let sidecars_supported = l.saved_server.is_none()
         && !l.authentication_required
         && l.connection
@@ -512,7 +549,8 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         })
         .unwrap_or_default();
     let (source_icon, source_label) = source_display(l);
-    let browse_count = recent::format_item_count(1 + sidecars.len() + remote_sidecars.len());
+    let browse_count =
+        recent::format_item_count(1 + saved_servers.len() + sidecars.len() + remote_sidecars.len());
     let browse_help = (crate::platform::folder_picker_available() || launcher::remote_host(l))
         .then(|| settings::with_shortcut_label(s, source_label, "browse-folder"));
     let folder_rows = launcher::folders::rows(l, &scope, l.pending || waiting);
@@ -557,6 +595,40 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         browse_body = browse_body.child(theme::section_padding(
             col().full_width().separate(Space::Sm).children(folder_rows),
         ));
+    }
+    for profile in &saved_servers {
+        let name = codenomad_client::settings::servers::display_name(profile, &saved_servers);
+        let a11y_label = rune_theme_codenomad::catalogue::format(
+            locale(),
+            "folderSelection.remoteProject.openProject",
+            &[("name", name.as_str())],
+        );
+        let row_key = format!("launcher-saved-server-{}", profile.id);
+        let target = profile.clone();
+        browse_body = browse_body.child(
+            theme::browse_row(
+                &row_key,
+                &theme::SERVER,
+                &name,
+                None,
+                Some(profile.base_url.clone()),
+                l.pending || waiting,
+                screen::action_tx(&scope, move |s, tx| {
+                    let Some((allow_secrets, allowed)) = s.screen.launcher().map(|l| {
+                        (
+                            launcher::server_add::secret_entry_allowed(l),
+                            saved_servers_supported(s, l),
+                        )
+                    }) else {
+                        return;
+                    };
+                    if allowed {
+                        launcher::saved_server::select(s, target.clone(), allow_secrets, tx);
+                    }
+                }),
+            )
+            .label(a11y_label),
+        );
     }
     let sidecar_rows = sidecars.into_iter().map(|sidecar| (sidecar, None)).chain(
         remote_sidecars
@@ -611,10 +683,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
             }),
         ));
     }
-    let allows_server_add = l
-        .version_meta
-        .as_ref()
-        .is_none_or(launcher::VersionMeta::allows_server_add);
+    let allows_server_add = server_add_supported(s, l);
     let stacked_metrics = theme::measure_stacked(
         cx,
         stacked,
@@ -664,7 +733,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let recent_header_right = Some(theme::recent_header_right(retry, source_icon, source_label));
 
     let recent_filter = has_recents.then(|| {
-        let field =
+        let field = SearchField::boxed(
             layout::hinted_field(&l.recent_query, t("newInstanceLauncher.searchPlaceholder"))
                 .label(t("newInstanceLauncher.searchLabel"))
                 .input_mode(rune::InputMode::Search)
@@ -680,18 +749,34 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                             &mut s.rejected_edit
                         }
                     }
-                })
-                .build(&field_kit(layout::dark()))
-                .key("recent-filter");
+                }),
+            "recent-filter",
+        )
+        .clear_button(
+            !l.recent_query.text.is_empty(),
+            t("sessionList.status.clear"),
+            screen::action_tx(&scope, |s, tx| {
+                if let Some(l) = s.screen.launcher_mut() {
+                    l.recent_query = rune::TextEdit::new("");
+                }
+                tx.focus("recent-filter", tx.focus_visible());
+            }),
+        )
+        .build();
         theme::section_padding(field)
     });
     let recent_body = if !has_recents {
-        theme::empty_state(t("newInstanceLauncher.empty"))
+        rune_theme_codenomad::feedback::EmptyState::row(t("newInstanceLauncher.empty"))
+            .pad(Space::Lg)
+            .centered()
+            .build()
     } else if recents.is_empty() {
-        col()
-            .full_width()
-            .children(recent_filter)
-            .child(theme::empty_state(t("newInstanceLauncher.noMatch")))
+        col().full_width().children(recent_filter).child(
+            rune_theme_codenomad::feedback::EmptyState::row(t("newInstanceLauncher.noMatch"))
+                .pad(Space::Lg)
+                .centered()
+                .build(),
+        )
     } else {
         let mut list = col().full_width().role("list");
         for entry in &recents {

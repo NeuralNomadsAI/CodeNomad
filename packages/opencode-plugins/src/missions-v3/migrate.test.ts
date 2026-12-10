@@ -1,0 +1,465 @@
+import assert from "node:assert/strict"
+import { describe, it } from "node:test"
+import { Automation } from "@opencode/schema/automation"
+import { ProjectID } from "@opencode/schema/project-id"
+import { Session } from "@opencode/schema/session"
+import type { Schema } from "effect"
+import { migrateLegacyMissionsV2ToV3 } from "./migrate"
+import { missionMigratedKey, projectTokenFor } from "./schema"
+import { MissionStoreV3, type MissionStorageAdapter } from "./store"
+
+function createMemoryStorage(): MissionStorageAdapter & { data: Map<string, Schema.Json> } {
+  const data = new Map<string, Schema.Json>()
+  return {
+    data,
+    async get(key) {
+      return data.get(key)
+    },
+    async set(key, value) {
+      data.set(key, JSON.parse(JSON.stringify(value)) as Schema.Json)
+    },
+    async remove(key) {
+      data.delete(key)
+    },
+    async scan({ prefix, after, limit = 100 }) {
+      const keys = [...data.keys()].filter(k => k.startsWith(prefix) && (!after || k > after)).sort()
+      const slice = keys.slice(0, limit)
+      const entries = slice.map(key => ({ key, value: data.get(key)! }))
+      const next = keys.length > limit ? slice.at(-1) : undefined
+      return { entries, ...(next ? { next } : {}) }
+    },
+  }
+}
+
+describe("migrateLegacyMissionsV2ToV3 (anonymized codenomad-career fixture)", () => {
+  it("migrates 1 master + 10 scheduled children, skips 54 tombstones, fixes running/finished drift, deduplicates leaked Source Registry Manager, preserves legacy keys, and short-circuits on rerun", async () => {
+    const projectID = "prj_career_anon"
+    const projectCanonical = "/workspace/codenomad-career"
+    const token = projectTokenFor(projectID, projectCanonical)
+    const storage = createMemoryStorage()
+    const baseTime = 1_760_000_000_000
+
+    const docsPrefix = `codenomad-missions/documents-v1/project/${token}`
+    const journalPrefix = `codenomad-missions/v2/${token}`
+    const calendarPrefix = `codenomad-missions/calendar-v1/${token}`
+    const goalPrefix = `codenomad-missions/coordinator-goal-v1/${token}`
+
+    // 1. Master Mission with coordinatorGoal=true + coordinator-goal-v1 record
+    const masterID = "msn_career_master"
+    await storage.set(`${docsPrefix}/missions/${masterID}`, {
+      version: 1,
+      id: masterID,
+      projectID,
+      projectCanonical,
+      revision: 12,
+      createdAt: baseTime,
+      state: "running",
+      configuration: {
+        title: "Career Search Master",
+        objective: "Coordinate weekly job discovery, scoring, and outreach pipelines.",
+        template: "wayfinder",
+        coordinatorGoal: true,
+        launch: { when: [] },
+      },
+      oneTime: { coordinatorSessionID: "ses_career_master" },
+      history: [],
+    })
+    await storage.set(`${journalPrefix}/${masterID}/evt_001`, {
+      version: 1,
+      id: "evt_001",
+      missionID: masterID,
+      projectID,
+      type: "mission.created",
+      createdAt: baseTime,
+      projectCanonical,
+      title: "Career Search Master",
+      objective: "Coordinate weekly job discovery, scoring, and outreach pipelines.",
+      template: "wayfinder",
+      coordinatorGoal: true,
+      coordinator: { sessionID: "ses_career_master", title: "Career Search Master", location: { directory: projectCanonical } },
+    })
+    await storage.set(`${goalPrefix}/${masterID}`, {
+      version: 1,
+      missionID: masterID,
+      sessionID: "ses_career_master",
+      goalID: "goal_master_live",
+      restartResumes: 1,
+      lastResumedBoot: "boot_prev",
+      updatedAt: baseTime + 5000,
+    })
+
+    // 2. 10 scheduled child Missions prepared by master
+    const childTitles = [
+      "Source Registry Manager",
+      "Daily Board Scraper",
+      "Role Fit Scorer",
+      "Resume Tailor",
+      "Company Signal Watcher",
+      "Recruiter Follow-up",
+      "Portfolio Metrics Sync",
+      "Interview Prep Digest",
+      "Salary Benchmark Pulse",
+      "Weekly Executive Summary",
+    ]
+
+    for (let i = 0; i < childTitles.length; i++) {
+      const childID = `msn_child_${String(i + 1).padStart(2, "0")}`
+      const sessionID = i === 0 ? "ses_source_registry" : `ses_child_${String(i + 1).padStart(2, "0")}`
+      const isDrifted = i === 1
+
+      await storage.set(`${docsPrefix}/missions/${childID}`, {
+        version: 1,
+        id: childID,
+        projectID,
+        projectCanonical,
+        revision: 4 + i,
+        createdAt: baseTime + (i + 1) * 1000,
+        state: "running",
+        configuration: {
+          title: childTitles[i]!,
+          objective: `Run scheduled workflow: ${childTitles[i]!}`,
+          template: "delivery",
+          coordinatorSessionID: sessionID,
+          launch: { timing: { kind: "immediate" } },
+        },
+        history: [{ id: `psg_${i}_1`, createdAt: baseTime + 10_000, settledAt: baseTime + 20_000, outcome: "completed" }],
+      })
+
+      await storage.set(`${journalPrefix}/${childID}/evt_001`, {
+        version: 1,
+        id: "evt_001",
+        missionID: childID,
+        projectID,
+        type: "mission.created",
+        createdAt: baseTime + (i + 1) * 1000,
+        projectCanonical,
+        title: childTitles[i]!,
+        objective: `Run scheduled workflow: ${childTitles[i]!}`,
+        template: "delivery",
+        coordinator: { sessionID, title: childTitles[i]!, location: { directory: projectCanonical } },
+        preparedBy: { missionID: masterID, coordinatorSessionID: "ses_career_master" },
+      })
+
+      if (isDrifted) {
+        await storage.set(`${journalPrefix}/${childID}/evt_002`, {
+          version: 1,
+          id: "evt_002",
+          missionID: childID,
+          projectID,
+          type: "mission.finished",
+          createdAt: baseTime + 30_000,
+          outcome: "completed",
+          summary: "Scraped 42 new roles cleanly.",
+        })
+      }
+
+      if (i < 8) await storage.set(`${calendarPrefix}/cal_${i + 1}`, {
+        version: 1,
+        launched: { automationID: `aut_${i + 1}`, run: 2, missionID: childID, at: baseTime + 20_000, outcome: "completed" },
+        coordinatorSessionID: sessionID,
+        history: [{ at: baseTime + 20_000, outcome: "completed", missionID: childID }],
+        launches: 2,
+      })
+    }
+
+    // 3. One-time Mission with documents-v1 `running` drifted vs journal `mission.finished`
+    const driftedOneTimeID = "msn_drifted_onetime"
+    await storage.set(`${docsPrefix}/missions/${driftedOneTimeID}`, {
+      version: 1,
+      id: driftedOneTimeID,
+      projectID,
+      projectCanonical,
+      revision: 3,
+      createdAt: baseTime + 50_000,
+      state: "running",
+      configuration: { title: "One-time Audit", objective: "Audit initial CV archive", template: "custom", launch: { when: [] } },
+      oneTime: { coordinatorSessionID: "ses_audit_once" },
+      history: [],
+    })
+    await storage.set(`${journalPrefix}/${driftedOneTimeID}/evt_001`, {
+      version: 1,
+      id: "evt_001",
+      missionID: driftedOneTimeID,
+      projectID,
+      type: "mission.created",
+      createdAt: baseTime + 50_000,
+      projectCanonical,
+      title: "One-time Audit",
+      objective: "Audit initial CV archive",
+      template: "custom",
+      coordinator: { sessionID: "ses_audit_once", title: "One-time Audit", location: { directory: projectCanonical } },
+    })
+    await storage.set(`${journalPrefix}/${driftedOneTimeID}/evt_002`, {
+      version: 1,
+      id: "evt_002",
+      missionID: driftedOneTimeID,
+      projectID,
+      type: "mission.finished",
+      createdAt: baseTime + 55_000,
+      outcome: "completed",
+      summary: "Archive audit complete with zero missing CVs.",
+    })
+
+    // 4. Leaked duplicate "Source Registry Manager" sharing the same coordinatorSessionID
+    const leakedDupID = "msn_leaked_source_registry_dup"
+    await storage.set(`${journalPrefix}/${leakedDupID}/evt_001`, {
+      version: 1,
+      id: "evt_001",
+      missionID: leakedDupID,
+      projectID,
+      type: "mission.created",
+      createdAt: baseTime + 500,
+      projectCanonical,
+      title: "Source Registry Manager",
+      objective: "Leaked duplicate copy without schedule",
+      template: "delivery",
+      coordinator: { sessionID: "ses_source_registry", title: "Source Registry Manager", location: { directory: projectCanonical } },
+    })
+
+    // 5. 54 deletion tombstones (30 registry + 14 document tombstones + 10 journal mission.deleted)
+    const registryTombstones = Array.from({ length: 30 }, (_, idx) => ({
+      id: `msn_dead_reg_${idx + 1}`,
+      requestID: `req_${idx + 1}`,
+      deletedAt: baseTime + 60_000 + idx,
+    }))
+    await storage.set(`${docsPrefix}/tombstones`, { version: 1, revision: 30, entries: registryTombstones })
+    await storage.set(`${journalPrefix}/msn_dead_reg_1/evt_001`, {
+      version: 1,
+      id: "evt_001",
+      missionID: "msn_dead_reg_1",
+      projectID,
+      type: "mission.created",
+      createdAt: baseTime,
+      projectCanonical,
+      title: "Should Never Migrate",
+      objective: "Deleted in registry",
+      template: "custom",
+      coordinator: { sessionID: "ses_dead_1", title: "Dead", location: { directory: projectCanonical } },
+    })
+
+    for (let i = 0; i < 14; i++) {
+      const deadID = `msn_dead_doc_${i + 1}`
+      await storage.set(`${docsPrefix}/missions/${deadID}`, {
+        version: 1,
+        id: deadID,
+        projectID,
+        projectCanonical,
+        revision: 2,
+        deletedAt: baseTime + 70_000 + i,
+      })
+    }
+
+    for (let i = 0; i < 10; i++) {
+      const deadID = `msn_dead_jrn_${i + 1}`
+      await storage.set(`${journalPrefix}/${deadID}/evt_001`, {
+        version: 1,
+        id: "evt_001",
+        missionID: deadID,
+        projectID,
+        type: "mission.created",
+        createdAt: baseTime + 100,
+        projectCanonical,
+        title: `Dead Journal ${i}`,
+        objective: "Deleted in journal",
+        template: "custom",
+        coordinator: { sessionID: `ses_dead_jrn_${i}`, title: "Dead", location: { directory: projectCanonical } },
+      })
+      await storage.set(`${journalPrefix}/${deadID}/evt_002`, {
+        version: 1,
+        id: "evt_002",
+        missionID: deadID,
+        projectID,
+        type: "mission.deleted",
+        createdAt: baseTime + 200,
+      })
+    }
+
+    const legacySnapshotBefore = new Map(storage.data)
+
+    const automations = childTitles.map((title, i) => ({
+      id: Automation.ID.make(`aut_${i + 1}`),
+      projectID: ProjectID.make(projectID),
+      directory: projectCanonical,
+      sessionID: Session.ID.make(`ses_cn_schedule_calendar_${token}`),
+      name: title,
+      status: i === 9 ? "paused" as const : "active" as const,
+      tz: "Europe/Paris",
+      trigger: { type: "cron" as const, cron: `0 ${7 + i} * * 1-5` },
+      action: {
+        type: "code" as const,
+        code: "return { state: { last: await tools.codenomad.mission_calendar_run(args) } }",
+        args: {
+          calendar: `cal_${i + 1}`, title,
+          prepared: i < 8 ? `msn_previous_${i}` : `msn_child_${String(i + 1).padStart(2, "0")}`,
+        },
+      },
+    }))
+    const report = await migrateLegacyMissionsV2ToV3(
+      storage, projectID, projectCanonical, () => baseTime + 100_000, async () => automations,
+    )
+    assert.equal(report.skipped, false)
+    assert.equal(report.migrated, 12)
+    assert.equal(report.skippedTombstones, 54)
+    assert.equal(report.deduplicated, 1)
+
+    const store = new MissionStoreV3(storage, projectID, projectCanonical)
+    const docs = await store.list()
+    assert.equal(docs.length, 12)
+
+    const master = docs.find(d => d.id === masterID)!
+    assert.equal(master.parentID, null)
+    assert.equal(master.rootID, masterID)
+    assert.equal(master.goal?.goalID, "goal_master_live")
+    assert.equal(master.goal?.restartResumes, 1)
+    assert.equal(master.nodes.filter(n => n.kind === "mission").length, 10)
+
+    const children = docs.filter(d => d.parentID === masterID)
+    assert.equal(children.length, 10)
+    for (const [i, title] of childTitles.entries()) {
+      const child = children.find(doc => doc.title === title)!
+      assert.equal(child.rootID, masterID)
+      assert.equal(child.autoReport, true)
+      assert.equal(child.schedules.length, 1)
+      assert.equal(child.schedules[0]!.id, `cal:cal_${i + 1}`)
+      assert.deepEqual(child.schedules[0]!.trigger, { type: "cron", cron: `0 ${7 + i} * * 1-5`, tz: "Europe/Paris" })
+      assert.equal(child.status, i === 9 ? "paused" : "idle")
+      assert(child.schedules[0]!.enabled)
+    }
+
+    const driftedChild = docs.find(d => d.id === "msn_child_02")!
+    assert.equal(driftedChild.summary, "Scraped 42 new roles cleanly.")
+    assert.equal(driftedChild.status, "idle")
+
+    const driftedOneTime = docs.find(d => d.id === driftedOneTimeID)!
+    assert.equal(driftedOneTime.status, "completed")
+    assert.equal(driftedOneTime.summary, "Archive audit complete with zero missing CVs.")
+
+    assert.deepEqual(
+      docs.filter(d => d.title === "Source Registry Manager").map(d => d.id),
+      ["msn_child_01"],
+    )
+    assert.equal(docs.some(d => d.id.startsWith("msn_dead_")), false)
+    assert.notEqual(await storage.get(missionMigratedKey(token)), undefined)
+
+    for (const [legacyKey, legacyVal] of legacySnapshotBefore) {
+      assert.deepEqual(storage.data.get(legacyKey), legacyVal)
+    }
+
+    const secondRun = await migrateLegacyMissionsV2ToV3(storage, projectID, projectCanonical,
+      () => baseTime + 200_000, () => assert.fail("Already migrated projects must not read native calendars"))
+    assert.deepEqual(secondRun, {
+      skipped: true,
+      migrated: 0,
+      skippedTombstones: 0,
+      deduplicated: 0,
+      missionIDs: [],
+    })
+  })
+
+  it("preserves 3-level grandparent -> parent -> child sub-mission nodes regardless of order and sanitizes non-integer revisions & blockedBy cycles", async () => {
+    const projectID = "prj_3level"
+    const projectCanonical = "/workspace/3level"
+    const token = projectTokenFor(projectID, projectCanonical)
+    const storage = createMemoryStorage()
+    const baseTime = 1_760_000_000_000
+    const journalPrefix = `codenomad-missions/v2/${token}`
+    const docsPrefix = `codenomad-missions/documents-v1/project/${token}`
+
+    // Intentionally name IDs so child ("msn_a_child") scans BEFORE parent ("msn_b_parent") and grandparent ("msn_c_grand").
+    await storage.set(`${journalPrefix}/msn_a_child/evt_001`, {
+      version: 1, id: "evt_001", missionID: "msn_a_child", projectID, type: "mission.created",
+      createdAt: baseTime + 2000, projectCanonical, title: "Grandchild", objective: "Leaf work", template: "custom",
+      coordinator: { sessionID: "ses_grandchild", title: "Grandchild", location: { directory: projectCanonical } },
+      preparedBy: { missionID: "msn_b_parent", coordinatorSessionID: "ses_parent" },
+    })
+    await storage.set(`${journalPrefix}/msn_b_parent/evt_001`, {
+      version: 1, id: "evt_001", missionID: "msn_b_parent", projectID, type: "mission.created",
+      createdAt: baseTime + 1000, projectCanonical, title: "Parent", objective: "Mid work", template: "custom",
+      coordinator: { sessionID: "ses_parent", title: "Parent", location: { directory: projectCanonical } },
+      preparedBy: { missionID: "msn_c_grand", coordinatorSessionID: "ses_grand" },
+    })
+    await storage.set(`${journalPrefix}/msn_c_grand/evt_001`, {
+      version: 1, id: "evt_001", missionID: "msn_c_grand", projectID, type: "mission.created",
+      createdAt: baseTime, projectCanonical, title: "Grandparent", objective: "Top work", template: "custom",
+      coordinator: { sessionID: "ses_grand", title: "Grandparent", location: { directory: projectCanonical } },
+    })
+    // Also seed a fractional revision and cyclic blockedBy tasks on grandparent.
+    await storage.set(`${docsPrefix}/missions/msn_c_grand`, {
+      version: 1, id: "msn_c_grand", projectID, projectCanonical, revision: 3.7, createdAt: baseTime, state: "running",
+      configuration: { title: "Grandparent", objective: "Top work", template: "custom" },
+    })
+    await storage.set(`${journalPrefix}/msn_c_grand/evt_002`, {
+      version: 1, id: "evt_002", missionID: "msn_c_grand", projectID, type: "task.created", createdAt: baseTime + 10,
+      task: { key: "t1", title: "T1", blockedBy: ["t2"] },
+    })
+    await storage.set(`${journalPrefix}/msn_c_grand/evt_003`, {
+      version: 1, id: "evt_003", missionID: "msn_c_grand", projectID, type: "task.created", createdAt: baseTime + 20,
+      task: { key: "t2", title: "T2", blockedBy: ["t1"] },
+    })
+
+    const report = await migrateLegacyMissionsV2ToV3(storage, projectID, projectCanonical, () => baseTime + 10_000)
+    assert.equal(report.migrated, 3)
+
+    const store = new MissionStoreV3(storage, projectID, projectCanonical)
+    const grand = await store.get("msn_c_grand")
+    const parent = await store.get("msn_b_parent")
+    const child = await store.get("msn_a_child")
+    assert.ok(grand && parent && child)
+
+    assert.equal(grand.revision, 3)
+    assert.equal(grand.parentID, null)
+    assert.equal(grand.rootID, "msn_c_grand")
+    assert.equal(parent.parentID, "msn_c_grand")
+    assert.equal(parent.rootID, "msn_c_grand")
+    assert.equal(child.parentID, "msn_b_parent")
+    assert.equal(child.rootID, "msn_c_grand")
+
+    assert.equal(grand.nodes.some(n => n.kind === "mission" && n.childMissionID === "msn_b_parent"), true)
+    assert.equal(parent.nodes.some(n => n.kind === "mission" && n.childMissionID === "msn_a_child"), true)
+  })
+
+  it("does not attach a new Mission to a parent that already finished earlier, and preserves distinct worker sessionIDs", async () => {
+    const storage = createMemoryStorage()
+    const projectID = "proj_finished_parent"
+    const projectCanonical = "/workspace/repo"
+    const token = projectTokenFor(projectID, projectCanonical)
+    const journalPrefix = `codenomad-missions/v2/${token}`
+    const t0 = 1_700_000_000_000
+
+    await storage.set(`${journalPrefix}/msn_old_done/evt_001`, {
+      version: 1, id: "evt_001", missionID: "msn_old_done", projectID, type: "mission.created",
+      createdAt: t0, projectCanonical, title: "Old Finished", objective: "Done long ago", template: "custom",
+      coordinator: { sessionID: "ses_shared", title: "Old Finished", location: { directory: projectCanonical } },
+    })
+    await storage.set(`${journalPrefix}/msn_old_done/evt_002`, {
+      version: 1, id: "evt_002", missionID: "msn_old_done", projectID, type: "task.created", createdAt: t0 + 100,
+      task: { key: "audit", title: "Audit", brief: "Check" },
+    })
+    await storage.set(`${journalPrefix}/msn_old_done/evt_003`, {
+      version: 1, id: "evt_003", missionID: "msn_old_done", projectID, type: "task.reported", createdAt: t0 + 200,
+      report: { id: "rpt_1", taskKey: "audit", sessionId: "ses_worker_distinct", outcome: "completed", summary: "Done", createdAt: t0 + 200 },
+    })
+    await storage.set(`${journalPrefix}/msn_old_done/evt_004`, {
+      version: 1, id: "evt_004", missionID: "msn_old_done", projectID, type: "mission.finished",
+      createdAt: t0 + 500, outcome: "completed", summary: "All done",
+    })
+    await storage.set(`${journalPrefix}/msn_later_new/evt_001`, {
+      version: 1, id: "evt_001", missionID: "msn_later_new", projectID, type: "mission.created",
+      createdAt: t0 + 10_000, projectCanonical, title: "Later Unrelated", objective: "New work", template: "custom",
+      coordinator: { sessionID: "ses_new", title: "Later Unrelated", location: { directory: projectCanonical } },
+      preparedBy: { missionID: "msn_old_done", coordinatorSessionID: "ses_shared" },
+    })
+
+    const report = await migrateLegacyMissionsV2ToV3(storage, projectID, projectCanonical, () => t0 + 20_000)
+    assert.equal(report.migrated, 2)
+
+    const store = new MissionStoreV3(storage, projectID, projectCanonical)
+    const oldDone = await store.get("msn_old_done")
+    const laterNew = await store.get("msn_later_new")
+    assert.ok(oldDone && laterNew)
+    assert.equal(laterNew.parentID, null)
+    assert.equal(laterNew.rootID, "msn_later_new")
+    assert.equal(oldDone.nodes.some(n => n.kind === "mission"), false)
+    assert.equal(oldDone.nodes.find(n => n.key === "audit")?.sessionID, "ses_worker_distinct")
+  })
+})

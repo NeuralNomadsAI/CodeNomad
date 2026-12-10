@@ -1,10 +1,10 @@
-use super::{CHIP_HEIGHT, GRIP_VERTICAL, SHIELD, ZAP, section_drag};
+use super::{GRIP_VERTICAL, SHIELD, ZAP, section_drag};
 use crate::{
     Length, Space, TextRole, kit,
     layout::{self, Layout, enter_action},
     tokens,
 };
-use rune::{Cursor, El, Span, TextStyle, Tx, col, el, icon, rich, row, text};
+use rune::{Cursor, El, TextStyle, Tx, col, el, icon, row, text};
 use std::rc::Rc;
 
 /// Full-width two-segment Permissions mode toggle matching Solid `ConversationPermissions`:
@@ -61,7 +61,6 @@ pub fn permissions_toggle<S: 'static>(
         };
         let on_pick = choose.clone();
         let mut segment = row()
-            .key(format!("segment{index}"))
             .grow(1.0)
             .min_w(0.0)
             .shrink()
@@ -74,12 +73,6 @@ pub fn permissions_toggle<S: 'static>(
             .fill(fill)
             .border_sides(borders, border)
             .border_layout()
-            .role("radio")
-            .label(*option)
-            .position_in_set(index + 1, 2)
-            .checked(active)
-            .focusable(true)
-            .focus_selected(active)
             .focus_ring(2.0, 2.0, k.c.border_focus)
             .child(
                 icon(icons[index], 14.0)
@@ -97,13 +90,18 @@ pub fn permissions_toggle<S: 'static>(
                     .a11y_hidden(),
             );
         if !disabled {
-            segment = segment
-                .hover(hover_fill)
-                .on_press(move |s: &mut S| on_pick(s, index));
+            segment = segment.hover(hover_fill);
         } else {
             segment = segment.opacity(0.65);
         }
-        group = group.child(segment);
+        let key = format!("segment{index}");
+        let radio = crate::selection_controls::Radio::custom(key.clone(), *option, active, segment)
+            .key(key)
+            .position(index + 1, 2)
+            .aria_disabled_focusable(disabled)
+            .on_select(move |s: &mut S| on_pick(s, index))
+            .build();
+        group = group.child(radio);
     }
 
     let on_commit = choose;
@@ -253,7 +251,7 @@ pub fn status_section_header_with_extra<S: 'static>(
             t.color("focus-ring-color"),
         )
         .hover(t.color("surface-hover-overlay"))
-        .on_press_tx(move |s, tx| on_press(s, tx))
+        .on_press(move |s: &mut S, tx: &mut rune::Tx| on_press(s, tx))
         .on_key(enter_action(action))
         .child(section_left);
     if let Some(chips) = inline_chips {
@@ -542,57 +540,41 @@ pub fn status_section_drag_ghost(title: &str, top: f32) -> El {
 
 /// Flush-left gray italic empty-state copy matching Solid `.right-panel-empty-text` (no card).
 pub fn empty_state_note(message: &str) -> El {
-    let t = tokens(layout::dark());
-    let size = t.number("font-size-sm").px();
-    let font = TextStyle::new(size, t.number("font-weight-regular").px())
-        .lh(size * t.number("line-height-normal").px());
-    rich(message, vec![Span::new(0, message.len()).italic()])
-        .font(font)
-        .color(t.color("text-muted"))
-        .opacity(0.55)
-        .wrap()
-        .role("status")
+    crate::feedback::EmptyState::note(message).build()
 }
 
 /// MCP server status card on `--surface-secondary` with a subtle border, matching Solid `InstanceServiceStatus`.
 pub fn mcp_server_card(help_text: &str, child: El) -> El {
-    let t = tokens(layout::dark());
-    col()
-        .full_width()
-        .fill(t.color("surface-secondary"))
-        .border(1.0, t.color("border-base").alpha(0.5))
-        .border_layout()
-        .px(t.space(Space::Sm).px())
-        .py(t.space(Space::Sm).px())
+    crate::card::Card::secondary()
+        .frame_border(crate::card::CardBorder::Subtle)
+        .pad_style(crate::card::CardPadding::Compact)
         .separate(Space::Xs)
         .help(help_text)
         .child(child)
+        .build()
+}
+
+/// Compact secondary state line inside an MCP server card (connecting, sign-in required, waiting).
+pub fn mcp_status_note(message: &str, warning: bool) -> El {
+    let t = tokens(layout::dark());
+    let color = if warning {
+        t.color("status-warning")
+    } else {
+        t.color("text-muted")
+    };
+    text(message)
+        .text_role(TextRole::Small)
+        .color(color)
+        .truncate()
+        .min_w(0.0)
+        .grow(1.0)
+        .shrink()
 }
 
 /// Compact small-caps token metric chip matching Solid `usage-metrics.css`
 /// (`ENTRÉE 669K`, `SORTIE 31K`, `RAISONNEMENT 32K`, `COÛT Inclus`).
 pub fn token_metric_chip(label: &str, value: &str, full: &str) -> El {
-    let t = tokens(layout::dark());
-    let caption = format!("{label}: {full}");
-    let label_font = TextStyle::new(9.0, t.number("font-weight-medium").px());
-    let value_font = TextStyle::new(10.0, t.number("font-weight-semibold").px());
-    row()
-        .min_h(CHIP_HEIGHT)
-        .items_center()
-        .gap(5.0)
-        .px(t.space(Space::Sm).px())
-        .py(2.0)
-        .radius(t.length(Length::ChipRadius).px())
-        .border(1.0, t.color("border-base"))
-        .border_layout()
-        .label(caption.clone())
-        .help(caption)
-        .child(
-            text(label.to_uppercase())
-                .font(label_font)
-                .color(t.color("text-muted")),
-        )
-        .child(text(value).font(value_font).color(t.color("text-primary")))
+    crate::chip::metric(label, value, full)
 }
 
 /// Wrapping row of compact small-caps token chips for the Status tab.

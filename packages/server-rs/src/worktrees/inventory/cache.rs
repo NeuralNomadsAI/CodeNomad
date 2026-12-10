@@ -121,8 +121,8 @@ pub(crate) struct CachedHttp {
 type CachedError = (Status, Value, bool);
 type SseFlightResult = Option<Option<Arc<Catalogue>>>;
 type SseRead = SharedFuture<BoxFuture<'static, SseFlightResult>>;
-type HttpFlightSuccess = (HttpSnapshot, Option<Arc<crate::opencode::Endpoint>>, u64, bool);
-type HttpFlightError = (CachedError, Option<Arc<crate::opencode::Endpoint>>);
+type HttpFlightSuccess = (HttpSnapshot, Option<Arc<crate::opencode::Endpoint>>, u64, bool, u64);
+type HttpFlightError = (CachedError, Option<Arc<crate::opencode::Endpoint>>, u64);
 type HttpFlightResult = Option<Result<HttpFlightSuccess, HttpFlightError>>;
 type HttpRead = SharedFuture<BoxFuture<'static, HttpFlightResult>>;
 
@@ -162,12 +162,19 @@ struct HttpEntry {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
-enum HttpLane {
+pub(super) enum HttpLane {
     Discovery,
     Registered,
 }
 
-type HttpKey = (Uuid, HttpLane);
+pub(super) type HttpKey = (Uuid, HttpLane);
+
+#[derive(Clone, Copy)]
+pub(super) struct RefreshFlight {
+    pub(super) key: HttpKey,
+    pub(super) id: Uuid,
+    pub(super) start_epoch: u64,
+}
 
 struct AuthorityObservation {
     observation: u64,
@@ -195,6 +202,24 @@ pub(super) fn next_observation() -> u64 {
     use std::sync::atomic::{AtomicU64, Ordering};
     static OBSERVATIONS: AtomicU64 = AtomicU64::new(1);
     OBSERVATIONS.fetch_add(1, Ordering::Relaxed)
+}
+
+/// Capture the cache epoch after `POST /api/worktree/refresh` returns and before `GET /api/worktree`
+/// starts, so a `worktree.updated` event emitted by this refresh does not self-invalidate the scan.
+/// Blocking invalidations (`create`/`remove`/`place`/`git-init`) still fence the flight via
+/// `blocking_reset` and leave `flight.epoch` unchanged so late callers continue serializing behind it.
+pub(super) fn advance_refresh_epoch(cache: &EventCache, flight: Option<RefreshFlight>) -> u64 {
+    let mut cache = cache.lock().unwrap();
+    let observed = cache.stamp();
+    if let Some(flight) = flight
+        && flight.start_epoch >= cache.blocking_reset
+        && let Some(entry) = cache.http_entries.get_mut(&flight.key)
+        && let Some(active) = entry.loading.as_mut()
+        && active.id == flight.id
+    {
+        active.epoch = observed;
+    }
+    observed
 }
 
 #[cfg(test)]
@@ -229,12 +254,13 @@ pub(super) async fn with_after_native_list<F: std::future::Future>(
     }
 }
 
-pub type EventCache = std::sync::Mutex<InventoryCache>;
+pub type EventCache = Arc<std::sync::Mutex<InventoryCache>>;
 
 #[derive(Default)]
 pub struct InventoryCache {
     serial: u64,
     reset: u64,
+    blocking_reset: u64,
     next_generation: u64,
     changed: HashMap<String, u64>,
     sse_generation: HashMap<Uuid, u64>,
@@ -245,6 +271,8 @@ pub struct InventoryCache {
     test_joins: usize,
     #[cfg(test)]
     test_wait_previous: usize,
+    #[cfg(test)]
+    pub(super) test_fail_after_refresh: bool,
 }
 
 impl InventoryCache {
@@ -255,6 +283,15 @@ impl InventoryCache {
     pub(in crate::worktrees) fn valid(&self, stamp: u64, project: Option<&str>) -> bool {
         stamp >= self.reset
             && project.is_none_or(|project| self.changed.get(project).is_none_or(|&changed| stamp >= changed))
+    }
+
+    pub(in crate::worktrees) fn valid_since(
+        &self,
+        start_epoch: u64,
+        observed_epoch: u64,
+        project: Option<&str>,
+    ) -> bool {
+        start_epoch >= self.blocking_reset && self.valid(observed_epoch, project)
     }
 
     pub(in crate::worktrees) fn cached(
@@ -384,6 +421,9 @@ fn invalidate_mode(app: &App, blocking: bool) {
     let mut cache = app.linked_events.lock().unwrap();
     cache.serial += 1;
     cache.reset = cache.serial;
+    if blocking {
+        cache.blocking_reset = cache.serial;
+    }
     cache.changed.clear();
     cache.sse_entries.retain(|_, entry| entry.loading.is_some());
     for entry in cache.sse_entries.values_mut() {

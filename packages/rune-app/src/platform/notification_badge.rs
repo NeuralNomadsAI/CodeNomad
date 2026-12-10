@@ -7,16 +7,12 @@ impl Count {
         std::mem::replace(self, next) != next
     }
 
-    #[cfg(any(
-        all(unix, not(target_os = "macos"), not(mobile)),
-        target_arch = "wasm32",
-        test
-    ))]
+    #[cfg(any(target_arch = "wasm32", test))]
     pub(crate) fn get(self) -> u32 {
         self.0
     }
 
-    #[cfg(any(target_os = "macos", target_os = "windows", test))]
+    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux", test))]
     pub(crate) fn label(self) -> Option<String> {
         match self.0 {
             0 => None,
@@ -25,7 +21,7 @@ impl Count {
         }
     }
 
-    #[cfg(any(target_os = "windows", test))]
+    #[cfg(any(target_os = "windows", target_os = "linux", test))]
     fn taskbar_description(self, sessions: bool) -> String {
         let key = if sessions {
             "settings.notifications.icon.count"
@@ -36,7 +32,7 @@ impl Count {
         crate::strings::t(key).replace("{count}", &count)
     }
 
-    #[cfg(target_os = "windows")]
+    #[cfg(any(target_os = "windows", target_os = "linux"))]
     /// `sessions` counts conversations needing the person instead of unread notifications.
     pub(crate) fn taskbar(self, sessions: bool) -> rune::Taskbar {
         rune::Taskbar::new().badge(self.0, self.taskbar_description(sessions))
@@ -91,7 +87,7 @@ fn badge_labels_are_bounded_and_zero_clears_the_platform_count() {
     for unread in 1..=99 {
         assert!(count.update(unread));
         assert_eq!(count.label(), Some(unread.to_string()));
-        #[cfg(target_os = "windows")]
+        #[cfg(any(target_os = "windows", target_os = "linux"))]
         assert_eq!(count.taskbar(false).count(), unread as u32);
     }
     assert!(count.update(100));
@@ -108,6 +104,6 @@ fn badge_labels_are_bounded_and_zero_clears_the_platform_count() {
     assert_eq!(count.get(), 100);
     assert!(count.update(0));
     assert_eq!(count.label(), None);
-    #[cfg(target_os = "windows")]
+    #[cfg(any(target_os = "windows", target_os = "linux"))]
     assert_eq!(count.taskbar(false).count(), 0);
 }

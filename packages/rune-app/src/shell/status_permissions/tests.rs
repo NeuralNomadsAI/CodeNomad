@@ -415,8 +415,8 @@ fn permission_view_uses_info_tip_status_badge_and_semantic_error_tone_in_both_th
                 .full_height()
                 .child(view(s).unwrap())
                 .children(confirmation(s))
-                .child(settings::palette::save_error("ref-error").key("ref-error"))
-                .child(attachment::status_badge("ref-badge").key("ref-badge"))
+                .child(rune_theme_codenomad::feedback::inline_error("ref-error").key("ref-error"))
+                .child(rune_theme_codenomad::chip::status_badge("ref-badge").key("ref-badge"))
         })
     }
 
@@ -797,9 +797,7 @@ fn reload_button_stays_disabled_while_write_is_in_flight() {
 
     fn render(s: &State, cx: &mut rune::Cx<State>) -> El {
         layout::render(cx, |_| {
-            crate::strings::with_locale("en", || {
-                col().full_width().children(confirmation(s))
-            })
+            crate::strings::with_locale("en", || col().full_width().children(confirmation(s)))
         })
     }
 

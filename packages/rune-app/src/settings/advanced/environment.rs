@@ -1,7 +1,7 @@
 use super::{Preferences, t};
 use rune::{El, TextEdit, col, text};
 use rune_theme_codenomad::{
-    Space, TextRole, field_kit,
+    Space, TextRole, field_kit, info_trigger,
     layout::{self, Layout},
     settings as chrome,
 };
@@ -174,16 +174,17 @@ impl Editor {
                 )
                 .child(chrome::setting_row(
                     mask_title,
-                    chrome::setting_switch(
+                    rune_theme_codenomad::selection_controls::Switch::new(
                         mask_title,
                         !self.unmasked,
-                        !ready || !prefs.supports_atomic_settings_patches(),
-                        move |s| {
-                            let editor = edit(s);
-                            editor.unmasked = !editor.unmasked;
-                            editor.mask_changed = true;
-                        },
-                    ),
+                    )
+                    .disabled(!ready || !prefs.supports_atomic_settings_patches())
+                    .on_toggle(move |s| {
+                        let editor = edit(s);
+                        editor.unmasked = !editor.unmasked;
+                        editor.mask_changed = true;
+                    })
+                    .build(),
                 ))
                 .child(
                     layout::action_row()
@@ -231,7 +232,7 @@ impl Editor {
                 let shared = shared.clone();
                 body = body.child(
                     layout::action_row()
-                        .child(chrome::palette::save_error(t(
+                        .child(rune_theme_codenomad::feedback::inline_error(t(
                             "settings.preferenceSaveFailed",
                         )))
                         .child(layout::button(
@@ -252,7 +253,7 @@ impl Editor {
             "https://codenomad.neuralnomadsai.org/{}/opencode.html#session-environment",
             crate::strings::locale()
         );
-        let info = chrome::info_link(help, move |s: &mut S, tx| {
+        let info = info_trigger::link(title, help, move |s: &mut S, tx| {
             edit(s)
                 .help
                 .open(&url, tx, move |s| Some(&mut edit(s).help));
@@ -261,7 +262,7 @@ impl Editor {
         let help_failed = self
             .help
             .failed()
-            .then(|| chrome::palette::save_error(t("commands.openHelp.failed")));
+            .then(|| rune_theme_codenomad::feedback::inline_error(t("commands.openHelp.failed")));
         chrome::card(
             col()
                 .full_width()

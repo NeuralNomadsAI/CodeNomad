@@ -1,0 +1,220 @@
+import { Tool, type Plugin } from "@opencode/plugin/effect"
+import { Effect, Schema } from "effect"
+import type { MissionRuntimeV3 } from "./runtime"
+import {
+  MissionControlActionSchema,
+  MissionEventConditionV3Schema,
+  MissionNodeStatusSchema,
+  MissionReportOutcomeSchema,
+  MissionTemplateIdSchema,
+  MissionTriggerV3Schema,
+} from "./schema"
+
+export const MISSION_TOOL_NAMESPACE = "mission"
+export const CODENOMAD_TOOL_NAMESPACE = "codenomad"
+export const MISSION_TICK_TOOL_NAME = "mission_tick"
+export const MISSION_TICK_PERMISSION = "codenomad_mission_tick"
+
+const ManageScheduleInputSchema = Schema.Struct({
+  id: Schema.String,
+  name: Schema.String,
+  kind: Schema.Literals(["mission", "prompt"]),
+  enabled: Schema.Boolean,
+  trigger: MissionTriggerV3Schema,
+  prompt: Schema.optionalKey(Schema.String),
+  conditions: Schema.optionalKey(Schema.Array(MissionEventConditionV3Schema)),
+})
+
+const ManageInputSchema = Schema.Struct({
+  action: Schema.Literals(["create", "update", "control"]),
+  missionID: Schema.optionalKey(Schema.String),
+  parentID: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  title: Schema.optionalKey(Schema.String),
+  objective: Schema.optionalKey(Schema.String),
+  notes: Schema.optionalKey(Schema.String),
+  template: Schema.optionalKey(MissionTemplateIdSchema),
+  schedules: Schema.optionalKey(Schema.Array(ManageScheduleInputSchema)),
+  start: Schema.optionalKey(Schema.Boolean),
+  expectedRevision: Schema.optionalKey(Schema.Number),
+  controlAction: Schema.optionalKey(MissionControlActionSchema),
+  deleteSessions: Schema.optionalKey(Schema.Boolean),
+})
+
+const ReadInputSchema = Schema.Struct({
+  missionID: Schema.optionalKey(Schema.String),
+})
+
+const TaskInputSchema = Schema.Struct({
+  action: Schema.Literals(["create", "update", "interrupt"]),
+  missionID: Schema.optionalKey(Schema.String),
+  key: Schema.String,
+  title: Schema.optionalKey(Schema.String),
+  brief: Schema.optionalKey(Schema.String),
+  role: Schema.optionalKey(Schema.String),
+  blockedBy: Schema.optionalKey(Schema.Array(Schema.String)),
+  status: Schema.optionalKey(MissionNodeStatusSchema),
+  sessionID: Schema.optionalKey(Schema.String),
+  summary: Schema.optionalKey(Schema.String),
+})
+
+const ReportInputSchema = Schema.Struct({
+  missionID: Schema.optionalKey(Schema.String),
+  taskKey: Schema.optionalKey(Schema.String),
+  outcome: MissionReportOutcomeSchema,
+  summary: Schema.String,
+  evidence: Schema.optionalKey(Schema.Array(Schema.String)),
+  next: Schema.optionalKey(Schema.Array(Schema.String)),
+})
+
+const TickInputSchema = Schema.Struct({
+  missionID: Schema.String,
+  scheduleID: Schema.String,
+})
+
+function wrapTool<T>(work: () => Promise<T>): Effect.Effect<Tool.Result, Tool.Error> {
+  return Effect.tryPromise({
+    try: async () => ({ content: JSON.stringify(await work(), null, 2) }),
+    catch: error =>
+      new Tool.Error({
+        message: error instanceof Error ? error.message : String(error),
+      }),
+  })
+}
+
+export function registerMissionsV3Tools(ctx: Plugin.Context, runtime: MissionRuntimeV3) {
+  return ctx.tool.transform(editor => {
+    editor.namespace({
+      name: MISSION_TOOL_NAMESPACE,
+      description: "Manage recursive Missions, sub-Missions, tasks, schedules, and structured reports.",
+    })
+
+    // 1. mission_manage
+    editor.add({
+      name: "manage",
+      description:
+        "Create, update, or control a Mission or child sub-Mission. When creating from a Mission session, parentID defaults to the caller's Mission (pass parentID: null for an independent root).",
+      input: ManageInputSchema,
+      options: { namespace: MISSION_TOOL_NAMESPACE, codemode: false },
+      execute: (input, toolCtx) =>
+        wrapTool(async () => {
+          if (input.schedules?.some(s => (s as { kind?: string }).kind === "shell")) {
+            throw new Error("Shell schedules are not allowed via mission_manage")
+          }
+          const callerMission = await runtime.store.findBySessionID(toolCtx.sessionID)
+          if (input.action === "create") {
+            if (!input.title || !input.objective) {
+              throw new Error("mission_manage(create) requires title and objective")
+            }
+            const resolvedParentID =
+              input.parentID !== undefined ? input.parentID : (callerMission?.id ?? null)
+            return runtime.createMission({
+              parentID: resolvedParentID,
+              title: input.title,
+              objective: input.objective,
+              ...(input.notes !== undefined ? { notes: input.notes } : {}),
+              ...(input.template !== undefined ? { template: input.template } : {}),
+              ...(input.schedules !== undefined ? { schedules: input.schedules } : {}),
+              ...(input.start !== undefined ? { start: input.start } : {}),
+            })
+          }
+          const targetID = input.missionID ?? callerMission?.id
+          if (!targetID) throw new Error("missionID is required outside a Mission session")
+          if (input.action === "update") {
+            return runtime.updateMission({
+              missionID: targetID,
+              ...(input.expectedRevision !== undefined ? { expectedRevision: input.expectedRevision } : {}),
+              ...(input.title !== undefined ? { title: input.title } : {}),
+              ...(input.objective !== undefined ? { objective: input.objective } : {}),
+              ...(input.notes !== undefined ? { notes: input.notes } : {}),
+              ...(input.template !== undefined ? { template: input.template } : {}),
+              ...(input.schedules !== undefined ? { schedules: input.schedules } : {}),
+            })
+          }
+          if (!input.controlAction) {
+            throw new Error("mission_manage(control) requires controlAction")
+          }
+          return runtime.controlMission(targetID, input.controlAction, {
+            ...(input.deleteSessions !== undefined ? { deleteSessions: input.deleteSessions } : {}),
+          })
+        }),
+    })
+
+    // 2. mission_read
+    editor.add({
+      name: "read",
+      description:
+        "Inspect the current Mission (or any missionID in the project) with computed tree rollups, schedules, runs, and recent reports.",
+      input: ReadInputSchema,
+      options: { namespace: MISSION_TOOL_NAMESPACE, codemode: false },
+      execute: (input, toolCtx) =>
+        wrapTool(() => runtime.readTree(input.missionID, toolCtx.sessionID)),
+    })
+
+    // 3. mission_task
+    editor.add({
+      name: "task",
+      description: "Create, update, or interrupt a task node inside the current or specified Mission.",
+      input: TaskInputSchema,
+      options: { namespace: MISSION_TOOL_NAMESPACE, codemode: false },
+      execute: (input, toolCtx) =>
+        wrapTool(async () => {
+          const callerMission = await runtime.store.findBySessionID(toolCtx.sessionID)
+          const missionID = input.missionID ?? callerMission?.id
+          if (!missionID) throw new Error("missionID is required outside a Mission session")
+          return runtime.manageTask({
+            missionID,
+            action: input.action,
+            key: input.key,
+            ...(input.title !== undefined ? { title: input.title } : {}),
+            ...(input.brief !== undefined ? { brief: input.brief } : {}),
+            ...(input.role !== undefined ? { role: input.role } : {}),
+            ...(input.blockedBy !== undefined ? { blockedBy: input.blockedBy } : {}),
+            ...(input.status !== undefined ? { status: input.status } : {}),
+            ...(input.sessionID !== undefined ? { sessionID: input.sessionID } : {}),
+            ...(input.summary !== undefined ? { summary: input.summary } : {}),
+          })
+        }),
+    })
+
+    // 4. mission_report
+    editor.add({
+      name: "report",
+      description:
+        "Submit a progress, blocked, completed, or failed report for a task or Mission. Automatically updates the node and reports upward to the parent Mission.",
+      input: ReportInputSchema,
+      options: { namespace: MISSION_TOOL_NAMESPACE, codemode: false },
+      execute: (input, toolCtx) =>
+        wrapTool(() =>
+          runtime.report({
+            callerSessionID: toolCtx.sessionID,
+            ...(input.missionID !== undefined ? { missionID: input.missionID } : {}),
+            ...(input.taskKey !== undefined ? { taskKey: input.taskKey } : {}),
+            outcome: input.outcome,
+            summary: input.summary,
+            ...(input.evidence !== undefined ? { evidence: input.evidence } : {}),
+            ...(input.next !== undefined ? { next: input.next } : {}),
+          }),
+        ),
+    })
+
+    // 5. Internal Code Mode tick tool: codenomad.mission_tick
+    editor.add({
+      name: MISSION_TICK_TOOL_NAME,
+      description: "Internal CodeNomad Mission schedule tick invoked by OpenCode Automations.",
+      input: TickInputSchema,
+      options: {
+        namespace: CODENOMAD_TOOL_NAMESPACE,
+        codemode: true,
+        permission: MISSION_TICK_PERMISSION,
+      },
+      execute: (input, toolCtx) =>
+        wrapTool(async () => {
+          const mission = await runtime.store.get(input.missionID)
+          if (!mission || !mission.sessionID || toolCtx.sessionID !== mission.sessionID) {
+            throw new Error("codenomad.mission_tick must run inside the owning Mission session")
+          }
+          return runtime.handleScheduleTick(input.missionID, input.scheduleID)
+        }),
+    })
+  })
+}

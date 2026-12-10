@@ -29,12 +29,13 @@
 
 ## בנייה מקוד מקור {#build-from-source}
 
-ב־Windows התקינו Visual Studio Build Tools עם ערכת MSVC C++. ב־macOS התקינו את כלי שורת הפקודה של Xcode‏ (`xcode-select --install`). השתמשו ב־Rust `1.99.1` (`rustup`), ב־Git, ב־OpenCode CLI תואם ובגרסת Node.js המקובעת ב־`.node-version` (לסקריפטים של אריזה ועזרה). במחשבי שולחן עבודה x86_64 וב־Linux יש להתקין `nasm` עבור אסמבלי של AVIF; ב־Linux נדרשות גם כותרות פיתוח עבור Vulkan, Wayland/X11, `libxkbcommon`, GTK 3, WebKitGTK 4.1 ו־`pkg-config`. הריצו את הפקודות מעותק פיתוח:
+ב־Windows התקינו Visual Studio Build Tools עם ערכת MSVC C++. ב־macOS התקינו את כלי שורת הפקודה של Xcode‏ (`xcode-select --install`). השתמשו ב־Rust `1.99.1` (`rustup`), ב־Git, ב־OpenCode CLI תואם וב־Bun המובנה של OpenCode המקובע ב־`.opencode-bun` (לסקריפטים של אריזה ועזרה; אין צורך ב־Node.js). במחשבי שולחן עבודה x86_64 וב־Linux יש להתקין `nasm` עבור אסמבלי של AVIF; ב־Linux נדרשות גם כותרות פיתוח עבור Vulkan, Wayland/X11, `libxkbcommon`, GTK 3, WebKitGTK 4.1 ו־`pkg-config`. הריצו את הפקודות מעותק פיתוח:
 
 ```sh
 git clone --branch dev https://github.com/NeuralNomadsAI/CodeNomad.git
 cd CodeNomad
-npm ci --ignore-scripts
+export PATH="$(bash scripts/setup-opencode-bun.sh):$PATH"
+bun install --frozen-lockfile --ignore-scripts
 cargo build --locked -p codenomad-rune-app --bin codenomad-rune
 cargo build --locked --manifest-path packages/server-rs/Cargo.toml
 ```
@@ -56,8 +57,8 @@ cargo build --locked --manifest-path packages/server-rs/Cargo.toml
 | `cargo fmt --all -- --check` | בדיקת עיצוב קוד ב־workspace של Rust (`--manifest-path packages/server-rs/Cargo.toml` לשרת). |
 | `cargo clippy --locked --workspace --all-targets -- -D clippy::correctness -D clippy::suspicious` | הרצת בדיקות Clippy לתקינות ולקוד חשוד. |
 | `cargo run --locked -p rune-style-policy` | אימות עמידה באסימוני ערכת העיצוב ובמדיניות הסגנון. |
-| `npm run test:help` | אימות כל שפות העזרה הציבורית והקישורים. |
-| `npm run build:help` | בניית העזרה הציבורית העצמאית אל `dist/help`. |
+| `bun run test:help` | אימות כל שפות העזרה הציבורית והקישורים. |
+| `bun run build:help` | בניית העזרה הציבורית העצמאית אל `dist/help`. |
 
 בניית העזרה אינה דורשת שירות CodeNomad או OpenCode פועל. ראו [BUILD.md](../../../BUILD.md) לפרטי אריזה ו־[CONTRIBUTING.md](../../../CONTRIBUTING.md) לאימות ממוקד ולנוהלי PR.
 

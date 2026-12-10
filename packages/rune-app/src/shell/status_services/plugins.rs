@@ -23,7 +23,7 @@ use std::collections::{HashMap, HashSet};
 pub(super) const CONSENT_DELAY_S: f64 = 0.6;
 pub(super) const CONSENT_EXPIRY_S: f64 = 120.0;
 pub(super) const INSTALL_PENDING_S: f64 = 120.0;
-const REVISION_RETRY_DELAYS_S: &[f64] = &[0.5, 1.0, 1.5, 2.0, 2.5, 2.5];
+pub(super) const REVISION_RETRY_DELAYS_S: &[f64] = &[0.5, 1.0, 1.5, 2.0, 2.5, 2.5];
 const MAX_PENDING_INSTALLS: usize = 64;
 
 enum ReadOutcome {
@@ -80,6 +80,7 @@ struct PendingAdd {
 struct PendingRemove {
     base: String,
     id: u64,
+    location_epoch: u64,
     directory: String,
     removal: RemovalTarget,
 }
@@ -87,6 +88,7 @@ struct PendingRemove {
 struct PendingPackage {
     base: String,
     id: u64,
+    location_epoch: u64,
     target: String,
 }
 
@@ -607,6 +609,29 @@ impl PluginsPanel {
         self.read.is_some()
     }
 
+    #[cfg(test)]
+    pub(super) fn dirty(&self) -> bool {
+        self.dirty
+    }
+
+    #[cfg(test)]
+    pub(super) fn unconfirmed_revision_scope(&self) -> Option<Scope> {
+        self.unconfirmed_revision_scope
+    }
+
+    #[cfg(test)]
+    pub(super) fn revision_retry_at(&self) -> Option<f64> {
+        self.revision_retry_at
+    }
+
+    #[cfg(test)]
+    pub(super) fn inject_stale_integrations_read(&mut self, snap: Option<IntegrationsSnapshot>) {
+        let (cancel, _cancelled) = bounded(1);
+        let (out, rx) = bounded(1);
+        let _ = out.try_send(snap);
+        self.integrations_read = Some((cancel, rx));
+    }
+
     pub(super) fn mutations_locked(&self) -> bool {
         !self.online || self.write_active || self.write_unconfirmed || self.location_unconfirmed
     }
@@ -855,6 +880,7 @@ impl PluginsPanel {
         self.pending_remove = Some(PendingRemove {
             base: backend.base.clone(),
             id: guard.id(),
+            location_epoch: self.location_epoch,
             directory: directory.clone(),
             removal: removal.clone(),
         });
@@ -900,6 +926,7 @@ impl PluginsPanel {
         self.pending_packages.push(PendingPackage {
             base: backend.base.clone(),
             id: guard.id(),
+            location_epoch: self.location_epoch,
             target: target.clone(),
         });
         platform::spawn(async move {
@@ -1271,7 +1298,12 @@ impl PluginsPanel {
                 })
         {
             self.integrations_read = None;
-            if self.write_active || self.write_unconfirmed || self.dirty || self.read.is_some() {
+            if self.write_active
+                || self.write_unconfirmed
+                || self.integration_actions.in_flight()
+                || self.dirty
+                || self.read.is_some()
+            {
                 self.integrations_dirty = true;
             } else if !self.integrations_dirty {
                 self.integrations_failed = outcome.is_none();
@@ -1302,6 +1334,7 @@ impl PluginsPanel {
             && !self.integrations_handoff
             && !self.write_active
             && !self.write_unconfirmed
+            && !self.integration_actions.in_flight()
             && self.unconfirmed_packages.is_empty()
             && self.integrations_read.is_none()
             && self.read.is_none()
@@ -1470,18 +1503,26 @@ impl PluginsPanel {
             && let Some(outcome) = barrier::result(&Kind::Plugins, &pending.base, pending.id)
         {
             let pending = self.pending_remove.take().unwrap();
-            self.pending_installs.retain(|item| {
-                !(plugins::location_matches(&item.directory, &pending.directory)
-                    && item.scope == pending.removal.scope
-                    && item.spec == pending.removal.target)
-            });
-            if let Err(err) = outcome {
-                let scope_label = t(pending.removal.scope.i18n_key());
-                self.feedback_error = Some(
-                    t(err.remove_source_i18n_key())
-                        .replace("{name}", &pending.removal.target)
-                        .replace("{scope}", scope_label),
-                );
+            let stale_location =
+                pending.location_epoch != self.location_epoch || self.location_unconfirmed;
+            match outcome {
+                Ok(()) => {
+                    self.pending_installs.retain(|item| {
+                        !(plugins::location_matches(&item.directory, &pending.directory)
+                            && item.scope == pending.removal.scope
+                            && item.spec == pending.removal.target)
+                    });
+                }
+                Err(err) => {
+                    if !stale_location {
+                        let scope_label = t(pending.removal.scope.i18n_key());
+                        self.feedback_error = Some(
+                            t(err.remove_source_i18n_key())
+                                .replace("{name}", &pending.removal.target)
+                                .replace("{scope}", scope_label),
+                        );
+                    }
+                }
             }
             self.write_unconfirmed = true;
             self.dirty = true;
@@ -1495,7 +1536,9 @@ impl PluginsPanel {
             let _ = barrier::observe(&kind, &p.base, self.observer, wake);
             if let Some(outcome) = barrier::result(&kind, &p.base, p.id) {
                 let p = self.pending_packages.remove(i);
-                if outcome.is_err() {
+                let stale_location =
+                    p.location_epoch != self.location_epoch || self.location_unconfirmed;
+                if outcome.is_err() && !stale_location {
                     self.feedback_error =
                         Some(t("settings.pluginPackages.error").replace("{target}", &p.target));
                 }

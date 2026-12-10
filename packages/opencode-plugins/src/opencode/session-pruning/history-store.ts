@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto"
 import type { DatabaseSync } from "node:sqlite"
 import { setImmediate as yieldTurn } from "node:timers/promises"
-import { z } from "zod"
+import { Schema } from "effect"
+import { contractSchema, nonNegativeInt } from "../../schema-contract"
 import { historyScopeSQL, historyContent, historyTexts, MAX_MESSAGE_BYTES, HISTORY_SLICE_MS, sliceUtf16Safe, textProjection } from "./history-content"
 import { previewContent } from "./planner"
 import { projectStoredMedia } from "./media-blob"
@@ -10,9 +11,11 @@ import { BEFORE_SESSION_REVERT, hasRevertSeq } from "./navigation-scope"
 import type { HistoryQuery, HistoryNativePage, HistoryHit } from "./history-contract"
 
 export interface HistoryScope { directory: string; workspaceID?: string; sessionID?: string; projectID?: string }
-const cursorSchema = z.object({
-  after: z.number().int().nonnegative(), through: z.number().int().nonnegative(), binding: z.string(),
-}).strict()
+const cursorSchema = contractSchema(Schema.Struct({
+  after: nonNegativeInt,
+  through: nonNegativeInt,
+  binding: Schema.String,
+}))
 
 function mapLowerOffset(text: string, lowerIndex: number): number {
   let lowerOffset = 0
@@ -54,10 +57,12 @@ export async function queryHistoryPage(db: DatabaseSync, scope: HistoryScope, in
   const binding = createHash("sha256").update(JSON.stringify([scope, input.query, input.includeTechnical, input.purpose,
     ...(newestFirst ? ["newest-first"] : [])])).digest("hex")
   const { where, params } = historyScopeSQL(scope)
+  const pruneOnly = input.purpose === "prune"
+  const roleFilter = pruneOnly ? " AND m.type = 'assistant'" : ""
   const visible = input.purpose === "search" && hasRevertSeq(db) ? BEFORE_SESSION_REVERT : ""
   const cursor = input.cursor ? cursorSchema.parse(JSON.parse(Buffer.from(input.cursor, "base64url").toString())) : {
     after: newestFirst ? null : 0,
-    through: Number(db.prepare(`SELECT coalesce(max(m.rowid),0) AS maximum FROM session_message m JOIN session_v2 s ON s.id=m.session_id WHERE ${where}${visible}`).get(...params)?.maximum ?? 0),
+    through: Number(db.prepare(`SELECT coalesce(max(m.rowid),0) AS maximum FROM session_message m JOIN session_v2 s ON s.id=m.session_id WHERE ${where}${visible}${roleFilter}`).get(...params)?.maximum ?? 0),
     binding,
   }
   if (cursor.binding !== binding || (!newestFirst && (cursor.after ?? 0) > cursor.through)) {
@@ -70,7 +75,7 @@ export async function queryHistoryPage(db: DatabaseSync, scope: HistoryScope, in
   const storage = messageStorage(db)
   const dataColumn = countMessagesOnly ? "NULL" : `CASE WHEN ${storage.bytes("m")} <= ? THEN ${textOnly ? textProjection : "m.data"} END`
   const position = newestFirst ? "m.seq" : "m.rowid"
-  const range = `WHERE ${where}${visible} AND m.rowid <= ?`
+  const range = `WHERE ${where}${visible}${roleFilter} AND m.rowid <= ?`
   const seek = cursor.after === null ? "" : ` AND ${position} ${newestFirst ? "<" : ">"} ?`
   const rows = db.prepare(`SELECT ${position} AS position,m.id,m.session_id,m.type,s.directory,s.workspace_id,
     ${dataColumn} AS data

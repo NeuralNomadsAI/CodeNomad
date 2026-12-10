@@ -27,7 +27,7 @@ updates:
       interval: weekly
     open-pull-requests-limit: 0
 
-  # Fastify security fixes share a family PR; unmatched dependencies stay individual.
+  # OpenCode SDK packages share a routine version-update group; unmatched dependencies stay individual.
   # Routine majors require a maintainer decision.
   # The all-dependency rule preserves security coverage, including major fixes.
   - package-ecosystem: npm
@@ -41,11 +41,6 @@ updates:
           - version-update:semver-minor
           - version-update:semver-patch
     groups:
-      fastify-security:
-        applies-to: security-updates
-        patterns:
-          - fastify
-          - "@fastify/*"
       opencode-sdk:
         applies-to: version-updates
         patterns:

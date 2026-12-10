@@ -1,23 +1,12 @@
-use super::{COMPACT_ICON_BTN, MORE_HORIZONTAL, PLUS, SCOPE_COL_WIDTH, overlays};
+use super::{MORE_HORIZONTAL, PLUS, SCOPE_COL_WIDTH, overlays};
 use crate::{
     Space, TextRole, action_menu,
-    icon_button::{IconButton, IconButtonSurface},
-    kit,
-    layout::{self, Layout, enter_action},
+    icon_button::{IconButton, IconButtonProfile},
+    layout::{self, Layout},
     tokens,
 };
-use rune::{Cursor, El, Icon, TextStyle, Tx, col, el, icon, row, text};
+use rune::{El, Icon, TextStyle, Tx, col, el, icon, row, text};
 use std::rc::Rc;
-
-fn compact_button_side() -> f32 {
-    if layout::touch_controls() {
-        tokens(layout::dark())
-            .length(crate::Length::TouchTarget)
-            .px()
-    } else {
-        COMPACT_ICON_BTN
-    }
-}
 
 /// Bordered action in the compact Plugins toolbar.
 pub fn compact_icon_action<S: 'static>(
@@ -26,28 +15,11 @@ pub fn compact_icon_action<S: 'static>(
     disabled: bool,
     press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
-    compact_bordered(IconButton::action(glyph, label), disabled)
+    IconButton::action(glyph, label)
+        .profile(IconButtonProfile::CompactBordered)
+        .disabled(disabled)
         .on_press_tx(press)
         .build()
-}
-
-fn compact_icon_trigger(glyph: &'static Icon, label: &str, disabled: bool, expanded: bool) -> El {
-    compact_bordered(
-        IconButton::<()>::disclosure(glyph, label, expanded),
-        disabled,
-    )
-    .build()
-}
-
-fn compact_bordered<S: 'static>(button: IconButton<S>, disabled: bool) -> IconButton<S> {
-    button
-        .surface(IconButtonSurface::Bordered {
-            fill_role: "surface-control",
-            border_width: 1.0,
-        })
-        .size(compact_button_side())
-        .icon_size(14.0)
-        .disabled(disabled)
 }
 
 pub(super) fn compact_ghost_button<S: 'static>(
@@ -57,8 +29,7 @@ pub(super) fn compact_ghost_button<S: 'static>(
     press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
     IconButton::action(glyph, label)
-        .size(compact_button_side())
-        .icon_size(14.0)
+        .profile(IconButtonProfile::Compact)
         .disabled(disabled)
         .on_press_tx(press)
         .build()
@@ -71,128 +42,10 @@ pub(super) fn compact_ghost_danger_button<S: 'static>(
     press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
     IconButton::danger(glyph, label)
-        .size(compact_button_side())
-        .icon_size(14.0)
+        .profile(IconButtonProfile::Compact)
         .disabled(disabled)
         .on_press_tx(press)
         .build()
-}
-
-/// Semantic color variant for compact plugin/integration activation switches, matching Solid
-/// `PluginActivationSwitch` (`integration ? "primary" : "success"`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SwitchTone {
-    /// Recognized integrations use the theme accent (`--accent-primary`, blue).
-    Accent,
-    /// Plain plugins use the green status-success tint.
-    Success,
-}
-
-/// Compact rounded activation switch matching Solid `PluginActivationSwitch`
-/// (`Switch size="small"` + `styles/components/switches.css`): 26×12px capsule track,
-/// 14×14px circular thumb without dark outline, accent-blue for integrations and green for
-/// plain plugins when active, neutral gray when inactive.
-pub fn activation_switch<S: 'static>(
-    label: &str,
-    checked: bool,
-    disabled: bool,
-    locked: bool,
-    tone: SwitchTone,
-    toggle: impl Fn(&mut S) + 'static,
-) -> El {
-    let dark = layout::dark();
-    let t = tokens(dark);
-    let active_color = match tone {
-        SwitchTone::Accent => t.color("accent-primary"),
-        SwitchTone::Success => t.color("status-success"),
-    };
-    let track_bg = if checked {
-        rune::Color {
-            a: active_color.a * 0.45,
-            ..active_color
-        }
-    } else {
-        let base = t.color("text-muted");
-        rune::Color {
-            a: base.a * if dark { 0.42 } else { 0.35 },
-            ..base
-        }
-    };
-    let thumb_bg = if checked {
-        active_color
-    } else if dark {
-        t.color("text-secondary")
-    } else {
-        t.color("surface-canvas")
-    };
-    let (sw_w, sw_h) = if layout::touch_controls() {
-        let side = t.length(crate::Length::TouchTarget).px();
-        (side, side)
-    } else {
-        (32.0, 20.0)
-    };
-    let ox = (sw_w - 32.0) * 0.5;
-    let oy = (sw_h - 20.0) * 0.5;
-    let track = el()
-        .w(26.0)
-        .h(12.0)
-        .radius(6.0)
-        .fill(track_bg)
-        .pin(Some(ox + 3.0), Some(oy + 4.0), None, None)
-        .a11y_hidden();
-    let thumb_left = if checked { 16.0 } else { 2.0 };
-    let thumb = el()
-        .w(14.0)
-        .h(14.0)
-        .radius(7.0)
-        .fill(thumb_bg)
-        .pin(Some(ox + thumb_left), Some(oy + 3.0), None, None)
-        .a11y_hidden();
-
-    let inactive = disabled || locked;
-    let action = Rc::new(move |s: &mut S, _: &mut Tx| toggle(s));
-    let on_press = action.clone();
-    let mut sw = row()
-        .size(sw_w, sw_h)
-        .role("switch")
-        .label(label)
-        .checked(checked)
-        .disabled(inactive)
-        .focusable(!inactive)
-        .focus_ring(2.0, 1.0, t.color("focus-ring-color"))
-        .child(track)
-        .child(thumb);
-    if !inactive {
-        sw = sw
-            .cursor(Cursor::Pointer)
-            .on_press_tx(move |s, tx| on_press(s, tx))
-            .on_key(enter_action(action));
-    }
-    if locked {
-        sw.opacity(0.45)
-    } else if disabled {
-        sw.opacity(0.5)
-    } else {
-        sw
-    }
-}
-
-/// Green rounded activation switch delegating to [`activation_switch`].
-pub fn success_switch<S: 'static>(
-    label: &str,
-    checked: bool,
-    disabled: bool,
-    locked: bool,
-    toggle: impl Fn(&mut S) + 'static,
-) -> El {
-    activation_switch(
-        label,
-        checked,
-        disabled,
-        locked,
-        SwitchTone::Success,
-        toggle,
-    )
 }
 
 /// Plugins section header row (`[RefreshCw] [+]   GLOBAL   PROJECT`), matching `plugin-controls.css`.
@@ -340,12 +193,9 @@ pub fn plugin_action<S: 'static>(
     disabled: bool,
     select: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> action_menu::Item<S> {
-    let t = tokens(layout::dark());
     let mut item = action_menu::Item::new(key, label, select);
     item.disabled = disabled;
-    item.icon = Some(Rc::new(move || {
-        icon(glyph, t.metric("actionMenuIcon", "width").px()).color(t.color("text-muted"))
-    }));
+    item.icon = Some(Rc::new(move || action_menu::item_icon(glyph)));
     item
 }
 
@@ -379,54 +229,38 @@ pub fn plugin_dialog<S: 'static>(
     body: El,
     dismiss: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
-    let t = tokens(layout::dark());
-    let k = kit(layout::dark());
     let confirming = close.is_none();
-    let card = col()
-        .key(key)
-        .role(if confirming { "alertdialog" } else { "dialog" })
-        .label(title)
-        .description(description.unwrap_or_default())
+    let header = crate::window_frame::UtilityHeader::new(title)
+        .surface(crate::window_frame::HeaderSurface::Plain)
+        .pad_uniform(Space::Sm)
+        .wrap_title(true)
+        .maybe_close_control(close)
+        .build();
+    let scroll_body = col()
         .full_width()
-        .max_w(if confirming { 480.0 } else { 544.0 })
         .shrink()
         .min_h(0.0)
-        .fill(t.color("surface-overlay"))
-        .border(1.0, t.color("border-base"))
-        .border_layout()
-        .modal_tx(true, dismiss)
-        .child(
-            row()
-                .full_width()
-                .items_center()
-                .pad(Space::Sm)
-                .child(
-                    text(title)
-                        .text_role(TextRole::Title)
-                        .role("heading")
-                        .grow(1.0)
-                        .shrink()
-                        .wrap(),
-                )
-                .children(close),
-        )
-        .child(
-            col()
-                .full_width()
-                .shrink()
-                .min_h(0.0)
-                .pad(Space::Md)
-                .scroll(rune::ScrollSpec {
-                    stick_bottom: false,
-                })
-                .child(body),
-        );
-    col()
-        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-        .padding(t.space(Space::Md).px())
-        .center()
-        .fill(t.color("overlay-scrim"))
-        .child(k.elevate(card, &k.elevation.overlay))
+        .pad(Space::Md)
+        .scroll(rune::ScrollSpec {
+            stick_bottom: false,
+        })
+        .child(body);
+    let mut frame = crate::window_frame::WindowFrame::new(title)
+        .key(key)
+        .description(description.unwrap_or_default())
+        .max_width_px(if confirming { 480.0 } else { 544.0 })
+        .shrink_content()
+        .min_height_px(0.0)
+        .header(header)
+        .child(scroll_body);
+    if confirming {
+        frame = frame.alert();
+    }
+    let card = frame
+        .elevation(crate::window_frame::WindowElevation::Overlay)
+        .build()
+        .modal_tx(true, dismiss);
+    crate::window_frame::centered_backdrop(format!("{key}-backdrop"), card)
 }
 
 #[derive(Clone, Copy)]
@@ -457,19 +291,22 @@ pub fn plugin_actions<S: 'static>(
     if items.is_empty() && connection.is_none() {
         return el();
     }
-    if disabled {
-        return compact_icon_trigger(glyph, label, true, false).key(trigger_key);
-    }
-    let trigger = action_menu::trigger(
-        compact_icon_trigger(glyph, label, false, open)
-            .key(trigger_key)
-            .has_popup(rune::HasPopup::Menu)
-            .controls(&menu_key),
+    let (side, _, glyph_size, _) = IconButtonProfile::CompactBordered.metrics(layout::dark());
+    let trigger = action_menu::trigger_view(
+        action_menu::MenuTrigger::compact(label)
+            .glyph(glyph)
+            .bordered()
+            .size(side)
+            .icon_size(glyph_size)
+            .disabled(disabled),
+        open,
+        trigger_key,
+        &menu_key,
         items.first().map(|item| item.key.clone()),
         items.last().map(|item| item.key.clone()),
         change,
     );
-    if !open {
+    if disabled || !open {
         return trigger;
     }
     let t = tokens(layout::dark());
@@ -481,7 +318,7 @@ pub fn plugin_actions<S: 'static>(
             .border_sides([0.0, 0.0, 1.0, 0.0], t.color("border-base"))
             .border_layout()
             .child(
-                icon(&crate::settings::INFO_ICON, 14.0)
+                icon(&crate::icons::INFO, 14.0)
                     .color(t.color("text-muted"))
                     .a11y_hidden(),
             )
@@ -493,22 +330,18 @@ pub fn plugin_actions<S: 'static>(
                     .shrink(),
             )
     });
-    let rows = items.into_iter().map(|item| {
-        let row = action_menu::item_row(item.key.clone(), &item);
-        if item.disabled {
-            row
-        } else {
-            row.on_press_tx(move |s, tx| (item.on_select)(s, tx))
-        }
-    });
     overlays::push(action_menu::surface(
         menu_key,
         label,
         trigger_key,
-        placement,
-        None,
-        touch,
-        connection.into_iter().chain(rows),
+        action_menu::SurfaceOptions {
+            placement,
+            touch,
+            ..Default::default()
+        },
+        connection
+            .into_iter()
+            .chain(action_menu::controlled_rows(items, false)),
         close,
     ));
     trigger

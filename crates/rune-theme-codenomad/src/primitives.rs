@@ -1,8 +1,5 @@
 //! Internal shared UI primitives reused across theme modules.
-use crate::{
-    icon_button::{IconButton, IconButtonSurface},
-    layout, tokens,
-};
+use crate::{layout, tokens};
 use rune::{El, Icon, Key, KeyEvent, Mods, Spring, TextStyle, Tx, el, icon, row};
 use std::rc::Rc;
 
@@ -53,110 +50,6 @@ pub(crate) fn enter_space_or_escape_action<S: 'static>(
         }
         false
     }
-}
-
-/// Geometry and surface role configuration for a square bordered icon button.
-pub(crate) struct BorderedIconButtonSpec {
-    pub dark: bool,
-    pub side: f32,
-    pub glyph_size: f32,
-    pub border_width: f32,
-    pub idle_fill_role: &'static str,
-    pub ink_role: Option<&'static str>,
-    pub disabled: bool,
-}
-
-/// Square bordered icon button with shared active-toggle fills, focus ring, and Enter activation.
-pub(crate) fn bordered_icon_button<S: 'static>(
-    button: IconButton<S>,
-    spec: BorderedIconButtonSpec,
-    press: impl Fn(&mut S, &mut Tx) + 'static,
-) -> El {
-    let mut btn = button
-        .size(spec.side)
-        .icon_size(spec.glyph_size)
-        .surface(IconButtonSurface::Bordered {
-            fill_role: spec.idle_fill_role,
-            border_width: spec.border_width,
-        })
-        .disabled(spec.disabled)
-        .disabled_opacity(0.55)
-        .activate_on_space(false)
-        .on_press_tx(press);
-    if let Some(ink_role) = spec.ink_role {
-        btn = btn.rest_ink(tokens(spec.dark).color(ink_role));
-    }
-    btn.build_for(spec.dark)
-}
-
-/// Square control-surface icon button used in settings toolbars and server rows.
-pub(crate) fn control_icon_button<S: 'static>(
-    glyph: &'static Icon,
-    label: &str,
-    side: f32,
-    disabled: bool,
-    disabled_opacity: f32,
-    activate_on_space: bool,
-    press: impl Fn(&mut S, &mut Tx) + 'static,
-) -> El {
-    control_icon_button_with_mirror(
-        glyph,
-        label,
-        side,
-        disabled,
-        disabled_opacity,
-        activate_on_space,
-        false,
-        press,
-    )
-}
-
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn control_icon_button_mirrored<S: 'static>(
-    glyph: &'static Icon,
-    label: &str,
-    side: f32,
-    disabled: bool,
-    disabled_opacity: f32,
-    activate_on_space: bool,
-    press: impl Fn(&mut S, &mut Tx) + 'static,
-) -> El {
-    control_icon_button_with_mirror(
-        glyph,
-        label,
-        side,
-        disabled,
-        disabled_opacity,
-        activate_on_space,
-        true,
-        press,
-    )
-}
-
-#[allow(clippy::too_many_arguments)]
-fn control_icon_button_with_mirror<S: 'static>(
-    glyph: &'static Icon,
-    label: &str,
-    side: f32,
-    disabled: bool,
-    disabled_opacity: f32,
-    activate_on_space: bool,
-    mirror_in_rtl: bool,
-    press: impl Fn(&mut S, &mut Tx) + 'static,
-) -> El {
-    IconButton::action(glyph, label)
-        .size(side)
-        .icon_size(16.0)
-        .surface(IconButtonSurface::Bordered {
-            fill_role: "surface-control",
-            border_width: 1.0,
-        })
-        .disabled(disabled)
-        .disabled_opacity(disabled_opacity)
-        .mirror_in_rtl(mirror_in_rtl)
-        .activate_on_space(activate_on_space)
-        .on_press_tx(press)
-        .build()
 }
 
 #[derive(Clone, Copy)]

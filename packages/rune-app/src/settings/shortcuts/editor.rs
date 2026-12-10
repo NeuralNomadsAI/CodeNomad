@@ -2,8 +2,9 @@ use super::{Preferences, catalog, record, reserved};
 use crate::strings::t;
 use rune::{El, Key, TextEdit, col, text};
 use rune_theme_codenomad::{
-    Space, TextRole, field_kit,
+    Space, TextRole,
     layout::{self, Layout},
+    search_field::SearchField,
     settings as chrome,
 };
 use serde_json::{Value, json};
@@ -76,18 +77,33 @@ pub(in crate::settings) fn view<S: 'static>(
         .full_width()
         .separate(Space::Sm)
         .child(chrome::input_action_row(
-            layout::hinted_field(filter, t("hotkeys.filter"))
-                .label(t("hotkeys.filter"))
-                .input_mode(rune::InputMode::Search)
-                .on_edit(filter_edit)
-                .build(&field_kit(layout::dark()))
-                .on_input_change(move |s: &mut S, _| {
+            SearchField::boxed(
+                layout::hinted_field(filter, t("hotkeys.filter"))
+                    .label(t("hotkeys.filter"))
+                    .input_mode(rune::InputMode::Search)
+                    .autofill(rune::Autofill::Off)
+                    .on_edit(filter_edit)
+                    .on_change(move |s: &mut S, _| {
+                        if let Some((recording, capture)) = access(s) {
+                            *recording = false;
+                            capture.refused = false;
+                        }
+                    }),
+                "hotkey-filter",
+            )
+            .clear_button(
+                !filter.text.is_empty(),
+                t("sessionList.status.clear"),
+                move |s: &mut S, tx| {
+                    *filter_edit(s) = TextEdit::new("");
                     if let Some((recording, capture)) = access(s) {
                         *recording = false;
                         capture.refused = false;
                     }
-                })
-                .key("hotkey-filter"),
+                    tx.focus("hotkey-filter", tx.focus_visible());
+                },
+            )
+            .build(),
             chrome::secondary_action(t("hotkeys.resetAll"), locked, move |s: &mut S| {
                 if let Some((recording, capture)) = access(s) {
                     *recording = false;
@@ -100,7 +116,7 @@ pub(in crate::settings) fn view<S: 'static>(
         .children(
             prefs
                 .shortcut_failed(None)
-                .then(|| chrome::palette::save_error(t("hotkeys.saveFailed"))),
+                .then(|| rune_theme_codenomad::feedback::inline_error(t("hotkeys.saveFailed"))),
         )
         .children(prefs.shortcuts_failed().then(|| {
             layout::action_row().child(layout::button(
@@ -230,10 +246,14 @@ fn row_view<S: 'static>(
         })
         .collect();
     if editing && refused {
-        extra.push(chrome::palette::save_error(t("hotkeys.reserved")));
+        extra.push(rune_theme_codenomad::feedback::inline_error(t(
+            "hotkeys.reserved",
+        )));
     }
     if failed {
-        extra.push(chrome::palette::save_error(t("hotkeys.saveFailed")));
+        extra.push(rune_theme_codenomad::feedback::inline_error(t(
+            "hotkeys.saveFailed",
+        )));
     }
     let actions = if row.active {
         vec![

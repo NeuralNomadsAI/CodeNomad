@@ -8,17 +8,17 @@ use crate::{
     settings::providers::Target,
     strings::{t, with_locale},
 };
-use codenomad_client::settings::integrations::{BindingState, IntegrationScope};
+use codenomad_client::settings::integrations::BindingState;
 use rune::{Env, Runtime};
 use serde_json::{Value, json};
 use std::{sync::Arc, time::Duration};
 
-struct Harness {
-    panel: Panel,
-    target: Option<Target>,
-    active: bool,
-    locale: &'static str,
-    wake: rune::Waker,
+pub(super) struct Harness {
+    pub(super) panel: Panel,
+    pub(super) target: Option<Target>,
+    pub(super) active: bool,
+    pub(super) locale: &'static str,
+    pub(super) wake: rune::Waker,
 }
 
 fn harness_view(s: &Harness, cx: &mut rune::Cx<Harness>) -> rune::El {
@@ -31,7 +31,7 @@ fn harness_view(s: &Harness, cx: &mut rune::Cx<Harness>) -> rune::El {
     })
 }
 
-fn poll_frame(rt: &mut Runtime<Harness>, now: f64) {
+pub(super) fn poll_frame(rt: &mut Runtime<Harness>, now: f64) {
     rt.update(|s, tx| {
         with_locale(s.locale, || {
             let wake = s.wake.clone();
@@ -41,7 +41,11 @@ fn poll_frame(rt: &mut Runtime<Harness>, now: f64) {
     rt.frame(now);
 }
 
-fn make_runtime(target: Target) -> Runtime<Harness> {
+pub(super) fn make_runtime(target: Target) -> Runtime<Harness> {
+    make_runtime_sized(target, (900.0, 700.0))
+}
+
+pub(super) fn make_runtime_sized(target: Target, size: (f32, f32)) -> Runtime<Harness> {
     let wake: rune::Waker = Arc::new(|| {});
     Runtime::new(
         Harness {
@@ -52,12 +56,12 @@ fn make_runtime(target: Target) -> Runtime<Harness> {
             wake,
         },
         harness_view,
-        (900.0, 700.0),
+        size,
         Env::new(false, 1.0),
     )
 }
 
-fn session_json(id: &str, dir: &str) -> Value {
+pub(super) fn session_json(id: &str, dir: &str) -> Value {
     json!({
         "data": {
             "id": id,
@@ -66,7 +70,7 @@ fn session_json(id: &str, dir: &str) -> Value {
     })
 }
 
-fn sample_catalog(dir: &str, host_state: &str, offers: u32) -> Value {
+pub(super) fn sample_catalog(dir: &str, host_state: &str, offers: u32) -> Value {
     json!({
         "location": { "directory": dir },
         "catalog": { "state": "fresh", "fetchedAt": "2026-11-24T10:00:00Z" },
@@ -124,12 +128,12 @@ fn sample_catalog(dir: &str, host_state: &str, offers: u32) -> Value {
     })
 }
 
-async fn settle_next(rt: &mut Runtime<Harness>, now: f64) {
+pub(super) async fn settle_next(rt: &mut Runtime<Harness>, now: f64) {
     tokio::time::sleep(Duration::from_millis(25)).await;
     poll_frame(rt, now);
 }
 
-fn tree_contains(node: &Value, field: &str, needle: &str) -> bool {
+pub(super) fn tree_contains(node: &Value, field: &str, needle: &str) -> bool {
     if node[field]
         .as_str()
         .is_some_and(|name| name.contains(needle))
@@ -141,138 +145,6 @@ fn tree_contains(node: &Value, field: &str, needle: &str) -> bool {
             .iter()
             .any(|child| tree_contains(child, field, needle))
     })
-}
-
-#[test]
-fn catalog_load_d18_global_only_localized_and_no_polling() {
-    crate::platform::block_on(async {
-        let http = Http::new().await;
-        let target = Target::fixture(http.backend.clone(), "owned", Some("ses_1"));
-        let mut rt = make_runtime(target);
-        poll_frame(&mut rt, 0.0);
-
-        let req_ses = http.accept().await;
-        assert!(
-            req_ses
-                .header
-                .starts_with("GET /workspaces/owned/instance/api/session/ses_1 "),
-            "{}",
-            req_ses.header
-        );
-        req_ses.reply(200, session_json("ses_1", "/repo")).await;
-
-        let req_cat = http.accept().await;
-        assert!(
-            req_cat
-                .header
-                .starts_with("GET /api/workspaces/owned/integrations?directory=%2Frepo "),
-            "{}",
-            req_cat.header
-        );
-        req_cat.reply(200, sample_catalog("/repo", "ok", 0)).await;
-        settle_next(&mut rt, 0.05).await;
-
-        let req_bind = http.accept().await;
-        assert!(
-            req_bind.header.starts_with(
-                "GET /api/workspaces/owned/integrations/blender/binding?directory=%2Frepo&sessionID=ses_1 "
-            ),
-            "{}",
-            req_bind.header
-        );
-        req_bind.reply(200, json!({ "state": "none" })).await;
-        settle_next(&mut rt, 0.1).await;
-
-        let (godot, figma) = {
-            let LoadState::Ready(snapshot) = &rt.state.panel.load else {
-                panic!("expected Ready snapshot");
-            };
-            assert!(snapshot.integrations[0].docs.is_some());
-            assert!(snapshot.integrations[1].docs.is_none());
-            (
-                snapshot.integrations[1].clone(),
-                snapshot.integrations[2].clone(),
-            )
-        };
-
-        rt.update(|s, _| s.locale = "fr");
-        rt.frame(0.12);
-        let tree = rt.accessibility_json();
-        assert!(tree_contains(&tree, "name", "Actualiser"), "{tree}");
-        assert!(
-            tree_contains(&tree, "name", "Ajouter une intégration"),
-            "{tree}"
-        );
-        assert!(
-            tree_contains(&tree, "description", "Global uniquement"),
-            "{tree}"
-        );
-        rt.update(|s, _| s.locale = "en");
-        rt.frame(0.14);
-
-        rt.state.panel.set_scope("godot", IntegrationScope::Project);
-        assert_eq!(
-            rt.state.panel.selected_scope(&godot),
-            IntegrationScope::Global
-        );
-        rt.state.panel.set_scope("figma", IntegrationScope::Project);
-        assert_eq!(
-            rt.state.panel.selected_scope(&figma),
-            IntegrationScope::Project
-        );
-
-        rt.state.panel.request_catalog_install("godot");
-        assert!(matches!(
-            rt.state.panel.confirm,
-            Some(PendingConfirm {
-                install: super::Install::Catalog {
-                    scope: IntegrationScope::Global,
-                    ..
-                },
-                ..
-            })
-        ));
-        rt.state.panel.decide_confirm(true);
-        let req_install = http.accept().await;
-        assert!(
-            req_install.header.starts_with(
-                "POST /api/workspaces/owned/integrations/godot/install?directory=%2Frepo "
-            ),
-            "{}",
-            req_install.header
-        );
-        assert_eq!(req_install.body, json!({ "scope": "global" }));
-        req_install
-            .reply(
-                200,
-                json!({
-                    "scope": "global",
-                    "spec": "@neuralnomads/opencode-godot@^1.0.0",
-                    "reloadPending": true
-                }),
-            )
-            .await;
-        settle_next(&mut rt, 0.2).await;
-        assert_eq!(
-            rt.state.panel.notice.as_ref().map(|n| n.text.as_str()),
-            Some(with_locale("en", || {
-                t("integrations.message.installRequested")
-            }))
-        );
-
-        let req_refresh = http.accept().await;
-        req_refresh
-            .reply(200, sample_catalog("/repo", "ok", 0))
-            .await;
-        settle_next(&mut rt, 0.25).await;
-        let req_bind2 = http.accept().await;
-        req_bind2.reply(200, json!({ "state": "none" })).await;
-        settle_next(&mut rt, 0.3).await;
-
-        poll_frame(&mut rt, 10.0);
-        poll_frame(&mut rt, 60.0);
-        http.quiet().await;
-    });
 }
 
 #[test]

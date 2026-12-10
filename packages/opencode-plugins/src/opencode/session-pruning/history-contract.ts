@@ -1,55 +1,72 @@
-import { z } from "zod"
+import { Effect, Schema } from "effect"
+import { contractSchema, hex64, nonNegativeInt, strMax, strRange, type ContractOutput } from "../../schema-contract"
 import { pruningBlockedSchema, pruneResultSchema } from "./contract"
 
-const id = z.string().min(1).max(256)
-export const historyQuerySchema = z.object({
-  sessionID: id.optional(),
-  query: z.string().max(200).default(""),
-  includeTechnical: z.boolean().default(true),
-  purpose: z.enum(["search", "stats", "prune"]).default("search"),
-  cursor: z.string().max(4096).optional(),
-}).strict().refine(input => input.purpose !== "prune" || Boolean(input.sessionID))
-export type HistoryQuery = z.infer<typeof historyQuerySchema>
-export const historyCandidateSchema = z.object({
-  messageID: id, revision: z.string().regex(/^[a-f0-9]{64}$/),
-  toolCount: z.number().int().nonnegative(), reasoningCount: z.number().int().nonnegative(),
-}).strict()
-export type HistoryCandidate = z.infer<typeof historyCandidateSchema>
-export const historyHitSchema = z.object({
-  sessionID: id, messageID: id, role: z.string().max(32),
-  partIndex: z.number().int().nonnegative(), kind: z.enum(["text", "tool", "reasoning"]),
-  excerpt: z.string().max(320),
-}).strict()
-export type HistoryHit = z.infer<typeof historyHitSchema>
-export const historyPageSchema = z.object({
-  status: z.literal("page"),
-  scanned: z.number().int().nonnegative(),
-  tools: z.number().int().nonnegative(), reasoning: z.number().int().nonnegative(),
-  skipped: z.number().int().nonnegative(),
-  hits: z.array(historyHitSchema).max(32),
-  candidates: z.array(historyCandidateSchema).max(32),
-  cursor: z.string().max(4096).nullable(),
-}).strict()
-export type HistoryPage = z.infer<typeof historyPageSchema>
-export const historyResultSchema = z.union([historyPageSchema, pruningBlockedSchema])
-export type HistoryResult = z.infer<typeof historyResultSchema>
+const id = strRange(1, 256)
+export const historyQuerySchema = contractSchema(Schema.Struct({
+  sessionID: Schema.optional(id),
+  query: strMax(200).pipe(Schema.withDecodingDefault(Effect.succeed(""))),
+  includeTechnical: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+  purpose: Schema.Literals(["search", "stats", "prune"]).pipe(Schema.withDecodingDefault(Effect.succeed("search"))),
+  cursor: Schema.optional(strMax(4096)),
+}).check(Schema.makeFilter(input => input.purpose !== "prune" || Boolean(input.sessionID))))
+export type HistoryQuery = ContractOutput<typeof historyQuerySchema>
+export const historyCandidateSchema = contractSchema(Schema.Struct({
+  messageID: id,
+  revision: hex64,
+  toolCount: nonNegativeInt,
+  reasoningCount: nonNegativeInt,
+}))
+export type HistoryCandidate = ContractOutput<typeof historyCandidateSchema>
+export const historyHitFields = {
+  sessionID: id,
+  messageID: id,
+  role: strMax(32),
+  partIndex: nonNegativeInt,
+  kind: Schema.Literals(["text", "tool", "reasoning"]),
+  excerpt: strMax(320),
+}
+export const historyHitSchema = contractSchema(Schema.Struct(historyHitFields))
+export type HistoryHit = ContractOutput<typeof historyHitSchema>
+const historyPageFields = {
+  status: Schema.Literal("page"),
+  scanned: nonNegativeInt,
+  tools: nonNegativeInt,
+  reasoning: nonNegativeInt,
+  skipped: nonNegativeInt,
+  hits: Schema.Array(historyHitSchema.schema).check(Schema.isMaxLength(32)),
+  candidates: Schema.Array(historyCandidateSchema.schema).check(Schema.isMaxLength(32)),
+  cursor: Schema.NullOr(strMax(4096)),
+}
+export const historyPageSchema = contractSchema(Schema.Struct(historyPageFields))
+export type HistoryPage = ContractOutput<typeof historyPageSchema>
+export const historyResultSchema = contractSchema(Schema.Union([historyPageSchema.schema, pruningBlockedSchema.schema]))
+export type HistoryResult = ContractOutput<typeof historyResultSchema>
 // Broker-only provenance: a shared native project ID does not establish local
 // repository ownership (an independent clone can have the same project ID).
-export const historyNativePageSchema = historyPageSchema.extend({
-  sessions: z.array(z.object({
-    sessionID: id, directory: z.string().min(1).max(4096), workspaceID: id.optional(),
-    scanned: z.number().int().nonnegative(), tools: z.number().int().nonnegative(),
-    reasoning: z.number().int().nonnegative(), skipped: z.number().int().nonnegative(),
-  }).strict()).max(32),
-}).strict()
-export type HistoryNativePage = z.infer<typeof historyNativePageSchema>
-export const historyNativeResultSchema = z.union([historyNativePageSchema, pruningBlockedSchema])
-export type HistoryNativeResult = z.infer<typeof historyNativeResultSchema>
-export const pruneBatchSchema = z.object({
-  sessionID: id, candidates: z.array(historyCandidateSchema).min(1).max(16),
-}).strict().refine(input => new Set(input.candidates.map(item => item.messageID)).size === input.candidates.length)
-export const pruneBatchResultSchema = z.object({
-  results: z.array(z.object({ messageID: id, result: pruneResultSchema }).strict()).max(16),
-}).strict()
-export type PruneBatch = z.infer<typeof pruneBatchSchema>
-export type PruneBatchResult = z.infer<typeof pruneBatchResultSchema>
+export const historyNativeSessionFields = {
+  sessionID: id,
+  directory: strRange(1, 4096),
+  workspaceID: Schema.optional(id),
+  scanned: nonNegativeInt,
+  tools: nonNegativeInt,
+  reasoning: nonNegativeInt,
+  skipped: nonNegativeInt,
+}
+export const historyNativePageSchema = contractSchema(Schema.Struct({
+  ...historyPageFields,
+  sessions: Schema.Array(Schema.Struct(historyNativeSessionFields)).check(Schema.isMaxLength(32)),
+}))
+export type HistoryNativePage = ContractOutput<typeof historyNativePageSchema>
+export const historyNativeResultSchema = contractSchema(Schema.Union([historyNativePageSchema.schema, pruningBlockedSchema.schema]))
+export type HistoryNativeResult = ContractOutput<typeof historyNativeResultSchema>
+export const PRUNE_BATCH_MAX = 512
+export const pruneBatchSchema = contractSchema(Schema.Struct({
+  sessionID: id,
+  candidates: Schema.Array(historyCandidateSchema.schema).check(Schema.isMinLength(1), Schema.isMaxLength(PRUNE_BATCH_MAX)),
+}).check(Schema.makeFilter(input => new Set(input.candidates.map(item => item.messageID)).size === input.candidates.length)))
+export const pruneBatchResultSchema = contractSchema(Schema.Struct({
+  results: Schema.Array(Schema.Struct({ messageID: id, result: pruneResultSchema.schema })).check(Schema.isMaxLength(PRUNE_BATCH_MAX)),
+}))
+export type PruneBatch = ContractOutput<typeof pruneBatchSchema>
+export type PruneBatchResult = ContractOutput<typeof pruneBatchResultSchema>

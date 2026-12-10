@@ -77,6 +77,18 @@ enum Flight {
     },
 }
 
+impl Flight {
+    fn scope(&self) -> &Rc<()> {
+        match self {
+            Flight::Compact { scope, .. }
+            | Flight::Undo { scope, .. }
+            | Flight::Redo { scope, .. }
+            | Flight::PruneScan { scope, .. }
+            | Flight::PruneApply { scope, .. } => scope,
+        }
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Host {
     flight: Option<Flight>,
@@ -84,8 +96,15 @@ pub(super) struct Host {
 }
 
 impl Host {
+    #[cfg(test)]
     pub(super) fn busy(&self) -> bool {
         self.flight.is_some()
+    }
+
+    pub(super) fn busy_for(&self, s: &State) -> bool {
+        self.flight
+            .as_ref()
+            .is_some_and(|flight| s.current_scope(flight.scope()))
     }
 
     pub(super) fn dismiss_confirm(&mut self) {
@@ -116,27 +135,27 @@ pub(super) fn active_session_backend(s: &State) -> Option<Backend> {
 }
 
 pub(in crate::shell) fn can_compact(s: &State) -> bool {
-    active_session_backend(s).is_some() && !s.command_palette.actions.busy()
+    active_session_backend(s).is_some() && !s.command_palette.actions.busy_for(s)
 }
 
 pub(in crate::shell) fn can_undo(s: &State) -> bool {
     crate::chat::message_actions::has_authoritative_history(s)
         && !s.history_detached
         && active_session_backend(s).is_some()
-        && !s.command_palette.actions.busy()
+        && !s.command_palette.actions.busy_for(s)
         && s.messages.iter().any(|m| m.role == "user")
 }
 
 pub(in crate::shell) fn can_redo(s: &State) -> bool {
     s.transcript_display.messages.can_restore()
         && active_session_backend(s).is_some()
-        && !s.command_palette.actions.busy()
+        && !s.command_palette.actions.busy_for(s)
 }
 
 pub(in crate::shell) fn can_prune(s: &State) -> bool {
     active_session_backend(s).is_some()
-        && !s.command_palette.actions.busy()
-        && s.command_palette.actions.prune_confirm.is_none()
+        && !s.command_palette.actions.busy_for(s)
+        && !super::prune_confirm_open(s)
 }
 
 pub(super) fn prune_scanning(s: &State) -> bool {
@@ -258,7 +277,7 @@ pub(crate) fn run_undo(s: &mut State, tx: &mut Tx) {
 }
 
 pub(crate) fn run_redo(s: &mut State, tx: &mut Tx) {
-    if s.command_palette.actions.busy() {
+    if s.command_palette.actions.busy_for(s) {
         return;
     }
     let Some(expected) = s
@@ -499,9 +518,17 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                 {
                     s.transcript_display.messages.confirm_revert(Some(id));
                     reload_active(s, &session_id, tx);
-                    if s.draft.text.is_empty() && s.composer.draft.attachments.is_empty() {
+                    if s.draft.text.is_empty()
+                        && s.composer.draft.attachments.is_empty()
+                        && !s.composer.attachments_missing
+                        && s.composer.recall.is_none()
+                        && !s.composer.device.busy()
+                        && !s.composer.editing_locked()
+                    {
                         s.composer.exit_shell_mode();
                         s.draft.replace_text(&text);
+                        s.composer.draft_was_empty.set(s.draft.text.is_empty());
+                        crate::composer::record_undo_prefill(s);
                         s.composer.picker.changed(&s.draft, &s.reads, &s.wake);
                         tx.focus("composer", false);
                         workspace::capture(s);
@@ -546,7 +573,11 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
             Ok(Ok(boundary)) => {
                 changed = true;
                 if s.current_scope(&scope) {
+                    let cleared = boundary.is_none();
                     s.transcript_display.messages.confirm_revert(boundary);
+                    if cleared {
+                        crate::composer::clear_undo_prefill(s);
+                    }
                     reload_active(s, &session_id, tx);
                 }
             }

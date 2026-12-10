@@ -474,6 +474,12 @@ impl Bridge {
         self.delivery.clone()
     }
 
+    pub(super) fn holds_session(&self, session: &str) -> bool {
+        self.sessions.get(session).is_some_and(|work| {
+            work.flight.is_some() || work.lease.as_ref().is_some_and(Lease::live)
+        })
+    }
+
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     pub(super) fn busy(&self) -> bool {
         !self.sessions.is_empty()
@@ -596,6 +602,7 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     let Some(mut bridge) = s.preview.native_browser_bridge.take() else {
         return false;
     };
+    s.preview.parked.set_eviction_suspended(true);
     for work in bridge.sessions.values_mut() {
         if let Some(flight) = work.flight.take() {
             work.flight = confirm(s, flight);
@@ -639,6 +646,8 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         .sessions
         .retain(|_, work| work.flight.is_some() || work.lease.is_some());
     s.preview.native_browser_bridge = Some(bridge);
+    s.preview.parked.set_eviction_suspended(false);
+    changed |= super::native_browser_views::reap(s);
     changed
 }
 
@@ -1414,5 +1423,304 @@ mod tests {
         assert!(preview.off_site);
         preview.observe(&WebViewEvent::SourceChanged(format!("{content}/a")));
         assert!(!preview.off_site);
+    }
+
+    fn isolated_bridge(wake: Wake) -> Bridge {
+        let (sender, inbox) = bounded(CAPACITY);
+        Bridge {
+            delivery: Delivery(sender, wake),
+            inbox,
+            sessions: HashMap::new(),
+            next_lease: 0,
+        }
+    }
+
+    fn parked_held_session(
+        s: &mut State,
+        bridge: &mut Bridge,
+        tab: &str,
+        backend: &Backend,
+        session: &str,
+        url: &str,
+    ) -> (u64, std::rc::Rc<std::cell::Cell<usize>>) {
+        let session_backend = Backend {
+            session: session.to_owned(),
+            ..backend.clone()
+        };
+        s.preview
+            .native_browser_hold
+            .seed_passive_hold_for_test(tab, session_backend.clone());
+        s.preview.sessions.insert(
+            session.to_owned(),
+            super::super::SessionPreview::new(url.to_owned(), false),
+        );
+        let host = s.preview.parked.ensure_slot(session);
+        host.ensure(
+            None,
+            (ViewKind::WebPreview, session.to_owned()),
+            url,
+            false,
+            None,
+            Default::default(),
+            s.wake.clone(),
+        );
+        let doc = host.document_mut();
+        doc.registration = format!("reg-{session}");
+        doc.ready = true;
+        doc.url = url.to_owned();
+        let witness = doc.witness();
+        let closes = std::rc::Rc::new(std::cell::Cell::new(0));
+        host.track_close_for_test(std::rc::Rc::clone(&closes));
+
+        bridge.next_lease += 1;
+        let lease_id = bridge.next_lease;
+        let lease = Lease {
+            id: lease_id,
+            params: json!({ "sessionID": session }),
+            binding: session_backend,
+            view: View::Main,
+            session: session.to_owned(),
+            registration: format!("reg-{session}"),
+            document: witness,
+            expires: Instant::now() + Duration::from_secs(60),
+            cancelled: Arc::new(|| false),
+            file_chooser_intercepted: false,
+            inflight: None,
+        };
+        assert!(lease_valid(s, &lease, false));
+        bridge.sessions.insert(
+            session.to_owned(),
+            Work {
+                flight: None,
+                lease: Some(lease),
+            },
+        );
+        (lease_id, closes)
+    }
+
+    fn parked_host_with_close_counter(
+        s: &mut State,
+        session: &str,
+        url: &str,
+    ) -> std::rc::Rc<std::cell::Cell<usize>> {
+        s.preview.sessions.insert(
+            session.to_owned(),
+            super::super::SessionPreview::new(url.to_owned(), false),
+        );
+        let host = s.preview.parked.ensure_slot(session);
+        host.ensure(
+            None,
+            (ViewKind::WebPreview, session.to_owned()),
+            url,
+            false,
+            None,
+            Default::default(),
+            s.wake.clone(),
+        );
+        let closes = std::rc::Rc::new(std::cell::Cell::new(0));
+        host.track_close_for_test(std::rc::Rc::clone(&closes));
+        closes
+    }
+
+    fn connected_project_state() -> (State, Backend, String) {
+        let mut s = crate::init();
+        let mut l = crate::launcher::Launcher::fixture();
+        l.set_fixture_host(crate::platform::LocalHost::fixture(|| {
+            crate::platform::ManagedRenewal::Denied
+        }));
+        let project = crate::catalog::Project {
+            id: "ws-1".into(),
+            path: "/project".into(),
+            temporary: false,
+        };
+        let mut backend = Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
+        l.connection = Some(backend.clone());
+        l.project = Some(project.clone());
+        s.screen = crate::Screen::Chat {
+            launcher: Some(Box::new(l)),
+        };
+        let mut ui = crate::workspace::Ui::new();
+        ui.mark_ready();
+        s.workspace = Some(ui);
+        crate::workspace::opened(&mut s, &project);
+        backend.workspace = project.id;
+        backend.session = "ses_active".into();
+        crate::workspace::bound(&mut s, &backend);
+        s.composer.picker.bind(backend.clone());
+        let tab = super::super::active_tab_key(&s);
+        (s, backend, tab)
+    }
+
+    #[test]
+    fn bridge_poll_protects_held_parked_views_during_open_on_fifth_session() {
+        let (mut s, backend, tab) = connected_project_state();
+        let mut bridge = isolated_bridge(s.wake.clone());
+        let mut closes = Vec::new();
+        for i in 0..super::super::native_browser_views::MAX_PARKED_VIEWS {
+            let session = format!("ses_{i}");
+            let url = format!("https://example.test/{i}");
+            let (_, count) =
+                parked_held_session(&mut s, &mut bridge, &tab, &backend, &session, &url);
+            closes.push(count);
+        }
+
+        // Route a 5th background session (`ses_4`) with a passive hold (no recent_until) and send `open`.
+        let fifth_backend = Backend {
+            session: "ses_4".into(),
+            ..backend.clone()
+        };
+        s.preview
+            .native_browser_hold
+            .seed_passive_hold_for_test(&tab, fifth_backend);
+        let (reply_tx, reply_rx) = bounded(1);
+        bridge
+            .delivery
+            .0
+            .try_send(Message::Request(Request {
+                method: "browser.execute".into(),
+                params: json!({
+                    "sessionID": "ses_4",
+                    "command": { "action": "open", "url": "https://example.test/4" },
+                }),
+                binding: None,
+                expires: Instant::now() + Duration::from_secs(30),
+                cancelled: Arc::new(|| false),
+                reply: reply_tx,
+            }))
+            .unwrap();
+        s.preview.native_browser_bridge = Some(bridge);
+
+        let mut rt = rune::Runtime::new(
+            s,
+            |_, _| rune::el(),
+            (800.0, 600.0),
+            rune::Env::new(true, 1.0),
+        );
+        rt.update(|s, tx| {
+            let _ = poll(s, tx);
+        });
+
+        // Request was dispatched and none of the 4 Bridge-held parked views were evicted.
+        assert!(reply_rx.try_recv().is_ok());
+        assert!(!rt.state.preview.parked.is_eviction_suspended());
+        assert_eq!(
+            rt.state.preview.parked.len(),
+            super::super::native_browser_views::MAX_PARKED_VIEWS
+        );
+        for (i, count) in closes.iter().enumerate() {
+            let session = format!("ses_{i}");
+            assert!(
+                rt.state.preview.parked.contains_key(&session),
+                "Bridge-held {session} must not be evicted while Bridge is extracted during poll()"
+            );
+            assert_eq!(count.get(), 0);
+        }
+    }
+
+    #[test]
+    fn preview_poll_reaps_overflow_in_same_tick_when_bridge_flight_or_lease_ends() {
+        let (mut s, backend, tab) = connected_project_state();
+        let mut bridge = isolated_bridge(s.wake.clone());
+        let mut leases = Vec::new();
+        let mut closes = Vec::new();
+        for i in 0..=super::super::native_browser_views::MAX_PARKED_VIEWS {
+            let session = format!("ses_{i}");
+            let url = format!("https://example.test/{i}");
+            let (lease_id, count) =
+                parked_held_session(&mut s, &mut bridge, &tab, &backend, &session, &url);
+            leases.push(lease_id);
+            closes.push(count);
+        }
+        assert_eq!(
+            s.preview.parked.len(),
+            super::super::native_browser_views::MAX_PARKED_VIEWS + 1
+        );
+
+        // End ses_0's lease via PageStep::End and verify preview::poll reaps ses_0 in the exact same tick.
+        bridge
+            .delivery
+            .0
+            .try_send(Message::Step(PageStep::End { lease: leases[0] }))
+            .unwrap();
+        s.preview.native_browser_bridge = Some(bridge);
+
+        let mut rt = rune::Runtime::new(
+            s,
+            |_, _| rune::el(),
+            (800.0, 600.0),
+            rune::Env::new(true, 1.0),
+        );
+        rt.update(|s, tx| {
+            assert!(
+                super::super::poll(s, tx),
+                "preview::poll must report change when reaping after PageStep::End"
+            );
+        });
+        assert_eq!(
+            rt.state.preview.parked.len(),
+            super::super::native_browser_views::MAX_PARKED_VIEWS
+        );
+        assert!(!rt.state.preview.parked.contains_key("ses_0"));
+        assert_eq!(closes[0].get(), 1);
+        for i in 1..=super::super::native_browser_views::MAX_PARKED_VIEWS {
+            assert_eq!(closes[i].get(), 0);
+        }
+
+        // Now add a 5th parked view held by an expired Navigation flight and verify preview::poll reaps it in the same tick.
+        let flight_closes = parked_host_with_close_counter(
+            &mut rt.state,
+            "ses_flight",
+            "https://example.test/flight",
+        );
+        let (reply_tx, _reply_rx) = bounded(1);
+        rt.state
+            .preview
+            .native_browser_bridge
+            .as_mut()
+            .unwrap()
+            .sessions
+            .insert(
+                "ses_flight".into(),
+                Work {
+                    flight: Some(Navigation {
+                        request: Request {
+                            method: "browser.execute".into(),
+                            params: json!({ "sessionID": "ses_flight" }),
+                            binding: None,
+                            expires: Instant::now() - Duration::from_secs(1),
+                            cancelled: Arc::new(|| false),
+                            reply: reply_tx,
+                        },
+                        kind: NavKind::Open,
+                        view: View::Main,
+                        session: "ses_flight".into(),
+                        registration: "reg-flight".into(),
+                        first_navigation: 1,
+                        initial_revision: 0,
+                        expected_url: Some("https://example.test/flight".into()),
+                    }),
+                    lease: None,
+                },
+            );
+        assert_eq!(
+            rt.state.preview.parked.len(),
+            super::super::native_browser_views::MAX_PARKED_VIEWS + 1
+        );
+
+        rt.update(|s, tx| {
+            assert!(
+                super::super::poll(s, tx),
+                "preview::poll must report change when reaping after flight completion"
+            );
+        });
+        assert_eq!(
+            rt.state.preview.parked.len(),
+            super::super::native_browser_views::MAX_PARKED_VIEWS
+        );
+        assert!(!rt.state.preview.parked.contains_key("ses_flight"));
+        assert_eq!(flight_closes.get(), 1);
+        for i in 1..=super::super::native_browser_views::MAX_PARKED_VIEWS {
+            assert_eq!(closes[i].get(), 0);
+        }
     }
 }

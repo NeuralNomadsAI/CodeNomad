@@ -6,7 +6,7 @@ import path from "node:path"
 import { createHash } from "node:crypto"
 import { execFileSync } from "node:child_process"
 import { fileURLToPath, pathToFileURL } from "node:url"
-import { build } from "esbuild"
+import { bundleWithBun } from "../packages/opencode-plugins/scripts/native-plugin-build.mjs"
 
 const [study, output] = process.argv.slice(2)
 assert(study && output && path.isAbsolute(study) && path.isAbsolute(output), "Supply absolute private package and fresh output directories")
@@ -32,18 +32,17 @@ for (const entry of sourceReceipt.published) {
   assert.equal(createHash("sha256").update(content).digest("hex"), entry.sha256, `Published implementation changed: ${entry.file}`)
 }
 const bundle = path.join(output, "plugin.mjs")
-await build({
-  entryPoints: [path.join(repository, "packages/opencode-plugins/src/opencode/session-pruning/desktop-plugin.ts")],
-  outfile: bundle, bundle: true, platform: "node", format: "esm", target: "node22",
+await bundleWithBun({
+  entryPoint: path.join(repository, "packages/opencode-plugins/src/opencode/codenomad/plugin.ts"),
+  outfile: bundle, target: "node", format: "esm",
   // The entry embeds the Design content files as text, like the shared native plugin build.
   loader: { ".md": "text" },
-  banner: { js: 'import { createRequire as __createRequire } from "node:module"; const require = __createRequire(import.meta.url);' },
-    // Use verified isolated native packages; no install or shared service discovery.
-  plugins: [{ name: "exact-existing-native-packages", setup(build) {
-    build.onResolve({ filter: /^(?:@opencode\/|effect(?:\/|$))/ }, async args => {
-      if (args.pluginData?.exactNative) return
-      return build.resolve(args.path, { resolveDir: study, kind: args.kind, pluginData: { exactNative: true } })
-    })
+  banner: 'import { createRequire as __createRequire } from "node:module"; const require = __createRequire(import.meta.url);',
+  // Use verified isolated native packages; no install or shared service discovery.
+  plugins: [{ name: "exact-existing-native-packages", setup(plugin) {
+    plugin.onResolve({ filter: /^(?:@opencode\/|effect(?:\/|$))/ }, args => ({
+      path: Bun.resolveSync(args.path, study),
+    }))
   } }],
 })
 const localPlugin = path.join(output, "config", "plugins")
@@ -57,7 +56,7 @@ execFileSync("git", ["-C", bootstrap, "-c", "user.name=Fixture", "-c", "user.ema
 for (const directory of coldWorktrees) execFileSync("git", ["-C", bootstrap, "worktree", "add", "--quiet", "--detach", directory])
 // Match production discovery of a managed .ts entry, not configured-package
 // directory resolution (which has different host/subpath semantics).
-await fs.writeFile(path.join(localPlugin, "codenomad-session-pruning.ts"), `import {desktopPlugin} from ${JSON.stringify(pathToFileURL(bundle).href)}; export default desktopPlugin(${JSON.stringify(presence)});`)
+await fs.writeFile(path.join(localPlugin, "codenomad.ts"), `import {desktopPlugin} from ${JSON.stringify(pathToFileURL(bundle).href)}; export default desktopPlugin(${JSON.stringify(presence)});`)
 for (const key of ["HOME", "USERPROFILE", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "OPENCODE_CONFIG_DIR"]) process.env[key] = output
 process.env.OPENCODE_DISABLE_AUTOUPDATE = "true"
 process.env.OPENCODE_DB = ":memory:"
@@ -97,7 +96,7 @@ const receipt = await Effect.runPromise(Effect.scoped(Effect.gen(function* () {
   for (const directory of idle) {
     const location = ref(directory), loaded = yield* map.contextEffect(location)
     yield* Context.get(loaded, Plugin.Service).awaitActivation
-    assert(!(yield* Context.get(loaded, Plugin.Service).list()).some(plugin => plugin.id === "codenomad-session-pruning"))
+    assert(!(yield* Context.get(loaded, Plugin.Service).list()).some(plugin => plugin.id === "codenomad"))
     const session = yield* Context.get(context, Session.Service).create({ location, title: "Idle queue fixture", permissions: [{ action: "*", resource: "*", effect: "ask" }] })
     const forms = Context.get(loaded, Form.Service)
     const global = yield* forms.create({ sessionID: "global", title: "Global", fields: [{ key: "number", type: "number", minimum: -Infinity, maximum: Infinity, default: NaN }] })
@@ -127,7 +126,7 @@ const receipt = await Effect.runPromise(Effect.scoped(Effect.gen(function* () {
       if (result.status === status) return result
       yield* Effect.sleep("200 millis")
     }
-    throw new Error(`Presence did not reconcile to HTTP ${status}: ${JSON.stringify({ last, plugins: (yield* Context.get(root, Plugin.Service).list()).filter(plugin => plugin.id === "codenomad-session-pruning") })}`)
+    throw new Error(`Presence did not reconcile to HTTP ${status}: ${JSON.stringify({ last, plugins: (yield* Context.get(root, Plugin.Service).list()).filter(plugin => plugin.id === "codenomad") })}`)
   })
   const absent = yield* request()
   assert.equal(absent.status, 400)
@@ -187,7 +186,7 @@ const receipt = await Effect.runPromise(Effect.scoped(Effect.gen(function* () {
   assert.deepEqual(yield* keys(), before)
   return { status: "passed", pid: process.pid, bun: Bun.version, nativePackages: packages, publishedIntegrity: setupReceipt, publishedSources: sourceReceipt.published,
     transport: "authenticated unmodified published production HTTP router, in-process, no listener", database: ":memory:",
-    productionEntry: "packages/opencode-plugins/src/opencode/session-pruning/desktop-plugin.ts", bundleSha256: createHash("sha256").update(yield* Effect.promise(() => fs.readFile(bundle))).digest("hex"),
+    productionEntry: "packages/opencode-plugins/src/opencode/codenomad/plugin.ts", bundleSha256: createHash("sha256").update(yield* Effect.promise(() => fs.readFile(bundle))).digest("hex"),
     before, after: yield* keys(), coldCount: 100, coldWorktrees, coldConstructed: 0, startsBefore, startsAfter: booted.length,
     memory: { before: memoryBefore, after: process.memoryUsage(), scope: "short isolated fixture, not a memory profile or deployment soak" },
     seeded, snapshots, promise, nonAuthoritative,

@@ -196,18 +196,13 @@ pub fn history<S: 'static>(
         );
     }
 
-    let header = row()
-        .full_width()
-        .min_h(chrome_h)
-        .px(md)
-        .py(xs)
-        .center_y()
-        .justify_between()
-        .gap(sm)
-        .fill(t.color("surface-chrome"))
-        .border_sides([0.0, 0.0, 1.0, 0.0], t.color("border-divider"))
-        .child(header_left)
-        .child(chrome.close_control);
+    let header =
+        crate::window_frame::UtilityHeader::custom_heading(header_left.grow(1.0).min_w(0.0))
+            .surface(crate::window_frame::HeaderSurface::Chrome)
+            .min_height_px(chrome_h)
+            .pad_xy(Space::Md, Space::Xs)
+            .close_control(chrome.close_control)
+            .build();
 
     let toolbar_rows = usize::from(chrome.actions_toolbar.is_some())
         + usize::from(chrome.filter_toolbar.is_some());
@@ -220,32 +215,23 @@ pub fn history<S: 'static>(
     };
     let list_max_h = (panel_max_h - chrome_overhead).max(120.0);
 
-    let mut panel = col()
+    let panel = crate::window_frame::WindowFrame::new(chrome.title)
         .key("notification-history")
-        .role("dialog")
-        .label(chrome.title)
-        .fill(t.color("surface-overlay"))
-        .border(1.0, t.color("border-base"))
-        .child(header);
-    if let Some(actions) = chrome.actions_toolbar {
-        panel = panel.child(actions);
-    }
-    if let Some(filters) = chrome.filter_toolbar {
-        panel = panel.child(filters);
-    }
-    panel = panel.child(
-        col()
-            .key("notification-history-list")
-            .full_width()
-            .max_h(list_max_h)
-            .scroll(ScrollSpec {
-                stick_bottom: false,
-            })
-            .children(body_items),
-    );
-
-    let k = crate::kit(layout::dark());
-    let panel = k.elevate(panel, &k.elevation.floating);
+        .header(header)
+        .maybe_child(chrome.actions_toolbar)
+        .maybe_child(chrome.filter_toolbar)
+        .child(
+            col()
+                .key("notification-history-list")
+                .full_width()
+                .max_h(list_max_h)
+                .scroll(ScrollSpec {
+                    stick_bottom: false,
+                })
+                .children(body_items),
+        )
+        .elevation(crate::window_frame::WindowElevation::Floating)
+        .build();
     if mobile {
         panel
             .w(viewport.0)
@@ -275,14 +261,9 @@ pub fn actions_toolbar<S: 'static>(
 ) -> El {
     let t = tokens(layout::dark());
     let xs = t.space(Space::Xs).px();
-    let sm = t.space(Space::Sm).px();
     let md = t.space(Space::Md).px();
     let control_h = t.length(Length::Control).px();
     let btn_h = t.length(Length::ControlSmall).px();
-    let font_size = t.number("font-size-xs").px();
-    let font_lh = (font_size * t.number("line-height-tight").px()).ceil();
-    let focus_w = t.metric("windowIconFocus", "outlineWidth").px();
-    let focus_o = t.metric("windowIconFocus", "outlineOffset").px();
 
     let mut bar = row()
         .key("notification-actions-toolbar")
@@ -298,36 +279,19 @@ pub fn actions_toolbar<S: 'static>(
         .border_sides([0.0, 0.0, 1.0, 0.0], t.color("border-divider"));
 
     if has_items {
-        let mut mark_btn = row()
+        let mark_btn = crate::button::Button::secondary(mark_all_label)
             .key("notification-mark-all-read")
-            .role("button")
-            .focusable(true)
-            .aria_disabled(!has_unread)
-            .label(mark_all_label)
+            .control_size(rune_kit::ControlSize::Small)
+            .surface(crate::button::ButtonSurface::Outline)
+            .muted(true)
             .help(mark_all_label)
-            .min_h(btn_h)
-            .px(sm)
-            .center()
-            .border(1.0, t.color("border-base"))
-            .fill(Color::TRANSPARENT)
-            .focus_ring(focus_w, focus_o, t.color("focus-ring-color"))
-            .child(
-                text(mark_all_label)
-                    .font(TextStyle::new(font_size, 500.0).lh(font_lh))
-                    .color(t.color("text-secondary")),
-            );
-        if has_unread {
-            let act = Rc::new(on_mark_all);
-            let press = act.clone();
-            mark_btn = mark_btn
-                .hover(t.color("surface-interactive-hover"))
-                .on_press_tx(move |s, tx| press(s, tx))
-                .on_key(enter_action(act));
-        } else {
-            mark_btn = mark_btn.opacity(0.5);
-        }
+            .disabled(!has_unread)
+            .focusable_when_disabled(true)
+            .on_press_tx(on_mark_all)
+            .build();
 
         let clear_btn = crate::icon_button::IconButton::danger(&TRASH_2, clear_all_label)
+            .profile(crate::icon_button::IconButtonProfile::Compact)
             .key("notification-clear-all")
             .size(btn_h)
             .icon_size(ACTION_ICON_SIZE)
@@ -340,6 +304,7 @@ pub fn actions_toolbar<S: 'static>(
 
     let settings_btn =
         crate::icon_button::IconButton::action(&super::super::icons::SETTINGS, settings_label)
+            .profile(crate::icon_button::IconButtonProfile::Compact)
             .key("notification-open-settings")
             .size(btn_h)
             .icon_size(ACTION_ICON_SIZE)
@@ -368,10 +333,8 @@ pub fn filter_bar<S: 'static>(
     let focus_o = t.metric("windowIconFocus", "outlineOffset").px();
 
     let filter_px = (xs + 2.0).min(sm);
-    row()
+    let container = row()
         .key("notification-filter-bar")
-        .role("radiogroup")
-        .label(group_label)
         .full_width()
         .min_h(control_h)
         .px(md)
@@ -380,52 +343,56 @@ pub fn filter_bar<S: 'static>(
         .gap(xs)
         .wrap()
         .fill(t.color("surface-subtle"))
-        .border_sides([0.0, 0.0, 1.0, 0.0], t.color("border-divider"))
-        .children(labels.into_iter().map(|(filter, label)| {
-            let is_active = filter == active;
-            let select_press = select.clone();
-            let select_key = select.clone();
-            let act = Rc::new(move |s: &mut S, tx: &mut Tx| select_key(s, filter, tx));
-            row()
-                .key(format!("notification-filter-{}", filter.key_suffix()))
-                .role("radio")
-                .focusable(true)
-                .checked(is_active)
-                .label(label)
-                .min_h(btn_h)
-                .px(filter_px)
-                .center()
-                .fill(if is_active {
-                    t.color("selection-neutral-strong-bg")
+        .border_sides([0.0, 0.0, 1.0, 0.0], t.color("border-divider"));
+    let filters = labels.map(|(f, _)| f);
+    let items = labels.into_iter().map(|(filter, label)| {
+        let is_active = filter == active;
+        let key = format!("notification-filter-{}", filter.key_suffix());
+        let chip = row()
+            .min_h(btn_h)
+            .px(filter_px)
+            .center()
+            .fill(if is_active {
+                t.color("selection-neutral-strong-bg")
+            } else {
+                Color::TRANSPARENT
+            })
+            .hover(if is_active {
+                t.color("selection-neutral-strong-bg")
+            } else {
+                t.color("surface-interactive-hover")
+            })
+            .border(
+                1.0,
+                t.color(if is_active {
+                    "border-divider"
                 } else {
-                    Color::TRANSPARENT
-                })
-                .hover(if is_active {
-                    t.color("selection-neutral-strong-bg")
-                } else {
-                    t.color("surface-interactive-hover")
-                })
-                .border(
-                    1.0,
-                    t.color(if is_active {
-                        "border-divider"
+                    "border-base"
+                }),
+            )
+            .focus_ring(focus_w, focus_o, t.color("focus-ring-color"))
+            .child(
+                text(label)
+                    .font(TextStyle::new(font_size, 500.0).lh(font_lh))
+                    .color(t.color(if is_active {
+                        "text-primary"
                     } else {
-                        "border-base"
-                    }),
-                )
-                .focus_ring(focus_w, focus_o, t.color("focus-ring-color"))
-                .on_press_tx(move |s, tx| select_press(s, filter, tx))
-                .on_key(enter_action(act))
-                .child(
-                    text(label)
-                        .font(TextStyle::new(font_size, 500.0).lh(font_lh))
-                        .color(t.color(if is_active {
-                            "text-primary"
-                        } else {
-                            "text-secondary"
-                        })),
-                )
-        }))
+                        "text-secondary"
+                    }))
+                    .a11y_hidden(),
+            );
+        crate::selection_controls::Radio::custom(key.clone(), label, is_active, chip).key(key)
+    });
+    crate::selection_controls::RadioGroup::new("notification-filter-bar", group_label)
+        .horizontal()
+        .container(container)
+        .items(items)
+        .on_select_tx(move |s: &mut S, index, _, tx| {
+            if let Some(&filter) = filters.get(index) {
+                select(s, filter, tx);
+            }
+        })
+        .build()
 }
 
 pub fn empty_state(message: &str, key: &'static str) -> El {
@@ -434,23 +401,17 @@ pub fn empty_state(message: &str, key: &'static str) -> El {
     // so the message renders at inherited `--font-size-base`.
     let font_size = t.number("font-size-base").px();
     let font_lh = (font_size * t.number("line-height-normal").px()).ceil();
-    col()
+    crate::feedback::EmptyState::panel(message)
         .key(key)
-        .full_width()
-        .pad(Space::Lg)
-        .center()
-        .gap(t.space(Space::Sm).px())
-        .child(
-            icon(&super::super::icons::BELL, EMPTY_ICON_SIZE)
-                .color(t.color("text-secondary").alpha(0.4))
-                .a11y_hidden(),
+        .icon(
+            &super::super::icons::BELL,
+            EMPTY_ICON_SIZE,
+            t.color("text-secondary").alpha(0.4),
         )
-        .child(
-            text(message)
-                .font(TextStyle::new(font_size, 400.0).lh(font_lh))
-                .color(t.color("text-secondary"))
-                .wrap_anywhere(),
-        )
+        .font(TextStyle::new(font_size, 400.0).lh(font_lh))
+        .title_color(t.color("text-secondary"))
+        .live_status(false)
+        .build()
 }
 
 pub fn group_section(
@@ -555,7 +516,7 @@ pub fn history_item<S: 'static>(
         .min_w(0.0)
         .gap(2.0)
         .focus_ring(focus_w, focus_o, t.color("focus-ring-color"))
-        .on_press_tx(move |s, tx| read_press(s, tx))
+        .on_press(move |s: &mut S, tx: &mut rune::Tx| read_press(s, tx))
         .on_key(enter_action(read_act))
         .child(header_row)
         .child(
@@ -567,34 +528,15 @@ pub fn history_item<S: 'static>(
 
     let mut copy_col = col().grow(1.0).min_w(0.0).gap(xs).child(read_surface);
     if let Some(action) = action {
-        let invoke = Rc::new(action.invoke);
-        let press = invoke.clone();
-        let key_act = Rc::new(move |s: &mut S, tx: &mut Tx| (invoke)(s, tx));
+        let invoke = action.invoke;
         copy_col = copy_col.child(
-            row()
+            crate::button::Button::link(action.label)
+                .control_size(crate::button::ControlSize::Mini)
+                .icon(&crate::file_row_actions::icons::EXTERNAL_LINK)
+                .icon_size(ITEM_ACTION_ICON_SIZE)
                 .key(format!("notification-action-{}", item.id))
-                .role("button")
-                .focusable(true)
-                .label(action.label)
-                .center_y()
-                .gap(xs)
-                .focus_ring(focus_w, focus_o, t.color("focus-ring-color"))
-                .on_press_tx(move |s, tx| (press)(s, tx))
-                .on_key(enter_action(key_act))
-                .child(
-                    icon(
-                        &crate::file_row_actions::icons::EXTERNAL_LINK,
-                        ITEM_ACTION_ICON_SIZE,
-                    )
-                    .color(t.color("accent-primary"))
-                    .a11y_hidden(),
-                )
-                .child(
-                    text(action.label)
-                        .font(TextStyle::new(10.0, 500.0).lh(14.0))
-                        .color(t.color("accent-primary"))
-                        .wrap_anywhere(),
-                ),
+                .on_press_tx(move |s, tx| invoke(s, tx))
+                .build(),
         );
     }
 
@@ -604,26 +546,31 @@ pub fn history_item<S: 'static>(
         on_delete,
     )
     .key(format!("notification-dismiss-{}", item.id));
-    let delete_wrap = row()
-        .key(format!("notification-dismiss-wrap-{}", item.id))
-        .group_opacity(if item.reveal_delete { 1.0 } else { 0.0 }, 1.0)
-        .child(delete_btn);
+    let delete_wrap = crate::list_row::RowActions::new(
+        crate::list_row::RowActionReveal::from_always(item.reveal_delete),
+    )
+    .key(format!("notification-dismiss-wrap-{}", item.id))
+    .child(delete_btn)
+    .build();
 
-    row()
-        .key(format!("notification-{}", item.id))
-        .role("listitem")
-        .full_width()
-        .items_start()
-        .gap(sm)
-        .px(xs)
-        .py(sm)
-        .hover_group()
-        .fill(Color::TRANSPARENT)
-        .hover(hover_bg)
-        .border_sides([0.0, 0.0, 1.0, 0.0], t.color("border-base"))
-        .child(indicator)
-        .child(copy_col)
-        .child(delete_wrap)
+    crate::list_row::apply_divider(
+        row()
+            .key(format!("notification-{}", item.id))
+            .role("listitem")
+            .full_width()
+            .items_start()
+            .gap(sm)
+            .px(xs)
+            .py(sm)
+            .hover_group()
+            .fill(Color::TRANSPARENT)
+            .hover(hover_bg)
+            .child(indicator)
+            .child(copy_col)
+            .child(delete_wrap),
+        layout::dark(),
+        crate::list_row::RowDivider::Base,
+    )
 }
 
 fn linear_to_srgb(channel: f32) -> f32 {

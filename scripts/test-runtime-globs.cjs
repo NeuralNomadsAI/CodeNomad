@@ -18,10 +18,25 @@ function write(name, content = '') {
 }
 const posix = value => value.replaceAll('\\', '/')
 const sorted = values => values.map(posix).sort()
-const lock = JSON.parse(fs.readFileSync(path.join(root, 'package-lock.json')))
-const copies = name => Object.entries(lock.packages).filter(([p]) => p.endsWith('/' + name))
+const { parse: parseJsonc } = load('jsonc-parser')
+const lock = parseJsonc(fs.readFileSync(path.join(root, 'bun.lock'), 'utf8'))
+function lockPackagePath(key) {
+  const parts = key.split('/')
+  const segments = []
+  for (let i = 0; i < parts.length; i++) {
+    segments.push(parts[i].startsWith('@') ? `${parts[i]}/${parts[++i]}` : parts[i])
+  }
+  return path.join('node_modules', segments.join('/node_modules/'))
+}
+const copies = name => Object.entries(lock.packages ?? {})
+  .filter(([, entry]) => Array.isArray(entry) && String(entry[0] ?? '').startsWith(name + '@'))
+  .map(([key, entry]) => {
+    const id = String(entry[0])
+    const at = id.lastIndexOf('@')
+    return [lockPackagePath(key), { version: at > 0 ? id.slice(at + 1) : '' }]
+  })
 
-test('every locked glob/minimatch copy is outside the advisory ranges', () => {
+test('every locked glob/minimatch/cross-spawn copy is outside the advisory ranges', () => {
   for (const [p, entry] of copies('glob')) {
     const [major, minor, patch] = entry.version.split('.').map(Number)
     assert.ok(major < 9 || major > 14 || major === 14 && (minor > 0 || patch >= 6), p)
@@ -29,6 +44,10 @@ test('every locked glob/minimatch copy is outside the advisory ranges', () => {
   for (const [p, entry] of copies('minimatch')) {
     const [major, minor, patch] = entry.version.split('.').map(Number)
     assert.ok(major < 7 || major > 11 || major === 11 && (minor > 0 || patch >= 8), p)
+  }
+  for (const [p, entry] of copies('cross-spawn')) {
+    const [major, minor, patch] = entry.version.split('.').map(Number)
+    assert.ok(major !== 7 || minor > 0 || patch >= 5, p)
   }
 })
 
@@ -176,32 +195,34 @@ test('@npmcli/arborist :path query uses minimatch through the real selector', as
   assert.deepEqual((await tree.querySelectorAll(':path(node_modules/*)')).map(n => n.name), ['a'])
 })
 
-test('rimraf glob removes only matched fixture files (async and sync)', async () => {
-  const { rimraf, rimrafSync } = load('rimraf')
-  write('remove/a.txt'); write('remove/keep.js'); write('remove/.hidden.txt')
-  await rimraf(posix(path.join(fixture, 'remove/*.txt')), { glob: true })
-  assert.deepEqual(fs.readdirSync(path.join(fixture, 'remove')).sort(), ['.hidden.txt', 'keep.js'])
-  rimrafSync(posix(path.join(fixture, 'remove/*.txt')), { glob: { dot: true } })
-  assert.deepEqual(fs.readdirSync(path.join(fixture, 'remove')), ['keep.js'])
-})
+if (copies('rimraf').length > 0) {
+  test('rimraf glob removes only matched fixture files (async and sync)', async () => {
+    const { rimraf, rimrafSync } = load('rimraf')
+    write('remove/a.txt'); write('remove/keep.js'); write('remove/.hidden.txt')
+    await rimraf(posix(path.join(fixture, 'remove/*.txt')), { glob: true })
+    assert.deepEqual(fs.readdirSync(path.join(fixture, 'remove')).sort(), ['.hidden.txt', 'keep.js'])
+    rimrafSync(posix(path.join(fixture, 'remove/*.txt')), { glob: { dot: true } })
+    assert.deepEqual(fs.readdirSync(path.join(fixture, 'remove')), ['keep.js'])
+  })
 
-test('rimraf cancellation stops its glob walk before deleting any matches', async t => {
-  const controller = new AbortController()
-  let reads = 0
-  const sentinel = write('deep/sentinel.txt', 'keep')
-  const io = { readdir(...args) {
-    reads++
-    const cb = args.pop()
-    controller.abort(new Error('cancel-delete'))
-    fs.readdir(...args, (error, entries) => setTimeout(() => cb(error, entries), 20))
-  } }
-  await assert.rejects(load('rimraf').rimraf(posix(path.join(deep, '**/*')), {
-    glob: { signal: controller.signal, fs: io },
-  }), /cancel-delete/)
-  const atReject = reads
-  await delay(150)
-  t.diagnostic(JSON.stringify({ reads, atReject }))
-  assert.equal(reads, 1)
-  assert.equal(reads, atReject)
-  assert.equal(fs.readFileSync(sentinel, 'utf8'), 'keep')
-})
+  test('rimraf cancellation stops its glob walk before deleting any matches', async t => {
+    const controller = new AbortController()
+    let reads = 0
+    const sentinel = write('deep/sentinel.txt', 'keep')
+    const io = { readdir(...args) {
+      reads++
+      const cb = args.pop()
+      controller.abort(new Error('cancel-delete'))
+      fs.readdir(...args, (error, entries) => setTimeout(() => cb(error, entries), 20))
+    } }
+    await assert.rejects(load('rimraf').rimraf(posix(path.join(deep, '**/*')), {
+      glob: { signal: controller.signal, fs: io },
+    }), /cancel-delete/)
+    const atReject = reads
+    await delay(150)
+    t.diagnostic(JSON.stringify({ reads, atReject }))
+    assert.equal(reads, 1)
+    assert.equal(reads, atReject)
+    assert.equal(fs.readFileSync(sentinel, 'utf8'), 'keep')
+  })
+}

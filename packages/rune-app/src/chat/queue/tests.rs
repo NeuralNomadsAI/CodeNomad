@@ -1506,3 +1506,28 @@ fn queued_actions_focus_ownership_and_keyboard_navigation_across_all_four_action
         assert_eq!(focused_key(&rt).as_deref(), Some("queued-copy-q1"));
     });
 }
+
+#[test]
+fn restore_draft_clears_stale_recall_cursor_and_slash_notice() {
+    let mut s = crate::init();
+    s.composer.builtin_slash.notice = Some("old slash error".into());
+    let mut rt = runtime(s);
+    rt.update(|s, tx| {
+        s.draft = rune::edit::TextEdit::new("unsent draft");
+        assert!(crate::composer::recall::fixture_record(
+            s,
+            "older entry".into(),
+            false,
+            crate::workspace::memory_budget::Limits::DEFAULT,
+        ));
+        assert!(crate::composer::recall::step(s, true, true, tx));
+        assert!(s.composer.recall.is_some());
+        restore_draft(s, "Edited queued prompt", tx);
+    });
+    assert_eq!(rt.state.draft.text, "Edited queued prompt");
+    assert!(
+        rt.state.composer.recall.is_none(),
+        "restoring a queued edit into the composer must clear stale recall state"
+    );
+    assert!(rt.state.composer.builtin_slash.notice.is_none());
+}

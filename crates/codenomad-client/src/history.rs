@@ -481,11 +481,12 @@ impl std::fmt::Display for ReasoningLimit {
 impl std::error::Error for ReasoningLimit {}
 
 pub(crate) fn row_resident_bytes(r: &Message) -> usize {
+    let b = crate::content::part_bytes(&r.parts);
     r.body
         .len()
-        .saturating_add(crate::content::bytes(&r.parts))
-        .saturating_sub(crate::content::attachment_bytes(&r.parts))
-        .saturating_sub(crate::content::reasoning_bytes(&r.parts))
+        .saturating_add(b.bytes)
+        .saturating_sub(b.attachment)
+        .saturating_sub(b.reasoning)
 }
 
 fn resident_bytes(rows: &[Row]) -> usize {
@@ -536,38 +537,80 @@ fn stored_size(row: &mut Value) -> Result<usize> {
     fields.extend(kind.map(|kind| ("type".into(), kind)));
     Ok(count.0)
 }
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct RowTotals {
+    pub(crate) resident: usize,
+    pub(crate) reasoning: usize,
+    pub(crate) attachments: usize,
+    pub(crate) media: usize,
+    pub(crate) tool_text: usize,
+}
+
+impl RowTotals {
+    pub(crate) fn of_row(row: &Message) -> Self {
+        let b = crate::content::part_bytes(&row.parts);
+        Self {
+            resident: row
+                .body
+                .len()
+                .saturating_add(b.bytes)
+                .saturating_sub(b.attachment)
+                .saturating_sub(b.reasoning),
+            reasoning: b.reasoning,
+            attachments: b.attachment,
+            media: b.media,
+            tool_text: b.tool_text,
+        }
+    }
+
+    pub(crate) fn of_rows(rows: &[Row]) -> Self {
+        let mut totals = Self::default();
+        for row in rows {
+            totals.add_assign(Self::of_row(row));
+        }
+        totals
+    }
+
+    pub(crate) fn add(self, other: Self) -> Self {
+        Self {
+            resident: self.resident.saturating_add(other.resident),
+            reasoning: self.reasoning.saturating_add(other.reasoning),
+            attachments: self.attachments.saturating_add(other.attachments),
+            media: self.media.saturating_add(other.media),
+            tool_text: self.tool_text.saturating_add(other.tool_text),
+        }
+    }
+
+    pub(crate) fn add_assign(&mut self, other: Self) {
+        *self = self.add(other);
+    }
+
+    pub(crate) fn within_limits(&self) -> Result<()> {
+        if self.resident > MAX_BYTES {
+            return Err(ResidentLimit.into());
+        }
+        if self.reasoning > WINDOW_BYTES {
+            return Err(ReasoningLimit.into());
+        }
+        if self.attachments > WINDOW_BYTES {
+            return Err("resident attachments exceed their bound".into());
+        }
+        if self.media > WINDOW_BYTES {
+            return Err("resident image references exceed their bound".into());
+        }
+        if self.tool_text > MAX_TOOL_TEXT_BYTES {
+            return Err("resident tool text limit reached".into());
+        }
+        Ok(())
+    }
+}
+
 pub fn check(rows: &[Row]) -> Result<()> {
-    let mut ids = HashSet::new();
-    if rows.len() > MAX_ROWS || resident_bytes(rows) > MAX_BYTES {
+    if rows.len() > MAX_ROWS {
         return Err(ResidentLimit.into());
     }
-    if reasoning_bytes(rows) > WINDOW_BYTES {
-        return Err(ReasoningLimit.into());
-    }
-    if rows
-        .iter()
-        .map(|r| crate::content::attachment_bytes(&r.parts))
-        .sum::<usize>()
-        > WINDOW_BYTES
-    {
-        return Err("resident attachments exceed their bound".into());
-    }
-    if rows
-        .iter()
-        .map(|row| crate::content::media_bytes(&row.parts))
-        .sum::<usize>()
-        > WINDOW_BYTES
-    {
-        return Err("resident image references exceed their bound".into());
-    }
-    if rows
-        .iter()
-        .map(|row| crate::content::tool_text_bytes(&row.parts))
-        .sum::<usize>()
-        > MAX_TOOL_TEXT_BYTES
-    {
-        return Err("resident tool text limit reached".into());
-    }
+    RowTotals::of_rows(rows).within_limits()?;
+    let mut ids = HashSet::with_capacity(rows.len());
     if rows.iter().any(|row| !ids.insert(&row.id)) {
         return Err("duplicate native row".into());
     }

@@ -214,6 +214,9 @@ fn no_store(mut response: Response) -> Response {
 }
 
 fn session_directory(session: &Value) -> Option<&str> {
+    if session["location"].get("workspaceID").is_some() {
+        return None;
+    }
     session["location"]["directory"]
         .as_str()
         .or_else(|| session["directory"].as_str())
@@ -1054,6 +1057,22 @@ mod tests {
         let (status, body, _) = run_case(None, false, true).await;
         assert_eq!(status, Status::OK);
         assert_eq!(body, json!({ "status": "unavailable" }));
+    }
+
+    #[test]
+    fn session_directory_rejects_foreign_workspace_id() {
+        let path = if cfg!(windows) { r"C:\workspace\project" } else { "/workspace/project" };
+        let local = json!({
+            "id": "ses_local",
+            "location": { "directory": path }
+        });
+        assert_eq!(session_directory(&local), Some(path));
+
+        let foreign = json!({
+            "id": "ses_foreign_ws",
+            "location": { "directory": path, "workspaceID": "ws_other" }
+        });
+        assert_eq!(session_directory(&foreign), None);
     }
 
     #[tokio::test]

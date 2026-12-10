@@ -15,8 +15,6 @@ use tokio::sync::{mpsc, watch};
 use zbus::zvariant::Value;
 use zbus::{Connection, MatchRule, Message, MessageStream, connection::Builder, message::Type};
 
-mod badge;
-
 const DESKTOP_ID: &str = "codenomad-rune";
 const NOTIFICATIONS: &str = "org.freedesktop.Notifications";
 const PATH: &str = "/org/freedesktop/Notifications";
@@ -59,16 +57,13 @@ struct Notice {
 
 pub(crate) struct Delivery {
     notices: mpsc::Sender<Notice>,
-    badge: watch::Sender<u32>,
 }
 
 impl Delivery {
     pub(crate) fn new() -> Option<Self> {
         let (notices, receive) = mpsc::channel(RETAINED);
-        let (badge, counts) = watch::channel(0);
         crate::platform::spawn(run(receive));
-        crate::platform::spawn(badge::run(counts));
-        Some(Self { notices, badge })
+        Some(Self { notices })
     }
 
     pub(crate) fn observe_permission(wake: rune::Waker) -> watch::Receiver<Permission> {
@@ -100,10 +95,6 @@ impl Delivery {
             })
             .ok()?;
         Some(presented)
-    }
-
-    pub(crate) fn set_badge(&self, count: u32) {
-        self.badge.send_replace(count);
     }
 }
 

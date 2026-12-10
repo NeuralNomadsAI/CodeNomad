@@ -327,11 +327,11 @@ fn an_earlier_reader_sync_does_not_allow_a_second_page_and_resident_first_is_loc
         assert!(commands.try_recv().is_err() && !cancelled.is_closed());
         crate::chat::reader::cancel_page(s);
         s.can_older = false;
-        crate::chat::reader::oldest(s, tx);
+        assert!(crate::chat::reader::oldest(s, tx));
         assert!(commands.try_recv().is_err());
     });
     rt.frame(0.016);
-    assert!(rt.find("oldest").is_some());
+    assert!(rt.find("oldest").is_none());
 }
 
 #[test]

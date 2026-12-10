@@ -886,7 +886,7 @@ impl Editor {
         }
         if let Some(key) = self.notice {
             let notice = if self.conflict || key.contains(".errors.") {
-                chrome::palette::save_error(t(key))
+                rune_theme_codenomad::feedback::inline_error(t(key))
             } else {
                 text(t(key)).text_role(TextRole::Small).role("status")
             };
@@ -941,7 +941,7 @@ impl Editor {
 pub(super) fn confirm_discard<S: 'static>(
     decide: impl Fn(&mut S, bool, &mut rune::Tx) + 'static,
 ) -> El {
-    rune_theme_codenomad::document_reader::editor::confirmation(
+    rune_theme_codenomad::document_reader::editor::confirmation_danger(
         layout::dark(),
         t("settings.configFiles.confirmDiscard.message"),
         t("settings.configFiles.confirmDiscard.cancelLabel"),

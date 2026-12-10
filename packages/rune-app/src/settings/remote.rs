@@ -4,9 +4,9 @@ use codenomad_client::{
     Receiver, Sender, bounded,
     settings::remote::{self, Device, Pairing, Status, TunnelState},
 };
-use rune::{El, Waker, col, text};
+use rune::{El, Waker, col};
 use rune_theme_codenomad::{
-    Space, TextRole,
+    Space, info_trigger,
     layout::{self, Layout},
     settings as chrome,
 };
@@ -1230,7 +1230,7 @@ impl Remote {
                 display_state.i18n_key()
             };
             let disabled_info = status.disabled_by_administrator.then(|| {
-                chrome::info_tip(
+                info_trigger::tip(
                     t("remoteControl.state.disabled"),
                     t("remoteControl.disabled.info"),
                     self.disabled_info_open,
@@ -1274,7 +1274,7 @@ impl Remote {
                         .as_ref()
                         .is_none_or(|shown| shown.as_str() != *err)
             }) {
-                rc = rc.child(chrome::palette::save_error(err));
+                rc = rc.child(rune_theme_codenomad::feedback::inline_error(err));
             }
 
             if status.manageable && !status.disabled_by_administrator {
@@ -1343,31 +1343,18 @@ impl Remote {
                         }
                     });
                     let link_label = t("remoteControl.direct.newLink");
-                    rc = rc.child(
-                        col()
-                            .key("remote-direct-pairing")
-                            .full_width()
-                            .separate(Space::Sm)
-                            .child(
-                                text(t("remoteControl.direct.title"))
-                                    .text_role(TextRole::Title)
-                                    .role("heading"),
-                            )
-                            .child(text(origin_label).text_role(TextRole::Label).wrap())
-                            .child(chrome::build_stacked_picker(picker, layers))
-                            .child(
-                                layout::action_row().child(
-                                    control(link_label, false, false, Action::PairDirect)
-                                        .label(&format!("{link_label} · {origin}"))
-                                        .key("remote-direct-new-link"),
-                                ),
-                            ),
-                    );
+                    rc = rc.child(chrome::remote_direct_pairing_row(
+                        t("remoteControl.direct.title"),
+                        chrome::build_stacked_picker(picker, layers),
+                        control(link_label, false, false, Action::PairDirect)
+                            .label(&format!("{link_label} · {origin}"))
+                            .key("remote-direct-new-link"),
+                    ));
                 }
 
                 let previews_next = !status.previews;
                 let previews_shared = shared.clone();
-                let previews_info = chrome::info_tip(
+                let previews_info = info_trigger::tip(
                     t("remoteControl.previews.title"),
                     t("remoteControl.previews.info"),
                     self.previews_info_open,
@@ -1378,21 +1365,23 @@ impl Remote {
                     },
                 )
                 .key("remote-control-previews-info");
-                let previews_switch = chrome::setting_switch(
+                let previews_switch = rune_theme_codenomad::selection_controls::Switch::new(
                     t("remoteControl.previews.title"),
                     status.previews,
-                    !available || busy || starting || self.needs_read || !self.snapshot_verified,
-                    move |s: &mut S| {
-                        let Some(state) = access(s) else { return };
-                        let prefs = previews_shared.borrow();
-                        if let Some(backend) = prefs.backend.as_ref().filter(|_| prefs.can_retry())
-                            && let Some(wake) =
-                                prefs.window_wake.as_ref().or(prefs.main_wake.as_ref())
-                        {
-                            state.start(&prefs, backend, wake, Action::SetPreviews(previews_next));
-                        }
-                    },
                 )
+                .disabled(
+                    !available || busy || starting || self.needs_read || !self.snapshot_verified,
+                )
+                .on_toggle(move |s: &mut S| {
+                    let Some(state) = access(s) else { return };
+                    let prefs = previews_shared.borrow();
+                    if let Some(backend) = prefs.backend.as_ref().filter(|_| prefs.can_retry())
+                        && let Some(wake) = prefs.window_wake.as_ref().or(prefs.main_wake.as_ref())
+                    {
+                        state.start(&prefs, backend, wake, Action::SetPreviews(previews_next));
+                    }
+                })
+                .build()
                 .key("remote-control-previews-switch");
                 rc = rc.child(chrome::setting_row_with_info(
                     t("remoteControl.previews.title"),
@@ -1413,7 +1402,9 @@ impl Remote {
                             t("remoteControl.devices.title"),
                         ));
                 if devices.is_empty() {
-                    list = list.child(chrome::empty_box(t("remoteControl.devices.empty")));
+                    list = list.child(rune_theme_codenomad::feedback::empty_box(t(
+                        "remoteControl.devices.empty",
+                    )));
                 }
                 for device in devices {
                     let origin = device.origin.as_ref().map_or_else(
@@ -1441,39 +1432,23 @@ impl Remote {
                         .approved_by
                         .as_ref()
                         .map(|name| approval::approved_by(name));
-                    list = list.child(
-                        col()
-                            .full_width()
-                            .inset_surface()
-                            .pad(Space::Sm)
-                            .separate(Space::Xs)
-                            .child(chrome::setting_row(
-                                &device.name,
-                                control(revoke, false, false, Action::Revoke(device.id.clone()))
-                                    .label(&format!(
-                                        "{revoke} · {} · {origin} · {detail}",
-                                        device.name
-                                    ))
-                                    .key(&format!("remote-device-revoke-{}", device.id)),
-                            ))
-                            .child(text(&origin).text_role(TextRole::Small).wrap())
-                            .children(
-                                approved.map(|line| text(&line).text_role(TextRole::Small).wrap()),
-                            )
-                            .child(
-                                text(&detail)
-                                    .text_role(TextRole::Small)
-                                    .role(if uncertain { "status" } else { "text" })
-                                    .wrap(),
-                            ),
-                    );
+                    list = list.child(chrome::remote_device_card(
+                        &device.name,
+                        &origin,
+                        approved.as_deref(),
+                        &detail,
+                        uncertain,
+                        control(revoke, false, false, Action::Revoke(device.id.clone()))
+                            .label(&format!("{revoke} · {} · {origin} · {detail}", device.name))
+                            .key(&format!("remote-device-revoke-{}", device.id)),
+                    ));
                 }
                 devices_card = Some(chrome::card(list));
             }
         }
         if available {
             if let Some(err) = &self.error {
-                rc = rc.child(chrome::palette::save_error(err.as_str()));
+                rc = rc.child(rune_theme_codenomad::feedback::inline_error(err.as_str()));
             }
         } else if host_ready
             && (!prefs.can_retry()
@@ -1483,7 +1458,9 @@ impl Remote {
                     .as_ref()
                     .is_some_and(|b| !super::ServerOwner::backend_verified(b)))
         {
-            rc = rc.child(chrome::palette::save_error(t("rune.connect_error")));
+            rc = rc.child(rune_theme_codenomad::feedback::inline_error(t(
+                "rune.connect_error",
+            )));
         }
 
         // REMOTE_CONTROL.md: Remote Control comes first; Direct/LAN access sits below in one

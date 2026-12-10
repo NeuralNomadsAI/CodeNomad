@@ -1,0 +1,479 @@
+//! Projection of v3 scheduled Missions into the v2 `CalendarView` wire contract,
+//! enriched with live OpenCode Automation schedules (`nextDueAt`, `runCount`, `lastRunAt`).
+use super::v2_compat::{JS_MAX, normalize_template, truncate_utf16};
+use super::v3_rpc::{OpenedWorkspace, valid_id};
+use crate::{App, opencode};
+use axum::http::Method;
+use serde_json::{Map, Value, json};
+use std::{
+    collections::{HashMap, HashSet},
+    time::Duration,
+};
+
+pub(super) const CAL_ID_PREFIX: &str = "cal:";
+const AUTOMATION_LIST_TIMEOUT: Duration = Duration::from_secs(5);
+const AUTOMATION_LIST_MAX: usize = 4 * 1024 * 1024;
+const CALENDAR_HISTORY_MAX: usize = 20;
+const CALENDAR_LIMIT: usize = 8;
+const LAUNCH_CRITERIA_MAX: usize = CALENDAR_LIMIT * 2;
+const FILES_CHANGED_MAX: usize = 128;
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(super) struct AutomationLive {
+    pub tz: Option<String>,
+    pub next_due_at: Option<u64>,
+    pub last_run_at: Option<u64>,
+    pub last_outcome: Option<String>,
+    pub run_count: u64,
+}
+
+fn calendar_id_valid(value: &str) -> bool {
+    (3..=100).contains(&value.len())
+        && value.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+}
+
+pub(super) fn calendar_view_id(doc: &Value) -> Option<&str> {
+    let mission_id = doc["id"].as_str().filter(|s| valid_id(s, 240))?;
+    let tagged = doc["schedules"]
+        .as_array()
+        .and_then(|arr| arr.first())
+        .and_then(|s| s["id"].as_str())
+        .and_then(|s| s.strip_prefix(CAL_ID_PREFIX))
+        .filter(|s| calendar_id_valid(s));
+    tagged.or_else(|| calendar_id_valid(mission_id).then_some(mission_id))
+}
+
+fn epoch_ms_u64(value: Option<&Value>) -> Option<u64> {
+    let value = value?;
+    if let Some(n) = value.as_u64() {
+        return Some(n.min(JS_MAX));
+    }
+    if let Some(f) = value.as_f64() {
+        return (f.is_finite() && f >= 0.0).then(|| (f as u64).min(JS_MAX));
+    }
+    let text = value.as_str().filter(|s| !s.is_empty())?;
+    let dt = chrono::DateTime::parse_from_rfc3339(text).ok()?;
+    let ms = dt.timestamp_millis();
+    (ms >= 0).then(|| (ms as u64).min(JS_MAX))
+}
+
+pub(super) async fn fetch_live_automations(
+    app: &App,
+    opened: &OpenedWorkspace,
+    wanted_ids: &HashSet<String>,
+) -> HashMap<String, AutomationLive> {
+    if wanted_ids.is_empty() {
+        return HashMap::new();
+    }
+    let Ok(mut url) = opened.endpoint.url.join("/api/experimental/automation") else {
+        return HashMap::new();
+    };
+    url.query_pairs_mut().append_pair("directory", &opened.dir);
+    let encoded_dir =
+        percent_encoding::utf8_percent_encode(&opened.dir, percent_encoding::NON_ALPHANUMERIC).to_string();
+    let Ok(response) = app
+        .native
+        .client
+        .request(Method::GET, url)
+        .basic_auth("opencode", Some(&opened.endpoint.password))
+        .header("x-opencode-directory", encoded_dir)
+        .timeout(AUTOMATION_LIST_TIMEOUT)
+        .send()
+        .await
+    else {
+        return HashMap::new();
+    };
+    if !response.status().is_success() {
+        return HashMap::new();
+    }
+    let Ok(body) = opencode::read_json(response, AUTOMATION_LIST_MAX).await else {
+        return HashMap::new();
+    };
+    let Some(rows) = body["data"].as_array() else {
+        return HashMap::new();
+    };
+    let mut map = HashMap::with_capacity(wanted_ids.len());
+    for row in rows {
+        if row["projectID"].as_str() != Some(opened.project.as_str()) {
+            continue;
+        }
+        let Some(id) = row["id"].as_str().filter(|id| wanted_ids.contains(*id)) else {
+            continue;
+        };
+        let active = row["status"].as_str() == Some("active");
+        let live = AutomationLive {
+            tz: row["tz"].as_str().map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned),
+            next_due_at: active.then(|| epoch_ms_u64(row.get("nextDueAt"))).flatten(),
+            last_run_at: epoch_ms_u64(row.get("lastRunAt")),
+            last_outcome: row["lastOutcome"].as_str().filter(|s| !s.is_empty()).map(str::to_owned),
+            run_count: row["runCount"].as_u64().unwrap_or(0).min(JS_MAX),
+        };
+        map.insert(id.to_owned(), live);
+    }
+    map
+}
+
+fn project_condition(cond: &Value, default_directory: Option<&str>) -> Option<(String, Value)> {
+    let kind = cond["kind"].as_str()?;
+    match kind {
+        "files-changed" => {
+            let raw_paths = cond["paths"].as_array()?;
+            let mut paths = Vec::with_capacity(raw_paths.len());
+            for item in raw_paths {
+                let p = item.as_str().map(str::trim)?;
+                let valid = !p.is_empty()
+                    && p.encode_utf16().count() <= 4096
+                    && !p.contains('\\')
+                    && !p.contains(':')
+                    && !p.bytes().any(|b| b < 0x20 || b == 0x7f)
+                    && p.split('/').all(|part| !part.is_empty() && part != "." && part != "..");
+                if !valid {
+                    return None;
+                }
+                paths.push(p.to_owned());
+            }
+            if paths.is_empty() || paths.len() > FILES_CHANGED_MAX {
+                return None;
+            }
+            let mut sorted = paths.clone();
+            sorted.sort_unstable();
+            sorted.dedup();
+            if sorted.len() != paths.len() {
+                return None;
+            }
+            Some((format!("files-changed:{}", sorted.join("\0")), json!({ "kind": "files-changed", "paths": paths })))
+        }
+        "branch-commits" => {
+            let git_ref = cond["ref"].as_str().map(str::trim).filter(|r| r.starts_with("refs/heads/"))?;
+            let dir = cond["directory"].as_str().map(str::trim).filter(|s| !s.is_empty()).or(default_directory)?;
+            let value = json!({ "kind": "branch-commits", "directory": dir, "ref": git_ref });
+            Some((value.to_string(), value))
+        }
+        "remote-branch-commits" => {
+            let provider = cond["provider"].as_str().filter(|p| matches!(*p, "github" | "gitlab" | "gitea"))?;
+            let host = cond["host"].as_str().map(str::trim).filter(|s| !s.is_empty())?;
+            let repo = cond["repository"].as_str().map(str::trim).filter(|s| !s.is_empty())?;
+            let git_ref = cond["ref"].as_str().map(str::trim).filter(|r| r.starts_with("refs/heads/"))?;
+            let value = json!({
+                "kind": "remote-branch-commits",
+                "provider": provider,
+                "host": host,
+                "repository": repo,
+                "ref": git_ref,
+            });
+            Some((value.to_string(), value))
+        }
+        "repository-activity" => {
+            let provider = cond["provider"].as_str().filter(|p| matches!(*p, "github" | "gitlab" | "gitea"))?;
+            let host = cond["host"].as_str().map(str::trim).filter(|s| !s.is_empty())?;
+            let repo = cond["repository"].as_str().map(str::trim).filter(|s| !s.is_empty())?;
+            let event = match cond["event"].as_str() {
+                Some("pull-request-opened" | "pull-request-created") => "pull-request-created",
+                Some("pull-request-merged") => "pull-request-merged",
+                Some("issue-created") => "issue-created",
+                Some(_) => return None,
+                None => match cond["activity"].as_str() {
+                    Some("pull-requests") => "pull-request-created",
+                    Some("issues") => "issue-created",
+                    _ => return None,
+                },
+            };
+            let author = cond["author"].as_str().map(str::trim).filter(|s| !s.is_empty());
+            let mut obj = Map::new();
+            obj.insert("kind".into(), json!("repository-activity"));
+            obj.insert("provider".into(), json!(provider));
+            obj.insert("host".into(), json!(host));
+            obj.insert("repository".into(), json!(repo));
+            obj.insert("event".into(), json!(event));
+            if let Some(a) = author {
+                obj.insert("author".into(), json!(a));
+            }
+            let norm_author = author.map(|a| a.trim_start_matches('@').to_ascii_lowercase()).unwrap_or_default();
+            let key = format!("repository-activity:{provider}\0{host}\0{repo}\0{event}\0{norm_author}");
+            Some((key, Value::Object(obj)))
+        }
+        "github-security-alert" => {
+            let repo = cond["repository"].as_str().map(str::trim).filter(|s| s.contains('/'))?;
+            let key = format!("github-security-alert:{}", repo.to_ascii_lowercase());
+            Some((key, json!({ "kind": "github-security-alert", "repository": repo })))
+        }
+        "github-pull-request" | "github-issue" => {
+            let repo = cond["repository"].as_str().map(str::trim).filter(|s| s.contains('/'))?;
+            let author = cond["author"].as_str().map(str::trim).filter(|s| !s.is_empty());
+            let mut obj = Map::new();
+            obj.insert("kind".into(), json!(kind));
+            obj.insert("repository".into(), json!(repo));
+            if let Some(a) = author {
+                obj.insert("author".into(), json!(a));
+            }
+            let norm_author = author.map(|a| a.trim_start_matches('@').to_ascii_lowercase()).unwrap_or_default();
+            let key = format!("{kind}:{}\0{norm_author}", repo.to_ascii_lowercase());
+            Some((key, Value::Object(obj)))
+        }
+        "github-notification" => {
+            let repo = cond["repository"].as_str().map(str::trim).filter(|s| !s.is_empty());
+            let mut obj = Map::new();
+            obj.insert("kind".into(), json!("github-notification"));
+            if let Some(r) = repo {
+                obj.insert("repository".into(), json!(r));
+            }
+            let key = format!("github-notification:{}", repo.map(str::to_ascii_lowercase).unwrap_or_default());
+            Some((key, Value::Object(obj)))
+        }
+        _ => None,
+    }
+}
+
+fn project_launch_when(schedules: &[Value], default_directory: Option<&str>) -> Option<Vec<Value>> {
+    let mut cron_items: Vec<Value> = Vec::new();
+    let mut cron_keys: HashSet<String> = HashSet::new();
+    let mut event_items: Vec<Value> = Vec::new();
+    let mut event_keys: HashSet<String> = HashSet::new();
+    let mut saw_cron = false;
+    let mut saw_event_poll = false;
+    let mut common_cron_conditions: Option<Vec<String>> = None;
+
+    for sched in schedules {
+        let trigger = sched.get("trigger").filter(|v| v.is_object())?;
+        let conditions = sched["conditions"].as_array().map(Vec::as_slice).unwrap_or(&[]);
+        match trigger["type"].as_str() {
+            Some("cron") => {
+                saw_cron = true;
+                let expr = trigger["cron"].as_str().map(str::trim).filter(|s| !s.is_empty())?;
+                let tz = trigger["tz"].as_str().map(str::trim).filter(|s| !s.is_empty()).unwrap_or("UTC");
+                let collapsed = expr.split_whitespace().collect::<Vec<_>>().join(" ");
+                let key = format!("cron:{collapsed}\0{tz}");
+                if cron_keys.insert(key) {
+                    cron_items.push(json!({ "kind": "cron", "expression": expr, "zone": tz }));
+                }
+                let mut sched_cond_keys = Vec::with_capacity(conditions.len());
+                for cond in conditions {
+                    let (key, mapped) = project_condition(cond, default_directory)?;
+                    sched_cond_keys.push(key.clone());
+                    if event_keys.insert(key) {
+                        event_items.push(mapped);
+                    }
+                }
+                sched_cond_keys.sort_unstable();
+                sched_cond_keys.dedup();
+                match &common_cron_conditions {
+                    None => common_cron_conditions = Some(sched_cond_keys),
+                    Some(prev) if prev != &sched_cond_keys => return None,
+                    Some(_) => {}
+                }
+            }
+            Some("every") if !conditions.is_empty() => {
+                saw_event_poll = true;
+                for cond in conditions {
+                    let (key, mapped) = project_condition(cond, default_directory)?;
+                    if event_keys.insert(key) {
+                        event_items.push(mapped);
+                    }
+                }
+            }
+            _ => return None,
+        }
+    }
+
+    if saw_cron && saw_event_poll {
+        return None;
+    }
+    let total = cron_items.len() + event_items.len();
+    let principals = cron_items.len() + usize::from(!saw_cron && !event_items.is_empty());
+    if total == 0 || total > LAUNCH_CRITERIA_MAX || event_items.len() > CALENDAR_LIMIT || principals > CALENDAR_LIMIT {
+        return None;
+    }
+    let mut when = cron_items;
+    when.extend(event_items);
+    Some(when)
+}
+
+fn project_last_state(
+    doc: &Value,
+    mission_id: &str,
+    schedules: &[Value],
+    automations: &HashMap<String, AutomationLive>,
+) -> Option<Value> {
+    let runs = doc["runs"].as_array().map(Vec::as_slice).unwrap_or(&[]);
+    let launches = (runs.iter().filter(|run| run["status"].as_str() != Some("skipped")).count() as u64).min(JS_MAX);
+    let mut history_all: Vec<Value> = Vec::new();
+    let mut latest_run_at: Option<u64> = None;
+    for run in runs {
+        let at = epoch_ms_u64(run.get("endedAt")).or_else(|| epoch_ms_u64(run.get("startedAt")));
+        if let Some(ts) = at {
+            latest_run_at = Some(latest_run_at.map_or(ts, |prev| prev.max(ts)));
+        }
+        let status = run["status"].as_str();
+        if let (Some(ts), Some(outcome)) = (at, status)
+            && matches!(
+                outcome,
+                "completed" | "failed" | "stopped" | "interrupted" | "ended-without-report" | "not-started"
+            )
+        {
+            history_all.push(json!({ "at": ts, "outcome": outcome }));
+        }
+    }
+    let skip = history_all.len().saturating_sub(CALENDAR_HISTORY_MAX);
+    let history: Vec<Value> = history_all.into_iter().skip(skip).collect();
+
+    let mut latest_tick_at: Option<u64> = None;
+    let mut latest_tick_outcome: Option<&str> = None;
+    for sched in schedules {
+        let live = sched["automationID"].as_str().and_then(|id| automations.get(id));
+        let tick_at = epoch_ms_u64(sched.get("lastTickAt")).or_else(|| live.and_then(|a| a.last_run_at));
+        if let Some(ts) = tick_at
+            && latest_tick_at.is_none_or(|prev| ts >= prev)
+        {
+            latest_tick_at = Some(ts);
+            latest_tick_outcome = sched["lastOutcome"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .or_else(|| live.and_then(|a| a.last_outcome.as_deref()));
+        }
+    }
+
+    if launches == 0 && latest_tick_at.is_none() && latest_tick_outcome.is_none() {
+        return None;
+    }
+    let at = latest_tick_at.or(latest_run_at).or_else(|| epoch_ms_u64(doc.get("updatedAt")))?;
+    let outcome = if doc["status"].as_str() == Some("running") {
+        "launched"
+    } else {
+        match latest_tick_outcome {
+            Some("waiting") => "waiting",
+            Some("unread" | "failed" | "error") => "unread",
+            Some("skipped" | "idle") => "idle",
+            Some("triggered" | "launched") => "launched",
+            _ => {
+                if doc["status"].as_str() == Some("idle") {
+                    "waiting"
+                } else {
+                    "idle"
+                }
+            }
+        }
+    };
+    let mut last = json!({
+        "outcome": outcome,
+        "missionID": mission_id,
+        "launches": launches,
+        "history": history,
+        "at": at,
+    });
+    if let Some(sid) = doc["sessionID"].as_str().filter(|s| valid_id(s, 240)) {
+        last["coordinatorSessionID"] = json!(sid);
+    }
+    Some(last)
+}
+
+fn valid_rule_trigger(trigger: &Value) -> bool {
+    match trigger["type"].as_str() {
+        Some("cron") => trigger["cron"].as_str().is_some_and(|s| !s.trim().is_empty()),
+        Some("every") => trigger["every"].as_str().is_some_and(|s| !s.trim().is_empty()),
+        Some("at") => trigger["at"].as_str().is_some_and(|s| !s.trim().is_empty()),
+        Some("event") => {
+            trigger["server"].as_str().is_some_and(|s| !s.trim().is_empty())
+                && trigger["event"].as_str().is_some_and(|s| !s.trim().is_empty())
+        }
+        _ => false,
+    }
+}
+
+pub(super) fn project_calendar_view(doc: &Value, automations: &HashMap<String, AutomationLive>) -> Option<Value> {
+    if matches!(doc["status"].as_str(), Some("completed" | "failed" | "stopped")) {
+        return None;
+    }
+    let schedules = doc["schedules"].as_array()?;
+    if schedules.is_empty() {
+        return None;
+    }
+    let mission_id = doc["id"].as_str().filter(|s| valid_id(s, 240))?;
+    let view_id = calendar_view_id(doc)?;
+    let title = doc["title"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .or_else(|| doc["objective"].as_str().map(str::trim).filter(|s| !s.is_empty()))
+        .unwrap_or(mission_id);
+    let paused = doc["status"] == "paused";
+    let default_dir = doc["projectCanonical"].as_str().map(str::trim).filter(|s| !s.is_empty());
+    let launch_when = project_launch_when(schedules, default_dir);
+
+    let mut seen_rule_ids: HashSet<String> = HashSet::new();
+    let rules: Vec<Value> = schedules
+        .iter()
+        .enumerate()
+        .filter_map(|(index, sched)| {
+            let trigger = sched.get("trigger").filter(|v| v.is_object() && valid_rule_trigger(v))?;
+            let automation_id = sched["automationID"]
+                .as_str()
+                .or_else(|| sched["id"].as_str())
+                .filter(|s| valid_id(s, 240))
+                .map(str::to_owned)
+                .unwrap_or_else(|| truncate_utf16(&format!("aut_{mission_id}_{index}"), 240));
+            if !seen_rule_ids.insert(automation_id.clone()) {
+                return None;
+            }
+            let live = sched["automationID"].as_str().and_then(|id| automations.get(id));
+            let tz = trigger["tz"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .or_else(|| live.and_then(|a| a.tz.as_deref()))
+                .unwrap_or("UTC");
+            let mut rule = json!({
+                "automationID": automation_id,
+                "trigger": trigger,
+                "tz": tz,
+                "runCount": live.map_or(0, |a| a.run_count),
+            });
+            if !paused
+                && let Some(next_due) = live.and_then(|a| a.next_due_at)
+            {
+                rule["nextDueAt"] = json!(next_due);
+            }
+            if let Some(last_run) = epoch_ms_u64(sched.get("lastTickAt")).or_else(|| live.and_then(|a| a.last_run_at)) {
+                rule["lastRunAt"] = json!(last_run);
+            }
+            if let Some(outcome) = sched["lastOutcome"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .or_else(|| live.and_then(|a| a.last_outcome.as_deref()))
+            {
+                rule["lastOutcome"] = json!(outcome);
+            }
+            Some(rule)
+        })
+        .collect();
+    if rules.is_empty() {
+        return None;
+    }
+    let mut mission = json!({
+        "title": doc["title"],
+        "objective": doc["objective"],
+        "notes": doc["notes"],
+        "template": normalize_template(doc["template"].as_str()),
+        "taskMode": "native",
+    });
+    if let Some(sid) = doc["sessionID"].as_str().filter(|s| valid_id(s, 240)) {
+        mission["coordinatorSessionID"] = json!(sid);
+    }
+    if let Some(parent_id) = doc["parentID"].as_str().filter(|s| valid_id(s, 240)) {
+        mission["parentID"] = json!(parent_id);
+    }
+    let mut view = json!({
+        "id": view_id,
+        "title": truncate_utf16(title, 240),
+        "paused": paused,
+        "missionID": mission_id,
+        "mission": mission,
+        "rules": rules,
+    });
+    if let Some(when) = launch_when {
+        view["launch"] = json!({ "when": when });
+    }
+    if let Some(last) = project_last_state(doc, mission_id, schedules, automations) {
+        view["last"] = last;
+    }
+    Some(view)
+}

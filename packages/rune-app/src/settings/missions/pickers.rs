@@ -36,7 +36,7 @@ pub(super) fn role_label(role: &str) -> &'static str {
     }
 }
 
-pub(super) fn push_unique_label(labels: &mut Vec<String>, candidate: String, disambiguator: &str) {
+pub(crate) fn push_unique_label(labels: &mut Vec<String>, candidate: String, disambiguator: &str) {
     if !labels.contains(&candidate) {
         labels.push(candidate);
         return;

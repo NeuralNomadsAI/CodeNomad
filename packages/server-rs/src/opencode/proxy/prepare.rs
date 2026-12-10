@@ -8,7 +8,9 @@ use axum::{
 use serde_json::{Value, json};
 
 use super::admission::{self, AdmittedSession, input_proof_error};
-use super::guards::{directory_identity, foreign, same_directory, verify_ordinary_session_before};
+use super::guards::{
+    check_ordinary_session, directory_identity, foreign, same_directory, verify_ordinary_session_before,
+};
 use super::request::{self, IntakeOutcome, ParsedRequest, invalid_path};
 #[cfg(test)]
 pub(super) use super::session_list::allow_global_directory_session_list;
@@ -31,7 +33,12 @@ pub(super) async fn prepare_relay(
         IntakeOutcome::Early(response) => return Ok(PreparedRelay::Response(response)),
     };
     let session_list = req.route == "/api/session" && req.head.method == Method::GET;
-    let cursor = if session_list { session_list::prepare_intake(&app, &mut req).await? } else { None };
+    let (cursor, session_list_git_available) = if session_list {
+        let intake = session_list::prepare_intake(&app, &mut req).await?;
+        (intake.cursor, intake.git_available)
+    } else {
+        (None, None)
+    };
     let has_cursor = cursor.is_some();
     let enforce_proof_budget = req.session.is_some() && !req.message_list;
     let admission = Box::pin(admission::admit_location_and_session(&app, &mut req, &proof_budget));
@@ -49,6 +56,7 @@ pub(super) async fn prepare_relay(
         workspace,
         endpoint,
         route,
+        route_segments,
         opened,
         command,
         shell,
@@ -92,7 +100,7 @@ pub(super) async fn prepare_relay(
     } = admitted;
 
     let native_directory = actual.as_ref().and_then(|r| r["location"]["directory"].as_str());
-    target.path_segments_mut().map_err(|_| invalid_path())?.clear().extend(route.trim_start_matches('/').split('/'));
+    target.path_segments_mut().map_err(|_| invalid_path())?.clear().extend(route_segments.iter().map(String::as_str));
     if message_list && !verified_media_dirs.is_empty() {
         let pairs: Vec<(String, String)> = target
             .query_pairs()
@@ -269,6 +277,7 @@ pub(super) async fn prepare_relay(
             opened: &opened,
             directory: &directory,
             cursor: cursor.as_ref(),
+            git_available: session_list_git_available,
             project: project.as_deref(),
             subpath: subpath.as_deref(),
             seen_directory,
@@ -323,16 +332,18 @@ pub(super) async fn prepare_relay(
                         .ok_or_else(|| error(Status::CONFLICT, "Session cleanup is in progress"))?,
                 );
             }
-            tokio::select! {
-                biased;
-                _ = principal.0.cancelled() => return Err(crate::auth::unauthorized()),
-                _ = app.native.wait_retired(&endpoint) => {
-                    return Err(if send_input { pre_dispatch_unavailable() } else { upstream_error() });
+            if send_input {
+                check_ordinary_session(session_id, &directory, None, record)?;
+            } else {
+                tokio::select! {
+                    biased;
+                    _ = principal.0.cancelled() => return Err(crate::auth::unauthorized()),
+                    _ = app.native.wait_retired(&endpoint) => {
+                        return Err(upstream_error());
+                    }
+                    _ = wait_workspace_closed(&app, &id, &workspace) => return Err(not_found()),
+                    result = verify_ordinary_session_before(&app, &endpoint, session_id, &directory, None, record, &proof_budget) => result?,
                 }
-                _ = wait_workspace_closed(&app, &id, &workspace) => return Err(not_found()),
-                result = verify_ordinary_session_before(&app, &endpoint, session_id, &directory, None, record, &proof_budget) => result.map_err(|e| {
-                    if send_input && e.0 == Status::BAD_GATEWAY { pre_dispatch_unavailable() } else { e }
-                })?,
             }
         } else if route.strip_prefix("/api/session/").is_some_and(|rest| !rest.contains('/'))
             && head.headers.get(SESSION_PLACEMENT_HEADER).is_some_and(|v| v == "1")
@@ -417,17 +428,11 @@ pub(super) async fn prepare_relay(
     if principal.0.is_cancelled() {
         return Ok(PreparedRelay::Response(crate::auth::unauthorized_before_dispatch()));
     }
-    if send_input {
-        if command && let Some(Value::Object(input)) = &input {
-            input_authority.extend(recheck.prompt_proof(Box::pin(prompt::validate(&app, &workspace, input))).await?);
-        }
-        match Box::pin(recheck.verify()).await {
-            Ok(_) => {}
-            Err(e) if e.0 == Status::UNAUTHORIZED => {
-                return Ok(PreparedRelay::Response(crate::auth::unauthorized_before_dispatch()));
-            }
-            Err(e) => return Err(e),
-        }
+    if send_input
+        && command
+        && let Some(Value::Object(input)) = &input
+    {
+        input_authority.extend(recheck.prompt_proof(Box::pin(prompt::validate(&app, &workspace, input))).await?);
     }
     if !app.native.current(&endpoint) || !crate::sessions::permission_mode::workspace_current(&app, &workspace) {
         return Err(if send_input { pre_dispatch_unavailable() } else { upstream_error() });

@@ -8,7 +8,7 @@ use codenomad_client::{
 };
 use rune::{El, Tx, col, text};
 use rune_theme_codenomad::{
-    Space, TextRole, git_panel,
+    Space, TextRole, git_panel, info_trigger,
     layout::{self, Layout},
     missions::BOOK_OPEN,
     settings, status_panel,
@@ -67,11 +67,7 @@ pub(crate) fn catalog_body<S: 'static>(
         }
     }
     let Some(snapshot) = view.snapshot else {
-        return list.child(
-            text(t("rune.loading"))
-                .text_role(TextRole::Small)
-                .role("status"),
-        );
+        return list.child(rune_theme_codenomad::loading::status(t("rune.loading")));
     };
     if snapshot.catalog_state == CatalogState::Stale
         && let Some(date) = catalog_date(snapshot.fetched_at.as_deref())
@@ -104,15 +100,17 @@ pub(crate) fn catalog_body<S: 'static>(
         let id = &entry.id;
         let name = &entry.display_name;
         let summary = localized_summary(entry, locale());
-        let info_id = id.clone();
-        let toggle_info = toggle_info.clone();
-        let info = settings::info_tip(
-            &format_template("integrations.info", &[("name", name)]),
-            summary,
-            view.open_info == Some(id),
-            move |s: &mut S| toggle_info(s, &info_id),
-        )
-        .key(format!("integration-info-{id}"));
+        let info = (!summary.is_empty()).then(|| {
+            let info_id = id.clone();
+            let toggle_info = toggle_info.clone();
+            info_trigger::tip(
+                &format_template("integrations.info", &[("name", name)]),
+                summary,
+                view.open_info == Some(id),
+                move |s: &mut S| toggle_info(s, &info_id),
+            )
+            .key(format!("integration-info-{id}"))
+        });
         let docs = entry.docs.clone().map(|docs| {
             status_panel::compact_icon_action(
                 &BOOK_OPEN,
@@ -128,15 +126,13 @@ pub(crate) fn catalog_body<S: 'static>(
         let install = install.clone();
         let scope_label = format!("{} — {name}", t("integrations.catalog.scope"));
         let scope = if entry.family == IntegrationFamily::Native {
-            let reason = t("integrations.section.scopeGlobalOnly");
-            layout::button(global, false, |_: &mut S| {})
-                .role("combobox")
-                .aria_disabled(true)
-                .label(&scope_label)
-                .a11y_value(global)
-                .description(reason)
-                .help(reason)
-                .key(format!("integration-scope-{id}"))
+            settings::build_picker(
+                settings::picker(&format!("integration-scope-{id}"), &scope_label, &[global])
+                    .width(112.0)
+                    .current(Some(global))
+                    .disabled_reason(t("integrations.section.scopeGlobalOnly")),
+                layers,
+            )
         } else {
             let (on_toggle, on_close, on_choose) = (picker.clone(), picker.clone(), picker.clone());
             let current = match view.choices.get(entry, view.project_available) {
@@ -170,32 +166,22 @@ pub(crate) fn catalog_body<S: 'static>(
                 layers,
             )
         };
-        list = list.child(
-            layout::action_row()
-                .separate(Space::Xs)
-                .child(
-                    text(name)
-                        .text_role(TextRole::Button)
-                        .literal_direction()
-                        .wrap(),
-                )
-                .child(rune_theme_codenomad::attachment::status_badge(
-                    family_label(entry.family),
-                ))
-                .child(info)
-                .children(docs)
-                .child(scope)
-                .child(
-                    settings::secondary_action_tx(
-                        t("integrations.catalog.install"),
-                        !view.writable,
-                        move |s: &mut S, tx| install(s, &install_id, tx),
-                    )
-                    .label(format!("{} — {name}", t("integrations.catalog.install")))
-                    .key(format!("integration-install-{id}")),
-                )
-                .key(format!("integration-catalog-{id}")),
-        );
+        let install_button = settings::secondary_action_tx(
+            t("integrations.catalog.install"),
+            !view.writable,
+            move |s: &mut S, tx| install(s, &install_id, tx),
+        )
+        .label(format!("{} — {name}", t("integrations.catalog.install")))
+        .key(format!("integration-install-{id}"));
+        list = list.child(settings::integration_catalog_row(
+            format!("integration-catalog-{id}"),
+            name,
+            rune_theme_codenomad::chip::status_badge(family_label(entry.family)),
+            info,
+            docs,
+            scope,
+            install_button,
+        ));
     }
     list.role("list")
 }

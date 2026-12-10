@@ -4,7 +4,7 @@ import { copyFile, mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, symlin
 import os from "node:os"
 import path from "node:path"
 import { test } from "node:test"
-import { prepareFixtureDaemonEnvironment, prepareRustFixtureLaunch } from "./native-fixture-environment.mjs"
+import { assertNoSystemOpenCodeConfig, prepareFixtureDaemonEnvironment, prepareRustFixtureLaunch, systemOpenCodeConfigPaths } from "./native-fixture-environment.mjs"
 import { fixtureJobExecutable } from "./native-fixture-job.mjs"
 import { fixtureOpenCodeFetch } from "./native-fixture-location.mjs"
 import { fixtureEndpoint } from "./native-fixture-proof.mjs"
@@ -202,11 +202,13 @@ test("daemon launch shadows forge CLIs and keeps co-located tools", async () => 
     assert(search.includes(await realpath(tools)))
     for (const name of forges) assert.equal((await stat(path.join(bin, name + suffix))).nlink, 1)
     const transport = new URL("../packages/opencode-plugins/src/forge/transport.ts", import.meta.url)
-    const child = spawnSync(process.execPath, ["--input-type=module", "-e", `
+    const evalArgs = typeof globalThis.Bun !== "undefined" ? ["-e"] : ["--input-type=module", "-e"]
+    const evalEnv = typeof globalThis.Bun !== "undefined" ? { ...env, BUN_BE_BUN: "1" } : env
+    const child = spawnSync(process.execPath, [...evalArgs, `
       import { runProcess } from ${JSON.stringify(transport.href)};
       const results = await Promise.all(${JSON.stringify(forges)}.map(name => runProcess(name, ["api"])));
       console.log(JSON.stringify(results.map(({ code, stderr }) => [code, stderr.trim()])));
-    `], { cwd: root, env, windowsHide: true, encoding: "utf8", timeout: 5_000 })
+    `], { cwd: root, env: evalEnv, windowsHide: true, encoding: "utf8", timeout: 5_000 })
     assert.equal(child.status, 0, child.error?.message ?? child.stderr)
     assert.deepEqual(JSON.parse(child.stdout), forges.map(() => [1, "Forge CLI access is unavailable in private fixtures"]))
     if (suffix) {
@@ -286,5 +288,28 @@ test("daemon launch defaults to offline npm and accepts only a loopback registry
       assert.equal(env.npm_config_registry, defaultPort)
       assert.equal(env.npm_config_offline, "false")
     }
+  } finally { await rm(parent, { recursive: true, force: true, maxRetries: 5 }) }
+})
+
+test("daemon environment strips BUN_BE_BUN even when supplied or inherited", async () => {
+  const parent = await mkdtemp(path.join(os.tmpdir(), "cn-daemon-bun-"))
+  try {
+    const root = createFixtureRoot(path.join(parent, "fixture"))
+    const env = prepareFixtureDaemonEnvironment(process.execPath, root, { BUN_BE_BUN: "1" }, root)
+    assert.equal(env.BUN_BE_BUN, undefined)
+  } finally { await rm(parent, { recursive: true, force: true, maxRetries: 5 }) }
+})
+
+test("system OpenCode config guard covers Windows OS-drive ProgramData and rejects non-empty folders", async () => {
+  assert.deepEqual(systemOpenCodeConfigPaths("win32", { SystemRoot: "D:\\Windows", ProgramData: "E:\\FakeData" }), ["D:\\ProgramData\\opencode"])
+  assert.deepEqual(systemOpenCodeConfigPaths("linux", {}), ["/etc/opencode"])
+  const parent = await mkdtemp(path.join(os.tmpdir(), "cn-sys-cfg-"))
+  try {
+    const dir = path.join(parent, "opencode")
+    assert.doesNotThrow(() => assertNoSystemOpenCodeConfig([dir]))
+    await mkdir(dir)
+    assert.doesNotThrow(() => assertNoSystemOpenCodeConfig([dir]))
+    await writeFile(path.join(dir, "opencode.json"), "{}")
+    assert.throws(() => assertNoSystemOpenCodeConfig([dir]), /Host system OpenCode config must be empty/)
   } finally { await rm(parent, { recursive: true, force: true, maxRetries: 5 }) }
 })

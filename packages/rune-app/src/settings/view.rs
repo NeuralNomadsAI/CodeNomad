@@ -53,6 +53,7 @@ pub(crate) struct Window {
     memory_help: super::ExternalLink,
     memory_editor: Box<super::memory::editor::Editor>,
     seen_revision: u64,
+    seen_ui_zoom: Option<f32>,
     section: Section,
     pending_section: Option<Section>,
     recording_shortcut: bool,
@@ -598,6 +599,7 @@ fn with_native_caption(frame: El, cx: &mut Cx<Window>, prefs: &Preferences) -> E
 pub(super) fn view(s: &Window, cx: &mut Cx<Window>) -> El {
     s.general.commit_palette(&s.shared, cx.system_dark());
     let prefs = s.shared.borrow();
+    rune_theme_codenomad::shell::apply_zoom(cx, prefs.ui_zoom());
     s.sync_close_guard(&prefs);
     let system_dark = cx.system_dark();
     let system_more = cx.system_increased_contrast();
@@ -629,12 +631,14 @@ pub(super) fn view(s: &Window, cx: &mut Cx<Window>) -> El {
         let initial_connecting = s.is_initial_connecting(&prefs);
         let (key, status, controls) = {
             let status = if initial_connecting {
-                text(t("rune.loading")).role("status")
+                rune_theme_codenomad::loading::status(t("rune.loading"))
             } else if prefs.can_reopen_home_auth() {
                 let mut notice = col()
                     .full_width()
                     .separate(rune_theme_codenomad::Space::Xs)
-                    .child(text(t("authRecovery.title")).role("alert"));
+                    .child(rune_theme_codenomad::feedback::inline_error(t(
+                        "authRecovery.title",
+                    )));
                 if let Some(origin) = prefs.backend.as_ref().map(|b| b.base.trim_end_matches('/'))
                     && !origin.is_empty()
                 {
@@ -656,7 +660,7 @@ pub(super) fn view(s: &Window, cx: &mut Cx<Window>) -> El {
                     .then_some("rune.connect_error")
             }) {
                 layout::action_row()
-                    .child(text(t(error)).role("alert"))
+                    .child(rune_theme_codenomad::feedback::inline_error(t(error)))
                     .child(layout::button(
                         t("sessionList.loadError.retry"),
                         !prefs.can_retry(),
@@ -666,7 +670,7 @@ pub(super) fn view(s: &Window, cx: &mut Cx<Window>) -> El {
                         },
                     ))
             } else if prefs.saved(Owner::Config).is_none() {
-                text(t("rune.loading")).role("status")
+                rune_theme_codenomad::loading::status(t("rune.loading"))
             } else {
                 rune::el()
             };
@@ -896,7 +900,7 @@ pub(super) fn view(s: &Window, cx: &mut Cx<Window>) -> El {
                                 &mut *s.config_files
                             })
                     } else if initial_connecting {
-                        text(t("rune.loading")).role("status")
+                        rune_theme_codenomad::loading::status(t("rune.loading"))
                     } else if prefs.transport_lost()
                         || !prefs.can_retry()
                         || prefs
@@ -908,7 +912,9 @@ pub(super) fn view(s: &Window, cx: &mut Cx<Window>) -> El {
                             .full_width()
                             .child(
                                 layout::action_row()
-                                    .child(text(t("rune.connect_error")).role("alert").wrap())
+                                    .child(rune_theme_codenomad::feedback::inline_error(t(
+                                        "rune.connect_error",
+                                    )))
                                     .child(layout::button(
                                         t("sessionList.loadError.retry"),
                                         !prefs.can_retry(),
@@ -926,18 +932,20 @@ pub(super) fn view(s: &Window, cx: &mut Cx<Window>) -> El {
                             }))
                     } else if s.host_support.config_files_failed(&prefs) {
                         layout::action_row()
-                            .child(text(t("rune.connect_error")).role("alert").wrap())
+                            .child(rune_theme_codenomad::feedback::inline_error(t(
+                                "rune.connect_error",
+                            )))
                             .child(layout::button(
                                 t("sessionList.loadError.retry"),
                                 false,
                                 |s: &mut Window| s.host_support.retry(),
                             ))
                     } else if s.host_support.config_files_unsupported(&prefs) {
-                        text(t("settings.configFiles.errors.loadList"))
-                            .role("alert")
-                            .wrap()
+                        rune_theme_codenomad::feedback::inline_error(t(
+                            "settings.configFiles.errors.loadList",
+                        ))
                     } else {
-                        text(t("rune.loading")).role("status")
+                        rune_theme_codenomad::loading::status(t("rune.loading"))
                     },
                 ),
                 Section::Advanced => (
@@ -1040,24 +1048,26 @@ pub(super) fn view(s: &Window, cx: &mut Cx<Window>) -> El {
                 },
             ));
         } else if active_confirm_close == Some(CloseConfirm::Memory) {
-            layers.push(rune_theme_codenomad::document_reader::editor::confirmation(
-                layout::dark(),
-                t("settings.memory.discard"),
-                t("settings.memory.cancel"),
-                t("settings.memory.discardConfirm"),
-                |s: &mut Window, accept, tx| {
-                    if accept && refuse_automation_close() {
-                        return;
-                    }
-                    s.confirm_close = None;
-                    if accept {
-                        s.memory_editor = Default::default();
-                        s.request_close(tx);
-                    } else {
-                        s.cancel_close_main();
-                    }
-                },
-            ));
+            layers.push(
+                rune_theme_codenomad::document_reader::editor::confirmation_danger(
+                    layout::dark(),
+                    t("settings.memory.discard"),
+                    t("settings.memory.cancel"),
+                    t("settings.memory.discardConfirm"),
+                    |s: &mut Window, accept, tx| {
+                        if accept && refuse_automation_close() {
+                            return;
+                        }
+                        s.confirm_close = None;
+                        if accept {
+                            s.memory_editor = Default::default();
+                            s.request_close(tx);
+                        } else {
+                            s.cancel_close_main();
+                        }
+                    },
+                ),
+            );
         } else if let Some(next_section) = s.pending_section.filter(|&next| {
             s.general.dirty() && !palette_saving && s.can_open_section(&prefs, next)
         }) {

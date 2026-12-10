@@ -1,6 +1,6 @@
-use super::{card_title, icons, info_tip, setting_row_with_info, settings_kit};
+use super::{card_title, icons, setting_row_with_info};
 use crate::{
-    Length, Space, TextRole,
+    Space, TextRole,
     layout::{self, Layout},
     tokens,
 };
@@ -37,85 +37,51 @@ pub fn binary_row_item<S: 'static>(
     select: impl Fn(&mut S) + 'static,
     remove: Option<(String, &str, impl Fn(&mut S) + 'static)>,
 ) -> El {
-    let dark = layout::dark();
-    let t = tokens(dark);
-    let kit = &*crate::kit(dark);
-    let select_rc = std::rc::Rc::new(move |s: &mut S, _: &mut rune::Tx| select(s));
-    let click = select_rc.clone();
+    let t = tokens(layout::dark());
     let mut details = col()
         .grow(1.0)
         .shrink()
         .min_w(0.0)
         .separate(Space::Xxs)
         .child(
-            row()
-                .full_width()
-                .min_w(0.0)
-                .center_y()
-                .separate(Space::Sm)
-                .child(
-                    rune::icon(&icons::CHECK, 14.0)
-                        .color(t.color("text-primary"))
-                        .opacity(if selected { 1.0 } else { 0.0 })
-                        .a11y_hidden(),
-                )
-                .child(
-                    text(label)
-                        .text_role(TextRole::Body)
-                        .color(t.color("text-primary"))
-                        .grow(1.0)
-                        .shrink()
-                        .truncate()
-                        .a11y_hidden(),
-                ),
+            text(label)
+                .text_role(TextRole::Body)
+                .color(t.color("text-primary"))
+                .shrink()
+                .truncate()
+                .a11y_hidden(),
         );
     if let Some(path) = path {
         details = details.child(
-            el().pl(22.0).child(
-                text(path)
-                    .text_role(TextRole::Mono)
-                    .color(t.color("text-muted"))
-                    .literal_direction()
-                    .truncate(),
-            ),
+            text(path)
+                .text_role(TextRole::Mono)
+                .color(t.color("text-muted"))
+                .literal_direction()
+                .truncate(),
         );
     }
     if let Some(caption) = caption {
         details = details.child(
-            el().pl(22.0).child(
-                text(caption)
-                    .text_role(TextRole::Small)
-                    .color(t.color("text-muted"))
-                    .role("status"),
-            ),
+            text(caption)
+                .text_role(TextRole::Small)
+                .color(t.color("text-muted"))
+                .role("status"),
         );
     }
-    let mut content_btn = row().key(key).role("radio").label(label);
+    let mut radio =
+        crate::selection_controls::Radio::custom_content(key.clone(), label, selected, details)
+            .key(key)
+            .disabled(disabled)
+            .on_select(select);
     if let Some(path) = path.filter(|p| *p != label) {
-        content_btn = content_btn.description(path);
+        radio = radio.description(path);
     }
-    content_btn = content_btn
-        .checked(selected)
-        .disabled(disabled)
-        .focusable(!disabled)
-        .grow(1.0)
-        .shrink()
-        .min_w(0.0)
+    let content_btn = radio
+        .build()
         .px(t.space(Space::Sm).px())
-        .py(t.space(Space::Sm).px())
-        .child(details);
-    if !disabled {
-        content_btn = content_btn
-            .hover(t.color("surface-hover-overlay"))
-            .on_press_tx(move |s, tx| click(s, tx))
-            .on_key(layout::enter_action(select_rc));
-    }
-    let content_btn = content_btn.focus_ring(1.0, 0.0, kit.c.border_focus);
-    let fill = if selected {
-        t.color("selection-neutral-strong-bg")
-    } else {
-        rune::Color::TRANSPARENT
-    };
+        .py(t.space(Space::Sm).px());
+    let (fill, _, _) =
+        crate::list_row::RowSelection::NeutralStrong.resolve(layout::dark(), selected);
     let mut line = row()
         .full_width()
         .min_w(0.0)
@@ -124,7 +90,7 @@ pub fn binary_row_item<S: 'static>(
         .child(content_btn);
     if let Some((remove_key, remove_label, on_remove)) = remove {
         let rm_btn = crate::icon_button::IconButton::danger(&icons::TRASH_2, remove_label)
-            .control_size(rune_kit::ControlSize::Small)
+            .profile(crate::icon_button::IconButtonProfile::Toolbar)
             .disabled(disabled)
             .activate_on_space(false)
             .key(remove_key)
@@ -222,11 +188,11 @@ pub fn startup_state_card_with_profiles(
 pub fn memory_badge(label: &str, _warning: bool) -> El {
     let t = tokens(layout::dark());
     let style = rune::TextStyle::new(11.2, t.number("font-weight-medium").px()).lh(14.0);
-    el().px(6.0)
-        .py(2.0)
-        .radius(t.length(Length::ChipRadius).px())
-        .fill(t.color("surface-inset"))
-        .child(text(label).font(style).color(t.color("text-primary")))
+    crate::chip::Chip::new(label)
+        .tone(crate::chip::ChipTone::Inset)
+        .padding(6.0, 2.0)
+        .font(style)
+        .build()
 }
 
 /// Inline Tidy button + info icon group sized to content so it stays on the same toolbar row
@@ -272,7 +238,7 @@ pub fn config_files_toolbar(picker: El, status: Option<El>, save_btn: El, reload
         )
 }
 
-/// Multi-line scrollable monospace code editor for Config Files.
+/// Multi-line scrollable monospace code editor for Config Files on shared `code_kit`.
 /// Never clamps to 1 line (`auto_grow(1, 1)` is never applied here).
 pub fn code_editor<S: 'static>(
     edit: &rune::TextEdit,
@@ -282,22 +248,7 @@ pub fn code_editor<S: 'static>(
     on_edit: impl for<'a> Fn(&'a mut S) -> &'a mut rune::TextEdit + 'static,
     on_change: impl Fn(&mut S, &mut rune::Tx) + 'static,
 ) -> El {
-    let dark = layout::dark();
-    let t = tokens(dark);
-    let mut kit = settings_kit(dark);
-    let mono = rune::TextStyle::new(13.0, t.number("font-weight-regular").px())
-        .lh(19.5)
-        .mono();
-    kit.ty.ui = mono;
-    kit.ty.ui_compact = mono;
-    kit.c.bg_base = t.color("surface-canvas");
-    kit.c.border_muted = t.color("border-base");
-    kit.elevation = kit.elevation.with_input(vec![rune::Shadow {
-        inset: true,
-        spread: 1.0,
-        color: t.color("border-base"),
-        ..Default::default()
-    }]);
+    let kit = crate::document_reader::editor::code_kit(layout::dark());
     rune_kit::TextArea::new(edit)
         .label(label)
         .placeholder(placeholder)
@@ -329,6 +280,6 @@ pub fn contrast_controls<S: 'static>(
                 .text_role(TextRole::Label)
                 .color(t.color("text-muted")),
         )
-        .child(info_tip(label, help, help_open, toggle).key("contrast-info"))
+        .child(crate::info_trigger::tip(label, help, help_open, toggle).key("contrast-info"))
         .child(controls)
 }

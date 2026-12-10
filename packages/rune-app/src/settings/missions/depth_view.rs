@@ -6,7 +6,7 @@ use super::{
 use crate::strings::{locale, t};
 use rune::{El, col, text};
 use rune_theme_codenomad::{
-    Space, catalogue,
+    Space, catalogue, info_trigger,
     layout::{self, Layout},
     settings as chrome,
 };
@@ -159,7 +159,7 @@ impl State {
         let picker = chrome::build_stacked_picker(picker, layers).busy(locked);
 
         let details = self.details();
-        let info = chrome::info_tip(
+        let info = info_trigger::tip(
             t("missions.depth.label"),
             &details,
             info_open == Some(InfoTip::Depth),
@@ -182,11 +182,9 @@ impl State {
             .and_then(|s| s.project.as_ref())
             .is_some_and(|p| p.depth.is_some() && p.nesting_skipped)
         {
-            card = card.child(
-                text(t("missions.depth.nesting.skipped"))
-                    .wrap()
-                    .role("alert"),
-            );
+            card = card.child(rune_theme_codenomad::feedback::inline_error(t(
+                "missions.depth.nesting.skipped",
+            )));
         }
         if self.phase == Phase::Unsupported
             || self
@@ -197,10 +195,14 @@ impl State {
             card = card.child(text(t("missions.depth.unsupported")).wrap().role("status"));
         }
         if self.error {
-            card = card.child(text(t("missions.depth.error")).wrap().role("alert"));
+            card = card.child(rune_theme_codenomad::feedback::inline_error(t(
+                "missions.depth.error",
+            )));
         }
         if self.phase == Phase::Uncertain {
-            card = card.child(text(t("missions.depth.uncertain")).wrap().role("alert"));
+            card = card.child(rune_theme_codenomad::feedback::inline_error(t(
+                "missions.depth.uncertain",
+            )));
         }
         if self.phase == Phase::Saving {
             card = card.child(text(t("missions.depth.saving")).role("status"));

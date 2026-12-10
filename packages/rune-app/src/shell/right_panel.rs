@@ -4,7 +4,7 @@ use crate::{
     workspace::{self, RightPanelTab},
 };
 use rune::{El, Tx, col};
-use rune_theme_codenomad::{layout::Layout, settings, shell, status_panel};
+use rune_theme_codenomad::{info_trigger, layout::Layout, shell, status_panel};
 
 use super::right_panel_customize::{
     self, CORE_STATUS_SECTION_IDS, SECTION_AUTOMATIONS, SECTION_BACKGROUND_PROCESSES, SECTION_GOAL,
@@ -20,7 +20,7 @@ pub(super) fn section_info_tip(
     label: &str,
     help: &str,
 ) -> El {
-    settings::info_tip(
+    info_trigger::tip(
         label,
         help,
         s.status_services.open_info == Some(info_id),
@@ -68,7 +68,11 @@ pub(super) fn status_section_with_header(
     toggle: impl Fn(&mut State) + 'static,
 ) -> El {
     let section_id = section_id_from_key(section_key);
-    let dragging = s.status_services.customize.dragging_section == Some(section_id);
+    let dragging = s
+        .status_services
+        .customize
+        .section_drag
+        .is_dragging(section_id);
     let grip_label = t("instanceShell.rightPanel.customize.dragToReorder");
     let scope_drag = s.input_scope.clone();
     let scope_key = s.input_scope.clone();
@@ -202,7 +206,11 @@ fn tokens_section(s: &State) -> Option<El> {
         title,
         t("instanceShell.rightPanel.sections.tokens.tooltip"),
     );
-    let dragging = s.status_services.customize.dragging_section == Some(SECTION_TOKENS);
+    let dragging = s
+        .status_services
+        .customize
+        .section_drag
+        .is_dragging(SECTION_TOKENS);
     let grip_label = t("instanceShell.rightPanel.customize.dragToReorder");
     let scope_drag = s.input_scope.clone();
     let scope_key = s.input_scope.clone();
@@ -265,12 +273,6 @@ pub fn view(s: &State, width: f32, touch: bool, floating: bool) -> El {
             .copied()
             .unwrap_or(RightPanelTab::Status)
     };
-    #[derive(Clone)]
-    enum TabEntry {
-        Core(RightPanelTab),
-        #[cfg(not(target_arch = "wasm32"))]
-        Script(String),
-    }
 
     let raw_entries: Vec<(String, (String, TabEntry))> = {
         let core = visible_tabs.iter().copied().map(|tab| {
@@ -361,24 +363,8 @@ pub fn view(s: &State, width: f32, touch: bool, floating: bool) -> El {
                 if !s.current_scope(&owner) {
                     return;
                 }
-                match entries_for_click.get(index) {
-                    Some(TabEntry::Core(tab)) => {
-                        #[cfg(not(target_arch = "wasm32"))]
-                        {
-                            s.panel_scripts.active = None;
-                        }
-                        s.status_services.close_customization();
-                        workspace::set_right_panel_tab(s, *tab);
-                    }
-                    #[cfg(not(target_arch = "wasm32"))]
-                    Some(TabEntry::Script(id)) => {
-                        if crate::panel_scripts::focus_if_detached(s, id) {
-                            tx.instant();
-                            return;
-                        }
-                        s.panel_scripts.active = Some(id.clone());
-                    }
-                    None => {}
+                if let Some(entry) = entries_for_click.get(index) {
+                    select_tab(s, entry, tx);
                 }
                 tx.instant();
             }
@@ -460,11 +446,6 @@ pub fn view(s: &State, width: f32, touch: bool, floating: bool) -> El {
                 (None, RightPanelTab::Status) => {
                     let status_scroll = s.tool_diff_preferences.right_panel_status_scroll.clone();
                     let ordered = config.ordered_visible_sections(&available_sections);
-                    let drag_preview = s
-                        .status_services
-                        .customize
-                        .dragging_section
-                        .zip(s.status_services.customize.dragging_section_preview);
                     let mut section_els = Vec::with_capacity(ordered.len());
                     for wanted in ordered {
                         let Some(pos) = sections.iter().position(|(id, _)| *id == wanted) else {
@@ -472,63 +453,53 @@ pub fn view(s: &State, width: f32, touch: bool, floating: bool) -> El {
                         };
                         section_els.push(sections.swap_remove(pos).1);
                     }
-                    let drop_indicator = drag_preview
-                        .and_then(|(_, (indicator_y, _))| indicator_y)
-                        .map(status_panel::status_section_drop_indicator);
-                    let drag_ghost = drag_preview.map(|(dragging_id, (_, ghost_y))| {
-                        status_panel::status_section_drag_ghost(
-                            right_panel_customize::section_label(dragging_id),
-                            ghost_y,
-                        )
-                    });
-                    let dragging_active = s
+                    let dragging_label = s
                         .status_services
                         .customize
-                        .dragging_section
-                        .zip(s.status_services.customize.dragging_section_pointer);
-                    let mut sections_col = col().full_width().children(section_els);
-                    if let Some((section_id, pointer)) = dragging_active {
-                        sections_col = sections_col.on_layout_tx(move |_: &mut State, _, tx| {
-                            tx.live_only();
-                            tx.read_elements(move |s: &mut State, elements, tx| {
-                                if s.status_services.customize.dragging_section == Some(section_id)
-                                    && let Some(preview) = status_panel::section_drag_preview(
-                                        elements, section_id, pointer,
-                                    )
-                                    && s.status_services.customize.dragging_section_preview
-                                        != Some(preview)
-                                {
-                                    s.status_services.customize.dragging_section_preview =
-                                        Some(preview);
-                                    tx.instant();
-                                } else {
-                                    tx.live_only();
-                                }
-                            });
-                        });
-                    }
-                    col()
-                        .key("status-sections-viewport")
-                        .remaining()
-                        .child(
-                            col()
-                                .full_width()
-                                .full_height()
-                                .scroll(rune::ScrollSpec {
-                                    stick_bottom: false,
-                                })
-                                .on_scroll_offset(move |at| {
-                                    status_scroll.set((at.offset[1], at.max[1]));
-                                })
-                                .child(sections_col),
-                        )
-                        .children(drag_ghost)
-                        .children(drop_indicator)
+                        .section_drag
+                        .dragging_id()
+                        .map(right_panel_customize::section_label);
+                    status_panel::status_sections_viewport(
+                        &s.status_services.customize.section_drag,
+                        |s: &mut State| &mut s.status_services.customize.section_drag,
+                        dragging_label,
+                        section_els,
+                        move |offset, max| status_scroll.set((offset, max)),
+                    )
+                    .remaining()
                 }
             })
             .children(popover),
         crate::chat::reading::HOVER_RIGHT_PANEL,
     )
+}
+
+#[derive(Clone)]
+enum TabEntry {
+    Core(RightPanelTab),
+    #[cfg(not(target_arch = "wasm32"))]
+    Script(String),
+}
+
+fn select_tab(s: &mut State, entry: &TabEntry, _tx: &mut Tx) {
+    match entry {
+        TabEntry::Core(tab) => {
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                s.panel_scripts.active = None;
+            }
+            s.status_services.close_customization();
+            workspace::set_right_panel_tab(s, *tab);
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        TabEntry::Script(id) => {
+            s.status_services.close_customization();
+            if crate::panel_scripts::focus_if_detached(s, id) {
+                return;
+            }
+            s.panel_scripts.active = Some(id.clone());
+        }
+    }
 }
 
 fn status_sections(s: &State) -> Vec<(&'static str, El)> {
@@ -1253,10 +1224,14 @@ mod tests {
                     servers: vec![
                         McpServer {
                             name: "docs".into(),
+                            title: None,
+                            integration_id: None,
                             status: McpState::Running,
                         },
                         McpServer {
                             name: "db".into(),
+                            title: None,
+                            integration_id: None,
                             status: McpState::Stopped,
                         },
                     ],
@@ -1404,5 +1379,53 @@ mod tests {
             }
             right_panel_customize::reset();
         });
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn selecting_script_tab_closes_customization_popover() {
+        let mut s = crate::init();
+        let mut backend =
+            crate::backend::Backend::unauthenticated("http://127.0.0.1:9898/").unwrap();
+        backend.workspace = "ws-1".into();
+        backend.session = "ses-1".into();
+        s.panel_scripts.attach(Some(&backend));
+        let pkg = codenomad_client::panel_scripts::Package {
+            id: "neuralnomads.audit".into(),
+            name: "Audit Panel".into(),
+            version: "0.1.0".into(),
+            api_version: 1,
+            digest: "d1".into(),
+            author: "NeuralNomadsAI".into(),
+            license: "MIT".into(),
+            repository: "https://github.com/NeuralNomadsAI/CodeNomad-Panels".into(),
+            description: String::new(),
+            permissions: vec!["session.context".into()],
+            enabled: true,
+            integration_id: None,
+        };
+        let modules = vec![(
+            "init.js".to_owned(),
+            "const ui = require('@rune/ui'); module.exports = { render() { return ui.text('Audit'); } };"
+                .to_owned(),
+        )];
+        s.panel_scripts.start_for_test(&pkg, modules, &s.wake);
+
+        let mut tx = Tx::default();
+        s.status_services.customize.popover_open = true;
+        select_tab(&mut s, &TabEntry::Script(pkg.id.clone()), &mut tx);
+        assert_eq!(
+            s.panel_scripts.active.as_deref(),
+            Some("neuralnomads.audit")
+        );
+        assert!(!s.status_services.customize.popover_open);
+
+        // Selecting a detached script tab also closes customization without stealing right-panel focus.
+        crate::panel_scripts::detach_active(&mut s, &mut tx);
+        assert_eq!(s.panel_scripts.active, None);
+        s.status_services.customize.popover_open = true;
+        select_tab(&mut s, &TabEntry::Script(pkg.id), &mut tx);
+        assert_eq!(s.panel_scripts.active, None);
+        assert!(!s.status_services.customize.popover_open);
     }
 }

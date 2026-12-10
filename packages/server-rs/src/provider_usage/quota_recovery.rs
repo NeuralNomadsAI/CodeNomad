@@ -11,7 +11,7 @@ use tokio::time::Instant;
 
 use super::{
     Endpoint, google, plans,
-    quota_marks::{parse_error_reset, parse_limit_name},
+    quota_marks::{is_limit_error, parse_error_reset, parse_limit_name},
     selection::{
         ActivationGuard, ReadState, accepts_method, adapter_for_provider, build_credential, native_credentials,
         native_integration, native_provider, native_session, read_credential_quota,
@@ -24,6 +24,7 @@ const SHORT_WAIT_THRESHOLD_MS: u64 = 60_000;
 const SHORT_RETRY_BUFFER_MS: u64 = 2_000;
 const ROTATED_RETRY_DELAY_MS: u64 = 250;
 const RESET_RETRY_MARGIN_MS: u64 = 15_000;
+const WAKE_STAGGER_MS: u64 = 30_000;
 const MAX_RETRY_WAIT_MS: u64 = 26 * 3_600_000;
 const USAGE_SNAPSHOT_TIMEOUT: Duration = Duration::from_secs(8);
 const MAX_ERROR_MESSAGE_UTF16: usize = 4_096;
@@ -65,6 +66,15 @@ fn is_quota_text(message: Option<&str>, body: Option<&str>) -> bool {
         .any(|needle| lowered.contains(needle))
     };
     message.is_some_and(|m| check(m, MAX_ERROR_MESSAGE_UTF16)) || body.is_some_and(|b| check(b, MAX_ERROR_BODY_UTF16))
+}
+
+/// Spreads sessions waiting for one reset over `WAKE_STAGGER_MS`, so subagents sharing a quota
+/// do not all resume in the same second.
+fn wake_stagger_ms(session_id: &str) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    session_id.hash(&mut hasher);
+    hasher.finish() % WAKE_STAGGER_MS
 }
 
 fn merge_earliest(slot: &mut Option<u64>, candidate: Option<u64>, now: u64) {
@@ -182,7 +192,7 @@ pub(super) async fn decide_retry(
         .or_else(|| err["response"]["body"].as_str())
         .filter(|s| s.encode_utf16().count() <= MAX_ERROR_BODY_UTF16);
 
-    let is_explicit_quota = err_type == Some("provider.quota");
+    let is_explicit_quota = is_limit_error(err_type);
     let is_quota_429 = err_status == Some(429) && is_quota_text(err_message, err_body);
     if !is_explicit_quota && !is_quota_429 {
         return keep();
@@ -190,7 +200,12 @@ pub(super) async fn decide_retry(
 
     let now = now_ms();
     let limit_name = parse_limit_name(err_body);
-    let error_reset = parse_error_reset(err_body, err_message, now);
+    // OpenCode forwards the provider's own wait as `retryAfterMs`; it outranks any hint in the body.
+    let error_reset = err["retryAfterMs"]
+        .as_u64()
+        .filter(|ms| (1..=MAX_RETRY_WAIT_MS).contains(ms))
+        .map(|ms| now.saturating_add(ms))
+        .or_else(|| parse_error_reset(err_body, err_message, now));
 
     let service = &app.provider_usage.accounts;
     let state = service.connection_state(endpoint);
@@ -453,8 +468,11 @@ pub(super) async fn decide_retry(
         if let Some(reset_at) = earliest_reset.filter(|&ts| ts > now) {
             let remaining = reset_at.saturating_sub(now);
             if remaining <= MAX_RETRY_WAIT_MS {
-                let margin =
-                    if remaining < SHORT_WAIT_THRESHOLD_MS { SHORT_RETRY_BUFFER_MS } else { RESET_RETRY_MARGIN_MS };
+                let margin = if remaining < SHORT_WAIT_THRESHOLD_MS {
+                    SHORT_RETRY_BUFFER_MS
+                } else {
+                    RESET_RETRY_MARGIN_MS + wake_stagger_ms(session_id)
+                };
                 return retry_after(remaining.saturating_add(margin));
             }
         }

@@ -29,12 +29,13 @@ CodeNomad नियन्त्रणभन्दा native OpenCode configurati
 
 ## source बाट build {#build-from-source}
 
-Windows मा MSVC C++ टुलचेनसहित Visual Studio Build Tools स्थापना गर्नुहोस्। macOS मा Xcode Command Line Tools (`xcode-select --install`) स्थापना गर्नुहोस्। Rust `1.99.1` (`rustup`), Git, compatible OpenCode CLI र `.node-version` मा pinned Node.js संस्करण (bundling र help script का लागि) प्रयोग गर्नुहोस्। x86_64 डेस्कटप होस्ट र Linux मा AVIF assembly का लागि `nasm` स्थापना गर्नुहोस्; Linux मा Vulkan, Wayland/X11, `libxkbcommon`, GTK 3, WebKitGTK 4.1 र `pkg-config` विकास हेडर पनि चाहिन्छ। development checkout बाट आदेश चलाउनुहोस्:
+Windows मा MSVC C++ टुलचेनसहित Visual Studio Build Tools स्थापना गर्नुहोस्। macOS मा Xcode Command Line Tools (`xcode-select --install`) स्थापना गर्नुहोस्। Rust `1.99.1` (`rustup`), Git, compatible OpenCode CLI र `.opencode-bun` मा pinned OpenCode को अन्तर्निहित Bun (bundling र help script का लागि; Node.js आवश्यक छैन) प्रयोग गर्नुहोस्। x86_64 डेस्कटप होस्ट र Linux मा AVIF assembly का लागि `nasm` स्थापना गर्नुहोस्; Linux मा Vulkan, Wayland/X11, `libxkbcommon`, GTK 3, WebKitGTK 4.1 र `pkg-config` विकास हेडर पनि चाहिन्छ। development checkout बाट आदेश चलाउनुहोस्:
 
 ```sh
 git clone --branch dev https://github.com/NeuralNomadsAI/CodeNomad.git
 cd CodeNomad
-npm ci --ignore-scripts
+export PATH="$(bash scripts/setup-opencode-bun.sh):$PATH"
+bun install --frozen-lockfile --ignore-scripts
 cargo build --locked -p codenomad-rune-app --bin codenomad-rune
 cargo build --locked --manifest-path packages/server-rs/Cargo.toml
 ```
@@ -56,8 +57,8 @@ native packaging लाई उचित target tool चाहिन्छ; targe
 | `cargo fmt --all -- --check` | Rust workspace ढाँचा जाँच (सर्भरका लागि `--manifest-path packages/server-rs/Cargo.toml`)। |
 | `cargo clippy --locked --workspace --all-targets -- -D clippy::correctness -D clippy::suspicious` | Clippy शुद्धता र शङ्कास्पद कोड जाँच। |
 | `cargo run --locked -p rune-style-policy` | थिम टोकन र शैली नीति पालना प्रमाणीकरण। |
-| `npm run test:help` | सबै public-help locale र link validation। |
-| `npm run build:help` | standalone public help `dist/help` मा build। |
+| `bun run test:help` | सबै public-help locale र link validation। |
+| `bun run build:help` | standalone public help `dist/help` मा build। |
 
 help build लाई running CodeNomad वा OpenCode service चाहिँदैन। packaging विवरणका लागि [BUILD.md](../../../BUILD.md), scoped validation र PR convention का लागि [CONTRIBUTING.md](../../../CONTRIBUTING.md) हेर्नुहोस्।
 

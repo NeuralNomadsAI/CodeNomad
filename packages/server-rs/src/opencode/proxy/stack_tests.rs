@@ -110,6 +110,7 @@ fn prompt_relay_with_http_read_fits_within_one_mib_current_thread_stack() {
         .spawn(|| {
             let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
             rt.block_on(async {
+                let _git = crate::git::test_git_serial().await;
                 let dir = TempDir(crate::shared::test_dir("prompt-1mib-stack"));
                 let root = dir.0.join("project");
                 let linked = dir.0.join("review");
@@ -260,6 +261,7 @@ fn cold_linked_directory_router_admission_fits_within_one_mib_current_thread_sta
         .spawn(|| {
             let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
             rt.block_on(async {
+                let _git = crate::git::test_git_serial().await;
                 let dir = TempDir(crate::shared::test_dir("cold-router-1mib-stack"));
                 let root = dir.0.join("project");
                 let linked = dir.0.join("review");

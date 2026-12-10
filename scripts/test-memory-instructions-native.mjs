@@ -8,9 +8,8 @@ import { createServer } from "node:http"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
 import { setTimeout as delay } from "node:timers/promises"
-import { build } from "esbuild"
 import { OpenCode } from "@opencode/client"
-import { nativePluginBuild } from "../packages/opencode-plugins/scripts/native-plugin-build.mjs"
+import { bundleWithBun, nativePluginBuild } from "../packages/opencode-plugins/scripts/native-plugin-build.mjs"
 import { readMemoryInstructionsCapability } from "../packages/opencode-plugins/src/memory/instructions-capability.ts"
 import { installDesktopPluginPresence } from "../packages/opencode-plugins/src/opencode/desktop-plugin-installation.ts"
 import { fixtureEnvironment, fixtureParent } from "./native-product-fixture.mjs"
@@ -22,10 +21,10 @@ const root = temporaryFixtureRoot(path.join(await fixtureParent(), "memory-instr
 const config = path.join(root, "config"), state = path.join(root, "state.json"), plugin = path.join(root, "memory-proof")
 await mkdir(config)
 await mkdir(plugin)
-const automation = await build({ ...nativePluginBuild, write: false, entryPoints: [fileURLToPath(new URL("../packages/opencode-plugins/src/opencode/automation/desktop-plugin.ts", import.meta.url))] })
+const automation = await bundleWithBun({ ...nativePluginBuild, write: false, entryPoint: fileURLToPath(new URL("../packages/opencode-plugins/src/opencode/automation/desktop-plugin.ts", import.meta.url)) })
 await writeFile(path.join(plugin, "package.json"), JSON.stringify({ name: "codenomad-memory-proof", type: "module", exports: "./index.mjs" }))
 await writeFile(state, JSON.stringify({ enabled: false, revision: 0 }))
-await build({ ...nativePluginBuild, entryPoints: [fileURLToPath(new URL("./fixtures/memory-instructions/plugin.mjs", import.meta.url))], outfile: path.join(plugin, "index.mjs") })
+await bundleWithBun({ ...nativePluginBuild, entryPoint: fileURLToPath(new URL("./fixtures/memory-instructions/plugin.mjs", import.meta.url)), outfile: path.join(plugin, "index.mjs") })
 
 const requests = []
 let providerError
@@ -64,7 +63,7 @@ const env = await fixtureEnvironment(root, {
     } } }),
 })
 let output = "", spawnError
-const releaseAutomation = await installDesktopPluginPresence("automation", automation.outputFiles[0].contents,
+const releaseAutomation = await installDesktopPluginPresence("automation", Buffer.from(automation.text, "utf8"),
   { config, data: path.join(root, "plugin-data") })
 const child = spawn(cli, ["serve", "--hostname", "127.0.0.1", "--port", "0", "--print-logs"], { cwd: root, fixtureRoot: root, env, windowsHide: true })
 const stopped = new Promise(resolve => child.once("close", resolve))

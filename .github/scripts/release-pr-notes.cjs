@@ -1,6 +1,6 @@
 // Prints the description of the pull request whose merge produced a release commit.
 // Usage: gh api "repos/<repo>/pulls?state=closed&base=main&sort=updated&direction=desc&per_page=50" \
-//   | node .github/scripts/release-pr-notes.cjs <merge commit sha>
+//   | bun .github/scripts/release-pr-notes.cjs <merge commit sha>
 // The PR is matched by merge_commit_sha: commits/<sha>/pulls returned no PR for a fresh
 // release merge commit, which exists only on main while the default branch is dev.
 

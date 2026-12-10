@@ -143,6 +143,8 @@ pub(crate) struct IntegrationsResponse {
     pub(crate) catalog: CatalogMeta,
     pub(crate) ambiguous_sources: Vec<AmbiguousSourceRef>,
     pub(crate) integrations: Vec<IntegrationView>,
+    #[serde(skip)]
+    pub(crate) active_panel_ids: HashSet<String>,
 }
 
 pub(crate) async fn read(
@@ -371,11 +373,21 @@ async fn read_inner(
         })
         .collect();
 
+    let active_panel_ids: HashSet<String> = snapshot
+        .runtime
+        .iter()
+        .filter(|entry| matches!(entry.state, RuntimeState::Active))
+        .filter_map(|entry| entry.id.as_deref()?.strip_prefix("neuralnomads."))
+        .filter(|id| crate::plugin_controls::catalog::valid_integration_id(id))
+        .map(str::to_owned)
+        .collect();
+
     Ok(IntegrationsResponse {
         location: owned,
         catalog: CatalogMeta { state: catalog.state, fetched_at: catalog.fetched_at },
         ambiguous_sources,
         integrations,
+        active_panel_ids,
     })
 }
 

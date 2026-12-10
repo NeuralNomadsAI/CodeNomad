@@ -79,12 +79,13 @@ the proof (`packages/server-rs/src/worktrees/inventory/tree.rs`,
 One NUL-delimited Git worktree listing supplies the branch and HEAD
 annotations; intersect it with native registrations and physical Git
 identity. Normal linked checkout validation checks Git administrative files.
-Effective root overrides, conditional includes and applicable
-`config.worktree` files require Git verification. Checkout validation can omit
-a vanished Git layout; a changed layout that still exists rejects the scan.
-Before publication, changes to effective configuration or any retained
-layout also reject the scan
+Effective root overrides, unresolved or topology-affecting conditional includes
+and applicable `config.worktree` files require Git verification. Checkout
+validation can omit a vanished Git layout; a changed layout that still exists
+rejects the scan. Before publication, changes to effective configuration or any
+retained layout also reject the scan
 (`packages/server-rs/src/worktrees/inventory.rs`,
+`packages/server-rs/src/worktrees/inventory/config.rs`,
 `packages/server-rs/src/worktrees/inventory/scan.rs`).
 During creation, each inventory read after native creation and after branch
 attachment retries once on `CONFIG_CHANGED_ERROR`. Only the read repeats

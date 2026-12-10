@@ -306,10 +306,17 @@ async fn get_integrations(
         Ok(view) => {
             // Status reads again after plugins change: once this read is valid, an updated integration's installed
             // panel follows it.
-            if let Some(principal) = &follower {
+            if let Some(principal) = &follower
+                && !view.active_panel_ids.is_empty()
+            {
                 // At the location this read validated, not the raw request path.
                 let validated = view.location.clone();
-                crate::extensions::scripts::follow_integrations(&app, principal, (workspace_id.clone(), validated));
+                let active = view.active_panel_ids.clone();
+                crate::extensions::scripts::follow_integrations(
+                    &app,
+                    principal,
+                    (workspace_id.clone(), validated, Some(active)),
+                );
             }
             no_store((Status::OK, Json(view)).into_response())
         }

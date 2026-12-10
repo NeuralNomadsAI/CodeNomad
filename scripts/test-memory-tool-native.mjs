@@ -7,6 +7,7 @@ import { setTimeout as delay } from "node:timers/promises"
 import { fileURLToPath } from "node:url"
 import { promisify } from "node:util"
 import { launchFixture, until } from "../packages/rune-app/fixtures/fixture-host.mjs"
+import { resolveOpencodeBun } from "../packages/opencode-plugins/scripts/opencode-bun.mjs"
 import { withCodenomadRs } from "./codenomad-rs-native.mjs"
 import { jsonRequest, jsonResponse } from "./fixtures/native-product-http.mjs"
 import { activePlugins, pluginLeaseDirectory, promptFixture, publishedBridge } from "./fixtures/native-plugin-presence.mjs"
@@ -21,14 +22,15 @@ const toolCall = (name, args) => ({ role: "assistant", tool_calls: [{
   index: 0, id: `call_${++calls}`, type: "function", function: { name, arguments: JSON.stringify(args) },
 }] })
 
-await withCodenomadRs({ cli: process.argv[2], plugins: "memory", fixturePluginAssets, deferBackend: true, projectConfig: true,
+await withCodenomadRs({ cli: process.argv[2], plugins: "codenomad", fixturePluginAssets, deferBackend: true, projectConfig: true,
   async prepare({ root, configDirectory, signal }) {
     config = configDirectory
     const env = await fixtureToolEnvironment(root)
     samplesFile = path.join(root, "memory-admission.jsonl")
     await writeFile(samplesFile, "")
-    const builder = launchFixture(process.execPath, [timingCompiler, path.join(root, fixturePluginAssets), samplesFile],
-      { cwd: root, env, fixtureRoot: root })
+    const bun = resolveOpencodeBun()
+    const builder = launchFixture(bun.command, [timingCompiler, path.join(root, fixturePluginAssets), samplesFile],
+      { cwd: root, env: { ...env, ...bun.env }, fixtureRoot: root })
     const deadline = new AbortController()
     try {
       const code = await Promise.race([builder.closed, delay(30_000, "timeout", {
@@ -103,17 +105,24 @@ await withCodenomadRs({ cli: process.argv[2], plugins: "memory", fixturePluginAs
 
   assert.equal(await visible(), false, "tool absent before backend presence")
   const first = await start()
-  await activePlugins(fixture, location, ["codenomad.memory"])
+  await activePlugins(fixture, location, ["codenomad"])
   assert.equal(await visible(), false, "the active plugin starts disabled")
   await enable(first, true)
-  const shim = path.join(config, "plugins", "codenomad-memory.ts")
+  const shim = path.join(config, "plugins", "codenomad.ts")
   const presence = await pluginLeaseDirectory(shim)
   const leaseNames = files => files.filter(name => name.endsWith(".lease")).sort()
   const leasesReady = count => wait(async () => {
     const files = await readdir(presence)
     const leases = leaseNames(files).filter(name => files.includes(`${name}.ready`))
     const contents = await Promise.all(leases.map(name => readFile(path.join(presence, name), "utf8")))
-    const enabled = leases.filter((_, index) => contents[index] === '{"version":1,"memory":true}')
+    const enabled = leases.filter((_, index) => {
+      try {
+        const parsed = JSON.parse(contents[index])
+        return parsed.version === 1 && parsed.memory === true
+      } catch {
+        return false
+      }
+    })
     return enabled.length === count && enabled
   }, `${count} enabled Rust memory leases acknowledged by OpenCode`)
   const [firstLease] = await leasesReady(1)

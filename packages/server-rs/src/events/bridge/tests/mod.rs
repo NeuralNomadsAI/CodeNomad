@@ -12,8 +12,11 @@ use uuid::Uuid;
 use super::{
     IntegrationRelay,
     delivery::is_global,
-    integration_event_for_relay,
-    routes::{CachedLocation, ENTITY_LOCATION_LIMIT, EntityLocations, Held, Routes, SESSION_RECIPIENT_LIMIT, lane},
+    integration_event_for_relay, normalize_raw_json,
+    routes::{
+        CachedLocation, ENTITY_LOCATION_LIMIT, EntityLocations, Held, LOCATION_TTL, Routes, SESSION_RECIPIENT_LIMIT,
+        lane,
+    },
 };
 use crate::{App, Shared};
 
@@ -70,8 +73,30 @@ fn located_events_feed_the_session_location_cache_until_a_move() {
         "a move forgets the location"
     );
     routes.learn(gen0, "ses_a", CachedLocation::Directory("/v".to_owned()));
+    let learned_until = routes.locations.lock().unwrap().1.sessions["ses_a"].0;
+    assert_eq!(LOCATION_TTL, Duration::from_secs(20));
+    assert!(
+        learned_until.saturating_duration_since(Instant::now()) > Duration::from_secs(15),
+        "learned session location uses 20 s TTL"
+    );
+    assert_eq!(routes.location(gen0, "session.text.delta", Some("ses_a"), &json!({})), dir("/v"));
+    assert_eq!(
+        routes.locations.lock().unwrap().1.sessions["ses_a"].0,
+        learned_until,
+        "locationless delta hits must not slide the TTL past the bounded out-of-band window"
+    );
     routes.locations.lock().unwrap().1.sessions.get_mut("ses_a").unwrap().0 = Instant::now() - Duration::from_millis(1);
-    assert_eq!(routes.location(gen0, "session.usage.updated", Some("ses_a"), &json!({})), None, "expired after 2 s");
+    assert_eq!(
+        routes.location(gen0, "session.usage.updated", Some("ses_a"), &json!({})),
+        None,
+        "expired after LOCATION_TTL"
+    );
+    routes.learn(gen0, "ses_a", CachedLocation::Directory("/v".to_owned()));
+    assert_eq!(routes.location(gen0, "session.deleted", Some("ses_a"), &json!({})), None);
+    assert!(
+        !routes.locations.lock().unwrap().1.sessions.contains_key("ses_a"),
+        "session.deleted immediately evicts cached location"
+    );
     let gen1 = routes.reset_locations();
     routes.learn(gen0, "ses_a", CachedLocation::Directory("/stale".to_owned()));
     assert_eq!(
@@ -272,6 +297,19 @@ fn integration_event_filter_sanitizes_rpc_and_preserves_integration_updated() {
             "expected malformed for {malformed}"
         );
     }
+}
+
+#[test]
+fn normalize_raw_json_keeps_single_line_wire_and_compacts_multiline() {
+    let event = json!({"type": "session.text.delta", "data": {"delta": "a\nb"}});
+    let raw = r#"{"type":"session.text.delta","data":{"delta":"a\nb"}}"#;
+    assert_eq!(normalize_raw_json(Some(raw.to_owned()), &event), raw);
+    assert_eq!(
+        normalize_raw_json(Some("{\n  \"type\": \"session.text.delta\"\n}".to_owned()), &event),
+        event.to_string()
+    );
+    assert_eq!(normalize_raw_json(Some(format!(" {raw} ")), &event), event.to_string());
+    assert_eq!(normalize_raw_json(None, &event), event.to_string());
 }
 
 pub(super) fn drain_hub(app: &App, sub: &crate::events::hub::Sub) -> Vec<Value> {

@@ -2,7 +2,7 @@ use super::Preferences;
 use crate::platform::Desktop;
 use crate::strings::t;
 use rune::{El, col};
-use rune_theme_codenomad::{Space, layout::Layout, settings as chrome};
+use rune_theme_codenomad::{Space, info_trigger, layout::Layout, settings as chrome};
 pub(super) mod environment;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -103,7 +103,7 @@ pub(super) fn view<S: 'static>(
             .separate(Space::Sm)
             .children(prefs.advanced_failed().then(|| {
                 rune_theme_codenomad::layout::action_row()
-                    .child(chrome::palette::save_error(t(
+                    .child(rune_theme_codenomad::feedback::inline_error(t(
                         "settings.preferenceSaveFailed",
                     )))
                     .child(rune_theme_codenomad::layout::button(
@@ -130,20 +130,23 @@ pub(super) fn view<S: 'static>(
                             None
                         };
                         let info = explanation.map(|text| {
-                            chrome::info_tip(t(title), text, help_open == Some(choice), move |s| {
+                            info_trigger::tip(t(title), text, help_open == Some(choice), move |s| {
                                 info(s, choice)
                             })
                             .key(format!("advanced-help-{}", choice.key()))
                         });
-                        let checkbox = chrome::checkbox_cell(
-                            t(title).into(),
+                        let checkbox = rune_theme_codenomad::selection_controls::Checkbox::cell(
+                            t(title),
                             checked,
+                        )
+                        .disabled(
                             !choice.supported()
                                 || !prefs.can_retry()
                                 || value.is_none()
                                 || prefs.advanced_pending(choice),
-                            move |s| toggle(s, choice, !checked),
                         )
+                        .on_toggle(move |s| toggle(s, choice, !checked))
+                        .build()
                         .key(format!("advanced-switch-{}", choice.key()));
                         let checkbox = match explanation {
                             Some(text) => checkbox.description(text),

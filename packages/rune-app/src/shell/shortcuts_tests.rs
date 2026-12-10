@@ -618,6 +618,7 @@ fn browse_folder_wins_on_home_outside_inputs_and_defers_to_new_instance_otherwis
     s.workspace = Some(ui);
     let mut l = crate::launcher::Launcher::fixture();
     l.connection = Some(Backend::unauthenticated("http://127.0.0.1:9/").unwrap());
+    l.version_meta = Some(crate::launcher::VersionMeta::fixture_local_servers());
     s.screen = Screen::Launcher(Box::new(l));
     let mut rt = project_runtime(s);
 
@@ -805,6 +806,52 @@ fn modals_pickers_composing_inputs_and_repeat_block_global_shortcuts() {
     settle(&mut rt);
     send_key(&mut rt, Key::PageUp, Mods::default());
     assert_eq!(rt.state.workspace.as_ref().unwrap().active_index(), 1);
+}
+
+#[test]
+fn closed_model_picker_ime_does_not_block_shortcuts_or_agent_dock() {
+    let mut rt = project_runtime(workspace_state(2));
+    assert_eq!(rt.state.workspace.as_ref().unwrap().active_index(), 0);
+
+    let handle = crate::agent::start(
+        Backend::unauthenticated("http://127.0.0.1:9/").unwrap(),
+        rt.state.wake.clone(),
+    );
+    let mut agent = crate::agent::Ui::new(handle);
+    agent.picker = true;
+    agent
+        .search
+        .ime(&rune::edit::Ime::Preedit("ni".into(), None, Vec::new()));
+    rt.state.agent = Some(agent);
+
+    assert!(
+        crate::shell::shortcuts::any_editor_composing(&rt.state),
+        "open model picker with IME preedit must report editor composing"
+    );
+    assert!(
+        crate::agent::view::any_agent_composing(&rt.state),
+        "open model picker with IME preedit must report agent composing"
+    );
+
+    // If search retains IME preedit while the picker is closed, both IME gates must ignore it
+    // so global shortcuts and agent-dock shortcuts still dispatch.
+    rt.state.agent.as_mut().unwrap().picker = false;
+    assert!(
+        !crate::shell::shortcuts::any_editor_composing(&rt.state),
+        "closed model picker must not report editor composing"
+    );
+    assert!(
+        !crate::agent::view::any_agent_composing(&rt.state),
+        "closed model picker must not report agent composing"
+    );
+
+    // Verify global shortcut dispatches when picker is closed and search is composing.
+    send_key(&mut rt, Key::Command(']'), primary_mods(false));
+    assert_eq!(
+        rt.state.workspace.as_ref().unwrap().active_index(),
+        1,
+        "global shortcut must dispatch when model picker is closed even if search had IME preedit"
+    );
 }
 
 #[test]

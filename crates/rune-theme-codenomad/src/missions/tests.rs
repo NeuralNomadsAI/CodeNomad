@@ -127,16 +127,9 @@ fn header_band_has_no_title_heading_and_danger_toolbar_icon_is_neutral_at_rest()
                         .key("trash-btn"),
                     )
                     .child(
-                        toolbar_icon_button::<()>(
-                            &MORE_HORIZONTAL,
-                            "More",
-                            ActionTone::Neutral,
-                            false,
-                            false,
-                            None,
-                            |_, _| {},
-                        )
-                        .key("more-btn"),
+                        toolbar_menu_trigger("More")
+                            .build(false, None)
+                            .key("more-btn"),
                     );
                 header_band(
                     "Actions",
@@ -357,4 +350,93 @@ fn ba77_past_runs_heading_is_regular_weight_and_rows_use_18px_stride() {
         row0.rect,
         row1.rect
     );
+}
+
+#[test]
+fn mission_row_indented_shifts_nested_rows_by_14px_and_clamps_at_depth_6() {
+    use rune::{Env, Runtime};
+
+    let mut rt = Runtime::new(
+        (),
+        |_, _| {
+            layout::with_appearance(true, || {
+                column()
+                    .child(mission_row_indented::<()>(
+                        "row-d0".into(),
+                        "btn-d0".into(),
+                        0,
+                        false,
+                        None,
+                        &FLAG,
+                        "Root",
+                        "Active",
+                        None,
+                        StatusTone::Running,
+                        None,
+                        |_, _| {},
+                    ))
+                    .child(mission_row_indented::<()>(
+                        "row-d1".into(),
+                        "btn-d1".into(),
+                        1,
+                        false,
+                        None,
+                        &FLAG,
+                        "Child",
+                        "Active",
+                        None,
+                        StatusTone::Running,
+                        None,
+                        |_, _| {},
+                    ))
+                    .child(mission_row_indented::<()>(
+                        "row-d6".into(),
+                        "btn-d6".into(),
+                        6,
+                        false,
+                        None,
+                        &FLAG,
+                        "Deep",
+                        "Active",
+                        None,
+                        StatusTone::Running,
+                        None,
+                        |_, _| {},
+                    ))
+                    .child(mission_row_indented::<()>(
+                        "row-d10".into(),
+                        "btn-d10".into(),
+                        10,
+                        false,
+                        None,
+                        &FLAG,
+                        "Clamped",
+                        "Active",
+                        None,
+                        StatusTone::Running,
+                        None,
+                        |_, _| {},
+                    ))
+            })
+        },
+        (320.0, 400.0),
+        Env::new(true, 1.0),
+    );
+    rt.frame(0.0);
+    let elements = rt.elements();
+    let find = |key: &str| {
+        elements
+            .iter()
+            .find(|el| el.key.as_deref() == Some(key))
+            .unwrap_or_else(|| panic!("missing {key}"))
+            .rect
+    };
+    let b0 = find("btn-d0");
+    let b1 = find("btn-d1");
+    let b6 = find("btn-d6");
+    let b10 = find("btn-d10");
+    assert!((b1[0] - b0[0] - 14.0).abs() <= 0.5, "d0={b0:?} d1={b1:?}");
+    assert!((b6[0] - b0[0] - 84.0).abs() <= 0.5, "d0={b0:?} d6={b6:?}");
+    assert!((b10[0] - b6[0]).abs() <= 0.5, "d6={b6:?} d10={b10:?}");
+    assert!((find("row-d1")[3] - 37.0).abs() <= 0.5);
 }

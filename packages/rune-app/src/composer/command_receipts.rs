@@ -240,18 +240,28 @@ fn matches_held(s: &State, unconfirmed_only: bool) -> bool {
     let Some(target) = super::recall::command_target(s) else {
         return false;
     };
+    let has_saved = crate::workspace::has_saved_command(s);
+    let has_held = s
+        .command_receipts
+        .held
+        .values()
+        .any(|held| (!unconfirmed_only || held.unconfirmed) && held.attempt.target == target);
+    if !has_saved && !has_held {
+        return false;
+    }
     if s.composer.shell_mode {
         let Some(command) = s.composer.draft.resolve_shell(&s.draft) else {
             return false;
         };
-        if crate::workspace::matches_saved_command(s, &shell_fingerprint(&command)) {
+        if has_saved && crate::workspace::matches_saved_command(s, &shell_fingerprint(&command)) {
             return true;
         }
-        return s.command_receipts.held.values().any(|held| {
-            (!unconfirmed_only || held.unconfirmed)
-                && held.attempt.target == target
-                && matches!(&held.attempt.kind, CommandKind::Shell { command: cmd } if cmd == &command)
-        });
+        return has_held
+            && s.command_receipts.held.values().any(|held| {
+                (!unconfirmed_only || held.unconfirmed)
+                    && held.attempt.target == target
+                    && matches!(&held.attempt.kind, CommandKind::Shell { command: cmd } if cmd == &command)
+            });
     }
     let Some((name, args)) = super::picker::command_parts(&s.draft.text) else {
         return false;
@@ -259,21 +269,22 @@ fn matches_held(s: &State, unconfirmed_only: bool) -> bool {
     let Some(args) = s.composer.draft.resolve_args(&s.draft, args) else {
         return false;
     };
-    if crate::workspace::matches_saved_command(s, &slash_fingerprint(name, &args)) {
+    if has_saved && crate::workspace::matches_saved_command(s, &slash_fingerprint(name, &args)) {
         return true;
     }
 
-    s.command_receipts.held.values().any(|held| {
-        (!unconfirmed_only || held.unconfirmed)
-            && held.attempt.target == target
-            && matches!(
-                &held.attempt.kind,
-                CommandKind::Slash {
-                    name: held_name,
-                    args: held_args
-                } if held_name == name && held_args == &args
-            )
-    })
+    has_held
+        && s.command_receipts.held.values().any(|held| {
+            (!unconfirmed_only || held.unconfirmed)
+                && held.attempt.target == target
+                && matches!(
+                    &held.attempt.kind,
+                    CommandKind::Slash {
+                        name: held_name,
+                        args: held_args
+                    } if held_name == name && held_args == &args
+                )
+        })
 }
 
 pub(super) fn repeats(s: &State) -> bool {

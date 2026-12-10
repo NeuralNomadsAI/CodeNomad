@@ -3,10 +3,11 @@ use crate::{
     Length, Space, TextRole,
     icon_button::IconButton,
     layout::{self, Layout},
+    select::Select,
     tokens,
 };
 use rune::{El, Icon, ScrollSpec, TextStyle, Tx, col, icon, row, text};
-use rune_kit::{ControlSize, Placement, Select, SelectAppearance};
+use rune_kit::Placement;
 use std::rc::Rc;
 
 pub const POPOVER_WIDTH: f32 = 288.0;
@@ -99,11 +100,7 @@ pub fn trigger<S: 'static>(
     press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
     let mut button = IconButton::disclosure(&LIST_FILTER, label, open)
-        .control_size(if touch {
-            ControlSize::Large
-        } else {
-            ControlSize::Regular
-        })
+        .profile(crate::icon_button::IconButtonProfile::Header { touch })
         .activate_on_space(false)
         .on_press_tx(press);
     if open {
@@ -129,27 +126,14 @@ pub fn preset_picker(key: &str, label: &str, options: &[&str], popup_width: f32)
     let width = (popup_width - t.space(Space::Sm).px() * 2.0).max(160.0);
     Select::new(key, options)
         .label(label)
-        .appearance(SelectAppearance::Field)
         .width(width)
+        .height(28.0)
+        .trigger_font(TextStyle::new(11.5, t.number("font-weight-regular").px()).lh(16.0))
 }
 
 /// Builds the Message content preset selector with compact 11.5px trigger text matching Solid.
 pub fn build_preset_picker(control: Select, layers: &mut Vec<El>) -> El {
-    let dark = layout::dark();
-    let t = tokens(dark);
-    let mut k = crate::kit(dark).clone();
-    k.c.bg_base = t.color("surface-control");
-    k.c.layer_01 = t.color("surface-overlay");
-    k.ty.ui_compact = TextStyle::new(11.5, t.number("font-weight-regular").px()).lh(16.0);
-    k.elevation = k.elevation.with_input(vec![rune::Shadow {
-        inset: true,
-        spread: 1.0,
-        color: t.color("border-base"),
-        ..Default::default()
-    }]);
-    control
-        .appearance(SelectAppearance::Field)
-        .build(&k, layers)
+    control.build(layers)
 }
 
 pub fn preset_section(picker: El) -> El {
@@ -169,12 +153,12 @@ pub fn load_error(message: &str, retry: El) -> El {
         .separate(Space::Sm)
         .items_center()
         .child(
-            text(message)
+            crate::feedback::Feedback::inline(crate::feedback::FeedbackTone::Error, message)
+                .wrap_anywhere()
+                .build()
                 .remaining()
                 .shrink()
-                .min_w(0.0)
-                .wrap_anywhere()
-                .role("alert"),
+                .min_w(0.0),
         )
         .child(retry)
 }
@@ -219,8 +203,8 @@ pub fn popup<S: 'static>(
         .description(description)
         // The surface occludes controls beneath its padding and non-interactive text.
         .preserve_focus_on_press(true)
-        .on_background_press_tx(|_: &mut S, tx| tx.live_only())
-        // Apply after `on_background_press_tx`, which sets `focusable(false)`, so the
+        .on_background_press(|_: &mut S, tx: &mut rune::Tx| tx.live_only())
+        // Apply after `on_background_press`, which sets `focusable(false)`, so the
         // dialog container can receive programmatic focus when inner controls are disabled.
         .focusable(true)
         .tab_index(-1)

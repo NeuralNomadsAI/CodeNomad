@@ -5,13 +5,10 @@ use rune_theme_codenomad::{
     action_menu::{self, Item, Menu},
     composer as theme_composer, git_panel,
     shell::icons as shell_icons,
-    workspace_tree,
 };
 use std::rc::Rc;
 
 const KEY: &str = "composer-more";
-// The native menu tree carries the role and disabled rows. Rune's web projection
-// tracks these missing semantics in https://github.com/anomalyco/rune/issues/1677.
 
 fn state(s: &mut State) -> Option<&mut action_menu::State<State>> {
     s.composer_active().then_some(&mut s.composer.menu)
@@ -102,7 +99,7 @@ pub(crate) fn view(s: &State) -> (El, Option<El>) {
     } else {
         &git_panel::ROWS
     };
-    queue.icon = Some(Rc::new(move || workspace_tree::action_glyph(queue_glyph)));
+    queue.icon = Some(Rc::new(move || action_menu::item_icon(queue_glyph)));
     queue.disabled = !can_queue(s);
     queue.description = (!s.composer.shell_mode)
         .then(|| super::shortcuts::Action::Alternate.label(s))
@@ -122,7 +119,7 @@ pub(crate) fn view(s: &State) -> (El, Option<El>) {
     } else {
         &theme_composer::icons::PAPERCLIP
     };
-    attach.icon = Some(Rc::new(move || workspace_tree::action_glyph(attach_glyph)));
+    attach.icon = Some(Rc::new(move || action_menu::item_icon(attach_glyph)));
     attach.disabled = !device::available(s) || device_busy;
     attach.description = Some(
         t(
@@ -160,7 +157,7 @@ pub(crate) fn view(s: &State) -> (El, Option<El>) {
                 crate::chat::reading::jump_user(s, previous, tx);
             }),
         );
-        item.icon = Some(Rc::new(move || workspace_tree::action_glyph(glyph)));
+        item.icon = Some(Rc::new(move || action_menu::item_icon(glyph)));
         item.disabled = !crate::chat::reading::can_jump_user(s, previous);
         item.description = action.label(s);
         items.push(Rc::new(item));
@@ -198,7 +195,7 @@ pub(crate) fn view(s: &State) -> (El, Option<El>) {
         screen::action_tx(scope, clear),
     );
     clear.icon = Some(Rc::new(|| {
-        workspace_tree::action_glyph(&theme_composer::icons::CLOSE_X)
+        action_menu::item_icon(&theme_composer::icons::CLOSE_X)
     }));
     clear.disabled = !can_clear(s);
     clear.description = super::shortcuts::Action::Clear.label(s);

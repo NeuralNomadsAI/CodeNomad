@@ -787,3 +787,120 @@ fn restored_draft_probe_fencing_batching_and_reauth_resume() {
         );
     }
 }
+
+#[test]
+fn restored_draft_probes_respect_shared_read_budget() {
+    use std::{
+        io::{Read, Write},
+        net::TcpListener,
+        sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+            mpsc,
+        },
+        time::{Duration, Instant},
+    };
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let address = format!("http://{}/", listener.local_addr().unwrap());
+    let hits = Arc::new(AtomicUsize::new(0));
+    let hits_srv = hits.clone();
+    let (stop, stopped) = mpsc::channel::<()>();
+    let server = std::thread::spawn(move || {
+        while matches!(stopped.try_recv(), Err(mpsc::TryRecvError::Empty)) {
+            let Ok((mut socket, _)) = listener.accept() else {
+                std::thread::sleep(Duration::from_millis(2));
+                continue;
+            };
+            hits_srv.fetch_add(1, Ordering::SeqCst);
+            socket.set_nonblocking(false).unwrap();
+            socket
+                .set_read_timeout(Some(Duration::from_secs(2)))
+                .unwrap();
+            let mut bytes = Vec::new();
+            let mut byte = [0];
+            while !bytes.ends_with(b"\r\n\r\n") {
+                if socket.read_exact(&mut byte).is_err() {
+                    break;
+                }
+                bytes.push(byte[0]);
+            }
+            let body = r#"{"_tag":"SessionNotFoundError","sessionID":"ses_budget_404"}"#;
+            let resp = format!(
+                "HTTP/1.1 404 Not Found\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body.len(),
+                body
+            );
+            let _ = socket.write_all(resp.as_bytes());
+        }
+    });
+
+    crate::platform::block_on(async {
+        let mut tx = rune::Tx::default();
+        let mut s = draft_state();
+        s.reads = crate::platform::reads::Reads::with_shared_limit(1);
+        let (_cancel, alive) = codenomad_client::bounded(1);
+        let held_permit = s.reads.visible(&alive).await.unwrap();
+
+        let conn = Backend::unauthenticated(&address).unwrap();
+        let proj = Project {
+            id: "ws-budget".into(),
+            path: "/fixture".into(),
+            temporary: false,
+        };
+        let mut tab = closed("ses_budget_404", "budgeted draft");
+        tab.active_session_id = None;
+        let mut ui = Ui::new();
+        ui.hydrate(crate::workspace::Snapshot {
+            revision: 1,
+            saved_at: 1,
+            panel_widths: [None; 2],
+            file_wrap: None,
+            tabs: vec![Tab::Workspace(tab)],
+            active: Some(0),
+        });
+        ui.ready = true;
+        s.workspace = Some(ui);
+        if let Some(l) = s.screen.launcher_mut() {
+            l.connection = Some(conn.clone());
+            l.project = Some(proj.clone());
+        }
+        let empty = std::collections::HashSet::new();
+        crate::workspace::check_restored_draft_sessions(&mut s, &conn, &proj, &empty);
+        assert_eq!(
+            s.workspace.as_ref().unwrap().restored_draft_in_flight.len(),
+            1,
+            "probe must be scheduled in flight"
+        );
+        tokio::time::sleep(Duration::from_millis(60)).await;
+        assert_eq!(
+            hits.load(Ordering::SeqCst),
+            0,
+            "restored draft probe must wait for a shared background read permit before hitting HTTP"
+        );
+
+        drop(held_permit);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < deadline {
+            let _ = crate::workspace::poll(&mut s, 1.0, &mut tx);
+            if s.workspace
+                .as_ref()
+                .unwrap()
+                .restored_draft_in_flight
+                .is_empty()
+            {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        assert_eq!(
+            hits.load(Ordering::SeqCst),
+            1,
+            "probe must run once the shared read permit is released"
+        );
+    });
+
+    let _ = stop.send(());
+    let _ = server.join();
+}

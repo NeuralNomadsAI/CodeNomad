@@ -1,6 +1,7 @@
-use super::{blend, memory_badge, server_action_icon_button, setting_label_style};
+use super::{memory_badge, server_action_icon_button, setting_label_style};
 use crate::{
-    Length, Space, TextRole,
+    Space, TextRole,
+    chip::{Chip, ChipTone},
     layout::{self, Layout},
     tokens,
 };
@@ -8,28 +9,15 @@ use rune::{El, col, el, row, text};
 
 /// Compact muted pill tag for profile badges (`Ouvert`, `Suivant`).
 pub fn profile_tag(label: &str, accent: bool) -> El {
-    let dark = layout::dark();
-    let t = tokens(dark);
-    let tone = if accent {
-        t.color("accent-primary")
-    } else {
-        t.color("text-secondary")
-    };
-    let fill = if accent {
-        blend(
-            tone,
-            t.color("surface-inset"),
-            if dark { 0.14 } else { 0.12 },
-        )
-    } else {
-        t.color("surface-inset")
-    };
-    el().px(6.0)
-        .py(1.0)
-        .radius(t.length(Length::ChipRadius).px())
-        .fill(fill)
-        .border(1.0, t.color("border-base"))
-        .child(text(label).text_role(TextRole::Small).color(tone))
+    Chip::new(label)
+        .tone(if accent {
+            ChipTone::AccentInset
+        } else {
+            ChipTone::InsetBordered
+        })
+        .padding(6.0, 1.0)
+        .text_role(TextRole::Small)
+        .build()
 }
 
 /// Disclosure whose accessible name differs from its visible summary (e.g. `sr-only` "Entries "
@@ -93,7 +81,7 @@ pub fn disclosure_with_badges<S: 'static>(
         .center_y()
         .hover(t.color("surface-hover-overlay"))
         .child(trigger_inner)
-        .on_press(move |s| press(s))
+        .on_press(move |s: &mut S| press(s))
         .on_key(move |s, event, tx| {
             if event.mods != rune::Mods::default() {
                 return false;
@@ -155,25 +143,7 @@ pub fn profile_entry_row<S: 'static>(
     on_select: impl Fn(&mut S) + 'static,
     remove: Option<(String, String, bool, impl Fn(&mut S) + 'static)>,
 ) -> El {
-    let dark = layout::dark();
-    let t = tokens(dark);
-    let kit = &*crate::kit(dark);
-    let accent = t.color("accent-primary");
-    let dot = el()
-        .size(14.0, 14.0)
-        .radius(7.0)
-        .center()
-        .border(
-            1.5,
-            if selected {
-                accent
-            } else {
-                t.color("border-base")
-            },
-        )
-        .fill(t.color("surface-field"))
-        .children(selected.then(|| el().size(6.0, 6.0).radius(3.0).fill(accent)))
-        .a11y_hidden();
+    let t = tokens(layout::dark());
     let title_line = row()
         .center_y()
         .flex_wrap()
@@ -205,32 +175,13 @@ pub fn profile_entry_row<S: 'static>(
                 .wrap()
                 .a11y_hidden(),
         );
-    let select_rc = std::rc::Rc::new(move |s: &mut S, _: &mut rune::Tx| on_select(s));
-    let click = select_rc.clone();
-    let mut choice = row()
-        .key(row_key)
-        .role("radio")
-        .label(label)
-        .description(details)
-        .checked(selected)
-        .disabled(disabled)
-        .focusable(!disabled)
-        .grow(1.0)
-        .shrink()
-        .min_w(0.0)
-        .center_y()
-        .separate(Space::Sm)
-        .py(4.0)
-        .px(4.0)
-        .child(dot)
-        .child(body);
-    if !disabled {
-        choice = choice
-            .hover(t.color("surface-hover-overlay"))
-            .on_press_tx(move |s, tx| click(s, tx))
-            .on_key(layout::enter_action(select_rc));
-    }
-    let choice = choice.focus_ring(1.0, 0.0, kit.c.border_focus);
+    let choice =
+        crate::selection_controls::Radio::custom_content(row_key.clone(), label, selected, body)
+            .key(row_key)
+            .description(details)
+            .disabled(disabled)
+            .on_select(on_select)
+            .build();
     let mut line = row()
         .full_width()
         .min_w(0.0)
@@ -305,7 +256,7 @@ pub fn disclosure_with_meta<S: 'static>(
         .center_y()
         .hover(t.color("surface-hover-overlay"))
         .child(trigger_inner)
-        .on_press(move |s| press(s))
+        .on_press(move |s: &mut S| press(s))
         .on_key(move |s, event, tx| {
             if event.mods != rune::Mods::default() {
                 return false;

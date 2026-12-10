@@ -195,6 +195,10 @@ pub enum RunState {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Summary {
     pub id: String,
+    #[serde(rename = "parentID", default)]
+    pub parent_id: Option<String>,
+    #[serde(rename = "rootID", default)]
+    pub root_id: Option<String>,
     pub title: Option<String>,
     pub objective: String,
     pub status: Status,
