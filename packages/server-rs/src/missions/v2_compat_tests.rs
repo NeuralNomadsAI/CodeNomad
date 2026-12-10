@@ -471,4 +471,20 @@ fn calendar_view_projects_event_conditions_live_next_due_and_run_history() {
     let unmapped_view = project_calendar_view(&unmapped, &live).unwrap();
     assert!(unmapped_view.get("launch").is_none());
     assert_eq!(unmapped_view["rules"][0]["nextDueAt"], 1_796_865_101_295u64);
+
+    let mixed_save = json!({
+        "configuration": {
+            "title": "Cron With Event",
+            "objective": "Run only when PR opens",
+            "launch": {
+                "when": [
+                    { "kind": "cron", "expression": "0 9 * * *", "zone": "UTC" },
+                    { "kind": "github-security-alert", "repository": "org/repo" }
+                ]
+            }
+        }
+    });
+    let mixed_err = build_calendar_create_input(&mixed_save, Some("cal_mixed")).unwrap_err();
+    assert_eq!(mixed_err.0, Status::UNPROCESSABLE_ENTITY);
+    assert_eq!(mixed_err.1.0["code"], "calendar-unsupported");
 }

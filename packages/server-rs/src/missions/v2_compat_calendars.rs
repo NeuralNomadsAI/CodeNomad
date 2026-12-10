@@ -394,6 +394,7 @@ pub(super) fn project_calendar_view(doc: &Value, automations: &HashMap<String, A
     let default_dir = doc["projectCanonical"].as_str().map(str::trim).filter(|s| !s.is_empty());
     let launch_when = project_launch_when(schedules, default_dir);
 
+    let mut seen_rule_ids: HashSet<String> = HashSet::new();
     let rules: Vec<Value> = schedules
         .iter()
         .enumerate()
@@ -404,7 +405,10 @@ pub(super) fn project_calendar_view(doc: &Value, automations: &HashMap<String, A
                 .or_else(|| sched["id"].as_str())
                 .filter(|s| valid_id(s, 240))
                 .map(str::to_owned)
-                .unwrap_or_else(|| format!("aut_{mission_id}_{index}"));
+                .unwrap_or_else(|| truncate_utf16(&format!("aut_{mission_id}_{index}"), 240));
+            if !seen_rule_ids.insert(automation_id.clone()) {
+                return None;
+            }
             let live = sched["automationID"].as_str().and_then(|id| automations.get(id));
             let tz = trigger["tz"].as_str().map(str::trim).filter(|s| !s.is_empty()).unwrap_or("UTC");
             let mut rule = json!({

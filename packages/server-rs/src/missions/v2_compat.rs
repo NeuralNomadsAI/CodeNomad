@@ -1079,12 +1079,17 @@ fn calendar_unsupported_event() -> Error {
     )
 }
 
+fn is_active_calendar_doc(doc: &Value) -> bool {
+    !matches!(doc["status"].as_str(), Some("completed" | "failed" | "stopped"))
+        && doc["schedules"].as_array().is_some_and(|arr| !arr.is_empty())
+}
+
 async fn resolve_calendar_mission_id(app: &Shared, wid: &str, calendar_id: &str) -> Result<Option<String>, Error> {
     let (opened, out) = call_rpc(app, wid, "list", json!({}), false).await?;
     let found = out["missions"].as_array().and_then(|items| {
         items.iter().find_map(|item| {
             let doc = &item["mission"];
-            if !opened.owns_doc(doc) {
+            if !opened.owns_doc(doc) || !is_active_calendar_doc(doc) {
                 return None;
             }
             let mission_id = doc["id"].as_str()?;
@@ -1102,7 +1107,13 @@ async fn list_calendars_response(app: &Shared, wid: &str) -> Result<Json<Value>,
     let (opened, out) = call_rpc(app, wid, "list", json!({}), false).await?;
     let owned_docs: Vec<&Value> = out["missions"]
         .as_array()
-        .map(|items| items.iter().map(|item| &item["mission"]).filter(|doc| opened.owns_doc(doc)).collect())
+        .map(|items| {
+            items
+                .iter()
+                .map(|item| &item["mission"])
+                .filter(|doc| opened.owns_doc(doc) && is_active_calendar_doc(doc))
+                .collect()
+        })
         .unwrap_or_default();
     let mut automation_ids: HashSet<String> = HashSet::new();
     for doc in &owned_docs {
@@ -1141,13 +1152,13 @@ fn tag_calendar_schedules(mut schedules: Vec<Value>, calendar_id: Option<&str>) 
 }
 
 fn schedules_from_launch_when(when: &[Value], calendar_id: Option<&str>) -> Vec<Value> {
+    if when.iter().any(|item| item["kind"].as_str() != Some("cron")) {
+        return Vec::new();
+    }
     let schedules: Vec<Value> = when
         .iter()
         .enumerate()
         .filter_map(|(index, item)| {
-            if item["kind"].as_str() != Some("cron") {
-                return None;
-            }
             let cron = item["expression"].as_str().map(str::trim).filter(|s| !s.is_empty())?;
             let tz = item["zone"].as_str().map(str::trim).filter(|s| !s.is_empty()).unwrap_or("UTC");
             Some(json!({
@@ -1159,6 +1170,9 @@ fn schedules_from_launch_when(when: &[Value], calendar_id: Option<&str>) -> Vec<
             }))
         })
         .collect();
+    if schedules.len() != when.len() {
+        return Vec::new();
+    }
     tag_calendar_schedules(schedules, calendar_id)
 }
 
@@ -1295,6 +1309,16 @@ async fn calendars_delete(
     let (opened, doc) =
         call_rpc(&app, &wid, "update", json!({ "missionID": mission_id, "schedules": [] }), true).await?;
     ensure_owned(&opened, &doc)?;
+    let has_running_run = doc["runs"]
+        .as_array()
+        .is_some_and(|runs| runs.iter().any(|run| run["status"].as_str() == Some("running")));
+    if doc["status"].as_str() == Some("paused") && !has_running_run {
+        let (stop_opened, stop_out) =
+            call_rpc(&app, &wid, "control", json!({ "missionID": mission_id, "action": "stop" }), true).await?;
+        if let Some(mission) = stop_out.get("mission").filter(|v| v.is_object()) {
+            ensure_owned(&stop_opened, mission)?;
+        }
+    }
     list_calendars_response(&app, &wid).await
 }
 
