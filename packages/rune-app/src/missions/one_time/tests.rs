@@ -45,6 +45,50 @@ fn summary(id: &str, title: &str, revision: u64) -> Summary {
     }
 }
 
+fn detail_snapshot(
+    id: &str,
+    project_id: &str,
+    title: &str,
+    revision: u64,
+    has_notes: bool,
+) -> crate::missions::detail::Snapshot {
+    let mut bodies = json!({
+        "objective": { "characters": 23, "digest": content_digest("Full editable objective") }
+    });
+    if has_notes {
+        bodies["notes"] = json!({ "characters": 14, "digest": content_digest("Existing notes") });
+    }
+    let header: MapHeader = serde_json::from_value(json!({
+        "root": {
+            "version": 1,
+            "id": id,
+            "projectID": project_id,
+            "projectCanonical": "/fixture",
+            "title": title,
+            "excerpt": title,
+            "template": "custom",
+            "status": "active",
+            "runState": "running",
+            "coordinatorSessionId": "ses_coord",
+            "revision": revision,
+            "createdAt": 1,
+            "updatedAt": 2,
+            "historyTruncated": false,
+            "bodies": bodies
+        },
+        "collections": {},
+        "tasks": {"page": {"order": "", "offset": 0, "end": 0, "total": 0, "counts": {}, "reports": 0}, "pins": [], "reportPins": [], "version": ""}
+    }))
+    .unwrap();
+    crate::missions::detail::Snapshot {
+        header,
+        tasks: std::rc::Rc::new(crate::missions::task_rows::TaskRows::new(vec![])),
+        reports: Default::default(),
+        end: 0,
+        attention_end: 0,
+    }
+}
+
 async fn poll_until(panel: &mut Panel, predicate: impl Fn(&Panel) -> bool) {
     for _ in 0..80 {
         panel.poll();
@@ -399,6 +443,7 @@ fn edit_and_delete_mission_handle_conflict_and_clean_removal() {
         panel.one_time.prefs_loaded = true;
         panel.one_time.prefs.delete_managed_sessions = true;
         panel.summaries = vec![summary("msn_1", "Alpha", 4)];
+        panel.detail.snapshot = Some(detail_snapshot("msn_1", "project", "Alpha", 4, true));
         panel.selected = Some("msn_1".into());
 
         // 1. Edit loads full objective & notes, then handles 409 revision conflict cleanly.
@@ -874,6 +919,7 @@ fn edit_blocks_save_until_complete_bodies_load_and_recovers_after_failure_or_hid
         let mut panel = make_panel(&http);
         panel.one_time.prefs_loaded = true;
         panel.summaries = vec![summary("msn_safe", "Safe Edit", 7)];
+        panel.detail.snapshot = Some(detail_snapshot("msn_safe", "project", "Safe Edit", 7, false));
         panel.selected = Some("msn_safe".into());
 
         // 1. Missing project fails closed and refuses to submit PATCH.
@@ -887,6 +933,8 @@ fn edit_blocks_save_until_complete_bodies_load_and_recovers_after_failure_or_hid
         );
         no_proj_panel.one_time.prefs_loaded = true;
         no_proj_panel.summaries = vec![summary("msn_safe", "Safe Edit", 7)];
+        no_proj_panel.detail.snapshot =
+            Some(detail_snapshot("msn_safe", "", "Safe Edit", 7, false));
         no_proj_panel.selected = Some("msn_safe".into());
         no_proj_panel.open_edit_mission("msn_safe");
         assert!(matches!(

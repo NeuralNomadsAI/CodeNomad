@@ -197,11 +197,10 @@ pub(super) fn build_selection_toolbar<S: 'static>(
         .map(|snapshot| &snapshot.header.root);
     let detail_state = detail_root.map(|root| (root.status, root.run_state, root.revision));
     let summary_state = selected_summary.map(|row| (row.status, row.run_state, row.revision));
-    let latest_state = detail_state
-        .filter(|(_, _, revision)| {
-            summary_state.is_none_or(|(_, _, summary_revision)| *revision >= summary_revision)
-        })
-        .or(summary_state);
+    let detail_current = detail_state.is_some_and(|(_, _, revision)| {
+        summary_state.is_none_or(|(_, _, summary_revision)| revision >= summary_revision)
+    });
+    let latest_state = detail_state.filter(|_| detail_current).or(summary_state);
     let between = latest_state.is_some_and(|(status, run_state, _)| {
         status != Status::Active || run_state == Some(RunState::Prepared)
     });
@@ -376,11 +375,7 @@ pub(super) fn build_selection_toolbar<S: 'static>(
         .map(|row| row.coordinator_session_id.as_str())
         .filter(|id| !id.is_empty());
     let coord = detail_coord
-        .filter(|_| {
-            detail_state.is_some_and(|(_, _, revision)| {
-                summary_state.is_none_or(|(_, _, summary_revision)| revision >= summary_revision)
-            })
-        })
+        .filter(|_| detail_current)
         .or(summary_coord)
         .or(detail_coord)
         .map(str::to_owned);
@@ -571,7 +566,7 @@ pub(super) fn build_selection_toolbar<S: 'static>(
                 &mtheme::PENCIL,
                 t("missionsPanel.picker.edit"),
                 None,
-                ui.one_time.busy || form_open || !selected_active || detail_root.is_none(),
+                ui.one_time.busy || form_open || !selected_active || !detail_current,
                 move |state, tx| {
                     if let Some(panel) = edit_owner.get(state).0 {
                         panel.open_edit_mission(&edit_id);

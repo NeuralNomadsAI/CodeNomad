@@ -765,4 +765,47 @@ fn offpage_selected_mission_enables_open_conversation_and_edit_from_loaded_detai
         ),
         "clicking Edit on an off-page selected Mission must open EditDraft from loaded detail"
     );
+
+    // 3. When selected_summary has a strictly newer revision than detail.snapshot, one-time Edit
+    // stays disabled and open_edit_mission refuses to stamp the newer summary revision onto stale
+    // detail fields.
+    let stale_detail: MapHeader = serde_json::from_value(json!({
+        "root": {
+            "version": 1, "id": "m-stale", "projectID": "project", "projectCanonical": "/fixture",
+            "title": "Stale Rev 8", "excerpt": "Stale Rev 8", "template": "debug",
+            "status": "active", "runState": "running",
+            "coordinatorSessionId": "ses_stale", "revision": 8, "createdAt": 1, "updatedAt": 2,
+            "historyTruncated": false, "bodies": {}
+        },
+        "collections": {},
+        "tasks": {"page": {"order": "", "offset": 0, "end": 0, "total": 0, "counts": {}, "reports": 0}, "pins": [], "reportPins": [], "version": ""}
+    }))
+    .unwrap();
+    let mut newer_summary = summary("m-stale", "Newer Rev 10");
+    newer_summary.revision = 10;
+    rt.update(|h, _| {
+        h.panel.one_time.close();
+        h.panel.summaries = vec![newer_summary];
+        h.panel.selected = Some("m-stale".into());
+        h.panel.overflow_menu_open = true;
+        h.panel.detail.snapshot = Some(Snapshot {
+            header: stale_detail,
+            tasks: Rc::new(TaskRows::new(vec![])),
+            reports: Default::default(),
+            end: 0,
+            attention_end: 0,
+        });
+    });
+    rt.frame(0.02);
+    let stale_tree = rt.accessibility_json();
+    let stale_edit_btn = find_key(&stale_tree, "mission-menu-edit").expect("stale edit menu item");
+    assert!(
+        is_disabled(stale_edit_btn),
+        "one-time Edit must stay disabled when summary revision is newer than detail.snapshot: {stale_edit_btn}"
+    );
+    rt.update(|h, _| h.panel.open_edit_mission("m-stale"));
+    assert!(
+        rt.state.panel.one_time.mode.is_none(),
+        "open_edit_mission must refuse opening when summary revision exceeds detail.snapshot revision"
+    );
 }
