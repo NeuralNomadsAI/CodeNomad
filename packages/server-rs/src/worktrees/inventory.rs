@@ -245,11 +245,23 @@ async fn root_at(
     Ok(Root { project: project.into(), local, main })
 }
 /// Root-only session mutations need the opened checkout's proof, independent of sibling inventory size.
-pub(crate) async fn root_supported_with(app: &App, w: &Workspace, local: Physical) -> bool {
+pub(crate) async fn root_supported_with(
+    app: &App,
+    w: &Workspace,
+    local: Physical,
+) -> Option<(Arc<crate::opencode::Endpoint>, Physical, Physical)> {
+    let deadline = tokio::time::Instant::now() + SCAN_TIMEOUT;
+    let endpoint = app.native.acquire(deadline).await.ok()?;
+    let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+    if remaining.is_zero() {
+        return None;
+    }
     let ctx = ScanContext::from_app(app, w.id);
-    crate::automation::diagnostics::suppress(root_at(&ctx, w, true, None, SCAN_TIMEOUT, Some(local), None))
-        .await
-        .is_ok()
+    let root =
+        crate::automation::diagnostics::suppress(root_at(&ctx, w, true, Some(&endpoint), remaining, Some(local), None))
+            .await
+            .ok()?;
+    Some((endpoint, root.local, root.main))
 }
 pub(crate) enum ScopeRoot {
     Git(String, Arc<Physical>),

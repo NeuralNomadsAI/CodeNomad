@@ -387,6 +387,12 @@ impl Catalogue {
     pub(crate) fn root_live_for(&self, opened: &Path) -> bool {
         self.get("root").is_ok_and(|root| root.layout.live_for(opened))
     }
+
+    /// Re-verifies locally (no Git subprocess) that both the workspace root checkout and its
+    /// main checkout still match the cached layout and ancestor markers.
+    pub(crate) fn root_and_main_live_for(&self, opened: &Path) -> bool {
+        self.root_live_for(opened) && self.registered_projection(&self.main).is_some_and(|main| main.layout.live())
+    }
 }
 
 pub fn scope(mut w: Workspace, tree: &Tree) -> Workspace {

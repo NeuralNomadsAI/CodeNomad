@@ -46,6 +46,8 @@ struct FakeNative {
     fail_environment: Mutex<bool>,
     worktree_status: Mutex<Status>,
     worktree_refreshes: std::sync::atomic::AtomicUsize,
+    session_reads: std::sync::atomic::AtomicUsize,
+    location_reads: std::sync::atomic::AtomicUsize,
     linked_registered: std::sync::atomic::AtomicBool,
     upstream_error: Mutex<Option<(Status, Value)>>,
     fail_next_session_read: std::sync::atomic::AtomicBool,
@@ -74,10 +76,13 @@ async fn fake_native(State(f): State<Arc<FakeNative>>, request: Request) -> Resp
     }
 
     match (method.clone(), path.as_str()) {
-        (Method::GET, "/api/location") => ok(json!({
-            "directory": f.root,
-            "project": {"id": "project_shell_proxy", "directory": f.root, "canonical": f.root}
-        })),
+        (Method::GET, "/api/location") => {
+            f.location_reads.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            ok(json!({
+                "directory": f.root,
+                "project": {"id": "project_shell_proxy", "directory": f.root, "canonical": f.root}
+            }))
+        }
         (Method::GET, "/api/worktree") => {
             let status = *f.worktree_status.lock().unwrap();
             if status == Status::OK {
@@ -95,6 +100,7 @@ async fn fake_native(State(f): State<Arc<FakeNative>>, request: Request) -> Resp
             Status::NO_CONTENT.into_response()
         }
         (Method::GET, p) if p.starts_with("/api/session/") => {
+            f.session_reads.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             if f.fail_next_session_read.swap(false, std::sync::atomic::Ordering::Relaxed) {
                 return Status::SERVICE_UNAVAILABLE.into_response();
             }
@@ -259,6 +265,8 @@ impl Harness {
             fail_environment: Mutex::new(false),
             worktree_status: Mutex::new(Status::OK),
             worktree_refreshes: std::sync::atomic::AtomicUsize::new(0),
+            session_reads: std::sync::atomic::AtomicUsize::new(0),
+            location_reads: std::sync::atomic::AtomicUsize::new(0),
             linked_registered: std::sync::atomic::AtomicBool::new(true),
             upstream_error: Mutex::new(None),
             fail_next_session_read: std::sync::atomic::AtomicBool::new(false),

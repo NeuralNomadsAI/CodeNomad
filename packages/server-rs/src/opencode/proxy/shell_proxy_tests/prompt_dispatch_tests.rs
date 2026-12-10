@@ -395,3 +395,128 @@ async fn prompt_targets_lose_authority_if_its_referenced_worktree_is_unregistere
         assert_eq!(h.calls().len(), 1, "only environment synchronization was dispatched");
     }
 }
+
+#[tokio::test]
+async fn prompt_preflight_caches_environment_exact_root_and_eliminates_redundant_session_reads() {
+    use crate::worktrees::fence_test_trace::{REQUEST, Trace};
+    use std::sync::atomic::Ordering::Relaxed;
+
+    let _git = crate::git::test_git_serial().await;
+    let h = Harness::new("prompt-preflight-cache").await;
+    let run_id = uuid::Uuid::new_v4();
+    let cfg_first = format!("server: {{environmentVariables: {{CNOMAD_PREFLIGHT: 'first_{run_id}'}}}}\n");
+    let cfg_secon = format!("server: {{environmentVariables: {{CNOMAD_PREFLIGHT: 'secon_{run_id}'}}}}\n");
+    assert_eq!(cfg_first.len(), cfg_secon.len());
+    std::fs::write(&h.app.settings.location.config, &cfg_first).unwrap();
+    let trace = Trace::default();
+    let send = |label: &'static str, path: &'static str, expected_cfg: String| {
+        let h = &h;
+        let trace = trace.clone();
+        async move {
+            h.clear_calls();
+            h.native.session_reads.store(0, Relaxed);
+            h.native.location_reads.store(0, Relaxed);
+            let parses_before = crate::opencode::session_environment::test_parse_count_for(expected_cfg.as_bytes());
+            let req = h.post_req(path, None, Some("application/json"), Some(br#"{"text":"hi"}"#.to_vec()), None);
+            let res = REQUEST.scope((label, trace.clone()), proxy::relay(State(h.app.clone()), req)).await.unwrap();
+            assert_eq!(res.status(), Status::OK, "{label}");
+            let parses =
+                crate::opencode::session_environment::test_parse_count_for(expected_cfg.as_bytes()) - parses_before;
+            let rev_parses = trace
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|line| line.as_str() == format!("{label} git command rev-parse"))
+                .count();
+            (h.calls(), h.native.session_reads.load(Relaxed), h.native.location_reads.load(Relaxed), rev_parses, parses)
+        }
+    };
+
+    // 1. First prompt on ses_shell_owned (cold): parses config.yaml once, runs PUT /environment,
+    //    probes root once, and runs 5 session reads (admission + pre-env + memory::sync + permission_mode + dispatch,
+    //    down from 7 before eliminating prepare.rs duplicate checks).
+    let (calls1, session_reads1, loc_reads1, rev_parses1, parses1) =
+        send("prompt-1", "/api/session/ses_shell_owned/prompt", cfg_first.clone()).await;
+    assert_eq!(calls1.len(), 2, "cold prompt must run PUT /environment then POST /prompt");
+    assert_eq!(calls1[0].path, "/api/session/ses_shell_owned/environment");
+    assert_eq!(
+        serde_json::from_slice::<Value>(&calls1[0].body).unwrap()["variables"]["CNOMAD_PREFLIGHT"],
+        format!("first_{run_id}")
+    );
+    assert_eq!(calls1[1].path, "/api/session/ses_shell_owned/prompt");
+    assert_eq!(parses1, 1, "first prompt parses config.yaml once");
+    assert_eq!(rev_parses1, 1, "cold exact_root_supported probes git rev-parse once");
+    assert_eq!(loc_reads1, 1, "cold exact_root_supported queries /api/location once");
+    assert_eq!(session_reads1, 5, "prompt eliminates prepare.rs duplicate session reads while keeping all fences");
+
+    // 2. Second unchanged prompt on the same session: 0 config YAML re-parses, 0 git rev-parse,
+    //    0 /api/location, while still applying PUT /environment per send (SESSION_ENVIRONMENT.md)
+    //    and keeping all 5 fenced session reads.
+    let (calls2, session_reads2, loc_reads2, rev_parses2, parses2) =
+        send("prompt-2", "/api/session/ses_shell_owned/prompt", cfg_first.clone()).await;
+    assert_eq!(calls2.len(), 2, "every send must still apply PUT /environment before POST /prompt");
+    assert_eq!(calls2[0].path, "/api/session/ses_shell_owned/environment");
+    assert_eq!(calls2[1].path, "/api/session/ses_shell_owned/prompt");
+    assert_eq!(parses2, 0, "unchanged config.yaml bytes must hit SHA-256 parse cache");
+    assert_eq!(rev_parses2, 0, "warm exact_root_supported must not spawn git rev-parse");
+    assert_eq!(loc_reads2, 0, "warm exact_root_supported must not call /api/location");
+    assert_eq!(session_reads2, 5);
+
+    // 2b. Warm /shell on the same session (no memory::sync): 0 YAML re-parses, 0 rev-parse,
+    //     0 /api/location, and 4 GET /api/session/{id} (down from 6).
+    h.clear_calls();
+    h.native.session_reads.store(0, Relaxed);
+    h.native.location_reads.store(0, Relaxed);
+    let shell_parses_before = crate::opencode::session_environment::test_parse_count_for(cfg_first.as_bytes());
+    let shell_req = h.post_req(
+        "/api/session/ses_shell_owned/shell",
+        None,
+        Some("application/json"),
+        Some(br#"{"command":"pwd"}"#.to_vec()),
+        None,
+    );
+    let shell_res =
+        REQUEST.scope(("shell-2", trace.clone()), proxy::relay(State(h.app.clone()), shell_req)).await.unwrap();
+    assert_eq!(shell_res.status(), Status::NO_CONTENT);
+    assert_eq!(h.calls().len(), 2, "warm /shell still applies PUT /environment before POST /shell");
+    assert_eq!(h.calls()[0].path, "/api/session/ses_shell_owned/environment");
+    assert_eq!(h.calls()[1].path, "/api/session/ses_shell_owned/shell");
+    assert_eq!(
+        crate::opencode::session_environment::test_parse_count_for(cfg_first.as_bytes()) - shell_parses_before,
+        0
+    );
+    assert_eq!(h.native.session_reads.load(Relaxed), 4, "warm /shell keeps 4 fenced session reads (down from 6)");
+    assert_eq!(h.native.location_reads.load(Relaxed), 0);
+
+    // 3. Modifying config.yaml (same length overwrite) immediately re-parses and applies new value.
+    std::fs::write(&h.app.settings.location.config, &cfg_secon).unwrap();
+    let (calls3, _, _, rev_parses3, parses3) =
+        send("prompt-3", "/api/session/ses_shell_owned/prompt", cfg_secon.clone()).await;
+    assert_eq!(calls3.len(), 2);
+    assert_eq!(calls3[0].path, "/api/session/ses_shell_owned/environment");
+    assert_eq!(
+        serde_json::from_slice::<Value>(&calls3[0].body).unwrap()["variables"]["CNOMAD_PREFLIGHT"],
+        format!("secon_{run_id}")
+    );
+    assert_eq!(parses3, 1);
+    assert_eq!(rev_parses3, 0);
+
+    // 4. Replacing the native endpoint immediately invalidates exact-root cache.
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let state = h.native.clone();
+    let server2 = tokio::spawn(async move {
+        axum::serve(listener, axum::Router::new().fallback(axum::routing::any(super::fake_native)).with_state(state))
+            .await
+            .unwrap();
+    });
+    h.app.native.replace_test_endpoint(addr);
+    let (calls4, _, loc_reads4, rev_parses4, parses4) =
+        send("prompt-4", "/api/session/ses_shell_owned/prompt", cfg_secon.clone()).await;
+    assert_eq!(calls4.len(), 2);
+    assert_eq!(calls4[0].path, "/api/session/ses_shell_owned/environment");
+    assert_eq!(parses4, 0);
+    assert_eq!(rev_parses4, 1, "endpoint rotation must invalidate exact-root cache");
+    assert_eq!(loc_reads4, 1, "endpoint rotation must re-verify /api/location");
+    server2.abort();
+}
