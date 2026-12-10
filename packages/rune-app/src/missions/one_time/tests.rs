@@ -632,9 +632,15 @@ fn one_time_editor_and_delete_dialog_render_without_overlap() {
     let create_tree = rt.accessibility_json().to_string();
     assert!(create_tree.contains("mission-one-time-editor"));
     assert!(rt.find("mission-one-time-objective").is_some());
-    assert!(rt.find("mission-one-time-template-Compare").is_some());
+    assert!(rt.find("mission-one-time-template-trigger").is_some());
     assert!(rt.find("mission-editor-playbook").is_some());
     assert!(rt.find("mission-one-time-submit").is_some());
+
+    // Template selector is a Select dropdown containing Compare (not a row of radio buttons).
+    rt.click("mission-one-time-template-trigger");
+    rt.frame(0.02);
+    assert!(rt.find("mission-one-time-template-content").is_some());
+    assert!(rt.accessibility_json().to_string().contains("Compare"));
 
     // Deletion never confirms inline in the panel.
     rt.update(|s, _| {
@@ -973,4 +979,93 @@ fn edit_blocks_save_until_complete_bodies_load_and_recovers_after_failure_or_hid
         ));
         drop(cancelled_req);
     });
+}
+
+#[test]
+fn create_profile_pickers_use_select_dropdowns_and_respect_model_visibility() {
+    use codenomad_client::settings::missions::{MissionCatalog, ProfileAgent, ProfileModel};
+    use std::collections::BTreeMap;
+
+    let rt_io = tokio::runtime::Runtime::new().unwrap();
+    let http = rt_io.block_on(Http::new());
+    let mut panel = make_panel(&http);
+    panel.one_time.prefs_loaded = true;
+    panel.one_time.catalog = Some(MissionCatalog {
+        directory: "/repo".into(),
+        agents: vec![ProfileAgent {
+            id: "build".into(),
+            mode: "primary".into(),
+            hidden: false,
+        }],
+        models: vec![
+            ProfileModel {
+                provider_id: "anthropic".into(),
+                provider_name: "Anthropic".into(),
+                id: "claude".into(),
+                name: "Claude".into(),
+                variants: vec!["high".into()],
+            },
+            ProfileModel {
+                provider_id: "openai".into(),
+                provider_name: "OpenAI".into(),
+                id: "hidden-m".into(),
+                name: "Hidden".into(),
+                variants: Vec::new(),
+            },
+        ],
+        all_model_names: BTreeMap::new(),
+    });
+    let mut draft = CreateDraft::new(&panel.one_time.prefs);
+    draft.profiles_open = true;
+    panel.one_time.mode = Some(Mode::Create(Box::new(draft)));
+
+    let config = json!({
+        "settings": {
+            "modelVisibility": {
+                "openai": { "hiddenModelIds": ["hidden-m"] }
+            }
+        }
+    });
+
+    let mut rt = Runtime::new(
+        (panel, TextEdit::new(""), config),
+        |s, _| {
+            crate::strings::with_locale("en", || {
+                crate::missions::panel_body_with_model_prefs(
+                    &s.0,
+                    |s: &mut (Panel, TextEdit, Value)| (Some(&mut s.0), &mut s.1),
+                    rune::el(),
+                    None,
+                    None,
+                    false,
+                    |_, _| {},
+                    (Some(&s.2), None),
+                )
+            })
+        },
+        (380.0, 720.0),
+        Env::new(true, 1.0),
+    );
+    rt.frame(0.0);
+    assert!(
+        rt.find("mission-one-time-agent-coordinator-trigger")
+            .is_some()
+    );
+    assert!(
+        rt.find("mission-one-time-model-coordinator-trigger")
+            .is_some()
+    );
+
+    rt.click("mission-one-time-model-coordinator-trigger");
+    rt.frame(0.02);
+    let tree = rt.accessibility_json().to_string();
+    assert!(tree.contains("Anthropic · Claude"), "{tree}");
+    assert!(!tree.contains("OpenAI · Hidden"), "{tree}");
+
+    rt.click("option1");
+    rt.frame(0.02);
+    assert!(
+        rt.find("mission-one-time-variant-coordinator-trigger")
+            .is_some()
+    );
 }

@@ -8,6 +8,8 @@ pub(crate) mod library;
 mod pickers;
 mod shared;
 
+pub(crate) use catalog::preferred_models;
+pub(crate) use pickers::push_unique_label;
 pub(super) use shared::{ConfigContext, ConfigEffects, SendAuthority, Shared, opener_directory};
 
 use super::{

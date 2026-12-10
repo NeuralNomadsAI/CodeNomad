@@ -391,7 +391,7 @@ impl State {
     }
 }
 
-fn preferred_models<'a>(
+pub(crate) fn preferred_models<'a>(
     models: &'a [ProfileModel],
     config: Option<&Value>,
     state: Option<&Value>,

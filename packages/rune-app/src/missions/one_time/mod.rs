@@ -4,7 +4,7 @@ mod drafts;
 mod poll;
 mod wire;
 pub(super) use self::drafts::{
-    CreateDraft, DeleteDraft, EditDraft, Mode, PollEffect, ReadFieldError,
+    CreateDraft, CreatePicker, DeleteDraft, EditDraft, Mode, PollEffect, ReadFieldError,
 };
 use self::wire::read_whole_field;
 pub(super) use self::wire::{
