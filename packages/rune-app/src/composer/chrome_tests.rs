@@ -228,7 +228,11 @@ fn footer_exposes_accessible_names_and_tooltips_for_navigation_stop_and_send() {
             .is_some_and(|h| h.starts_with(t("promptInput.send.queueAriaLabel")))
     );
 
-    // Keyboard Enter on the primary Send button submits the prompt.
+    // Re-attach history so Send is enabled, then keyboard Enter on Send submits the prompt.
+    rt.update(|s, _| {
+        s.history_detached = false;
+    });
+    rt.frame(0.0);
     rt.update(|_, tx| tx.focus("send", true));
     rt.frame(0.0);
     press_key(&mut rt, Key::Enter);
