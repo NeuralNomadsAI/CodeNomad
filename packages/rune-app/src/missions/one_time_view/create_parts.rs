@@ -83,12 +83,16 @@ pub(super) fn coordinator_picker<S: 'static>(
     .open(is_open)
     .disabled(locked || choice.rows.is_empty())
     .on_toggle(move |state: &mut S| {
-        if let Some(choice) = toggle_owner
-            .get(state)
-            .0
-            .and_then(Panel::coordinator_choice)
-        {
-            choice.picker_open = !is_open;
+        if let Some(panel) = toggle_owner.get(state).0 {
+            if !is_open && let Some(Mode::Create(d)) = &mut panel.one_time.mode {
+                d.open_picker = None;
+                if let Some(calendar) = d.calendar.as_deref_mut() {
+                    calendar.schedule.open_picker = None;
+                }
+            }
+            if let Some(choice) = panel.coordinator_choice() {
+                choice.picker_open = !is_open;
+            }
         }
     })
     .on_close(move |state: &mut S| {
@@ -197,14 +201,15 @@ pub(super) fn profiles_section<S: 'static>(
             })
             .unwrap_or_default();
 
+        let current_agent = current.as_ref().and_then(|e| e.agent.as_deref());
         let agent_picker = role_agent_picker(
             role,
             &role_name,
-            current.as_ref().and_then(|e| e.agent.as_deref()),
+            current_agent,
             &legal_agents,
             default_label,
             unavailable_label,
-            locked || legal_agents.is_empty(),
+            locked || (legal_agents.is_empty() && current_agent.is_none()),
             draft.open_picker.as_ref() == Some(&CreatePicker::RoleAgent(role.to_owned())),
             owner.clone(),
             layers,
@@ -225,7 +230,7 @@ pub(super) fn profiles_section<S: 'static>(
             ctrl.catalog.as_ref().map(|cat| &cat.all_model_names),
             default_label,
             unavailable_label,
-            locked || catalog_models.is_empty(),
+            locked || (catalog_models.is_empty() && selected_model_ref.is_none()),
             draft.open_picker.as_ref() == Some(&CreatePicker::RoleModel(role.to_owned())),
             owner.clone(),
             layers,
@@ -317,23 +322,27 @@ fn role_agent_picker<S: 'static>(
             if let Some(panel) = toggle_owner.get(state).0
                 && let Some(Mode::Create(d)) = &mut panel.one_time.mode
             {
-                d.open_picker = (!is_open).then(|| picker_id.clone());
+                d.set_open_picker((!is_open).then(|| picker_id.clone()));
             }
         })
         .on_close(move |state: &mut S| {
             if let Some(panel) = close_owner.get(state).0
                 && let Some(Mode::Create(d)) = &mut panel.one_time.mode
             {
-                d.open_picker = None;
+                d.set_open_picker(None);
             }
         })
         .on_choose(move |state: &mut S, value, _| {
             if let Some(panel) = choose_owner.get(state).0
                 && let Some(Mode::Create(d)) = &mut panel.one_time.mode
             {
-                d.open_picker = None;
+                d.set_open_picker(None);
                 if let Some(pos) = labels_for_choose.iter().position(|label| label == value) {
-                    d.set_role_agent(&role_owned, values[pos].clone());
+                    let chosen = values[pos].clone();
+                    let current = d.execution_for(&role_owned).and_then(|e| e.agent);
+                    if chosen != current {
+                        d.set_role_agent(&role_owned, chosen);
+                    }
                 }
             }
         });
@@ -438,23 +447,34 @@ fn role_model_picker<S: 'static>(
             if let Some(panel) = toggle_owner.get(state).0
                 && let Some(Mode::Create(d)) = &mut panel.one_time.mode
             {
-                d.open_picker = (!is_open).then(|| picker_id.clone());
+                d.set_open_picker((!is_open).then(|| picker_id.clone()));
             }
         })
         .on_close(move |state: &mut S| {
             if let Some(panel) = close_owner.get(state).0
                 && let Some(Mode::Create(d)) = &mut panel.one_time.mode
             {
-                d.open_picker = None;
+                d.set_open_picker(None);
             }
         })
         .on_choose(move |state: &mut S, value, _| {
             if let Some(panel) = choose_owner.get(state).0
                 && let Some(Mode::Create(d)) = &mut panel.one_time.mode
             {
-                d.open_picker = None;
+                d.set_open_picker(None);
                 if let Some(pos) = labels_for_choose.iter().position(|label| label == value) {
-                    d.set_role_model(&role_owned, values[pos].clone());
+                    let chosen = values[pos].clone();
+                    let current = d.execution_for(&role_owned).and_then(|e| e.model);
+                    let unchanged = match (&current, &chosen) {
+                        (Some(cur), Some(next)) => {
+                            cur.provider_id == next.provider_id && cur.id == next.id
+                        }
+                        (None, None) => true,
+                        _ => false,
+                    };
+                    if !unchanged {
+                        d.set_role_model(&role_owned, chosen);
+                    }
                 }
             }
         });
@@ -511,23 +531,30 @@ fn role_variant_picker<S: 'static>(
             if let Some(panel) = toggle_owner.get(state).0
                 && let Some(Mode::Create(d)) = &mut panel.one_time.mode
             {
-                d.open_picker = (!is_open).then(|| picker_id.clone());
+                d.set_open_picker((!is_open).then(|| picker_id.clone()));
             }
         })
         .on_close(move |state: &mut S| {
             if let Some(panel) = close_owner.get(state).0
                 && let Some(Mode::Create(d)) = &mut panel.one_time.mode
             {
-                d.open_picker = None;
+                d.set_open_picker(None);
             }
         })
         .on_choose(move |state: &mut S, value, _| {
             if let Some(panel) = choose_owner.get(state).0
                 && let Some(Mode::Create(d)) = &mut panel.one_time.mode
             {
-                d.open_picker = None;
+                d.set_open_picker(None);
                 if let Some(pos) = labels_for_choose.iter().position(|label| label == value) {
-                    d.set_role_variant(&role_owned, values[pos].clone());
+                    let chosen = values[pos].clone();
+                    let current = d
+                        .execution_for(&role_owned)
+                        .and_then(|e| e.model)
+                        .and_then(|m| m.variant);
+                    if chosen != current {
+                        d.set_role_variant(&role_owned, chosen);
+                    }
                 }
             }
         });

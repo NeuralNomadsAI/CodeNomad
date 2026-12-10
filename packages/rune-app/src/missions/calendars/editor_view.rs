@@ -299,17 +299,13 @@ fn criterion_card<S: 'static>(
     .disabled(busy)
     .open(kind_open)
     .on_toggle(move |state: &mut S| {
-        if let Some(panel) = kind_toggle_owner.get(state).0
-            && let Some(schedule) = panel.calendar_criteria_mut()
-        {
-            schedule.open_picker = (!kind_open).then_some(kind_picker_id);
+        if let Some(panel) = kind_toggle_owner.get(state).0 {
+            panel.set_calendar_schedule_picker((!kind_open).then_some(kind_picker_id));
         }
     })
     .on_close(move |state: &mut S| {
-        if let Some(panel) = kind_close_owner.get(state).0
-            && let Some(schedule) = panel.calendar_criteria_mut()
-        {
-            schedule.open_picker = None;
+        if let Some(panel) = kind_close_owner.get(state).0 {
+            panel.set_calendar_schedule_picker(None);
         }
     })
     .on_choose(move |state: &mut S, value, _| {
@@ -608,17 +604,13 @@ fn build_provider_picker<S: 'static>(
     .disabled(busy)
     .open(is_open)
     .on_toggle(move |state: &mut S| {
-        if let Some(panel) = toggle_owner.get(state).0
-            && let Some(schedule) = panel.calendar_criteria_mut()
-        {
-            schedule.open_picker = (!is_open).then_some(picker_id);
+        if let Some(panel) = toggle_owner.get(state).0 {
+            panel.set_calendar_schedule_picker((!is_open).then_some(picker_id));
         }
     })
     .on_close(move |state: &mut S| {
-        if let Some(panel) = close_owner.get(state).0
-            && let Some(schedule) = panel.calendar_criteria_mut()
-        {
-            schedule.open_picker = None;
+        if let Some(panel) = close_owner.get(state).0 {
+            panel.set_calendar_schedule_picker(None);
         }
     })
     .on_choose(move |state: &mut S, value, _| {
@@ -666,17 +658,13 @@ fn build_event_picker<S: 'static>(
     .disabled(busy)
     .open(is_open)
     .on_toggle(move |state: &mut S| {
-        if let Some(panel) = toggle_owner.get(state).0
-            && let Some(schedule) = panel.calendar_criteria_mut()
-        {
-            schedule.open_picker = (!is_open).then_some(picker_id);
+        if let Some(panel) = toggle_owner.get(state).0 {
+            panel.set_calendar_schedule_picker((!is_open).then_some(picker_id));
         }
     })
     .on_close(move |state: &mut S| {
-        if let Some(panel) = close_owner.get(state).0
-            && let Some(schedule) = panel.calendar_criteria_mut()
-        {
-            schedule.open_picker = None;
+        if let Some(panel) = close_owner.get(state).0 {
+            panel.set_calendar_schedule_picker(None);
         }
     })
     .on_choose(move |state: &mut S, value, _| {

@@ -176,11 +176,21 @@ impl CreateDraft {
         self.profiles = change_mission_profile(self.profiles.as_ref(), role, exec);
     }
 
+    pub(in crate::missions) fn set_open_picker(&mut self, picker: Option<CreatePicker>) {
+        if picker.is_some()
+            && let Some(calendar) = self.calendar.as_deref_mut()
+        {
+            calendar.schedule.open_picker = None;
+            calendar.coordinator.picker_open = false;
+        }
+        self.open_picker = picker;
+    }
+
     pub(in crate::missions) fn set_role_variant(&mut self, role: &str, variant: Option<String>) {
-        self.profiles_custom = true;
-        self.validation_error = None;
         let mut exec = self.execution_for(role).unwrap_or_default();
         if let Some(model) = exec.model.as_mut() {
+            self.profiles_custom = true;
+            self.validation_error = None;
             model.variant = variant;
             self.profiles = change_mission_profile(self.profiles.as_ref(), role, exec);
         }

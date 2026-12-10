@@ -199,14 +199,14 @@ fn create_view<S: 'static>(
             if let Some(panel) = tpl_toggle_owner.get(state).0
                 && let Some(Mode::Create(d)) = &mut panel.one_time.mode
             {
-                d.open_picker = (!tpl_open).then_some(CreatePicker::Template);
+                d.set_open_picker((!tpl_open).then_some(CreatePicker::Template));
             }
         })
         .on_close(move |state: &mut S| {
             if let Some(panel) = tpl_close_owner.get(state).0
                 && let Some(Mode::Create(d)) = &mut panel.one_time.mode
             {
-                d.open_picker = None;
+                d.set_open_picker(None);
             }
         })
         .on_choose(move |state: &mut S, value, _| {

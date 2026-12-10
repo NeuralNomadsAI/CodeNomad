@@ -108,6 +108,31 @@ impl Panel {
         Some(&mut editor.schedule)
     }
 
+    pub(in crate::missions) fn set_calendar_schedule_picker(
+        &mut self,
+        picker: Option<calendars::SchedulePicker>,
+    ) {
+        if self.calendars.busy_mutation() {
+            return;
+        }
+        if let Some(draft) = self.one_time.create_draft_mut()
+            && let Some(calendar) = draft.calendar.as_mut()
+        {
+            if calendar.last_request.is_some() {
+                return;
+            }
+            if picker.is_some() {
+                draft.open_picker = None;
+                calendar.coordinator.picker_open = false;
+            }
+            calendar.schedule.open_picker = picker;
+            return;
+        }
+        if let Some(editor) = self.calendars.editor.as_mut() {
+            editor.schedule.open_picker = picker;
+        }
+    }
+
     pub(in crate::missions) fn coordinator_choice(
         &mut self,
     ) -> Option<&mut calendars::CoordinatorChoice> {
