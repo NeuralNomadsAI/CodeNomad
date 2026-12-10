@@ -761,11 +761,18 @@ fn clicking_sub_mission_node_selects_child_and_parent_breadcrumb_navigates_back(
         "dependents": 0, "reportCount": 0, "outstandingExecution": false
     }))
     .unwrap();
+    let dag_sub_task: Task = serde_json::from_value(json!({
+        "id": "tsk-dag", "key": "dag-sub", "kind": "mission", "childMissionID": "msn-sub",
+        "title": "Dependent Sub-Mission", "role": "worker", "status": "ready",
+        "blockedBy": ["other"], "order": 1, "createdAt": 1, "updatedAt": 2,
+        "dependents": 0, "reportCount": 0, "outstandingExecution": false
+    }))
+    .unwrap();
     state.detail.snapshot = Some(Snapshot {
         header,
-        tasks: Rc::new(TaskRows::new(vec![sub_task])),
+        tasks: Rc::new(TaskRows::new(vec![sub_task, dag_sub_task])),
         reports: HashMap::new(),
-        end: 1,
+        end: 2,
         attention_end: 0,
     });
 
@@ -781,11 +788,15 @@ fn clicking_sub_mission_node_selects_child_and_parent_breadcrumb_navigates_back(
     );
     rt.frame(0.0);
 
+    assert!(
+        rt.find("mission-task-select-tsk-sub").is_none(),
+        "rail-free sub-mission task row must be omitted when child mission row is mounted in tree"
+    );
     let sub_row = rt
         .elements()
         .into_iter()
-        .find(|el| el.key.as_deref() == Some("mission-task-select-tsk-sub"))
-        .expect("sub-mission task node");
+        .find(|el| el.key.as_deref() == Some("mission-task-select-tsk-dag"))
+        .expect("sub-mission task node participating in dependency graph");
     assert!(
         sub_row
             .description
@@ -795,7 +806,7 @@ fn clicking_sub_mission_node_selects_child_and_parent_breadcrumb_navigates_back(
         sub_row.description
     );
 
-    let (tx, ty) = rt.find("mission-task-select-tsk-sub").unwrap();
+    let (tx, ty) = rt.find("mission-task-select-tsk-dag").unwrap();
     rt.pointer_down(tx, ty);
     rt.pointer_up(tx, ty);
     rt.frame(0.02);

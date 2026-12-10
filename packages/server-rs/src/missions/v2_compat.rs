@@ -231,10 +231,13 @@ fn project_summary(doc: &Value) -> Value {
 
 fn project_created_mission(doc: &Value, project: &str, canonical: &str, dir: &str) -> Value {
     let coord_sid = coordinator_session_id(doc);
+    let raw_canonical = doc["projectCanonical"].as_str().filter(|s| !s.is_empty()).unwrap_or(canonical);
+    let project_canonical =
+        if raw_canonical.is_empty() { "/".to_owned() } else { truncate_utf16(raw_canonical, 20_000) };
     let mut mission = project_summary(doc);
     if let Some(obj) = mission.as_object_mut() {
         obj.insert("projectID".into(), json!(project));
-        obj.insert("projectCanonical".into(), json!(doc["projectCanonical"].as_str().unwrap_or(canonical)));
+        obj.insert("projectCanonical".into(), json!(project_canonical));
         obj.insert(
             "actors".into(),
             json!([{
@@ -676,6 +679,60 @@ async fn delete_mission(
     Ok(Json(json!({ "deleted": true, "affectedIDs": out["affectedIDs"] })))
 }
 
+#[allow(clippy::too_many_arguments)]
+fn build_control_response(
+    doc: &Value,
+    project: &str,
+    canonical: &str,
+    dir: &str,
+    mission_id: &str,
+    action: &str,
+    request_id: Option<&str>,
+    expected_revision: Option<u64>,
+    graceful: Option<bool>,
+    ack_coordinator: Option<&str>,
+    affected_ids: &Value,
+) -> Value {
+    let mut mission = project_created_mission(doc, project, canonical, dir);
+    if let (Some(coord), Some(obj)) = (ack_coordinator, mission.as_object_mut()) {
+        obj.insert("coordinatorSessionId".into(), json!(coord));
+        obj.insert(
+            "actors".into(),
+            json!([{
+                "kind": "coordinator",
+                "sessionId": coord,
+                "location": { "directory": dir },
+            }]),
+        );
+    }
+    let revision = doc["revision"].as_u64().unwrap_or(1).min(JS_MAX);
+    let mut receipt = json!({
+        "missionID": mission_id,
+        "action": action,
+        "pending": [],
+        "unconfirmedReceipts": 0,
+        "receipts": [],
+        "completedRevision": revision,
+    });
+    if let Some(req_id) = request_id {
+        receipt["requestID"] = json!(req_id);
+    }
+    if let Some(exp) = expected_revision {
+        receipt["expectedRevision"] = json!(exp.min(JS_MAX));
+    }
+    if graceful == Some(true) {
+        receipt["graceful"] = json!(true);
+    }
+    if let Some(obj) = mission.as_object_mut() {
+        obj.insert("control".into(), receipt);
+    }
+    json!({
+        "ok": true,
+        "affectedIDs": affected_ids,
+        "mission": mission,
+    })
+}
+
 async fn control(
     State(app): State<Shared>,
     Path((wid, mission_id)): Path<(String, String)>,
@@ -688,12 +745,59 @@ async fn control(
         .as_str()
         .filter(|a| matches!(*a, "start" | "pause" | "resume" | "stop"))
         .ok_or_else(|| error(Status::BAD_REQUEST, "Invalid Mission control action"))?;
-    let (opened, out) =
-        call_rpc(&app, &wid, "control", json!({ "missionID": mission_id, "action": action }), true).await?;
-    if let Some(mission) = out.get("mission").filter(|v| v.is_object()) {
-        ensure_owned(&opened, mission)?;
+    let request_id = raw["requestId"]
+        .as_str()
+        .or_else(|| raw["requestID"].as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let expected_revision = raw["expectedRevision"].as_u64();
+    let graceful = raw.get("graceful").and_then(Value::as_bool).filter(|&b| b);
+
+    let (before_opened, before_out) = call_rpc(&app, &wid, "get", json!({ "missionID": mission_id }), false).await?;
+    let before_doc = &before_out["mission"];
+    ensure_owned(&before_opened, before_doc)?;
+    if let (Some(exp), Some(cur)) = (expected_revision, before_doc["revision"].as_u64())
+        && cur != exp
+    {
+        return Err((
+            Status::CONFLICT,
+            Json(json!({
+                "error": "Mission revision conflict",
+                "code": "revision-conflict",
+            })),
+        ));
     }
-    Ok(Json(json!({ "ok": true, "affectedIDs": out["affectedIDs"], "mission": out["mission"] })))
+    let ack_coordinator = before_doc["sessionID"]
+        .as_str()
+        .filter(|s| valid_id(s, 240))
+        .is_none()
+        .then(|| coordinator_session_id(before_doc));
+    let rpc_action = if action == "start" && before_doc["status"].as_str() == Some("paused") {
+        "resume"
+    } else {
+        action
+    };
+
+    let (opened, out) =
+        call_rpc(&app, &wid, "control", json!({ "missionID": mission_id, "action": rpc_action }), true).await?;
+    let mission_doc = out
+        .get("mission")
+        .filter(|v| v.is_object())
+        .ok_or_else(|| error(Status::BAD_GATEWAY, "Malformed Mission control response"))?;
+    ensure_owned(&opened, mission_doc)?;
+    Ok(Json(build_control_response(
+        mission_doc,
+        &opened.project,
+        &opened.canonical,
+        &opened.dir,
+        &mission_id,
+        action,
+        request_id,
+        expected_revision,
+        graceful,
+        ack_coordinator.as_deref(),
+        &out["affectedIDs"],
+    )))
 }
 
 async fn recover(

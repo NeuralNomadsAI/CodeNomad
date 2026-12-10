@@ -502,3 +502,59 @@ fn calendar_view_projects_event_conditions_live_next_due_and_run_history() {
     assert_eq!(mixed_err.0, Status::UNPROCESSABLE_ENTITY);
     assert_eq!(mixed_err.1.0["code"], "calendar-unsupported");
 }
+
+#[test]
+fn control_response_emits_v2_lifecycle_receipt_for_client_settlement() {
+    let mut running = parent_doc();
+    running["revision"] = json!(5);
+    let response = build_control_response(
+        &running,
+        "proj_1",
+        "/repo",
+        "/repo",
+        "msn_root",
+        "start",
+        Some("req-123"),
+        Some(4),
+        None,
+        None,
+        &json!(["msn_root"]),
+    );
+    assert_eq!(response["ok"], true);
+    let mission = &response["mission"];
+    assert_eq!(mission["id"], "msn_root");
+    assert_eq!(mission["projectID"], "proj_1");
+    assert_eq!(mission["projectCanonical"], "/repo");
+    assert_eq!(mission["coordinatorSessionId"], "ses_root");
+    assert_eq!(mission["revision"], 5);
+    assert_eq!(mission["actors"][0]["kind"], "coordinator");
+    assert_eq!(mission["actors"][0]["sessionId"], "ses_root");
+    assert_eq!(mission["actors"][0]["location"]["directory"], "/repo");
+    let control = &mission["control"];
+    assert_eq!(control["missionID"], "msn_root");
+    assert_eq!(control["requestID"], "req-123");
+    assert_eq!(control["expectedRevision"], 4);
+    assert_eq!(control["action"], "start");
+    assert!(control.get("graceful").is_none());
+    assert_eq!(control["pending"], json!([]));
+    assert_eq!(control["unconfirmedReceipts"], 0);
+    assert_eq!(control["receipts"], json!([]));
+    assert_eq!(control["completedRevision"], 5);
+
+    let pause_resp = build_control_response(
+        &running,
+        "proj_1",
+        "/repo",
+        "/repo",
+        "msn_root",
+        "pause",
+        Some("req-456"),
+        Some(4),
+        Some(true),
+        Some("pending:msn_root"),
+        &json!(["msn_root"]),
+    );
+    assert_eq!(pause_resp["mission"]["coordinatorSessionId"], "pending:msn_root");
+    assert_eq!(pause_resp["mission"]["actors"][0]["sessionId"], "pending:msn_root");
+    assert_eq!(pause_resp["mission"]["control"]["graceful"], true);
+}
