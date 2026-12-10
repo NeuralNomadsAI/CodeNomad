@@ -5,10 +5,12 @@ use axum::{
     http::{Method, StatusCode as Status},
     response::{IntoResponse, Response},
 };
-use serde_json::{Value, json};
+use serde_json::json;
 
 use super::admission::{self, AdmittedSession, input_proof_error};
-use super::guards::{directory_identity, foreign, same_directory, verify_ordinary_session_before};
+use super::guards::{
+    check_ordinary_session, directory_identity, foreign, same_directory, verify_ordinary_session_before,
+};
 use super::request::{self, IntakeOutcome, ParsedRequest, invalid_path};
 #[cfg(test)]
 pub(super) use super::session_list::allow_global_directory_session_list;
@@ -329,16 +331,18 @@ pub(super) async fn prepare_relay(
                         .ok_or_else(|| error(Status::CONFLICT, "Session cleanup is in progress"))?,
                 );
             }
-            tokio::select! {
-                biased;
-                _ = principal.0.cancelled() => return Err(crate::auth::unauthorized()),
-                _ = app.native.wait_retired(&endpoint) => {
-                    return Err(if send_input { pre_dispatch_unavailable() } else { upstream_error() });
+            if send_input {
+                check_ordinary_session(session_id, &directory, None, record)?;
+            } else {
+                tokio::select! {
+                    biased;
+                    _ = principal.0.cancelled() => return Err(crate::auth::unauthorized()),
+                    _ = app.native.wait_retired(&endpoint) => {
+                        return Err(upstream_error());
+                    }
+                    _ = wait_workspace_closed(&app, &id, &workspace) => return Err(not_found()),
+                    result = verify_ordinary_session_before(&app, &endpoint, session_id, &directory, None, record, &proof_budget) => result?,
                 }
-                _ = wait_workspace_closed(&app, &id, &workspace) => return Err(not_found()),
-                result = verify_ordinary_session_before(&app, &endpoint, session_id, &directory, None, record, &proof_budget) => result.map_err(|e| {
-                    if send_input && e.0 == Status::BAD_GATEWAY { pre_dispatch_unavailable() } else { e }
-                })?,
             }
         } else if route.strip_prefix("/api/session/").is_some_and(|rest| !rest.contains('/'))
             && head.headers.get(SESSION_PLACEMENT_HEADER).is_some_and(|v| v == "1")
@@ -374,7 +378,7 @@ pub(super) async fn prepare_relay(
         fork,
         root_permissions,
         input,
-        mut input_authority,
+        input_authority,
         rules_lock,
         mutation,
         account_manual,
@@ -422,18 +426,6 @@ pub(super) async fn prepare_relay(
     );
     if principal.0.is_cancelled() {
         return Ok(PreparedRelay::Response(crate::auth::unauthorized_before_dispatch()));
-    }
-    if send_input {
-        if command && let Some(Value::Object(input)) = &input {
-            input_authority.extend(recheck.prompt_proof(Box::pin(prompt::validate(&app, &workspace, input))).await?);
-        }
-        match Box::pin(recheck.verify()).await {
-            Ok(_) => {}
-            Err(e) if e.0 == Status::UNAUTHORIZED => {
-                return Ok(PreparedRelay::Response(crate::auth::unauthorized_before_dispatch()));
-            }
-            Err(e) => return Err(e),
-        }
     }
     if !app.native.current(&endpoint) || !crate::sessions::permission_mode::workspace_current(&app, &workspace) {
         return Err(if send_input { pre_dispatch_unavailable() } else { upstream_error() });

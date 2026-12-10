@@ -195,7 +195,10 @@ async fn session_shell_relays_with_environment_fences_and_skips_account_rotation
     assert_eq!((calls[5].method.as_str(), calls[5].path.as_str()), ("POST", "/api/session/ses_shell_sub/shell"));
 
     // 2. Environment sync failure returns 502 session_environment_failed with x-codenomad-before-dispatch: 1 and never dispatches /shell.
+    //    Change config.yaml so a fresh PUT /environment is required, then verify a failed PUT does not cache the new value.
     h.clear_calls();
+    std::fs::write(&h.app.settings.location.config, "server: {environmentVariables: {CNOMAD_FAIL_TEST: fail1}}\n")
+        .unwrap();
     *h.native.fail_environment.lock().unwrap() = true;
     let res = proxy::relay(
         State(h.app.clone()),
@@ -215,6 +218,21 @@ async fn session_shell_relays_with_environment_fences_and_skips_account_rotation
     assert_eq!(body["error"], "session_environment_failed");
     assert_eq!(h.calls().len(), 1, "only environment PUT ran; /shell was not dispatched");
     *h.native.fail_environment.lock().unwrap() = false;
+    h.clear_calls();
+    let retry = proxy::relay(
+        State(h.app.clone()),
+        h.post_req(
+            "/api/session/ses_shell_owned/shell",
+            None,
+            Some("application/json"),
+            Some(solid_body.clone()),
+            None,
+        ),
+    )
+    .await
+    .unwrap();
+    assert_eq!(retry.status(), Status::NO_CONTENT);
+    assert_eq!(h.calls().len(), 2, "failed PUT must not be cached; retry must re-PUT environment before /shell");
 
     // 3. Refusals carry x-codenomad-before-dispatch: 1 and never reach native /shell.
     h.clear_calls();
