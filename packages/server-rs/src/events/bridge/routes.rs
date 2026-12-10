@@ -15,7 +15,9 @@ use crate::{App, Shared, shared::panic_guard::Lock};
 mod close_tests;
 
 /// A session's directory from its last located event or native read (TS `sessionLocations`).
-const LOCATION_TTL: Duration = Duration::from_secs(2);
+/// Explicit `session.moved` and `session.deleted` events evict the entry immediately; the TTL
+/// bounds out-of-band moves.
+pub(super) const LOCATION_TTL: Duration = Duration::from_secs(20);
 /// Bound for PTY/shell/form location caches (no TTL, matching TS `ptyLocations`/`shellLocations`/`formLocations`:
 /// entries live until their terminal event, reconnect reset, or LRU eviction at the cap).
 pub(super) const ENTITY_LOCATION_LIMIT: usize = 1024;
@@ -313,6 +315,7 @@ impl Routes {
         if session.is_none() && pty.is_none() && shell.is_none() && form.is_none() {
             return located;
         }
+        let terminal_session_change = matches!(kind, "session.moved" | "session.deleted");
         let mut guard = self.locations.lock().unwrap();
         if guard.0 != generation {
             return located.or_else(|| pty_info_location(kind, data)).or_else(|| shell_info_location(kind, data));
@@ -320,10 +323,11 @@ impl Routes {
         let caches = &mut guard.1;
         let now = Instant::now();
         if let Some(sid) = session
-            && matches!(kind, "session.moved" | "session.deleted")
+            && terminal_session_change
         {
             caches.sessions.remove(sid);
         }
+        let mut from_session_cache = false;
         let resolved = located
             .or_else(|| pty.and_then(|id| caches.pty.get(id)))
             .or_else(|| pty_info_location(kind, data))
@@ -331,13 +335,17 @@ impl Routes {
             .or_else(|| shell_info_location(kind, data))
             .or_else(|| form.and_then(|id| caches.form.get(id)))
             .or_else(|| {
-                session.filter(|_| !matches!(kind, "session.moved" | "session.deleted")).and_then(|sid| {
-                    caches.sessions.get(sid).filter(|(until, _)| *until > now).map(|(_, loc)| loc.clone())
+                session.filter(|_| !terminal_session_change).and_then(|sid| {
+                    caches.sessions.get(sid).filter(|(until, _)| *until > now).map(|(_, loc)| {
+                        from_session_cache = true;
+                        loc.clone()
+                    })
                 })
             });
         if let Some(loc) = &resolved {
             if let Some(sid) = session
-                && !matches!(kind, "session.moved" | "session.deleted")
+                && !terminal_session_change
+                && !from_session_cache
             {
                 Self::cache(&mut caches.sessions, sid, loc.clone(), now);
             }

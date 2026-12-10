@@ -719,3 +719,164 @@ async fn session_moved_behind_blocked_routing_job_revokes_active_publication_imm
     http.abort();
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[tokio::test]
+async fn live_ownership_detects_out_of_band_git_removal_immediately_without_blind_cache() {
+    use axum::{Json, Router, extract::Request, http::StatusCode, response::IntoResponse, routing::any};
+    use tokio::time::timeout;
+    use tokio_util::sync::CancellationToken;
+
+    let _serial = crate::git::test_git_serial().await;
+
+    let dir = crate::shared::test_dir("bridge-live-ownership");
+    let root_a = dir.join("repo-a");
+    let linked_a = dir.join("repo-a-wt");
+    let root_b = dir.join("repo-b");
+    std::fs::create_dir_all(&root_a).unwrap();
+    std::fs::create_dir_all(&root_b).unwrap();
+    let git = |p: &std::path::Path, args: &[&str]| {
+        let status = std::process::Command::new("git")
+            .arg("-C")
+            .arg(p)
+            .args(args)
+            .env("GIT_CONFIG_GLOBAL", if cfg!(windows) { "NUL" } else { "/dev/null" })
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .status()
+            .unwrap();
+        assert!(status.success(), "{args:?}");
+    };
+    git(&root_a, &["init", "-q"]);
+    git(&root_a, &["config", "user.name", "test"]);
+    git(&root_a, &["config", "user.email", "test@example.com"]);
+    git(&root_a, &["commit", "--allow-empty", "-q", "-m", "init"]);
+    git(&root_a, &["worktree", "add", "--quiet", "--detach", linked_a.to_str().unwrap()]);
+    let root_a = dunce::canonicalize(&root_a).unwrap();
+    let linked_a = dunce::canonicalize(&linked_a).unwrap();
+    let root_b = dunce::canonicalize(&root_b).unwrap();
+    let root_a_str = root_a.to_string_lossy().into_owned();
+    let linked_a_str = linked_a.to_string_lossy().into_owned();
+
+    let (sse_tx, sse_rx) = tokio::sync::mpsc::unbounded_channel::<String>();
+    let sse_rx = Arc::new(std::sync::Mutex::new(Some(sse_rx)));
+    let root_a_srv = root_a_str.clone();
+    let linked_a_srv = linked_a_str.clone();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let http = tokio::spawn(async move {
+        let router = Router::new().fallback(any(move |req: Request| {
+            let root = root_a_srv.clone();
+            let linked = linked_a_srv.clone();
+            let rx = Arc::clone(&sse_rx);
+            async move {
+                match req.uri().path() {
+                    "/api/event" => {
+                        let mut rx = rx.lock().unwrap().take().unwrap();
+                        axum::response::sse::Sse::new(async_stream::stream! {
+                            yield Ok::<_, std::convert::Infallible>(
+                                axum::response::sse::Event::default().data(r#"{"type":"server.connected","data":{}}"#)
+                            );
+                            while let Some(frame) = rx.recv().await {
+                                yield Ok(axum::response::sse::Event::default().data(frame));
+                            }
+                        })
+                        .into_response()
+                    }
+                    "/api/location" => Json(json!({
+                        "directory": root,
+                        "project": {"id": "prj_live", "directory": root, "canonical": root}
+                    }))
+                    .into_response(),
+                    "/api/worktree" => Json(json!([{"directory": root}, {"directory": linked}])).into_response(),
+                    _ => StatusCode::NOT_FOUND.into_response(),
+                }
+            }
+        }));
+        let _ = axum::serve(listener, router).await;
+    });
+
+    let (app, ws_a) = build_bridge_test_app(&dir, &root_a, addr);
+    let ws_b = crate::Workspace {
+        id: uuid::Uuid::new_v4(),
+        path: root_b.clone(),
+        location: json!({"directory": root_b}),
+        ..ws_a.clone()
+    };
+    app.inner.lock().unwrap().workspaces.push(ws_b.clone());
+
+    let sub = app.events.subscribe();
+    let routes = Arc::new(Routes::default());
+    let shutdown = CancellationToken::new();
+    let bridge = tokio::spawn(super::super::bridge_with_routes(app.clone(), shutdown.clone(), Arc::clone(&routes)));
+
+    timeout(Duration::from_secs(5), async {
+        loop {
+            if drain_hub(&app, &sub).iter().any(|f| f["event"]["type"] == "server.connected") {
+                break;
+            }
+            sub.ready.notified().await;
+        }
+    })
+    .await
+    .expect("bridge connected");
+
+    // 1. Linked worktree deltas deliver only to ws_a and never leak to ws_b.
+    let first_delta = json!({
+        "type": "session.text.delta",
+        "location": {"directory": linked_a_str},
+        "data": {"sessionID": "ses_live", "assistantMessageID": "msg_1", "ordinal": 0, "delta": "before-rm"}
+    });
+    sse_tx.send(first_delta.to_string()).unwrap();
+    timeout(Duration::from_secs(5), async {
+        loop {
+            for frame in drain_hub(&app, &sub) {
+                if frame["type"] == "instance.event" && frame["event"]["type"] == "session.text.delta" {
+                    assert_eq!(frame["instanceId"], ws_a.id.to_string(), "foreign workspace must not receive event");
+                    assert_eq!(frame["event"], first_delta);
+                    return;
+                }
+            }
+            sub.ready.notified().await;
+        }
+    })
+    .await
+    .expect("linked worktree delta delivered to ws_a");
+
+    // 2. Removing `.git` out-of-band (no worktree.updated, no revision bump) must immediately revoke
+    //    linked worktree ownership on the very next event (delta or permission.asked) and pulse resync.
+    std::fs::remove_dir_all(root_a.join(".git")).unwrap();
+    let after_rm_delta = json!({
+        "type": "session.text.delta",
+        "location": {"directory": linked_a_str},
+        "data": {"sessionID": "ses_live", "assistantMessageID": "msg_1", "ordinal": 1, "delta": "after-rm"}
+    });
+    sse_tx.send(after_rm_delta.to_string()).unwrap();
+    let mut saw_error = false;
+    let mut saw_connected = false;
+    timeout(Duration::from_secs(5), async {
+        while !(saw_error && saw_connected) {
+            for frame in drain_hub(&app, &sub) {
+                assert_ne!(
+                    frame["event"]["data"]["delta"], "after-rm",
+                    "out-of-band .git removal must revoke linked worktree immediately: {frame:?}"
+                );
+                if frame["type"] == "instance.eventStatus" && frame["instanceId"] == ws_a.id.to_string() {
+                    if frame["status"] == "error" && frame["reason"] == "event routing failed" {
+                        saw_error = true;
+                    } else if saw_error && frame["status"] == "connected" {
+                        saw_connected = true;
+                    }
+                }
+            }
+            if !(saw_error && saw_connected) {
+                sub.ready.notified().await;
+            }
+        }
+    })
+    .await
+    .expect("out-of-band .git removal must immediately pulse routing resync");
+
+    shutdown.cancel();
+    bridge.await.unwrap();
+    http.abort();
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -143,18 +143,52 @@ where
     S: Stream<Item = Result<Bytes, E>> + Send + Unpin,
     E: fmt::Display,
 {
-    struct State<S, A> {
+    decode_stream(body, activity, |data| {
+        serde_json::from_str(&data).map_err(|error| Error::MalformedResponse(error.to_string()))
+    })
+}
+
+/// Decodes a response body into `(Value, raw_json)` pairs so unmodified events keep their
+/// original JSON wire text without re-serializing.
+pub fn events_with_raw<S, E>(
+    body: S,
+    activity: impl FnMut() + Send + 'static,
+) -> impl Stream<Item = Result<(serde_json::Value, String), Error>> + Send
+where
+    S: Stream<Item = Result<Bytes, E>> + Send + Unpin,
+    E: fmt::Display,
+{
+    decode_stream(body, activity, |data| {
+        serde_json::from_str::<serde_json::Value>(&data)
+            .map(|value| (value, data))
+            .map_err(|error| Error::MalformedResponse(error.to_string()))
+    })
+}
+
+fn decode_stream<T, S, E, F>(
+    body: S,
+    activity: impl FnMut() + Send + 'static,
+    parse: F,
+) -> impl Stream<Item = Result<T, Error>> + Send
+where
+    T: Send,
+    S: Stream<Item = Result<Bytes, E>> + Send + Unpin,
+    E: fmt::Display,
+    F: FnMut(String) -> Result<T, Error> + Send + 'static,
+{
+    struct State<S, A, F> {
         body: S,
         activity: A,
+        parse: F,
         decoder: Decoder,
         ready: VecDeque<String>,
         ended: bool,
     }
-    let state = State { body, activity, decoder: Decoder::new(), ready: VecDeque::new(), ended: false };
+    let state = State { body, activity, parse, decoder: Decoder::new(), ready: VecDeque::new(), ended: false };
     futures_util::stream::unfold(state, |mut state| async move {
         loop {
             if let Some(data) = state.ready.pop_front() {
-                let item = serde_json::from_str(&data).map_err(|error| Error::MalformedResponse(error.to_string()));
+                let item = (state.parse)(data);
                 if item.is_err() {
                     state.ended = true;
                     state.ready.clear();
@@ -370,6 +404,17 @@ mod tests {
         assert_eq!(push(&mut decoder, b"data: \xff\n\n").unwrap(), vec!["\u{fffd}"]);
         assert_eq!(push(&mut decoder, b"data: \xe2\x98").unwrap(), Vec::<String>::new());
         assert_eq!(finish(&mut decoder), vec!["\u{fffd}"]);
+    }
+
+    #[tokio::test]
+    async fn events_with_raw_preserves_original_json_wire_text() {
+        let raw = r#"{"type":"session.text.delta","data":{"sessionID":"ses_1","delta":"hi\n\"world\""}}"#;
+        let wire = format!("data: {raw}\n\n");
+        let received: Vec<_> = events_with_raw(body(vec![wire.into_bytes()]), || {}).collect().await;
+        assert_eq!(received.len(), 1);
+        let (value, preserved) = received[0].as_ref().unwrap();
+        assert_eq!(preserved, raw);
+        assert_eq!(value, &serde_json::from_str::<Value>(raw).unwrap());
     }
 
     #[test]

@@ -1,7 +1,7 @@
 //! Event routing, session location lookup, worktree ownership verification and workspace delivery.
 use std::{sync::Arc, time::Instant};
 
-use serde_json::{Value, json};
+use serde_json::Value;
 use uuid::Uuid;
 
 use super::{
@@ -99,6 +99,7 @@ async fn check_event_ownership(
     crate::worktrees::event_ownership(app, workspace, endpoint, directory).await
 }
 
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn route(
     app: &Shared,
@@ -106,6 +107,24 @@ pub(super) async fn route(
     lanes: &Arc<Lanes>,
     lane_key: String,
     event: Arc<Value>,
+    endpoint: Arc<crate::opencode::Endpoint>,
+    received: (Instant, i64),
+    generation: u64,
+    app_generation: u64,
+    lease: Arc<BytesLease>,
+) {
+    route_with_raw(app, routes, lanes, lane_key, event, None, endpoint, received, generation, app_generation, lease)
+        .await;
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) async fn route_with_raw(
+    app: &Shared,
+    routes: &Arc<Routes>,
+    lanes: &Arc<Lanes>,
+    lane_key: String,
+    event: Arc<Value>,
+    raw_event: Option<Arc<str>>,
     endpoint: Arc<crate::opencode::Endpoint>,
     received: (Instant, i64),
     generation: u64,
@@ -192,6 +211,7 @@ pub(super) async fn route(
     let workspaces = app.inner.lock().unwrap().workspaces.clone();
     let resolved_directory: Option<Arc<std::path::Path>> = if workspaces.len() > 1
         && !foreign_workspace
+        && !kind.starts_with("session.inbox.")
         && let Some(dir) = directory.as_deref()
     {
         let scope = app.scope.clone();
@@ -213,6 +233,7 @@ pub(super) async fn route(
             work: JobWork::Deliver {
                 workspace,
                 event: Arc::clone(&event),
+                raw_event: raw_event.clone(),
                 endpoint: Arc::clone(&endpoint),
                 received,
                 directory: directory.clone(),
@@ -248,6 +269,7 @@ pub(super) async fn deliver(
         routes,
         workspace,
         event,
+        None,
         endpoint,
         received,
         directory,
@@ -265,6 +287,7 @@ pub(super) async fn deliver_with_resolved(
     routes: &Arc<Routes>,
     workspace: crate::Workspace,
     event: Arc<Value>,
+    raw_event: Option<Arc<str>>,
     endpoint: Arc<crate::opencode::Endpoint>,
     (routed, received): (Instant, i64),
     directory: Option<Arc<str>>,
@@ -354,8 +377,7 @@ pub(super) async fn deliver_with_resolved(
                     }
                 };
                 if send {
-                    let envelope = json!({"type":"instance.event","instanceId":workspace.id,"event":&*event});
-                    app.emit(envelope);
+                    app.emit_instance_event(workspace.id, &event, raw_event.as_deref());
                     delivered = true;
                 }
                 send
@@ -498,8 +520,7 @@ pub(super) async fn deliver_with_resolved(
                         held.remember(sid, workspace.id);
                     }
                 }
-                let envelope = json!({"type":"instance.event","instanceId":workspace.id,"event":&*event});
-                app.emit(envelope);
+                app.emit_instance_event(workspace.id, &event, raw_event.as_deref());
                 delivered = true;
             }
             break;
