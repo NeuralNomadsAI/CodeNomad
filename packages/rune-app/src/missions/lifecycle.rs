@@ -403,7 +403,7 @@ impl Lifecycle {
     }
 
     pub fn replayable(&self, source: &Source, revision: u64) -> bool {
-        self.current.as_ref() == Some(source)
+        is_current_source(self.current.as_ref(), source)
             && self.intents.get(&source.mission).is_some_and(|intent| {
                 same_or_materialized_target(&intent.target, &source.target)
                     && intent.checked == Some(revision)
@@ -442,7 +442,7 @@ impl Lifecycle {
     }
 
     pub fn check(&mut self, source: &Source, header: &MapHeader, resend: bool, since: u64) -> bool {
-        if self.current.as_ref() != Some(source) || self.busy(source) {
+        if !is_current_source(self.current.as_ref(), source) || self.busy(source) {
             return false;
         }
         if !self.intents.contains_key(&source.mission)
@@ -498,7 +498,7 @@ impl Lifecycle {
             && header.root.revision > intent.request.expected_revision
             && !superseded
             && let Some((resend, _)) = checking
-            && self.current.as_ref() == Some(source)
+            && is_current_source(self.current.as_ref(), source)
         {
             // The original lifecycle CAS is stale and was never sent. A positive
             // calendar read can settle the held pause without another mutation.
@@ -528,7 +528,7 @@ impl Lifecycle {
                 return None;
             }
             if let Some((resend, _)) = checking
-                && self.current.as_ref() == Some(source)
+                && is_current_source(self.current.as_ref(), source)
             {
                 intent.checked = Some(header.root.revision);
                 return resend.then(|| intent.request.clone());
@@ -541,7 +541,7 @@ impl Lifecycle {
                 .as_ref()
                 .is_some_and(|programming| programming.action == CalendarAction::Resume)
         {
-            if intent.acknowledged.is_some() || self.current.as_ref() != Some(source) {
+            if intent.acknowledged.is_some() || !is_current_source(self.current.as_ref(), source) {
                 return None;
             }
             intent.step = Step::ResumeCalendar(revision);
@@ -562,7 +562,7 @@ impl Lifecycle {
             self.intents.remove(&source.mission);
             self.set_feedback(source, "missions.control.run.rejected.stop");
         } else if let Some((resend, _)) = checking
-            && self.current.as_ref() == Some(source)
+            && is_current_source(self.current.as_ref(), source)
         {
             intent.checked = header
                 .control
@@ -588,10 +588,11 @@ impl Lifecycle {
 
     pub fn retain_checks_for(&mut self, source: Option<&Source>) {
         if self.current.as_ref() != source {
-            if let Some(intent) = self
-                .current
-                .as_ref()
-                .and_then(|old| self.intents.get_mut(&old.mission))
+            if source.is_none_or(|next| !is_current_source(self.current.as_ref(), next))
+                && let Some(intent) = self
+                    .current
+                    .as_ref()
+                    .and_then(|old| self.intents.get_mut(&old.mission))
             {
                 intent.checking = None;
                 intent.checked = None;
@@ -750,6 +751,17 @@ fn durable(header: &MapHeader) -> Option<LifecycleRequest> {
         expected_revision: receipt.expected_revision,
         graceful: receipt.graceful,
     })
+}
+
+fn is_current_source(current: Option<&Source>, source: &Source) -> bool {
+    current.is_some_and(|current| same_or_materialized_source(current, source))
+}
+
+fn same_or_materialized_source(current: &Source, source: &Source) -> bool {
+    current.occurrence == source.occurrence
+        && current.workspace == source.workspace
+        && current.mission == source.mission
+        && same_or_materialized_target(&current.target, &source.target)
 }
 
 fn same_or_materialized_target(intent: &LifecycleTarget, source: &LifecycleTarget) -> bool {
