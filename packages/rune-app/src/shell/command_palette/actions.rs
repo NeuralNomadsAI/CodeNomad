@@ -528,6 +528,7 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                         s.composer.exit_shell_mode();
                         s.draft.replace_text(&text);
                         s.composer.draft_was_empty.set(s.draft.text.is_empty());
+                        crate::composer::record_undo_prefill(s);
                         s.composer.picker.changed(&s.draft, &s.reads, &s.wake);
                         tx.focus("composer", false);
                         workspace::capture(s);
@@ -572,7 +573,11 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
             Ok(Ok(boundary)) => {
                 changed = true;
                 if s.current_scope(&scope) {
+                    let cleared = boundary.is_none();
                     s.transcript_display.messages.confirm_revert(boundary);
+                    if cleared {
+                        crate::composer::clear_undo_prefill(s);
+                    }
                     reload_active(s, &session_id, tx);
                 }
             }

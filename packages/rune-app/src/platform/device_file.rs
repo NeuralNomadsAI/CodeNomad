@@ -73,6 +73,24 @@ pub fn mime(path: &Path) -> &'static str {
         "gif" => "image/gif",
         "avif" => "image/avif",
         "svg" => "image/svg+xml",
+        "mp3" => "audio/mpeg",
+        "wav" => "audio/wav",
+        "ogg" | "oga" | "opus" => "audio/ogg",
+        "flac" => "audio/flac",
+        "m4a" => "audio/mp4",
+        "aac" => "audio/aac",
+        "aif" | "aiff" => "audio/aiff",
+        "weba" => "audio/webm",
+        "mp4" | "m4v" => "video/mp4",
+        "webm" => "video/webm",
+        "mov" => "video/quicktime",
+        "mpg" | "mpeg" => "video/mpeg",
+        "avi" => "video/x-msvideo",
+        "flv" => "video/x-flv",
+        "wmv" => "video/x-ms-wmv",
+        "3gp" | "3gpp" => "video/3gpp",
+        "ogv" => "video/ogg",
+        "mkv" => "video/x-matroska",
         "pdf" => "application/pdf",
         "json" => "application/json",
         "csv" => "text/csv",
@@ -95,5 +113,45 @@ pub fn mime(path: &Path) -> &'static str {
         "xml" => "application/xml",
         "yaml" | "yml" => "application/yaml",
         _ => "application/octet-stream",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mime_recognizes_audio_and_video_extensions() {
+        for (name, expected) in [
+            ("track.mp3", "audio/mpeg"),
+            ("VOICE.MP3", "audio/mpeg"),
+            ("sample.wav", "audio/wav"),
+            ("note.ogg", "audio/ogg"),
+            ("note.oga", "audio/ogg"),
+            ("voice.opus", "audio/ogg"),
+            ("lossless.flac", "audio/flac"),
+            ("memo.m4a", "audio/mp4"),
+            ("stream.aac", "audio/aac"),
+            ("clip.aif", "audio/aiff"),
+            ("clip.aiff", "audio/aiff"),
+            ("clip.weba", "audio/webm"),
+            ("demo.mp4", "video/mp4"),
+            ("DEMO.MP4", "video/mp4"),
+            ("demo.m4v", "video/mp4"),
+            ("screen.webm", "video/webm"),
+            ("capture.mov", "video/quicktime"),
+            ("clip.mpg", "video/mpeg"),
+            ("clip.mpeg", "video/mpeg"),
+            ("clip.avi", "video/x-msvideo"),
+            ("clip.flv", "video/x-flv"),
+            ("clip.wmv", "video/x-ms-wmv"),
+            ("clip.3gp", "video/3gpp"),
+            ("clip.3gpp", "video/3gpp"),
+            ("clip.ogv", "video/ogg"),
+            ("clip.mkv", "video/x-matroska"),
+            ("unknown.bin", "application/octet-stream"),
+        ] {
+            assert_eq!(mime(Path::new(name)), expected, "{name}");
+        }
     }
 }

@@ -709,6 +709,8 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                             s.composer.recall = None;
                             s.composer.builtin_slash.notice = None;
                             s.draft.replace_text(&text);
+                            s.composer.draft_was_empty.set(s.draft.text.is_empty());
+                            crate::composer::record_undo_prefill(s);
                             s.composer.picker.changed(&s.draft, &s.reads, &s.wake);
                             tx.focus("composer", false);
                             crate::workspace::capture(s);
@@ -717,6 +719,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                     Ok(Outcome::Restore) => {
                         s.transcript_display.messages.boundary = None;
                         s.revision += 1;
+                        crate::composer::clear_undo_prefill(s);
                     }
                     // A newer navigation wins; the fork stays in the session list.
                     Ok(Outcome::Fork(id)) => crate::launcher::choose_after(s, id, navigation, tx),

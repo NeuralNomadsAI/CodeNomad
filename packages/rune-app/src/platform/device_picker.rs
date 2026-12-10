@@ -45,11 +45,14 @@ pub fn paste(s: &mut State, content: &rune::clipboard::ClipboardContent) -> bool
         drop_files(s, content.files());
         return true;
     }
+    if !content.text().is_empty() {
+        return false;
+    }
     let Some(image) = content.image() else {
         return false;
     };
     if !device::available(s) {
-        return content.text().is_empty();
+        return true;
     }
     let name = "clipboard.png";
     if image.png().len() > MAX_FILE {
@@ -66,7 +69,7 @@ pub fn paste(s: &mut State, content: &rune::clipboard::ClipboardContent) -> bool
             }],
         );
     }
-    content.text().is_empty()
+    true
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -212,6 +215,50 @@ mod tests {
         assert!(!s.composer.device.busy());
         assert!(s.composer.draft.attachments.is_empty());
         assert!(crate::composer::can_send(&s));
+    }
+
+    #[test]
+    fn paste_prefers_text_over_spurious_clipboard_bitmap() {
+        use rune::clipboard::{ClipboardContent, ClipboardImage};
+
+        let png = [
+            137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1,
+        ];
+        let image = ClipboardImage::from_png(png.as_slice()).unwrap();
+
+        let mut s = crate::init();
+        s.phase = crate::Phase::Ready;
+        s.composer.picker.set_attachments_supported(true);
+
+        // Rich copy from Word/Excel/Slack carrying both text and a bitmap preview must paste text only.
+        let rich = ClipboardContent::from("Cell A\tCell B").with_image(image.clone());
+        assert!(!paste(&mut s, &rich));
+        assert!(!s.composer.device.busy());
+        assert!(s.composer.draft.attachments.is_empty());
+        assert!(s.composer.device.notice.is_none());
+
+        // Even an oversized bitmap alongside text must be ignored without raising a file-size notice.
+        let mut huge = png.to_vec();
+        huge.resize(MAX_FILE + 1, 0);
+        let huge_image = ClipboardImage::from_png(huge.as_slice()).unwrap();
+        let rich_huge = ClipboardContent::from("Table text").with_image(huge_image);
+        assert!(!paste(&mut s, &rich_huge));
+        assert!(!s.composer.device.busy());
+        assert!(s.composer.device.notice.is_none());
+
+        // Image-only clipboard (screenshot / Copy Image) still attaches clipboard.png.
+        let image_only = ClipboardContent::default().with_image(image);
+        assert!(paste(&mut s, &image_only));
+        assert!(s.composer.device.busy());
+
+        // Copied files still attach even when the clipboard also carries path text.
+        let mut s_files = crate::init();
+        s_files.phase = crate::Phase::Ready;
+        s_files.composer.picker.set_attachments_supported(true);
+        let file_paste =
+            ClipboardContent::from("photo.png").with_files([std::path::PathBuf::from("photo.png")]);
+        assert!(paste(&mut s_files, &file_paste));
+        assert!(s_files.composer.device.busy());
     }
 }
 

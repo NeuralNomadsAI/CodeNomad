@@ -47,9 +47,9 @@ mod web_bang;
 pub(crate) use actions::command_held;
 pub(crate) use actions::recover_draft::poll as poll_draft_check;
 pub(crate) use actions::{
-    Owner, UnconfirmedPrompt, acknowledge, can_send, cancel_queued_input, confirm_shell,
-    confirm_unconfirmed_id, confirmed_rows, current_session_instructions, interrupt, observe_shell,
-    poll_queued_input, reconcile, send, settle_pending,
+    Owner, UnconfirmedPrompt, acknowledge, can_send, cancel_queued_input, clear_undo_prefill,
+    confirm_shell, confirm_unconfirmed_id, confirmed_rows, current_session_instructions, interrupt,
+    observe_shell, poll_queued_input, reconcile, record_undo_prefill, send, settle_pending,
 };
 pub(crate) use auto_session::{
     AutoSession, cancel as cancel_auto_session, poll as poll_auto_session,

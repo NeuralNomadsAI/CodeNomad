@@ -165,7 +165,7 @@ fn each_pasted_image_inserts_the_next_image_marker_at_the_caret() {
 }
 
 #[test]
-fn an_oversized_image_pasted_with_text_keeps_its_notice_until_the_next_edit() {
+fn rich_text_paste_with_bitmap_ignores_image_and_preserves_unconfirmed_on_identical_text() {
     use rune::clipboard::{ClipboardContent, ClipboardImage};
     let mut png = vec![
         137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1,
@@ -235,18 +235,46 @@ fn an_oversized_image_pasted_with_text_keeps_its_notice_until_the_next_edit() {
             "{caption:?}"
         );
         assert!(
-            rt.state.composer.device.notice.is_some(),
-            "{caption:?}: the notice stays"
-        );
-        rt.update(|s, tx| {
-            s.draft.insert("!");
-            crate::composer::view::changed(s, tx);
-        });
-        assert!(
             rt.state.composer.device.notice.is_none(),
-            "{caption:?}: the next edit clears it"
+            "{caption:?}: bitmap beside text must not raise a device notice"
         );
     }
+}
+
+#[test]
+fn an_oversized_image_pasted_alone_raises_notice_until_the_next_edit() {
+    use rune::clipboard::{ClipboardContent, ClipboardImage};
+    let mut png = vec![
+        137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1,
+    ];
+    png.resize(crate::composer::draft::MAX_FILE + 1, 0);
+    let image = ClipboardImage::from_png(png.as_slice()).unwrap();
+    let mut s = init();
+    let mut ui = Ui::new();
+    ui.ready = true;
+    ui.entries[0] = entry("tab-0".into(), Tab::Workspace(workspace("alpha", "")));
+    ui.entries[0].binding = Some(backend("alpha"));
+    s.workspace = Some(ui);
+    s.phase = Phase::Ready;
+    s.composer.picker.set_attachments_supported(true);
+    let mut rt = runtime(s);
+    rt.update(|_, tx| tx.focus("composer", false));
+    rt.frame(0.0);
+    let clipboard = rune::clipboard::memory();
+    clipboard.set_content(ClipboardContent::default().with_image(image));
+    rt.use_clipboard(&clipboard);
+    rt.update(|_, tx| tx.request_paste());
+    for _ in 0..5 {
+        rt.frame(0.0);
+    }
+    assert!(!rt.state.composer.device.busy());
+    assert!(rt.state.composer.draft.attachments.is_empty());
+    assert!(rt.state.composer.device.notice.is_some());
+    rt.update(|s, tx| {
+        s.draft.insert("!");
+        crate::composer::view::changed(s, tx);
+    });
+    assert!(rt.state.composer.device.notice.is_none());
 }
 
 #[test]
