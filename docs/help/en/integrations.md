@@ -21,7 +21,7 @@ Native integrations have their host process's privileges, subject to OpenCode pe
 
 Other clients using that Location can observe the connection change. Disconnecting does not remove the server declaration or uninstall its executable.
 
-If connection fails, check the server's configuration, required environment and authentication; the switch does not complete OAuth.
+Servers that require OAuth show **Sign in required**. When OpenCode exposes an OAuth integration for the server, select **Sign in** (or toggle its switch) to open the authorization page in your browser; the row shows **Waiting for authorization** with **Cancel** and, if the browser did not open, **Open authorization page**. Servers in **Connecting…** disable the switch until settled; **Client registration required** or connection failures require updating the server's configuration or environment on the execution host.
 
 ## Activate plugins at Global or Project scope {#plugins}
 

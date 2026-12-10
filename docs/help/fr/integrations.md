@@ -21,7 +21,7 @@ Les intégrations natives ont les privilèges de leur processus hôte, soumis au
 
 Les autres clients de cette Location peuvent observer le changement. Déconnecter ne retire pas la déclaration du serveur et ne désinstalle pas son exécutable.
 
-Si la connexion échoue, vérifiez la configuration du serveur, l’environnement requis et l’authentification ; le commutateur n’effectue pas OAuth.
+Les serveurs nécessitant OAuth affichent **Connexion requise**. Lorsqu’OpenCode expose une intégration OAuth pour le serveur, choisissez **Se connecter** (ou basculez son commutateur) pour ouvrir la page d’autorisation dans votre navigateur ; la ligne affiche **En attente de l'autorisation** avec **Annuler** et, si le navigateur ne s’est pas ouvert, **Ouvrir la page d'autorisation**. Les serveurs en état **Connexion…** désactivent le commutateur tant que l’état n’est pas stabilisé ; **Enregistrement client requis** ou un échec de connexion nécessite de mettre à jour la configuration ou l’environnement du serveur sur l’hôte d’exécution.
 
 ## Activer les plugins à la portée Global ou Projet {#plugins}
 

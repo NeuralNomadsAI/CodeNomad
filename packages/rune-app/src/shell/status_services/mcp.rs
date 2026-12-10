@@ -554,6 +554,7 @@ pub(super) fn view(s: &State) -> Option<El> {
                 let switch_disabled = busy
                     || connecting
                     || oauth_active
+                    || (auth_integration.is_some() && panel.oauth.is_any_active())
                     || !panel.online
                     || panel.location_unconfirmed
                     || (panel.write_unsupported && auth_integration.is_none())
@@ -630,13 +631,14 @@ pub(super) fn view(s: &State) -> Option<El> {
                         )
                         .key(format!("mcp-status-{}", server.name)),
                     );
-                    if panel.oauth.launch_blocked_url(&server.name).is_some() {
+                    if let Some(url) = panel.oauth.launch_blocked_url(&server.name) {
+                        let open_url = url.to_owned();
                         actions = actions.child(
-                            layout::button(
+                            layout::button_tx(
                                 t("settings.providers.oauth.openPage"),
                                 false,
-                                screen::action(&s.input_scope, |s| {
-                                    s.status_services.mcp.oauth.request_reopen();
+                                screen::action_tx(&s.input_scope, move |s, tx| {
+                                    s.status_services.mcp.oauth.open_url(&open_url, tx);
                                 }),
                             )
                             .key(format!("mcp-oauth-open-{}", server.name)),

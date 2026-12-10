@@ -192,7 +192,34 @@ fn mcp_oauth_sign_in_opens_url_polls_completion_and_cancels_cleanly() {
             "{}",
             status_1.header
         );
+        // Reply Pending first and verify the next poll waits until now + 1.0 (t=2.0).
         status_1
+            .reply(
+                200,
+                json!({
+                    "location": { "directory": "/repo/work" },
+                    "data": { "status": "pending" }
+                }),
+            )
+            .await;
+        poll_mcp_until(&mut s, 1.0, &mut tx, |s| {
+            !s.status_services.mcp.oauth.poll_in_flight()
+        });
+        // Before t=2.0, no second status poll fires.
+        let _ = s.status_services.mcp.poll(1.5, &s.reads, &s.wake, &mut tx);
+        http.quiet().await;
+
+        // Advancing clock to t=2.0 dispatches the second status poll, which settles Complete.
+        assert!(s.status_services.mcp.poll(2.0, &s.reads, &s.wake, &mut tx));
+        let status_2 = http.accept().await;
+        assert!(
+            status_2.header.starts_with(
+                "GET /workspaces/owned/instance/api/integration/mcp_deadbeef12345678/connect/oauth/att_linear_1?location%5Bdirectory%5D=%2Frepo%2Fwork "
+            ),
+            "{}",
+            status_2.header
+        );
+        status_2
             .reply(
                 200,
                 json!({
@@ -203,7 +230,7 @@ fn mcp_oauth_sign_in_opens_url_polls_completion_and_cancels_cleanly() {
             .await;
 
         // Completion clears active OAuth and triggers an immediate MCP snapshot refresh.
-        poll_mcp_until(&mut s, 1.0, &mut tx, |s| {
+        poll_mcp_until(&mut s, 2.0, &mut tx, |s| {
             !s.status_services.mcp.oauth.is_active_for("org/linear")
                 && s.status_services.mcp.reading()
         });

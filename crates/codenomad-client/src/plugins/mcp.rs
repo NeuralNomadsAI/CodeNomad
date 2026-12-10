@@ -6,7 +6,7 @@ use super::{
 use crate::{
     backend::{Backend, read_json_limited},
     history::{Result, valid_id},
-    settings::provider_auth::{self, AuthError, OAuthAttempt},
+    settings::provider_auth::{self, AuthError, OAuthAttempt, OAuthMode},
 };
 use futures_lite::future::or;
 use serde_json::Value;
@@ -177,7 +177,7 @@ pub async fn start_mcp_oauth(
     let Some(method_id) = select_mcp_oauth_method(&value["data"]) else {
         return Some(Err(AuthError::Failed));
     };
-    provider_auth::oauth_connect(
+    let attempt = match provider_auth::oauth_connect(
         backend,
         &backend.workspace,
         directory,
@@ -186,7 +186,23 @@ pub async fn start_mcp_oauth(
         None,
         cancelled,
     )
-    .await
+    .await?
+    {
+        Ok(attempt) => attempt,
+        Err(err) => return Some(Err(err)),
+    };
+    if attempt.mode != OAuthMode::Auto || !provider_auth::is_http_url(&attempt.url) {
+        provider_auth::oauth_cancel(
+            backend,
+            &backend.workspace,
+            directory,
+            integration_id,
+            &attempt.attempt_id,
+        )
+        .await;
+        return Some(Err(AuthError::Failed));
+    }
+    Some(Ok(attempt))
 }
 
 fn select_mcp_oauth_method(integration: &Value) -> Option<String> {

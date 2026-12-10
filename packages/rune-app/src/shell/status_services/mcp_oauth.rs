@@ -3,7 +3,7 @@ use crate::{State, backend::Backend, platform, settings::ExternalLink, strings::
 use codenomad_client::{
     Receiver, Sender, bounded,
     plugins::mcp,
-    settings::provider_auth::{self, AttemptPoll, AuthError, OAuthAttempt, is_http_url},
+    settings::provider_auth::{self, AttemptPoll, AuthError, OAuthAttempt, OAuthMode, is_http_url},
 };
 use rune::{Tx, Waker};
 use std::sync::{Arc, Mutex};
@@ -69,6 +69,11 @@ impl McpOAuth {
         self.active
             .as_ref()
             .is_some_and(|active| active.server == server && active.attempt.is_some())
+    }
+
+    #[cfg(test)]
+    pub(super) fn poll_in_flight(&self) -> bool {
+        self.poll_flight.is_some()
     }
 
     pub(super) fn is_any_active(&self) -> bool {
@@ -220,12 +225,6 @@ impl McpOAuth {
         }
     }
 
-    pub(super) fn request_reopen(&mut self) {
-        if let Some(active) = &mut self.active {
-            active.pending_url_launch = true;
-        }
-    }
-
     pub(super) fn open_url(&mut self, url: &str, tx: &mut Tx) {
         if !is_http_url(url) {
             if let Some(active) = &mut self.active {
@@ -268,14 +267,38 @@ impl McpOAuth {
             let (seq, _, _) = self.start_flight.take().unwrap();
             if self.active.as_ref().is_some_and(|a| a.seq == seq) {
                 match outcome {
-                    Ok(attempt) => {
-                        let has_url = is_http_url(&attempt.url);
+                    Ok(attempt) if attempt.mode == OAuthMode::Auto && is_http_url(&attempt.url) => {
                         if let Some(active) = &mut self.active {
                             active.attempt = Some(attempt);
                             active.stage = Stage::Waiting;
-                            active.pending_url_launch = has_url;
-                            active.launch_blocked = !has_url;
+                            active.pending_url_launch = true;
+                            active.launch_blocked = false;
                             active.next_poll_at = Some(now);
+                        }
+                    }
+                    Ok(attempt) => {
+                        if let Some(active) = self.active.take() {
+                            let server = active.server;
+                            let (backend, dir, int_id, attempt_id) = (
+                                active.backend,
+                                active.directory,
+                                active.integration_id,
+                                attempt.attempt_id,
+                            );
+                            platform::spawn(async move {
+                                provider_auth::oauth_cancel(
+                                    &backend,
+                                    &backend.workspace,
+                                    &dir,
+                                    &int_id,
+                                    &attempt_id,
+                                )
+                                .await;
+                            });
+                            self.error = Some((
+                                server,
+                                t("settings.providers.errors.authorizationFailed").to_owned(),
+                            ));
                         }
                     }
                     Err(err) => {
