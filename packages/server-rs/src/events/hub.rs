@@ -2,7 +2,10 @@
 //! events that supersede or extend each other, then trades a workspace's native events
 //! for the resynchronization the UI runs after an upstream reconnect, never silently.
 use std::{
+    borrow::Borrow,
     collections::{HashMap, HashSet, VecDeque},
+    fmt,
+    ops::Deref,
     sync::{
         Arc,
         atomic::{AtomicUsize, Ordering::Relaxed},
@@ -12,8 +15,83 @@ use std::{
 use serde_json::{Value, json};
 use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
+use uuid::Uuid;
 
 use crate::shared::panic_guard::Lock;
+
+/// Shared immutable SSE frame payload backed by `Arc<str>` so multi-subscriber fan-out
+/// never clones the serialized JSON text per recipient.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FrameText(Arc<str>);
+
+impl FrameText {
+    #[cfg(test)]
+    pub fn ptr_eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl From<Arc<str>> for FrameText {
+    fn from(text: Arc<str>) -> Self {
+        Self(text)
+    }
+}
+
+impl From<String> for FrameText {
+    fn from(text: String) -> Self {
+        Self(Arc::from(text))
+    }
+}
+
+impl Deref for FrameText {
+    type Target = str;
+
+    fn deref(&self) -> &str {
+        &self.0
+    }
+}
+
+impl AsRef<str> for FrameText {
+    fn as_ref(&self) -> &str {
+        &self.0
+    }
+}
+
+impl AsRef<[u8]> for FrameText {
+    fn as_ref(&self) -> &[u8] {
+        self.0.as_bytes()
+    }
+}
+
+impl Borrow<str> for FrameText {
+    fn borrow(&self) -> &str {
+        &self.0
+    }
+}
+
+impl PartialEq<str> for FrameText {
+    fn eq(&self, other: &str) -> bool {
+        &*self.0 == other
+    }
+}
+
+impl PartialEq<&str> for FrameText {
+    fn eq(&self, other: &&str) -> bool {
+        &*self.0 == *other
+    }
+}
+
+impl PartialEq<String> for FrameText {
+    fn eq(&self, other: &String) -> bool {
+        &*self.0 == other.as_str()
+    }
+}
+
+impl fmt::Display for FrameText {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
 
 /// Backlog one subscriber may hold, and all subscribers together.
 const SUBSCRIBER_BYTES: usize = 4 << 20;
@@ -34,7 +112,7 @@ enum Fold {
 }
 
 pub struct Frame {
-    text: String,
+    text: Arc<str>,
     /// Workspace of a native (`instance.event`) frame: what a targeted resync re-reads.
     workspace: Option<String>,
     /// Ordering domain: frames fold only into the latest queued frame of their scope; a
@@ -50,32 +128,71 @@ impl Frame {
 
     fn new_with_text(value: &Value, text: Option<String>) -> Self {
         let (workspace, scope, fold) = classify(value);
-        Frame { text: text.unwrap_or_else(|| value.to_string()), workspace, scope, fold }
+        let text = Arc::from(text.unwrap_or_else(|| value.to_string()));
+        Frame { text, workspace, scope, fold }
     }
+
+    fn new_instance_event(ws: &str, event: &Value, raw_event: Option<&str>) -> Self {
+        let (workspace, scope, fold) = classify_instance_event(ws, event);
+        let text = instance_event_text(ws, event, raw_event);
+        Frame { text, workspace, scope, fold }
+    }
+}
+
+fn instance_event_text(ws: &str, event: &Value, raw_event: Option<&str>) -> Arc<str> {
+    const PREFIX: &str = r#"{"event":"#;
+    const MID: &str = r#","instanceId":""#;
+    const SUFFIX: &str = r#"","type":"instance.event"}"#;
+    match raw_event {
+        Some(raw) => {
+            let mut out = String::with_capacity(PREFIX.len() + raw.len() + MID.len() + ws.len() + SUFFIX.len());
+            out.push_str(PREFIX);
+            out.push_str(raw);
+            out.push_str(MID);
+            out.push_str(ws);
+            out.push_str(SUFFIX);
+            Arc::from(out)
+        }
+        None => {
+            let mut buf = Vec::with_capacity(PREFIX.len() + 128 + MID.len() + ws.len() + SUFFIX.len());
+            buf.extend_from_slice(PREFIX.as_bytes());
+            serde_json::to_writer(&mut buf, event).expect("serde_json::Value serialization cannot fail");
+            buf.extend_from_slice(MID.as_bytes());
+            buf.extend_from_slice(ws.as_bytes());
+            buf.extend_from_slice(SUFFIX.as_bytes());
+            let out = String::from_utf8(buf).expect("serde_json writes valid UTF-8");
+            Arc::from(out)
+        }
+    }
+}
+
+fn classify_instance_event(ws: &str, event: &Value) -> (Option<String>, Option<String>, Option<(String, Fold)>) {
+    let data = &event["data"];
+    let native = event["type"].as_str().unwrap_or_default();
+    let Some(session) = data["sessionID"].as_str() else {
+        return (Some(ws.to_owned()), None, None);
+    };
+    let part = |k: &str| format!("{native}\0{}\0{}", data["assistantMessageID"], data[k]);
+    let fold = match native {
+        "session.text.delta" | "session.reasoning.delta" => Some((part("ordinal"), Fold::Append("delta"))),
+        "session.tool.input.delta" => Some((part("id"), Fold::Append("delta"))),
+        "session.compaction.delta" => Some((native.to_owned(), Fold::Append("text"))),
+        "session.tool.progress" => Some((part("id"), Fold::Replace)),
+        "session.usage.updated" => Some((native.to_owned(), Fold::Replace)),
+        _ => None,
+    };
+    let fold = fold
+        .filter(|(_, how)| event.get("durable").is_none() && !matches!(how, Fold::Append(f) if !data[*f].is_string()));
+    (Some(ws.to_owned()), Some(format!("{ws}\0{session}")), fold)
 }
 
 fn classify(v: &Value) -> (Option<String>, Option<String>, Option<(String, Fold)>) {
     let ty = v["type"].as_str().unwrap_or_default();
     if ty == "instance.event" {
-        let workspace = v["instanceId"].as_str().map(str::to_owned);
-        let (event, data) = (&v["event"], &v["event"]["data"]);
-        let native = event["type"].as_str().unwrap_or_default();
-        let (Some(ws), Some(session)) = (&workspace, data["sessionID"].as_str()) else {
-            return (workspace, None, None);
+        let Some(ws) = v["instanceId"].as_str() else {
+            return (None, None, None);
         };
-        let part = |k: &str| format!("{native}\0{}\0{}", data["assistantMessageID"], data[k]);
-        let fold = match native {
-            "session.text.delta" | "session.reasoning.delta" => Some((part("ordinal"), Fold::Append("delta"))),
-            "session.tool.input.delta" => Some((part("id"), Fold::Append("delta"))),
-            "session.compaction.delta" => Some((native.to_owned(), Fold::Append("text"))),
-            "session.tool.progress" => Some((part("id"), Fold::Replace)),
-            "session.usage.updated" => Some((native.to_owned(), Fold::Replace)),
-            _ => None,
-        };
-        let fold = fold.filter(|(_, how)| {
-            event.get("durable").is_none() && !matches!(how, Fold::Append(f) if !data[*f].is_string())
-        });
-        return (workspace.clone(), Some(format!("{ws}\0{session}")), fold);
+        return classify_instance_event(ws, &v["event"]);
     }
     let key = match ty {
         "workspace.filesChanged" | "workspace.worktreesChanged" => format!("{ty}\0{}", v["workspaceId"]),
@@ -86,6 +203,43 @@ fn classify(v: &Value) -> (Option<String>, Option<String>, Option<(String, Fold)
     };
     let how = if ty == "workspace.filesChanged" { Fold::Changes } else { Fold::Replace };
     (None, Some(key.clone()), Some((key, how)))
+}
+
+enum FoldSource<'a> {
+    Envelope(&'a Value),
+    InstanceEvent(&'a Value),
+}
+
+impl<'a> FoldSource<'a> {
+    fn append_delta(&self, field: &str) -> Option<&'a str> {
+        match self {
+            Self::Envelope(v) => v["event"]["data"][field].as_str(),
+            Self::InstanceEvent(event) => event["data"][field].as_str(),
+        }
+    }
+
+    fn changes(&self) -> Option<&'a Vec<Value>> {
+        match self {
+            Self::Envelope(v) => v["changes"].as_array(),
+            Self::InstanceEvent(_) => None,
+        }
+    }
+}
+
+/// Exact byte length of `s` when serialized as JSON string content by `serde_json` (excluding quotes).
+fn json_string_content_len(s: &str) -> usize {
+    let mut len = s.len();
+    for &b in s.as_bytes() {
+        if b < 0x20 {
+            len += match b {
+                b'\x08' | b'\x0c' | b'\n' | b'\r' | b'\t' => 1,
+                _ => 5,
+            };
+        } else if b == b'"' || b == b'\\' {
+            len += 1;
+        }
+    }
+    len
 }
 
 struct Item {
@@ -116,7 +270,7 @@ pub struct Sub {
 }
 
 pub enum Next {
-    Frame(String),
+    Frame(FrameText),
     Empty,
     /// The backlog was replaced by a global resync: the stream ends once it is sent.
     Closed,
@@ -166,6 +320,27 @@ impl Hub {
         self.publish_frame(value, Some(text));
     }
 
+    pub fn publish_instance_event(&self, workspace_id: Uuid, event: &Value, raw_event: Option<&str>) {
+        let subs = self.subs.lock().unwrap();
+        if subs.is_empty() {
+            return;
+        }
+        let mut ws_buf = Uuid::encode_buffer();
+        let ws = workspace_id.hyphenated().encode_lower(&mut ws_buf);
+        let frame = Arc::new(Frame::new_instance_event(ws, event, raw_event));
+        let preprojected = crate::sessions::user_files::is_projected_inbox(event);
+        let projected = if subs.iter().any(|sub| sub.reference_files) {
+            crate::sessions::user_files::projected_inbox_files(event).map(|files| {
+                let mut projected_event = event.clone();
+                projected_event["data"]["item"]["payload"]["files"] = files;
+                Arc::new(Frame::new_instance_event(ws, &projected_event, None))
+            })
+        } else {
+            None
+        };
+        self.deliver_to_subs(&subs, &frame, projected.as_ref(), preprojected, FoldSource::InstanceEvent(event));
+    }
+
     fn publish_frame(&self, value: Value, text: Option<String>) {
         let status = value["type"] == "instance.eventStatus";
         let subs = self.subs.lock().unwrap();
@@ -189,8 +364,19 @@ impl Hub {
                 statuses.insert(id.to_owned(), (value["generation"].as_u64().unwrap_or(0), frame.clone()));
             }
         }
+        self.deliver_to_subs(&subs, &frame, projected.as_ref(), preprojected, FoldSource::Envelope(&value));
+    }
+
+    fn deliver_to_subs(
+        &self,
+        subs: &[Arc<Sub>],
+        frame: &Arc<Frame>,
+        projected: Option<&Arc<Frame>>,
+        preprojected: bool,
+        source: FoldSource<'_>,
+    ) {
         for sub in subs.iter() {
-            let frame = if sub.reference_files { projected.as_ref().unwrap_or(&frame) } else { &frame };
+            let frame = if sub.reference_files { projected.unwrap_or(frame) } else { frame };
             let mut q = sub.queue.lock().unwrap();
             if q.closing {
                 continue;
@@ -203,7 +389,7 @@ impl Hub {
                 sub.ready.notify_one();
                 continue;
             }
-            if !q.fold(frame, &value, &self.retained) {
+            if !q.fold(frame, &source, &self.retained) {
                 q.push(Item::new(frame.clone()), &self.retained);
             }
             if q.over() {
@@ -212,7 +398,7 @@ impl Hub {
             drop(q);
             sub.ready.notify_one();
         }
-        self.trim_shared(&subs);
+        self.trim_shared(subs);
     }
 
     fn trim_shared(&self, subs: &[Arc<Sub>]) {
@@ -247,7 +433,10 @@ impl Hub {
         if q.items.is_empty() {
             q.tails.clear();
         }
-        Next::Frame(item.folded.map_or_else(|| item.frame.text.clone(), |v| v.to_string()))
+        Next::Frame(
+            item.folded
+                .map_or_else(|| FrameText::from(Arc::clone(&item.frame.text)), |v| FrameText::from(v.to_string())),
+        )
     }
 }
 
@@ -270,7 +459,7 @@ impl Queue {
     }
 
     /// Folds `frame` into the latest queued frame of its scope when that one has the same fold key.
-    fn fold(&mut self, frame: &Arc<Frame>, value: &Value, retained: &AtomicUsize) -> bool {
+    fn fold(&mut self, frame: &Arc<Frame>, source: &FoldSource<'_>, retained: &AtomicUsize) -> bool {
         let (Some(scope), Some((key, how))) = (&frame.scope, &frame.fold) else { return false };
         let Some(item) =
             self.tails.get(scope).and_then(|at| at.checked_sub(self.base)).and_then(|i| self.items.get_mut(i as usize))
@@ -284,20 +473,28 @@ impl Queue {
         match *how {
             Fold::Replace => *item = Item::new(frame.clone()),
             Fold::Append(field) => {
-                let Some(next) = value["event"]["data"][field].as_str() else { return false };
+                let Some(next) = source.append_delta(field) else { return false };
                 if item.bytes + frame.text.len() > FOLD_BYTES {
                     return false;
                 }
+                let delta_bytes = json_string_content_len(next);
+                let was_unfolded = item.folded.is_none();
                 let folded =
                     item.folded.get_or_insert_with(|| serde_json::from_str(&item.frame.text).unwrap_or_default());
-                let Some(Value::String(text)) = folded.pointer_mut(&format!("/event/data/{field}")) else {
+                let Some(Value::String(text)) =
+                    folded.get_mut("event").and_then(|e| e.get_mut("data")).and_then(|d| d.get_mut(field))
+                else {
                     return false;
                 };
                 text.push_str(next);
-                item.bytes = item.frame.text.len() + folded.to_string().len();
+                if was_unfolded {
+                    item.bytes = item.frame.text.len() + item.frame.text.len() + delta_bytes;
+                } else {
+                    item.bytes += delta_bytes;
+                }
             }
             Fold::Changes => {
-                let Some(next) = value["changes"].as_array() else { return false };
+                let Some(next) = source.changes() else { return false };
                 let folded =
                     item.folded.get_or_insert_with(|| serde_json::from_str(&item.frame.text).unwrap_or_default());
                 let Some(changes) = folded["changes"].as_array_mut() else { return false };
@@ -603,5 +800,131 @@ mod tests {
             assert_eq!(drain(&hub, &fast), [frame]);
         }
         assert!(slow.iter().any(|s| drain(&hub, s).iter().any(|v| v["reason"] == BACKLOG)));
+    }
+
+    #[test]
+    fn json_string_content_len_matches_serde_json_exactly() {
+        for byte in 0u8..=0x7f {
+            let s = String::from(byte as char);
+            let encoded = serde_json::to_string(&s).unwrap();
+            assert_eq!(json_string_content_len(&s), encoded.len() - 2, "byte 0x{byte:02x}");
+        }
+        for sample in ["", "plain ascii", "line1\nline2\r\t\"\\/\x00\x08\x0c\x1f", "café ☃️ 🚀 日本語"] {
+            let encoded = serde_json::to_string(sample).unwrap();
+            assert_eq!(json_string_content_len(sample), encoded.len() - 2, "sample {sample:?}");
+        }
+    }
+
+    #[test]
+    fn instance_event_raw_frame_matches_envelope_and_shares_arc_across_subscribers() {
+        let hub = Hub::default();
+        let (sub_a, sub_b) = (hub.subscribe(), hub.subscribe());
+        let ws_id = Uuid::parse_str(WS).unwrap();
+        let event = json!({
+            "type": "session.text.delta",
+            "data": {"sessionID": "ses_a", "assistantMessageID": "msg_1", "ordinal": 0, "delta": "hello\n\"world\""}
+        });
+        let raw = event.to_string();
+        let expected_wire = json!({"type": "instance.event", "instanceId": ws_id, "event": &event}).to_string();
+
+        hub.publish_instance_event(ws_id, &event, Some(&raw));
+        let Next::Frame(frame_a) = hub.pop(&sub_a) else { panic!("expected frame for sub_a") };
+        let Next::Frame(frame_b) = hub.pop(&sub_b) else { panic!("expected frame for sub_b") };
+        assert_eq!(&*frame_a, expected_wire);
+        assert!(frame_a.ptr_eq(&frame_b), "subscribers must share the same Arc<str> allocation");
+
+        hub.publish_instance_event(ws_id, &event, None);
+        let Next::Frame(no_raw) = hub.pop(&sub_a) else { panic!("expected frame without raw") };
+        assert_eq!(&*no_raw, expected_wire);
+        let _ = hub.pop(&sub_b);
+        assert_eq!(hub.retained.load(Relaxed), 0);
+    }
+
+    #[test]
+    fn fold_burst_500_deltas_tracks_exact_bytes_and_timing() {
+        const DELTAS: usize = 500;
+        const ROUNDS: usize = 5;
+        let ws_id = Uuid::parse_str(WS).unwrap();
+        let payload = "token-abcdefghijklmnopqrstuvwxyz0123456789\n\"\\\t\x07é";
+        let events: Vec<Value> = (0..DELTAS).map(|_| delta("ses_a", 0, payload)).collect();
+        let raw_events: Vec<(Value, String)> = (0..DELTAS)
+            .map(|_| {
+                let ev = json!({"type":"session.text.delta","data":{"sessionID":"ses_a","assistantMessageID":"msg_1","ordinal":0,"delta":payload}});
+                let raw = ev.to_string();
+                (ev, raw)
+            })
+            .collect();
+
+        let started = std::time::Instant::now();
+        let mut last_bytes = 0usize;
+        let mut last_folded_len = 0usize;
+        for _ in 0..ROUNDS {
+            let hub = Hub::default();
+            let sub = hub.subscribe();
+            for event in &events {
+                hub.publish(event.clone());
+            }
+            {
+                let q = sub.queue.lock().unwrap();
+                assert_eq!(q.items.len(), 1, "all 500 deltas should fold into one item");
+                last_bytes = q.items[0].bytes;
+                last_folded_len = q.items[0].folded.as_ref().unwrap().to_string().len();
+                assert_eq!(last_bytes, q.items[0].frame.text.len() + last_folded_len);
+                assert_eq!(hub.retained.load(Relaxed), last_bytes);
+            }
+            let got = drain(&hub, &sub);
+            assert_eq!(got.len(), 1);
+            assert_eq!(got[0]["event"]["data"]["delta"].as_str().unwrap(), payload.repeat(DELTAS));
+            assert_eq!(hub.retained.load(Relaxed), 0);
+        }
+        let elapsed_publish = started.elapsed();
+
+        let started_raw = std::time::Instant::now();
+        for _ in 0..ROUNDS {
+            let hub = Hub::default();
+            let sub = hub.subscribe();
+            for (ev, raw) in &raw_events {
+                hub.publish_instance_event(ws_id, ev, Some(raw));
+            }
+            {
+                let q = sub.queue.lock().unwrap();
+                assert_eq!(q.items.len(), 1);
+                let folded_len = q.items[0].folded.as_ref().unwrap().to_string().len();
+                assert_eq!(q.items[0].bytes, q.items[0].frame.text.len() + folded_len);
+                assert_eq!(hub.retained.load(Relaxed), q.items[0].bytes);
+            }
+            let got = drain(&hub, &sub);
+            assert_eq!(got.len(), 1);
+            assert_eq!(got[0]["event"]["data"]["delta"].as_str().unwrap(), payload.repeat(DELTAS));
+            assert_eq!(hub.retained.load(Relaxed), 0);
+        }
+        let elapsed_raw = started_raw.elapsed();
+
+        // Verify FOLD_BYTES budget still splits folded items once the 64 KiB cap is reached.
+        let hub = Hub::default();
+        let sub = hub.subscribe();
+        let chunk = "a".repeat(2048);
+        let count = 40;
+        for _ in 0..count {
+            let ev = json!({"type":"session.text.delta","data":{"sessionID":"ses_a","assistantMessageID":"msg_1","ordinal":0,"delta":chunk}});
+            let raw = ev.to_string();
+            hub.publish_instance_event(ws_id, &ev, Some(&raw));
+        }
+        {
+            let q = sub.queue.lock().unwrap();
+            assert!(q.items.len() >= 2, "FOLD_BYTES cap must split oversized folded sequences");
+            assert!(q.items.iter().all(|item| item.bytes <= FOLD_BYTES));
+        }
+        let split = drain(&hub, &sub);
+        assert_eq!(text(&split, "ses_a"), chunk.repeat(count));
+        assert_eq!(hub.retained.load(Relaxed), 0);
+
+        eprintln!(
+            "hub fold burst: publish {ROUNDS}x{DELTAS} total={:.2}ms avg_per_500={:.2}ms | raw_instance_event total={:.2}ms avg_per_500={:.2}ms | item_bytes={last_bytes} folded_len={last_folded_len}",
+            elapsed_publish.as_secs_f64() * 1000.0,
+            elapsed_publish.as_secs_f64() * 1000.0 / ROUNDS as f64,
+            elapsed_raw.as_secs_f64() * 1000.0,
+            elapsed_raw.as_secs_f64() * 1000.0 / ROUNDS as f64,
+        );
     }
 }

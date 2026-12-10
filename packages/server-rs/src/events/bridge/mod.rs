@@ -21,7 +21,7 @@ use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 use self::{
-    lanes::{Lanes, ROUTING_BYTES, observe_native_placement_change},
+    lanes::{Lanes, ROUTING_BYTES},
     routes::{Routes, lane},
 };
 use super::upstream;
@@ -120,6 +120,22 @@ fn value_bytes(value: &Value) -> usize {
     total
 }
 
+/// Reuses the upstream wire JSON directly when it is already a single trimmed line, falling back
+/// to `event.to_string()` only when the event was modified or formatted across multiple lines.
+fn normalize_raw_json(raw: Option<String>, event: &Value) -> String {
+    match raw {
+        Some(text)
+            if !text.is_empty()
+                && !text.as_bytes()[0].is_ascii_whitespace()
+                && !text.as_bytes()[text.len() - 1].is_ascii_whitespace()
+                && memchr::memchr2(b'\n', b'\r', text.as_bytes()).is_none() =>
+        {
+            text
+        }
+        _ => event.to_string(),
+    }
+}
+
 fn status(app: &App, next: &'static str, reason: Option<&str>) -> u64 {
     let mut store = app.inner.lock().unwrap();
     if next == "connecting" {
@@ -212,7 +228,7 @@ async fn bridge_with_routes(app: Shared, shutdown: CancellationToken, routes: Ar
             let now = || chrono::Utc::now().timestamp_millis();
             let seen = Arc::new(AtomicI64::new(now()));
             let mark = seen.clone();
-            let mut stream = Box::pin(upstream::events::<Value, _, _>(Box::pin(response.bytes_stream()), move || {
+            let mut stream = Box::pin(upstream::events_with_raw(Box::pin(response.bytes_stream()), move || {
                 mark.store(now(), Relaxed)
             }));
             let lanes = Arc::new(Lanes::default());
@@ -248,10 +264,11 @@ async fn bridge_with_routes(app: Shared, shutdown: CancellationToken, routes: Ar
                     Err(_) if now() - seen.load(Relaxed) < 60_000 => continue,
                     Err(_) => break,
                 };
-                let Some(Ok(event)) = next else { break };
+                let Some(Ok((event, raw))) = next else { break };
                 if event["type"].as_str().is_none() {
                     break;
                 }
+                let was_integration = event["type"].as_str().is_some_and(|kind| kind.starts_with("rpc.neuralnomads."));
                 let mut event = match integration_event_for_relay(event) {
                     IntegrationRelay::Relay(event) => event,
                     IntegrationRelay::Drop => continue,
@@ -261,6 +278,7 @@ async fn bridge_with_routes(app: Shared, shutdown: CancellationToken, routes: Ar
                         break;
                     }
                 };
+                let mut raw = (!was_integration).then_some(raw);
                 let Some(kind) = event["type"].as_str().map(str::to_owned) else { break };
                 let received = (Instant::now(), now());
                 if !connected {
@@ -297,24 +315,28 @@ async fn bridge_with_routes(app: Shared, shutdown: CancellationToken, routes: Ar
                         event["data"] = json!({});
                     }
                     event["data"]["daemon"] = json!(daemon);
+                    raw = None;
                 }
                 if kind.starts_with("worktree.") {
                     // Match TS `instance-events.ts:170-173` & `manager.ts:506-511`: any worktree
                     // event invalidates every workspace's cached worktree inventory.
                     crate::worktrees::linked::invalidate(&app);
+                    routes.invalidate_ownership();
                     lanes.receipts.rescan();
                 } else if kind == "server.connected" {
                     crate::worktrees::linked::invalidate(&app);
+                    routes.invalidate_ownership();
                     lanes.receipts.schedule();
+                } else if matches!(kind.as_str(), "session.moved" | "session.deleted") {
+                    routes.invalidate_ownership();
                 }
-                observe_native_placement_change(&app, &event);
                 if kind == "session.deleted"
                     && let Some(id) = event["data"]["sessionID"].as_str()
                 {
                     lanes.receipts.retire(id);
                 }
                 const SDK_FRAME_UNITS: usize = 16 * 1024 * 1024;
-                let wire = event.to_string();
+                let mut wire = normalize_raw_json(raw, &event);
                 let mut bytes = wire.len().max(value_bytes(&event));
                 if bytes > ROUTING_BYTES {
                     break;
@@ -327,21 +349,23 @@ async fn bridge_with_routes(app: Shared, shutdown: CancellationToken, routes: Ar
                         break;
                     };
                     event["data"]["item"]["payload"]["files"] = files;
-                    let projected = event.to_string();
-                    bytes = projected.len().max(value_bytes(&event));
+                    wire = event.to_string();
+                    bytes = wire.len().max(value_bytes(&event));
                     if bytes > ROUTING_BYTES
-                        || (projected.len() > SDK_FRAME_UNITS && projected.encode_utf16().count() > SDK_FRAME_UNITS)
+                        || (wire.len() > SDK_FRAME_UNITS && wire.encode_utf16().count() > SDK_FRAME_UNITS)
                     {
                         break;
                     }
                 }
+                let raw_event = Arc::<str>::from(wire);
                 let key = lane(&event);
-                if !lanes.enqueue_root(
+                if !lanes.enqueue_root_with_raw(
                     &app,
                     &routes,
                     key,
                     bytes,
                     event,
+                    Some(raw_event),
                     endpoint.clone(),
                     received,
                     generation,

@@ -15,7 +15,15 @@ use crate::{App, Shared, shared::panic_guard::Lock};
 mod close_tests;
 
 /// A session's directory from its last located event or native read (TS `sessionLocations`).
-const LOCATION_TTL: Duration = Duration::from_secs(2);
+/// Explicit `session.moved` and `session.deleted` events evict the entry immediately; the TTL
+/// bounds out-of-band moves.
+pub(super) const LOCATION_TTL: Duration = Duration::from_secs(20);
+/// Short TTL for cached `(workspace_id, raw_directory, inventory_revision)` event ownership checks.
+/// Invalidated immediately on `inventory_revision` changes, `worktree.*`, `session.moved`,
+/// `session.deleted`, workspace close, or reconnect.
+pub(super) const OWNERSHIP_TTL: Duration = Duration::from_secs(4);
+/// Hard cap on cached ownership entries across open workspaces.
+pub(super) const OWNERSHIP_CACHE_LIMIT: usize = 1024;
 /// Bound for PTY/shell/form location caches (no TTL, matching TS `ptyLocations`/`shellLocations`/`formLocations`:
 /// entries live until their terminal event, reconnect reset, or LRU eviction at the cap).
 pub(super) const ENTITY_LOCATION_LIMIT: usize = 1024;
@@ -160,16 +168,183 @@ fn shell_info_location(kind: &str, data: &Value) -> Option<CachedLocation> {
     data["info"]["cwd"].as_str().filter(|s| !s.is_empty()).map(|dir| CachedLocation::Directory(dir.to_owned()))
 }
 
+struct OwnershipEntry {
+    revision: (u64, u64),
+    endpoint: std::sync::Weak<crate::opencode::Endpoint>,
+    ownership: crate::worktrees::EventOwnership,
+    until: Instant,
+    seq: u64,
+}
+
+#[derive(Default)]
+struct OwnershipCache {
+    seq: u64,
+    total: usize,
+    by_workspace: HashMap<Uuid, HashMap<Arc<str>, OwnershipEntry>>,
+}
+
+impl OwnershipCache {
+    fn get(
+        &self,
+        workspace_id: Uuid,
+        directory: &str,
+        revision: (u64, u64),
+        endpoint: &Arc<crate::opencode::Endpoint>,
+        now: Instant,
+    ) -> Option<crate::worktrees::EventOwnership> {
+        let entry = self.by_workspace.get(&workspace_id)?.get(directory)?;
+        if entry.revision != revision || entry.until <= now {
+            return None;
+        }
+        entry.endpoint.upgrade().filter(|ep| Arc::ptr_eq(ep, endpoint)).map(|_| entry.ownership)
+    }
+
+    fn insert(
+        &mut self,
+        workspace_id: Uuid,
+        directory: &str,
+        revision: (u64, u64),
+        endpoint: &Arc<crate::opencode::Endpoint>,
+        ownership: crate::worktrees::EventOwnership,
+        now: Instant,
+    ) {
+        if ownership == crate::worktrees::EventOwnership::Unavailable {
+            return;
+        }
+        let exists = self.by_workspace.get(&workspace_id).is_some_and(|dirs| dirs.contains_key(directory));
+        if !exists && self.total >= OWNERSHIP_CACHE_LIMIT {
+            self.prune(now);
+            if self.total >= OWNERSHIP_CACHE_LIMIT {
+                self.evict_oldest();
+            }
+        }
+        self.seq = self.seq.wrapping_add(1);
+        let entry = OwnershipEntry {
+            revision,
+            endpoint: Arc::downgrade(endpoint),
+            ownership,
+            until: now + OWNERSHIP_TTL,
+            seq: self.seq,
+        };
+        let dirs = self.by_workspace.entry(workspace_id).or_default();
+        if let Some(slot) = dirs.get_mut(directory) {
+            *slot = entry;
+        } else {
+            dirs.insert(Arc::from(directory), entry);
+            self.total += 1;
+        }
+    }
+
+    fn prune(&mut self, now: Instant) {
+        let mut total = 0usize;
+        self.by_workspace.retain(|_, dirs| {
+            dirs.retain(|_, entry| entry.until > now && entry.endpoint.strong_count() > 0);
+            total += dirs.len();
+            !dirs.is_empty()
+        });
+        self.total = total;
+    }
+
+    fn evict_oldest(&mut self) {
+        let oldest = self
+            .by_workspace
+            .iter()
+            .flat_map(|(&ws_id, dirs)| dirs.iter().map(move |(dir, entry)| (entry.seq, ws_id, Arc::clone(dir))))
+            .min_by_key(|(seq, _, _)| *seq);
+        if let Some((_, ws_id, dir)) = oldest
+            && let Some(dirs) = self.by_workspace.get_mut(&ws_id)
+            && dirs.remove(&dir).is_some()
+        {
+            self.total = self.total.saturating_sub(1);
+            if dirs.is_empty() {
+                self.by_workspace.remove(&ws_id);
+            }
+        }
+    }
+
+    fn retain_workspaces(&mut self, live: &HashSet<Uuid>) {
+        let mut total = 0usize;
+        self.by_workspace.retain(|id, dirs| {
+            let keep = live.contains(id);
+            if keep {
+                total += dirs.len();
+            }
+            keep
+        });
+        self.total = total;
+    }
+
+    fn clear(&mut self) {
+        self.by_workspace.clear();
+        self.total = 0;
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Routes {
     pub(super) held: Lock<Held>,
     pub(super) locations: Lock<(u64, LocationCaches)>,
+    ownership: Lock<OwnershipCache>,
     resyncs: Lock<(u64, HashMap<Uuid, ResyncState>)>,
     #[cfg(test)]
     resync_admission_probe: Option<fn(&App)>,
+    #[cfg(test)]
+    pub(super) ownership_live_checks: std::sync::atomic::AtomicUsize,
+    #[cfg(test)]
+    pub(super) preresolve_checks: std::sync::atomic::AtomicUsize,
 }
 
 impl Routes {
+    pub(super) fn cached_ownership(
+        &self,
+        workspace_id: Uuid,
+        directory: &str,
+        revision: (u64, u64),
+        endpoint: &Arc<crate::opencode::Endpoint>,
+    ) -> Option<crate::worktrees::EventOwnership> {
+        self.ownership.lock().unwrap().get(workspace_id, directory, revision, endpoint, Instant::now())
+    }
+
+    pub(super) fn remember_ownership(
+        &self,
+        workspace_id: Uuid,
+        directory: &str,
+        revision: (u64, u64),
+        endpoint: &Arc<crate::opencode::Endpoint>,
+        ownership: crate::worktrees::EventOwnership,
+    ) {
+        self.ownership.lock().unwrap().insert(workspace_id, directory, revision, endpoint, ownership, Instant::now());
+    }
+
+    pub(super) fn all_ownership_cached(
+        &self,
+        revisions: &[(Uuid, (u64, u64))],
+        endpoint: &Arc<crate::opencode::Endpoint>,
+        directory: &str,
+    ) -> bool {
+        let now = Instant::now();
+        let cache = self.ownership.lock().unwrap();
+        revisions.iter().all(|&(ws_id, rev)| cache.get(ws_id, directory, rev, endpoint, now).is_some())
+    }
+
+    pub(super) fn invalidate_ownership(&self) {
+        self.ownership.lock().unwrap().clear();
+    }
+
+    #[cfg(test)]
+    pub(super) fn ownership_cache_len(&self) -> usize {
+        self.ownership.lock().unwrap().total
+    }
+
+    #[cfg(test)]
+    pub(super) fn expire_ownership_for_test(&self, workspace_id: Uuid, directory: &str) {
+        if let Some(entry) =
+            self.ownership.lock().unwrap().by_workspace.get_mut(&workspace_id).and_then(|dirs| dirs.get_mut(directory))
+        {
+            entry.until = Instant::now() - Duration::from_millis(1);
+        }
+    }
+
     pub(super) fn prune_closed_workspaces(&self, app: &App) {
         let store = app.inner.lock().unwrap();
         let live: HashSet<_> = store.workspaces.iter().map(|w| w.id).collect();
@@ -186,6 +361,7 @@ impl Routes {
             !recipients.is_empty()
         });
         order.retain(|session| sessions.contains_key(session));
+        self.ownership.lock().unwrap().retain_workspaces(&live);
     }
 
     /// Clears cached locations for a new SSE subscription while preserving `held`
@@ -202,6 +378,7 @@ impl Routes {
                 }
             }
         }
+        self.invalidate_ownership();
         let mut guard = self.locations.lock().unwrap();
         guard.0 = guard.0.wrapping_add(1);
         guard.1.clear();
@@ -313,6 +490,10 @@ impl Routes {
         if session.is_none() && pty.is_none() && shell.is_none() && form.is_none() {
             return located;
         }
+        let terminal_session_change = matches!(kind, "session.moved" | "session.deleted");
+        if terminal_session_change {
+            self.invalidate_ownership();
+        }
         let mut guard = self.locations.lock().unwrap();
         if guard.0 != generation {
             return located.or_else(|| pty_info_location(kind, data)).or_else(|| shell_info_location(kind, data));
@@ -320,10 +501,11 @@ impl Routes {
         let caches = &mut guard.1;
         let now = Instant::now();
         if let Some(sid) = session
-            && matches!(kind, "session.moved" | "session.deleted")
+            && terminal_session_change
         {
             caches.sessions.remove(sid);
         }
+        let mut from_session_cache = false;
         let resolved = located
             .or_else(|| pty.and_then(|id| caches.pty.get(id)))
             .or_else(|| pty_info_location(kind, data))
@@ -331,13 +513,17 @@ impl Routes {
             .or_else(|| shell_info_location(kind, data))
             .or_else(|| form.and_then(|id| caches.form.get(id)))
             .or_else(|| {
-                session.filter(|_| !matches!(kind, "session.moved" | "session.deleted")).and_then(|sid| {
-                    caches.sessions.get(sid).filter(|(until, _)| *until > now).map(|(_, loc)| loc.clone())
+                session.filter(|_| !terminal_session_change).and_then(|sid| {
+                    caches.sessions.get(sid).filter(|(until, _)| *until > now).map(|(_, loc)| {
+                        from_session_cache = true;
+                        loc.clone()
+                    })
                 })
             });
         if let Some(loc) = &resolved {
             if let Some(sid) = session
-                && !matches!(kind, "session.moved" | "session.deleted")
+                && !terminal_session_change
+                && !from_session_cache
             {
                 Self::cache(&mut caches.sessions, sid, loc.clone(), now);
             }

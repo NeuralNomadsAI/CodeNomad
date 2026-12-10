@@ -1,7 +1,7 @@
 //! Event routing, session location lookup, worktree ownership verification and workspace delivery.
 use std::{sync::Arc, time::Instant};
 
-use serde_json::{Value, json};
+use serde_json::Value;
 use uuid::Uuid;
 
 use super::{
@@ -71,13 +71,22 @@ async fn resolve_session_location(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn check_event_ownership(
     app: &Shared,
+    routes: &Routes,
     workspace: &crate::Workspace,
     endpoint: &Arc<crate::opencode::Endpoint>,
     directory: &str,
     resolved: Option<&std::path::Path>,
+    rev: (u64, u64),
+    use_cache: bool,
 ) -> crate::worktrees::EventOwnership {
+    if use_cache && let Some(cached) = routes.cached_ownership(workspace.id, directory, rev, endpoint) {
+        return cached;
+    }
+    #[cfg(test)]
+    routes.ownership_live_checks.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let started = crate::bench::fixture_route_tracing().then(Instant::now);
     let first = match resolved {
         Some(path) => crate::worktrees::event_ownership_resolved(app, workspace, endpoint, path.to_path_buf()).await,
@@ -90,15 +99,26 @@ async fn check_event_ownership(
             started.elapsed().as_millis()
         ));
     }
-    if first != crate::worktrees::EventOwnership::Unavailable
+    let outcome = if first != crate::worktrees::EventOwnership::Unavailable
         || !app.native.current(endpoint)
         || app.workspace(&workspace.id.to_string()).is_err()
     {
-        return first;
+        first
+    } else {
+        crate::worktrees::event_ownership(app, workspace, endpoint, directory).await
+    };
+    if use_cache
+        && outcome != crate::worktrees::EventOwnership::Unavailable
+        && crate::worktrees::event_inventory_revision(app, workspace.id) == rev
+        && app.native.current(endpoint)
+        && app.workspace(&workspace.id.to_string()).is_ok()
+    {
+        routes.remember_ownership(workspace.id, directory, rev, endpoint, outcome);
     }
-    crate::worktrees::event_ownership(app, workspace, endpoint, directory).await
+    outcome
 }
 
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn route(
     app: &Shared,
@@ -106,6 +126,24 @@ pub(super) async fn route(
     lanes: &Arc<Lanes>,
     lane_key: String,
     event: Arc<Value>,
+    endpoint: Arc<crate::opencode::Endpoint>,
+    received: (Instant, i64),
+    generation: u64,
+    app_generation: u64,
+    lease: Arc<BytesLease>,
+) {
+    route_with_raw(app, routes, lanes, lane_key, event, None, endpoint, received, generation, app_generation, lease)
+        .await;
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) async fn route_with_raw(
+    app: &Shared,
+    routes: &Arc<Routes>,
+    lanes: &Arc<Lanes>,
+    lane_key: String,
+    event: Arc<Value>,
+    raw_event: Option<Arc<str>>,
     endpoint: Arc<crate::opencode::Endpoint>,
     received: (Instant, i64),
     generation: u64,
@@ -194,14 +232,28 @@ pub(super) async fn route(
         && !foreign_workspace
         && let Some(dir) = directory.as_deref()
     {
-        let scope = app.scope.clone();
-        let owned = dir.to_owned();
-        tokio::task::spawn_blocking(move || crate::worktrees::ownership::resolve_media_path_checked(&scope, &owned))
-            .await
-            .ok()
-            .and_then(Result::ok)
-            .flatten()
-            .map(|(path, _)| Arc::<std::path::Path>::from(path))
+        let use_cache = !matches!(kind, "session.moved" | "session.deleted") && !kind.starts_with("session.inbox.");
+        let all_cached = if use_cache {
+            let revisions: Vec<(Uuid, (u64, u64))> =
+                workspaces.iter().map(|w| (w.id, crate::worktrees::event_inventory_revision(app, w.id))).collect();
+            routes.all_ownership_cached(&revisions, &endpoint, dir)
+        } else {
+            false
+        };
+        if all_cached {
+            None
+        } else {
+            #[cfg(test)]
+            routes.preresolve_checks.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let scope = app.scope.clone();
+            let owned = dir.to_owned();
+            tokio::task::spawn_blocking(move || crate::worktrees::ownership::resolve_media_path_checked(&scope, &owned))
+                .await
+                .ok()
+                .and_then(Result::ok)
+                .flatten()
+                .map(|(path, _)| Arc::<std::path::Path>::from(path))
+        }
     } else {
         None
     };
@@ -213,6 +265,7 @@ pub(super) async fn route(
             work: JobWork::Deliver {
                 workspace,
                 event: Arc::clone(&event),
+                raw_event: raw_event.clone(),
                 endpoint: Arc::clone(&endpoint),
                 received,
                 directory: directory.clone(),
@@ -248,6 +301,7 @@ pub(super) async fn deliver(
         routes,
         workspace,
         event,
+        None,
         endpoint,
         received,
         directory,
@@ -265,6 +319,7 @@ pub(super) async fn deliver_with_resolved(
     routes: &Arc<Routes>,
     workspace: crate::Workspace,
     event: Arc<Value>,
+    raw_event: Option<Arc<str>>,
     endpoint: Arc<crate::opencode::Endpoint>,
     (routed, received): (Instant, i64),
     directory: Option<Arc<str>>,
@@ -298,7 +353,17 @@ pub(super) async fn deliver_with_resolved(
             let mut source_checked = None;
             let source = match directory.as_deref() {
                 Some(dir) if !foreign_workspace && event["location"].get("workspaceID").is_none() => {
-                    let outcome = check_event_ownership(app, &workspace, &endpoint, dir, pre_resolved.as_deref()).await;
+                    let outcome = check_event_ownership(
+                        app,
+                        routes,
+                        &workspace,
+                        &endpoint,
+                        dir,
+                        pre_resolved.as_deref(),
+                        rev,
+                        false,
+                    )
+                    .await;
                     if dir == destination {
                         source_checked = Some(outcome);
                     }
@@ -315,7 +380,7 @@ pub(super) async fn deliver_with_resolved(
             };
             let dest_outcome = match source_checked {
                 Some(outcome) => outcome,
-                None => check_event_ownership(app, &workspace, &endpoint, &destination, None).await,
+                None => check_event_ownership(app, routes, &workspace, &endpoint, &destination, None, rev, false).await,
             };
             let owns_destination = match dest_outcome {
                 crate::worktrees::EventOwnership::Owned => true,
@@ -354,8 +419,7 @@ pub(super) async fn deliver_with_resolved(
                     }
                 };
                 if send {
-                    let envelope = json!({"type":"instance.event","instanceId":workspace.id,"event":&*event});
-                    app.emit(envelope);
+                    app.emit_instance_event(workspace.id, &event, raw_event.as_deref());
                     delivered = true;
                 }
                 send
@@ -397,7 +461,8 @@ pub(super) async fn deliver_with_resolved(
                             crate::worktrees::ownership::capture_event_directory(app, &workspace, &endpoint, &physical)
                                 .await;
                         if proof.is_none() && app.native.current(&endpoint) {
-                            match check_event_ownership(app, &workspace, &endpoint, dir, None).await {
+                            match check_event_ownership(app, routes, &workspace, &endpoint, dir, None, rev, false).await
+                            {
                                 crate::worktrees::EventOwnership::Owned => {
                                     proof = crate::worktrees::ownership::capture_event_directory(
                                         app, &workspace, &endpoint, &physical,
@@ -421,7 +486,19 @@ pub(super) async fn deliver_with_resolved(
                     }
                 } else {
                     let pre_resolved = resolved_directory.take();
-                    match check_event_ownership(app, &workspace, &endpoint, dir, pre_resolved.as_deref()).await {
+                    let use_cache = kind != "session.deleted";
+                    match check_event_ownership(
+                        app,
+                        routes,
+                        &workspace,
+                        &endpoint,
+                        dir,
+                        pre_resolved.as_deref(),
+                        rev,
+                        use_cache,
+                    )
+                    .await
+                    {
                         crate::worktrees::EventOwnership::Owned => true,
                         crate::worktrees::EventOwnership::NotOwned => {
                             receipt_event
@@ -498,8 +575,7 @@ pub(super) async fn deliver_with_resolved(
                         held.remember(sid, workspace.id);
                     }
                 }
-                let envelope = json!({"type":"instance.event","instanceId":workspace.id,"event":&*event});
-                app.emit(envelope);
+                app.emit_instance_event(workspace.id, &event, raw_event.as_deref());
                 delivered = true;
             }
             break;

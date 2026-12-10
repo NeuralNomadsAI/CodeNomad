@@ -12,7 +12,7 @@ use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 
 use super::{
-    delivery::{deliver_with_resolved, route},
+    delivery::{deliver_with_resolved, route_with_raw},
     routes::Routes,
 };
 use crate::{Shared, shared::panic_guard::Lock};
@@ -40,6 +40,7 @@ pub(super) enum JobWork {
     Route {
         lane_key: String,
         event: Arc<Value>,
+        raw_event: Option<Arc<str>>,
         endpoint: Arc<crate::opencode::Endpoint>,
         received: (Instant, i64),
         generation: u64,
@@ -48,6 +49,7 @@ pub(super) enum JobWork {
     Deliver {
         workspace: crate::Workspace,
         event: Arc<Value>,
+        raw_event: Option<Arc<str>>,
         endpoint: Arc<crate::opencode::Endpoint>,
         received: (Instant, i64),
         directory: Option<Arc<str>>,
@@ -105,6 +107,7 @@ pub(super) fn observe_native_placement_change(app: &crate::App, event: &Value) {
 
 impl Lanes {
     /// Queues a root event job behind its lane, starting the lane when idle; false past the budget.
+    #[cfg(test)]
     #[allow(clippy::too_many_arguments)]
     pub(super) fn enqueue_root(
         self: &Arc<Self>,
@@ -113,6 +116,23 @@ impl Lanes {
         key: String,
         bytes: usize,
         event: Value,
+        endpoint: Arc<crate::opencode::Endpoint>,
+        received: (Instant, i64),
+        generation: u64,
+        app_generation: u64,
+    ) -> bool {
+        self.enqueue_root_with_raw(app, routes, key, bytes, event, None, endpoint, received, generation, app_generation)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn enqueue_root_with_raw(
+        self: &Arc<Self>,
+        app: &Shared,
+        routes: &Arc<Routes>,
+        key: String,
+        bytes: usize,
+        event: Value,
+        raw_event: Option<Arc<str>>,
         endpoint: Arc<crate::opencode::Endpoint>,
         received: (Instant, i64),
         generation: u64,
@@ -138,6 +158,7 @@ impl Lanes {
             work: JobWork::Route {
                 lane_key: key.clone(),
                 event: Arc::new(event),
+                raw_event,
                 endpoint,
                 received,
                 generation,
@@ -213,13 +234,14 @@ impl Lanes {
                 }
                 done = tokio::time::timeout(timeout, async {
                     match job.work {
-                        JobWork::Route { lane_key, event, endpoint, received, generation, app_generation } => {
-                            route(
+                        JobWork::Route { lane_key, event, raw_event, endpoint, received, generation, app_generation } => {
+                            route_with_raw(
                                 &app,
                                 &routes,
                                 &self,
                                 lane_key,
                                 event,
+                                raw_event,
                                 endpoint,
                                 received,
                                 generation,
@@ -231,6 +253,7 @@ impl Lanes {
                         JobWork::Deliver {
                             workspace,
                             event,
+                            raw_event,
                             endpoint,
                             received,
                             directory,
@@ -245,6 +268,7 @@ impl Lanes {
                                 &routes,
                                 workspace,
                                 event,
+                                raw_event,
                                 endpoint,
                                 received,
                                 directory,

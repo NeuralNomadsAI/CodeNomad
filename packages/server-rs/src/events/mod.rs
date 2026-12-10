@@ -63,6 +63,9 @@ impl App {
     pub fn emit_serialized(&self, event: Value, text: String) {
         self.events.publish_serialized(event, text);
     }
+    pub fn emit_instance_event(&self, workspace_id: Uuid, event: &Value, raw_event: Option<&str>) {
+        self.events.publish_instance_event(workspace_id, event, raw_event);
+    }
     pub fn emit_status(&self, id: Uuid, status: &str, generation: u64, reason: Option<&str>) {
         let mut event = json!({"type":"instance.eventStatus","instanceId":id,"status":status,"generation":generation});
         if let Some(reason) = reason {
