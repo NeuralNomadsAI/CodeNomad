@@ -35,7 +35,7 @@ fn real_chat_controls_follow_the_explicit_catalogue_direction() {
         (hebrew, "he"),
     ] {
         let mut runtime = runtime(render);
-        runtime.state.history_detached = true;
+        runtime.update(|s, _| s.history_detached = true);
         runtime.frame(0.02);
         assert!(
             runtime.find("older").is_none(),

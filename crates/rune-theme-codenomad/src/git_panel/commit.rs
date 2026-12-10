@@ -34,7 +34,7 @@ pub fn commit_input<S: 'static>(
     let submit_btn = bordered_control(
         crate::button::Button::secondary(submit_label)
             .control_size(crate::button::ControlSize::Small)
-            .surface(crate::button::ButtonSurface::Default)
+            .surface(crate::button::ButtonSurface::Canvas)
             .disabled(submit_disabled)
             .on_press_tx(submit)
             .build(),

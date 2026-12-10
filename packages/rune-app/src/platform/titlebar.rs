@@ -92,7 +92,8 @@ impl MenuState {
     pub(crate) fn dismiss(&mut self) -> bool {
         #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
         {
-            let was_open = self.open.take().is_some();
+            let was_open = self.is_open();
+            self.open = None;
             self.open_in_submenu = false;
             self.edit_target = None;
             self.scope = None;
