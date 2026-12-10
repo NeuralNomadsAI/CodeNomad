@@ -354,3 +354,192 @@ async fn active_sessions_linked_owned_proof_watch_targets_carry_directory_identi
         "OwnedProof::Linked::watch_targets must carry in-memory identity for common .git dir: {targets:?}"
     );
 }
+
+#[tokio::test]
+async fn active_sessions_non_paginated_below_threshold_uses_point_reads_without_catalogue() {
+    let h = Harness::new("active-non-paged-thresh", true, true).await;
+    let root = h.ws.path.clone();
+    let linked = h.linked.clone().unwrap();
+    let foreign = h._dir.0.join("foreign-non-paged-thresh");
+    std::fs::create_dir_all(&foreign).unwrap();
+    let foreign = dunce::canonicalize(&foreign).unwrap();
+
+    let owned_count = 4usize;
+    let foreign_count = Arc::new(AtomicUsize::new(1));
+    let owned_point_reads = Arc::new(AtomicUsize::new(0));
+    let foreign_point_reads = Arc::new(AtomicUsize::new(0));
+    let catalogue_reads = Arc::new(AtomicUsize::new(0));
+
+    let router = Router::new().fallback(any({
+        let (root, linked, foreign, foreign_count, owned_point_reads, foreign_point_reads, catalogue_reads) = (
+            root.clone(),
+            linked.clone(),
+            foreign.clone(),
+            foreign_count.clone(),
+            owned_point_reads.clone(),
+            foreign_point_reads.clone(),
+            catalogue_reads.clone(),
+        );
+        move |req: Request<Body>| {
+            let (root, linked, foreign, foreign_count, owned_point_reads, foreign_point_reads, catalogue_reads) = (
+                root.clone(),
+                linked.clone(),
+                foreign.clone(),
+                foreign_count.clone(),
+                owned_point_reads.clone(),
+                foreign_point_reads.clone(),
+                catalogue_reads.clone(),
+            );
+            async move {
+                let f_count = foreign_count.load(Ordering::SeqCst);
+                match (req.method().clone(), req.uri().path()) {
+                    (Method::GET, "/api/location") => Json(json!({
+                        "directory": root,
+                        "project": {"id": "project_thresh_np", "directory": root, "canonical": root}
+                    }))
+                    .into_response(),
+                    (Method::POST, "/api/worktree/refresh") => StatusCode::NO_CONTENT.into_response(),
+                    (Method::GET, "/api/worktree") => {
+                        Json(json!([{"directory": root}, {"directory": linked}])).into_response()
+                    }
+                    (Method::GET, "/api/session/active") => {
+                        let mut data = serde_json::Map::new();
+                        for i in 0..owned_count {
+                            data.insert(format!("ses_own_{i:02}"), json!({"type": "running"}));
+                        }
+                        for i in 0..f_count {
+                            data.insert(format!("ses_foreign_{i:02}"), json!({"type": "running"}));
+                        }
+                        Json(json!({"data": data})).into_response()
+                    }
+                    (Method::GET, "/api/session") => {
+                        catalogue_reads.fetch_add(1, Ordering::SeqCst);
+                        let mut rows: Vec<Value> = (0..owned_count)
+                            .map(|i| {
+                                let dir = if i % 2 == 0 { &root } else { &linked };
+                                json!({
+                                    "id": format!("ses_own_{i:02}"),
+                                    "projectID": "project_thresh_np",
+                                    "location": {"directory": dir}
+                                })
+                            })
+                            .collect();
+                        for i in 0..f_count {
+                            rows.push(json!({
+                                "id": format!("ses_foreign_{i:02}"),
+                                "projectID": "project_thresh_np",
+                                "location": {"directory": foreign}
+                            }));
+                        }
+                        Json(json!({"data": rows, "cursor": {"next": null}})).into_response()
+                    }
+                    (Method::GET, path) if path.starts_with("/api/session/ses_own_") => {
+                        owned_point_reads.fetch_add(1, Ordering::SeqCst);
+                        let sid = path.rsplit('/').next().unwrap();
+                        let idx: usize = sid.trim_start_matches("ses_own_").parse().unwrap();
+                        let dir = if idx % 2 == 0 { &root } else { &linked };
+                        Json(json!({
+                            "data": {"id": sid, "projectID": "project_thresh_np", "location": {"directory": dir}}
+                        }))
+                        .into_response()
+                    }
+                    (Method::GET, path) if path.starts_with("/api/session/ses_foreign_") => {
+                        foreign_point_reads.fetch_add(1, Ordering::SeqCst);
+                        let sid = path.rsplit('/').next().unwrap();
+                        Json(json!({
+                            "data": {"id": sid, "projectID": "project_thresh_np", "location": {"directory": foreign}}
+                        }))
+                        .into_response()
+                    }
+                    _ => StatusCode::NOT_IMPLEMENTED.into_response(),
+                }
+            }
+        }
+    }));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    h.app.native.replace_test_endpoint(listener.local_addr().unwrap());
+    let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+
+    let send_active = |app: crate::Shared, proxy_path: String, query: &'static str| async move {
+        let mut req = Request::builder()
+            .method(Method::GET)
+            .uri(format!("{proxy_path}/api/session/active{query}"))
+            .body(Body::empty())
+            .unwrap();
+        req.extensions_mut().insert(Principal(CancellationToken::new()));
+        crate::opencode::proxy::relay(State(app), req).await
+    };
+
+    // 1. Non-paginated with 5 total sessions (4 owned + 1 foreign, below threshold 16):
+    //    must skip GET /api/session?project=... completely and use direct per-ID point reads.
+    let res = send_active(h.app.clone(), h.ws.proxy_path.clone(), "").await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let body: Value =
+        serde_json::from_slice(&axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap()).unwrap();
+    assert_eq!(body["data"].as_object().unwrap().len(), owned_count, "{body}");
+    assert!(body["data"].get("ses_foreign_00").is_none());
+    assert_eq!(
+        catalogue_reads.load(Ordering::SeqCst),
+        0,
+        "non-paginated below threshold must not call batched catalogue GET /api/session"
+    );
+    assert_eq!(
+        owned_point_reads.load(Ordering::SeqCst),
+        owned_count * 4,
+        "4 owned sessions should use per-ID reads across Step 2, Step 4, Step 5c fwd + rev"
+    );
+    assert_eq!(foreign_point_reads.load(Ordering::SeqCst), 1);
+
+    // 2. Paginated mode with the same 5 sessions stays strictly unchanged (catalogue-batched).
+    catalogue_reads.store(0, Ordering::SeqCst);
+    owned_point_reads.store(0, Ordering::SeqCst);
+    foreign_point_reads.store(0, Ordering::SeqCst);
+    let paged_res = send_active(h.app.clone(), h.ws.proxy_path.clone(), "?paginated=1").await.unwrap();
+    assert_eq!(paged_res.status(), StatusCode::OK);
+    let paged_body: Value =
+        serde_json::from_slice(&axum::body::to_bytes(paged_res.into_body(), usize::MAX).await.unwrap()).unwrap();
+    assert_eq!(paged_body["data"].as_object().unwrap().len(), owned_count, "{paged_body}");
+    assert_eq!(paged_body["paginated"], Value::Bool(true));
+    assert_eq!(catalogue_reads.load(Ordering::SeqCst), 4, "paginated mode must keep batched catalogue reads");
+    assert_eq!(owned_point_reads.load(Ordering::SeqCst), 0);
+    assert_eq!(foreign_point_reads.load(Ordering::SeqCst), 0);
+
+    // 3. Non-paginated with 20 total sessions (4 owned + 16 foreign):
+    //    Step 2 batches (>= 16), while Step 4, Step 5c, and CancelWrite use per-ID reads (4 < 16).
+    foreign_count.store(16, Ordering::SeqCst);
+    catalogue_reads.store(0, Ordering::SeqCst);
+    owned_point_reads.store(0, Ordering::SeqCst);
+    foreign_point_reads.store(0, Ordering::SeqCst);
+    let mut mixed_res = send_active(h.app.clone(), h.ws.proxy_path.clone(), "").await.unwrap();
+    assert_eq!(mixed_res.status(), StatusCode::OK);
+    let cancel_fut = mixed_res
+        .extensions_mut()
+        .remove::<crate::shared::CancelWrite>()
+        .and_then(|cw| cw.take())
+        .expect("mixed response must carry CancelWrite");
+    let mixed_body: Value =
+        serde_json::from_slice(&axum::body::to_bytes(mixed_res.into_body(), usize::MAX).await.unwrap()).unwrap();
+    assert_eq!(mixed_body["data"].as_object().unwrap().len(), owned_count, "{mixed_body}");
+    assert_eq!(
+        catalogue_reads.load(Ordering::SeqCst),
+        1,
+        "only Step 2 (20 active IDs) should batch; Step 4 and Step 5c (4 owned) must use per-ID reads"
+    );
+    assert_eq!(owned_point_reads.load(Ordering::SeqCst), owned_count * 3);
+    assert_eq!(foreign_point_reads.load(Ordering::SeqCst), 0);
+
+    // Let CancelWrite's proof_and_placement_watch run one pass and confirm it stays per-ID too.
+    let _ = tokio::time::timeout(Duration::from_millis(80), cancel_fut).await;
+    assert_eq!(
+        catalogue_reads.load(Ordering::SeqCst),
+        1,
+        "CancelWrite with 4 owned sessions must not issue catalogue reads"
+    );
+    assert!(
+        owned_point_reads.load(Ordering::SeqCst) > owned_count * 3,
+        "CancelWrite must confirm the 4 owned sessions via per-ID reads"
+    );
+
+    shared_watcher().wait_pending_unwatches().await;
+    server.abort();
+}
