@@ -12,6 +12,42 @@ use codenomad_client::{
     sidecars::{self, PrefixMode, SideCar, SideCarInput},
 };
 use rune::TextEdit;
+use std::{cell::Cell, rc::Rc};
+
+struct ActiveMutationGuard(Rc<Cell<bool>>);
+
+impl Drop for ActiveMutationGuard {
+    fn drop(&mut self) {
+        self.0.set(false);
+    }
+}
+
+pub(crate) enum LauncherMutationEvent {
+    Saved {
+        client_id: String,
+        generation: u64,
+    },
+    Deleted {
+        client_id: String,
+        generation: u64,
+        id: String,
+    },
+    Failed {
+        client_id: String,
+        generation: u64,
+        is_form: bool,
+        message: String,
+        #[cfg(target_arch = "wasm32")]
+        unauthorized: bool,
+    },
+}
+
+struct LauncherMutationFlight {
+    flight: MutationFlight,
+    client_id: String,
+    generation: u64,
+    busy_id: Option<String>,
+}
 
 enum LoadOutcome {
     Loaded(Result<Vec<SideCar>, String>),
@@ -81,13 +117,26 @@ pub(crate) struct SharedSideCars {
     flight_events: Vec<codenomad_client::transport::WorkspaceEvent>,
     pending_open: Option<PendingSideCarOpen>,
     uncertain: Option<UncertainSideCarWrite>,
+    settings_mutation_active: Rc<Cell<bool>>,
+    launcher_flight: Option<LauncherMutationFlight>,
+    launcher_event: Option<LauncherMutationEvent>,
 }
 
 enum MutationOutcome {
     Saved(SideCar),
     Deleted(String),
-    Refused { is_form: bool, message: String },
-    Uncertain { is_form: bool, message: String },
+    Refused {
+        is_form: bool,
+        message: String,
+        #[cfg(target_arch = "wasm32")]
+        unauthorized: bool,
+    },
+    Uncertain {
+        is_form: bool,
+        message: String,
+        #[cfg(target_arch = "wasm32")]
+        unauthorized: bool,
+    },
 }
 
 enum ExpectedSideCarOp {
@@ -124,11 +173,13 @@ struct MutationFlight {
     draft_rev: Option<u64>,
     expected_op: ExpectedSideCarOp,
     rx: Receiver<MutationOutcome>,
+    _guard: Option<ActiveMutationGuard>,
 }
 
 struct UncertainSideCarWrite {
     owner: super::ServerOwner,
     binding_epoch: u64,
+    from_launcher: bool,
     is_form: bool,
     draft_rev: Option<u64>,
     expected_op: ExpectedSideCarOp,

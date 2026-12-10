@@ -120,7 +120,7 @@ L’éditeur de serveur comporte la case **Ignorer la vérification TLS**. Le ch
 
 ## Ouvrir un projet distant dans un onglet {#remote-project-tabs}
 
-Dans un onglet vide, choisissez **Parcourir**, puis un serveur. Pour appairer un nouveau serveur distant, collez son lien dans **Adresse ou lien du serveur**. Cliquez sur un dossier pour y entrer ; utilisez Entrée dans le champ de chemin ou **Ouvrir** (la flèche) pour l’ouvrir. **Retour à Parcourir** revient à la liste des serveurs.
+Dans un onglet vide, **Parcourir** garde **Cet ordinateur** et vos serveurs enregistrés visibles. Pour appairer un nouveau serveur distant, collez son lien dans **Adresse ou lien du serveur**. Sélectionnez un serveur enregistré pour basculer **Onglets récents** et **SideCars** vers ce serveur ; si une connexion ou une approbation d’appareil est nécessaire, ces contrôles s’affichent directement dans **Onglets récents**. Une fois connecté, cliquez de nouveau sur le serveur actif, choisissez son bouton **Parcourir les dossiers** ou appuyez sur `Ctrl+O` pour ouvrir **Aller à un dossier**, naviguez puis choisissez **Ouvrir**.
 
 Les projets locaux et distants partagent la même fenêtre. **Onglets récents** affiche les raccourcis du serveur parcouru ; les récents mixtes indiquent l’icône et le nom du serveur pour les projets ouverts ici. [Restaurer les onglets distants](projects.md#restore-remote-tabs).
 
@@ -128,4 +128,4 @@ Dans **Paramètres → Serveurs**, **Ouvrir** sélectionne le serveur dans **Par
 
 ### Se reconnecter à un serveur enregistré {#connect-server}
 
-Si l’appairage a expiré, collez un nouveau lien pour la même adresse dans le formulaire de connexion du serveur ou du projet.
+Si l’appairage a expiré, collez un nouveau lien pour la même adresse dans le formulaire de connexion intégré dans **Onglets récents** ou sur la ligne du projet.

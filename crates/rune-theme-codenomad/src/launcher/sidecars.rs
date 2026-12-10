@@ -4,6 +4,7 @@ use crate::{
     Length, Space, TextRole,
     icon_button::{IconButton, IconButtonProfile},
     layout::{Layout, dark},
+    list_row::{ListRow, RowDivider, RowSelection, row_title, selectable_row_shell},
     tokens,
 };
 use rune::{El, Icon, Tx, col, icon, row, text};
@@ -94,20 +95,21 @@ pub fn sidecar_browse_row<S: 'static>(
     disabled: bool,
     press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
-    if open_badge.is_none() && actions.is_empty() {
-        return super::browse_row(key, &GLOBE, name, Some(status_label), None, disabled, press);
-    }
-    let dark = dark();
-    let t = tokens(dark);
+    let dark_mode = dark();
+    let t = tokens(dark_mode);
     let icon_size = t.length(Length::Icon).px();
     let pad_x = t.space(Space::Md).px();
     let pad_y = t.space(Space::Sm).px();
     let gap = t.space(Space::Sm).px();
-    let primary = crate::list_row::ListRow::button(name)
+    let a11y_label = format!("{name} · {status_label}");
+    let has_trailing = open_badge.is_some() || !actions.is_empty();
+    let mut primary = ListRow::button(&a11y_label)
         .key(key)
-        .remaining()
-        .selection(crate::list_row::RowSelection::Menu)
-        .padding_insets(pad_x, pad_y, gap, pad_y)
+        .selection(if has_trailing {
+            RowSelection::Transparent
+        } else {
+            RowSelection::Menu
+        })
         .gap(gap)
         .disabled(disabled)
         .child(
@@ -115,7 +117,7 @@ pub fn sidecar_browse_row<S: 'static>(
                 .color(t.color("text-muted"))
                 .a11y_hidden(),
         )
-        .child(crate::list_row::row_title(
+        .child(row_title(
             name,
             t.text(TextRole::Body),
             if disabled {
@@ -128,18 +130,34 @@ pub fn sidecar_browse_row<S: 'static>(
             text(status_label)
                 .text_role(TextRole::Small)
                 .color(t.color("text-muted"))
-                .truncate(),
+                .truncate()
+                .a11y_hidden(),
         )
-        .on_press_tx(press)
-        .build_for(dark);
-    let mut line = row()
-        .key(format!("{key}-row"))
-        .full_width()
-        .center_y()
-        .min_w(0.0)
-        .pr(t.space(Space::Sm).px())
-        .gap(t.space(Space::Xs).px())
-        .child(primary);
+        .on_press_tx(press);
+    if has_trailing {
+        primary = primary.remaining().padding_insets(pad_x, pad_y, gap, pad_y);
+    } else {
+        primary = primary.padding(pad_x, pad_y);
+    }
+    let primary_el = primary.build_for(dark_mode);
+    if !has_trailing {
+        return primary_el;
+    }
+    let mut line = selectable_row_shell(
+        dark_mode,
+        false,
+        if disabled {
+            RowSelection::Transparent
+        } else {
+            RowSelection::Menu
+        },
+        RowDivider::None,
+        false,
+    )
+    .key(format!("{key}-row"))
+    .pr(t.space(Space::Sm).px())
+    .gap(t.space(Space::Xs).px())
+    .child(primary_el);
     if let Some(badge) = open_badge {
         line = line.child(badge);
     }

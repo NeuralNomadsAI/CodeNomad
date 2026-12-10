@@ -77,9 +77,9 @@ Windows’ta mobil hazır ayarlar önizlemeye Android/Chromium kimliği, yön, d
 1. Web aracını CodeNomad arka ucunun ana bilgisayarında ayrı olarak başlatıp `127.0.0.1:<port>` adresinde dinlemesini sağlayın.
 2. **Ayarlar → SideCars** öğesini açın. **Ad** ve **Port** öğesini girin; türetilen **Temel yol** öğesini (`/sidecars/<id>`) kontrol edin.
 3. **Protokol** öğesini yukarı akış hizmetiyle eşleşecek şekilde ayarlayın ve **Ön ek modu** öğesini seçin.
-4. **SideCar ekle** öğesini seçin, ardından **Gözat** üzerinden açın. [proje sekmeleri](projects.md#open-project).
+4. **SideCar ekle** öğesini seçin, ardından **Gözat → SideCars** üzerinden açın (buradan SideCar'ları doğrudan ekleyebilir, düzenleyebilir veya silebilirsiniz). [proje sekmeleri](projects.md#open-project).
 
-Çalışan SideCar, sekmesi kapatıldıktan sonra da son sekmeler listesinde kalır.
+Açılan yerel SideCar'lar, son klasörlerle birlikte **Son sekmeler** listesine kaydedilir.
 
 | Seçim | Kesin etki |
 | --- | --- |
@@ -96,7 +96,7 @@ SideCar, korumalı alana alınmış bir önizleme değil, CodeNomad'ın güvenil
 
 SideCar sayfaları (`/sidecars/`) ve WebSocket bağlantıları varsayılan olarak ana makinenin geri döngü adresini kullanır. Bunları başka bir cihazdan açmak için ana makinede **Ayarlar → SideCars** bölümünde **SideCars'ı HTTPS üzerinden aç** seçeneğini açın ve [doğrudan HTTPS ile eşleştirilmiş bir tarayıcı](remote-control.md#direct-https) kullanın. [Uzaktan Kontrol tüneli](remote-control.md#remote-surface) bu sayfaları ve WebSocket bağlantılarını engeller. Eşleştirilmiş cihazlar kayıt API’sini (`/api/sidecars`) kullanmaya devam edebilir. Web önizlemeleri (`/previews/`) kendi erişim belirteçlerini kullanır ve etkin oldukları sürece erişilebilir.
 
-Boş bir sekmede kayıtlı bir sunucuya gözatarken **Gözat**, o sunucunun SideCar'larını listeler ve durumlarını otomatik olarak günceller. Bir SideCar'ı çalışmaya başladığında açabilirsiniz. SideCar, o sunucunun web önizlemesi olarak bir sekmede açılır: kendi kaynağında yalıtılmış, CodeNomad'ın erişimi veya çerezleri olmadan ve hiçbir zaman sistem tarayıcısında değil. Yeniden başlattıktan sonra SideCar’ı **Gözat** bölümünden tekrar açın.
+Boş bir sekmede kayıtlı bir sunucu seçiliyken **Gözat → SideCars**, o sunucunun SideCar'larını listeler, durumlarını otomatik olarak günceller ve kayıtları satır içinde eklemenize, düzenlemenize veya silmenize olanak tanır. Bir SideCar'ı çalışmaya başladığında açabilirsiniz. SideCar, o sunucunun web önizlemesi olarak bir sekmede açılır: kendi kaynağında yalıtılmış, CodeNomad'ın erişimi veya çerezleri olmadan ve hiçbir zaman sistem tarayıcısında değil. Yeniden başlattıktan sonra SideCar’ı **Gözat → SideCars** bölümünden tekrar açın.
 
 ## OpenVSCode Sunucu tarifi {#openvscode}
 

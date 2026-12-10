@@ -77,9 +77,9 @@ Unter Windows setzen Mobilvorgaben in der Vorschau Android-/Chromium-Identität,
 1. Starten Sie das Webwerkzeug separat auf dem CodeNomad-Backend-Host, lauschend auf `127.0.0.1:<port>`.
 2. Öffnen Sie **Einstellungen → SideCars**. Geben Sie **Name** und **Port** ein; prüfen Sie den abgeleiteten **Basispfad** (`/sidecars/<id>`).
 3. Setzen Sie **Protokoll** passend zum Upstream-Dienst und wählen Sie **Präfix-Modus**.
-4. Wählen Sie **SideCar hinzufügen** und öffnen Sie ihn über **Durchsuchen**. [Projekt-Tabs](projects.md#open-project).
+4. Wählen Sie **SideCar hinzufügen** und öffnen Sie ihn über **Durchsuchen → SideCars** (dort können Sie SideCars auch direkt hinzufügen, bearbeiten oder löschen). [Projekt-Tabs](projects.md#open-project).
 
-Ein laufender SideCar bleibt nach dem Schließen seines Tabs in der Liste der letzten Tabs.
+Geöffnete lokale SideCars werden zusammen mit den letzten Ordnern in **Zuletzt verwendete Tabs** gespeichert.
 
 | Auswahl | Exakte Wirkung |
 | --- | --- |
@@ -96,7 +96,7 @@ Ein SideCar ist eine vertrauenswürdige Erweiterung von CodeNomad, keine Vorscha
 
 SideCar-Seiten (`/sidecars/`) und WebSockets verwenden standardmäßig Host-Loopback. Aktivieren Sie für den Zugriff von anderen Geräten auf dem Host **SideCars über HTTPS öffnen** unter **Einstellungen → SideCars** und verwenden Sie einen [über direktes HTTPS gekoppelten Browser](remote-control.md#direct-https). Der [Fernsteuerungstunnel](remote-control.md#remote-surface) blockiert die Seiten und WebSockets. Gekoppelte Geräte können weiterhin die Registrierungs-API (`/api/sidecars`) nutzen. Webvorschauen (`/previews/`) verwenden eigene Zugriffstoken und bleiben verfügbar, solange sie aktiviert sind.
 
-Wenn Sie einen gespeicherten Server in einem leeren Tab durchsuchen, listet **Durchsuchen** seine SideCars auf und aktualisiert ihren Status automatisch. Sie können einen SideCar öffnen, sobald er läuft. Er öffnet sich in einem Tab als Webvorschau dieses Servers: isoliert auf einem eigenen Origin, ohne CodeNomads Zugriff oder Cookies und nie im Systembrowser. Öffnen Sie den SideCar nach dem Neustart erneut über **Durchsuchen**.
+Wenn in einem leeren Tab ein gespeicherter Server ausgewählt ist, listet **Durchsuchen → SideCars** seine SideCars auf, aktualisiert ihren Status automatisch und lässt Sie Einträge direkt hinzufügen, bearbeiten oder löschen. Sie können einen SideCar öffnen, sobald er läuft. Er öffnet sich in einem Tab als Webvorschau dieses Servers: isoliert auf einem eigenen Origin, ohne CodeNomads Zugriff oder Cookies und nie im Systembrowser. Öffnen Sie den SideCar nach dem Neustart erneut über **Durchsuchen → SideCars**.
 
 ## OpenVSCode-Server-Rezept {#openvscode}
 

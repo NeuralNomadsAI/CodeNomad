@@ -433,14 +433,14 @@ fn queue_sidecar_recents_patch(
     if changes.is_empty() {
         return;
     }
+    if s.screen.launcher().and_then(saved_server::host).is_none() {
+        return;
+    }
     let patch = serde_json::json!({ "sidecarRecents": changes });
     crate::settings::update_sidecar_recents_optimistic(s, &patch);
     let Some(l) = s.screen.launcher_mut() else {
         return;
     };
-    if saved_server::host(l).is_none() {
-        return;
-    }
     if l.sidecar_recent_save_job.is_some() {
         for (id, value) in changes {
             l.pending_sidecar_recent_patch.insert(id, value);
@@ -505,7 +505,13 @@ pub(crate) fn remove_sidecar_recent(s: &mut State, sidecar_id: &str, tx: &mut Tx
 pub(super) fn poll_sidecar_recent_save(s: &mut State) -> bool {
     let finished = s.screen.launcher_mut().and_then(|l| {
         let (target_host, notify_on_error, rx) = l.sidecar_recent_save_job.as_ref()?;
-        let outcome = rx.try_recv().ok()?;
+        let outcome = match rx.try_recv() {
+            Ok(outcome) => outcome,
+            Err(codenomad_client::TryRecvError::Closed) => {
+                codenomad_client::settings::PatchOutcome::Uncertain
+            }
+            Err(codenomad_client::TryRecvError::Empty) => return None,
+        };
         let same_host =
             saved_server::host(l).is_some_and(|host| host.client_id == target_host.as_str());
         let notify = *notify_on_error;
@@ -578,7 +584,13 @@ pub(super) fn poll_sidecar_recent_save(s: &mut State) -> bool {
 pub(super) fn poll_recent_save(s: &mut State) -> bool {
     let save_outcome = s.screen.launcher_mut().and_then(|l| {
         let (generation, rx) = l.recent_save_job.as_ref()?;
-        let outcome = rx.try_recv().ok()?;
+        let outcome = match rx.try_recv() {
+            Ok(outcome) => outcome,
+            Err(codenomad_client::TryRecvError::Closed) => {
+                codenomad_client::settings::PatchOutcome::Uncertain
+            }
+            Err(codenomad_client::TryRecvError::Empty) => return None,
+        };
         let current = l.connection_generation;
         let same_gen = *generation == current;
         l.recent_save_job = None;

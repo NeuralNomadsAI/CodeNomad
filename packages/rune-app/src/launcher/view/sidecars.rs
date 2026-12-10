@@ -45,16 +45,17 @@ pub(super) fn enter(s: &mut State, tx: &mut Tx) {
 }
 
 pub(super) fn back(s: &mut State, tx: &mut Tx) -> bool {
+    let in_flight = sidecar_catalog::is_in_flight(s);
     let Some(l) = s.screen.launcher_mut() else {
         return false;
     };
     if !l.browse_sidecars {
         return false;
     }
-    if l.sidecar_catalog.is_busy() {
+    if in_flight {
         return true;
     }
-    if l.sidecar_catalog.close_form() {
+    if l.sidecar_catalog.close_form(false) {
         tx.focus(ADD_BUTTON_KEY, true);
         return true;
     }
@@ -87,7 +88,12 @@ fn open_or_focus_remote(s: &mut State, sidecar: SideCar, backend: Backend, tx: &
     }
 }
 
-fn inline_form(s: &State, form: &sidecar_catalog::FormState, disabled: bool) -> El {
+fn inline_form(
+    s: &State,
+    form: &sidecar_catalog::FormState,
+    disabled: bool,
+    submit_disabled: bool,
+) -> El {
     let scope = s.input_scope.clone();
     let form_escape = |scope: std::rc::Rc<()>| {
         move |s: &mut State, event: &rune::KeyEvent, tx: &mut Tx| {
@@ -207,7 +213,7 @@ fn inline_form(s: &State, form: &sidecar_catalog::FormState, disabled: bool) -> 
         .child(
             chrome::primary_action_tx(
                 submit_label,
-                disabled,
+                disabled || submit_disabled,
                 screen::action_tx(&scope, sidecar_catalog::submit),
             )
             .key("sidecars-form-submit"),
@@ -217,8 +223,9 @@ fn inline_form(s: &State, form: &sidecar_catalog::FormState, disabled: bool) -> 
             t("folderSelection.servers.dialog.cancel"),
             disabled,
             screen::action_tx(&scope, |s, tx| {
+                let in_flight = sidecar_catalog::is_in_flight(s);
                 if let Some(l) = s.screen.launcher_mut()
-                    && l.sidecar_catalog.close_form()
+                    && l.sidecar_catalog.close_form(in_flight)
                 {
                     tx.focus(ADD_BUTTON_KEY, true);
                 }
@@ -258,8 +265,14 @@ pub(super) fn view(
     disabled: bool,
 ) -> El {
     let scope = s.input_scope.clone();
-    let catalog_busy = l.sidecar_catalog.is_busy();
-    let controls_disabled = disabled || catalog_busy;
+    let in_flight = sidecar_catalog::is_in_flight(s);
+    let mutation_blocked = sidecar_catalog::is_mutation_blocked(s);
+    let controls_disabled = disabled || in_flight;
+    let local_busy_id = if remote_backend.is_none() {
+        crate::settings::local_sidecar_busy_id(s)
+    } else {
+        None
+    };
 
     let mut body = col().full_width().child(theme::sidecars_navigation_header(
         BACK_BUTTON_KEY,
@@ -273,15 +286,16 @@ pub(super) fn view(
         t("folderSelection.newSidecar"),
         controls_disabled,
         screen::action_tx(&scope, |s, tx| {
+            let in_flight = sidecar_catalog::is_in_flight(s);
             if let Some(l) = s.screen.launcher_mut()
-                && l.sidecar_catalog.toggle_create()
+                && l.sidecar_catalog.toggle_create(in_flight)
             {
                 tx.focus("sidecars-form-name", true);
             }
         }),
     ));
     if let Some(form) = l.sidecar_catalog.form.as_ref() {
-        body = body.child(inline_form(s, form, controls_disabled));
+        body = body.child(inline_form(s, form, controls_disabled, mutation_blocked));
     }
     if let Some(error) = l.sidecar_catalog.action_error.as_deref() {
         body = body.child(theme::remote_error(error).key("sidecars-action-error"));
@@ -304,7 +318,11 @@ pub(super) fn view(
             SideCarStatus::Stopped => "sidecars.status.stopped",
         };
         let row_key = format!("launcher-sidecar-{}", sidecar.id);
-        let row_busy = l.sidecar_catalog.busy_id.as_deref() == Some(sidecar.id.as_str());
+        let row_busy = if remote_backend.is_some() {
+            l.sidecar_catalog.busy_id.as_deref() == Some(sidecar.id.as_str())
+        } else {
+            local_busy_id.as_deref() == Some(sidecar.id.as_str())
+        };
         let row_disabled = controls_disabled || row_busy || !sidecar.status.is_running();
         let open_tab = match remote_backend {
             Some(server) => workspace::open_tab_for_remote_sidecar(s, server, &sidecar.id),
@@ -335,8 +353,9 @@ pub(super) fn view(
             &edit_label,
             controls_disabled,
             screen::action_tx(&scope, move |s, tx| {
+                let in_flight = sidecar_catalog::is_in_flight(s);
                 if let Some(l) = s.screen.launcher_mut()
-                    && l.sidecar_catalog.open_edit(&edit_target)
+                    && l.sidecar_catalog.open_edit(&edit_target, in_flight)
                 {
                     tx.focus("sidecars-form-name", true);
                 }
@@ -352,7 +371,7 @@ pub(super) fn view(
             &format!("sidecar-delete-{}", sidecar.id),
             &theme::TRASH,
             &delete_label,
-            controls_disabled,
+            controls_disabled || mutation_blocked,
             screen::action_tx(&scope, move |s, tx| {
                 sidecar_catalog::delete(s, delete_id.clone(), tx);
             }),

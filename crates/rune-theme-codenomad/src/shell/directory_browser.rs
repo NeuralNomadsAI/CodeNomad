@@ -3,65 +3,51 @@
 pub use crate::launcher::{ARROW_RIGHT, ARROW_UP, FOLDER};
 use crate::{
     Length, Space, TextRole,
-    icon_button::IconButton,
+    icon_button::{IconButton, IconButtonProfile},
     layout::{self, Layout},
     list_row::{ListRow, RowActivation, RowFocusRing, RowSelection},
     tokens,
 };
 use rune::{El, Icon, TextStyle, Tx, col, icon, row, text};
 
-const GO_ICON_SIZE: f32 = 16.0;
-
-/// Single-line square `--surface-field` address bar with an integrated Go (`→`) icon button.
-#[allow(clippy::too_many_arguments)]
+/// Single-line square `--surface-field` address bar with an integrated Go (`→`) icon button
+/// inside `rune_kit::TextInput`'s native trailing slot.
 pub fn address_row<S: 'static>(
     input: rune_kit::TextInput,
     input_key: &str,
-    input_focused: bool,
     go_key: &str,
     go_label: &str,
     go_disabled: bool,
     on_go: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
     let dark_mode = layout::dark();
+    let touch = layout::touch_controls();
     let t = tokens(dark_mode);
-    let field = input
-        .plain()
-        .width(None)
-        .build(&crate::field_kit(dark_mode))
-        .key(input_key)
-        .literal_direction();
-    let btn_size = if layout::touch_controls() {
-        t.length(Length::TouchTarget).px()
-    } else {
-        t.length(Length::Control).px()
-    };
     let go_btn = IconButton::action(&ARROW_RIGHT, go_label)
+        .profile(IconButtonProfile::Compact)
         .key(go_key)
         .help(go_label)
         .mirror_in_rtl(true)
-        .size(btn_size)
-        .icon_size(GO_ICON_SIZE)
         .disabled(go_disabled)
         .activate_on_space(true)
         .on_press_tx(on_go)
         .build();
-    let border_color = if input_focused {
-        t.color("focus-ring-color")
-    } else {
-        t.color("border-base")
-    };
-    row()
+    let mut input = input.width(None).trailing(go_btn);
+    if touch {
+        input = input
+            .large()
+            .height(t.length(Length::TouchTarget).px() + 2.0);
+    }
+    let field = input
+        .build(&crate::field_kit(dark_mode))
+        .key(input_key)
+        .min_w(0.0)
+        .literal_direction();
+    rune::el()
         .key("directory-browser-address-row")
         .full_width()
-        .center_y()
-        .pl(t.space(Space::Sm).px())
-        .gap(t.space(Space::Xs).px())
         .min_w(0.0)
-        .fill(t.color("surface-field"))
-        .border(1.0, border_color)
-        .child(rune::el().grow(1.0).shrink().min_w(0.0).child(field))
-        .child(go_btn)
+        .child(field)
 }
 
 /// Compact aligned toolbar for navigation & folder creation actions (`Parent`, `Home`, `New folder`).
@@ -172,7 +158,6 @@ mod tests {
                 address_row(
                     literal_field(edit).label("Folder path"),
                     "directory-browser-path",
-                    false,
                     "directory-browser-go",
                     "Go to this folder",
                     false,
@@ -183,18 +168,28 @@ mod tests {
             Env::new(false, 1.0),
         );
         rt.frame(0.0);
-        let rect = |key: &str| {
-            rt.elements()
-                .into_iter()
+        let elements = rt.elements();
+        let rect_by_key = |key: &str| {
+            elements
+                .iter()
                 .find(|el| el.key.as_deref() == Some(key))
                 .unwrap_or_else(|| panic!("missing {key}"))
                 .rect
         };
-        let input = rect("directory-browser-path");
-        let go = rect("directory-browser-go");
+        let field_box = rect_by_key("directory-browser-path");
+        let input = elements
+            .iter()
+            .find(|el| el.path.ends_with("/directory-browser-path/value/input"))
+            .expect("missing inner text input")
+            .rect;
+        let go = rect_by_key("directory-browser-go");
         assert!(
             input[0] + input[2] <= go[0] + 1.0,
             "path input must precede Go button: input={input:?} go={go:?}"
+        );
+        assert!(
+            go[0] + go[2] <= field_box[0] + field_box[2] + 0.5,
+            "Go button must stay inside field box: go={go:?} field_box={field_box:?}"
         );
         let input_mid = input[1] + input[3] * 0.5;
         let go_mid = go[1] + go[3] * 0.5;

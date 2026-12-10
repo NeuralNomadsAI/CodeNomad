@@ -78,7 +78,6 @@ pub(crate) fn append_overlay(s: &State, layer: &mut Vec<El>) {
     let address_row = browser_theme::address_row(
         path_input,
         PATH_FIELD,
-        browser.path_input.focused,
         GO_BUTTON,
         t("directoryBrowser.goToTypedPath"),
         busy || browser.path_input.text.trim().is_empty(),

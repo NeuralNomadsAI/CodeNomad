@@ -120,7 +120,7 @@ Der Servereditor enthält das Kontrollkästchen **TLS-Prüfung überspringen**. 
 
 ## Ein Remote-Projekt in einem Tab öffnen {#remote-project-tabs}
 
-Wählen Sie in einem leeren Tab **Durchsuchen** und dann einen Server. Fügen Sie zum Koppeln eines neuen Servers den Link in **Serveradresse oder -link** ein. Klicken Sie auf einen Ordner, um ihn zu durchsuchen. Drücken Sie im Pfadfeld die Eingabetaste oder wählen Sie **Öffnen**, um ihn zu öffnen. Mit **Zurück zu Durchsuchen** gelangen Sie zur Serverliste.
+Wählen Sie in einem leeren Tab eine Quelle unter **Durchsuchen**, wo **Dieser Computer** und Ihre gespeicherten Server sichtbar bleiben. Fügen Sie zum Koppeln eines neuen Servers den Link in **Serveradresse oder -link** ein. Die Auswahl eines gespeicherten Servers schaltet **Zuletzt verwendete Tabs** und **SideCars** auf diesen Server um; erforderliche Anmelde- oder Gerätefreigabe-Steuerelemente erscheinen direkt in **Zuletzt verwendete Tabs**. Sobald der Server verbunden ist, klicken Sie erneut auf den aktiven Server, wählen Sie seine Schaltfläche **Ordner auswählen** oder drücken Sie `Ctrl+O`, um **Zu einem Ordner wechseln** zu öffnen, navigieren Sie zum Zielordner und wählen Sie **Öffnen**.
 
 Lokale und entfernte Projekte teilen sich das Fenster. **Zuletzt verwendete Tabs** zeigt beim Durchsuchen die Einträge des ausgewählten Servers. In der gemischten Liste stehen Serversymbol und Servername bei den hier geöffneten Projekten. [Remote-Tabs wiederherstellen](projects.md#restore-remote-tabs).
 
@@ -128,4 +128,4 @@ Unter **Einstellungen → Server** wählt **Öffnen** den Server in **Durchsuche
 
 ### Gespeicherten Server erneut verbinden {#connect-server}
 
-Ist die Kopplung abgelaufen, fügen Sie einen neuen Link für dieselbe Adresse in das Verbindungsformular des Servers oder Projekts ein.
+Ist die Kopplung abgelaufen, fügen Sie einen neuen Link für dieselbe Adresse in das Verbindungsformular in **Zuletzt verwendete Tabs** oder in der Projektzeile ein.

@@ -50,6 +50,26 @@ impl SharedSideCars {
         self.error.as_deref()
     }
 
+    pub(crate) fn mutation_blocked(&self) -> bool {
+        self.settings_mutation_active.get()
+            || self.launcher_flight.is_some()
+            || self.uncertain.is_some()
+    }
+
+    pub(crate) fn has_launcher_flight(&self) -> bool {
+        self.launcher_flight.is_some()
+    }
+
+    pub(crate) fn launcher_busy_id(&self) -> Option<&str> {
+        self.launcher_flight
+            .as_ref()
+            .and_then(|flight| flight.busy_id.as_deref())
+    }
+
+    pub(crate) fn take_launcher_event(&mut self) -> Option<super::LauncherMutationEvent> {
+        self.launcher_event.take()
+    }
+
     pub(crate) fn request_open(
         &mut self,
         pending: PendingSideCarOpen,

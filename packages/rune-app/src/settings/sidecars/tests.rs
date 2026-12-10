@@ -364,10 +364,13 @@ fn uncertain_sidecar_write_waits_for_post_mutation_read_and_preserves_newer_draf
             },
         },
         rx: mut_rx,
+        _guard: None,
     });
     let _ = mut_tx.try_send(MutationOutcome::Uncertain {
         is_form: true,
         message: "connection reset".into(),
+        #[cfg(target_arch = "wasm32")]
+        unauthorized: false,
     });
 
     // Poll settles the uncertain flight: because older GET #1 is still in flight,
@@ -542,10 +545,13 @@ fn sidecar_reconcile_fences_transport_drop_and_delete_preserves_newer_draft() {
         draft_rev: Some(delete_draft_rev),
         expected_op: ExpectedSideCarOp::Deleted { id: "docs".into() },
         rx: mut_rx,
+        _guard: None,
     });
     let _ = mut_tx.try_send(MutationOutcome::Uncertain {
         is_form: false,
         message: "connection reset".into(),
+        #[cfg(target_arch = "wasm32")]
+        unauthorized: false,
     });
 
     // Settle uncertain delete -> enters Waiting on pre-drop transport generation.
