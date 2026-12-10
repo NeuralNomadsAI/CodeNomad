@@ -10,7 +10,7 @@ use std::{
     time::Duration,
 };
 
-const CAL_ID_PREFIX: &str = "cal:";
+pub(super) const CAL_ID_PREFIX: &str = "cal:";
 const AUTOMATION_LIST_TIMEOUT: Duration = Duration::from_secs(5);
 const AUTOMATION_LIST_MAX: usize = 4 * 1024 * 1024;
 const CALENDAR_HISTORY_MAX: usize = 20;
@@ -26,6 +26,11 @@ pub(super) struct AutomationLive {
     pub run_count: u64,
 }
 
+fn calendar_id_valid(value: &str) -> bool {
+    (3..=100).contains(&value.len())
+        && value.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+}
+
 pub(super) fn calendar_view_id(doc: &Value) -> Option<&str> {
     let mission_id = doc["id"].as_str().filter(|s| valid_id(s, 240))?;
     let tagged = doc["schedules"]
@@ -33,8 +38,8 @@ pub(super) fn calendar_view_id(doc: &Value) -> Option<&str> {
         .and_then(|arr| arr.first())
         .and_then(|s| s["id"].as_str())
         .and_then(|s| s.strip_prefix(CAL_ID_PREFIX))
-        .filter(|s| valid_id(s, 240));
-    Some(tagged.unwrap_or(mission_id))
+        .filter(|s| calendar_id_valid(s));
+    tagged.or_else(|| calendar_id_valid(mission_id).then_some(mission_id))
 }
 
 fn epoch_ms_u64(value: Option<&Value>) -> Option<u64> {
@@ -233,7 +238,7 @@ fn project_launch_when(schedules: &[Value], default_directory: Option<&str>) -> 
             Some("cron") => {
                 saw_cron = true;
                 let expr = trigger["cron"].as_str().map(str::trim).filter(|s| !s.is_empty())?;
-                let tz = trigger["tz"].as_str().filter(|s| !s.trim().is_empty()).unwrap_or("UTC");
+                let tz = trigger["tz"].as_str().map(str::trim).filter(|s| !s.is_empty()).unwrap_or("UTC");
                 let collapsed = expr.split_whitespace().collect::<Vec<_>>().join(" ");
                 let key = format!("cron:{collapsed}\0{tz}");
                 if cron_keys.insert(key) {
@@ -288,7 +293,7 @@ fn project_last_state(
     automations: &HashMap<String, AutomationLive>,
 ) -> Option<Value> {
     let runs = doc["runs"].as_array().map(Vec::as_slice).unwrap_or(&[]);
-    let launches = (runs.len() as u64).min(JS_MAX);
+    let launches = (runs.iter().filter(|run| run["status"].as_str() != Some("skipped")).count() as u64).min(JS_MAX);
     let mut history_all: Vec<Value> = Vec::new();
     let mut latest_run_at: Option<u64> = None;
     for run in runs {
@@ -330,10 +335,10 @@ fn project_last_state(
         "launched"
     } else {
         match latest_tick_outcome {
-            Some("triggered" | "launched") => "launched",
             Some("waiting") => "waiting",
-            Some("unread" | "error") => "unread",
+            Some("unread" | "failed" | "error") => "unread",
             Some("skipped" | "idle") => "idle",
+            Some("triggered" | "launched") => "launched",
             _ => {
                 if doc["status"].as_str() == Some("idle") {
                     "waiting"
@@ -356,7 +361,23 @@ fn project_last_state(
     Some(last)
 }
 
+fn valid_rule_trigger(trigger: &Value) -> bool {
+    match trigger["type"].as_str() {
+        Some("cron") => trigger["cron"].as_str().is_some_and(|s| !s.trim().is_empty()),
+        Some("every") => trigger["every"].as_str().is_some_and(|s| !s.trim().is_empty()),
+        Some("at") => trigger["at"].as_str().is_some_and(|s| !s.trim().is_empty()),
+        Some("event") => {
+            trigger["server"].as_str().is_some_and(|s| !s.trim().is_empty())
+                && trigger["event"].as_str().is_some_and(|s| !s.trim().is_empty())
+        }
+        _ => false,
+    }
+}
+
 pub(super) fn project_calendar_view(doc: &Value, automations: &HashMap<String, AutomationLive>) -> Option<Value> {
+    if matches!(doc["status"].as_str(), Some("completed" | "failed" | "stopped")) {
+        return None;
+    }
     let schedules = doc["schedules"].as_array()?;
     if schedules.is_empty() {
         return None;
@@ -377,7 +398,7 @@ pub(super) fn project_calendar_view(doc: &Value, automations: &HashMap<String, A
         .iter()
         .enumerate()
         .filter_map(|(index, sched)| {
-            let trigger = sched.get("trigger").filter(|v| v.is_object())?;
+            let trigger = sched.get("trigger").filter(|v| v.is_object() && valid_rule_trigger(v))?;
             let automation_id = sched["automationID"]
                 .as_str()
                 .or_else(|| sched["id"].as_str())
@@ -385,7 +406,7 @@ pub(super) fn project_calendar_view(doc: &Value, automations: &HashMap<String, A
                 .map(str::to_owned)
                 .unwrap_or_else(|| format!("aut_{mission_id}_{index}"));
             let live = sched["automationID"].as_str().and_then(|id| automations.get(id));
-            let tz = trigger["tz"].as_str().filter(|s| !s.trim().is_empty()).unwrap_or("UTC");
+            let tz = trigger["tz"].as_str().map(str::trim).filter(|s| !s.is_empty()).unwrap_or("UTC");
             let mut rule = json!({
                 "automationID": automation_id,
                 "trigger": trigger,

@@ -421,6 +421,44 @@ fn calendar_view_projects_event_conditions_live_next_due_and_run_history() {
     let paused_view = project_calendar_view(&paused, &live).unwrap();
     assert_eq!(paused_view["paused"], true);
     assert!(paused_view["rules"][0].get("nextDueAt").is_none());
+    let paused_between = project_summary(&paused);
+    assert_eq!(paused_between["status"], "completed");
+    assert_eq!(paused_between["runState"], "running");
+
+    let mut paused_never_ran = never_ran.clone();
+    paused_never_ran["status"] = json!("paused");
+    let paused_prepared = project_summary(&paused_never_ran);
+    assert_eq!(paused_prepared["status"], "active");
+    assert_eq!(paused_prepared["runState"], "prepared");
+
+    let mut paused_mid_run = doc.clone();
+    paused_mid_run["status"] = json!("paused");
+    paused_mid_run["runs"].as_array_mut().unwrap().push(json!({
+        "id": "run_active",
+        "trigger": "schedule",
+        "status": "running",
+        "startedAt": 1_796_864_200_000u64,
+    }));
+    let paused_active = project_summary(&paused_mid_run);
+    assert_eq!(paused_active["status"], "active");
+    assert_eq!(paused_active["runState"], "paused");
+
+    let mut stopped = doc.clone();
+    stopped["status"] = json!("stopped");
+    assert!(project_calendar_view(&stopped, &live).is_none());
+
+    let mut failed_tick = doc.clone();
+    failed_tick["schedules"][0]["lastOutcome"] = json!("failed");
+    failed_tick["runs"].as_array_mut().unwrap().push(json!({
+        "id": "run_skip",
+        "trigger": "schedule",
+        "status": "skipped",
+        "startedAt": 1_796_864_200_000u64,
+    }));
+    let failed_tick_view = project_calendar_view(&failed_tick, &live).unwrap();
+    assert_eq!(failed_tick_view["last"]["outcome"], "unread");
+    assert_eq!(failed_tick_view["last"]["launches"], 25);
+    assert_eq!(project_summary(&failed_tick)["status"], "completed");
 
     let mut unmapped = doc;
     unmapped["schedules"][0]["conditions"] = json!([{

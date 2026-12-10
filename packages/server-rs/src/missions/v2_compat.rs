@@ -1,6 +1,8 @@
 //! Temporary v2 HTTP compatibility adapter over `missions-v3` RPCs.
 //! Keeps `codenomad-client` and `rune-app` working until they switch to native `/missions/v3` routes.
-use super::v2_compat_calendars::{calendar_view_id, fetch_live_automations, project_calendar_view};
+use super::v2_compat_calendars::{
+    CAL_ID_PREFIX, calendar_view_id, fetch_live_automations, project_calendar_view,
+};
 use super::v3_rpc::{OpenedWorkspace, call_rpc, open_workspace, valid_id};
 use crate::{Error, Shared, error};
 use axum::{
@@ -118,23 +120,34 @@ fn rows_digest(rows: &[String]) -> String {
     URL_SAFE_NO_PAD.encode(hash.finalize())
 }
 
+fn between_runs_status_and_run_state(doc: &Value) -> (&'static str, &'static str) {
+    let last_run = doc["runs"]
+        .as_array()
+        .and_then(|runs| runs.iter().rev().find(|run| run["status"].as_str() != Some("skipped")));
+    match last_run {
+        Some(last) if last["status"].as_str() == Some("failed") => ("failed", "running"),
+        Some(last) if last["status"].as_str() == Some("stopped") => ("stopped", "running"),
+        Some(_) => ("completed", "running"),
+        None => ("active", "prepared"),
+    }
+}
+
 fn map_status_and_run_state(doc: &Value) -> (&'static str, &'static str) {
     match doc["status"].as_str().unwrap_or("running") {
         "draft" => ("active", "prepared"),
         "running" => ("active", "running"),
-        "idle" => {
+        "idle" => between_runs_status_and_run_state(doc),
+        "paused" => {
             let has_schedules = doc["schedules"].as_array().is_some_and(|arr| !arr.is_empty());
-            if !has_schedules {
-                return ("active", "running");
-            }
-            match doc["runs"].as_array().and_then(|runs| runs.last()) {
-                Some(last) if last["status"].as_str() == Some("failed") => ("failed", "running"),
-                Some(last) if last["status"].as_str() == Some("stopped") => ("stopped", "running"),
-                Some(_) => ("completed", "running"),
-                None => ("active", "prepared"),
+            let has_running_run = doc["runs"]
+                .as_array()
+                .is_some_and(|runs| runs.iter().any(|run| run["status"].as_str() == Some("running")));
+            if has_schedules && !has_running_run {
+                between_runs_status_and_run_state(doc)
+            } else {
+                ("active", "paused")
             }
         }
-        "paused" => ("active", "paused"),
         "stopped" => ("active", "stopped"),
         "completed" => ("completed", "running"),
         "failed" => ("failed", "running"),
@@ -1055,8 +1068,6 @@ async fn panel_page(
     }
 }
 
-const CAL_ID_PREFIX: &str = "cal:";
-
 fn calendar_unsupported_event() -> Error {
     (
         Status::UNPROCESSABLE_ENTITY,
@@ -1107,8 +1118,12 @@ async fn list_calendars_response(app: &Shared, wid: &str) -> Result<Json<Value>,
     if !automation_ids.is_empty() {
         opened.verify_fence(app, wid)?;
     }
-    let calendars: Vec<Value> =
-        owned_docs.into_iter().filter_map(|doc| project_calendar_view(doc, &automations)).collect();
+    let mut seen_ids: HashSet<String> = HashSet::new();
+    let calendars: Vec<Value> = owned_docs
+        .into_iter()
+        .filter_map(|doc| project_calendar_view(doc, &automations))
+        .filter(|view| view["id"].as_str().is_some_and(|id| seen_ids.insert(id.to_owned())))
+        .collect();
     Ok(Json(json!({ "calendars": calendars })))
 }
 
@@ -1277,7 +1292,9 @@ async fn calendars_delete(
     let mission_id = resolve_calendar_mission_id(&app, &wid, &calendar_id)
         .await?
         .ok_or_else(|| error(Status::NOT_FOUND, "Calendar not found"))?;
-    let _ = call_rpc(&app, &wid, "delete", json!({ "missionID": mission_id }), true).await?;
+    let (opened, doc) =
+        call_rpc(&app, &wid, "update", json!({ "missionID": mission_id, "schedules": [] }), true).await?;
+    ensure_owned(&opened, &doc)?;
     list_calendars_response(&app, &wid).await
 }
 
