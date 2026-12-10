@@ -37,6 +37,17 @@ pub struct IndicatorColors {
     pub mark: Color,
 }
 
+/// High-contrast mark or thumb color on a filled selection control (`Switch`, `Checkbox`, `Radio`).
+/// Uses OKLab perceptual lightness (`L < 0.70`) so medium and saturated fills (such as Classic blue
+/// `#4D7AFE` and green `#4CAF50`) keep a white mark/thumb while pale pastel fills switch to black.
+pub(crate) fn selection_mark_on(fill: Color) -> Color {
+    if fill.to_oklab()[0] < 0.70 {
+        Color::WHITE
+    } else {
+        Color::BLACK
+    }
+}
+
 /// High-visibility contour for unchecked checkboxes and radios across dark and light palettes.
 pub(crate) fn unchecked_border(dark: bool) -> Color {
     let t = tokens(dark);
@@ -245,6 +256,7 @@ impl Switch {
                 let green = t.color("status-success");
                 success_kit.c.bg_accent = green;
                 success_kit.c.contrast_hover = green;
+                success_kit.c.knob_on = selection_mark_on(green);
                 if let Some(look) = &mut success_kit.metrics.switch_look {
                     look.track_border_on = green;
                 }

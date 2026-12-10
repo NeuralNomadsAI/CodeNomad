@@ -191,7 +191,7 @@ fn codenomad_markdown_links(
                 8.0,
                 None,
                 t.color("accent-primary"),
-                t.color("text-inverted"),
+                crate::selection_controls::selection_mark_on(t.color("accent-primary")),
                 t.color("surface-field"),
                 t.color("border-strong"),
             )
