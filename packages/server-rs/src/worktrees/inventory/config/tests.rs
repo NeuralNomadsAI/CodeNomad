@@ -65,7 +65,7 @@ fn resolve_include_target_and_origin_reject_unc_device_ads_and_drive_relative() 
     std::fs::write(&origin, "[user]\n\tname = Origin\n").unwrap();
     let env = test_env(&base);
 
-    // Cross-platform rejections (UNC / device prefixes / parent traversal / NUL / unknown ~user).
+    // Cross-platform rejections (UNC / device prefixes / parent traversal / NUL / unknown ~user / ~/abs).
     for bad in [
         "",
         "//server/share/evil.gitconfig",
@@ -74,6 +74,8 @@ fn resolve_include_target_and_origin_reject_unc_device_ads_and_drive_relative() 
         r"\\?\C:\evil.gitconfig",
         "../escape.gitconfig",
         "~/../escape.gitconfig",
+        "~//tmp/safe.gitconfig",
+        r"~/\tmp\safe.gitconfig",
         "~otheruser/evil.gitconfig",
         "foo\0bar",
     ] {
@@ -99,6 +101,8 @@ fn resolve_include_target_and_origin_reject_unc_device_ads_and_drive_relative() 
         "C:/tmp/COM1",
         "~/CON",
         "~/foo:ads",
+        "~/C:/safe.gitconfig",
+        r"~\C:\safe.gitconfig",
     ] {
         assert_eq!(
             resolve_include_target(Some(&origin), bad, &env),
@@ -156,6 +160,78 @@ fn candidate_config_paths_fails_closed_on_relative_env_paths() {
         candidate_config_paths(&common, &common, &all_abs).is_some(),
         "absolute local env config paths must be admitted"
     );
+
+    #[cfg(windows)]
+    {
+        let mut pd_rel = test_env(&home);
+        pd_rel.no_system = None;
+        pd_rel.program_data = Some(OsString::from("relative-programdata"));
+        assert_eq!(candidate_config_paths(&common, &common, &pd_rel), None, "relative PROGRAMDATA must fail closed");
+    }
+
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn include_if_onbranch_and_failed_or_git_verified_targets_disable_watch() {
+    let base = crate::shared::test_dir("config-include-if-watch");
+    let home = base.join("home");
+    let repo = base.join("repo");
+    let common = repo.join(".git");
+    let safe_file = base.join("safe.gitconfig");
+    let bad_file = base.join("bad.gitconfig");
+    let missing_file = base.join("missing.gitconfig");
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::create_dir_all(&common).unwrap();
+    std::fs::write(common.join("config"), "[core]\n\tbare = false\n").unwrap();
+    std::fs::write(&safe_file, "[user]\n\temail = work@example.invalid\n").unwrap();
+    std::fs::write(&bad_file, "[core]\n\tworktree = /elsewhere\n").unwrap();
+
+    let env = test_env(&home);
+    let base_paths = candidate_config_paths(&common, &common, &env).unwrap();
+    let pre_stamps = stamp_all(&base_paths).unwrap();
+    let local_cfg = common.join("config");
+
+    // 1. Safe gitdir includeIf keeps watch active and RootVerifier::Filesystem.
+    let gitdir_raw =
+        format!("local\0file:{}\0includeif.gitdir:nowhere.path\n{}\0", local_cfg.display(), safe_file.display());
+    let gitdir_cfg = analyze_config(&repo, gitdir_raw, env.clone(), Some(base_paths.clone()), Some(pre_stamps.clone()));
+    assert!(matches!(gitdir_cfg.verifier(), RootVerifier::Filesystem));
+    assert!(gitdir_cfg.watch.is_some());
+
+    // 2. includeIf.onbranch: depends on HEAD outside watched config files -> watch must be None.
+    let onbranch_raw =
+        format!("local\0file:{}\0includeif.onbranch:main.path\n{}\0", local_cfg.display(), safe_file.display());
+    let onbranch_cfg =
+        analyze_config(&repo, onbranch_raw, env.clone(), Some(base_paths.clone()), Some(pre_stamps.clone()));
+    assert!(onbranch_cfg.watch.is_none(), "includeIf.onbranch must fail closed on watch");
+
+    // 3. Missing includeIf target -> RootVerifier::Git and watch must be None.
+    let missing_raw =
+        format!("local\0file:{}\0includeif.gitdir:nowhere.path\n{}\0", local_cfg.display(), missing_file.display());
+    let missing_cfg =
+        analyze_config(&repo, missing_raw, env.clone(), Some(base_paths.clone()), Some(pre_stamps.clone()));
+    assert!(matches!(missing_cfg.verifier(), RootVerifier::Git));
+    assert!(missing_cfg.watch.is_none(), "missing includeIf target must disable watch");
+
+    // 4. Rejected (topology-affecting) includeIf target -> RootVerifier::Git and watch must be None.
+    let bad_raw =
+        format!("local\0file:{}\0includeif.gitdir:nowhere.path\n{}\0", local_cfg.display(), bad_file.display());
+    let bad_cfg = analyze_config(&repo, bad_raw, env.clone(), Some(base_paths.clone()), Some(pre_stamps.clone()));
+    assert!(matches!(bad_cfg.verifier(), RootVerifier::Git));
+    assert!(bad_cfg.watch.is_none(), "rejected includeIf target must disable watch");
+
+    // 5. Already RootVerifier::Git (e.g. core.worktree) with an includeIf target -> watch must be None.
+    let git_and_inc_raw = format!(
+        "local\0file:{}\0core.worktree\n{}\0local\0file:{}\0includeif.gitdir:nowhere.path\n{}\0",
+        local_cfg.display(),
+        repo.display(),
+        local_cfg.display(),
+        safe_file.display(),
+    );
+    let git_and_inc_cfg = analyze_config(&repo, git_and_inc_raw, env, Some(base_paths), Some(pre_stamps));
+    assert!(matches!(git_and_inc_cfg.verifier(), RootVerifier::Git));
+    assert!(git_and_inc_cfg.watch.is_none(), "includeIf targets under RootVerifier::Git must disable watch");
 
     let _ = std::fs::remove_dir_all(&base);
 }

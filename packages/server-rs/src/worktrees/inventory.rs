@@ -25,7 +25,10 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{
+    Arc,
+    atomic::{AtomicU64, Ordering},
+};
 use std::time::Duration;
 use timing::{Phase, ScanPhases};
 pub use tree::{Catalogue, Tree, scope};
@@ -63,6 +66,7 @@ pub(super) struct ScanContext {
     cache: cache::EventCache,
     list_gate: Arc<tokio::sync::Mutex<()>>,
     refresh_flight: Option<cache::RefreshFlight>,
+    observed_epoch: Arc<AtomicU64>,
 }
 
 impl ScanContext {
@@ -74,12 +78,17 @@ impl ScanContext {
             cache: Arc::clone(&app.linked_events),
             list_gate: cache::native_list_gate(app, workspace_id),
             refresh_flight: None,
+            observed_epoch: Arc::new(AtomicU64::new(0)),
         }
     }
 
     fn with_refresh_flight(mut self, flight: cache::RefreshFlight) -> Self {
         self.refresh_flight = Some(flight);
         self
+    }
+
+    fn observed_epoch(&self) -> u64 {
+        self.observed_epoch.load(Ordering::Relaxed)
     }
 
     pub(super) fn native(&self) -> &crate::opencode::Native {
@@ -317,9 +326,7 @@ async fn catalogue_in(
             phases.timed_out = true;
             return Err(native_error());
         }
-        catalogue_in_at_timed(&ctx, w, read, scoped, Some(&endpoint), remaining, prechecked_local, &mut phases)
-            .await
-            .map(|(cat, _)| cat)
+        catalogue_in_at_timed(&ctx, w, read, scoped, Some(&endpoint), remaining, prechecked_local, &mut phases).await
     })
     .await;
     phases.finish(if result.is_ok() {
@@ -342,9 +349,10 @@ pub(crate) async fn catalogue_at(
     let read = CatalogueRead::discovery(refresh);
     let ctx = ScanContext::from_app(app, w.id);
     let mut phases = ScanPhases::new("catalogue-at", read.label(), w.id);
-    let result = crate::git::with_timing(phases.git.clone(), async {
-        catalogue_in_at_timed(&ctx, w, read, true, endpoint, timeout, None, &mut phases).await.map(|(cat, _)| cat)
-    })
+    let result = crate::git::with_timing(
+        phases.git.clone(),
+        catalogue_in_at_timed(&ctx, w, read, true, endpoint, timeout, None, &mut phases),
+    )
     .await;
     phases.finish(if result.is_ok() {
         "ok"
@@ -368,9 +376,7 @@ async fn catalogue_in_at(
 ) -> Result<Catalogue, Error> {
     let ctx = ScanContext::from_app(app, w.id);
     let mut phases = ScanPhases::new("test", read.label(), w.id);
-    catalogue_in_at_timed(&ctx, w, read, scoped, endpoint, timeout, prechecked_local, &mut phases)
-        .await
-        .map(|(cat, _)| cat)
+    catalogue_in_at_timed(&ctx, w, read, scoped, endpoint, timeout, prechecked_local, &mut phases).await
 }
 
 fn remaining_budget(deadline: tokio::time::Instant) -> Result<Duration, Error> {
@@ -522,7 +528,7 @@ async fn fetch_worktree_candidates(
     local_root: &Path,
     main_root: &Path,
     phases: &mut ScanPhases,
-) -> Result<(u64, u64, Vec<(String, PathBuf, String)>), Error> {
+) -> Result<(u64, Vec<(String, PathBuf, String)>), Error> {
     if read == CatalogueRead::Refresh {
         // Give the SSE bridge task a turn to process any `worktree.updated` emitted by our own
         // `POST /api/worktree/refresh` before we snapshot the post-refresh cache epoch.
@@ -536,8 +542,10 @@ async fn fetch_worktree_candidates(
         None
     };
     let remaining = remaining_budget(deadline)?;
-    let observed_epoch =
-        if read == CatalogueRead::Refresh { cache::advance_refresh_epoch(&ctx.cache, ctx.refresh_flight) } else { 0 };
+    if read == CatalogueRead::Refresh {
+        let observed = cache::advance_refresh_epoch(&ctx.cache, ctx.refresh_flight);
+        ctx.observed_epoch.store(observed, Ordering::Relaxed);
+    }
     let observation = cache::next_observation();
     phases.enter(Phase::NativeList);
     let entries = catalogue_native(
@@ -594,7 +602,7 @@ async fn fetch_worktree_candidates(
         body["reason"] = json!(ROOT_REGISTRATION_MISSING);
         return Err((status, body));
     }
-    Ok((observation, observed_epoch, candidates))
+    Ok((observation, candidates))
 }
 
 async fn verify_sibling_checkouts(
@@ -829,7 +837,7 @@ async fn catalogue_in_at_timed(
     timeout: std::time::Duration,
     prechecked_local: Option<Physical>,
     phases: &mut ScanPhases,
-) -> Result<(Catalogue, u64), Error> {
+) -> Result<Catalogue, Error> {
     let deadline = tokio::time::Instant::now() + timeout;
     let outcome = tokio::time::timeout_at(
         deadline,
@@ -841,7 +849,7 @@ async fn catalogue_in_at_timed(
             phases.verifier = verifier.label();
             let native_dir = w.location["directory"].as_str().ok_or_else(|| native_error())?;
             let tail = w.path.strip_prefix(&local.root).map_err(|_| native_error())?;
-            let (observation, observed_epoch, candidates) = Box::pin(fetch_worktree_candidates(
+            let (observation, candidates) = Box::pin(fetch_worktree_candidates(
                 ctx,
                 w,
                 read,
@@ -867,10 +875,7 @@ async fn catalogue_in_at_timed(
             }
             Box::pin(verify_catalogue_stable(&local, &main, &checked, &config, phases)).await?;
             checked.sort_by_key(|t| (t.slug != "root", t.branch.clone(), t.slug.clone()));
-            Ok((
-                Catalogue::new(project, checked, main.root.join(".codenomad/worktrees"), main.root, observation),
-                observed_epoch,
-            ))
+            Ok(Catalogue::new(project, checked, main.root.join(".codenomad/worktrees"), main.root, observation))
         }),
     )
     .await;

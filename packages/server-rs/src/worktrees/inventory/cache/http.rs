@@ -18,7 +18,7 @@ const RESTART_LIMIT: usize = 3;
 
 type HttpScanOutcome = Result<
     (HttpSnapshot, Option<Arc<crate::opencode::Endpoint>>, u64, u64),
-    (Error, Option<Arc<crate::opencode::Endpoint>>),
+    (Error, Option<Arc<crate::opencode::Endpoint>>, u64),
 >;
 
 fn from_error(err: Error, recorded: bool) -> CachedError {
@@ -136,24 +136,24 @@ async fn run_http_scan(
                 Ok(res) => res,
                 Err(_) => {
                     phases.timed_out = true;
-                    return Err((crate::opencode::upstream_error(), None));
+                    return Err((crate::opencode::upstream_error(), None, 0));
                 }
             };
             match probed {
-                Err(err) => Err((err, None)),
+                Err(err) => Err((err, None, 0)),
                 Ok(RootCheckout::FallbackNonGit) if lane == HttpLane::Registered => {
-                    Err((crate::opencode::upstream_error(), None))
+                    Err((crate::opencode::upstream_error(), None, 0))
                 }
                 Ok(RootCheckout::NonGit | RootCheckout::FallbackNonGit) => {
                     Ok((HttpSnapshot::NonGit, None, root_observation, 0))
                 }
                 Ok(RootCheckout::MissingGit) => Ok((HttpSnapshot::MissingGit, None, root_observation, 0)),
-                Ok(RootCheckout::Git(Err(err))) => Err((err, None)),
+                Ok(RootCheckout::Git(Err(err))) => Err((err, None, 0)),
                 Ok(RootCheckout::Git(Ok(local))) => {
                     let endpoint = match pinned_endpoint {
                         Some(ep) => {
                             if !ctx.native().current(ep) {
-                                return Err((crate::opencode::upstream_error(), Some(Arc::clone(ep))));
+                                return Err((crate::opencode::upstream_error(), Some(Arc::clone(ep)), 0));
                             }
                             Arc::clone(ep)
                         }
@@ -169,14 +169,14 @@ async fn run_http_scan(
                             };
                             match acquired {
                                 Ok(ep) => ep,
-                                Err(_) => return Err((crate::opencode::upstream_error(), None)),
+                                Err(_) => return Err((crate::opencode::upstream_error(), None, 0)),
                             }
                         }
                     };
                     let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
                     if remaining.is_zero() {
                         phases.timed_out = true;
-                        return Err((crate::opencode::upstream_error(), Some(endpoint)));
+                        return Err((crate::opencode::upstream_error(), Some(endpoint), 0));
                     }
                     match Box::pin(catalogue_in_at_timed(
                         ctx,
@@ -190,11 +190,11 @@ async fn run_http_scan(
                     ))
                     .await
                     {
-                        Ok((cat, observed_epoch)) => {
+                        Ok(cat) => {
                             let observation = cat.observation;
-                            Ok((HttpSnapshot::Git(Arc::new(cat)), Some(endpoint), observation, observed_epoch))
+                            Ok((HttpSnapshot::Git(Arc::new(cat)), Some(endpoint), observation, ctx.observed_epoch()))
                         }
-                        Err(err) => Err((err, Some(endpoint))),
+                        Err(err) => Err((err, Some(endpoint), ctx.observed_epoch())),
                     }
                 }
             }
@@ -232,7 +232,7 @@ fn finish_http_scan(
     if !alive {
         cache.http_entries.remove(&key);
         cache.http_authority.remove(&w.id);
-        return Some(Err((from_error(error(Status::NOT_FOUND, "Workspace not found"), true), None)));
+        return Some(Err((from_error(error(Status::NOT_FOUND, "Workspace not found"), true), None, epoch)));
     }
     let owns_flight = cache.http_entries.get(&key).and_then(|e| e.loading.as_ref()).is_some_and(|f| f.id == flight_id);
     let (result, emit_changed, notify_authority) = match outcome {
@@ -302,9 +302,10 @@ fn finish_http_scan(
                 )
             }
         }
-        Err((err, endpoint)) => {
+        Err((err, endpoint, observed_epoch)) => {
+            let effective_epoch = observed_epoch.max(epoch);
             let endpoint_current = endpoint.as_ref().is_none_or(|ep| app.native.current(ep));
-            let valid = endpoint_current && cache.valid(epoch, None);
+            let valid = endpoint_current && cache.valid_since(epoch, effective_epoch, None);
             if owns_flight && let Some(entry) = cache.http_entries.get_mut(&key) {
                 entry.loading = None;
                 entry.pending_refreshed_on_miss = false;
@@ -316,7 +317,11 @@ fn finish_http_scan(
                 }
             }
             let recorded = !crate::automation::diagnostics::is_suppressed();
-            if !valid { (None, false, false) } else { (Some(Err((from_error(err, recorded), endpoint))), false, false) }
+            if !valid {
+                (None, false, false)
+            } else {
+                (Some(Err((from_error(err, recorded), endpoint, effective_epoch))), false, false)
+            }
         }
     };
     drop(cache);
@@ -739,8 +744,9 @@ async fn http_read_core(
                             registered_only,
                         });
                     }
-                    Some(Err((err, ep)))
-                        if ep.as_ref().is_none_or(|e| app.native.current(e)) && cache.valid(epoch, None) =>
+                    Some(Err((err, ep, published_epoch)))
+                        if ep.as_ref().is_none_or(|e| app.native.current(e))
+                            && cache.valid_since(epoch, published_epoch, None) =>
                     {
                         let recorded = err.2;
                         let error = to_error(err);
@@ -798,7 +804,7 @@ async fn http_read_core(
                 let mut task = AbortOnDrop(tokio::spawn(scan));
                 let outcome = match (&mut task.0).await {
                     Ok(outcome) => outcome,
-                    Err(_) => Err((crate::opencode::upstream_error(), pinned_endpoint.cloned())),
+                    Err(_) => Err((crate::opencode::upstream_error(), pinned_endpoint.cloned(), 0)),
                 };
                 guard.committed = true;
                 let res = finish_http_scan(app, w, key, flight_id, epoch, outcome);
@@ -813,7 +819,7 @@ async fn http_read_core(
                             registered_only,
                         });
                     }
-                    Some(Err((err, _))) => return Err(to_error(err)),
+                    Some(Err((err, _, _))) => return Err(to_error(err)),
                     None => {
                         restarts += 1;
                         if restarts > max_restarts {

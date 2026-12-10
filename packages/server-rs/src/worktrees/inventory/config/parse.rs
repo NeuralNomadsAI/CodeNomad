@@ -106,7 +106,7 @@ fn parse_section_header(text: &str, b: &[u8], i: &mut usize) -> Option<(String, 
     if b[*i] == b'.' {
         *i += 1;
         let sub_start = *i;
-        while *i < len && !matches!(b[*i], b']' | b'\n' | b'\r') {
+        while *i < len && (b[*i].is_ascii_alphanumeric() || matches!(b[*i], b'-' | b'.')) {
             *i += 1;
         }
         if *i == sub_start || *i >= len || b[*i] != b']' {
@@ -142,9 +142,6 @@ fn parse_section_header(text: &str, b: &[u8], i: &mut usize) -> Option<(String, 
             *i += 1;
         }
     }
-    while *i < len && matches!(b[*i], b' ' | b'\t') {
-        *i += 1;
-    }
     if *i >= len || b[*i] != b']' {
         return None;
     }
@@ -160,10 +157,12 @@ fn parse_config_escape(b: &[u8], i: &mut usize, out: &mut Vec<u8>, trailing_ws: 
     }
     let escaped = match b[*i] {
         b'\n' => {
+            *trailing_ws = 0;
             *i += 1;
             return true;
         }
         b'\r' if *i + 1 < len && b[*i + 1] == b'\n' => {
+            *trailing_ws = 0;
             *i += 2;
             return true;
         }
@@ -278,6 +277,13 @@ mod tests {
         assert!(!include_if_file_is_topology_safe(b"[core]\n\tbare = true\n"));
         assert!(!include_if_file_is_topology_safe(b"[core]\n\tbare\n"));
         assert!(!include_if_file_is_topology_safe(b"[core]\n\tbare = false   \"\"\n"));
+        assert!(!include_if_file_is_topology_safe(b"[core]\n\tbare = false   \\\n\n"));
+        assert!(!include_if_file_is_topology_safe(b"[core]\r\n\tbare = false   \\\r\n\r\n"));
+        assert!(!include_if_file_is_topology_safe(b"[user \"a\"   ]\n\tname = x\n"));
+        assert!(!include_if_file_is_topology_safe(b"[user.foo bar]\n\tname = x\n"));
+        assert!(!include_if_file_is_topology_safe(b"[user.foo_bar]\n\tname = x\n"));
+        assert!(!include_if_file_is_topology_safe(b"[user.foo/bar]\n\tname = x\n"));
+        assert!(include_if_file_is_topology_safe(b"[user.foo-bar.baz]\n\tname = x\n"));
         assert!(!include_if_file_is_topology_safe(b"[user]\r\tname = bare-cr\n"));
         assert!(!include_if_file_is_topology_safe(b"[core]\n\tbare = false\rworktree = /elsewhere\n"));
         assert!(!include_if_file_is_topology_safe(b"[user]\n\tname = a\0b\n"));

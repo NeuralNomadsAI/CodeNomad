@@ -106,6 +106,7 @@ struct FakeNative {
     invalidate_on_refresh: Mutex<Option<Shared>>,
     root_unregistered: AtomicBool,
     fail_worktree: AtomicBool,
+    fail_worktree_get: AtomicBool,
     worktree_gets: AtomicUsize,
     worktree_refreshes: AtomicUsize,
     gate: Gate,
@@ -145,7 +146,7 @@ async fn fake_native(State(f): State<Arc<FakeNative>>, request: Request) -> Resp
         }
         (Method::GET, "/api/worktree") => {
             f.worktree_gets.fetch_add(1, Ordering::SeqCst);
-            if f.fail_worktree.load(Ordering::SeqCst) {
+            if f.fail_worktree.load(Ordering::SeqCst) || f.fail_worktree_get.load(Ordering::SeqCst) {
                 return Status::INTERNAL_SERVER_ERROR.into_response();
             }
             let mut rows = Vec::new();
@@ -221,6 +222,7 @@ impl Harness {
             invalidate_on_refresh: Mutex::new(None),
             root_unregistered: AtomicBool::new(false),
             fail_worktree: AtomicBool::new(false),
+            fail_worktree_get: AtomicBool::new(false),
             worktree_gets: AtomicUsize::new(0),
             worktree_refreshes: AtomicUsize::new(0),
             gate: Gate::new(),
@@ -1407,4 +1409,66 @@ async fn include_if_without_topology_keys_keeps_filesystem_verifier_and_fails_cl
     std::fs::remove_file(&profile).unwrap();
     let (_, probes, _) = measured_catalogue(&h).await.unwrap();
     assert_eq!(probes, 5, "missing includeIf target file must fail closed to RootVerifier::Git");
+}
+
+#[tokio::test]
+async fn post_refresh_error_after_self_invalidation_returns_immediately_and_arms_backoff() {
+    let _git = crate::git::test_git_serial().await;
+    let h = Harness::new("refresh-error-backoff").await;
+
+    // Seed warm cache so `retry_at` and passive refresh behavior can be observed on the retained entry.
+    let warm = h.list_json(None).await;
+    assert_eq!(warm["worktrees"].as_array().unwrap().len(), 1);
+    assert_eq!(h.refreshes(), 1);
+    assert_eq!(h.gets(), 1);
+
+    // 1. Explicit Fresh scan + joined Validated follower: `POST /api/worktree/refresh` emits
+    //    `worktree.updated` (via `invalidate_on_refresh`), then `GET /api/worktree` fails after
+    //    `advance_refresh_epoch`. Both callers must receive the real scan error immediately
+    //    without restarting, and `retry_at` must be armed.
+    *h.native.invalidate_on_refresh.lock().unwrap() = Some(h.app.clone());
+    h.native.fail_worktree_get.store(true, Ordering::SeqCst);
+    h.app.linked_events.lock().unwrap().advance_for_test(Duration::from_secs(11));
+    h.native.gate.arm_once();
+    let (a1, w1) = (h.app.clone(), h.ws.clone());
+    let leader = tokio::spawn(async move { http_read(&a1, &w1, ReadMode::Fresh).await });
+    h.native.gate.wait_entered().await;
+    let (a2, w2) = (h.app.clone(), h.ws.clone());
+    let follower = tokio::spawn(async move { http_read(&a2, &w2, ReadMode::Validated).await });
+    wait_for("follower Join before failing GET", || h.app.linked_events.lock().unwrap().test_joins >= 1).await;
+    h.native.gate.open();
+
+    let upstream_msg = crate::opencode::upstream_error().1.0["error"].clone();
+    let leader_err = leader.await.unwrap().err().expect("leader must fail on failing GET /api/worktree");
+    let follower_err = follower.await.unwrap().err().expect("joined follower must receive the same failure");
+    assert_ne!(leader_err.1.0["error"], upstream_msg, "error must not be masked by RESTART_LIMIT exhaustion");
+    assert_eq!(follower_err.1.0["error"], leader_err.1.0["error"]);
+    assert_eq!(h.refreshes(), 2, "must not restart POST /api/worktree/refresh on post-refresh error");
+    assert_eq!(h.gets(), 2, "must not restart GET /api/worktree on post-refresh error");
+    assert!(
+        h.app
+            .linked_events
+            .lock()
+            .unwrap()
+            .http_entries
+            .get(&(h.id, HttpLane::Discovery))
+            .is_some_and(|entry| entry.retry_at.is_some() && entry.loading.is_none()),
+        "valid post-refresh error must arm retry_at backoff"
+    );
+
+    // 2. Passive Cached refresh after backoff expires must also stop after one attempt and re-arm
+    //    `retry_at` instead of spinning in an unbounded follow-up loop.
+    h.app.linked_events.lock().unwrap().advance_for_test(Duration::from_secs(11));
+    let retained = h.list_json(None).await;
+    assert_eq!(retained["worktrees"].as_array().unwrap().len(), 1);
+    wait_for("passive refresh error settles with retry_at", || {
+        let cache = h.app.linked_events.lock().unwrap();
+        cache
+            .http_entries
+            .get(&(h.id, HttpLane::Discovery))
+            .is_some_and(|entry| entry.loading.is_none() && entry.retry_at.is_some_and(|t| t > Instant::now()))
+    })
+    .await;
+    assert_eq!(h.refreshes(), 3, "passive refresh error must not spin in follow-up retries");
+    assert_eq!(h.gets(), 3, "passive refresh error must execute GET /api/worktree once");
 }

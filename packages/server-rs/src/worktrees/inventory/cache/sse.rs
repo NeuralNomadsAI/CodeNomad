@@ -159,7 +159,7 @@ async fn sse_catalogue(
                             } else {
                                 "err"
                             });
-                            res.ok().map(|(cat, _)| Arc::new(cat))
+                            res.ok().map(Arc::new)
                         }
                     };
                     let mut result = run_attempt("sse", SCAN_TIMEOUT).await;

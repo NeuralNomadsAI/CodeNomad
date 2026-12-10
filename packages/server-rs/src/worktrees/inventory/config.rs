@@ -255,9 +255,9 @@ fn push_system_prefixes(found: &mut Vec<PathBuf>, candidate: &Path) {
     }
 }
 
-fn default_system_config_paths(env: &ConfigEnvSnapshot) -> Vec<PathBuf> {
+fn default_system_config_paths() -> Vec<PathBuf> {
     static GIT_SYSTEM_PATHS: OnceLock<Vec<PathBuf>> = OnceLock::new();
-    let mut paths = GIT_SYSTEM_PATHS
+    GIT_SYSTEM_PATHS
         .get_or_init(|| {
             let mut found = Vec::new();
             #[cfg(not(windows))]
@@ -277,16 +277,7 @@ fn default_system_config_paths(env: &ConfigEnvSnapshot) -> Vec<PathBuf> {
             }
             found
         })
-        .clone();
-    #[cfg(windows)]
-    if let Some(program_data) = env.program_data.as_deref().filter(|v| !v.is_empty()) {
-        let pd = PathBuf::from(program_data).join("Git").join("config");
-        if admit_local_path(&pd) && !paths.contains(&pd) {
-            paths.push(pd);
-        }
-    }
-    let _ = env;
-    paths
+        .clone()
 }
 
 fn candidate_config_paths(common: &Path, admin: &Path, env: &ConfigEnvSnapshot) -> Option<Vec<PathBuf>> {
@@ -311,8 +302,12 @@ fn candidate_config_paths(common: &Path, admin: &Path, env: &ConfigEnvSnapshot) 
                 }
             }
             None => {
-                for path in default_system_config_paths(env) {
+                for path in default_system_config_paths() {
                     insert_admitted(path)?;
+                }
+                #[cfg(windows)]
+                if let Some(program_data) = env.program_data.as_deref().filter(|v| !v.is_empty()) {
+                    insert_admitted(PathBuf::from(program_data).join("Git").join("config"))?;
                 }
             }
         }
@@ -385,7 +380,7 @@ fn resolve_include_target(origin: Option<&Path>, value: &str, env: &ConfigEnvSna
             None
         }
     }) {
-        if is_rejected_raw_path(rest) {
+        if rest.starts_with('/') || rest.starts_with('\\') || is_raw_absolute(rest) || is_rejected_raw_path(rest) {
             return None;
         }
         let resolved = env.tilde_home()?.join(rest);
@@ -433,6 +428,13 @@ fn read_bounded_config_file(path: &Path) -> Option<Vec<u8>> {
     let mut bytes = Vec::new();
     file.take((MAX_INCLUDE_IF_BYTES + 1) as u64).read_to_end(&mut bytes).ok()?;
     (bytes.len() <= MAX_INCLUDE_IF_BYTES).then_some(bytes)
+}
+
+fn include_if_condition_is_watch_safe(key: &str) -> bool {
+    let Some(cond) = key.strip_prefix("includeif.").and_then(|rest| rest.strip_suffix(".path")) else {
+        return false;
+    };
+    cond.starts_with("gitdir:") || cond.starts_with("gitdir/i:") || cond.starts_with("hasconfig:remote.*.url:")
 }
 
 fn analyze_config(
@@ -486,6 +488,9 @@ fn analyze_config(
                 watch_ok = false;
             }
         } else if key.starts_with("includeif.") {
+            if !include_if_condition_is_watch_safe(key) {
+                watch_ok = false;
+            }
             if key.ends_with(".path") && is_null_device(Path::new(value)) {
                 // Including the null device is empty and cannot set topology keys.
             } else if key.ends_with(".path")
@@ -511,10 +516,12 @@ fn analyze_config(
         for target in &include_if_targets {
             let Some(Some(before)) = config_stamp_unchecked(target) else {
                 verifier = RootVerifier::Git;
+                watch_ok = false;
                 break;
             };
             let Some(bytes) = read_bounded_config_file(target) else {
                 verifier = RootVerifier::Git;
+                watch_ok = false;
                 break;
             };
             let Some(Some(after)) = config_stamp_unchecked(target) else {
@@ -524,15 +531,16 @@ fn analyze_config(
             };
             if before != after || !include_if_file_is_topology_safe(&bytes) {
                 verifier = RootVerifier::Git;
-                if before != after {
-                    watch_ok = false;
-                }
+                watch_ok = false;
                 break;
             }
             include_if_files.push((target.clone(), Some(before)));
         }
     }
     if matches!(verifier, RootVerifier::Git) {
+        if !include_if_targets.is_empty() {
+            watch_ok = false;
+        }
         include_if_files.clear();
     }
 

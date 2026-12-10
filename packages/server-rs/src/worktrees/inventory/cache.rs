@@ -122,7 +122,7 @@ type CachedError = (Status, Value, bool);
 type SseFlightResult = Option<Option<Arc<Catalogue>>>;
 type SseRead = SharedFuture<BoxFuture<'static, SseFlightResult>>;
 type HttpFlightSuccess = (HttpSnapshot, Option<Arc<crate::opencode::Endpoint>>, u64, bool, u64);
-type HttpFlightError = (CachedError, Option<Arc<crate::opencode::Endpoint>>);
+type HttpFlightError = (CachedError, Option<Arc<crate::opencode::Endpoint>>, u64);
 type HttpFlightResult = Option<Result<HttpFlightSuccess, HttpFlightError>>;
 type HttpRead = SharedFuture<BoxFuture<'static, HttpFlightResult>>;
 
