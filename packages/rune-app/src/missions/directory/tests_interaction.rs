@@ -725,7 +725,7 @@ fn clicking_sub_mission_node_selects_child_and_parent_breadcrumb_navigates_back(
     use std::rc::Rc;
 
     let mut parent = summary("msn-root", "Parent Mission");
-    parent.task_count = Some(1);
+    parent.task_count = Some(2);
     let mut child = summary("msn-sub", "Child Sub-Mission");
     child.parent_id = Some("msn-root".into());
     child.root_id = Some("msn-root".into());

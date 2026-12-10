@@ -153,6 +153,7 @@ impl TaskRows {
         self.view_tasks::<S>(None, None, None, None, Rc::default())
     }
 
+    #[cfg(test)]
     pub fn view_tasks<S: 'static>(
         self: &Rc<Self>,
         selected_task_id: Option<String>,
