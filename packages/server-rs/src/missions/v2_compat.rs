@@ -1,5 +1,6 @@
 //! Temporary v2 HTTP compatibility adapter over `missions-v3` RPCs.
 //! Keeps `codenomad-client` and `rune-app` working until they switch to native `/missions/v3` routes.
+use super::v2_compat_calendars::{calendar_view_id, fetch_live_automations, project_calendar_view};
 use super::v3_rpc::{OpenedWorkspace, call_rpc, open_workspace, valid_id};
 use crate::{Error, Shared, error};
 use axum::{
@@ -21,7 +22,7 @@ use std::{
 const NATIVE_PLAYBOOKS: &str = include_str!("../../contracts/mission-playbooks-native.json");
 const PANEL_PAGE_LIMIT: usize = 50;
 const ACTOR_PAGE_LIMIT: usize = 160;
-const JS_MAX: u64 = (1 << 53) - 1;
+pub(super) const JS_MAX: u64 = (1 << 53) - 1;
 
 static RECEIPTS: OnceLock<Mutex<HashMap<(String, String, String), Value>>> = OnceLock::new();
 
@@ -64,7 +65,7 @@ async fn playbooks(RawQuery(raw): RawQuery) -> Result<Response, Error> {
     Ok(([(axum::http::header::CONTENT_TYPE, "application/json")], NATIVE_PLAYBOOKS).into_response())
 }
 
-fn truncate_utf16(text: &str, max_units: usize) -> String {
+pub(super) fn truncate_utf16(text: &str, max_units: usize) -> String {
     let mut out = String::new();
     let mut used = 0;
     for ch in text.chars() {
@@ -117,10 +118,22 @@ fn rows_digest(rows: &[String]) -> String {
     URL_SAFE_NO_PAD.encode(hash.finalize())
 }
 
-fn map_status_and_run_state(v3_status: &str) -> (&'static str, &'static str) {
-    match v3_status {
+fn map_status_and_run_state(doc: &Value) -> (&'static str, &'static str) {
+    match doc["status"].as_str().unwrap_or("running") {
         "draft" => ("active", "prepared"),
-        "running" | "idle" => ("active", "running"),
+        "running" => ("active", "running"),
+        "idle" => {
+            let has_schedules = doc["schedules"].as_array().is_some_and(|arr| !arr.is_empty());
+            if !has_schedules {
+                return ("active", "running");
+            }
+            match doc["runs"].as_array().and_then(|runs| runs.last()) {
+                Some(last) if last["status"].as_str() == Some("failed") => ("failed", "running"),
+                Some(last) if last["status"].as_str() == Some("stopped") => ("stopped", "running"),
+                Some(_) => ("completed", "running"),
+                None => ("active", "prepared"),
+            }
+        }
         "paused" => ("active", "paused"),
         "stopped" => ("active", "stopped"),
         "completed" => ("completed", "running"),
@@ -142,7 +155,7 @@ fn map_node_status(v3_status: &str) -> &'static str {
     }
 }
 
-fn normalize_template(raw: Option<&str>) -> &'static str {
+pub(super) fn normalize_template(raw: Option<&str>) -> &'static str {
     match raw.unwrap_or("custom") {
         "debug" => "debug",
         "wayfinder" => "wayfinder",
@@ -176,7 +189,7 @@ fn actor_count(doc: &Value) -> u64 {
 }
 
 fn project_summary(doc: &Value) -> Value {
-    let (status, run_state) = map_status_and_run_state(doc["status"].as_str().unwrap_or("running"));
+    let (status, run_state) = map_status_and_run_state(doc);
     let nodes = doc["nodes"].as_array().map(Vec::as_slice).unwrap_or(&[]);
     let title = doc["title"].as_str().map(str::trim).filter(|s| !s.is_empty()).map(|s| truncate_utf16(s, 60));
     let objective = truncate_utf16(doc["objective"].as_str().unwrap_or_default(), 1004);
@@ -337,7 +350,7 @@ fn project_tasks_and_reports(doc: &Value) -> (Vec<Value>, Vec<Value>, serde_json
 }
 
 fn project_map_header(doc: &Value, project: &str, canonical: &str, dir: &str) -> Value {
-    let (status, run_state) = map_status_and_run_state(doc["status"].as_str().unwrap_or("running"));
+    let (status, run_state) = map_status_and_run_state(doc);
     let coord_sid = coordinator_session_id(doc);
     let title = doc["title"].as_str().map(str::trim).filter(|s| !s.is_empty()).map(|s| truncate_utf16(s, 60));
     let objective = doc["objective"].as_str().unwrap_or_default();
@@ -922,7 +935,7 @@ fn build_task_marks_envelope(project: &str, mission_id: &str, doc: &Value, req: 
 
 fn build_activity_envelope(project: &str, dir: &str, mission_id: &str, doc: &Value, req: &Value) -> Value {
     let rev = doc["revision"].as_u64().unwrap_or(1).min(JS_MAX);
-    let (status, run_state) = map_status_and_run_state(doc["status"].as_str().unwrap_or("running"));
+    let (status, run_state) = map_status_and_run_state(doc);
     let coord_sid = coordinator_session_id(doc);
     let title = doc["title"].as_str().filter(|s| !s.is_empty()).unwrap_or("Coordinator");
     let all_actors = vec![json!({
@@ -1044,17 +1057,6 @@ async fn panel_page(
 
 const CAL_ID_PREFIX: &str = "cal:";
 
-fn calendar_view_id(doc: &Value) -> Option<&str> {
-    let mission_id = doc["id"].as_str().filter(|s| valid_id(s, 240))?;
-    let tagged = doc["schedules"]
-        .as_array()
-        .and_then(|arr| arr.first())
-        .and_then(|s| s["id"].as_str())
-        .and_then(|s| s.strip_prefix(CAL_ID_PREFIX))
-        .filter(|s| valid_id(s, 240));
-    Some(tagged.unwrap_or(mission_id))
-}
-
 fn calendar_unsupported_event() -> Error {
     (
         Status::UNPROCESSABLE_ENTITY,
@@ -1064,86 +1066,6 @@ fn calendar_unsupported_event() -> Error {
             "reason": "event",
         })),
     )
-}
-
-fn project_calendar_view(doc: &Value) -> Option<Value> {
-    let schedules = doc["schedules"].as_array()?;
-    if schedules.is_empty() {
-        return None;
-    }
-    let mission_id = doc["id"].as_str().filter(|s| valid_id(s, 240))?;
-    let view_id = calendar_view_id(doc)?;
-    let title = doc["title"]
-        .as_str()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .or_else(|| doc["objective"].as_str().map(str::trim).filter(|s| !s.is_empty()))
-        .unwrap_or(mission_id);
-    let mut launch_when = Vec::new();
-    let rules: Vec<Value> = schedules
-        .iter()
-        .enumerate()
-        .filter_map(|(index, sched)| {
-            let trigger = sched.get("trigger").filter(|v| v.is_object())?;
-            let automation_id = sched["automationID"]
-                .as_str()
-                .or_else(|| sched["id"].as_str())
-                .filter(|s| valid_id(s, 240))
-                .map(str::to_owned)
-                .unwrap_or_else(|| format!("aut_{mission_id}_{index}"));
-            let tz = trigger["tz"].as_str().filter(|s| !s.trim().is_empty()).unwrap_or("UTC");
-            if trigger["type"].as_str() == Some("cron")
-                && let Some(expr) = trigger["cron"].as_str().map(str::trim).filter(|s| !s.is_empty())
-            {
-                launch_when.push(json!({
-                    "kind": "cron",
-                    "expression": expr,
-                    "zone": tz,
-                }));
-            }
-            let mut rule = json!({
-                "automationID": automation_id,
-                "trigger": trigger,
-                "tz": tz,
-                "runCount": 0,
-            });
-            if let Some(last_run) = sched["lastTickAt"].as_u64() {
-                rule["lastRunAt"] = json!(last_run.min(JS_MAX));
-            }
-            if let Some(outcome) = sched["lastOutcome"].as_str().filter(|s| !s.is_empty()) {
-                rule["lastOutcome"] = json!(outcome);
-            }
-            Some(rule)
-        })
-        .collect();
-    if rules.is_empty() {
-        return None;
-    }
-    let mut mission = json!({
-        "title": doc["title"],
-        "objective": doc["objective"],
-        "notes": doc["notes"],
-        "template": normalize_template(doc["template"].as_str()),
-        "taskMode": "native",
-    });
-    if let Some(sid) = doc["sessionID"].as_str().filter(|s| valid_id(s, 240)) {
-        mission["coordinatorSessionID"] = json!(sid);
-    }
-    if let Some(parent_id) = doc["parentID"].as_str().filter(|s| valid_id(s, 240)) {
-        mission["parentID"] = json!(parent_id);
-    }
-    let mut view = json!({
-        "id": view_id,
-        "title": truncate_utf16(title, 240),
-        "paused": doc["status"] == "paused",
-        "missionID": mission_id,
-        "mission": mission,
-        "rules": rules,
-    });
-    if !launch_when.is_empty() {
-        view["launch"] = json!({ "when": launch_when });
-    }
-    Some(view)
 }
 
 async fn resolve_calendar_mission_id(app: &Shared, wid: &str, calendar_id: &str) -> Result<Option<String>, Error> {
@@ -1167,18 +1089,26 @@ async fn resolve_calendar_mission_id(app: &Shared, wid: &str, calendar_id: &str)
 
 async fn list_calendars_response(app: &Shared, wid: &str) -> Result<Json<Value>, Error> {
     let (opened, out) = call_rpc(app, wid, "list", json!({}), false).await?;
-    let calendars: Vec<Value> = out["missions"]
+    let owned_docs: Vec<&Value> = out["missions"]
         .as_array()
-        .map(|items| {
-            items
-                .iter()
-                .filter_map(|item| {
-                    let doc = &item["mission"];
-                    opened.owns_doc(doc).then(|| project_calendar_view(doc)).flatten()
-                })
-                .collect()
-        })
+        .map(|items| items.iter().map(|item| &item["mission"]).filter(|doc| opened.owns_doc(doc)).collect())
         .unwrap_or_default();
+    let mut automation_ids: HashSet<String> = HashSet::new();
+    for doc in &owned_docs {
+        if let Some(schedules) = doc["schedules"].as_array() {
+            for sched in schedules {
+                if let Some(aid) = sched["automationID"].as_str().filter(|s| valid_id(s, 240)) {
+                    automation_ids.insert(aid.to_owned());
+                }
+            }
+        }
+    }
+    let automations = fetch_live_automations(app, &opened, &automation_ids).await;
+    if !automation_ids.is_empty() {
+        opened.verify_fence(app, wid)?;
+    }
+    let calendars: Vec<Value> =
+        owned_docs.into_iter().filter_map(|doc| project_calendar_view(doc, &automations)).collect();
     Ok(Json(json!({ "calendars": calendars })))
 }
 

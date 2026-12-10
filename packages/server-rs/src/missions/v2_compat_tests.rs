@@ -238,7 +238,7 @@ fn calendar_create_and_view_preserve_parent_id_and_match_client_schema() {
 
     let mut tagged_doc = child_draft_doc();
     tagged_doc["schedules"][0]["id"] = json!("cal:cal_client_9");
-    let view = project_calendar_view(&tagged_doc).unwrap();
+    let view = project_calendar_view(&tagged_doc, &HashMap::new()).unwrap();
     assert_eq!(view["id"], "cal_client_9");
     assert_eq!(view["paused"], false);
     assert_eq!(view["missionID"], "msn_child");
@@ -288,4 +288,149 @@ fn calendars_save_rejects_all_null_or_empty_payload() {
     let parent_only =
         build_calendar_save_input("msn_cal_1", "cal_client_1", &json!({ "parentID": "msn_root" })).unwrap_err();
     assert_eq!(parent_only.0, Status::BAD_REQUEST);
+}
+
+#[test]
+fn calendar_view_projects_event_conditions_live_next_due_and_run_history() {
+    use super::super::v2_compat_calendars::AutomationLive;
+
+    let runs: Vec<Value> = (0..25u64)
+        .map(|i| {
+            json!({
+                "id": format!("run_{i}"),
+                "trigger": "schedule",
+                "status": if i == 23 { "failed" } else { "completed" },
+                "startedAt": 1_700_000_000_000u64 + i * 1_000,
+                "endedAt": 1_700_000_000_500u64 + i * 1_000,
+            })
+        })
+        .collect();
+    let doc = json!({
+        "version": 3,
+        "id": "msn_dep",
+        "projectID": "proj_1",
+        "projectCanonical": "D:\\CodeNomad",
+        "parentID": Value::Null,
+        "rootID": "msn_dep",
+        "title": "Admin sécurité · Dependabot",
+        "objective": "Watch security PRs and alerts",
+        "template": "custom",
+        "status": "idle",
+        "sessionID": "ses_coord",
+        "revision": 9,
+        "createdAt": 1_700_000_000_000u64,
+        "updatedAt": 1_796_864_202_889u64,
+        "nodes": [],
+        "runs": runs,
+        "schedules": [{
+            "id": "cal:msn_cal_dep",
+            "name": "Admin sécurité · Dependabot",
+            "kind": "mission",
+            "enabled": true,
+            "trigger": { "type": "every", "every": "15 minutes", "tz": "Europe/Paris" },
+            "automationID": "aut_dep",
+            "conditions": [
+                {
+                    "kind": "repository-activity",
+                    "provider": "github",
+                    "host": "github.com",
+                    "repository": "NeuralNomadsAI/CodeNomad",
+                    "event": "pull-request-opened",
+                    "author": "dependabot[bot]",
+                },
+                {
+                    "kind": "github-security-alert",
+                    "repository": "neuralnomadsai/codenomad",
+                },
+                {
+                    "kind": "repository-activity",
+                    "provider": "github",
+                    "host": "github.com",
+                    "repository": "NeuralNomadsAI/CodeNomad",
+                    "event": "pull-request-opened",
+                    "author": "github-actions[bot]",
+                },
+            ],
+            "lastTickAt": 1_796_864_201_310u64,
+            "lastOutcome": "waiting",
+        }],
+    });
+    let mut live = HashMap::new();
+    live.insert(
+        "aut_dep".to_owned(),
+        AutomationLive {
+            next_due_at: Some(1_796_865_101_295),
+            last_run_at: Some(1_796_864_201_310),
+            last_outcome: Some("fired".to_owned()),
+            run_count: 4,
+        },
+    );
+
+    let view = project_calendar_view(&doc, &live).unwrap();
+    assert_eq!(view["id"], "msn_cal_dep");
+    assert_eq!(view["paused"], false);
+    assert_eq!(view["rules"][0]["nextDueAt"], 1_796_865_101_295u64);
+    assert_eq!(view["rules"][0]["runCount"], 4);
+    assert_eq!(
+        view["launch"]["when"],
+        json!([
+            {
+                "kind": "repository-activity",
+                "provider": "github",
+                "host": "github.com",
+                "repository": "NeuralNomadsAI/CodeNomad",
+                "event": "pull-request-created",
+                "author": "dependabot[bot]",
+            },
+            {
+                "kind": "github-security-alert",
+                "repository": "neuralnomadsai/codenomad",
+            },
+            {
+                "kind": "repository-activity",
+                "provider": "github",
+                "host": "github.com",
+                "repository": "NeuralNomadsAI/CodeNomad",
+                "event": "pull-request-created",
+                "author": "github-actions[bot]",
+            },
+        ])
+    );
+    assert_eq!(view["last"]["outcome"], "waiting");
+    assert_eq!(view["last"]["missionID"], "msn_dep");
+    assert_eq!(view["last"]["coordinatorSessionID"], "ses_coord");
+    assert_eq!(view["last"]["launches"], 25);
+    assert_eq!(view["last"]["at"], 1_796_864_201_310u64);
+    let history = view["last"]["history"].as_array().unwrap();
+    assert_eq!(history.len(), 20);
+    assert_eq!(history[0]["at"], 1_700_000_005_500u64);
+    assert_eq!(history[19]["at"], 1_700_000_024_500u64);
+
+    let summary = project_summary(&doc);
+    assert_eq!(summary["status"], "completed");
+    assert_eq!(summary["runState"], "running");
+
+    let mut never_ran = doc.clone();
+    never_ran["runs"] = json!([]);
+    let prepared = project_summary(&never_ran);
+    assert_eq!(prepared["status"], "active");
+    assert_eq!(prepared["runState"], "prepared");
+
+    let mut paused = doc.clone();
+    paused["status"] = json!("paused");
+    let paused_view = project_calendar_view(&paused, &live).unwrap();
+    assert_eq!(paused_view["paused"], true);
+    assert!(paused_view["rules"][0].get("nextDueAt").is_none());
+
+    let mut unmapped = doc;
+    unmapped["schedules"][0]["conditions"] = json!([{
+        "kind": "repository-activity",
+        "provider": "github",
+        "host": "github.com",
+        "repository": "NeuralNomadsAI/CodeNomad",
+        "activity": "all",
+    }]);
+    let unmapped_view = project_calendar_view(&unmapped, &live).unwrap();
+    assert!(unmapped_view.get("launch").is_none());
+    assert_eq!(unmapped_view["rules"][0]["nextDueAt"], 1_796_865_101_295u64);
 }
