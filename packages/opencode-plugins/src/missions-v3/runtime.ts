@@ -15,7 +15,7 @@ import { withMissionLifecycleLock } from "./runtime-locks"
 import { runScheduleTick, type ScheduleTickResult } from "./runtime-schedule"
 import {
   MISSION_OBJECTIVE_MAX, MISSION_SUMMARY_MAX, MISSION_TITLE_MAX, MISSION_V3_VERSION,
-  isTerminalMissionStatus, makeId, trimText,
+  isTerminalMissionStatus, makeId, ownedByProject, trimText,
   type MissionControlAction, type MissionDocV3, type MissionNodeStatus, type MissionNodeV3,
   type MissionReportOutcome, type MissionReportV3, type MissionRunV3, type MissionScheduleV3,
   type MissionStatus, type MissionTemplateId, type MissionTreeRollup,
@@ -169,7 +169,9 @@ export class MissionRuntimeV3 {
           : Effect.fail(error),
       )),
     ) : undefined
-    if (existing && existing.projectID !== doc.projectID) throw new Error("Calendar coordinator belongs to another project")
+    if (existing && !ownedByProject(existing.projectID, existing.location?.directory, doc.projectID, doc.projectCanonical)) {
+      throw new Error("Calendar coordinator belongs to another project")
+    }
     const parent = !existing && doc.parentID ? await this.store.get(doc.parentID) : undefined
     const sessionID = existing?.id ?? await this.createMissionSession(doc.id, doc.rootID, doc.parentID, doc.title, parent?.sessionID, directory)
     return this.store.update(doc.id, doc.revision, ({ migrationCalendarDirectory: _, ...current }) => ({
@@ -762,7 +764,9 @@ export class MissionRuntimeV3 {
           .get({ sessionID: Session.ID.make(cursor) })
           .pipe(Effect.catch(error => (isNotFound(error) ? Effect.succeed(undefined) : Effect.fail(error)))),
       )
-      const parentID = info && (!info.projectID || info.projectID === this.store.projectID) ? info.parentID : undefined
+      const parentID = info && (!info.projectID
+        || ownedByProject(info.projectID, info.location?.directory, this.store.projectID, this.store.projectCanonical))
+        ? info.parentID : undefined
       if (!parentID || seen.has(parentID)) return { role: "none" }
       seen.add(parentID)
       const ancestor = findDirectOwner(parentID)

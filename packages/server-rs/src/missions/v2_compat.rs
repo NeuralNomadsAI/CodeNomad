@@ -945,6 +945,10 @@ fn escaped_len(c: char) -> usize {
 /// Re-slices a built page so each response stays under the client's 64 KiB body limit.
 /// The client resumes with `cursor` (row index, UTF-16 offset) until `next` is null.
 fn paginate(envelope: &mut Value, cursor: Option<&Value>) {
+    if cursor.is_some_and(|c| envelope.get("page").is_some_and(|page| c["digest"] != page["digest"])) {
+        *envelope = json!({ "available": false, "reason": "changed" });
+        return;
+    }
     let Some(page) = envelope.get_mut("page") else { return };
     let rows: Vec<String> = page["pieces"]
         .as_array()
@@ -965,7 +969,8 @@ fn paginate(envelope: &mut Value, cursor: Option<&Value>) {
             }
             units += c.len_utf16();
         }
-        let (mut stop, mut taken) = (start, offset);
+        // `units` is the character boundary at or after the requested offset.
+        let (mut stop, mut taken) = (start, units);
         for c in text[start..].chars() {
             let cost = escaped_len(c);
             if cost > budget && stop > start {
@@ -975,7 +980,7 @@ fn paginate(envelope: &mut Value, cursor: Option<&Value>) {
             stop += c.len_utf8();
             taken += c.len_utf16();
         }
-        pieces.push(json!({ "index": index, "offset": offset, "characters": characters, "text": &text[start..stop] }));
+        pieces.push(json!({ "index": index, "offset": units, "characters": characters, "text": &text[start..stop] }));
         if taken < characters {
             offset = taken;
             break;

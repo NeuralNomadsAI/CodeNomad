@@ -3,7 +3,8 @@ import type { Schema } from "effect"
 import {
   MISSION_MAX_NODES, MISSION_MAX_REPORTS, MISSION_MAX_RUNS, MISSION_MAX_SCHEDULES,
   MISSION_OBJECTIVE_MAX, MISSION_TITLE_MAX, MISSION_V3_VERSION,
-  decodeMissionDocOption, missionDocKey, missionMigratedKey, missionProjectPrefix, projectTokenFor, stableToken, stripUndefined,
+  GLOBAL_PROJECT_ID as GLOBAL_PROJECT, decodeMissionDocOption, missionDocKey, missionMigratedKey, missionProjectPrefix,
+  ownedByProject, projectTokenFor, stableToken, stripUndefined,
   trimText, validateMissionDocInvariants,
   type MissionDocV3, type MissionEventConditionV3, type MissionGoalStateV3, type MissionNodeStatus, type MissionNodeV3,
   type MissionReportV3, type MissionRunV3, type MissionScheduleV3, type MissionStatus, type MissionTemplateId, type MissionTriggerV3,
@@ -15,7 +16,6 @@ const LEGACY_JOURNAL_PREFIX = "codenomad-missions/v2"
 const LEGACY_CALENDAR_PREFIX = "codenomad-missions/calendar-v1"
 const LEGACY_GOAL_PREFIX = "codenomad-missions/coordinator-goal-v1"
 const LEGACY_CALENDAR_CODE = "return { state: { last: await tools.codenomad.mission_calendar_run(args) } }"
-const GLOBAL_PROJECT = "global"
 const VALID_TEMPLATES = new Set<MissionTemplateId>(["custom", "debug", "wayfinder", "delivery", "compare"])
 
 export interface MigrationReport {
@@ -91,13 +91,14 @@ function legacyCalendarID(raw: unknown): string | undefined {
 /** The native Automation owns the recurring rule; a calendar's last launch is a one-time Mission. */
 function readLegacyCalendars(
   projectID: string,
+  projectCanonical: string,
   automations: readonly LegacyAutomation[],
   slots: ReadonlyMap<string, JsonObj>,
   tombstoned: ReadonlySet<string>,
 ) {
   const calendars = new Map<string, { directory: string; args: JsonObj; slot?: JsonObj; schedules: MissionScheduleV3[] }>()
   for (const { id, projectID: owner, sessionID, directory, name, trigger, tz, status, action } of automations) {
-    if (owner !== projectID || status === "done" || action.type !== "code"
+    if (owner !== projectID || !ownedByProject(owner, directory, projectID, projectCanonical) || status === "done" || action.type !== "code"
       || action.code !== LEGACY_CALENDAR_CODE || !isObj(action.args)) continue
     if (trigger.type !== "cron" && trigger.type !== "every") continue
     // v2 reserved a calendar carrier per project and directory.
@@ -397,7 +398,7 @@ async function convertLegacy(
     if (launched && str(launched.missionID)) calendarByMission.set(str(launched.missionID)!, entry.value)
     if (str(entry.value.coordinatorSessionID)) calendarBySession.set(str(entry.value.coordinatorSessionID)!, entry.value)
   }
-  const nativeCalendars = readLegacyCalendars(legacyProjectID, automations, calendarSlots, tombstoned)
+  const nativeCalendars = readLegacyCalendars(legacyProjectID, projectCanonical, automations, calendarSlots, tombstoned)
 
   const goalByMission = new Map<string, MissionGoalStateV3>()
   for (const entry of goalEntries) {

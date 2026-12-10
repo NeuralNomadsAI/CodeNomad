@@ -163,6 +163,10 @@ fn oversized_summary_page_resumes_by_cursor_under_the_client_body_limit() {
     }
     assert!(responses > 1);
     assert_eq!(rebuilt, rows);
+
+    let mut stale = build_list_page_envelope("summaries", "proj_1", &rows, &req);
+    paginate(&mut stale, Some(&json!({ "digest": rows_digest(&rows[1..]), "index": 1, "offset": 0 })));
+    assert_eq!(stale, json!({ "available": false, "reason": "changed" }));
 }
 
 #[test]

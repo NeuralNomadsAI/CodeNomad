@@ -1,4 +1,5 @@
 import { createHash, randomBytes } from "node:crypto"
+import path from "node:path"
 import { Schema } from "effect"
 
 export const MISSION_V3_VERSION = 3 as const
@@ -167,6 +168,21 @@ export function stableToken(value: string, length = 24): string {
 
 export function projectTokenFor(projectID: string, projectCanonical: string): string {
   return stableToken(`${projectID}\0${projectCanonical}`, 24)
+}
+
+/** OpenCode up to 2.4 gave every folder without a Git commit this project ID; later versions keep it on older records. */
+export const GLOBAL_PROJECT_ID = "global"
+
+/**
+ * Whether a session or Automation owned by `ownerID` in `directory` belongs to this project: its own ID, or `global`
+ * inside this project's folder (never another folder's `global` records).
+ */
+export function ownedByProject(ownerID: string | undefined, directory: string | undefined, projectID: string, projectCanonical: string): boolean {
+  if (!ownerID) return false
+  if (ownerID !== GLOBAL_PROJECT_ID) return ownerID === projectID
+  if (!directory) return false
+  const relative = path.relative(projectCanonical, directory)
+  return relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative))
 }
 
 export function missionDocKey(projectToken: string, missionID: string): string {

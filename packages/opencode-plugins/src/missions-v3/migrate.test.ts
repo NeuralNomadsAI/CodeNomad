@@ -494,6 +494,25 @@ describe("recoverGlobalProjectMissions (folder that lost the `global` project ID
     assert.equal(await store.get("msn_kept"), undefined)
   })
 
+  it("adopts this folder's `global` calendar, never another folder's", async () => {
+    const storage = createMemoryStorage()
+    const calendar = (id: string, directory: string) => ({
+      id: Automation.ID.make(id), projectID: ProjectID.make("global"), directory,
+      sessionID: Session.ID.make(`ses_cn_schedule_calendar_${projectTokenFor("global", directory)}`),
+      name: id, status: "active" as const, tz: "UTC", trigger: { type: "cron" as const, cron: "0 9 * * *" },
+      action: {
+        type: "code" as const,
+        code: "return { state: { last: await tools.codenomad.mission_calendar_run(args) } }",
+        args: { calendar: `cal_${id}`, title: id },
+      },
+    })
+    const automations = [calendar("aut_mine", canonical), calendar("aut_other", "E:\\Work\\OtherFolder")]
+    const report = await recoverGlobalProjectMissions(storage, projectID, canonical, () => 5000, async () => automations)
+    const docs = await new MissionStoreV3(storage, projectID, canonical).list()
+    assert.deepEqual(docs.map(d => d.title), ["aut_mine"])
+    assert.deepEqual(report.missionIDs, docs.map(d => d.id))
+  })
+
   it("moves v3 documents migrated under `global` without overwriting current ones", async () => {
     const storage = createMemoryStorage()
     const doc = (id: string, owner: string, title: string, createdAt: number): MissionDocV3 => ({

@@ -33,7 +33,7 @@ pub fn normalize(directory: &str) -> String {
     let drive = b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && b[2] == b'/';
     if drive || n.starts_with("//") { n.to_lowercase() } else { n.to_string() }
 }
-fn contains(root: &str, target: &str) -> bool {
+pub(crate) fn contains(root: &str, target: &str) -> bool {
     target == root || target.starts_with(&if root.ends_with('/') { root.to_string() } else { format!("{root}/") })
 }
 fn overlap(left: &str, right: &str) -> bool {
