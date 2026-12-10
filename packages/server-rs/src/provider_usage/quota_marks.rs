@@ -50,6 +50,7 @@ struct StepRecord {
     at: f64,
     provider_id: Option<String>,
     model_id: Option<String>,
+    after_seq: Option<u64>,
 }
 
 /// OpenCode keeps no reset time for `provider.quota` failures. A rolling 5-hour
@@ -472,7 +473,23 @@ impl QuotaMarks {
         if !at.is_finite() {
             return;
         }
-        self.steps.insert(session_id.to_owned(), StepRecord { at, provider_id, model_id }, MAX_STEPS);
+        self.steps.insert(session_id.to_owned(), StepRecord { at, provider_id, model_id, after_seq: None }, MAX_STEPS);
+    }
+
+    /// Marks the start of a retry on a rotated account at the current switch watermark,
+    /// avoiding a future timestamp that same-millisecond calls would reject.
+    pub(super) fn retry_started(
+        &mut self,
+        session_id: &str,
+        at: f64,
+        provider_id: Option<String>,
+        model_id: Option<String>,
+    ) {
+        if !at.is_finite() {
+            return;
+        }
+        let after_seq = Some(self.sequence);
+        self.steps.insert(session_id.to_owned(), StepRecord { at, provider_id, model_id, after_seq }, MAX_STEPS);
     }
 
     pub(super) fn step_for(&self, session_id: &str, failed_at: f64) -> (f64, Option<String>, Option<String>) {
@@ -482,6 +499,15 @@ impl QuotaMarks {
             return (step.at, step.provider_id.clone(), step.model_id.clone());
         }
         (failed_at - UNOBSERVED_STEP_MS, None, None)
+    }
+
+    pub(super) fn retry_step_for(&self, session_id: &str, failed_at: f64) -> (f64, Option<u64>) {
+        if let Some(step) = self.steps.get(&session_id.to_owned())
+            && (step.after_seq.is_some() || step.at <= failed_at)
+        {
+            return (step.at, step.after_seq);
+        }
+        (failed_at - UNOBSERVED_STEP_MS, None)
     }
 }
 

@@ -11,7 +11,7 @@ use tokio::time::Instant;
 
 use super::{
     Endpoint, google, plans,
-    quota_marks::{error_reset, is_limit_error, parse_limit_name},
+    quota_marks::{QuotaMarks, error_reset, is_limit_error, parse_limit_name},
     selection::{
         ActivationGuard, ReadState, accepts_method, adapter_for_provider, build_credential, native_credentials,
         native_integration, native_provider, native_session, read_credential_quota,
@@ -210,18 +210,18 @@ pub(super) async fn decide_retry(
         if !app.native.current(endpoint) {
             return keep();
         }
-        let (epoch, manual, step_started_at) = {
+        let (epoch, manual, step_started_at, step_after_seq) = {
             let inner = state.inner.lock().unwrap();
-            let (started, _, _) = inner.marks.step_for(session_id, now_ms() as f64);
-            (inner.epoch, inner.manual, started)
+            let (started, after_seq) = inner.marks.retry_step_for(session_id, now_ms() as f64);
+            (inner.epoch, inner.manual, started, after_seq)
         };
         let policy_revision = service.policy_revision();
-        // A retry on a rotated account restarts this session's step baseline, so the switch that
-        // produced it is not read again as another session's switch on the next failure.
+        // A retry on a rotated account advances this session's switch watermark, so the switch
+        // that produced it is not read again as another session's switch on the next failure.
         let rotated_retry = || {
-            state.inner.lock().unwrap().marks.step_started(
+            state.inner.lock().unwrap().marks.retry_started(
                 session_id,
-                (now_ms() + 1) as f64,
+                now_ms() as f64,
                 Some(provider_id.to_owned()),
                 Some(model_id.to_owned()),
             );
@@ -249,13 +249,17 @@ pub(super) async fn decide_retry(
                 && let Some(current) = build_credential(spec, current_entry, now_ms())
             {
                 let current_scope = current.quota_scope(Some(model_id));
+                let switched_for_step = |marks: &QuotaMarks| match step_after_seq {
+                    Some(seq) => marks.changed_after(integration_id, seq),
+                    None => marks.switched_since(integration_id, step_started_at),
+                };
 
                 // Concurrent-subagent guard: if another session already rotated this integration
                 // after our failing attempt started and the new active account is usable, retry
                 // immediately on it without falsely marking it exhausted.
                 let already_switched = {
                     let mut inner = state.inner.lock().unwrap();
-                    inner.marks.switched_since(integration_id, step_started_at)
+                    switched_for_step(&inner.marks)
                         && !inner.marks.has(integration_id, selected_id, &current_scope, now_ms())
                 };
                 let current_read = read_credential_quota(&app.provider_usage, &current, http, Some(model_id)).await;
@@ -282,10 +286,7 @@ pub(super) async fn decide_retry(
 
                 {
                     let mut inner = state.inner.lock().unwrap();
-                    if epoch == inner.epoch
-                        && inner.manual == 0
-                        && !inner.marks.switched_since(integration_id, step_started_at)
-                    {
+                    if epoch == inner.epoch && inner.manual == 0 && !switched_for_step(&inner.marks) {
                         inner.marks.mark_until(
                             integration_id,
                             selected_id,
