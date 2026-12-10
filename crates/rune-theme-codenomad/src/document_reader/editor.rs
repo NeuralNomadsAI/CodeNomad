@@ -121,14 +121,11 @@ pub(crate) fn build_code_kit(
 pub fn code_kit(dark: bool) -> crate::KitRef {
     if let Some(palette) = crate::palettes::active(dark) {
         return match palette {
-            crate::palettes::ResolvedPalette::BuiltIn(palette) => crate::KitRef::static_kit(
-                palette
-                    .code
-                    .get_or_init(|| {
-                        build_code_kit(dark, &kit(dark), tokens(dark).color("surface-inset"))
-                    })
-                    .as_ref(),
-            ),
+            crate::palettes::ResolvedPalette::BuiltIn(palette) => {
+                crate::KitRef::static_kit(palette.code.get_or_init(|| {
+                    build_code_kit(dark, &kit(dark), tokens(dark).color("surface-inset"))
+                }))
+            }
             crate::palettes::ResolvedPalette::Custom(palette) => {
                 crate::KitRef::dynamic(palette, crate::kit::DynamicKit::Code)
             }
@@ -137,8 +134,7 @@ pub fn code_kit(dark: bool) -> crate::KitRef {
     static KITS: [OnceLock<Box<rune_kit::Kit>>; 4] = [const { OnceLock::new() }; 4];
     crate::KitRef::static_kit(
         KITS[crate::palette_index(dark)]
-            .get_or_init(|| build_code_kit(dark, &kit(dark), tokens(dark).color("surface-inset")))
-            .as_ref(),
+            .get_or_init(|| build_code_kit(dark, &kit(dark), tokens(dark).color("surface-inset"))),
     )
 }
 
