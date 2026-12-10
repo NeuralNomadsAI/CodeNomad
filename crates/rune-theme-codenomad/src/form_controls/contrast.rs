@@ -358,12 +358,18 @@ pub(super) fn checked_checkbox_colors(t: &Tokens, card_fill: Color) -> (Color, C
         )
     };
     let active_fill_bgs = composite_over(indicator_fill, &rest);
-    let mark = contrasting_color(
-        t,
-        &["text-on-accent", "text-primary", "surface-field"],
-        &active_fill_bgs,
-        3.0,
-    );
+    let preferred_mark = crate::selection_controls::selection_mark_on(indicator_fill);
+    let mark =
+        if indicator_fill.a >= 0.99 && worst_contrast(preferred_mark, &active_fill_bgs) >= 3.0 {
+            preferred_mark
+        } else {
+            contrasting_color(
+                t,
+                &["text-on-accent", "text-primary", "surface-field"],
+                &active_fill_bgs,
+                3.0,
+            )
+        };
     (indicator_fill, indicator_border, mark)
 }
 

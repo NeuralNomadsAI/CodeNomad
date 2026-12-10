@@ -178,7 +178,7 @@ pub(crate) fn build_from(
         } else {
             c("surface-field")
         },
-        knob_on: c("text-on-accent"),
+        knob_on: crate::selection_controls::selection_mark_on(c("accent-primary")),
         success: state("status-ready-bg", "status-ready-fg"),
         warning: state("status-starting-bg", "status-starting-fg"),
         danger: state("status-error-bg", "status-error-fg"),
@@ -365,7 +365,7 @@ pub(crate) fn build_from(
     metrics.checkbox = Some(CheckboxColors {
         fill: c("accent-primary"),
         border: c("accent-primary"),
-        mark: c("text-on-accent"),
+        mark: crate::selection_controls::selection_mark_on(c("accent-primary")),
     });
     Kit {
         dark,
@@ -461,7 +461,10 @@ mod tests {
             let checkbox = k.metrics.checkbox.expect("checkbox colours");
             assert_eq!(checkbox.fill, t.color("accent-primary"));
             assert_eq!(checkbox.border, t.color("accent-primary"));
-            assert_eq!(checkbox.mark, t.color("text-on-accent"));
+            assert_eq!(
+                checkbox.mark,
+                crate::selection_controls::selection_mark_on(t.color("accent-primary"))
+            );
 
             let code_area = crate::document_reader::editor::metrics(dark);
             assert_eq!(code_area.style, crate::document_reader::source_font(dark));

@@ -300,3 +300,91 @@ fn radio_group_enforces_round_indicator_and_roving_keyboard_selection() {
     send_key(&mut rt, Key::Home);
     assert_eq!(rt.state.selected, 0);
 }
+
+#[test]
+fn selection_controls_use_white_mark_on_saturated_fills_and_black_on_pale_pastels() {
+    let find_palette = |id: &str| {
+        crate::palettes::built_in()
+            .iter()
+            .find(|p| p.id == id)
+            .unwrap_or_else(|| panic!("built-in palette {id}"))
+    };
+
+    let render_marks =
+        |palette: &'static crate::palettes::Palette| -> (Color, Color, Color, Color) {
+            let mut rt = Runtime::new(
+                (),
+                |_, cx| {
+                    crate::palettes::with_palette(Some(palette), || {
+                        layout::render_with_dark(cx, palette.dark, |_| {
+                            col()
+                                .w_full()
+                                .h_full()
+                                .child(
+                                    Switch::new("Accent", true)
+                                        .tone(SwitchTone::Accent)
+                                        .build()
+                                        .key("sw-accent"),
+                                )
+                                .child(
+                                    Switch::new("Success", true)
+                                        .tone(SwitchTone::Success)
+                                        .build()
+                                        .key("sw-success"),
+                                )
+                                .child(Radio::new("r", "Radio", true).key("radio-on").build())
+                        })
+                    })
+                },
+                (240.0, 160.0),
+                Env::new(palette.dark, 1.0),
+            );
+            rt.frame(0.0);
+            let els = rt.elements();
+            let child_fill = |parent_key: &str, child_key: &str| {
+                let root = els
+                    .iter()
+                    .find(|e| e.key.as_deref() == Some(parent_key))
+                    .expect(parent_key);
+                let prefix = format!("{}/", root.path);
+                els.iter()
+                    .find(|e| e.path.starts_with(&prefix) && e.key.as_deref() == Some(child_key))
+                    .expect(child_key)
+                    .fill
+            };
+            let checkbox_mark = crate::palettes::with_palette(Some(palette), || {
+                kit(palette.dark)
+                    .metrics
+                    .checkbox
+                    .expect("checkbox colours")
+                    .mark
+            });
+            (
+                child_fill("sw-accent", "thumb"),
+                child_fill("sw-success", "thumb"),
+                child_fill("radio-on", "mark"),
+                checkbox_mark,
+            )
+        };
+
+    // Classic dark uses saturated blue (#4D7AFE) and green (#4CAF50): all thumbs/marks stay white.
+    let (acc, suc, radio, check) = render_marks(find_palette("classic"));
+    assert_eq!(acc, Color::WHITE);
+    assert_eq!(suc, Color::WHITE);
+    assert_eq!(radio, Color::WHITE);
+    assert_eq!(check, Color::WHITE);
+
+    // Mist dark uses pale lime (#D0ED9C) and mint (#81C1A8): dark marks preserve contrast.
+    let (acc, suc, radio, check) = render_marks(find_palette("mist"));
+    assert_eq!(acc, Color::BLACK);
+    assert_eq!(suc, Color::BLACK);
+    assert_eq!(radio, Color::BLACK);
+    assert_eq!(check, Color::BLACK);
+
+    // Parchment light pairs a pale olive accent (#A9BA45) with a dark forest success (#496C42).
+    let (acc, suc, radio, check) = render_marks(find_palette("parchment"));
+    assert_eq!(acc, Color::BLACK);
+    assert_eq!(suc, Color::WHITE);
+    assert_eq!(radio, Color::BLACK);
+    assert_eq!(check, Color::BLACK);
+}
