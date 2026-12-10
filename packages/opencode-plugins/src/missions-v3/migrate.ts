@@ -3,7 +3,8 @@ import type { Schema } from "effect"
 import {
   MISSION_MAX_NODES, MISSION_MAX_REPORTS, MISSION_MAX_RUNS, MISSION_MAX_SCHEDULES,
   MISSION_OBJECTIVE_MAX, MISSION_TITLE_MAX, MISSION_V3_VERSION,
-  decodeMissionDocOption, missionDocKey, missionMigratedKey, projectTokenFor, stableToken, stripUndefined,
+  GLOBAL_PROJECT_ID as GLOBAL_PROJECT, decodeMissionDocOption, missionDocKey, missionMigratedKey, missionProjectPrefix,
+  ownedByProject, projectTokenFor, stableToken, stripUndefined,
   trimText, validateMissionDocInvariants,
   type MissionDocV3, type MissionEventConditionV3, type MissionGoalStateV3, type MissionNodeStatus, type MissionNodeV3,
   type MissionReportV3, type MissionRunV3, type MissionScheduleV3, type MissionStatus, type MissionTemplateId, type MissionTriggerV3,
@@ -90,13 +91,14 @@ function legacyCalendarID(raw: unknown): string | undefined {
 /** The native Automation owns the recurring rule; a calendar's last launch is a one-time Mission. */
 function readLegacyCalendars(
   projectID: string,
+  projectCanonical: string,
   automations: readonly LegacyAutomation[],
   slots: ReadonlyMap<string, JsonObj>,
   tombstoned: ReadonlySet<string>,
 ) {
   const calendars = new Map<string, { directory: string; args: JsonObj; slot?: JsonObj; schedules: MissionScheduleV3[] }>()
   for (const { id, projectID: owner, sessionID, directory, name, trigger, tz, status, action } of automations) {
-    if (owner !== projectID || status === "done" || action.type !== "code"
+    if (owner !== projectID || !ownedByProject(owner, directory, projectID, projectCanonical) || status === "done" || action.type !== "code"
       || action.code !== LEGACY_CALENDAR_CODE || !isObj(action.args)) continue
     if (trigger.type !== "cron" && trigger.type !== "every") continue
     // v2 reserved a calendar carrier per project and directory.
@@ -278,19 +280,75 @@ export async function migrateLegacyMissionsV2ToV3(
   now: () => number = Date.now,
   listAutomations?: () => Promise<readonly LegacyAutomation[]>,
 ): Promise<MigrationReport> {
-  const token = projectTokenFor(projectID, projectCanonical)
-  const migratedKey = missionMigratedKey(token)
+  const migratedKey = missionMigratedKey(projectTokenFor(projectID, projectCanonical))
   if ((await storage.get(migratedKey)) !== undefined) {
     return { skipped: true, migrated: 0, skippedTombstones: 0, deduplicated: 0, missionIDs: [] }
   }
+  const report = await convertLegacy(storage, projectID, projectID, projectCanonical, now, listAutomations)
+  await storage.set(migratedKey, {
+    version: MISSION_V3_VERSION, migratedAt: now(), count: report.missionIDs.length,
+    skippedTombstones: report.skippedTombstones, deduplicated: report.deduplicated, missionIDs: report.missionIDs,
+  })
+  return report
+}
 
-  const docsBase = `${LEGACY_DOCS_PREFIX}/project/${token}`
+/**
+ * OpenCode up to 2.4 gave folders without a Git commit the project ID `global`; later versions give
+ * them their own ID, which moves the Mission store key. Brings that folder's `global` Missions
+ * (already migrated v3 documents, else their v2 history) under the current ID, once.
+ */
+export async function recoverGlobalProjectMissions(
+  storage: MissionStorageAdapter,
+  projectID: string,
+  projectCanonical: string,
+  now: () => number = Date.now,
+  listAutomations?: () => Promise<readonly LegacyAutomation[]>,
+): Promise<MigrationReport> {
+  const token = projectTokenFor(projectID, projectCanonical)
+  const recoveredKey = `${missionProjectPrefix(token)}_recovered_global`
+  if (projectID === GLOBAL_PROJECT || (await storage.get(recoveredKey)) !== undefined) {
+    return { skipped: true, migrated: 0, skippedTombstones: 0, deduplicated: 0, missionIDs: [] }
+  }
+  const globalToken = projectTokenFor(GLOBAL_PROJECT, projectCanonical)
+  let report: MigrationReport
+  if ((await storage.get(missionMigratedKey(globalToken))) === undefined) {
+    report = await convertLegacy(storage, GLOBAL_PROJECT, projectID, projectCanonical, now, listAutomations)
+  } else {
+    const prefix = missionProjectPrefix(globalToken), missionIDs: string[] = []
+    for (const entry of await scanAll(storage, prefix)) {
+      const suffix = entry.key.slice(prefix.length)
+      if (!suffix || suffix.startsWith("_") || suffix.includes("/")) continue
+      const decoded = decodeMissionDocOption(entry.value)
+      if (decoded._tag === "None") continue
+      const key = missionDocKey(token, decoded.value.id)
+      if ((await storage.get(key)) !== undefined) continue
+      await storage.set(key, { ...decoded.value, projectID } as unknown as Schema.Json)
+      missionIDs.push(decoded.value.id)
+    }
+    report = { skipped: false, migrated: missionIDs.length, skippedTombstones: 0, deduplicated: 0, missionIDs: missionIDs.sort() }
+  }
+  await storage.set(recoveredKey, { version: MISSION_V3_VERSION, recoveredAt: now(), missionIDs: report.missionIDs })
+  return report
+}
+
+/** Converts the v2 records stored under `legacyProjectID` into v3 documents owned by `projectID`. */
+async function convertLegacy(
+  storage: MissionStorageAdapter,
+  legacyProjectID: string,
+  projectID: string,
+  projectCanonical: string,
+  now: () => number,
+  listAutomations?: () => Promise<readonly LegacyAutomation[]>,
+): Promise<MigrationReport> {
+  const token = projectTokenFor(projectID, projectCanonical)
+  const legacyToken = projectTokenFor(legacyProjectID, projectCanonical)
+  const docsBase = `${LEGACY_DOCS_PREFIX}/project/${legacyToken}`
   const [tombstonesRaw, docEntries, journalEntries, calendarEntries, goalEntries, automations] = await Promise.all([
     storage.get(`${docsBase}/tombstones`),
     scanAll(storage, `${docsBase}/missions/`),
-    scanAll(storage, `${LEGACY_JOURNAL_PREFIX}/${token}/`),
-    scanAll(storage, `${LEGACY_CALENDAR_PREFIX}/${token}/`),
-    scanAll(storage, `${LEGACY_GOAL_PREFIX}/${token}/`),
+    scanAll(storage, `${LEGACY_JOURNAL_PREFIX}/${legacyToken}/`),
+    scanAll(storage, `${LEGACY_CALENDAR_PREFIX}/${legacyToken}/`),
+    scanAll(storage, `${LEGACY_GOAL_PREFIX}/${legacyToken}/`),
     listAutomations?.() ?? [],
   ])
 
@@ -299,7 +357,7 @@ export async function migrateLegacyMissionsV2ToV3(
     for (const e of tombstonesRaw.entries) if (isObj(e) && str(e.id)) tombstoned.add(str(e.id)!)
   }
 
-  const journalPrefix = `${LEGACY_JOURNAL_PREFIX}/${token}/`
+  const journalPrefix = `${LEGACY_JOURNAL_PREFIX}/${legacyToken}/`
   const eventsByMission = new Map<string, JsonObj[]>()
   for (const entry of journalEntries) {
     const rel = entry.key.slice(journalPrefix.length), slash = rel.indexOf("/")
@@ -335,12 +393,12 @@ export async function migrateLegacyMissionsV2ToV3(
   const calendarSlots = new Map<string, JsonObj>()
   for (const entry of calendarEntries) {
     if (!isObj(entry.value)) continue
-    calendarSlots.set(entry.key.slice(`${LEGACY_CALENDAR_PREFIX}/${token}/`.length), entry.value)
+    calendarSlots.set(entry.key.slice(`${LEGACY_CALENDAR_PREFIX}/${legacyToken}/`.length), entry.value)
     const launched = isObj(entry.value.launched) ? entry.value.launched : undefined
     if (launched && str(launched.missionID)) calendarByMission.set(str(launched.missionID)!, entry.value)
     if (str(entry.value.coordinatorSessionID)) calendarBySession.set(str(entry.value.coordinatorSessionID)!, entry.value)
   }
-  const nativeCalendars = readLegacyCalendars(projectID, automations, calendarSlots, tombstoned)
+  const nativeCalendars = readLegacyCalendars(legacyProjectID, projectCanonical, automations, calendarSlots, tombstoned)
 
   const goalByMission = new Map<string, MissionGoalStateV3>()
   for (const entry of goalEntries) {
@@ -525,9 +583,5 @@ export async function migrateLegacyMissionsV2ToV3(
   }
 
   writtenIDs.sort()
-  await storage.set(migratedKey, {
-    version: MISSION_V3_VERSION, migratedAt: timestamp, count: writtenIDs.length,
-    skippedTombstones, deduplicated, missionIDs: writtenIDs,
-  })
   return { skipped: false, migrated: writtenIDs.length, skippedTombstones, deduplicated, missionIDs: writtenIDs }
 }

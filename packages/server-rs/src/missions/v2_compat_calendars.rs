@@ -2,7 +2,7 @@
 //! enriched with live OpenCode Automation schedules (`nextDueAt`, `runCount`, `lastRunAt`).
 use super::v2_compat::{JS_MAX, normalize_template, truncate_utf16};
 use super::v3_rpc::{OpenedWorkspace, valid_id};
-use crate::{App, opencode};
+use crate::{App, opencode, worktrees::fence};
 use axum::http::Method;
 use serde_json::{Map, Value, json};
 use std::{
@@ -94,7 +94,14 @@ pub(super) async fn fetch_live_automations(
     };
     let mut map = HashMap::with_capacity(wanted_ids.len());
     for row in rows {
-        if row["projectID"].as_str() != Some(opened.project.as_str()) {
+        // OpenCode up to 2.4 owned this folder's Automations as `global` when it had no Git commit.
+        let owner = row["projectID"].as_str();
+        let ours = owner == Some(opened.project.as_str())
+            || owner == Some("global")
+                && row["directory"]
+                    .as_str()
+                    .is_some_and(|dir| fence::contains(&fence::normalize(&opened.canonical), &fence::normalize(dir)));
+        if !ours {
             continue;
         }
         let Some(id) = row["id"].as_str().filter(|id| wanted_ids.contains(*id)) else {

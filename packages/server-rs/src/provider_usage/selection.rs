@@ -716,8 +716,8 @@ impl AccountService {
             }
         }
         let Some(active_cred) = active_credential(app, endpoint, spec, selected_id).await else { return false };
-        let identity = active_cred.identity;
         let scope = active_cred.quota_scope(model_id);
+        let identity = active_cred.identity;
         let is_fenced = || {
             let inner = state.inner.lock().unwrap();
             epoch != inner.epoch

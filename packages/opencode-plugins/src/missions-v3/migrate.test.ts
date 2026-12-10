@@ -4,8 +4,8 @@ import { Automation } from "@opencode/schema/automation"
 import { ProjectID } from "@opencode/schema/project-id"
 import { Session } from "@opencode/schema/session"
 import type { Schema } from "effect"
-import { migrateLegacyMissionsV2ToV3 } from "./migrate"
-import { missionMigratedKey, projectTokenFor } from "./schema"
+import { migrateLegacyMissionsV2ToV3, recoverGlobalProjectMissions } from "./migrate"
+import { MISSION_V3_VERSION, missionMigratedKey, projectTokenFor, type MissionDocV3 } from "./schema"
 import { MissionStoreV3, type MissionStorageAdapter } from "./store"
 
 function createMemoryStorage(): MissionStorageAdapter & { data: Map<string, Schema.Json> } {
@@ -461,5 +461,74 @@ describe("migrateLegacyMissionsV2ToV3 (anonymized codenomad-career fixture)", ()
     assert.equal(laterNew.rootID, "msn_later_new")
     assert.equal(oldDone.nodes.some(n => n.kind === "mission"), false)
     assert.equal(oldDone.nodes.find(n => n.key === "audit")?.sessionID, "ses_worker_distinct")
+  })
+})
+
+describe("recoverGlobalProjectMissions (folder that lost the `global` project ID)", () => {
+  const canonical = "E:\\Work\\NoGitFolder"
+  const projectID = "e5710e90c99a6478297213e4cac227828b602b5f"
+  const created = (missionID: string, at: number, title: string) => ({
+    version: 1, id: `evt_${missionID}`, missionID, projectID: "global", type: "mission.created", createdAt: at,
+    projectCanonical: canonical, title, objective: title, template: "custom",
+    coordinator: { sessionID: `ses_${missionID}`, title, location: { directory: canonical } },
+  })
+
+  it("converts v2 history kept under `global` after the new ID was already migrated empty, once", async () => {
+    const storage = createMemoryStorage()
+    const journal = `codenomad-missions/v2/${projectTokenFor("global", canonical)}`
+    await storage.set(`${journal}/msn_kept/evt_1`, created("msn_kept", 1000, "Kept"))
+    await storage.set(`${journal}/msn_gone/evt_1`, created("msn_gone", 1000, "Gone"))
+    await storage.set(`${journal}/msn_gone/evt_2`, {
+      version: 1, id: "evt_gone_2", missionID: "msn_gone", projectID: "global", type: "mission.deleted", createdAt: 2000,
+    })
+
+    assert.equal((await migrateLegacyMissionsV2ToV3(storage, projectID, canonical, () => 5000)).migrated, 0)
+    const report = await recoverGlobalProjectMissions(storage, projectID, canonical, () => 5000)
+    assert.deepEqual(report.missionIDs, ["msn_kept"])
+
+    const store = new MissionStoreV3(storage, projectID, canonical)
+    assert.deepEqual((await store.list()).map(d => [d.id, d.projectID]), [["msn_kept", projectID]])
+
+    await store.remove("msn_kept")
+    assert.equal((await recoverGlobalProjectMissions(storage, projectID, canonical, () => 6000)).skipped, true)
+    assert.equal(await store.get("msn_kept"), undefined)
+  })
+
+  it("adopts this folder's `global` calendar, never another folder's", async () => {
+    const storage = createMemoryStorage()
+    const calendar = (id: string, directory: string) => ({
+      id: Automation.ID.make(id), projectID: ProjectID.make("global"), directory,
+      sessionID: Session.ID.make(`ses_cn_schedule_calendar_${projectTokenFor("global", directory)}`),
+      name: id, status: "active" as const, tz: "UTC", trigger: { type: "cron" as const, cron: "0 9 * * *" },
+      action: {
+        type: "code" as const,
+        code: "return { state: { last: await tools.codenomad.mission_calendar_run(args) } }",
+        args: { calendar: `cal_${id}`, title: id },
+      },
+    })
+    const automations = [calendar("aut_mine", canonical), calendar("aut_other", "E:\\Work\\OtherFolder")]
+    const report = await recoverGlobalProjectMissions(storage, projectID, canonical, () => 5000, async () => automations)
+    const docs = await new MissionStoreV3(storage, projectID, canonical).list()
+    assert.deepEqual(docs.map(d => d.title), ["aut_mine"])
+    assert.deepEqual(report.missionIDs, docs.map(d => d.id))
+  })
+
+  it("moves v3 documents migrated under `global` without overwriting current ones", async () => {
+    const storage = createMemoryStorage()
+    const doc = (id: string, owner: string, title: string, createdAt: number): MissionDocV3 => ({
+      version: MISSION_V3_VERSION, id, projectID: owner, projectCanonical: canonical, parentID: null, rootID: id,
+      title, objective: title, template: "custom", status: "idle", autoReport: false,
+      nodes: [], schedules: [], runs: [], reports: [], revision: 1, createdAt, updatedAt: createdAt,
+    })
+    await new MissionStoreV3(storage, "global", canonical).create(doc("msn_old", "global", "Old", 1000))
+    await new MissionStoreV3(storage, "global", canonical).create(doc("msn_both", "global", "Stale", 1500))
+    await storage.set(missionMigratedKey(projectTokenFor("global", canonical)), { version: 3 })
+    const store = new MissionStoreV3(storage, projectID, canonical)
+    await store.create(doc("msn_both", projectID, "Current", 3000))
+
+    const report = await recoverGlobalProjectMissions(storage, projectID, canonical, () => 4000)
+    assert.deepEqual(report.missionIDs, ["msn_old"])
+    const docs = await store.list()
+    assert.deepEqual(docs.map(d => [d.id, d.title, d.projectID]), [["msn_old", "Old", projectID], ["msn_both", "Current", projectID]])
   })
 })
