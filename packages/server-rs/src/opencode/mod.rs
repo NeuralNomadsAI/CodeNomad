@@ -43,6 +43,9 @@ use proof_read::{ProofReadBudget, ReadFailure};
 
 /// A working connection is rediscovered after this interval; only a different daemon replaces it.
 const RECHECK: Duration = Duration::from_secs(30);
+/// Strictly shorter than OpenCode's 4 s HTTP keep-alive timeout so reqwest proactively closes
+/// idle pooled sockets before the daemon closes them.
+pub(crate) const POOL_IDLE_TIMEOUT: Duration = Duration::from_secs(2);
 // Default headers/body inactivity limit of the reference's Undici transport.
 const PROXY_IDLE: Duration = Duration::from_secs(300);
 
@@ -67,6 +70,8 @@ struct NativeInner {
     /// When the current endpoint was last confirmed; `None` once invalidated.
     validated: Mutex<Option<Instant>>,
     inflight: Mutex<Option<(u64, AcquireFlight)>>,
+    /// Coalesces liveness probes triggered by reused-socket transport resets for one endpoint.
+    health_probing: Mutex<Option<Arc<Endpoint>>>,
     retired: tokio::sync::Notify,
 }
 
@@ -107,6 +112,7 @@ impl Native {
             next_flight_id: AtomicU64::new(0),
             validated: Mutex::new(Some(Instant::now())),
             inflight: Mutex::new(None),
+            health_probing: Mutex::new(None),
             retired: tokio::sync::Notify::new(),
         });
         Self { client, inner }
@@ -136,6 +142,19 @@ impl Native {
         }
     }
 
+    #[cfg(test)]
+    pub(crate) fn expire_validation_for_test(&self) {
+        let mut validated = self.inner.validated.lock().unwrap();
+        if let Some(at) = validated.as_mut() {
+            *at = Instant::now().checked_sub(RECHECK + Duration::from_secs(1)).unwrap_or(*at);
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn has_inflight_acquire_for_test(&self) -> bool {
+        self.inner.inflight.lock().unwrap().is_some()
+    }
+
     /// The bench's fixture daemon when the positional launch injects it, else the CLI lifecycle of `binary`.
     pub fn connect(binary: &str) -> Result<Self, Box<dyn std::error::Error>> {
         let client = Client::builder()
@@ -143,9 +162,9 @@ impl Native {
             .redirect(reqwest::redirect::Policy::none())
             .connect_timeout(Duration::from_secs(3))
             .read_timeout(PROXY_IDLE)
-            // The reference's fetch idle keep-alive (undici 4 s): hyper's 90 s default reused
-            // sockets the daemon had already closed (ConnectionReset, a 502 in the UI).
-            .pool_idle_timeout(Duration::from_secs(4))
+            // Keep pooled sockets strictly below OpenCode's 4 s keep-alive timeout so reqwest
+            // closes idle connections proactively before the daemon closes them.
+            .pool_idle_timeout(POOL_IDLE_TIMEOUT)
             .build()?;
         let (endpoint, lifecycle) = if bench::native_endpoint_set() && !crate::config::serve() {
             let (url, password) = bench::native_endpoint().ok_or("The fixture daemon is not attested")?.clone();
@@ -166,6 +185,7 @@ impl Native {
             next_flight_id: AtomicU64::new(0),
             validated,
             inflight: Mutex::new(None),
+            health_probing: Mutex::new(None),
             retired: tokio::sync::Notify::new(),
         });
         Ok(Self { client, inner })
@@ -302,51 +322,60 @@ impl Native {
         self.endpoint().map(|e| e.password.clone()).unwrap_or_default()
     }
 
-    /// `OpenCodeSharedService.connect`: the current connection while confirmed less than
-    /// 30 s ago; else discovery, a start when nothing runs, then admission. A recheck that
-    /// fails or finds nothing keeps a working connection; an invalidated one is replaced.
-    /// Runs in a detached shared flight so cancelling one waiter never aborts another's acquisition.
+    fn start_or_join_acquire_flight(&self, deadline: Instant) -> AcquireFlight {
+        let mut slot = self.inner.inflight.lock().unwrap();
+        if let Some((_, existing)) = slot.as_ref() {
+            existing.clone()
+        } else {
+            use futures_util::FutureExt;
+            let id = self.inner.next_flight_id.fetch_add(1, Ordering::Relaxed).wrapping_add(1);
+            let inner = self.inner.clone();
+            let shared_deadline = deadline.max(Instant::now() + daemon::TIMEOUT);
+            let (tx, rx) = tokio::sync::oneshot::channel();
+            let shared: AcquireFlight =
+                async move { rx.await.unwrap_or_else(|_| Err(Refusal::Failed("OpenCode acquisition stopped".into()))) }
+                    .boxed()
+                    .shared();
+            *slot = Some((id, shared.clone()));
+            tokio::spawn(async move {
+                let result = run_acquire(&inner, id, shared_deadline).await;
+                let mut slot = inner.inflight.lock().unwrap();
+                if slot.as_ref().is_some_and(|(current_id, _)| *current_id == id) {
+                    *slot = None;
+                }
+                drop(slot);
+                let _ = tx.send(result);
+            });
+            shared
+        }
+    }
+
+    /// `OpenCodeSharedService.connect`: returns a validated connection immediately, triggering a
+    /// single coalesced background rediscovery once `RECHECK` (30 s) has elapsed (stale-while-
+    /// revalidate) so healthy traffic is never blocked by periodic CLI probes. Cold starts and
+    /// explicitly invalidated connections block on discovery, startup when nothing runs, and
+    /// admission. A recheck that fails or finds nothing keeps a working connection; a different
+    /// daemon replaces it. Runs in a detached shared flight so cancelling one waiter never aborts
+    /// another's acquisition.
     pub async fn acquire(&self, deadline: Instant) -> Result<Arc<Endpoint>, Refusal> {
         if self.inner.lifecycle.read().unwrap().is_none() {
             return self.endpoint().ok_or_else(|| Refusal::Failed("OpenCode fixture endpoint is missing".into()));
         }
         for _ in 0..8 {
-            {
+            let stale_current = {
                 let current = self.inner.endpoint.read().unwrap();
-                if let (Some(current), Some(at)) = (current.as_ref(), *self.inner.validated.lock().unwrap())
-                    && at.elapsed() < RECHECK
-                {
-                    return Ok(current.clone());
-                }
-            }
-            let flight = {
-                let mut slot = self.inner.inflight.lock().unwrap();
-                if let Some((_, existing)) = slot.as_ref() {
-                    existing.clone()
-                } else {
-                    use futures_util::FutureExt;
-                    let id = self.inner.next_flight_id.fetch_add(1, Ordering::Relaxed).wrapping_add(1);
-                    let inner = self.inner.clone();
-                    let shared_deadline = deadline.max(Instant::now() + Duration::from_secs(30));
-                    let (tx, rx) = tokio::sync::oneshot::channel();
-                    let shared: AcquireFlight = async move {
-                        rx.await.unwrap_or_else(|_| Err(Refusal::Failed("OpenCode acquisition stopped".into())))
-                    }
-                    .boxed()
-                    .shared();
-                    *slot = Some((id, shared.clone()));
-                    tokio::spawn(async move {
-                        let result = run_acquire(&inner, id, shared_deadline).await;
-                        let mut slot = inner.inflight.lock().unwrap();
-                        if slot.as_ref().is_some_and(|(current_id, _)| *current_id == id) {
-                            *slot = None;
-                        }
-                        drop(slot);
-                        let _ = tx.send(result);
-                    });
-                    shared
+                let validated = *self.inner.validated.lock().unwrap();
+                match (current.as_ref(), validated) {
+                    (Some(current), Some(at)) if at.elapsed() < RECHECK => return Ok(current.clone()),
+                    (Some(current), Some(_)) => Some(current.clone()),
+                    _ => None,
                 }
             };
+            if let Some(current) = stale_current {
+                let _ = self.start_or_join_acquire_flight(deadline);
+                return Ok(current);
+            }
+            let flight = self.start_or_join_acquire_flight(deadline);
             match tokio::time::timeout_at(deadline, flight)
                 .await
                 .map_err(|_| Refusal::Failed("Timed out waiting for OpenCode".into()))??
@@ -408,6 +437,76 @@ impl Native {
         let _ = self.invalidate_if_current_with(endpoint, || {});
     }
 
+    /// Handles an upstream `reqwest::RequestBuilder::send()` transport failure.
+    /// Fresh connection failures (`is_connect()` / `ConnectionRefused`) invalidate `endpoint`
+    /// immediately. Resets on a reused pooled socket (such as a keep-alive close race) do not
+    /// blindly retire the shared connection or disrupt the SSE bridge; instead they run a single
+    /// coalesced `/api/health` liveness probe and only invalidate if the daemon is actually down
+    /// or rejects our credentials.
+    pub(crate) fn handle_transport_error(&self, endpoint: &Arc<Endpoint>, err: &reqwest::Error) {
+        if is_connect_transport_error(err) {
+            self.invalidate(endpoint);
+            return;
+        }
+        if self.inner.lifecycle.read().unwrap().is_none() || !self.current(endpoint) {
+            return;
+        }
+        {
+            let mut probing = self.inner.health_probing.lock().unwrap();
+            if probing.as_ref().is_some_and(|active| Arc::ptr_eq(active, endpoint)) {
+                return;
+            }
+            *probing = Some(Arc::clone(endpoint));
+        }
+        let native = self.clone();
+        let endpoint = Arc::clone(endpoint);
+        tokio::spawn(async move {
+            struct ProbeGuard {
+                inner: Arc<NativeInner>,
+                endpoint: Arc<Endpoint>,
+            }
+            impl Drop for ProbeGuard {
+                fn drop(&mut self) {
+                    let mut probing = self.inner.health_probing.lock().unwrap();
+                    if probing.as_ref().is_some_and(|active| Arc::ptr_eq(active, &self.endpoint)) {
+                        *probing = None;
+                    }
+                }
+            }
+            let _guard = ProbeGuard { inner: Arc::clone(&native.inner), endpoint: Arc::clone(&endpoint) };
+            if !native.current(&endpoint) {
+                return;
+            }
+            let Ok(url) = endpoint.url.join("/api/health") else {
+                native.invalidate(&endpoint);
+                return;
+            };
+            for attempt in 0..2 {
+                match native
+                    .client
+                    .get(url.clone())
+                    .basic_auth("opencode", Some(&endpoint.password))
+                    .timeout(Duration::from_secs(2))
+                    .send()
+                    .await
+                {
+                    Ok(response) => {
+                        if response.status() == reqwest::StatusCode::UNAUTHORIZED || response.status().is_redirection()
+                        {
+                            native.invalidate(&endpoint);
+                        }
+                        return;
+                    }
+                    Err(probe_err) if attempt == 0 && !is_connect_transport_error(&probe_err) => continue,
+                    Err(_) => {
+                        native.invalidate(&endpoint);
+                        return;
+                    }
+                }
+            }
+        });
+    }
+
     /// Invalidates `endpoint` only if it is still live and validated, invoking `on_retire`
     /// while holding the validation lock and before waking `wait_retired`. Returns `true`
     /// only for the single caller that transitioned `endpoint` to retired.
@@ -450,6 +549,20 @@ impl Native {
             .query(&[("location[directory]", directory)])
             .json(&json!({ "input": input }))
     }
+}
+
+pub(crate) fn is_connect_transport_error(err: &reqwest::Error) -> bool {
+    if err.is_connect() {
+        return true;
+    }
+    let mut source: Option<&(dyn std::error::Error + 'static)> = Some(err);
+    while let Some(cause) = source {
+        if cause.downcast_ref::<std::io::Error>().is_some_and(|io| io.kind() == std::io::ErrorKind::ConnectionRefused) {
+            return true;
+        }
+        source = cause.source();
+    }
+    false
 }
 
 fn is_active_flight(inner: &NativeInner, flight_id: u64) -> bool {

@@ -32,7 +32,106 @@ use crate::{Error, Shared, Workspace, error, not_found};
 const CONTINUATION_PREFIX: &str = "cn_sl_";
 const MAX_CONTINUATION_HANDLES: usize = 4_096;
 const MAX_SESSION_LIST_BYTES: usize = 8 * 1024 * 1024;
+const HOST_GIT_CACHE_TTL: Duration = Duration::from_secs(10);
 static HOST_GIT_PROBE_SLOTS: LazyLock<Arc<Semaphore>> = LazyLock::new(|| Arc::new(Semaphore::new(2)));
+static HOST_GIT_CACHE: LazyLock<Arc<HostGitCache>> = LazyLock::new(|| Arc::new(HostGitCache::new(HOST_GIT_CACHE_TTL)));
+
+type HostGitProbeFlight =
+    futures_util::future::Shared<futures_util::future::BoxFuture<'static, Option<Result<bool, ()>>>>;
+
+#[derive(Clone, Copy)]
+struct HostGitCacheEntry {
+    available: bool,
+    at: tokio::time::Instant,
+}
+
+struct HostGitCacheState {
+    generation: u64,
+    next_flight_id: u64,
+    entry: Option<HostGitCacheEntry>,
+    inflight: Option<(u64, HostGitProbeFlight)>,
+}
+
+struct HostGitCache {
+    ttl: Duration,
+    state: Mutex<HostGitCacheState>,
+}
+
+enum HostGitLookup {
+    Hit(bool),
+    InFlight(HostGitProbeFlight),
+}
+
+impl HostGitCache {
+    fn new(ttl: Duration) -> Self {
+        Self {
+            ttl,
+            state: Mutex::new(HostGitCacheState { generation: 0, next_flight_id: 0, entry: None, inflight: None }),
+        }
+    }
+
+    fn invalidate(&self) {
+        let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        guard.generation = guard.generation.wrapping_add(1);
+        guard.entry = None;
+        guard.inflight = None;
+    }
+
+    #[cfg(test)]
+    fn cached(&self) -> Option<bool> {
+        let guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        guard.entry.filter(|e| e.at.elapsed() < self.ttl).map(|e| e.available)
+    }
+
+    fn get_or_start<F, Fut>(self: &Arc<Self>, probe: F) -> HostGitLookup
+    where
+        F: FnOnce() -> Fut + Send + 'static,
+        Fut: std::future::Future<Output = Result<bool, ()>> + Send + 'static,
+    {
+        let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(available) = guard.entry.filter(|e| e.at.elapsed() < self.ttl).map(|e| e.available) {
+            return HostGitLookup::Hit(available);
+        }
+        if let Some((_, existing)) = guard.inflight.as_ref() {
+            return HostGitLookup::InFlight(existing.clone());
+        }
+        use futures_util::FutureExt;
+        guard.next_flight_id = guard.next_flight_id.wrapping_add(1);
+        let flight_id = guard.next_flight_id;
+        let start_gen = guard.generation;
+        let cache = Arc::clone(self);
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let shared: HostGitProbeFlight = async move { rx.await.unwrap_or(Some(Err(()))) }.boxed().shared();
+        guard.inflight = Some((flight_id, shared.clone()));
+        drop(guard);
+
+        tokio::spawn(async move {
+            let outcome = probe().await;
+            let published = {
+                let mut guard = cache.state.lock().unwrap_or_else(|e| e.into_inner());
+                if guard.inflight.as_ref().is_some_and(|(id, _)| *id == flight_id) {
+                    guard.inflight = None;
+                }
+                if guard.generation != start_gen {
+                    None
+                } else {
+                    if let Ok(available) = outcome {
+                        guard.entry = Some(HostGitCacheEntry { available, at: tokio::time::Instant::now() });
+                    }
+                    Some(outcome)
+                }
+            };
+            let _ = tx.send(published);
+        });
+        HostGitLookup::InFlight(shared)
+    }
+}
+
+/// Immediately clears the cached `host_git_available` probe result (for example when any Git
+/// invocation observes `ErrorKind::NotFound`).
+pub(crate) fn invalidate_host_git_cache() {
+    HOST_GIT_CACHE.invalidate();
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct SessionListFilter {
@@ -303,6 +402,61 @@ tokio::task_local! {
     pub(super) static TEST_GIT_PROBE_COUNT: Arc<std::sync::atomic::AtomicUsize>;
 }
 
+#[cfg(test)]
+static TEST_HOST_GIT_SPAWN_COUNT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+#[cfg(test)]
+pub(super) fn test_host_git_spawn_count() -> usize {
+    TEST_HOST_GIT_SPAWN_COUNT.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+async fn probe_host_git_binary() -> Result<bool, ()> {
+    let permit = Arc::clone(&HOST_GIT_PROBE_SLOTS).acquire_owned().await.map_err(|_| ())?;
+    #[cfg(test)]
+    TEST_HOST_GIT_SPAWN_COUNT.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    let (spawn_res, _permit) = tokio::task::spawn_blocking(move || {
+        let cwd = crate::bench::fixture_root()
+            .map(std::path::Path::to_path_buf)
+            .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+        let mut cmd = crate::bench::command("git");
+        cmd.arg("-C")
+            .arg(cwd)
+            .arg("--version")
+            .env("LC_ALL", "C")
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true);
+        #[cfg(windows)]
+        cmd.creation_flags(0x0800_0000);
+        (crate::bench::spawn(&mut cmd), permit)
+    })
+    .await
+    .map_err(|_| ())?;
+    let mut child = match spawn_res {
+        Ok(child) => child,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(_) => return Err(()),
+    };
+    let out = child.stdout.take().ok_or(())?;
+    let err = child.stderr.take().ok_or(())?;
+    let (stdout, _stderr, status) = tokio::time::timeout(Duration::from_secs(5), async {
+        tokio::try_join!(crate::shared::read_capped(out, 4096), crate::shared::read_capped(err, 4096), child.wait())
+    })
+    .await
+    .map_err(|_| ())?
+    .map_err(|_| ())?;
+    if !status.success() {
+        return Err(());
+    }
+    let text = String::from_utf8_lossy(&stdout);
+    let first = text.strip_suffix('\n').unwrap_or(&text).trim_end_matches('\r');
+    let valid =
+        first.strip_prefix("git version ").is_some_and(|rest| rest.chars().next().is_some_and(|c| !c.is_whitespace()));
+    if valid { Ok(true) } else { Err(()) }
+}
+
 pub(super) async fn host_git_available(
     app: &Shared,
     endpoint: &Arc<Endpoint>,
@@ -318,64 +472,34 @@ pub(super) async fn host_git_available(
     }
     let unavailable =
         || error(Status::SERVICE_UNAVAILABLE, "Git availability could not be checked. Retry the operation.");
-    let permit = tokio::select! {
-        biased;
-        _ = principal.0.cancelled() => return Err(crate::auth::unauthorized()),
-        _ = app.native.wait_retired(endpoint) => return Err(upstream_error()),
-        _ = wait_workspace_closed(app, id, workspace) => return Err(not_found()),
-        permit = Arc::clone(&HOST_GIT_PROBE_SLOTS).acquire_owned() => permit.map_err(|_| unavailable())?,
-    };
-    let probe = async move {
-        let (spawn_res, _permit) = tokio::task::spawn_blocking(move || {
-            let cwd = crate::bench::fixture_root()
-                .map(std::path::Path::to_path_buf)
-                .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
-            let mut cmd = crate::bench::command("git");
-            cmd.arg("-C")
-                .arg(cwd)
-                .arg("--version")
-                .env("LC_ALL", "C")
-                .env("GIT_TERMINAL_PROMPT", "0")
-                .stdin(Stdio::null())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::piped())
-                .kill_on_drop(true);
-            #[cfg(windows)]
-            cmd.creation_flags(0x0800_0000);
-            (crate::bench::spawn(&mut cmd), permit)
-        })
-        .await
-        .map_err(|_| unavailable())?;
-        let mut child = match spawn_res {
-            Ok(child) => child,
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(false),
-            Err(_) => return Err(unavailable()),
-        };
-        let out = child.stdout.take().ok_or_else(unavailable)?;
-        let err = child.stderr.take().ok_or_else(unavailable)?;
-        let (stdout, _stderr, status) = tokio::time::timeout(Duration::from_secs(5), async {
-            tokio::try_join!(crate::shared::read_capped(out, 4096), crate::shared::read_capped(err, 4096), child.wait())
-        })
-        .await
-        .map_err(|_| unavailable())?
-        .map_err(|_| unavailable())?;
-        if !status.success() {
-            return Err(unavailable());
+    for _ in 0..4 {
+        if principal.0.is_cancelled() {
+            return Err(crate::auth::unauthorized());
         }
-        let text = String::from_utf8_lossy(&stdout);
-        let first = text.strip_suffix('\n').unwrap_or(&text).trim_end_matches('\r');
-        let valid = first
-            .strip_prefix("git version ")
-            .is_some_and(|rest| rest.chars().next().is_some_and(|c| !c.is_whitespace()));
-        if valid { Ok(true) } else { Err(unavailable()) }
-    };
-    tokio::select! {
-        biased;
-        _ = principal.0.cancelled() => Err(crate::auth::unauthorized()),
-        _ = app.native.wait_retired(endpoint) => Err(upstream_error()),
-        _ = wait_workspace_closed(app, id, workspace) => Err(not_found()),
-        result = probe => result,
+        if !app.native.current(endpoint) {
+            return Err(upstream_error());
+        }
+        if !app.workspace(id).is_ok_and(|current| current.id == workspace.id && current.path == workspace.path) {
+            return Err(not_found());
+        }
+        let flight = match HOST_GIT_CACHE.get_or_start(probe_host_git_binary) {
+            HostGitLookup::Hit(available) => return Ok(available),
+            HostGitLookup::InFlight(flight) => flight,
+        };
+        let outcome = tokio::select! {
+            biased;
+            _ = principal.0.cancelled() => return Err(crate::auth::unauthorized()),
+            _ = app.native.wait_retired(endpoint) => return Err(upstream_error()),
+            _ = wait_workspace_closed(app, id, workspace) => return Err(not_found()),
+            outcome = flight => outcome,
+        };
+        match outcome {
+            Some(Ok(available)) => return Ok(available),
+            Some(Err(())) => return Err(unavailable()),
+            None => continue,
+        }
     }
+    Err(unavailable())
 }
 
 pub(super) struct AuthorizeArgs<'a> {
