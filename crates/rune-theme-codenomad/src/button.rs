@@ -1,7 +1,7 @@
 //! Single themed text-button matrix and modal footer layout for CodeNomad Rune.
 //!
 //! Variants map onto `rune_kit::Button` (`Primary` -> `Submit`, `Secondary` -> `Neutral`,
-//! `Ghost` -> `Ghost` / `GhostMuted`, `Danger` -> `Danger`) plus the inline `Link` role.
+//! `Ghost` -> `Ghost` / `GhostMuted`, `Danger` -> `Danger`) and `rune_kit::Link` (`Link`).
 //! Height tiers follow `ControlSize` from `kit.rs` with square corners (`button-radius: 0`),
 //! shared focus rings, Enter + Space activation, and inert disabled states.
 use crate::{
@@ -10,9 +10,12 @@ use crate::{
     primitives::{TxAction, enter_or_space_action, enter_space_or_escape_action},
     tokens,
 };
-use rune::{Color, El, Icon, Key, KeyEvent, Mods, TextStyle, Tx, icon, row, text};
+use rune::{Color, Cursor, El, Icon, Key, KeyEvent, Mods, TextStyle, Tx, icon, row, text};
 pub use rune_kit::ControlSize;
-use rune_kit::{Button as KitButton, ButtonSkin, ButtonVariant as KitVariant, Kit};
+use rune_kit::{
+    Button as KitButton, ButtonSkin, ButtonVariant as KitVariant, Kit, Link as KitLink,
+    LinkUnderline, LinkVariant,
+};
 use std::rc::Rc;
 
 /// Semantic text-button emphasis.
@@ -266,8 +269,117 @@ impl<S: 'static> Button<S> {
     }
 
     fn build_link(self, dark: bool) -> El {
+        if self.label_with.is_some() || self.control_size == ControlSize::Mini {
+            return self.build_link_multiline(dark);
+        }
         let t = tokens(dark);
-        let k = kit(dark);
+        let base_kit = kit(dark);
+        let k: &Kit = match &self.kit_override {
+            Some(custom) => custom,
+            None => &base_kit,
+        };
+        let ink = t.color("accent-primary");
+        let (style, py, default_icon_side) = match self.control_size {
+            ControlSize::Small => (t.text(TextRole::Small), 0.0, 12.0),
+            _ => (t.text(TextRole::Body), 4.0, 14.0),
+        };
+        let mut link = KitLink::new(self.label.as_str())
+            .variant(LinkVariant::Accent)
+            .underline(LinkUnderline::Hover)
+            .control_size(self.control_size)
+            .font(style)
+            .color(ink);
+        let mut leading = self.leading;
+        if let Some(glyph) = self.icon {
+            let side = self.icon_size.unwrap_or(default_icon_side);
+            let mut ic = icon(glyph, side).color(ink).a11y_hidden();
+            if self.mirror_icon_in_rtl {
+                ic = ic.mirror_in_rtl();
+            }
+            leading = Some(match leading {
+                Some(prev) => row()
+                    .center_y()
+                    .gap(t.space(Space::Xs).px())
+                    .child(prev)
+                    .child(ic),
+                None => ic,
+            });
+        }
+        if let Some(leading) = leading {
+            link = link.leading(leading);
+        }
+        if let Some(trailing) = self.trailing {
+            link = link.trailing(trailing);
+        }
+        if let Some(help) = self.help {
+            link = link.help(help);
+        }
+
+        let mut btn = if self.disabled {
+            let built = link.disabled(true).build(k);
+            if self.focusable_when_disabled {
+                let mut focusable = built.disabled(false).focusable(true).aria_disabled(true);
+                if let Some(escape) = self.on_escape {
+                    focusable = focusable.on_key(escape_only_action(escape));
+                }
+                focusable
+            } else {
+                built
+            }
+        } else if let Some(action) = self.press {
+            let click = action.clone();
+            let built = link
+                .on_press(move |s: &mut S, tx: &mut rune::Tx| click(s, tx))
+                .build(k);
+            if self.navigation_link {
+                built.on_key(navigation_link_action(action, self.on_escape))
+            } else if self.on_escape.is_some() {
+                built.on_key(enter_space_or_escape_action(action, self.on_escape))
+            } else {
+                built.on_key(enter_or_space_action(action))
+            }
+        } else {
+            let mut built = link.build(k);
+            if let Some(escape) = self.on_escape {
+                built = built.on_key(escape_only_action(escape));
+            }
+            built
+        };
+
+        btn = btn.px(2.0).py(py).radius(0.0);
+        if !self.navigation_link {
+            btn = btn.role("button");
+        }
+        if let Some(a11y_label) = self.accessible_label {
+            btn = btn.label(a11y_label);
+        }
+        if let Some(desc) = self.description {
+            btn = btn.description(desc);
+        }
+        if let Some(open) = self.expanded {
+            btn = btn.expanded(open);
+        }
+        if let Some(on) = self.pressed {
+            btn = btn.checked(on);
+        }
+        if let Some(key) = self.key {
+            btn = btn.key(key);
+        }
+        if self.autofocus {
+            btn = btn.autofocus();
+        }
+        btn
+    }
+
+    /// Fallback for wrapping `ControlSize::Mini` links and custom `label_with` renderers
+    /// (`rune_kit::Link` currently supports single-line truncation only).
+    fn build_link_multiline(self, dark: bool) -> El {
+        let t = tokens(dark);
+        let base_kit = kit(dark);
+        let k: &Kit = match &self.kit_override {
+            Some(custom) => custom,
+            None => &base_kit,
+        };
         let ink = t.color(if self.disabled {
             "text-muted"
         } else {
@@ -343,7 +455,9 @@ impl<S: 'static> Button<S> {
                 btn = btn.on_key(escape_only_action(escape));
             }
         } else {
-            btn = btn.hover(t.color("surface-hover-overlay"));
+            btn = btn
+                .cursor(Cursor::Pointer)
+                .hover(t.color("surface-hover-overlay"));
             if let Some(action) = self.press {
                 let click = action.clone();
                 btn = btn.on_press(move |s: &mut S, tx: &mut rune::Tx| click(s, tx));

@@ -1,11 +1,10 @@
-//! Shared loading indicators: rotating loader glyph, inline/card loading status and conversation skeleton.
+//! Shared loading indicators: `rune_kit::Loader`, inline/card loading status and conversation skeleton.
 use crate::{
     Length, Space, TextRole,
-    icons::LOADER_CIRCLE,
     layout::{self, Layout},
     tokens,
 };
-use rune::{Color, El, LoopSpec, col, el, icon, row, text};
+use rune::{Color, El, col, el, row, text};
 
 pub const DEFAULT_SPIN_SECONDS: f64 = 1.0;
 
@@ -71,23 +70,25 @@ impl LoadingIndicator {
 
     pub fn build_for(self, dark: bool) -> El {
         let t = tokens(dark);
+        let k = crate::kit(dark);
         let side = match self.size {
             LoaderSize::Small => 12.0,
             LoaderSize::Control => 15.0,
             LoaderSize::Icon => t.length(Length::Icon).px(),
             LoaderSize::Custom(px) => px,
         };
-        let mut glyph = icon(&LOADER_CIRCLE, side).looping(LoopSpec::rotation(self.seconds));
+        let mut loader = rune_kit::Loader::new().size(side).period(self.seconds);
         if let Some(color) = self.color {
-            glyph = glyph.color(color);
+            loader = loader.color(color);
         }
+        let mut built = loader.build(&k);
         if let Some(key) = self.key {
-            glyph = glyph.key(key);
+            built = built.key(key);
         }
         if let Some(label) = self.label {
-            glyph.role("status").label(label)
+            built.role("status").label(label)
         } else {
-            glyph.a11y_hidden()
+            built.a11y_hidden()
         }
     }
 }
