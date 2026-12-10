@@ -1,5 +1,8 @@
 //! Right-panel Status: MCP Servers section state, actions, and view.
-use super::barrier::{self, Kind};
+use super::{
+    barrier::{self, Kind},
+    mcp_oauth::McpOAuth,
+};
 use crate::{State, backend::Backend, platform, screen, strings::t};
 use codenomad_client::{
     Receiver, Sender, bounded,
@@ -8,11 +11,12 @@ use codenomad_client::{
         mcp::{self, McpSnapshot, McpState},
     },
 };
-use rune::{El, col};
+use rune::{El, Tx, col};
 use rune_theme_codenomad::{
     Space,
     layout::{self, Layout},
     shell,
+    status_dot::{DotTone, StatusDot},
 };
 use std::collections::{HashMap, HashSet};
 
@@ -44,6 +48,7 @@ pub(super) struct McpPanel {
     pub(super) write_unsupported: bool,
     pub(super) failed: bool,
     action_error: Option<String>,
+    pub(super) oauth: McpOAuth,
 }
 
 impl Default for McpPanel {
@@ -66,6 +71,7 @@ impl Default for McpPanel {
             write_unsupported: false,
             failed: false,
             action_error: None,
+            oauth: McpOAuth::default(),
         }
     }
 }
@@ -126,6 +132,7 @@ impl McpPanel {
             self.dirty = true;
             if !online {
                 self.read = None;
+                self.oauth.cancel();
                 self.location_unconfirmed = true;
                 if let Some(backend) = &mut self.backend
                     && !backend.session.is_empty()
@@ -140,6 +147,7 @@ impl McpPanel {
         self.online = true;
         self.location_unconfirmed = true;
         self.read = None;
+        self.oauth.cancel();
         self.dirty = true;
         if let Some(backend) = &mut self.backend
             && !backend.session.is_empty()
@@ -154,6 +162,7 @@ impl McpPanel {
         }
         self.failed = false;
         self.action_error = None;
+        self.oauth.clear_error();
         self.dirty = true;
     }
 
@@ -167,6 +176,7 @@ impl McpPanel {
         self.online = false;
         self.location_unconfirmed = true;
         self.read = None;
+        self.oauth.cancel();
         self.dirty = true;
         self.action_error = None;
         if let Some(backend) = &mut self.backend {
@@ -249,6 +259,7 @@ impl McpPanel {
             return;
         };
         self.action_error = None;
+        self.oauth.clear_error();
         self.read = None;
         self.unconfirmed_servers.insert(server.clone());
         self.pending_toggles
@@ -259,8 +270,51 @@ impl McpPanel {
         });
     }
 
-    pub(super) fn poll(&mut self, reads: &platform::reads::Reads, wake: &rune::Waker) -> bool {
+    pub(super) fn start_oauth(
+        &mut self,
+        server: String,
+        integration_id: String,
+        wake: &rune::Waker,
+    ) {
+        if !self.online
+            || !self.visible
+            || !self.expanded
+            || self.location_unconfirmed
+            || self.unsupported
+            || self.oauth.is_any_active()
+            || self.unconfirmed_servers.contains(&server)
+            || self.server_busy(&server)
+        {
+            return;
+        }
+        let Some(backend) = self.backend.clone() else {
+            return;
+        };
+        let Some(directory) = self.snapshot.as_ref().map(|s| s.directory.clone()) else {
+            return;
+        };
+        self.action_error = None;
+        self.oauth
+            .start(server, integration_id, directory, backend, wake);
+    }
+
+    pub(super) fn cancel_oauth(&mut self) {
+        self.oauth.cancel();
+    }
+
+    pub(super) fn poll(
+        &mut self,
+        now: f64,
+        reads: &platform::reads::Reads,
+        wake: &rune::Waker,
+        tx: &mut Tx,
+    ) -> bool {
         let mut changed = false;
+        let oauth_poll = self.oauth.poll(now, wake, tx);
+        changed |= oauth_poll.changed;
+        if oauth_poll.completed {
+            self.dirty = true;
+        }
         let mut i = 0;
         while i < self.pending_toggles.len() {
             let (server, base, id) = &self.pending_toggles[i];
@@ -322,6 +376,9 @@ impl McpPanel {
                                 let base = self.backend.as_ref().map(|b| b.base.as_str());
                                 let mut need_reread = false;
                                 for server in &snap.servers {
+                                    if matches!(server.status, McpState::Running) {
+                                        self.oauth.clear_error_for(&server.name);
+                                    }
                                     let at_read = read_gens.get(&server.name).copied().unwrap_or(0);
                                     let live = base.map_or(0, |b| {
                                         barrier::settled_id(
@@ -477,64 +534,222 @@ pub(super) fn view(s: &State) -> Option<El> {
         }
         if let Some(snap) = &panel.snapshot {
             for server in &snap.servers {
-                let pending = panel.server_busy(&server.name);
+                let busy = panel.server_busy(&server.name);
+                let oauth_active = panel.oauth.is_active_for(&server.name);
                 let running = matches!(server.status, McpState::Running);
-                let dot = if pending {
-                    shell::ServiceDot::Pending
+                let connecting = matches!(server.status, McpState::Pending);
+                let dot_el = if busy || connecting || oauth_active {
+                    StatusDot::service(shell::ServiceDot::Pending).build()
                 } else {
                     match server.status {
-                        McpState::Running => shell::ServiceDot::Ready,
-                        McpState::Error(_) => shell::ServiceDot::Error,
-                        McpState::Stopped => shell::ServiceDot::Stopped,
+                        McpState::Running => StatusDot::service(shell::ServiceDot::Ready).build(),
+                        McpState::Pending => StatusDot::service(shell::ServiceDot::Pending).build(),
+                        McpState::NeedsAuth(_) | McpState::NeedsClientRegistration(_) => {
+                            StatusDot::new(DotTone::Warning).build()
+                        }
+                        McpState::Error(_) => StatusDot::service(shell::ServiceDot::Error).build(),
+                        McpState::Stopped => StatusDot::service(shell::ServiceDot::Stopped).build(),
                     }
                 };
-                let disabled = pending
+                let display_name = server.display_name();
+                let auth_integration = matches!(server.status, McpState::NeedsAuth(_))
+                    .then(|| server.integration_id.clone())
+                    .flatten();
+                let switch_disabled = busy
+                    || connecting
+                    || oauth_active
+                    || (auth_integration.is_some() && panel.oauth.is_any_active())
                     || !panel.online
                     || panel.location_unconfirmed
-                    || panel.write_unsupported
+                    || (panel.write_unsupported && auth_integration.is_none())
                     || panel.unconfirmed_servers.contains(&server.name);
                 let server_name = server.name.clone();
                 let next_connect = !running;
                 let aria =
-                    t("instanceServiceStatus.mcp.toggleAriaLabel").replace("{name}", &server.name);
+                    t("instanceServiceStatus.mcp.toggleAriaLabel").replace("{name}", display_name);
+                let identity_help = if display_name != server.name {
+                    format!("{display_name}\n{}", server.name)
+                } else {
+                    server.name.clone()
+                };
                 let row_help = match &server.status {
-                    McpState::Error(Some(err)) => format!("{}\n{err}", server.name),
+                    McpState::Error(Some(err)) => format!("{identity_help}\n{err}"),
                     McpState::Error(None) => format!(
-                        "{}\n{}",
-                        server.name,
+                        "{identity_help}\n{}",
                         t("instanceServiceStatus.plugins.runtime.failed")
                     ),
-                    _ => server.name.clone(),
+                    McpState::NeedsAuth(Some(err)) => format!("{identity_help}\n{err}"),
+                    McpState::NeedsAuth(None) => format!(
+                        "{identity_help}\n{}",
+                        t("instanceServiceStatus.mcp.status.needsAuth")
+                    ),
+                    McpState::NeedsClientRegistration(Some(err)) => {
+                        format!("{identity_help}\n{err}")
+                    }
+                    McpState::NeedsClientRegistration(None) => format!(
+                        "{identity_help}\n{}",
+                        t("instanceServiceStatus.mcp.status.needsClientRegistration")
+                    ),
+                    McpState::Pending => format!(
+                        "{identity_help}\n{}",
+                        t("instanceServiceStatus.mcp.status.pending")
+                    ),
+                    McpState::Running | McpState::Stopped => identity_help,
                 };
+                let toggle_auth_integration = auth_integration.clone();
                 let mut item = rune_theme_codenomad::status_panel::mcp_server_card(
                     &row_help,
                     shell::service_row(
-                        Some(rune_theme_codenomad::status_dot::service(dot)),
-                        &server.name,
+                        Some(dot_el),
+                        display_name,
                         [
                             rune_theme_codenomad::selection_controls::Switch::new(&aria, running)
                                 .compact()
-                                .disabled(disabled)
+                                .disabled(switch_disabled)
                                 .on_toggle(screen::action(&s.input_scope, move |s| {
                                     let wake = s.wake.clone();
-                                    s.status_services.mcp.toggle_server(
-                                        server_name.clone(),
-                                        next_connect,
-                                        &wake,
-                                    );
+                                    if let Some(int_id) = toggle_auth_integration.clone() {
+                                        s.status_services.mcp.start_oauth(
+                                            server_name.clone(),
+                                            int_id,
+                                            &wake,
+                                        );
+                                    } else {
+                                        s.status_services.mcp.toggle_server(
+                                            server_name.clone(),
+                                            next_connect,
+                                            &wake,
+                                        );
+                                    }
                                 }))
                                 .build()
                                 .key(format!("mcp-switch-{}", server.name)),
                         ],
                     ),
                 );
-                if let McpState::Error(err) = &server.status {
-                    let message = err
-                        .as_deref()
-                        .unwrap_or_else(|| t("instanceServiceStatus.plugins.runtime.failed"));
+                if oauth_active {
+                    let mut actions = layout::action_row().child(
+                        rune_theme_codenomad::status_panel::mcp_status_note(
+                            t("settings.providers.oauth.waitingTitle"),
+                            false,
+                        )
+                        .key(format!("mcp-status-{}", server.name)),
+                    );
+                    if let Some(url) = panel.oauth.launch_blocked_url(&server.name) {
+                        let open_url = url.to_owned();
+                        actions = actions.child(
+                            layout::button_tx(
+                                t("settings.providers.oauth.openPage"),
+                                false,
+                                screen::action_tx(&s.input_scope, move |s, tx| {
+                                    s.status_services.mcp.oauth.open_url(&open_url, tx);
+                                }),
+                            )
+                            .key(format!("mcp-oauth-open-{}", server.name)),
+                        );
+                    }
+                    actions = actions.child(
+                        layout::button(
+                            t("settings.providers.oauth.cancelWait"),
+                            false,
+                            screen::action(&s.input_scope, |s| {
+                                s.status_services.mcp.cancel_oauth();
+                            }),
+                        )
+                        .key(format!("mcp-oauth-cancel-{}", server.name)),
+                    );
+                    item = item.child(actions);
+                } else {
+                    match &server.status {
+                        McpState::Pending => {
+                            item = item.child(
+                                rune_theme_codenomad::status_panel::mcp_status_note(
+                                    t("instanceServiceStatus.mcp.status.pending"),
+                                    false,
+                                )
+                                .key(format!("mcp-status-{}", server.name)),
+                            );
+                        }
+                        McpState::NeedsAuth(err) => {
+                            if let Some(int_id) = auth_integration {
+                                let auth_disabled = busy
+                                    || panel.oauth.is_any_active()
+                                    || !panel.online
+                                    || panel.location_unconfirmed
+                                    || panel.unconfirmed_servers.contains(&server.name);
+                                let srv = server.name.clone();
+                                item = item.child(
+                                    layout::action_row()
+                                        .child(
+                                            rune_theme_codenomad::status_panel::mcp_status_note(
+                                                t("instanceServiceStatus.mcp.status.needsAuth"),
+                                                true,
+                                            )
+                                            .key(format!("mcp-status-{}", server.name)),
+                                        )
+                                        .child(
+                                            layout::button(
+                                                t("authRecovery.signIn"),
+                                                auth_disabled,
+                                                screen::action(&s.input_scope, move |s| {
+                                                    let wake = s.wake.clone();
+                                                    s.status_services.mcp.start_oauth(
+                                                        srv.clone(),
+                                                        int_id.clone(),
+                                                        &wake,
+                                                    );
+                                                }),
+                                            )
+                                            .key(format!("mcp-signin-{}", server.name)),
+                                        ),
+                                );
+                            } else {
+                                item = item.child(
+                                    rune_theme_codenomad::status_panel::mcp_status_note(
+                                        t("instanceServiceStatus.mcp.status.needsAuth"),
+                                        true,
+                                    )
+                                    .key(format!("mcp-status-{}", server.name)),
+                                );
+                                if let Some(message) = err.as_deref() {
+                                    item = item.child(
+                                        rune_theme_codenomad::feedback::inline_error(message)
+                                            .key(format!("mcp-error-{}", server.name)),
+                                    );
+                                }
+                            }
+                        }
+                        McpState::NeedsClientRegistration(err) => {
+                            item = item.child(
+                                rune_theme_codenomad::status_panel::mcp_status_note(
+                                    t("instanceServiceStatus.mcp.status.needsClientRegistration"),
+                                    true,
+                                )
+                                .key(format!("mcp-status-{}", server.name)),
+                            );
+                            if let Some(message) = err.as_deref() {
+                                item = item.child(
+                                    rune_theme_codenomad::feedback::inline_error(message)
+                                        .key(format!("mcp-error-{}", server.name)),
+                                );
+                            }
+                        }
+                        McpState::Error(err) => {
+                            let message = err.as_deref().unwrap_or_else(|| {
+                                t("instanceServiceStatus.plugins.runtime.failed")
+                            });
+                            item = item.child(
+                                rune_theme_codenomad::feedback::inline_error(message)
+                                    .key(format!("mcp-error-{}", server.name)),
+                            );
+                        }
+                        McpState::Running | McpState::Stopped => {}
+                    }
+                }
+                if let Some(oauth_err) = panel.oauth.error_for(&server.name) {
                     item = item.child(
-                        rune_theme_codenomad::feedback::inline_error(message)
-                            .key(format!("mcp-error-{}", server.name)),
+                        rune_theme_codenomad::feedback::inline_error(oauth_err)
+                            .key(format!("mcp-oauth-error-{}", server.name)),
                     );
                 }
                 body = body.child(item.key(format!("mcp-row-{}", server.name)));

@@ -56,6 +56,7 @@ pub(super) async fn prepare_relay(
         workspace,
         endpoint,
         route,
+        route_segments,
         opened,
         command,
         shell,
@@ -99,7 +100,7 @@ pub(super) async fn prepare_relay(
     } = admitted;
 
     let native_directory = actual.as_ref().and_then(|r| r["location"]["directory"].as_str());
-    target.path_segments_mut().map_err(|_| invalid_path())?.clear().extend(route.trim_start_matches('/').split('/'));
+    target.path_segments_mut().map_err(|_| invalid_path())?.clear().extend(route_segments.iter().map(String::as_str));
     if message_list && !verified_media_dirs.is_empty() {
         let pairs: Vec<(String, String)> = target
             .query_pairs()

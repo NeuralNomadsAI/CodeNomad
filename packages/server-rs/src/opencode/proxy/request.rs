@@ -18,7 +18,7 @@ use tokio::time::Instant;
 use super::guards::{
     ALLOWED, carrier_denied, foreign, guarded, is_account_no_store_route, is_background_shell_route,
     is_hop_by_hop_connection_token, is_instruction_entry, is_workspace_location_mutation, parse_location_context,
-    safe_route, schedule_input, valid_segment,
+    safe_route_with_segments, schedule_input, valid_mcp_route_segment, valid_segment,
 };
 use super::{active_sessions, shells, wait_workspace_closed};
 use crate::opencode::{
@@ -36,6 +36,7 @@ pub(super) struct ParsedRequest {
     pub workspace: Workspace,
     pub endpoint: Arc<Endpoint>,
     pub route: String,
+    pub route_segments: Vec<String>,
     pub opened: String,
     pub command: bool,
     pub shell: bool,
@@ -95,16 +96,25 @@ pub(super) async fn parse_and_acquire(
         (id.to_owned(), suffix.to_owned())
     };
     let workspace = app.workspace(&id)?;
-    let mut route = safe_route(&suffix).ok_or_else(invalid_path)?;
+    let (mut route, route_segments) = safe_route_with_segments(&suffix).ok_or_else(invalid_path)?;
     if route.ends_with('/') {
         route.pop();
     }
-    if (route.starts_with("/api/credential/")
-        || route.starts_with("/api/experimental/mcp/")
-        || (route.starts_with("/api/integration/") && route.contains("/connect/")))
+    if (route.starts_with("/api/credential/") || route.starts_with("/api/integration/"))
         && route.trim_start_matches('/').split('/').any(|seg| !valid_segment(seg))
     {
         return Err(invalid_path());
+    }
+    if route.starts_with("/api/experimental/mcp/") {
+        let segs: Vec<&str> = route.trim_start_matches('/').split('/').collect();
+        let valid_mcp = if segs.len() == 5 && matches!(segs[4], "connect" | "disconnect") {
+            valid_mcp_route_segment(segs[3])
+        } else {
+            segs.iter().all(|seg| valid_segment(seg))
+        };
+        if !valid_mcp {
+            return Err(invalid_path());
+        }
     }
     let prompt = head.method == Method::POST && route.starts_with("/api/session/") && route.ends_with("/prompt");
     let command = head.method == Method::POST && route.starts_with("/api/session/") && route.ends_with("/command");
@@ -397,6 +407,7 @@ pub(super) async fn parse_and_acquire(
         workspace,
         endpoint,
         route,
+        route_segments,
         opened,
         command,
         shell,

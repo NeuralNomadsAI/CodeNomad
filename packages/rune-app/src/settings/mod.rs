@@ -1555,12 +1555,12 @@ pub(crate) fn fixture_config(s: &mut State, url: &str, settings: serde_json::Val
 }
 
 #[derive(Default)]
-pub(super) struct ExternalLink {
+pub(crate) struct ExternalLink {
     failed: bool,
     seq: u64,
 }
 
-fn refuse_external_activation() -> bool {
+pub(crate) fn refuse_external_activation() -> bool {
     #[cfg(not(target_arch = "wasm32"))]
     return rune_theme_codenomad::automation::refuse_native_activation(
         "Automation cannot open an external application",
@@ -1570,16 +1570,16 @@ fn refuse_external_activation() -> bool {
 }
 
 impl ExternalLink {
-    pub(super) fn failed(&self) -> bool {
+    pub(crate) fn failed(&self) -> bool {
         self.failed
     }
 
-    pub(super) fn clear(&mut self) {
+    pub(crate) fn clear(&mut self) {
         self.seq = self.seq.wrapping_add(1);
         self.failed = false;
     }
 
-    pub(super) fn open<S: 'static>(
+    pub(crate) fn open<S: 'static>(
         &mut self,
         url: &str,
         tx: &mut rune::Tx,

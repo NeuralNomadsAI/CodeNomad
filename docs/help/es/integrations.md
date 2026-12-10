@@ -21,7 +21,7 @@ Las integraciones nativas tienen los privilegios del proceso anfitrión, sujetos
 
 Otros clientes que usen esa Location pueden observar el cambio de conexión. Desconectar no retira la declaración del servidor ni desinstala su ejecutable.
 
-Si falla la conexión, comprueba la configuración del servidor, el entorno requerido y la autenticación; el interruptor no completa OAuth.
+Los servidores que requieren OAuth muestran **Inicio de sesión requerido**. Cuando OpenCode expone una integración OAuth para el servidor, selecciona **Iniciar sesión** (o cambia su interruptor) para abrir la página de autorización en el navegador; la fila muestra **Esperando autorización** con **Cancelar** y, si el navegador no se abrió, **Abrir página de autorización**. Los servidores en **Conectando…** desactivan el interruptor hasta estabilizarse; **Registro de cliente requerido** o los fallos de conexión requieren actualizar la configuración o el entorno del servidor en el equipo de ejecución.
 
 ## Activar plugins con ámbito Global o Proyecto {#plugins}
 

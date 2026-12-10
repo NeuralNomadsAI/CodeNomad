@@ -1224,10 +1224,14 @@ mod tests {
                     servers: vec![
                         McpServer {
                             name: "docs".into(),
+                            title: None,
+                            integration_id: None,
                             status: McpState::Running,
                         },
                         McpServer {
                             name: "db".into(),
+                            title: None,
+                            integration_id: None,
                             status: McpState::Stopped,
                         },
                     ],

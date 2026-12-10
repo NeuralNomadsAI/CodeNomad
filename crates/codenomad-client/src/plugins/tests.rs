@@ -364,3 +364,288 @@ fn dependent_rule_removal_error_maps_to_specific_i18n_key() {
     );
     assert!(super::PACKAGE_ACTION_TIMEOUT >= std::time::Duration::from_secs(60));
 }
+
+#[test]
+fn mcp_snapshot_does_not_collapse_needs_auth_or_pending_into_stopped() {
+    let doc = json!({
+        "location": { "directory": "/repo/work" },
+        "data": [
+            {
+                "name": "org/linear",
+                "title": "Linear",
+                "integrationID": "mcp_deadbeef12345678",
+                "status": { "status": "needs_auth", "error": "OAuth token expired" }
+            },
+            {
+                "name": "org/notion",
+                "status": { "status": "needs_client_registration", "error": "Dynamic registration disabled" }
+            },
+            {
+                "name": "org/github",
+                "status": { "status": "pending" }
+            }
+        ]
+    });
+    let snap = parse_mcp_snapshot(&doc, Some("/repo/work")).unwrap();
+    assert_eq!(snap.servers.len(), 3);
+    assert_eq!(
+        snap.servers[0].status,
+        McpState::NeedsAuth(Some("OAuth token expired".into()))
+    );
+    assert_eq!(snap.servers[0].title.as_deref(), Some("Linear"));
+    assert_eq!(snap.servers[0].display_name(), "Linear");
+    assert_eq!(
+        snap.servers[0].integration_id.as_deref(),
+        Some("mcp_deadbeef12345678")
+    );
+    assert_eq!(
+        snap.servers[1].status,
+        McpState::NeedsClientRegistration(Some("Dynamic registration disabled".into()))
+    );
+    assert_eq!(snap.servers[1].display_name(), "org/notion");
+    assert_eq!(snap.servers[1].integration_id, None);
+    assert_eq!(snap.servers[2].status, McpState::Pending);
+}
+
+#[test]
+fn start_mcp_oauth_discovers_method_and_opens_integration_oauth_attempt() {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    rt.block_on(async {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let mut requests = Vec::new();
+            for response_body in [
+                json!({
+                    "location": { "directory": "/repo/work" },
+                    "data": {
+                        "id": "mcp_deadbeef12345678",
+                        "name": "org/linear",
+                        "methods": [
+                            { "id": "form_oauth", "type": "oauth", "label": "Form", "form": [{ "key": "org" }] },
+                            { "id": "mcp_deadbeef12345678", "type": "oauth", "label": "org/linear" }
+                        ],
+                        "connections": []
+                    }
+                }),
+                json!({
+                    "location": { "directory": "/repo/work" },
+                    "data": {
+                        "attemptID": "att_mcp_1",
+                        "url": "https://linear.example/oauth/authorize",
+                        "instructions": "Authorize in browser",
+                        "mode": "auto"
+                    }
+                }),
+            ] {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut buf = [0u8; 4096];
+                let n = socket.read(&mut buf).await.unwrap();
+                requests.push(String::from_utf8_lossy(&buf[..n]).into_owned());
+                let body = response_body.to_string();
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+                    body.len()
+                );
+                socket.write_all(resp.as_bytes()).await.unwrap();
+            }
+            requests
+        });
+        let mut backend =
+            crate::backend::Backend::unauthenticated(&format!("http://{addr}/")).unwrap();
+        backend.workspace = "owned".into();
+        let (_cancel_tx, cancelled) = crate::bounded(1);
+        let attempt = super::mcp::start_mcp_oauth(
+            &backend,
+            "/repo/work",
+            "mcp_deadbeef12345678",
+            &cancelled,
+        )
+        .await
+        .expect("attempt outcome")
+        .expect("oauth attempt");
+        assert_eq!(attempt.attempt_id, "att_mcp_1");
+        assert_eq!(attempt.url, "https://linear.example/oauth/authorize");
+        assert_eq!(
+            attempt.mode,
+            crate::settings::provider_auth::OAuthMode::Auto
+        );
+        let requests = server.await.unwrap();
+        assert!(
+            requests[0].lines().next().unwrap_or_default().starts_with(
+                "GET /workspaces/owned/instance/api/integration/mcp_deadbeef12345678?location%5Bdirectory%5D=%2Frepo%2Fwork "
+            ),
+            "{}",
+            requests[0]
+        );
+        assert!(
+            requests[1].lines().next().unwrap_or_default().starts_with(
+                "POST /workspaces/owned/instance/api/integration/mcp_deadbeef12345678/connect/oauth?location%5Bdirectory%5D=%2Frepo%2Fwork "
+            ),
+            "{}",
+            requests[1]
+        );
+        assert!(
+            requests[1].contains(r#""methodID":"mcp_deadbeef12345678""#),
+            "{}",
+            requests[1]
+        );
+    });
+}
+
+#[test]
+fn start_mcp_oauth_cancels_and_rejects_code_mode_and_non_http_urls() {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    rt.block_on(async {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        for (attempt_id, mode, url) in [
+            ("att_code_1", "code", "https://linear.example/oauth/authorize"),
+            ("att_js_1", "auto", "javascript:alert(1)"),
+        ] {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let addr = listener.local_addr().unwrap();
+            let attempt_id_s = attempt_id.to_owned();
+            let mode_s = mode.to_owned();
+            let url_s = url.to_owned();
+            let server = tokio::spawn(async move {
+                let mut requests = Vec::new();
+                for (status_line, response_body) in [
+                    (
+                        "200 OK",
+                        Some(json!({
+                            "location": { "directory": "/repo/work" },
+                            "data": {
+                                "id": "mcp_deadbeef12345678",
+                                "name": "org/linear",
+                                "methods": [
+                                    { "id": "mcp_deadbeef12345678", "type": "oauth", "label": "org/linear" }
+                                ],
+                                "connections": []
+                            }
+                        })),
+                    ),
+                    (
+                        "200 OK",
+                        Some(json!({
+                            "location": { "directory": "/repo/work" },
+                            "data": {
+                                "attemptID": attempt_id_s,
+                                "url": url_s,
+                                "instructions": "Authorize",
+                                "mode": mode_s
+                            }
+                        })),
+                    ),
+                    ("204 No Content", None),
+                ] {
+                    let (mut socket, _) = listener.accept().await.unwrap();
+                    let mut buf = [0u8; 4096];
+                    let n = socket.read(&mut buf).await.unwrap();
+                    requests.push(String::from_utf8_lossy(&buf[..n]).into_owned());
+                    let resp = match response_body {
+                        Some(body) => {
+                            let body = body.to_string();
+                            format!(
+                                "HTTP/1.1 {status_line}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+                                body.len()
+                            )
+                        }
+                        None => format!("HTTP/1.1 {status_line}\r\nContent-Length: 0\r\n\r\n"),
+                    };
+                    socket.write_all(resp.as_bytes()).await.unwrap();
+                }
+                requests
+            });
+            let mut backend =
+                crate::backend::Backend::unauthenticated(&format!("http://{addr}/")).unwrap();
+            backend.workspace = "owned".into();
+            let (_cancel_tx, cancelled) = crate::bounded(1);
+            let outcome = super::mcp::start_mcp_oauth(
+                &backend,
+                "/repo/work",
+                "mcp_deadbeef12345678",
+                &cancelled,
+            )
+            .await
+            .expect("attempt outcome");
+            assert_eq!(
+                outcome,
+                Err(crate::settings::provider_auth::AuthError::Failed),
+                "mode={mode} url={url} must fail"
+            );
+            let requests = server.await.unwrap();
+            assert_eq!(requests.len(), 3, "expected GET, POST, and cleanup DELETE");
+            assert!(
+                requests[2].lines().next().unwrap_or_default().starts_with(&format!(
+                    "DELETE /workspaces/owned/instance/api/integration/mcp_deadbeef12345678/connect/oauth/{attempt_id}?location%5Bdirectory%5D=%2Frepo%2Fwork "
+                )),
+                "unexpected cleanup request: {}",
+                requests[2]
+            );
+        }
+    });
+}
+
+#[test]
+fn mcp_toggle_encodes_slash_server_names_and_rejects_traversal() {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    rt.block_on(async {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut buf = [0u8; 2048];
+            let n = socket.read(&mut buf).await.unwrap();
+            let req = String::from_utf8_lossy(&buf[..n]).into_owned();
+            socket
+                .write_all(b"HTTP/1.1 204 No Content\r\nContent-Length: 0\r\n\r\n")
+                .await
+                .unwrap();
+            req
+        });
+        let mut backend =
+            crate::backend::Backend::unauthenticated(&format!("http://{addr}/")).unwrap();
+        backend.workspace = "owned".into();
+        super::mcp::toggle_mcp(&backend, "/repo/work", "org/linear", true)
+            .await
+            .expect("slash-delimited MCP server name must be toggleable");
+        let req = server.await.unwrap();
+        let first_line = req.lines().next().unwrap_or_default();
+        assert!(
+            first_line.starts_with(
+                "POST /workspaces/owned/instance/api/experimental/mcp/org%2Flinear/connect?location%5Bdirectory%5D=%2Frepo%2Fwork "
+            ),
+            "unexpected request line: {first_line}"
+        );
+
+        for invalid in [
+            "..",
+            ".",
+            "../secret",
+            "org/../secret",
+            "org/./server",
+            "/leading",
+            "trailing/",
+            "org//server",
+            r"org\server",
+            "org\0server",
+        ] {
+            assert_eq!(
+                super::mcp::toggle_mcp(&backend, "/repo/work", invalid, true).await,
+                Err(ActionError::Failed),
+                "invalid MCP server name must be rejected: {invalid:?}"
+            );
+        }
+    });
+}

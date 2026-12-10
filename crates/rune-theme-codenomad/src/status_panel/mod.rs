@@ -45,9 +45,10 @@ pub use section_drag::{
     STATUS_SECTIONS_SCROLL_KEY, SectionDragState, section_drag_preview, status_sections_viewport,
 };
 pub use sections::{
-    SectionDrag, empty_state_note, mcp_server_card, permissions_toggle, status_section_drag_ghost,
-    status_section_drop_indicator, status_section_header, status_section_header_with_extra,
-    status_section_item, status_section_item_dragging, token_metric_chip, token_metrics_row,
+    SectionDrag, empty_state_note, mcp_server_card, mcp_status_note, permissions_toggle,
+    status_section_drag_ghost, status_section_drop_indicator, status_section_header,
+    status_section_header_with_extra, status_section_item, status_section_item_dragging,
+    token_metric_chip, token_metrics_row,
 };
 
 const SCOPE_COL_WIDTH: f32 = 48.0;

@@ -182,6 +182,25 @@ async fn fake_native(State(f): State<Arc<FakeNative>>, request: Request) -> Resp
             }
             if p.ends_with("/shell") { Status::NO_CONTENT.into_response() } else { ok(json!({"ok": true})) }
         }
+        (Method::GET, p) if p.starts_with("/api/integration/mcp_") => {
+            f.calls.lock().unwrap().push(RecordedCall {
+                method: method.to_string(),
+                path: path.clone(),
+                query,
+                dir_header,
+                content_type,
+                body,
+            });
+            ok(json!({
+                "location": { "directory": f.root },
+                "data": {
+                    "id": p.trim_start_matches("/api/integration/"),
+                    "name": "org/linear",
+                    "methods": [{ "id": p.trim_start_matches("/api/integration/"), "type": "oauth", "label": "org/linear" }],
+                    "connections": []
+                }
+            }))
+        }
         (Method::GET | Method::POST, p)
             if p.starts_with("/api/provider")
                 || p.starts_with("/api/integration")
@@ -357,6 +376,26 @@ impl Harness {
             builder = builder.header("x-codenomad-location", encoded);
         }
         let mut req = builder.body(body.map(Body::from).unwrap_or_else(Body::empty)).unwrap();
+        req.extensions_mut().insert(Principal(CancellationToken::new()));
+        req
+    }
+
+    fn get_req(&self, api_path: &str, query: Option<&str>, location_header: Option<&Path>) -> Request {
+        let mut uri = format!("/workspaces/{}/instance{api_path}", self.ws_id);
+        if let Some(q) = query {
+            uri.push('?');
+            uri.push_str(q);
+        }
+        let mut builder = Request::builder().method(Method::GET).uri(uri);
+        if let Some(dir) = location_header {
+            let encoded = percent_encoding::utf8_percent_encode(
+                &json!({"directory": dir}).to_string(),
+                percent_encoding::NON_ALPHANUMERIC,
+            )
+            .to_string();
+            builder = builder.header("x-codenomad-location", encoded);
+        }
+        let mut req = builder.body(Body::empty()).unwrap();
         req.extensions_mut().insert(Principal(CancellationToken::new()));
         req
     }
