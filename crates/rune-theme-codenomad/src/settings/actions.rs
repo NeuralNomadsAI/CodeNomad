@@ -17,6 +17,8 @@ pub fn text_link_button<S: 'static>(
 pub enum ActionIcon {
     Link,
     Unplug,
+    Refresh,
+    ExternalLink,
 }
 
 fn action_size() -> ControlSize {
@@ -42,6 +44,8 @@ fn build_settings_action<S: 'static>(
         let glyph = match icon {
             ActionIcon::Link => &icons::LINK_2,
             ActionIcon::Unplug => &icons::UNPLUG,
+            ActionIcon::Refresh => &crate::git_panel::REFRESH_CW,
+            ActionIcon::ExternalLink => &icons::EXTERNAL_LINK,
         };
         btn = btn.icon(glyph);
     }
@@ -87,13 +91,16 @@ pub fn secondary_action_icon<S: 'static>(
     disabled: bool,
     press: impl Fn(&mut S) + 'static,
 ) -> El {
-    build_settings_action(
-        label,
-        ButtonVariant::Secondary,
-        Some(icon),
-        disabled,
-        move |s, _| press(s),
-    )
+    secondary_action_icon_tx(label, icon, disabled, move |s, _| press(s))
+}
+
+pub fn secondary_action_icon_tx<S: 'static>(
+    label: &str,
+    icon: ActionIcon,
+    disabled: bool,
+    press: impl Fn(&mut S, &mut rune::Tx) + 'static,
+) -> El {
+    build_settings_action(label, ButtonVariant::Secondary, Some(icon), disabled, press)
 }
 
 pub fn secondary_action<S: 'static>(

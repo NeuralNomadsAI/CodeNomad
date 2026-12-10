@@ -1343,26 +1343,13 @@ impl Remote {
                         }
                     });
                     let link_label = t("remoteControl.direct.newLink");
-                    rc = rc.child(
-                        col()
-                            .key("remote-direct-pairing")
-                            .full_width()
-                            .separate(Space::Sm)
-                            .child(
-                                text(t("remoteControl.direct.title"))
-                                    .text_role(TextRole::Title)
-                                    .role("heading"),
-                            )
-                            .child(text(origin_label).text_role(TextRole::Label).wrap())
-                            .child(chrome::build_stacked_picker(picker, layers))
-                            .child(
-                                layout::action_row().child(
-                                    control(link_label, false, false, Action::PairDirect)
-                                        .label(&format!("{link_label} · {origin}"))
-                                        .key("remote-direct-new-link"),
-                                ),
-                            ),
-                    );
+                    rc = rc.child(chrome::remote_direct_pairing_row(
+                        t("remoteControl.direct.title"),
+                        chrome::build_stacked_picker(picker, layers),
+                        control(link_label, false, false, Action::PairDirect)
+                            .label(&format!("{link_label} · {origin}"))
+                            .key("remote-direct-new-link"),
+                    ));
                 }
 
                 let previews_next = !status.previews;
@@ -1445,32 +1432,16 @@ impl Remote {
                         .approved_by
                         .as_ref()
                         .map(|name| approval::approved_by(name));
-                    list = list.child(
-                        col()
-                            .full_width()
-                            .inset_surface()
-                            .pad(Space::Sm)
-                            .separate(Space::Xs)
-                            .child(chrome::setting_row(
-                                &device.name,
-                                control(revoke, false, false, Action::Revoke(device.id.clone()))
-                                    .label(&format!(
-                                        "{revoke} · {} · {origin} · {detail}",
-                                        device.name
-                                    ))
-                                    .key(&format!("remote-device-revoke-{}", device.id)),
-                            ))
-                            .child(text(&origin).text_role(TextRole::Small).wrap())
-                            .children(
-                                approved.map(|line| text(&line).text_role(TextRole::Small).wrap()),
-                            )
-                            .child(
-                                text(&detail)
-                                    .text_role(TextRole::Small)
-                                    .role(if uncertain { "status" } else { "text" })
-                                    .wrap(),
-                            ),
-                    );
+                    list = list.child(chrome::remote_device_card(
+                        &device.name,
+                        &origin,
+                        approved.as_deref(),
+                        &detail,
+                        uncertain,
+                        control(revoke, false, false, Action::Revoke(device.id.clone()))
+                            .label(&format!("{revoke} · {} · {origin} · {detail}", device.name))
+                            .key(&format!("remote-device-revoke-{}", device.id)),
+                    ));
                 }
                 devices_card = Some(chrome::card(list));
             }

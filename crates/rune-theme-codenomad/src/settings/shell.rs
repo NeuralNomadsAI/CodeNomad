@@ -404,6 +404,7 @@ pub fn heading_with_icon(icon_key: &str, title: &str) -> El {
         "shield-check" => &icons::SHIELD_CHECK,
         "monitor-up" => &icons::MONITOR_UP,
         "server" => &icons::SERVER,
+        "network" => &icons::NETWORK,
         _ => &icons::INFO,
     };
     card_title_with_icon(title, glyph)
