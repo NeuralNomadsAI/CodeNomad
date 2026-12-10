@@ -760,7 +760,8 @@ mod tests {
             axum::serve(proxy_listener, router).await.unwrap();
         });
 
-        let response = reqwest::get(format!("http://{proxy_addr}/sidecars/inbox/")).await.unwrap();
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        let response = client.get(format!("http://{proxy_addr}/sidecars/inbox/")).send().await.unwrap();
         assert_eq!(response.status(), Status::OK);
         assert!(!response.headers().contains_key(header::X_FRAME_OPTIONS));
         assert!(!response.headers().contains_key(CSP_REPORT_ONLY));
