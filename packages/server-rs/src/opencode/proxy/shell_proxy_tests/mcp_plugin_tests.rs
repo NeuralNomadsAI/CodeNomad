@@ -275,3 +275,61 @@ async fn mcp_toggles_and_plugin_actions_enforce_ownership_validation_and_fences(
 
     assert!(h.calls().is_empty(), "none of the refused MCP and plugin requests may reach native upstream");
 }
+
+#[tokio::test]
+async fn mcp_slash_named_servers_preserve_encoded_segment_and_reject_traversal() {
+    let _git = crate::git::test_git_serial().await;
+    let h = Harness::new("mcp-slash-proxy").await;
+    let linked_q = format!("location[directory]={}", enc(&h.linked));
+
+    let res = proxy::relay(
+        State(h.app.clone()),
+        h.post_req("/api/experimental/mcp/org%2Flinear/connect", Some(&linked_q), None, None, None),
+    )
+    .await
+    .unwrap();
+    assert_eq!(res.status(), Status::OK);
+
+    let res = proxy::relay(
+        State(h.app.clone()),
+        h.post_req("/api/experimental/mcp/%40scope%2Fdocs%2Fv2/disconnect", Some(&linked_q), None, None, None),
+    )
+    .await
+    .unwrap();
+    assert_eq!(res.status(), Status::OK);
+
+    let calls = h.calls();
+    assert_eq!(calls.len(), 2);
+    assert_eq!(calls[0].path, "/api/experimental/mcp/org%2Flinear/connect");
+    assert_eq!(calls[1].path, "/api/experimental/mcp/@scope%2Fdocs%2Fv2/disconnect");
+
+    h.clear_calls();
+    for (bad_path, expected_status) in [
+        ("/api/experimental/mcp/org/linear/connect", Status::FORBIDDEN),
+        ("/api/experimental/mcp/org%252Flinear/connect", Status::BAD_REQUEST),
+        ("/api/experimental/mcp/org%2F..%2Fadmin/connect", Status::BAD_REQUEST),
+        ("/api/experimental/mcp/org%5Clinear/connect", Status::BAD_REQUEST),
+        ("/api/experimental/mcp/org%00linear/connect", Status::BAD_REQUEST),
+    ] {
+        let err = proxy::relay(State(h.app.clone()), h.post_req(bad_path, Some(&linked_q), None, None, None))
+            .await
+            .unwrap_err();
+        assert_eq!(err.0, expected_status, "path={bad_path}");
+    }
+    assert!(h.calls().is_empty(), "rejected MCP slash/traversal paths must never reach upstream");
+
+    // Single-integration GET for MCP OAuth discovery passes for owned locations and refuses foreign ones.
+    let res =
+        proxy::relay(State(h.app.clone()), h.get_req("/api/integration/mcp_deadbeef12345678", Some(&linked_q), None))
+            .await
+            .unwrap();
+    assert_eq!(res.status(), Status::OK);
+    let foreign_q = format!("location[directory]={}", enc(&h.foreign));
+    assert_eq!(
+        proxy::relay(State(h.app.clone()), h.get_req("/api/integration/mcp_deadbeef12345678", Some(&foreign_q), None),)
+            .await
+            .unwrap_err()
+            .0,
+        Status::FORBIDDEN
+    );
+}

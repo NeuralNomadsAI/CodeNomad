@@ -30,7 +30,7 @@ fn init_folded() -> State {
 
 fn poll_at(s: &mut State, now: f64) -> bool {
     let mut tx = Tx::default();
-    let mcp = s.status_services.mcp.poll(&s.reads, &s.wake);
+    let mcp = s.status_services.mcp.poll(now, &s.reads, &s.wake, &mut tx);
     let plugins = s
         .status_services
         .plugins

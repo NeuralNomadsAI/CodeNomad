@@ -1,4 +1,4 @@
-//! OpenCode V2 MCP server status and connect/disconnect actions.
+//! OpenCode V2 MCP server status, connect/disconnect, and OAuth actions.
 use super::{
     ActionError, MAX_ITEMS, MAX_RESPONSE_BYTES, REQUEST_TIMEOUT, classify_action_error,
     route_unavailable,
@@ -6,20 +6,36 @@ use super::{
 use crate::{
     backend::{Backend, read_json_limited},
     history::{Result, valid_id},
+    settings::provider_auth::{self, AuthError, OAuthAttempt},
 };
+use futures_lite::future::or;
 use serde_json::Value;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum McpState {
     Running,
+    Pending,
     Stopped,
+    NeedsAuth(Option<String>),
+    NeedsClientRegistration(Option<String>),
     Error(Option<String>),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct McpServer {
     pub name: String,
+    pub title: Option<String>,
+    pub integration_id: Option<String>,
     pub status: McpState,
+}
+
+impl McpServer {
+    pub fn display_name(&self) -> &str {
+        self.title
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or(&self.name)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -100,13 +116,115 @@ pub async fn toggle_mcp(
     Ok(())
 }
 
-fn valid_server_name(name: &str) -> bool {
+/// Discovers the OAuth method registered for an MCP server's `integrationID` and starts an
+/// OpenCode V2 integration OAuth attempt.
+pub async fn start_mcp_oauth(
+    backend: &Backend,
+    directory: &str,
+    integration_id: &str,
+    cancelled: &crate::Receiver<()>,
+) -> Option<std::result::Result<OAuthAttempt, AuthError>> {
+    if !valid_id(&backend.workspace)
+        || !crate::absolute_server_path(directory)
+        || !valid_integration_id(integration_id)
+    {
+        return Some(Err(AuthError::Failed));
+    }
+    let mut url = match reqwest::Url::parse(&format!(
+        "{}workspaces/{}/instance/api/integration",
+        backend.base, backend.workspace
+    )) {
+        Ok(url) => url,
+        Err(_) => return Some(Err(AuthError::Failed)),
+    };
+    if url.path_segments_mut().is_err() {
+        return Some(Err(AuthError::Failed));
+    }
+    url.path_segments_mut().unwrap().push(integration_id);
+    let request = backend
+        .client
+        .get(url)
+        .query(&[("location[directory]", directory)])
+        .timeout(REQUEST_TIMEOUT);
+    #[cfg(target_arch = "wasm32")]
+    let request = request.fetch_cache_no_store();
+    let response = match or(async { Some(request.send().await) }, async {
+        let _ = cancelled.recv().await;
+        None
+    })
+    .await?
+    {
+        Ok(response) => response,
+        Err(_) => return Some(Err(AuthError::Failed)),
+    };
+    let status = response.status();
+    if !status.is_success() {
+        if matches!(status.as_u16(), 403 | 404 | 405 | 501) {
+            return Some(Err(AuthError::Unsupported));
+        }
+        return Some(Err(AuthError::Failed));
+    }
+    let value = match read_json_limited(response, MAX_RESPONSE_BYTES).await {
+        Ok(value) => value,
+        Err(_) => return Some(Err(AuthError::Failed)),
+    };
+    let dir = value["location"]["directory"]
+        .as_str()
+        .filter(|p| crate::absolute_server_path(p));
+    if !dir.is_some_and(|d| super::location_matches(directory, d)) {
+        return Some(Err(AuthError::Failed));
+    }
+    let Some(method_id) = select_mcp_oauth_method(&value["data"]) else {
+        return Some(Err(AuthError::Failed));
+    };
+    provider_auth::oauth_connect(
+        backend,
+        &backend.workspace,
+        directory,
+        integration_id,
+        &method_id,
+        None,
+        cancelled,
+    )
+    .await
+}
+
+fn select_mcp_oauth_method(integration: &Value) -> Option<String> {
+    let methods = integration["methods"].as_array()?;
+    methods.iter().find_map(|method| {
+        if method["type"].as_str() != Some("oauth") {
+            return None;
+        }
+        if method["form"]
+            .as_array()
+            .is_some_and(|fields| !fields.is_empty())
+        {
+            return None;
+        }
+        method["id"]
+            .as_str()
+            .filter(|id| !id.is_empty() && !id.chars().any(char::is_control))
+            .map(str::to_owned)
+    })
+}
+
+fn valid_integration_id(value: &str) -> bool {
+    !value.is_empty()
+        && value != "."
+        && value != ".."
+        && value.len() <= 256
+        && !value.contains(['/', '\\', '\0', '?', '#'])
+        && !value.chars().any(char::is_control)
+}
+
+pub(crate) fn valid_server_name(name: &str) -> bool {
     !name.is_empty()
-        && name.chars().count() <= 256
-        && name != "."
-        && name != ".."
-        && !name.contains(['/', '\\'])
+        && name.encode_utf16().count() <= 256
+        && !name.contains('\\')
         && !name.chars().any(char::is_control)
+        && !name
+            .split('/')
+            .any(|part| part.is_empty() || part == "." || part == "..")
 }
 
 pub(crate) fn parse_mcp_snapshot(value: &Value, requested: Option<&str>) -> Result<McpSnapshot> {
@@ -131,19 +249,35 @@ pub(crate) fn parse_mcp_snapshot(value: &Value, requested: Option<&str>) -> Resu
             .as_str()
             .filter(|s| !s.is_empty())
             .ok_or("Missing MCP server name")?;
+        let status_error = || {
+            item["status"]["error"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+        };
         let status = match item["status"]["status"].as_str() {
             Some("connected") => McpState::Running,
-            Some("failed") => McpState::Error(
-                item["status"]["error"]
-                    .as_str()
-                    .filter(|s| !s.is_empty())
-                    .map(str::to_owned),
-            ),
+            Some("pending") => McpState::Pending,
+            Some("disabled") => McpState::Stopped,
+            Some("needs_auth") => McpState::NeedsAuth(status_error()),
+            Some("needs_client_registration") => McpState::NeedsClientRegistration(status_error()),
+            Some("failed") => McpState::Error(status_error()),
             Some(_) => McpState::Stopped,
             None => return Err("Missing MCP server status".into()),
         };
+        let title = item["title"]
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
+        let integration_id = item["integrationID"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
         servers.push(McpServer {
             name: name.to_owned(),
+            title,
+            integration_id,
             status,
         });
     }

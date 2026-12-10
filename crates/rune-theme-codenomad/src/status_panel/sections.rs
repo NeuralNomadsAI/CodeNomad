@@ -554,6 +554,23 @@ pub fn mcp_server_card(help_text: &str, child: El) -> El {
         .build()
 }
 
+/// Compact secondary state line inside an MCP server card (connecting, sign-in required, waiting).
+pub fn mcp_status_note(message: &str, warning: bool) -> El {
+    let t = tokens(layout::dark());
+    let color = if warning {
+        t.color("status-warning")
+    } else {
+        t.color("text-muted")
+    };
+    text(message)
+        .text_role(TextRole::Small)
+        .color(color)
+        .truncate()
+        .min_w(0.0)
+        .grow(1.0)
+        .shrink()
+}
+
 /// Compact small-caps token metric chip matching Solid `usage-metrics.css`
 /// (`ENTRÉE 669K`, `SORTIE 31K`, `RAISONNEMENT 32K`, `COÛT Inclus`).
 pub fn token_metric_chip(label: &str, value: &str, full: &str) -> El {

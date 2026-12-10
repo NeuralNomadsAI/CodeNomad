@@ -5,6 +5,7 @@ use rune::El;
 
 mod barrier;
 mod mcp;
+mod mcp_oauth;
 mod plugins;
 mod plugins_cards;
 mod plugins_view;
@@ -13,6 +14,8 @@ pub(super) use plugins_view::catalog::layers as integration_layers;
 mod integration_recovery_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod integration_tests;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod mcp_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -323,7 +326,7 @@ pub(crate) fn poll(s: &mut State, now: f64, tx: &mut rune::Tx) -> bool {
         .launcher()
         .and_then(|l| l.project.as_ref())
         .map(|p| p.path.clone());
-    let mcp_changed = s.status_services.mcp.poll(&s.reads, &s.wake);
+    let mcp_changed = s.status_services.mcp.poll(now, &s.reads, &s.wake, tx);
     let missions_activation_changed = super::right_panel_customize::poll(s);
     let plugins_changed = s.status_services.plugins.poll(now, &s.reads, &s.wake, tx);
     if let Some((key, error)) = s

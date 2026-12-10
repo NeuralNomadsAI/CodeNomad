@@ -17,6 +17,7 @@ POST ^/api/experimental/mcp/[^/]+/(?:connect|disconnect)$
 DELETE ^/api/credential/[^/]+$
 PATCH ^/api/credential/[^/]+$
 POST ^/api/credential/[^/]+/activate$
+GET ^/api/integration/[^/]+$
 POST ^/api/integration/[^/]+/connect/(?:key|oauth|command|external)$
 POST ^/api/plugin/(?:check|update)$
 GET ^/api/integration/[^/]+/connect/(?:oauth|command)/[^/]+$

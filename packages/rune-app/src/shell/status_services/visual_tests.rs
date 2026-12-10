@@ -147,11 +147,27 @@ fn status_services_cards_surfaces_geometry_errors_and_tooltips_in_both_themes() 
             servers: vec![
                 McpServer {
                     name: "docs-server".into(),
+                    title: None,
+                    integration_id: None,
                     status: McpState::Running,
                 },
                 McpServer {
                     name: "failing-mcp-with-very-long-identifier".into(),
+                    title: None,
+                    integration_id: None,
                     status: McpState::Error(Some("connection refused".into())),
+                },
+                McpServer {
+                    name: "org/linear".into(),
+                    title: Some("Linear".into()),
+                    integration_id: Some("mcp_deadbeef12345678".into()),
+                    status: McpState::NeedsAuth(Some("OAuth token expired".into())),
+                },
+                McpServer {
+                    name: "org/github".into(),
+                    title: None,
+                    integration_id: None,
+                    status: McpState::Pending,
                 },
             ],
         };
@@ -248,6 +264,19 @@ fn status_services_cards_surfaces_geometry_errors_and_tooltips_in_both_themes() 
                 assert_eq!(find("mcp-load-error").role, "alert");
                 assert_eq!(find("mcp-load-error").text_color, ref_error.text_color);
                 assert_eq!(find("mcp-switch-docs-server").role, "switch");
+                let linear_row = find("mcp-row-org/linear");
+                assert!(
+                    linear_row.help.as_deref().is_some_and(|help| {
+                        help.contains("Linear")
+                            && help.contains("org/linear")
+                            && help.contains("OAuth token expired")
+                    }),
+                    "MCP needs_auth row tooltip must keep title, name, and error: {:?}",
+                    linear_row.help
+                );
+                assert_eq!(find("mcp-signin-org/linear").role, "button");
+                assert!(find("mcp-status-org/linear").text_color.is_some());
+                assert!(find("mcp-status-org/github").text_color.is_some());
 
                 // Plugins scope labels use muted ink and remain visible beside the refresh action.
                 let refresh = find("plugins-refresh");
