@@ -31,6 +31,7 @@ fn a_cold_window_loses_freshness_only_for_its_watched_session() {
     hub.note_window_change(&frame("session.usage.updated"));
     hub.note_window_change(&frame("session.permissions"));
     hub.note_window_change(&frame("session.model.selected"));
+    hub.note_window_change(&frame("session.agent.selected"));
     assert!(!first.is_closed());
     hub.note_window_change(&frame("session.text.delta"));
     assert!(first.is_closed());

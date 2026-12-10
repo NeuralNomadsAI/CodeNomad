@@ -1079,6 +1079,7 @@ impl Hub {
                         | "session.usage.updated"
                         | "session.permissions"
                         | "session.model.selected"
+                        | "session.agent.selected"
                 )
             )
         {

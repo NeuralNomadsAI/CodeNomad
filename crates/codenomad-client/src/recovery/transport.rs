@@ -1317,9 +1317,7 @@ pub(crate) async fn run_with_reading_fenced(
                                             );
                                         }
                                         let row = item.into_message();
-                                        reader.resident.push(row.clone().into());
-                                        if history::check(&reader.resident).is_err() {
-                                            reader.resident.pop();
+                                        if !reader.push_resident_checked(row.clone().into()) {
                                             reader.known.remove(&row.id);
                                         } else {
                                             reader_event(
@@ -1498,9 +1496,7 @@ pub(crate) async fn run_with_reading_fenced(
                             .iter()
                             .filter(|existing| super::reader::same_synthetic_report(existing, &row))
                             .count();
-                        reader.resident.push(row.clone().into());
-                        if history::check(&reader.resident).is_err() {
-                            reader.resident.pop();
+                        if !reader.push_resident_checked(row.clone().into()) {
                             reader.known.remove(&row.id);
                         } else {
                             if !crate::http::filter_hides_task(backend.window_filter().as_deref())
@@ -1637,7 +1633,15 @@ pub(crate) async fn run_with_reading_fenced(
                                     if reader.resident.len() >= history::MAX_ROWS {
                                         return Err("resident row budget reached".into());
                                     }
-                                    reader.resident.push(row.clone().into());
+                                    let row_arc: history::Row = row.clone().into();
+                                    reader
+                                        .totals
+                                        .add_assign(history::RowTotals::of_row(&row_arc));
+                                    reader.resident.push(row_arc);
+                                    debug_assert_eq!(
+                                        reader.totals,
+                                        history::RowTotals::of_rows(&reader.resident)
+                                    );
                                     reader_event(
                                         reading,
                                         reader.generation,
@@ -1687,11 +1691,20 @@ pub(crate) async fn run_with_reading_fenced(
                                 })
                             });
                             let (fit, ok) = match row_idx {
-                                Some(idx) => {
-                                    content::apply_text_checked(&mut reader.resident, idx, &event)?
-                                }
+                                Some(idx) => content::apply_text_checked_with_totals(
+                                    &mut reader.resident,
+                                    &mut reader.totals,
+                                    idx,
+                                    &event,
+                                )?,
                                 None => (TextFit::Repair, true),
                             };
+                            if ok && event.is_end() {
+                                debug_assert_eq!(
+                                    reader.totals,
+                                    history::RowTotals::of_rows(&reader.resident)
+                                );
+                            }
                             if !ok {
                                 if let Some(ordinal) = ordinal
                                     && (reader.owed.len() < 4096
@@ -1741,11 +1754,22 @@ pub(crate) async fn run_with_reading_fenced(
                             else {
                                 continue;
                             };
-                            match content::apply_reasoning_checked(
-                                &mut reader.resident,
-                                &id,
-                                &event,
-                            ) {
+                            let row_idx = reader.resident.iter().rposition(|row| row.id == id);
+                            let outcome = row_idx.map_or((TextFit::Repair, true), |idx| {
+                                content::apply_reasoning_checked_with_totals(
+                                    &mut reader.resident,
+                                    &mut reader.totals,
+                                    idx,
+                                    &event,
+                                )
+                            });
+                            if outcome.1 && matches!(event, content::ReasoningEvent::End { .. }) {
+                                debug_assert_eq!(
+                                    reader.totals,
+                                    history::RowTotals::of_rows(&reader.resident)
+                                );
+                            }
+                            match outcome {
                                 (TextFit::Applied, false) => {
                                     reader.request_latest_resync();
                                 }
@@ -1771,20 +1795,48 @@ pub(crate) async fn run_with_reading_fenced(
                         kind if kind.starts_with("session.tool.") => {
                             let row_idx = reader.resident.iter().rposition(|row| row.id == id);
                             let (fit, ok) = row_idx.map_or((content::ToolFit::Repair, true), |i| {
-                                content::apply_tool_checked(
+                                content::apply_tool_checked_with_totals(
                                     &mut reader.resident,
+                                    &mut reader.totals,
                                     i,
                                     kind,
                                     &native["data"],
                                     native["created"].as_u64(),
                                 )
                             });
+                            if ok
+                                && matches!(
+                                    kind,
+                                    "session.tool.called"
+                                        | "session.tool.success"
+                                        | "session.tool.failed"
+                                )
+                            {
+                                debug_assert_eq!(
+                                    reader.totals,
+                                    history::RowTotals::of_rows(&reader.resident)
+                                );
+                            }
                             match fit {
                                 content::ToolFit::Applied(tool) => {
                                     if kind == "session.tool.called" {
                                         reader.execution_settlement = 0;
                                     }
                                     if !ok {
+                                        if matches!(
+                                            kind,
+                                            "session.tool.success" | "session.tool.failed"
+                                        ) && !crate::http::filter_hides_tool(
+                                            backend.window_filter().as_deref(),
+                                            &tool.name,
+                                        ) && history::valid_id(id)
+                                            && reader.owed_tools.len() < 64
+                                        {
+                                            reader
+                                                .owed_tools
+                                                .entry((id.into(), tool.id.clone()))
+                                                .or_insert(0);
+                                        }
                                         if !reader.dirty {
                                             reader.dirty = true;
                                             reader.quiet =

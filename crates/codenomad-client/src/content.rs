@@ -69,40 +69,36 @@ pub fn apply_tool_event(
     }
 }
 
-pub(crate) fn apply_tool_checked(
+pub(crate) fn apply_tool_checked_with_totals(
     resident: &mut [crate::history::Row],
+    totals: &mut crate::history::RowTotals,
     row_idx: usize,
     kind: &str,
     data: &Value,
     at: Option<u64>,
 ) -> (ToolFit, bool) {
-    let call_id = data["id"].as_str().unwrap_or_default();
-    let prev_len = resident[row_idx].parts.len();
-    let prev_tool = resident[row_idx]
-        .parts
-        .iter()
-        .enumerate()
-        .find_map(|(j, part)| match part {
-            Part::Tool(tool) if tool.id == call_id => Some((j, tool.clone())),
-            _ => None,
-        });
-    let fit = tool_live::apply_at(Arc::make_mut(&mut resident[row_idx]), kind, data, at);
-    if matches!(fit, ToolFit::Applied(_) | ToolFit::Settled(_))
-        && crate::history::check(resident).is_err()
-    {
-        let row = Arc::make_mut(&mut resident[row_idx]);
-        if let Some((j, tool)) = prev_tool {
-            row.parts[j] = Part::Tool(tool);
-        } else {
-            row.parts.truncate(prev_len);
-        }
-        return (fit, false);
-    }
-    (fit, true)
+    tool_live::apply_at_checked(
+        Arc::make_mut(&mut resident[row_idx]),
+        totals,
+        kind,
+        data,
+        at,
+    )
 }
 
+#[cfg(test)]
 pub(crate) fn apply_text_checked(
     resident: &mut [crate::history::Row],
+    row_idx: usize,
+    event: &TextEvent,
+) -> Result<(TextFit, bool)> {
+    let mut totals = crate::history::RowTotals::of_rows(resident);
+    apply_text_checked_with_totals(resident, &mut totals, row_idx, event)
+}
+
+pub(crate) fn apply_text_checked_with_totals(
+    resident: &mut [crate::history::Row],
+    totals: &mut crate::history::RowTotals,
     row_idx: usize,
     event: &TextEvent,
 ) -> Result<(TextFit, bool)> {
@@ -112,6 +108,8 @@ pub(crate) fn apply_text_checked(
         Replace { index: usize, part: Text },
         None,
     }
+    let old_body_len = resident[row_idx].body.len();
+    let old_parts_len = resident[row_idx].parts.len();
     let undo = {
         let row = &resident[row_idx];
         match event {
@@ -147,49 +145,94 @@ pub(crate) fn apply_text_checked(
         }
     };
     let fit = apply_text(Arc::make_mut(&mut resident[row_idx]), event)?;
-    if matches!(fit, TextFit::Applied | TextFit::Settlement)
-        && crate::history::check(resident).is_err()
-    {
-        let row = Arc::make_mut(&mut resident[row_idx]);
-        match undo {
-            Undo::Truncate(len) => {
-                row.parts.truncate(len);
-                // Mark any preceding text fragment bounded so a later ordinal-None delta drops
-                // instead of appending onto the previous fragment across the missing Start.
-                if let Some(Part::Text(prev)) = row
-                    .parts
-                    .iter_mut()
-                    .rev()
-                    .find(|p| matches!(p, Part::Text(_)))
-                {
-                    prev.provenance = TextProvenance::Partial;
-                    prev.bounded = true;
+    if matches!(fit, TextFit::Applied | TextFit::Settlement) {
+        let next_resident = {
+            let row = &resident[row_idx];
+            match &undo {
+                Undo::Truncate(_) => {
+                    let added_slots = row
+                        .parts
+                        .len()
+                        .saturating_sub(old_parts_len)
+                        .saturating_mul(size_of::<Part>());
+                    totals
+                        .resident
+                        .saturating_sub(old_body_len)
+                        .saturating_add(row.body.len())
+                        .saturating_add(added_slots)
                 }
+                Undo::Delta { index, text_len } => {
+                    let new_len = match row.parts.get(*index) {
+                        Some(Part::Text(t)) => t.text.len(),
+                        _ => *text_len,
+                    };
+                    totals
+                        .resident
+                        .saturating_sub(old_body_len.saturating_add(*text_len))
+                        .saturating_add(row.body.len().saturating_add(new_len))
+                }
+                Undo::Replace { index, part } => {
+                    let old_len = part.text.len();
+                    let new_len = match row.parts.get(*index) {
+                        Some(Part::Text(t)) => t.text.len(),
+                        _ => old_len,
+                    };
+                    totals
+                        .resident
+                        .saturating_sub(old_body_len.saturating_add(old_len))
+                        .saturating_add(row.body.len().saturating_add(new_len))
+                }
+                Undo::None => totals.resident,
             }
-            Undo::Delta { index, text_len } => {
-                if let Some(Part::Text(part)) = row.parts.get_mut(index) {
-                    part.text.truncate(text_len);
-                    // Mark gapped/bounded so subsequent smaller deltas drop instead of appending
-                    // across the rolled-back gap until server resync replaces the fragment.
+        };
+        if next_resident > crate::history::MAX_BYTES {
+            let row = Arc::make_mut(&mut resident[row_idx]);
+            match undo {
+                Undo::Truncate(len) => {
+                    row.parts.truncate(len);
+                    // Mark any preceding text fragment bounded so a later ordinal-None delta drops
+                    // instead of appending onto the previous fragment across the missing Start.
+                    if let Some(Part::Text(prev)) = row
+                        .parts
+                        .iter_mut()
+                        .rev()
+                        .find(|p| matches!(p, Part::Text(_)))
+                    {
+                        prev.provenance = TextProvenance::Partial;
+                        prev.bounded = true;
+                    }
+                }
+                Undo::Delta { index, text_len } => {
+                    if let Some(Part::Text(part)) = row.parts.get_mut(index) {
+                        part.text.truncate(text_len);
+                        // Mark gapped/bounded so subsequent smaller deltas drop instead of appending
+                        // across the rolled-back gap until server resync replaces the fragment.
+                        part.provenance = TextProvenance::Partial;
+                        part.bounded = true;
+                    }
+                }
+                Undo::Replace { index, mut part } => {
                     part.provenance = TextProvenance::Partial;
                     part.bounded = true;
+                    if index < row.parts.len() {
+                        row.parts[index] = Part::Text(part);
+                    }
                 }
+                Undo::None => {}
             }
-            Undo::Replace { index, mut part } => {
-                part.provenance = TextProvenance::Partial;
-                part.bounded = true;
-                if index < row.parts.len() {
-                    row.parts[index] = Part::Text(part);
-                }
-            }
-            Undo::None => {}
+            row.body = text_body(&row.parts);
+            totals.resident = totals
+                .resident
+                .saturating_sub(old_body_len)
+                .saturating_add(row.body.len());
+            return Ok((fit, false));
         }
-        row.body = text_body(&row.parts);
-        return Ok((fit, false));
+        totals.resident = next_resident;
     }
     Ok((fit, true))
 }
 
+#[cfg(test)]
 pub(crate) fn apply_reasoning_checked(
     resident: &mut [crate::history::Row],
     id: &str,
@@ -198,6 +241,16 @@ pub(crate) fn apply_reasoning_checked(
     let Some(row_idx) = resident.iter().rposition(|row| row.id == id) else {
         return (TextFit::Repair, true);
     };
+    let mut totals = crate::history::RowTotals::of_rows(resident);
+    apply_reasoning_checked_with_totals(resident, &mut totals, row_idx, event)
+}
+
+pub(crate) fn apply_reasoning_checked_with_totals(
+    resident: &mut [crate::history::Row],
+    totals: &mut crate::history::RowTotals,
+    row_idx: usize,
+    event: &ReasoningEvent,
+) -> (TextFit, bool) {
     enum Undo {
         Truncate(usize),
         Delta {
@@ -212,6 +265,7 @@ pub(crate) fn apply_reasoning_checked(
         },
         None,
     }
+    let old_parts_len = resident[row_idx].parts.len();
     let undo = {
         let row = &resident[row_idx];
         match event {
@@ -244,51 +298,96 @@ pub(crate) fn apply_reasoning_checked(
             }
         }
     };
-    let fit = apply_reasoning(resident, id, event);
-    if fit == TextFit::Applied && crate::history::check(resident).is_err() {
-        let row = Arc::make_mut(&mut resident[row_idx]);
-        match undo {
-            Undo::Truncate(len) => row.parts.truncate(len),
-            Undo::Delta {
-                index,
-                text_len,
-                units,
-                retained_units,
-            } => {
-                if let Some(Part::Reasoning(part)) = row.parts.get_mut(index) {
-                    let delta_units = match event {
-                        ReasoningEvent::Delta { text, .. } => text.encode_utf16().count(),
+    let fit = reasoning::apply_with_window_reasoning(
+        Arc::make_mut(&mut resident[row_idx]),
+        totals.reasoning,
+        event,
+    );
+    if fit == TextFit::Applied {
+        let mut next = *totals;
+        {
+            let row = &resident[row_idx];
+            match &undo {
+                Undo::Truncate(_) => {
+                    let added_slots = row
+                        .parts
+                        .len()
+                        .saturating_sub(old_parts_len)
+                        .saturating_mul(size_of::<Part>());
+                    next.resident = next.resident.saturating_add(added_slots);
+                }
+                Undo::Delta {
+                    index, text_len, ..
+                } => {
+                    let new_len = match row.parts.get(*index) {
+                        Some(Part::Reasoning(p)) => p.text.len(),
+                        _ => *text_len,
+                    };
+                    next.reasoning = next
+                        .reasoning
+                        .saturating_sub(*text_len)
+                        .saturating_add(new_len);
+                }
+                Undo::Replace { index, part } => {
+                    let old_len = part.text.len();
+                    let new_len = match row.parts.get(*index) {
+                        Some(Part::Reasoning(p)) => p.text.len(),
+                        _ => old_len,
+                    };
+                    next.reasoning = next
+                        .reasoning
+                        .saturating_sub(old_len)
+                        .saturating_add(new_len);
+                }
+                Undo::None => {}
+            }
+        }
+        if next.within_limits().is_err() {
+            let row = Arc::make_mut(&mut resident[row_idx]);
+            match undo {
+                Undo::Truncate(len) => row.parts.truncate(len),
+                Undo::Delta {
+                    index,
+                    text_len,
+                    units,
+                    retained_units,
+                } => {
+                    if let Some(Part::Reasoning(part)) = row.parts.get_mut(index) {
+                        let delta_units = match event {
+                            ReasoningEvent::Delta { text, .. } => text.encode_utf16().count(),
+                            _ => 0,
+                        };
+                        part.text.truncate(text_len);
+                        part.retained_units = retained_units;
+                        // Keep units > retained_units so reasoning::apply never appends later deltas
+                        // onto the pre-gap prefix.
+                        part.units = units
+                            .saturating_add(delta_units)
+                            .max(retained_units.saturating_add(1));
+                        part.provenance = TextProvenance::Partial;
+                        part.bounded = true;
+                    }
+                }
+                Undo::Replace { index, mut part } => {
+                    let end_units = match event {
+                        ReasoningEvent::End { text, .. } => text.encode_utf16().count(),
                         _ => 0,
                     };
-                    part.text.truncate(text_len);
-                    part.retained_units = retained_units;
-                    // Keep units > retained_units so reasoning::apply never appends later deltas
-                    // onto the pre-gap prefix.
-                    part.units = units
-                        .saturating_add(delta_units)
-                        .max(retained_units.saturating_add(1));
+                    part.units = part
+                        .units
+                        .max(end_units)
+                        .max(part.retained_units.saturating_add(1));
                     part.provenance = TextProvenance::Partial;
                     part.bounded = true;
+                    if index < row.parts.len() {
+                        row.parts[index] = Part::Reasoning(part);
+                    }
                 }
+                Undo::None => {}
             }
-            Undo::Replace { index, mut part } => {
-                let end_units = match event {
-                    ReasoningEvent::End { text, .. } => text.encode_utf16().count(),
-                    _ => 0,
-                };
-                part.units = part
-                    .units
-                    .max(end_units)
-                    .max(part.retained_units.saturating_add(1));
-                part.provenance = TextProvenance::Partial;
-                part.bounded = true;
-                if index < row.parts.len() {
-                    row.parts[index] = Part::Reasoning(part);
-                }
-            }
-            Undo::None => {}
+            return (fit, false);
         }
-        return (fit, false);
+        *totals = next;
     }
     (fit, true)
 }
@@ -475,17 +574,24 @@ pub fn apply_text(row: &mut crate::Message, event: &TextEvent) -> Result<TextFit
     if row.role != "assistant" {
         return Ok(TextFit::Repair);
     }
-    let indices: Vec<_> = row
-        .parts
-        .iter()
-        .enumerate()
-        .filter_map(|(i, p)| matches!(p, Part::Text(_)).then_some(i))
-        .collect();
-    let count = indices.len();
     let started = matches!(event, TextEvent::Start { .. });
     let ordinal = event.ordinal();
     if ordinal.is_some_and(|o| o >= 1000) {
         return Err("text ordinal bound reached".into());
+    }
+    let mut count = 0usize;
+    let mut total_text_bytes = 0usize;
+    let mut target_index = None;
+    let mut last_text_index = None;
+    for (i, part) in row.parts.iter().enumerate() {
+        if let Part::Text(t) = part {
+            if ordinal == Some(count) {
+                target_index = Some(i);
+            }
+            last_text_index = Some(i);
+            total_text_bytes = total_text_bytes.saturating_add(t.text.len());
+            count += 1;
+        }
     }
     if let Some(o) = ordinal {
         let expected = if started { o } else { o + 1 };
@@ -496,6 +602,7 @@ pub fn apply_text(row: &mut crate::Message, event: &TextEvent) -> Result<TextFit
             return Ok(TextFit::Repair);
         }
     }
+    let expected_body_len = total_text_bytes.saturating_add(count.saturating_sub(1));
     if started {
         if row.parts.len() >= 1000 {
             return Err("message part bound reached".into());
@@ -512,28 +619,32 @@ pub fn apply_text(row: &mut crate::Message, event: &TextEvent) -> Result<TextFit
             },
             bounded: false,
         }));
-        row.body = text_body(&row.parts);
+        if count == 0 && row.body.is_empty() {
+            // Empty first part leaves empty body unchanged.
+        } else if count > 0 && row.body.len() == expected_body_len {
+            row.body.push('\n');
+        } else {
+            row.body = text_body(&row.parts);
+        }
         return Ok(if exhausted {
             TextFit::Settlement
         } else {
             TextFit::Applied
         });
     }
-    let Some(&index) = ordinal
-        .and_then(|o| indices.get(o))
-        .or_else(|| ordinal.is_none().then(|| indices.last()).flatten())
-    else {
+    let Some(index) = (if ordinal.is_some() {
+        target_index
+    } else {
+        last_text_index
+    }) else {
         return Ok(TextFit::Repair);
     };
-    let other_bytes: usize = row
-        .parts
-        .iter()
-        .enumerate()
-        .filter_map(|(i, p)| match p {
-            Part::Text(t) if i != index => Some(t.text.len()),
-            _ => None,
-        })
-        .sum();
+    let is_last_text = last_text_index == Some(index);
+    let old_part_len = match &row.parts[index] {
+        Part::Text(t) => t.text.len(),
+        _ => unreachable!(),
+    };
+    let other_bytes = total_text_bytes.saturating_sub(old_part_len);
     let fragment_budget =
         LIVE_TEXT_BUDGET.saturating_sub(other_bytes.saturating_add(count.saturating_sub(1)));
     let mut fit = TextFit::Applied;
@@ -553,8 +664,7 @@ pub fn apply_text(row: &mut crate::Message, event: &TextEvent) -> Result<TextFit
             if prior.bounded {
                 return Ok(TextFit::Drop);
             }
-            let old_len = prior.text.len();
-            let room = fragment_budget.saturating_sub(old_len);
+            let room = fragment_budget.saturating_sub(old_part_len);
             let added = if text.len() > room {
                 let cut = text.floor_char_boundary(room);
                 fit = TextFit::Settlement;
@@ -571,7 +681,7 @@ pub fn apply_text(row: &mut crate::Message, event: &TextEvent) -> Result<TextFit
                 text.as_str()
             };
             prior.text.push_str(added);
-            if count == 1 && row.body.len() == old_len {
+            if is_last_text && row.body.len() == expected_body_len {
                 row.body.push_str(added);
             } else {
                 row.body = text_body(&row.parts);

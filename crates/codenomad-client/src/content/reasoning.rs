@@ -38,17 +38,15 @@ pub fn apply_window(rows: &mut [crate::history::Row], id: &str, event: &Reasonin
     let Some(index) = rows.iter().rposition(|row| row.id == id) else {
         return TextFit::Repair;
     };
-    let outside: usize = rows
+    let total_reasoning: usize = rows
         .iter()
-        .enumerate()
-        .filter(|(i, _)| *i != index)
-        .map(|(_, row)| super::reasoning_bytes(&row.parts))
+        .map(|row| super::reasoning_bytes(&row.parts))
         .sum();
-    let row_bytes = super::reasoning_bytes(&rows[index].parts);
-    let budget = crate::history::WINDOW_BYTES
-        .saturating_sub(outside)
-        .min(crate::history::MAX_BYTES.max(row_bytes));
-    apply(std::sync::Arc::make_mut(&mut rows[index]), event, budget)
+    apply_with_window_reasoning(
+        std::sync::Arc::make_mut(&mut rows[index]),
+        total_reasoning,
+        event,
+    )
 }
 
 impl Reasoning {
@@ -57,7 +55,25 @@ impl Reasoning {
     }
 }
 
+pub(crate) fn apply_with_window_reasoning(
+    row: &mut Message,
+    window_reasoning: usize,
+    event: &ReasoningEvent,
+) -> TextFit {
+    apply_inner(row, event, Some(window_reasoning), None)
+}
+
+#[cfg(test)]
 fn apply(row: &mut Message, event: &ReasoningEvent, capacity: usize) -> TextFit {
+    apply_inner(row, event, None, Some(capacity))
+}
+
+fn apply_inner(
+    row: &mut Message,
+    event: &ReasoningEvent,
+    window_reasoning: Option<usize>,
+    explicit_capacity: Option<usize>,
+) -> TextFit {
     if row.role != "assistant" || row.completed {
         return TextFit::Drop;
     }
@@ -66,11 +82,22 @@ fn apply(row: &mut Message, event: &ReasoningEvent, capacity: usize) -> TextFit 
         | ReasoningEvent::Delta { ordinal, .. }
         | ReasoningEvent::End { ordinal, .. } => *ordinal,
     };
-    let count = row
-        .parts
-        .iter()
-        .filter(|p| matches!(p, Part::Reasoning(_)))
-        .count();
+    let mut count = 0usize;
+    let mut row_bytes = 0usize;
+    let mut other_bytes = 0usize;
+    let mut target_idx = None;
+    for (i, part) in row.parts.iter().enumerate() {
+        if let Part::Reasoning(p) = part {
+            count += 1;
+            let len = p.text.len();
+            row_bytes = row_bytes.saturating_add(len);
+            if p.ordinal == ordinal {
+                target_idx = Some(i);
+            } else {
+                other_bytes = other_bytes.saturating_add(len);
+            }
+        }
+    }
     if let ReasoningEvent::Start { at, .. } = event {
         return if ordinal < count {
             TextFit::Drop
@@ -95,20 +122,23 @@ fn apply(row: &mut Message, event: &ReasoningEvent, capacity: usize) -> TextFit 
     if ordinal.saturating_add(1) < count {
         return TextFit::Drop;
     }
-    let other_bytes: usize = row
-        .parts
-        .iter()
-        .filter_map(|part| match part {
-            Part::Reasoning(part) if part.ordinal != ordinal => Some(part.text.len()),
-            _ => None,
-        })
-        .sum();
-    let budget = capacity.saturating_sub(other_bytes);
-    let Some(part) = row.parts.iter_mut().rev().find_map(|part| match part {
-        Part::Reasoning(part) if part.ordinal == ordinal => Some(part),
-        _ => None,
-    }) else {
+    let Some(target_idx) = target_idx else {
         return TextFit::Repair;
+    };
+    let capacity = match explicit_capacity {
+        Some(cap) => cap,
+        None => {
+            let outside = window_reasoning
+                .unwrap_or(row_bytes)
+                .saturating_sub(row_bytes);
+            crate::history::WINDOW_BYTES
+                .saturating_sub(outside)
+                .min(crate::history::MAX_BYTES.max(row_bytes))
+        }
+    };
+    let budget = capacity.saturating_sub(other_bytes);
+    let Part::Reasoning(part) = &mut row.parts[target_idx] else {
+        unreachable!()
     };
     if part.provenance == TextProvenance::Closed {
         return TextFit::Drop;
@@ -118,20 +148,30 @@ fn apply(row: &mut Message, event: &ReasoningEvent, capacity: usize) -> TextFit 
             if part.bounded {
                 return TextFit::Drop;
             }
+            let delta_units = text.encode_utf16().count();
             if part.retained_units == part.units {
                 let cut = text
                     .floor_char_boundary(text.len().min(budget.saturating_sub(part.text.len())));
-                part.retained_units += text[..cut].encode_utf16().count();
+                part.retained_units += if cut == text.len() {
+                    delta_units
+                } else {
+                    text[..cut].encode_utf16().count()
+                };
                 part.text.push_str(&text[..cut]);
             }
-            part.units = part.units.saturating_add(text.encode_utf16().count());
+            part.units = part.units.saturating_add(delta_units);
         }
         ReasoningEvent::End { at, text, .. } => {
             let cut = text.floor_char_boundary(text.len().min(budget));
             part.text.clear();
             part.text.push_str(&text[..cut]);
-            part.retained_units = part.text.encode_utf16().count();
-            part.units = text.encode_utf16().count();
+            let total_units = text.encode_utf16().count();
+            part.retained_units = if cut == text.len() {
+                total_units
+            } else {
+                part.text.encode_utf16().count()
+            };
+            part.units = total_units;
             part.completed = Some(*at);
             part.provenance = TextProvenance::Closed;
             part.bounded = false;

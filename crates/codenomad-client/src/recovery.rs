@@ -7,6 +7,8 @@ mod transport;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod wake_tests;
 
+#[cfg(test)]
+pub(crate) use reader::Seen;
 pub use reader::{InitialWindow, ReadingLane};
 pub(crate) use transport::{run_with_reading, run_with_reading_fenced};
 
