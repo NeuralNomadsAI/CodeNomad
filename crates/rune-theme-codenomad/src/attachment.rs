@@ -191,7 +191,7 @@ pub fn chip_thumbnail<S: 'static>(
             .focusable(true)
             .cursor(rune::Cursor::Pointer)
             .focus_ring(1.0, 1.0, t.color("focus-ring-color"))
-            .on_press_tx(move |s, tx| on_press(s, tx))
+            .on_press(move |s: &mut S, tx: &mut rune::Tx| on_press(s, tx))
             .on_key(layout::enter_action(action))
             .child(
                 rune::el()

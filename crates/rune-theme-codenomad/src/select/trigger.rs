@@ -226,7 +226,7 @@ pub(crate) fn inline_trigger_with_keys<S: 'static>(
     } else {
         trigger = trigger
             .hover(t.color("surface-interactive-hover"))
-            .on_press_tx(press)
+            .on_press(press)
             .on_key(on_key);
     }
     trigger.focus_ring(1.0, -1.0, k.c.border_focus)
@@ -263,7 +263,7 @@ pub(crate) fn inline_icon_trigger<S: 'static>(
     } else {
         cell = cell
             .hover(t.color("surface-interactive-hover"))
-            .on_press_tx(press)
+            .on_press(press)
             .on_key(on_key);
     }
     cell.focus_ring(1.0, -1.0, k.c.border_focus)

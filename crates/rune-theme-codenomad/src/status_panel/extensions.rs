@@ -241,7 +241,7 @@ pub fn extension_review<S: 'static>(
                 .expanded(details.is_some())
                 .focusable(true)
                 .focus_ring(1.0, 2.0, t.color("focus-ring-color"))
-                .on_press_tx(move |s, tx| details_press(s, tx))
+                .on_press(move |s: &mut S, tx: &mut rune::Tx| details_press(s, tx))
                 .on_key(enter_action(details_toggle))
                 .child(row().min_h(16.0).items_center().child(marker))
                 .child(

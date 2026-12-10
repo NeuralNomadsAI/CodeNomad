@@ -113,7 +113,7 @@ pub fn full_widget_view(s: &FullWidgetState, _cx: &mut Cx<FullWidgetState>) -> E
         .label("Popup mode")
         .focusable(true)
         .fill(rgb(0.22, 0.22, 0.28))
-        .on_press_tx(|_st: &mut FullWidgetState, tx: &mut Tx| {
+        .on_press(|_st: &mut FullWidgetState, tx: &mut Tx| {
             let menu = PopupMenu::new()
                 .item(PopupItem::new("fast", "Fast"))
                 .item(PopupItem::new("safe", "Safe"))

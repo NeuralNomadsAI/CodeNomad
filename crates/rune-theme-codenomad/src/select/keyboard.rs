@@ -18,7 +18,7 @@ pub(super) fn make_toggle_handlers<S: 'static>(
     let press = f.clone();
     let toggle_press: TogglePressFn = Box::new(move |el, open, first| {
         let press = press.clone();
-        el.on_press_tx(move |s: &mut S, tx| {
+        el.on_press(move |s: &mut S, tx: &mut Tx| {
             press(s, tx);
             if !open && let Some(target) = &first {
                 tx.focus(target, tx.focus_visible());
@@ -155,7 +155,7 @@ pub(super) fn make_choose_handlers<S: 'static>(
             let key_val = value.clone();
             let click_focus = trigger_key.clone();
             let key_focus = trigger_key.clone();
-            el.on_press_tx(move |s: &mut S, tx| {
+            el.on_press(move |s: &mut S, tx: &mut Tx| {
                 click(s, index, &click_val, tx);
                 tx.return_focus(click_focus.clone(), tx.focus_visible());
             })

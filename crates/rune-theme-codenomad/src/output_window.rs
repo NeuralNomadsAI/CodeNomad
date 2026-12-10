@@ -155,7 +155,7 @@ pub fn view<S: 'static>(
         .absolute(left, top)
         .unmirrored()
         .size(width, height)
-        .on_background_press_tx(|_: &mut S, tx| tx.live_only())
+        .on_background_press(|_: &mut S, tx: &mut rune::Tx| tx.live_only())
         .on_secondary_press(|_: &mut S, _, tx| tx.live_only())
         .on_mount(move |_: &mut S, tx| tx.focus(close_key.clone(), tx.focus_visible()))
         .on_key(move |s, event, tx| {

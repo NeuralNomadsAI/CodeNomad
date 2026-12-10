@@ -245,7 +245,7 @@ pub fn recent_row<S: 'static>(
         primary = primary
             .on_hover_change(on_hover)
             .on_pointer_move(move |s, p| on_pointer_move(s, (p.x, p.y)))
-            .on_press_tx(move |s, tx| press(s, tx))
+            .on_press(move |s: &mut S, tx: &mut rune::Tx| press(s, tx))
             .on_key(layout::enter_action(action));
     }
 

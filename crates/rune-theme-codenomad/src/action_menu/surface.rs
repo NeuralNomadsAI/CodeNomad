@@ -132,7 +132,7 @@ pub fn controlled_rows<S: 'static>(
             row
         } else {
             let select = item.on_select;
-            row.on_press_tx(move |s, tx| select(s, tx))
+            row.on_press(move |s: &mut S, tx: &mut rune::Tx| select(s, tx))
         }
     })
 }

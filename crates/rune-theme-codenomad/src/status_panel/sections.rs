@@ -251,7 +251,7 @@ pub fn status_section_header_with_extra<S: 'static>(
             t.color("focus-ring-color"),
         )
         .hover(t.color("surface-hover-overlay"))
-        .on_press_tx(move |s, tx| on_press(s, tx))
+        .on_press(move |s: &mut S, tx: &mut rune::Tx| on_press(s, tx))
         .on_key(enter_action(action))
         .child(section_left);
     if let Some(chips) = inline_chips {

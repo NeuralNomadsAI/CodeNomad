@@ -419,7 +419,7 @@ pub fn remote_address_disclosure_toggle<S: 'static>(
             ),
         )
         .child(el().size(16.0, 16.0).center().a11y_hidden().child(arrow))
-        .on_press(move |s| press(s))
+        .on_press(move |s: &mut S| press(s))
         .on_key(move |s, event, tx| {
             if event.mods != rune::Mods::default() {
                 return false;

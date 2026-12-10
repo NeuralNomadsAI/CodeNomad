@@ -677,7 +677,7 @@ impl<S: 'static> IconButton<S> {
                 .press_color(lit_ink);
             if let Some(action) = self.press {
                 let click = action.clone();
-                btn = btn.on_press_tx(move |s, tx| click(s, tx));
+                btn = btn.on_press(move |s: &mut S, tx: &mut rune::Tx| click(s, tx));
                 btn = if self.activate_on_space {
                     btn.on_key(enter_or_space_action(action))
                 } else {

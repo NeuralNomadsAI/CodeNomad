@@ -320,7 +320,7 @@ pub(crate) fn row_hint<S: 'static>(
         activate(s, tx);
     });
     let enter = layout::enter_action(activate.clone());
-    let trigger = trigger.on_press_tx(move |s, tx| activate(s, tx));
+    let trigger = trigger.on_press(move |s: &mut S, tx: &mut rune::Tx| activate(s, tx));
     trigger.on_key(move |s, event, tx| {
         if kind == HintKind::Command
             && event.key == Key::Down

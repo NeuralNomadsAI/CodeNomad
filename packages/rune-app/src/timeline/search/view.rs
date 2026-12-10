@@ -487,7 +487,7 @@ fn panel(s: &State, host_width: f32, layers: &mut Vec<El>) -> Option<El> {
                                 model.ranked,
                                 model.selected == Some(i),
                             )
-                            .on_press_tx(click)
+                            .on_press(click)
                             .on_key(move |s, event, tx| {
                                 if event.key != rune::Key::Enter {
                                     return false;

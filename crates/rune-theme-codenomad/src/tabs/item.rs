@@ -180,7 +180,7 @@ pub(super) fn tab_with_interaction<S: 'static>(
             }
             content.child(title)
         })
-        .on_press_tx(move |s, tx| {
+        .on_press(move |s: &mut S, tx: &mut rune::Tx| {
             action(s, &id, tx);
             tx.scroll_into_view_in("project-tabs-scroll", format!("t-{id}"));
         })
@@ -196,7 +196,8 @@ pub(super) fn tab_with_interaction<S: 'static>(
         .no_focus_ring();
     if tab.closable {
         let (id, action) = (tab.id.to_owned(), close.clone());
-        select_button = select_button.on_middle_press(move |s, tx| action(s, &id, tx));
+        select_button =
+            select_button.on_middle_press(move |s: &mut S, tx: &mut rune::Tx| action(s, &id, tx));
     }
     if tab.temporary {
         select_button =
@@ -283,7 +284,7 @@ pub(super) fn tab_with_interaction<S: 'static>(
             t.color("tab-border"),
         )
         .border_layout()
-        .on_press_tx(move |s, tx| action(s, &id, tx))
+        .on_press(move |s: &mut S, tx: &mut rune::Tx| action(s, &id, tx))
         .role("group")
         .label(tab.title)
         .child(

@@ -62,11 +62,7 @@ fn main() {
         },
     ))
     .args([])
-    .window_options(WindowOptions {
-        visible: false,
-        min_size: Some((0.0, 0.0)),
-        ..WindowOptions::default()
-    });
+    .window_options(WindowOptions::default().visible(false).min_size((0.0, 0.0)));
     let handle = app.handle();
     let wake = handle.clone();
     let channel = Arc::new(LiveChannel::new());

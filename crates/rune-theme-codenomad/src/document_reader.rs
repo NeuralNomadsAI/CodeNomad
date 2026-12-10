@@ -171,21 +171,21 @@ fn source_spans(
     highlights: Option<SearchHighlights<'_>>,
 ) -> Vec<rune::Span> {
     let t = tokens(dark);
-    let syntax: Vec<(std::ops::Range<usize>, rune::Color)> =
-        syntax::highlight(syntax::lang_for_path(path), text)
-            .into_iter()
-            .filter_map(|(range, paint)| {
-                use syntax::Syntax::*;
-                let role = match paint {
-                    syntax::Paint::Kind(Comment | Punctuation) => "text-muted",
-                    syntax::Paint::Kind(Keyword | Type | Property) => "accent-primary",
-                    syntax::Paint::Kind(String) => "status-success",
-                    syntax::Paint::Kind(Number | Attribute) => "status-warning",
-                    _ => return None,
-                };
-                Some((range.clone(), t.color(role)))
-            })
-            .collect();
+    let syntax: Vec<(std::ops::Range<usize>, rune::Color)> = syntax::Highlighter::builtin()
+        .highlight(syntax::lang_for_path(path), text)
+        .iter()
+        .filter_map(|(range, paint)| {
+            use syntax::Syntax::*;
+            let role = match paint {
+                syntax::Paint::Kind(Comment | Punctuation) => "text-muted",
+                syntax::Paint::Kind(Keyword | Type | Property) => "accent-primary",
+                syntax::Paint::Kind(String) => "status-success",
+                syntax::Paint::Kind(Number | Attribute) => "status-warning",
+                _ => return None,
+            };
+            Some((range.clone(), t.color(role)))
+        })
+        .collect();
     layer_search_spans(dark, text.len(), &syntax, highlights)
 }
 

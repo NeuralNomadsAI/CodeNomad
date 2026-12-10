@@ -428,7 +428,7 @@ pub fn view<S: 'static>(
                     let button = button(dark, marker(s, i))
                         .key(id.clone())
                         .pin(Some(0.0), Some((i - first) as f32 * pitch), Some(0.0), None)
-                        .on_press_tx(move |s, tx| activate(s, &id, tx))
+                        .on_press(move |s: &mut S, tx: &mut rune::Tx| activate(s, &id, tx))
                         // Match HTML button activation; Rune reserves Return for default actions.
                         .on_key(move |s, event, tx| {
                             if event.key != rune::Key::Enter {

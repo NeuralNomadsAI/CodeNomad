@@ -379,7 +379,7 @@ fn cancelling_mid_drag_uses_cancel_pointer_and_live_mode_refuses_host_popup_menu
                             s.drag_cancelled = true;
                         }
                     })
-                    .on_press_tx(|_s: &mut DragPopupState, tx: &mut Tx| {
+                    .on_press(|_s: &mut DragPopupState, tx: &mut Tx| {
                         let menu = PopupMenu::new().item(PopupItem::new("a", "Alpha"));
                         tx.popup_menu(menu, "drag", |st: &mut DragPopupState, _, _| {
                             st.popup_picked = true;

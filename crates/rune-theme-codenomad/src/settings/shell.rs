@@ -258,11 +258,11 @@ pub fn placed_window<S: 'static>(
     dimensions: (u32, u32),
     maximized: bool,
 ) -> rune::WindowSpec<S> {
-    spec.options(rune::WindowOptions {
-        position: Some(position),
-        physical_size: Some(dimensions),
-        ..Default::default()
-    })
+    spec.options(
+        rune::WindowOptions::default()
+            .position(position)
+            .physical_size(dimensions),
+    )
     .map_app(|app| app.maximized(maximized))
 }
 

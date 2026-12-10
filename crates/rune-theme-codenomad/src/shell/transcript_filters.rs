@@ -203,8 +203,8 @@ pub fn popup<S: 'static>(
         .description(description)
         // The surface occludes controls beneath its padding and non-interactive text.
         .preserve_focus_on_press(true)
-        .on_background_press_tx(|_: &mut S, tx| tx.live_only())
-        // Apply after `on_background_press_tx`, which sets `focusable(false)`, so the
+        .on_background_press(|_: &mut S, tx: &mut rune::Tx| tx.live_only())
+        // Apply after `on_background_press`, which sets `focusable(false)`, so the
         // dialog container can receive programmatic focus when inner controls are disabled.
         .focusable(true)
         .tab_index(-1)

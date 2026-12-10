@@ -430,7 +430,7 @@ impl Chip {
             let on_press = action.clone();
             chip = chip
                 .hover(hover_fill.unwrap_or_else(|| t.color("surface-hover-overlay")))
-                .on_press_tx(move |s, tx| on_press(s, tx))
+                .on_press(move |s: &mut S, tx: &mut rune::Tx| on_press(s, tx))
                 .on_key(enter_action(action));
             if focus_ring {
                 chip = chip.focusable(true).focus_ring(

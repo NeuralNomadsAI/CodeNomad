@@ -114,7 +114,7 @@ pub fn choices<S: 'static>(
         .label(label)
         .expanded(open)
         .focusable(true)
-        .on_press_tx(move |s, tx| pointer(s, tx))
+        .on_press(move |s: &mut S, tx: &mut rune::Tx| pointer(s, tx))
         .on_key(layout::enter_action(action))
         .child(marker.a11y_hidden())
         .child(

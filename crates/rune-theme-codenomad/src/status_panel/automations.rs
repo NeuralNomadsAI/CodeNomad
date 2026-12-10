@@ -100,7 +100,7 @@ pub fn automation_row<S: 'static>(
         .description(tooltip)
         .focusable(true)
         .hover(t.color("message-part-hover"))
-        .on_press_tx(move |s, tx| detail_press(s, tx))
+        .on_press(move |s: &mut S, tx: &mut rune::Tx| detail_press(s, tx))
         .child(badge)
         .child(
             text(name)
@@ -211,7 +211,7 @@ pub fn automations_done_toggle_with_clear<S: 'static>(
             t.color("focus-ring-color"),
         )
         .hover(t.color("surface-hover-overlay"))
-        .on_press_tx(move |s, tx| on_press(s, tx))
+        .on_press(move |s: &mut S, tx: &mut rune::Tx| on_press(s, tx))
         .on_key(enter_action(action))
         .child(chev)
         .child(

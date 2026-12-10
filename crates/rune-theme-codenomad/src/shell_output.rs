@@ -141,7 +141,7 @@ pub fn background_shell_row<S: 'static>(
             .focusable(true)
             .role("button")
             .label(accessible)
-            .on_press_tx(move |s: &mut S, tx| open_click(s, tx))
+            .on_press(move |s: &mut S, tx: &mut rune::Tx| open_click(s, tx))
             .on_key(enter_action(open_action)),
         layout::dark(),
         crate::list_row::RowFocusRing::Default,

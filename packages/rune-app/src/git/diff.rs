@@ -271,7 +271,7 @@ impl Reader {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rune_theme_codenomad::git_diff::{LineKind, LineRef, Side, highlight};
+    use rune_theme_codenomad::git_diff::{Highlighter, LineKind, LineRef, Side, lang_for_path};
 
     #[test]
     fn git_image_reader_decodes_both_sides_of_svg_and_avif() {
@@ -392,8 +392,13 @@ mod tests {
         assert_eq!(file.additions(), 1);
         assert_eq!(file.deletions(), 1);
         assert_eq!(file.text(Side::New), Some(new));
-        assert_eq!(file.language(), Some("rust"));
-        assert!(!highlight(file.language(), "let foo = 1;").is_empty());
+        let language = lang_for_path(file.path());
+        assert_eq!(language, Some("rust"));
+        assert!(
+            !Highlighter::builtin()
+                .highlight(language, "let foo = 1;")
+                .is_empty()
+        );
         let lines = &file.hunks[0].lines;
         let changed = lines
             .iter()
