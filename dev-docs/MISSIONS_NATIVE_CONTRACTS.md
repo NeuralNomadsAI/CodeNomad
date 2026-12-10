@@ -7,7 +7,7 @@
 - **`ctx.experimental.automation`** (`list`, `create`, `delete`): reads native calendar rules during migration and registers session-bound ticks returning `codenomad.mission_tick` results as Automation state.
 - **`ctx.rpc(Goal.Definition)`**: reads `/goal` state and subscribes to `changed` events for live reconciliation.
 - **`ctx.rpc.register(CODENOMAD_MISSIONS_V3_RPC, ...)`**: serves `list`, `get`, `create`, `update`, `control`, `delete`, `playbooks` and emits `changed` events.
-- **`ctx.tool.transform`**: registers `mission_manage`, `mission_read`, `mission_task`, `mission_report`, and the session-scoped Code Mode tick tool `codenomad.mission_tick`.
+- **`ctx.tool.transform`**: registers the `mission` Code Mode namespace (`tools.mission.manage`, `tools.mission.read`, `tools.mission.task`, `tools.mission.report`, enforcing per-role authorization at execution time) and the session-scoped Code Mode tick tool `tools.codenomad.mission_tick`.
 
 ## Event source readers
 [`events.ts`](../packages/opencode-plugins/src/missions-v3/events.ts) evaluates optional schedule event conditions (`files-changed`, `branch-commits`, `remote-branch-commits`, `repository-activity`, GitHub activity) with bounded file reads (4 MiB cap, symlink/traversal refusal) and authenticated forge transports (`src/forge/`).

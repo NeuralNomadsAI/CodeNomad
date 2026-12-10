@@ -17,9 +17,9 @@ export const PLAYBOOKS: Readonly<Record<MissionTemplateId, MissionPlaybook>> = O
     summary: "General-purpose recursive Mission for coordinating tasks, schedules, and sub-Missions.",
     roles: ["coordinator", "worker", "reviewer"],
     guidance: [
-      "Break large objectives into small, verifiable task nodes (`mission_task`) or autonomous child sub-Missions (`mission_manage`).",
+      "Break large objectives into small, verifiable task nodes (`tools.mission.task`) or autonomous child sub-Missions (`tools.mission.manage`).",
       "Express real prerequisites with `blockedBy` and run independent work in parallel.",
-      "Close out every task or pass with `mission_report` containing concrete evidence and clear next steps.",
+      "Close out every task or pass with `tools.mission.report` containing concrete evidence and clear next steps.",
     ],
   },
   debug: {
@@ -30,7 +30,7 @@ export const PLAYBOOKS: Readonly<Record<MissionTemplateId, MissionPlaybook>> = O
     guidance: [
       "Start with a reliable reproduction or failing test before editing production code.",
       "Form explicit hypotheses and narrow the fault to a root cause rather than patching symptoms.",
-      "Delegate an independent verification pass on the fix and capture exact command output in `mission_report` evidence.",
+      "Delegate an independent verification pass on the fix and capture exact command output in `tools.mission.report` evidence.",
     ],
   },
   wayfinder: {
@@ -40,7 +40,7 @@ export const PLAYBOOKS: Readonly<Record<MissionTemplateId, MissionPlaybook>> = O
     roles: ["scout", "analyst", "synthesizer"],
     guidance: [
       "Model open questions and design decisions as bounded nodes; launch independent frontier inquiries in parallel.",
-      "Record trade-offs, verified constraints, and recommendations in each `mission_report`.",
+      "Record trade-offs, verified constraints, and recommendations in each `tools.mission.report`.",
       "Flag decisions requiring human input with outcome `blocked` and concise options rather than guessing.",
     ],
   },
@@ -52,7 +52,7 @@ export const PLAYBOOKS: Readonly<Record<MissionTemplateId, MissionPlaybook>> = O
     guidance: [
       "Sequence contract/schema changes first, then fan out independent implementation and test slices.",
       "Keep diffs focused and verify typecheck, unit tests, and integration checks before reporting completion.",
-      "Spawn child sub-Missions (`mission_manage`) for substantial subsystems that warrant their own plan or schedule.",
+      "Spawn child sub-Missions (`tools.mission.manage`) for substantial subsystems that warrant their own plan or schedule.",
     ],
   },
   compare: {

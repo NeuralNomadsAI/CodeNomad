@@ -105,28 +105,32 @@ export function registerMissionsV3Tools(ctx: Plugin.Context, runtime: MissionRun
   return ctx.tool.transform(editor => {
     editor.namespace({
       name: MISSION_TOOL_NAMESPACE,
-      description: "Manage recursive Missions, sub-Missions, tasks, schedules, and structured reports.",
+      description: "Create, inspect, and coordinate CodeNomad Missions, sub-Missions, tasks, schedules, and reports.",
     })
 
-    // 1. mission_manage
+    // 1. mission.manage (Code Mode: tools.mission.manage)
     editor.add({
       name: "manage",
       description:
         "Create, update, or control a Mission or child sub-Mission. When creating from a Mission session, parentID defaults to the caller's Mission (pass parentID: null for an independent root).",
       input: ManageInputSchema,
-      options: { namespace: MISSION_TOOL_NAMESPACE, codemode: false },
+      options: { namespace: MISSION_TOOL_NAMESPACE, codemode: true },
       execute: (input, toolCtx) =>
         wrapTool(async () => {
-          if (input.schedules?.some(s => (s as { kind?: string }).kind === "shell")) {
-            throw new Error("Shell schedules are not allowed via mission_manage")
+          const caller = await runtime.resolveSessionContext(toolCtx.sessionID)
+          if (caller.role === "task" || caller.role === "descendant") {
+            throw new Error("tools.mission.manage is not allowed from a task worker or Mission subagent session")
           }
-          const callerMission = await runtime.store.findBySessionID(toolCtx.sessionID)
+          if (input.schedules?.some(s => (s as { kind?: string }).kind === "shell")) {
+            throw new Error("Shell schedules are not allowed via tools.mission.manage")
+          }
+          const callerMissionID = caller.role === "coordinator" ? caller.missionID : undefined
           if (input.action === "create") {
             if (!input.title || !input.objective) {
-              throw new Error("mission_manage(create) requires title and objective")
+              throw new Error("tools.mission.manage(create) requires title and objective")
             }
             const resolvedParentID =
-              input.parentID !== undefined ? input.parentID : (callerMission?.id ?? null)
+              input.parentID !== undefined ? input.parentID : (callerMissionID ?? null)
             return runtime.createMission({
               parentID: resolvedParentID,
               title: input.title,
@@ -137,7 +141,7 @@ export function registerMissionsV3Tools(ctx: Plugin.Context, runtime: MissionRun
               ...(input.start !== undefined ? { start: input.start } : {}),
             })
           }
-          const targetID = input.missionID ?? callerMission?.id
+          const targetID = input.missionID ?? callerMissionID
           if (!targetID) throw new Error("missionID is required outside a Mission session")
           if (input.action === "update") {
             return runtime.updateMission({
@@ -151,7 +155,7 @@ export function registerMissionsV3Tools(ctx: Plugin.Context, runtime: MissionRun
             })
           }
           if (!input.controlAction) {
-            throw new Error("mission_manage(control) requires controlAction")
+            throw new Error("tools.mission.manage(control) requires controlAction")
           }
           return runtime.controlMission(targetID, input.controlAction, {
             ...(input.deleteSessions !== undefined ? { deleteSessions: input.deleteSessions } : {}),
@@ -159,27 +163,33 @@ export function registerMissionsV3Tools(ctx: Plugin.Context, runtime: MissionRun
         }),
     })
 
-    // 2. mission_read
+    // 2. mission.read (Code Mode: tools.mission.read)
     editor.add({
       name: "read",
       description:
         "Inspect the current Mission (or any missionID in the project) with computed tree rollups, schedules, runs, and recent reports.",
       input: ReadInputSchema,
-      options: { namespace: MISSION_TOOL_NAMESPACE, codemode: false },
+      options: { namespace: MISSION_TOOL_NAMESPACE, codemode: true },
       execute: (input, toolCtx) =>
-        wrapTool(() => runtime.readTree(input.missionID, toolCtx.sessionID)),
+        wrapTool(async () => {
+          const caller = await runtime.resolveSessionContext(toolCtx.sessionID)
+          return runtime.readTree(input.missionID ?? caller.missionID, toolCtx.sessionID)
+        }),
     })
 
-    // 3. mission_task
+    // 3. mission.task (Code Mode: tools.mission.task)
     editor.add({
       name: "task",
       description: "Create, update, or interrupt a task node inside the current or specified Mission.",
       input: TaskInputSchema,
-      options: { namespace: MISSION_TOOL_NAMESPACE, codemode: false },
+      options: { namespace: MISSION_TOOL_NAMESPACE, codemode: true },
       execute: (input, toolCtx) =>
         wrapTool(async () => {
-          const callerMission = await runtime.store.findBySessionID(toolCtx.sessionID)
-          const missionID = input.missionID ?? callerMission?.id
+          const caller = await runtime.resolveSessionContext(toolCtx.sessionID)
+          if (caller.role !== "coordinator") {
+            throw new Error("tools.mission.task is only allowed from a Mission coordinator session")
+          }
+          const missionID = input.missionID ?? caller.missionID
           if (!missionID) throw new Error("missionID is required outside a Mission session")
           return runtime.manageTask({
             missionID,
@@ -196,16 +206,37 @@ export function registerMissionsV3Tools(ctx: Plugin.Context, runtime: MissionRun
         }),
     })
 
-    // 4. mission_report
+    // 4. mission.report (Code Mode: tools.mission.report)
     editor.add({
       name: "report",
       description:
         "Submit a progress, blocked, completed, or failed report for a task or Mission. Automatically updates the node and reports upward to the parent Mission.",
       input: ReportInputSchema,
-      options: { namespace: MISSION_TOOL_NAMESPACE, codemode: false },
+      options: { namespace: MISSION_TOOL_NAMESPACE, codemode: true },
       execute: (input, toolCtx) =>
-        wrapTool(() =>
-          runtime.report({
+        wrapTool(async () => {
+          const caller = await runtime.resolveSessionContext(toolCtx.sessionID)
+          if (caller.role !== "coordinator" && caller.role !== "task") {
+            throw new Error("tools.mission.report is only allowed from a Mission coordinator or assigned task worker session")
+          }
+          if (caller.role === "task") {
+            if (input.missionID !== undefined && input.missionID !== caller.missionID) {
+              throw new Error("Task worker sessions can only report on their assigned Mission")
+            }
+            if (input.taskKey !== undefined && input.taskKey !== caller.taskKey) {
+              throw new Error("Task worker sessions can only report on their assigned task")
+            }
+            return runtime.report({
+              callerSessionID: toolCtx.sessionID,
+              missionID: caller.missionID,
+              taskKey: caller.taskKey,
+              outcome: input.outcome,
+              summary: input.summary,
+              ...(input.evidence !== undefined ? { evidence: input.evidence } : {}),
+              ...(input.next !== undefined ? { next: input.next } : {}),
+            })
+          }
+          return runtime.report({
             callerSessionID: toolCtx.sessionID,
             ...(input.missionID !== undefined ? { missionID: input.missionID } : {}),
             ...(input.taskKey !== undefined ? { taskKey: input.taskKey } : {}),
@@ -213,8 +244,8 @@ export function registerMissionsV3Tools(ctx: Plugin.Context, runtime: MissionRun
             summary: input.summary,
             ...(input.evidence !== undefined ? { evidence: input.evidence } : {}),
             ...(input.next !== undefined ? { next: input.next } : {}),
-          }),
-        ),
+          })
+        }),
     })
 
     // 5. Internal Code Mode tick tool: codenomad.mission_tick

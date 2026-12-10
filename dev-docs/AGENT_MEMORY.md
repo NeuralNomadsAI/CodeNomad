@@ -52,7 +52,7 @@ Agent lists return `{ entries }` with headers; reads return `{ entry }` with `en
 
 ## Bundled native tool
 
-`packages/opencode-plugins/src/opencode/memory/desktop-plugin.ts` supplies `codenomad_memory` (`list`, `read`, `save`, `delete`) while a live backend lease requests memory. `packages/server-rs/src/extensions/lifecycle.rs` publishes that request when the automation bridge is published and memory is enabled. The plugin reloads its tool registration on request changes; runtimes without tool reload keep the registration and let execution enforce enablement.
+`packages/opencode-plugins/src/opencode/memory/desktop-plugin.ts` supplies `tools.codenomad.memory` (`list`, `read`, `save`, `delete`) in Code Mode under namespace `codenomad` while a live backend lease requests memory. `packages/server-rs/src/extensions/lifecycle.rs` publishes that request when the automation bridge is published and memory is enabled. The plugin reloads its tool registration on request changes; runtimes without tool reload keep the registration and let execution enforce enablement.
 
 Every action requires `scope: "global" | "project"`. Read takes `query`; save takes top-level `title`, `type` and `text`, plus `id` and `revision` for an explicit edit; delete takes `id` and `revision`. The tool nests the save fields in `content` when constructing the bridge operation.
 

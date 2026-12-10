@@ -8,8 +8,11 @@ import { withCodenomadRs } from "./codenomad-rs-native.mjs"
 import { activePlugins, pluginLeaseDirectory, promptFixture, publishedBridge } from "./fixtures/native-plugin-presence.mjs"
 import { jsonResponse } from "./fixtures/native-product-http.mjs"
 
-const tools = ["codenomad_act", "codenomad_inspect", "codenomad_screenshot"]
-let project, config, setupLog
+const automationTools = ["tools.codenomad.act", "tools.codenomad.inspect", "tools.codenomad.screenshot"]
+let project, config, setupLog, pending, calls = 0
+const toolCall = (name, args) => ({ role: "assistant", tool_calls: [{
+  index: 0, id: `call_${++calls}`, type: "function", function: { name, arguments: JSON.stringify(args) },
+}] })
 await withCodenomadRs({ cli: process.argv[2], plugins: "codenomad",
   deferBackend: true, distinctBackendConfig: true, projectConfig: true,
   async prepare({ root, configDirectory }) {
@@ -28,16 +31,39 @@ export default { id: "fixture.automation-setup", async setup(ctx) {
     await writeFile(path.join(config, "opencode.json"), "{}\n")
     return { plugins: [plugin], update: "disable" }
   },
+  respond(body, kind) {
+    const last = body.messages?.at(-1)
+    if (kind !== "primary" || !body.stream || last?.role !== "user") return { role: "assistant", content: "DONE" }
+    if (pending && JSON.stringify(last).includes(pending.text)) {
+      const { code } = pending
+      pending = undefined
+      assert(!(body.tools ?? []).some(tool => (tool.function?.name ?? "").startsWith("codenomad_")), "automation tools stay in Code Mode")
+      assert((body.tools ?? []).some(tool => tool.function?.name === "execute"), "Code Mode execute tool is available")
+      return toolCall("execute", { code })
+    }
+    return { role: "assistant", content: "DONE" }
+  },
 }, async fixture => {
   const { client, signal } = fixture
   const location = { directory: project }
   const session = await client.session.create({ location }, { signal })
   const prompt = promptFixture(fixture, location)
   let promptCount = 0
-  const sample = async () => (await prompt(`Automation sample ${++promptCount}.`, session))
-    .tools.filter(name => name.startsWith("codenomad_"))
+  const sample = async () => {
+    const text = `Automation sample ${++promptCount}.`
+    pending = { text, code: 'return search({ namespace: "codenomad" }).items.map(item => item.path).sort()' }
+    const { session: sampled, tools: offered } = await prompt(text)
+    assert.deepEqual(offered.filter(name => name.startsWith("codenomad_")), [], "automation tools are absent from direct request.tools")
+    const messages = await client.message.list({ sessionID: sampled.id }, { signal })
+    const part = messages.data.flatMap(message => message.content ?? []).find(part => part.type === "tool" && part.name === "execute")
+    assert(part, JSON.stringify(messages))
+    assert.equal(part.state.status, "completed", JSON.stringify(part))
+    assert.notEqual(part.state.metadata?.error, true, JSON.stringify(part))
+    const paths = JSON.parse((part.state.content ?? []).map(item => item.text ?? "").join(""))
+    return paths.filter(name => automationTools.includes(name)).sort()
+  }
   const visible = expected => until(async () => JSON.stringify(await sample()) === JSON.stringify(expected),
-    `native model tools: ${expected.join(", ") || "none"}`, 45_000, signal)
+    `native Code Mode tools: ${expected.join(", ") || "none"}`, 45_000, signal)
   assert.deepEqual(await sample(), [])
 
   const start = async (options = { stoppedDeveloper: true }) => {
@@ -47,7 +73,7 @@ export default { id: "fixture.automation-setup", async setup(ctx) {
   }
   const first = await start({ stoppedDeveloper: true })
   await activePlugins(fixture, location, ["codenomad", "fixture.automation-setup"])
-  await visible(tools)
+  await visible(automationTools)
   assert.equal(await readFile(path.join(config, "opencode.json"), "utf8"), "{}\n")
   for (const key of ["OPENCODE_CONFIG_DIR", "XDG_CONFIG_HOME", "XDG_DATA_HOME"])
     await assert.rejects(readFile(path.join(fixture.root, `backend-${key}`, "plugins", "codenomad.ts")), { code: "ENOENT" })
@@ -85,11 +111,11 @@ export default { id: "fixture.automation-setup", async setup(ctx) {
   await first.stop()
   assert.deepEqual(await liveLeases(), both.filter(name => !firstLeases.includes(name)), "only the second lease remains")
   await delay(2_100, undefined, { signal })
-  assert.deepEqual(await sample(), tools)
+  assert.deepEqual(await sample(), automationTools)
   await second.stop()
   assert.deepEqual(await liveLeases(), [])
   await visible([])
   await start()
-  await visible(tools)
+  await visible(automationTools)
   console.log("PASS connected-daemon automation and pruning provisioning, stable heartbeats, stopped Developer Mode and independent leases")
 })

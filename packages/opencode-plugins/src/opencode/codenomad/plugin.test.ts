@@ -24,8 +24,14 @@ interface FakeContextOptions {
 
 function createFakeEffectContext(directory: string, options: FakeContextOptions = {}) {
   const rpcs = new Map<string, unknown>()
-  const toolTransforms = new Set<(editor: { add(def: { name: string }): void }) => void>()
-  const tools = new Set<string>()
+  type ToolRegistration = { name: string; options?: { namespace?: string; codemode?: boolean } }
+  type FakeEditor = {
+    add(def: ToolRegistration): void
+    namespace?(info: { name: string; description: string }): void
+  }
+  const toolTransforms = new Set<(editor: FakeEditor) => void>()
+  const tools = new Map<string, ToolRegistration>()
+  const namespaces = new Map<string, string>()
   const hooks = new Map<string, Set<unknown>>()
   const instructionPuts: Array<{ sessionID: string; key: string; value: string }> = []
   const eventListeners = new Set<(event: unknown) => void>()
@@ -34,8 +40,12 @@ function createFakeEffectContext(directory: string, options: FakeContextOptions 
 
   const rebuildTools = () => {
     tools.clear()
+    namespaces.clear()
     for (const transform of toolTransforms) {
-      transform({ add: (def: { name: string }) => { tools.add(def.name) } })
+      transform({
+        add: def => { tools.set(def.name, def) },
+        namespace: info => { namespaces.set(info.name, info.description) },
+      })
     }
   }
 
@@ -56,7 +66,7 @@ function createFakeEffectContext(directory: string, options: FakeContextOptions 
     }),
   })
   const tool = {
-    transform: (cb: (editor: { add(def: { name: string }): void }) => void) => Effect.gen(function* () {
+    transform: (cb: (editor: FakeEditor) => void) => Effect.gen(function* () {
       if (options.onToolTransform) {
         yield* Effect.tryPromise({ try: () => Promise.resolve(options.onToolTransform!()), catch: cause => cause })
       }
@@ -124,6 +134,7 @@ function createFakeEffectContext(directory: string, options: FakeContextOptions 
     ctx,
     rpcs,
     tools,
+    namespaces,
     hooks,
     instructionPuts,
     eventListeners,
@@ -201,6 +212,10 @@ test("unified desktopPlugin gates memory and automation dynamically under one pr
     "memory, automation tools and browser context hook activate together")
   assert(spy.tools.has("act"))
   assert(spy.tools.has("screenshot"))
+  for (const name of ["session_search", "memory", "inspect", "act", "screenshot"]) {
+    assert.deepEqual(spy.tools.get(name)?.options, { namespace: "codenomad", codemode: true }, `${name} is registered in Code Mode`)
+  }
+  assert.match(spy.namespaces.get("codenomad") ?? "", /CodeNomad/)
   assert(spy.reloads() >= 1)
 
   // Real Effect Stream subscription delivers `session.created` to `registerBrowserGuide`.

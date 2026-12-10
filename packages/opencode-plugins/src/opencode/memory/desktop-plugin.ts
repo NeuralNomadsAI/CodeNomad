@@ -3,6 +3,7 @@ import { Schema } from "effect"
 import { contractSchema, hex64, strRange } from "../../schema-contract"
 import { MemoryError } from "../../memory/model"
 import type { MemoryOperation } from "../../memory/api"
+import { CODENOMAD_TOOL_NAMESPACE_INFO } from "../codenomad-namespace"
 import { requestMemoryContext, requestQuotaRetry, sendMemoryInput } from "../automation-plugin"
 import { followPresence, observeMemoryRequest, PRESENCE_INTERVAL_MS } from "../desktop-plugin-presence"
 import { withMemoryContextBudget } from "../../memory/context-budget"
@@ -166,7 +167,7 @@ export function createMemoryToolDefinition() {
       required: ["action", "scope"],
       additionalProperties: false,
     },
-    options: { namespace: "codenomad", codemode: false },
+    options: { namespace: "codenomad", codemode: true },
     execute: (input: unknown, tool: { sessionID: string; signal: AbortSignal }) => executeMemoryTool(tool.sessionID, input, tool.signal),
   }
 }
@@ -189,7 +190,11 @@ export function desktopPlugin(presenceDirectory: string | readonly string[]): Pl
         const follows = typeof ctx.tool.reload === "function"
         let enabled = !follows || await request.read()
         const memoryTool = createMemoryToolDefinition()
-        const tools = await ctx.tool.transform(editor => enabled && editor.add(memoryTool))
+        const tools = await ctx.tool.transform(editor => {
+          if (!enabled) return
+          editor.namespace?.(CODENOMAD_TOOL_NAMESPACE_INFO)
+          editor.add(memoryTool)
+        })
         let stale = false
         // Reload only on an actual change; a failed reload retries at the next interval.
         const reconcile = () => pending ??= (async () => {

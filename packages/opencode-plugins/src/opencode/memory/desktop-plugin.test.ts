@@ -146,7 +146,7 @@ async function fixture(t: test.TestContext, { enabled = true, backendCount = 1 }
   const tool = definitions()[0]!
   if (enabled) {
     assert.equal(tool.name, "memory")
-    assert.deepEqual(tool.options, { namespace: "codenomad", codemode: false })
+    assert.deepEqual(tool.options, { namespace: "codenomad", codemode: true })
     assert.equal(tool.input.additionalProperties, false)
     assert.equal("sessionId" in tool.input.properties, false)
     assert.equal("sessionID" in tool.input.properties, false)

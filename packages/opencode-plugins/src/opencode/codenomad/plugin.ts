@@ -3,6 +3,7 @@ import { Plugin } from "@opencode/plugin/effect"
 import { fromPromise } from "@opencode/plugin/promise/adapter"
 import { Context, Effect, Exit, Predicate, Scope } from "effect"
 import { fileURLToPath } from "node:url"
+import { CODENOMAD_TOOL_NAMESPACE_INFO } from "../codenomad-namespace"
 import { createDeveloperToolTransform } from "../automation-plugin"
 import { registerBrowserGuide } from "../automation/desktop-plugin"
 import {
@@ -64,6 +65,9 @@ function createUnifiedPromisePlugin(
         let automationEnabled = await automationRequest.read()
         const memoryTool = createMemoryToolDefinition()
         tools = await ctx.tool.transform(editor => {
+          if (memoryEnabled || automationEnabled) {
+            editor.namespace?.(CODENOMAD_TOOL_NAMESPACE_INFO)
+          }
           if (memoryEnabled) editor.add(memoryTool)
           if (automationEnabled) addDeveloperTools(editor)
         })

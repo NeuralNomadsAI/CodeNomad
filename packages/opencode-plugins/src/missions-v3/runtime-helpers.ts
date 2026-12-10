@@ -63,7 +63,7 @@ export const MISSION_SESSION_PERMISSIONS = [
 export function buildGoalObjective(mission: Pick<MissionDocV3, "title" | "objective">): string {
   const clean = (raw: string) =>
     raw.replace(/[\x00-\x1f\x7f]+/g, " ").replace(/\s+/g, " ").trim().replace(/^["'`]+|["'`]+$/g, "").trim()
-  const suffix = "Finish the mission plan and call mission_report."
+  const suffix = "Finish the mission plan and call tools.mission.report."
   const title = clean(mission.title)
   const objective = clean(mission.objective)
   const rawBody = title && !objective.toLowerCase().startsWith(title.toLowerCase())
@@ -100,7 +100,7 @@ export function buildOpeningPrompt(doc: MissionDocV3, triggerNote?: string): str
     "",
     formatPlaybookHint(doc.template),
     "",
-    "Use mission_task for worker tasks, mission_manage for sub-Missions, mission_read to inspect the tree, and mission_report when done or blocked.",
+    "Use Code Mode (`execute`) with tools.mission.task for worker tasks, tools.mission.manage for sub-Missions, tools.mission.read to inspect the tree, and tools.mission.report when done or blocked.",
   ].join("\n")
 }
 
@@ -125,7 +125,7 @@ export function renderMissionContext(mission: MissionDocV3, node?: MissionNodeV3
       `Mission: ${mission.title} (${mission.id})`,
       `Assigned Task: ${node.key} — ${node.title} [role=${node.role}, status=${node.status}]`,
       ...(node.brief ? [`Brief: ${trimText(node.brief, 500)}`] : []),
-      "Report results or blockers with mission_report when finished.",
+      "Report results or blockers in Code Mode (`execute`) with tools.mission.report when finished (tools.mission.read is also available).",
     ].join("\n")
   } else {
     const nodeLines = mission.nodes.slice(0, 16).map(n =>
@@ -139,7 +139,7 @@ export function renderMissionContext(mission: MissionDocV3, node?: MissionNodeV3
       formatPlaybookHint(mission.template),
       ...(nodeLines.length ? ["Nodes:", ...nodeLines] : ["Nodes: none"]),
       ...(schLines.length ? ["Schedules:", ...schLines] : []),
-      "Tools: mission_manage, mission_read, mission_task, mission_report.",
+      "Code Mode tools (`execute`): tools.mission.manage, tools.mission.read, tools.mission.task, tools.mission.report.",
     ].join("\n")
   }
   return wrapMissionContext(body)
@@ -148,7 +148,7 @@ export function renderMissionContext(mission: MissionDocV3, node?: MissionNodeV3
 export function renderDescendantContext(mission: MissionDocV3): string {
   const lines = [
     `Mission: ${mission.title} (${mission.id}) | status=${mission.status}`,
-    "You are a native subagent descendant of this Mission. Return scoped results to your immediate parent; only the coordinator manages the Mission plan and reports. mission_read is read-only.",
+    "You are a native subagent descendant of this Mission. Return scoped results to your immediate parent; only the coordinator manages the Mission plan and reports. tools.mission.read is read-only.",
     ...(mission.status === "paused" ? ["This Mission is paused. Stop after your current step."] : []),
   ]
   return wrapMissionContext(lines.join("\n"))

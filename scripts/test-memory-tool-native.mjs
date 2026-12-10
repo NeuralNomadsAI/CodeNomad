@@ -14,6 +14,7 @@ import { activePlugins, pluginLeaseDirectory, promptFixture, publishedBridge } f
 import { fixtureToolEnvironment } from "./native-product-fixture.mjs"
 
 const toolName = "codenomad_memory"
+const toolPath = "tools.codenomad.memory"
 const exec = promisify(execFile)
 const fixturePluginAssets = "timed-plugins"
 const timingCompiler = fileURLToPath(new URL("./fixtures/native-memory-timing.mjs", import.meta.url))
@@ -52,7 +53,7 @@ await withCodenomadRs({ cli: process.argv[2], plugins: "codenomad", fixturePlugi
     return { plugins: [plugin], update: "disable", snapshots: false }
   },
   respond(body, kind) {
-    assert(++providerCalls <= 180, "memory fixture provider request budget")
+    assert(++providerCalls <= 240, "memory fixture provider request budget")
     const last = body.messages?.at(-1)
     if (kind !== "primary" || !body.stream || last?.role !== "user") return { role: "assistant", content: "DONE" }
     const sample = JSON.stringify(last).match(/LAUNCH_MEMORY_CHILD_(\d+)\b/)?.[1]
@@ -60,10 +61,11 @@ await withCodenomadRs({ cli: process.argv[2], plugins: "codenomad", fixturePlugi
       return toolCall("subagent", { agent: "general", description: "Memory context", prompt: `MEMORY_CHILD_FIRST_CALL_${sample}.` })
     }
     if (pending && JSON.stringify(last).includes(pending.text)) {
-      const { input } = pending
+      const { code } = pending
       pending = undefined
-      assert(body.tools.some(tool => tool.function?.name === toolName), "exact native tool definition")
-      return toolCall(toolName, input)
+      assert(!(body.tools ?? []).some(tool => tool.function?.name === toolName), "memory tool stays in Code Mode")
+      assert((body.tools ?? []).some(tool => tool.function?.name === "execute"), "Code Mode execute tool is available")
+      return toolCall("execute", { code })
     }
     return { role: "assistant", content: "DONE" }
   },
@@ -72,7 +74,20 @@ await withCodenomadRs({ cli: process.argv[2], plugins: "codenomad", fixturePlugi
   const location = { directory: project }
   const prompt = promptFixture(fixture, location)
   const wait = (predicate, label) => until(predicate, label, 45_000, signal)
-  const visible = async () => (await prompt(`Memory visibility sample ${++sequence}.`)).tools.includes(toolName)
+  let lastCodemodePaths = []
+  const visible = async () => {
+    const text = `Memory visibility sample ${++sequence}.`
+    pending = { text, code: 'return search({ namespace: "codenomad" }).items.map(item => item.path).sort()' }
+    const { session, tools } = await prompt(text)
+    assert(!tools.includes(toolName), "memory tool is absent from direct request.tools")
+    const messages = await client.message.list({ sessionID: session.id }, { signal })
+    const part = messages.data.flatMap(message => message.content ?? []).find(part => part.type === "tool" && part.name === "execute")
+    assert(part, JSON.stringify(messages))
+    assert.equal(part.state.status, "completed", JSON.stringify(part))
+    assert.notEqual(part.state.metadata?.error, true, JSON.stringify(part))
+    lastCodemodePaths = JSON.parse((part.state.content ?? []).map(item => item.text ?? "").join(""))
+    return lastCodemodePaths.includes(toolPath)
+  }
   const enable = (backend, enabled) => backend.fetch("/api/memory/settings", jsonRequest("PUT", { enabled }))
     .then(response => jsonResponse(response)).then(result => assert.deepEqual(result, { enabled }))
   const start = async () => {
@@ -90,17 +105,19 @@ await withCodenomadRs({ cli: process.argv[2], plugins: "codenomad", fixturePlugi
 
   async function call(input, scope = "global") {
     const text = `Run memory operation ${++sequence}.`
-    pending = { text, input: { scope, ...input } }
+    pending = { text, code: `return await ${toolPath}(${JSON.stringify({ scope, ...input })})` }
     const { session } = await prompt(text)
     const messages = await client.message.list({ sessionID: session.id }, { signal })
     const wire = JSON.stringify(messages)
-    const part = messages.data.flatMap(message => message.content ?? []).find(part => part.type === "tool" && part.name === toolName)
+    const part = messages.data.flatMap(message => message.content ?? []).find(part => part.type === "tool" && part.name === "execute")
     assert(part, wire)
-    return { session, wire, state: part.state }
+    const output = (part.state.content ?? []).map(item => item.text ?? "").join("")
+    return { session, wire, state: part.state, output }
   }
   const success = result => {
     assert.equal(result.state.status, "completed", result.wire)
-    return JSON.parse(result.state.content.map(item => item.text ?? "").join(""))
+    assert.notEqual(result.state.metadata?.error, true, result.wire)
+    return JSON.parse(result.output)
   }
 
   assert.equal(await visible(), false, "tool absent before backend presence")
@@ -128,7 +145,7 @@ await withCodenomadRs({ cli: process.argv[2], plugins: "codenomad", fixturePlugi
   const [firstLease] = await leasesReady(1)
   try { await wait(visible, "enabled memory definition") } catch (error) {
     const observed = [...new Set(requests.flatMap(body => (body.tools ?? []).map(tool => tool.function?.name)))].sort()
-    throw new Error(`${error.message}; leased request accepted; provider tools: ${observed.join(", ")}\n${fixture.daemonLog().slice(-4000)}`, { cause: error })
+    throw new Error(`${error.message}; leased request accepted; provider tools: ${observed.join(", ")}; codemode paths: ${lastCodemodePaths.join(", ")}\n${fixture.daemonLog().slice(-4000)}`, { cause: error })
   }
   const saved = await call({ action: "save", title: "Editor", type: "preference", text: "Use Vim." })
   const ack = success(saved)
@@ -282,8 +299,9 @@ await withCodenomadRs({ cli: process.argv[2], plugins: "codenomad", fixturePlugi
     const count = operations.length
     drop = true
     const uncertain = await call({ action: "save", title: "Uncertain", type: "fact", text: "Stored once." })
-    assert.equal(uncertain.state.status, "error", uncertain.wire)
-    assert.match(uncertain.wire, /Do not replay/)
+    assert.equal(uncertain.state.metadata?.error, true, uncertain.wire)
+    assert(uncertain.state.metadata?.toolCalls?.some(item => item.tool === "codenomad.memory" && item.status === "error"), uncertain.wire)
+    assert.match(uncertain.output, /Do not replay/)
     assert.deepEqual(operations.slice(count), ["save"])
     assert.equal(success(await call({ action: "read", query: "Uncertain" })).entry.text, "Stored once.")
 
@@ -296,9 +314,10 @@ await withCodenomadRs({ cli: process.argv[2], plugins: "codenomad", fixturePlugi
       ].join("\n"))
     }
     const full = await call({ action: "save", title: "Overflow", type: "fact", text: "New value." })
-    assert.equal(full.state.status, "error", full.wire)
-    assert.match(full.wire, /Merge or delete.*Capacity 0/)
-    assert.doesNotMatch(JSON.stringify(full.state.error), /Unsafe/)
+    assert.equal(full.state.metadata?.error, true, full.wire)
+    assert(full.state.metadata?.toolCalls?.some(item => item.tool === "codenomad.memory" && item.status === "error"), full.wire)
+    assert.match(full.output, /Merge or delete.*Capacity 0/)
+    assert.doesNotMatch(full.output, /Unsafe/)
     console.log("PASS one dispatch after a committed response loss and safe memory capacity hints")
   } finally {
     release?.resolve()
