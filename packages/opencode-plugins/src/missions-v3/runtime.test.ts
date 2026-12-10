@@ -701,11 +701,11 @@ describe("MissionRuntimeV3 & missionsV3Plugin", () => {
       shell: { description: "unrelated shell" },
     })
     try {
-      // 1. Project with zero Missions: ordinary session loses all mission_* tools and keeps unrelated tools.
+      // 1. Project with zero Missions: ordinary session keeps mission_manage + mission_read and hides mission_task + mission_report.
       const emptyTools = makeTools()
       const emptySystem: Array<{ type: "text"; text: string }> = []
       await Effect.runPromise(h.contextHooks[0]!({ sessionID: "ses_empty_project", system: emptySystem, tools: emptyTools }))
-      assert.deepEqual(Object.keys(emptyTools).sort(), ["read", "shell"])
+      assert.deepEqual(Object.keys(emptyTools).sort(), ["mission_manage", "mission_read", "read", "shell"])
       assert.equal(emptySystem.length, 0)
 
       // Create root Mission, child sub-Mission, and assigned task worker.
@@ -726,6 +726,7 @@ describe("MissionRuntimeV3 & missionsV3Plugin", () => {
       )
       h.sessions.set("ses_task_worker", { id: "ses_task_worker", title: "Worker", parentID: root.sessionID!, projectID: "prj_demo" })
       h.sessions.set("ses_subagent_coord", { id: "ses_subagent_coord", title: "Subagent", parentID: root.sessionID!, projectID: "prj_demo" })
+      h.sessions.set("ses_subagent_two_hop", { id: "ses_subagent_two_hop", title: "Two-Hop Subagent", parentID: "ses_subagent_coord", projectID: "prj_demo" })
       h.sessions.set("ses_subagent_grand", { id: "ses_subagent_grand", title: "Grandchild", parentID: "ses_task_worker", projectID: "prj_demo" })
       h.sessions.set("ses_ordinary_root", { id: "ses_ordinary_root", title: "Ordinary", projectID: "prj_demo" })
       h.sessions.set("ses_ordinary_child", { id: "ses_ordinary_child", title: "Ordinary Sub", parentID: "ses_ordinary_root", projectID: "prj_demo" })
@@ -751,8 +752,8 @@ describe("MissionRuntimeV3 & missionsV3Plugin", () => {
       assert.equal(workerSystem.length, 1)
       assert.equal(workerSystem[0]!.text.includes("Assigned Task: worker_1"), true)
 
-      // 4. Native subagent descendants (of coordinator or task worker) keep only read-only mission_read.
-      for (const sid of ["ses_subagent_coord", "ses_subagent_grand"]) {
+      // 4. Native subagent descendants (1-hop, 2-hop, or under task worker) keep only read-only mission_read.
+      for (const sid of ["ses_subagent_coord", "ses_subagent_two_hop", "ses_subagent_grand"]) {
         const tools = makeTools()
         const system: Array<{ type: "text"; text: string }> = []
         await Effect.runPromise(h.contextHooks[0]!({ sessionID: sid, system, tools }))
@@ -771,12 +772,12 @@ describe("MissionRuntimeV3 & missionsV3Plugin", () => {
       assert.equal(pausedDescSystem.length, 1)
       assert.equal(pausedDescSystem[0]!.text.includes("This Mission is paused"), true)
 
-      // 6. Ordinary conversations (root, child, cyclic parentID, foreign project) lose all 4 mission_* tools.
+      // 6. Ordinary conversations (root, child, cyclic parentID, foreign project) keep mission_manage + mission_read and hide mission_task + mission_report.
       for (const sid of ["ses_ordinary_root", "ses_ordinary_child", "ses_cycle_a", "ses_other_project", "ses_unknown"]) {
         const tools = makeTools()
         const system: Array<{ type: "text"; text: string }> = []
         await Effect.runPromise(h.contextHooks[0]!({ sessionID: sid, system, tools }))
-        assert.deepEqual(Object.keys(tools).sort(), ["read", "shell"], `unexpected tools for ${sid}`)
+        assert.deepEqual(Object.keys(tools).sort(), ["mission_manage", "mission_read", "read", "shell"], `unexpected tools for ${sid}`)
         assert.equal(system.length, 0, `unexpected system context for ${sid}`)
       }
 

@@ -25,6 +25,10 @@ export const COORDINATOR_MISSION_TOOLS = [
   `${MISSION_TOOL_NAMESPACE}_manage`,
   `${MISSION_TOOL_NAMESPACE}_task`,
 ] as const
+export const ORDINARY_HIDDEN_MISSION_TOOLS = [
+  `${MISSION_TOOL_NAMESPACE}_task`,
+  `${MISSION_TOOL_NAMESPACE}_report`,
+] as const
 export const DESCENDANT_HIDDEN_MISSION_TOOLS = [
   `${MISSION_TOOL_NAMESPACE}_manage`,
   `${MISSION_TOOL_NAMESPACE}_task`,

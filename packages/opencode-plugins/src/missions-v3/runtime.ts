@@ -750,10 +750,9 @@ export class MissionRuntimeV3 {
     let cursor = sessionID
     for (let depth = 0; depth < 32; depth += 1) {
       if (this.isAborted()) return { role: "none" }
-      const info = await this.native.run(
-        this.ctx.session
-          .get({ sessionID: Session.ID.make(cursor) })
-          .pipe(Effect.catch(() => Effect.succeed(undefined))),
+      const info = await this.native.runSafe(
+        this.ctx.session.get({ sessionID: Session.ID.make(cursor) }),
+        undefined,
       )
       const parentID = info && (!info.projectID || info.projectID === this.store.projectID) ? info.parentID : undefined
       if (!parentID || seen.has(parentID)) return { role: "none" }

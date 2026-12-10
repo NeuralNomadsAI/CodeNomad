@@ -159,6 +159,7 @@ export async function createMockPluginHarness(options: MockHarnessOptions = {}):
       remove: (input: { sessionID: string }) =>
         Effect.sync(() => {
           removedSessions.push(input.sessionID)
+          sessions.delete(input.sessionID)
         }),
       hook: (name: string, callback: any) =>
         Effect.sync(() => {

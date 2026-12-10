@@ -21,7 +21,7 @@ Five lightweight instruction templates (`playbooks.ts`): `custom`, `debug`, `way
   - `mission_task`: create, update, or interrupt a task node.
   - `mission_report`: record a `progress | blocked | completed | failed` report with `summary`, `evidence`, and `next`; automatically updates the node and posts `[Sub-mission · <title>]` upward to the parent Mission session when `autoReport` is enabled.
   - `codenomad.mission_tick` (internal Code Mode tool): invoked by native OpenCode Automations inside the owning Mission session.
-  - Context hook tool filtering (`plugin.ts`): `session.hook("context")` strips `mission_*` from `event.tools` according to the session's role: coordinators keep all four tools, assigned task workers keep `mission_read` and `mission_report`, native subagent descendants of a Mission keep only read-only `mission_read`, and ordinary non-Mission sessions (or errors/aborts) receive none.
+  - Context hook tool filtering (`plugin.ts`): `session.hook("context")` strips `mission_*` from `event.tools` according to the session's role: coordinators keep all four tools, ordinary non-Mission conversations keep `mission_manage` and `mission_read` (hiding `mission_task` and `mission_report`), assigned task workers keep `mission_read` and `mission_report`, native subagent descendants of a Mission keep only read-only `mission_read`, and storage errors or aborted plugins strip all four.
 - RPC (`codenomad.missions`, `rpc.ts`): `list`, `get`, `create`, `update`, `control`, `delete`, `playbooks`, plus `changed` event.
 
 ## Server routes

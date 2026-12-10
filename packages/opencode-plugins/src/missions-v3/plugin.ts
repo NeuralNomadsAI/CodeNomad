@@ -9,6 +9,7 @@ import {
   ALL_MISSION_TOOLS,
   COORDINATOR_MISSION_TOOLS,
   DESCENDANT_HIDDEN_MISSION_TOOLS,
+  ORDINARY_HIDDEN_MISSION_TOOLS,
   registerMissionsV3Tools,
 } from "./tools"
 
@@ -86,8 +87,12 @@ export function missionsV3Plugin(options: MissionsV3PluginOptions = {}) {
               return
             }
             const resolved = await runtime.resolveSessionContext(event.sessionID).catch(() => undefined)
-            if (controller.signal.aborted || !resolved || resolved.role === "none") {
+            if (controller.signal.aborted || !resolved) {
               hideTools(event.tools, ALL_MISSION_TOOLS)
+              return
+            }
+            if (resolved.role === "none") {
+              hideTools(event.tools, ORDINARY_HIDDEN_MISSION_TOOLS)
               return
             }
             if (resolved.role === "task") {
