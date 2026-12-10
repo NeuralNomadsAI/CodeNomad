@@ -29,31 +29,6 @@ impl RootVerifier {
     }
 }
 
-#[cfg(test)]
-pub(super) fn root_verifier(config: &str) -> RootVerifier {
-    // GIT_CEILING_DIRECTORIES only stops upward traversal; sibling_checkout inspects
-    // exact worktree roots that directly contain their own `.git` entry.
-    const OVERRIDES: &[&str] = &[
-        "GIT_DIR",
-        "GIT_WORK_TREE",
-        "GIT_COMMON_DIR",
-        "GIT_INDEX_FILE",
-        "GIT_OBJECT_DIRECTORY",
-        "GIT_ALTERNATE_OBJECT_DIRECTORIES",
-    ];
-    let mut verifier = RootVerifier::Filesystem;
-    for entry in config.split('\0') {
-        let (key, value) = entry.split_once('\n').unwrap_or((entry, ""));
-        if key == "core.worktree" || key.starts_with("includeif.") || (key == "core.bare" && value != "false") {
-            return RootVerifier::Git;
-        }
-        if key == "extensions.worktreeconfig" {
-            verifier = RootVerifier::WorktreeConfig;
-        }
-    }
-    if OVERRIDES.iter().any(|key| std::env::var_os(key).is_some()) { RootVerifier::Git } else { verifier }
-}
-
 pub(super) async fn sibling_checkout(
     root: &Path,
     scope: &Path,

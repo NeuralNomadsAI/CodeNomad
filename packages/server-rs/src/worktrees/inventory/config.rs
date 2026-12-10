@@ -1,5 +1,7 @@
 //! Effective Git configuration snapshot, file-stamp verification, and narrow `includeIf` inspection.
 mod parse;
+#[cfg(test)]
+mod tests;
 
 use super::layout::{ConfigStamp, config_stamp_unchecked, inventory_read};
 use super::scan::RootVerifier;
@@ -191,6 +193,68 @@ fn is_null_device(path: &Path) -> bool {
     }
 }
 
+fn admit_local_path(path: &Path) -> bool {
+    let Some(text) = path.to_str() else {
+        return false;
+    };
+    #[cfg(not(windows))]
+    if text.starts_with("//") {
+        return false;
+    }
+    crate::files::paths::local_absolute(text)
+}
+
+fn is_rejected_raw_path(raw: &str) -> bool {
+    if raw.is_empty() || raw.contains('\0') || raw.starts_with("//") || raw.starts_with("\\\\") {
+        return true;
+    }
+    #[cfg(windows)]
+    {
+        if raw.starts_with('/') || raw.starts_with('\\') {
+            return true;
+        }
+        let b = raw.as_bytes();
+        if b.get(1) == Some(&b':') {
+            let valid_drive =
+                b.len() >= 3 && b[0].is_ascii_alphabetic() && matches!(b[2], b'/' | b'\\') && !raw[2..].contains(':');
+            if !valid_drive {
+                return true;
+            }
+        } else if raw.contains(':') {
+            return true;
+        }
+    }
+    false
+}
+
+fn is_raw_absolute(raw: &str) -> bool {
+    #[cfg(windows)]
+    {
+        let b = raw.as_bytes();
+        b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && matches!(b[2], b'/' | b'\\')
+    }
+    #[cfg(not(windows))]
+    {
+        raw.starts_with('/')
+    }
+}
+
+fn push_system_prefixes(found: &mut Vec<PathBuf>, candidate: &Path) {
+    if let Some(prefix) = candidate.parent().and_then(Path::parent) {
+        let mut add = |path: PathBuf| {
+            if admit_local_path(&path) && !found.contains(&path) {
+                found.push(path);
+            }
+        };
+        add(prefix.join("etc").join("gitconfig"));
+        #[cfg(windows)]
+        {
+            add(prefix.join("mingw64").join("etc").join("gitconfig"));
+            add(prefix.join("clangarm64").join("etc").join("gitconfig"));
+        }
+    }
+}
+
 fn default_system_config_paths(env: &ConfigEnvSnapshot) -> Vec<PathBuf> {
     static GIT_SYSTEM_PATHS: OnceLock<Vec<PathBuf>> = OnceLock::new();
     let mut paths = GIT_SYSTEM_PATHS
@@ -203,19 +267,9 @@ fn default_system_config_paths(env: &ConfigEnvSnapshot) -> Vec<PathBuf> {
                 for dir in std::env::split_paths(&path_env) {
                     let candidate = dir.join(exe);
                     if candidate.is_file() {
-                        let resolved = dunce::canonicalize(&candidate).unwrap_or(candidate);
-                        if let Some(prefix) = resolved.parent().and_then(Path::parent) {
-                            let etc = prefix.join("etc").join("gitconfig");
-                            if !found.contains(&etc) {
-                                found.push(etc);
-                            }
-                            #[cfg(windows)]
-                            {
-                                let mingw = prefix.join("mingw64").join("etc").join("gitconfig");
-                                if !found.contains(&mingw) {
-                                    found.push(mingw);
-                                }
-                            }
+                        push_system_prefixes(&mut found, &candidate);
+                        if let Ok(resolved) = dunce::canonicalize(&candidate) {
+                            push_system_prefixes(&mut found, &resolved);
                         }
                         break;
                     }
@@ -227,7 +281,7 @@ fn default_system_config_paths(env: &ConfigEnvSnapshot) -> Vec<PathBuf> {
     #[cfg(windows)]
     if let Some(program_data) = env.program_data.as_deref().filter(|v| !v.is_empty()) {
         let pd = PathBuf::from(program_data).join("Git").join("config");
-        if !paths.contains(&pd) {
+        if admit_local_path(&pd) && !paths.contains(&pd) {
             paths.push(pd);
         }
     }
@@ -237,8 +291,15 @@ fn default_system_config_paths(env: &ConfigEnvSnapshot) -> Vec<PathBuf> {
 
 fn candidate_config_paths(common: &Path, admin: &Path, env: &ConfigEnvSnapshot) -> Option<Vec<PathBuf>> {
     let mut paths = BTreeSet::new();
-    paths.insert(common.join("config"));
-    paths.insert(admin.join("config.worktree"));
+    let mut insert_admitted = |path: PathBuf| -> Option<()> {
+        if !admit_local_path(&path) {
+            return None;
+        }
+        paths.insert(path);
+        Some(())
+    };
+    insert_admitted(common.join("config"))?;
+    insert_admitted(admin.join("config.worktree"))?;
 
     if !env.no_system() {
         match env.system.as_deref() {
@@ -246,12 +307,12 @@ fn candidate_config_paths(common: &Path, admin: &Path, env: &ConfigEnvSnapshot) 
             Some(val) => {
                 let path = PathBuf::from(val);
                 if !is_null_device(&path) {
-                    paths.insert(path);
+                    insert_admitted(path)?;
                 }
             }
             None => {
                 for path in default_system_config_paths(env) {
-                    paths.insert(path);
+                    insert_admitted(path)?;
                 }
             }
         }
@@ -262,7 +323,7 @@ fn candidate_config_paths(common: &Path, admin: &Path, env: &ConfigEnvSnapshot) 
         Some(val) => {
             let path = PathBuf::from(val);
             if !is_null_device(&path) {
-                paths.insert(path);
+                insert_admitted(path)?;
             }
         }
         None => {
@@ -271,14 +332,14 @@ fn candidate_config_paths(common: &Path, admin: &Path, env: &ConfigEnvSnapshot) 
                 return None;
             }
             if let Some(xdg) = env.xdg_config_home.as_deref().filter(|v| !v.is_empty()) {
-                paths.insert(PathBuf::from(xdg).join("git").join("config"));
+                insert_admitted(PathBuf::from(xdg).join("git").join("config"))?;
             } else {
                 for home in &homes {
-                    paths.insert(home.join(".config").join("git").join("config"));
+                    insert_admitted(home.join(".config").join("git").join("config"))?;
                 }
             }
             for home in homes {
-                paths.insert(home.join(".gitconfig"));
+                insert_admitted(home.join(".gitconfig"))?;
             }
         }
     }
@@ -289,6 +350,9 @@ fn candidate_config_paths(common: &Path, admin: &Path, env: &ConfigEnvSnapshot) 
 fn stamp_all(paths: &[PathBuf]) -> Option<BTreeMap<PathBuf, Option<ConfigStamp>>> {
     let mut out = BTreeMap::new();
     for path in paths {
+        if !admit_local_path(path) {
+            return None;
+        }
         let stamp = config_stamp_unchecked(path)?;
         out.insert(path.clone(), stamp);
     }
@@ -296,12 +360,15 @@ fn stamp_all(paths: &[PathBuf]) -> Option<BTreeMap<PathBuf, Option<ConfigStamp>>
 }
 
 fn stamps_match(expected: &[(PathBuf, Option<ConfigStamp>)]) -> bool {
-    expected.iter().all(|(path, stamp)| config_stamp_unchecked(path).as_ref() == Some(stamp))
+    expected.iter().all(|(path, stamp)| admit_local_path(path) && config_stamp_unchecked(path).as_ref() == Some(stamp))
 }
 
-fn resolve_origin_path(root: &Path, raw: &str) -> PathBuf {
-    let path = Path::new(raw);
-    if path.is_absolute() { path.to_path_buf() } else { root.join(path) }
+fn resolve_origin_path(root: &Path, raw: &str) -> Option<PathBuf> {
+    if is_rejected_raw_path(raw) {
+        return None;
+    }
+    let resolved = if is_raw_absolute(raw) { PathBuf::from(raw) } else { root.join(raw) };
+    admit_local_path(&resolved).then_some(resolved)
 }
 
 fn resolve_include_target(origin: Option<&Path>, value: &str, env: &ConfigEnvSnapshot) -> Option<PathBuf> {
@@ -318,24 +385,35 @@ fn resolve_include_target(origin: Option<&Path>, value: &str, env: &ConfigEnvSna
             None
         }
     }) {
-        return Some(env.tilde_home()?.join(rest));
+        if is_rejected_raw_path(rest) {
+            return None;
+        }
+        let resolved = env.tilde_home()?.join(rest);
+        return admit_local_path(&resolved).then_some(resolved);
     }
-    if value.starts_with('~') {
+    if value.starts_with('~') || is_rejected_raw_path(value) {
         return None;
     }
-    let path = Path::new(value);
-    if path.is_absolute() {
-        return Some(path.to_path_buf());
+    if is_raw_absolute(value) {
+        let resolved = PathBuf::from(value);
+        return admit_local_path(&resolved).then_some(resolved);
     }
     let origin = origin?;
+    if !admit_local_path(origin) {
+        return None;
+    }
     // Avoid ambiguity when a relative include sits inside a symlinked config file.
     if std::fs::symlink_metadata(origin).ok()?.file_type().is_symlink() {
         return None;
     }
-    Some(origin.parent()?.join(path))
+    let resolved = origin.parent()?.join(value);
+    admit_local_path(&resolved).then_some(resolved)
 }
 
 fn read_bounded_config_file(path: &Path) -> Option<Vec<u8>> {
+    if !admit_local_path(path) {
+        return None;
+    }
     let meta = std::fs::metadata(path).ok()?;
     if !meta.is_file() || meta.len() > MAX_INCLUDE_IF_BYTES as u64 {
         return None;
@@ -380,11 +458,15 @@ fn analyze_config(
         let origin_path = if origin == "command line:" {
             None
         } else if let Some(file_path) = origin.strip_prefix("file:") {
-            let resolved = resolve_origin_path(root, file_path);
-            if !is_null_device(&resolved) {
+            if is_null_device(Path::new(file_path)) {
+                None
+            } else if let Some(resolved) = resolve_origin_path(root, file_path) {
                 watched_paths.insert(resolved.clone());
+                Some(resolved)
+            } else {
+                watch_ok = false;
+                None
             }
-            Some(resolved)
         } else {
             watch_ok = false;
             None
@@ -396,24 +478,23 @@ fn analyze_config(
         } else if key == "extensions.worktreeconfig" && matches!(verifier, RootVerifier::Filesystem) {
             verifier = RootVerifier::WorktreeConfig;
         } else if key == "include.path" {
-            match resolve_include_target(origin_path.as_deref(), value, &env) {
-                Some(target) => {
-                    if !is_null_device(&target) {
-                        watched_paths.insert(target);
-                    }
-                }
-                None => watch_ok = false,
+            if is_null_device(Path::new(value)) {
+                // Including the null device cannot load any configuration.
+            } else if let Some(target) = resolve_include_target(origin_path.as_deref(), value, &env) {
+                watched_paths.insert(target);
+            } else {
+                watch_ok = false;
             }
         } else if key.starts_with("includeif.") {
-            if key.ends_with(".path")
+            if key.ends_with(".path") && is_null_device(Path::new(value)) {
+                // Including the null device is empty and cannot set topology keys.
+            } else if key.ends_with(".path")
                 && let Some(target) = resolve_include_target(origin_path.as_deref(), value, &env)
             {
-                if is_null_device(&target) {
-                    // Including the null device is empty and cannot set topology keys.
-                } else {
-                    watched_paths.insert(target.clone());
-                    include_if_targets.insert(target);
-                }
+                // Unmatched `includeIf` targets are verified via `include_if_files` (stamped
+                // before and after reading their contents). Matched `includeIf` targets already
+                // appear above as `file:` origins in `watched_paths` and fail closed on `watch`.
+                include_if_targets.insert(target);
             } else {
                 verifier = RootVerifier::Git;
                 watch_ok = false;
@@ -458,9 +539,15 @@ fn analyze_config(
     let watch = if watch_ok {
         let all_paths: Vec<PathBuf> = watched_paths.into_iter().collect();
         stamp_all(&all_paths).and_then(|post| {
-            let pre_clean =
-                pre_stamps.as_ref().is_some_and(|pre| pre.iter().all(|(path, stamp)| post.get(path) == Some(stamp)));
-            let inc_clean = include_if_files.iter().all(|(path, stamp)| post.get(path) == Some(stamp));
+            // Every path in `post` must have been stamped before `git config` ran so no file
+            // discovered only via `--show-origin` or `include.path` can slip through a TOCTOU gap.
+            let pre_clean = pre_stamps.as_ref().is_some_and(|pre| {
+                post.keys().all(|path| pre.contains_key(path))
+                    && pre.iter().all(|(path, stamp)| post.get(path) == Some(stamp))
+            });
+            let inc_clean = include_if_files
+                .iter()
+                .all(|(path, stamp)| post.get(path).map_or(true, |post_stamp| post_stamp == stamp));
             if !inc_clean {
                 verifier = RootVerifier::Git;
                 include_if_files.clear();
@@ -472,4 +559,15 @@ fn analyze_config(
     };
 
     EffectiveConfig { raw, verifier, watch, include_if_files }
+}
+
+#[cfg(test)]
+pub(super) fn root_verifier_from_entries(entries: &str) -> RootVerifier {
+    let mut raw = String::new();
+    for entry in entries.split('\0').filter(|e| !e.is_empty()) {
+        raw.push_str("local\0command line:\0");
+        raw.push_str(entry);
+        raw.push('\0');
+    }
+    analyze_config(Path::new("."), raw, ConfigEnvSnapshot::current(), None, None).verifier()
 }

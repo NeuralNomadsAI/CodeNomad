@@ -292,7 +292,7 @@ pub(crate) async fn scope_root(
 
 #[cfg(test)]
 pub(in crate::worktrees) fn root_verifier_uses_filesystem(config: &str) -> bool {
-    matches!(scan::root_verifier(config), scan::RootVerifier::Filesystem)
+    matches!(config::root_verifier_from_entries(config), scan::RootVerifier::Filesystem)
 }
 pub async fn catalogue(app: &App, w: &Workspace, refresh: bool) -> Result<Catalogue, Error> {
     catalogue_in(app, w, refresh, true, None).await

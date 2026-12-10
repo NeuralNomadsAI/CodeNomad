@@ -1283,11 +1283,8 @@ async fn unchanged_config_skips_second_git_config_probe_and_detects_edits() {
     let h = Harness::new("config-stamp-skip").await;
     h.add_linked("sibling").await;
 
-    let included = h._dir.0.join("included.gitconfig");
-    std::fs::write(&included, "[user]\n\tname = Included\n").unwrap();
-    git_ok(&h.root, &["config", "include.path", &included.to_string_lossy().replace('\\', "/")]).await;
-
-    // 1. When no config file changes during the scan, only one `git config` subprocess may run.
+    // 1. When no config file changes during the scan (and no un-prestamped `include.path` is
+    //    present), only one `git config` subprocess may run.
     let trace = Arc::new(Mutex::new(Vec::new()));
     let endpoint = h.app.native.endpoint().unwrap();
     let cat = REQUEST
@@ -1301,7 +1298,24 @@ async fn unchanged_config_skips_second_git_config_probe_and_detects_edits() {
     let config_calls = trace.lock().unwrap().iter().filter(|line| *line == "cfg-scan git command config").count();
     assert_eq!(config_calls, 1, "unchanged config files must avoid a second `git config` spawn");
 
-    // 2. Editing an `include.path` file mid-scan must still reject publication with CONFIG_CHANGED_ERROR.
+    // 2. Adding an `include.path` file outside `base_paths` fails closed on the stamp fast-path
+    //    (running 2 `git config` probes to avoid any TOCTOU window), and editing it mid-scan
+    //    rejects publication with CONFIG_CHANGED_ERROR.
+    let included = h._dir.0.join("included.gitconfig");
+    std::fs::write(&included, "[user]\n\tname = Included\n").unwrap();
+    git_ok(&h.root, &["config", "include.path", &included.to_string_lossy().replace('\\', "/")]).await;
+    let trace_inc = Arc::new(Mutex::new(Vec::new()));
+    let cat_inc = REQUEST
+        .scope(
+            ("cfg-inc", trace_inc.clone()),
+            catalogue_in_at(&h.app, &h.ws, CatalogueRead::Listed, true, Some(&endpoint), Duration::from_secs(12), None),
+        )
+        .await
+        .unwrap();
+    assert_eq!(cat_inc.trees.len(), 2);
+    let inc_calls = trace_inc.lock().unwrap().iter().filter(|line| *line == "cfg-inc git command config").count();
+    assert_eq!(inc_calls, 2, "un-prestamped include.path target must fail closed to a second `git config` check");
+
     h.native.post_get_gate.arm_once();
     let (a1, w1) = (h.app.clone(), h.ws.clone());
     let read1 = tokio::spawn(async move { http_read(&a1, &w1, ReadMode::Registered).await });
@@ -1323,11 +1337,23 @@ async fn unchanged_config_skips_second_git_config_probe_and_detects_edits() {
     let err2 = read2.await.unwrap().err().unwrap();
     assert_eq!(err2.1.0["error"], super::super::CONFIG_CHANGED_ERROR);
 
-    // 4. Editing an `includeIf` target file mid-scan (even when the condition does not match
-    //    the opened root) must reject publication with CONFIG_CHANGED_ERROR.
+    // 4. An unmatched `includeIf` target keeps the single `git config` fast-path (removing the
+    //    `include.path` entries first) AND editing it mid-scan rejects with CONFIG_CHANGED_ERROR.
+    git_ok(&h.root, &["config", "--unset-all", "include.path"]).await;
     let cond = h._dir.0.join("cond.gitconfig");
     std::fs::write(&cond, "[user]\n\temail = before@example.invalid\n").unwrap();
     git_ok(&h.root, &["config", "includeIf.gitdir:nowhere.path", &cond.to_string_lossy().replace('\\', "/")]).await;
+    let trace_cond = Arc::new(Mutex::new(Vec::new()));
+    let _ = REQUEST
+        .scope(
+            ("cfg-cond", trace_cond.clone()),
+            catalogue_in_at(&h.app, &h.ws, CatalogueRead::Listed, true, Some(&endpoint), Duration::from_secs(12), None),
+        )
+        .await
+        .unwrap();
+    let cond_calls = trace_cond.lock().unwrap().iter().filter(|line| *line == "cfg-cond git command config").count();
+    assert_eq!(cond_calls, 1, "unmatched includeIf target verified via include_if_files keeps single git config");
+
     h.native.post_get_gate.arm_once();
     let (a3, w3) = (h.app.clone(), h.ws.clone());
     let read3 = tokio::spawn(async move { http_read(&a3, &w3, ReadMode::Registered).await });

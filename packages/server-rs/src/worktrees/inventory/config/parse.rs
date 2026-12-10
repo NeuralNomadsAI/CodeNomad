@@ -6,6 +6,11 @@
 /// `[extensions]` section, and no nested `[include]` / `[includeIf]` sections. Any unrecognized
 /// syntax, non-UTF-8 content, or ambiguous escape fails closed (`false`).
 pub(super) fn include_if_file_is_topology_safe(bytes: &[u8]) -> bool {
+    if bytes.contains(&0)
+        || bytes.iter().enumerate().any(|(idx, &ch)| ch == b'\r' && bytes.get(idx + 1) != Some(&b'\n'))
+    {
+        return false;
+    }
     let Ok(text) = std::str::from_utf8(bytes) else {
         return false;
     };
@@ -205,6 +210,7 @@ fn parse_config_value(b: &[u8], i: &mut usize) -> Option<String> {
             match ch {
                 b'"' => {
                     in_quotes = true;
+                    trailing_ws = 0;
                     *i += 1;
                 }
                 b'#' | b';' => {
@@ -219,9 +225,10 @@ fn parse_config_value(b: &[u8], i: &mut usize) -> Option<String> {
                 }
                 b'\r' => {
                     *i += 1;
-                    if *i < len && b[*i] == b'\n' {
-                        *i += 1;
+                    if *i >= len || b[*i] != b'\n' {
+                        return None;
                     }
+                    *i += 1;
                     break;
                 }
                 b'\\' => {
@@ -270,6 +277,11 @@ mod tests {
         assert!(!include_if_file_is_topology_safe(b"[CORE]\n\tWorkTree = /elsewhere\n"));
         assert!(!include_if_file_is_topology_safe(b"[core]\n\tbare = true\n"));
         assert!(!include_if_file_is_topology_safe(b"[core]\n\tbare\n"));
+        assert!(!include_if_file_is_topology_safe(b"[core]\n\tbare = false   \"\"\n"));
+        assert!(!include_if_file_is_topology_safe(b"[user]\r\tname = bare-cr\n"));
+        assert!(!include_if_file_is_topology_safe(b"[core]\n\tbare = false\rworktree = /elsewhere\n"));
+        assert!(!include_if_file_is_topology_safe(b"[user]\n\tname = a\0b\n"));
+        assert!(include_if_file_is_topology_safe(b"[core]\r\n\tbare = false\r\n"));
         assert!(!include_if_file_is_topology_safe(b"[core]\n\trepositoryformatversion = 1\n"));
         assert!(!include_if_file_is_topology_safe(b"[extensions]\n\tworktreeConfig = true\n"));
         assert!(!include_if_file_is_topology_safe(b"[include]\n\tpath = nested.gitconfig\n"));
