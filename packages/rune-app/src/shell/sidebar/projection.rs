@@ -35,6 +35,7 @@ struct ProjectionKey {
     tab_key: Option<String>,
     show_search: bool,
     selected_id: Option<String>,
+    active_chat_id: Option<String>,
     catalogue_hash: u64,
     archived_version: u64,
     children_version: u64,
@@ -78,10 +79,10 @@ fn node_needs_input(
     s: &State,
     pending_input_ids: &HashSet<&str>,
     id: &str,
-    selected_id: Option<&str>,
+    active_chat_id: Option<&str>,
 ) -> bool {
     pending_input_ids.contains(id)
-        || (selected_id == Some(id)
+        || (active_chat_id == Some(id)
             && s.agent
                 .as_ref()
                 .is_some_and(|a| a.has_own_permissions() || a.has_own_forms()))
@@ -118,13 +119,14 @@ fn project_node(
     is_subsession: bool,
     inherited_archived: bool,
     selected_id: Option<&str>,
+    active_chat_id: Option<&str>,
     active_path: &mut HashSet<String>,
 ) -> Option<ProjectedNode> {
     if !active_path.insert(id.clone()) {
         return None;
     }
     let archived = inherited_archived || archived_set.contains(&id);
-    let mut branch_needs_input = node_needs_input(s, pending_input_ids, &id, selected_id);
+    let mut branch_needs_input = node_needs_input(s, pending_input_ids, &id, active_chat_id);
     let mut branch_live = branch_needs_input || node_is_live(live_ids, &id, selected_id);
     let mut children = Vec::new();
     let mut descendants = Vec::new();
@@ -144,6 +146,7 @@ fn project_node(
                 true,
                 archived,
                 selected_id,
+                active_chat_id,
                 active_path,
             ) {
                 branch_live |= projected.branch_live;
@@ -324,7 +327,7 @@ fn collect_filter_candidates(
     title_pass_only_complete: bool,
     remote_ids: &HashSet<&str>,
     untitled: &str,
-    selected_id: Option<&str>,
+    active_chat_id: Option<&str>,
     id: String,
     title: String,
     is_subsession: bool,
@@ -363,11 +366,7 @@ fn collect_filter_candidates(
         && query_ok
         && (remote_search || !remote_ids.contains(id.as_str()))
     {
-        let needs_input = pending_input_ids.contains(id.as_str())
-            || (selected_id == Some(id.as_str())
-                && s.agent
-                    .as_ref()
-                    .is_some_and(|a| a.has_own_permissions() || a.has_own_forms()));
+        let needs_input = node_needs_input(s, pending_input_ids, &id, active_chat_id);
         let priority_rank = if needs_input {
             2
         } else if favorite {
@@ -409,7 +408,7 @@ fn collect_filter_candidates(
                 title_pass_only_complete,
                 remote_ids,
                 untitled,
-                selected_id,
+                active_chat_id,
                 child.id.clone(),
                 child.title.clone(),
                 true,
@@ -486,6 +485,9 @@ pub(super) fn visible_rows_with_options(
     let backend = l.connection.as_ref();
     let project = l.project.as_ref();
     let selected_id = selected_session(s);
+    let active_chat_id = (!s.screen.is_launcher())
+        .then(|| workspace::active_session(s))
+        .flatten();
     let remote_rows = if l.show_search {
         Search::current_rows(s, l)
     } else {
@@ -500,6 +502,7 @@ pub(super) fn visible_rows_with_options(
         tab_key: s.workspace.as_ref().map(|ui| ui.active_key().to_owned()),
         show_search: l.show_search,
         selected_id: selected_id.map(str::to_owned),
+        active_chat_id: active_chat_id.map(str::to_owned),
         catalogue_hash: hash_catalogue(l),
         archived_version: backend.map_or(0, |b| b.archived_sessions_version()),
         children_version: backend.map_or(0, |b| b.session_children_version()),
@@ -545,6 +548,7 @@ pub(super) fn visible_rows_with_options(
         l,
         worktree_options,
         selected_id,
+        active_chat_id,
         remote_rows,
         remote_complete,
         title_pass_only_complete,
@@ -558,11 +562,13 @@ pub(super) fn visible_rows_with_options(
     (rows, hidden_match_count)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn compute_visible_rows(
     s: &State,
     l: &launcher::Launcher,
     worktree_options: &[WorktreeOption],
     selected_id: Option<&str>,
+    active_chat_id: Option<&str>,
     remote_rows: Option<&[codenomad_client::catalog::Session]>,
     remote_complete: bool,
     title_pass_only_complete: bool,
@@ -599,6 +605,7 @@ fn compute_visible_rows(
                 false,
                 false,
                 selected_id,
+                active_chat_id,
                 &mut active_path,
             ) && (!projected.archived || projected.branch_live)
             {
@@ -669,7 +676,7 @@ fn compute_visible_rows(
             title_pass_only_complete,
             &remote_ids,
             untitled,
-            selected_id,
+            active_chat_id,
             row.id.clone(),
             row.title.clone(),
             remote && l.search_results.is_child(&row.id),
@@ -1167,6 +1174,152 @@ mod worktree_label_tests {
             wt_ids,
             vec!["s-a", "s-empty", "s-z"],
             "worktree sort tie-breaker must also sort untitled sessions under localized 'Untitled'"
+        );
+    }
+
+    #[test]
+    fn cold_switch_attributes_agent_pending_input_to_active_chat_not_pending_selection() {
+        use crate::{
+            agent::{Handle, Ui as AgentUi},
+            agent_api::{Form, FormOwner, Permission},
+            backend::Backend,
+        };
+        use codenomad_client::catalog::{Project, Session};
+
+        let mut s = crate::init();
+        crate::gallery::shell::fixture(&mut s);
+        let mut backend_a = Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
+        let project = Project {
+            id: "ws-cold-switch".into(),
+            path: "/repo".into(),
+            temporary: false,
+        };
+        backend_a.workspace = project.id.clone();
+        backend_a.session = "ses_a".into();
+        let mut ui = workspace::Ui::new();
+        ui.fixture_ready();
+        s.workspace = Some(ui);
+        if let Some(l) = s.screen.launcher_mut() {
+            l.connection = Some(backend_a.clone());
+            l.project = Some(project.clone());
+            l.sessions = vec![
+                Session {
+                    id: "ses_fav".into(),
+                    title: "Favorite".into(),
+                },
+                Session {
+                    id: "ses_a".into(),
+                    title: "Active A".into(),
+                },
+                Session {
+                    id: "ses_b".into(),
+                    title: "Target B".into(),
+                },
+            ];
+        }
+        workspace::opened(&mut s, &project);
+        let _ = workspace::bound(&mut s, &backend_a);
+        s.show_chat();
+        session_actions::seed_favorites_for_test(&mut s, &["ses_fav"]);
+
+        let mut agent = AgentUi::new(Handle::test_for_session("ses_a"));
+        agent.permissions.push(Permission {
+            tool: None,
+            diff: None,
+            id: "perm-a".into(),
+            session_id: "ses_a".into(),
+            action: "bash".into(),
+            resources: vec![],
+            message: String::new(),
+            supported: true,
+            can_save: true,
+        });
+        agent.own_permissions_rev = 1;
+        s.agent = Some(agent);
+
+        launcher::fixture_pending_selection(&mut s, "ses_b", "Target B");
+        assert_eq!(workspace::active_session(&s), Some("ses_a"));
+        assert_eq!(launcher::pending_selection(&s), Some(("ses_b", "Target B")));
+        assert_eq!(selected_session(&s), Some("ses_b"));
+
+        let tree_perm = crate::strings::with_locale("en", || visible_session_ids(&s));
+        assert_eq!(
+            tree_perm,
+            vec!["ses_a", "ses_fav", "ses_b"],
+            "cold switch must keep own permission ranking on active session A, not pending target B"
+        );
+
+        s.screen.launcher_mut().unwrap().show_search = true;
+        let search_perm = crate::strings::with_locale("en", || visible_session_ids(&s));
+        assert_eq!(
+            search_perm,
+            vec!["ses_a", "ses_fav", "ses_b"],
+            "Activity search must not grant priority_rank 2 to pending target B"
+        );
+
+        {
+            let agent = s.agent.as_mut().unwrap();
+            agent.permissions.clear();
+            agent.own_permissions_rev = 2;
+            agent.forms.push(Form {
+                tool: None,
+                infer_websearch: false,
+                owner: FormOwner::Session,
+                id: "form-a".into(),
+                title: "Question".into(),
+                fields: vec![],
+            });
+            agent.own_forms_rev = 1;
+        }
+        let search_form = crate::strings::with_locale("en", || visible_session_ids(&s));
+        assert_eq!(
+            search_form,
+            vec!["ses_a", "ses_fav", "ses_b"],
+            "Activity search must keep own form ranking on active session A"
+        );
+        s.screen.launcher_mut().unwrap().show_search = false;
+        let tree_form = crate::strings::with_locale("en", || visible_session_ids(&s));
+        assert_eq!(
+            tree_form,
+            vec!["ses_a", "ses_fav", "ses_b"],
+            "tree mode must keep own form ranking on active session A"
+        );
+
+        // Switching to the launcher drops active_chat_id while selected_id remains ses_b.
+        // With an empty handle session_id (where session_pending_input_ids cannot identify ses_a
+        // and ranking depends solely on active_chat_id), the projection cache must invalidate and
+        // stop attributing s.agent to ses_a.
+        let mut fallback_agent = AgentUi::new(Handle::test_for_session(""));
+        fallback_agent.forms.push(Form {
+            tool: None,
+            infer_websearch: false,
+            owner: FormOwner::Session,
+            id: "form-fallback".into(),
+            title: "Question".into(),
+            fields: vec![],
+        });
+        fallback_agent.own_forms_rev = 1;
+        s.agent = Some(fallback_agent);
+        let (chat_rows, _) = crate::strings::with_locale("en", || {
+            visible_rows_with_options(&s, s.screen.launcher().unwrap(), &[])
+        });
+        let chat_ids: Vec<&str> = chat_rows.iter().map(|r| r.id.as_str()).collect();
+        assert_eq!(chat_ids, vec!["ses_a", "ses_fav", "ses_b"]);
+
+        s.show_launcher();
+        assert_eq!(selected_session(&s), Some("ses_b"));
+        let (launcher_rows, _) = crate::strings::with_locale("en", || {
+            visible_rows_with_options(&s, s.screen.launcher().unwrap(), &[])
+        });
+        assert!(
+            !Rc::ptr_eq(&chat_rows, &launcher_rows),
+            "projection cache must invalidate when active_chat_id changes independently of selected_id"
+        );
+        let launcher_ids: Vec<&str> = launcher_rows.iter().map(|r| r.id.as_str()).collect();
+        assert_eq!(
+            launcher_ids,
+            vec!["ses_fav", "ses_a", "ses_b"],
+            "launcher screen must not attribute s.agent pending input to ses_a or pending target B"
         );
     }
 }
