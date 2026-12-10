@@ -939,6 +939,8 @@ pub(crate) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
         launch_preferences(s, request, editor);
     }
     let mut shared = s.settings.shared.borrow_mut();
+    #[cfg(not(target_arch = "wasm32"))]
+    shared.set_ui_zoom(s.ui_zoom);
     if shared.main_wake.is_none() {
         shared.main_wake = Some(s.wake.clone());
         #[cfg(target_arch = "wasm32")]

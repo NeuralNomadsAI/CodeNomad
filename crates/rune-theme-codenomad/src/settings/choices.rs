@@ -299,6 +299,7 @@ pub fn palette_picker(key: &str, label: &str, options: &[&str]) -> SettingsSelec
         .width(PALETTE_PICKER_WIDTH)
         .height(28.0)
         .align_start()
+        .open_on_arrows(false)
 }
 
 pub fn stepping_picker(key: &str, label: &str, options: &[&str]) -> SettingsSelect {

@@ -53,6 +53,7 @@ pub(crate) struct Window {
     memory_help: super::ExternalLink,
     memory_editor: Box<super::memory::editor::Editor>,
     seen_revision: u64,
+    seen_ui_zoom: Option<f32>,
     section: Section,
     pending_section: Option<Section>,
     recording_shortcut: bool,
@@ -598,6 +599,7 @@ fn with_native_caption(frame: El, cx: &mut Cx<Window>, prefs: &Preferences) -> E
 pub(super) fn view(s: &Window, cx: &mut Cx<Window>) -> El {
     s.general.commit_palette(&s.shared, cx.system_dark());
     let prefs = s.shared.borrow();
+    rune_theme_codenomad::shell::apply_zoom(cx, prefs.ui_zoom());
     s.sync_close_guard(&prefs);
     let system_dark = cx.system_dark();
     let system_more = cx.system_increased_contrast();

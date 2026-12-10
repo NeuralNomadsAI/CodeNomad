@@ -116,7 +116,7 @@ pub(crate) fn reader(s: &State) -> El {
     }
     header = header.child(
         rune_theme_codenomad::window_control::close_button(
-            rune_theme_codenomad::window_control::CloseKind::Window,
+            rune_theme_codenomad::window_control::CloseKind::CanvasToolbar,
             t("gitPanel.backChat"),
             run(s, |s, tx| {
                 let had_preview = crate::git::has_preview(s);

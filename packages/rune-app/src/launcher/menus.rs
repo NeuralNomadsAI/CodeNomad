@@ -249,7 +249,7 @@ fn upsert_recent_row(
     if rows.len() > MAX_RECENT_FOLDERS {
         // Stored order may differ from access order: drop the least recently opened.
         rows.sort_by_key(|row| std::cmp::Reverse(row["lastAccessed"].as_u64().unwrap_or(0)));
-        rows.truncate(MAX_RECENT_FOLDERS);
+        rows.drain(MAX_RECENT_FOLDERS..);
     }
     rows
 }

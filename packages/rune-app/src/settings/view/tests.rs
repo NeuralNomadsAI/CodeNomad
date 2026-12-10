@@ -1104,7 +1104,7 @@ fn conversation_preferences_render_presets_headers_and_all_21_rows_in_solid_orde
             "heading" if !name.is_empty() => headings.push(name.to_owned()),
             "column-header" => columns.push(name.to_owned()),
             "row-header" => rowheaders.push(name.to_owned()),
-            "button" if matches!(name, "Nothing" | "Minimal" | "Balanced" | "Everything") => {
+            "radio-button" if matches!(name, "Nothing" | "Minimal" | "Balanced" | "Everything") => {
                 let checked = node["states"]
                     .as_array()
                     .is_some_and(|states| states.iter().any(|s| s == "checked"));

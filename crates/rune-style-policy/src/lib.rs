@@ -125,6 +125,10 @@ impl Policy {
                 "file_dialog",
                 "clipboard",
                 "set_app_icon_resource",
+                "QuitReason",
+                "KeepAwakeGuard",
+                "KeepAwakeScope",
+                "keep_awake_supported",
             ];
             if names.len() < 2 || !allowed.contains(&names[1].as_str()) {
                 self.reject(span, "unreviewed Rune API or module alias");
@@ -160,6 +164,65 @@ impl Policy {
                     self.reject(n.star_token.span, "glob import");
                 }
             }
+        }
+    }
+    fn check_attribute_meta(&mut self, meta: &Meta) {
+        let path = meta.path();
+        let name = path.segments.last().unwrap().ident.to_string();
+        if name == "derive" {
+            let Meta::List(list) = meta else {
+                self.reject(path.segments[0].ident.span(), "unreviewed derive macro");
+                return;
+            };
+            let parsed = list.parse_nested_meta(|nested| {
+                let n = nested.path.segments.last().unwrap().ident.to_string();
+                if ![
+                    "Clone",
+                    "Copy",
+                    "Debug",
+                    "Default",
+                    "PartialEq",
+                    "Eq",
+                    "Hash",
+                    "Ord",
+                    "PartialOrd",
+                ]
+                .contains(&n.as_str())
+                {
+                    self.reject(
+                        nested.path.segments[0].ident.span(),
+                        "unreviewed derive macro",
+                    );
+                }
+                Ok(())
+            });
+            if parsed.is_err() {
+                self.reject(path.segments[0].ident.span(), "unreviewed derive macro");
+            }
+        } else if name == "cfg_attr" {
+            let Meta::List(list) = meta else {
+                self.reject(path.segments[0].ident.span(), "unreviewed attribute macro");
+                return;
+            };
+            let Ok(items) = list
+                .parse_args_with(syn::punctuated::Punctuated::<Meta, Token![,]>::parse_terminated)
+            else {
+                self.reject(path.segments[0].ident.span(), "unreviewed attribute macro");
+                return;
+            };
+            if items.len() < 2 {
+                self.reject(path.segments[0].ident.span(), "unreviewed attribute macro");
+                return;
+            }
+            for nested in items.iter().skip(1) {
+                self.check_attribute_meta(nested);
+            }
+        } else if !["cfg", "test", "ignore", "allow", "deny", "forbid", "doc"]
+            .contains(&name.as_str())
+            && !path.is_ident("link")
+            && !path.is_ident("repr")
+        {
+            self.reject(path.segments[0].ident.span(), "unreviewed attribute macro");
         }
     }
 }
@@ -231,40 +294,7 @@ impl<'ast> Visit<'ast> for Policy {
         }
     }
     fn visit_attribute(&mut self, node: &'ast Attribute) {
-        let name = node.path().segments.last().unwrap().ident.to_string();
-        if name == "derive" {
-            let _ = node.parse_nested_meta(|meta| {
-                let n = meta.path.segments.last().unwrap().ident.to_string();
-                if ![
-                    "Clone",
-                    "Copy",
-                    "Debug",
-                    "Default",
-                    "PartialEq",
-                    "Eq",
-                    "Hash",
-                    "Ord",
-                    "PartialOrd",
-                ]
-                .contains(&n.as_str())
-                {
-                    self.reject(
-                        meta.path.segments[0].ident.span(),
-                        "unreviewed derive macro",
-                    );
-                }
-                Ok(())
-            });
-        } else if !["cfg", "test", "ignore", "allow", "deny", "forbid", "doc"]
-            .contains(&name.as_str())
-            && !node.path().is_ident("link")
-            && !node.path().is_ident("repr")
-        {
-            self.reject(
-                node.path().segments[0].ident.span(),
-                "unreviewed attribute macro",
-            );
-        }
+        self.check_attribute_meta(&node.meta);
     }
     fn visit_expr_struct(&mut self, node: &'ast ExprStruct) {
         for field in &node.fields {
@@ -357,6 +387,7 @@ impl<'ast> Visit<'ast> for Policy {
             "concat",
             "stringify",
             "cfg",
+            "unreachable",
         ];
         let path: Vec<_> = node
             .path
@@ -610,6 +641,25 @@ mod tests {
                 .unwrap()
                 .is_empty()
         );
+    }
+    #[test]
+    fn cfg_attr_validates_nested_attributes_and_blocks_rune_app() {
+        for allowed in [
+            "#[cfg_attr(target_os = \"macos\", allow(unused_variables))] fn f(x: i32) {}",
+            "#[cfg_attr(test, derive(Clone, Debug))] struct S;",
+            "#[cfg_attr(not(target_os = \"linux\"), cfg_attr(test, allow(dead_code)))] fn g() {}",
+        ] {
+            assert!(check(allowed).unwrap().is_empty(), "{allowed}");
+        }
+        for rejected in [
+            "#[cfg_attr(all(), path = \"outside.rs\")] mod m;",
+            "#[cfg_attr(all(), derive(make_style))] struct S;",
+            "#[cfg_attr(all(), cfg_attr(all(), path = \"outside.rs\"))] mod m;",
+            "#[cfg_attr(all())] fn f() {}",
+            "use rune::App; fn f(spec: rune::AppSpec<()>) { let _ = App::new(spec); }",
+        ] {
+            assert!(!check(rejected).unwrap().is_empty(), "accepted {rejected}");
+        }
     }
     #[test]
     fn pinned_visual_api_manifest_is_complete() {

@@ -385,11 +385,15 @@ pub(crate) fn wire_checkbox_card<S: 'static>(
             toggle(s);
         });
     }
-    let mut out = cb.build().invalid(invalid).cursor(if disabled {
-        Cursor::Default
-    } else {
-        Cursor::Pointer
-    });
+    let mut out = cb
+        .build()
+        .tab_always(true)
+        .invalid(invalid)
+        .cursor(if disabled {
+            Cursor::Default
+        } else {
+            Cursor::Pointer
+        });
     if !disabled {
         out = out.press_on_return();
     }

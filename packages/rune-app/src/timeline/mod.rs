@@ -193,7 +193,7 @@ impl Timeline {
         self.previews.fixture_set_scope(scope, marker_id);
     }
 
-    pub(crate) fn outline(&self) -> Option<&Arc<Outline>> {
+    pub(crate) fn current_outline(&self) -> Option<&Arc<Outline>> {
         (!self.refresh && self.scan.is_none())
             .then_some(self.outline.as_ref())
             .flatten()
@@ -245,6 +245,11 @@ impl Timeline {
         self.refresh = true;
         self.version = self.version.wrapping_add(1);
         self.changed = true;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn fixture_set_backend(&mut self, backend: Option<Backend>) {
+        self.backend = backend;
     }
 
     #[cfg(test)]

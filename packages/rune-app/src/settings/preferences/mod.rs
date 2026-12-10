@@ -79,11 +79,30 @@ pub(crate) struct Preferences {
     direct_access_lock: std::sync::Mutex<Option<(String, codenomad_client::Receiver<()>)>>,
     #[cfg(not(target_arch = "wasm32"))]
     last_system_dark: std::cell::Cell<bool>,
+    #[cfg(not(target_arch = "wasm32"))]
+    ui_zoom: Option<f32>,
     #[cfg(test)]
     theme_override: Option<Option<bool>>,
 }
 
 impl Preferences {
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn ui_zoom(&self) -> f32 {
+        self.ui_zoom.unwrap_or(1.0)
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn set_ui_zoom(&mut self, zoom: f32) {
+        let clamped = rune_theme_codenomad::shell::clamp_zoom(zoom);
+        if (self.ui_zoom() - clamped).abs() < 1e-4 && self.ui_zoom.is_some() {
+            return;
+        }
+        self.ui_zoom = Some(clamped);
+        if let Some(wake) = &self.window_wake {
+            wake();
+        }
+    }
+
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn revision(&self) -> u64 {
         self.revision

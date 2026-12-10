@@ -395,22 +395,24 @@ mod tests {
             (320.0, 240.0),
             Env::new(true, 1.0),
         );
-        rt.set_touch_controls(true);
-        rt.frame(0.0);
-
         // Hovering a closed info trigger never opens a rollover tooltip.
-        let (x, y) = rt.find("info-tip").expect("info trigger");
-        rt.pointer_move(x, y);
+        rt.frame(0.0);
+        let (hx, hy) = rt.find("info-tip").expect("info trigger");
+        rt.pointer_move(hx, hy);
         rt.frame(rt.help_delay + 0.2);
         assert!(
             rt.help_tooltip().is_none(),
             "closed info trigger must not show a rollover tooltip"
         );
 
-        // Activating the trigger pins Rune's HelpLook tooltip anchored to the 12x12 INFO glyph.
-        rt.pointer_down(x, y);
-        rt.pointer_up(x, y);
-        rt.frame(0.02);
+        // Activating the touch-sized trigger pins Rune's HelpLook tooltip anchored to the 12x12 INFO glyph.
+        rt.set_touch_controls(true);
+        let mut now = 0.0;
+        rt.frame(0.0);
+        rt.update(|_, tx| tx.focus("info-tip", true));
+        now += 0.02;
+        rt.frame(now);
+        send_key(&mut rt, Key::Enter, &mut now);
         assert!(rt.state.open);
 
         let elements = rt.elements();

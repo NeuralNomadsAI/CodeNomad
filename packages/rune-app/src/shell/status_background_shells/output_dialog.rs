@@ -134,7 +134,9 @@ impl OutputDialogState {
                     self.error = false;
                     self.consecutive_errors = 0;
                     // A finished shell's tail can exceed one page: keep reading while it advances.
-                    if !self.is_running() && chunk.cursor > self.cursor && chunk.cursor < chunk.size
+                    if !self.is_running()
+                        && chunk.cursor > self.cursor
+                        && chunk.cursor < chunk.byte_len()
                     {
                         self.dirty = true;
                     } else if !self.dirty {

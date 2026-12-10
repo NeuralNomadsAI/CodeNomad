@@ -198,7 +198,7 @@ pub(crate) fn jump_user(s: &mut State, previous: bool, tx: &mut Tx) -> bool {
     }
     let current = user_position(s).map(str::to_owned);
     let boundary = s.transcript_display.messages.boundary().map(str::to_owned);
-    if let Some(outline) = s.transcript_display.timeline.outline()
+    if let Some(outline) = s.transcript_display.timeline.current_outline()
         && let Some(id) = outline_user_target(
             &outline.entries,
             boundary.as_deref(),

@@ -212,12 +212,16 @@ pub fn compact_bar_in<S: 'static>(
         .border_sides([0.0, 0.0, 1.0, 0.0], t.color("border-base"))
         .child(gear_badge)
         .child(trigger)
-        .child(
-            crate::window_control::close_button(
+        .child({
+            let mut close = crate::window_control::close_button(
                 crate::window_control::CloseKind::Window,
                 close_label,
                 on_close_window,
             )
-            .key("settings-close"),
-        )
+            .key("settings-close");
+            if touch {
+                close = close.size(control_h, control_h);
+            }
+            close
+        })
 }

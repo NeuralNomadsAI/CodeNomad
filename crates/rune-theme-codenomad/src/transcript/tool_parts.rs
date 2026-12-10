@@ -265,7 +265,7 @@ pub fn reasoning_group_parts(_rtl: bool) -> El {
     let margin = 7.0;
     let pad = t.space(Space::Md).px();
     col()
-        .w_full()
+        .self_stretch()
         .min_w(0.0)
         .gap(1.0)
         .border_sides([0.0, 0.0, 0.0, 1.0], t.color("border-base"))

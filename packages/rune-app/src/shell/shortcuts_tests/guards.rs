@@ -1,6 +1,6 @@
 use super::{english, primary_mods, project_runtime, send_key, settle, workspace_state};
 use crate::{backend::Backend, shell::shortcuts};
-use rune::{App, AppSpec, Env, Key, Mods};
+use rune::{Env, Key, Mods};
 
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
@@ -129,15 +129,16 @@ fn files_search_ime_blocks_shortcuts_only_while_search_is_open() {
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn popup_fallback_overlay_blocks_shortcuts() {
-    let mut rt = App::new(AppSpec::new(
-        "popup-fallback-guards",
+    let mut rt = rune_theme_codenomad::layout::headless_popup_runtime(
+        rune_theme_codenomad::layout::app_spec(
+            "popup-fallback-guards",
+            || workspace_state(2),
+            english,
+        ),
+        crate::shell::render::open_popup_fallback,
         (1400.0, 900.0),
-        || workspace_state(2),
-        english,
-    ))
-    .on_popup_menu(crate::shell::render::open_popup_fallback)
-    .in_window_popup_menus(true)
-    .headless_runtime((1400.0, 900.0), Env::new(false, 1.0));
+        Env::new(false, 1.0),
+    );
     rt.on_key = Some(crate::shell::keys);
     settle(&mut rt);
     assert_eq!(rt.state.workspace.as_ref().unwrap().active_index(), 0);
