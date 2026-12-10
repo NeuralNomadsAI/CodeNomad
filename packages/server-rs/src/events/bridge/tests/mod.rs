@@ -14,8 +14,8 @@ use super::{
     delivery::is_global,
     integration_event_for_relay, normalize_raw_json,
     routes::{
-        CachedLocation, ENTITY_LOCATION_LIMIT, EntityLocations, Held, LOCATION_TTL, OWNERSHIP_CACHE_LIMIT, Routes,
-        SESSION_RECIPIENT_LIMIT, lane,
+        CachedLocation, ENTITY_LOCATION_LIMIT, EntityLocations, Held, LOCATION_TTL, Routes, SESSION_RECIPIENT_LIMIT,
+        lane,
     },
 };
 use crate::{App, Shared};
@@ -310,33 +310,6 @@ fn normalize_raw_json_keeps_single_line_wire_and_compacts_multiline() {
     );
     assert_eq!(normalize_raw_json(Some(format!(" {raw} ")), &event), event.to_string());
     assert_eq!(normalize_raw_json(None, &event), event.to_string());
-}
-
-#[test]
-fn ownership_cache_enforces_hard_bound_and_never_caches_unavailable() {
-    let addr: std::net::SocketAddr = "127.0.0.1:1".parse().unwrap();
-    let native = crate::opencode::Native::test_connection(addr);
-    let endpoint = native.endpoint().unwrap();
-    let routes = Routes::default();
-    let ws = Uuid::new_v4();
-
-    routes.remember_ownership(ws, "/unavail", (1, 1), &endpoint, crate::worktrees::EventOwnership::Unavailable);
-    assert_eq!(routes.ownership_cache_len(), 0, "Unavailable must never be cached");
-
-    for i in 0..(OWNERSHIP_CACHE_LIMIT + 32) {
-        routes.remember_ownership(ws, &format!("/dir/{i}"), (1, 1), &endpoint, crate::worktrees::EventOwnership::Owned);
-    }
-    assert_eq!(routes.ownership_cache_len(), OWNERSHIP_CACHE_LIMIT, "ownership cache must stay bounded");
-    assert_eq!(routes.cached_ownership(ws, "/dir/0", (1, 1), &endpoint), None, "oldest entry evicted");
-    assert_eq!(
-        routes.cached_ownership(ws, &format!("/dir/{}", OWNERSHIP_CACHE_LIMIT + 31), (1, 1), &endpoint),
-        Some(crate::worktrees::EventOwnership::Owned)
-    );
-    assert_eq!(
-        routes.cached_ownership(ws, &format!("/dir/{}", OWNERSHIP_CACHE_LIMIT + 31), (2, 1), &endpoint),
-        None,
-        "inventory_revision change misses immediately"
-    );
 }
 
 pub(super) fn drain_hub(app: &App, sub: &crate::events::hub::Sub) -> Vec<Value> {

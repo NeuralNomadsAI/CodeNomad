@@ -321,14 +321,10 @@ async fn bridge_with_routes(app: Shared, shutdown: CancellationToken, routes: Ar
                     // Match TS `instance-events.ts:170-173` & `manager.ts:506-511`: any worktree
                     // event invalidates every workspace's cached worktree inventory.
                     crate::worktrees::linked::invalidate(&app);
-                    routes.invalidate_ownership();
                     lanes.receipts.rescan();
                 } else if kind == "server.connected" {
                     crate::worktrees::linked::invalidate(&app);
-                    routes.invalidate_ownership();
                     lanes.receipts.schedule();
-                } else if matches!(kind.as_str(), "session.moved" | "session.deleted") {
-                    routes.invalidate_ownership();
                 }
                 if kind == "session.deleted"
                     && let Some(id) = event["data"]["sessionID"].as_str()

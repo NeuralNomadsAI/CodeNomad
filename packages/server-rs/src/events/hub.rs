@@ -320,7 +320,18 @@ impl Hub {
         self.publish_frame(value, Some(text));
     }
 
+    /// Publishes an `instance.event` envelope without cloning `event`.
+    /// When `raw_event` is `Some`, it must be valid, single-line trimmed JSON matching `event`.
     pub fn publish_instance_event(&self, workspace_id: Uuid, event: &Value, raw_event: Option<&str>) {
+        if let Some(raw) = raw_event {
+            debug_assert!(
+                !raw.is_empty()
+                    && !raw.as_bytes()[0].is_ascii_whitespace()
+                    && !raw.as_bytes()[raw.len() - 1].is_ascii_whitespace()
+                    && memchr::memchr2(b'\n', b'\r', raw.as_bytes()).is_none(),
+                "raw_event must be valid single-line trimmed JSON matching event"
+            );
+        }
         let subs = self.subs.lock().unwrap();
         if subs.is_empty() {
             return;
@@ -488,7 +499,7 @@ impl Queue {
                 };
                 text.push_str(next);
                 if was_unfolded {
-                    item.bytes = item.frame.text.len() + item.frame.text.len() + delta_bytes;
+                    item.bytes = item.frame.text.len() + folded.to_string().len();
                 } else {
                     item.bytes += delta_bytes;
                 }
@@ -917,6 +928,24 @@ mod tests {
         }
         let split = drain(&hub, &sub);
         assert_eq!(text(&split, "ses_a"), chunk.repeat(count));
+        assert_eq!(hub.retained.load(Relaxed), 0);
+
+        // Verify exact byte accounting even when the first folded frame came from non-canonical spaced JSON.
+        let spaced_raw = r#"{ "type" : "session.text.delta" , "data" : { "sessionID" : "ses_a" , "assistantMessageID" : "msg_1" , "ordinal" : 0 , "delta" : "first" } }"#;
+        let spaced_ev: Value = serde_json::from_str(spaced_raw).unwrap();
+        let next_ev = json!({"type":"session.text.delta","data":{"sessionID":"ses_a","assistantMessageID":"msg_1","ordinal":0,"delta":"-second\n"}});
+        let next_raw = next_ev.to_string();
+        hub.publish_instance_event(ws_id, &spaced_ev, Some(spaced_raw));
+        hub.publish_instance_event(ws_id, &next_ev, Some(&next_raw));
+        hub.publish_instance_event(ws_id, &next_ev, Some(&next_raw));
+        {
+            let q = sub.queue.lock().unwrap();
+            assert_eq!(q.items.len(), 1);
+            let actual_folded_len = q.items[0].folded.as_ref().unwrap().to_string().len();
+            assert_eq!(q.items[0].bytes, q.items[0].frame.text.len() + actual_folded_len);
+            assert_eq!(hub.retained.load(Relaxed), q.items[0].bytes);
+        }
+        assert_eq!(text(&drain(&hub, &sub), "ses_a"), "first-second\n-second\n");
         assert_eq!(hub.retained.load(Relaxed), 0);
 
         eprintln!(

@@ -63,6 +63,8 @@ impl App {
     pub fn emit_serialized(&self, event: Value, text: String) {
         self.events.publish_serialized(event, text);
     }
+    /// Emits an `instance.event` envelope without cloning `event`.
+    /// When `raw_event` is `Some`, it must be valid, single-line trimmed JSON matching `event`.
     pub fn emit_instance_event(&self, workspace_id: Uuid, event: &Value, raw_event: Option<&str>) {
         self.events.publish_instance_event(workspace_id, event, raw_event);
     }

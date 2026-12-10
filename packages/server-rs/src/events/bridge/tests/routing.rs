@@ -721,14 +721,14 @@ async fn session_moved_behind_blocked_routing_job_revokes_active_publication_imm
 }
 
 #[tokio::test]
-async fn ownership_cache_avoids_repeated_fs_checks_and_invalidates_immediately() {
+async fn live_ownership_detects_out_of_band_git_removal_immediately_without_blind_cache() {
     use axum::{Json, Router, extract::Request, http::StatusCode, response::IntoResponse, routing::any};
     use tokio::time::timeout;
     use tokio_util::sync::CancellationToken;
 
     let _serial = crate::git::test_git_serial().await;
 
-    let dir = crate::shared::test_dir("bridge-ownership-cache");
+    let dir = crate::shared::test_dir("bridge-live-ownership");
     let root_a = dir.join("repo-a");
     let linked_a = dir.join("repo-a-wt");
     let root_b = dir.join("repo-b");
@@ -783,7 +783,7 @@ async fn ownership_cache_avoids_repeated_fs_checks_and_invalidates_immediately()
                     }
                     "/api/location" => Json(json!({
                         "directory": root,
-                        "project": {"id": "prj_cache", "directory": root, "canonical": root}
+                        "project": {"id": "prj_live", "directory": root, "canonical": root}
                     }))
                     .into_response(),
                     "/api/worktree" => Json(json!([{"directory": root}, {"directory": linked}])).into_response(),
@@ -819,203 +819,61 @@ async fn ownership_cache_avoids_repeated_fs_checks_and_invalidates_immediately()
     .await
     .expect("bridge connected");
 
-    // 1. First cold delta warms ownership for both open workspaces (1 pre-resolve + 2 live checks).
-    let warmup = json!({
+    // 1. Linked worktree deltas deliver only to ws_a and never leak to ws_b.
+    let first_delta = json!({
         "type": "session.text.delta",
         "location": {"directory": linked_a_str},
-        "data": {"sessionID": "ses_cache", "assistantMessageID": "msg_1", "ordinal": 0, "delta": "d0"}
+        "data": {"sessionID": "ses_live", "assistantMessageID": "msg_1", "ordinal": 0, "delta": "before-rm"}
     });
-    sse_tx.send(warmup.to_string()).unwrap();
-    let mut received_a = 0usize;
-    let mut received_b = 0usize;
+    sse_tx.send(first_delta.to_string()).unwrap();
     timeout(Duration::from_secs(5), async {
-        while received_a < 1 || routes.ownership_cache_len() < 2 {
+        loop {
             for frame in drain_hub(&app, &sub) {
                 if frame["type"] == "instance.event" && frame["event"]["type"] == "session.text.delta" {
-                    if frame["instanceId"] == ws_a.id.to_string() {
-                        received_a += 1;
-                    } else if frame["instanceId"] == ws_b.id.to_string() {
-                        received_b += 1;
-                    }
+                    assert_eq!(frame["instanceId"], ws_a.id.to_string(), "foreign workspace must not receive event");
+                    assert_eq!(frame["event"], first_delta);
+                    return;
                 }
             }
-            if received_a < 1 {
-                sub.ready.notified().await;
-            } else if routes.ownership_cache_len() < 2 {
-                tokio::time::sleep(Duration::from_millis(10)).await;
-            }
+            sub.ready.notified().await;
         }
     })
     .await
-    .expect("warmup delta cached for both workspaces");
-    let live_after_warmup = routes.ownership_live_checks.load(Relaxed);
-    let preresolve_after_warmup = routes.preresolve_checks.load(Relaxed);
-    assert_eq!(live_after_warmup, 2, "cold delta runs one live ownership check per workspace");
-    assert_eq!(preresolve_after_warmup, 1, "cold multi-workspace delta pre-resolves directory once");
+    .expect("linked worktree delta delivered to ws_a");
 
-    // Burst 25 more deltas while warm: zero additional FS pre-resolves and zero live ownership checks.
-    const BURST: usize = 25;
-    for i in 1..=BURST {
-        let ev = json!({
-            "type": "session.text.delta",
-            "location": {"directory": linked_a_str},
-            "data": {"sessionID": "ses_cache", "assistantMessageID": "msg_1", "ordinal": i, "delta": format!("d{i}")}
-        });
-        sse_tx.send(ev.to_string()).unwrap();
-    }
+    // 2. Removing `.git` out-of-band (no worktree.updated, no revision bump) must immediately revoke
+    //    linked worktree ownership on the very next event (delta or permission.asked) and pulse resync.
+    std::fs::remove_dir_all(root_a.join(".git")).unwrap();
+    let after_rm_delta = json!({
+        "type": "session.text.delta",
+        "location": {"directory": linked_a_str},
+        "data": {"sessionID": "ses_live", "assistantMessageID": "msg_1", "ordinal": 1, "delta": "after-rm"}
+    });
+    sse_tx.send(after_rm_delta.to_string()).unwrap();
+    let mut saw_error = false;
+    let mut saw_connected = false;
     timeout(Duration::from_secs(5), async {
-        while received_a < 1 + BURST {
+        while !(saw_error && saw_connected) {
             for frame in drain_hub(&app, &sub) {
-                if frame["type"] == "instance.event" && frame["event"]["type"] == "session.text.delta" {
-                    if frame["instanceId"] == ws_a.id.to_string() {
-                        received_a += 1;
-                    } else if frame["instanceId"] == ws_b.id.to_string() {
-                        received_b += 1;
+                assert_ne!(
+                    frame["event"]["data"]["delta"], "after-rm",
+                    "out-of-band .git removal must revoke linked worktree immediately: {frame:?}"
+                );
+                if frame["type"] == "instance.eventStatus" && frame["instanceId"] == ws_a.id.to_string() {
+                    if frame["status"] == "error" && frame["reason"] == "event routing failed" {
+                        saw_error = true;
+                    } else if saw_error && frame["status"] == "connected" {
+                        saw_connected = true;
                     }
                 }
             }
-            if received_a < 1 + BURST {
+            if !(saw_error && saw_connected) {
                 sub.ready.notified().await;
             }
         }
     })
     .await
-    .expect("all warm burst deltas delivered to owning workspace");
-    assert_eq!(received_b, 0, "foreign workspace must never receive ws_a linked worktree events");
-    assert_eq!(
-        routes.ownership_live_checks.load(Relaxed),
-        live_after_warmup,
-        "warm deltas must perform zero live ownership FS checks"
-    );
-    assert_eq!(
-        routes.preresolve_checks.load(Relaxed),
-        preresolve_after_warmup,
-        "warm multi-workspace deltas must skip pre-resolution spawn_blocking"
-    );
-    assert_eq!(routes.ownership_cache_len(), 2, "one cached entry per open workspace");
-
-    // 2. `worktree.updated` clears the ownership cache immediately and forces live re-verification.
-    sse_tx.send(r#"{"type":"worktree.updated","data":{}}"#.to_owned()).unwrap();
-    timeout(Duration::from_secs(5), async {
-        loop {
-            if drain_hub(&app, &sub).iter().any(|f| f["event"]["type"] == "worktree.updated") {
-                break;
-            }
-            sub.ready.notified().await;
-        }
-    })
-    .await
-    .expect("worktree.updated delivered");
-    assert_eq!(routes.ownership_cache_len(), 0, "worktree.updated must clear ownership cache immediately");
-
-    // Next delta after worktree.updated must perform live ownership checks again.
-    let after_wt = json!({
-        "type": "session.text.delta",
-        "location": {"directory": linked_a_str},
-        "data": {"sessionID": "ses_cache", "assistantMessageID": "msg_1", "ordinal": 100, "delta": "post-wt"}
-    });
-    sse_tx.send(after_wt.to_string()).unwrap();
-    timeout(Duration::from_secs(5), async {
-        loop {
-            if drain_hub(&app, &sub)
-                .iter()
-                .any(|f| f["event"]["data"]["delta"] == "post-wt" && f["instanceId"] == ws_a.id.to_string())
-            {
-                break;
-            }
-            sub.ready.notified().await;
-        }
-    })
-    .await
-    .expect("post-worktree delta delivered");
-    timeout(Duration::from_secs(5), async {
-        while routes.ownership_cache_len() < 2 {
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-    })
-    .await
-    .expect("both workspaces recached after worktree.updated");
-    let live_after_wt = routes.ownership_live_checks.load(Relaxed);
-    assert_eq!(live_after_wt, live_after_warmup + 2, "post-worktree delta must re-run live ownership checks");
-
-    // 3. `inventory_revision` bump (`linked::invalidate`) immediately misses cached ownership.
-    crate::worktrees::linked::invalidate(&app);
-    let after_rev = json!({
-        "type": "session.text.delta",
-        "location": {"directory": linked_a_str},
-        "data": {"sessionID": "ses_cache", "assistantMessageID": "msg_1", "ordinal": 101, "delta": "post-rev"}
-    });
-    sse_tx.send(after_rev.to_string()).unwrap();
-    timeout(Duration::from_secs(5), async {
-        loop {
-            if drain_hub(&app, &sub)
-                .iter()
-                .any(|f| f["event"]["data"]["delta"] == "post-rev" && f["instanceId"] == ws_a.id.to_string())
-            {
-                break;
-            }
-            sub.ready.notified().await;
-        }
-    })
-    .await
-    .expect("post-revision delta delivered");
-    timeout(Duration::from_secs(5), async {
-        while routes.ownership_live_checks.load(Relaxed) < live_after_wt + 2 {
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-    })
-    .await
-    .expect("both workspaces re-checked after inventory_revision bump");
-    let live_after_rev = routes.ownership_live_checks.load(Relaxed);
-    assert_eq!(live_after_rev, live_after_wt + 2, "inventory_revision change must immediately miss cache");
-
-    // 4. TTL expiration forces re-check on the next delta.
-    routes.expire_ownership_for_test(ws_a.id, &linked_a_str);
-    let after_ttl = json!({
-        "type": "session.text.delta",
-        "location": {"directory": linked_a_str},
-        "data": {"sessionID": "ses_cache", "assistantMessageID": "msg_1", "ordinal": 102, "delta": "post-ttl"}
-    });
-    sse_tx.send(after_ttl.to_string()).unwrap();
-    timeout(Duration::from_secs(5), async {
-        loop {
-            if drain_hub(&app, &sub)
-                .iter()
-                .any(|f| f["event"]["data"]["delta"] == "post-ttl" && f["instanceId"] == ws_a.id.to_string())
-            {
-                break;
-            }
-            sub.ready.notified().await;
-        }
-    })
-    .await
-    .expect("post-ttl delta delivered");
-    assert!(routes.ownership_live_checks.load(Relaxed) > live_after_rev, "expired TTL must re-verify ownership");
-
-    // 5. Closing workspace B immediately prunes its ownership cache entries.
-    assert_eq!(routes.ownership_cache_len(), 2);
-    {
-        let mut store = app.inner.lock().unwrap();
-        let idx = store.workspaces.iter().position(|w| w.id == ws_b.id).unwrap();
-        app.remove(&mut store, idx, false);
-    }
-    timeout(Duration::from_secs(2), async {
-        while routes.ownership_cache_len() != 1 {
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-    })
-    .await
-    .expect("closing workspace B must prune its cached ownership entry");
-
-    // 6. `session.deleted` clears ownership cache immediately.
-    sse_tx.send(r#"{"type":"session.deleted","data":{"sessionID":"ses_cache"}}"#.to_owned()).unwrap();
-    timeout(Duration::from_secs(2), async {
-        while routes.ownership_cache_len() != 0 {
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-    })
-    .await
-    .expect("session.deleted must invalidate ownership cache");
+    .expect("out-of-band .git removal must immediately pulse routing resync");
 
     shutdown.cancel();
     bridge.await.unwrap();
