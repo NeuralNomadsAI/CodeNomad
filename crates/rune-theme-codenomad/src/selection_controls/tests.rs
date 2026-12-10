@@ -313,8 +313,8 @@ fn selection_controls_use_white_mark_on_saturated_fills_and_black_on_pale_pastel
     let render_marks =
         |palette: &'static crate::palettes::Palette| -> (Color, Color, Color, Color) {
             let mut rt = Runtime::new(
-                (),
-                |_, cx| {
+                palette,
+                |&palette, cx| {
                     crate::palettes::with_palette(Some(palette), || {
                         layout::render_with_dark(cx, palette.dark, |_| {
                             col()
@@ -333,15 +333,16 @@ fn selection_controls_use_white_mark_on_saturated_fills_and_black_on_pale_pastel
                                         .key("sw-success"),
                                 )
                                 .child(Radio::new("r", "Radio", true).key("radio-on").build())
+                                .child(Checkbox::new("Check", true).build().key("cb-on"))
                         })
                     })
                 },
-                (240.0, 160.0),
+                (240.0, 200.0),
                 Env::new(palette.dark, 1.0),
             );
             rt.frame(0.0);
             let els = rt.elements();
-            let child_fill = |parent_key: &str, child_key: &str| {
+            let child_el = |parent_key: &str, child_key: &str| {
                 let root = els
                     .iter()
                     .find(|e| e.key.as_deref() == Some(parent_key))
@@ -350,20 +351,14 @@ fn selection_controls_use_white_mark_on_saturated_fills_and_black_on_pale_pastel
                 els.iter()
                     .find(|e| e.path.starts_with(&prefix) && e.key.as_deref() == Some(child_key))
                     .expect(child_key)
-                    .fill
             };
-            let checkbox_mark = crate::palettes::with_palette(Some(palette), || {
-                kit(palette.dark)
-                    .metrics
-                    .checkbox
-                    .expect("checkbox colours")
-                    .mark
-            });
             (
-                child_fill("sw-accent", "thumb"),
-                child_fill("sw-success", "thumb"),
-                child_fill("radio-on", "mark"),
-                checkbox_mark,
+                child_el("sw-accent", "thumb").fill,
+                child_el("sw-success", "thumb").fill,
+                child_el("radio-on", "mark").fill,
+                child_el("cb-on", "mark")
+                    .text_color
+                    .expect("checkbox mark icon color"),
             )
         };
 
@@ -371,6 +366,15 @@ fn selection_controls_use_white_mark_on_saturated_fills_and_black_on_pale_pastel
     let (acc, suc, radio, check) = render_marks(find_palette("classic"));
     assert_eq!(acc, Color::WHITE);
     assert_eq!(suc, Color::WHITE);
+    assert_eq!(radio, Color::WHITE);
+    assert_eq!(check, Color::WHITE);
+
+    // Classic dark high-contrast keeps white on #558FFF accent and switches to black on bright #54D459 green.
+    let classic_hc = crate::palettes::increased_contrast(Some(find_palette("classic")), true)
+        .expect("classic high-contrast palette");
+    let (acc, suc, radio, check) = render_marks(classic_hc);
+    assert_eq!(acc, Color::WHITE);
+    assert_eq!(suc, Color::BLACK);
     assert_eq!(radio, Color::WHITE);
     assert_eq!(check, Color::WHITE);
 
