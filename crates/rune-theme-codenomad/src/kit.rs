@@ -5,11 +5,12 @@ use crate::{
     palettes::{CustomPalette, ResolvedPalette},
     tokens,
 };
-use rune::{Color, Spring};
+use rune::{Color, Spring, TextStyle};
 use rune_kit::{
-    ButtonMetrics, BySize, CheckboxColors, Elevation, FieldMetrics, IconButtonMetrics, Kit,
-    Metrics, Motion, Palette, Radius, StateColors, SwitchLook, SwitchMetrics, TextAreaMetrics,
-    Type, css, glyphs,
+    ButtonMetrics, BySize, CheckboxColors, DialogMetrics, Elevation, FieldMetrics,
+    IconButtonMetrics, KeybindMetrics, Kit, MenuMetrics, Metrics, Motion, Palette, PopoverMetrics,
+    PopupRowMetrics, ProgressMetrics, Radius, SegmentedMetrics, SelectMetrics, StateColors,
+    SwitchLook, SwitchMetrics, TextAreaMetrics, Type, css, glyphs,
 };
 use std::{ops::Deref, rc::Rc, sync::OnceLock};
 
@@ -245,13 +246,17 @@ pub(crate) fn build_from(
         xl: t.number("radius-xl").px(),
     };
     let button_radius = t.number("button-radius").px();
+    let pad_xxs = t.space(Space::Xxs).px();
+    let pad_xs = t.space(Space::Xs).px();
     let pad_sm = t.space(Space::Sm).px();
     let pad_md = t.length(Length::ButtonPadX).px();
     let pad_lg = t.space(Space::Lg).px();
+    let control_height = t.length(Length::Control).px();
+    let mini_height = t.length(Length::ControlSmall).px() - pad_xs;
     let icon_sm = t.space(Space::Md).px();
     let icon_md = t.length(Length::Icon).px();
     let icon_lg = t.space(Space::Lg).px();
-    let switch_inset = t.space(Space::Xxs).px();
+    let switch_inset = pad_xxs;
     let switch = |track_width, track_height| {
         let knob = track_height - 2.0 * switch_inset;
         SwitchMetrics {
@@ -366,6 +371,57 @@ pub(crate) fn build_from(
         fill: c("accent-primary"),
         border: c("accent-primary"),
         mark: crate::selection_controls::selection_mark_on(c("accent-primary")),
+    });
+    metrics.segmented = Some(SegmentedMetrics {
+        height: control_height,
+        padding_x: pad_md,
+        radius: button_radius,
+        inset: 0.0,
+        gap: 0.0,
+    });
+    metrics.disclosure_header_height = Some(control_height);
+    metrics.progress = Some(ProgressMetrics {
+        height: pad_sm,
+        border_width: 1.0,
+        fill_radius: radius.sm,
+    });
+    metrics.divider_thickness = Some(1.0);
+    metrics.keybind = Some(KeybindMetrics {
+        height: mini_height,
+        padding_x: pad_xs + pad_xxs,
+        radius: radius.sm,
+        border_width: 1.0,
+        border_color: c("kbd-border"),
+        label: TextStyle {
+            line_height: t.number("font-size-xs").px(),
+            ..ty.small_medium
+        },
+    });
+    metrics.dialog = Some(DialogMetrics {
+        radius: radius.md,
+        padding: pad_lg,
+        title: Some(t.text(TextRole::Title)),
+    });
+    metrics.popup_row = Some(PopupRowMetrics {
+        height: control_height,
+        radius: radius.sm,
+    });
+    metrics.select = Some(SelectMetrics {
+        chevron: icon_sm,
+        chevron_box: mini_height,
+    });
+    metrics.popover = Some(PopoverMetrics {
+        min_width: t.metric("actionMenu", "minWidth").px(),
+        max_width: 320.0,
+    });
+    metrics.menu = Some(MenuMetrics {
+        padding: pad_xxs,
+        standard_padding: t.metric("actionMenu", "paddingTop").px(),
+        separator_above: pad_xxs,
+        separator_below: pad_xxs,
+        standard_separator_above: pad_xs,
+        standard_separator_below: pad_xs,
+        standard_inner_border: t.metric("actionMenu", "borderTopWidth").px(),
     });
     Kit {
         dark,
@@ -552,6 +608,92 @@ mod tests {
                         && (node.rect[3] - switches.mini.track_height).abs() < 0.01
                 }),
                 "compact switch must render theme-owned track dimensions"
+            );
+        }
+    }
+
+    #[test]
+    fn kit_control_and_overlay_metrics_match_codenomad_tokens() {
+        for dark in [false, true] {
+            let k = kit(dark);
+            let t = tokens(dark);
+            let control_h = t.length(Length::Control).px();
+            let mini_h = t.length(Length::ControlSmall).px() - t.space(Space::Xs).px();
+
+            assert_eq!(
+                k.metrics.segmented,
+                Some(SegmentedMetrics {
+                    height: control_h,
+                    padding_x: t.length(Length::ButtonPadX).px(),
+                    radius: 0.0,
+                    inset: 0.0,
+                    gap: 0.0,
+                })
+            );
+            assert_eq!(k.metrics.disclosure_header_height, Some(control_h));
+            assert_eq!(
+                k.metrics.progress,
+                Some(ProgressMetrics {
+                    height: t.space(Space::Sm).px(),
+                    border_width: 1.0,
+                    fill_radius: 0.0,
+                })
+            );
+            assert_eq!(k.metrics.divider_thickness, Some(1.0));
+            assert_eq!(
+                k.metrics.keybind,
+                Some(KeybindMetrics {
+                    height: mini_h,
+                    padding_x: t.space(Space::Xs).px() + t.space(Space::Xxs).px(),
+                    radius: 0.0,
+                    border_width: 1.0,
+                    border_color: t.color("kbd-border"),
+                    label: TextStyle {
+                        line_height: t.number("font-size-xs").px(),
+                        ..k.ty.small_medium
+                    },
+                })
+            );
+            assert_eq!(
+                k.metrics.dialog,
+                Some(DialogMetrics {
+                    radius: 0.0,
+                    padding: t.space(Space::Lg).px(),
+                    title: Some(t.text(TextRole::Title)),
+                })
+            );
+            assert_eq!(
+                k.metrics.popup_row,
+                Some(PopupRowMetrics {
+                    height: control_h,
+                    radius: 0.0,
+                })
+            );
+            assert_eq!(
+                k.metrics.select,
+                Some(SelectMetrics {
+                    chevron: t.space(Space::Md).px(),
+                    chevron_box: mini_h,
+                })
+            );
+            assert_eq!(
+                k.metrics.popover,
+                Some(PopoverMetrics {
+                    min_width: t.metric("actionMenu", "minWidth").px(),
+                    max_width: 320.0,
+                })
+            );
+            assert_eq!(
+                k.metrics.menu,
+                Some(MenuMetrics {
+                    padding: t.space(Space::Xxs).px(),
+                    standard_padding: t.metric("actionMenu", "paddingTop").px(),
+                    separator_above: t.space(Space::Xxs).px(),
+                    separator_below: t.space(Space::Xxs).px(),
+                    standard_separator_above: t.space(Space::Xs).px(),
+                    standard_separator_below: t.space(Space::Xs).px(),
+                    standard_inner_border: t.metric("actionMenu", "borderTopWidth").px(),
+                })
             );
         }
     }
