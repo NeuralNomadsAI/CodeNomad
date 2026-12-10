@@ -795,6 +795,63 @@ fn current_backend_scope(s: &State) -> (Option<String>, Option<String>) {
         .map_or((None, None), super::backend_scope)
 }
 
+pub fn has_tab_key(s: &State, key: &str) -> bool {
+    s.workspace.as_ref().is_some_and(|ui| ui.has_tab_key(key))
+}
+
+fn find_tab_preferring_active(ui: &Ui, matches: impl Fn(&super::Entry) -> bool) -> Option<String> {
+    if let Some(active) = ui.entries.get(ui.active)
+        && matches(active)
+    {
+        return Some(active.key.clone());
+    }
+    ui.entries
+        .iter()
+        .find(|entry| matches(entry))
+        .map(|entry| entry.key.clone())
+}
+
+pub fn open_tab_for_workspace(s: &State, workspace_id: &str) -> Option<String> {
+    let ui = s.workspace.as_ref()?;
+    let (backend_id, server_id) = current_backend_scope(s);
+    find_tab_preferring_active(ui, |entry| {
+        let Tab::Workspace(w) = &entry.saved else {
+            return false;
+        };
+        if w.backend_id != backend_id || (backend_id.is_some() && w.server_id != server_id) {
+            return false;
+        }
+        entry
+            .project
+            .as_ref()
+            .map(|p| p.id.as_str())
+            .or(w.workspace_id.as_deref())
+            == Some(workspace_id)
+    })
+}
+
+pub fn open_tab_for_workspace_or_unbound_folder(
+    s: &State,
+    workspace_id: &str,
+    folder: Option<&str>,
+) -> Option<String> {
+    open_tab_for_workspace(s, workspace_id).or_else(|| {
+        let folder = folder?;
+        let ui = s.workspace.as_ref()?;
+        let (backend_id, server_id) = current_backend_scope(s);
+        find_tab_preferring_active(ui, |entry| {
+            let Tab::Workspace(w) = &entry.saved else {
+                return false;
+            };
+            entry.project.is_none()
+                && w.workspace_id.is_none()
+                && super::same_folder(&w.folder, folder)
+                && w.backend_id == backend_id
+                && (backend_id.is_none() || w.server_id == server_id)
+        })
+    })
+}
+
 pub fn open_tab_for_folder(s: &State, folder: &str) -> Option<String> {
     let ui = s.workspace.as_ref()?;
     let (backend_id, server_id) = current_backend_scope(s);
