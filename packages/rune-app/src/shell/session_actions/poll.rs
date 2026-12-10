@@ -322,11 +322,13 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
             }
             Ok(super::DeleteOutcome::Unauthorized) => {
                 s.session_actions.deleting.remove(&id);
+                s.session_actions.deleting_subtrees.remove(&id);
                 unauthorized_backend = unauthorized_backend.or(Some(backend));
                 changed = true;
             }
             Ok(super::DeleteOutcome::Failed) | Err(TryRecvError::Closed) => {
                 s.session_actions.deleting.remove(&id);
+                s.session_actions.deleting_subtrees.remove(&id);
                 if is_bulk {
                     bulk_delete_failed += 1;
                 } else {
@@ -336,6 +338,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
             }
             Ok(super::DeleteOutcome::Aborted) => {
                 s.session_actions.deleting.remove(&id);
+                s.session_actions.deleting_subtrees.remove(&id);
                 changed = true;
             }
             Err(TryRecvError::Empty) => {

@@ -215,7 +215,7 @@ impl Search {
         if ids.is_empty() {
             return;
         }
-        self.rows.retain(|row| !ids.iter().any(|id| id == &row.id));
+        self.rows.retain(|row| !ids.contains(&row.id));
         for id in ids {
             self.children.remove(id);
         }

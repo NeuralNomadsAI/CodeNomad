@@ -213,6 +213,7 @@ pub(crate) struct Host {
     archiving: HashSet<String>,
     archive_writes: Vec<(String, bool, Backend, Receiver<Result<(), bool>>)>,
     deleting: HashSet<String>,
+    deleting_subtrees: HashMap<String, Vec<String>>,
     delete_refresh_pending: bool,
     delete_writes: Vec<(
         String,
@@ -281,6 +282,7 @@ impl Host {
         self.archiving.clear();
         self.archive_writes.clear();
         self.deleting.clear();
+        self.deleting_subtrees.clear();
         self.delete_refresh_pending = false;
         self.delete_writes.clear();
         self.rename = None;

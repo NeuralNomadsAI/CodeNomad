@@ -350,7 +350,11 @@ pub(crate) fn confirm_delete(s: &mut State, tx: &mut Tx) {
         };
         blank_cleanup::abort_for_session(s, &session_id);
         s.session_actions.selected_sessions.remove(&session_id);
+        let subtree = collect_deleted_subtree(s, &session_id);
         s.session_actions.deleting.insert(session_id.clone());
+        s.session_actions
+            .deleting_subtrees
+            .insert(session_id.clone(), subtree);
         let (done_tx, done_rx) = bounded(1);
         writes.push((session_id.clone(), snapshot, done_tx));
         s.session_actions.delete_writes.push((
@@ -457,9 +461,22 @@ fn detach_deleted_active_session(s: &mut State, session_id: &str) {
 }
 
 fn collect_deleted_subtree(s: &State, session_id: &str) -> Vec<String> {
+    collect_deleted_subtree_with_captured(s, session_id, Vec::new())
+}
+
+fn collect_deleted_subtree_with_captured(
+    s: &State,
+    session_id: &str,
+    captured: Vec<String>,
+) -> Vec<String> {
     let scope = active_scope(s);
     let mut out = vec![session_id.to_owned()];
     let mut visited = HashSet::from([session_id.to_owned()]);
+    for id in captured {
+        if visited.insert(id.clone()) {
+            out.push(id);
+        }
+    }
     let mut cursor = 0;
     while cursor < out.len() {
         let parent = out[cursor].clone();
@@ -486,7 +503,12 @@ pub(super) fn apply_deleted_session(
     return_focus: Option<String>,
     tx: &mut Tx,
 ) {
-    let deleted_ids = collect_deleted_subtree(s, session_id);
+    let captured = s
+        .session_actions
+        .deleting_subtrees
+        .remove(session_id)
+        .unwrap_or_default();
+    let deleted_ids = collect_deleted_subtree_with_captured(s, session_id, captured);
     let deleted_set: HashSet<&str> = deleted_ids.iter().map(String::as_str).collect();
     for id in &deleted_ids {
         crate::preview::on_session_deleted(s, id);
@@ -516,20 +538,23 @@ pub(super) fn apply_deleted_session(
             s.session_snapshots.remove_session(&project.id, id);
             s.saved_form_drafts.remove_session(&project.id, id);
             backend.client.remove_session_archived_flag(&project.id, id);
+            backend.client.remove_session_node(&project.id, id);
         }
-        backend.client.remove_session_node(&project.id, session_id);
     }
     workspace::forget_deleted_session_markers(s, &deleted_ids);
     for id in &deleted_ids {
         crate::launcher::clear_pending_warm_preview(s, Some(id));
     }
     let batch_done = s.session_actions.deleting.is_empty();
-    let deleting_subtrees: HashSet<String> = s
+    let mut deleting_subtrees: HashSet<String> = s
         .session_actions
         .deleting
         .iter()
         .flat_map(|id| collect_deleted_subtree(s, id))
         .collect();
+    for ids in s.session_actions.deleting_subtrees.values() {
+        deleting_subtrees.extend(ids.iter().cloned());
+    }
     let mut fallback = None;
     let mut focus_fallback = None;
     if let Some(l) = s.screen.launcher_mut() {
@@ -599,7 +624,7 @@ pub(super) fn apply_deleted_session(
         tx.return_focus(format!("session-{target}"), tx.focus_visible());
     } else if let Some(target) = return_focus
         && crate::shell::sidebar::parse_row_focus_id(&target)
-            .is_none_or(|id| !deleted_set.contains(id))
+            .is_none_or(|id| !deleted_set.contains(id) && !deleting_subtrees.contains(id))
     {
         tx.return_focus(target, tx.focus_visible());
     }
