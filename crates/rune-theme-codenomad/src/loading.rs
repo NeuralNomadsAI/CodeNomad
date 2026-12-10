@@ -119,20 +119,27 @@ pub fn card(message: impl Into<String>) -> El {
 /// uses `--surface-canvas` with understated square-cornered `--surface-inset` skeleton rows
 /// and a screen-reader-accessible `role="status"` loading indicator.
 pub fn conversation_skeleton(loading_label: &'static str) -> El {
-    let t = tokens(layout::dark());
+    let dark = layout::dark();
+    let t = tokens(dark);
+    let k = crate::kit(dark);
     let pad = t.space(Space::Lg).px();
     let gap = t.space(Space::Md).px();
     let card_pad = t.space(Space::Md).px();
     let bar_gap = t.space(Space::Sm).px();
     let border = t.color("border-base");
+    let bar_fill = Color {
+        a: border.a * 0.32,
+        ..border
+    };
     let card_bg = t.color("surface-inset");
     let muted = t.color("text-muted");
     let skeleton_bar = |width_frac: f32, height: f32| {
-        el().w_frac(width_frac)
-            .h(height)
-            .fill(border)
-            .opacity(0.32)
-            .a11y_hidden()
+        rune_kit::Skeleton::new()
+            .height(height)
+            .radius(0.0)
+            .color(bar_fill)
+            .build(&k)
+            .w_frac(width_frac)
     };
     let skeleton_card = |lines: &[(f32, f32)]| {
         let mut card = col()
