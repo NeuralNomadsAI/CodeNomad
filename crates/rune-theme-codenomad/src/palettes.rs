@@ -22,9 +22,9 @@ pub struct Palette {
     high_contrast: bool,
     source: &'static Value,
     theme: OnceLock<Theme>,
-    pub(crate) kit: OnceLock<Kit>,
-    pub(crate) field: OnceLock<Kit>,
-    pub(crate) code: OnceLock<Kit>,
+    pub(crate) kit: OnceLock<Box<Kit>>,
+    pub(crate) field: OnceLock<Box<Kit>>,
+    pub(crate) code: OnceLock<Box<Kit>>,
 }
 impl Palette {
     pub(super) fn source(&self) -> &'static Value {
@@ -75,9 +75,9 @@ pub struct CustomPalette {
     generation: u64,
     base: &'static Palette,
     theme: Theme,
-    kit: OnceCell<Kit>,
-    field: OnceCell<Kit>,
-    code: OnceCell<Kit>,
+    kit: OnceCell<Box<Kit>>,
+    field: OnceCell<Box<Kit>>,
+    code: OnceCell<Box<Kit>>,
 }
 
 impl CustomPalette {
@@ -124,31 +124,31 @@ impl CustomPalette {
     }
 
     pub(crate) fn kit(&self) -> &Kit {
-        self.kit.get_or_init(|| {
-            crate::kit::build_from(
-                self.dark,
-                |name| self.theme.color(name),
-                |name| self.base.shadow(name),
-            )
-        })
+        self.kit
+            .get_or_init(|| {
+                crate::kit::build_from(self.dark, &|name| self.theme.color(name), &|name| {
+                    self.base.shadow(name)
+                })
+            })
+            .as_ref()
     }
 
     pub(crate) fn field_kit(&self) -> &Kit {
-        self.field.get_or_init(|| {
-            let mut kit = self.kit().clone();
-            kit.c.bg_base = kit.c.surface_base;
-            kit
-        })
+        self.field
+            .get_or_init(|| crate::kit::build_field_kit(self.kit()))
+            .as_ref()
     }
 
     pub(crate) fn code_kit(&self) -> &Kit {
-        self.code.get_or_init(|| {
-            crate::document_reader::editor::build_code_kit(
-                self.dark,
-                self.kit(),
-                self.theme.color("surface-inset"),
-            )
-        })
+        self.code
+            .get_or_init(|| {
+                crate::document_reader::editor::build_code_kit(
+                    self.dark,
+                    self.kit(),
+                    self.theme.color("surface-inset"),
+                )
+            })
+            .as_ref()
     }
 
     pub(crate) fn shadow(&self, name: &str) -> &'static str {

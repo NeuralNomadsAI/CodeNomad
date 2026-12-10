@@ -59,33 +59,42 @@ pub fn kit(dark: bool) -> KitRef {
     if let Some(palette) = crate::palettes::active(dark) {
         return match palette {
             ResolvedPalette::BuiltIn(palette) => {
-                KitRef::static_kit(palette.kit.get_or_init(|| build(dark)))
+                KitRef::static_kit(palette.kit.get_or_init(|| build(dark)).as_ref())
             }
             ResolvedPalette::Custom(palette) => KitRef::dynamic(palette, DynamicKit::Base),
         };
     }
-    static KITS: [OnceLock<Kit>; 4] = [const { OnceLock::new() }; 4];
-    KitRef::static_kit(KITS[crate::palette_index(dark)].get_or_init(|| build(dark)))
+    static KITS: [OnceLock<Box<Kit>>; 4] = [const { OnceLock::new() }; 4];
+    KitRef::static_kit(
+        KITS[crate::palette_index(dark)]
+            .get_or_init(|| build(dark))
+            .as_ref(),
+    )
 }
 pub fn field_kit(dark: bool) -> KitRef {
     if let Some(palette) = crate::palettes::active(dark) {
         return match palette {
-            ResolvedPalette::BuiltIn(palette) => {
-                KitRef::static_kit(palette.field.get_or_init(|| {
-                    let mut kit = kit(dark).clone();
-                    kit.c.bg_base = kit.c.surface_base;
-                    kit
-                }))
-            }
+            ResolvedPalette::BuiltIn(palette) => KitRef::static_kit(
+                palette
+                    .field
+                    .get_or_init(|| build_field_kit(&kit(dark)))
+                    .as_ref(),
+            ),
             ResolvedPalette::Custom(palette) => KitRef::dynamic(palette, DynamicKit::Field),
         };
     }
-    static FIELDS: [OnceLock<Kit>; 4] = [const { OnceLock::new() }; 4];
-    KitRef::static_kit(FIELDS[crate::palette_index(dark)].get_or_init(|| {
-        let mut kit = kit(dark).clone();
-        kit.c.bg_base = kit.c.surface_base;
-        kit
-    }))
+    static FIELDS: [OnceLock<Box<Kit>>; 4] = [const { OnceLock::new() }; 4];
+    KitRef::static_kit(
+        FIELDS[crate::palette_index(dark)]
+            .get_or_init(|| build_field_kit(&kit(dark)))
+            .as_ref(),
+    )
+}
+#[inline(never)]
+pub(crate) fn build_field_kit(base: &Kit) -> Box<Kit> {
+    let mut kit = Box::new(base.clone());
+    kit.c.bg_base = kit.c.surface_base;
+    kit
 }
 pub(crate) fn field_metrics(dark: bool) -> FieldMetrics {
     field_kit(dark)
@@ -93,7 +102,8 @@ pub(crate) fn field_metrics(dark: bool) -> FieldMetrics {
         .field
         .expect("field_kit defines field metrics")
 }
-pub(crate) fn build(dark: bool) -> Kit {
+#[inline(never)]
+pub(crate) fn build(dark: bool) -> Box<Kit> {
     let t = tokens(dark);
     let shadows = if crate::layout::source_palette() {
         &document()["product"][t.mode()]["shadows"]
@@ -101,32 +111,23 @@ pub(crate) fn build(dark: bool) -> Kit {
         &document()["shadows"][t.mode()]
     };
     let active = crate::palettes::active(dark);
-    build_from(
-        dark,
-        |name| t.color(name),
-        |name| {
-            active.as_ref().map_or_else(
-                || shadows[name].as_str().expect("generated CSS shadow"),
-                |p| p.shadow(name),
-            )
-        },
-    )
+    build_from(dark, &|name| t.color(name), &|name| {
+        active.as_ref().map_or_else(
+            || shadows[name].as_str().expect("generated CSS shadow"),
+            |p| p.shadow(name),
+        )
+    })
 }
 
-pub(crate) fn build_from(
-    dark: bool,
-    color_of: impl Fn(&str) -> Color,
-    shadow_css: impl Fn(&str) -> &'static str,
-) -> Kit {
-    let t = tokens(dark);
-    let c = |name| color_of(name);
+#[inline(never)]
+fn build_palette(dark: bool, c: &dyn Fn(&str) -> Color) -> Palette {
     let state = |bg, fg| StateColors {
         bg: c(bg),
         fg: c(fg),
         border: c(fg),
         icon: c(fg),
     };
-    let palette = Palette {
+    Palette {
         page: c("surface-canvas"),
         bg_base: c("surface-canvas"),
         bg_deep: c("surface-inset"),
@@ -205,7 +206,14 @@ pub(crate) fn build_from(
         std_icon_invert: c("text-inverted"),
         std_icon_strong: c("text-primary"),
         std_text: c("text-primary"),
-    };
+    }
+}
+
+#[inline(never)]
+fn build_elevation(
+    c: &dyn Fn(&str) -> Color,
+    shadow_css: &dyn Fn(&str) -> &'static str,
+) -> Elevation {
     let shadow = |name| css::box_shadows(shadow_css(name), |color| color);
     let border = vec![rune::Shadow {
         spread: 1.0,
@@ -219,12 +227,18 @@ pub(crate) fn build_from(
     elevation.floating = shadow("popover-shadow");
     elevation.overlay = shadow("panel-shadow-strong");
     elevation.md = shadow("panel-shadow");
+    elevation
+}
+
+#[inline(never)]
+fn build_type(dark: bool) -> Type {
+    let t = tokens(dark);
     let medium = |role| {
         let mut style = t.text(role);
         style.weight = t.number("font-weight-medium").px();
         style
     };
-    let ty = Type {
+    Type {
         ui: t.text(TextRole::Body),
         ui_medium: t.text(TextRole::Button),
         ui_compact: t.text(TextRole::Label),
@@ -237,14 +251,17 @@ pub(crate) fn build_from(
         text_xsmall: t.text(TextRole::Label),
         text_xsmall_medium: t.text(TextRole::Button),
         mono: t.text(TextRole::Mono),
-    };
-    let radius = Radius {
-        xs: t.number("radius-xs").px(),
-        sm: t.number("radius-sm").px(),
-        md: t.number("radius-md").px(),
-        lg: t.number("radius-lg").px(),
-        xl: t.number("radius-xl").px(),
-    };
+    }
+}
+
+#[inline(never)]
+fn fill_control_metrics(
+    metrics: &mut Metrics,
+    dark: bool,
+    c: &dyn Fn(&str) -> Color,
+    radius: &Radius,
+) {
+    let t = tokens(dark);
     let button_radius = t.number("button-radius").px();
     let pad_xxs = t.space(Space::Xxs).px();
     let pad_xs = t.space(Space::Xs).px();
@@ -267,10 +284,9 @@ pub(crate) fn build_from(
             inset: switch_inset,
         }
     };
-    let mut metrics = Metrics::default();
     metrics.button = Some(BySize {
         mini: ButtonMetrics {
-            height: t.length(Length::ControlSmall).px() - t.space(Space::Xs).px(),
+            height: mini_height,
             padding_x: pad_sm,
             radius: button_radius,
             icon: icon_sm,
@@ -282,7 +298,7 @@ pub(crate) fn build_from(
             icon: icon_md,
         },
         regular: ButtonMetrics {
-            height: t.length(Length::Control).px(),
+            height: control_height,
             padding_x: pad_md,
             radius: button_radius,
             icon: icon_md,
@@ -302,7 +318,7 @@ pub(crate) fn build_from(
     });
     metrics.icon_button = Some(BySize {
         mini: IconButtonMetrics {
-            size: t.length(Length::ControlSmall).px() - t.space(Space::Xs).px(),
+            size: mini_height,
             radius: button_radius,
             icon: icon_sm,
         },
@@ -312,7 +328,7 @@ pub(crate) fn build_from(
             icon: icon_md,
         },
         regular: IconButtonMetrics {
-            size: t.length(Length::Control).px(),
+            size: control_height,
             radius: button_radius,
             icon: icon_md,
         },
@@ -329,21 +345,15 @@ pub(crate) fn build_from(
     });
     // Circular thumb (knob_width == knob_height) inside a capsule track, matching switches.css.
     metrics.switch = Some(BySize {
-        mini: switch(t.length(Length::Control).px(), t.space(Space::Lg).px()),
-        small: switch(
-            t.length(Length::TouchCompact).px(),
-            t.length(Length::ControlSmall).px() - t.space(Space::Xs).px(),
-        ),
+        mini: switch(control_height, pad_lg),
+        small: switch(t.length(Length::TouchCompact).px(), mini_height),
         regular: switch(
             t.length(Length::Selector).px(),
             t.length(Length::ControlSmall).px(),
         ),
-        large: switch(
-            t.length(Length::TouchTarget).px(),
-            t.length(Length::Control).px(),
-        ),
+        large: switch(t.length(Length::TouchTarget).px(), control_height),
         extra_large: switch(
-            t.length(Length::TouchTarget).px() + t.space(Space::Sm).px(),
+            t.length(Length::TouchTarget).px() + pad_sm,
             t.length(Length::TouchCompact).px(),
         ),
     });
@@ -356,7 +366,7 @@ pub(crate) fn build_from(
     });
     // Keep the 1px inset focus ring so full-width fields inside scroll clips stay unclipped.
     metrics.field = Some(FieldMetrics {
-        height: t.length(Length::Control).px(),
+        height: control_height,
         large_height: t.length(Length::TouchCompact).px(),
         padding_x: pad_sm,
         radius: radius.md,
@@ -386,6 +396,23 @@ pub(crate) fn build_from(
         fill_radius: radius.sm,
     });
     metrics.divider_thickness = Some(1.0);
+}
+
+#[inline(never)]
+fn fill_overlay_metrics(
+    metrics: &mut Metrics,
+    dark: bool,
+    c: &dyn Fn(&str) -> Color,
+    ty: &Type,
+    radius: &Radius,
+) {
+    let t = tokens(dark);
+    let pad_xxs = t.space(Space::Xxs).px();
+    let pad_xs = t.space(Space::Xs).px();
+    let pad_lg = t.space(Space::Lg).px();
+    let control_height = t.length(Length::Control).px();
+    let mini_height = t.length(Length::ControlSmall).px() - pad_xs;
+    let icon_sm = t.space(Space::Md).px();
     metrics.keybind = Some(KeybindMetrics {
         height: mini_height,
         padding_x: pad_xs + pad_xxs,
@@ -423,14 +450,30 @@ pub(crate) fn build_from(
         standard_separator_below: pad_xs,
         standard_inner_border: t.metric("actionMenu", "borderTopWidth").px(),
     });
-    Kit {
+}
+
+#[inline(never)]
+pub(crate) fn build_from(
+    dark: bool,
+    color_of: &dyn Fn(&str) -> Color,
+    shadow_css: &dyn Fn(&str) -> &'static str,
+) -> Box<Kit> {
+    let t = tokens(dark);
+    let radius = Radius {
+        xs: t.number("radius-xs").px(),
+        sm: t.number("radius-sm").px(),
+        md: t.number("radius-md").px(),
+        lg: t.number("radius-lg").px(),
+        xl: t.number("radius-xl").px(),
+    };
+    let mut kit = Box::new(Kit {
         dark,
-        c: palette,
-        elevation,
+        c: build_palette(dark, color_of),
+        elevation: build_elevation(color_of, shadow_css),
         glyph: glyphs::DEFAULT,
         // Text roles fall back to the palette (`Kit::c`).
         roles: Default::default(),
-        ty,
+        ty: build_type(dark),
         radius,
         // Source durations are exact; CSS easing and spring curves require separate qualification.
         motion: Motion {
@@ -440,14 +483,17 @@ pub(crate) fn build_from(
             hover: None,
             press: None,
         },
-        blend_over: Some(c("surface-canvas")),
+        blend_over: Some(color_of("surface-canvas")),
         ring: None,
         invalid_text: false,
         segments_fit_labels: false,
         popover_escape: false,
         forced: None,
-        metrics,
-    }
+        metrics: Metrics::default(),
+    });
+    fill_control_metrics(&mut kit.metrics, dark, color_of, &kit.radius);
+    fill_overlay_metrics(&mut kit.metrics, dark, color_of, &kit.ty, &kit.radius);
+    kit
 }
 
 #[cfg(test)]

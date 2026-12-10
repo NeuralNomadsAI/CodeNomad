@@ -98,12 +98,13 @@ pub fn source_frame(dark: bool, body: El, gutter: El, wrap: bool, anchor_watch: 
     )
 }
 
+#[inline(never)]
 pub(crate) fn build_code_kit(
     dark: bool,
     base: &rune_kit::Kit,
     inset_bg: rune::Color,
-) -> rune_kit::Kit {
-    let mut kit = base.clone();
+) -> Box<rune_kit::Kit> {
+    let mut kit = Box::new(base.clone());
     let style = source_font(dark);
     kit.ty.ui = style;
     kit.ty.mono = style;
@@ -120,20 +121,24 @@ pub(crate) fn build_code_kit(
 pub fn code_kit(dark: bool) -> crate::KitRef {
     if let Some(palette) = crate::palettes::active(dark) {
         return match palette {
-            crate::palettes::ResolvedPalette::BuiltIn(palette) => {
-                crate::KitRef::static_kit(palette.code.get_or_init(|| {
-                    build_code_kit(dark, &kit(dark), tokens(dark).color("surface-inset"))
-                }))
-            }
+            crate::palettes::ResolvedPalette::BuiltIn(palette) => crate::KitRef::static_kit(
+                palette
+                    .code
+                    .get_or_init(|| {
+                        build_code_kit(dark, &kit(dark), tokens(dark).color("surface-inset"))
+                    })
+                    .as_ref(),
+            ),
             crate::palettes::ResolvedPalette::Custom(palette) => {
                 crate::KitRef::dynamic(palette, crate::kit::DynamicKit::Code)
             }
         };
     }
-    static KITS: [OnceLock<rune_kit::Kit>; 4] = [const { OnceLock::new() }; 4];
+    static KITS: [OnceLock<Box<rune_kit::Kit>>; 4] = [const { OnceLock::new() }; 4];
     crate::KitRef::static_kit(
         KITS[crate::palette_index(dark)]
-            .get_or_init(|| build_code_kit(dark, &kit(dark), tokens(dark).color("surface-inset"))),
+            .get_or_init(|| build_code_kit(dark, &kit(dark), tokens(dark).color("surface-inset")))
+            .as_ref(),
     )
 }
 
