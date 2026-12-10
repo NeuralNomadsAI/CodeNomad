@@ -13,7 +13,13 @@ use crate::{
     Bounds, CookieSeed, CreateConfig, ParentWindow, PendingOps, ViewKind, Wake, WebViewError,
     WebViewEvent, download_url_allowed, extract_origin, sidecar_url_allowed, site_url_allowed,
 };
-use std::{cell::RefCell, collections::VecDeque, ffi::c_void, fs, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    collections::VecDeque,
+    ffi::c_void,
+    fs,
+    rc::Rc,
+};
 use webview2_com::{
     CoTaskMemPWSTR, CoreWebView2EnvironmentOptions, CreateCoreWebView2ControllerCompletedHandler,
     CreateCoreWebView2EnvironmentCompletedHandler, DownloadStartingEventHandler,
@@ -100,7 +106,7 @@ fn build_environment_options() -> CoreWebView2EnvironmentOptions {
 struct Inner {
     kind: ViewKind,
     restricted: bool,
-    disposed: bool,
+    disposed: Rc<Cell<bool>>,
     allow_next_offline_load: bool,
     controller: Option<ICoreWebView2Controller>,
     webview: Option<ICoreWebView2>,
@@ -117,6 +123,10 @@ struct Inner {
 }
 
 impl Inner {
+    fn is_disposed(&self) -> bool {
+        self.disposed.get()
+    }
+
     fn push_event(&mut self, event: WebViewEvent) {
         if self.events.len() >= 128 {
             self.events.pop_front();
@@ -134,12 +144,71 @@ impl Inner {
     }
 }
 
+impl Drop for Inner {
+    fn drop(&mut self) {
+        self.disposed.set(true);
+        self.webview = None;
+        if let Some(controller) = self.controller.take() {
+            close_controller(controller);
+        }
+    }
+}
+
+fn close_controller(controller: ICoreWebView2Controller) {
+    // SAFETY: `controller` is uniquely owned on the STA thread and no RefCell borrow is held.
+    let _ = unsafe { controller.SetIsVisible(false) };
+    let _ = unsafe { controller.Close() };
+}
+
+fn take_controller_init_config<C>(
+    inner: &RefCell<Inner>,
+    controller: C,
+    close: impl FnOnce(C),
+) -> Option<(C, ViewKind, bool, Vec<CookieSeed>, diagnostics::Buffer)> {
+    match inner.try_borrow_mut() {
+        Ok(mut guard) if !guard.is_disposed() => Some((
+            controller,
+            guard.kind,
+            guard.restricted,
+            std::mem::take(&mut guard.initial_cookies),
+            guard.diagnostics.clone(),
+        )),
+        _ => {
+            close(controller);
+            None
+        }
+    }
+}
+
+fn attach_controller<C>(
+    inner: &RefCell<Inner>,
+    controller: C,
+    store: impl FnOnce(&mut Inner, C) -> Option<C>,
+    close: impl FnOnce(C),
+) -> bool {
+    let displaced = match inner.try_borrow_mut() {
+        Ok(mut guard) if !guard.is_disposed() => {
+            let previous = store(&mut guard, controller);
+            guard.last_visible = Some(false);
+            previous
+        }
+        _ => {
+            close(controller);
+            return false;
+        }
+    };
+    if let Some(previous) = displaced {
+        close(previous);
+    }
+    true
+}
+
 fn apply_bounds(inner: &Rc<RefCell<Inner>>, bounds: Bounds, scale: f64) {
     let controller = {
         let Ok(mut guard) = inner.try_borrow_mut() else {
             return;
         };
-        if guard.disposed || guard.last_bounds == Some(bounds) {
+        if guard.is_disposed() || guard.last_bounds == Some(bounds) {
             return;
         }
         match guard.controller.clone().filter(|_| guard.webview.is_some()) {
@@ -169,7 +238,7 @@ fn apply_visible(inner: &Rc<RefCell<Inner>>, visible: bool) {
         let Ok(mut guard) = inner.try_borrow_mut() else {
             return;
         };
-        if guard.disposed {
+        if guard.is_disposed() {
             return;
         }
         if guard.last_visible == Some(visible) && guard.webview.is_some() {
@@ -199,7 +268,7 @@ fn apply_load_html(inner: &Rc<RefCell<Inner>>, html: &str) -> Result<(), WebView
         let Ok(mut guard) = inner.try_borrow_mut() else {
             return Err(WebViewError::NavigationFailed);
         };
-        if guard.disposed {
+        if guard.is_disposed() {
             return Ok(());
         }
         if guard.kind != ViewKind::OfflineHtml {
@@ -233,7 +302,7 @@ fn apply_navigate(inner: &Rc<RefCell<Inner>>, url: &str) -> Result<(), WebViewEr
         let Ok(mut guard) = inner.try_borrow_mut() else {
             return Err(WebViewError::NavigationFailed);
         };
-        if guard.disposed {
+        if guard.is_disposed() {
             return Ok(());
         }
         if !guard.url_allowed_for_view(url) {
@@ -256,6 +325,7 @@ fn apply_navigate(inner: &Rc<RefCell<Inner>>, url: &str) -> Result<(), WebViewEr
 
 pub(crate) struct PlatformWebView {
     inner: Rc<RefCell<Inner>>,
+    disposed: Rc<Cell<bool>>,
     mobile: Rc<RefCell<mobile::Mobile>>,
     comment_world: Rc<RefCell<comment::World>>,
 }
@@ -273,7 +343,7 @@ impl PlatformWebView {
                 .try_borrow()
                 .map_err(|_| WebViewError::RuntimeInitFailed)?;
             // CDP targets the retained guest even while its controller is hidden.
-            if state.disposed || state.kind != ViewKind::WebPreview {
+            if state.is_disposed() || state.kind != ViewKind::WebPreview {
                 return Err(WebViewError::RuntimeInitFailed);
             }
             state
@@ -290,7 +360,8 @@ impl PlatformWebView {
                 .inner
                 .try_borrow()
                 .map_err(|_| WebViewError::RuntimeInitFailed)?;
-            if state.disposed || state.kind != ViewKind::WebPreview || state.webview.is_none() {
+            if state.is_disposed() || state.kind != ViewKind::WebPreview || state.webview.is_none()
+            {
                 return Err(WebViewError::RuntimeInitFailed);
             }
             state.diagnostics.clone()
@@ -319,7 +390,7 @@ impl PlatformWebView {
                 .inner
                 .try_borrow()
                 .map_err(|_| WebViewError::RuntimeInitFailed)?;
-            if state.disposed || state.kind != ViewKind::WebPreview {
+            if state.is_disposed() || state.kind != ViewKind::WebPreview {
                 return Err(WebViewError::RuntimeInitFailed);
             }
             state
@@ -369,10 +440,11 @@ impl PlatformWebView {
         }
         let mut pending = PendingOps::default();
         pending.queue_html(initial_html);
+        let disposed = Rc::new(Cell::new(false));
         let inner = Rc::new(RefCell::new(Inner {
             kind: ViewKind::OfflineHtml,
             restricted: true,
-            disposed: false,
+            disposed: Rc::clone(&disposed),
             allow_next_offline_load: false,
             controller: None,
             webview: None,
@@ -387,7 +459,7 @@ impl PlatformWebView {
             events: VecDeque::new(),
             wake,
         }));
-        Self::start_environment(parent_hwnd, &storage_directory, inner, None)
+        Self::start_environment(parent_hwnd, &storage_directory, inner, disposed, None)
     }
 
     pub(crate) fn create(config: CreateConfig, wake: Wake) -> Result<Self, WebViewError> {
@@ -414,10 +486,11 @@ impl PlatformWebView {
         let mut pending = PendingOps::default();
         pending.queue_navigate(config.initial_url.clone());
 
+        let disposed = Rc::new(Cell::new(false));
         let inner = Rc::new(RefCell::new(Inner {
             kind: config.kind,
             restricted: config.restricted,
-            disposed: false,
+            disposed: Rc::clone(&disposed),
             allow_next_offline_load: false,
             controller: None,
             webview: None,
@@ -436,6 +509,7 @@ impl PlatformWebView {
             parent_hwnd,
             &config.storage_directory,
             inner,
+            disposed,
             config.initial_mobile,
         )
     }
@@ -444,6 +518,7 @@ impl PlatformWebView {
         parent_hwnd: isize,
         storage_directory: &std::path::Path,
         inner: Rc<RefCell<Inner>>,
+        disposed: Rc<Cell<bool>>,
         initial_mobile: Option<[u32; 2]>,
     ) -> Result<Self, WebViewError> {
         let parent = HWND(parent_hwnd as *mut c_void);
@@ -455,12 +530,12 @@ impl PlatformWebView {
             .is_ok_and(|g| g.kind == ViewKind::OfflineHtml);
 
         let env_inner = Rc::clone(&inner);
+        let env_disposed = Rc::clone(&disposed);
         let mobile: Rc<RefCell<mobile::Mobile>> = Rc::default();
         let env_mobile = mobile.clone();
         let env_handler =
             CreateCoreWebView2EnvironmentCompletedHandler::create(Box::new(move |hr, env| {
-                let disposed = env_inner.try_borrow().map(|g| g.disposed).unwrap_or(true);
-                if disposed {
+                if env_disposed.get() {
                     return Ok(());
                 }
                 if hr.is_err() {
@@ -530,6 +605,7 @@ impl PlatformWebView {
 
         Ok(Self {
             inner,
+            disposed,
             mobile,
             comment_world: Rc::default(),
         })
@@ -542,7 +618,9 @@ impl PlatformWebView {
 
     pub(crate) fn set_preview_profile(&mut self, size: Option<[u32; 2]>, zoom: f64) -> bool {
         let (Some(controller), Some(view)) = ({
-            let inner = self.inner.borrow();
+            let Ok(inner) = self.inner.try_borrow() else {
+                return false;
+            };
             (inner.controller.clone(), inner.webview.clone())
         }) else {
             return false;
@@ -565,14 +643,23 @@ impl PlatformWebView {
         script: &'static str,
         done: impl FnOnce(String) + 'static,
     ) -> bool {
-        let Some(view) = self.inner.borrow().webview.clone() else {
+        let Some(view) = self
+            .inner
+            .try_borrow()
+            .ok()
+            .and_then(|inner| inner.webview.clone())
+        else {
             return false;
         };
         comment::read(&self.comment_world, &view, script, done)
     }
 
     pub(crate) fn stop_preview_comment(&self) {
-        let view = self.inner.borrow().webview.clone();
+        let view = self
+            .inner
+            .try_borrow()
+            .ok()
+            .and_then(|inner| inner.webview.clone());
         if let Some(view) = view {
             comment::stop(&self.comment_world, &view);
         }
@@ -622,20 +709,20 @@ impl PlatformWebView {
     }
 
     pub(crate) fn close(&mut self) {
+        self.disposed.set(true);
         self.stop_preview_comment();
-        self.mobile.borrow_mut().close();
+        if let Ok(mut mobile) = self.mobile.try_borrow_mut() {
+            mobile.close();
+        }
         let controller = {
             let Ok(mut guard) = self.inner.try_borrow_mut() else {
                 return;
             };
-            guard.disposed = true;
             guard.webview = None;
             guard.controller.take()
         };
         if let Some(controller) = controller {
-            // SAFETY: `controller` is uniquely owned here and no RefCell borrow is held across Close().
-            let _ = unsafe { controller.SetIsVisible(false) };
-            let _ = unsafe { controller.Close() };
+            close_controller(controller);
         }
     }
 }
@@ -721,16 +808,17 @@ fn on_controller_created(
     mobile: &Rc<RefCell<mobile::Mobile>>,
     initial_mobile: Option<[u32; 2]>,
 ) {
-    let disposed = inner.try_borrow().map(|g| g.disposed).unwrap_or(true);
+    let disposed = inner.try_borrow().map(|g| g.is_disposed()).unwrap_or(true);
     if disposed {
         if let Some(controller) = controller {
-            // SAFETY: controller belongs solely to this callback; close it cleanly.
-            let _ = unsafe { controller.SetIsVisible(false) };
-            let _ = unsafe { controller.Close() };
+            close_controller(controller);
         }
         return;
     }
     if hr.is_err() {
+        if let Some(controller) = controller {
+            close_controller(controller);
+        }
         if let Ok(mut guard) = inner.try_borrow_mut() {
             guard.push_event(WebViewEvent::InitFailed(WebViewError::RuntimeInitFailed));
         }
@@ -750,7 +838,7 @@ fn on_controller_created(
     let webview = match unsafe { controller.CoreWebView2() } {
         Ok(webview) => webview,
         Err(_) => {
-            let _ = unsafe { controller.Close() };
+            close_controller(controller);
             if let Ok(mut guard) = inner.try_borrow_mut() {
                 guard.push_event(WebViewEvent::InitFailed(WebViewError::RuntimeInitFailed));
             }
@@ -758,14 +846,10 @@ fn on_controller_created(
         }
     };
 
-    let (kind, restricted, cookies, diag_buffer) = match inner.try_borrow_mut() {
-        Ok(mut guard) => (
-            guard.kind,
-            guard.restricted,
-            std::mem::take(&mut guard.initial_cookies),
-            guard.diagnostics.clone(),
-        ),
-        Err(_) => return,
+    let Some((controller, kind, restricted, cookies, diag_buffer)) =
+        take_controller_init_config(inner, controller, close_controller)
+    else {
+        return;
     };
     configure_settings(&webview, kind, restricted);
     seed_initial_cookies(&webview, &cookies);
@@ -774,10 +858,12 @@ fn on_controller_created(
         diagnostics::install(&webview, &diag_buffer);
     }
 
-    if let Ok(mut guard) = inner.try_borrow_mut() {
-        guard.controller = Some(controller);
-        guard.last_visible = Some(false);
-    } else {
+    if !attach_controller(
+        inner,
+        controller,
+        |guard, controller| guard.controller.replace(controller),
+        close_controller,
+    ) {
         return;
     }
     if let Some(size) = initial_mobile {
@@ -798,7 +884,7 @@ fn on_controller_created(
 fn finish_start(inner: &Rc<RefCell<Inner>>, webview: ICoreWebView2) {
     let (pending_url, pending_html, pending_bounds, pending_visible) = match inner.try_borrow_mut()
     {
-        Ok(mut guard) if !guard.disposed => {
+        Ok(mut guard) if !guard.is_disposed() => {
             guard.webview = Some(webview);
             (
                 guard.pending.navigate_url.take(),
@@ -807,7 +893,16 @@ fn finish_start(inner: &Rc<RefCell<Inner>>, webview: ICoreWebView2) {
                 guard.pending.visible,
             )
         }
-        _ => return,
+        Ok(mut guard) => {
+            guard.webview = None;
+            let controller = guard.controller.take();
+            drop(guard);
+            if let Some(controller) = controller {
+                close_controller(controller);
+            }
+            return;
+        }
+        Err(_) => return,
     };
 
     if let Some((bounds, scale)) = pending_bounds {
@@ -834,7 +929,7 @@ fn install_handlers(inner: &Rc<RefCell<Inner>>, webview: &ICoreWebView2) {
                 .try_borrow()
                 // Remote previews keep refusing every permission request, automatic download
                 // batches included.
-                .map(|g| (g.disposed, g.restricted))
+                .map(|g| (g.is_disposed(), g.restricted))
                 .unwrap_or((true, true));
             // SAFETY: `args` is provided by WebView2 for the duration of the callback; no borrow held.
             unsafe {
@@ -862,7 +957,7 @@ fn install_handlers(inner: &Rc<RefCell<Inner>>, webview: &ICoreWebView2) {
                 let uri = take_pwstr(raw);
                 let allowed = match nav_start_inner.try_borrow_mut() {
                     Ok(mut guard) => {
-                        if guard.disposed {
+                        if guard.is_disposed() {
                             false
                         } else if guard.kind == ViewKind::OfflineHtml {
                             let is_initial = guard.allow_next_offline_load
@@ -913,7 +1008,7 @@ fn install_handlers(inner: &Rc<RefCell<Inner>>, webview: &ICoreWebView2) {
                 let uri = take_pwstr(raw);
                 let (can_go_back, can_go_forward) = read_history_flags(&sender);
                 if let Ok(mut guard) = source_inner.try_borrow_mut()
-                    && !guard.disposed
+                    && !guard.is_disposed()
                 {
                     guard.push_event(WebViewEvent::SourceChanged(uri));
                     guard.push_event(WebViewEvent::HistoryChanged {
@@ -940,7 +1035,7 @@ fn install_handlers(inner: &Rc<RefCell<Inner>>, webview: &ICoreWebView2) {
             .map(|s| read_history_flags(&s))
             .unwrap_or((false, false));
         if let Ok(mut guard) = nav_done_inner.try_borrow_mut()
-            && !guard.disposed
+            && !guard.is_disposed()
             && guard.navigation == Some(navigation)
         {
             guard.push_event(WebViewEvent::NavigationCompleted {
@@ -958,7 +1053,7 @@ fn install_handlers(inner: &Rc<RefCell<Inner>>, webview: &ICoreWebView2) {
         if let Some(sender) = sender {
             let (can_go_back, can_go_forward) = read_history_flags(&sender);
             if let Ok(mut guard) = history_inner.try_borrow_mut()
-                && !guard.disposed
+                && !guard.is_disposed()
             {
                 guard.push_event(WebViewEvent::HistoryChanged {
                     can_go_back,
@@ -977,7 +1072,7 @@ fn install_handlers(inner: &Rc<RefCell<Inner>>, webview: &ICoreWebView2) {
             let _ = unsafe { args.SetHandled(true) };
             let (disposed, offline) = popup_inner
                 .try_borrow()
-                .map(|g| (g.disposed, g.kind == ViewKind::OfflineHtml))
+                .map(|g| (g.is_disposed(), g.kind == ViewKind::OfflineHtml))
                 .unwrap_or((true, true));
             if disposed || offline {
                 return Ok(());
@@ -1012,7 +1107,7 @@ fn install_handlers(inner: &Rc<RefCell<Inner>>, webview: &ICoreWebView2) {
                     .try_borrow()
                     .map(|g| {
                         (
-                            g.disposed,
+                            g.is_disposed(),
                             g.kind == ViewKind::OfflineHtml,
                             g.current_origin.clone(),
                         )
@@ -1051,7 +1146,7 @@ fn install_handlers(inner: &Rc<RefCell<Inner>>, webview: &ICoreWebView2) {
                     let message = take_pwstr(raw);
                     if message == "codenomad-preview:leaving"
                         && let Ok(mut guard) = msg_inner.try_borrow_mut()
-                        && !guard.disposed
+                        && !guard.is_disposed()
                     {
                         guard.push_event(WebViewEvent::NavigationBlocked);
                     }
@@ -1124,5 +1219,140 @@ mod tests {
         let mut scrollbar = COREWEBVIEW2_SCROLLBAR_STYLE(99);
         unsafe { opts8.ScrollBarStyle(&mut scrollbar) }.unwrap();
         assert_eq!(scrollbar, COREWEBVIEW2_SCROLLBAR_STYLE_DEFAULT);
+    }
+
+    fn test_inner() -> (Rc<RefCell<Inner>>, Rc<Cell<bool>>) {
+        let disposed = Rc::new(Cell::new(false));
+        let inner = Rc::new(RefCell::new(Inner {
+            kind: ViewKind::WebPreview,
+            restricted: false,
+            disposed: Rc::clone(&disposed),
+            allow_next_offline_load: false,
+            controller: None,
+            webview: None,
+            pending: PendingOps::default(),
+            initial_cookies: Vec::new(),
+            allowed_sidecar_scope: None,
+            last_bounds: None,
+            last_visible: None,
+            current_origin: None,
+            navigation: None,
+            diagnostics: diagnostics::Buffer::new(),
+            events: VecDeque::new(),
+            wake: std::sync::Arc::new(|| {}),
+        }));
+        (inner, disposed)
+    }
+
+    #[test]
+    fn take_controller_init_config_closes_controller_on_borrow_conflict_and_disposed() {
+        let (inner, disposed) = test_inner();
+        let mut closed = Vec::new();
+
+        // Active borrow causes try_borrow_mut() -> Err(_): must close controller without panicking.
+        {
+            let _held = inner.borrow();
+            let result = take_controller_init_config(&inner, "ctrl_borrowed", |c| closed.push(c));
+            assert!(result.is_none());
+        }
+        assert_eq!(closed, vec!["ctrl_borrowed"]);
+
+        // Happy path returns controller & config without closing.
+        let taken = take_controller_init_config(&inner, "ctrl_ok", |c| closed.push(c));
+        assert!(matches!(
+            taken,
+            Some(("ctrl_ok", ViewKind::WebPreview, false, _, _))
+        ));
+        assert_eq!(closed, vec!["ctrl_borrowed"]);
+
+        // Disposed inner closes controller immediately.
+        disposed.set(true);
+        let result = take_controller_init_config(&inner, "ctrl_disposed", |c| closed.push(c));
+        assert!(result.is_none());
+        assert_eq!(closed, vec!["ctrl_borrowed", "ctrl_disposed"]);
+    }
+
+    #[test]
+    fn attach_controller_closes_controller_on_borrow_conflict_and_disposed() {
+        let (inner, disposed) = test_inner();
+        let mut stored: Option<&'static str> = None;
+        let mut closed = Vec::new();
+
+        // Active mutable borrow causes try_borrow_mut() -> Err(_): must close controller without panicking.
+        {
+            let _held = inner.borrow_mut();
+            let attached = attach_controller(
+                &inner,
+                "ctrl_borrowed",
+                |_guard, c| stored.replace(c),
+                |c| closed.push(c),
+            );
+            assert!(!attached);
+        }
+        assert_eq!(stored, None);
+        assert_eq!(closed, vec!["ctrl_borrowed"]);
+
+        // Happy path attaches controller and sets last_visible = Some(false).
+        let attached = attach_controller(
+            &inner,
+            "ctrl_first",
+            |_guard, c| stored.replace(c),
+            |c| closed.push(c),
+        );
+        assert!(attached);
+        assert_eq!(stored, Some("ctrl_first"));
+        assert_eq!(inner.borrow().last_visible, Some(false));
+        assert_eq!(closed, vec!["ctrl_borrowed"]);
+
+        // Replacing an already-attached controller closes the displaced one.
+        let attached = attach_controller(
+            &inner,
+            "ctrl_second",
+            |_guard, c| stored.replace(c),
+            |c| closed.push(c),
+        );
+        assert!(attached);
+        assert_eq!(stored, Some("ctrl_second"));
+        assert_eq!(closed, vec!["ctrl_borrowed", "ctrl_first"]);
+
+        // Disposed inner closes the incoming controller without storing it.
+        disposed.set(true);
+        let attached = attach_controller(
+            &inner,
+            "ctrl_disposed",
+            |_guard, c| stored.replace(c),
+            |c| closed.push(c),
+        );
+        assert!(!attached);
+        assert_eq!(stored, Some("ctrl_second"));
+        assert_eq!(closed, vec!["ctrl_borrowed", "ctrl_first", "ctrl_disposed"]);
+    }
+
+    #[test]
+    fn close_while_inner_borrowed_marks_disposed_without_panicking() {
+        let (inner, disposed) = test_inner();
+        let mobile = Rc::default();
+        let mut view = PlatformWebView {
+            inner: Rc::clone(&inner),
+            disposed: Rc::clone(&disposed),
+            mobile: Rc::clone(&mobile),
+            comment_world: Rc::default(),
+        };
+
+        // Re-entrant close while inner and mobile are borrowed must not panic and must flip disposed.
+        {
+            let _inner_guard = inner.borrow_mut();
+            let _mobile_guard = mobile.borrow_mut();
+            view.close();
+        }
+        assert!(disposed.get());
+        assert!(inner.borrow().is_disposed());
+
+        // Any controller callback finishing after that close must immediately close its controller.
+        let mut closed = Vec::new();
+        let attached =
+            attach_controller(&inner, "ctrl_late", |_guard, _c| None, |c| closed.push(c));
+        assert!(!attached);
+        assert_eq!(closed, vec!["ctrl_late"]);
     }
 }

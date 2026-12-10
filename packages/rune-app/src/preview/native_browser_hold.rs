@@ -257,6 +257,47 @@ impl SessionHolds {
             tx.wake_after(RECENT_ACTIVITY);
         }
     }
+
+    pub(super) fn has_recent_activity(&self, session: &str) -> bool {
+        let now = Instant::now();
+        self.0.iter().any(|(_, hold)| {
+            hold.0.as_ref().is_some_and(|active| {
+                active.backend.session == session
+                    && active.recent_until.is_some_and(|until| until > now)
+            })
+        })
+    }
+
+    #[cfg(test)]
+    pub(super) fn set_recent_activity_for_test(&mut self, session: &str, until: Option<Instant>) {
+        if let Some(active) = self
+            .0
+            .iter_mut()
+            .filter_map(|(_, hold)| hold.0.as_mut())
+            .find(|active| active.backend.session == session)
+        {
+            active.recent_until = until;
+            return;
+        }
+        let Some(until) = until else {
+            return;
+        };
+        let mut backend = Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
+        backend.session = session.to_owned();
+        let (stop, _) = bounded(1);
+        let (_, done) = bounded(1);
+        let (status, _) = watch::channel((false, true));
+        self.0.push((
+            "direct".to_owned(),
+            ViewHold(Some(Active {
+                backend,
+                status,
+                recent_until: Some(until),
+                stop,
+                done,
+            })),
+        ));
+    }
 }
 
 fn scoped_backend(project: &Backend, session: &str) -> Backend {

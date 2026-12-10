@@ -56,7 +56,7 @@ fn catalogue_delete_cleans_only_the_owning_tabs_parked_preview() {
         session.into(),
         SessionPreview::new(DEFAULT_PREVIEW_URL.into(), false),
     );
-    s.preview.parked.entry(session.into()).or_default();
+    s.preview.parked.ensure_slot(session);
     on_catalogue_session_deleted(&mut s, session, "other-tab", &source);
     assert!(s.preview.parked.contains_key(session));
     on_catalogue_session_deleted(&mut s, session, "owner", &source);

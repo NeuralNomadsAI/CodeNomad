@@ -474,6 +474,12 @@ impl Bridge {
         self.delivery.clone()
     }
 
+    pub(super) fn holds_session(&self, session: &str) -> bool {
+        self.sessions.get(session).is_some_and(|work| {
+            work.flight.is_some() || work.lease.as_ref().is_some_and(Lease::live)
+        })
+    }
+
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     pub(super) fn busy(&self) -> bool {
         !self.sessions.is_empty()

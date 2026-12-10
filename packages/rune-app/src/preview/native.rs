@@ -56,6 +56,8 @@ pub(super) struct PlatformHost {
     comment_mode: bool,
     comment_read: Option<Rc<RefCell<Option<String>>>>,
     document: Document,
+    #[cfg(test)]
+    close_count: Option<Rc<std::cell::Cell<usize>>>,
 }
 
 fn error_to_i18n_key(err: WebViewError) -> &'static str {
@@ -412,6 +414,10 @@ impl PlatformHost {
     }
 
     pub(super) fn close(&mut self) {
+        #[cfg(test)]
+        if let Some(count) = self.close_count.take() {
+            count.set(count.get() + 1);
+        }
         self.comment_mode = false;
         self.comment_read = None;
         self.profile = None;
@@ -425,6 +431,11 @@ impl PlatformHost {
         self.active_restricted = false;
         self.failed_key = None;
         self.unavailable_key = None;
+    }
+
+    #[cfg(test)]
+    pub(super) fn track_close_for_test(&mut self, count: Rc<std::cell::Cell<usize>>) {
+        self.close_count = Some(count);
     }
 
     pub(super) fn set_comment_mode(&mut self, enabled: bool) {
