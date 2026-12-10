@@ -407,6 +407,14 @@ async fn refresh_native_worktrees(
     )
     .await;
     phases.leave();
+    if res.is_ok() {
+        // Give the SSE bridge task a turn to process any `worktree.updated` emitted by this
+        // `POST /api/worktree/refresh`, then record the post-refresh epoch immediately so an
+        // error before `GET /api/worktree` cannot self-invalidate and bypass error backoff.
+        tokio::task::yield_now().await;
+        let observed = cache::advance_refresh_epoch(&ctx.cache, ctx.refresh_flight);
+        ctx.observed_epoch.fetch_max(observed, Ordering::Relaxed);
+    }
     res
 }
 
@@ -541,11 +549,11 @@ async fn fetch_worktree_candidates(
     } else {
         None
     };
-    let remaining = remaining_budget(deadline)?;
     if read == CatalogueRead::Refresh {
         let observed = cache::advance_refresh_epoch(&ctx.cache, ctx.refresh_flight);
-        ctx.observed_epoch.store(observed, Ordering::Relaxed);
+        ctx.observed_epoch.fetch_max(observed, Ordering::Relaxed);
     }
+    let remaining = remaining_budget(deadline)?;
     let observation = cache::next_observation();
     phases.enter(Phase::NativeList);
     let entries = catalogue_native(
@@ -845,6 +853,10 @@ async fn catalogue_in_at_timed(
             let (Root { project, local, main }, config) =
                 Box::pin(resolve_root_and_config(ctx, w, read, scoped, endpoint, deadline, prechecked_local, phases))
                     .await?;
+            #[cfg(test)]
+            if ctx.cache.lock().unwrap().test_fail_after_refresh {
+                return Err(native_error());
+            }
             let verifier = config.verifier();
             phases.verifier = verifier.label();
             let native_dir = w.location["directory"].as_str().ok_or_else(|| native_error())?;

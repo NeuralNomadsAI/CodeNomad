@@ -271,6 +271,8 @@ pub struct InventoryCache {
     test_joins: usize,
     #[cfg(test)]
     test_wait_previous: usize,
+    #[cfg(test)]
+    pub(super) test_fail_after_refresh: bool,
 }
 
 impl InventoryCache {

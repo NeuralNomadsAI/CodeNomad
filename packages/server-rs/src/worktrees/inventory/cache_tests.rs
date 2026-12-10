@@ -1472,3 +1472,64 @@ async fn post_refresh_error_after_self_invalidation_returns_immediately_and_arms
     assert_eq!(h.refreshes(), 3, "passive refresh error must not spin in follow-up retries");
     assert_eq!(h.gets(), 3, "passive refresh error must execute GET /api/worktree once");
 }
+
+#[tokio::test]
+async fn error_between_self_invalidating_refresh_and_native_get_arms_backoff_without_looping() {
+    let _git = crate::git::test_git_serial().await;
+    let h = Harness::new("refresh-pre-get-error").await;
+
+    let warm = h.list_json(None).await;
+    assert_eq!(warm["worktrees"].as_array().unwrap().len(), 1);
+    assert_eq!(h.refreshes(), 1);
+    assert_eq!(h.gets(), 1);
+
+    // Trigger an error after `POST /api/worktree/refresh` succeeds (and emits `worktree.updated`)
+    // but before `fetch_worktree_candidates` / `GET /api/worktree` executes.
+    *h.native.invalidate_on_refresh.lock().unwrap() = Some(h.app.clone());
+    h.app.linked_events.lock().unwrap().test_fail_after_refresh = true;
+    h.app.linked_events.lock().unwrap().advance_for_test(Duration::from_secs(11));
+
+    // 1. Explicit Fresh scan + joined Validated follower must surface the real error immediately
+    //    without restarting and must arm `retry_at` without calling `GET /api/worktree`.
+    h.native.gate.arm_once();
+    let (a1, w1) = (h.app.clone(), h.ws.clone());
+    let leader = tokio::spawn(async move { http_read(&a1, &w1, ReadMode::Fresh).await });
+    h.native.gate.wait_entered().await;
+    let (a2, w2) = (h.app.clone(), h.ws.clone());
+    let follower = tokio::spawn(async move { http_read(&a2, &w2, ReadMode::Validated).await });
+    wait_for("follower Join before pre-GET error", || h.app.linked_events.lock().unwrap().test_joins >= 1).await;
+    h.native.gate.open();
+
+    let upstream_msg = crate::opencode::upstream_error().1.0["error"].clone();
+    let leader_err = leader.await.unwrap().err().expect("leader must fail on pre-GET error");
+    let follower_err = follower.await.unwrap().err().expect("joined follower must receive pre-GET error");
+    assert_ne!(leader_err.1.0["error"], upstream_msg, "pre-GET error must not be masked by RESTART_LIMIT");
+    assert_eq!(follower_err.1.0["error"], leader_err.1.0["error"]);
+    assert_eq!(h.refreshes(), 2, "must not restart POST /api/worktree/refresh on pre-GET error");
+    assert_eq!(h.gets(), 1, "GET /api/worktree must not run when scan fails before fetch_worktree_candidates");
+    assert!(
+        h.app
+            .linked_events
+            .lock()
+            .unwrap()
+            .http_entries
+            .get(&(h.id, HttpLane::Discovery))
+            .is_some_and(|entry| entry.retry_at.is_some() && entry.loading.is_none()),
+        "pre-GET error after self-invalidating refresh must arm retry_at"
+    );
+
+    // 2. Passive Cached refresh must also stop after one refresh and re-arm `retry_at`.
+    h.app.linked_events.lock().unwrap().advance_for_test(Duration::from_secs(11));
+    let retained = h.list_json(None).await;
+    assert_eq!(retained["worktrees"].as_array().unwrap().len(), 1);
+    wait_for("passive pre-GET error settles with retry_at", || {
+        let cache = h.app.linked_events.lock().unwrap();
+        cache
+            .http_entries
+            .get(&(h.id, HttpLane::Discovery))
+            .is_some_and(|entry| entry.loading.is_none() && entry.retry_at.is_some_and(|t| t > Instant::now()))
+    })
+    .await;
+    assert_eq!(h.refreshes(), 3, "passive pre-GET error must not spin in follow-up retries");
+    assert_eq!(h.gets(), 1);
+}
