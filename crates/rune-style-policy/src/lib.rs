@@ -126,6 +126,8 @@ impl Policy {
                 "clipboard",
                 "set_app_icon_resource",
                 "QuitReason",
+                "quit_reason",
+                "quitting",
                 "KeepAwakeGuard",
                 "KeepAwakeScope",
                 "keep_awake_supported",
@@ -648,6 +650,7 @@ mod tests {
             "#[cfg_attr(target_os = \"macos\", allow(unused_variables))] fn f(x: i32) {}",
             "#[cfg_attr(test, derive(Clone, Debug))] struct S;",
             "#[cfg_attr(not(target_os = \"linux\"), cfg_attr(test, allow(dead_code)))] fn g() {}",
+            "fn q() { let _ = (rune::quit_reason(), rune::quitting()); }",
         ] {
             assert!(check(allowed).unwrap().is_empty(), "{allowed}");
         }

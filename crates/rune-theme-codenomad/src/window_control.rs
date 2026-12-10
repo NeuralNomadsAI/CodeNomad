@@ -7,7 +7,6 @@ use std::rc::Rc;
 pub enum CloseKind {
     Window,
     Toolbar,
-    CanvasToolbar,
     ProjectTab,
     Clear,
     Dismiss,
@@ -32,47 +31,35 @@ pub fn close_button_with_disabled<S: 'static>(
     on_close: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
     let t = tokens(layout::dark());
-    let button = if matches!(kind, CloseKind::CanvasToolbar) {
-        let mut builder = IconButton::<S>::danger(&X_MARK, label)
-            .profile(crate::icon_button::IconButtonProfile::CanvasToolbar)
-            .disabled(disabled);
-        if layout::touch_controls() {
-            let side = t.length(Length::TouchTarget).px();
-            builder = builder.size(side);
+    let (width, height) = match kind {
+        CloseKind::ProjectTab => {
+            let side = project_tab_close_side(t);
+            (side, side)
         }
-        builder.build()
-    } else {
-        let (width, height) = match kind {
-            CloseKind::ProjectTab => {
-                let side = project_tab_close_side(t);
-                (side, side)
-            }
-            _ if layout::touch_controls() => {
-                let side = t.length(Length::TouchTarget).px();
-                (side, side)
-            }
-            CloseKind::Window => (
-                t.metric("windowIcon", "width").px(),
-                t.metric("windowIcon", "height").px(),
-            ),
-            CloseKind::Toolbar | CloseKind::Clear | CloseKind::Dismiss => {
-                let side = t.length(Length::ControlSmall).px();
-                (side, side)
-            }
-            CloseKind::CanvasToolbar => unreachable!(),
-        };
-        let glyph_metric = if matches!(kind, CloseKind::ProjectTab) {
-            "tabCloseGlyph"
-        } else {
-            "windowIconGlyph"
-        };
-        IconButton::<S>::danger(&X_MARK, label)
-            .dimensions(width, height)
-            .radius(t.metric("windowIcon", "borderRadius").px())
-            .icon_size(t.metric(glyph_metric, "width").px())
-            .disabled(disabled)
-            .build()
+        _ if layout::touch_controls() => {
+            let side = t.length(Length::TouchTarget).px();
+            (side, side)
+        }
+        CloseKind::Window => (
+            t.metric("windowIcon", "width").px(),
+            t.metric("windowIcon", "height").px(),
+        ),
+        CloseKind::Toolbar | CloseKind::Clear | CloseKind::Dismiss => {
+            let side = t.length(Length::ControlSmall).px();
+            (side, side)
+        }
     };
+    let glyph_metric = if matches!(kind, CloseKind::ProjectTab) {
+        "tabCloseGlyph"
+    } else {
+        "windowIconGlyph"
+    };
+    let button = IconButton::<S>::danger(&X_MARK, label)
+        .dimensions(width, height)
+        .radius(t.metric("windowIcon", "borderRadius").px())
+        .icon_size(t.metric(glyph_metric, "width").px())
+        .disabled(disabled)
+        .build();
     if disabled {
         return button;
     }
