@@ -703,6 +703,7 @@ async fn filtered_session_lists_sanitize_malformed_and_error_upstream_responses(
 
 #[tokio::test]
 async fn live_host_git_probe_succeeds_and_respects_cancellation() {
+    let _git = crate::git::test_git_serial().await;
     let h = Harness::new("session-list-git-probe").await;
     let endpoint = h.app.native.acquire(tokio::time::Instant::now() + Duration::from_secs(5)).await.unwrap();
     let live_principal = Principal(CancellationToken::new());
@@ -907,6 +908,21 @@ async fn host_git_cache_reuses_probe_coalesces_concurrent_callers_and_invalidate
     assert_eq!(short.cached(), Some(true));
     tokio::time::sleep(Duration::from_millis(40)).await;
     assert_eq!(short.cached(), None);
+
+    // 6. A panicked probe cleans up `inflight` via RAII guard so later callers can recover.
+    let panic_cache = Arc::new(super::HostGitCache::new(Duration::from_secs(10)));
+    let super::HostGitLookup::InFlight(panicked) = panic_cache.get_or_start(|| async {
+        panic!("simulated probe panic");
+    }) else {
+        panic!("empty panic cache must start a flight");
+    };
+    assert_eq!(panicked.await, Some(Err(())));
+    assert_eq!(panic_cache.cached(), None);
+    let super::HostGitLookup::InFlight(recovered) = panic_cache.get_or_start(|| async { Ok(true) }) else {
+        panic!("inflight slot must be cleared after panic");
+    };
+    assert_eq!(recovered.await, Some(Ok(true)));
+    assert_eq!(panic_cache.cached(), Some(true));
 }
 
 #[tokio::test]

@@ -533,16 +533,16 @@ async fn pool_idle_timeout_is_below_keep_alive_and_reused_socket_reset_does_not_
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let url = format!("http://{addr}");
-    let health_hits = Arc::new(AtomicUsize::new(0));
-    let health_seen = Arc::new(tokio::sync::Notify::new());
+    let info_hits = Arc::new(AtomicUsize::new(0));
+    let info_seen = Arc::new(tokio::sync::Notify::new());
     let stop_accept = Arc::new(AtomicBool::new(false));
     let stop_notify = Arc::new(tokio::sync::Notify::new());
     let auth =
         format!("basic {}", base64::Engine::encode(&base64::engine::general_purpose::STANDARD, "opencode:secret"));
 
     let server = tokio::spawn({
-        let health_hits = health_hits.clone();
-        let health_seen = health_seen.clone();
+        let info_hits = info_hits.clone();
+        let info_seen = info_seen.clone();
         let stop_accept = stop_accept.clone();
         let stop_notify = stop_notify.clone();
         async move {
@@ -557,8 +557,8 @@ async fn pool_idle_timeout_is_below_keep_alive_and_reused_socket_reset_does_not_
                 };
                 let Ok((mut socket, _)) = accepted else { break };
                 let auth = auth.clone();
-                let health_hits = health_hits.clone();
-                let health_seen = health_seen.clone();
+                let info_hits = info_hits.clone();
+                let info_seen = info_seen.clone();
                 tokio::spawn(async move {
                     let mut reqs_on_socket = 0usize;
                     loop {
@@ -591,11 +591,9 @@ async fn pool_idle_timeout_is_below_keep_alive_and_reused_socket_reset_does_not_
                         }
                         let (status, body) = if !head.contains(&auth_lc) {
                             ("401 Unauthorized", String::new())
-                        } else if head.starts_with("get /api/health ") {
-                            health_hits.fetch_add(1, Ordering::SeqCst);
-                            health_seen.notify_waiters();
-                            ("200 OK", json!({"healthy": true, "version": "2.4.2", "pid": 303}).to_string())
                         } else if head.starts_with("get /api/info ") {
+                            info_hits.fetch_add(1, Ordering::SeqCst);
+                            info_seen.notify_waiters();
                             ("200 OK", json!({"version": "2.4.2", "pid": 303, "urls": []}).to_string())
                         } else {
                             ("404 Not Found", String::new())
@@ -636,16 +634,16 @@ async fn pool_idle_timeout_is_below_keep_alive_and_reused_socket_reset_does_not_
         "reused-socket close must not classify as a fresh connect error: {reset_err}"
     );
 
-    let health_before = health_hits.load(Ordering::SeqCst);
-    let health_wait = health_seen.notified();
-    tokio::pin!(health_wait);
-    health_wait.as_mut().enable();
+    let info_before = info_hits.load(Ordering::SeqCst);
+    let info_wait = info_seen.notified();
+    tokio::pin!(info_wait);
+    info_wait.as_mut().enable();
     native.handle_transport_error(&endpoint, &reset_err);
     assert!(native.current(&endpoint), "reused-socket reset must not synchronously invalidate endpoint");
-    tokio::time::timeout(Duration::from_secs(3), health_wait)
+    tokio::time::timeout(Duration::from_secs(3), info_wait)
         .await
-        .expect("reused-socket reset should verify liveness via /api/health");
-    assert!(health_hits.load(Ordering::SeqCst) > health_before);
+        .expect("reused-socket reset should verify liveness via /api/info");
+    assert!(info_hits.load(Ordering::SeqCst) > info_before);
     tokio::time::sleep(Duration::from_millis(50)).await;
     assert!(native.current(&endpoint), "live daemon must stay valid after reused-socket reset");
 
@@ -689,5 +687,138 @@ async fn pool_idle_timeout_is_below_keep_alive_and_reused_socket_reset_does_not_
     native.handle_transport_error(&endpoint2, &connect_err);
     assert!(!native.current(&endpoint2), "connect failure must invalidate endpoint immediately");
 
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[tokio::test]
+async fn reused_socket_reset_probe_invalidates_on_pid_change_or_non_2xx_status() {
+    use std::sync::atomic::{AtomicU8, Ordering};
+    use tokio::io::AsyncWriteExt;
+
+    // 0: healthy pid 401; 1: restarted on same port with pid 402; 2: 404 everywhere; 3: 500 on /api/info.
+    let mode = Arc::new(AtomicU8::new(0));
+    let dir = scratch("native-probe-identity");
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let auth =
+        format!("basic {}", base64::Engine::encode(&base64::engine::general_purpose::STANDARD, "opencode:secret"));
+
+    let server = tokio::spawn({
+        let mode = mode.clone();
+        async move {
+            while let Ok((mut socket, _)) = listener.accept().await {
+                let auth = auth.clone();
+                let mode = mode.clone();
+                tokio::spawn(async move {
+                    let mut reqs_on_socket = 0usize;
+                    loop {
+                        let mut head = Vec::new();
+                        let mut byte = [0u8; 1];
+                        while !head.ends_with(b"\r\n\r\n") {
+                            match socket.read(&mut byte).await {
+                                Ok(1) => head.push(byte[0]),
+                                _ => return,
+                            }
+                        }
+                        reqs_on_socket += 1;
+                        let head = String::from_utf8_lossy(&head).to_ascii_lowercase();
+                        let auth_lc = auth.to_ascii_lowercase();
+                        if head.starts_with("get /api/keepalive-drop ") {
+                            if reqs_on_socket == 1 {
+                                let response =
+                                    "HTTP/1.1 200 OK\r\ncontent-length: 2\r\nconnection: keep-alive\r\n\r\n{}";
+                                if socket.write_all(response.as_bytes()).await.is_err() {
+                                    return;
+                                }
+                                continue;
+                            }
+                            drop(socket);
+                            return;
+                        }
+                        let (status, body) = if !head.contains(&auth_lc) {
+                            ("401 Unauthorized", String::new())
+                        } else if head.starts_with("get /api/info ") {
+                            match mode.load(Ordering::SeqCst) {
+                                0 => ("200 OK", json!({"version": "2.4.2", "pid": 401, "urls": []}).to_string()),
+                                1 => ("200 OK", json!({"version": "2.4.2", "pid": 402, "urls": []}).to_string()),
+                                2 => ("404 Not Found", String::new()),
+                                _ => ("500 Internal Server Error", String::new()),
+                            }
+                        } else {
+                            ("404 Not Found", String::new())
+                        };
+                        let response = format!(
+                            "HTTP/1.1 {status}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                            body.len()
+                        );
+                        let _ = socket.write_all(response.as_bytes()).await;
+                        return;
+                    }
+                });
+            }
+        }
+    });
+
+    fs::write(dir.join("password.txt"), "secret\n").unwrap();
+    fs::write(dir.join("status.txt"), format!("{url}\n")).unwrap();
+    let native = crate::opencode::Native::connect(&fake_cli(&dir)).unwrap();
+    let ep1 = native.acquire(soon()).await.unwrap();
+    assert_eq!(ep1.pid, 401);
+
+    let drop_url = ep1.url.join("/api/keepalive-drop").unwrap();
+    let primed = native.client.get(drop_url.clone()).send().await.unwrap();
+    let _ = primed.bytes().await.unwrap();
+    let reset_err = native.client.get(drop_url).send().await.unwrap_err();
+    assert!(!crate::opencode::is_connect_transport_error(&reset_err));
+
+    // (a) Same port and password, but a new daemon PID: probe must invalidate.
+    mode.store(1, Ordering::SeqCst);
+    let retired = {
+        let native = native.clone();
+        let ep1 = ep1.clone();
+        tokio::spawn(async move { native.wait_retired(&ep1).await })
+    };
+    native.handle_transport_error(&ep1, &reset_err);
+    tokio::time::timeout(Duration::from_secs(5), retired)
+        .await
+        .expect("probe must invalidate when same-port daemon PID changed")
+        .unwrap();
+    assert!(!native.current(&ep1));
+
+    // (b) 404 across /api/info, /api/status, /api/health: probe must invalidate.
+    mode.store(0, Ordering::SeqCst);
+    let ep2 = native.acquire(soon()).await.unwrap();
+    assert_eq!(ep2.pid, 401);
+    mode.store(2, Ordering::SeqCst);
+    let retired = {
+        let native = native.clone();
+        let ep2 = ep2.clone();
+        tokio::spawn(async move { native.wait_retired(&ep2).await })
+    };
+    native.handle_transport_error(&ep2, &reset_err);
+    tokio::time::timeout(Duration::from_secs(5), retired)
+        .await
+        .expect("probe must invalidate on 404 across info/status/health")
+        .unwrap();
+    assert!(!native.current(&ep2));
+
+    // (c) 500 on /api/info: probe must invalidate.
+    mode.store(0, Ordering::SeqCst);
+    let ep3 = native.acquire(soon()).await.unwrap();
+    assert_eq!(ep3.pid, 401);
+    mode.store(3, Ordering::SeqCst);
+    let retired = {
+        let native = native.clone();
+        let ep3 = ep3.clone();
+        tokio::spawn(async move { native.wait_retired(&ep3).await })
+    };
+    native.handle_transport_error(&ep3, &reset_err);
+    tokio::time::timeout(Duration::from_secs(5), retired)
+        .await
+        .expect("probe must invalidate on 500 from /api/info")
+        .unwrap();
+    assert!(!native.current(&ep3));
+
+    server.abort();
     fs::remove_dir_all(dir).unwrap();
 }

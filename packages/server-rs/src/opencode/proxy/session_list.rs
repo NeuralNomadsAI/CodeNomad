@@ -42,7 +42,7 @@ type HostGitProbeFlight =
 #[derive(Clone, Copy)]
 struct HostGitCacheEntry {
     available: bool,
-    at: tokio::time::Instant,
+    at: std::time::Instant,
 }
 
 struct HostGitCacheState {
@@ -106,6 +106,19 @@ impl HostGitCache {
         drop(guard);
 
         tokio::spawn(async move {
+            struct FlightGuard {
+                cache: Arc<HostGitCache>,
+                flight_id: u64,
+            }
+            impl Drop for FlightGuard {
+                fn drop(&mut self) {
+                    let mut guard = self.cache.state.lock().unwrap_or_else(|e| e.into_inner());
+                    if guard.inflight.as_ref().is_some_and(|(id, _)| *id == self.flight_id) {
+                        guard.inflight = None;
+                    }
+                }
+            }
+            let _flight_guard = FlightGuard { cache: Arc::clone(&cache), flight_id };
             let outcome = probe().await;
             let published = {
                 let mut guard = cache.state.lock().unwrap_or_else(|e| e.into_inner());
@@ -116,7 +129,7 @@ impl HostGitCache {
                     None
                 } else {
                     if let Ok(available) = outcome {
-                        guard.entry = Some(HostGitCacheEntry { available, at: tokio::time::Instant::now() });
+                        guard.entry = Some(HostGitCacheEntry { available, at: std::time::Instant::now() });
                     }
                     Some(outcome)
                 }

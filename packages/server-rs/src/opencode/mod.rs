@@ -55,6 +55,8 @@ type AcquireFlight =
 
 struct NativeInner {
     client: Client,
+    /// Pool-free HTTP client used by liveness probes so reused keep-alive sockets are never probed.
+    probe_client: Client,
     endpoint: RwLock<Option<Arc<Endpoint>>>,
     capabilities: RwLock<admission::Capabilities>,
     /// `None`: the bench's fixture daemon, never rediscovered.
@@ -69,10 +71,28 @@ struct NativeInner {
     next_flight_id: AtomicU64,
     /// When the current endpoint was last confirmed; `None` once invalidated.
     validated: Mutex<Option<Instant>>,
+    #[cfg(test)]
+    recheck_forced: AtomicBool,
     inflight: Mutex<Option<(u64, AcquireFlight)>>,
     /// Coalesces liveness probes triggered by reused-socket transport resets for one endpoint.
     health_probing: Mutex<Option<Arc<Endpoint>>>,
     retired: tokio::sync::Notify,
+}
+
+impl NativeInner {
+    fn validation_fresh(&self, at: Instant) -> bool {
+        #[cfg(test)]
+        if self.recheck_forced.load(Ordering::SeqCst) {
+            return false;
+        }
+        at.elapsed() < RECHECK
+    }
+
+    fn record_validated(&self, slot: &mut Option<Instant>) {
+        #[cfg(test)]
+        self.recheck_forced.store(false, Ordering::SeqCst);
+        *slot = Some(Instant::now());
+    }
 }
 
 #[derive(Clone)]
@@ -95,8 +115,15 @@ impl Native {
     pub(crate) fn test_connection(address: std::net::SocketAddr) -> Self {
         let url = Url::parse(&format!("http://{address}")).unwrap();
         let client = Client::builder().no_proxy().build().unwrap();
+        let probe_client = Client::builder()
+            .no_proxy()
+            .redirect(reqwest::redirect::Policy::none())
+            .pool_max_idle_per_host(0)
+            .build()
+            .unwrap();
         let inner = Arc::new(NativeInner {
             client: client.clone(),
+            probe_client,
             endpoint: RwLock::new(Some(Arc::new(Endpoint {
                 url,
                 password: "synthetic".into(),
@@ -111,6 +138,8 @@ impl Native {
             generation: AtomicU64::new(0),
             next_flight_id: AtomicU64::new(0),
             validated: Mutex::new(Some(Instant::now())),
+            #[cfg(test)]
+            recheck_forced: AtomicBool::new(false),
             inflight: Mutex::new(None),
             health_probing: Mutex::new(None),
             retired: tokio::sync::Notify::new(),
@@ -123,7 +152,9 @@ impl Native {
         let url = Url::parse(&format!("http://{address}")).unwrap();
         *self.inner.endpoint.write().unwrap() =
             Some(Arc::new(Endpoint { url, password: "synthetic".into(), version: String::new(), pid: 0 }));
-        *self.inner.validated.lock().unwrap() = Some(Instant::now());
+        let mut validated = self.inner.validated.lock().unwrap();
+        self.inner.record_validated(&mut validated);
+        drop(validated);
         self.inner.retired.notify_waiters();
     }
 
@@ -146,7 +177,10 @@ impl Native {
     pub(crate) fn expire_validation_for_test(&self) {
         let mut validated = self.inner.validated.lock().unwrap();
         if let Some(at) = validated.as_mut() {
-            *at = Instant::now().checked_sub(RECHECK + Duration::from_secs(1)).unwrap_or(*at);
+            if let Some(earlier) = Instant::now().checked_sub(RECHECK + Duration::from_secs(1)) {
+                *at = earlier;
+            }
+            self.inner.recheck_forced.store(true, Ordering::SeqCst);
         }
     }
 
@@ -166,6 +200,13 @@ impl Native {
             // closes idle connections proactively before the daemon closes them.
             .pool_idle_timeout(POOL_IDLE_TIMEOUT)
             .build()?;
+        let probe_client = Client::builder()
+            .no_proxy()
+            .redirect(reqwest::redirect::Policy::none())
+            .connect_timeout(Duration::from_secs(2))
+            .read_timeout(Duration::from_secs(2))
+            .pool_max_idle_per_host(0)
+            .build()?;
         let (endpoint, lifecycle) = if bench::native_endpoint_set() && !crate::config::serve() {
             let (url, password) = bench::native_endpoint().ok_or("The fixture daemon is not attested")?.clone();
             (Some(Arc::new(Endpoint { url, password, version: String::new(), pid: 0 })), None)
@@ -175,6 +216,7 @@ impl Native {
         let validated = Mutex::new(endpoint.as_ref().map(|_| Instant::now()));
         let inner = Arc::new(NativeInner {
             client: client.clone(),
+            probe_client,
             endpoint: RwLock::new(endpoint),
             capabilities: RwLock::new(admission::Capabilities::default()),
             lifecycle: RwLock::new(lifecycle),
@@ -184,6 +226,8 @@ impl Native {
             generation: AtomicU64::new(0),
             next_flight_id: AtomicU64::new(0),
             validated,
+            #[cfg(test)]
+            recheck_forced: AtomicBool::new(false),
             inflight: Mutex::new(None),
             health_probing: Mutex::new(None),
             retired: tokio::sync::Notify::new(),
@@ -366,7 +410,7 @@ impl Native {
                 let current = self.inner.endpoint.read().unwrap();
                 let validated = *self.inner.validated.lock().unwrap();
                 match (current.as_ref(), validated) {
-                    (Some(current), Some(at)) if at.elapsed() < RECHECK => return Ok(current.clone()),
+                    (Some(current), Some(at)) if self.inner.validation_fresh(at) => return Ok(current.clone()),
                     (Some(current), Some(_)) => Some(current.clone()),
                     _ => None,
                 }
@@ -426,7 +470,7 @@ impl Native {
         let found = Arc::new(found);
         *endpoint = Some(found.clone());
         *self.inner.capabilities.write().unwrap() = capabilities;
-        *validated = Some(Instant::now());
+        self.inner.record_validated(&mut validated);
         self.inner.retired.notify_waiters();
         Ok(Some(found))
     }
@@ -441,8 +485,9 @@ impl Native {
     /// Fresh connection failures (`is_connect()` / `ConnectionRefused`) invalidate `endpoint`
     /// immediately. Resets on a reused pooled socket (such as a keep-alive close race) do not
     /// blindly retire the shared connection or disrupt the SSE bridge; instead they run a single
-    /// coalesced `/api/health` liveness probe and only invalidate if the daemon is actually down
-    /// or rejects our credentials.
+    /// coalesced liveness probe on a dedicated pool-free HTTP client (validating `/api/info` with
+    /// `/api/status` -> `/api/health` fallback on 404 and matching `(version, pid)`) and invalidate
+    /// whenever the daemon is unreachable, replaced, or returns a non-2xx/invalid response.
     pub(crate) fn handle_transport_error(&self, endpoint: &Arc<Endpoint>, err: &reqwest::Error) {
         if is_connect_transport_error(err) {
             self.invalidate(endpoint);
@@ -477,32 +522,9 @@ impl Native {
             if !native.current(&endpoint) {
                 return;
             }
-            let Ok(url) = endpoint.url.join("/api/health") else {
+            let deadline = Instant::now() + Duration::from_secs(2);
+            if !daemon::verify_endpoint_live(&native.inner.probe_client, &endpoint, deadline).await {
                 native.invalidate(&endpoint);
-                return;
-            };
-            for attempt in 0..2 {
-                match native
-                    .client
-                    .get(url.clone())
-                    .basic_auth("opencode", Some(&endpoint.password))
-                    .timeout(Duration::from_secs(2))
-                    .send()
-                    .await
-                {
-                    Ok(response) => {
-                        if response.status() == reqwest::StatusCode::UNAUTHORIZED || response.status().is_redirection()
-                        {
-                            native.invalidate(&endpoint);
-                        }
-                        return;
-                    }
-                    Err(probe_err) if attempt == 0 && !is_connect_transport_error(&probe_err) => continue,
-                    Err(_) => {
-                        native.invalidate(&endpoint);
-                        return;
-                    }
-                }
             }
         });
     }
@@ -587,7 +609,7 @@ async fn run_acquire(inner: &NativeInner, flight_id: u64, deadline: Instant) -> 
         let validated = *inner.validated.lock().unwrap();
         let current = inner.endpoint.read().unwrap().clone();
         let found = match (&current, validated) {
-            (Some(current), Some(at)) if at.elapsed() < RECHECK => return Ok(Some(current.clone())),
+            (Some(current), Some(at)) if inner.validation_fresh(at) => return Ok(Some(current.clone())),
             (Some(current), Some(_)) => match lifecycle.discover(deadline).await {
                 Ok(Some(found)) if found != **current => found,
                 _ => {
@@ -600,7 +622,7 @@ async fn run_acquire(inner: &NativeInner, flight_id: u64, deadline: Instant) -> 
                         // retry acquisition within the same request deadline (TS `opencode-service.ts:196-204`).
                         continue;
                     }
-                    *validated = Some(Instant::now());
+                    inner.record_validated(&mut validated);
                     return Ok(Some(current.clone()));
                 }
             },
@@ -699,7 +721,7 @@ async fn run_acquire(inner: &NativeInner, flight_id: u64, deadline: Instant) -> 
             }
             *endpoint = Some(found.clone());
             *inner.capabilities.write().unwrap() = capabilities;
-            *validated = Some(Instant::now());
+            inner.record_validated(&mut validated);
         }
         inner.retired.notify_waiters();
         return Ok(Some(found));
