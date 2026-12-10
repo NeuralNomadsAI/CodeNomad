@@ -486,6 +486,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     if s.session_actions.auto_page.is_none()
         && !s.session_actions.auto_page_halted
         && workspace::input_ready(s)
+        && !workspace::catalogue_refresh_in_flight(s)
         && let Some((backend, project, generation)) = active_scope(s)
         && let Some((cursor, bytes, epoch)) = s.screen.launcher().and_then(|l| {
             (!l.pending
