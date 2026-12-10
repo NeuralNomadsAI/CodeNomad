@@ -7,9 +7,9 @@ import { MissionRuntimeV3, type MissionChangedEvent, type MissionRuntimeOptions 
 import { MissionStoreV3, type MissionStorageAdapter } from "./store"
 import {
   ALL_MISSION_TOOLS,
-  COORDINATOR_MISSION_TOOLS,
   DESCENDANT_HIDDEN_MISSION_TOOLS,
   ORDINARY_HIDDEN_MISSION_TOOLS,
+  TASK_HIDDEN_MISSION_TOOLS,
   registerMissionsV3Tools,
 } from "./tools"
 
@@ -96,7 +96,7 @@ export function missionsV3Plugin(options: MissionsV3PluginOptions = {}) {
               return
             }
             if (resolved.role === "task") {
-              hideTools(event.tools, COORDINATOR_MISSION_TOOLS)
+              hideTools(event.tools, TASK_HIDDEN_MISSION_TOOLS)
             } else if (resolved.role === "descendant") {
               hideTools(event.tools, DESCENDANT_HIDDEN_MISSION_TOOLS)
             }

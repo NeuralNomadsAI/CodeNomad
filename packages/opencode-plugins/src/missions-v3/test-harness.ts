@@ -41,6 +41,7 @@ export interface MockHarnessOptions {
   readonly failGoalRead?: (sessionID: string) => boolean
   readonly failStorageGet?: (key: string) => boolean
   readonly failStorageScan?: () => boolean
+  readonly failSessionGet?: (sessionID: string) => boolean
   readonly storageData?: Map<string, Schema.Json>
   /** Mirrors OpenCode's `Plugin.awaitActivation`: interruptibly blocks session commands/prompts until opened. */
   readonly activation?: Deferred.Deferred<void>
@@ -115,8 +116,16 @@ export async function createMockPluginHarness(options: MockHarnessOptions = {}):
         }),
       get: (input: { sessionID: string }) =>
         Effect.suspend(() => {
+          if (options.failSessionGet?.(input.sessionID)) {
+            return Effect.fail(new Error(`session.get failed for ${input.sessionID}`))
+          }
           const found = sessions.get(input.sessionID)
-          return found ? Effect.succeed(found) : Effect.fail({ _tag: "Session.NotFoundError", sessionID: input.sessionID })
+          return found
+            ? Effect.succeed(found)
+            : Effect.fail(Object.assign(new Error(`Session ${input.sessionID} not found`), {
+                _tag: "Session.NotFoundError",
+                sessionID: input.sessionID,
+              }))
         }),
       prompt: (input: { sessionID: string; text: string; delivery?: string }) =>
         Effect.sync(() => {

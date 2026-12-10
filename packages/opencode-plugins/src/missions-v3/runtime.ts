@@ -746,13 +746,19 @@ export class MissionRuntimeV3 {
         : { role: "task", snippet: renderMissionContext(direct.mission, direct.node) }
     }
     if (typeof this.ctx.session?.get !== "function") return { role: "none" }
+    const isNotFound = (error: unknown) =>
+      typeof error === "object"
+      && error !== null
+      && "_tag" in error
+      && (error._tag === "Session.NotFoundError" || error._tag === "SessionNotFoundError")
     const seen = new Set<string>([sessionID])
     let cursor = sessionID
     for (let depth = 0; depth < 32; depth += 1) {
-      if (this.isAborted()) return { role: "none" }
-      const info = await this.native.runSafe(
-        this.ctx.session.get({ sessionID: Session.ID.make(cursor) }),
-        undefined,
+      if (this.isAborted()) throw new Error("Mission plugin aborted")
+      const info = await this.native.run(
+        this.ctx.session
+          .get({ sessionID: Session.ID.make(cursor) })
+          .pipe(Effect.catch(error => (isNotFound(error) ? Effect.succeed(undefined) : Effect.fail(error)))),
       )
       const parentID = info && (!info.projectID || info.projectID === this.store.projectID) ? info.parentID : undefined
       if (!parentID || seen.has(parentID)) return { role: "none" }
@@ -763,11 +769,15 @@ export class MissionRuntimeV3 {
       }
       cursor = parentID
     }
-    return { role: "none" }
+    throw new Error("Mission ancestry depth exceeded")
   }
 
   async buildContextInjection(sessionID: string): Promise<string | undefined> {
-    return (await this.resolveSessionContext(sessionID)).snippet
+    try {
+      return (await this.resolveSessionContext(sessionID)).snippet
+    } catch {
+      return undefined
+    }
   }
 
   async handleSessionIdle(sessionID: string, backgroundCount: number): Promise<void> {

@@ -691,7 +691,12 @@ describe("MissionRuntimeV3 & missionsV3Plugin", () => {
 
   it("filters mission_* tools per session role in the context hook (coordinator, task worker, native descendant, ordinary chat, cycles, errors, abort)", async () => {
     let failScan = false
-    const h = await createMockPluginHarness({ failStorageScan: () => failScan, skipStartupReconcile: true })
+    let failSessionGet = false
+    const h = await createMockPluginHarness({
+      failStorageScan: () => failScan,
+      failSessionGet: () => failSessionGet,
+      skipStartupReconcile: true,
+    })
     const makeTools = () => ({
       mission_manage: { description: "manage" },
       mission_read: { description: "read" },
@@ -726,6 +731,7 @@ describe("MissionRuntimeV3 & missionsV3Plugin", () => {
       )
       h.sessions.set("ses_task_worker", { id: "ses_task_worker", title: "Worker", parentID: root.sessionID!, projectID: "prj_demo" })
       h.sessions.set("ses_subagent_coord", { id: "ses_subagent_coord", title: "Subagent", parentID: root.sessionID!, projectID: "prj_demo" })
+      h.sessions.set("ses_subagent_child_mission", { id: "ses_subagent_child_mission", title: "Child Subagent", parentID: child.sessionID!, projectID: "prj_demo" })
       h.sessions.set("ses_subagent_two_hop", { id: "ses_subagent_two_hop", title: "Two-Hop Subagent", parentID: "ses_subagent_coord", projectID: "prj_demo" })
       h.sessions.set("ses_subagent_grand", { id: "ses_subagent_grand", title: "Grandchild", parentID: "ses_task_worker", projectID: "prj_demo" })
       h.sessions.set("ses_ordinary_root", { id: "ses_ordinary_root", title: "Ordinary", projectID: "prj_demo" })
@@ -752,8 +758,8 @@ describe("MissionRuntimeV3 & missionsV3Plugin", () => {
       assert.equal(workerSystem.length, 1)
       assert.equal(workerSystem[0]!.text.includes("Assigned Task: worker_1"), true)
 
-      // 4. Native subagent descendants (1-hop, 2-hop, or under task worker) keep only read-only mission_read.
-      for (const sid of ["ses_subagent_coord", "ses_subagent_two_hop", "ses_subagent_grand"]) {
+      // 4. Native subagent descendants (1-hop, child sub-Mission, 2-hop, or under task worker) keep only read-only mission_read.
+      for (const sid of ["ses_subagent_coord", "ses_subagent_child_mission", "ses_subagent_two_hop", "ses_subagent_grand"]) {
         const tools = makeTools()
         const system: Array<{ type: "text"; text: string }> = []
         await Effect.runPromise(h.contextHooks[0]!({ sessionID: sid, system, tools }))
@@ -761,6 +767,7 @@ describe("MissionRuntimeV3 & missionsV3Plugin", () => {
         assert.equal(system.length, 1)
         assert.equal(system[0]!.text.includes("mission_read is read-only"), true)
         assert.equal(system[0]!.text.includes("This Mission is paused"), false)
+        assert.ok(Buffer.byteLength(system[0]!.text, "utf8") < MISSION_CONTEXT_MAX_BYTES)
       }
 
       // 5. Descendant of a paused Mission also gets the paused reminder while keeping only mission_read.
@@ -781,7 +788,7 @@ describe("MissionRuntimeV3 & missionsV3Plugin", () => {
         assert.equal(system.length, 0, `unexpected system context for ${sid}`)
       }
 
-      // 7. Storage error fails closed on tools without throwing or blocking the turn.
+      // 7. Storage error and transient session.get error fail closed on all 4 mission_* tools without throwing.
       failScan = true
       const errTools = makeTools()
       const errSystem: Array<{ type: "text"; text: string }> = []
@@ -789,6 +796,27 @@ describe("MissionRuntimeV3 & missionsV3Plugin", () => {
       assert.deepEqual(Object.keys(errTools).sort(), ["read", "shell"])
       assert.equal(errSystem.length, 0)
       failScan = false
+
+      failSessionGet = true
+      const getErrTools = makeTools()
+      const getErrSystem: Array<{ type: "text"; text: string }> = []
+      await Effect.runPromise(h.contextHooks[0]!({ sessionID: "ses_subagent_coord", system: getErrSystem, tools: getErrTools }))
+      assert.deepEqual(Object.keys(getErrTools).sort(), ["read", "shell"])
+      assert.equal(getErrSystem.length, 0)
+      failSessionGet = false
+
+      // Deep chain exceeding 32 hops also fails closed rather than exposing mission_manage.
+      let prev = root.sessionID!
+      for (let i = 0; i < 34; i += 1) {
+        const sid = `ses_deep_${i}`
+        h.sessions.set(sid, { id: sid, title: sid, parentID: prev, projectID: "prj_demo" })
+        prev = sid
+      }
+      const deepTools = makeTools()
+      const deepSystem: Array<{ type: "text"; text: string }> = []
+      await Effect.runPromise(h.contextHooks[0]!({ sessionID: prev, system: deepSystem, tools: deepTools }))
+      assert.deepEqual(Object.keys(deepTools).sort(), ["read", "shell"])
+      assert.equal(deepSystem.length, 0)
 
       // 8. Disposed/aborted plugin strips all mission_* tools and injects nothing.
       await h.dispose()
