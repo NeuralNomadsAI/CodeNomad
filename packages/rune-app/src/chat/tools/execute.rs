@@ -26,6 +26,7 @@ fn calls(tool: &Tool) -> impl Iterator<Item = (&str, &'static str, &Value)> + Cl
                 "running" => "toolCall.status.running",
                 "completed" => "toolCall.status.completed",
                 "error" => "toolCall.status.error",
+                "interrupted" => "sessionList.status.interrupted",
                 _ => return None,
             };
             Some((name, status, &call["input"]))
@@ -260,6 +261,7 @@ fn execute_progress_is_rendered_and_keeps_an_open_call() {
             "type":"tool","id":"call","name":"execute","state":{"status":"running",
                 "input":{"code":"// fixture script"},"metadata":{"toolCalls":[
                     {"tool":"sample_then","status":status,"input":{"marker":"visible argument"}},
+                    {"tool":"interrupted_call","status":"interrupted"},
                     {"tool":"not a native status","status":"unknown"}
                 ]}}
         }]}))
@@ -286,6 +288,7 @@ fn execute_progress_is_rendered_and_keeps_an_open_call() {
     }
     let tree = rt.accessibility_json().to_string();
     assert!(tree.contains("visible argument") && tree.contains("Nested tool calls"));
+    assert!(tree.contains("interrupted_call") && tree.contains("Interrupted"));
     assert!(!tree.contains("not a native status"));
     let [Part::Tool(tool)] = &row("completed").parts[..] else {
         panic!("expected execute")

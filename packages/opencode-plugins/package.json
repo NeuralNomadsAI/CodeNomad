@@ -10,12 +10,12 @@
     "typecheck": "tsc --noEmit -p tsconfig.json"
   },
   "dependencies": {
-    "@opencode/client": "2.5.0",
-    "@opencode/schema": "2.5.0",
+    "@opencode/client": "2.5.1",
+    "@opencode/schema": "2.5.1",
     "effect": "4.1.0"
   },
   "devDependencies": {
-    "@opencode/plugin": "2.5.0",
+    "@opencode/plugin": "2.5.1",
     "ajv": "^6.12.6",
     "dom-accessibility-api": "0.7.1",
     "jsonc-parser": "^3.3.1",

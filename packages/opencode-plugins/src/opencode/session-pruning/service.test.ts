@@ -117,7 +117,7 @@ test("pruneBatch executes in one challenge/event, isolates per-message conflicts
       db.prepare("INSERT INTO session_message VALUES(?, 's', 'assistant', ?, ?)").run(`m-${i}`, i * 2 + 2, JSON.stringify(data))
     }
     const ctx: any = {
-      app: { version: "2.5.0" },
+      app: { version: "2.5.1" },
       options: { databasePath: filename },
       location: { directory: root, project: { id: "p" } },
       tool: { transform: async () => ({ dispose: async () => {} }) },
@@ -266,7 +266,7 @@ test("read-only RPCs reuse verified binding without locking DB replacement on Wi
   let storageRemoves = 0
   let handlers: any
   const ctx: any = {
-    app: { version: "2.5.0" },
+    app: { version: "2.5.1" },
     options: { databasePath: filename },
     location: { directory: root, project: { id: "p" } },
     tool: { transform: async () => ({ dispose: async () => {} }) },
@@ -353,7 +353,7 @@ test("unfiltered navigation window fetches exact selected IDs even with NULL or 
   let cleanup: Awaited<ReturnType<NonNullable<typeof plugin.setup>>> | undefined
   let handlers: any
   const ctx: any = {
-    app: { version: "2.5.0" },
+    app: { version: "2.5.1" },
     options: { databasePath: filename },
     location: { directory: root, project: { id: "p" } },
     tool: { transform: async () => ({ dispose: async () => {} }) },
