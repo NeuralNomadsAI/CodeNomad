@@ -57,7 +57,8 @@ fn resolve_task_reports_json(doc: &Value, task_key: &str) -> Option<String> {
     let mut items: Vec<Value> = Vec::new();
     if let Some(reports) = doc["reports"].as_array() {
         for rep in reports {
-            if rep["taskKey"].as_str() != Some(task_key) {
+            let rep_key = rep["nodeKey"].as_str().or_else(|| rep["taskKey"].as_str());
+            if rep_key != Some(task_key) {
                 continue;
             }
             let id = rep["id"].as_str().filter(|s| !s.is_empty()).unwrap_or("rep");

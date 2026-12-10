@@ -650,4 +650,30 @@ fn content_response_matches_codenomad_client_envelope_and_refusals() {
     let parsed: Value = serde_json::from_str(task_reports["content"]["text"].as_str().unwrap()).unwrap();
     assert_eq!(parsed[0]["id"], "rep-node_task_1");
     assert_eq!(parsed[0]["summary"], "Implemented routes");
+
+    let mut with_v3_reports = doc;
+    with_v3_reports["reports"] = json!([{
+        "id": "rpt_real_1",
+        "nodeKey": "api",
+        "sessionID": "ses_worker_1",
+        "outcome": "completed",
+        "summary": "Real v3 report summary",
+        "evidence": ["proof-1"],
+        "next": ["step-2"],
+        "createdAt": 1600
+    }]);
+    let v3_task_reports = build_content_response(
+        "proj_1",
+        "msn_root",
+        &with_v3_reports,
+        &HashMap::from([
+            ("kind".into(), "task".into()),
+            ("taskKey".into(), "api".into()),
+            ("field".into(), "reports".into()),
+        ]),
+    );
+    let v3_parsed: Value = serde_json::from_str(v3_task_reports["content"]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(v3_parsed[0]["id"], "rpt_real_1");
+    assert_eq!(v3_parsed[0]["summary"], "Real v3 report summary");
+    assert_eq!(v3_parsed[0]["evidence"], json!(["proof-1"]));
 }
