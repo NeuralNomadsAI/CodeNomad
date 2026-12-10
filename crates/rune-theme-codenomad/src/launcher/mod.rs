@@ -430,7 +430,9 @@ pub fn server_add_field<S: 'static>(
     let dark_mode = dark();
     let t = tokens(dark_mode);
     let input = input
-        .build(&crate::search_field::embedded_field_kit(dark_mode, true))
+        .plain()
+        .width(None)
+        .build(&crate::field_kit(dark_mode))
         .key(input_key);
     let btn_size = t.length(Length::Control).px();
     let mut submit_btn = IconButton::action(&PLUS, submit_label)
