@@ -1467,6 +1467,129 @@ fn sessions_requests_root_only_desc_and_cursor_limit_continuations() {
 }
 
 #[test]
+fn all_member_directory_pages_record_children_across_rootless_and_continuation_pages() {
+    run(async {
+        let server = Server::start(vec![
+            reply(
+                "GET /workspaces/workspace/instance/api/session?directory=%2Ftrial&limit=200&order=desc",
+                None,
+                200,
+                json!({
+                    "data": [
+                        {
+                            "id": "ses_child_new",
+                            "title": "Recent child",
+                            "parentID": "ses_root",
+                            "location": {"directory": "/trial"},
+                            "time": {"created": 20, "updated": 400}
+                        },
+                        {
+                            "id": "ses_cn_schedule_ignore",
+                            "title": "Scheduled",
+                            "parentID": "ses_root",
+                            "location": {"directory": "/trial"},
+                            "time": {"created": 21, "updated": 399}
+                        }
+                    ],
+                    "cursor": {"next": "page-2"}
+                }),
+            ),
+            reply(
+                "GET /workspaces/workspace/instance/api/session?cursor=page-2&limit=200",
+                None,
+                200,
+                json!({
+                    "data": [
+                        {
+                            "id": "ses_root",
+                            "title": "Main task",
+                            "parentID": null,
+                            "location": {"directory": "/trial"},
+                            "time": {"created": 10, "updated": 300}
+                        },
+                        {
+                            "id": "ses_child_old",
+                            "title": "Older child",
+                            "parentID": "ses_root",
+                            "location": {"directory": "/trial"},
+                            "time": {"created": 11, "updated": 200}
+                        }
+                    ],
+                    "cursor": {}
+                }),
+            ),
+            reply(
+                "GET /workspaces/workspace/instance/api/session?directory=%2Ftrial&limit=200&order=desc",
+                None,
+                200,
+                json!({
+                    "data": [
+                        {
+                            "id": "ses_foreign_child",
+                            "title": "Foreign",
+                            "parentID": "ses_root",
+                            "location": {"directory": "/elsewhere"},
+                            "time": {"created": 30, "updated": 500}
+                        }
+                    ],
+                    "cursor": {}
+                }),
+            ),
+        ]);
+        let backend = Backend::connect(&server.address, "").await.unwrap();
+        let project = crate::catalog::Project {
+            id: "workspace".into(),
+            path: "/trial".into(),
+            temporary: false,
+        };
+        // Rootless page 1 keeps cursor open and records its child immediately.
+        let page1 = backend
+            .session_page_with_mode(&project, "/trial", None, false)
+            .await
+            .unwrap();
+        assert!(page1.rows.is_empty());
+        assert_eq!(page1.next.as_deref(), Some("page-2"));
+        let children1 = backend.session_children(&project, "ses_root");
+        assert_eq!(
+            children1.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(),
+            vec!["ses_child_new"]
+        );
+
+        // Continuation page 2 delivers the root and accumulates older children without dropping page 1.
+        let page2 = backend
+            .session_page_with_mode(&project, "/trial", page1.next.as_deref(), false)
+            .await
+            .unwrap();
+        assert_eq!(
+            page2.rows.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(),
+            vec!["ses_root"]
+        );
+        assert!(page2.next.is_none());
+        let children2 = backend.session_children(&project, "ses_root");
+        assert_eq!(
+            children2.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(),
+            vec!["ses_child_new", "ses_child_old"]
+        );
+
+        // Foreign directory members are rejected without polluting session_children.
+        assert!(
+            backend
+                .session_page_with_mode(&project, "/trial", None, false)
+                .await
+                .is_err()
+        );
+        let children_after_err = backend.session_children(&project, "ses_root");
+        assert_eq!(
+            children_after_err
+                .iter()
+                .map(|c| c.id.as_str())
+                .collect::<Vec<_>>(),
+            vec!["ses_child_new", "ses_child_old"]
+        );
+    });
+}
+
+#[test]
 fn filter_sessions_handles_over_128_worktrees_and_verifies_403_before_skipping() {
     run(async {
         use std::sync::{

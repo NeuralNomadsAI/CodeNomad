@@ -168,8 +168,9 @@ function hidesFixtureThinking(body){
       /^(bash|read|write|edit|patch|webfetch|websearch|glob|grep|task|execute|skill|question|invalid|other)$/.test(key)&&visibility(mode))
 }
 
-export function workspacePolicy({origin,project,assets=new Set(),androidPrompt,menuPrompt,missions=false,mobilePreferences=false,markerFilters=false,keyboardActions=false,allowOwned}){
+export function workspacePolicy({origin,project,assets=new Set(),androidPrompt,menuPrompt,missions=false,mobilePreferences=false,markerFilters=false,keyboardActions=false,subsessions=false,allowOwned}){
   const workspaces=new Set(),claims=new Map(),owners=new Map()
+  const allowedSessions=new Set(['ses_existing','ses_another','ses_linked','ses_linked_next',...(subsessions?['ses_child','ses_linked_child','ses_child_live']:[])])
   const historyKeys=new Set(project?[project,path.join(path.dirname(project),'linked')]:[])
   const claim=body=>typeof body?.requestId==='string'&&body.requestId.length>0&&body.requestId.length<=128&&body.requestId.trim()===body.requestId
   const creation=body=>body?.path===project&&claim(body)&&Object.keys(body).every(key=>['path','requestId'].includes(key))
@@ -220,15 +221,22 @@ export function workspacePolicy({origin,project,assets=new Set(),androidPrompt,m
         return body?.decision==='reject'&&typeof body?.message==='string'
       if(keyboardActions&&scoped&&workspaces.size===1&&workspaces.has(scoped[1])&&method==='DELETE'&&scoped[2]==='session/ses_another/form/form-keyboard')
         return true
-      if(scoped&&workspaces.has(scoped[1])&&method==='GET')return /^(command|model|session)$/.test(scoped[2])||/^session\/(ses_existing|ses_another|ses_linked|ses_linked_next)(?:\/(permission|form|inbox))?$/.test(scoped[2])
+      if(scoped&&workspaces.has(scoped[1])&&method==='GET'){
+        if(/^(command|model|session)$/.test(scoped[2]))return true
+        const m=scoped[2].match(/^session\/([^/]+)(?:\/(permission|form|inbox))?$/)
+        return Boolean(m&&allowedSessions.has(m[1]))
+      }
        const owned=p.match(/^\/api\/workspaces\/([^/]+)(?:\/(.*))?$/)
        if(!owned||!workspaces.has(owned[1]))return false
        if(method==='POST'&&owned[2]==='creation/release')return claim(body)&&owners.get(owned[1])===body.requestId
        if(method==='DELETE'&&!owned[2])return !forbidRelease
        if(allowOwned)return allowOwned({method,path:owned[2]??'',body,query,native:false})
       if(method==='GET'&&['worktrees','pending-requests'].includes(owned[2]))return true
-      if(method==='GET'&&/^sessions\/(ses_existing|ses_another|ses_linked|ses_linked_next)\/permission-(?:mode|receipts)$/.test(owned[2]))return true
-      if(method==='POST'&&['session-history/window','session-history/outline'].includes(owned[2]))return ['ses_existing','ses_another','ses_linked','ses_linked_next'].includes(body?.sessionID)
+      if(method==='GET'){
+        const m=owned[2]?.match(/^sessions\/([^/]+)\/permission-(?:mode|receipts)$/)
+        if(m&&allowedSessions.has(m[1]))return true
+      }
+      if(method==='POST'&&['session-history/window','session-history/outline'].includes(owned[2]))return allowedSessions.has(body?.sessionID)
       if(method==='POST'&&owned[2]==='session-history/outlinePreview')return body?.sessionID==='ses_existing'
         &&Array.isArray(body.messageIDs)&&body.messageIDs.length>0&&body.messageIDs.length<=12
         &&body.messageIDs.every(id=>typeof id==='string'&&/^(message-\d{5}|timeline-(compaction|system))$/.test(id))

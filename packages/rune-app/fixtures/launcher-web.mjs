@@ -12,7 +12,7 @@ import {serverBinary} from './fixture-binaries.mjs'
 
 export async function launchWeb({
   root,profile,project,browserOutput,ui,manifest,solid,env,origin,serverPid,runLog,http,mobile,restart,
-  webMobile,webAndroid,webMoreActions,historyReturnOnly,menuLive,mobileSessionSearch,webMissions,webGitImages,sameOriginPairing,webPending,webFileWrap,webMobileDrawers,webKeyboard,resetKeyboard,webRestore,webTimeline,webTouchHistory,webSearch,webOutline,
+  webMobile,webAndroid,webMoreActions,historyReturnOnly,menuLive,mobileSessionSearch,webMissions,webGitImages,webSubsessions,subsessionsCommand,sameOriginPairing,webPending,webFileWrap,webMobileDrawers,webKeyboard,resetKeyboard,webRestore,webTimeline,webTouchHistory,webSearch,webOutline,
 }, state) {
   if(webTimeline||webSearch||webOutline){
     const config=await http.patch('/api/storage/config/ui',{data:{settings:{showThinkingBlocks:true,systemMessagesVisibility:'expanded',
@@ -21,10 +21,10 @@ export async function launchWeb({
   }
   const storage=path.join(profile,'browser-storage.json')
   let uiOrigin=origin,paired
-  if(webMobile){
+  if(webMobile||webSubsessions){
     uiOrigin=runLog.match(/^HTTPS (https:\/\/127\.0\.0\.1:\d+)\r?$/m)?.[1]
     assert(uiOrigin,'HTTPS fixture missing')
-    if(!webAndroid){
+    if(webMobile&&!webAndroid){
       const issue=await http.post('/api/remote-control/pairings')
       assert.equal(issue.status(),200)
       paired=await pairFixture({origin:uiOrigin,targetPid:serverPid,profile,pairingUrl:(await issue.json()).url,storage,manifest,ui,fromLink:!sameOriginPairing})
@@ -34,7 +34,7 @@ export async function launchWeb({
     await chmod(storage,0o600).catch(()=>{})
   }
   let workspace
-  if(!webRestore){
+  if(!webRestore&&!webSubsessions){
     const opened=await http.post('/api/workspaces',{data:{path:project}})
     assert(opened.ok(),`Open isolated workspace: ${await opened.text()}`)
     workspace=(await opened.json()).id
@@ -47,10 +47,12 @@ export async function launchWeb({
     manifest.files.find(file=>file.file==='app_bg.wasm').sha256)
   state.staticProof={sha256,testSupport:manifest.testSupport,origin,workspace,backend:'rust',serverBinary,ui:solid||ui,paired}
 
-  const runner=webAndroid?'web-android.mjs':webRestore?'web-restore.mjs':'web-smoke.mjs'
+  const runner=webAndroid?'web-android.mjs':webSubsessions?'web-subsessions.mjs':webRestore?'web-restore.mjs':'web-smoke.mjs'
   const args=webAndroid
     ?[uiOrigin,profile,project,ui,String(serverPid),String(process.pid)]
-    :['--url',`${uiOrigin}/`,...(Number.isSafeInteger(serverPid)&&serverPid>0?['--target-pid',String(serverPid)]:[]),'--launcher-pid',String(process.pid),...(webMobile?['--mobile']:[]),...(webMissions?['--missions']:[]),...(sameOriginPairing?['--same-origin-pairing']:[]),...(webPending?['--pending-open']:[]),...(webFileWrap?['--file-wrap']:[]),...(webMobileDrawers?['--mobile-drawers']:[]),...(webRestore?[]:['--connected','--workspace',workspace]),'--project',project,'--storage-state',storage,'--out',browserOutput,'--executable',process.env.CODENOMAD_BROWSER_PATH||chromium.executablePath()]
+    :webSubsessions
+      ?['--url',`${uiOrigin}/`,...(Number.isSafeInteger(serverPid)&&serverPid>0?['--target-pid',String(serverPid)]:[]),'--launcher-pid',String(process.pid),'--storage-state',storage,'--project',project,'--out',browserOutput,'--executable',process.env.CODENOMAD_BROWSER_PATH||chromium.executablePath()]
+      :['--url',`${uiOrigin}/`,...(Number.isSafeInteger(serverPid)&&serverPid>0?['--target-pid',String(serverPid)]:[]),'--launcher-pid',String(process.pid),...(webMobile?['--mobile']:[]),...(webMissions?['--missions']:[]),...(sameOriginPairing?['--same-origin-pairing']:[]),...(webPending?['--pending-open']:[]),...(webFileWrap?['--file-wrap']:[]),...(webMobileDrawers?['--mobile-drawers']:[]),...(webRestore?[]:['--connected','--workspace',workspace]),'--project',project,'--storage-state',storage,'--out',browserOutput,'--executable',process.env.CODENOMAD_BROWSER_PATH||chromium.executablePath()]
   if(webTimeline)args.push(webTouchHistory?'--touch-history':'--timeline')
   if(webSearch)args.push('--history-search')
   if(webOutline)args.push('--outline')
@@ -86,10 +88,17 @@ export async function launchWeb({
   }
   const safeClientEnv=stripFixtureServerSecrets(env)
   const attestationEnv=fixtureAttestationEnv(process.env,{includeServerRoots:true})
-  const launch=(webMobile||webKeyboard)?spawn:spawnFixtureChild
+  const launch=(webMobile||webKeyboard||webSubsessions)?spawn:spawnFixtureChild
   const bunEnv=typeof globalThis.Bun!=='undefined'?{BUN_BE_BUN:'1'}:{}
-  const client=launch(process.execPath,[path.join(root,`scripts/rune/${runner}`),...args],{cwd:root,env:{...safeClientEnv,...androidEnv,...attestationEnv,...bunEnv,RUNE_WEB_DIR:ui},windowsHide:true,stdio:['ignore','pipe','pipe',...(webMobile||webKeyboard?['ipc']:[])]})
+  const client=launch(process.execPath,[path.join(root,`scripts/rune/${runner}`),...args],{cwd:root,env:{...safeClientEnv,...androidEnv,...attestationEnv,...bunEnv,RUNE_WEB_DIR:ui},windowsHide:true,stdio:['ignore','pipe','pipe',...(webMobile||webKeyboard||webSubsessions?['ipc']:[])]})
   state.client=client
+  if(webSubsessions)client.on('message',action=>{
+    state.mobileAction=(async()=>{
+      try{
+        return {value:await subsessionsCommand(action,http)}
+      }catch(error){return {error:String(error.message)}}
+    })().then(reply=>{if(client.connected)client.send(reply,()=>{})})
+  })
   if(webKeyboard)client.on('message',action=>{
     if(action==='reset-keyboard'){
       resetKeyboard()

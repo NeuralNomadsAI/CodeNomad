@@ -436,9 +436,27 @@ impl Backend {
         directory: &str,
         cursor: Option<&str>,
     ) -> Result<Sessions> {
+        // Desktop hosts follow page 1 with a full workspace inventory; web browsers stay on
+        // bounded directory pages, so omit `parentID=null` on wasm32 to learn child sessions.
+        self.session_page_with_mode(
+            project,
+            directory,
+            cursor,
+            cfg!(not(target_arch = "wasm32")),
+        )
+        .await
+    }
+
+    pub(crate) async fn session_page_with_mode(
+        &self,
+        project: &Project,
+        directory: &str,
+        cursor: Option<&str>,
+        roots_only: bool,
+    ) -> Result<Sessions> {
         let archive_read = self.client.begin_session_archive_read();
         let page = self
-            .read_session_page(project, directory, None, cursor, true, None)
+            .read_session_page(project, directory, None, cursor, roots_only, None)
             .await?;
         let mut sessions = vec![];
         for member in &page.members {

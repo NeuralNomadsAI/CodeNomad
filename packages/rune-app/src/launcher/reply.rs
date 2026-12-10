@@ -331,6 +331,11 @@ pub(super) fn apply(s: &mut State, result: Result<Reply>, ctx: ReplyContext, tx:
                 .rows
                 .retain(|row| !unavailable_ids.contains(&row.id));
             l.listed_sessions.retain(|id| !unavailable_ids.contains(id));
+            if let (Some(conn), Some(project)) = (&l.connection, &l.project) {
+                for id in &unavailable_ids {
+                    conn.client.remove_session_node(&project.id, id);
+                }
+            }
             l.visits.forget(&unavailable_ids);
             if let Some((backend, _, _, verified, _)) = &selection {
                 l.visits.verified(&backend.session, *verified);

@@ -33,6 +33,12 @@ pub enum SessionActivityKind {
         attempt: u32,
         message: String,
     },
+    ChildCreated {
+        parent_id: String,
+        title: String,
+        updated: u64,
+    },
+    Renamed(String),
     Deleted,
     Moved,
     Archived,
@@ -610,6 +616,51 @@ impl Signals {
                 };
                 let sid = data["sessionID"].as_str().filter(|sid| *sid != "global");
                 (sid, SessionActivityKind::FormResolved(id.to_owned()))
+            }
+            Some("session.created" | "session.forked") => {
+                if event["location"].get("workspaceID").is_some() {
+                    return false;
+                }
+                let Some(parent_id) = data["parentID"]
+                    .as_str()
+                    .filter(|pid| valid_id(pid) && !pid.starts_with("ses_cn_schedule_"))
+                else {
+                    return false;
+                };
+                let Some(sid) = data["sessionID"].as_str().filter(|sid| {
+                    valid_id(sid) && !sid.starts_with("ses_cn_schedule_") && *sid != parent_id
+                }) else {
+                    return false;
+                };
+                let title = data["title"]
+                    .as_str()
+                    .map(|s| s.chars().take(512).collect())
+                    .unwrap_or_default();
+                let updated = data["time"]["updated"]
+                    .as_u64()
+                    .or_else(|| data["time"]["created"].as_u64())
+                    .or_else(|| event["created"].as_u64())
+                    .unwrap_or(0);
+                (
+                    Some(sid),
+                    SessionActivityKind::ChildCreated {
+                        parent_id: parent_id.to_owned(),
+                        title,
+                        updated,
+                    },
+                )
+            }
+            Some("session.renamed") => {
+                if event["location"].get("workspaceID").is_some() {
+                    return false;
+                }
+                let Some(title) = data["title"].as_str() else {
+                    return false;
+                };
+                (
+                    data["sessionID"].as_str(),
+                    SessionActivityKind::Renamed(title.chars().take(512).collect()),
+                )
             }
             Some("session.deleted") => (data["sessionID"].as_str(), SessionActivityKind::Deleted),
             Some("session.moved") => (data["sessionID"].as_str(), SessionActivityKind::Moved),
@@ -1582,6 +1633,63 @@ mod tests {
             hints.front().map(|h| &h.kind),
             Some(&SessionActivityKind::ActivityOverflow),
             "evicting an activity hint must prepend ActivityOverflow so in-flight hydration is invalidated"
+        );
+    }
+
+    #[test]
+    fn child_created_and_renamed_sse_hints_respect_location_and_id_guards() {
+        let (watch, _task) = CatalogueWatch::new(
+            Backend::unauthenticated("http://127.0.0.1:9/").unwrap(),
+            Arc::new(|| {}),
+        );
+        for frame in [
+            json!({"type":"instance.event","instanceId":"ws1","event":{"type":"session.created","created":100,"location":{"directory":"/repo"},"data":{"sessionID":"ses_child","parentID":"ses_root","title":"Explore"}}}),
+            json!({"type":"instance.event","instanceId":"ws1","event":{"type":"session.forked","created":200,"location":{"directory":"/repo"},"data":{"sessionID":"ses_fork","parentID":"ses_root"}}}),
+            json!({"type":"instance.event","instanceId":"ws1","event":{"type":"session.renamed","location":{"directory":"/repo"},"data":{"sessionID":"ses_child","title":"Renamed child"}}}),
+            // Rejected: root session (no parentID), self-parent, scheduled session, foreign workspaceID.
+            json!({"type":"instance.event","instanceId":"ws1","event":{"type":"session.created","location":{"directory":"/repo"},"data":{"sessionID":"ses_root_only","parentID":null}}}),
+            json!({"type":"instance.event","instanceId":"ws1","event":{"type":"session.created","location":{"directory":"/repo"},"data":{"sessionID":"ses_self","parentID":"ses_self"}}}),
+            json!({"type":"instance.event","instanceId":"ws1","event":{"type":"session.created","location":{"directory":"/repo"},"data":{"sessionID":"ses_cn_schedule_1","parentID":"ses_root"}}}),
+            json!({"type":"instance.event","instanceId":"ws1","event":{"type":"session.created","location":{"directory":"/repo","workspaceID":"remote-1"},"data":{"sessionID":"ses_foreign","parentID":"ses_root"}}}),
+            json!({"type":"instance.event","instanceId":"ws1","event":{"type":"session.renamed","location":{"directory":"/repo","workspaceID":"remote-1"},"data":{"sessionID":"ses_child","title":"Foreign rename"}}}),
+        ] {
+            watch.signals.observe(&frame);
+        }
+        let (_, hints) = watch.take_session_activity();
+        let observed: Vec<_> = hints
+            .into_iter()
+            .map(|h| (h.workspace, h.session, h.kind, h.directory))
+            .collect();
+        assert_eq!(
+            observed,
+            vec![
+                (
+                    "ws1".into(),
+                    "ses_child".into(),
+                    SessionActivityKind::ChildCreated {
+                        parent_id: "ses_root".into(),
+                        title: "Explore".into(),
+                        updated: 100,
+                    },
+                    Some("/repo".into()),
+                ),
+                (
+                    "ws1".into(),
+                    "ses_fork".into(),
+                    SessionActivityKind::ChildCreated {
+                        parent_id: "ses_root".into(),
+                        title: String::new(),
+                        updated: 200,
+                    },
+                    Some("/repo".into()),
+                ),
+                (
+                    "ws1".into(),
+                    "ses_child".into(),
+                    SessionActivityKind::Renamed("Renamed child".into()),
+                    Some("/repo".into()),
+                ),
+            ]
         );
     }
 

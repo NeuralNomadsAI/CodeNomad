@@ -690,3 +690,99 @@ fn active_hydration_retains_continuation_cursor_across_calls_until_tail_complete
     let _ = std::net::TcpStream::connect(addr);
     let _ = server.join();
 }
+
+#[test]
+fn sse_child_created_and_renamed_update_children_only_for_authenticated_matching_connection() {
+    use codenomad_client::stream::{SessionActivityHint, SessionActivityKind};
+    use std::collections::VecDeque;
+
+    let mut state = crate::init();
+    crate::gallery::shell::fixture(&mut state);
+    let conn_a = crate::backend::Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
+    let conn_b = crate::backend::Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
+    let project = crate::catalog::Project {
+        id: "ws1".into(),
+        path: "/repo".into(),
+        temporary: false,
+    };
+    if let Some(l) = state.screen.launcher_mut() {
+        l.connection = Some(conn_a.clone());
+        l.project = Some(project.clone());
+    }
+    let mut ui = crate::workspace::Ui::new();
+    ui.entries[0].project = Some(project.clone());
+    ui.entries[0].binding = Some(conn_a.clone());
+
+    let mk_hint = |ws: &str, sid: &str, kind: SessionActivityKind| SessionActivityHint {
+        workspace: ws.into(),
+        session: sid.into(),
+        kind,
+        observed: 1,
+        directory: Some("/repo".into()),
+    };
+
+    // 1. Valid workspace + matching connection records live child and applies rename.
+    let hints = VecDeque::from([
+        mk_hint(
+            "ws1",
+            "ses_child",
+            SessionActivityKind::ChildCreated {
+                parent_id: "ses_root".into(),
+                title: "Explore".into(),
+                updated: 100,
+            },
+        ),
+        mk_hint(
+            "ws1",
+            "ses_child",
+            SessionActivityKind::Renamed("Explore updated".into()),
+        ),
+        // Different workspace must be ignored for ws1.
+        mk_hint(
+            "ws_other",
+            "ses_cross",
+            SessionActivityKind::ChildCreated {
+                parent_id: "ses_root".into(),
+                title: "Cross".into(),
+                updated: 200,
+            },
+        ),
+    ]);
+    assert!(super::super::hints::apply_hints(
+        &mut ui, &mut state, 1, hints, 1.0, true
+    ));
+    let children = conn_a.session_children(&project, "ses_root");
+    assert_eq!(children.len(), 1);
+    assert_eq!(children[0].id, "ses_child");
+    assert_eq!(children[0].title, "Explore updated");
+
+    // 2. authentication_required fences new child hints.
+    state.screen.launcher_mut().unwrap().authentication_required = true;
+    let blocked_hints = VecDeque::from([mk_hint(
+        "ws1",
+        "ses_blocked_auth",
+        SessionActivityKind::ChildCreated {
+            parent_id: "ses_root".into(),
+            title: "Blocked".into(),
+            updated: 300,
+        },
+    )]);
+    super::super::hints::apply_hints(&mut ui, &mut state, 1, blocked_hints, 2.0, true);
+    assert_eq!(conn_a.session_children(&project, "ses_root").len(), 1);
+
+    // 3. Mismatched connection binding fences new child hints.
+    state.screen.launcher_mut().unwrap().authentication_required = false;
+    state.screen.launcher_mut().unwrap().connection = Some(conn_b.clone());
+    let stale_conn_hints = VecDeque::from([mk_hint(
+        "ws1",
+        "ses_stale_conn",
+        SessionActivityKind::ChildCreated {
+            parent_id: "ses_root".into(),
+            title: "Stale".into(),
+            updated: 400,
+        },
+    )]);
+    super::super::hints::apply_hints(&mut ui, &mut state, 1, stale_conn_hints, 3.0, true);
+    assert!(conn_b.session_children(&project, "ses_root").is_empty());
+    assert_eq!(conn_a.session_children(&project, "ses_root").len(), 1);
+}
