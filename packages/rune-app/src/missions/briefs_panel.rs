@@ -108,6 +108,7 @@ impl Panel {
                     template: draft.template,
                     profiles: draft.profiles.clone(),
                     task_mode: None,
+                    start_on_creation: None,
                 },
                 draft.brief_library.clone(),
             ),

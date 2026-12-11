@@ -18,6 +18,8 @@ pub struct MissionBrief {
     pub profiles: Option<Profiles>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub task_mode: Option<TaskMode>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub start_on_creation: Option<bool>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -76,6 +78,7 @@ fn parse_mission_model(value: &Value) -> Option<UserMissionModel> {
                 | "template"
                 | "profiles"
                 | "taskMode"
+                | "startOnCreation"
         )
     }) {
         return None;
@@ -108,6 +111,9 @@ fn parse_mission_model(value: &Value) -> Option<UserMissionModel> {
     if let Some(v) = map.get("profiles") {
         parse_profiles(v, template.roles())?;
     }
+    if let Some(v) = map.get("startOnCreation") {
+        v.as_bool()?;
+    }
     Some(UserMissionModel {
         id: id.to_owned(),
         name: trimmed_name.to_owned(),
@@ -128,6 +134,12 @@ pub fn upsert_mission_model_value(
     brief: &MissionBrief,
 ) -> Option<Value> {
     let mut raw = serde_json::to_value(brief).ok()?;
+    if brief.start_on_creation.is_none()
+        && let Some(previous) = models.iter().find(|model| model.id == id)
+        && let Some(start) = previous.brief.start_on_creation
+    {
+        raw["startOnCreation"] = json!(start);
+    }
     raw["version"] = json!(1);
     raw["id"] = json!(id);
     raw["name"] = json!(js_trim(name));
@@ -190,24 +202,32 @@ mod tests {
             "name":" Old ","template":"debug","objective":"old","notes":" ","profiles":{"roles":{}}});
         let library = normalize_mission_models(Some(&json!([record])));
         let id = "114633fb-53c4-477c-8b01-4cc5c177724b";
-        let brief = MissionBrief {
+        let mut brief = MissionBrief {
             objective: "  Objective ".into(),
             notes: "\n ".into(),
             template: Template::Custom,
             profiles: Some(Profiles::default()),
             task_mode: None,
+            start_on_creation: Some(true),
         };
         let next = upsert_mission_model_value(&library, id, " New\n   name ", &brief).unwrap();
         assert_eq!(next[0], record);
+        assert_eq!(library[0].brief.start_on_creation, None);
         let saved = normalize_mission_models(Some(&next));
+        assert_eq!(saved[1].brief.start_on_creation, Some(true));
         assert_eq!(saved[1].configuration_title(), "New name");
         assert_eq!(saved[1].brief.objective, "Objective");
         assert_eq!(saved[1].brief.notes, "\n ");
         assert_eq!(next[1]["profiles"], json!({}));
         assert!(next[1].get("taskMode").is_none());
+        brief.start_on_creation = None;
         let replaced = upsert_mission_model_value(&saved, id, "Updated", &brief).unwrap();
         assert_eq!(replaced.as_array().unwrap().len(), 2);
         assert_eq!(replaced[1]["name"], "Updated");
+        assert_eq!(replaced[1]["startOnCreation"], true);
+        brief.start_on_creation = Some(false);
+        let paused = upsert_mission_model_value(&saved, id, "Paused", &brief).unwrap();
+        assert_eq!(paused[1]["startOnCreation"], false);
     }
 
     #[test]
