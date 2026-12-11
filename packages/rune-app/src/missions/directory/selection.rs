@@ -37,22 +37,37 @@ impl Panel {
         self.follow_conversation = !self.follow_conversation;
         self.overflow_menu_open = false;
         self.close_reader();
-        self.follow_selected_conversation();
+        self.queue_conversation();
     }
 
-    fn follow_selected_conversation(&mut self) {
-        self.pending_conversation = self.follow_conversation.then(|| self.navigation_epoch());
+    fn queue_conversation(&mut self) {
+        self.pending_conversation = self.follow_conversation.then(|| super::PendingConversation {
+            epoch: self.navigation_epoch(),
+            question: None,
+        });
         if self.follow_conversation {
             (self.wake)();
         }
     }
 
+    // Row activation also reveals its question. The toolbar always targets the owner.
+    pub(in crate::missions) fn activate_selected_question(&mut self) -> Option<RequestIdentity> {
+        let question = self.selected_question()?;
+        if let Some(pending) = &mut self.pending_conversation {
+            pending.question = Some(question);
+            None
+        } else {
+            Some(question)
+        }
+    }
+
     pub(crate) fn take_pending_conversation(&mut self) -> Option<(String, Option<RequestIdentity>)> {
-        if self.pending_conversation? != self.navigation_epoch() || !self.visible {
+        let pending = self.pending_conversation.as_ref()?;
+        if pending.epoch != self.navigation_epoch() || !self.visible {
             self.pending_conversation = None;
             return None;
         }
-        let question = self.selected_question();
+        let question = pending.question.as_ref().filter(|q| self.matches_active_question(q)).cloned();
         let id = question
             .as_ref()
             .map(|q| q.session_id.clone())
@@ -245,7 +260,7 @@ impl Panel {
             self.detail.cancel_lookup();
             self.reader.follow_mission_selection(id);
         }
-        self.follow_selected_conversation();
+        self.queue_conversation();
     }
 
     pub(in crate::missions) fn ensure_ancestors_expanded(&mut self, id: &str) {
@@ -313,7 +328,7 @@ impl Panel {
             task_key: task_key.to_owned(),
         });
         self.acknowledge_task(mission_id, task_id, task_key);
-        self.follow_selected_conversation();
+        self.queue_conversation();
         if viewing {
             self.reader.open_task(
                 mission_id.to_owned(),

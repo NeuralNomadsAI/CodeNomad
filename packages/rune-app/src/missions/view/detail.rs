@@ -189,9 +189,8 @@ pub(super) fn detail<S: 'static>(
             move |s: &mut S, task_id: String, task_key: String, tx: &mut Tx| {
                 if let Some(panel) = task_owner.get(s).0 {
                     let followed = panel.select_task(&mission_id, &task_id, &task_key);
-                    let question = (!panel.follow_conversation
-                        && panel.selected.as_deref() == Some(mission_id.as_str()))
-                        .then(|| panel.selected_question())
+                    let question = (panel.selected.as_deref() == Some(mission_id.as_str()))
+                        .then(|| panel.activate_selected_question())
                         .flatten();
                     if followed {
                         on_reader_open(s, tx);

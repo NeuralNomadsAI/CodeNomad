@@ -264,6 +264,14 @@ mod tests {
                 rt.state.0.take_pending_conversation(),
                 Some((helper.session_id.clone(), Some(helper.clone())))
             );
+            rt.click("mission-toolbar-open-conversation");
+            rt.frame(0.02);
+            rt.click("mission-toolbar-open-conversation");
+            rt.frame(0.02);
+            assert_eq!(
+                rt.state.0.take_pending_conversation(),
+                Some(("worker-session".into(), None))
+            );
             rt.state.0.follow_conversation = false;
             rt.update(|s, tx| {
                 s.0.settle_question(&coordinator);

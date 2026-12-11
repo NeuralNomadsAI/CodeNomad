@@ -201,9 +201,9 @@ pub(crate) fn panel_body_with_model_prefs<S: 'static>(
             move |state, tx| {
                 if let Some(panel) = scoped_row.get(state).0 {
                     panel.select(&id);
-                    if !panel.follow_conversation && panel.selected.as_deref() == Some(id.as_str())
+                    if panel.selected.as_deref() == Some(id.as_str())
                         && let (Some(open), Some(question)) =
-                            (&open_row_question, panel.selected_question())
+                            (&open_row_question, panel.activate_selected_question())
                     {
                         open(state, question, tx);
                     }

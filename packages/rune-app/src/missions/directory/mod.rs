@@ -101,6 +101,11 @@ pub(super) struct SelectedTask {
     pub task_key: String,
 }
 
+struct PendingConversation {
+    epoch: (u64, u64),
+    question: Option<codenomad_client::missions::RequestIdentity>,
+}
+
 pub(crate) struct Panel {
     /// Preferences → General `confirmMissionDelete`, refreshed by the workspace poll.
     pub(crate) confirm_delete: bool,
@@ -126,7 +131,7 @@ pub(crate) struct Panel {
     pub(crate) selected: Option<String>,
     pub(super) selected_task: Option<SelectedTask>,
     pub(super) follow_conversation: bool,
-    pending_conversation: Option<(u64, u64)>,
+    pending_conversation: Option<PendingConversation>,
     selected_task_lookup_failed: Option<(String, String)>,
     navigation_epoch: u64,
     pub(super) detail: Detail,

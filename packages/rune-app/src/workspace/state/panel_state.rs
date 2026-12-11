@@ -434,9 +434,8 @@ fn open_mission_target(
         if let Some(files) = &mut s.files {
             files.close_reader();
         }
-        if close_mission_reader(s).is_some() {
-            crate::chat::reading::restore_position(s, tx);
-        }
+        close_mission_reader(s);
+        crate::chat::reading::restore_position(s, tx);
         s.shell.close_floating(tx);
     }
     crate::launcher::choose_mission_conversation(s, session_id, Some(panel_epoch), question, tx);
