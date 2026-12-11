@@ -1,9 +1,6 @@
 use super::Scoped;
 use crate::{
-    missions::{
-        directory::{Panel, StagedAction, StagedPrimaryKind, ToolbarStaging},
-        task_rows::OpenTask,
-    },
+    missions::directory::{Panel, StagedAction, StagedPrimaryKind, ToolbarStaging},
     strings::t,
 };
 use codenomad_client::missions::{RunState, Status};
@@ -35,21 +32,18 @@ fn mission_menu_item<S: 'static>(
 fn conversation_button<S: 'static>(
     ui: &Panel,
     scoped: Scoped<S>,
-    open: Option<OpenTask<S>>,
     label: &'static str,
 ) -> El {
     mtheme::toolbar_icon_button(
         &mtheme::ARROW_UP_RIGHT,
         label,
         ActionTone::Neutral,
-        open.is_none() || (!ui.follow_conversation && ui.selected_conversation().is_none()),
+        !ui.follow_conversation && ui.selected_conversation().is_none(),
         false,
         Some(ui.follow_conversation),
         move |state, tx| {
             if let Some(panel) = scoped.get(state).0 {
-                if let (Some(open), Some(id)) = (&open, panel.toggle_conversation()) {
-                    open(state, id, tx);
-                }
+                panel.toggle_conversation();
                 tx.instant();
             }
         },
@@ -61,7 +55,6 @@ pub(super) fn build_selection_toolbar<S: 'static>(
     ui: &Panel,
     scoped: Scoped<S>,
     staged: ToolbarStaging,
-    open_task: Option<OpenTask<S>>,
     on_reader_open: fn(&mut S, &mut Tx),
 ) -> (El, Option<El>) {
     let Some(selected_id) = ui.selected.clone() else {
@@ -120,7 +113,6 @@ pub(super) fn build_selection_toolbar<S: 'static>(
         let open_btn = conversation_button(
             ui,
             scoped.clone(),
-            open_task,
             t("missionsPanel.task.openConversation"),
         );
 
@@ -359,7 +351,6 @@ pub(super) fn build_selection_toolbar<S: 'static>(
     let open_btn = conversation_button(
         ui,
         scoped.clone(),
-        open_task,
         t("missionsPanel.action.openConversation"),
     );
 

@@ -308,6 +308,7 @@ fn uncertain_creation_reconciles_via_creation_receipt() {
     rt.block_on(async {
         let http = Http::new().await;
         let mut panel = make_panel(&http);
+        panel.follow_conversation = true;
         panel.one_time.prefs_loaded = true;
 
         panel.open_create_mission();
@@ -431,6 +432,12 @@ fn uncertain_creation_reconciles_via_creation_receipt() {
             !p.one_time.is_open() && p.selected.as_deref() == Some("msn_reconciled_1")
         })
         .await;
+        panel.fixture_set_visible(true);
+        assert!(panel.take_pending_conversation().is_none());
+        let mut created = summary("msn_reconciled_1", "Recovered", 1);
+        created.coordinator_session_id = "ses_rec".into();
+        panel.summaries.push(created);
+        assert_eq!(panel.take_pending_conversation(), Some(("ses_rec".into(), None)));
     });
 }
 
@@ -1079,7 +1086,6 @@ fn create_profile_pickers_use_select_dropdowns_and_respect_model_visibility() {
                 crate::missions::panel_body_with_model_prefs(
                     &s.0,
                     |s: &mut (Panel, TextEdit, serde_json::Value)| (Some(&mut s.0), &mut s.1),
-                    None,
                     None,
                     None,
                     false,

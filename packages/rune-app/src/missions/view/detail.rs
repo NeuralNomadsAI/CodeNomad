@@ -81,7 +81,6 @@ pub(super) fn detail<S: 'static>(
                     if let Some(panel) = nav_owner.get(s).0 {
                         let on_page = panel.summaries.iter().any(|row| row.id == target_id);
                         panel.select_mission(&target_id);
-                        panel.follow_selected_conversation();
                         panel.ensure_ancestors_expanded(&target_id);
                         if !on_page {
                             panel.refresh();
@@ -190,14 +189,10 @@ pub(super) fn detail<S: 'static>(
             move |s: &mut S, task_id: String, task_key: String, tx: &mut Tx| {
                 if let Some(panel) = task_owner.get(s).0 {
                     let followed = panel.select_task(&mission_id, &task_id, &task_key);
-                    let question = if panel.follow_conversation {
-                        panel.follow_selected_conversation();
-                        None
-                    } else if panel.selected.as_deref() == Some(mission_id.as_str()) {
-                        panel.selected_question()
-                    } else {
-                        None
-                    };
+                    let question = (!panel.follow_conversation
+                        && panel.selected.as_deref() == Some(mission_id.as_str()))
+                        .then(|| panel.selected_question())
+                        .flatten();
                     if followed {
                         on_reader_open(s, tx);
                     }

@@ -33,18 +33,14 @@ impl Panel {
             .map(str::to_owned)
     }
 
-    pub(in crate::missions) fn toggle_conversation(&mut self) -> Option<String> {
+    pub(in crate::missions) fn toggle_conversation(&mut self) {
         self.follow_conversation = !self.follow_conversation;
         self.overflow_menu_open = false;
         self.close_reader();
-        if self.follow_conversation {
-            self.selected_conversation()
-        } else {
-            None
-        }
+        self.follow_selected_conversation();
     }
 
-    pub(in crate::missions) fn follow_selected_conversation(&mut self) {
+    fn follow_selected_conversation(&mut self) {
         self.pending_conversation = self.follow_conversation.then(|| self.navigation_epoch());
         if self.follow_conversation {
             (self.wake)();
@@ -249,6 +245,7 @@ impl Panel {
             self.detail.cancel_lookup();
             self.reader.follow_mission_selection(id);
         }
+        self.follow_selected_conversation();
     }
 
     pub(in crate::missions) fn ensure_ancestors_expanded(&mut self, id: &str) {
@@ -316,6 +313,7 @@ impl Panel {
             task_key: task_key.to_owned(),
         });
         self.acknowledge_task(mission_id, task_id, task_key);
+        self.follow_selected_conversation();
         if viewing {
             self.reader.open_task(
                 mission_id.to_owned(),
@@ -358,7 +356,6 @@ impl Panel {
         }
         self.expanded_missions.insert(id.to_owned());
         self.select(id);
-        self.follow_selected_conversation();
     }
 
     pub(crate) fn has_eye_trigger(&self, key: &str) -> bool {

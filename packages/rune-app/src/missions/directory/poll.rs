@@ -164,7 +164,7 @@ impl Panel {
                     self.expanded_missions.insert(pid.clone());
                     self.ensure_ancestors_expanded(&pid);
                 }
-                self.selected = Some(id.clone());
+                self.select_mission(&id);
                 self.expanded_missions.insert(id);
                 self.refresh();
             }

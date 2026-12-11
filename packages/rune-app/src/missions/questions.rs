@@ -224,7 +224,6 @@ mod tests {
                                 (Some(&mut s.0), &mut s.1)
                             },
                             None,
-                            None,
                             Some(Rc::new(
                                 |state: &mut (Panel, TextEdit, Vec<RequestIdentity>),
                                  request,

@@ -124,7 +124,6 @@ pub(crate) fn mission_panel(s: &State, touch: bool) -> El {
             panel,
             mission_edit,
             actions,
-            Some(std::rc::Rc::new(open_mission_conversation)),
             Some(std::rc::Rc::new(open_mission_question)),
             touch,
             on_mission_reader_open,

@@ -10,7 +10,6 @@ use self::{
 use super::{
     directory::{Kind, Panel},
     questions::OpenQuestion,
-    task_rows::OpenTask,
 };
 use crate::strings::{locale, t};
 #[cfg(test)]
@@ -58,7 +57,7 @@ impl<S> Scoped<S> {
 /// Panel content only. The Shell owns its occurrence, visibility and mounting.
 #[cfg(test)]
 pub(crate) fn panel<S: 'static>(ui: &Panel, owner: Owner<S>) -> El {
-    panel_body(ui, owner, None, None, None, false, |_, _| {})
+    panel_body(ui, owner, None, None, false, |_, _| {})
 }
 
 #[cfg(test)]
@@ -66,7 +65,6 @@ pub(crate) fn panel_body<S: 'static>(
     ui: &Panel,
     owner: Owner<S>,
     actions: Option<El>,
-    open_task: Option<OpenTask<S>>,
     open_question: Option<OpenQuestion<S>>,
     touch: bool,
     on_reader_open: fn(&mut S, &mut Tx),
@@ -75,7 +73,6 @@ pub(crate) fn panel_body<S: 'static>(
         ui,
         owner,
         actions,
-        open_task,
         open_question,
         touch,
         on_reader_open,
@@ -88,7 +85,6 @@ pub(crate) fn panel_body_with_model_prefs<S: 'static>(
     ui: &Panel,
     owner: Owner<S>,
     mut actions: Option<El>,
-    open_task: Option<OpenTask<S>>,
     open_question: Option<OpenQuestion<S>>,
     touch: bool,
     on_reader_open: fn(&mut S, &mut Tx),
@@ -205,14 +201,11 @@ pub(crate) fn panel_body_with_model_prefs<S: 'static>(
             move |state, tx| {
                 if let Some(panel) = scoped_row.get(state).0 {
                     panel.select(&id);
-                    if panel.selected.as_deref() == Some(id.as_str()) {
-                        if panel.follow_conversation {
-                            panel.follow_selected_conversation();
-                        } else if let (Some(open), Some(question)) =
+                    if !panel.follow_conversation && panel.selected.as_deref() == Some(id.as_str())
+                        && let (Some(open), Some(question)) =
                             (&open_row_question, panel.selected_question())
-                        {
-                            open(state, question, tx);
-                        }
+                    {
+                        open(state, question, tx);
                     }
                     tx.instant();
                 }
@@ -472,7 +465,6 @@ pub(crate) fn panel_body_with_model_prefs<S: 'static>(
         ui,
         toolbar_scoped,
         staged,
-        open_task.clone(),
         on_reader_open,
     );
     let search_field = (!ui.summaries.is_empty()).then_some(field);
