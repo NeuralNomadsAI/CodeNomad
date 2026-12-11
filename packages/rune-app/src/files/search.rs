@@ -63,7 +63,7 @@ impl FileSearch {
 
     pub fn close(&mut self, tx: &mut Tx) {
         self.open = false;
-        tx.focus("file-search-toggle", true);
+        tx.focus("file-search-toggle", tx.focus_visible() || tx.by_keys());
     }
 
     pub fn on_query_changed(&mut self, text: &str, revision: u64) -> Option<usize> {

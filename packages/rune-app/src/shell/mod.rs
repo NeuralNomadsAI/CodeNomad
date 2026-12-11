@@ -232,7 +232,11 @@ pub fn reader(
 }
 
 pub fn sync(s: &mut State) {
-    crate::git::show(s, s.shell.visible(1) && workspace::files_tab(s));
+    let git_panel_mounted = right_panel_visible(s)
+        && !crate::preview::is_active_sidecar(s)
+        && s.panel_scripts.active.is_none()
+        && right_panel::effective_active_tab(s) == workspace::RightPanelTab::Files;
+    crate::git::show(s, git_panel_mounted);
 }
 
 pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
@@ -456,6 +460,7 @@ pub fn keys(s: &mut State, event: &rune::KeyEvent, tx: &mut Tx) -> bool {
                 files.close_reader();
             }
             crate::chat::reading::restore_position(s, tx);
+            tx.focus("composer", tx.focus_visible() || tx.by_keys());
             return true;
         }
         if workspace::mission_has_reader(s) {
