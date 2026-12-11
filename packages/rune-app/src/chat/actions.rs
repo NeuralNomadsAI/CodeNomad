@@ -413,7 +413,14 @@ impl Display {
 
     pub(super) fn group_expanded(&self, keys: &[String]) -> Option<bool> {
         keys.iter()
-            .filter_map(|key| self.active.expansion.get(key).copied())
+            .flat_map(|key| {
+                let direct = self.active.expansion.get(key).copied();
+                let member = key
+                    .strip_prefix("group-")
+                    .and_then(|member| self.active.expansion.get(member).copied())
+                    .filter(|(_, expanded)| *expanded);
+                [direct, member].into_iter().flatten()
+            })
             .max_by_key(|(serial, _)| *serial)
             .map(|(_, expanded)| expanded)
     }
