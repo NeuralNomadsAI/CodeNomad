@@ -56,6 +56,8 @@ Rune 软件包使用 `apiVersion: 1` 并声明 `session.context`。审查会列�
 | `images.conversation` | 打开或开始此项目的“Design”对话。 |
 | `opencode.agents` | 在此扩展启用期间，将其附带的 OpenCode 智能体和技能（如 Design 智能体及其图像技能）添加到 OpenCode。 |
 | `panel.preferences` | 记住此面板自身的设置。 |
+| `panel.clipboard` | 在触发面板操作时将文本复制到剪贴板。 |
+| `panel.links` | 通过面板操作打开外部链接、工作区文件、网页预览或已配置的 SideCar。 |
 | `panel.notes` | 为此项目的每个对话保存一条笔记，列出和删除笔记，并打开其对话。移除此扩展会删除这些笔记。 |
 | `repository.workItems.read` | 读取此项目的仓库名称及其在 GitHub、GitLab 或 Gitea/Forgejo 上的 issue 和 pull request(通过已登录的 gh、glab 或 tea,公开仓库可匿名读取),并在浏览器中打开。 |
 | `repository.worktrees.read`(需要 `repository.workItems.read`) | 查看哪些 issue 和 pull request 拥有 CodeNomad 创建的本地分支,以及是否有 worktree 使用该分支。 |

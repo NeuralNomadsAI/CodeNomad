@@ -21,7 +21,8 @@ use crate::{
 };
 pub use header_tabs::{
     ContextMeterDensity, PanelTabsInteraction, RIGHT_PANEL_TABS_SCROLL_KEY, connection_indicator,
-    context_meter, panel_tabs, panel_tabs_in_direction, panel_tabs_interactive, right_panel_header,
+    context_meter, panel_tabs, panel_tabs_in_direction, panel_tabs_interactive,
+    panel_tabs_interactive_with_badges, right_panel_header,
 };
 pub use popup_fallback::{PopupMenuRequest, popup_fallback};
 use rune::{App, AppSpec, Cx, El, Icon, Tx, col, el, row, text};

@@ -17,7 +17,7 @@ use rune_theme_codenomad::{
     settings, status_panel,
 };
 
-use super::runtime::{Lent, Request, build_panel};
+use super::runtime::{Lent, LinkTarget, Request, build_panel};
 use crate::{State, backend::Backend, strings};
 
 #[derive(Default)]
@@ -28,8 +28,10 @@ struct Bridge {
     prefs_revision: u64,
     reattach: bool,
     closed: bool,
+    badge: Option<String>,
     prefills: Vec<String>,
     shows: Vec<String>,
+    links: Vec<(LinkTarget, codenomad_panel_script::Completer)>,
     worktrees_changed: bool,
     notes_changed: bool,
     plugin_global_changed: bool,
@@ -93,7 +95,12 @@ impl DetachedWindow {
     }
 
     pub(super) fn close(&mut self) {
-        lock_bridge(&self.bridge).closed = true;
+        let mut bridge = lock_bridge(&self.bridge);
+        bridge.closed = true;
+        for (_, done) in bridge.links.drain(..) {
+            done.complete("unavailable");
+        }
+        drop(bridge);
         #[cfg(test)]
         {
             self.test_lifetime = None;
@@ -169,21 +176,24 @@ impl Drop for FloatingState {
 
 fn setup_floating(state: &mut FloatingState, wake: rune::Waker) {
     let floating_wake: codenomad_client::Wake = Arc::new(move || wake());
-    let initial_dark = {
+    let (initial_dark, initial_locale) = {
         let mut b = lock_bridge(&state.bridge);
         b.window_wake = Some(floating_wake.clone());
-        b.dark
+        let locale = if b.locale.is_empty() { "en" } else { b.locale };
+        (b.dark, locale)
     };
     if let Some((backend, package, modules)) = state.pending.take() {
-        let (panel, lent) = build_panel::<FloatingState>(
-            backend,
-            &package,
-            modules,
-            state.session_cell.clone(),
-            initial_dark,
-            &floating_wake,
-            |s: &mut FloatingState| &mut s.fields,
-        );
+        let (panel, lent) = strings::with_locale(initial_locale, || {
+            build_panel::<FloatingState>(
+                backend,
+                &package,
+                modules,
+                state.session_cell.clone(),
+                initial_dark,
+                &floating_wake,
+                |s: &mut FloatingState| &mut s.fields,
+            )
+        });
         state.panel = Some(panel);
         state.lent = Some(lent);
     }
@@ -283,8 +293,10 @@ fn render_floating(state: &FloatingState, cx: &mut Cx<FloatingState>) -> El {
         crate::settings::appearance::render_with(cx, &prefs, system_more, false, |_| build(locale))
     } else {
         let system_dark = cx.system_dark();
-        settings::render(cx, system_dark, None, |_| build(fallback_locale))
-            .locale_direction(fallback_locale)
+        strings::with_locale(fallback_locale, || {
+            settings::render(cx, system_dark, None, |_| build(fallback_locale))
+        })
+        .locale_direction(fallback_locale)
     }
 }
 
@@ -382,6 +394,15 @@ fn poll_floating(state: &mut FloatingState, now: f64, tx: &mut Tx) -> bool {
                         Request::OpenWorkItem(url, done) => {
                             super::runtime::open_work_item::<FloatingState>(&url, done, tx)
                         }
+                        Request::CopyText(text, done) => {
+                            super::runtime::copy_text::<FloatingState>(text, done, tx)
+                        }
+                        Request::OpenLink(LinkTarget::Url(url), done) => {
+                            super::runtime::open_work_item::<FloatingState>(&url, done, tx)
+                        }
+                        Request::OpenLink(target, done) => {
+                            b.links.push((target, done));
+                        }
                         Request::ConfirmWorktree(pending) => {
                             if b.session.as_deref() != Some(pending.session.as_str()) {
                                 pending.refuse("changed");
@@ -401,7 +422,19 @@ fn poll_floating(state: &mut FloatingState, now: f64, tx: &mut Tx) -> bool {
             }
         }
         panel.sync_fields(&mut state.fields);
-        changed |= panel.script().poll(now, tx);
+        let (script_changed, next_badge) = strings::with_locale(locale, || {
+            let script_changed = panel.script().poll(now, tx);
+            let next_badge = panel.tab_badge();
+            (script_changed, next_badge)
+        });
+        changed |= script_changed;
+        let mut b = lock_bridge(&state.bridge);
+        if b.badge != next_badge {
+            b.badge = next_badge;
+            if let Some(wake) = &state.main_wake {
+                wake();
+            }
+        }
     }
     changed
 }
@@ -429,6 +462,11 @@ pub(crate) fn detach_active(s: &mut State, _tx: &mut Tx) {
     {
         pending.refuse("changed");
     }
+    let initial_badge = s
+        .panel_scripts
+        .panels
+        .get(&id)
+        .and_then(|running| running.badge.borrow().clone());
     if let Some(running) = s.panel_scripts.panels.get(&id) {
         running.suspend();
     }
@@ -438,7 +476,15 @@ pub(crate) fn detach_active(s: &mut State, _tx: &mut Tx) {
     let shared = s.settings.shared.clone();
     let wake = s.wake.clone();
     let detached = open_detached_window(
-        backend, package, modules, session, locale, dark, shared, wake,
+        backend,
+        package,
+        modules,
+        session,
+        locale,
+        dark,
+        initial_badge,
+        shared,
+        wake,
     );
     s.panel_scripts.detached.insert(id, detached);
 }
@@ -462,6 +508,7 @@ fn open_detached_window(
     session: Option<String>,
     locale: &'static str,
     dark: bool,
+    initial_badge: Option<String>,
     shared: Rc<RefCell<crate::settings::Preferences>>,
     main_wake: codenomad_client::Wake,
 ) -> DetachedWindow {
@@ -474,8 +521,10 @@ fn open_detached_window(
         prefs_revision,
         reattach: false,
         closed: false,
+        badge: initial_badge,
         prefills: Vec::new(),
         shows: Vec::new(),
+        links: Vec::new(),
         notes_changed: false,
         plugin_global_changed: false,
         plugin_session_changed: false,
@@ -543,6 +592,8 @@ pub(super) fn poll_detached(
     let mut dead_ids = Vec::new();
     let mut prefills = Vec::new();
     let mut shows = Vec::new();
+    let mut links = Vec::new();
+    let mut badges: Vec<(String, Option<String>)> = Vec::new();
     let prefs_revision = s.settings.shared.borrow().revision();
 
     for (id, entry) in &s.panel_scripts.detached {
@@ -571,12 +622,23 @@ pub(super) fn poll_detached(
             }
             changed = true;
         }
+        badges.push((id.clone(), b.badge.clone()));
         prefills.append(&mut b.prefills);
         shows.append(&mut b.shows);
+        links.append(&mut b.links);
         if b.reattach {
             reattach_ids.push(id.clone());
         } else if !alive {
             dead_ids.push(id.clone());
+        }
+    }
+
+    for (id, badge) in badges {
+        if let Some(running) = s.panel_scripts.panels.get(&id)
+            && *running.badge.borrow() != badge
+        {
+            *running.badge.borrow_mut() = badge;
+            changed = true;
         }
     }
 
@@ -610,6 +672,10 @@ pub(super) fn poll_detached(
     }
     for session_id in shows {
         crate::launcher::choose_mission_conversation(s, session_id, None, None, tx);
+        changed = true;
+    }
+    for (target, done) in links {
+        super::runtime::open_panel_link(s, target, done, tx);
         changed = true;
     }
     changed

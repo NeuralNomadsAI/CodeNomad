@@ -56,6 +56,8 @@ impl Services for StandIn {
             Method::NotesOpen => "notes.open",
             Method::PluginGetData => "plugin.getData",
             Method::PluginAction => "plugin.action",
+            Method::ClipboardWriteText => "clipboard.writeText",
+            Method::LinksOpen => "links.open",
         };
         eprintln!("panel-preview: {name} {input:?}");
         done.complete(data(&self.calls[name]));
@@ -82,6 +84,21 @@ impl Services for StandIn {
         match style {
             "time" => clock,
             "date" => date,
+            "relative" => {
+                let now_ms = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(0, |d| d.as_millis() as i64);
+                let mins = (now_ms.saturating_sub(ms)).max(0) / 60_000;
+                if mins < 1 {
+                    "just now".into()
+                } else if mins < 60 {
+                    format!("{mins}m ago")
+                } else if mins < 1440 {
+                    format!("{}h ago", mins / 60)
+                } else {
+                    format!("{}d ago", mins / 1440)
+                }
+            }
             _ => format!("{date} {clock}"),
         }
     }

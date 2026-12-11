@@ -1713,6 +1713,8 @@
   "panelExtensions.api4.images.conversation": "Открывать или начинать разговор «Design» этого проекта.",
   "panelExtensions.api4.integration.viewport": "Отображать и управлять живым вьюпортом подключённой интеграции OpenCode.",
   "panelExtensions.api4.opencode.designAgent": "Добавляет в OpenCode агент Design от CodeNomad и его навыки работы с изображениями, пока это расширение включено.",
+  "panelExtensions.api4.panel.clipboard": "Копировать текст в буфер обмена при выполнении действия на панели.",
+  "panelExtensions.api4.panel.links": "Открывать внешние ссылки, файлы проекта, веб-предпросмотры или настроенные SideCar из панели.",
   "panelExtensions.api4.panel.notes": "Хранить по одной заметке на каждый разговор этого проекта, показывать и удалять заметки и открывать их разговоры. Удаление расширения удаляет заметки.",
   "panelExtensions.api4.panel.preferences": "Запоминать собственные настройки этой панели.",
   "panelExtensions.api4.permissions": "Разрешения в дополнение к идентификатору текущей сессии, языку и оформлению:",

@@ -249,6 +249,18 @@ pub fn panel_tabs_interactive<S: 'static>(
     interaction: Option<PanelTabsInteraction<'_, S>>,
     activate: impl Fn(&mut S, usize, &mut Tx) + Clone + 'static,
 ) -> El {
+    panel_tabs_interactive_with_badges(title, labels, None, chosen, rtl, interaction, activate)
+}
+
+pub fn panel_tabs_interactive_with_badges<S: 'static>(
+    title: &str,
+    labels: &[&str],
+    badges: Option<&[Option<&str>]>,
+    chosen: usize,
+    rtl: bool,
+    interaction: Option<PanelTabsInteraction<'_, S>>,
+    activate: impl Fn(&mut S, usize, &mut Tx) + Clone + 'static,
+) -> El {
     let dark = layout::dark();
     let t = tokens(dark);
     let height = t.metric("tabActive", "height").px();
@@ -308,17 +320,28 @@ pub fn panel_tabs_interactive<S: 'static>(
         let nav_ids = owned_ids.clone();
         let state_mut_click = interaction.as_ref().map(|ix| ix.state_mut);
         let state_mut_esc = interaction.as_ref().map(|ix| ix.state_mut);
+        let badge = badges
+            .and_then(|list| list.get(index))
+            .copied()
+            .flatten()
+            .map(str::trim)
+            .filter(|b| !b.is_empty());
+        let a11y_label = match badge {
+            Some(badge) => format!("{label} ({badge})"),
+            None => label.to_owned(),
+        };
         // Pass logical [top, end, bottom, start]; Rune's mirror_visual flips left/right in RTL.
         let mut tab = row()
             .key(key)
             .role("tab")
-            .label(label)
+            .label(a11y_label)
             .focusable(true)
             .focus_selected(active)
             .checked(active)
             .position_in_set(index + 1, tab_count)
             .h(height)
             .px(pad_x)
+            .gap(t.space(Space::Xs).px())
             .center()
             .radius(0.0)
             .fill(background)
@@ -398,6 +421,14 @@ pub fn panel_tabs_interactive<S: 'static>(
                 }
             })
             .child(text(label).font(label_font).color(ink).a11y_hidden());
+        if let Some(badge) = badge {
+            tab = tab.child(
+                crate::chip::Chip::new(badge)
+                    .tone(crate::chip::ChipTone::AccentSoft)
+                    .hide_inner_text()
+                    .build(),
+            );
+        }
 
         if let Some(ref ix) = interaction {
             let tab_rect = ix.state.tab_rect(&tab_id);

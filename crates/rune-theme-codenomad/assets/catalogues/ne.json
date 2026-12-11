@@ -1713,6 +1713,8 @@
   "panelExtensions.api4.images.conversation": "यस परियोजनाको Design कुराकानी खोल्ने वा सुरु गर्ने।",
   "panelExtensions.api4.integration.viewport": "जडान गरिएको OpenCode एकीकरणको लाइभ भ्यूपोर्ट देखाउन र अन्तरक्रिया गर्न।",
   "panelExtensions.api4.opencode.designAgent": "यो विस्तार सक्षम रहेसम्म CodeNomad को Design agent र यसका छवि skill हरू OpenCode मा थप्छ।",
+  "panelExtensions.api4.panel.clipboard": "तपाईंले प्यानल कार्य चलाउँदा पाठलाई क्लिपबोर्डमा प्रतिलिपि गर्न।",
+  "panelExtensions.api4.panel.links": "प्यानल कार्यबाट बाह्य लिङ्क, कार्यक्षेत्र फाइल, वेब पूर्वावलोकन वा कन्फिगर गरिएका SideCar खोल्न।",
   "panelExtensions.api4.panel.notes": "यस प्रोजेक्टको प्रत्येक कुराकानीमा एउटा नोट राख्ने, नोटहरू सूचीबद्ध गर्ने र मेटाउने, र तिनका कुराकानीहरू खोल्ने। एक्सटेन्सन हटाउँदा नोटहरू मेटिन्छन्।",
   "panelExtensions.api4.panel.preferences": "यस प्यानलका आफ्नै सेटिङहरू सम्झने।",
   "panelExtensions.api4.permissions": "अनुमतिहरू, हालको सत्रको पहिचानकर्ता, भाषा र रूपका अतिरिक्त:",

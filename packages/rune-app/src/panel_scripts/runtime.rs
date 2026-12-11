@@ -21,11 +21,190 @@ use crate::{State, backend::Backend, platform, strings};
 pub(super) type Modules = std::result::Result<Vec<(String, String)>, ()>;
 
 /// What a running panel asked that only the window can do.
+pub(super) enum LinkTarget {
+    Url(String),
+    File {
+        path: String,
+        line: Option<u32>,
+    },
+    Preview(String),
+    Sidecar {
+        sidecar: codenomad_client::sidecars::SideCar,
+        backend: Backend,
+    },
+}
+
 pub(super) enum Request {
     Prefill(String, Completer),
     Show(String),
     OpenWorkItem(String, Completer),
+    CopyText(String, Completer),
+    OpenLink(LinkTarget, Completer),
     ConfirmWorktree(super::confirmation::Pending),
+}
+
+const MAX_CLIPBOARD_BYTES: usize = 64 * 1024;
+const LINK_OPEN_COOLDOWN_MS: u64 = 1_000;
+
+/// Monotonic milliseconds for link rate-limiting (immune to wall-clock steps backwards).
+fn monotonic_ms() -> u64 {
+    #[cfg(target_arch = "wasm32")]
+    {
+        use wasm_bindgen::JsCast;
+        let perf = js_sys::Reflect::get(&js_sys::global(), &"performance".into()).ok();
+        let ms = perf
+            .and_then(|p| {
+                let now_fn = js_sys::Reflect::get(&p, &"now".into()).ok()?;
+                let func: js_sys::Function = now_fn.dyn_into().ok()?;
+                func.call0(&p).ok()?.as_f64()
+            })
+            .unwrap_or_else(js_sys::Date::now);
+        if ms.is_finite() && ms >= 0.0 {
+            ms as u64
+        } else {
+            0
+        }
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        static EPOCH: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+        EPOCH
+            .get_or_init(std::time::Instant::now)
+            .elapsed()
+            .as_millis() as u64
+    }
+}
+
+fn valid_http_url(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.len() > 8192 {
+        return None;
+    }
+    let parsed = url::Url::parse(trimmed).ok()?;
+    if !matches!(parsed.scheme(), "http" | "https")
+        || !parsed.username().is_empty()
+        || parsed.password().is_some()
+        || parsed.host_str().is_none()
+    {
+        return None;
+    }
+    Some(parsed.to_string())
+}
+
+fn valid_workspace_rel_path(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty()
+        || trimmed.len() > 1024
+        || trimmed.contains(['\0', '\r', '\n'])
+        || trimmed.starts_with(['/', '\\'])
+    {
+        return None;
+    }
+    let bytes = trimmed.as_bytes();
+    if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+        return None;
+    }
+    let mut segments = Vec::new();
+    for part in trimmed.split(['/', '\\']) {
+        if part.is_empty() || part == "." {
+            continue;
+        }
+        if part == ".." {
+            return None;
+        }
+        segments.push(part);
+    }
+    if segments.is_empty() {
+        return None;
+    }
+    Some(segments.join("/"))
+}
+
+pub(super) fn open_panel_link(s: &mut State, target: LinkTarget, done: Completer, tx: &mut Tx) {
+    match target {
+        LinkTarget::Url(url) => open_work_item::<State>(&url, done, tx),
+        LinkTarget::File { path, line } => {
+            let scope = crate::git::file_link_scope(s)
+                .map(|(backend, host)| (backend.clone(), host.to_owned()));
+            let line_target =
+                line.map(
+                    |line| rune_theme_codenomad::markdown::bare_paths::FileLineTarget {
+                        start_line: line as usize,
+                        start_col: None,
+                        end_line: None,
+                    },
+                );
+            let opened = scope.is_some_and(|(backend, host)| {
+                crate::files::open_session_path_at(s, &backend, host, path, line_target)
+            });
+            done.complete(if opened { "opened" } else { "unavailable" });
+        }
+        LinkTarget::Preview(url) => {
+            let Some(sid) = crate::preview::active_session_id(s) else {
+                done.complete("unavailable");
+                return;
+            };
+            if crate::preview::active_backend(s).is_some_and(|b| b.client.pinned_transport()) {
+                done.complete("unavailable");
+                return;
+            }
+            if codenomad_client::previews::normalize_url(&url).is_err() {
+                done.complete("invalid");
+                return;
+            }
+            let tab_key = crate::preview::active_tab_key(s);
+            crate::preview::open_session_preview(s, &sid, &tab_key, Some(&url), None, tx);
+            done.complete(if crate::preview::is_open_for_session(s, &sid, &tab_key) {
+                "opened"
+            } else {
+                "unavailable"
+            });
+        }
+        LinkTarget::Sidecar { sidecar, backend } => {
+            let is_host = s.workspace.is_none()
+                || s.screen
+                    .launcher()
+                    .and_then(crate::launcher::saved_server::host)
+                    .is_some_and(|host| {
+                        host.base == backend.base && host.client.same_connection(&backend.client)
+                    });
+            let opened = if is_host {
+                if let Some(tab_key) = crate::workspace::open_tab_for_host_sidecar(s, &sidecar.id) {
+                    crate::launcher::remember_sidecar_recent(
+                        s,
+                        &sidecar.id,
+                        crate::launcher::recent::now_epoch_ms(),
+                    );
+                    crate::workspace::select(s, &tab_key, tx);
+                    true
+                } else {
+                    crate::workspace::open_sidecar_in_tab(s, sidecar, Some(backend), tx)
+                }
+            } else if let Some(tab_key) =
+                crate::workspace::open_tab_for_remote_sidecar(s, &backend, &sidecar.id)
+            {
+                crate::workspace::select(s, &tab_key, tx);
+                true
+            } else {
+                crate::workspace::open_remote_sidecar_in_tab(s, sidecar, backend, tx)
+            };
+            done.complete(if opened { "opened" } else { "unavailable" });
+        }
+    }
+}
+
+pub(super) fn copy_text<S: 'static>(text: String, done: Completer, tx: &mut Tx) {
+    crate::chat::tools::children::note_clipboard_write();
+    let slot = Arc::new(Mutex::new(Some(done)));
+    tx.copy_then(text, move |_: &mut S, result, _| {
+        if let Some(done) = slot.lock().unwrap().take() {
+            done.complete(if result.is_ok() {
+                "copied"
+            } else {
+                "unavailable"
+            });
+        }
+    });
 }
 
 pub(super) fn open_work_item<S: 'static>(url: &str, done: Completer, tx: &mut Tx) {
@@ -95,7 +274,9 @@ fn cancel_requests(requests: Vec<Request>) {
         match request {
             Request::Prefill(_, done) => done.complete("cancelled"),
             Request::Show(_) => {}
-            Request::OpenWorkItem(_, done) => done.complete("unavailable"),
+            Request::OpenWorkItem(_, done)
+            | Request::CopyText(_, done)
+            | Request::OpenLink(_, done) => done.complete("unavailable"),
             Request::ConfirmWorktree(pending) => pending.refuse("changed"),
         }
     }
@@ -248,6 +429,8 @@ pub(super) struct Shared {
     pub(super) closed: std::sync::atomic::AtomicBool,
     /// State updates waiting to be delivered to the panel script via `viewport.changed`.
     pub(super) pushed_states: Mutex<Vec<(String, serde_json::Value)>>,
+    /// Timestamp (ms since epoch) of the most recent `links.open({ url })` call for rate limiting.
+    last_external_link_ms: Mutex<Option<u64>>,
     requests: Mutex<Vec<Request>>,
     pub(super) arrived: Mutex<bool>,
 }
@@ -276,6 +459,8 @@ fn name(method: Method) -> &'static str {
         Method::NotesOpen => "notes.open",
         Method::PluginGetData => "plugin.getData",
         Method::PluginAction => "plugin.action",
+        Method::ClipboardWriteText => "clipboard.writeText",
+        Method::LinksOpen => "links.open",
     }
 }
 
@@ -291,6 +476,129 @@ impl Services for Lent {
         let (session, wake) = (self.session.borrow().clone(), self.wake.clone());
         if method == Method::WorktreesOpen && session.as_deref().is_none_or(|id| id == "info") {
             done.complete("no-session");
+            return;
+        }
+        if method == Method::ClipboardWriteText {
+            let text = input
+                .as_str()
+                .or_else(|| input.get("text").as_str())
+                .map(str::to_owned);
+            let Some(text) = text else {
+                done.complete("invalid");
+                return;
+            };
+            if text.len() > MAX_CLIPBOARD_BYTES {
+                done.complete("too-large");
+                return;
+            }
+            shared
+                .requests
+                .lock()
+                .unwrap()
+                .push(Request::CopyText(text, done));
+            wake();
+            return;
+        }
+        if method == Method::LinksOpen {
+            let url_val = input.get("url");
+            let file_val = input.get("file");
+            let preview_val = input.get("preview");
+            let sidecar_val = input.get("sidecar");
+            let present = usize::from(!matches!(url_val, Data::Nil))
+                + usize::from(!matches!(file_val, Data::Nil))
+                + usize::from(!matches!(preview_val, Data::Nil))
+                + usize::from(!matches!(sidecar_val, Data::Nil));
+            if present != 1 {
+                done.complete("invalid");
+                return;
+            }
+            if let Some(raw_sidecar) = sidecar_val.as_str() {
+                let query = raw_sidecar.trim();
+                if query.is_empty() || query.len() > 128 {
+                    done.complete("invalid");
+                    return;
+                }
+                let query = query.to_owned();
+                platform::spawn(async move {
+                    match codenomad_client::sidecars::list(&backend).await {
+                        Ok(list) => {
+                            let found = list
+                                .iter()
+                                .find(|sc| sc.status.is_running() && sc.id == query)
+                                .or_else(|| {
+                                    list.iter().find(|sc| {
+                                        sc.status.is_running()
+                                            && sc.name.eq_ignore_ascii_case(&query)
+                                    })
+                                })
+                                .cloned();
+                            if let Some(sidecar) = found {
+                                if !shared.closed.load(std::sync::atomic::Ordering::SeqCst) {
+                                    shared.requests.lock().unwrap().push(Request::OpenLink(
+                                        LinkTarget::Sidecar { sidecar, backend },
+                                        done,
+                                    ));
+                                } else {
+                                    done.complete("unavailable");
+                                }
+                            } else {
+                                done.complete("not-found");
+                            }
+                        }
+                        Err(_) => done.complete("unavailable"),
+                    }
+                    wake();
+                });
+                return;
+            }
+            let target = if let Some(raw_url) = url_val.as_str() {
+                let Some(url) = valid_http_url(raw_url) else {
+                    done.complete("invalid");
+                    return;
+                };
+                let now = monotonic_ms();
+                let mut last = shared.last_external_link_ms.lock().unwrap();
+                if last.is_some_and(|prev| now.saturating_sub(prev) < LINK_OPEN_COOLDOWN_MS) {
+                    done.complete("rate-limited");
+                    return;
+                }
+                *last = Some(now);
+                LinkTarget::Url(url)
+            } else if let Some(raw_file) = file_val.as_str() {
+                let Some(path) = valid_workspace_rel_path(raw_file) else {
+                    done.complete("invalid");
+                    return;
+                };
+                let line = match input.get("line") {
+                    Data::Nil => None,
+                    Data::Integer(n) if *n >= 1 && *n <= 1_000_000 => Some(*n as u32),
+                    Data::Number(n)
+                        if n.is_finite() && n.fract() == 0.0 && *n >= 1.0 && *n <= 1_000_000.0 =>
+                    {
+                        Some(*n as u32)
+                    }
+                    _ => {
+                        done.complete("invalid");
+                        return;
+                    }
+                };
+                LinkTarget::File { path, line }
+            } else if let Some(raw_preview) = preview_val.as_str() {
+                let Some(url) = valid_http_url(raw_preview) else {
+                    done.complete("invalid");
+                    return;
+                };
+                LinkTarget::Preview(url)
+            } else {
+                done.complete("invalid");
+                return;
+            };
+            shared
+                .requests
+                .lock()
+                .unwrap()
+                .push(Request::OpenLink(target, done));
+            wake();
             return;
         }
         if method == Method::ComposerPrefill {
@@ -609,6 +917,13 @@ impl Services for Lent {
     }
 
     fn format_time(&self, ms: i64, style: &str) -> String {
+        if style == "relative" {
+            let ts = u64::try_from(ms.max(0)).unwrap_or(0);
+            return crate::launcher::recent::format_relative_time(
+                ts,
+                crate::launcher::recent::now_epoch_ms(),
+            );
+        }
         let Some((year, month, day, hour, minute)) = local_clock_ms(ms) else {
             return String::new();
         };
@@ -864,6 +1179,7 @@ pub(super) struct Running {
     modules: Vec<(String, String)>,
     pub(super) panel: Panel,
     pub(super) lent: Rc<Lent>,
+    pub(super) badge: RefCell<Option<String>>,
     pending_resume: Cell<bool>,
     suspended_worktrees_changed: Cell<bool>,
     suspended_notes_changed: Cell<bool>,
@@ -1041,6 +1357,11 @@ impl Host {
             .filter(|package| package.enabled && self.panels.contains_key(&package.id))
     }
 
+    /// Optional short badge for one panel tab, read from its optional `badge()` export.
+    pub(crate) fn tab_badge(&self, id: &str) -> Option<String> {
+        self.panels.get(id)?.badge.borrow().clone()
+    }
+
     #[cfg(test)]
     pub(crate) fn start_for_test(
         &mut self,
@@ -1077,6 +1398,7 @@ impl Host {
             wake,
             |s: &mut State| &mut s.panel_scripts.fields,
         );
+        let badge = panel.tab_badge();
         self.panels.insert(
             package.id.clone(),
             Running {
@@ -1087,6 +1409,7 @@ impl Host {
                 modules,
                 panel,
                 lent,
+                badge: RefCell::new(badge),
                 pending_resume: Cell::new(false),
                 suspended_worktrees_changed: Cell::new(false),
                 suspended_notes_changed: Cell::new(false),
@@ -1102,6 +1425,7 @@ pub(super) fn poll_panels(
     s: &mut State,
     session: Option<String>,
     followed: bool,
+    locale: &'static str,
     dark: bool,
     now: f64,
     tx: &mut Tx,
@@ -1164,7 +1488,7 @@ pub(super) fn poll_panels(
             .cloned();
         match (package, modules) {
             (Some(package), Ok(modules)) => {
-                host.start(&package, modules, dark, &wake);
+                strings::with_locale(locale, || host.start(&package, modules, dark, &wake));
                 changed = true;
             }
             (Some(_), Err(())) => {
@@ -1184,35 +1508,41 @@ pub(super) fn poll_panels(
         }
     }
     let _ = followed;
-    let locale = strings::locale().to_owned();
     let wide = s.shell.right_panel_width() >= super::WIDE_THRESHOLD;
     let mut requests = Vec::new();
-    for (id, running) in &host.panels {
-        if host.is_detached_panel(id) {
-            running.drain_cancelled_requests();
-            continue;
+    strings::with_locale(locale, || {
+        for (id, running) in &host.panels {
+            if host.is_detached_panel(id) {
+                running.drain_cancelled_requests();
+                continue;
+            }
+            running.panel.set_context(Context {
+                session_id: session.clone(),
+                locale: locale.to_owned(),
+                dark,
+                floating: false,
+                wide,
+            });
+            changed |= running.resume_after_context();
+            for (integration, state) in running.lent.drain_pushed_states() {
+                running
+                    .panel
+                    .viewport_state_pushed(&integration, data(&state));
+                changed = true;
+            }
+            if running.lent.changed() {
+                running.panel.redraw();
+            }
+            running.panel.sync_fields(&mut host.fields);
+            changed |= running.panel.script().poll(now, tx);
+            let next_badge = running.panel.tab_badge();
+            if *running.badge.borrow() != next_badge {
+                *running.badge.borrow_mut() = next_badge;
+                changed = true;
+            }
+            requests.append(&mut running.lent.shared.requests.lock().unwrap());
         }
-        running.panel.set_context(Context {
-            session_id: session.clone(),
-            locale: locale.clone(),
-            dark,
-            floating: false,
-            wide,
-        });
-        changed |= running.resume_after_context();
-        for (integration, state) in running.lent.drain_pushed_states() {
-            running
-                .panel
-                .viewport_state_pushed(&integration, data(&state));
-            changed = true;
-        }
-        if running.lent.changed() {
-            running.panel.redraw();
-        }
-        running.panel.sync_fields(&mut host.fields);
-        changed |= running.panel.script().poll(now, tx);
-        requests.append(&mut running.lent.shared.requests.lock().unwrap());
-    }
+    });
     for request in requests {
         match request {
             Request::Prefill(text, done) => {
@@ -1223,6 +1553,8 @@ pub(super) fn poll_panels(
                 crate::launcher::choose_mission_conversation(s, session, None, None, tx)
             }
             Request::OpenWorkItem(url, done) => open_work_item::<State>(&url, done, tx),
+            Request::CopyText(text, done) => copy_text::<State>(text, done, tx),
+            Request::OpenLink(target, done) => open_panel_link(s, target, done, tx),
             Request::ConfirmWorktree(pending) => super::confirmation::offer(s, pending, tx),
         }
         changed = true;
@@ -1516,5 +1848,34 @@ mod image_cache_tests {
         });
         strip_host_loopback_endpoints(&mut value);
         assert_eq!(value, serde_json::json!({ "status": "ready" }));
+    }
+
+    #[test]
+    fn validates_panel_link_urls_and_workspace_paths() {
+        assert_eq!(
+            valid_http_url("https://example.com/docs"),
+            Some("https://example.com/docs".into())
+        );
+        assert_eq!(
+            valid_http_url("http://127.0.0.1:3000/"),
+            Some("http://127.0.0.1:3000/".into())
+        );
+        assert!(valid_http_url("javascript:alert(1)").is_none());
+        assert!(valid_http_url("file:///etc/passwd").is_none());
+        assert!(valid_http_url("https://user:pass@example.com/").is_none());
+
+        assert_eq!(
+            valid_workspace_rel_path("./docs/plan.md"),
+            Some("docs/plan.md".into())
+        );
+        assert_eq!(
+            valid_workspace_rel_path("src\\main.rs"),
+            Some("src/main.rs".into())
+        );
+        assert!(valid_workspace_rel_path("/etc/passwd").is_none());
+        assert!(valid_workspace_rel_path("C:\\Windows\\win.ini").is_none());
+        assert!(valid_workspace_rel_path("../secret.txt").is_none());
+        assert!(valid_workspace_rel_path("a/../../b").is_none());
+        assert!(valid_workspace_rel_path("   ").is_none());
     }
 }

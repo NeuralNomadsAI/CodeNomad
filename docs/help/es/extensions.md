@@ -56,6 +56,8 @@ Los paquetes Rune usan `apiVersion: 1` y declaran `session.context`. La revisió
 | `images.conversation` | Abrir o iniciar la conversación Design de este proyecto. |
 | `opencode.agents` | Añade a OpenCode los agentes y habilidades que incluye esta extensión, como el agente Design y sus habilidades de imagen, mientras esté activada. |
 | `panel.preferences` | Recordar los ajustes propios de este panel. |
+| `panel.clipboard` | Copiar texto al portapapeles cuando activas una acción del panel. |
+| `panel.links` | Abrir enlaces externos, archivos del espacio de trabajo, vistas previas web o SideCars configurados desde el panel. |
 | `panel.notes` | Guardar una nota por conversación de este proyecto, listarlas, eliminarlas y abrir sus conversaciones. Quitar la extensión borra las notas. |
 | `repository.workItems.read` | Leer el nombre del repositorio de este proyecto y sus issues y pull requests en GitHub, GitLab o Gitea/Forgejo (mediante tu gh, glab o tea con sesión iniciada, o de forma anónima en repositorios públicos) y abrirlos en tu navegador. |
 | `repository.worktrees.read` (requiere `repository.workItems.read`) | Ver qué issues y pull requests tienen una rama local creada por CodeNomad y si un worktree la usa. |

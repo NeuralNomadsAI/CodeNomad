@@ -4,6 +4,7 @@ pub mod artifact;
 pub mod lifecycle;
 pub mod provision;
 pub mod readiness;
+mod script_dev_folder;
 mod script_notes;
 pub(crate) mod script_plugin_data;
 pub mod scripts;

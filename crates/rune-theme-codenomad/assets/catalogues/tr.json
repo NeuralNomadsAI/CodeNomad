@@ -1713,6 +1713,8 @@
   "panelExtensions.api4.images.conversation": "Bu projenin Design konuşmasını açmak veya başlatmak.",
   "panelExtensions.api4.integration.viewport": "Bağlı bir OpenCode entegrasyonunun canlı görünüm penceresini gösterir ve etkileşim kurar.",
   "panelExtensions.api4.opencode.designAgent": "Bu uzantı etkinken CodeNomad'in Design ajanını ve görsel becerilerini OpenCode'a ekler.",
+  "panelExtensions.api4.panel.clipboard": "Bir panel eylemi tetiklediğinizde metni panoya kopyalar.",
+  "panelExtensions.api4.panel.links": "Panel eylemlerinden harici bağlantıları, çalışma alanı dosyalarını, web önizlemelerini veya yapılandırılmış SideCar öğelerini açar.",
   "panelExtensions.api4.panel.notes": "Bu projenin her konuşması için bir not tutmak, notları listelemek ve silmek, konuşmalarını açmak. Uzantıyı kaldırmak notları siler.",
   "panelExtensions.api4.panel.preferences": "Bu panelin kendi ayarlarını hatırlamak.",
   "panelExtensions.api4.permissions": "Geçerli oturum kimliği, dil ve görünüme ek olarak izinler:",

@@ -1713,6 +1713,8 @@
   "panelExtensions.api4.images.conversation": "פתיחה או התחלה של שיחת Design של פרויקט זה.",
   "panelExtensions.api4.integration.viewport": "הצגה ואינטראקציה עם חלון התצוגה החי של אינטגרציית OpenCode מחוברת.",
   "panelExtensions.api4.opencode.designAgent": "מוסיפה ל-OpenCode את סוכן Design של CodeNomad ואת מיומנויות התמונה שלו כל עוד הרחבה זו מופעלת.",
+  "panelExtensions.api4.panel.clipboard": "העתקת טקסט ללוח בעת הפעלת פעולה בחלונית.",
+  "panelExtensions.api4.panel.links": "פתיחת קישורים חיצוניים, קובצי סביבת עבודה, תצוגות מקדימות באינטרנט או SideCars מוגדרים מתוך החלונית.",
   "panelExtensions.api4.panel.notes": "שמירת הערה אחת לכל שיחה בפרויקט זה, הצגת ההערות ומחיקתן ופתיחת השיחות שלהן. הסרת ההרחבה מוחקת את ההערות.",
   "panelExtensions.api4.panel.preferences": "זכירת ההגדרות הייחודיות של לוח זה.",
   "panelExtensions.api4.permissions": "הרשאות, בנוסף למזהה השיחה הנוכחית, לשפה ולמראה:",

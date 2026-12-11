@@ -1713,6 +1713,8 @@
   "panelExtensions.api4.images.conversation": "このプロジェクトの「Design」会話を開くか開始します。",
   "panelExtensions.api4.integration.viewport": "接続されたOpenCode統合のライブビューポートを表示・操作します。",
   "panelExtensions.api4.opencode.designAgent": "この拡張機能が有効な間、CodeNomad の Design エージェントとその画像スキルを OpenCode に追加します。",
+  "panelExtensions.api4.panel.clipboard": "パネル操作を行ったときにテキストをクリップボードへコピーします。",
+  "panelExtensions.api4.panel.links": "パネル操作から外部リンク、ワークスペースファイル、Webプレビュー、または設定済みの SideCar を開きます。",
   "panelExtensions.api4.panel.notes": "このプロジェクトの会話ごとにメモを 1 件保存し、一覧表示や削除をして、その会話を開きます。拡張機能を削除するとメモも削除されます。",
   "panelExtensions.api4.panel.preferences": "このパネル独自の設定を記憶します。",
   "panelExtensions.api4.permissions": "現在のセッション ID、言語、外観に加えて、次の権限:",
