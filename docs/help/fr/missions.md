@@ -99,7 +99,7 @@ Pour **Nouveaux commits sur une branche locale**, saisissez le dossier local dan
 - **ou** combine des horaires voisins, ou des événements voisins.
 - **si** : les événements après des horaires sont leurs conditions. À chaque horaire, l’un d’eux doit avoir changé depuis le dernier lancement déclenché.
 
-Les événements en tête peuvent lancer un passage à chaque nouvelle occurrence ; les planifications composées uniquement d’événements créées depuis le formulaire vérifient toutes les 15 minutes (une planification enregistrée peut utiliser une autre cadence). Le premier démarrage fixe la référence des sources. Ce repère avance dès qu’un lancement est déclenché, si bien qu’un lancement en échec ne se redéclenche pas pour le même événement. Les passages ne se chevauchent pas.
+Les événements en tête peuvent lancer un passage à chaque nouvelle occurrence ; les planifications composées uniquement d’événements créées depuis le formulaire vérifient toutes les 15 minutes (une planification enregistrée peut utiliser une autre cadence). La première vérification planifiée établit la référence, de sorte que les changements survenus avant cette vérification y sont intégrés sans lancer de passage. Ce repère avance dès qu’un lancement est déclenché, si bien qu’un lancement en échec ne se redéclenche pas pour le même événement. Les passages ne se chevauchent pas.
 
 ### Compteurs et historique {#scheduling-limits}
 

@@ -341,6 +341,43 @@ fn calendar_configuration_validates_profiles_and_coordinator_serialization() {
     one_time_compare.template = Template::Compare;
     one_time_compare.profiles = None;
     assert!(one_time_compare.validate().is_err());
+
+    // Saving an existing calendar without touching profiles (`profiles: None`, `paused: None`)
+    // succeeds for both metadata-only and schedule-only updates, while creation (`paused: Some`)
+    // and saves that supply partial profiles still require explicit role profiles.
+    let mut update_cfg = sample_configuration(vec![cron("0 10 * * *", "UTC")]);
+    update_cfg.profiles = None;
+    let update_schedule_only = CalendarSaveRequest {
+        configuration: update_cfg.clone(),
+        directory: None,
+        paused: None,
+    };
+    update_schedule_only.validate().unwrap();
+
+    let mut update_metadata_only = update_schedule_only.clone();
+    update_metadata_only.configuration.launch = None;
+    update_metadata_only.validate().unwrap();
+
+    let create_without_profiles = CalendarSaveRequest {
+        configuration: update_cfg,
+        directory: None,
+        paused: Some(false),
+    };
+    assert!(create_without_profiles.validate().is_err());
+
+    let mut partial_profiles_save = update_metadata_only;
+    partial_profiles_save.configuration.profiles = Some(Profiles {
+        coordinator: Some(ExecutionProfile {
+            agent: None,
+            model: Some(ModelRef {
+                provider_id: "openai".into(),
+                id: "gpt-5".into(),
+                variant: None,
+            }),
+        }),
+        roles: None,
+    });
+    assert!(partial_profiles_save.validate().is_err());
 }
 
 #[test]

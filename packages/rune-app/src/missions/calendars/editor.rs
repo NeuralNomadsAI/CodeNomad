@@ -450,6 +450,8 @@ pub(crate) struct CalendarEditor {
     pub(crate) notes: TextEdit,
     pub(crate) template: Template,
     pub(crate) profiles: Option<Profiles>,
+    initial_template: Template,
+    initial_profiles: Option<Profiles>,
     pub(crate) coordinator_session_id: Option<String>,
     pub(crate) parent_id: Option<String>,
     pub(crate) schedule: ScheduleDraft,
@@ -476,7 +478,7 @@ impl NewCalendar {
                 criteria: vec![CriterionDraft::new_cron(&zone)],
                 default_zone: zone,
                 retained_opaque: false,
-                dirty: true,
+                initial_criteria: None,
                 open_picker: None,
             },
             coordinator: Default::default(),
@@ -535,9 +537,30 @@ pub(crate) enum SchedulePicker {
 pub(crate) struct ScheduleDraft {
     pub(crate) default_zone: String,
     pub(crate) retained_opaque: bool,
-    pub(crate) dirty: bool,
+    pub(crate) initial_criteria: Option<Vec<LaunchCriterion>>,
     pub(crate) criteria: Vec<CriterionDraft>,
     pub(crate) open_picker: Option<SchedulePicker>,
+}
+
+fn normalize_criterion(item: LaunchCriterion) -> LaunchCriterion {
+    match item {
+        LaunchCriterion::Cron { expression, zone } => LaunchCriterion::Cron {
+            expression: expression
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" "),
+            zone: zone.trim().to_owned(),
+        },
+        other => other,
+    }
+}
+
+fn normalize_criteria(items: &[LaunchCriterion]) -> Vec<LaunchCriterion> {
+    items
+        .iter()
+        .cloned()
+        .map(normalize_criterion)
+        .collect()
 }
 
 impl CalendarEditor {
@@ -589,20 +612,32 @@ impl CalendarEditor {
                 }
             }
         };
+        let initial_criteria = if retained_opaque {
+            None
+        } else {
+            criteria
+                .iter()
+                .map(|row| row.to_criterion().ok().map(normalize_criterion))
+                .collect::<Option<Vec<_>>>()
+        };
+        let template = view.mission.template.unwrap_or(Template::Custom);
+        let profiles = view.mission.profiles.clone();
         Self {
             brief_library: Default::default(),
             calendar_id: view.id.clone(),
             title: TextEdit::new(view.mission.title.as_deref().unwrap_or(&view.title)),
             objective: TextEdit::new(view.mission.objective.as_deref().unwrap_or("")),
             notes: TextEdit::new(view.mission.notes.as_deref().unwrap_or("")),
-            template: view.mission.template.unwrap_or(Template::Custom),
-            profiles: view.mission.profiles.clone(),
+            template,
+            profiles: profiles.clone(),
+            initial_template: template,
+            initial_profiles: profiles,
             coordinator_session_id: view.mission.coordinator_session_id.clone(),
             parent_id: view.mission.parent_id.clone(),
             schedule: ScheduleDraft {
                 default_zone,
                 retained_opaque,
-                dirty: false,
+                initial_criteria,
                 criteria,
                 open_picker: None,
             },
@@ -625,8 +660,24 @@ impl CalendarEditor {
 
     fn build_request_inner(&self) -> Result<CalendarSaveRequest, &'static str> {
         let notes = self.notes.text.trim();
-        let launch = if self.schedule.dirty {
-            Some(self.schedule.build_policy()?)
+        let launch = if self.schedule.retained_opaque {
+            None
+        } else {
+            let policy = self.schedule.build_policy()?;
+            let normalized = normalize_criteria(&policy.when);
+            if self.schedule.initial_criteria.as_deref() == Some(normalized.as_slice()) {
+                None
+            } else {
+                Some(policy)
+            }
+        };
+        let profiles_changed =
+            self.profiles != self.initial_profiles || self.template != self.initial_template;
+        let profiles = if profiles_changed {
+            if self.profiles.is_none() {
+                return Err("missions.recurrence.profilesRequired");
+            }
+            self.profiles.clone()
         } else {
             None
         };
@@ -636,7 +687,7 @@ impl CalendarEditor {
                 objective: self.objective.text.trim().to_owned(),
                 notes: (!notes.is_empty()).then(|| notes.to_owned()),
                 template: self.template,
-                profiles: self.profiles.clone(),
+                profiles,
                 task_mode: TaskMode::Native,
                 coordinator_session_id: self.coordinator_session_id.clone(),
                 parent_id: self.parent_id.clone(),
@@ -652,13 +703,9 @@ impl ScheduleDraft {
         self.criteria.iter().any(CriterionDraft::is_composing)
     }
 
-    pub(crate) fn mark_dirty(&mut self) {
-        self.dirty = true;
-    }
-
     pub(crate) fn replace_retained(&mut self) {
         self.retained_opaque = false;
-        self.dirty = true;
+        self.initial_criteria = None;
         self.criteria = vec![CriterionDraft::new_cron(&self.default_zone)];
         self.open_picker = None;
     }
@@ -667,7 +714,6 @@ impl ScheduleDraft {
         if self.criteria.len() < MISSION_LAUNCH_CRITERIA_MAX {
             self.criteria
                 .push(CriterionDraft::new_cron(&self.default_zone));
-            self.dirty = true;
             self.open_picker = None;
         }
     }
@@ -675,7 +721,6 @@ impl ScheduleDraft {
     pub(crate) fn remove_criterion(&mut self, index: usize) {
         if index < self.criteria.len() {
             self.criteria.remove(index);
-            self.dirty = true;
             self.open_picker = None;
         }
     }
@@ -686,7 +731,6 @@ impl ScheduleDraft {
         };
         if index < self.criteria.len() && target < self.criteria.len() {
             self.criteria.swap(index, target);
-            self.dirty = true;
             self.open_picker = None;
         }
     }

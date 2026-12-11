@@ -99,7 +99,7 @@ For **New commits on a local branch**, type the local repository directory in **
 - **or** combines adjacent schedules, or adjacent events.
 - **if**: events after schedules are their conditions. At each scheduled time, one of those events must have changed since the last triggered launch.
 
-Events at the beginning can launch a passage on each new occurrence; event-only schedules created in the form poll every 15 minutes (stored schedules may use another cadence). First Start establishes the source reference. The checkpoint advances when a launch is triggered, so a failed launch does not re-fire for the same event. Passages do not overlap.
+Events at the beginning can launch a passage on each new occurrence; event-only schedules created in the form poll every 15 minutes (stored schedules may use another cadence). The first scheduled check establishes the baseline, so changes before that check become part of the baseline without launching. The checkpoint advances when a launch is triggered, so a failed launch does not re-fire for the same event. Passages do not overlap.
 
 ### Counts and history {#scheduling-limits}
 

@@ -322,10 +322,8 @@ fn criterion_card<S: 'static>(
                 .copied()
                 .find(|kind| t(kind.label_key()) == value)
                 && let Some(row) = schedule.criteria.get_mut(index)
-                && row.kind != next
             {
                 row.switch_kind(next, &schedule.default_zone);
-                schedule.mark_dirty();
             }
         }
     });
@@ -611,10 +609,8 @@ fn build_provider_picker<S: 'static>(
                 .copied()
                 .find(|p| t(provider_label_key(*p)) == value)
                 && let Some(row) = schedule.criteria.get_mut(index)
-                && row.provider != provider
             {
                 row.provider = provider;
-                schedule.mark_dirty();
             }
         }
     });
@@ -667,10 +663,8 @@ fn build_event_picker<S: 'static>(
                 .copied()
                 .find(|e| t(repository_event_key(provider, *e)) == value)
                 && let Some(row) = schedule.criteria.get_mut(index)
-                && row.event != event
             {
                 row.event = event;
-                schedule.mark_dirty();
             }
         }
     });
@@ -686,7 +680,6 @@ fn criterion_field<S: 'static>(
     busy: bool,
     select: fn(&mut CriterionDraft) -> &mut TextEdit,
 ) -> El {
-    let change_owner = owner.clone();
     layout::hinted_field(edit, label)
         .label(label)
         .disabled(busy)
@@ -696,13 +689,6 @@ fn criterion_field<S: 'static>(
                 .and_then(|panel| panel.calendar_criteria_mut())
                 .and_then(|ed| ed.criteria.get_mut(index))
                 .map_or(fallback, select)
-        })
-        .on_change(move |state: &mut S, _| {
-            if let Some(panel) = change_owner.get(state).0
-                && let Some(schedule) = panel.calendar_criteria_mut()
-            {
-                schedule.mark_dirty();
-            }
         })
         .build(&field_kit(layout::dark()))
         .key(key)

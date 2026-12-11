@@ -241,6 +241,9 @@ pub(super) fn project_launch_when(schedules: &[Value], default_directory: Option
     let mut common_cron_conditions: Option<Vec<String>> = None;
 
     for sched in schedules {
+        if sched["kind"].as_str() != Some("mission") {
+            return None;
+        }
         let trigger = sched.get("trigger").filter(|v| v.is_object())?;
         let conditions = sched["conditions"].as_array().map(Vec::as_slice).unwrap_or(&[]);
         match trigger["type"].as_str() {

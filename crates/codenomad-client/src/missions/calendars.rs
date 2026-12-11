@@ -372,6 +372,13 @@ impl CalendarConfiguration {
     /// IANA zone membership, cron minute syntax, and the 64 KiB canonical JSON cap remain
     /// server-authoritative (`400 calendar-input-invalid` -> `CalendarOutcome::InvalidInput`).
     pub fn validate(&self) -> Result<()> {
+        self.validate_with_profile_requirement(true)
+    }
+
+    pub(crate) fn validate_with_profile_requirement(
+        &self,
+        require_explicit_profiles: bool,
+    ) -> Result<()> {
         let title = self.title.trim();
         if title.is_empty()
             || title.encode_utf16().count() > 60
@@ -404,11 +411,11 @@ impl CalendarConfiguration {
                 }
             }
             if launch.requires_calendar() {
-                let profiles = self
-                    .profiles
-                    .as_ref()
-                    .ok_or("calendar Mission requires explicit profiles")?;
-                profiles.validate_explicit_for_template(self.template)?;
+                if let Some(profiles) = &self.profiles {
+                    profiles.validate_explicit_for_template(self.template)?;
+                } else if require_explicit_profiles {
+                    return Err("calendar Mission requires explicit profiles".into());
+                }
             } else if let Some(profiles) = &self.profiles {
                 profiles.validate_for_template(self.template)?;
             } else if self.template == Template::Compare {
@@ -440,7 +447,8 @@ pub struct CalendarSaveRequest {
 
 impl CalendarSaveRequest {
     pub fn validate(&self) -> Result<()> {
-        self.configuration.validate()?;
+        self.configuration
+            .validate_with_profile_requirement(self.paused.is_some())?;
         if self
             .directory
             .as_deref()

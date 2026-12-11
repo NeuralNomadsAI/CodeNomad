@@ -269,15 +269,13 @@ fn editor_validates_launch_when_and_opaque_replacement() {
     ));
     let mut opaque_ed = CalendarEditor::from_view(&opaque_cal);
     assert!(opaque_ed.schedule.retained_opaque);
-    assert!(!opaque_ed.schedule.dirty);
     let metadata_only = opaque_ed.build_request().unwrap();
     assert!(metadata_only.configuration.launch.is_none());
     opaque_ed.schedule.replace_retained();
     assert!(!opaque_ed.schedule.retained_opaque);
-    assert!(opaque_ed.schedule.dirty);
     assert!(opaque_ed.build_request().unwrap().configuration.launch.is_some());
 
-    // Missing explicit profiles fails locally with profilesRequired when saving a launch policy.
+    // Clearing explicit profiles on a calendar that had them fails locally with profilesRequired.
     opaque_ed.profiles = None;
     assert_eq!(
         opaque_ed.build_request().unwrap_err(),
@@ -784,7 +782,6 @@ fn http_crud_pause_resume_delete_and_auth_expired_round_trip() {
             let ed = panel.calendars.editor.as_mut().unwrap();
             ed.title = TextEdit::new("Weekly audit");
             ed.schedule.criteria[0].primary = TextEdit::new("0 10 * * 1");
-            ed.schedule.mark_dirty();
         }
         panel.save_calendar_editor();
         wait_poll(&mut panel, |p| !p.calendars.busy_mutation()).await;
@@ -1060,6 +1057,8 @@ fn choosing_advanced_cron_keeps_expression_and_switches_editor_mode() {
 
 #[test]
 fn title_only_edit_of_unprojectable_and_projectable_calendars_sends_no_launch() {
+    use super::cron_shortcut::CronShortcut;
+
     // 1. Server omits `launch` when a stored schedule cannot be projected (e.g. `every: "2 hours"`
     // without event conditions): Rune retains it read-only and sends no `launch` on title-only save.
     let mut unprojectable = calendar_json(
@@ -1085,27 +1084,31 @@ fn title_only_edit_of_unprojectable_and_projectable_calendars_sends_no_launch() 
         "missing launch projection must stay retained rather than fabricating a default cron"
     );
     assert!(editor.schedule.criteria.is_empty());
-    assert!(!editor.schedule.dirty);
 
     editor.title = TextEdit::new("Renamed interval");
     let req = editor.build_request().unwrap();
     assert_eq!(req.configuration.title, "Renamed interval");
     assert!(req.configuration.launch.is_none());
+    assert!(req.configuration.profiles.is_none());
     let wire = serde_json::to_value(&req).unwrap();
     assert!(
         wire["configuration"].get("launch").is_none(),
         "title-only save must omit launch from the serialized request"
     );
+    assert!(
+        wire["configuration"].get("profiles").is_none(),
+        "untouched profiles must be omitted from the serialized request"
+    );
 
-    // Explicitly replacing the stored policy marks the schedule dirty and sends `launch`.
+    // Explicitly replacing the stored policy sends `launch` even when profiles were untouched.
     editor.schedule.replace_retained();
     assert!(!editor.schedule.retained_opaque);
-    assert!(editor.schedule.dirty);
     let replaced = editor.build_request().unwrap();
     assert!(replaced.configuration.launch.is_some());
 
-    // 2. Projectable cron calendar: editing only the title also omits `launch` so concurrent
-    // schedule edits made elsewhere are not overwritten.
+    // 2. Projectable cron calendar: switching to Advanced (cron) without changing the expression,
+    // or making a whitespace-only cron edit, still omits `launch` so concurrent schedule edits
+    // made elsewhere are never overwritten.
     let cron_view = decode_calendar(calendar_json(
         "cal_daily",
         "Daily check",
@@ -1116,8 +1119,55 @@ fn title_only_edit_of_unprojectable_and_projectable_calendars_sends_no_launch() 
     ));
     let mut cron_editor = CalendarEditor::from_view(&cron_view);
     assert!(!cron_editor.schedule.retained_opaque);
-    assert!(!cron_editor.schedule.dirty);
+    cron_editor.schedule.criteria[0].select_cron_shortcut(CronShortcut::Custom);
+    cron_editor.schedule.criteria[0].primary = TextEdit::new("0  9 * * *");
     cron_editor.title = TextEdit::new("Daily check (renamed)");
     let cron_req = cron_editor.build_request().unwrap();
-    assert!(cron_req.configuration.launch.is_none());
+    assert!(
+        cron_req.configuration.launch.is_none(),
+        "choosing Advanced or changing only cron whitespace must not send launch"
+    );
+
+    // 3. A v3 programmed Mission with only a coordinator model override (or no profiles) saves
+    // cleanly when profiles are untouched, on both title-only and schedule-only edits.
+    let mut partial_profiles = calendar_json(
+        "cal_partial_prof",
+        "Coordinator override only",
+        false,
+        Some("msn_part"),
+        Some(json!({"when": [{"kind": "cron", "expression": "0 9 * * *", "zone": "UTC"}]})),
+        None,
+    );
+    partial_profiles["mission"]["profiles"] = json!({
+        "coordinator": {
+            "model": { "providerID": "openai", "id": "gpt-5" }
+        }
+    });
+    let partial_view = decode_calendar(partial_profiles);
+    let mut partial_ed = CalendarEditor::from_view(&partial_view);
+    partial_ed.title = TextEdit::new("Renamed override mission");
+    let partial_title_req = partial_ed.build_request().unwrap();
+    assert!(partial_title_req.configuration.launch.is_none());
+    assert!(partial_title_req.configuration.profiles.is_none());
+
+    partial_ed.schedule.criteria[0].primary = TextEdit::new("0 10 * * *");
+    let partial_sched_req = partial_ed.build_request().unwrap();
+    assert!(partial_sched_req.configuration.launch.is_some());
+    assert!(partial_sched_req.configuration.profiles.is_none());
+
+    let mut no_profiles = calendar_json(
+        "cal_no_prof",
+        "No profiles",
+        false,
+        Some("msn_noprof"),
+        Some(json!({"when": [{"kind": "cron", "expression": "0 9 * * *", "zone": "UTC"}]})),
+        None,
+    );
+    no_profiles["mission"].as_object_mut().unwrap().remove("profiles");
+    let no_prof_view = decode_calendar(no_profiles);
+    let mut no_prof_ed = CalendarEditor::from_view(&no_prof_view);
+    no_prof_ed.title = TextEdit::new("Renamed no-profile mission");
+    let no_prof_req = no_prof_ed.build_request().unwrap();
+    assert!(no_prof_req.configuration.launch.is_none());
+    assert!(no_prof_req.configuration.profiles.is_none());
 }

@@ -99,7 +99,7 @@ Geben Sie bei **Neue Commits auf einem lokalen Branch** unter **Repository** den
 - **oder**: Verbindet benachbarte Zeitpläne oder Ereignisse.
 - **wenn**: Macht Ereignisse nach einem Zeitplan zu Bedingungen. Zum geplanten Zeitpunkt muss sich eines seit dem letzten ausgelösten Start geändert haben.
 
-Im Formular erstellte reine Ereignis-Zeitpläne prüfen führende Ereignisse alle 15 Minuten (gespeicherte Zeitpläne können einen anderen Takt verwenden). Der erste Start setzt die Referenz; der Prüfpunkt rückt vor, sobald ein Start ausgelöst wird, sodass ein fehlgeschlagener Start für dasselbe Ereignis nicht erneut ausgelöst wird. Durchläufe überlappen nicht.
+Im Formular erstellte reine Ereignis-Zeitpläne prüfen führende Ereignisse alle 15 Minuten (gespeicherte Zeitpläne können einen anderen Takt verwenden). Die erste geplante Prüfung legt die Referenz fest, sodass Änderungen vor dieser Prüfung ohne Start in die Referenz einfließen; der Prüfpunkt rückt vor, sobald ein Start ausgelöst wird, sodass ein fehlgeschlagener Start für dasselbe Ereignis nicht erneut ausgelöst wird. Durchläufe überlappen nicht.
 
 ### Zähler und Verlauf {#scheduling-limits}
 

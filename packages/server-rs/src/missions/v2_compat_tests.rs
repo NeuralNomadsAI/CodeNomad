@@ -296,6 +296,7 @@ fn calendar_create_and_view_preserve_parent_id_and_match_client_schema() {
 
     let mut tagged_doc = child_draft_doc();
     tagged_doc["schedules"][0]["id"] = json!("cal:cal_client_9");
+    tagged_doc["schedules"][0]["kind"] = json!("mission");
     tagged_doc["profiles"] = profiles_json();
     let view = project_calendar_view(&tagged_doc, &HashMap::new()).unwrap();
     assert_eq!(view["mission"]["profiles"], profiles_json());
@@ -494,48 +495,109 @@ fn calendars_save_preserves_non_default_polling_trigger_on_title_only_edit() {
 fn calendars_save_treats_whitespace_only_cron_difference_as_unchanged() {
     let mut stored_doc = child_draft_doc();
     stored_doc["schedules"] = json!([{
-        "id": "cal:cal_prompt_ws",
-        "name": "Prompt summary",
-        "kind": "prompt",
-        "prompt": "Summarize open issues",
+        "id": "cal:cal_mission_ws",
+        "name": "Morning summary",
+        "kind": "mission",
         "enabled": true,
-        "automationID": "aut_prompt_1",
+        "automationID": "aut_mission_1",
         "trigger": { "type": "cron", "cron": "0  9\t* * *", "tz": "UTC" }
     }]);
 
     let title_only = json!({
         "configuration": {
-            "title": "Renamed prompt",
+            "title": "Renamed summary",
             "launch": {
                 "when": [{ "kind": "cron", "expression": "0 9 * * *", "zone": "UTC" }]
             }
         }
     });
-    let update = build_calendar_save_input("msn_child", "cal_prompt_ws", &title_only, Some(&stored_doc))
+    let update = build_calendar_save_input("msn_child", "cal_mission_ws", &title_only, Some(&stored_doc))
         .unwrap()
         .unwrap();
     let obj = update.as_object().unwrap();
     assert_eq!(obj.get("missionID"), Some(&json!("msn_child")));
-    assert_eq!(obj.get("title"), Some(&json!("Renamed prompt")));
+    assert_eq!(obj.get("title"), Some(&json!("Renamed summary")));
     assert!(
         !obj.contains_key("schedules"),
-        "whitespace-only cron difference must not rebuild or replace a stored prompt schedule"
+        "whitespace-only cron difference must not rebuild a stored schedule"
     );
 
     let changed = json!({
         "configuration": {
-            "title": "Renamed prompt",
+            "title": "Renamed summary",
             "launch": {
                 "when": [{ "kind": "cron", "expression": "0 10 * * *", "zone": "UTC" }]
             }
         }
     });
-    let replaced = build_calendar_save_input("msn_child", "cal_prompt_ws", &changed, Some(&stored_doc))
+    let replaced = build_calendar_save_input("msn_child", "cal_mission_ws", &changed, Some(&stored_doc))
         .unwrap()
         .unwrap();
     let schedules = replaced["schedules"].as_array().unwrap();
     assert_eq!(schedules.len(), 1);
     assert_eq!(schedules[0]["trigger"], json!({ "type": "cron", "cron": "0 10 * * *", "tz": "UTC" }));
+}
+
+#[test]
+fn calendar_view_omits_launch_for_prompt_and_shell_schedules() {
+    let mut prompt_doc = child_draft_doc();
+    prompt_doc["schedules"] = json!([{
+        "id": "cal:cal_prompt_1",
+        "name": "Prompt tick",
+        "kind": "prompt",
+        "prompt": "Summarize open PRs",
+        "enabled": true,
+        "automationID": "aut_prompt_1",
+        "trigger": { "type": "cron", "cron": "0 9 * * *", "tz": "UTC" }
+    }]);
+    let prompt_view = project_calendar_view(&prompt_doc, &HashMap::new()).unwrap();
+    assert!(
+        prompt_view.get("launch").is_none(),
+        "prompt schedules must not project as editable mission launch criteria"
+    );
+    assert_eq!(prompt_view["rules"].as_array().unwrap().len(), 1);
+
+    let mut shell_doc = child_draft_doc();
+    shell_doc["schedules"] = json!([{
+        "id": "cal:cal_shell_1",
+        "name": "Shell check",
+        "kind": "shell",
+        "command": "git status",
+        "enabled": true,
+        "automationID": "aut_shell_1",
+        "trigger": { "type": "cron", "cron": "0 9 * * *", "tz": "UTC" }
+    }]);
+    let shell_view = project_calendar_view(&shell_doc, &HashMap::new()).unwrap();
+    assert!(
+        shell_view.get("launch").is_none(),
+        "shell schedules must not project as editable mission launch criteria"
+    );
+
+    let mut mixed_doc = child_draft_doc();
+    mixed_doc["schedules"] = json!([
+        {
+            "id": "cal:cal_mixed_1",
+            "name": "Mission tick",
+            "kind": "mission",
+            "enabled": true,
+            "automationID": "aut_m_1",
+            "trigger": { "type": "cron", "cron": "0 9 * * *", "tz": "UTC" }
+        },
+        {
+            "id": "sch_prompt_2",
+            "name": "Prompt follow-up",
+            "kind": "prompt",
+            "prompt": "Check status",
+            "enabled": true,
+            "automationID": "aut_p_2",
+            "trigger": { "type": "cron", "cron": "0 18 * * *", "tz": "UTC" }
+        }
+    ]);
+    let mixed_view = project_calendar_view(&mixed_doc, &HashMap::new()).unwrap();
+    assert!(
+        mixed_view.get("launch").is_none(),
+        "mixed mission + prompt schedules must stay retained rather than dropping the prompt schedule"
+    );
 }
 
 #[test]

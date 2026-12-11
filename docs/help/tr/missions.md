@@ -99,7 +99,7 @@ Denetimler CodeNomad kapalıyken de OpenCode yürütme makinesindeki `gh`, `glab
 - **veya**: Bitişik zamanlamaları veya bitişik olayları birleştirir.
 - **eğer**: Zamanlamadan sonraki olaylar koşul olur. Planlanan saatte, son tetiklenen başlatmadan beri bu olaylardan biri değişmiş olmalıdır.
 
-Formda oluşturulan yalnızca olay tabanlı zamanlamalar baştaki tetikleyicileri 15 dakikada bir kontrol eder (kayıtlı zamanlamalar başka bir aralık kullanabilir). İlk Başlat referansı kurar; kontrol noktası bir başlatma tetiklendiğinde ilerler, bu nedenle başarısız bir başlatma aynı olay için yeniden tetiklenmez. Geçişler çakışmaz.
+Formda oluşturulan yalnızca olay tabanlı zamanlamalar baştaki tetikleyicileri 15 dakikada bir kontrol eder (kayıtlı zamanlamalar başka bir aralık kullanabilir). İlk planlı kontrol taban çizgisini oluşturur; bu kontrolden önceki değişiklikler başlatma yapmadan taban çizgisinin parçası olur; kontrol noktası bir başlatma tetiklendiğinde ilerler, bu nedenle başarısız bir başlatma aynı olay için yeniden tetiklenmez. Geçişler çakışmaz.
 
 ### Sayaçlar ve geçmiş {#scheduling-limits}
 
