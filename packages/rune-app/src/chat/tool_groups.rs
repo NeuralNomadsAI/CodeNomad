@@ -361,8 +361,7 @@ impl Groups {
 
     pub(super) fn tool_group_keys_for(&self, tool_key: &str) -> Option<&[String]> {
         self.chunks.values().find_map(|chunk| {
-            chunk
-                .first
+            (chunk.first && chunk.summary.kind != Kind::Reasoning)
                 .then_some(chunk.summary.keys.as_slice())
                 .filter(|keys| {
                     keys.iter()
@@ -1135,6 +1134,9 @@ fn collapsing_inner_card_in_default_expanded_group_keeps_group_open() {
     assert!(chunk.expanded(&s));
 
     Display::set_expanded(&mut s, &tools::tool_key("m0", "b0"), false);
+    let b1 = tools::tool_key("m0", "b1");
+    Display::set_expanded(&mut s, &b1, true);
+    Display::set_expanded(&mut s, &b1, false);
     assert!(
         chunk.expanded(&s),
         "collapsing a member tool must not collapse a default-expanded group"
@@ -1143,6 +1145,6 @@ fn collapsing_inner_card_in_default_expanded_group_keeps_group_open() {
     crate::settings::fixture_transcript(&mut s, json!({"toolGroupVisibility": "collapsed"}));
     assert!(
         !chunk.expanded(&s),
-        "collapsing a member inside a default-expanded group must not pin the group open"
+        "opening and closing a member inside a default-expanded group must not pin the group open"
     );
 }

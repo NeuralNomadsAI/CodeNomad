@@ -437,12 +437,19 @@ impl Display {
         active.expansion_serial = active.expansion_serial.wrapping_add(1);
         let serial = active.expansion_serial;
         active.expansion.insert(key.into(), (serial, expanded));
-        if let Some(keys) = pin_group
-            && s.transcript_display.group_expanded(&keys) != Some(true)
-        {
-            let active = &mut s.transcript_display.active;
-            for group_key in keys {
-                active.expansion.insert(group_key, (serial, true));
+        if let Some(keys) = pin_group {
+            let default_expanded =
+                crate::settings::transcript_mode(s, crate::settings::TranscriptRow::Groups)
+                    == "expanded";
+            if !s
+                .transcript_display
+                .group_expanded(&keys)
+                .unwrap_or(default_expanded)
+            {
+                let active = &mut s.transcript_display.active;
+                for group_key in keys {
+                    active.expansion.insert(group_key, (serial, true));
+                }
             }
         }
         s.revision += 1;
