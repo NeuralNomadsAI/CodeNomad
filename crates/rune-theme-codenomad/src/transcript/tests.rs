@@ -632,3 +632,99 @@ fn grouped_reasoning_cards_align_trailing_margin_with_standalone_card() {
         "grouped reasoning body right edge ({grouped_right}) must align with standalone ({standalone_right})"
     );
 }
+
+#[test]
+fn running_tool_groups_use_distinct_spinner_keys() {
+    let mut rt = Runtime::new(
+        (),
+        |_, cx| {
+            layout::render(cx, |_| {
+                col()
+                    .w(400.0)
+                    .child(group_header_with_actions(
+                        "toggle-group-1".into(),
+                        None,
+                        "Exploring",
+                        None,
+                        Vec::new(),
+                        Vec::new(),
+                        false,
+                        true,
+                        false,
+                        false,
+                        |_: &mut ()| {},
+                    ))
+                    .child(group_header_with_actions(
+                        "toggle-group-2".into(),
+                        None,
+                        "Running commands",
+                        None,
+                        Vec::new(),
+                        Vec::new(),
+                        false,
+                        true,
+                        false,
+                        false,
+                        |_: &mut ()| {},
+                    ))
+            })
+        },
+        (400.0, 160.0),
+        Env::new(true, 1.0),
+    );
+    rt.frame(0.016);
+    assert!(rt.find("toggle-group-1-spinner").is_some());
+    assert!(rt.find("toggle-group-2-spinner").is_some());
+    assert!(rt.find("tool-group-spinner").is_none());
+}
+
+#[test]
+fn patch_file_card_toggle_scales_in_touch_mode_and_diff_frame_mounts_literal_path() {
+    let mut rt = Runtime::new(
+        (),
+        |_, cx| {
+            layout::render(cx, |_| {
+                col()
+                    .w(400.0)
+                    .dir(rune::Direction::Rtl)
+                    .child(patch_file_card(
+                        "patch-card-1".into(),
+                        Some((
+                            "patch-toggle-1".into(),
+                            "Toggle patch".into(),
+                            true,
+                            Box::new(|_: &mut ()| {}) as Box<dyn Fn(&mut ())>,
+                        )),
+                        text("src/lib.rs"),
+                        Some((3, 1)),
+                        Some(diff_frame(
+                            "Diff",
+                            Some("packages/rune-app/src/lib.rs"),
+                            Vec::new(),
+                            rune::el().h(16.0),
+                        )),
+                        None,
+                    ))
+            })
+        },
+        (400.0, 200.0),
+        Env::new(true, 1.0),
+    );
+    rt.frame(0.016);
+    let desktop = rt.presented("patch-toggle-1").expect("desktop toggle").0;
+    assert_eq!(desktop[2], 20.0);
+    assert_eq!(desktop[3], 20.0);
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|el| el.text.as_deref() == Some("packages/rune-app/src/lib.rs")),
+        "diff_frame must render the file path title"
+    );
+
+    let touch_target = tokens(true).length(crate::Length::TouchTarget).px();
+    rt.set_touch_controls(true);
+    rt.frame(0.016);
+    let touch = rt.presented("patch-toggle-1").expect("touch toggle").0;
+    assert_eq!(touch[2], touch_target);
+    assert_eq!(touch[3], touch_target);
+}

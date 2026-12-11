@@ -983,13 +983,37 @@ fn running_webfetch_plain_text_and_hidden_inputs_per_card_toggle() {
     rt.pointer_up(cx, cy);
     rt.frame(0.02);
     assert_eq!(clipboard.text().unwrap().as_str(), "plain live body");
-    let (ix, iy) = rt.find(&format!("toggle-{wf_key}-tool_input")).unwrap();
+    let input_toggle_key = format!("toggle-{wf_key}-tool_input");
+    let before_fill = rt
+        .elements()
+        .into_iter()
+        .find(|el| el.key.as_deref() == Some(input_toggle_key.as_str()))
+        .expect("arguments toggle button")
+        .fill;
+    assert_eq!(
+        before_fill.a, 0.0,
+        "collapsed arguments toggle must rest transparent"
+    );
+    let (ix, iy) = rt.find(&input_toggle_key).unwrap();
     rt.pointer_down(ix, iy);
     rt.pointer_up(ix, iy);
-    rt.frame(0.02);
+    rt.pointer_move(950.0, 890.0);
+    for _ in 0..4 {
+        rt.frame(0.1);
+    }
     assert!(
         rt.accessibility_json()
             .to_string()
             .contains("https://plain.test")
+    );
+    let after_fill = rt
+        .elements()
+        .into_iter()
+        .find(|el| el.key.as_deref() == Some(input_toggle_key.as_str()))
+        .expect("arguments toggle button after expand")
+        .fill;
+    assert!(
+        after_fill.a > 0.0,
+        "expanded arguments toggle must paint active fill: {after_fill:?}"
     );
 }

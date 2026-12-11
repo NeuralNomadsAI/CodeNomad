@@ -788,15 +788,9 @@ fn format_civil_timestamp(local: (i32, i32, i32, i32, i32), locale: &str) -> Str
 }
 
 fn message_header_focused(s: &State, id: &str) -> bool {
-    let Some(focused) = s.transcript_display.focused_key() else {
-        return false;
-    };
-    focused
-        .strip_prefix("copy-message-")
-        .or_else(|| focused.strip_prefix("fork-message-"))
-        .or_else(|| focused.strip_prefix("revert-message-"))
-        .or_else(|| focused.strip_prefix("prune-message-"))
-        .or_else(|| focused.strip_prefix("message-actions-"))
+    s.transcript_display
+        .focused_key()
+        .and_then(super::actions::message_header_focus_owner)
         .is_some_and(|rest| rest == id)
 }
 

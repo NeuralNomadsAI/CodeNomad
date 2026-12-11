@@ -264,9 +264,11 @@ pub fn arguments_button<S: 'static>(
     press: impl Fn(&mut S) + 'static,
 ) -> El {
     match active {
-        Some(open) => icon_toggle(&ARROW_RIGHT_SQUARE, label, open, false, move |s, _| {
-            press(s);
-        }),
+        Some(open) => IconButton::disclosure(&ARROW_RIGHT_SQUARE, label, open)
+            .profile(IconButtonProfile::Toolbar)
+            .activate_on_space(false)
+            .on_press_tx(move |s, _| press(s))
+            .build(),
         None => icon_action(&ARROW_RIGHT_SQUARE, label, false, move |s, _| press(s)),
     }
 }

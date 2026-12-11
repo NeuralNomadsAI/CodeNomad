@@ -594,7 +594,7 @@ impl Chunk {
                 None,
                 Vec::new(),
                 header_actions,
-                touch || focused_header || group_deleting,
+                tools::reveal_header_actions_global(s, touch) || focused_header || group_deleting,
                 summary.running_tools,
                 expanded,
                 false,
@@ -1212,5 +1212,84 @@ fn toggling_inner_card_during_search_hit_does_not_pin_collapsed_group_open() {
             .expect("group after search")
             .expanded(&s),
         "toggling a sibling card during search must not pin a collapsed group open"
+    );
+}
+
+#[cfg(test)]
+#[test]
+fn tool_group_actions_reveal_at_rest_below_narrow_breakpoint() {
+    use rune::{Env, Runtime};
+    use rune_theme_codenomad::layout::Layout;
+    use serde_json::json;
+
+    let make_state = || {
+        let mut s = crate::init();
+        let backend = crate::backend::Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
+        s.transcript_display.messages.bind(backend);
+        s.phase = crate::Phase::Ready;
+        crate::settings::fixture_transcript(&mut s, json!({"toolGroupVisibility": "collapsed"}));
+        s.messages = vec![
+            crate::history::decode_message(&json!({
+                "id": "m0",
+                "type": "assistant",
+                "time": {"completed": 10},
+                "content": [
+                    {"type": "tool", "id": "r0", "name": "read", "state": {"status": "completed"}},
+                    {"type": "tool", "id": "g0", "name": "grep", "state": {"status": "completed"}}
+                ]
+            }))
+            .unwrap()
+            .into(),
+        ];
+        s
+    };
+    let delete_key = format!("delete-group-{}", tools::tool_key("m0", "r0"));
+    let parent_opacity = |rt: &Runtime<State>| {
+        let elements = rt.elements();
+        let btn = elements
+            .iter()
+            .find(|el| el.key.as_deref() == Some(delete_key.as_str()))
+            .unwrap_or_else(|| panic!("missing group delete button {delete_key}"));
+        let parent = btn.path.rsplit_once('/').map(|(p, _)| p).unwrap_or("");
+        elements
+            .iter()
+            .find(|el| el.path == parent)
+            .expect("missing group action container")
+            .opacity
+    };
+    let render = |s: &State, cx: &mut rune::Cx<State>| {
+        crate::strings::with_locale("en", || {
+            crate::settings::render(s, cx, |cx| {
+                crate::shell::view(s, cx, |s, _| {
+                    rune::col()
+                        .full_width()
+                        .child(super::transcript::message(s, 0))
+                })
+            })
+        })
+    };
+
+    let mut wide = Runtime::new(make_state(), render, (1280.0, 320.0), Env::new(true, 1.0));
+    wide.frame(0.0);
+    wide.frame(0.0);
+    wide.pointer_move(1200.0, 300.0);
+    wide.frame(0.0);
+    assert!(wide.state.shell.width() >= 768.0);
+    assert_eq!(
+        parent_opacity(&wide),
+        0.0,
+        "desktop tool-group actions stay hidden at rest"
+    );
+
+    let mut narrow = Runtime::new(make_state(), render, (390.0, 640.0), Env::new(true, 1.0));
+    narrow.frame(0.0);
+    narrow.frame(0.0);
+    narrow.pointer_move(380.0, 620.0);
+    narrow.frame(0.0);
+    assert!(narrow.state.shell.width() > 0.0 && narrow.state.shell.width() < 768.0);
+    assert_eq!(
+        parent_opacity(&narrow),
+        1.0,
+        "narrow layout must reveal tool-group actions at rest"
     );
 }

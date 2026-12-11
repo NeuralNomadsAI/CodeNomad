@@ -300,6 +300,7 @@ fn search_status_notes_and_error_alerts_use_semantic_roles_and_ink() {
             .iter()
             .find(|el| el.key.as_deref() == Some("history-search-min-chars"))
             .expect("min-chars hint mounted");
+        assert_eq!(min_chars.role, "status");
         assert_eq!(min_chars.radius, 0.0);
 
         let search_error = elements

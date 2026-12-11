@@ -859,6 +859,76 @@ fn message_and_reasoning_actions_hide_at_rest_and_reveal_on_hover_focus_and_touc
 }
 
 #[test]
+fn message_header_focused_recognizes_speak_and_menu_trigger_keys() {
+    assert_eq!(
+        super::super::actions::message_header_focus_owner("copy-message-m1"),
+        Some("m1")
+    );
+    assert_eq!(
+        super::super::actions::message_header_focus_owner("speak-message-m1"),
+        Some("m1")
+    );
+    assert_eq!(
+        super::super::actions::message_header_focus_owner("message-actions-m1"),
+        Some("m1")
+    );
+    assert_eq!(
+        super::super::actions::message_header_focus_owner("message-actions-m1:trigger"),
+        Some("m1")
+    );
+    assert_eq!(
+        super::super::actions::message_header_focus_owner("unrelated-m1"),
+        None
+    );
+
+    let mut rt = Runtime::new(
+        crate::init(),
+        |_, _| {
+            rune::col()
+                .child(rune::el().key("speak-message-m1").focusable(true))
+                .child(rune::el().key("message-actions-m1:trigger").focusable(true))
+        },
+        (320.0, 120.0),
+        Env::new(true, 1.0),
+    );
+    rt.poll = Some(crate::poll);
+    for _ in 0..4 {
+        rt.frame(1.0 / 60.0);
+    }
+    assert!(!message_header_focused(&rt.state, "m1"));
+
+    let rev_before = rt.state.revision;
+    rt.update(|_, tx| tx.focus("speak-message-m1", true));
+    for _ in 0..4 {
+        rt.frame(1.0 / 60.0);
+    }
+    assert!(message_header_focused(&rt.state, "m1"));
+    assert!(!message_header_focused(&rt.state, "m2"));
+    assert!(
+        rt.state.revision > rev_before,
+        "focusing speak-message-m1 must bump revision to reveal header actions"
+    );
+
+    rt.update(|_, tx| rune_theme_codenomad::layout::clear_focus(tx));
+    for _ in 0..4 {
+        rt.frame(1.0 / 60.0);
+    }
+    assert!(!message_header_focused(&rt.state, "m1"));
+
+    let rev_before_trigger = rt.state.revision;
+    rt.update(|_, tx| tx.focus("message-actions-m1:trigger", true));
+    for _ in 0..4 {
+        rt.frame(1.0 / 60.0);
+    }
+    assert!(message_header_focused(&rt.state, "m1"));
+    assert!(!message_header_focused(&rt.state, "m2"));
+    assert!(
+        rt.state.revision > rev_before_trigger,
+        "focusing message-actions-m1:trigger must bump revision to reveal header actions"
+    );
+}
+
+#[test]
 fn system_and_synthetic_messages_respect_visibility_and_never_render_empty_assistant_header() {
     let system_msg = crate::history::decode_message(&json!({
         "id": "m-sys",

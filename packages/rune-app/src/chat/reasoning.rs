@@ -390,7 +390,9 @@ pub(super) fn view_chunk<'a>(
             );
         }
     }
-    let reveal_group_actions = group.touch || group_header_focused(s, group.key) || group_deleting;
+    let reveal_group_actions = super::tools::reveal_header_actions_global(s, group.touch)
+        || group_header_focused(s, group.key)
+        || group_deleting;
     let header = transcript::group_header_with_actions(
         format!("toggle-{}", group.key),
         group.agent_meta,
@@ -544,7 +546,9 @@ fn reasoning_card(
     let deleting = delete_target
         .as_ref()
         .is_some_and(|target| s.transcript_display.messages.pruning_target(target));
-    let reveal_actions = touch || reasoning_header_focused(s, &toggle_key, fragment) || deleting;
+    let reveal_actions = super::tools::reveal_header_actions_global(s, touch)
+        || reasoning_header_focused(s, &toggle_key, fragment)
+        || deleting;
     let stamp = (
         (
             &toggle_key,
