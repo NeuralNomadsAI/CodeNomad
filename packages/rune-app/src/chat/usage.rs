@@ -204,16 +204,16 @@ pub(crate) fn session_thread_body(s: &State) -> Option<El> {
         .map(|(total, complete)| {
             let mut block = rune::col().full_width().separate(Space::Xs);
             if !complete {
-                block = block.child(rune::text(t("contextUsagePanel.partialTotal")).role("status"));
+                block = block.child(theme::status_note(t("contextUsagePanel.partialTotal")));
             }
             let tokens = [
                 counter(t("contextUsagePanel.labels.totalInput"), total.input),
                 counter(t("contextUsagePanel.labels.totalOutput"), total.output),
-                money(t("contextUsagePanel.labels.totalCost"), total.cost, true),
                 counter(
                     t("contextUsagePanel.labels.totalReasoning"),
                     total.reasoning,
                 ),
+                money(t("contextUsagePanel.labels.totalCost"), total.cost, true),
             ];
             block.child(
                 rune_theme_codenomad::layout::action_row()
@@ -232,7 +232,7 @@ pub(crate) fn session_thread_body(s: &State) -> Option<El> {
     if totals.failed && !totals.loading() {
         parts.push(
             layout::action_row()
-                .child(rune::text(t("contextUsagePanel.totalUnavailable")).role("status"))
+                .child(theme::status_note(t("contextUsagePanel.totalUnavailable")))
                 .child(layout::button(
                     t("sessionList.loadError.retry"),
                     false,

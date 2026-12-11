@@ -385,6 +385,8 @@ fn customization_popover_is_modal_dialog_with_overlay_fill_escape_and_focus_retu
                     root = root.child(customization_popover(
                         "Customize right panel",
                         320.0,
+                        false,
+                        false,
                         Vec::new(),
                         "Reset",
                         |_: &mut App, _| {},
@@ -595,5 +597,101 @@ fn permissions_toggle_single_mirrors_layout_in_rtl() {
     assert!(
         seg1_child.rect[0] > seg1_left_inset,
         "segment1 content stays inside its outer left border"
+    );
+}
+
+#[test]
+fn customization_popover_anchors_for_floating_drawer_and_touch_controls() {
+    let mut rt = Runtime::new(
+        (),
+        |_, cx| {
+            layout::render_with_dark(cx, true, |_| {
+                layout::with_touch_controls(true, || {
+                    col()
+                        .key("host")
+                        .w(360.0)
+                        .h(320.0)
+                        .child(right_panel_header(
+                            true,
+                            true,
+                            true,
+                            customize_trigger::<()>("Customize", true, true, |_, _| {}),
+                            rune::el().size(60.0, 36.0),
+                        ))
+                        .child(customization_popover::<()>(
+                            "Customize right panel",
+                            360.0,
+                            true,
+                            true,
+                            Vec::new(),
+                            "Reset",
+                            |_, _| {},
+                            |_, _| {},
+                            None,
+                        ))
+                })
+            })
+        },
+        (360.0, 320.0),
+        Env::new(true, 1.0),
+    );
+    rt.frame(0.0);
+    let elements = rt.elements();
+    let sm = tokens(true).space(crate::Space::Sm).px();
+    let trigger = elements
+        .iter()
+        .find(|n| n.key.as_deref() == Some("right-panel-customize-toggle"))
+        .expect("customize trigger");
+    let popover = elements
+        .iter()
+        .find(|n| n.key.as_deref() == Some("right-panel-customization-popover"))
+        .expect("customization popover");
+    assert!(
+        popover.rect[0] > sm + 1.0,
+        "floating drawer popover must shift horizontally to clear leading drawer toggle: {:?}",
+        popover.rect
+    );
+    assert!(
+        popover.rect[1] >= trigger.rect[1] + trigger.rect[3],
+        "touch popover must clear the taller touch customize trigger: trigger={:?} popover={:?}",
+        trigger.rect,
+        popover.rect
+    );
+}
+
+#[test]
+fn long_status_section_title_truncates_inside_narrow_header() {
+    let mut rt = Runtime::new(
+        (),
+        |_, cx| {
+            layout::render_with_dark(cx, true, |_| {
+                col().w(200.0).child(status_section_header(
+                    "background-processes",
+                    "Processus d'arrière-plan en cours d'exécution",
+                    false,
+                    None,
+                    Some("2 actifs"),
+                    None,
+                    "Reorder",
+                    false,
+                    |_: &mut (), _| {},
+                    |_: &mut (), _, _| {},
+                    |_: &mut (), _, _| {},
+                ))
+            })
+        },
+        (200.0, 120.0),
+        Env::new(true, 1.0),
+    );
+    rt.frame(0.0);
+    let grip = rt
+        .elements()
+        .into_iter()
+        .find(|n| n.key.as_deref() == Some("status-grip-background-processes"))
+        .expect("status grip");
+    assert!(
+        grip.rect[0] + grip.rect[2] <= 200.5,
+        "trailing grip must remain inside narrow header when title is long: {:?}",
+        grip.rect
     );
 }

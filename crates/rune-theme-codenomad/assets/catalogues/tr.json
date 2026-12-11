@@ -520,6 +520,7 @@
   "instanceServiceStatus.mcp.empty": "Algılanan MCP sunucusu yok.",
   "instanceServiceStatus.mcp.loading": "MCP sunucuları yükleniyor...",
   "instanceServiceStatus.mcp.toggleAriaLabel": "{name} MCP sunucusunu aç/kapat",
+  "instanceServiceStatus.mcp.toggleError": "{name} MCP sunucusu güncellenemedi. Durumunu kontrol etmek için yenileyin.",
   "instanceServiceStatus.plugins.empty": "Etkinleştirilebilecek eklenti yok.",
   "instanceServiceStatus.plugins.errors.conflict": "{name} için «{scope}» kapsamındaki kural kaydedilirken proje veya yapılandırma değişti. Yenileyip tekrar deneyin.",
   "instanceServiceStatus.plugins.errors.forbidden": "{name}, {scope} kapsamında değiştirilemez: izin reddedildi.",

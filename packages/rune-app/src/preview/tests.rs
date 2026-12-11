@@ -836,3 +836,171 @@ fn detached_preview_follows_project_lifetime_and_localizes_errors() {
         "leaving the owning project must close the detached preview"
     );
 }
+
+#[test]
+fn direct_navigation_events_track_loading_and_report_failures_and_blocks() {
+    let mut s = test_state();
+    let session = "direct-session";
+    s.preview.sessions.insert(
+        session.into(),
+        SessionPreview::new("https://example.test/start".into(), false),
+    );
+    let sidecar = SideCar {
+        id: "docs".into(),
+        name: "Docs".into(),
+        port: 4000,
+        insecure: true,
+        prefix_mode: PrefixMode::Preserve,
+        status: SideCarStatus::Running,
+        created_at: "t".into(),
+        updated_at: "t".into(),
+    };
+    let backend = Backend::unauthenticated("http://127.0.0.1:9898/").unwrap();
+    let sidecar_preview = SideCarPreview::new(sidecar, backend);
+    let sidecar_key = sidecar_preview.platform_key();
+    s.preview.active_sidecar = Some(sidecar_preview);
+
+    let mut rt = Runtime::new(s, |_, _| rune::el(), (400.0, 300.0), Env::new(true, 1.0));
+    rt.update(|s, tx| {
+        with_locale("en", || {
+            apply_session_events(
+                s,
+                session,
+                vec![WebViewEvent::NavigationStarting(
+                    "https://example.test/next".into(),
+                )],
+                tx,
+            );
+            let entry = &s.preview.sessions[session];
+            assert!(entry.loading);
+            assert!(entry.error.is_none());
+
+            apply_session_events(
+                s,
+                session,
+                vec![WebViewEvent::NavigationCompleted {
+                    success: false,
+                    can_go_back: true,
+                    can_go_forward: false,
+                }],
+                tx,
+            );
+            let entry = &s.preview.sessions[session];
+            assert!(!entry.loading);
+            assert_eq!(entry.error.as_deref(), Some(strings::t("rune.open_error")));
+            assert!(entry.native_can_back);
+
+            apply_session_events(
+                s,
+                session,
+                vec![
+                    WebViewEvent::NavigationStarting("https://example.test/blocked".into()),
+                    WebViewEvent::NavigationBlocked,
+                ],
+                tx,
+            );
+            let entry = &s.preview.sessions[session];
+            assert!(!entry.loading);
+            assert_eq!(
+                entry.error.as_deref(),
+                Some(strings::t("sessionPreview.open.invalidUrl"))
+            );
+
+            apply_sidecar_events(s, &sidecar_key, vec![WebViewEvent::NavigationBlocked], tx);
+            assert_eq!(
+                s.preview
+                    .active_sidecar
+                    .as_ref()
+                    .and_then(|sc| sc.error.as_deref()),
+                Some(strings::t("sessionPreview.open.invalidUrl"))
+            );
+
+            apply_sidecar_events(
+                s,
+                &sidecar_key,
+                vec![
+                    WebViewEvent::NavigationStarting(
+                        "http://127.0.0.1:9898/sidecars/docs/page".into(),
+                    ),
+                    WebViewEvent::NavigationCompleted {
+                        success: false,
+                        can_go_back: false,
+                        can_go_forward: false,
+                    },
+                ],
+                tx,
+            );
+            assert_eq!(
+                s.preview
+                    .active_sidecar
+                    .as_ref()
+                    .and_then(|sc| sc.error.as_deref()),
+                Some(strings::t("rune.open_error"))
+            );
+        });
+    });
+}
+
+#[test]
+#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+fn detached_preview_exposes_viewport_picker_and_tracks_compact_width() {
+    let mut s = test_state();
+    s.preview.sessions.insert(
+        "direct-session".into(),
+        SessionPreview::new(DEFAULT_PREVIEW_URL.into(), false),
+    );
+    let mut rt = Runtime::new(
+        s,
+        |s, cx| layout::render(cx, |_| with_locale("en", || view::view(s))),
+        (960.0, 640.0),
+        Env::new(true, 1.0),
+    );
+    rt.update(toggle_active_session);
+    rt.update(detached::detach_active);
+    let state = std::mem::replace(&mut rt.state, test_state());
+
+    let mut floating = Runtime::new(
+        state,
+        |s, cx| with_locale("en", || detached::view(s, cx)),
+        (480.0, 640.0),
+        Env::new(true, 1.0),
+    );
+    floating.frame(0.0);
+    floating.frame(0.01);
+    let (x, y) = floating
+        .find("web-preview-viewport-picker-trigger")
+        .expect("detached preview must expose viewport picker");
+    floating.pointer_down(x, y);
+    floating.pointer_up(x, y);
+    floating.frame(0.02);
+    assert!(
+        floating
+            .state
+            .preview
+            .detached
+            .as_ref()
+            .is_some_and(|d| d.viewport_picker_open)
+    );
+    let label = with_locale("en", || crate::strings::t("browserFrame.viewport.mobile"));
+    let option = floating
+        .elements()
+        .into_iter()
+        .find(|el| el.role == "option" && el.label.as_deref() == Some(label))
+        .expect("mobile viewport option");
+    let [ox, oy, ow, oh] = option.rect;
+    floating.pointer_down(ox + ow / 2.0, oy + oh / 2.0);
+    floating.pointer_up(ox + ow / 2.0, oy + oh / 2.0);
+    floating.frame(0.03);
+    assert_eq!(
+        floating.state.preview.sessions["direct-session"].viewport,
+        viewport_picker::Preset::Mobile
+    );
+    assert!(
+        floating
+            .state
+            .preview
+            .detached
+            .as_ref()
+            .is_some_and(|d| !d.viewport_picker_open)
+    );
+}

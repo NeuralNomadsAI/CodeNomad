@@ -520,6 +520,7 @@
   "instanceServiceStatus.mcp.empty": "कुनै MCP सर्भरहरू फेला परेनन्।",
   "instanceServiceStatus.mcp.loading": "MCP सर्भरहरू लोड गर्दै...",
   "instanceServiceStatus.mcp.toggleAriaLabel": "{name} MCP सर्भर टगल गर्नुहोस्",
+  "instanceServiceStatus.mcp.toggleError": "{name} MCP सर्भर अपडेट गर्न सकिएन। स्थिति जाँच्न रिफ्रेस गर्नुहोस्।",
   "instanceServiceStatus.plugins.empty": "सक्रिय गर्न मिल्ने कुनै प्लगइन उपलब्ध छैन।",
   "instanceServiceStatus.plugins.errors.conflict": "{name} को {scope} दायराको नियम सुरक्षित गर्ने क्रममा परियोजना वा कन्फिगरेसन परिवर्तन भयो। ताजा गरेर पुनः प्रयास गर्नुहोस्।",
   "instanceServiceStatus.plugins.errors.forbidden": "{scope} मा {name} परिवर्तन गर्ने अनुमति छैन।",

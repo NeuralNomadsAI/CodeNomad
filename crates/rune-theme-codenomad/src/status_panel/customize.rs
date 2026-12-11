@@ -36,9 +36,13 @@ pub fn detach_trigger<S: 'static>(
 }
 
 /// Reattach a floating extension window back to the main window's right panel.
-pub fn reattach_trigger<S: 'static>(label: &str, press: impl Fn(&mut S, &mut Tx) + 'static) -> El {
+pub fn reattach_trigger<S: 'static>(
+    label: &str,
+    touch: bool,
+    press: impl Fn(&mut S, &mut Tx) + 'static,
+) -> El {
     IconButton::action(&DOCK_BACK, label)
-        .profile(IconButtonProfile::Header { touch: false })
+        .profile(IconButtonProfile::Header { touch })
         .key("detached-panel-reattach")
         .on_press_tx(press)
         .build()
@@ -193,16 +197,21 @@ pub(super) fn customize_action<S: 'static>(
 /// Solid's `RightPanelCustomizationPopover`: the tab rows, Reset, then the Extensions section.
 /// `panel_width` is the right panel's: the popover is `min(18rem, 100% - 1rem)` wide, and it
 /// scrolls once it would pass the panel's bottom edge.
+#[allow(clippy::too_many_arguments)]
 pub fn customization_popover<S: 'static>(
     title: &str,
     panel_width: f32,
+    floating: bool,
+    touch: bool,
     rows: impl IntoIterator<Item = El>,
     reset_label: &str,
     on_reset: impl Fn(&mut S, &mut Tx) + 'static,
     on_dismiss: impl Fn(&mut S, &mut Tx) + 'static,
     extensions: impl IntoIterator<Item = El>,
 ) -> El {
-    let t = tokens(layout::dark());
+    let dark = layout::dark();
+    let t = tokens(dark);
+    let k = crate::kit(dark);
     let sm = t.space(Space::Sm).px();
     let reset_btn = crate::button::Button::secondary(reset_label)
         .key("right-panel-customize-reset")
@@ -246,15 +255,28 @@ pub fn customization_popover<S: 'static>(
         .child(reset_btn)
         .children(extensions)
         .instant_changes();
-    // Anchor directly below the customize trigger on the shared header action line (44 px),
-    // matching Solid `.right-panel-customization-popover`, and shrink to scroll before the bottom edge.
-    let top = t.number("panel-header-action-center").px()
-        + t.length(Length::IconButton).px() / 2.0
-        + t.popover_gap();
+    // Anchor directly below the customize trigger on the shared header action line (matching
+    // `right_panel_header_with_action` in docked, floating-drawer, and touch modes), and shrink
+    // to scroll before the bottom edge.
+    let control = t
+        .length(if touch {
+            Length::TouchCompact
+        } else {
+            Length::IconButton
+        })
+        .px();
+    let width = CUSTOMIZE_WIDTH.min(panel_width - 2.0 * sm).max(0.0);
+    let anchor_left = if floating {
+        t.space(Space::Xs).px() + control + sm
+    } else {
+        sm
+    };
+    let left = anchor_left.min((panel_width - sm - width).max(sm));
+    let top = t.number("panel-header-action-center").px() + control / 2.0 + t.popover_gap();
     col()
-        .pin(Some(sm), Some(top), None, Some(sm))
-        .w(CUSTOMIZE_WIDTH.min(panel_width - 2.0 * sm).max(0.0))
-        .child(popover)
+        .pin(Some(left), Some(top), None, Some(sm))
+        .w(width)
+        .child(k.elevate(popover, &k.elevation.floating))
 }
 
 fn touch_reorder_controls<S: 'static>(
@@ -336,7 +358,8 @@ pub fn customization_status_parent_row_movable<S: 'static>(
         .label(label)
         .expanded(expanded)
         .focusable(true)
-        .focus_ring(1.0, 2.0, t.color("focus-ring-color"))
+        .focus_ring(1.0, -1.0, t.color("focus-ring-color"))
+        .hover(t.color("surface-hover-overlay"))
         .on_press(move |s: &mut S, tx: &mut rune::Tx| on_press(s, tx))
         .on_key(move |s: &mut S, event, tx| {
             if event.mods == rune::Mods::default() {
@@ -482,7 +505,8 @@ pub fn customization_disclosure<S: 'static>(
         .label(label)
         .expanded(expanded)
         .focusable(true)
-        .focus_ring(1.0, 2.0, t.color("focus-ring-color"))
+        .focus_ring(1.0, -1.0, t.color("focus-ring-color"))
+        .hover(t.color("surface-hover-overlay"))
         .on_press(move |s: &mut S, tx: &mut rune::Tx| on_press(s, tx))
         .on_key(enter_action(action))
         .child(marker)

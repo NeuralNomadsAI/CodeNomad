@@ -520,6 +520,7 @@
   "instanceServiceStatus.mcp.empty": "未检测到 MCP 服务器。",
   "instanceServiceStatus.mcp.loading": "正在加载 MCP 服务器...",
   "instanceServiceStatus.mcp.toggleAriaLabel": "切换 {name} MCP 服务器",
+  "instanceServiceStatus.mcp.toggleError": "无法更新 {name} MCP 服务器。请刷新以检查其状态。",
   "instanceServiceStatus.plugins.empty": "没有可供激活的插件。",
   "instanceServiceStatus.plugins.errors.conflict": "保存 {name} 的{scope}规则时，项目或配置发生了更改。请刷新后重试。",
   "instanceServiceStatus.plugins.errors.forbidden": "无权在{scope}中更改 {name}。",

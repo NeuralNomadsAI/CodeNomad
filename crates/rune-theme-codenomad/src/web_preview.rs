@@ -1,6 +1,6 @@
 //! Semantic theme primitives for Web Preview and SideCar surfaces.
 use crate::{
-    Space, TextRole,
+    Length, Space, TextRole,
     icon_button::{IconButton, IconButtonProfile},
     layout::{self, Layout},
     search_field::SearchField,
@@ -43,10 +43,15 @@ fn toolbar_button<S: 'static>(
     press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
     let dark = layout::dark();
-    let glyph_size = tokens(dark).space(Space::Lg).px();
+    let t = tokens(dark);
+    let side = if layout::touch_controls() {
+        t.length(Length::TouchTarget).px()
+    } else {
+        t.space(Space::Lg).px() * 2.0
+    };
     button
         .profile(IconButtonProfile::ControlToolbar)
-        .size(glyph_size * 2.0)
+        .size(side)
         .disabled(disabled)
         .on_press_tx(press)
         .build_for(dark)
@@ -142,16 +147,21 @@ pub fn toolbar<S: 'static>(
         .separate(Space::Sm);
     if let Some(base) = locked_base {
         address_row = address_row.child(
-            el().px(t.space(Space::Sm).px())
+            el().shrink()
+                .min_w(0.0)
+                .px(t.space(Space::Sm).px())
                 .py(t.space(Space::Xs).px())
                 .fill(t.color("surface-inset"))
                 .border(1.0, t.color("border-base"))
+                .border_layout()
                 .child(
                     text(base)
                         .text_role(TextRole::MonoSmall)
                         .color(t.color("text-secondary"))
                         .literal_direction()
-                        .truncate(),
+                        .truncate()
+                        .shrink()
+                        .min_w(0.0),
                 ),
         );
     }
@@ -184,11 +194,13 @@ pub fn toolbar<S: 'static>(
     if compact {
         let controls = row()
             .full_width()
-            .center_y()
+            .items_start()
             .separate(Space::Xs)
             .child(
                 row()
                     .grow(1.0)
+                    .shrink()
+                    .min_w(0.0)
                     .flex_wrap()
                     .separate(Space::Xs)
                     .children(navigation)
@@ -283,7 +295,7 @@ fn toolbar_height() -> f32 {
 }
 
 pub fn compact_toolbar(width: f32) -> bool {
-    width < 440.0
+    width < 540.0
 }
 
 pub fn minimum_session_height(compact: bool) -> f32 {
@@ -374,13 +386,13 @@ pub fn viewport_picker<S: 'static>(
     let t = tokens(dark);
     let kit = crate::kit(dark);
     if let Some(overlays) = overlays.filter(|_| open) {
-        // Keep the shared listbox anchored to the toolbar's icon-only trigger.
+        // Keep the shared listbox anchored to the toolbar's icon-only trigger, bounded to the viewport.
         crate::select::Select::new(VIEWPORT_PICKER, labels)
             .label(label)
             .current(Some(selected))
             .open(true)
             .placement(rune_kit::Placement::BottomEnd)
-            .menu_width(t.space(Space::Lg).px() * 16.0)
+            .menu_max_width(t.space(Space::Lg).px() * 16.0)
             .on_close_tx(dismiss)
             .on_choose(choose)
             .build_overlay(overlays);
@@ -393,14 +405,14 @@ pub fn viewport_picker<S: 'static>(
     let side = t.space(Space::Lg).px();
     let chevron_size = t.space(Space::Md).px();
     let gap = t.space(Space::Xs).px();
-    rune_kit::Button::new(label)
+    let mut trigger = rune_kit::Button::new(label)
         .expanded(open)
         .help(selected)
         .label_with(move |_, ink| {
             row()
                 .center_y()
                 .gap(gap)
-                .child(icon(device.glyph(), side).color(ink))
+                .child(icon(device.glyph(), side).color(ink).a11y_hidden())
                 .child(crate::disclosure::selector_chevron(open, chevron_size).color(ink))
         })
         .on_press(move |s: &mut S, tx: &mut rune::Tx| {
@@ -415,7 +427,11 @@ pub fn viewport_picker<S: 'static>(
         .has_popup(rune::HasPopup::Listbox)
         .controls(VIEWPORT_LIST)
         .a11y_value(selected)
-        .description(hint)
+        .description(hint);
+    if !hint.is_empty() {
+        trigger = trigger.help_row(hint);
+    }
+    trigger
 }
 
 /// Measured canvas host where the native child WebView2 (or WASM iframe) attaches.
@@ -477,12 +493,91 @@ pub fn status_card(title: &str, detail: Option<&str>, actions: Vec<El>) -> El {
     if !actions.is_empty() {
         card = card.child(layout::action_row().children(actions));
     }
-    el().full_width()
+    col()
+        .key("web-preview-status-scroll")
+        .full_width()
         .full_height()
         .min_w(0.0)
-        .center()
-        .pad(Space::Lg)
-        .child(card.build())
+        .min_h(0.0)
+        .scroll(ScrollSpec {
+            stick_bottom: false,
+        })
+        .child(
+            el().full_width()
+                .min_w(0.0)
+                .grow(1.0)
+                .center()
+                .pad(Space::Lg)
+                .child(card.build()),
+        )
+}
+
+/// Compact summary card showing the element targeted by a preview comment (tag/label + optional
+/// truncated selector).
+pub fn comment_target_summary(primary: &str, selector: Option<&str>) -> El {
+    let t = tokens(layout::dark());
+    let mut card = crate::card::Card::inset()
+        .pad_style(crate::card::CardPadding::Compact)
+        .separate(Space::Xxs)
+        .child(
+            text(primary)
+                .key("preview-comment-target-primary")
+                .text_role(TextRole::Small)
+                .color(t.color("text-primary"))
+                .literal_direction()
+                .truncate()
+                .full_width()
+                .min_w(0.0),
+        );
+    if let Some(sel) = selector.filter(|s| !s.is_empty()) {
+        card = card.child(
+            text(sel)
+                .key("preview-comment-target-selector")
+                .text_role(TextRole::MonoSmall)
+                .color(t.color("text-secondary"))
+                .literal_direction()
+                .truncate()
+                .full_width()
+                .min_w(0.0),
+        );
+    }
+    card.build().key("preview-comment-target")
+}
+
+/// Modal dialog for adding a preview comment, restoring focus to `focus_return` on Escape,
+/// close button, or backdrop dismissal.
+pub fn comment_dialog<S: 'static>(
+    key: &str,
+    title: &str,
+    close_label: &str,
+    focus_return: &str,
+    body: El,
+    on_close: impl Fn(&mut S, &mut Tx) + Clone + 'static,
+) -> El {
+    let close = crate::window_control::close_button(
+        crate::window_control::CloseKind::Window,
+        close_label,
+        on_close.clone(),
+    )
+    .key("close");
+    let header = crate::window_frame::UtilityHeader::new(title)
+        .key("header")
+        .surface(crate::window_frame::HeaderSurface::Plain)
+        .pad_uniform(Space::Md)
+        .close_control(close)
+        .build();
+    let card = crate::window_frame::WindowFrame::new(title)
+        .key(key)
+        .max_width_px(480.0)
+        .shrink_content()
+        .min_height_px(0.0)
+        .header(header)
+        .child(body)
+        .elevation(crate::window_frame::WindowElevation::Overlay)
+        .build()
+        .focus_return(focus_return)
+        .modal_tx(true, on_close);
+    crate::window_frame::centered_backdrop(format!("{key}-backdrop"), card)
 }
 
 /// Compact SideCar status badge (rounded pill via `--chip-radius` per AGENTS.md).
@@ -893,5 +988,116 @@ mod tests {
                 .is_some()
         );
         assert_eq!(rt.state.get(), Some(0.0));
+    }
+
+    #[test]
+    fn compact_toolbar_threshold_and_top_right_close_alignment() {
+        assert!(compact_toolbar(500.0));
+        assert!(!compact_toolbar(540.0));
+
+        let mut rt = Runtime::new(
+            TextEdit::new("http://localhost:3000/"),
+            |edit, cx| {
+                layout::render(cx, |_| {
+                    let picker = viewport_picker(
+                        "Viewport size",
+                        "Emulation hint",
+                        &["Responsive", "Desktop", "Mobile"],
+                        ("Responsive", ViewportIcon::Responsive),
+                        false,
+                        |_: &mut TextEdit, _| {},
+                        |_, _| {},
+                        |_, _, _| {},
+                        None,
+                    );
+                    let detach = detach_button("Floating window", false, |_: &mut TextEdit, _| {});
+                    let comment = comment_button("Comment", false, false, |_: &mut TextEdit, _| {});
+                    toolbar(
+                        "Web preview",
+                        true,
+                        Some("docs:4000/sidecars/docs"),
+                        edit,
+                        "Preview URL",
+                        "https://staging.example.com",
+                        true,
+                        false,
+                        false,
+                        "Back",
+                        "Forward",
+                        "Refresh",
+                        "Go",
+                        "Clear",
+                        |_, _| {},
+                        |_, _| {},
+                        |_, _| {},
+                        |e| e,
+                        |_, _| {},
+                        [picker, comment, detach],
+                        crate::window_control::close_button(
+                            crate::window_control::CloseKind::Window,
+                            "Close",
+                            |_: &mut TextEdit, _| {},
+                        )
+                        .key("preview-test-close"),
+                    )
+                })
+            },
+            (220.0, 320.0),
+            Env::new(true, 1.0),
+        );
+        rt.frame(0.0);
+        let elements = rt.elements();
+        let back = elements
+            .iter()
+            .find(|e| e.key.as_deref() == Some("web-preview-back"))
+            .expect("back button");
+        let close = elements
+            .iter()
+            .find(|e| e.key.as_deref() == Some("preview-test-close"))
+            .expect("close button");
+        assert!(
+            (close.rect[1] - back.rect[1]).abs() <= 4.0,
+            "close button must remain aligned with top row of compact controls: back={:?} close={:?}",
+            back.rect,
+            close.rect
+        );
+    }
+
+    #[test]
+    fn viewport_picker_menu_fits_narrow_viewport() {
+        const OPTIONS: [&str; 2] = ["Viewport responsive", "Viewport bureau (1440 x 900)"];
+        let mut rt = Runtime::new(
+            (),
+            |_, cx| {
+                layout::render(cx, |_| {
+                    let mut layers = Vec::new();
+                    let trigger = viewport_picker(
+                        "Viewport size",
+                        "Dimensions only",
+                        &OPTIONS,
+                        (OPTIONS[0], ViewportIcon::Responsive),
+                        true,
+                        |_: &mut (), _| {},
+                        |_, _| {},
+                        |_, _, _| {},
+                        Some(&mut layers),
+                    );
+                    layout::with_overlays(col().child(trigger), layers)
+                })
+            },
+            (220.0, 320.0),
+            Env::new(true, 1.0),
+        );
+        rt.frame(0.0);
+        let list = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some(VIEWPORT_LIST))
+            .expect("viewport picker listbox");
+        assert!(
+            list.rect[2] <= 220.0,
+            "viewport picker menu width must be bounded to viewport: {:?}",
+            list.rect
+        );
     }
 }

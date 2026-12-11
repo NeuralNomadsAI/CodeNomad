@@ -222,10 +222,11 @@ pub(super) fn add_source_panel(s: &State, panel: &PluginsPanel, locked: bool) ->
             t("instanceServiceStatus.plugins.sources.addTitle"),
             [
                 info,
-                layout::button(
+                rune_theme_codenomad::window_control::close_button_with_disabled(
+                    rune_theme_codenomad::window_control::CloseKind::Dismiss,
                     t("settings.providers.actions.close"),
                     panel.write_active,
-                    screen::action(&s.input_scope, |s| {
+                    screen::action_tx(&s.input_scope, |s, _| {
                         s.status_services.plugins.open_add();
                     }),
                 )
@@ -325,23 +326,10 @@ pub(super) fn remove_confirm_card(
     }
     detail.push('\n');
     detail.push_str(t("instanceServiceStatus.plugins.sources.removeRecovery"));
-    let escape_scope = s.input_scope.clone();
     let modal_scope = s.input_scope.clone();
-    col()
-        .key("plugins-remove-dialog")
+    let body = col()
         .full_width()
-        .inset_surface()
-        .pad(Space::Sm)
-        .separate(Space::Xs)
-        .role("alertdialog")
-        .label(&action)
-        .description(&detail)
-        .modal_tx(true, move |s: &mut State, tx| {
-            if s.input_scope == modal_scope {
-                s.status_services.plugins.cancel_remove_confirm(tx);
-            }
-        })
-        .child(text(&action).text_role(TextRole::Button).role("heading"))
+        .separate(Space::Sm)
         .child(settings::stats::caption(&detail))
         .child(rune_theme_codenomad::button::confirm_footer(
             layout::button_tx(
@@ -362,16 +350,17 @@ pub(super) fn remove_confirm_card(
                 }),
             )
             .key("plugins-remove-confirm"),
-        ))
-        .on_key(move |s: &mut State, key, tx| {
-            if s.input_scope == escape_scope
-                && !tx.key_repeat()
-                && key.mods == rune::Mods::default()
-                && key.key == rune::Key::Escape
-            {
-                s.status_services.plugins.cancel_remove_confirm(tx)
-            } else {
-                false
+        ));
+    rune_theme_codenomad::status_panel::plugin_dialog(
+        "plugins-remove-dialog",
+        &action,
+        Some(&detail),
+        None,
+        body,
+        move |s: &mut State, tx| {
+            if s.input_scope == modal_scope {
+                s.status_services.plugins.cancel_remove_confirm(tx);
             }
-        })
+        },
+    )
 }

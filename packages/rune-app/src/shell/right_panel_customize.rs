@@ -528,6 +528,7 @@ pub(super) fn poll(s: &mut State) -> bool {
 pub(super) fn popover_view(
     s: &State,
     panel_width: f32,
+    floating: bool,
     touch: bool,
     available_tabs: &[RightPanelTab],
     available_sections: &[&'static str],
@@ -821,6 +822,8 @@ pub(super) fn popover_view(
     Some(status_panel::customization_popover(
         t("instanceShell.rightPanel.customize.title"),
         panel_width,
+        floating,
+        touch,
         rows,
         t("instanceShell.rightPanel.customize.reset"),
         move |s: &mut State, tx| {
@@ -1347,6 +1350,7 @@ mod tests {
                     s,
                     360.0,
                     false,
+                    false,
                     &[RightPanelTab::Status],
                     &[SECTION_TOKENS, SECTION_MCP, SECTION_PLUGINS],
                 ))
@@ -1594,6 +1598,7 @@ mod tests {
                         s,
                         360.0,
                         false,
+                        false,
                         &[
                             RightPanelTab::Status,
                             RightPanelTab::Files,
@@ -1683,6 +1688,7 @@ mod tests {
                     rune::el().full_width().full_height().children(popover_view(
                         s,
                         360.0,
+                        false,
                         false,
                         &[
                             RightPanelTab::Status,

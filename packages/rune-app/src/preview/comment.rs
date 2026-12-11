@@ -2,8 +2,9 @@ use super::{ViewKind, active_session_id, bridge::Element, conflict_for_active, i
 use crate::{State as App, components::button_tx, screen, strings::t};
 use rune::{El, Key, Mods, Tx, edit::TextEdit};
 use rune_theme_codenomad::{
-    Space, field_kit, kit,
+    Space, field_kit,
     layout::{self, Layout},
+    web_preview as theme,
 };
 use std::rc::Rc;
 
@@ -205,6 +206,16 @@ pub(crate) fn overlay(s: &App, layer: &mut Vec<El>) {
     if !is_open(s) || is_occluded(s) || !super::is_showing_for_active_session(s) {
         return;
     }
+    let Some((_, target)) = &s.preview.comment.pending else {
+        return;
+    };
+    let mut primary = target.tag.clone();
+    if let Some(label) = &target.label {
+        primary.push_str(&format!(" \"{label}\""));
+    } else if let Some(role) = &target.role {
+        primary.push_str(&format!(" role=\"{role}\""));
+    }
+    let target_summary = theme::comment_target_summary(&primary, target.selector.as_deref());
     let scope = s.input_scope.clone();
     let edit_scope = scope.clone();
     let input = layout::hinted_field(&s.preview.comment.draft, t("sessionPreview.comment.prompt"))
@@ -236,6 +247,7 @@ pub(crate) fn overlay(s: &App, layer: &mut Vec<El>) {
         .full_width()
         .pad(Space::Md)
         .separate(Space::Sm)
+        .child(target_summary)
         .child(input)
         .child(rune_theme_codenomad::button::confirm_footer(
             button_tx(
@@ -253,21 +265,14 @@ pub(crate) fn overlay(s: &App, layer: &mut Vec<El>) {
             )
             .key("preview-comment-add"),
         ));
-    layout::dialog(
+    layer.push(theme::comment_dialog(
         "preview-comment",
         t("sessionPreview.comment.title"),
         t("sessionPreview.comment.cancel"),
-        move |s: &mut App| {
-            if s.current_scope(&scope) {
-                s.preview.comment.pending = None;
-                super::sync(s);
-            }
-        },
-    )
-    .open(true)
-    .fit()
-    .child(body)
-    .build(&kit(layout::dark()), layer);
+        BUTTON,
+        body,
+        screen::action_tx(&scope, cancel),
+    ));
 }
 
 #[cfg(all(
@@ -323,5 +328,89 @@ mod tests {
             assert!(s.draft.text.contains("Use the primary color"));
             assert!(!super::super::is_showing_for_active_session(s));
         });
+    }
+
+    #[test]
+    fn comment_dialog_shows_targeted_element_and_restores_focus_on_escape() {
+        let mut s = crate::init();
+        s.screen = crate::Screen::Chat { launcher: None };
+        let url = "http://localhost:3000/page";
+        let session = "direct-session";
+        s.preview.sessions.insert(
+            session.into(),
+            super::super::SessionPreview::new(url.into(), false),
+        );
+        s.preview.shown.insert(("direct".into(), session.into()));
+        s.preview.platform.ensure(
+            None,
+            (ViewKind::WebPreview, session.into()),
+            url,
+            false,
+            None,
+            Default::default(),
+            s.wake.clone(),
+        );
+        s.preview.viewport_bounds = Some([0.0, 0.0, 400.0, 300.0]);
+        s.preview.comment.scope = Some(s.input_scope.clone());
+        let mut rt = Runtime::new(
+            s,
+            |s, cx| {
+                layout::render(cx, |_| {
+                    crate::strings::with_locale("en", || {
+                        let mut layers = Vec::new();
+                        overlay(s, &mut layers);
+                        let trigger = theme::comment_button(
+                            t("sessionPreview.comment.mode"),
+                            enabled(s),
+                            false,
+                            toggle,
+                        );
+                        layout::with_overlays(rune::col().child(trigger), layers)
+                    })
+                })
+            },
+            (600.0, 420.0),
+            Env::new(true, 1.0),
+        );
+        rt.frame(0.0);
+        rt.update(|s, tx| {
+            let target = Element {
+                path: "/page".into(),
+                tag: "button".into(),
+                label: Some("Save".into()),
+                role: None,
+                selector: Some("button#save".into()),
+            };
+            assert!(select(s, session, target, tx));
+        });
+        rt.frame(0.01);
+        rt.frame(0.02);
+        let elements = rt.elements();
+        assert!(
+            elements.iter().any(|el| {
+                el.key.as_deref() == Some("preview-comment-target-primary")
+                    && el.text.as_deref() == Some("button \"Save\"")
+            }),
+            "comment dialog must show targeted element tag and label"
+        );
+        assert!(
+            elements.iter().any(|el| {
+                el.key.as_deref() == Some("preview-comment-target-selector")
+                    && el.text.as_deref() == Some("button#save")
+            }),
+            "comment dialog must show targeted element selector"
+        );
+        rt.key(rune::KeyEvent {
+            key: Key::Escape,
+            mods: Mods::default(),
+        });
+        rt.frame(0.03);
+        rt.frame(0.04);
+        assert!(!is_open(&rt.state), "Escape must close the comment dialog");
+        assert_eq!(
+            rt.presented_focus_key(),
+            Some(BUTTON),
+            "Escape dismissal must restore focus to web-preview-comment"
+        );
     }
 }

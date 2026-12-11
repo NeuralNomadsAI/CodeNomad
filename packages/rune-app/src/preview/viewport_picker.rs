@@ -91,12 +91,15 @@ pub(super) struct Frame {
     pub(super) insets: [f64; 4],
 }
 
-pub(super) fn view(
-    s: &crate::State,
+fn build_picker(
     entry: &super::SessionPreview,
+    open: bool,
+    toggle: impl Fn(&mut crate::State, &mut rune::Tx) + 'static,
+    dismiss: impl Fn(&mut crate::State, &mut rune::Tx) + 'static,
+    choose: impl Fn(&mut crate::State, Preset, &mut rune::Tx) + Clone + 'static,
     layers: Option<&mut Vec<rune::El>>,
 ) -> Option<rune::El> {
-    use crate::{State, screen, strings::t};
+    use crate::{State, strings::t};
     use rune_theme_codenomad::web_preview::{ViewportIcon, viewport_picker};
     const KEYS: [&str; 6] = [
         "browserFrame.viewport.responsive",
@@ -117,8 +120,6 @@ pub(super) fn view(
         Preset::Mobile => ViewportIcon::Mobile,
         Preset::TabletLandscape | Preset::MobileLandscape => ViewportIcon::Landscape,
     };
-    let scope = &s.input_scope;
-    let select_scope = scope.clone();
     let hint = if cfg!(target_os = "windows") {
         "browser.viewport.emulationHint"
     } else if cfg!(any(target_os = "macos", target_os = "linux")) {
@@ -131,6 +132,28 @@ pub(super) fn view(
         t(hint),
         &labels,
         (labels[selected], device),
+        open,
+        toggle,
+        dismiss,
+        move |s: &mut State, label: &str, tx| {
+            if let Some(i) = labels.iter().position(|&choice| choice == label) {
+                choose(s, Preset::ALL[i], tx);
+            }
+        },
+        layers,
+    ))
+}
+
+pub(super) fn view(
+    s: &crate::State,
+    entry: &super::SessionPreview,
+    layers: Option<&mut Vec<rune::El>>,
+) -> Option<rune::El> {
+    use crate::screen;
+    let scope = &s.input_scope;
+    let select_scope = scope.clone();
+    build_picker(
+        entry,
         super::viewport_picker_open(s),
         screen::action_tx(scope, |s, tx| {
             s.preview.viewport_picker_scope =
@@ -143,22 +166,61 @@ pub(super) fn view(
             super::sync(s);
             tx.instant();
         }),
-        move |s: &mut State, label: &str, tx| {
+        move |s, preset, tx| {
             if !s.current_scope(&select_scope) || !super::viewport_picker_open(s) {
                 return;
             }
-            if let Some(i) = labels.iter().position(|&choice| choice == label)
-                && let Some(session) = super::active_session_id(s)
+            if let Some(session) = super::active_session_id(s)
                 && let Some(entry) = s.preview.sessions.get_mut(&session)
             {
-                entry.viewport = Preset::ALL[i];
+                entry.viewport = preset;
             }
             s.preview.viewport_picker_scope = None;
             super::sync(s);
             tx.instant();
         },
         layers,
-    ))
+    )
+}
+
+#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+pub(super) fn view_detached(
+    entry: &super::SessionPreview,
+    open: bool,
+    layers: Option<&mut Vec<rune::El>>,
+) -> Option<rune::El> {
+    build_picker(
+        entry,
+        open,
+        |s, tx| {
+            if let Some(detached) = &mut s.preview.detached {
+                detached.viewport_picker_open = !detached.viewport_picker_open;
+            }
+            super::sync(s);
+            tx.instant();
+        },
+        |s, tx| {
+            if let Some(detached) = &mut s.preview.detached {
+                detached.viewport_picker_open = false;
+            }
+            super::sync(s);
+            tx.instant();
+        },
+        |s, preset, tx| {
+            let Some(session_id) = s.preview.detached.as_mut().map(|detached| {
+                detached.viewport_picker_open = false;
+                detached.session_id.clone()
+            }) else {
+                return;
+            };
+            if let Some(entry) = s.preview.sessions.get_mut(&session_id) {
+                entry.viewport = preset;
+            }
+            super::sync(s);
+            tx.instant();
+        },
+        layers,
+    )
 }
 
 pub(crate) fn overlays(s: &crate::State, layers: &mut Vec<rune::El>) {

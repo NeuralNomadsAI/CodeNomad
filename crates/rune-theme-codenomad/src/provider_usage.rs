@@ -15,14 +15,23 @@ pub fn card(contents: impl IntoIterator<Item = El>) -> El {
 }
 
 pub fn external_link(label: &str, url: &'static str) -> El {
-    let t = tokens(layout::dark());
-    let ink = t.color("accent-primary");
-    rune::rich(label, vec![rune::Span::new(0, label.len()).underline(ink)])
-        .color(ink)
-        .text_role(TextRole::Small)
-        .wrap()
+    let caption = label.to_owned();
+    crate::button::Button::<()>::link(label)
+        .control_size(crate::button::ControlSize::Small)
+        .navigation_link(true)
+        .label_with(move |style, ink| {
+            rune::rich(
+                &caption,
+                vec![rune::Span::new(0, caption.len()).underline(ink)],
+            )
+            .font(style)
+            .color(ink)
+            .wrap()
+            .shrink()
+            .min_w(0.0)
+        })
+        .build()
         .href(url)
-        .focusable(true)
 }
 
 /// Provider footer (`Claude`, etc.) aligned to the trailing (right) edge below the usage

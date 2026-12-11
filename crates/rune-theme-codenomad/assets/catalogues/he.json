@@ -520,6 +520,7 @@
   "instanceServiceStatus.mcp.empty": "לא זוהו שרתי MCP.",
   "instanceServiceStatus.mcp.loading": "טוען שרתי MCP...",
   "instanceServiceStatus.mcp.toggleAriaLabel": "הפעל/כבה שרת MCP {name}",
+  "instanceServiceStatus.mcp.toggleError": "לא ניתן לעדכן את שרת MCP {name}. רעננו כדי לבדוק את מצבו.",
   "instanceServiceStatus.plugins.empty": "אין תוספים זמינים להפעלה.",
   "instanceServiceStatus.plugins.errors.conflict": "הפרויקט או התצורה השתנו במהלך שמירת הכלל עבור {name} בהיקף «{scope}». יש לרענן ולנסות שוב.",
   "instanceServiceStatus.plugins.errors.forbidden": "אין הרשאה לשנות את {name} בתחום {scope}.",

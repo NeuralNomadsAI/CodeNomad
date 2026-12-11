@@ -520,6 +520,7 @@
   "instanceServiceStatus.mcp.empty": "Aucun serveur MCP détecté.",
   "instanceServiceStatus.mcp.loading": "Chargement des serveurs MCP...",
   "instanceServiceStatus.mcp.toggleAriaLabel": "Basculer le serveur MCP {name}",
+  "instanceServiceStatus.mcp.toggleError": "Impossible de mettre à jour le serveur MCP {name}. Actualisez pour vérifier son état.",
   "instanceServiceStatus.plugins.empty": "Aucun plugin disponible pour l’activation.",
   "instanceServiceStatus.plugins.errors.conflict": "Le projet ou la configuration a changé pendant l’enregistrement de la règle de {name} dans la portée « {scope} ». Actualisez puis réessayez.",
   "instanceServiceStatus.plugins.errors.forbidden": "Permission refusée pour modifier {name} dans {scope}.",

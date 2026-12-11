@@ -1681,11 +1681,22 @@ fn apply_sidecar_events(s: &mut State, key: &str, events: Vec<WebViewEvent>, tx:
             return;
         }
         match event {
-            WebViewEvent::Ready | WebViewEvent::NavigationBlocked => {}
+            WebViewEvent::Ready => {}
+            WebViewEvent::NavigationBlocked => {
+                sidecar.error = Some(strings::t("sessionPreview.open.invalidUrl").to_owned());
+            }
             WebViewEvent::InitFailed(err) => {
                 sidecar.error = Some(strings::t(event_init_error_key(err)).to_owned());
             }
-            WebViewEvent::NavigationStarting(url) | WebViewEvent::SourceChanged(url) => {
+            WebViewEvent::NavigationStarting(url) => {
+                sidecar.error = None;
+                sidecar.current_url = url.clone();
+                if !sidecar.path_edit.focused {
+                    sidecar.path_edit = TextEdit::new(sidecar.display_path_from_url(&url));
+                }
+                sidecar.history.visit(url);
+            }
+            WebViewEvent::SourceChanged(url) => {
                 sidecar.current_url = url.clone();
                 if !sidecar.path_edit.focused {
                     sidecar.path_edit = TextEdit::new(sidecar.display_path_from_url(&url));
@@ -1693,11 +1704,17 @@ fn apply_sidecar_events(s: &mut State, key: &str, events: Vec<WebViewEvent>, tx:
                 sidecar.history.visit(url);
             }
             WebViewEvent::NavigationCompleted {
+                success,
                 can_go_back,
                 can_go_forward,
-                ..
+            } => {
+                sidecar.native_can_back = can_go_back;
+                sidecar.native_can_forward = can_go_forward;
+                if !success {
+                    sidecar.error = Some(strings::t("rune.open_error").to_owned());
+                }
             }
-            | WebViewEvent::HistoryChanged {
+            WebViewEvent::HistoryChanged {
                 can_go_back,
                 can_go_forward,
             } => {
@@ -1727,11 +1744,24 @@ fn apply_session_events(s: &mut State, session_id: &str, events: Vec<WebViewEven
             comment::navigated(s, session_id);
         }
         match event {
-            WebViewEvent::Ready
-            | WebViewEvent::NavigationStarting(_)
-            | WebViewEvent::NavigationBlocked => {}
+            WebViewEvent::Ready => {}
+            WebViewEvent::NavigationStarting(_) => {
+                if let Some(entry) = s.preview.sessions.get_mut(session_id) {
+                    entry.loading = true;
+                    entry.error = None;
+                }
+            }
+            WebViewEvent::NavigationBlocked => {
+                if !s.preview.proxy_flights.contains_key(session_id)
+                    && let Some(entry) = s.preview.sessions.get_mut(session_id)
+                {
+                    entry.loading = false;
+                    entry.error = Some(strings::t("sessionPreview.open.invalidUrl").to_owned());
+                }
+            }
             WebViewEvent::InitFailed(err) => {
                 if let Some(entry) = s.preview.sessions.get_mut(session_id) {
+                    entry.loading = false;
                     entry.error = Some(strings::t(event_init_error_key(err)).to_owned());
                 }
             }
@@ -1741,11 +1771,23 @@ fn apply_session_events(s: &mut State, session_id: &str, events: Vec<WebViewEven
                 }
             }
             WebViewEvent::NavigationCompleted {
+                success,
                 can_go_back,
                 can_go_forward,
-                ..
+            } => {
+                if let Some(entry) = s.preview.sessions.get_mut(session_id) {
+                    entry.native_can_back = can_go_back;
+                    entry.native_can_forward = can_go_forward;
+                    entry.native_history_known = true;
+                    if !s.preview.proxy_flights.contains_key(session_id) {
+                        entry.loading = false;
+                        if !success {
+                            entry.error = Some(strings::t("rune.open_error").to_owned());
+                        }
+                    }
+                }
             }
-            | WebViewEvent::HistoryChanged {
+            WebViewEvent::HistoryChanged {
                 can_go_back,
                 can_go_forward,
             } => {

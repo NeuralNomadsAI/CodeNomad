@@ -103,6 +103,7 @@ type Listing = std::result::Result<Vec<Package>, ()>;
 type Mutation = Result<(), &'static str>;
 const RETRY_DELAY_SECS: f64 = 4.0;
 const MAX_RETRY_DELAY_SECS: f64 = 60.0;
+pub(super) const WIDE_THRESHOLD: f32 = 560.0;
 
 pub(super) struct FailedLoad {
     pub(super) digest: String,

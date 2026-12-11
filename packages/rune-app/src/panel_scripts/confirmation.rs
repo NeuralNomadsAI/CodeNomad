@@ -220,8 +220,8 @@ pub(super) fn dialog<S: 'static>(
     let body = col()
         .full_width()
         .separate(Space::Md)
-        .child(text(details).literal_direction())
-        .child(text(description))
+        .child(text(details).literal_direction().wrap_anywhere())
+        .child(text(description).wrap())
         .child(rune_theme_codenomad::button::confirm_footer(
             layout::button_tx(t("panelExtensions.cancel"), false, cancel.clone())
                 .key("panel-worktree-cancel"),
