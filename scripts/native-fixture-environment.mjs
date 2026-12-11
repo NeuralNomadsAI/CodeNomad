@@ -13,12 +13,14 @@ const privateLocations = [
   "HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "ProgramData", "TEMP", "TMP", "TMPDIR",
   "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME", "XDG_RUNTIME_DIR",
 ]
-const daemonPaths = [
-  "OPENCODE_TEST_HOME", "OPENCODE_CONFIG_DIR", "OPENCODE_CONFIG", "OPENCODE_DB",
+const npmPaths = [
   "npm_config_prefix", "npm_config_cache", "npm_config_userconfig", "npm_config_globalconfig",
 ]
+const daemonPaths = [
+  "OPENCODE_TEST_HOME", "OPENCODE_CONFIG_DIR", "OPENCODE_CONFIG", "OPENCODE_DB",
+]
 const serverEnvironment = [
-  ...privateLocations, ...daemonPaths,
+  ...privateLocations, ...daemonPaths, ...npmPaths,
   "CLI_CONFIG", "CLI_LOG_DESTINATION", "CLI_LOG_LEVEL", "RUST_BACKTRACE", "WSL_DISTRO_NAME",
   "CNRS_FIXTURE_URL", "CNRS_FIXTURE_PASSWORD", "CNRS_SERVER_PASSWORD", "CNRS_FIXTURE_STDIN_STOP",
   "CNRS_FIXTURE_UI_DIR", "CNRS_FIXTURE_INGRESS", "CNRS_FIXTURE_PROVIDERS", "CNRS_FIXTURE_RELEASES",
@@ -195,9 +197,9 @@ export function prepareFixtureDaemonEnvironment(executable, cwd, supplied, direc
   }
   fixturePath(root, rebase(cwd))
   const env = fixtureSystemEnvironment()
-  // Use only supplied profile locations under the fixture. A legacy launcher
+  // Use only supplied profile and ambient npm locations under the fixture. A legacy launcher
   // may have started from process.env before filling in its private home.
-  for (const key of privateLocations) {
+  for (const key of [...privateLocations, ...npmPaths]) {
     const value = rebase(supplied?.[key])
     if (!isLocalAbsolutePath(value)) continue
     const relative = path.relative(root, value)

@@ -5,7 +5,7 @@ import net from 'node:net'
 import {test} from 'node:test'
 import {setImmediate as nextTurn} from 'node:timers/promises'
 import {promisify} from 'node:util'
-import {createAttestedFetch,createAttestedHttpAgent,createAttestedRelay,createAttestedTcpRelay,createStreamRedactor,fixtureFetch,relayTarget,verifyLoopbackConnectionPeer,withoutFixtureProxy} from '../../../scripts/native-fixture-http.mjs'
+import {attestPeerWithRetry,createAttestedFetch,createAttestedHttpAgent,createAttestedRelay,createAttestedTcpRelay,createStreamRedactor,fixtureFetch,relayTarget,verifyLoopbackConnectionPeer,withoutFixtureProxy} from '../../../scripts/native-fixture-http.mjs'
 import {sseReader} from '../../../scripts/perf/lib.mjs'
 
 async function listen(t,handler){
@@ -164,7 +164,8 @@ test('verifyLoopbackConnectionPeer rejects live foreign and dead PIDs, and attes
   const socket=net.createConnection({host:'127.0.0.1',port})
   t.after(()=>socket.destroy())
   await new Promise((resolve,reject)=>{socket.once('connect',resolve);socket.once('error',reject)})
-  await verifyLoopbackConnectionPeer(socket.localPort,port,process.pid)
+  // Bun's http.createServer sets TCP_DEFER_ACCEPT on Linux, so an idle peer starts in SYN_RECV until promoted.
+  await attestPeerWithRetry(socket.localPort,port,process.pid,verifyLoopbackConnectionPeer,()=>socket.destroyed)
   // Live foreign process: exercises actual /proc/<pid>/fd mismatch on Linux as well as Windows/macOS.
   const foreign=spawn(process.execPath,['-e','setInterval(()=>{},1000)'],{stdio:'ignore',windowsHide:true})
   t.after(()=>{try{foreign.kill('SIGKILL')}catch{}})

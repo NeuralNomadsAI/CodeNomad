@@ -38,7 +38,7 @@ test("positional launch drops ambient credentials and stops Git discovery at the
       HOME: root, USERPROFILE: root,
       APPDATA: undefined, LOCALAPPDATA: undefined, ProgramData: undefined, TEMP: undefined, TMP: undefined, TMPDIR: undefined,
       XDG_CONFIG_HOME: undefined, XDG_DATA_HOME: undefined, XDG_STATE_HOME: undefined, XDG_CACHE_HOME: undefined,
-      XDG_RUNTIME_DIR: undefined, CLI_CONFIG: undefined,
+      XDG_RUNTIME_DIR: undefined, CLI_CONFIG: undefined, npm_config_registry: undefined,
       CURSOR_ACCESS_TOKEN: "dummy", GH_TOKEN: "dummy", SSH_AUTH_SOCK: "dummy",
       CLI_REMOTE_CONTROL: "on",
       GIT_CEILING_DIRECTORIES: root,
@@ -160,9 +160,15 @@ test("daemon launch drops ambient credentials and shadows OpenCode even beside a
     assert.throws(() => prepareFixtureDaemonEnvironment("opencode", root, {}, root), /absolute local OpenCode/)
     const env = prepareFixtureDaemonEnvironment(cli, root, {
       ...process.env, HOME: root, USERPROFILE: root, OPENCODE_TEST_HOME: root,
+      OPENCODE_CONFIG_DIR: undefined, OPENCODE_CONFIG: undefined, OPENCODE_DB: undefined,
+      npm_config_registry: undefined,
+      npm_config_prefix: host, npm_config_cache: host,
       CURSOR_ACCESS_TOKEN: "dummy", GIT_SSL_KEY: "dummy", HTTPS_PROXY: "dummy",
     }, root)
     for (const key of ["CURSOR_ACCESS_TOKEN", "GIT_SSL_KEY", "HTTPS_PROXY"]) assert.equal(env[key], undefined)
+    assert.equal(env.npm_config_prefix, path.join(root, "npm-prefix"))
+    assert.equal(env.npm_config_cache, path.join(root, "npm-cache"))
+    assert.throws(() => prepareFixtureDaemonEnvironment(cli, root, { OPENCODE_CONFIG_DIR: host }, root), /outside the private fixture root/)
     const [, bin, ...search] = env.PATH.split(path.delimiter)
     assert(search.includes(tools))
     assert(!search.includes(host))
