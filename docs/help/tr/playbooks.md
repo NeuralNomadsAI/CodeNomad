@@ -16,13 +16,19 @@ Rehber, bir görevin koordinatörünün izlediği çalışma yöntemidir: adıml
 
 ### Koordinatör ve işler {#coordinator}
 
-Koordinatör görevin ana konuşmasıdır. İşleri bildiren, başlatan, planı değiştiren ve görevi bitiren yalnızca odur.
+Koordinatör görevin ana konuşmasıdır. İşleri bildiren, her birini rolünün talimatları, ajanı ve modeliyle alt ajan olarak çalıştıran, sonuçları kaydeden, planı değiştiren ve görevi bitiren yalnızca odur.
 
 İşler, yerel izinler ve yapılandırılmış iç içe geçme derinliği içinde, gerekirse paralel olarak kendi yardımcı alt ajanlarını başlatabilir. Kapsamı ve güvenlik kurallarını yardımcılarına iletmeli ve yalnızca gerçekten elde ettikleri sonuçları döndürmelidir.
 
+### Alt görevler {#sub-missions}
+
+Hedefin bir bölümü kendi başına bir iş akışı olduğunda, koordinatör işler yerine bir alt görev oluşturur: birden fazla işten oluşan kendi planına, kendi zamanlamasına veya başka bir rehbere ihtiyaç duyan ya da planı takip edilemeyecek kadar büyütecek bir bölüm. Sınırları belli tek bir iş parçası iş olarak kalır.
+
+Bir alt görevin kendi koordinatör konuşması vardır; koordinatörün oluşturduğu alt görev zamanlanmış değilse kendiliğinden başlar. Son raporu üst görevin koordinatörüne döner; koordinatör bunu bir iş sonucu gibi kullanır. Bir görevin menüsündeki **Yeni alt görev** ile siz de kendiniz hazırlayabilir ve hazır olduğunuzda başlatabilirsiniz.
+
 ### Güvenlik sınırı {#safety}
 
-Her iş ataması bu sınırı içerir; Esnek görev dışındaki her rehberin koordinatör talimatları da içerir:
+Her iş ataması bu sınırı içerir:
 
 - yalnızca geçerli çalışma kopyasında çalışmak ve ilgisiz değişiklikleri korumak;
 - atama istemedikçe asla dal değiştirmemek veya worktree oluşturmamak;
@@ -38,15 +44,15 @@ Size yalnızca koordinatör soru sorar.
 
 Kırmızı görevi veya işi seçerek açılan istek panelinde yanıtlayın: yalnızca bu sizin yanıtınız sayılır. Sohbete yazılan bir yanıt sıradan bir mesajdır.
 
-### Durum özetleri ve son rapor {#briefings}
+### Raporlar ve son rapor {#briefings}
 
-Koordinatöre ilk planından sonra, sonuçlandırdığı her işten sonra, sizi beklemeye başladığı her an ve son raporundan önce bir durum özeti yayımlaması talimatı verilir; [Durum özetleri ve güncelleme istekleri](missions.md#briefings) bölümüne bakın.
-
-Son rapor teslim edileni, kalan işi ve kararlarınızı belirtir. Tek seferlik görevde tamamlanmayı kaydeder; yanıtınız gerekiyorsa koordinatör sorup bekler. Zamanlanmış çalıştırma başarısız da olabilir. Bkz. [Görev denetimleri](missions.md#controls-recovery).
+Koordinatör her işin sonucunu bir rapor olarak, rehberi istediğinde rolün yapılandırılmış çıktısıyla birlikte kaydeder ve bir son raporla bitirir: nelerin teslim edildiği, nelerin kaldığı ve hangi konularda kararınızın gerektiği. İlerlemek için yanıtınız gerektiğinde koordinatör sorar ve bekler. Tek seferlik bir görev tamamlandı olarak ya da başka yol kalmadığında başarısız olarak biter; zamanlanmış bir görevin her başlatılışı tamamlandı veya başarısız olarak biter. Çalışmayı durdurmak için [Görev denetimleri](missions.md#controls-recovery) bölümünü kullanın.
 
 ### CodeNomad'in her görevde denetledikleri {#common-checks}
 
-- Her iş, oluşturma sırasında rolü için seçilen ajanı ve modeli ister; koordinatör projenin kataloğundan başka birini belirtirse hariç. İki karşılaştırma çalıştırmasında seçilen model ve **Düşünme** düzeyi sabittir.
+- Koordinatör konuşması, koordinatör için seçilen ajan, model ve **Düşünme** düzeyiyle çalışır; bunlar her başlangıç veya çalıştırmadan önce uygulanır.
+- **Ajanlar ve modeller** yalnızca seçilen rehberin rollerini kabul eder; İki modeli karşılaştır, Model A ve Model B için iki farklı model gerektirir.
+- Koordinatöre her rolün ajanı ve modeli verilir ve o rolün işlerini bunlarla çalıştırması söylenir. Aşağıdaki her rehberin adımları, rolleri ve denetimleri koordinatöre verilen talimatlardır; CodeNomad bunları zorunlu kılmaz.
 
 ## Esnek görev {#custom}
 
@@ -99,14 +105,11 @@ Değişiklik gerekmiyorsa veya çalışma hata ayıklamaya gerek kalmadan doğru
 
 ### Koordinatör ve sorular {#debug-coordinator}
 
-Koordinatör her sonucu okur, iki inceleme eksenini ayrı tutar ve bir adımı ancak bağlı olduğu kanıt mevcut olduğunda başlatır. Her iki inceleyici ve doğrulayıcı için yeni konuşmalar kullanır, çözüm için uygulayıcının kendi konuşmasını sürdürür. **Yerel alt ajanlar** ile her rolün yapılandırılmış raporunu işin döndürdüğü şeyden kaydeder; **Bağımsız oturumlar** ile her rol kendi raporunu gönderir. Asla denetim uydurmaz ve son kanıtı en son uygulamayı kapsamalıdır.
+Koordinatör her sonucu okur, iki inceleme eksenini ayrı tutar ve bir adımı ancak bağlı olduğu kanıt mevcut olduğunda başlatır. Her iki inceleyici ve doğrulayıcı için yeni konuşmalar kullanır ve OpenCode izin verdiğinde çözüm için uygulayıcının kendi konuşmasını sürdürür. Her rol yapılandırılmış bir sonuç (tanı, düzeltme, inceleme, çözüm, doğrulama) bildirir. Asla denetim uydurmaz ve son kanıtı en son uygulamayı kapsamalıdır.
 
 ### CodeNomad'in denetledikleri {#debug-checks}
 
-- CodeNomad, düzeltmenin testin kırmızıdan yeşile geçtiğini beyan ettiğini denetler; testi gerçekten çalıştırdığını değil.
-- Sıra: uygulayıcı bir tanıya, her inceleyici bir uygulamaya, devam iki incelemeye ve doğrulayıcı devama bağlı olmalıdır. Bir adım ancak bağlı olduğu adım tamamlandığında başlar.
-- İnceleyiciler ve doğrulayıcı yeni konuşmalarda çalışmalıdır; devam, tamamlanmış uygulayıcının konuşmasını sürdürmelidir.
-- Görev ancak en son uygulamanın öncesinde tamamlanmış bir tanı, sonrasında iki inceleme, bir devam ve bir doğrulama varsa, hepsi bağımlılıklarla bağlıysa ve geçerli yapılandırılmış raporlara sahipse yeşil biter.
+Yalnızca [her görevin denetimleri](#common-checks). Adımların sırası, yeni konuşmalar ve yeşil bitiş koordinatöre verilen talimatlardır.
 
 ### Sonuç ve tuzaklar {#debug-result}
 
@@ -143,26 +146,21 @@ Sorumlular size asla sormaz; özetleri ve hazır soruları koordinatöre döndü
 
 - Kanıt yeterli ve seçimin geri alınması ucuzsa **kendisi karar verir**.
 - Henüz gerekmeyen bir kararı **erteler**: işi geri çeker ve soruyu notlarda sis olarak tutar.
-- **Size sorar**; bekleyen kararları görevin kırmızı satırından açılan tek bir formda toplar.
+- **Size sorar**; bekleyen kararları görevin kırmızı satırından açılan tek bir formda toplar ve her soru sonuçlandırdığı kararın adını belirtir.
 
-Yanıtınızı asla kendisi yazmaz ve kendi kararını sizinki gibi sunmaz. Sonucu nerede okuyacağınız **Görev oturumları** ayarına bağlıdır:
-
-- **Yerel alt ajanlar** ile formdaki her soru tek bir kararı sonuçlandırır ve `[decision choose-seam 3fa9c21b]` gibi o kararın etiketiyle biter. Sonucu ve **Özet** bölümünü okumak için karar görevini seçin. Bkz. [Sorular ve kararlar](missions.md#questions).
-- **Bağımsız oturumlar** ile koordinatör her sonucu, kararı kendisinin mi sizin mi verdiğini belirterek **Notlar** içine kaydeder.
+Yanıtınızı asla kendisi yazmaz ve kendi kararını sizinki gibi sunmaz. Her sonucu ilgili karar işine kaydeder ve kararı kendisinin mi sizin mi verdiğini belirtir: sonucunu ve **Özet** bölümünü okumak için karar işini seçin.
 
 ### CodeNomad'in denetledikleri {#wayfinder-checks}
 
-- Yalnızca Keşif'in beş rolü kabul edilir.
-- Bir karar işi yalnızca koordinatörün kendi kararıyla veya sizin yanıtınızla tamamlanır. Koordinatör kararı soruyu, kararı ve gerekçesini belirtir ve asla sizin yanıtınız olarak kaydedilmez.
-- Bu denetimler **Yerel alt ajanlar** ile geçerlidir. **Bağımsız oturumlar** ile karar sorumluları özetlerini kendileri bildirir ve koordinatör her sonucu kimin karar verdiğini belirterek notlara kaydeder; CodeNomad bunu doğrulamaz.
+Yalnızca [her görevin denetimleri](#common-checks). Kararların nasıl sonuçlandırıldığı ve kaydedildiği koordinatöre verilen talimatlardır.
 
 ### Sonuç ve tuzaklar {#wayfinder-result}
 
-Bir harita alırsınız: varış noktası, kimin verdiğiyle birlikte kayıtlı kararlar, araştırma bulguları, prototipler, notlarda kalan sis ve bir son rapor. Tek seferlik bir görevin koordinatörü ayrıca sizin başlatacağınız bir devam görevi hazırlayabilir. Tuzaklar:
+Bir harita alırsınız: varış noktası, kimin verdiğiyle birlikte kayıtlı kararlar, araştırma bulguları, prototipler, notlarda kalan sis ve bir son rapor. Tuzaklar:
 
-- Keşif planlar; varış noktasını inşa etmez. Uygulamak için başka bir rehber veya hazırlanan devam görevini kullanın.
+- Keşif planlar; varış noktasını inşa etmez. Uygulamak için başka bir rehber veya bir alt görev kullanın.
 - Sohbette değil, kırmızı satırdan açılan istek panelinde yanıtlayın: yalnızca istek panelinde verilen yanıt sizinki sayılır.
-- **Yerel alt ajanlar** ile karar görevinin **Özet** veya **Koordinatör notu** bölümünü; **Bağımsız oturumlar** ile sonuçları **Notlar** bölümünde okuyun. Kararı değiştirmek için **Konuşmayı aç** üzerinden koordinatöre yazın.
+- Karar işinin **Özet** bölümünü okuyun. Kararı değiştirmek için **Konuşmayı aç** üzerinden koordinatöre yazın.
 - Belirsiz ifade edilmiş bir varış noktası haritanın çoğunu siste bırakır.
 
 ## Ürün teslimi {#delivery}
@@ -196,7 +194,7 @@ Onaylanmış şartname değişikliği isteği teslimin temel kaynağıdır. Hede
 
 ### CodeNomad'in denetledikleri {#delivery-checks}
 
-Yalnızca Ürün teslimi'nin altı rolü kabul edilir, ayrıca [her görevin denetimleri](#common-checks) uygulanır. Sınıflandırma, şartname değişikliği istekleri ve onayları, hazırlık incelemeleri, aynı anda tek uygulama ve kapanış ölçütleri modele verilen talimatlardır.
+Yalnızca [her görevin denetimleri](#common-checks). Sınıflandırma, şartname değişikliği istekleri ve onayları, hazırlık incelemeleri, aynı anda tek uygulama ve kapanış ölçütleri modele verilen talimatlardır.
 
 ### Sonuç ve tuzaklar {#delivery-result}
 
@@ -228,14 +226,13 @@ Koordinatör tam olarak iki farklı modeli karşılaştırır. Başarısızlıkl
 
 ### CodeNomad'in denetledikleri {#compare-checks}
 
-- Çıktıların hakemin özetinde anonimleştirilmesi ve protokolün ve ölçütlerin adilliği yalnızca talimat olarak kalır.
-- Oluşturma sırasında **Model A** ve **Model B** zorunludur ve farklı modeller olmalıdır; yalnızca farklı bir **Düşünme** düzeyi farklı bir model sayılmaz. Siz bir model seçmedikçe hakem, oluşturma sırasında sabitlenen koordinatör modelini kullanır.
-- Görev yalnızca tamamlanmış A, B ve hakem işleri ve geçerli bir karşılaştırmayla biter.
-- Hakemin ataması ve bağlamı görevin hedefini ve notlarını içermez.
+- Oluşturma sırasında **Model A** ve **Model B** zorunludur ve farklı modeller olmalıdır; yalnızca farklı bir **Düşünme** düzeyi farklı bir model sayılmaz. Siz bir model seçmedikçe hakem koordinatörün modelini kullanır.
+- Hakemin ataması görevin hedefini ve notlarını içermez.
+- Çıktıların hakemin özetinde anonimleştirilmesi, protokolün ve ölçütlerin adilliği ve yalnızca her iki çalıştırma ile hakemden sonra bitirme talimat olarak kalır.
 
 ### Sonuç ve tuzaklar {#compare-result}
 
-Genel bakış kararı, iki modelin adını ve ölçüt bazında puanları gösterir; hakemin raporu gözlemleri ve kanıtları içerir. Tuzaklar:
+Hakemin raporu kararı ve ölçüt bazında puanları, gözlemleri ve kanıtlarıyla birlikte gösterir. Tuzaklar:
 
 - İki çalıştırma da aynı çalışma kopyasında çalışır. Dosya düzenleyen bir iş, bir çalıştırmanın diğerinin değişikliklerini görmesine veya üzerine yazmasına izin verir; çıktısı metin olan işleri veya karşılaştırmalar arasında sıfırlayabileceğiniz işleri tercih edin.
 - Hedefe ölçülebilir ölçütler yazın: hakem yalnızca koordinatörün sabitlediği ölçütleri puanlar.

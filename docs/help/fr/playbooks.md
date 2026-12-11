@@ -16,13 +16,19 @@ Un scénario est la méthode de travail que suit le coordinateur d’une mission
 
 ### Coordinateur et tâches {#coordinator}
 
-Le coordinateur est la conversation principale de la mission. Lui seul déclare les tâches, les lance, modifie le plan et termine la mission.
+Le coordinateur est la conversation principale de la mission. Lui seul déclare les tâches, exécute chacune comme sous-agent avec les instructions, l’agent et le modèle de son rôle, consigne les résultats, modifie le plan et termine la mission.
 
 Les tâches peuvent lancer leurs propres sous-agents d’aide, en parallèle si c’est utile, dans les limites des autorisations natives et de la profondeur d’imbrication configurée. Elles doivent transmettre le périmètre et les règles de sécurité à leurs aides et ne rapporter que les résultats réellement obtenus.
 
+### Sous-missions {#sub-missions}
+
+Quand une partie de l’objectif forme un chantier à part entière, le coordinateur crée une sous-mission plutôt que des tâches : une partie qui demande son propre plan de plusieurs tâches, sa propre programmation ou un autre scénario, ou qui rendrait le plan trop vaste pour rester lisible. Un travail borné unique reste une tâche.
+
+Une sous-mission a sa propre conversation de coordinateur ; celle que crée le coordinateur démarre d’elle-même, sauf si elle est programmée. Son rapport final revient au coordinateur de la mission parente, qui l’utilise comme un résultat de tâche. Vous pouvez aussi en préparer une vous-même avec **Nouvelle sous-mission** dans le menu d’une mission, puis la démarrer quand vous êtes prêt.
+
 ### Limite de sécurité {#safety}
 
-Chaque affectation de tâche contient cette limite, de même que les instructions du coordinateur de chaque scénario sauf Mission flexible :
+Chaque affectation de tâche contient cette limite :
 
 - travailler uniquement dans l’extraction courante et préserver les modifications sans rapport ;
 - ne jamais changer de branche ni créer de worktree, sauf si l’affectation le demande ;
@@ -38,15 +44,15 @@ Seul le coordinateur vous pose des questions.
 
 Répondez dans le dock d’interruption, ouvert en sélectionnant la mission ou la tâche en rouge : seule cette réponse compte comme la vôtre. Une réponse tapée dans le chat est un message ordinaire.
 
-### Points de situation et rapport final {#briefings}
+### Rapports et rapport final {#briefings}
 
-Le coordinateur a pour instruction de publier un point de situation après son plan initial, après chaque tâche qu’il clôt, chaque fois qu’il commence à vous attendre et avant son rapport final ; voir [Points de situation et demandes de mise à jour](missions.md#briefings).
-
-Le rapport final indique le résultat, le travail restant et les décisions qui vous reviennent. Pour une mission unique, il marque l’achèvement ; si le travail attend votre réponse, le coordinateur pose la question et attend. Un passage programmé peut se terminer en échec. Voir les [commandes de mission](missions.md#controls-recovery).
+Le coordinateur consigne le résultat de chaque tâche sous forme de rapport, avec le livrable structuré du rôle quand son scénario en demande un, et termine par un rapport final : ce qui a été livré, ce qui reste et ce qui attend votre décision. Quand la suite demande votre réponse, le coordinateur pose la question et attend. Une mission ponctuelle se termine comme terminée, ou échouée lorsqu’aucune issue ne reste ; chaque lancement d’une mission programmée se termine comme terminée ou échouée. Utilisez les [commandes de mission](missions.md#controls-recovery) pour arrêter le travail.
 
 ### Ce que CodeNomad vérifie dans chaque mission {#common-checks}
 
-- Chaque tâche demande l’agent et le modèle choisis pour son rôle à la création, sauf si le coordinateur en désigne un autre dans le catalogue du projet. Pour les deux exécutions de comparaison, le modèle et le niveau **Réflexion** choisis restent fixes.
+- La conversation du coordinateur s’exécute avec l’agent, le modèle et le niveau **Réflexion** choisis pour le coordinateur, appliqués avant chaque démarrage ou lancement.
+- **Agents et modèles** n’acceptent que les rôles du scénario choisi ; Comparer deux modèles exige deux modèles différents pour Modèle A et Modèle B.
+- Le coordinateur reçoit l’agent et le modèle de chaque rôle avec l’instruction d’exécuter les tâches de ce rôle avec eux. Les étapes, rôles et vérifications de chaque scénario ci-dessous sont des instructions au coordinateur que CodeNomad n’impose pas.
 
 ## Mission flexible {#custom}
 
@@ -99,14 +105,11 @@ Les preuves d’abord : prouver le bogue et sa cause, le corriger en commençant
 
 ### Coordinateur et questions {#debug-coordinator}
 
-Le coordinateur lit chaque résultat, garde séparés les deux axes de revue et ne lance une étape qu’une fois disponibles les preuves dont elle dépend. Il utilise de nouvelles conversations pour les deux réviseurs et le validateur, poursuit la propre conversation de l’implémenteur pour la résolution. Avec **Sous-agents natifs**, il enregistre le rapport structuré de chaque rôle à partir de ce que la tâche a renvoyé ; avec **Sessions indépendantes**, chaque rôle soumet le sien. Il n’invente jamais de vérification, et ses preuves finales doivent couvrir la dernière implémentation.
+Le coordinateur lit chaque résultat, garde séparés les deux axes de revue et ne lance une étape qu’une fois disponibles les preuves dont elle dépend. Il utilise de nouvelles conversations pour les deux réviseurs et le validateur, et poursuit la propre conversation de l’implémenteur pour la résolution quand OpenCode le permet. Chaque rôle rapporte un résultat structuré (diagnostic, correction, revue, résolution, validation). Il n’invente jamais de vérification, et ses preuves finales doivent couvrir la dernière implémentation.
 
 ### Ce que CodeNomad vérifie {#debug-checks}
 
-- CodeNomad vérifie que la correction déclare que le test est passé du rouge au vert, pas qu’elle l’a exécuté.
-- Ordre : un implémenteur doit dépendre d’un diagnostic, chaque réviseur d’une implémentation, la reprise des deux revues et le validateur de la reprise. Une étape ne démarre qu’une fois terminée l’étape dont elle dépend.
-- Les réviseurs et le validateur doivent s’exécuter dans de nouvelles conversations ; la reprise doit poursuivre la conversation de l’implémenteur terminé.
-- La mission ne se termine au vert que si la dernière implémentation a un diagnostic terminé avant elle et deux revues, une reprise et une validation après elle, toutes reliées par des dépendances et avec des rapports structurés valides.
+Uniquement les [vérifications de toute mission](#common-checks). L’ordre des étapes, les nouvelles conversations et une clôture au vert sont des instructions au coordinateur.
 
 ### Résultat et pièges {#debug-result}
 
@@ -143,26 +146,21 @@ Les responsables ne vous interrogent jamais ; ils renvoient au coordinateur des 
 
 - **Il décide lui-même** quand les preuves suffisent et que le choix est peu coûteux à annuler.
 - **Il reporte** une décision dont on n’a pas encore besoin : il retire la tâche et garde la question dans les notes comme brouillard.
-- **Il vous la pose**, en regroupant les décisions en attente dans un seul formulaire, ouvert depuis la ligne rouge de la mission.
+- **Il vous la pose**, en regroupant les décisions en attente dans un seul formulaire, ouvert depuis la ligne rouge de la mission, chaque question nommant la décision qu’elle tranche.
 
-Il n’écrit jamais votre réponse lui-même et ne présente jamais sa propre décision comme la vôtre. L’endroit où lire l’issue dépend de **Sessions des tâches** :
-
-- Avec **Sous-agents natifs**, chaque question du formulaire règle une décision et se termine par son tag, par exemple `[decision choose-seam 3fa9c21b]`. Sélectionnez la tâche de décision pour lire son résultat et son **Résumé**. Voir [Questions et décisions](missions.md#questions).
-- Avec **Sessions indépendantes**, le coordinateur consigne chaque issue dans les **Notes**, en précisant qui, de lui ou de vous, a décidé.
+Il n’écrit jamais votre réponse lui-même et ne présente jamais sa propre décision comme la vôtre. Il consigne chaque issue sur sa tâche de décision, en précisant qui, de lui ou de vous, a décidé : sélectionnez la tâche de décision pour lire son résultat et son **Résumé**.
 
 ### Ce que CodeNomad vérifie {#wayfinder-checks}
 
-- Seuls les cinq rôles d’Exploration sont acceptés.
-- Une tâche de décision ne se termine qu’avec la décision propre du coordinateur ou avec votre réponse. Une décision du coordinateur énonce la question, la décision et sa justification, et n’est jamais enregistrée comme votre réponse.
-- Ces vérifications s’appliquent avec **Sous-agents natifs**. Avec **Sessions indépendantes**, les responsables de décision rapportent eux-mêmes leurs notes et le coordinateur consigne chaque issue dans les notes en précisant qui a décidé ; CodeNomad ne le vérifie pas.
+Uniquement les [vérifications de toute mission](#common-checks). La façon dont les décisions sont tranchées et consignées sont des instructions au coordinateur.
 
 ### Résultat et pièges {#wayfinder-result}
 
-Vous obtenez une carte : la destination, les décisions enregistrées avec leur auteur, les résultats de recherche, les prototypes, le brouillard restant dans les notes et un rapport final. Un coordinateur de mission ponctuelle peut aussi préparer une mission de suite que vous démarrez vous-même. Pièges :
+Vous obtenez une carte : la destination, les décisions enregistrées avec leur auteur, les résultats de recherche, les prototypes, le brouillard restant dans les notes et un rapport final. Pièges :
 
-- Exploration planifie ; elle ne construit pas la destination. Utilisez un autre scénario, ou la mission de suite préparée, pour implémenter.
+- Exploration planifie ; elle ne construit pas la destination. Utilisez un autre scénario, ou une sous-mission, pour implémenter.
 - Répondez dans le dock d’interruption ouvert depuis la ligne rouge, pas dans le chat : seule une réponse donnée dans le dock d’interruption compte comme la vôtre.
-- Avec **Sous-agents natifs**, lisez le **Résumé** ou la **Note du coordinateur** de la tâche de décision ; avec **Sessions indépendantes**, lisez les résultats dans les **Notes**. Pour modifier une décision, écrivez au coordinateur via **Ouvrir la conversation**.
+- Lisez le **Résumé** de la tâche de décision. Pour modifier une décision, écrivez au coordinateur via **Ouvrir la conversation**.
 - Une destination formulée vaguement laisse l’essentiel de la carte dans le brouillard.
 
 ## Livraison produit {#delivery}
@@ -196,7 +194,7 @@ La demande de changement de spécification approuvée fait foi pour la livraison
 
 ### Ce que CodeNomad vérifie {#delivery-checks}
 
-Seuls les six rôles de Livraison produit sont acceptés, en plus des [vérifications de toute mission](#common-checks). La classification, les demandes de changement de spécification et leur approbation, les revues de préparation, une seule implémentation à la fois et les critères de clôture sont des instructions au modèle.
+Uniquement les [vérifications de toute mission](#common-checks). La classification, les demandes de changement de spécification et leur approbation, les revues de préparation, une seule implémentation à la fois et les critères de clôture sont des instructions au modèle.
 
 ### Résultat et pièges {#delivery-result}
 
@@ -228,14 +226,13 @@ Le coordinateur compare exactement deux modèles différents. Il enregistre les 
 
 ### Ce que CodeNomad vérifie {#compare-checks}
 
-- L’anonymisation des sorties dans les consignes du juge et l’équité du protocole et des critères restent des instructions.
-- À la création, **Modèle A** et **Modèle B** sont obligatoires et doivent être des modèles différents ; un niveau de **Réflexion** différent ne suffit pas à en faire un autre modèle. Sauf si vous en choisissez un, le juge utilise le modèle du coordinateur, fixé à la création.
-- La mission ne se termine qu’avec des tâches A, B et juge terminées et une comparaison valide.
-- L’affectation et le contexte du juge omettent l’objectif et les notes de la mission.
+- À la création, **Modèle A** et **Modèle B** sont obligatoires et doivent être des modèles différents ; un niveau de **Réflexion** différent ne suffit pas à en faire un autre modèle. Sauf si vous en choisissez un, le juge utilise le modèle du coordinateur.
+- L’affectation du juge omet l’objectif et les notes de la mission.
+- L’anonymisation des sorties dans les consignes du juge, l’équité du protocole et des critères, et le fait de ne terminer qu’après les deux exécutions et le juge restent des instructions.
 
 ### Résultat et pièges {#compare-result}
 
-La vue d’ensemble affiche le verdict, le nom des deux modèles et les notes par critère ; le rapport du juge contient les observations et les preuves. Pièges :
+Le rapport du juge affiche le verdict et les notes par critère, avec leurs observations et preuves. Pièges :
 
 - Les deux exécutions travaillent dans la même extraction. Une tâche qui modifie des fichiers permet à une exécution de voir ou d’écraser les modifications de l’autre ; préférez des tâches dont le résultat est du texte, ou un travail que vous pouvez réinitialiser entre deux comparaisons.
 - Écrivez des critères mesurables dans l’objectif : le juge ne note que les critères fixés par le coordinateur.

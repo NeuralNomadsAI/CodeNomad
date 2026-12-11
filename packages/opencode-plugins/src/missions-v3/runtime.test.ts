@@ -72,7 +72,7 @@ describe("MissionRuntimeV3 & missionsV3Plugin", () => {
         },
         "ses_worker_store",
       )
-      assert.equal(workerReport.notifiedParent, true)
+      assert.equal(workerReport.mission, undefined)
       assert.equal(h.prompts.some(p => p.sessionID === child.sessionID && p.text.includes("[Task · Write MissionStoreV3]")), true)
 
       const childReport = await h.callTool(
@@ -290,8 +290,9 @@ describe("MissionRuntimeV3 & missionsV3Plugin", () => {
       await Effect.runPromise(h.idleHooks[0]!({ sessionID: "ses_bg_worker", background: [{ kind: "shell" }] }))
       assert.equal((await h.callRpc("get", { missionID: root.id })).mission.nodes[0].status, "running")
 
+      // The subagent's end returns its result to the coordinator, which records it: the task is left as it was.
       await Effect.runPromise(h.idleHooks[0]!({ sessionID: "ses_bg_worker", background: [] }))
-      assert.equal((await h.callRpc("get", { missionID: root.id })).mission.nodes[0].status, "blocked")
+      assert.equal((await h.callRpc("get", { missionID: root.id })).mission.nodes[0].status, "running")
 
       const playbooks = await h.callRpc("playbooks")
       assert.deepEqual(
@@ -505,10 +506,11 @@ describe("MissionRuntimeV3 & missionsV3Plugin", () => {
         outcome: "blocked",
         summary: "Need API credentials",
       }, "ses_worker_t2")
-      assert.equal(reportRes.mission.status, "running")
-      const t2 = reportRes.mission.nodes.find((n: any) => n.key === "t2")
-      assert.equal(t2.status, "blocked")
-      assert.equal(reportRes.notifiedParent, true)
+      assert.equal(reportRes.report.nodeKey, "t2")
+      const afterBlocked = (await h.callRpc("get", { missionID: root.id })).mission
+      assert.equal(afterBlocked.status, "running")
+      assert.equal(afterBlocked.nodes.find((n: any) => n.key === "t2").status, "blocked")
+      assert.equal(h.prompts.some(p => p.sessionID === root.sessionID && p.text.includes("Need API credentials")), true)
 
       // Worker reporting completed with explicit missionID also completes only t2, not the whole Mission
       const doneRes = await h.callTool("mission_report", {
@@ -516,8 +518,10 @@ describe("MissionRuntimeV3 & missionsV3Plugin", () => {
         outcome: "completed",
         summary: "Task t2 finished",
       }, "ses_worker_t2")
-      assert.equal(doneRes.mission.status, "running")
-      assert.equal(doneRes.mission.nodes.find((n: any) => n.key === "t2").status, "completed")
+      assert.equal(doneRes.report.nodeKey, "t2")
+      const afterDone = (await h.callRpc("get", { missionID: root.id })).mission
+      assert.equal(afterDone.status, "running")
+      assert.equal(afterDone.nodes.find((n: any) => n.key === "t2").status, "completed")
     } finally {
       await h.dispose()
     }
@@ -567,6 +571,118 @@ describe("MissionRuntimeV3 & missionsV3Plugin", () => {
     }
   })
 
+  it("briefs the coordinator from playbooks.json, hands each task its role assignment, and gives sub-missions root conversations", async () => {
+    const h = await createMockPluginHarness()
+    try {
+      const root: MissionDocV3 = await h.callRpc("create", { title: "Fix crash", objective: "Fix the crash", template: "debug" })
+      const opening = h.prompts.find(p => p.sessionID === root.sessionID)!.text
+      assert.match(opening, /using the Debugging playbook/)
+      assert.match(opening, /Do not turn this playbook into a blind pipeline/)
+      assert.match(opening, /Sub-missions: when part of the objective is a workstream of its own/)
+
+      const created = await h.callTool("mission_task",
+        { action: "create", key: "diag", title: "Diagnose", brief: "Reproduce it", role: "diagnostician" }, root.sessionID!)
+      assert.match(created.assignment, /Role: Diagnostician \(diagnostician\)/)
+      assert.match(created.assignment, /Deliverable: For outcome completed, return an artifact exactly shaped as \{"kind":"diagnosis"/)
+      assert.match(created.assignment, /<task-brief>Reproduce it<\/task-brief>/)
+
+      const artifact = { kind: "diagnosis", confirmedHypothesis: "race" }
+      const reported = await h.callTool("mission_report",
+        { taskKey: "diag", outcome: "completed", summary: "Cause found.", artifact }, root.sessionID!)
+      assert.deepEqual(reported.report.artifact, artifact)
+
+      // A sub-mission's coordinator is a root conversation, so it can delegate its own tasks.
+      const child: MissionDocV3 = await h.callTool("mission_manage",
+        { action: "create", parentID: root.id, title: "Sub", objective: "Own workstream" }, root.sessionID!)
+      assert.equal(child.parentID, root.id)
+      assert.equal(h.sessions.get(child.sessionID!)?.parentID, undefined)
+    } finally {
+      await h.dispose()
+    }
+  })
+
+  it("keeps a programmed Mission after a failed launch, follows a shared session's open task, and gives coordinators root conversations", async () => {
+    const h = await createMockPluginHarness()
+    try {
+      const daily: MissionDocV3 = await h.callRpc("create", {
+        title: "Daily", objective: "Daily work",
+        schedules: [{ id: "sch_1", name: "Daily", kind: "mission", enabled: true, trigger: { type: "cron", cron: "0 9 * * *", tz: "UTC" } }],
+      })
+      await h.callTool("codenomad_mission_tick", { missionID: daily.id, scheduleID: "sch_1" }, daily.sessionID!)
+      const failed = await h.callTool("mission_report", { outcome: "failed", summary: "Source down." }, daily.sessionID!)
+      assert.deepEqual([failed.mission.status, failed.mission.runs.at(-1).status], ["idle", "failed"])
+      assert.equal(h.automations.size, 1)
+
+      // The resolver continues the implementer's conversation: that session now works for the resolver.
+      const root: MissionDocV3 = await h.callRpc("create", { title: "Fix", objective: "Fix it", template: "debug" })
+      await h.callTool("mission_task", { action: "create", key: "impl", title: "Implement", role: "implementer", status: "completed", sessionID: "ses_impl" }, root.sessionID!)
+      await h.callTool("mission_task", { action: "create", key: "resolve", title: "Resolve", role: "resolver", status: "running", sessionID: "ses_impl" }, root.sessionID!)
+      h.sessions.set("ses_impl", { id: "ses_impl", title: "Impl", parentID: root.sessionID!, projectID: "prj_demo" })
+      const system: Array<{ type: "text"; text: string }> = []
+      await Effect.runPromise(h.contextHooks[0]!({ sessionID: "ses_impl", system }))
+      assert.match(system.map(s => s.text).join("\n"), /Assigned Task: resolve . Resolve \[role=resolver/)
+
+      await assert.rejects(h.callRpc("create", { title: "Adopt", objective: "Adopt", sessionID: "ses_impl" }), /subagent conversation/)
+
+      // A sub-mission from before root coordinators gets a root conversation when it starts again.
+      const child: MissionDocV3 = await h.callRpc("create", { parentID: root.id, title: "Old sub", objective: "Old", start: false })
+      h.sessions.set(child.sessionID!, { ...h.sessions.get(child.sessionID!)!, parentID: root.sessionID! })
+      await h.callRpc("control", { missionID: child.id, action: "start" })
+      const restarted: MissionDocV3 = (await h.callRpc("get", { missionID: child.id })).mission
+      assert.notEqual(restarted.sessionID, child.sessionID)
+      assert.equal(h.sessions.get(restarted.sessionID!)?.parentID, undefined)
+    } finally {
+      await h.dispose()
+    }
+  })
+
+  it("keeps Compare blind, keeps cancelled tasks cancelled, fails undelivered launches and moves upgraded schedules", async () => {
+    let refuse = false
+    const h = await createMockPluginHarness({ failPrompt: () => refuse, failGoalCommand: () => refuse })
+    try {
+      const compare: MissionDocV3 = await h.callRpc("create", { title: "Secret title", objective: "Secret objective", template: "compare", profiles: { roles: { "model-a": { model: { providerID: "openai", id: "gpt-6.2-sol" } }, "model-b": { model: { providerID: "anthropic", id: "claude-opus-5-5" } } } } })
+      const judgeTask = await h.callTool("mission_task", { action: "create", key: "judge", title: "Judge", role: "comparator", status: "running", sessionID: "ses_judge" }, compare.sessionID!)
+      assert.doesNotMatch(judgeTask.assignment, /Secret/)
+      assert.match(judgeTask.assignment, /<mission-objective>Judge the anonymized protocol and outputs in your brief\.<\/mission-objective>/)
+      h.sessions.set("ses_judge", { id: "ses_judge", title: "Judge", parentID: compare.sessionID!, projectID: "prj_demo" })
+      const system: Array<{ type: "text"; text: string }> = []
+      await Effect.runPromise(h.contextHooks[0]!({ sessionID: "ses_judge", system }))
+      assert.doesNotMatch(system.map(s => s.text).join("\n"), /Secret/)
+      await assert.rejects(h.callTool("mission_read", {}, "ses_judge"), /not available to Compare tasks/)
+
+      // A result arriving after cancellation stays in the reports; the task stays cancelled.
+      await h.callTool("mission_task", { action: "update", key: "judge", status: "cancelled" }, compare.sessionID!)
+      const late = await h.callTool("mission_report", { taskKey: "judge", outcome: "completed", summary: "Late." }, compare.sessionID!)
+      assert.equal(late.mission.nodes.find((n: any) => n.key === "judge").status, "cancelled")
+      await assert.rejects(h.callTool("mission_task", { action: "update", key: "judge", status: "running" }, compare.sessionID!), /cancelled/)
+
+      // Neither goal nor prompt reached the coordinator: the launch fails and the Mission waits for the next one.
+      const daily: MissionDocV3 = await h.callRpc("create", {
+        title: "Daily", objective: "Daily",
+        schedules: [{ id: "sch_1", name: "Daily", kind: "mission", enabled: true, trigger: { type: "cron", cron: "0 9 * * *", tz: "UTC" } }],
+      })
+      refuse = true
+      const tick = await h.callTool("codenomad_mission_tick", { missionID: daily.id, scheduleID: "sch_1" }, daily.sessionID!)
+      refuse = false
+      assert.equal(tick.outcome, "failed")
+      const after: MissionDocV3 = (await h.callRpc("get", { missionID: daily.id })).mission
+      assert.deepEqual([after.status, after.runs.at(-1)?.status], ["idle", "failed"])
+
+      // A programmed sub-mission from before root coordinators: its new root conversation takes over the Automations.
+      const sub: MissionDocV3 = await h.callRpc("create", {
+        parentID: daily.id, title: "Sub", objective: "Sub",
+        schedules: [{ id: "sch_s", name: "Sub", kind: "mission", enabled: true, trigger: { type: "cron", cron: "0 10 * * *", tz: "UTC" } }],
+      })
+      h.sessions.set(sub.sessionID!, { ...h.sessions.get(sub.sessionID!)!, parentID: daily.sessionID! })
+      await h.callRpc("control", { missionID: sub.id, action: "start" })
+      const upgraded: MissionDocV3 = (await h.callRpc("get", { missionID: sub.id })).mission
+      assert.notEqual(upgraded.sessionID, sub.sessionID)
+      assert.deepEqual([...h.automations.values()].filter(a => (a.action as any).args?.missionID === sub.id).map(a => a.sessionID), [upgraded.sessionID])
+    } finally {
+      await h.dispose()
+    }
+  })
+
   it("runs the coordinator with its profile and tells it each role's execution", async () => {
     const h = await createMockPluginHarness()
     try {
@@ -591,6 +707,11 @@ describe("MissionRuntimeV3 & missionsV3Plugin", () => {
       // CodeNomad rejects a whole Missions list over one profile outside its playbook, so such a profile is refused.
       await assert.rejects(h.callRpc("update", { missionID: m.id, profiles: { roles: { worker: specialist } } }), /not in the custom playbook/)
       await assert.rejects(h.callRpc("update", { missionID: m.id, template: "compare" }), /not in the compare playbook/)
+      await assert.rejects(h.callRpc("create", { title: "Cmp", objective: "Compare", template: "compare" }), /two distinct models/)
+      await assert.rejects(h.callRpc("create", {
+        title: "Ping", objective: "Ping",
+        schedules: [{ id: "sch_p", name: "Ping", kind: "prompt", enabled: true, trigger: { type: "every", every: "1 hour" } }],
+      }), /prompt schedule needs a prompt/)
     } finally {
       await h.dispose()
     }
@@ -958,7 +1079,7 @@ describe("MissionRuntimeV3 & missionsV3Plugin", () => {
       )
       const workerReport = await h.callTool("mission_report", { outcome: "progress", summary: "Own task progress" }, "ses_task_worker")
       assert.equal(workerReport.report.nodeKey, "worker_1")
-      assert.equal(workerReport.mission.id, root.id)
+      assert.equal(workerReport.mission, undefined)
 
       // - execution-time fail-closed on storage/session.get error
       failScan = true
