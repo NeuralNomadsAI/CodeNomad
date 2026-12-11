@@ -1716,6 +1716,8 @@
   "panelExtensions.api4.panel.notes": "Bu projenin her konuşması için bir not tutmak, notları listelemek ve silmek, konuşmalarını açmak. Uzantıyı kaldırmak notları siler.",
   "panelExtensions.api4.panel.preferences": "Bu panelin kendi ayarlarını hatırlamak.",
   "panelExtensions.api4.permissions": "Geçerli oturum kimliği, dil ve görünüme ek olarak izinler:",
+  "panelExtensions.api4.plugin.actions": "Bu uzantının OpenCode eklentisinde tanımlanan eylemleri çalıştırır.",
+  "panelExtensions.api4.plugin.data": "Bu uzantının OpenCode eklentisi tarafından geçerli oturum veya genel olarak yayımlanan veri anlık görüntülerini okur.",
   "panelExtensions.api4.repository.workItems.read": "Bu projenin depo adını ve GitHub, GitLab veya Gitea/Forgejo'daki issue ve pull request'lerini okumak (oturum açılmış gh, glab veya tea üzerinden ya da herkese açık depolar için anonim olarak) ve tarayıcınızda açmak.",
   "panelExtensions.api4.repository.worktrees.read": "Hangi issue ve pull request'lerin CodeNomad'ın oluşturduğu yerel bir dalı olduğunu ve bir worktree'nin onu kullanıp kullanmadığını görmek.",
   "panelExtensions.api4.repository.worktrees.write": "Bir issue veya pull request için dal ve worktree oluşturmayı (pull request depodan alınır) ve görüntülenen konuşmayı oraya taşımayı istemek. CodeNomad her seferinde size sorar.",

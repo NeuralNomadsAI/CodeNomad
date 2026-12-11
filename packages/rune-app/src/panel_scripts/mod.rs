@@ -286,6 +286,47 @@ impl Host {
         }
     }
 
+    /// An OpenCode plugin pushed or invalidated data: notify matching mounted/floating panels.
+    /// Session-scoped invalidations only deliver to panels when the window has a matching active
+    /// session, never leaking foreign session IDs across workspaces.
+    pub(crate) fn plugin_data_changed(
+        &self,
+        id: Option<&str>,
+        plugin_id: &str,
+        scope: &str,
+        session_id: Option<&str>,
+    ) {
+        let is_global = scope == "global";
+        let current_session = self.session.borrow().clone();
+        if !is_global {
+            let Some(active) = current_session.as_deref() else {
+                return;
+            };
+            if session_id.is_some_and(|incoming| incoming != active) {
+                return;
+            }
+        }
+        let delivered_session = (!is_global).then_some(current_session.as_deref()).flatten();
+        for package in &self.packages {
+            let matches_package = id.is_some_and(|target| target == package.id)
+                || package.plugin_id.as_deref().unwrap_or(&package.id) == plugin_id;
+            if !matches_package {
+                continue;
+            }
+            if let Some(running) = self.panels.get(&package.id) {
+                if self.is_detached_panel(&package.id) {
+                    running.note_suspended_plugin_data(is_global);
+                } else {
+                    running.panel.plugin_data_changed(scope, delivered_session);
+                }
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            if let Some(window) = self.detached.get(&package.id) {
+                window.plugin_data_changed(is_global);
+            }
+        }
+    }
+
     pub(crate) fn installed(&self) -> &[Package] {
         &self.packages
     }
@@ -356,6 +397,23 @@ impl Host {
             held.base == backend.base && held.client.same_connection(&backend.client)
         }) {
             self.revalidate();
+        }
+    }
+
+    /// Delivers a `panelPluginData` invalidation from the launcher/workspace stream only when it
+    /// originates from the backend currently bound to `self.panel_scripts`.
+    pub(crate) fn plugin_data_changed_from(
+        &self,
+        backend: &Backend,
+        id: Option<&str>,
+        plugin_id: &str,
+        scope: &str,
+        session_id: Option<&str>,
+    ) {
+        if self.backend.as_ref().is_some_and(|held| {
+            held.base == backend.base && held.client.same_connection(&backend.client)
+        }) {
+            self.plugin_data_changed(id, plugin_id, scope, session_id);
         }
     }
 

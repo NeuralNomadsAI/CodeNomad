@@ -171,6 +171,7 @@ fn panel_scripts_saved_relay_allows_exact_surface() {
         (Method::DELETE, "/api/panel-scripts/neuralnomads.design"),
         (Method::GET, "/api/panel-scripts/neuralnomads.design/sources"),
         (Method::POST, "/api/panel-scripts/neuralnomads.design/call"),
+        (Method::PUT, "/api/panel-scripts/neuralnomads.design/data"),
         (Method::POST, "/api/panel-scripts/neuralnomads.design/worktree"),
         (Method::POST, "/api/panel-scripts/neuralnomads.design/viewport-frame"),
     ] {
@@ -189,6 +190,9 @@ fn panel_scripts_saved_relay_allows_exact_surface() {
         (Method::PATCH, "/api/panel-scripts/a..b"),
         (Method::POST, "/api/panel-scripts/neuralnomads.design/sources"),
         (Method::GET, "/api/panel-scripts/neuralnomads.design/call"),
+        (Method::GET, "/api/panel-scripts/neuralnomads.design/data"),
+        (Method::POST, "/api/panel-scripts/neuralnomads.design/data"),
+        (Method::DELETE, "/api/panel-scripts/neuralnomads.design/data"),
         (Method::POST, "/api/panel-scripts/neuralnomads.design/unknown"),
     ] {
         assert!(!allowed(&method, path), "{method} {path} should be rejected");

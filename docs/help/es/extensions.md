@@ -61,8 +61,10 @@ Los paquetes Rune usan `apiVersion: 1` y declaran `session.context`. La revisió
 | `repository.worktrees.read` (requiere `repository.workItems.read`) | Ver qué issues y pull requests tienen una rama local creada por CodeNomad y si un worktree la usa. |
 | `repository.worktrees.write` (requiere `repository.worktrees.read`) | Pedir crear una rama y un worktree para una issue o pull request (descargando la pull request del repositorio) y mover allí la conversación mostrada. CodeNomad te lo pregunta cada vez. |
 | `integration.viewport` | Mostrar e interactuar con el viewport en vivo de una integración de OpenCode conectada. |
+| `plugin.data` | Leer instantáneas de datos publicadas por el complemento de OpenCode de esta extensión para la sesión actual o de forma global. |
+| `plugin.actions` | Ejecutar acciones declaradas en el complemento de OpenCode de esta extensión. |
 
-En aplicaciones de escritorio, las extensiones de panel Rune activas pueden sacarse del panel derecho con **Separar en ventana flotante** y devolverse con **Volver a acoplar al panel**; las integraciones de OpenCode activas que incluyen un panel aparecen en **Extensiones** para la misma revisión explícita e instalación desactivada por defecto.
+En aplicaciones de escritorio, las extensiones de panel activas pueden sacarse del panel derecho con **Separar en ventana flotante** y devolverse con **Volver a acoplar al panel**; los plugins e integraciones de OpenCode activos que incluyen un panel aparecen en **Extensiones** para la misma revisión explícita e instalación desactivada por defecto.
 
 El acceso a recursos sigue al anfitrión/sesión montado actualmente, no a una sesión elegida por el autor. Cambiar de sesión, desconectar o revocar el consentimiento invalida el acceso anterior.
 

@@ -320,6 +320,23 @@ fn backend_wide_event(value: &Value) -> Option<WorkspaceEvent> {
     {
         return Some(WorkspaceEvent::PanelNotesChanged { id: id.to_owned() });
     }
+    if value["type"] == "storage.stateChanged"
+        && value["owner"] == "panelPluginData"
+        && let Some(plugin_id) = value["value"]["pluginId"].as_str()
+    {
+        let scope = value["value"]["scope"]
+            .as_str()
+            .unwrap_or("session")
+            .to_owned();
+        let id = value["value"]["id"].as_str().map(str::to_owned);
+        let session_id = value["value"]["sessionID"].as_str().map(str::to_owned);
+        return Some(WorkspaceEvent::PanelPluginDataChanged {
+            id,
+            plugin_id: plugin_id.to_owned(),
+            scope,
+            session_id,
+        });
+    }
     integration_catalog_event(value)
 }
 
@@ -420,6 +437,25 @@ mod tests {
             workspace_event(&backend, &event),
             Some(WorkspaceEvent::PanelNotesChanged {
                 id: "neuralnomads.notes".into()
+            })
+        );
+    }
+
+    #[test]
+    fn plugin_data_invalidation_routes_with_scope_and_session() {
+        let backend = Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
+        let event = json!({
+            "type": "storage.stateChanged",
+            "owner": "panelPluginData",
+            "value": {"id": "acemarke.docs", "pluginId": "acemarke.docs", "scope": "session", "sessionID": "ses_42"}
+        });
+        assert_eq!(
+            workspace_event(&backend, &event),
+            Some(WorkspaceEvent::PanelPluginDataChanged {
+                id: Some("acemarke.docs".into()),
+                plugin_id: "acemarke.docs".into(),
+                scope: "session".into(),
+                session_id: Some("ses_42".into()),
             })
         );
     }

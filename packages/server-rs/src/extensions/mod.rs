@@ -5,8 +5,11 @@ pub mod lifecycle;
 pub mod provision;
 pub mod readiness;
 mod script_notes;
+pub(crate) mod script_plugin_data;
 pub mod scripts;
 pub(crate) mod scripts_integration;
+
+pub use script_plugin_data::PluginDataStore;
 
 use crate::{App, Shared, auth::Principal, storage, unavailable};
 

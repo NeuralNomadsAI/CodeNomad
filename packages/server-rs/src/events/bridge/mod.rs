@@ -268,6 +268,9 @@ async fn bridge_with_routes(app: Shared, shutdown: CancellationToken, routes: Ar
                 if event["type"].as_str().is_none() {
                     break;
                 }
+                if connected && crate::extensions::script_plugin_data::ingest_rpc_event(&app, &event) {
+                    continue;
+                }
                 let was_integration = event["type"].as_str().is_some_and(|kind| kind.starts_with("rpc.neuralnomads."));
                 let mut event = match integration_event_for_relay(event) {
                     IntegrationRelay::Relay(event) => event,

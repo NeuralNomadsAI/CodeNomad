@@ -68,6 +68,13 @@ pub enum WorkspaceEvent {
     PanelNotesChanged {
         id: String,
     },
+    /// An OpenCode plugin pushed or invalidated data for its panel scripts.
+    PanelPluginDataChanged {
+        id: Option<String>,
+        plugin_id: String,
+        scope: String,
+        session_id: Option<String>,
+    },
     IntegrationCatalogChanged {
         fetched_at: String,
     },

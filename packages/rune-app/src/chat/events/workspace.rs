@@ -128,6 +128,20 @@ pub(super) fn handle_workspace(s: &mut State, event: WorkspaceEvent) -> Step {
             s.panel_scripts.notes_changed(&id);
             return Step::Skip;
         }
+        WorkspaceEvent::PanelPluginDataChanged {
+            id,
+            plugin_id,
+            scope,
+            session_id,
+        } => {
+            s.panel_scripts.plugin_data_changed(
+                id.as_deref(),
+                &plugin_id,
+                &scope,
+                session_id.as_deref(),
+            );
+            return Step::Skip;
+        }
         event => {
             if let WorkspaceEvent::Stopped {
                 workspace_id,

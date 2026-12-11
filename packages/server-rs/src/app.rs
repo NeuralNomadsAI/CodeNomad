@@ -73,6 +73,7 @@ pub struct App {
     pub temporary_workspaces: Option<crate::temporary_workspaces::TemporaryFolderRegistry>,
     pub service_activation: crate::opencode::service_action::Activation,
     pub live_voice: crate::speech::live::LiveVoiceGateway,
+    pub panel_plugin_data: crate::extensions::PluginDataStore,
 }
 
 pub struct ActiveCursor {
@@ -212,6 +213,7 @@ impl App {
             temporary_workspaces,
             service_activation: Default::default(),
             live_voice: Default::default(),
+            panel_plugin_data: Default::default(),
             bridge_token: crate::automation::new_token(),
             automation_pins: Default::default(),
             auth,

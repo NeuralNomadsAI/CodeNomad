@@ -51,6 +51,8 @@ pub struct Package {
     pub enabled: bool,
     /// When present, this package is bundled by the named active OpenCode integration.
     pub integration_id: Option<String>,
+    /// When present, the OpenCode plugin ID that supplied this installed package.
+    pub plugin_id: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -125,6 +127,7 @@ fn package(row: &Value) -> Option<Package> {
         digest: text(&row["digest"])?,
         enabled: row["enabled"] == true,
         integration_id: text(&row["integrationId"]),
+        plugin_id: text(&row["pluginId"]),
     })
 }
 

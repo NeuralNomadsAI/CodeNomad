@@ -377,9 +377,17 @@ async fn read_inner(
         .runtime
         .iter()
         .filter(|entry| matches!(entry.state, RuntimeState::Active))
-        .filter_map(|entry| entry.id.as_deref()?.strip_prefix("neuralnomads."))
-        .filter(|id| crate::plugin_controls::catalog::valid_integration_id(id))
-        .map(str::to_owned)
+        .filter_map(|entry| {
+            let raw_id = entry.id.as_deref()?;
+            if let Some(short) = raw_id.strip_prefix("neuralnomads.") {
+                crate::plugin_controls::catalog::valid_integration_id(short).then(|| raw_id.to_owned())
+            } else if entry.features.rpc == Some(true) && crate::extensions::script_plugin_data::valid_plugin_id(raw_id)
+            {
+                Some(raw_id.to_owned())
+            } else {
+                None
+            }
+        })
         .collect();
 
     Ok(IntegrationsResponse {

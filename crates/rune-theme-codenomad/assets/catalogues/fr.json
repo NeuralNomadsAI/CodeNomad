@@ -1716,6 +1716,8 @@
   "panelExtensions.api4.panel.notes": "Garder une note par conversation de ce projet, les lister, les supprimer et ouvrir leurs conversations. Retirer l’extension efface les notes.",
   "panelExtensions.api4.panel.preferences": "Mémoriser les réglages propres à ce panneau.",
   "panelExtensions.api4.permissions": "Permissions, en plus de l’identifiant de la session actuelle, de la langue et de l’apparence :",
+  "panelExtensions.api4.plugin.actions": "Appeler des actions déclarées sur le plugin OpenCode de cette extension.",
+  "panelExtensions.api4.plugin.data": "Lire les instantanés de données publiés par le plugin OpenCode de cette extension pour la session en cours ou globalement.",
   "panelExtensions.api4.repository.workItems.read": "Lire le nom du dépôt de ce projet et ses issues et pull requests sur GitHub, GitLab ou Gitea/Forgejo (via votre gh, glab ou tea connecté, ou anonymement pour les dépôts publics), et les ouvrir dans votre navigateur.",
   "panelExtensions.api4.repository.worktrees.read": "Voir quelles issues et pull requests ont une branche locale créée par CodeNomad, et si un worktree l’utilise.",
   "panelExtensions.api4.repository.worktrees.write": "Demander de créer une branche et un worktree pour une issue ou une pull request (en récupérant la pull request depuis le dépôt) et d’y déplacer la conversation affichée. CodeNomad vous le demande à chaque fois.",

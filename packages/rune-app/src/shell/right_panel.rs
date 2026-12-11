@@ -1391,6 +1391,7 @@ mod tests {
             permissions: vec!["session.context".into()],
             enabled: true,
             integration_id: None,
+            plugin_id: None,
         };
         let modules = vec![(
             "init.js".to_owned(),
