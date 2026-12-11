@@ -13,7 +13,7 @@ import {
 } from "./runtime-helpers"
 import { withMissionLifecycleLock } from "./runtime-locks"
 import { getPlaybook } from "./playbooks"
-import { closeIdlePass, idlePassEnd, runScheduleTick, settleIdlePassLocked, type ScheduleTickResult } from "./runtime-schedule"
+import { closeIdlePass, idlePassEnd, isScheduledPass, runScheduleTick, settleIdlePassLocked, type ScheduleTickResult } from "./runtime-schedule"
 import {
   MISSION_OBJECTIVE_MAX, MISSION_SUMMARY_MAX, MISSION_TITLE_MAX, MISSION_V3_VERSION,
   isTerminalMissionStatus, makeId, ownedByProject, trimText,
@@ -843,7 +843,7 @@ export class MissionRuntimeV3 {
       await withMissionLifecycleLock(this.store.projectToken, owner.mission.id, async () => {
         if (this.isAborted()) return
         const mission = await this.store.get(owner.mission.id)
-        if (!mission || mission.sessionID !== sessionID || mission.status !== "running" || !mission.schedules.some(s => s.enabled)) return
+        if (!mission || mission.sessionID !== sessionID || mission.status !== "running" || !isScheduledPass(mission)) return
         const armingAt = mission.goal?.armingAt
         const live = await this.native.readGoal(sessionID)
         if (this.isAborted()) return

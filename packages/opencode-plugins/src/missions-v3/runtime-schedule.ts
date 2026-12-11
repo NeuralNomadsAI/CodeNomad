@@ -37,7 +37,7 @@ function assertScheduleRunnable(cur: MissionDocV3, scheduleID: string) {
   return sch
 }
 
-export type IdlePassEnd = Pick<MissionRunV3, "status" | "summary">
+export interface IdlePassEnd { readonly status: "completed" | "failed"; readonly summary?: string }
 
 /**
  * How a scheduled pass ends once its coordinator is idle: a cleared or completed goal completes it; a goal
@@ -52,12 +52,21 @@ export function idlePassEnd(mission: MissionDocV3, goal: Goal.State | null): Idl
   return undefined
 }
 
-/** Ends the scheduled Mission's running pass and returns it to idle; the caller holds its lifecycle lock. */
+/** A running scheduled pass, by its record, even when its last schedule was disabled meanwhile. */
+export function isScheduledPass(mission: MissionDocV3): boolean {
+  const run = mission.runs.at(-1)
+  return mission.schedules.some(s => s.enabled) || (run?.status === "running" && run.trigger === "schedule")
+}
+
+/**
+ * Ends the scheduled Mission's running pass; the caller holds its lifecycle lock. The Mission returns to idle,
+ * or takes the pass outcome once no schedule remains enabled.
+ */
 export async function closeIdlePass(
   ctx: Pick<ScheduleTickContext, "store" | "native" | "emit">, mission: MissionDocV3, end: IdlePassEnd, ts: number,
 ): Promise<MissionDocV3> {
   const closed = await ctx.store.update(mission.id, undefined, cur => ({
-    ...cur, status: "idle",
+    ...cur, status: cur.schedules.some(s => s.enabled) ? "idle" : end.status,
     runs: cur.runs.map((r, idx) => (idx === cur.runs.length - 1 && r.status === "running" ? { ...r, ...end, endedAt: ts } : r)),
   }))
   await ctx.native.clearGoal(closed)
@@ -74,7 +83,7 @@ export async function closeIdlePass(
 export async function settleIdlePassLocked(
   ctx: Pick<ScheduleTickContext, "store" | "native" | "emit">, mission: MissionDocV3, ts: number,
 ): Promise<MissionDocV3 | undefined> {
-  if (mission.status !== "running" || !mission.sessionID || !mission.schedules.some(s => s.enabled)) return undefined
+  if (mission.status !== "running" || !mission.sessionID || !isScheduledPass(mission)) return undefined
   // A launch migrated from v2 can be running without a running record; any idle time then ends it.
   const run = mission.runs.at(-1)
   const startedAt = run?.status === "running" ? run.startedAt : 0
