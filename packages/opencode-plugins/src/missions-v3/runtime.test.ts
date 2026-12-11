@@ -290,8 +290,9 @@ describe("MissionRuntimeV3 & missionsV3Plugin", () => {
       await Effect.runPromise(h.idleHooks[0]!({ sessionID: "ses_bg_worker", background: [{ kind: "shell" }] }))
       assert.equal((await h.callRpc("get", { missionID: root.id })).mission.nodes[0].status, "running")
 
+      // The subagent's end returns its result to the coordinator, which records it: the task is left as it was.
       await Effect.runPromise(h.idleHooks[0]!({ sessionID: "ses_bg_worker", background: [] }))
-      assert.equal((await h.callRpc("get", { missionID: root.id })).mission.nodes[0].status, "blocked")
+      assert.equal((await h.callRpc("get", { missionID: root.id })).mission.nodes[0].status, "running")
 
       const playbooks = await h.callRpc("playbooks")
       assert.deepEqual(
@@ -592,6 +593,41 @@ describe("MissionRuntimeV3 & missionsV3Plugin", () => {
         { action: "create", parentID: root.id, title: "Sub", objective: "Own workstream" }, root.sessionID!)
       assert.equal(child.parentID, root.id)
       assert.equal(h.sessions.get(child.sessionID!)?.parentID, undefined)
+    } finally {
+      await h.dispose()
+    }
+  })
+
+  it("keeps a programmed Mission after a failed launch, follows a shared session's open task, and gives coordinators root conversations", async () => {
+    const h = await createMockPluginHarness()
+    try {
+      const daily: MissionDocV3 = await h.callRpc("create", {
+        title: "Daily", objective: "Daily work",
+        schedules: [{ id: "sch_1", name: "Daily", kind: "mission", enabled: true, trigger: { type: "cron", cron: "0 9 * * *", tz: "UTC" } }],
+      })
+      await h.callTool("codenomad_mission_tick", { missionID: daily.id, scheduleID: "sch_1" }, daily.sessionID!)
+      const failed = await h.callTool("mission_report", { outcome: "failed", summary: "Source down." }, daily.sessionID!)
+      assert.deepEqual([failed.mission.status, failed.mission.runs.at(-1).status], ["idle", "failed"])
+      assert.equal(h.automations.size, 1)
+
+      // The resolver continues the implementer's conversation: that session now works for the resolver.
+      const root: MissionDocV3 = await h.callRpc("create", { title: "Fix", objective: "Fix it", template: "debug" })
+      await h.callTool("mission_task", { action: "create", key: "impl", title: "Implement", role: "implementer", status: "completed", sessionID: "ses_impl" }, root.sessionID!)
+      await h.callTool("mission_task", { action: "create", key: "resolve", title: "Resolve", role: "resolver", status: "running", sessionID: "ses_impl" }, root.sessionID!)
+      h.sessions.set("ses_impl", { id: "ses_impl", title: "Impl", parentID: root.sessionID!, projectID: "prj_demo" })
+      const system: Array<{ type: "text"; text: string }> = []
+      await Effect.runPromise(h.contextHooks[0]!({ sessionID: "ses_impl", system }))
+      assert.match(system.map(s => s.text).join("\n"), /Assigned Task: resolve . Resolve \[role=resolver/)
+
+      await assert.rejects(h.callRpc("create", { title: "Adopt", objective: "Adopt", sessionID: "ses_impl" }), /subagent conversation/)
+
+      // A sub-mission from before root coordinators gets a root conversation when it starts again.
+      const child: MissionDocV3 = await h.callRpc("create", { parentID: root.id, title: "Old sub", objective: "Old", start: false })
+      h.sessions.set(child.sessionID!, { ...h.sessions.get(child.sessionID!)!, parentID: root.sessionID! })
+      await h.callRpc("control", { missionID: child.id, action: "start" })
+      const restarted: MissionDocV3 = (await h.callRpc("get", { missionID: child.id })).mission
+      assert.notEqual(restarted.sessionID, child.sessionID)
+      assert.equal(h.sessions.get(restarted.sessionID!)?.parentID, undefined)
     } finally {
       await h.dispose()
     }

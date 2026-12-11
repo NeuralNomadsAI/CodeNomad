@@ -179,7 +179,7 @@ export function renderMissionContext(mission: MissionDocV3, node?: MissionNodeV3
       `Mission: ${mission.title} (${mission.id})`,
       `Assigned Task: ${node.key} — ${node.title} [role=${node.role}, status=${node.status}]`,
       ...(node.brief ? [`Brief: ${trimText(node.brief, 500)}`] : []),
-      "Report results or blockers in Code Mode (`execute`) with tools.mission.report when finished (tools.mission.read is also available).",
+      "Return your result or blocker to the coordinator through your normal subagent result; the coordinator records the report (tools.mission.read is available).",
     ].join("\n")
   } else {
     const nodeLines = mission.nodes.slice(0, 16).map(n =>

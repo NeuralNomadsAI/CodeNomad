@@ -22,9 +22,9 @@ Tasks may launch their own helper subagents, in parallel when useful, within nat
 
 ### Sub-missions {#sub-missions}
 
-When part of the objective is a workstream of its own, the coordinator creates a sub-mission instead of tasks: a part that needs its own plan of several tasks, its own schedule, another playbook or another location, or that would make the plan too large to follow. A single bounded piece of work stays a task.
+When part of the objective is a workstream of its own, the coordinator creates a sub-mission instead of tasks: a part that needs its own plan of several tasks, its own schedule or another playbook, or that would make the plan too large to follow. A single bounded piece of work stays a task.
 
-A sub-mission has its own coordinator conversation and starts on its own. Its final report comes back to the parent mission's coordinator, which uses it like a task result. You can also create one yourself with **New sub-mission** in a mission's menu.
+A sub-mission has its own coordinator conversation and starts on its own, unless it is programmed. Its final report comes back to the parent mission's coordinator, which uses it like a task result. You can also create one yourself with **New sub-mission** in a mission's menu.
 
 ### Safety boundary {#safety}
 
@@ -53,7 +53,6 @@ The coordinator records each task's result as a report, with the role's structur
 - The coordinator conversation runs with the agent, model and **Thinking** level chosen for the coordinator, applied before each start or launch.
 - **Agents and models** accept only the roles of the chosen playbook; Compare requires two different models for Model A and Model B.
 - The coordinator is given each role's agent and model and is told to run that role's tasks with them. The steps, roles and checks of each playbook below are instructions to the coordinator, which CodeNomad does not enforce.
-- A task whose subagent stops without a result is marked blocked, and the coordinator is told.
 
 ## Flexible mission {#custom}
 

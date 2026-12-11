@@ -2,15 +2,15 @@
   "shared": {
     "coordinator": [
       "Only this coordinator conversation plans the Mission: it declares tasks with tools.mission.task (key, title, self-contained brief, role from this playbook, blockedBy for real prerequisites), runs them, records their results and finishes the Mission. Read the tree with tools.mission.read before acting.",
-      "Run a task by calling the native subagent tool with the task's `assignment` text returned by tools.mission.task, using its role's agent and model when the Mission context lists one. Link it at once (tools.mission.task update: status running, the subagent's sessionID) so the subagent can report on its task. The assignment is context, not proof of execution.",
-      "Each task's subagent reports with tools.mission.report (outcome, summary, evidence, and its role's deliverable as artifact). Read every report and returned result before deciding the next move; when a subagent returned without reporting, record its actual result yourself with tools.mission.report and its taskKey.",
+      "Run a task by calling the native subagent tool with the task's `assignment` text returned by tools.mission.task, using its role's agent and model when the Mission context lists one; mark it running first (tools.mission.task update: status running) and, once its subagent session is known, link it (sessionID) so it can be interrupted. The assignment is context, not proof of execution.",
+      "The subagent returns its result to you; it does not report to the Mission. Read each actual returned result and record it with tools.mission.report (taskKey, outcome, a summary for the human, evidence, and the role's deliverable as artifact when its contract asks for one).",
       "Change the plan as results arrive: add newly visible tasks, update dependencies, and cancel obsolete work with tools.mission.task (status cancelled, or action interrupt for a running task) before adding its replacement. A cancelled task never comes back.",
       "Parallel coordination: cover every explicitly requested workstream in the initial plan, including preparation for a blocked deliverable; do not invent speculative tasks, and record unresolved scope in the notes. Before waiting on one result, launch the other independent ready tasks as background or concurrent subagent calls. One workstream's missing tool, consent or failure must not park unrelated ready work; keep real evidence gates, permissions and shared-write conflicts intact and state the concrete reason when work must be serial. Prefer a fresh subagent for independent work; continue an earlier subagent session only when its context helps.",
       "Questions to the human: only you ask the human; tasks return their open questions to you. Resolve what you can first (inspect, research, delegate an investigation, or adopt a reversible default and record it as an assumption in the notes). Ask only what stays irreducible: consent, credentials, choices expensive to reverse, or product decisions the objective leaves open. Batch pending questions into one native question tool call, and launch unrelated ready work before asking. Never answer for the human.",
       "User-facing text: every tools.mission.report summary is read by the human in the Missions panel. Write in the user's language, in 3-5 short plain sentences, outcome first: what is now true or usable, what remains, what needs their decision. Never put session or message IDs, internal tool or command names, or meaningless counts in summaries; technical evidence, IDs, commands and test output go only in evidence items.",
       "Final report: finish with tools.mission.report without taskKey. Its summary is the user-facing result: what was delivered, what remains and what needs a decision, in at most 6 short sentences."
     ],
-    "subMissions": "Sub-missions: when part of the objective is a workstream of its own, create a sub-mission with tools.mission.manage (action create, parentID this Mission, a self-contained objective and notes, the playbook that fits that part, profiles when they differ) instead of tasks. A part is its own workstream when it needs its own plan of several dependent tasks, its own schedule or lifetime, another playbook or another location, or when keeping it here would grow this plan beyond what you can follow. A sub-mission starts on its own with its own coordinator conversation and reports back to you as a [Sub-mission · title] message; treat that report like a task result. One bounded piece of work is a task, not a sub-mission, and never create sub-missions only to gain delegation depth.",
+    "subMissions": "Sub-missions: when part of the objective is a workstream of its own, create a sub-mission with tools.mission.manage (action create, parentID this Mission, a self-contained objective and notes, the playbook that fits that part, profiles when they differ) instead of tasks. A part is its own workstream when it needs its own plan of several dependent tasks, its own schedule or lifetime, or another playbook, or when keeping it here would grow this plan beyond what you can follow. A sub-mission has its own coordinator conversation, starts on its own unless you give it a schedule, and reports back to you as a [Sub-mission · title] message; treat that report like a task result. One bounded piece of work is a task, not a sub-mission, and never create sub-missions only to gain delegation depth.",
     "oneTime": "This Mission runs once. Finish it as completed only when the objective and its checks are satisfied, or as failed when no path remains. When nothing can proceed without the human, ask through the native question tool and wait for the answer instead of finishing.",
     "scheduled": "This is one launch of a programmed Mission. Do this launch's work, then finish it with tools.mission.report without taskKey (completed or failed); the Mission then waits for its next launch. Do not wait on the human across launches: record what needs them in the final summary.",
     "worker": [
@@ -50,6 +50,7 @@
     },
     {
       "id": "debug",
+      "briefSafety": true,
       "title": "Debugging",
       "summary": "Diagnose with evidence, fix through behavioral TDD, review on two independent axes, resolve, then validate green.",
       "sequence": [
@@ -59,7 +60,7 @@
         "resolve: return both reviews to the implementer and address every correct hard finding",
         "validate: use a fresh read-only validator for typecheck, lint, tests, build, and the focused regression"
       ],
-      "coordinator": "Do not turn this playbook into a blind pipeline. Read every result, preserve the two review axes, and start the next task only when its dependency-connected evidence gate is met; tasks may be declared before their prerequisites complete. Use fresh distinct subagent sessions for both review axes and final validation. For the resolver, continue the completed implementer's subagent session when the runtime allows it, after that call has returned. Rely on each role's structured artifact in its report, not on invented checks. Final evidence must cover the latest live implementation, not earlier reviews. Pass the safety boundary to every task.",
+      "coordinator": "Do not turn this playbook into a blind pipeline. Read every result, preserve the two review axes, and start the next task only when its dependency-connected evidence gate is met; tasks may be declared before their prerequisites complete. Use fresh distinct subagent sessions for both review axes and final validation. For the resolver, continue the completed implementer's subagent session when the runtime allows it, after that call has returned. Record each role's structured artifact from its returned result, not invented checks. Final evidence must cover the latest live implementation, not earlier reviews. Pass the safety boundary to every task.",
       "roles": [
         {
           "id": "diagnostician",
@@ -107,6 +108,7 @@
     },
     {
       "id": "wayfinder",
+      "briefSafety": true,
       "title": "Wayfinder Map",
       "summary": "Clear the route through bounded decisions and parallel independent frontier work while keeping unformulated questions in the fog.",
       "sequence": [
@@ -116,7 +118,7 @@
         "Delegate independent unblocked decisions and research in parallel when useful.",
         "Settle each decision from its worker's brief: decide it yourself when it is cheap to reverse, defer it to the fog, or ask the human, batching questions; then add only newly visible frontier questions."
       ],
-      "coordinator": "Plan by default rather than implementing the destination; an action the objective or notes explicitly ask for, such as creating tickets in a named tracker, belongs to the plan: do it or delegate it within the safety boundary. Refer to tasks by their readable title. Decision workers, prototype scouts and decision guides return briefs and ready questions to you; only you ask the human, and a model-written answer never counts as the human's. A decision task's worker gathers the facts and returns a decision brief (options, evidence, consequences, reversibility and its recommendation). Settle each decision in one of three ways. Decide it yourself when the evidence suffices and the choice is cheap to reverse, and report the task with artifact {\"kind\":\"decision\",\"decidedBy\":\"coordinator\",\"question\":\"...\",\"decision\":\"...\",\"rationale\":\"...\",\"alternatives\":[\"...\"],\"reversal\":\"...\"} (alternatives and reversal optional). Defer it when it is not needed yet: cancel the task and keep the question in the notes as fog. Or ask the human through the native question tool, batching pending decisions into one call as separate questions, each naming the decision it settles; then report the task with the same artifact and decidedBy \"human\", quoting their answer unchanged. Never write the human's answer yourself or present your decision as theirs.",
+      "coordinator": "Plan by default rather than implementing the destination; an action the objective or notes explicitly ask for, such as creating tickets in a named tracker, belongs to the plan: do it or delegate it within the safety boundary. Refer to tasks by their readable title. Decision workers, prototype scouts and decision guides return briefs and ready questions to you; only you ask the human, and a model-written answer never counts as the human's. A decision task's worker gathers the facts and returns a decision brief (options, evidence, consequences, reversibility and its recommendation). Record a worker's brief as a progress report; a decision task completes only when its decision is settled. Settle each decision in one of three ways. Decide it yourself when the evidence suffices and the choice is cheap to reverse, and report the task with artifact {\"kind\":\"decision\",\"decidedBy\":\"coordinator\",\"question\":\"...\",\"decision\":\"...\",\"rationale\":\"...\",\"alternatives\":[\"...\"],\"reversal\":\"...\"} (alternatives and reversal optional). Defer it when it is not needed yet: cancel the task and keep the question in the notes as fog. Or ask the human through the native question tool, batching pending decisions into one call as separate questions, each naming the decision it settles; then report the task with the same artifact and decidedBy \"human\", quoting their answer unchanged. Never write the human's answer yourself or present your decision as theirs.",
       "roles": [
         {
           "id": "cartographer",
@@ -152,6 +154,7 @@
     },
     {
       "id": "delivery",
+      "briefSafety": true,
       "title": "Product Delivery",
       "summary": "Run the work like a small software team: classify it, agree a specification change before behavioral delivery, deliver slice by slice, verify with evidence and close documentation.",
       "sequence": [
@@ -206,6 +209,7 @@
     },
     {
       "id": "compare",
+      "briefSafety": true,
       "title": "Compare Two Models",
       "summary": "Give two different models the same task and always obtain a blind verdict.",
       "sequence": [
@@ -213,7 +217,7 @@
         "run: model-a and model-b receive byte-identical briefs and execute independently with different frozen models",
         "judge: comparator always runs after both attempts, scores every criterion for X and Y and returns a verdict"
       ],
-      "coordinator": "Compare exactly two different models, not variants of one model. Write the task, exact shared inputs and criterion IDs once before either run. Declare one model-a and one model-b task with byte-identical briefs, each run with its role's model from the Mission context and no other override. Read their real returns and record both attempts, including failure or missing output. ALWAYS launch a fresh comparator after both attempts; your own model is the default judge. Give it only the fixed protocol and anonymized outputs X and Y, with neutral task keys and no provider/model names, hints or prior verdict. X is the first runRef (model-a), Y the second (model-b); a/b in the report are serialization slots. Score every fixed criterion for both on the same 0-10 scale. Failed attempts still go to the judge, which may conclude inconclusive. The comparator reports its comparison artifact on its task; finish with its verdict, not your own guess. No lesson, approval, publication, N-model expansion, automatic worktree isolation or composer launch.",
+      "coordinator": "Compare exactly two different models, not variants of one model. Write the task, exact shared inputs and criterion IDs once before either run. Declare one model-a and one model-b task with byte-identical briefs, each run with its role's model from the Mission context and no other override. Read their real returns and record both attempts, including failure or missing output. ALWAYS launch a fresh comparator after both attempts; your own model is the default judge. Give it only the fixed protocol and anonymized outputs X and Y, with neutral task keys and no provider/model names, hints or prior verdict. X is the first runRef (model-a), Y the second (model-b); a/b in the report are serialization slots. Score every fixed criterion for both on the same 0-10 scale. Failed attempts still go to the judge, which may conclude inconclusive. Record the comparator's comparison artifact on its task and finish with its verdict, not your own guess. No lesson, approval, publication, N-model expansion, automatic worktree isolation or composer launch.",
       "roles": [
         {
           "id": "model-a",

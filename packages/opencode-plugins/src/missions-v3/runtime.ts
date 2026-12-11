@@ -22,7 +22,7 @@ import {
   type MissionReportOutcome, type MissionReportV3, type MissionRunV3, type MissionScheduleV3,
   type MissionStatus, type MissionTemplateId, type MissionTreeRollup,
 } from "./schema"
-import { MissionStoreError, MissionStoreV3, computeRollup } from "./store"
+import { MissionStoreError, MissionStoreV3, computeRollup, nodeForSession } from "./store"
 
 export {
   MISSION_CONTEXT_MAX_BYTES, MISSION_GOAL_RESTART_REASON, MISSION_MAX_RESTART_RESUMES,
@@ -170,6 +170,21 @@ export class MissionRuntimeV3 {
     return createdSession.id
   }
 
+  /**
+   * Sub-Missions created before coordinators became root conversations kept a child session, which cannot delegate
+   * at OpenCode's default depth: an idle one gets a root conversation. A running one keeps its session until it ends.
+   */
+  private async ensureRootCoordinator(doc: MissionDocV3): Promise<MissionDocV3> {
+    if (!doc.parentID || !doc.sessionID || doc.status === "running") return doc
+    const info = await this.native.runSafe(
+      this.ctx.session.get({ sessionID: Session.ID.make(doc.sessionID) }).pipe(Effect.map(v => v as Session.Info | undefined)), undefined)
+    if (!info?.parentID) return doc
+    const sessionID = await this.createMissionSession(doc.id, doc.rootID, doc.parentID, doc.title, undefined, doc.profiles?.coordinator)
+    const updated = await this.store.update(doc.id, doc.revision, cur => ({ ...cur, sessionID }))
+    this.emit(updated)
+    return updated
+  }
+
   private async ensureCalendarCoordinator(doc: MissionDocV3): Promise<MissionDocV3> {
     const directory = doc.migrationCalendarDirectory
     if (!directory || (doc.status !== "idle" && doc.status !== "running")) return doc
@@ -218,6 +233,8 @@ export class MissionRuntimeV3 {
       if (!info || !ownedByProject(info.projectID, info.location?.directory, this.store.projectID, this.store.projectCanonical)) {
         throw new MissionStoreError("invalid", `Session ${input.sessionID} is not a conversation of this project`)
       }
+      // A coordinator must be a root conversation: a subagent conversation could not delegate its tasks.
+      if (info.parentID) throw new MissionStoreError("invalid", `Session ${input.sessionID} is a subagent conversation`)
     }
 
     const id = makeId("msn")
@@ -377,7 +394,7 @@ export class MissionRuntimeV3 {
       if (mission) {
         const matchedNode = mission.sessionID === input.callerSessionID
           ? undefined
-          : mission.nodes.find(n => n.kind === "task" && n.sessionID === input.callerSessionID)
+          : nodeForSession(mission.nodes, input.callerSessionID, "task")
         owner = { mission, ...(matchedNode ? { node: matchedNode } : {}) }
       }
     } else {
@@ -419,7 +436,8 @@ export class MissionRuntimeV3 {
       if (!fresh) throw new MissionStoreError("not-found", `Mission ${targetMission.id} not found`)
       const isFinal = input.outcome === "completed" || input.outcome === "failed"
       const hasSchedules = fresh.schedules.some(s => s.enabled)
-      const nextStatus: MissionStatus = !isFinal ? fresh.status : input.outcome === "completed" && hasSchedules ? "idle" : input.outcome
+      // A programmed Mission's launch, completed or failed, returns it to idle for the next launch.
+      const nextStatus: MissionStatus = !isFinal ? fresh.status : hasSchedules ? "idle" : input.outcome
 
       let next = await this.store.update(fresh.id, fresh.revision, cur => ({
         ...cur, status: nextStatus, summary: reportEntry.summary,
@@ -575,11 +593,12 @@ export class MissionRuntimeV3 {
     }
 
     const startResult = await withMissionLifecycleLock(this.store.projectToken, missionID, async () => {
-      const current = await this.store.get(missionID)
-      if (!current) throw new MissionStoreError("not-found", `Mission ${missionID} not found`)
-      if (current.status === "running") {
-        return { started: false as const, mission: current }
+      const stored = await this.store.get(missionID)
+      if (!stored) throw new MissionStoreError("not-found", `Mission ${missionID} not found`)
+      if (stored.status === "running") {
+        return { started: false as const, mission: stored }
       }
+      const current = await this.ensureRootCoordinator(stored)
       let sessionID = current.sessionID
       if (!sessionID) {
         sessionID = await this.createMissionSession(
@@ -730,7 +749,7 @@ export class MissionRuntimeV3 {
     if (this.isAborted()) return "noop"
     const doc = await this.store.get(missionID)
     if (!doc || this.isAborted()) return "noop"
-    const current = await this.native.syncAutomations(await this.ensureCalendarCoordinator(doc))
+    const current = await this.native.syncAutomations(await this.ensureRootCoordinator(await this.ensureCalendarCoordinator(doc)))
     if (current.revision !== doc.revision) this.emit(current)
     if (this.isAborted()) return "noop"
 
@@ -781,7 +800,7 @@ export class MissionRuntimeV3 {
     const findDirectOwner = (id: string): { role: "coordinator"; mission: MissionDocV3 } | { role: "task"; mission: MissionDocV3; node: MissionNodeV3 } | undefined => {
       for (const doc of docs) if (doc.sessionID === id) return { role: "coordinator", mission: doc }
       for (const doc of docs) {
-        const node = doc.nodes.find(item => item.kind === "task" && item.sessionID === id)
+        const node = nodeForSession(doc.nodes, id, "task")
         if (node) return { role: "task", mission: doc, node }
       }
       return undefined
@@ -834,15 +853,7 @@ export class MissionRuntimeV3 {
     const owner = await this.store.findOwnerBySessionID(sessionID)
     if (!owner || this.isAborted()) return
     const ts = this.now()
-    if (owner.node && owner.node.kind === "task" && owner.node.status === "running") {
-      const summary = "Worker session became idle without calling tools.mission.report."
-      const updated = await this.store.update(owner.mission.id, owner.mission.revision, cur => ({
-        ...cur, nodes: cur.nodes.map(n => (n.key === owner.node!.key ? { ...n, status: "blocked" as const, summary, updatedAt: ts } : n)),
-      }))
-      this.emit(updated)
-      if (updated.sessionID && updated.sessionID !== sessionID) await this.native.promptSession(updated.sessionID, `[Task · ${owner.node.title}]\n\n${summary}`)
-      return
-    }
+    // A task's subagent going idle is its normal end: it returned its result to the coordinator, which records it.
     if (!owner.node) {
       await withMissionLifecycleLock(this.store.projectToken, owner.mission.id, async () => {
         if (this.isAborted()) return

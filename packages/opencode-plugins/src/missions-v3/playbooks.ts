@@ -24,6 +24,8 @@ export interface PlaybookSource {
   readonly roles: readonly PlaybookRole[]
   /** Appended to every role assignment of the playbook. */
   readonly roleNote?: string
+  /** The coordinator brief also carries the safety boundary (every playbook but Session Mesh). */
+  readonly briefSafety?: boolean
 }
 
 const SHARED = source.shared
@@ -76,6 +78,7 @@ export function renderCoordinatorBrief(template: MissionTemplateId, input: Coord
     "Playbook sequence:",
     ...playbook.sequence.map(step => `- ${step}`),
     `Playbook contract: ${playbook.coordinator}`,
+    ...(playbook.briefSafety ? ["Safety boundary:", ...SHARED.safety.map(rule => `- ${rule}`)] : []),
     "Roles:",
     ...playbook.roles.map(role => `- ${role.id} (${role.title}): ${role.purpose}`),
     ...SHARED.coordinator,
@@ -124,7 +127,7 @@ export function renderAssignment(template: MissionTemplateId, role: string, inpu
     "Safety boundary:",
     ...SHARED.safety.map(rule => `- ${rule}`),
     "",
-    "Complete only this task. Do not create Mission tasks or sub-missions. Finish by reporting through Code Mode (`execute`) with tools.mission.report: outcome, a summary for a human reader (plain language in the user's language, 3-5 short sentences, outcome first, without session/message IDs or internal tool names), evidence (IDs, commands and test output go only there), next steps, and your deliverable as artifact when your role defines one. Then return the same result to the coordinator.",
+    "Complete only this task. Do not create Mission tasks or sub-missions, and do not call tools.mission.report: the coordinator records your result. Write the summary for a human reader: plain language in the user's language, 3-5 short sentences, outcome first, without session/message IDs or internal tool names; put IDs, commands and test output only in evidence. Return a concise summary, concrete evidence, recommended next steps and your deliverable (when your role defines one) through your normal subagent result.",
   ].join("\n")
 }
 
