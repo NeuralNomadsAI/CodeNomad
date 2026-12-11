@@ -48,7 +48,8 @@ fn node_report_id(node: &Value, index: usize) -> String {
 /// A task update can write a new result directly, without appending a report.
 pub(super) fn node_result<'a>(node: &'a Value, latest: Option<&Value>) -> Option<(&'a str, &'static str)> {
     let summary = node["summary"].as_str().filter(|s| !s.is_empty())?;
-    let outcome = match map_node_status(node["status"].as_str().unwrap_or("ready")) {
+    let written_status = node["summaryStatus"].as_str();
+    let outcome = match map_node_status(written_status.or_else(|| node["status"].as_str()).unwrap_or("ready")) {
         "failed" => "failed",
         "needs-input" => "blocked",
         "dispatching" => "progress",
@@ -57,7 +58,9 @@ pub(super) fn node_result<'a>(node: &'a Value, latest: Option<&Value>) -> Option
     if let Some(rep) = latest {
         let updated = node["updatedAt"].as_u64().unwrap_or(0);
         // A status-only transition retains the previous report text on the node.
-        if updated < rep["createdAt"].as_u64().unwrap_or(0) || rep["summary"] == summary {
+        if updated < rep["createdAt"].as_u64().unwrap_or(0)
+            || (rep["summary"] == summary && (written_status.is_none() || rep["outcome"] == outcome))
+        {
             return None;
         }
     }

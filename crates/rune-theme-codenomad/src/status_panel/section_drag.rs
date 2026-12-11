@@ -227,15 +227,11 @@ pub(super) fn locate(elements: &[ElementInfo], source: &str, [x, y]: [f32; 2]) -
     {
         target = Some(last_pos);
     }
-    // An expanded section can exceed the viewport. Keep its header under the pointer.
-    let visible_height = if source.rect[3] >= viewport.rect[3] {
-        elements
-            .iter()
-            .find(|e| e.key.as_deref() == Some(&header_key) && !e.exiting)
-            .map_or(0.0, |e| e.rect[3])
-    } else {
-        source.rect[3]
-    };
+    // Keep the header under the pointer even when the body extends below the viewport.
+    let visible_height = elements
+        .iter()
+        .find(|e| e.key.as_deref() == Some(&header_key) && !e.exiting)
+        .map_or(0.0, |e| e.rect[3]);
     Some(Located {
         from: from?,
         target,
@@ -432,6 +428,7 @@ mod tests {
         let target_y = 84.0;
         scrolled.pointer_down(gx, gy + 6.0);
         scrolled.frame(0.01);
+        assert!((scrolled.find("status-grip-Usage").unwrap().1 - gy).abs() < 1.0);
         scrolled.pointer_move(gx, target_y);
         scrolled.frame(0.01);
         scrolled.frame(0.01);
@@ -446,7 +443,7 @@ mod tests {
         let elements = scrolled.elements();
         let item = elements
             .iter()
-            .find(|el| el.key.as_deref() == Some("Usage"))
+            .find(|el| el.key.as_deref() == Some("status-section-header-Usage"))
             .unwrap();
         assert!(item.rect[1] + item.rect[3] <= 200.5);
         scrolled.pointer_up(gx, 199.0);

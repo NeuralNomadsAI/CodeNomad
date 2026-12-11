@@ -1362,6 +1362,13 @@ fn restarting_a_blocked_task_does_not_turn_the_blocker_into_progress() {
     assert_eq!(window["tasks"][0]["reportCount"], 1);
     assert_eq!(window["reports"][0]["outcome"], "blocked");
     assert_eq!(window["tasks"][0]["status"], "dispatching");
+
+    doc["reports"][0]["outcome"] = json!("progress");
+    doc["nodes"][0]["status"] = json!("completed");
+    doc["nodes"][0]["summaryStatus"] = json!("completed");
+    let window = project_task_window(&doc, &json!({"keys":["api"]})).unwrap();
+    assert_eq!(window["tasks"][0]["report"]["outcome"], "completed");
+    assert_eq!(window["tasks"][0]["reportCount"], 2);
 }
 
 #[test]
