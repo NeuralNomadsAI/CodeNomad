@@ -30,13 +30,25 @@ export function missionsPlugin(presenceDirectory?: string | readonly string[]) {
   return Plugin.define({
     id: inner.id,
     effect: (ctx) => Effect.gen(function* () {
-      yield* inner.effect(ctx)
-      // Headless autonomy: Missions stays active without CodeNomad leases; followPresence
-      // only observes leases after registration succeeds so `<lease>.ready` is truthful.
+      const context = yield* Effect.context<Scope.Scope>()
+      // Headless autonomy: Missions stays active without CodeNomad leases; entering
+      // followPresence before inner.effect joins the shared follower barrier first so
+      // concurrent Locations hold `<lease>.ready` until every Location finishes setup.
       yield* Effect.acquireRelease(
         Effect.promise(() => followPresence(
           primaryDirectory,
-          async () => () => {},
+          async () => {
+            const scope = await Effect.runPromise(Scope.make())
+            const run = Effect.runPromiseWith(Context.add(context, Scope.Scope, scope))
+            const close = () => Effect.runPromise(Scope.close(scope, Exit.void))
+            try {
+              await run(inner.effect(ctx))
+            } catch (error) {
+              await close().catch(() => {})
+              throw error
+            }
+            return close
+          },
           undefined,
           async () => true,
           undefined,

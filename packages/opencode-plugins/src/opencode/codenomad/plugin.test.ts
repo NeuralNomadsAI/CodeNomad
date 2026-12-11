@@ -1,7 +1,8 @@
 import assert from "node:assert/strict"
 import { randomUUID } from "node:crypto"
 import { existsSync } from "node:fs"
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
+import fs, { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
+import { syncBuiltinESMExports } from "node:module"
 import os from "node:os"
 import path from "node:path"
 import test from "node:test"
@@ -334,7 +335,10 @@ test("partial setup failure runs all disposers without masking the original setu
   assert.equal(spy.tools.size, 0, "pruning tool transform disposed cleanly")
 })
 
-function createFakeMissionsContext(directory: string, options: { failToolTransform?: boolean } = {}) {
+function createFakeMissionsContext(
+  directory: string,
+  options: { failToolTransform?: boolean; onToolTransform?: () => Promise<void> | void } = {},
+) {
   const storageData = new Map<string, unknown>()
   const rpcs = new Map<string, unknown>()
   const tools = new Map<string, unknown>()
@@ -377,6 +381,9 @@ function createFakeMissionsContext(directory: string, options: { failToolTransfo
     tool: {
       transform: (cb: (editor: { add(def: { name: string }): void; namespace?(info: unknown): void }) => void) =>
         Effect.gen(function* () {
+          if (options.onToolTransform) {
+            yield* Effect.tryPromise({ try: () => Promise.resolve(options.onToolTransform!()), catch: cause => cause })
+          }
           if (options.failToolTransform) {
             return yield* Effect.fail(new Error("missions tool transform failed"))
           }
@@ -417,9 +424,22 @@ function createFakeMissionsContext(directory: string, options: { failToolTransfo
 
 test("missionsPlugin stays active without any lease and survives lease removal", { timeout: 15_000 }, async t => {
   const root = await mkdtemp(path.join(os.tmpdir(), "codenomad-missions-headless-"))
-  t.after(() => rm(root, { recursive: true, force: true }))
   const presence = path.join(root, "presence")
   await mkdir(presence, { recursive: true })
+
+  let emptyScans = 0
+  const originalReaddir = fs.readdir
+  t.mock.method(fs, "readdir", async (...args: Parameters<typeof fs.readdir>) => {
+    const result = await originalReaddir(...args)
+    if (args[0] === presence && result.length === 0) emptyScans++
+    return result
+  })
+  syncBuiltinESMExports()
+  t.after(async () => {
+    t.mock.restoreAll()
+    syncBuiltinESMExports()
+    await rm(root, { recursive: true, force: true })
+  })
 
   const spy = createFakeMissionsContext(root)
   const scope = await Effect.runPromise(Scope.make())
@@ -438,9 +458,11 @@ test("missionsPlugin stays active without any lease and survives lease removal",
   await writeFile(lease, "")
   await until(() => existsSync(`${lease}${PRESENCE_READY_SUFFIX}`), "late lease receives .ready marker")
 
+  const emptyScansBefore = emptyScans
   await rm(lease)
   await rm(`${lease}${PRESENCE_READY_SUFFIX}`)
-  await new Promise(resolve => setTimeout(resolve, PRESENCE_INTERVAL_MS + 400))
+  await until(() => emptyScans > emptyScansBefore, "presence loop confirms empty directory rescan after lease removal")
+  await new Promise(resolve => setTimeout(resolve, 100))
 
   assert(spy.rpcs.has("codenomad.missions"), "Missions RPC stays active after lease expires/disappears")
   assert(spy.tools.size > 0, "Missions tools stay active after lease disappears")
@@ -480,6 +502,90 @@ test("missionsPlugin writes .ready for existing and restarted leases in the prim
   await until(() => existsSync(`${restartedLease}${PRESENCE_READY_SUFFIX}`), "new lease after restart receives .ready marker")
 })
 
+test("missionsPlugin holds .ready across concurrent locations until all finish registration", { timeout: 15_000 }, async t => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "codenomad-missions-concurrent-"))
+  t.after(() => rm(root, { recursive: true, force: true }))
+
+  // 1. Resolve case: Location A finishes immediately while Location B blocks; .ready waits for B.
+  const presenceResolve = path.join(root, "presence-resolve")
+  await mkdir(presenceResolve, { recursive: true })
+  const leaseResolve = path.join(presenceResolve, `${randomUUID()}.lease`)
+  await writeFile(leaseResolve, "")
+
+  let bEnteredResolve!: () => void
+  const bEntered = new Promise<void>(resolve => { bEnteredResolve = resolve })
+  let finishB!: () => void
+  const bGate = new Promise<void>(resolve => { finishB = resolve })
+
+  const spyA1 = createFakeMissionsContext(path.join(root, "a1"))
+  const spyB1 = createFakeMissionsContext(path.join(root, "b1"), {
+    onToolTransform: async () => {
+      bEnteredResolve()
+      await bGate
+    },
+  })
+  const scopeA1 = await Effect.runPromise(Scope.make())
+  const scopeB1 = await Effect.runPromise(Scope.make())
+  t.after(async () => {
+    finishB()
+    await Effect.runPromise(Scope.close(scopeA1, Exit.void))
+    await Effect.runPromise(Scope.close(scopeB1, Exit.void))
+  })
+
+  const pluginResolve = missionsPlugin(presenceResolve)
+  const startA1 = Effect.runPromise(pluginResolve.effect(spyA1.ctx as never).pipe(Effect.provideService(Scope.Scope, scopeA1)))
+  const startB1 = Effect.runPromise(pluginResolve.effect(spyB1.ctx as never).pipe(Effect.provideService(Scope.Scope, scopeB1)))
+
+  await Promise.all([startA1, bEntered])
+  await new Promise(resolve => setTimeout(resolve, 100))
+  assert.equal(existsSync(`${leaseResolve}${PRESENCE_READY_SUFFIX}`), false, "Location A must not write .ready while Location B is still registering")
+
+  finishB()
+  await startB1
+  await until(() => existsSync(`${leaseResolve}${PRESENCE_READY_SUFFIX}`), ".ready is written once every concurrent location finishes")
+
+  // 2. Reject case: Location A finishes while Location B rejects; B rolls back and .ready is withheld.
+  const presenceReject = path.join(root, "presence-reject")
+  await mkdir(presenceReject, { recursive: true })
+  const leaseReject = path.join(presenceReject, `${randomUUID()}.lease`)
+  await writeFile(leaseReject, "")
+
+  let bRejectEntered!: () => void
+  const b2Entered = new Promise<void>(resolve => { bRejectEntered = resolve })
+  let rejectB!: (error: Error) => void
+  const b2Gate = new Promise<void>((_resolve, reject) => { rejectB = reject })
+
+  const spyA2 = createFakeMissionsContext(path.join(root, "a2"))
+  const spyB2 = createFakeMissionsContext(path.join(root, "b2"), {
+    onToolTransform: async () => {
+      bRejectEntered()
+      await b2Gate
+    },
+  })
+  const scopeA2 = await Effect.runPromise(Scope.make())
+  const scopeB2 = await Effect.runPromise(Scope.make())
+  t.after(async () => {
+    rejectB(new Error("cleanup"))
+    await Effect.runPromise(Scope.close(scopeA2, Exit.void))
+    await Effect.runPromise(Scope.close(scopeB2, Exit.void))
+  })
+
+  const pluginReject = missionsPlugin(presenceReject)
+  const startA2 = Effect.runPromise(pluginReject.effect(spyA2.ctx as never).pipe(Effect.provideService(Scope.Scope, scopeA2)))
+  const startB2 = Effect.runPromise(pluginReject.effect(spyB2.ctx as never).pipe(Effect.provideService(Scope.Scope, scopeB2)))
+  void startB2.catch(() => {})
+
+  await Promise.all([startA2, b2Entered])
+  await new Promise(resolve => setTimeout(resolve, 100))
+  assert.equal(existsSync(`${leaseReject}${PRESENCE_READY_SUFFIX}`), false, "Location A must not write .ready before Location B settles")
+
+  rejectB(new Error("location B setup failed"))
+  await assert.rejects(startB2, /location B setup failed/)
+  assert.equal(spyB2.rpcs.size, 0, "failed Location B rolls back its partial Missions RPC registration")
+  await new Promise(resolve => setTimeout(resolve, 100))
+  assert.equal(existsSync(`${leaseReject}${PRESENCE_READY_SUFFIX}`), false, ".ready is not written when Location B fails setup")
+})
+
 test("missionsPlugin withholds .ready when Missions registration fails", async t => {
   const root = await mkdtemp(path.join(os.tmpdir(), "codenomad-missions-fail-"))
   t.after(() => rm(root, { recursive: true, force: true }))
@@ -498,6 +604,7 @@ test("missionsPlugin withholds .ready when Missions registration fails", async t
     ),
     /missions tool transform failed/,
   )
+  assert.equal(spy.rpcs.size, 0, "failed setup rolls back partial Missions RPC registration")
   await new Promise(resolve => setTimeout(resolve, 100))
   assert.equal(existsSync(`${lease}${PRESENCE_READY_SUFFIX}`), false, ".ready must not be written when setup fails")
 })
