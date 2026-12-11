@@ -122,9 +122,7 @@ impl CreateDraft {
                     })
                     .flatten()
             });
-        if let Some(start) = model.brief.start_on_creation {
-            self.start_on_creation = start;
-        }
+        self.start_on_creation = model.brief.start_on_creation.unwrap_or(false);
         self.profiles_open |= self.template == Template::Compare;
         self.open_picker = None;
         self.validation_error = None;
