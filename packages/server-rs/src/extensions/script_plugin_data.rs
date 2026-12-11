@@ -22,7 +22,7 @@ use serde_json::{Value, json};
 use tokio::time::Instant;
 
 use super::{
-    Failure, ID, INVALID, LIMIT, MISSING, UNAVAILABLE, payload, response,
+    DISABLED, Failure, ID, INVALID, LIMIT, MISSING, UNAVAILABLE, payload, response,
     scripts::{Call, Record, granted_check, installed},
 };
 use crate::{App, Shared, Workspace, auth::Principal, opencode};
@@ -32,12 +32,19 @@ pub(super) const MAX_ACTION_REQUEST_BYTES: usize = 64 * 1024;
 const MAX_ACTION_RESPONSE_BYTES: usize = 256 * 1024;
 const MAX_SESSIONS_PER_PLUGIN: usize = 64;
 const MAX_PLUGINS: usize = 64;
+const MAX_TOTAL_BYTES: usize = 16 * 1024 * 1024;
 
 #[derive(Clone, Debug)]
 pub(super) struct Snapshot {
-    pub data: Value,
+    pub bytes: Arc<[u8]>,
     pub revision: u64,
     pub updated_at: u64,
+}
+
+impl Snapshot {
+    fn to_value(&self) -> Value {
+        serde_json::from_slice(&self.bytes).unwrap_or(Value::Null)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -53,13 +60,6 @@ impl Scope {
             Self::Session(_) => "session",
         }
     }
-
-    fn session_id(&self) -> Option<&str> {
-        match self {
-            Self::Global => None,
-            Self::Session(id) => Some(id.as_str()),
-        }
-    }
 }
 
 #[derive(Default)]
@@ -70,25 +70,39 @@ struct PluginSlot {
 }
 
 impl PluginSlot {
-    fn touch_session(&mut self, session_id: &str) {
+    fn is_empty(&self) -> bool {
+        self.global.is_none() && self.sessions.is_empty()
+    }
+
+    fn total_bytes(&self) -> usize {
+        self.global.as_ref().map_or(0, |s| s.bytes.len()) + self.sessions.values().map(|s| s.bytes.len()).sum::<usize>()
+    }
+
+    fn touch_session(&mut self, session_id: &str) -> usize {
         self.session_order.retain(|existing| existing != session_id);
         self.session_order.push_back(session_id.to_owned());
+        let mut freed = 0usize;
         while self.session_order.len() > MAX_SESSIONS_PER_PLUGIN {
-            if let Some(evicted) = self.session_order.pop_front() {
-                self.sessions.remove(&evicted);
+            if let Some(evicted) = self.session_order.pop_front()
+                && let Some(old) = self.sessions.remove(&evicted)
+            {
+                freed = freed.saturating_add(old.bytes.len());
             }
         }
+        freed
     }
 }
 
 #[derive(Default)]
 struct StoreInner {
     revision: u64,
+    total_bytes: usize,
     plugins: HashMap<String, PluginSlot>,
     plugin_order: VecDeque<String>,
 }
 
 /// Bounded in-memory store for snapshots pushed by OpenCode plugins for their right-panel scripts.
+/// Payloads are stored as compact serialized JSON bytes under a strict total memory cap.
 #[derive(Default)]
 pub struct PluginDataStore {
     inner: Mutex<StoreInner>,
@@ -122,76 +136,123 @@ fn valid_session_id(raw: &str) -> bool {
 
 impl PluginDataStore {
     pub(super) fn put(&self, plugin_key: &str, scope: &Scope, data: Value) -> Result<(u64, u64), Failure> {
-        if !data.is_null() {
-            let encoded = serde_json::to_vec(&data).map_err(|_| INVALID)?;
-            if encoded.len() > MAX_SNAPSHOT_BYTES {
+        let encoded: Option<Arc<[u8]>> = if data.is_null() {
+            None
+        } else {
+            let bytes = serde_json::to_vec(&data).map_err(|_| INVALID)?;
+            if bytes.len() > MAX_SNAPSHOT_BYTES {
                 return Err(LIMIT);
             }
-        }
+            Some(Arc::from(bytes))
+        };
         let mut inner = self.inner.lock().unwrap();
         let updated_at = now_ms();
         inner.revision = inner.revision.saturating_add(1);
         let revision = inner.revision;
 
+        let Some(bytes) = encoded else {
+            // Clearing a key never allocates a slot or evicts live plugins, and prunes emptied slots.
+            let mut emptied = false;
+            let mut freed = 0usize;
+            if let Some(slot) = inner.plugins.get_mut(plugin_key) {
+                match scope {
+                    Scope::Global => {
+                        if let Some(old) = slot.global.take() {
+                            freed = old.bytes.len();
+                        }
+                    }
+                    Scope::Session(sid) => {
+                        if let Some(old) = slot.sessions.remove(sid) {
+                            freed = old.bytes.len();
+                        }
+                        slot.session_order.retain(|existing| existing != sid);
+                    }
+                }
+                emptied = slot.is_empty();
+            }
+            inner.total_bytes = inner.total_bytes.saturating_sub(freed);
+            if emptied {
+                inner.plugins.remove(plugin_key);
+                inner.plugin_order.retain(|existing| existing != plugin_key);
+            }
+            return Ok((revision, updated_at));
+        };
+
+        let added_len = bytes.len();
         inner.plugin_order.retain(|existing| existing != plugin_key);
         inner.plugin_order.push_back(plugin_key.to_owned());
         while inner.plugin_order.len() > MAX_PLUGINS {
-            if let Some(evicted) = inner.plugin_order.pop_front() {
-                inner.plugins.remove(&evicted);
+            if let Some(evicted) = inner.plugin_order.pop_front()
+                && let Some(slot) = inner.plugins.remove(&evicted)
+            {
+                inner.total_bytes = inner.total_bytes.saturating_sub(slot.total_bytes());
             }
         }
 
-        let slot = inner.plugins.entry(plugin_key.to_owned()).or_default();
-        if data.is_null() {
+        let snap = Snapshot { bytes, revision, updated_at };
+        let freed = {
+            let slot = inner.plugins.entry(plugin_key.to_owned()).or_default();
             match scope {
-                Scope::Global => slot.global = None,
+                Scope::Global => slot.global.replace(snap).map_or(0, |old| old.bytes.len()),
                 Scope::Session(sid) => {
-                    slot.sessions.remove(sid);
-                    slot.session_order.retain(|existing| existing != sid);
+                    let replaced = slot.sessions.insert(sid.clone(), snap).map_or(0, |old| old.bytes.len());
+                    replaced.saturating_add(slot.touch_session(sid))
                 }
             }
-        } else {
-            let snap = Snapshot { data, revision, updated_at };
-            match scope {
-                Scope::Global => slot.global = Some(snap),
-                Scope::Session(sid) => {
-                    slot.sessions.insert(sid.clone(), snap);
-                    slot.touch_session(sid);
-                }
+        };
+        inner.total_bytes = inner.total_bytes.saturating_sub(freed).saturating_add(added_len);
+
+        // Enforce total heap budget across all stored snapshots by evicting LRU plugins first,
+        // then oldest sessions of the current plugin if needed.
+        while inner.total_bytes > MAX_TOTAL_BYTES {
+            if inner.plugin_order.len() > 1
+                && let Some(evicted) = inner.plugin_order.pop_front()
+                && let Some(slot) = inner.plugins.remove(&evicted)
+            {
+                inner.total_bytes = inner.total_bytes.saturating_sub(slot.total_bytes());
+                continue;
+            }
+            let keep_sid = match scope {
+                Scope::Session(sid) => Some(sid.as_str()),
+                Scope::Global => None,
+            };
+            let mut evicted_any = false;
+            if let Some(slot) = inner.plugins.get_mut(plugin_key)
+                && let Some(pos) = slot.session_order.iter().position(|sid| Some(sid.as_str()) != keep_sid)
+                && let Some(oldest_sid) = slot.session_order.remove(pos)
+                && let Some(old) = slot.sessions.remove(&oldest_sid)
+            {
+                inner.total_bytes = inner.total_bytes.saturating_sub(old.bytes.len());
+                evicted_any = true;
+            }
+            if !evicted_any {
+                break;
             }
         }
         Ok((revision, updated_at))
     }
 
-    pub(super) fn get(&self, keys: &[&str], scope: &Scope) -> Option<Snapshot> {
+    pub(super) fn get(&self, plugin_key: &str, scope: &Scope) -> Option<Snapshot> {
         let inner = self.inner.lock().unwrap();
-        let mut best: Option<&Snapshot> = None;
-        for key in keys {
-            let Some(slot) = inner.plugins.get(*key) else {
-                continue;
-            };
-            let candidate = match scope {
-                Scope::Global => slot.global.as_ref(),
-                Scope::Session(sid) => slot.sessions.get(sid),
-            };
-            if let Some(snap) = candidate
-                && best.is_none_or(|current| snap.revision > current.revision)
-            {
-                best = Some(snap);
-            }
+        let slot = inner.plugins.get(plugin_key)?;
+        match scope {
+            Scope::Global => slot.global.clone(),
+            Scope::Session(sid) => slot.sessions.get(sid).cloned(),
         }
-        best.cloned()
     }
 
     pub(super) fn clear(&self, keys: &[&str]) {
         let mut inner = self.inner.lock().unwrap();
         for key in keys {
-            inner.plugins.remove(*key);
+            if let Some(slot) = inner.plugins.remove(*key) {
+                inner.total_bytes = inner.total_bytes.saturating_sub(slot.total_bytes());
+            }
             inner.plugin_order.retain(|existing| existing != key);
         }
     }
 }
 
+/// Broadcasts a compact invalidation without leaking foreign session IDs across workspaces.
 fn emit_changed(app: &App, id: Option<&str>, plugin_id: &str, scope: &Scope) {
     let mut value = serde_json::Map::new();
     if let Some(id) = id {
@@ -199,9 +260,6 @@ fn emit_changed(app: &App, id: Option<&str>, plugin_id: &str, scope: &Scope) {
     }
     value.insert("pluginId".into(), Value::String(plugin_id.to_owned()));
     value.insert("scope".into(), Value::String(scope.label().to_owned()));
-    if let Some(sid) = scope.session_id() {
-        value.insert("sessionID".into(), Value::String(sid.to_owned()));
-    }
     app.emit(json!({
         "type": "storage.stateChanged",
         "owner": "panelPluginData",
@@ -225,6 +283,14 @@ fn parse_scope(scope: Option<&str>, session_id: Option<&str>) -> Result<Scope, F
     }
 }
 
+fn optional_str_field<'a>(obj: &'a serde_json::Map<String, Value>, key: &str) -> Result<Option<&'a str>, Failure> {
+    match obj.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(value)) => Ok(Some(value.as_str())),
+        Some(_) => Err(INVALID),
+    }
+}
+
 /// Handles upstream OpenCode plugin RPC events `rpc.<pluginId>.panel_data` and
 /// `rpc.<pluginId>.panel_changed`. Returns `true` when the event was consumed (and must not be
 /// relayed raw to workspace clients).
@@ -245,12 +311,37 @@ pub(crate) fn ingest_rpc_event(app: &App, event: &Value) -> bool {
     if !valid_plugin_id(plugin_id) {
         return true;
     }
-    let payload = &event["data"];
-    let raw_scope = payload.get("scope").and_then(Value::as_str);
-    let raw_session = payload.get("sessionID").or_else(|| payload.get("sessionId")).and_then(Value::as_str);
+    let Some(payload) = event.get("data").and_then(Value::as_object) else {
+        return true;
+    };
+    let Ok(raw_scope) = optional_str_field(payload, "scope") else {
+        return true;
+    };
+    let raw_session = match optional_str_field(payload, "sessionID") {
+        Ok(Some(sid)) => Some(sid),
+        Ok(None) => match optional_str_field(payload, "sessionId") {
+            Ok(sid) => sid,
+            Err(_) => return true,
+        },
+        Err(_) => return true,
+    };
+    if !is_data && raw_scope.is_none() && raw_session.is_none() {
+        return true;
+    }
     let Ok(scope) = parse_scope(raw_scope, raw_session) else {
         return true;
     };
+    // Only installed enabled panels holding `plugin.data` may consume store space or trigger SSE broadcasts.
+    let bound = installed(app).is_ok_and(|rows| {
+        rows.iter().any(|row| {
+            row.enabled
+                && row.effective_plugin_id() == plugin_id
+                && row.manifest.permissions.iter().any(|p| p == "plugin.data")
+        })
+    });
+    if !bound {
+        return true;
+    }
     if is_data {
         let Some(data) = payload.get("data") else {
             return true;
@@ -274,7 +365,7 @@ struct PushDataRequest {
 }
 
 /// Authenticated `PUT /api/panel-scripts/{id}/data`: replaces (or clears with `data: null`) the
-/// stored snapshot for an installed panel package and notifies mounted panels.
+/// stored snapshot for an installed panel package holding `plugin.data` and notifies mounted panels.
 pub(super) async fn put_data(
     State(app): State<Shared>,
     Extension(principal): Extension<Principal>,
@@ -289,6 +380,9 @@ pub(super) async fn put_data(
         let scope = parse_scope(body.scope.as_deref(), body.session_id.as_deref())?;
         let packages = installed(&app)?;
         let record = packages.iter().find(|row| row.manifest.id == id).ok_or(MISSING)?;
+        if !record.manifest.permissions.iter().any(|p| p == "plugin.data") {
+            return Err(DISABLED);
+        }
         let plugin_key = record.effective_plugin_id().to_owned();
         let (revision, updated_at) = app.panel_plugin_data.put(&plugin_key, &scope, body.data)?;
         emit_changed(&app, Some(&id), &plugin_key, &scope);
@@ -307,14 +401,13 @@ pub(super) async fn put_data(
 }
 
 /// Fast-path read for `plugin.getData({ scope: "global" })` without touching the OpenCode daemon.
-pub(super) fn get_global(app: &App, id: &str, record: &Record) -> Result<Value, Failure> {
+pub(super) fn get_global(app: &App, _id: &str, record: &Record) -> Result<Value, Failure> {
     let plugin_id = record.effective_plugin_id();
-    let keys: Vec<&str> = if plugin_id == id { vec![id] } else { vec![id, plugin_id] };
-    let snap = app.panel_plugin_data.get(&keys, &Scope::Global);
+    let snap = app.panel_plugin_data.get(plugin_id, &Scope::Global);
     Ok(match snap {
         Some(snap) => json!({
             "scope": "global",
-            "data": snap.data,
+            "data": snap.to_value(),
             "revision": snap.revision,
             "updatedAt": snap.updated_at,
         }),
@@ -338,10 +431,13 @@ pub(super) async fn call(
     deadline: Instant,
 ) -> Result<Value, Failure> {
     let plugin_id = record.effective_plugin_id();
-    let keys: Vec<&str> = if plugin_id == id { vec![id] } else { vec![id, plugin_id] };
     match request.method.as_str() {
         "plugin.getData" => {
-            let scope_name = request.input.get("scope").and_then(Value::as_str).unwrap_or("session");
+            let scope_name = match request.input.get("scope") {
+                None | Some(Value::Null) => "session",
+                Some(Value::String(name)) => name.as_str(),
+                Some(_) => return Err(INVALID),
+            };
             let scope = match scope_name {
                 "global" => Scope::Global,
                 "session" => {
@@ -364,11 +460,11 @@ pub(super) async fn call(
                 }
                 _ => return Err(INVALID),
             };
-            let snap = app.panel_plugin_data.get(&keys, &scope);
+            let snap = app.panel_plugin_data.get(plugin_id, &scope);
             Ok(match snap {
                 Some(snap) => json!({
                     "scope": scope.label(),
-                    "data": snap.data,
+                    "data": snap.to_value(),
                     "revision": snap.revision,
                     "updatedAt": snap.updated_at,
                 }),
@@ -381,6 +477,9 @@ pub(super) async fn call(
             })
         }
         "plugin.action" => {
+            if !valid_plugin_id(plugin_id) {
+                return Err(INVALID);
+            }
             let action = request
                 .input
                 .get("action")
@@ -462,15 +561,19 @@ mod tests {
         let (r1, _) = store.put("acemarke.docs", &Scope::Session("s1".into()), json!({"n": 1})).unwrap();
         let (r2, _) = store.put("acemarke.docs", &Scope::Session("s1".into()), json!({"n": 2})).unwrap();
         assert!(r2 > r1);
-        assert_eq!(store.get(&["acemarke.docs"], &Scope::Session("s1".into())).unwrap().data, json!({"n": 2}));
+        assert_eq!(store.get("acemarke.docs", &Scope::Session("s1".into())).unwrap().to_value(), json!({"n": 2}));
 
         store.put("acemarke.docs", &Scope::Global, json!({"pending": 3})).unwrap();
-        assert_eq!(store.get(&["acemarke.docs"], &Scope::Global).unwrap().data, json!({"pending": 3}));
+        assert_eq!(store.get("acemarke.docs", &Scope::Global).unwrap().to_value(), json!({"pending": 3}));
 
-        // Clearing via null deletes only the targeted scope.
+        // Clearing via null deletes only the targeted scope and prunes emptied slots without allocating.
         store.put("acemarke.docs", &Scope::Session("s1".into()), Value::Null).unwrap();
-        assert!(store.get(&["acemarke.docs"], &Scope::Session("s1".into())).is_none());
-        assert!(store.get(&["acemarke.docs"], &Scope::Global).is_some());
+        assert!(store.get("acemarke.docs", &Scope::Session("s1".into())).is_none());
+        assert!(store.get("acemarke.docs", &Scope::Global).is_some());
+        for i in 0..(MAX_PLUGINS + 10) {
+            store.put(&format!("ghost.{i}"), &Scope::Global, Value::Null).unwrap();
+        }
+        assert!(store.get("acemarke.docs", &Scope::Global).is_some(), "null clears must not evict live plugins");
 
         // Oversized snapshot is rejected.
         let huge = json!({"blob": "x".repeat(MAX_SNAPSHOT_BYTES + 1)});
@@ -480,8 +583,8 @@ mod tests {
         for i in 0..(MAX_SESSIONS_PER_PLUGIN + 4) {
             store.put("acemarke.docs", &Scope::Session(format!("s{i}")), json!({"i": i})).unwrap();
         }
-        assert!(store.get(&["acemarke.docs"], &Scope::Session("s0".into())).is_none());
-        assert!(store.get(&["acemarke.docs"], &Scope::Session(format!("s{}", MAX_SESSIONS_PER_PLUGIN + 3))).is_some());
+        assert!(store.get("acemarke.docs", &Scope::Session("s0".into())).is_none());
+        assert!(store.get("acemarke.docs", &Scope::Session(format!("s{}", MAX_SESSIONS_PER_PLUGIN + 3))).is_some());
     }
 
     #[tokio::test]
@@ -673,6 +776,29 @@ mod tests {
         assert_eq!(calls[0].0, "/api/rpc/acemarke.session-docs/panelAction");
         assert_eq!(calls[0].1["input"]["action"], "refresh");
         assert_eq!(calls[0].1["input"]["payload"], json!({ "full": true }));
+
+        // 5. Reject non-string scope values on plugin.getData and ignore uninstalled plugin RPC pushes.
+        let bad_scope = client
+            .post(format!("http://{api_addr}/api/panel-scripts/acemarke.session-docs/call"))
+            .json(&json!({
+                "instanceId": ws_id,
+                "digest": digest,
+                "method": "plugin.getData",
+                "input": { "scope": 123 }
+            }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(bad_scope.status(), StatusCode::BAD_REQUEST);
+
+        assert!(ingest_rpc_event(
+            &app,
+            &json!({
+                "type": "rpc.uninstalled.plugin.panel_data",
+                "data": { "scope": "global", "data": { "x": 1 } }
+            })
+        ));
+        assert!(app.panel_plugin_data.get("uninstalled.plugin", &Scope::Global).is_none());
 
         api_task.abort();
         native_task.abort();

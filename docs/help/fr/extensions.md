@@ -64,7 +64,7 @@ Les paquets Rune utilisent `apiVersion: 1` et déclarent `session.context`. La r
 | `plugin.data` | Lire les instantanés de données publiés par le plugin OpenCode de cette extension pour la session en cours ou globalement. |
 | `plugin.actions` | Appeler des actions déclarées sur le plugin OpenCode de cette extension. |
 
-Dans les applications de bureau, une extension de panneau Rune active peut être sortie du panneau droit avec **Détacher en fenêtre flottante** et ramenée avec **Rattacher au panneau** ; les intégrations OpenCode actives qui embarquent un panneau apparaissent dans **Extensions** pour la même revue explicite et installation désactivée par défaut.
+Dans les applications de bureau, une extension de panneau active peut être sortie du panneau droit avec **Détacher en fenêtre flottante** et ramenée avec **Rattacher au panneau** ; les plugins et intégrations OpenCode actifs qui embarquent un panneau apparaissent dans **Extensions** pour la même revue explicite et installation désactivée par défaut.
 
 L’accès aux ressources suit l’hôte/la session actuellement monté, pas une session choisie par l’auteur. Changer de session, déconnecter ou révoquer le consentement invalide l’ancien accès.
 

@@ -867,7 +867,8 @@ pub(super) struct Running {
     pending_resume: Cell<bool>,
     suspended_worktrees_changed: Cell<bool>,
     suspended_notes_changed: Cell<bool>,
-    suspended_plugin_data: RefCell<Vec<(String, Option<String>)>>,
+    suspended_plugin_global: Cell<bool>,
+    suspended_plugin_session: Cell<bool>,
     suspended_viewports: RefCell<Vec<String>>,
 }
 
@@ -923,14 +924,11 @@ impl Running {
         self.suspended_notes_changed.set(true);
     }
 
-    pub(super) fn note_suspended_plugin_data(&self, scope: &str, session_id: Option<&str>) {
-        let mut pending = self.suspended_plugin_data.borrow_mut();
-        let entry = (scope.to_owned(), session_id.map(str::to_owned));
-        if !pending.contains(&entry) {
-            if pending.len() >= 16 {
-                pending.remove(0);
-            }
-            pending.push(entry);
+    pub(super) fn note_suspended_plugin_data(&self, is_global: bool) {
+        if is_global {
+            self.suspended_plugin_global.set(true);
+        } else {
+            self.suspended_plugin_session.set(true);
         }
     }
 
@@ -955,10 +953,13 @@ impl Running {
         if self.suspended_notes_changed.replace(false) {
             self.panel.notes_changed();
         }
-        let plugin_updates = std::mem::take(&mut *self.suspended_plugin_data.borrow_mut());
-        for (scope, session_id) in plugin_updates {
-            self.panel
-                .plugin_data_changed(&scope, session_id.as_deref());
+        if self.suspended_plugin_global.replace(false) {
+            self.panel.plugin_data_changed("global", None);
+        }
+        if self.suspended_plugin_session.replace(false)
+            && let Some(active) = self.lent.session.borrow().clone()
+        {
+            self.panel.plugin_data_changed("session", Some(&active));
         }
         let viewports = std::mem::take(&mut *self.suspended_viewports.borrow_mut());
         for integration in viewports {
@@ -1089,7 +1090,8 @@ impl Host {
                 pending_resume: Cell::new(false),
                 suspended_worktrees_changed: Cell::new(false),
                 suspended_notes_changed: Cell::new(false),
-                suspended_plugin_data: RefCell::new(Vec::new()),
+                suspended_plugin_global: Cell::new(false),
+                suspended_plugin_session: Cell::new(false),
                 suspended_viewports: RefCell::new(Vec::new()),
             },
         );

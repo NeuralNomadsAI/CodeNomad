@@ -64,7 +64,7 @@ Rune packages use `apiVersion: 1` and declare `session.context`. The review list
 | `plugin.data` | Read data snapshots published by this extension’s OpenCode plugin for the current session or globally. |
 | `plugin.actions` | Invoke declared actions on this extension’s OpenCode plugin. |
 
-In desktop apps, active Rune panel extensions can be moved out of the right panel with **Detach to floating window** and brought back with **Reattach to panel**; active OpenCode integrations that bundle a panel appear in **Extensions** for the same explicit review and disabled-by-default install.
+In desktop apps, active panel extensions can be moved out of the right panel with **Detach to floating window** and brought back with **Reattach to panel**; active OpenCode plugins and integrations that bundle a panel appear in **Extensions** for the same explicit review and disabled-by-default install.
 
 Asset access follows the currently mounted host/session, not an author-selected session. Switching sessions, disconnecting or revoking consent invalidates old access.
 

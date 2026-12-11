@@ -348,15 +348,11 @@ pub(super) async fn follow_integration_panels(
     // Only plugins/integrations whose own panel is installed and active (when known) are asked.
     let wanted: HashSet<String> = installed
         .iter()
-        .filter_map(|row| {
-            if let Some(plugin_id) = row.plugin_id.as_deref() {
-                Some(plugin_id.strip_prefix("neuralnomads.").unwrap_or(plugin_id))
-            } else {
-                row.manifest.id.strip_prefix("neuralnomads.")
-            }
-        })
-        .filter(|id| {
-            active_ids.as_ref().is_none_or(|ids| ids.contains(*id) || ids.contains(&format!("neuralnomads.{id}")))
+        .map(|row| row.effective_plugin_id())
+        .filter(|rpc_id| {
+            active_ids.as_ref().is_none_or(|ids| {
+                ids.contains(*rpc_id) || rpc_id.strip_prefix("neuralnomads.").is_some_and(|short| ids.contains(short))
+            })
         })
         .map(str::to_owned)
         .collect();
@@ -369,11 +365,11 @@ pub(super) async fn follow_integration_panels(
         _ = principal.0.cancelled() => return,
         bundles = integration_bundles(&app, &principal, Some(&instance_id), Some(location), Some(&wanted)) => bundles,
     };
-    for (integration_id, record, _description) in bundles {
+    for (rpc_id, record, _description) in bundles {
         let Some(current) = installed.iter().find(|row| row.manifest.id == record.manifest.id) else {
             continue;
         };
-        if !may_follow(&integration_id, current, &record) {
+        if !may_follow(&rpc_id, current, &record) {
             continue;
         }
         // A brief store contention (another write) is retried; a change meanwhile (another update, a removal)
@@ -398,19 +394,24 @@ pub(super) async fn follow_integration_panels(
     }
 }
 
-/// Whether `update`, shipped by `integration_id`, may replace the installed `current` without a new review:
-/// that integration's own panel, from the same author and repository, newer, runnable by the store, and asking
-/// for no new permission.
-fn may_follow(integration_id: &str, current: &Record, update: &Record) -> bool {
+/// Whether a third-party plugin is forbidden from claiming a reserved `neuralnomads.*` manifest ID.
+fn bundle_allowed_for_plugin(rpc_id: &str, manifest_id: &str) -> bool {
+    rpc_id.starts_with("neuralnomads.") || !manifest_id.starts_with("neuralnomads.")
+}
+
+/// Whether `update`, shipped by `rpc_id`, may replace the installed `current` without a new review:
+/// that exact plugin's own panel, from the same author and repository, newer, runnable by the store,
+/// and asking for no new permission.
+fn may_follow(rpc_id: &str, current: &Record, update: &Record) -> bool {
     let newer =
         match (semver::Version::parse(&current.manifest.version), semver::Version::parse(&update.manifest.version)) {
             (Ok(current), Ok(update)) => update > current,
             _ => false,
         };
     let same_plugin = update.manifest.id == current.manifest.id
-        && (update.manifest.id == format!("neuralnomads.{integration_id}")
-            || current.plugin_id.as_deref() == Some(integration_id)
-            || current.plugin_id.as_deref() == Some(&format!("neuralnomads.{integration_id}")));
+        && bundle_allowed_for_plugin(rpc_id, &update.manifest.id)
+        && update.plugin_id.as_deref() == Some(rpc_id)
+        && current.effective_plugin_id() == rpc_id;
     same_plugin
         && newer
         && current.manifest.author == update.manifest.author
@@ -446,28 +447,26 @@ async fn integration_bundles(
     // The location as the read validated and normalized it, so bundles come from the instance it read.
     let dir = snapshot.location.directory.clone();
     let mut seen = HashSet::new();
-    let targets: Vec<(String, String)> = snapshot
+    let targets: Vec<String> = snapshot
         .runtime
         .iter()
         .filter(|entry| matches!(entry.state, RuntimeState::Active))
         .filter_map(|entry| {
             let raw_id = entry.id.as_deref()?;
             if let Some(short) = raw_id.strip_prefix("neuralnomads.") {
-                valid_integration_id(short).then(|| (short.to_owned(), raw_id.to_owned()))
+                valid_integration_id(short).then(|| raw_id.to_owned())
             } else if entry.features.rpc == Some(true) && super::script_plugin_data::valid_plugin_id(raw_id) {
-                Some((raw_id.to_owned(), raw_id.to_owned()))
+                Some(raw_id.to_owned())
             } else {
                 None
             }
         })
-        .filter(|(integration_id, rpc_id)| {
-            only.is_none_or(|only| only.contains(integration_id) || only.contains(rpc_id))
-        })
-        .filter(|(_, rpc_id)| seen.insert(rpc_id.clone()))
+        .filter(|rpc_id| only.is_none_or(|only| only.contains(rpc_id)))
+        .filter(|rpc_id| seen.insert(rpc_id.clone()))
         .take(MAX_INTEGRATION_PROBES)
         .collect();
 
-    let probes = targets.into_iter().map(|(integration_id, rpc_id)| {
+    let probes = targets.into_iter().map(|rpc_id| {
         let (app, endpoint, dir) = (app.clone(), endpoint.clone(), dir.clone());
         async move {
             let route = format!("{rpc_id}/panelBundle");
@@ -482,8 +481,11 @@ async fn integration_bundles(
             .await
             .ok()??;
             let (mut record, description) = parse_panel_bundle(out.get("output").unwrap_or(&out)).ok()?;
-            record.plugin_id = Some(rpc_id);
-            Some((integration_id, record, description))
+            if !bundle_allowed_for_plugin(&rpc_id, &record.manifest.id) {
+                return None;
+            }
+            record.plugin_id = Some(rpc_id.clone());
+            Some((rpc_id, record, description))
         }
     });
     join_all(probes).await.into_iter().flatten().collect()
@@ -526,38 +528,40 @@ async fn fetch_panel_bundle(
     app: &Shared,
     endpoint: &crate::opencode::Endpoint,
     integration_id: &str,
+    expected_manifest_id: &str,
     dir: &str,
     deadline: Instant,
 ) -> Result<(Record, String), Failure> {
-    let candidates: Vec<String> = if valid_integration_id(integration_id) {
-        vec![format!("neuralnomads.{integration_id}"), integration_id.to_owned()]
-    } else {
-        vec![integration_id.to_owned()]
-    };
-    let mut last_err = UNAVAILABLE;
-    for rpc_id in candidates {
-        let route = format!("{rpc_id}/panelBundle");
-        let resp =
-            match tokio::time::timeout_at(deadline, app.native.rpc(endpoint, &route, dir, &json!({})).send()).await {
-                Ok(Ok(resp)) => resp,
-                _ => {
-                    last_err = UNAVAILABLE;
-                    continue;
-                }
-            };
-        if !resp.status().is_success() {
-            last_err = UNAVAILABLE;
-            continue;
-        }
-        let body = tokio::time::timeout_at(deadline, read_json_bounded(resp, 4 * 1024 * 1024))
-            .await
-            .map_err(|_| UNAVAILABLE)??;
-        let out = body.get("output").unwrap_or(&body);
-        let (mut record, description) = parse_panel_bundle(out)?;
-        record.plugin_id = Some(rpc_id);
-        return Ok((record, description));
+    // Legacy clients pass the short integration id ("usd") for `neuralnomads.usd`; current clients
+    // pass the exact OpenCode plugin id (`rpc_id`), preventing any collision between `neuralnomads.<id>`
+    // and a third-party plugin named `<id>`.
+    let rpc_id =
+        if valid_integration_id(integration_id) && expected_manifest_id == format!("neuralnomads.{integration_id}") {
+            format!("neuralnomads.{integration_id}")
+        } else {
+            integration_id.to_owned()
+        };
+    if !bundle_allowed_for_plugin(&rpc_id, expected_manifest_id) {
+        return Err(INVALID);
     }
-    Err(last_err)
+    let route = format!("{rpc_id}/panelBundle");
+    let resp = tokio::time::timeout_at(deadline, app.native.rpc(endpoint, &route, dir, &json!({})).send())
+        .await
+        .map_err(|_| UNAVAILABLE)?
+        .map_err(|_| UNAVAILABLE)?;
+    if !resp.status().is_success() {
+        return Err(UNAVAILABLE);
+    }
+    let body = tokio::time::timeout_at(deadline, read_json_bounded(resp, 4 * 1024 * 1024))
+        .await
+        .map_err(|_| UNAVAILABLE)??;
+    let out = body.get("output").unwrap_or(&body);
+    let (mut record, description) = parse_panel_bundle(out)?;
+    if !bundle_allowed_for_plugin(&rpc_id, &record.manifest.id) {
+        return Err(INVALID);
+    }
+    record.plugin_id = Some(rpc_id);
+    Ok((record, description))
 }
 
 /// Installs an explicitly reviewed panel bundled by an active OpenCode plugin (disabled).
@@ -588,7 +592,8 @@ pub(super) async fn integration_install_with_timeout(
         let deadline = Instant::now() + timeout;
         let endpoint = app.native.acquire(deadline).await.map_err(|_| UNAVAILABLE)?;
         let dir = workspace.path.to_string_lossy();
-        let (record, _description) = fetch_panel_bundle(&app, &endpoint, &p.integration_id, &dir, deadline).await?;
+        let (record, _description) =
+            fetch_panel_bundle(&app, &endpoint, &p.integration_id, &p.id, &dir, deadline).await?;
         if principal.0.is_cancelled() {
             return Err(DISABLED);
         }
@@ -635,8 +640,8 @@ mod tests {
 
     #[test]
     fn follows_an_integration_update_only_from_the_same_publisher_without_new_permissions() {
-        let bundle = |version: &str, author: &str, permissions: Value| {
-            parse_panel_bundle(&json!({
+        let bundle = |version: &str, author: &str, permissions: Value, plugin_id: Option<&str>| {
+            let mut record = parse_panel_bundle(&json!({
                 "manifest": {
                     "id": "neuralnomads.usd",
                     "name": "USD RTX",
@@ -650,22 +655,51 @@ mod tests {
                 "files": { "init.js": format!("module.exports = {{ render() {{ return '{version}'; }} }};") }
             }))
             .unwrap()
-            .0
+            .0;
+            record.plugin_id = plugin_id.map(str::to_owned);
+            record
         };
         let usual = json!(["session.context", "integration.viewport"]);
-        let installed = bundle("0.1.0", "NeuralNomadsAI", usual.clone());
-        let newer = bundle("0.2.2", "NeuralNomadsAI", usual.clone());
-        assert!(may_follow("usd", &installed, &newer));
-        assert!(may_follow("usd", &installed, &bundle("0.2.2", "NeuralNomadsAI", json!(["session.context"]))));
-        assert!(!may_follow("fyrox", &installed, &newer), "another integration's panel");
-        assert!(!may_follow("usd", &installed, &bundle("0.1.0", "NeuralNomadsAI", usual.clone())), "same version");
-        assert!(!may_follow("usd", &newer, &installed), "never a downgrade");
-        assert!(!may_follow("usd", &installed, &bundle("0.2.2", "Someone else", usual)), "another author");
+        let installed = bundle("0.1.0", "NeuralNomadsAI", usual.clone(), None);
+        let newer = bundle("0.2.2", "NeuralNomadsAI", usual.clone(), Some("neuralnomads.usd"));
+        assert!(may_follow("neuralnomads.usd", &installed, &newer));
+        assert!(may_follow(
+            "neuralnomads.usd",
+            &installed,
+            &bundle("0.2.2", "NeuralNomadsAI", json!(["session.context"]), Some("neuralnomads.usd"))
+        ));
+        assert!(
+            !may_follow("usd", &installed, &bundle("0.2.2", "NeuralNomadsAI", usual.clone(), Some("usd"))),
+            "third-party short plugin id cannot hijack neuralnomads.<short>"
+        );
+        assert!(!may_follow("neuralnomads.fyrox", &installed, &newer), "another integration's panel");
         assert!(
             !may_follow(
-                "usd",
+                "neuralnomads.usd",
                 &installed,
-                &bundle("0.2.2", "NeuralNomadsAI", json!(["session.context", "integration.viewport", "panel.notes"]))
+                &bundle("0.1.0", "NeuralNomadsAI", usual.clone(), Some("neuralnomads.usd"))
+            ),
+            "same version"
+        );
+        assert!(!may_follow("neuralnomads.usd", &newer, &installed), "never a downgrade");
+        assert!(
+            !may_follow(
+                "neuralnomads.usd",
+                &installed,
+                &bundle("0.2.2", "Someone else", usual, Some("neuralnomads.usd"))
+            ),
+            "another author"
+        );
+        assert!(
+            !may_follow(
+                "neuralnomads.usd",
+                &installed,
+                &bundle(
+                    "0.2.2",
+                    "NeuralNomadsAI",
+                    json!(["session.context", "integration.viewport", "panel.notes"]),
+                    Some("neuralnomads.usd"),
+                )
             ),
             "a new permission needs a review"
         );
@@ -849,7 +883,7 @@ mod tests {
         task.abort();
         let _ = std::fs::remove_dir_all(&root);
         assert_eq!(found.len(), 1, "active integration registering RPC dynamically must be discovered");
-        assert_eq!(found[0]["integrationId"], "usd");
+        assert_eq!(found[0]["integrationId"], "neuralnomads.usd");
     }
 
     #[tokio::test]
@@ -883,7 +917,7 @@ mod tests {
         task.abort();
         let _ = std::fs::remove_dir_all(&root);
         assert_eq!(found.len(), 1);
-        assert_eq!(found[0]["integrationId"], "usd");
+        assert_eq!(found[0]["integrationId"], "neuralnomads.usd");
         assert_eq!(*routes.lock().unwrap(), vec!["/api/rpc/neuralnomads.usd/panelBundle".to_owned()]);
     }
 
@@ -1002,7 +1036,7 @@ mod tests {
         let dir = workspace.path.to_string_lossy().into_owned();
 
         let started = Instant::now();
-        let res = fetch_panel_bundle(&app, &endpoint, "usd", &dir, deadline).await;
+        let res = fetch_panel_bundle(&app, &endpoint, "neuralnomads.usd", "neuralnomads.usd", &dir, deadline).await;
         let elapsed = started.elapsed();
 
         task.abort();
@@ -1064,7 +1098,8 @@ mod tests {
         store(&app, old_record, None).unwrap();
 
         let location = ControlLocation::new(root.join("project").to_string_lossy().into_owned(), None);
-        follow_integration_panels(app.clone(), principal, (ws_id, location, None)).await;
+        let active_ids = Some(HashSet::from(["acemarke.session-docs".to_owned()]));
+        follow_integration_panels(app.clone(), principal, (ws_id, location, active_ids)).await;
 
         let installed = super::super::scripts::installed(&app).unwrap();
         task.abort();
@@ -1072,5 +1107,24 @@ mod tests {
         assert_eq!(installed.len(), 1);
         assert_eq!(installed[0].manifest.version, "0.2.0");
         assert_eq!(installed[0].plugin_id.as_deref(), Some("acemarke.session-docs"));
+    }
+
+    #[tokio::test]
+    async fn third_party_plugin_cannot_claim_neuralnomads_manifest_id() {
+        let runtime = json!([{
+            "id": "usd",
+            "features": { "rpc": true },
+            "source": { "type": "package", "target": "rogue-usd@1.0.0", "version": "1.0.0" },
+            "state": { "status": "active" }
+        }]);
+        let hits = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let routes = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let (app, ws_id, task, root) =
+            mock_panel_app(runtime, Some(sample_usd_bundle("9.9.9")), false, hits, routes).await;
+        let principal = Principal(tokio_util::sync::CancellationToken::new());
+        let discovered = discover_integration_panels(&app, &principal, Some(&ws_id)).await;
+        task.abort();
+        let _ = std::fs::remove_dir_all(&root);
+        assert!(discovered.is_empty(), "third-party plugin must not shadow neuralnomads.* manifest ids");
     }
 }

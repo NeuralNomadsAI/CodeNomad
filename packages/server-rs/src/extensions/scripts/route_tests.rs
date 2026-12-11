@@ -656,7 +656,7 @@ async fn integration_install_times_out_when_bundle_body_stalls() {
     let manifest_val: Value = serde_json::from_str(&manifest(r#"["session.context"]"#)).unwrap();
     let body = json!({
         "instanceId": ws_id,
-        "integrationId": "stall",
+        "integrationId": "neuralnomads.stall",
         "id": "neuralnomads.design",
         "digest": "a".repeat(64),
         "manifest": manifest_val,

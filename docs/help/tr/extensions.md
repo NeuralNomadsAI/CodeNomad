@@ -64,7 +64,7 @@ Rune paketleri `apiVersion: 1` kullanır ve `session.context` bildirir. İncelem
 | `plugin.data` | Bu uzantının OpenCode eklentisi tarafından geçerli oturum veya genel olarak yayımlanan veri anlık görüntülerini okur. |
 | `plugin.actions` | Bu uzantının OpenCode eklentisinde tanımlanan eylemleri çalıştırır. |
 
-Masaüstü uygulamalarında etkin Rune panel eklentileri **Yüzen pencereye ayır** ile sağ panelden çıkarılabilir ve **Panele yeniden bağla** ile geri alınabilir; panel içeren etkin OpenCode entegrasyonları aynı açık inceleme ve varsayılan olarak devre dışı kurulum için **Uzantılar** altında görünür.
+Masaüstü uygulamalarında etkin panel eklentileri **Yüzen pencereye ayır** ile sağ panelden çıkarılabilir ve **Panele yeniden bağla** ile geri alınabilir; panel içeren etkin OpenCode eklentileri ve entegrasyonları aynı açık inceleme ve varsayılan olarak devre dışı kurulum için **Uzantılar** altında görünür.
 
 Varlık erişimi, yazarın seçtiği bir oturumu değil, halihazırda bağlı olan ana bilgisayarı/oturumu takip eder. Oturumları değiştirmek, bağlantıyı kesmek veya izni iptal etmek eski erişimi geçersiz kılar.
 

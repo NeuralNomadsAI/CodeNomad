@@ -64,7 +64,7 @@ Rune-Pakete verwenden `apiVersion: 1` und deklarieren `session.context`. Die Pr�
 | `plugin.data` | Daten-Snapshots lesen, die das OpenCode-Plugin dieser Erweiterung für die aktuelle Sitzung oder global veröffentlicht. |
 | `plugin.actions` | Deklarierte Aktionen im OpenCode-Plugin dieser Erweiterung ausführen. |
 
-In Desktop-Apps lassen sich aktive Rune-Panel-Erweiterungen mit **In schwebendes Fenster abdocken** aus dem rechten Panel lösen und mit **Wieder im Panel andocken** zurückholen; aktive OpenCode-Integrationen mit eingebettetem Panel erscheinen unter **Erweiterungen** zur selben Prüfung und zunächst deaktivierten Installation.
+In Desktop-Apps lassen sich aktive Panel-Erweiterungen mit **In schwebendes Fenster abdocken** aus dem rechten Panel lösen und mit **Wieder im Panel andocken** zurückholen; aktive OpenCode-Plugins und -Integrationen mit eingebettetem Panel erscheinen unter **Erweiterungen** zur selben Prüfung und zunächst deaktivierten Installation.
 
 Asset-Zugriff folgt dem aktuell eingebundenen Host/der Sitzung, nicht einer vom Autor ausgewählten Sitzung. Sitzungswechsel, Trennung oder Zustimmungswiderruf macht alten Zugriff ungültig.
 

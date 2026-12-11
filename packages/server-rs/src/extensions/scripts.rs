@@ -280,7 +280,7 @@ fn stored(app: &App) -> Result<Vec<Value>, Failure> {
 /// hidden and kept, so that it never takes the other packages down with it.
 fn known(raw: &Value) -> Option<Record> {
     let row: Record = serde_json::from_value(raw.clone()).ok()?;
-    (valid_manifest(&row.manifest) && digest(&row.digest) && valid_files(&row.manifest, &row.files)).then_some(row)
+    runnable(&row).then_some(row)
 }
 
 /// One entry module among script modules, and OpenCode files exactly when `AGENTS` is held:
@@ -434,7 +434,13 @@ fn place(data: &mut Vec<Record>, mut record: Record, seen: Option<Option<&str>>)
     if seen.is_some_and(|seen| seen != position.map(|position| data[position].digest.as_str())) {
         return Err(CONFLICT);
     }
-    if position.is_some_and(|position| data[position].digest == record.digest) {
+    if let Some(position) = position
+        && data[position].digest == record.digest
+    {
+        if record.plugin_id.is_some() && data[position].plugin_id != record.plugin_id {
+            data[position].plugin_id = record.plugin_id;
+            return Ok(true);
+        }
         return Ok(false);
     }
     if let Some(position) = position {
@@ -490,7 +496,10 @@ pub(super) fn installed(app: &App) -> Result<Arc<Vec<Record>>, Failure> {
 
 /// Whether the store would run `record` once stored (an unrunnable one would hide the panel it replaces).
 pub(super) fn runnable(record: &Record) -> bool {
-    valid_manifest(&record.manifest) && digest(&record.digest) && valid_files(&record.manifest, &record.files)
+    valid_manifest(&record.manifest)
+        && digest(&record.digest)
+        && valid_files(&record.manifest, &record.files)
+        && record.plugin_id.as_deref().is_none_or(super::script_plugin_data::valid_plugin_id)
 }
 
 /// Replaces the installed package of `record`'s id, still at exactly `seen`, by `record` with its enabled
@@ -503,6 +512,9 @@ pub(super) fn follow(app: &App, record: Record, seen: &str) -> Result<(), Failur
     // In place: the panel keeps its tab position.
     let previous = std::mem::replace(&mut data[position], record);
     (data[position].enabled, data[position].preferences) = (previous.enabled, previous.preferences);
+    if data[position].plugin_id.is_none() {
+        data[position].plugin_id = previous.plugin_id;
+    }
     save(app, &data)
 }
 
@@ -671,10 +683,10 @@ async fn change(
                 if removal {
                     // Its notes and pushed snapshots go with it, best effort once the store no longer lists it.
                     let _ = std::fs::remove_dir_all(super::script_notes::folder(app, &id));
-                    if let Some(plugin_key) = removed_plugin.as_deref() {
-                        app.panel_plugin_data.clear(&[id.as_str(), plugin_key]);
-                    } else {
-                        app.panel_plugin_data.clear(&[id.as_str()]);
+                    if let Some(plugin_key) = removed_plugin.as_deref()
+                        && !data.iter().any(|row| row.effective_plugin_id() == plugin_key)
+                    {
+                        app.panel_plugin_data.clear(&[plugin_key]);
                     }
                 }
                 Ok(json!({"changed":true}))
