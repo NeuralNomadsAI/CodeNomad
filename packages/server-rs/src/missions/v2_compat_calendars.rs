@@ -34,12 +34,12 @@ fn calendar_id_valid(value: &str) -> bool {
 
 pub(super) fn calendar_view_id(doc: &Value) -> Option<&str> {
     let mission_id = doc["id"].as_str().filter(|s| valid_id(s, 240))?;
-    let tagged = doc["schedules"]
-        .as_array()
-        .and_then(|arr| arr.first())
-        .and_then(|s| s["id"].as_str())
-        .and_then(|s| s.strip_prefix(CAL_ID_PREFIX))
-        .filter(|s| calendar_id_valid(s));
+    let tagged = doc["schedules"].as_array().and_then(|arr| {
+        arr.iter()
+            .filter_map(|s| s["id"].as_str())
+            .filter_map(|s| s.strip_prefix(CAL_ID_PREFIX))
+            .find(|s| calendar_id_valid(s))
+    });
     tagged.or_else(|| calendar_id_valid(mission_id).then_some(mission_id))
 }
 

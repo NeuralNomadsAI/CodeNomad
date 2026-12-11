@@ -1549,26 +1549,39 @@ pub(super) fn rebuild_schedules_from_launch_when(
             if let Some(name) = stored[j]["name"].as_str().filter(|s| !s.is_empty()) {
                 sched["name"] = json!(name);
             }
+            if let Some(trigger) = stored[j].get("trigger").filter(|v| v.is_object()) {
+                sched["trigger"] = trigger.clone();
+            }
+            match stored[j].get("conditions").and_then(Value::as_array).filter(|arr| !arr.is_empty()) {
+                Some(conds) => {
+                    sched["conditions"] = Value::Array(conds.clone());
+                }
+                None => {
+                    if let Some(obj) = sched.as_object_mut() {
+                        obj.remove("conditions");
+                    }
+                }
+            }
         }
     }
 
-    let mut next_idx = 0usize;
-    let mut tagged_unmatched = false;
     let cal_tag = calendar_id.map(|cid| format!("{CAL_ID_PREFIX}{cid}"));
-    let has_cal_tag = cal_tag
+    let stored_has_cal_tag =
+        cal_tag.as_deref().is_some_and(|tag| stored.iter().any(|s| s["id"].as_str() == Some(tag)));
+    let mut has_cal_tag = cal_tag
         .as_deref()
         .is_some_and(|tag| schedules.iter().enumerate().any(|(i, s)| matched[i] && s["id"].as_str() == Some(tag)));
 
+    let mut next_idx = 0usize;
     for (i, sched) in schedules.iter_mut().enumerate() {
         if matched[i] {
             continue;
         }
-        let id = if !has_cal_tag
-            && !tagged_unmatched
+        let id = if stored_has_cal_tag
+            && !has_cal_tag
             && let Some(tag) = cal_tag.as_ref()
-            && !reserved_ids.contains(tag)
         {
-            tagged_unmatched = true;
+            has_cal_tag = true;
             reserved_ids.insert(tag.clone());
             tag.clone()
         } else {
@@ -1582,6 +1595,13 @@ pub(super) fn rebuild_schedules_from_launch_when(
         };
         sched["id"] = json!(id);
         sched["name"] = json!(format!("Schedule {}", i + 1));
+    }
+
+    if stored_has_cal_tag
+        && !has_cal_tag
+        && let (Some(tag), Some(first)) = (cal_tag.as_ref(), schedules.first_mut())
+    {
+        first["id"] = json!(tag);
     }
 
     schedules
@@ -1743,6 +1763,34 @@ fn build_calendar_save_input(
     Ok(Some(Value::Object(input)))
 }
 
+#[derive(Debug, PartialEq)]
+enum CalendarSavePlan {
+    Noop,
+    Update(Value),
+    Create(Value),
+}
+
+fn is_calendar_create_request(raw: &Value) -> bool {
+    raw.get("configuration").is_some_and(Value::is_object) && raw.get("paused").and_then(Value::as_bool).is_some()
+}
+
+fn plan_calendar_save(
+    calendar_id: &str,
+    raw: &Value,
+    existing: Option<(&str, &Value)>,
+) -> Result<CalendarSavePlan, Error> {
+    if let Some((mission_id, stored_doc)) = existing {
+        return Ok(match build_calendar_save_input(mission_id, calendar_id, raw, Some(stored_doc))? {
+            Some(input) => CalendarSavePlan::Update(input),
+            None => CalendarSavePlan::Noop,
+        });
+    }
+    if is_calendar_create_request(raw) {
+        return Ok(CalendarSavePlan::Create(build_calendar_create_input(raw, Some(calendar_id))?));
+    }
+    Err(calendar_missing())
+}
+
 async fn calendars_save(
     State(app): State<Shared>,
     Path((wid, calendar_id)): Path<(String, String)>,
@@ -1751,18 +1799,18 @@ async fn calendars_save(
     if !valid_id(&calendar_id, 240) {
         return Err(calendar_invalid_input("Invalid calendar ID"));
     }
-    if let Some((mission_id, stored_doc)) = resolve_calendar_mission(&app, &wid, &calendar_id).await? {
-        if let Some(input) = build_calendar_save_input(&mission_id, &calendar_id, &raw, Some(&stored_doc))? {
+    let existing = resolve_calendar_mission(&app, &wid, &calendar_id).await?;
+    match plan_calendar_save(&calendar_id, &raw, existing.as_ref().map(|(id, doc)| (id.as_str(), doc)))? {
+        CalendarSavePlan::Noop => {}
+        CalendarSavePlan::Update(input) => {
             let (opened, doc) = call_rpc(&app, &wid, "update", input, true).await?;
             ensure_owned(&opened, &doc)?;
         }
-    } else if raw.get("configuration").is_some() {
-        let create_input = build_calendar_create_input(&raw, Some(&calendar_id))?;
-        let (opened, doc) = call_rpc(&app, &wid, "create", create_input, true).await?;
-        ensure_owned(&opened, &doc)?;
-        pause_created_calendar_if_requested(&app, &wid, &raw, &doc).await?;
-    } else {
-        return Err(calendar_missing());
+        CalendarSavePlan::Create(create_input) => {
+            let (opened, doc) = call_rpc(&app, &wid, "create", create_input, true).await?;
+            ensure_owned(&opened, &doc)?;
+            pause_created_calendar_if_requested(&app, &wid, &raw, &doc).await?;
+        }
     }
     list_calendars_response(&app, &wid).await
 }

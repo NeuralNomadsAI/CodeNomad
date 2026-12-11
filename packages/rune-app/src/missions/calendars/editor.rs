@@ -562,87 +562,13 @@ fn normalize_criteria(items: &[LaunchCriterion]) -> Vec<LaunchCriterion> {
         .collect()
 }
 
-fn criterion_representable(item: &LaunchCriterion) -> bool {
-    !matches!(
-        item,
-        LaunchCriterion::Now
-            | LaunchCriterion::ScheduleSuccess { .. }
-            | LaunchCriterion::MissionCompleted { .. }
-            | LaunchCriterion::ConversationMessage { .. }
-    )
-}
-
 pub(super) fn is_retained_policy(view: &CalendarView) -> bool {
-    match &view.launch {
-        Some(CalendarLaunch::Criteria(policy)) => {
-            policy.when.is_empty()
-                || policy.when.iter().any(|item| !criterion_representable(item))
-        }
-        Some(CalendarLaunch::Opaque(_)) => true,
-        None => {
-            let when = view.mission.when.as_deref().unwrap_or(&[]);
-            when.is_empty() || when.iter().any(|item| !criterion_representable(item))
-        }
-    }
+    ScheduleDraft::from_view(view).retained_opaque
 }
 
 impl CalendarEditor {
     pub(crate) fn from_view(view: &CalendarView) -> Self {
-        let default_zone = {
-            let zone = primary_zone(view);
-            if zone.is_empty() {
-                local_timezone()
-            } else {
-                zone.to_owned()
-            }
-        };
-        let (retained_opaque, criteria) = match &view.launch {
-            Some(CalendarLaunch::Criteria(policy)) => {
-                let mut rows = Vec::with_capacity(policy.when.len());
-                let mut opaque = false;
-                for item in &policy.when {
-                    if let Some(row) = CriterionDraft::from_criterion(item, &default_zone) {
-                        rows.push(row);
-                    } else {
-                        opaque = true;
-                        break;
-                    }
-                }
-                if opaque || rows.is_empty() {
-                    (true, Vec::new())
-                } else {
-                    (false, rows)
-                }
-            }
-            Some(CalendarLaunch::Opaque(_)) => (true, Vec::new()),
-            None => {
-                let mut rows = Vec::new();
-                let mut opaque = false;
-                if let Some(when) = &view.mission.when {
-                    for item in when {
-                        if let Some(row) = CriterionDraft::from_criterion(item, &default_zone) {
-                            rows.push(row);
-                        } else {
-                            opaque = true;
-                            break;
-                        }
-                    }
-                }
-                if opaque || rows.is_empty() {
-                    (true, Vec::new())
-                } else {
-                    (false, rows)
-                }
-            }
-        };
-        let initial_criteria = if retained_opaque {
-            None
-        } else {
-            criteria
-                .iter()
-                .map(|row| row.to_criterion().ok().map(normalize_criterion))
-                .collect::<Option<Vec<_>>>()
-        };
+        let schedule = ScheduleDraft::from_view(view);
         let template = view.mission.template.unwrap_or(Template::Custom);
         let profiles = view.mission.profiles.clone();
         Self {
@@ -656,13 +582,7 @@ impl CalendarEditor {
             initial_profiles: profiles,
             coordinator_session_id: view.mission.coordinator_session_id.clone(),
             parent_id: view.mission.parent_id.clone(),
-            schedule: ScheduleDraft {
-                default_zone,
-                retained_opaque,
-                initial_criteria,
-                criteria,
-                open_picker: None,
-            },
+            schedule,
             validation_error: None,
         }
     }
@@ -719,6 +639,47 @@ impl CalendarEditor {
 }
 
 impl ScheduleDraft {
+    fn from_view(view: &CalendarView) -> Self {
+        let default_zone = {
+            let zone = primary_zone(view);
+            if zone.is_empty() {
+                local_timezone()
+            } else {
+                zone.to_owned()
+            }
+        };
+        let raw_when: Option<&[LaunchCriterion]> = match &view.launch {
+            Some(CalendarLaunch::Criteria(policy)) => Some(policy.when.as_slice()),
+            Some(CalendarLaunch::Opaque(_)) => None,
+            None => view.mission.when.as_deref(),
+        };
+        let loaded = raw_when.and_then(|when| {
+            let mut rows = Vec::with_capacity(when.len());
+            for item in when {
+                rows.push(CriterionDraft::from_criterion(item, &default_zone)?);
+            }
+            let draft = Self {
+                default_zone: default_zone.clone(),
+                retained_opaque: false,
+                initial_criteria: None,
+                criteria: rows,
+                open_picker: None,
+            };
+            let policy = draft.build_policy().ok()?;
+            Some(Self {
+                initial_criteria: Some(normalize_criteria(&policy.when)),
+                ..draft
+            })
+        });
+        loaded.unwrap_or_else(|| Self {
+            default_zone,
+            retained_opaque: true,
+            initial_criteria: None,
+            criteria: Vec::new(),
+            open_picker: None,
+        })
+    }
+
     pub(crate) fn is_composing(&self) -> bool {
         self.criteria.iter().any(CriterionDraft::is_composing)
     }

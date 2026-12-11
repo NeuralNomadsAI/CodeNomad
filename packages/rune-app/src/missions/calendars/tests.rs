@@ -1227,3 +1227,35 @@ fn shortcut_picker_selects_by_index_across_non_default_locale() {
     assert_eq!(row.cron_shortcut(), CronShortcut::Hours);
     assert_eq!(row.primary.text, "0 */4 * * *");
 }
+
+#[test]
+fn unvalidatable_projected_criteria_stay_retained_for_metadata_saves() {
+    // Mixed-case forge host `GitHub.com` is rejected by Rune's client validation (`Url::parse`
+    // lowercases hosts), so loading treats the policy as retained and title-only saves succeed.
+    let view = decode_calendar(calendar_json(
+        "cal_mixed_host",
+        "Mixed host watcher",
+        false,
+        Some("msn_mh"),
+        Some(json!({
+            "when": [{
+                "kind": "repository-activity",
+                "provider": "github",
+                "host": "GitHub.com",
+                "repository": "org/repo",
+                "event": "pull-request-created"
+            }]
+        })),
+        None,
+    ));
+    assert!(super::editor::is_retained_policy(&view));
+
+    let mut editor = CalendarEditor::from_view(&view);
+    assert!(editor.schedule.retained_opaque);
+    assert!(editor.schedule.criteria.is_empty());
+
+    editor.title = TextEdit::new("Renamed mixed host watcher");
+    let req = editor.build_request().unwrap();
+    assert_eq!(req.configuration.title, "Renamed mixed host watcher");
+    assert!(req.configuration.launch.is_none());
+}
