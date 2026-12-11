@@ -33,7 +33,7 @@ Every manifest includes `session.context` plus any unique subset of the optional
 | `repository.worktrees.read` | `worktrees.list()` returns `{ repository, links }`; `worktrees.changed` fires on worktree changes and native stream connections, including reconnects, for the panel's workspace. Requires `repository.workItems.read`. |
 | `repository.worktrees.write` | `worktrees.open({ kind, number, repository })` requests a worktree move. Rune sends the mutation only after the user approves its confirmation dialog. Requires `repository.worktrees.read`. |
 | `panel.notes` | `notes.get()`, `notes.set({ text, revision, sessionID? })`, `notes.list(cursor?)`, `notes.delete({ sessionID, revision })`, `notes.open(sessionID)`, `notes.changed`. |
-| `integration.viewport` | `viewport.state(input)`, `viewport.frame(input)`, `viewport.input(input)`, `viewport.changed`, themed `ui.viewport`. |
+| `integration.viewport` | `viewport.state(input)`, `viewport.frame(input)`, `viewport.input(input)`, `viewport.changed`, themed `ui.viewport`. When the direct stream ends, `changed` delivers `{ integration, disconnected: true }` without `state`. |
 | `plugin.data` | `plugin.getData({ scope?: "session" \| "global" })` reads the latest pushed JSON snapshot (up to 256 KiB) for this panel's bound OpenCode plugin (`session` verifies workspace ownership of the displayed session; `global` reads without a session); `plugin.changed` signals `{ scope, sessionId }` on push or invalidation. |
 | `plugin.actions` | `plugin.action({ action, payload? })` invokes `<pluginId>/panelAction` on this panel's bound OpenCode plugin (up to 64 KiB payload, 256 KiB output) and resolves to `{ status: "ok", result }` or `{ status: "unavailable" }`. |
 

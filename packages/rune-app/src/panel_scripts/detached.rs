@@ -371,10 +371,7 @@ fn poll_floating(state: &mut FloatingState, now: f64, tx: &mut Tx) -> bool {
             panel.plugin_data_changed("session", Some(active));
         }
         if let Some(lent) = &state.lent {
-            for (integration, pushed) in lent.drain_pushed_states() {
-                panel.viewport_state_pushed(&integration, codenomad_panel_script::data(&pushed));
-                changed = true;
-            }
+            changed |= lent.deliver_viewports(panel);
             if lent.changed() {
                 panel.redraw();
                 changed = true;

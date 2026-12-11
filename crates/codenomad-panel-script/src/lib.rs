@@ -1044,6 +1044,16 @@ impl Panel {
         );
     }
 
+    pub fn viewport_disconnected(&self, integration: &str) {
+        self.script.fire(
+            VIEWPORT_CHANGED,
+            [map([
+                ("integration", Data::String(integration.to_owned())),
+                ("disconnected", Data::Bool(true)),
+            ])],
+        );
+    }
+
     /// Delivers a pushed state snapshot from a direct local viewport stream without an HTTP round-trip.
     pub fn viewport_state_pushed(&self, integration: &str, state: Data) {
         self.script.fire(
@@ -1554,6 +1564,7 @@ mod tests {
             let notified = "";
             codenomad.viewport.changed.Connect((e) => {
                 notified = e.integration || "";
+                if (e.disconnected === true && e.state === undefined) notified += ":offline";
             });
             module.exports = {
                 async sendOrbit() {
@@ -1596,6 +1607,9 @@ mod tests {
         rt.state.viewport_changed("usd");
         rt.frame(0.1);
         assert_eq!(text(&rt, "notified"), "usd");
+        rt.state.viewport_disconnected("usd");
+        rt.frame(0.2);
+        assert_eq!(text(&rt, "notified"), "usd:offline");
         assert!(
             lent.calls
                 .borrow()
