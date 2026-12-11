@@ -55,8 +55,6 @@ fn centered_modal<S: 'static>(
         .width_px(width)
         .min_height_px(0.0)
         .max_height_px(max_h)
-        .pad_style(crate::card::CardPadding::None)
-        .no_gap()
         .child(scroll_body)
         .build_surface()
         .focus_group()

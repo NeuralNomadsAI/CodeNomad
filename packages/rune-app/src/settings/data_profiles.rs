@@ -240,7 +240,11 @@ impl DataProfiles {
 
     #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn dismiss_overlay(&mut self) -> bool {
-        if self.confirm_delete.take().is_some() {
+        if self.confirm_delete.is_some() {
+            if self.busy {
+                return false;
+            }
+            self.confirm_delete = None;
             return true;
         }
         if self.creating {

@@ -179,7 +179,7 @@ fn recognized_card<S: 'static>(
         binding,
         offers,
         panel.has_session(),
-        host_key.is_some() && !busy,
+        host_key.is_some(),
     );
     let binding_ready = binding.is_some();
     let header = entry_header(panel, entry, current_locale, access);
