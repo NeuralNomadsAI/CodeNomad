@@ -24,7 +24,7 @@ import {
   type MissionReportOutcome, type MissionReportV3, type MissionRunV3, type MissionScheduleV3,
   type MissionStatus, type MissionTemplateId, type MissionTreeRollup,
 } from "./schema"
-import { MissionStoreError, MissionStoreV3, computeRollup, nodeForSession } from "./store"
+import { MissionStoreError, MissionStoreV3, computeRollup, nodeForSession, uniqueSubMissionNodeKey } from "./store"
 
 export {
   MISSION_CONTEXT_MAX_BYTES, MISSION_GOAL_RESTART_REASON, MISSION_MAX_RESTART_RESUMES,
@@ -54,6 +54,7 @@ export interface CreateMissionInput {
 export interface UpdateMissionInput {
   readonly missionID: string
   readonly expectedRevision?: number
+  readonly parentID?: string | null
   readonly title?: string
   readonly objective?: string
   readonly notes?: string
@@ -240,7 +241,10 @@ export class MissionRuntimeV3 {
     if (parentID && !parent) throw new MissionStoreError("not-found", `Parent mission ${parentID} not found`)
     assertProfilesFit(input.profiles, input.template ?? "custom")
     assertSchedulesFit(input.schedules)
-    if (input.sessionID) {
+    if (input.sessionID !== undefined) {
+      if (!input.sessionID.trim()) {
+        throw new MissionStoreError("invalid", "Session ID cannot be empty")
+      }
       // The Mission switches its coordinator's agent and model: only this project's conversations can be adopted.
       const info = await this.native.runSafe(
         this.ctx.session.get({ sessionID: Session.ID.make(input.sessionID) }).pipe(Effect.map(v => v as Session.Info | undefined)), undefined)
@@ -249,6 +253,15 @@ export class MissionRuntimeV3 {
       }
       // A coordinator must be a root conversation: a subagent conversation could not delegate its tasks.
       if (info.parentID) throw new MissionStoreError("invalid", `Session ${input.sessionID} is a subagent conversation`)
+      const existingOwner = await this.store.findOwnerBySessionID(input.sessionID)
+      if (existingOwner) {
+        throw new MissionStoreError(
+          "conflict",
+          existingOwner.node
+            ? `Session ${input.sessionID} is already owned by ${existingOwner.node.kind} ${existingOwner.node.key} in mission ${existingOwner.mission.id}`
+            : `Session ${input.sessionID} is already owned by mission ${existingOwner.mission.id}`,
+        )
+      }
     }
 
     const id = makeId("msn")
@@ -285,7 +298,7 @@ export class MissionRuntimeV3 {
         this.emit(await this.store.update(parent.id, undefined, cur => ({
           ...cur,
           nodes: [...cur.nodes, {
-            id: makeId("nod"), key: `sub_${doc.id.slice(-8)}`, kind: "mission", title: doc.title,
+            id: makeId("nod"), key: uniqueSubMissionNodeKey(cur.nodes, doc.id), kind: "mission", title: doc.title,
             brief: trimText(doc.objective, 240), status: shouldStart ? "running" : "pending", blockedBy: [],
             childMissionID: doc.id, ...(doc.sessionID ? { sessionID: doc.sessionID } : {}), createdAt: ts, updatedAt: ts,
           }],
@@ -317,43 +330,72 @@ export class MissionRuntimeV3 {
   async updateMission(input: UpdateMissionInput): Promise<MissionDocV3> {
     return withMissionLifecycleLock(this.store.projectToken, input.missionID, async () => {
       let previousSchedules: readonly MissionScheduleV3[] = []
-      let doc = await this.store.update(input.missionID, input.expectedRevision, cur => {
-        if (input.profiles !== undefined || input.template !== undefined) {
-          assertProfilesFit(input.profiles ?? cur.profiles, input.template ?? cur.template)
-        }
-        assertSchedulesFit(input.schedules)
-        previousSchedules = cur.schedules
-        let nextSchedules = cur.schedules
-        if (input.schedules !== undefined) {
-          const prevById = new Map(cur.schedules.map(s => [s.id, s]))
-          nextSchedules = input.schedules.map(raw => {
-            const clean = stripScheduleServerFields(raw)
-            const id = clean.id || makeId("sch")
-            const prev = prevById.get(id)
-            if (!prev) return { ...clean, id }
-            const conditionsChanged = JSON.stringify(prev.conditions ?? []) !== JSON.stringify(clean.conditions ?? [])
-            return {
-              ...clean,
-              id,
-              ...(prev.automationID ? { automationID: prev.automationID } : {}),
-              ...(!conditionsChanged && prev.checkpoints ? { checkpoints: prev.checkpoints } : {}),
-              ...(prev.lastTickAt !== undefined ? { lastTickAt: prev.lastTickAt } : {}),
-              ...(prev.lastRunID !== undefined ? { lastRunID: prev.lastRunID } : {}),
-              ...(prev.lastOutcome !== undefined ? { lastOutcome: prev.lastOutcome } : {}),
-            }
-          })
-        }
-        return {
-          ...cur,
-          ...(input.title !== undefined ? { title: trimText(input.title, MISSION_TITLE_MAX) } : {}),
-          ...(input.objective !== undefined ? { objective: trimText(input.objective, MISSION_OBJECTIVE_MAX) } : {}),
-          ...(input.notes !== undefined ? { notes: input.notes } : {}),
-          ...(input.template !== undefined ? { template: input.template } : {}),
-          ...(input.schedules !== undefined ? { schedules: nextSchedules } : {}),
-          ...(input.profiles !== undefined ? { profiles: input.profiles } : {}),
-        }
-      })
-      doc = await this.native.syncAutomations(doc, previousSchedules)
+      const { doc: updated, changedDocs } = await this.store.updateWithReparent(
+        input.missionID,
+        input.expectedRevision,
+        cur => {
+          if (input.profiles !== undefined || input.template !== undefined) {
+            assertProfilesFit(input.profiles ?? cur.profiles, input.template ?? cur.template)
+          }
+          assertSchedulesFit(input.schedules)
+          previousSchedules = cur.schedules
+          let nextSchedules = cur.schedules
+          if (input.schedules !== undefined) {
+            const prevById = new Map(cur.schedules.map(s => [s.id, s]))
+            nextSchedules = input.schedules.map(raw => {
+              const clean = stripScheduleServerFields(raw)
+              const id = clean.id || makeId("sch")
+              const prev = prevById.get(id)
+              if (!prev) return { ...clean, id }
+              const conditionsChanged = JSON.stringify(prev.conditions ?? []) !== JSON.stringify(clean.conditions ?? [])
+              return {
+                ...clean,
+                id,
+                ...(prev.automationID ? { automationID: prev.automationID } : {}),
+                ...(!conditionsChanged && prev.checkpoints ? { checkpoints: prev.checkpoints } : {}),
+                ...(prev.lastTickAt !== undefined ? { lastTickAt: prev.lastTickAt } : {}),
+                ...(prev.lastRunID !== undefined ? { lastRunID: prev.lastRunID } : {}),
+                ...(prev.lastOutcome !== undefined ? { lastOutcome: prev.lastOutcome } : {}),
+              }
+            })
+          }
+          const parentChanged = input.parentID !== undefined && input.parentID !== cur.parentID
+          const autoReportPatch = !parentChanged
+            ? {}
+            : cur.parentID === null && input.parentID !== null
+              ? { autoReport: true }
+              : cur.parentID !== null && input.parentID === null
+                ? { autoReport: false }
+                : {}
+          return {
+            ...cur,
+            ...(parentChanged ? { parentID: input.parentID } : {}),
+            ...autoReportPatch,
+            ...(input.title !== undefined ? { title: trimText(input.title, MISSION_TITLE_MAX) } : {}),
+            ...(input.objective !== undefined ? { objective: trimText(input.objective, MISSION_OBJECTIVE_MAX) } : {}),
+            ...(input.notes !== undefined ? { notes: input.notes } : {}),
+            ...(input.template !== undefined ? { template: input.template } : {}),
+            ...(input.schedules !== undefined ? { schedules: nextSchedules } : {}),
+            ...(input.profiles !== undefined ? { profiles: input.profiles } : {}),
+          }
+        },
+        (child, existing, parent, ts) => ({
+          id: existing?.id ?? makeId("nod"),
+          key: existing?.key ?? uniqueSubMissionNodeKey(parent.nodes, child.id),
+          kind: "mission",
+          title: child.title,
+          brief: trimText(child.objective, 240),
+          status: mapMissionStatusToNodeStatus(child.status),
+          blockedBy: existing ? [...existing.blockedBy] : [],
+          childMissionID: child.id,
+          ...(child.sessionID ? { sessionID: child.sessionID } : {}),
+          ...(child.summary ? { summary: child.summary } : existing?.summary ? { summary: existing.summary } : {}),
+          createdAt: existing?.createdAt ?? ts,
+          updatedAt: ts,
+        }),
+      )
+      for (const changed of changedDocs) this.emit(changed)
+      const doc = await this.native.syncAutomations(updated, previousSchedules)
       this.emit(doc)
       return doc
     })
@@ -544,10 +586,12 @@ export class MissionRuntimeV3 {
           .filter((sid): sid is string => Boolean(sid)),
       )
       const cleanedSessions = new Set<string>()
+      let targetParentID: string | null = null
       for (const node of bottomUp) {
         await withMissionLifecycleLock(this.store.projectToken, node.id, async () => {
           const latest = await this.store.get(node.id)
           if (!latest) return
+          if (latest.id === target.id) targetParentID = latest.parentID
           for (const sch of latest.schedules) {
             if (sch.automationID) await this.native.runSafe(this.ctx.experimental.automation.delete({ automationID: Automation.ID.make(sch.automationID) }), undefined)
           }
@@ -562,9 +606,9 @@ export class MissionRuntimeV3 {
           this.emit({ id: latest.id, rootID: latest.rootID, revision: latest.revision + 1 })
         })
       }
-      if (target.parentID) {
-        const parent = await this.store.get(target.parentID)
-        if (parent) {
+      if (targetParentID) {
+        const parent = await this.store.get(targetParentID)
+        if (parent && parent.nodes.some(n => n.kind === "mission" && n.childMissionID === target.id)) {
           this.emit(await this.store.update(parent.id, undefined, cur => ({
             ...cur, nodes: cur.nodes.filter(n => !(n.kind === "mission" && n.childMissionID === target.id)),
           })))

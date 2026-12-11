@@ -59,6 +59,7 @@ const CreateInputSchema = Schema.Struct({
 const UpdateInputSchema = Schema.Struct({
   missionID: Schema.String,
   expectedRevision: Schema.optionalKey(Schema.Number),
+  parentID: Schema.optionalKey(Schema.NullOr(Schema.String)),
   title: Schema.optionalKey(Schema.String),
   objective: Schema.optionalKey(Schema.String),
   notes: Schema.optionalKey(Schema.String),

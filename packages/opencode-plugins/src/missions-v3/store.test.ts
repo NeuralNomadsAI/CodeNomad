@@ -2,6 +2,7 @@ import assert from "node:assert/strict"
 import { describe, it } from "node:test"
 import type { Schema } from "effect"
 import {
+  MISSION_MAX_NODES,
   MISSION_V3_VERSION,
   type MissionDocV3,
   type MissionNodeV3,
@@ -307,5 +308,111 @@ describe("MissionStoreV3", () => {
     await store.update("msn_mid", 2, cur => ({ ...cur, parentID: null }))
     assert.equal((await store.get("msn_mid"))?.rootID, "msn_mid")
     assert.equal((await store.get("msn_leaf"))?.rootID, "msn_mid")
+  })
+
+  it("rejects duplicate sessionID ownership atomically across concurrent creates and task nodes", async () => {
+    const store = new MissionStoreV3(createMemoryStorage(), "prj_sess", "/repo/sess")
+    await store.create(
+      makeDoc({
+        id: "msn_owner",
+        sessionID: "ses_coord_1",
+        nodes: [makeTask("t1", { sessionID: "ses_task_1", status: "running" })],
+      }),
+    )
+
+    await assert.rejects(
+      () => store.create(makeDoc({ id: "msn_dup_coord", sessionID: "ses_coord_1" })),
+      err => err instanceof MissionStoreError && err.code === "conflict",
+    )
+    await assert.rejects(
+      () => store.create(makeDoc({ id: "msn_dup_task", sessionID: "ses_task_1" })),
+      err => err instanceof MissionStoreError && err.code === "conflict",
+    )
+
+    const results = await Promise.allSettled([
+      store.create(makeDoc({ id: "msn_race_a", sessionID: "ses_race" })),
+      store.create(makeDoc({ id: "msn_race_b", sessionID: "ses_race" })),
+    ])
+    const fulfilled = results.filter(r => r.status === "fulfilled")
+    const rejected = results.filter((r): r is PromiseRejectedResult => r.status === "rejected")
+    assert.equal(fulfilled.length, 1)
+    assert.equal(rejected.length, 1)
+    assert.ok(rejected[0]!.reason instanceof MissionStoreError && rejected[0]!.reason.code === "conflict")
+
+    // A stale kind:"mission" node carrying a sessionID must not block adopting an unowned session.
+    await store.create(
+      makeDoc({
+        id: "msn_with_stale_sub",
+        nodes: [{
+          id: "nod_stale",
+          key: "sub_deleted1",
+          kind: "mission",
+          title: "Deleted Child",
+          brief: "Gone",
+          status: "completed",
+          blockedBy: [],
+          childMissionID: "msn_deleted1",
+          sessionID: "ses_stale_sub",
+          createdAt: 1,
+          updatedAt: 1,
+        }],
+      }),
+    )
+    assert.equal(await store.findOwnerBySessionID("ses_stale_sub"), undefined)
+    const adoptedStale = await store.create(makeDoc({ id: "msn_adopt_stale", sessionID: "ses_stale_sub" }))
+    assert.equal(adoptedStale.sessionID, "ses_stale_sub")
+  })
+
+  it("reparents atomically without partial writes when new parent fails validation at MISSION_MAX_NODES", async () => {
+    const store = new MissionStoreV3(createMemoryStorage(), "prj_atomic", "/repo/atomic")
+    const oldParent = await store.create(
+      makeDoc({
+        id: "msn_old_parent",
+        nodes: [{
+          id: "nod_child",
+          key: "sub_child001",
+          kind: "mission",
+          title: "Child",
+          brief: "Obj",
+          status: "running",
+          blockedBy: [],
+          childMissionID: "msn_child001",
+          createdAt: 1,
+          updatedAt: 1,
+        }],
+      }),
+    )
+    const fullNodes = Array.from({ length: MISSION_MAX_NODES }, (_, idx) => makeTask(`t_${idx}`))
+    const fullParent = await store.create(makeDoc({ id: "msn_full_parent", nodes: fullNodes }))
+    const child = await store.create(makeDoc({ id: "msn_child001", parentID: oldParent.id }))
+    const grand = await store.create(makeDoc({ id: "msn_grand001", parentID: child.id }))
+
+    await assert.rejects(
+      () =>
+        store.updateWithReparent(
+          child.id,
+          child.revision,
+          cur => ({ ...cur, parentID: fullParent.id }),
+          (doc, _existing, _parent, ts) => ({
+            id: "nod_new",
+            key: `sub_${doc.id.slice(-8)}`,
+            kind: "mission",
+            title: doc.title,
+            brief: doc.objective,
+            status: "running",
+            blockedBy: [],
+            childMissionID: doc.id,
+            createdAt: ts,
+            updatedAt: ts,
+          }),
+        ),
+      err => err instanceof MissionStoreError && err.code === "invalid",
+    )
+
+    // None of child, grandchild, oldParent, or fullParent may have changed.
+    assert.deepEqual(await store.get(child.id), child)
+    assert.deepEqual(await store.get(grand.id), grand)
+    assert.deepEqual(await store.get(oldParent.id), oldParent)
+    assert.deepEqual(await store.get(fullParent.id), fullParent)
   })
 })

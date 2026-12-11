@@ -143,6 +143,30 @@ export function computeRollup(rootID: string, docs: readonly MissionDocV3[]): Mi
   }
 }
 
+export function uniqueSubMissionNodeKey(nodes: readonly MissionNodeV3[], childMissionID: string): string {
+  const used = new Set(nodes.map(n => n.key))
+  const preferred = `sub_${childMissionID.slice(-8)}`
+  if (!used.has(preferred)) return preferred
+  const full = `sub_${childMissionID}`
+  if (!used.has(full)) return full
+  for (let n = 2; ; n += 1) {
+    const candidate = `${preferred}_${n}`
+    if (!used.has(candidate)) return candidate
+  }
+}
+
+function findOwnerInDocs(
+  docs: readonly MissionDocV3[],
+  sessionID: string,
+): { mission: MissionDocV3; node?: MissionNodeV3 } | undefined {
+  for (const doc of docs) if (doc.sessionID === sessionID) return { mission: doc }
+  for (const doc of docs) {
+    const node = nodeForSession(doc.nodes, sessionID, "task")
+    if (node) return { mission: doc, node }
+  }
+  return undefined
+}
+
 export class MissionStoreV3 {
   readonly projectToken: string
 
@@ -192,15 +216,7 @@ export class MissionStoreV3 {
   }
 
   findOwnerBySessionID(sessionID: string): Promise<{ mission: MissionDocV3; node?: MissionNodeV3 } | undefined> {
-    return this.lock(async () => {
-      const docs = await this.listUnlocked()
-      for (const doc of docs) if (doc.sessionID === sessionID) return { mission: doc }
-      for (const doc of docs) {
-        const node = nodeForSession(doc.nodes, sessionID)
-        if (node) return { mission: doc, node }
-      }
-      return undefined
-    })
+    return this.lock(async () => findOwnerInDocs(await this.listUnlocked(), sessionID))
   }
 
   create(input: MissionDocV3): Promise<MissionDocV3> {
@@ -209,6 +225,17 @@ export class MissionStoreV3 {
         throw new MissionStoreError("already-exists", `Mission ${input.id} already exists`)
       }
       const docs = await this.listUnlocked()
+      if (input.sessionID) {
+        const existingOwner = findOwnerInDocs(docs, input.sessionID)
+        if (existingOwner) {
+          throw new MissionStoreError(
+            "conflict",
+            existingOwner.node
+              ? `Session ${input.sessionID} is already owned by ${existingOwner.node.kind} ${existingOwner.node.key} in mission ${existingOwner.mission.id}`
+              : `Session ${input.sessionID} is already owned by mission ${existingOwner.mission.id}`,
+          )
+        }
+      }
       let rootID = input.id
       if (input.parentID !== null) {
         const parent = docs.find(doc => doc.id === input.parentID)
@@ -230,7 +257,39 @@ export class MissionStoreV3 {
     })
   }
 
-  update(missionID: string, expectedRevision: number | undefined, mutate: (current: MissionDocV3) => MissionDocV3): Promise<MissionDocV3> {
+  async update(
+    missionID: string,
+    expectedRevision: number | undefined,
+    mutate: (current: MissionDocV3) => MissionDocV3,
+  ): Promise<MissionDocV3> {
+    return (await this.updateLocked(missionID, expectedRevision, mutate)).doc
+  }
+
+  updateWithReparent(
+    missionID: string,
+    expectedRevision: number | undefined,
+    mutate: (current: MissionDocV3) => MissionDocV3,
+    buildParentNode: (
+      child: MissionDocV3,
+      existing: MissionNodeV3 | undefined,
+      parent: MissionDocV3,
+      updatedAt: number,
+    ) => MissionNodeV3,
+  ): Promise<{ doc: MissionDocV3; changedDocs: MissionDocV3[] }> {
+    return this.updateLocked(missionID, expectedRevision, mutate, buildParentNode)
+  }
+
+  private updateLocked(
+    missionID: string,
+    expectedRevision: number | undefined,
+    mutate: (current: MissionDocV3) => MissionDocV3,
+    buildParentNode?: (
+      child: MissionDocV3,
+      existing: MissionNodeV3 | undefined,
+      parent: MissionDocV3,
+      updatedAt: number,
+    ) => MissionNodeV3,
+  ): Promise<{ doc: MissionDocV3; changedDocs: MissionDocV3[] }> {
     return this.lock(async () => {
       const current = await this.getUnlocked(missionID)
       if (!current) throw new MissionStoreError("not-found", `Mission ${missionID} not found`)
@@ -241,17 +300,23 @@ export class MissionStoreV3 {
       if (candidate.id !== current.id) throw new MissionStoreError("invalid", "Cannot change mission id")
       let rootID = current.rootID
       let docsSnapshot: MissionDocV3[] | undefined
-      if (candidate.parentID !== current.parentID) {
+      let oldParent: MissionDocV3 | undefined
+      let newParent: MissionDocV3 | undefined
+      const parentChanged = candidate.parentID !== current.parentID
+      if (parentChanged) {
         docsSnapshot = await this.listUnlocked()
+        if (current.parentID !== null) {
+          oldParent = docsSnapshot.find(doc => doc.id === current.parentID)
+        }
         if (candidate.parentID === null) {
           rootID = candidate.id
         } else {
-          const parent = docsSnapshot.find(doc => doc.id === candidate.parentID)
-          if (!parent) throw new MissionStoreError("not-found", `Parent mission ${candidate.parentID} not found`)
+          newParent = docsSnapshot.find(doc => doc.id === candidate.parentID)
+          if (!newParent) throw new MissionStoreError("not-found", `Parent mission ${candidate.parentID} not found`)
           if (hasParentCycle(docsSnapshot, candidate.id, candidate.parentID)) {
             throw new MissionStoreError("cycle", `Parent change introduces a cycle for ${candidate.id}`)
           }
-          rootID = parent.rootID
+          rootID = newParent.rootID
         }
       }
       if (hasBlockedByCycle(candidate.nodes)) {
@@ -263,7 +328,38 @@ export class MissionStoreV3 {
         nodes: recomputeNodeReadiness(candidate.nodes), revision: current.revision + 1,
         updatedAt,
       })
-      await this.storage.set(missionDocKey(this.projectToken, next.id), next as unknown as Schema.Json)
+      const writes: MissionDocV3[] = [next]
+      const changedDocs: MissionDocV3[] = []
+      if (parentChanged && buildParentNode) {
+        if (oldParent && oldParent.nodes.some(n => n.kind === "mission" && n.childMissionID === next.id)) {
+          const nextOldParent = this.normalizeAndValidate({
+            ...oldParent,
+            nodes: recomputeNodeReadiness(oldParent.nodes.filter(n => !(n.kind === "mission" && n.childMissionID === next.id))),
+            revision: oldParent.revision + 1,
+            updatedAt: Math.max(updatedAt, oldParent.updatedAt),
+          })
+          writes.push(nextOldParent)
+          changedDocs.push(nextOldParent)
+        }
+        if (newParent) {
+          const existing = newParent.nodes.find(n => n.kind === "mission" && n.childMissionID === next.id)
+          const nextNode = buildParentNode(next, existing, newParent, updatedAt)
+          const nextNodes = existing
+            ? newParent.nodes.map(n => (n.kind === "mission" && n.childMissionID === next.id ? nextNode : n))
+            : [...newParent.nodes, nextNode]
+          if (hasBlockedByCycle(nextNodes)) {
+            throw new MissionStoreError("cycle", `Task dependency graph contains a cycle in ${newParent.id}`)
+          }
+          const nextNewParent = this.normalizeAndValidate({
+            ...newParent,
+            nodes: recomputeNodeReadiness(nextNodes),
+            revision: newParent.revision + 1,
+            updatedAt: Math.max(updatedAt, newParent.updatedAt),
+          })
+          writes.push(nextNewParent)
+          changedDocs.push(nextNewParent)
+        }
+      }
       if (docsSnapshot && rootID !== current.rootID) {
         const descendants = this.collectDescendants(next.id, docsSnapshot)
         for (const desc of descendants) {
@@ -274,10 +370,14 @@ export class MissionStoreV3 {
             revision: desc.revision + 1,
             updatedAt: Math.max(updatedAt, desc.updatedAt),
           })
-          await this.storage.set(missionDocKey(this.projectToken, patched.id), patched as unknown as Schema.Json)
+          writes.push(patched)
+          changedDocs.push(patched)
         }
       }
-      return next
+      for (const doc of writes) {
+        await this.storage.set(missionDocKey(this.projectToken, doc.id), doc as unknown as Schema.Json)
+      }
+      return { doc: next, changedDocs }
     })
   }
 
