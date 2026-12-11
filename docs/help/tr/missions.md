@@ -97,7 +97,7 @@ Denetimler CodeNomad kapalıyken de OpenCode yürütme makinesindeki `gh`, `glab
 **Yerel dalda yeni commit'ler** için **Depo** alanına yerel depo klasörünü, **Dal** alanına dal adını yazın. **Uzak dalda yeni commit'ler** için düğmeyle sağlayıcıyı seçin, ardından **Git**, **Depo** (`owner/repository`) ve **Dal** alanlarını doldurun. **Belirtilen dosyalar değişir** için **Göreli dosya yolları (satır başına bir tane)** alanına projeye göre tek bir göreli yol girin. Tek satırlı alan, yapıştırılan satır sonlarını kaldırır. Her dosya için ayrı bir ölçüt ekleyin.
 
 - **veya**: Bitişik zamanlamaları veya bitişik olayları birleştirir.
-- **eğer**: Zamanlamadan sonraki olaylar koşul olur. Planlanan saatte, o zamanlamanın son tetiklenen başlatmasından beri bu olaylardan biri değişmiş olmalıdır.
+- **eğer**: Zamanlamadan sonraki olaylar koşul olur. Planlanan saatte, o zamanlamanın kayıtlı kontrol noktasından beri bu olaylardan biri değişmiş olmalıdır.
 
 Formda oluşturulan yalnızca olay tabanlı zamanlamalar baştaki tetikleyicileri 15 dakikada bir kontrol eder (kayıtlı zamanlamalar başka bir aralık kullanabilir). İlk planlı kontrol taban çizgisini oluşturur; bu kontrolden önceki değişiklikler başlatma yapmadan taban çizgisinin parçası olur; kontrol noktası bir başlatma tetiklendiğinde ilerler, bu nedenle başarısız bir başlatma aynı olay için yeniden tetiklenmez. Geçişler çakışmaz.
 

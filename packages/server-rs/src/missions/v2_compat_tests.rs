@@ -547,6 +547,111 @@ fn calendar_view_retains_disabled_cron_and_non_default_event_poll() {
 }
 
 #[test]
+fn calendar_view_round_trip_retains_lossy_schedules_and_projects_exact_ones() {
+    // 1. `repository-activity` with `activity: "issues"` would rewrite into `event` on save -> retained.
+    let mut activity_doc = child_draft_doc();
+    activity_doc["schedules"] = json!([{
+        "id": "cal:cal_act_issues",
+        "name": "Issues activity",
+        "kind": "mission",
+        "enabled": true,
+        "automationID": "aut_act",
+        "trigger": { "type": "every", "every": "15 minutes" },
+        "conditions": [{
+            "kind": "repository-activity",
+            "provider": "github",
+            "host": "github.com",
+            "repository": "org/repo",
+            "activity": "issues"
+        }]
+    }]);
+    let activity_view = project_calendar_view(&activity_doc, &HashMap::new()).unwrap();
+    assert!(
+        activity_view.get("launch").is_none(),
+        "activity: issues schedule must stay retained rather than rewriting to event form"
+    );
+
+    // 2. Two enabled schedules sharing the same cron would collapse into one row -> retained.
+    let mut dup_cron_doc = child_draft_doc();
+    dup_cron_doc["schedules"] = json!([
+        {
+            "id": "cal:cal_dup_cron",
+            "name": "Morning A",
+            "kind": "mission",
+            "enabled": true,
+            "automationID": "aut_a",
+            "trigger": { "type": "cron", "cron": "0 9 * * *", "tz": "UTC" }
+        },
+        {
+            "id": "sch_dup_b",
+            "name": "Morning B",
+            "kind": "mission",
+            "enabled": true,
+            "automationID": "aut_b",
+            "trigger": { "type": "cron", "cron": "0 9 * * *", "tz": "UTC" }
+        }
+    ]);
+    let dup_cron_view = project_calendar_view(&dup_cron_doc, &HashMap::new()).unwrap();
+    assert!(
+        dup_cron_view.get("launch").is_none(),
+        "duplicate cron schedules must stay retained rather than collapsing into one"
+    );
+
+    // 3. Zoned 15-minute event poll would lose its explicit tz on rebuild -> retained.
+    let mut zoned_poll_doc = child_draft_doc();
+    zoned_poll_doc["schedules"] = json!([{
+        "id": "cal:cal_zoned_poll",
+        "name": "Zoned 15m poll",
+        "kind": "mission",
+        "enabled": true,
+        "automationID": "aut_zp",
+        "trigger": { "type": "every", "every": "15 minutes", "tz": "Europe/Paris" },
+        "conditions": [{ "kind": "github-security-alert", "repository": "org/repo" }]
+    }]);
+    let zoned_poll_view = project_calendar_view(&zoned_poll_doc, &HashMap::new()).unwrap();
+    assert!(
+        zoned_poll_view.get("launch").is_none(),
+        "zoned 15-minute event poll must stay retained rather than dropping tz"
+    );
+
+    // 4. Plain enabled mission cron round-trips cleanly -> projects as editable.
+    let mut plain_cron_doc = child_draft_doc();
+    plain_cron_doc["schedules"] = json!([{
+        "id": "cal:cal_plain_cron",
+        "name": "Morning",
+        "kind": "mission",
+        "enabled": true,
+        "automationID": "aut_plain",
+        "trigger": { "type": "cron", "cron": "0 9 * * *", "tz": "UTC" }
+    }]);
+    let plain_view = project_calendar_view(&plain_cron_doc, &HashMap::new()).unwrap();
+    assert_eq!(
+        plain_view["launch"]["when"],
+        json!([{ "kind": "cron", "expression": "0 9 * * *", "zone": "UTC" }])
+    );
+
+    // 5. Enabled mission cron with a supported condition round-trips cleanly -> projects as editable.
+    let mut cron_cond_doc = child_draft_doc();
+    cron_cond_doc["schedules"] = json!([{
+        "id": "cal:cal_cron_cond",
+        "name": "Morning gated",
+        "kind": "mission",
+        "enabled": true,
+        "automationID": "aut_gated",
+        "trigger": { "type": "cron", "cron": "0 9 * * *", "tz": "Europe/Paris" },
+        "conditions": [{ "kind": "files-changed", "paths": ["Cargo.toml"] }]
+    }]);
+    let cron_cond_view = project_calendar_view(&cron_cond_doc, &HashMap::new()).unwrap();
+    assert_eq!(
+        cron_cond_view["launch"]["when"],
+        json!([
+            { "kind": "cron", "expression": "0 9 * * *", "zone": "Europe/Paris" },
+            { "kind": "files-changed", "paths": ["Cargo.toml"] }
+        ])
+    );
+}
+
+#[test]
 fn calendars_save_treats_whitespace_only_cron_difference_as_unchanged() {
     let mut stored_doc = child_draft_doc();
     stored_doc["schedules"] = json!([{
@@ -692,7 +797,7 @@ fn calendar_view_projects_event_conditions_live_next_due_and_run_history() {
             "name": "Admin sécurité · Dependabot",
             "kind": "mission",
             "enabled": true,
-            "trigger": { "type": "every", "every": "15 minutes", "tz": "Europe/Paris" },
+            "trigger": { "type": "every", "every": "15 minutes" },
             "automationID": "aut_dep",
             "conditions": [
                 {

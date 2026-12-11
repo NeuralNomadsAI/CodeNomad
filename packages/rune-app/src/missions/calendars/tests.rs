@@ -1171,4 +1171,15 @@ fn title_only_edit_of_unprojectable_and_projectable_calendars_sends_no_launch() 
     let no_prof_req = no_prof_ed.build_request().unwrap();
     assert!(no_prof_req.configuration.launch.is_none());
     assert!(no_prof_req.configuration.profiles.is_none());
+
+    // Changing only the template (e.g. via a saved configuration without profiles) is allowed
+    // when profiles are unchanged and omitted.
+    no_prof_ed.template = codenomad_client::missions::Template::Debug;
+    let template_only_req = no_prof_ed.build_request().unwrap();
+    assert_eq!(
+        template_only_req.configuration.template,
+        codenomad_client::missions::Template::Debug
+    );
+    assert!(template_only_req.configuration.profiles.is_none());
+    assert!(template_only_req.configuration.launch.is_none());
 }

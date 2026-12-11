@@ -450,7 +450,6 @@ pub(crate) struct CalendarEditor {
     pub(crate) notes: TextEdit,
     pub(crate) template: Template,
     pub(crate) profiles: Option<Profiles>,
-    initial_template: Template,
     initial_profiles: Option<Profiles>,
     pub(crate) coordinator_session_id: Option<String>,
     pub(crate) parent_id: Option<String>,
@@ -654,7 +653,6 @@ impl CalendarEditor {
             notes: TextEdit::new(view.mission.notes.as_deref().unwrap_or("")),
             template,
             profiles: profiles.clone(),
-            initial_template: template,
             initial_profiles: profiles,
             coordinator_session_id: view.mission.coordinator_session_id.clone(),
             parent_id: view.mission.parent_id.clone(),
@@ -695,9 +693,7 @@ impl CalendarEditor {
                 Some(policy)
             }
         };
-        let profiles_changed =
-            self.profiles != self.initial_profiles || self.template != self.initial_template;
-        let profiles = if profiles_changed {
+        let profiles = if self.profiles != self.initial_profiles {
             if self.profiles.is_none() {
                 return Err("missions.recurrence.profilesRequired");
             }

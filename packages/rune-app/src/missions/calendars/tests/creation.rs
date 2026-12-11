@@ -194,33 +194,44 @@ fn create_programming_from_add_reuses_the_draft_after_a_lost_save() {
     });
 }
 
+fn creation_request(
+    title: &str,
+    start_on_creation: bool,
+    extra_cron: (&str, &str),
+) -> CalendarSaveRequest {
+    let mut panel = test_panel("http://127.0.0.1:1/");
+    panel.one_time.prefs_loaded = true;
+    panel.open_create_mission();
+    panel.schedule_new_mission();
+    let draft = panel.one_time.create_draft_mut().unwrap();
+    draft.title = TextEdit::new(title);
+    draft.objective = TextEdit::new("Review open PRs");
+    draft.start_on_creation = start_on_creation;
+    for (role, agent) in [("coordinator", "build"), ("specialist", "general")] {
+        draft.set_role_agent(role, Some(agent.into()));
+        draft.set_role_model(
+            role,
+            Some(MissionModelRef {
+                provider_id: "anthropic".into(),
+                id: "sonnet".into(),
+                variant: None,
+            }),
+        );
+    }
+    let cal = draft.calendar.as_mut().unwrap();
+    cal.schedule.criteria[0].secondary = TextEdit::new("UTC");
+    cal.schedule.add_criterion();
+    cal.schedule.criteria[1].primary = TextEdit::new(extra_cron.0);
+    cal.schedule.criteria[1].secondary = TextEdit::new(extra_cron.1);
+    draft.calendar.as_ref().unwrap().build_request(draft).unwrap()
+}
+
 #[test]
 fn retry_repairs_a_partial_calendar_only_after_pausing_the_existing_rules() {
     crate::platform::block_on(async {
         let http = Http::new().await;
         let id = "cal_partial";
-        let calendar = decode_calendar(calendar_json(
-            id,
-            "Partial",
-            false,
-            Some("msn_prepared"),
-            None,
-            None,
-        ));
-        let mut editor = CalendarEditor::from_view(&calendar);
-        editor.schedule.replace_retained();
-        let mut request = editor.build_request().unwrap();
-        request.paused = Some(true);
-        request
-            .configuration
-            .launch
-            .as_mut()
-            .unwrap()
-            .when
-            .push(LaunchCriterion::Cron {
-                expression: "0 9 * * *".into(),
-                zone: "America/New_York".into(),
-            });
+        let request = creation_request("Partial", false, ("0 9 * * *", "America/New_York"));
         let backend = http.backend.clone();
         let operation =
             tokio::spawn(async move { save_new_calendar(&backend, id, &request, true).await });
@@ -273,21 +284,7 @@ fn retry_of_automatic_creation_confirms_resume_even_with_an_active_rule() {
         second_rule["automationID"] = json!("aut_2");
         second_rule["trigger"]["cron"] = json!("0 11 * * *");
         saved["rules"].as_array_mut().unwrap().push(second_rule);
-        let calendar = decode_calendar(saved.clone());
-        let mut editor = CalendarEditor::from_view(&calendar);
-        editor.schedule.replace_retained();
-        let mut request = editor.build_request().unwrap();
-        request.paused = Some(false);
-        request
-            .configuration
-            .launch
-            .as_mut()
-            .unwrap()
-            .when
-            .push(LaunchCriterion::Cron {
-                expression: "0 11 * * *".into(),
-                zone: "UTC".into(),
-            });
+        let request = creation_request("Automatic", true, ("0 11 * * *", "UTC"));
         for acknowledged in [false, true] {
             let backend = http.backend.clone();
             let request = request.clone();

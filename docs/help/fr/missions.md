@@ -97,7 +97,7 @@ Les vérifications utilisent `gh`, `glab` ou `tea` sur l’hôte d’exécution 
 Pour **Nouveaux commits sur une branche locale**, saisissez le dossier local dans **Dépôt**, puis le nom de la branche dans **Branche**. Pour **Nouveaux commits sur une branche distante**, choisissez le fournisseur avec son bouton, puis renseignez **Git**, **Dépôt** (`owner/repository`) et **Branche**. Pour **Modification de fichiers explicites**, saisissez un seul chemin relatif au projet dans **Chemins relatifs des fichiers (un par ligne)**. Le champ est sur une seule ligne et supprime les sauts de ligne collés. Ajoutez un critère distinct par fichier.
 
 - **ou** combine des horaires voisins, ou des événements voisins.
-- **si** : les événements après des horaires sont leurs conditions. À chaque horaire, l’un d’eux doit avoir changé depuis le dernier lancement déclenché par cet horaire.
+- **si** : les événements après des horaires sont leurs conditions. À chaque horaire, l’un d’eux doit avoir changé depuis le repère enregistré pour cet horaire.
 
 Les événements en tête peuvent lancer un passage à chaque nouvelle occurrence ; les planifications composées uniquement d’événements créées depuis le formulaire vérifient toutes les 15 minutes (une planification enregistrée peut utiliser une autre cadence). La première vérification planifiée établit la référence, de sorte que les changements survenus avant cette vérification y sont intégrés sans lancer de passage. Ce repère avance dès qu’un lancement est déclenché, si bien qu’un lancement en échec ne se redéclenche pas pour le même événement. Les passages ne se chevauchent pas.
 

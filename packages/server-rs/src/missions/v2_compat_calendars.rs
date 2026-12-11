@@ -1,12 +1,12 @@
 //! Projection of v3 scheduled Missions into the v2 `CalendarView` wire contract,
 //! enriched with live OpenCode Automation schedules (`nextDueAt`, `runCount`, `lastRunAt`).
-use super::v2_compat::{JS_MAX, normalize_template, truncate_utf16};
+use super::v2_compat::{JS_MAX, normalize_template, schedules_from_launch_when, truncate_utf16};
 use super::v3_rpc::{OpenedWorkspace, valid_id};
 use crate::{App, opencode, worktrees::fence};
 use axum::http::Method;
 use serde_json::{Map, Value, json};
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     time::Duration,
 };
 
@@ -178,12 +178,7 @@ fn project_condition(cond: &Value, default_directory: Option<&str>) -> Option<(S
                 Some("pull-request-opened" | "pull-request-created") => "pull-request-created",
                 Some("pull-request-merged") => "pull-request-merged",
                 Some("issue-created") => "issue-created",
-                Some(_) => return None,
-                None => match cond["activity"].as_str() {
-                    Some("pull-requests") => "pull-request-created",
-                    Some("issues") => "issue-created",
-                    _ => return None,
-                },
+                _ => return None,
             };
             let author = cond["author"].as_str().map(str::trim).filter(|s| !s.is_empty());
             let mut obj = Map::new();
@@ -231,10 +226,135 @@ fn project_condition(cond: &Value, default_directory: Option<&str>) -> Option<(S
     }
 }
 
-fn is_default_event_poll(trigger: &Value) -> bool {
-    trigger["every"]
-        .as_str()
-        .is_some_and(|raw| raw.split_whitespace().collect::<Vec<_>>().as_slice() == ["15", "minutes"])
+fn collapse_whitespace(raw: &str) -> String {
+    raw.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn canonical_trigger(trigger: &Value) -> Option<Value> {
+    let obj = trigger.as_object()?;
+    let mut out = BTreeMap::new();
+    for (k, v) in obj {
+        if v.is_null() {
+            continue;
+        }
+        out.insert(k.clone(), v.clone());
+    }
+    match out.get("type").and_then(Value::as_str) {
+        Some("cron") => {
+            let expr = out.get("cron").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty())?;
+            out.insert("cron".into(), json!(collapse_whitespace(expr)));
+            let tz = out.get("tz").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()).unwrap_or("UTC");
+            out.insert("tz".into(), json!(tz));
+        }
+        Some("every") => {
+            let every = out.get("every").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty())?;
+            out.insert("every".into(), json!(collapse_whitespace(every)));
+            if let Some(tz) = out.get("tz").and_then(Value::as_str) {
+                let trimmed = tz.trim();
+                if trimmed.is_empty() {
+                    out.remove("tz");
+                } else {
+                    out.insert("tz".into(), json!(trimmed));
+                }
+            }
+        }
+        _ => {}
+    }
+    Some(Value::Object(out.into_iter().collect()))
+}
+
+fn canonical_condition(cond: &Value, default_directory: Option<&str>) -> Option<String> {
+    let obj = cond.as_object()?;
+    let mut out = BTreeMap::new();
+    for (k, v) in obj {
+        if v.is_null() {
+            continue;
+        }
+        let normalized = match v {
+            Value::String(s) => {
+                let t = s.trim();
+                if t.is_empty() && matches!(k.as_str(), "author" | "directory" | "repository") {
+                    continue;
+                }
+                Value::String(t.to_owned())
+            }
+            Value::Array(arr) if k == "paths" => Value::Array(
+                arr.iter()
+                    .map(|entry| match entry.as_str() {
+                        Some(s) => Value::String(s.trim().to_owned()),
+                        None => entry.clone(),
+                    })
+                    .collect(),
+            ),
+            other => other.clone(),
+        };
+        out.insert(k.clone(), normalized);
+    }
+    if out.get("kind").and_then(Value::as_str) == Some("branch-commits")
+        && !out.contains_key("directory")
+        && let Some(dir) = default_directory.map(str::trim).filter(|s| !s.is_empty())
+    {
+        out.insert("directory".into(), json!(dir));
+    }
+    serde_json::to_string(&out).ok()
+}
+
+fn canonical_schedule_key(sched: &Value, default_directory: Option<&str>) -> Option<String> {
+    let obj = sched.as_object()?;
+    let mut out = BTreeMap::new();
+    for (k, v) in obj {
+        if v.is_null()
+            || matches!(
+                k.as_str(),
+                "id" | "name" | "automationID" | "checkpoints" | "lastTickAt" | "lastRunID" | "lastOutcome"
+            )
+        {
+            continue;
+        }
+        match k.as_str() {
+            "trigger" => {
+                out.insert("trigger".into(), canonical_trigger(v)?);
+            }
+            "conditions" => {
+                let arr = v.as_array()?;
+                if !arr.is_empty() {
+                    let mut conds: Vec<String> = arr
+                        .iter()
+                        .map(|c| canonical_condition(c, default_directory))
+                        .collect::<Option<Vec<_>>>()?;
+                    conds.sort_unstable();
+                    out.insert("conditions".into(), json!(conds));
+                }
+            }
+            _ => {
+                out.insert(k.clone(), v.clone());
+            }
+        }
+    }
+    serde_json::to_string(&out).ok()
+}
+
+fn schedules_round_trip_equal(stored: &[Value], rebuilt: &[Value], default_directory: Option<&str>) -> bool {
+    if stored.len() != rebuilt.len() || stored.is_empty() {
+        return false;
+    }
+    let Some(mut stored_keys) = stored
+        .iter()
+        .map(|s| canonical_schedule_key(s, default_directory))
+        .collect::<Option<Vec<_>>>()
+    else {
+        return false;
+    };
+    let Some(mut rebuilt_keys) = rebuilt
+        .iter()
+        .map(|s| canonical_schedule_key(s, default_directory))
+        .collect::<Option<Vec<_>>>()
+    else {
+        return false;
+    };
+    stored_keys.sort_unstable();
+    rebuilt_keys.sort_unstable();
+    stored_keys == rebuilt_keys
 }
 
 pub(super) fn project_launch_when(schedules: &[Value], default_directory: Option<&str>) -> Option<Vec<Value>> {
@@ -244,12 +364,8 @@ pub(super) fn project_launch_when(schedules: &[Value], default_directory: Option
     let mut event_keys: HashSet<String> = HashSet::new();
     let mut saw_cron = false;
     let mut saw_event_poll = false;
-    let mut common_cron_conditions: Option<Vec<String>> = None;
 
     for sched in schedules {
-        if sched["kind"].as_str() != Some("mission") || sched["enabled"].as_bool() != Some(true) {
-            return None;
-        }
         let trigger = sched.get("trigger").filter(|v| v.is_object())?;
         let conditions = sched["conditions"].as_array().map(Vec::as_slice).unwrap_or(&[]);
         match trigger["type"].as_str() {
@@ -257,28 +373,19 @@ pub(super) fn project_launch_when(schedules: &[Value], default_directory: Option
                 saw_cron = true;
                 let expr = trigger["cron"].as_str().map(str::trim).filter(|s| !s.is_empty())?;
                 let tz = trigger["tz"].as_str().map(str::trim).filter(|s| !s.is_empty()).unwrap_or("UTC");
-                let collapsed = expr.split_whitespace().collect::<Vec<_>>().join(" ");
+                let collapsed = collapse_whitespace(expr);
                 let key = format!("cron:{collapsed}\0{tz}");
                 if cron_keys.insert(key) {
                     cron_items.push(json!({ "kind": "cron", "expression": collapsed, "zone": tz }));
                 }
-                let mut sched_cond_keys = Vec::with_capacity(conditions.len());
                 for cond in conditions {
                     let (key, mapped) = project_condition(cond, default_directory)?;
-                    sched_cond_keys.push(key.clone());
                     if event_keys.insert(key) {
                         event_items.push(mapped);
                     }
                 }
-                sched_cond_keys.sort_unstable();
-                sched_cond_keys.dedup();
-                match &common_cron_conditions {
-                    None => common_cron_conditions = Some(sched_cond_keys),
-                    Some(prev) if prev != &sched_cond_keys => return None,
-                    Some(_) => {}
-                }
             }
-            Some("every") if !conditions.is_empty() && !saw_event_poll && is_default_event_poll(trigger) => {
+            Some("every") if !conditions.is_empty() => {
                 saw_event_poll = true;
                 for cond in conditions {
                     let (key, mapped) = project_condition(cond, default_directory)?;
@@ -301,6 +408,10 @@ pub(super) fn project_launch_when(schedules: &[Value], default_directory: Option
     }
     let mut when = cron_items;
     when.extend(event_items);
+    let rebuilt = schedules_from_launch_when(&when, None);
+    if !schedules_round_trip_equal(schedules, &rebuilt, default_directory) {
+        return None;
+    }
     Some(when)
 }
 

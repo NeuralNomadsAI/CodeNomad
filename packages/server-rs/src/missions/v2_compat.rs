@@ -1465,7 +1465,7 @@ fn parse_launch_condition(item: &Value) -> Option<Value> {
     }
 }
 
-fn schedules_from_launch_when(when: &[Value], calendar_id: Option<&str>) -> Vec<Value> {
+pub(super) fn schedules_from_launch_when(when: &[Value], calendar_id: Option<&str>) -> Vec<Value> {
     if when.is_empty() {
         return Vec::new();
     }
