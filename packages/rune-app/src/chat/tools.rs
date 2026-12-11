@@ -17,6 +17,7 @@ mod diagnostics;
 pub(super) mod duration;
 mod edit;
 mod execute;
+mod execute_output;
 mod format;
 mod question;
 mod read;
