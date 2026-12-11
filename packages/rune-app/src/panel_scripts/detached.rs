@@ -325,7 +325,7 @@ fn poll_floating(state: &mut FloatingState, now: f64, tx: &mut Tx) -> bool {
                             b.shows.push(session_id);
                         }
                         Request::OpenWorkItem(url, done) => {
-                            super::runtime::open_work_item(&url, done, tx)
+                            super::runtime::open_work_item::<FloatingState>(&url, done, tx)
                         }
                         Request::ConfirmWorktree(pending) => {
                             if b.session.as_deref() != Some(pending.session.as_str()) {

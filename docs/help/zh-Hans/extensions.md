@@ -83,7 +83,7 @@ Rune 软件包使用 `apiVersion: 1` 并声明 `session.context`。审查会列�
 **Design** 扩展是一个看片台，用于查看你在项目的**“Design”对话**中与 CodeNomad 的 Design 智能体一起创建的图像。它显示图像、在消息框中准备请求，而每次生成都由你发送的消息触发。
 
 1. 连接一个提供图像模型的提供商。除非已在**设置 → 提供商 → 图像**中关闭，图像生成默认开启（[图像生成与存储](providers.md#images)）。
-2. 在原生应用中打开 **自定义右侧面板 → 扩展**。审查并[安装 **Design**](#install)，然后[勾选其复选框](#activate-scope)。
+2. 打开 **自定义右侧面板 → 扩展**。审查并[安装 **Design**](#install)，然后[勾选其复选框](#activate-scope)。
 3. 打开 **Design** 面板，选择**打开“Design”对话**。
 
 扩展启用期间，CodeNomad 会将它的 Design 智能体及图像技能添加到 OpenCode。你自己的 `design` 智能体和你自己的 `design-*` 技能始终优先；当你提供自己的 `design` 智能体时，面板显示**正在使用你自己的 Design 代理。**

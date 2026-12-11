@@ -14,6 +14,7 @@ pub(crate) fn render(s: &State, cx: &mut Cx<State>, view: impl FnOnce(&mut Cx<St
         !web::pairing_required(s),
     );
     let prefs = s.settings.shared.borrow();
+    prefs.note_system_dark(cx.system_dark());
     if awaiting_appearance(s, &prefs) {
         return rune::el().key("preferences-bootstrap");
     }

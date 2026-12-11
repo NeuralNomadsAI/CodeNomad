@@ -83,7 +83,7 @@ Le bac à sable n’est pas une isolation de processus/CPU ni une promesse d’i
 L’extension **Design** est une table lumineuse pour les images que vous créez avec l’agent Design de CodeNomad dans la **conversation Design** d’un projet. Elle affiche les images, prépare des demandes dans la zone de message et laisse chaque génération aux messages que vous envoyez.
 
 1. Connectez un fournisseur qui propose un modèle d’image. La génération d’images est activée, sauf si elle a été désactivée dans **Paramètres → Fournisseurs → Images** ([Génération et stockage d'images](providers.md#images)).
-2. Dans l’application native, ouvrez **Personnaliser le panneau droit → Extensions**. Vérifiez et [installez **Design**](#install), puis [cochez sa case](#activate-scope).
+2. Ouvrez **Personnaliser le panneau droit → Extensions**. Vérifiez et [installez **Design**](#install), puis [cochez sa case](#activate-scope).
 3. Ouvrez le panneau **Design** et choisissez **Ouvrir la conversation Design**.
 
 Tant que l’extension est activée, CodeNomad ajoute à OpenCode son agent Design et ses compétences d’image. Votre propre agent `design` et vos propres compétences `design-*` restent toujours prioritaires ; quand vous fournissez votre propre agent `design`, le panneau affiche **Votre propre agent Design est utilisé.**

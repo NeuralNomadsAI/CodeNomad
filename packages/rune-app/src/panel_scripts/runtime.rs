@@ -28,13 +28,23 @@ pub(super) enum Request {
     ConfirmWorktree(super::confirmation::Pending),
 }
 
-pub(super) fn open_work_item(url: &str, done: Completer, tx: &mut Tx) {
-    let status = if tx.open_url(url).is_ok() {
-        "opened"
-    } else {
-        "unavailable"
-    };
-    done.complete(status);
+pub(super) fn open_work_item<S: 'static>(url: &str, done: Completer, tx: &mut Tx) {
+    let slot = Arc::new(Mutex::new(Some(done)));
+    let callback_slot = slot.clone();
+    let launched = tx.open_url_then(url, move |_: &mut S, result, _| {
+        if let Some(done) = callback_slot.lock().unwrap().take() {
+            done.complete(if result.is_ok() {
+                "opened"
+            } else {
+                "unavailable"
+            });
+        }
+    });
+    if launched.is_err()
+        && let Some(done) = slot.lock().unwrap().take()
+    {
+        done.complete("unavailable");
+    }
 }
 
 fn backend_is_local_loopback(backend: &Backend) -> bool {
@@ -1034,10 +1044,14 @@ impl Host {
         let Some(backend) = self.backend.clone() else {
             return;
         };
+        #[cfg(not(target_arch = "wasm32"))]
+        let panel_modules = modules.clone();
+        #[cfg(target_arch = "wasm32")]
+        let panel_modules = modules;
         let (panel, lent) = build_panel::<State>(
             backend,
             package,
-            modules.clone(),
+            panel_modules,
             self.session.clone(),
             dark,
             wake,
@@ -1186,7 +1200,7 @@ pub(super) fn poll_panels(
             Request::Show(session) => {
                 crate::launcher::choose_mission_conversation(s, session, None, None, tx)
             }
-            Request::OpenWorkItem(url, done) => open_work_item(&url, done, tx),
+            Request::OpenWorkItem(url, done) => open_work_item::<State>(&url, done, tx),
             Request::ConfirmWorktree(pending) => super::confirmation::offer(s, pending, tx),
         }
         changed = true;

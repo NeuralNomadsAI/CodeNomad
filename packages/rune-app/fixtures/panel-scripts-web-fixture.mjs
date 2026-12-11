@@ -33,7 +33,7 @@ module.exports = {
     return ui.col([
       ui.text("Session Docs (" + (ctx.sessionId ?? "none") + ")"),
       ui.text(docs[0].title + " - " + docs[0].status),
-      ui.text("Updated " + (stamped ? "ok" : "missing")),
+      ui.text("Updated " + (/^\\d{2}:\\d{2}$/.test(stamped) ? "ok" : "bad:" + stamped)),
       ui.button("Refresh (" + clicks + ")", {
         onPress() {
           clicks += 1;
@@ -59,6 +59,8 @@ const mime = {
 let enabled = true
 const calls = []
 const patchCalls = []
+let resolveFirstCall
+const firstCallSeen = new Promise(resolve => { resolveFirstCall = resolve })
 const streams = new Set()
 
 const server = createServer(async (req, res) => {
@@ -128,6 +130,7 @@ const server = createServer(async (req, res) => {
   if (p === '/api/panel-scripts/demo.docs/call' && req.method === 'POST') {
     const body = await bodyJson()
     calls.push(body)
+    resolveFirstCall()
     return json('saved')
   }
   if (p === '/api/panel-scripts/demo.docs' && req.method === 'PATCH') {
@@ -164,11 +167,8 @@ try {
 
   const connectButton = page.getByRole('button', {name:'Connect', exact:true})
   const projectButton = page.getByRole('button', {name:`project · ${directory}`, exact:true})
-  const firstReady = await Promise.race([
-    connectButton.waitFor({state:'attached', timeout:15_000}).then(() => 'connect'),
-    projectButton.waitFor({state:'attached', timeout:15_000}).then(() => 'project'),
-  ])
-  if (firstReady === 'connect') {
+  await connectButton.or(projectButton).waitFor({state:'attached', timeout:15_000})
+  if (await connectButton.count()) {
     await click(connectButton)
   }
   await click(projectButton)
@@ -178,7 +178,10 @@ try {
 
   await page.getByText('CodeNomad Rust Rewrite Impact - consumed', {exact:true}).waitFor({state:'attached', timeout:15_000})
   await page.getByText('Updated ok', {exact:true}).waitFor({state:'attached', timeout:15_000})
-  await click(page.getByRole('button', {name:'Refresh (0)', exact:true}))
+  await Promise.all([
+    firstCallSeen,
+    click(page.getByRole('button', {name:'Refresh (0)', exact:true})),
+  ])
 
   await page.getByRole('button', {name:'Refresh (1)', exact:true}).waitFor({state:'attached', timeout:15_000})
   assert.equal(calls.length, 1, `expected 1 host call, got ${calls.length}`)

@@ -83,7 +83,7 @@ Die Sandbox ist keine Prozess-/CPU-Isolation und kein Versprechen harmlosen gene
 Die Erweiterung **Design** ist ein Leuchttisch für die Bilder, die Sie mit dem Design-Agenten von CodeNomad in der **Design-Unterhaltung** eines Projekts erstellen. Sie zeigt die Bilder, bereitet Anfragen im Nachrichtenfeld vor und überlässt jede Generierung den Nachrichten, die Sie senden.
 
 1. Verbinden Sie einen Anbieter, der ein Bildmodell bietet. Die Bildgenerierung ist eingeschaltet, sofern sie nicht unter **Einstellungen → Anbieter → Bilder** abgeschaltet wurde ([Bildgenerierung und -speicherung](providers.md#images)).
-2. Öffnen Sie in der nativen App **Rechtes Panel anpassen → Erweiterungen**. Prüfen und [installieren Sie **Design**](#install), dann [aktivieren Sie sein Kontrollkästchen](#activate-scope).
+2. Öffnen Sie **Rechtes Panel anpassen → Erweiterungen**. Prüfen und [installieren Sie **Design**](#install), dann [aktivieren Sie sein Kontrollkästchen](#activate-scope).
 3. Öffnen Sie das Panel **Design** und wählen Sie **Design-Unterhaltung öffnen**.
 
 Solange die Erweiterung aktiviert ist, fügt CodeNomad OpenCode seinen Design-Agenten und seine Bild-Skills hinzu. Ihr eigener `design`-Agent und Ihre eigenen `design-*`-Skills haben immer Vorrang; wenn Sie einen eigenen `design`-Agenten bereitstellen, zeigt das Panel **Ihr eigener Design-Agent wird verwendet.**

@@ -83,7 +83,7 @@ The sandbox is not process/CPU isolation or a promise that approved code is harm
 The **Design** extension is a light table for the images you create with CodeNomad's Design agent in a project's **Design conversation**. It shows the images, prepares requests in the message box and leaves every generation to the messages you send.
 
 1. Connect a provider that offers an image model. Image generation is on unless it was turned off in **Settings → Providers → Images** ([Image generation and storage](providers.md#images)).
-2. In a native app, open **Customize right panel → Extensions**. Review and [install **Design**](#install), then [select its checkbox](#activate-scope).
+2. Open **Customize right panel → Extensions**. Review and [install **Design**](#install), then [select its checkbox](#activate-scope).
 3. Open the **Design** panel and choose **Open the Design conversation**.
 
 While the extension is enabled, CodeNomad adds its Design agent and image skills to OpenCode. Your own `design` agent and your own `design-*` skills always take precedence; when you supply your own `design` agent, the panel shows **Your own Design agent is used.**

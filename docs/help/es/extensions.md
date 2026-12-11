@@ -83,7 +83,7 @@ El aislamiento no es aislamiento de proceso/CPU ni una promesa de que el código
 La extensión **Design** es una mesa de luz para las imágenes que creas con el agente Design de CodeNomad en la **conversación Design** de un proyecto. Muestra las imágenes, prepara solicitudes en el cuadro de mensaje y deja cada generación a los mensajes que tú envías.
 
 1. Conecta un proveedor que ofrezca un modelo de imagen. La generación de imágenes está activada salvo que se haya desactivado en **Configuración → Proveedores → Imágenes** ([Generación y almacenamiento de imágenes](providers.md#images)).
-2. En la aplicación nativa, abre **Personalizar panel derecho → Extensiones**. Revisa e [instala **Design**](#install), luego [marca su casilla](#activate-scope).
+2. Abre **Personalizar panel derecho → Extensiones**. Revisa e [instala **Design**](#install), luego [marca su casilla](#activate-scope).
 3. Abre el panel **Design** y elige **Abrir la conversación Design**.
 
 Mientras la extensión está activada, CodeNomad añade a OpenCode su agente Design y sus habilidades de imagen. Tu propio agente `design` y tus propias habilidades `design-*` siempre tienen prioridad; cuando aportas tu propio agente `design`, el panel muestra **Se usa tu propio agente Design.**

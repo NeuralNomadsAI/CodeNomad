@@ -126,7 +126,11 @@ impl Preferences {
     }
 
     pub(in crate::settings) fn note_system_dark(&self, system_dark: bool) {
-        self.last_system_dark.set(system_dark);
+        if self.last_system_dark.replace(system_dark) != system_dark
+            && let Some(wake) = &self.main_wake
+        {
+            wake();
+        }
     }
 
     pub(in crate::settings) fn resolved_dark(&self) -> bool {
