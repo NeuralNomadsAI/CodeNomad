@@ -972,8 +972,36 @@ fn create_form_shortcuts_and_controls_render_and_sync_cron() {
         assert_eq!(row.shortcut_time.text, "08:00");
         row.primary = TextEdit::new("*/15 * * * *");
         row.sync_shortcuts_from_cron();
+        assert_eq!(row.cron_shortcut(), CronShortcut::Minutes);
+        row.set_shortcut_minutes(5);
+        assert_eq!(row.primary.text, "*/5 * * * *");
+        row.primary = TextEdit::new("*/7 * * * *");
+        row.sync_shortcuts_from_cron();
         assert_eq!(row.cron_shortcut(), CronShortcut::Custom);
     });
+}
+
+#[test]
+fn once_shortcut_round_trips_an_at_launch_criterion() {
+    use super::cron_shortcut::CronShortcut;
+    let once = json!({"kind": "at", "at": "2026-12-24T09:30", "zone": "Europe/Paris"});
+    let cal = decode_calendar(calendar_json("cal_once", "Once", false, Some("msn_once"), Some(json!({"when": [once]})), None));
+    let mut ed = CalendarEditor::from_view(&cal);
+    let row = &ed.schedule.criteria[0];
+    assert_eq!(row.cron_shortcut(), CronShortcut::Once);
+    assert_eq!((row.shortcut_date.text.as_str(), row.shortcut_time.text.as_str()), ("2026-12-24", "09:30"));
+    // Unchanged, the stored launch is not resent.
+    assert!(ed.build_request().unwrap().configuration.launch.is_none());
+
+    ed.schedule.criteria[0].shortcut_time = TextEdit::new("10:15");
+    let req = ed.build_request().unwrap();
+    assert_eq!(
+        req.configuration.launch.unwrap().when,
+        vec![LaunchCriterion::At { at: "2026-12-24T10:15".into(), zone: "Europe/Paris".into() }]
+    );
+
+    ed.schedule.criteria[0].shortcut_date = TextEdit::new("2026-02-30");
+    assert_eq!(ed.build_request().unwrap_err(), "missions.scheduling.error.date");
 }
 
 #[test]

@@ -1,8 +1,9 @@
 //! Structured `launch.when` and calendar configuration editor state.
 use super::{
     cron_shortcut::{
-        CronShortcut, DEFAULT_WEEKDAYS, HOUR_INTERVALS, ParsedShortcut, format_daily, format_hours,
-        format_monthly, format_time, format_weekly, parse_cron, parse_month_day, parse_time,
+        CronShortcut, DEFAULT_WEEKDAYS, HOUR_INTERVALS, MINUTE_INTERVALS, ParsedShortcut, format_daily,
+        format_hours, format_minutes, format_monthly, format_time, format_weekly, parse_cron,
+        parse_date, parse_month_day, parse_time, today_utc,
     },
     summary::{local_timezone, primary_zone},
 };
@@ -71,8 +72,11 @@ pub(crate) struct CriterionDraft {
     pub(crate) shortcut: CronShortcut,
     pub(crate) shortcut_time: TextEdit,
     pub(crate) shortcut_hours: u8,
+    pub(crate) shortcut_minutes: u8,
     pub(crate) shortcut_days: [bool; 7],
     pub(crate) shortcut_month_day: TextEdit,
+    /// Date of a one-time launch (YYYY-MM-DD), with shortcut_time and the zone in secondary.
+    pub(crate) shortcut_date: TextEdit,
 }
 
 impl CriterionDraft {
@@ -88,8 +92,10 @@ impl CriterionDraft {
             shortcut: CronShortcut::Daily,
             shortcut_time: TextEdit::new("09:00"),
             shortcut_hours: 4,
+            shortcut_minutes: 15,
             shortcut_days: DEFAULT_WEEKDAYS,
             shortcut_month_day: TextEdit::new("1"),
+            shortcut_date: TextEdit::new(&today_utc()),
         }
     }
 
@@ -104,6 +110,9 @@ impl CriterionDraft {
             }
             ParsedShortcut::Hours { every } => {
                 self.shortcut_hours = every;
+            }
+            ParsedShortcut::Minutes { every } => {
+                self.shortcut_minutes = every;
             }
             ParsedShortcut::Weekly { hour, minute, days } => {
                 self.shortcut_time = TextEdit::new(&format_time(hour, minute));
@@ -125,7 +134,7 @@ impl CriterionDraft {
 
     pub(crate) fn sync_shortcuts_from_cron(&mut self) {
         let parsed = parse_cron(&self.primary.text);
-        if self.shortcut != CronShortcut::Custom {
+        if self.shortcut != CronShortcut::Custom && self.shortcut != CronShortcut::Once {
             self.shortcut = parsed.kind();
         }
         self.apply_parsed_shortcut(parsed);
@@ -148,6 +157,15 @@ impl CriterionDraft {
                 self.shortcut_hours = every;
                 self.primary = TextEdit::new(&format_hours(every));
             }
+            CronShortcut::Minutes => {
+                let every = if MINUTE_INTERVALS.contains(&self.shortcut_minutes) {
+                    self.shortcut_minutes
+                } else {
+                    15
+                };
+                self.shortcut_minutes = every;
+                self.primary = TextEdit::new(&format_minutes(every));
+            }
             CronShortcut::Weekly => {
                 if !self.shortcut_days.iter().any(|&d| d) {
                     self.shortcut_days = DEFAULT_WEEKDAYS;
@@ -162,6 +180,12 @@ impl CriterionDraft {
                 self.shortcut_month_day = TextEdit::new(&day.to_string());
                 self.shortcut_time = TextEdit::new(&format_time(hour, minute));
                 self.primary = TextEdit::new(&format_monthly(hour, minute, day));
+            }
+            CronShortcut::Once => {
+                self.shortcut_time = TextEdit::new(&format_time(hour, minute));
+                if parse_date(&self.shortcut_date.text).is_none() {
+                    self.shortcut_date = TextEdit::new(&today_utc());
+                }
             }
             CronShortcut::Custom => {}
         }
@@ -185,7 +209,7 @@ impl CriterionDraft {
                     self.primary = TextEdit::new(&format_monthly(hour, minute, day));
                 }
             }
-            CronShortcut::Hours | CronShortcut::Custom => {}
+            CronShortcut::Hours | CronShortcut::Minutes | CronShortcut::Once | CronShortcut::Custom => {}
         }
     }
 
@@ -193,6 +217,13 @@ impl CriterionDraft {
         if HOUR_INTERVALS.contains(&every) {
             self.shortcut_hours = every;
             self.primary = TextEdit::new(&format_hours(every));
+        }
+    }
+
+    pub(crate) fn set_shortcut_minutes(&mut self, every: u8) {
+        if MINUTE_INTERVALS.contains(&every) {
+            self.shortcut_minutes = every;
+            self.primary = TextEdit::new(&format_minutes(every));
         }
     }
 
@@ -222,6 +253,14 @@ impl CriterionDraft {
                 draft.primary = TextEdit::new(expression);
                 draft.secondary = TextEdit::new(zone);
                 draft.init_shortcut_from_cron();
+            }
+            LaunchCriterion::At { at, zone } => {
+                let (date, time) = at.split_once('T')?;
+                draft.kind = CriterionKind::Cron;
+                draft.shortcut = CronShortcut::Once;
+                draft.shortcut_date = TextEdit::new(date);
+                draft.shortcut_time = TextEdit::new(time);
+                draft.secondary = TextEdit::new(zone);
             }
             LaunchCriterion::FilesChanged { paths } => {
                 draft.kind = CriterionKind::FilesChanged;
@@ -324,6 +363,7 @@ impl CriterionDraft {
             || self.author.is_composing()
             || self.shortcut_time.is_composing()
             || self.shortcut_month_day.is_composing()
+            || self.shortcut_date.is_composing()
     }
 
     fn to_criterion(&self) -> Result<LaunchCriterion, &'static str> {
@@ -353,7 +393,23 @@ impl CriterionDraft {
                             return Err("missions.scheduling.error.time");
                         }
                     }
-                    CronShortcut::Hours | CronShortcut::Custom => {}
+                    CronShortcut::Once => {
+                        let Some(date) = parse_date(&self.shortcut_date.text) else {
+                            return Err("missions.scheduling.error.date");
+                        };
+                        let Some((hour, minute)) = parse_time(&self.shortcut_time.text) else {
+                            return Err("missions.scheduling.error.time");
+                        };
+                        if secondary.is_empty() {
+                            return Err("missions.scheduling.error.zone");
+                        }
+                        let once = LaunchCriterion::At {
+                            at: format!("{date}T{}", format_time(hour, minute)),
+                            zone: secondary.to_owned(),
+                        };
+                        return once.validate().map(|()| once).map_err(|_| "missions.scheduling.error.zone");
+                    }
+                    CronShortcut::Hours | CronShortcut::Minutes | CronShortcut::Custom => {}
                 }
                 if primary.is_empty() {
                     return Err("missions.scheduling.error.cron");
@@ -569,6 +625,7 @@ pub(crate) enum SchedulePicker {
     Kind(usize),
     Shortcut(usize),
     Hours(usize),
+    Minutes(usize),
     Provider(usize),
     Event(usize),
 }
@@ -590,6 +647,7 @@ fn normalize_criterion(item: LaunchCriterion) -> LaunchCriterion {
                 .join(" "),
             zone: zone.trim().to_owned(),
         },
+        LaunchCriterion::At { at, zone } => LaunchCriterion::At { at: at.trim().to_owned(), zone: zone.trim().to_owned() },
         other => other,
     }
 }

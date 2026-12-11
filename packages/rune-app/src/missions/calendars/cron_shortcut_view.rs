@@ -1,6 +1,6 @@
 //! Recurrence shortcut controls and cron/time-zone inputs for a Cron criterion card.
 use super::{
-    cron_shortcut::{CronShortcut, HOUR_INTERVALS, WEEKDAYS},
+    cron_shortcut::{CronShortcut, HOUR_INTERVALS, MINUTE_INTERVALS, WEEKDAYS},
     editor::{CriterionDraft, SchedulePicker},
 };
 use crate::{
@@ -43,8 +43,24 @@ pub(super) fn cron_fields<S: 'static>(
                 .child(mtheme::editor_field_label(t(
                     "missions.scheduling.everyHours",
                 )))
-                .child(build_hours_picker(
+                .child(build_interval_picker(
+                    Interval::Hours,
                     draft.shortcut_hours,
+                    index,
+                    open_picker,
+                    busy,
+                    owner.clone(),
+                    layers,
+                ));
+        }
+        CronShortcut::Minutes => {
+            card = card
+                .child(mtheme::editor_field_label(t(
+                    "missions.scheduling.everyMinutes",
+                )))
+                .child(build_interval_picker(
+                    Interval::Minutes,
+                    draft.shortcut_minutes,
                     index,
                     open_picker,
                     busy,
@@ -67,28 +83,39 @@ pub(super) fn cron_fields<S: 'static>(
                 .child(mtheme::editor_field_label(t("missions.scheduling.at")))
                 .child(time_field(draft, index, busy, owner.clone()));
         }
+        CronShortcut::Once => {
+            card = card
+                .child(mtheme::editor_field_label(t("missions.scheduling.date")))
+                .child(date_field(draft, index, busy, owner.clone()))
+                .child(mtheme::editor_field_label(t("missions.scheduling.at")))
+                .child(time_field(draft, index, busy, owner.clone()));
+        }
         CronShortcut::Custom => {}
     }
 
-    let number = (index + 1).to_string();
-    let cron_accessible = catalogue::format(
-        locale(),
-        "missions.scheduling.criterionCron",
-        &[("number", &number)],
-    );
-    card.child(mtheme::editor_field_label(t("missions.scheduling.cron")))
-        .child(tracked_cron_field(
-            &draft.primary,
-            &cron_accessible,
-            t("missions.scheduling.cron"),
-            format!("mission-calendar-criterion-primary-{index}"),
-            owner.clone(),
-            index,
-            busy,
-            |row| &mut row.primary,
-            CriterionDraft::sync_shortcuts_from_cron,
-        ))
-        .child(mtheme::editor_field_label(t("missions.scheduling.zone")))
+    // A one-time launch has no cron expression: only its date, time and zone.
+    if shortcut != CronShortcut::Once {
+        let number = (index + 1).to_string();
+        let cron_accessible = catalogue::format(
+            locale(),
+            "missions.scheduling.criterionCron",
+            &[("number", &number)],
+        );
+        card = card
+            .child(mtheme::editor_field_label(t("missions.scheduling.cron")))
+            .child(tracked_cron_field(
+                &draft.primary,
+                &cron_accessible,
+                t("missions.scheduling.cron"),
+                format!("mission-calendar-criterion-primary-{index}"),
+                owner.clone(),
+                index,
+                busy,
+                |row| &mut row.primary,
+                CriterionDraft::sync_shortcuts_from_cron,
+            ));
+    }
+    card.child(mtheme::editor_field_label(t("missions.scheduling.zone")))
         .child(literal_field(
             &draft.secondary,
             t("missions.scheduling.zone"),
@@ -156,7 +183,24 @@ fn build_shortcut_picker<S: 'static>(
     chrome::build_picker(control, layers)
 }
 
-fn build_hours_picker<S: 'static>(
+/// The "every N hours" or "every N minutes" interval picker of a cron criterion.
+#[derive(Clone, Copy)]
+enum Interval {
+    Hours,
+    Minutes,
+}
+
+impl Interval {
+    const fn values(self) -> &'static [u8] {
+        match self {
+            Self::Hours => &HOUR_INTERVALS,
+            Self::Minutes => &MINUTE_INTERVALS,
+        }
+    }
+}
+
+fn build_interval_picker<S: 'static>(
+    interval: Interval,
     current: u8,
     index: usize,
     open_picker: Option<SchedulePicker>,
@@ -165,21 +209,20 @@ fn build_hours_picker<S: 'static>(
     layers: &mut Vec<El>,
 ) -> El {
     let number = (index + 1).to_string();
-    let accessible = catalogue::format(
-        locale(),
-        "missions.scheduling.criterionHours",
-        &[("number", &number)],
-    );
-    let labels: Vec<String> = HOUR_INTERVALS.iter().map(u8::to_string).collect();
+    let (accessible_key, key_name, picker_id) = match interval {
+        Interval::Hours => ("missions.scheduling.criterionHours", "hours", SchedulePicker::Hours(index)),
+        Interval::Minutes => ("missions.scheduling.criterionMinutes", "minutes", SchedulePicker::Minutes(index)),
+    };
+    let accessible = catalogue::format(locale(), accessible_key, &[("number", &number)]);
+    let labels: Vec<String> = interval.values().iter().map(u8::to_string).collect();
     let options: Vec<&str> = labels.iter().map(String::as_str).collect();
     let current_text = current.to_string();
-    let picker_id = SchedulePicker::Hours(index);
     let is_open = open_picker == Some(picker_id) && !busy;
     let toggle_owner = owner.clone();
     let close_owner = owner.clone();
     let choose_owner = owner;
     let control = chrome::full_picker(
-        &format!("mission-calendar-criterion-hours-{index}"),
+        &format!("mission-calendar-criterion-{key_name}-{index}"),
         &accessible,
         &options,
     )
@@ -201,10 +244,13 @@ fn build_hours_picker<S: 'static>(
             && let Some(schedule) = panel.calendar_criteria_mut()
         {
             schedule.open_picker = None;
-            if let Some(&every) = HOUR_INTERVALS.get(option_index)
+            if let Some(&every) = interval.values().get(option_index)
                 && let Some(row) = schedule.criteria.get_mut(index)
             {
-                row.set_shortcut_hours(every);
+                match interval {
+                    Interval::Hours => row.set_shortcut_hours(every),
+                    Interval::Minutes => row.set_shortcut_minutes(every),
+                }
             }
         }
     });
@@ -266,6 +312,31 @@ fn time_field<S: 'static>(
         busy,
         |row| &mut row.shortcut_time,
         CriterionDraft::apply_shortcut_time,
+    )
+}
+
+fn date_field<S: 'static>(
+    draft: &CriterionDraft,
+    index: usize,
+    busy: bool,
+    owner: Scoped<S>,
+) -> El {
+    let number = (index + 1).to_string();
+    let accessible = catalogue::format(
+        locale(),
+        "missions.scheduling.criterionDate",
+        &[("number", &number)],
+    );
+    tracked_cron_field(
+        &draft.shortcut_date,
+        &accessible,
+        "2026-12-31",
+        format!("mission-calendar-criterion-date-{index}"),
+        owner,
+        index,
+        busy,
+        |row| &mut row.shortcut_date,
+        |_| {},
     )
 }
 

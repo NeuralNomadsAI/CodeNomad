@@ -80,7 +80,7 @@ Una Misión con un horario repetido o un evento sigue siendo una sola fila de la
 
 En el formulario de creación, elige **Horario** en **Lanzar cuando**. El primer criterio es **Horario**, que comienza en **Todos los días** a las `09:00` (`0 9 * * *` en **Expresión cron**).
 
-Elige un atajo de repetición (**Todos los días**, **Cada N horas**, **Días de la semana elegidos** o **Un día de cada mes**) para rellenar **Expresión cron**, o edita **Expresión cron** directamente (**Avanzado (cron)**). **Un día de cada mes** omite los meses que no tienen el día elegido. **Zona horaria guardada (IANA)** siempre aparece para un horario y parte de la zona local detectada, o `UTC` si no se detecta.
+Elige un atajo de repetición (**Todos los días**, **Cada N horas**, **Cada N minutos**, **Días de la semana elegidos** o **Un día de cada mes**) para rellenar **Expresión cron**, o edita **Expresión cron** directamente (**Avanzado (cron)**). **Un día de cada mes** omite los meses que no tienen el día elegido. **Zona horaria guardada (IANA)** siempre aparece para un horario y parte de la zona local detectada, o `UTC` si no se detecta. **Una vez, en una fecha** lanza la misión una sola vez, en la **Fecha** y la hora indicadas, en la zona horaria del horario; no se puede combinar con una condición de evento.
 
 **Añadir un criterio** añade otra fila de horario. Usa el selector de tipo de una fila para elegir entre **Horario** y criterios de evento; al cambiar de tipo se restablecen sus campos. Usa ↑ y ↓ para reordenar las filas y la papelera para quitar una. Conserva al menos un criterio.
 

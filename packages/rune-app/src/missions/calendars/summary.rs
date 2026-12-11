@@ -154,6 +154,12 @@ fn describe_criterion(item: &LaunchCriterion, msg: impl Fn(&str) -> &'static str
             expression.trim(),
             zone.trim()
         ),
+        LaunchCriterion::At { at, zone } => format!(
+            "{} · {} · {}",
+            msg("missions.scheduling.frequency.at"),
+            at.trim().replacen('T', " ", 1),
+            zone.trim()
+        ),
         LaunchCriterion::ScheduleSuccess { mission_id }
         | LaunchCriterion::MissionCompleted { mission_id } => {
             format!("{} · {mission_id}", msg("missions.scheduling.group.event"))

@@ -80,7 +80,7 @@ Une Mission avec un horaire répété ou un événement reste une seule ligne de
 
 Dans le formulaire de création, choisissez **Horaire** sous **Lancer quand**. Le premier critère est **Horaire**, réglé au départ sur **Tous les jours** à `09:00` (`0 9 * * *` dans **Expression cron**).
 
-Choisissez un raccourci de récurrence (**Tous les jours**, **Toutes les N heures**, **Certains jours de la semaine** ou **Un jour de chaque mois**) pour remplir **Expression cron**, ou modifiez directement **Expression cron** (**Avancé (cron)**). **Un jour de chaque mois** ignore les mois qui ne comportent pas le jour choisi. **Fuseau enregistré (IANA)** est toujours affiché pour un horaire et utilise au départ le fuseau local détecté, ou `UTC` si la détection échoue.
+Choisissez un raccourci de récurrence (**Tous les jours**, **Toutes les N heures**, **Toutes les N minutes**, **Certains jours de la semaine** ou **Un jour de chaque mois**) pour remplir **Expression cron**, ou modifiez directement **Expression cron** (**Avancé (cron)**). **Un jour de chaque mois** ignore les mois qui ne comportent pas le jour choisi. **Fuseau enregistré (IANA)** est toujours affiché pour un horaire et utilise au départ le fuseau local détecté, ou `UTC` si la détection échoue. **Une fois, à une date** lance la mission une seule fois, à la **Date** et à l’heure saisies, dans le fuseau de l’horaire ; ce raccourci ne se combine pas avec une condition d’événement.
 
 **Ajouter un critère** ajoute une ligne d’horaire. Utilisez le sélecteur de type d’une ligne pour choisir entre **Horaire** et les critères d’événement ; changer de type réinitialise ses champs. Réordonnez les lignes avec ↑ et ↓, et supprimez-les avec la corbeille. Gardez au moins un critère.
 

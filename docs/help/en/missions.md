@@ -80,7 +80,7 @@ A Mission with a repeating schedule or an event stays one row in the list: each 
 
 In the creation form, choose **Schedule** under **Launch when**. The first criterion is **Schedule**, starting on **Every day** at `09:00` (`0 9 * * *` in **Cron expression**).
 
-Choose a recurrence shortcut (**Every day**, **Every N hours**, **Selected weekdays** or **Day of each month**) to fill **Cron expression**, or edit **Cron expression** directly (**Advanced (cron)**). **Day of each month** skips months that do not have the chosen day. **Saved time zone (IANA)** is always shown for a schedule and starts with the detected local time zone, or `UTC` if detection fails.
+Choose a recurrence shortcut (**Every day**, **Every N hours**, **Every N minutes**, **Selected weekdays** or **Day of each month**) to fill **Cron expression**, or edit **Cron expression** directly (**Advanced (cron)**). **Day of each month** skips months that do not have the chosen day. **Once, at a date** launches the mission a single time, at the **Date** and time you enter, in the schedule's time zone; it cannot be combined with an event condition. **Saved time zone (IANA)** is always shown for a schedule and starts with the detected local time zone, or `UTC` if detection fails.
 
 **Add a criterion** adds another schedule row. Use a row’s type selector to choose between **Schedule** and event criteria; switching types resets that row’s fields. Use ↑ and ↓ to reorder rows and the trash button to remove a row. Keep at least one criterion.
 

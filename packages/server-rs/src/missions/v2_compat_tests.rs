@@ -547,6 +547,29 @@ fn calendar_view_retains_disabled_cron_and_non_default_event_poll() {
 }
 
 #[test]
+fn one_time_launch_maps_to_an_at_trigger_and_projects_back() {
+    let once = json!({ "kind": "at", "at": "2026-12-24T09:30", "zone": "Europe/Paris" });
+    let input = build_calendar_create_input(
+        &json!({ "configuration": { "title": "Once", "objective": "Run once", "launch": { "when": [once.clone()] } } }),
+        Some("cal_once"),
+    )
+    .unwrap();
+    assert_eq!(input["schedules"][0]["trigger"], json!({ "type": "at", "at": "2026-12-24T09:30", "tz": "Europe/Paris" }));
+    assert!(input["schedules"][0].get("conditions").is_none());
+
+    let mut doc = child_draft_doc();
+    doc["schedules"] = input["schedules"].clone();
+    let view = project_calendar_view(&doc, &HashMap::new()).unwrap();
+    assert_eq!(view["launch"]["when"], json!([once]));
+
+    // A one-time launch carries no event condition.
+    let mixed = json!({ "configuration": { "title": "Mixed", "objective": "Mixed", "launch": { "when": [
+        once, { "kind": "files-changed", "paths": ["Cargo.toml"] }
+    ] } } });
+    assert!(build_calendar_create_input(&mixed, Some("cal_mixed_once")).is_err());
+}
+
+#[test]
 fn calendar_view_round_trip_retains_lossy_schedules_and_projects_exact_ones() {
     // 1. `repository-activity` with `activity: "issues"` would rewrite into `event` on save -> retained.
     let mut activity_doc = child_draft_doc();

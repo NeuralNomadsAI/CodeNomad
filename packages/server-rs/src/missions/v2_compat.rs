@@ -1490,6 +1490,17 @@ pub(super) fn rebuild_schedules_from_launch_when(
                 let tz = item["zone"].as_str().map(str::trim).filter(|s| !s.is_empty()).unwrap_or("UTC");
                 triggers.push(json!({ "type": "cron", "cron": cron, "tz": tz }));
             }
+            // A one-time launch at a wall-clock date and time in its zone (OpenCode's `at` trigger).
+            Some("at") => {
+                if !conditions.is_empty() {
+                    return Vec::new();
+                }
+                let Some(at) = item["at"].as_str().map(str::trim).filter(|s| !s.is_empty()) else {
+                    return Vec::new();
+                };
+                let tz = item["zone"].as_str().map(str::trim).filter(|s| !s.is_empty()).unwrap_or("UTC");
+                triggers.push(json!({ "type": "at", "at": at, "tz": tz }));
+            }
             _ => {
                 let Some(cond) = parse_launch_condition(item) else {
                     return Vec::new();
@@ -1497,6 +1508,10 @@ pub(super) fn rebuild_schedules_from_launch_when(
                 conditions.push(cond);
             }
         }
+    }
+    // Conditions watch on a schedule; a one-time launch carries none.
+    if !conditions.is_empty() && triggers.iter().any(|t| t["type"] == "at") {
+        return Vec::new();
     }
     if triggers.is_empty() && !conditions.is_empty() {
         triggers.push(json!({ "type": "every", "every": "15 minutes" }));

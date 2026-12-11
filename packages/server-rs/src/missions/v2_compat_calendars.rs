@@ -395,6 +395,14 @@ pub(super) fn project_launch_when(schedules: &[Value], default_directory: Option
                     }
                 }
             }
+            Some("at") if conditions.is_empty() => {
+                saw_cron = true;
+                let at = trigger["at"].as_str().map(str::trim).filter(|s| !s.is_empty())?;
+                let tz = trigger["tz"].as_str().map(str::trim).filter(|s| !s.is_empty()).unwrap_or("UTC");
+                if cron_keys.insert(format!("at:{at}\0{tz}")) {
+                    cron_items.push(json!({ "kind": "at", "at": at, "zone": tz }));
+                }
+            }
             Some("every") if !conditions.is_empty() => {
                 saw_event_poll = true;
                 for cond in conditions {

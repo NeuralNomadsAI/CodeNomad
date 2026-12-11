@@ -62,6 +62,11 @@ pub enum LaunchCriterion {
         expression: String,
         zone: String,
     },
+    /// Runs once at a wall-clock date and time (YYYY-MM-DDTHH:MM) in zone.
+    At {
+        at: String,
+        zone: String,
+    },
     ScheduleSuccess {
         #[serde(rename = "missionID")]
         mission_id: String,
@@ -118,7 +123,7 @@ pub enum LaunchCriterion {
 
 impl LaunchCriterion {
     pub fn is_schedule(&self) -> bool {
-        matches!(self, Self::Now | Self::Cron { .. })
+        matches!(self, Self::Now | Self::Cron { .. } | Self::At { .. })
     }
 
     /// Events a native Automation calendar can observe with this machine's own
@@ -147,6 +152,12 @@ impl LaunchCriterion {
                         .any(|b| b.is_ascii_control() || b.is_ascii_whitespace())
                 {
                     return Err("invalid cron launch criterion".into());
+                }
+                Ok(())
+            }
+            Self::At { at, zone } => {
+                if !local_date_time_valid(at) || !zone_valid(zone) {
+                    return Err("invalid one-time launch criterion".into());
                 }
                 Ok(())
             }
@@ -245,6 +256,7 @@ impl LaunchCriterion {
                 let collapsed = expression.split_whitespace().collect::<Vec<_>>().join(" ");
                 format!("cron:{collapsed}\0{zone}")
             }
+            Self::At { at, zone } => format!("at:{at}\0{zone}"),
             Self::FilesChanged { paths } => {
                 let mut sorted: Vec<&str> = paths.iter().map(String::as_str).collect();
                 sorted.sort_unstable();
@@ -425,6 +437,39 @@ pub(super) fn native_document_id_valid(value: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b':' | b'-'))
 }
 
+/// An IANA-style zone name as the cron criterion accepts it; the service checks membership.
+fn zone_valid(zone: &str) -> bool {
+    !zone.is_empty()
+        && zone.encode_utf16().count() <= 100
+        && !zone.bytes().any(|b| b.is_ascii_control() || b.is_ascii_whitespace())
+}
+
+/// A real calendar date and time written `YYYY-MM-DDTHH:MM`, the wall-clock form OpenCode's `at` trigger takes.
+pub fn local_date_time_valid(value: &str) -> bool {
+    let b = value.as_bytes();
+    if b.len() != 16 || b[4] != b'-' || b[7] != b'-' || b[10] != b'T' || b[13] != b':' {
+        return false;
+    }
+    let num = |range: std::ops::Range<usize>| -> Option<u32> {
+        let part = value.get(range)?;
+        part.bytes().all(|c| c.is_ascii_digit()).then(|| part.parse().ok())?
+    };
+    let (Some(year), Some(month), Some(day), Some(hour), Some(minute)) =
+        (num(0..4), num(5..7), num(8..10), num(11..13), num(14..16))
+    else {
+        return false;
+    };
+    let leap = (year % 4 == 0 && year % 100 != 0) || year % 400 == 0;
+    let days_in_month = match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 if leap => 29,
+        2 => 28,
+        _ => return false,
+    };
+    year >= 2000 && (1..=days_in_month).contains(&day) && hour < 24 && minute < 60
+}
+
 fn relative_path_valid(value: &str) -> bool {
     !value.is_empty()
         && value.encode_utf16().count() <= 4096
@@ -539,4 +584,24 @@ fn repo_author_valid(value: &str) -> bool {
             .bytes()
             .skip(1)
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'-'))
+}
+
+#[cfg(test)]
+mod at_tests {
+    use super::*;
+
+    #[test]
+    fn one_time_criterion_serializes_as_at_and_checks_its_date() {
+        let once = LaunchCriterion::At { at: "2026-12-24T09:30".into(), zone: "Europe/Paris".into() };
+        assert_eq!(
+            serde_json::to_value(&once).unwrap(),
+            serde_json::json!({ "kind": "at", "at": "2026-12-24T09:30", "zone": "Europe/Paris" })
+        );
+        assert!(once.validate().is_ok() && once.is_schedule());
+        for bad in ["2026-02-30T09:00", "2026-12-24 09:30", "2026-12-24T24:00", "26-12-24T09:30", "in 10 minutes"] {
+            assert!(!local_date_time_valid(bad), "{bad}");
+        }
+        assert!(local_date_time_valid("2028-02-29T00:00"));
+        assert!(!local_date_time_valid("2027-02-29T00:00"));
+    }
 }

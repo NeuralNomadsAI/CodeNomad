@@ -1,22 +1,27 @@
 //! Recurrence shortcuts for Cron launch criteria: parse a 5-field cron expression
-//! into a simple shortcut (daily, every N hours, weekly, monthly, or advanced) and
+//! into a simple shortcut (daily, every N hours or minutes, weekly, monthly, or advanced) and
 //! format shortcut parameters back into a standard 5-field cron expression.
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum CronShortcut {
     Daily,
     Hours,
+    Minutes,
     Weekly,
     Monthly,
+    /// One launch at a date and time: an t launch criterion rather than a cron expression.
+    Once,
     Custom,
 }
 
 impl CronShortcut {
-    pub(crate) const ALL: [Self; 5] = [
+    pub(crate) const ALL: [Self; 7] = [
         Self::Daily,
         Self::Hours,
+        Self::Minutes,
         Self::Weekly,
         Self::Monthly,
+        Self::Once,
         Self::Custom,
     ];
 
@@ -24,14 +29,17 @@ impl CronShortcut {
         match self {
             Self::Daily => "missions.scheduling.shortcut.daily",
             Self::Hours => "missions.scheduling.shortcut.hours",
+            Self::Minutes => "missions.scheduling.shortcut.minutes",
             Self::Weekly => "missions.scheduling.shortcut.weekly",
             Self::Monthly => "missions.scheduling.shortcut.monthly",
+            Self::Once => "missions.scheduling.frequency.at",
             Self::Custom => "missions.scheduling.shortcut.cron",
         }
     }
 }
 
 pub(crate) const HOUR_INTERVALS: [u8; 7] = [1, 2, 3, 4, 6, 8, 12];
+pub(crate) const MINUTE_INTERVALS: [u8; 4] = [5, 10, 15, 30];
 
 /// Weekdays in Monday-first display order, paired with their cron day-of-week number and catalogue key.
 pub(crate) const WEEKDAYS: [(u8, &str); 7] = [
@@ -55,6 +63,9 @@ pub(crate) enum ParsedShortcut {
     Hours {
         every: u8,
     },
+    Minutes {
+        every: u8,
+    },
     Weekly {
         hour: u8,
         minute: u8,
@@ -73,6 +84,7 @@ impl ParsedShortcut {
         match self {
             Self::Daily { .. } => CronShortcut::Daily,
             Self::Hours { .. } => CronShortcut::Hours,
+            Self::Minutes { .. } => CronShortcut::Minutes,
             Self::Weekly { .. } => CronShortcut::Weekly,
             Self::Monthly { .. } => CronShortcut::Monthly,
             Self::Custom => CronShortcut::Custom,
@@ -127,6 +139,15 @@ pub(crate) fn parse_cron(expr: &str) -> ParsedShortcut {
     if month_s != "*" {
         return ParsedShortcut::Custom;
     }
+    if hour_s == "*"
+        && dom_s == "*"
+        && dow_s == "*"
+        && let Some(step_s) = min_s.strip_prefix("*/")
+        && let Some(step) = parse_u8_range(step_s, 1, 59)
+        && MINUTE_INTERVALS.contains(&step)
+    {
+        return ParsedShortcut::Minutes { every: step };
+    }
     if parse_u8_range(min_s, 0, 59) == Some(0) && dom_s == "*" && dow_s == "*" {
         if hour_s == "*" {
             return ParsedShortcut::Hours { every: 1 };
@@ -172,6 +193,10 @@ pub(crate) fn format_hours(every: u8) -> String {
     }
 }
 
+pub(crate) fn format_minutes(every: u8) -> String {
+    format!("*/{every} * * * *")
+}
+
 pub(crate) fn format_weekly(hour: u8, minute: u8, days: &[bool; 7]) -> Option<String> {
     let list: Vec<String> = WEEKDAYS
         .iter()
@@ -204,6 +229,30 @@ pub(crate) fn format_time(hour: u8, minute: u8) -> String {
 
 pub(crate) fn parse_month_day(raw: &str) -> Option<u8> {
     parse_u8_range(raw.trim(), 1, 31)
+}
+
+/// A date written YYYY-MM-DD, checked as a real calendar day.
+pub(crate) fn parse_date(raw: &str) -> Option<String> {
+    let date = raw.trim();
+    codenomad_client::missions::local_date_time_valid(&format!("{date}T00:00")).then(|| date.to_owned())
+}
+
+/// Today's UTC date as YYYY-MM-DD, the default of a new one-time launch.
+pub(crate) fn today_utc() -> String {
+    let days = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() / 86_400) as i64;
+    // Civil date from days since 1970-01-01 (Howard Hinnant's algorithm).
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    format!("{year:04}-{month:02}-{day:02}")
 }
 
 #[cfg(test)]
@@ -275,7 +324,11 @@ mod tests {
         );
         assert_eq!(format_monthly(7, 30, 15), "30 7 15 * *");
 
-        assert_eq!(parse_cron("*/15 * * * *"), ParsedShortcut::Custom);
+        assert_eq!(parse_cron("*/15 * * * *"), ParsedShortcut::Minutes { every: 15 });
+        assert_eq!(format_minutes(5), "*/5 * * * *");
+        assert_eq!(parse_cron(&format_minutes(30)), ParsedShortcut::Minutes { every: 30 });
+        assert_eq!(parse_cron("*/7 * * * *"), ParsedShortcut::Custom);
+        assert_eq!(parse_cron("*/15 9 * * *"), ParsedShortcut::Custom);
         assert_eq!(parse_cron("0 9 1 1 *"), ParsedShortcut::Custom);
         assert_eq!(parse_cron("0 9 1 * 1"), ParsedShortcut::Custom);
         assert_eq!(parse_cron("invalid"), ParsedShortcut::Custom);
@@ -294,5 +347,10 @@ mod tests {
         assert_eq!(parse_month_day("31"), Some(31));
         assert_eq!(parse_month_day("0"), None);
         assert_eq!(parse_month_day("32"), None);
+
+        assert_eq!(parse_date(" 2026-12-24 ").as_deref(), Some("2026-12-24"));
+        assert_eq!(parse_date("2026-02-30"), None);
+        assert_eq!(parse_date("24/12/2026"), None);
+        assert!(parse_date(&today_utc()).is_some());
     }
 }
