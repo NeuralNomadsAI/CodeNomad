@@ -189,7 +189,7 @@ pub(super) async fn dispatch_upstream(ctx: DispatchContext) -> Result<Response, 
             if guard_memory_mutation && !crate::previews::backend::explicitly_enabled(&app) {
                 return Ok(crate::unavailable());
             }
-            if enforce_proof_budget && tokio::time::Instant::now() >= proof_budget.deadline {
+            if dispatched_mutation && enforce_proof_budget && tokio::time::Instant::now() >= proof_budget.deadline {
                 return if send_input {
                     Ok(super::before_dispatch_error(pre_dispatch_unavailable()))
                 } else {
