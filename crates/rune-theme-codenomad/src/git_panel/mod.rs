@@ -71,7 +71,7 @@ pub fn conversation_column() -> El {
 }
 
 pub fn clipped(value: impl Into<String>, role: TextRole) -> El {
-    text(value).text_role(role).truncate()
+    text(value.into()).text_role(role).truncate()
 }
 
 pub fn clipped_path(path: impl Into<String>) -> El {

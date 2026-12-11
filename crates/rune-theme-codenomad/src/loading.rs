@@ -108,7 +108,7 @@ pub fn card(message: impl Into<String>) -> El {
         .border(1.0, t.color("border-base"))
         .role("status")
         .child(
-            text(message)
+            text(message.into())
                 .text_role(TextRole::Small)
                 .color(t.color("text-muted"))
                 .wrap(),
