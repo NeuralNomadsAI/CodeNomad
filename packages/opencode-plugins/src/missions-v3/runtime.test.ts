@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { describe, it } from "node:test"
-import { Effect } from "effect"
+import { DateTime, Effect } from "effect"
 import {
   MISSION_CONTEXT_MAX_BYTES,
   MISSION_GOAL_RESTART_REASON,
@@ -562,6 +562,62 @@ describe("MissionRuntimeV3 & missionsV3Plugin", () => {
       const latest = (await h.callRpc("get", { missionID: m.id })).mission
       assert.equal(latest.runs.length, 2)
       assert.equal(latest.notes, "concurrent edit")
+    } finally {
+      await h.dispose()
+    }
+  })
+
+  it("runs the coordinator with its profile and tells it each role's execution", async () => {
+    const h = await createMockPluginHarness()
+    try {
+      const coordinator = { agent: "build", model: { providerID: "anthropic", id: "claude-opus-5-5", variant: "high" } }
+      const worker = { model: { providerID: "openai", id: "gpt-6.2-sol", variant: "high" } }
+      const m: MissionDocV3 = await h.callRpc("create", {
+        title: "Profiled", objective: "Run with chosen models", profiles: { coordinator, roles: { worker } },
+      })
+      assert.deepEqual({ agent: h.sessions.get(m.sessionID!)?.agent, model: h.sessions.get(m.sessionID!)?.model }, coordinator)
+
+      // A conversation given to coordinate is switched before it starts.
+      h.sessions.set("ses_given", { id: "ses_given", title: "Given", projectID: "prj_demo", model: worker.model })
+      await h.callRpc("create", { title: "Given", objective: "Adopt", sessionID: "ses_given", start: true, profiles: { coordinator } })
+      assert.deepEqual(h.sessions.get("ses_given")?.model, coordinator.model)
+
+      const system: Array<{ type: "text"; text: string }> = []
+      await Effect.runPromise(h.contextHooks[0]!({ sessionID: m.sessionID!, system }))
+      assert.match(system.map(s => s.text).join("\n"), /worker → model openai\/gpt-6\.2-sol#high/)
+    } finally {
+      await h.dispose()
+    }
+  })
+
+  it("ends a scheduled pass whose goal OpenCode paused, at idle or at the next tick after a missed idle", async () => {
+    let now = 1_760_000_000_000
+    const h = await createMockPluginHarness({ now: () => now })
+    try {
+      const m: MissionDocV3 = await h.callRpc("create", {
+        title: "Radar", objective: "Daily radar",
+        schedules: [{ id: "sch_1", name: "Daily", kind: "mission", enabled: true, trigger: { type: "cron", cron: "0 9 * * *", tz: "UTC" } }],
+      })
+      const pause = (reason: string) => h.goals.set(m.sessionID!, { ...h.goals.get(m.sessionID!)!, status: "paused", reason })
+
+      assert.equal((await h.callTool("codenomad_mission_tick", { missionID: m.id, scheduleID: "sch_1" }, m.sessionID!)).outcome, "fired")
+      now += 60_000
+      pause("invalid_prompt")
+      await Effect.runPromise(h.idleHooks[0]!({ sessionID: m.sessionID!, background: [] }))
+      let doc: MissionDocV3 = (await h.callRpc("get", { missionID: m.id })).mission
+      assert.equal(doc.status, "idle")
+      assert.deepEqual([doc.runs.at(-1)?.status, doc.runs.at(-1)?.summary], ["failed", "invalid_prompt"])
+
+      // The idle hook was missed: the session went idle after the pass started, so the next tick closes it and launches.
+      assert.equal((await h.callTool("codenomad_mission_tick", { missionID: m.id, scheduleID: "sch_1" }, m.sessionID!)).outcome, "fired")
+      now += 60_000
+      pause("Not making progress")
+      h.sessions.get(m.sessionID!)!.time = { busy: DateTime.makeUnsafe(now - 30_000), idle: DateTime.makeUnsafe(now) }
+      now += 60_000
+      const next = await h.callTool("codenomad_mission_tick", { missionID: m.id, scheduleID: "sch_1" }, m.sessionID!)
+      assert.equal(next.outcome, "fired")
+      doc = (await h.callRpc("get", { missionID: m.id })).mission
+      assert.deepEqual(doc.runs.slice(-2).map(r => r.status), ["failed", "running"])
     } finally {
       await h.dispose()
     }

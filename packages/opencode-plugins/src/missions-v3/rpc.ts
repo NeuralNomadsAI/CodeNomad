@@ -5,6 +5,7 @@ import type { MissionChangedEvent, MissionRuntimeV3 } from "./runtime"
 import {
   MissionControlActionSchema,
   MissionDocV3Schema,
+  MissionProfilesV3Schema,
   MissionScheduleV3Schema,
   MissionTemplateIdSchema,
   MissionTreeRollupSchema,
@@ -49,6 +50,7 @@ const CreateInputSchema = Schema.Struct({
   notes: Schema.optionalKey(Schema.String),
   template: Schema.optionalKey(MissionTemplateIdSchema),
   schedules: Schema.optionalKey(Schema.Array(MissionScheduleV3Schema)),
+  profiles: Schema.optionalKey(MissionProfilesV3Schema),
   sessionID: Schema.optionalKey(Schema.String),
   start: Schema.optionalKey(Schema.Boolean),
   autoReport: Schema.optionalKey(Schema.Boolean),
@@ -62,6 +64,7 @@ const UpdateInputSchema = Schema.Struct({
   notes: Schema.optionalKey(Schema.String),
   template: Schema.optionalKey(MissionTemplateIdSchema),
   schedules: Schema.optionalKey(Schema.Array(MissionScheduleV3Schema)),
+  profiles: Schema.optionalKey(MissionProfilesV3Schema),
 })
 
 const ControlInputSchema = Schema.Struct({

@@ -1,13 +1,20 @@
 import assert from "node:assert/strict"
 import type { Plugin, Tool } from "@opencode/plugin/effect"
 import type { Goal } from "@opencode/schema/goal"
-import { Deferred, Effect, Exit, Queue, Schema, Scope, Stream } from "effect"
+import { type DateTime, Deferred, Effect, Exit, Queue, Schema, Scope, Stream } from "effect"
 import { missionsV3Plugin } from "./plugin"
 import { CODENOMAD_MISSIONS_V3_RPC_ID } from "./rpc"
 
 export interface MockToolEntry {
   readonly id: string
   readonly tool: Tool.Info<any, any, any, any>
+}
+
+/** The `Session.Info` fields the runtime reads; `time.busy`/`time.idle` are `DateTime.Utc` as in OpenCode. */
+export interface MockSession {
+  id: string; title: string; parentID?: string; projectID?: string
+  agent?: string; model?: { providerID: string; id: string; variant?: string }
+  time?: { busy?: DateTime.Utc; idle?: DateTime.Utc }
 }
 
 export interface MockHarness {
@@ -23,7 +30,7 @@ export interface MockHarness {
   readonly rpcEvents: Array<{ name: string; data: unknown }>
   readonly rpcHandlers: Record<string, (input: any, call: any) => Effect.Effect<any, any>>
   readonly tools: Map<string, MockToolEntry>
-  readonly sessions: Map<string, { id: string; title: string; parentID?: string; projectID?: string }>
+  readonly sessions: Map<string, MockSession>
   readonly contextHooks: Array<(event: { sessionID: string; system: Array<{ type: "text"; text: string }>; tools?: Record<string, unknown> }) => Effect.Effect<void, unknown>>
   readonly idleHooks: Array<(event: { sessionID: string; background: ReadonlyArray<unknown> }) => Effect.Effect<void, unknown>>
   emitGoalChanged(sessionID: string, goal: Goal.State | null): Promise<void>
@@ -66,7 +73,7 @@ export async function createMockPluginHarness(options: MockHarnessOptions = {}):
   const rpcEvents: MockHarness["rpcEvents"] = []
   let rpcHandlers: MockHarness["rpcHandlers"] = {}
   const tools = new Map<string, MockToolEntry>()
-  const sessions = new Map<string, { id: string; title: string; parentID?: string; projectID?: string }>()
+  const sessions = new Map<string, MockSession>()
   const contextHooks: MockHarness["contextHooks"] = []
   const idleHooks: MockHarness["idleHooks"] = []
   const goalEventQueue = await Effect.runPromise(Queue.unbounded<{ data: { sessionID: string; goal: Goal.State | null } }>())
@@ -107,13 +114,20 @@ export async function createMockPluginHarness(options: MockHarnessOptions = {}):
         }),
     },
     session: {
-      create: (input?: { title?: string; parentID?: string }) =>
+      create: (input?: { title?: string; parentID?: string; agent?: string; model?: MockSession["model"] }) =>
         Effect.sync(() => {
           const id = `ses_mock_${++seq}`
-          const info = { id, title: input?.title ?? id, parentID: input?.parentID, projectID: "prj_demo" }
+          const info: MockSession = {
+            id, title: input?.title ?? id, parentID: input?.parentID, projectID: "prj_demo", time: {},
+            ...(input?.agent ? { agent: input.agent } : {}), ...(input?.model ? { model: input.model } : {}),
+          }
           sessions.set(id, info)
           return info
         }),
+      switchAgent: (input: { sessionID: string; agent: string }) =>
+        Effect.sync(() => { const s = sessions.get(input.sessionID); if (s) s.agent = input.agent }),
+      switchModel: (input: { sessionID: string; model: NonNullable<MockSession["model"]> }) =>
+        Effect.sync(() => { const s = sessions.get(input.sessionID); if (s) s.model = input.model }),
       get: (input: { sessionID: string }) =>
         Effect.suspend(() => {
           if (options.failSessionGet?.(input.sessionID)) {
@@ -121,7 +135,7 @@ export async function createMockPluginHarness(options: MockHarnessOptions = {}):
           }
           const found = sessions.get(input.sessionID)
           return found
-            ? Effect.succeed(found)
+            ? Effect.succeed({ time: {}, ...found })
             : Effect.fail(Object.assign(new Error(`Session ${input.sessionID} not found`), {
                 _tag: "Session.NotFoundError",
                 sessionID: input.sessionID,

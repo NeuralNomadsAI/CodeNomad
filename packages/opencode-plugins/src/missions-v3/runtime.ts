@@ -7,16 +7,17 @@ import { Effect } from "effect"
 import type { EventEvaluatorDeps } from "./events"
 import {
   MISSION_GOAL_ARMING_GRACE_MS, MISSION_GOAL_RESTART_REASON, MISSION_MAX_RESTART_RESUMES,
-  MISSION_SESSION_PERMISSIONS, MissionNativeBridge, buildOpeningPrompt, defaultRunShell,
+  MISSION_SESSION_PERMISSIONS, MissionNativeBridge, buildOpeningPrompt, defaultRunShell, executionCreateFields,
   formatUpwardNotice, mapMissionStatusToNodeStatus, mapReportToNodeStatus, renderDescendantContext,
   renderMissionContext, stripScheduleServerFields, type MissionScheduleInput,
 } from "./runtime-helpers"
 import { withMissionLifecycleLock } from "./runtime-locks"
-import { runScheduleTick, type ScheduleTickResult } from "./runtime-schedule"
+import { closeIdlePass, idlePassEnd, runScheduleTick, type ScheduleTickResult } from "./runtime-schedule"
 import {
   MISSION_OBJECTIVE_MAX, MISSION_SUMMARY_MAX, MISSION_TITLE_MAX, MISSION_V3_VERSION,
   isTerminalMissionStatus, makeId, ownedByProject, trimText,
-  type MissionControlAction, type MissionDocV3, type MissionNodeStatus, type MissionNodeV3,
+  type MissionControlAction, type MissionDocV3, type MissionExecutionV3, type MissionNodeStatus, type MissionNodeV3,
+  type MissionProfilesV3,
   type MissionReportOutcome, type MissionReportV3, type MissionRunV3, type MissionScheduleV3,
   type MissionStatus, type MissionTemplateId, type MissionTreeRollup,
 } from "./schema"
@@ -41,6 +42,7 @@ export interface CreateMissionInput {
   readonly notes?: string
   readonly template?: MissionTemplateId
   readonly schedules?: readonly (MissionScheduleV3 | MissionScheduleInput)[]
+  readonly profiles?: MissionProfilesV3
   readonly sessionID?: string
   readonly start?: boolean
   readonly autoReport?: boolean
@@ -54,6 +56,7 @@ export interface UpdateMissionInput {
   readonly notes?: string
   readonly template?: MissionTemplateId
   readonly schedules?: readonly (MissionScheduleV3 | MissionScheduleInput)[]
+  readonly profiles?: MissionProfilesV3
 }
 
 export interface TaskManageInput {
@@ -146,10 +149,12 @@ export class MissionRuntimeV3 {
     title: string,
     parentSessionID?: string,
     directory: string = this.ctx.location.directory,
+    execution?: MissionExecutionV3,
   ): Promise<string> {
     const createdSession = await this.native.run(
       this.ctx.session.create({
         title,
+        ...executionCreateFields(execution),
         ...(parentSessionID ? { parentID: Session.ID.make(parentSessionID) } : {}),
         location: { directory: AbsolutePath.make(directory) },
         metadata: { "codenomad.mission": { version: MISSION_V3_VERSION, missionID: id, rootID, parentID } },
@@ -173,7 +178,8 @@ export class MissionRuntimeV3 {
       throw new Error("Calendar coordinator belongs to another project")
     }
     const parent = !existing && doc.parentID ? await this.store.get(doc.parentID) : undefined
-    const sessionID = existing?.id ?? await this.createMissionSession(doc.id, doc.rootID, doc.parentID, doc.title, parent?.sessionID, directory)
+    const sessionID = existing?.id
+      ?? await this.createMissionSession(doc.id, doc.rootID, doc.parentID, doc.title, parent?.sessionID, directory, doc.profiles?.coordinator)
     return this.store.update(doc.id, doc.revision, ({ migrationCalendarDirectory: _, ...current }) => ({
       ...current, sessionID,
     }))
@@ -212,7 +218,8 @@ export class MissionRuntimeV3 {
     const shouldStart = input.start ?? !hasSchedules
     const initialStatus: MissionStatus = shouldStart ? "running" : hasSchedules ? "idle" : "draft"
 
-    const sessionID = input.sessionID ?? await this.createMissionSession(id, rootID, parentID, title, parent?.sessionID)
+    const sessionID = input.sessionID
+      ?? await this.createMissionSession(id, rootID, parentID, title, parent?.sessionID, undefined, input.profiles?.coordinator)
 
     const runs: MissionRunV3[] = shouldStart
       ? [{ id: makeId("run"), trigger: parent ? "parent" : "manual", status: "running", startedAt: ts }]
@@ -223,6 +230,7 @@ export class MissionRuntimeV3 {
         version: MISSION_V3_VERSION, id, projectID: this.store.projectID, projectCanonical: this.store.projectCanonical,
         parentID, rootID, title, objective, ...(input.notes ? { notes: input.notes } : {}),
         template: input.template ?? "custom", status: initialStatus, sessionID,
+        ...(input.profiles ? { profiles: input.profiles } : {}),
         autoReport: input.autoReport ?? (parentID !== null),
         nodes: [], schedules, runs, reports: [], revision: 1, createdAt: ts, updatedAt: ts,
       })
@@ -248,6 +256,8 @@ export class MissionRuntimeV3 {
       return doc
     })
     if (shouldStart && created.sessionID) {
+      // A conversation given to coordinate takes the coordinator's execution before it starts.
+      await this.native.applyExecution(created.sessionID, created.profiles?.coordinator)
       await this.native.promptSession(created.sessionID, buildOpeningPrompt(created))
     }
     return created
@@ -285,6 +295,7 @@ export class MissionRuntimeV3 {
           ...(input.notes !== undefined ? { notes: input.notes } : {}),
           ...(input.template !== undefined ? { template: input.template } : {}),
           ...(input.schedules !== undefined ? { schedules: nextSchedules } : {}),
+          ...(input.profiles !== undefined ? { profiles: input.profiles } : {}),
         }
       })
       doc = await this.native.syncAutomations(doc, previousSchedules)
@@ -554,7 +565,8 @@ export class MissionRuntimeV3 {
       let sessionID = current.sessionID
       if (!sessionID) {
         const parent = current.parentID ? await this.store.get(current.parentID) : undefined
-        sessionID = await this.createMissionSession(current.id, current.rootID, current.parentID, current.title, parent?.sessionID)
+        sessionID = await this.createMissionSession(
+          current.id, current.rootID, current.parentID, current.title, parent?.sessionID, undefined, current.profiles?.coordinator)
       }
       let started = await this.store.update(current.id, current.revision, cur => ({
         ...cur,
@@ -575,6 +587,7 @@ export class MissionRuntimeV3 {
       return { affectedIDs: [], mission: startResult.mission }
     }
     if (startResult.mission.sessionID) {
+      await this.native.applyExecution(startResult.mission.sessionID, startResult.mission.profiles?.coordinator)
       await this.native.promptSession(startResult.mission.sessionID, buildOpeningPrompt(startResult.mission))
     }
     return { affectedIDs: [startResult.mission.id], mission: startResult.mission }
@@ -809,14 +822,10 @@ export class MissionRuntimeV3 {
         const live = await this.native.readGoal(sessionID)
         if (this.isAborted()) return
         if (live === null && armingAt !== undefined && ts - armingAt < MISSION_GOAL_ARMING_GRACE_MS) return
-        if (live === null || (live !== "unavailable" && live.status === "complete")) {
-          const updated = await this.store.update(mission.id, undefined, cur => ({
-            ...cur, status: "idle",
-            runs: cur.runs.map((r, idx) => (idx === cur.runs.length - 1 && r.status === "running" ? { ...r, status: "completed", endedAt: ts } : r)),
-          }))
-          this.armedInThisProcess.delete(updated.id)
-          await this.native.clearGoal(updated)
-          this.emit(updated)
+        const end = live === "unavailable" ? undefined : idlePassEnd(live)
+        if (end) {
+          this.armedInThisProcess.delete(mission.id)
+          await closeIdlePass({ store: this.store, native: this.native, emit: doc => this.emit(doc) }, mission, end, ts)
         }
       })
     }

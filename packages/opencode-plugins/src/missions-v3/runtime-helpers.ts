@@ -1,14 +1,18 @@
 import { execFile } from "node:child_process"
 import { promisify } from "node:util"
 import type { Plugin } from "@opencode/plugin/effect"
+import { Agent } from "@opencode/schema/agent"
 import { Automation } from "@opencode/schema/automation"
 import { Goal } from "@opencode/schema/goal"
+import { Model } from "@opencode/schema/model"
 import { Session } from "@opencode/schema/session"
-import { Effect } from "effect"
+import { DateTime, Effect, Schema } from "effect"
 import { formatPlaybookHint } from "./playbooks"
 import {
   trimText,
   type MissionDocV3,
+  type MissionExecutionV3,
+  type MissionProfilesV3,
   type MissionNodeStatus,
   type MissionNodeV3,
   type MissionReportOutcome,
@@ -19,6 +23,14 @@ import {
 import type { MissionStoreV3 } from "./store"
 
 const execFileAsync = promisify(execFile)
+const decodeModelRef = Schema.decodeUnknownSync(Model.Ref)
+
+/** Session creation fields for an execution: an unreadable model is left to OpenCode's default. */
+export function executionCreateFields(execution: MissionExecutionV3 | undefined): { agent?: Agent.ID; model?: Model.Ref } {
+  let model: Model.Ref | undefined
+  try { model = execution?.model ? decodeModelRef(execution.model) : undefined } catch { model = undefined }
+  return { ...(execution?.agent ? { agent: Agent.ID.make(execution.agent) } : {}), ...(model ? { model } : {}) }
+}
 
 export const MISSION_TICK_CODE = "return { state: { last: await tools.codenomad.mission_tick(args) } }"
 export const MISSION_GOAL_RESTART_REASON = "The server restarted while the goal was active"
@@ -75,6 +87,21 @@ export function buildGoalObjective(mission: Pick<MissionDocV3, "title" | "object
   return `Mission: ${body} — ${suffix}`.slice(0, GOAL_OBJECTIVE_MAX)
 }
 
+function formatExecution(execution: MissionExecutionV3): string {
+  const model = execution.model
+    ? `${execution.model.providerID}/${execution.model.id}${execution.model.variant ? `#${execution.model.variant}` : ""}`
+    : undefined
+  return [execution.agent && `agent ${execution.agent}`, model && `model ${model}`].filter(Boolean).join(", ")
+}
+
+/** How the coordinator runs each task role, as a native subagent call; empty without role profiles. */
+export function formatRoleProfiles(profiles: MissionProfilesV3 | undefined): string {
+  const roles = Object.entries(profiles?.roles ?? {}).filter(([, execution]) => formatExecution(execution))
+  if (roles.length === 0) return ""
+  return `Run each task through the native subagent tool with its role's execution: ${
+    roles.map(([role, execution]) => `${role} → ${formatExecution(execution)}`).join("; ")}.`
+}
+
 export function mapReportToNodeStatus(outcome: MissionReportOutcome): MissionNodeStatus {
   if (outcome === "completed") return "completed"
   if (outcome === "failed") return "failed"
@@ -99,6 +126,7 @@ export function buildOpeningPrompt(doc: MissionDocV3, triggerNote?: string): str
     ...(doc.notes ? ["", `Notes: ${doc.notes}`] : []),
     "",
     formatPlaybookHint(doc.template),
+    ...(formatRoleProfiles(doc.profiles) ? ["", formatRoleProfiles(doc.profiles)] : []),
     "",
     "Use Code Mode (`execute`) with tools.mission.task for worker tasks, tools.mission.manage for sub-Missions, tools.mission.read to inspect the tree, and tools.mission.report when done or blocked.",
   ].join("\n")
@@ -137,6 +165,7 @@ export function renderMissionContext(mission: MissionDocV3, node?: MissionNodeV3
       ...(mission.parentID ? [`Parent: ${mission.parentID} (autoReport=${mission.autoReport})`] : []),
       `Objective: ${trimText(mission.objective, 420)}`,
       formatPlaybookHint(mission.template),
+      ...(formatRoleProfiles(mission.profiles) ? [trimText(formatRoleProfiles(mission.profiles), 400)] : []),
       ...(nodeLines.length ? ["Nodes:", ...nodeLines] : ["Nodes: none"]),
       ...(schLines.length ? ["Schedules:", ...schLines] : []),
       "Code Mode tools (`execute`): tools.mission.manage, tools.mission.read, tools.mission.task, tools.mission.report.",
@@ -358,6 +387,33 @@ export class MissionNativeBridge {
       this.ctx.session.prompt({ sessionID: Session.ID.make(sessionID), text, delivery: "queue" }).pipe(Effect.as(undefined)),
       undefined,
     )
+  }
+
+  /** Puts the session on this execution, switching only what differs; a failed read or switch leaves it as it was. */
+  async applyExecution(sessionID: string, execution: MissionExecutionV3 | undefined): Promise<void> {
+    if (!execution?.agent && !execution?.model) return
+    const id = Session.ID.make(sessionID)
+    const info = await this.runSafe(this.ctx.session.get({ sessionID: id }).pipe(Effect.map(value => value as Session.Info | undefined)), undefined)
+    if (!info) return
+    const { agent, model } = executionCreateFields(execution)
+    if (agent && info.agent !== agent) {
+      await this.runSafe(this.ctx.session.switchAgent({ sessionID: id, agent }).pipe(Effect.as(undefined)), undefined)
+    }
+    if (model && (info.model?.providerID !== model.providerID || info.model?.id !== model.id || info.model?.variant !== model.variant)) {
+      await this.runSafe(this.ctx.session.switchModel({ sessionID: id, model }).pipe(Effect.as(undefined)), undefined)
+    }
+  }
+
+  /** Whether the session is executing (its latest execution started after the previous one ended), and when it last went idle. */
+  async sessionActivity(sessionID: string): Promise<{ busy: boolean; idleAt?: number } | "unavailable"> {
+    const info = await this.runSafe(
+      this.ctx.session.get({ sessionID: Session.ID.make(sessionID) }).pipe(Effect.map(value => value as Session.Info | undefined)),
+      undefined,
+    )
+    if (!info) return "unavailable"
+    const busyAt = info.time.busy === undefined ? undefined : DateTime.toEpochMillis(info.time.busy)
+    const idleAt = info.time.idle === undefined ? undefined : DateTime.toEpochMillis(info.time.idle)
+    return { busy: busyAt !== undefined && (idleAt === undefined || busyAt > idleAt), ...(idleAt !== undefined ? { idleAt } : {}) }
   }
 
   interruptSession(sessionID: string): Promise<void> {

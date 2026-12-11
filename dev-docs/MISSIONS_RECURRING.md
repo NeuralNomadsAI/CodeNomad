@@ -15,3 +15,5 @@ Mission schedules live directly inside `MissionDocV3.schedules[]` (`packages/ope
   - `branch-commits`: local `git rev-parse --verify <ref>`
   - `remote-branch-commits`, `repository-activity`, `github-*`: authenticated forge API queries via `src/forge/`
 - If a Mission is already `running` when a tick arrives, the tick records `lastOutcome: "skipped"` rather than overlapping runs.
+- A pass also ends when its coordinator goes idle without a final report: a cleared or completed goal completes it, a goal OpenCode paused (a refused prompt, no progress) fails it with the goal's reason (`idlePassEnd`). The idle hook applies this; a tick applies it too when the session went idle after the pass started, covering an idle event missed across a restart.
+- Before each launch the coordinator session is switched to `profiles.coordinator` (agent, model and variant); `profiles.roles` reaches the coordinator through its Mission context so it runs each task with that role's execution.

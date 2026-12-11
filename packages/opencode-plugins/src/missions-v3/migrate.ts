@@ -1,6 +1,7 @@
 import type { Automation } from "@opencode/schema/automation"
-import type { Schema } from "effect"
+import { Option, Schema } from "effect"
 import {
+  MissionProfilesV3Schema, type MissionProfilesV3,
   MISSION_MAX_NODES, MISSION_MAX_REPORTS, MISSION_MAX_RUNS, MISSION_MAX_SCHEDULES,
   MISSION_OBJECTIVE_MAX, MISSION_TITLE_MAX, MISSION_V3_VERSION,
   GLOBAL_PROJECT_ID as GLOBAL_PROJECT, decodeMissionDocOption, missionDocKey, missionMigratedKey, missionProjectPrefix,
@@ -34,6 +35,9 @@ const str = (v: unknown): string | undefined => (typeof v === "string" && v.trim
 const num = (v: unknown): number | undefined => (typeof v === "number" && Number.isFinite(v) ? v : undefined)
 const toTemplate = (v: unknown): MissionTemplateId =>
   typeof v === "string" && VALID_TEMPLATES.has(v as MissionTemplateId) ? (v as MissionTemplateId) : "custom"
+const decodeProfiles = Schema.decodeUnknownOption(MissionProfilesV3Schema)
+/** v2 profiles share the v3 shape; unreadable ones are dropped, leaving OpenCode's defaults. */
+const toProfiles = (v: unknown): MissionProfilesV3 | undefined => (isObj(v) ? Option.getOrUndefined(decodeProfiles(v)) : undefined)
 
 async function scanAll(storage: MissionStorageAdapter, prefix: string): Promise<Array<{ key: string; value: Schema.Json }>> {
   const entries: Array<{ key: string; value: Schema.Json }> = []
@@ -195,7 +199,7 @@ function breakBlockedByCycles(nodes: readonly MissionNodeV3[]): MissionNodeV3[] 
 
 interface ReplayedJournal {
   id: string; deleted: boolean; title?: string; objective?: string; notes?: string; template?: MissionTemplateId
-  sessionID?: string; preparedByMissionID?: string; status?: MissionStatus; runState?: string; summary?: string
+  profiles?: MissionProfilesV3; sessionID?: string; preparedByMissionID?: string; status?: MissionStatus; runState?: string; summary?: string
   createdAt?: number; updatedAt?: number; nodes: Map<string, MissionNodeV3>; reports: MissionReportV3[]
 }
 
@@ -220,6 +224,7 @@ function replayJournalEvents(missionID: string, events: JsonObj[]): ReplayedJour
       st.title = str(evt.title) ?? st.title; st.objective = str(evt.objective) ?? st.objective
       if (typeof evt.notes === "string") st.notes = evt.notes
       st.template = toTemplate(evt.template)
+      st.profiles = toProfiles(evt.profiles) ?? st.profiles
       if (isObj(evt.coordinator) && str(evt.coordinator.sessionID)) st.sessionID = str(evt.coordinator.sessionID)
       if (isObj(evt.preparedBy) && str(evt.preparedBy.missionID)) st.preparedByMissionID = str(evt.preparedBy.missionID)
       st.status = st.status ?? (evt.prepared === true ? "draft" : "running")
@@ -423,6 +428,7 @@ async function convertLegacy(
       ?? trimText(str(cfg?.objective) ?? journal?.objective ?? id, 80)
     const objective = str(calendar?.args.objective) ?? str(cfg?.objective) ?? journal?.objective ?? title
     const notes = str(calendar?.args.notes) ?? (typeof cfg?.notes === "string" ? cfg.notes : journal?.notes)
+    const profiles = toProfiles(calendar?.args.profiles) ?? toProfiles(cfg?.profiles) ?? journal?.profiles
     const oneTime = rawDoc && isObj(rawDoc.oneTime) ? rawDoc.oneTime : undefined
     const pending = rawDoc && isObj(rawDoc.pending) ? rawDoc.pending : undefined
     const calSlot = calendar?.slot ?? calendarByMission.get(id)
@@ -490,6 +496,7 @@ async function convertLegacy(
       version: MISSION_V3_VERSION, id, projectID, projectCanonical, parentID: null, rootID: id,
       title: safeTitle, objective: safeObjective, ...(notes ? { notes } : {}),
       template: toTemplate(calendar?.args.template ?? cfg?.template ?? journal?.template),
+      ...(profiles ? { profiles } : {}),
       status, ...(sessionID ? { sessionID } : {}), autoReport: false,
       ...(calendar ? { migrationCalendarDirectory: calendar.directory } : {}),
       nodes: safeNodes,

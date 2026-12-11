@@ -1,7 +1,8 @@
+import type { Goal } from "@opencode/schema/goal"
 import { evaluateConditions, type EventEvaluatorDeps } from "./events"
 import { buildOpeningPrompt, type MissionNativeBridge } from "./runtime-helpers"
 import { withMissionLifecycleLock, withScheduleTickLock } from "./runtime-locks"
-import { isTerminalMissionStatus, makeId, type MissionDocV3, type MissionRunV3 } from "./schema"
+import { MISSION_SUMMARY_MAX, isTerminalMissionStatus, makeId, trimText, type MissionDocV3, type MissionRunV3 } from "./schema"
 import { MissionStoreError, type MissionStoreV3 } from "./store"
 
 export interface ScheduleTickResult {
@@ -36,6 +37,49 @@ function assertScheduleRunnable(cur: MissionDocV3, scheduleID: string) {
   return sch
 }
 
+export type IdlePassEnd = Pick<MissionRunV3, "status" | "summary">
+
+/**
+ * How a scheduled pass ends once its coordinator is idle: a cleared or completed goal completes it; a goal
+ * OpenCode paused (a refused prompt, no progress) fails it with that reason. An active goal keeps it running.
+ */
+export function idlePassEnd(goal: Goal.State | null): IdlePassEnd | undefined {
+  if (goal === null || goal.status === "complete") return { status: "completed" }
+  if (goal.status === "paused") {
+    return { status: "failed", ...(goal.reason ? { summary: trimText(goal.reason, MISSION_SUMMARY_MAX) } : {}) }
+  }
+  return undefined
+}
+
+/** Ends the scheduled Mission's running pass and returns it to idle; the caller holds its lifecycle lock. */
+export async function closeIdlePass(
+  ctx: Pick<ScheduleTickContext, "store" | "native" | "emit">, mission: MissionDocV3, end: IdlePassEnd, ts: number,
+): Promise<MissionDocV3> {
+  const closed = await ctx.store.update(mission.id, undefined, cur => ({
+    ...cur, status: "idle",
+    runs: cur.runs.map((r, idx) => (idx === cur.runs.length - 1 && r.status === "running" ? { ...r, ...end, endedAt: ts } : r)),
+  }))
+  await ctx.native.clearGoal(closed)
+  ctx.emit(closed)
+  return closed
+}
+
+/** A pass whose coordinator went idle after it started, and whose idle hook was missed (a restart), ends at the next tick. */
+async function closeMissedIdlePass(ctx: ScheduleTickContext, mission: MissionDocV3, ts: number): Promise<MissionDocV3 | undefined> {
+  const run = mission.runs.at(-1)
+  if (!mission.sessionID || run?.status !== "running") return undefined
+  const activity = await ctx.native.sessionActivity(mission.sessionID)
+  if (activity === "unavailable" || activity.busy || activity.idleAt === undefined || activity.idleAt <= run.startedAt) return undefined
+  const goal = await ctx.native.readGoal(mission.sessionID)
+  const end = goal === "unavailable" ? undefined : idlePassEnd(goal)
+  if (!end) return undefined
+  return withMissionLifecycleLock(ctx.store.projectToken, mission.id, async () => {
+    const current = await ctx.store.get(mission.id)
+    if (current?.status !== "running" || current.runs.at(-1)?.id !== run.id || current.runs.at(-1)?.status !== "running") return undefined
+    return closeIdlePass(ctx, current, end, ts)
+  })
+}
+
 export function runScheduleTick(
   ctx: ScheduleTickContext,
   missionID: string,
@@ -59,6 +103,7 @@ async function runScheduleTickLocked(
   if (mission.status === "paused" || isTerminalMissionStatus(mission.status)) {
     return { outcome: "skipped", reason: `mission-${mission.status}` }
   }
+  if (mission.status === "running") mission = await closeMissedIdlePass(ctx, mission, ts) ?? mission
   if (mission.status === "running") {
     try {
       const skipped = await ctx.store.update(missionID, undefined, cur => {
@@ -192,6 +237,7 @@ async function runScheduleTickLocked(
     const text = activeSchedule.kind === "prompt" && activeSchedule.prompt
       ? `${activeSchedule.prompt}${eventSummary ? `\n\nEvent: ${eventSummary}` : ""}`
       : buildOpeningPrompt(mission, `Schedule "${activeSchedule.name}"${eventSummary ? ` (${eventSummary})` : ""}`)
+    await ctx.native.applyExecution(mission.sessionID, mission.profiles?.coordinator)
     await ctx.native.promptSession(mission.sessionID, text)
   }
   return { outcome: "fired", runID }

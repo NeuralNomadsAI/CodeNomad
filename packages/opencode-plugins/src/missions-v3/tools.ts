@@ -5,6 +5,7 @@ import {
   MissionControlActionSchema,
   MissionEventConditionV3Schema,
   MissionNodeStatusSchema,
+  MissionProfilesV3Schema,
   MissionReportOutcomeSchema,
   MissionTemplateIdSchema,
   MissionTriggerV3Schema,
@@ -54,6 +55,7 @@ const ManageInputSchema = Schema.Struct({
   notes: Schema.optionalKey(Schema.String),
   template: Schema.optionalKey(MissionTemplateIdSchema),
   schedules: Schema.optionalKey(Schema.Array(ManageScheduleInputSchema)),
+  profiles: Schema.optionalKey(MissionProfilesV3Schema),
   start: Schema.optionalKey(Schema.Boolean),
   expectedRevision: Schema.optionalKey(Schema.Number),
   controlAction: Schema.optionalKey(MissionControlActionSchema),
@@ -138,6 +140,7 @@ export function registerMissionsV3Tools(ctx: Plugin.Context, runtime: MissionRun
               ...(input.notes !== undefined ? { notes: input.notes } : {}),
               ...(input.template !== undefined ? { template: input.template } : {}),
               ...(input.schedules !== undefined ? { schedules: input.schedules } : {}),
+              ...(input.profiles !== undefined ? { profiles: input.profiles } : {}),
               ...(input.start !== undefined ? { start: input.start } : {}),
             })
           }
@@ -152,6 +155,7 @@ export function registerMissionsV3Tools(ctx: Plugin.Context, runtime: MissionRun
               ...(input.notes !== undefined ? { notes: input.notes } : {}),
               ...(input.template !== undefined ? { template: input.template } : {}),
               ...(input.schedules !== undefined ? { schedules: input.schedules } : {}),
+              ...(input.profiles !== undefined ? { profiles: input.profiles } : {}),
             })
           }
           if (!input.controlAction) {
