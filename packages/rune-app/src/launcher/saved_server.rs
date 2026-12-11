@@ -9,11 +9,14 @@ pub(crate) struct Selection {
     connection: Option<Connection>,
     allow_secrets: bool,
     expected_server: Option<String>,
-    pub(super) recent_folders: Option<Vec<serde_json::Value>>,
+    pub(super) recent_folders: RecentFolders,
     pub(crate) username: TextEdit,
     pub(crate) pairing: TextEdit,
     pub(crate) info_open: bool,
 }
+
+// Tab captures of a connection share the result of writes completed while another tab is active.
+pub(super) type RecentFolders = std::sync::Arc<std::sync::Mutex<Option<Vec<serde_json::Value>>>>;
 
 #[cfg(test)]
 impl Selection {
@@ -36,7 +39,7 @@ impl Selection {
             }),
             allow_secrets: false,
             expected_server: Some(server),
-            recent_folders: None,
+            recent_folders: Default::default(),
             username: TextEdit::default(),
             pairing: TextEdit::default(),
             info_open: false,
@@ -194,11 +197,8 @@ pub(crate) fn activate(l: &mut Launcher, selected: Option<Selection>) -> bool {
             {
                 l.projects = conn.projects.clone();
             }
-            if next.recent_folders.is_none() {
-                next.recent_folders = l
-                    .saved_server
-                    .as_ref()
-                    .and_then(|current| current.recent_folders.clone());
+            if let Some(current) = &l.saved_server {
+                next.recent_folders = current.recent_folders.clone();
             }
             connection::watch_catalogue(l);
             next.connection = Connection::capture(l);
@@ -306,7 +306,7 @@ pub(crate) fn select(
             connection: None,
             allow_secrets,
             expected_server: None,
-            recent_folders: None,
+            recent_folders: Default::default(),
             username: TextEdit::default(),
             pairing: TextEdit::default(),
             info_open: false,
@@ -555,7 +555,7 @@ pub(crate) fn restore(
             connection: None,
             allow_secrets,
             expected_server: Some(server),
-            recent_folders: None,
+            recent_folders: Default::default(),
             username: TextEdit::default(),
             pairing: TextEdit::default(),
             info_open: false,

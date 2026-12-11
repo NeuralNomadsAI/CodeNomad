@@ -69,7 +69,7 @@ pub(super) fn apply(s: &mut State, result: Result<Reply>, ctx: ReplyContext, tx:
         }
         Ok(Reply::SavedServerConnected(backend, projects, server_id, recents)) => {
             if !stale_connection && let Some(server) = &mut l.saved_server {
-                server.recent_folders = recents;
+                server.recent_folders = std::sync::Arc::new(std::sync::Mutex::new(recents));
                 server.profile.tls_pin = backend.client.relay_tls_pin().cloned();
                 apply_connected(s, backend, Some(projects), server_id, selected, tx);
             }

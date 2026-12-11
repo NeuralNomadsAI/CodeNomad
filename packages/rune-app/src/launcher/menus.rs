@@ -171,7 +171,7 @@ pub(crate) fn current_recent_rows(s: &State) -> Option<Vec<serde_json::Value>> {
         .and_then(|b| l.recent_writes.iter().find(|q| q.matches(b)))
         .map(|q| q.rows.clone())
         .or_else(|| match &l.saved_server {
-            Some(server) => server.recent_folders.clone(),
+            Some(server) => server.recent_folders.lock().unwrap().clone(),
             None => crate::settings::recent_folders_raw(s),
         })
 }
@@ -282,6 +282,7 @@ use codenomad_client::settings::PatchOutcome;
 
 pub(super) struct RecentWrite {
     backend: Backend,
+    saved: Option<saved_server::RecentFolders>,
     base: Rows,
     sent: Rows,
     rows: Rows,
@@ -291,12 +292,20 @@ pub(super) struct RecentWrite {
 impl RecentWrite {
     fn matches(&self, backend: &Backend) -> bool {
         self.backend.client.same_connection(&backend.client)
+            || self.backend.client.same_relay_generation(&backend.client)
     }
 
-    fn start(backend: Backend, base: Rows, rows: Rows, wake: rune::Waker) -> Self {
+    fn start(
+        backend: Backend,
+        saved: Option<saved_server::RecentFolders>,
+        base: Rows,
+        rows: Rows,
+        wake: rune::Waker,
+    ) -> Self {
         let (tx, rx) = bounded(1);
         let job = Self {
             backend: backend.clone(),
+            saved,
             base: base.clone(),
             sent: rows.clone(),
             rows: rows.clone(),
@@ -343,8 +352,22 @@ fn enqueue(l: &mut Launcher, backend: Backend, base: Rows, rows: Rows) {
     if let Some(q) = l.recent_writes.iter_mut().find(|q| q.matches(&backend)) {
         q.rows = rows;
     } else {
-        l.recent_writes
-            .push(RecentWrite::start(backend, base, rows, l.wake.clone()));
+        let saved = l
+            .saved_server
+            .as_ref()
+            .filter(|_| {
+                l.connection
+                    .as_ref()
+                    .is_some_and(|b| b.client.same_connection(&backend.client))
+            })
+            .map(|server| server.recent_folders.clone());
+        l.recent_writes.push(RecentWrite::start(
+            backend,
+            saved,
+            base,
+            rows,
+            l.wake.clone(),
+        ));
     }
 }
 
@@ -722,6 +745,7 @@ pub(super) fn poll_recent_save(s: &mut State) -> bool {
             };
             *q = RecentWrite::start(
                 q.backend.clone(),
+                q.saved.clone(),
                 base.clone(),
                 q.rows.clone(),
                 wake.clone(),
@@ -735,11 +759,16 @@ pub(super) fn poll_recent_save(s: &mut State) -> bool {
                 None
             }
         };
+        if let Some(saved) = &q.saved {
+            *saved.lock().unwrap() = value
+                .as_ref()
+                .and_then(|v| v["recentFolders"].as_array().cloned());
+        }
         if l.connection.as_ref().is_some_and(|b| q.matches(b)) {
             l.custom_names.clear();
             l.removed_recents.clear();
             if let Some(server) = &mut l.saved_server {
-                server.recent_folders = value
+                *server.recent_folders.lock().unwrap() = value
                     .as_ref()
                     .and_then(|v| v["recentFolders"].as_array().cloned());
             }
@@ -773,6 +802,19 @@ pub(super) fn poll_recent_save(s: &mut State) -> bool {
 mod tests {
     use super::{MAX_RECENT_FOLDERS, merge_recent_folders_diff};
     use serde_json::json;
+
+    #[test]
+    fn reopening_a_saved_folder_keeps_a_concurrent_rename_and_the_newer_timestamp() {
+        let initial = vec![json!({"path": "/srv/a", "lastAccessed": 1})];
+        let next = super::upsert_recent_row(initial.clone(), "/srv/a", 5, None);
+        for timestamp in [3, 7] {
+            let current =
+                vec![json!({"path": "/srv/a", "projectName": "Alpha", "lastAccessed": timestamp})];
+            let merged = merge_recent_folders_diff(&initial, &next, current);
+            assert_eq!(merged[0]["projectName"], "Alpha");
+            assert_eq!(merged[0]["lastAccessed"], timestamp.max(5));
+        }
+    }
 
     #[test]
     fn merge_recent_folders_diff_preserves_concurrent_remote_edits_and_applies_local_changes() {

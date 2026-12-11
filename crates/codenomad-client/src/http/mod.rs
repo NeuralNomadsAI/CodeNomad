@@ -189,6 +189,11 @@ impl Http {
     pub fn relayed(&self) -> bool {
         self.8.is_some()
     }
+
+    /// Reopening a saved destination can create a fresh client for the same live relay.
+    pub fn same_relay_generation(&self, other: &Self) -> bool {
+        matches!((&self.8, &other.8), (Some(a), Some(b)) if a.base == b.base && a.proof == b.proof)
+    }
 }
 
 pub(crate) fn filter_hides_tool(filter: Option<&str>, name: &str) -> bool {
