@@ -156,13 +156,14 @@ pub struct Located {
     target: Option<usize>,
     rect: [f32; 4],
     viewport: [f32; 4],
+    visible_height: f32,
 }
 
 impl Located {
     fn at(self, y: f32, previous: Option<SectionDropPreview>) -> SectionDropPreview {
         let grab = previous.map_or(y - self.rect[1], |p| p.grab);
         let top = self.viewport[1];
-        let bottom = top + (self.viewport[3] - self.rect[3]).max(0.0);
+        let bottom = top + (self.viewport[3] - self.visible_height).max(0.0);
         SectionDropPreview {
             from: self.from,
             to: self.target.unwrap_or(self.from),
@@ -175,6 +176,7 @@ impl Located {
 
 pub(super) fn locate(elements: &[ElementInfo], source: &str, [x, y]: [f32; 2]) -> Option<Located> {
     let source_key = format!("status-slot-{source}");
+    let header_key = format!("status-section-header-{source}");
     let source = elements
         .iter()
         .find(|e| e.key.as_deref() == Some(&source_key) && !e.exiting)?;
@@ -225,11 +227,21 @@ pub(super) fn locate(elements: &[ElementInfo], source: &str, [x, y]: [f32; 2]) -
     {
         target = Some(last_pos);
     }
+    // An expanded section can exceed the viewport. Keep its header under the pointer.
+    let visible_height = if source.rect[3] >= viewport.rect[3] {
+        elements
+            .iter()
+            .find(|e| e.key.as_deref() == Some(&header_key) && !e.exiting)
+            .map_or(0.0, |e| e.rect[3])
+    } else {
+        source.rect[3]
+    };
     Some(Located {
         from: from?,
         target,
         rect: source.rect,
         viewport: viewport.rect,
+        visible_height,
     })
 }
 
@@ -432,10 +444,31 @@ mod tests {
         scrolled.frame(0.01);
         scrolled.frame(0.01);
         let elements = scrolled.elements();
-        let item = elements.iter().find(|el| el.key.as_deref() == Some("Usage")).unwrap();
+        let item = elements
+            .iter()
+            .find(|el| el.key.as_deref() == Some("Usage"))
+            .unwrap();
         assert!(item.rect[1] + item.rect[3] <= 200.5);
         scrolled.pointer_up(gx, 199.0);
         scrolled.frame(0.01);
+
+        let mut tall = Runtime::new(
+            DragState {
+                order: vec![0, 1, 2],
+                drag: SectionDragState::default(),
+            },
+            view,
+            (240.0, 110.0),
+            Env::new(true, 1.0),
+        );
+        tall.frame(0.0);
+        let (x, y) = tall.find("status-grip-Permissions").unwrap();
+        tall.pointer_down(x, y);
+        tall.frame(0.01);
+        tall.pointer_move(x, 70.0);
+        tall.frame(0.01);
+        tall.frame(0.01);
+        assert!((tall.find("status-grip-Permissions").unwrap().1 - 70.0).abs() < 2.0);
 
         // 3. Wheel-scrolling mid-drag without pointer movement refreshes the destination so
         //    it stays aligned with what Phase::Up commits.

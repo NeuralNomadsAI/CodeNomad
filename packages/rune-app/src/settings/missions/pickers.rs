@@ -240,13 +240,14 @@ pub(super) fn build_variant_picker<S: 'static>(
     role: &'static str,
     selected: Option<&MissionExecution>,
     selected_model: Option<&ProfileModel>,
+    inherited_variant: Option<&str>,
     disabled: bool,
     open_picker: Option<Picker>,
     layers: &mut Vec<El>,
     set_picker: impl Fn(&mut S, Option<Picker>) + Copy + 'static,
     change_role: impl Fn(&mut S, &'static str, Option<MissionExecution>) + Clone + 'static,
 ) -> El {
-    let native = t("missions.control.execution.nativeDefault");
+    let native = inherited_variant.unwrap_or_else(|| t("missions.control.execution.nativeDefault"));
     let unavailable = t("missions.control.profiles.unavailable");
     let has_model = selected.and_then(|e| e.model.as_ref()).is_some();
     let control_disabled = disabled || !has_model;

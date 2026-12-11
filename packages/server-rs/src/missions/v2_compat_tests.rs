@@ -1350,6 +1350,21 @@ fn control_response_emits_v2_lifecycle_receipt_for_client_settlement() {
 }
 
 #[test]
+fn restarting_a_blocked_task_does_not_turn_the_blocker_into_progress() {
+    let mut doc = parent_doc();
+    doc["nodes"][0]["status"] = json!("running");
+    doc["nodes"][0]["summary"] = json!("Waiting for approval");
+    doc["reports"] = json!([{
+        "id":"rpt_block", "nodeKey":"api", "outcome":"blocked",
+        "summary":"Waiting for approval", "createdAt":1200
+    }]);
+    let window = project_task_window(&doc, &json!({"keys":["api"]})).unwrap();
+    assert_eq!(window["tasks"][0]["reportCount"], 1);
+    assert_eq!(window["reports"][0]["outcome"], "blocked");
+    assert_eq!(window["tasks"][0]["status"], "dispatching");
+}
+
+#[test]
 fn task_window_keeps_three_recent_reports_and_links_full_progress_history() {
     let mut doc = parent_doc();
     doc["nodes"][0]["status"] = json!("running");
