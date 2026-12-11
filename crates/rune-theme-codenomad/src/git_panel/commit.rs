@@ -1,4 +1,3 @@
-use super::bordered_control;
 use crate::{
     Space, TextRole,
     layout::{Layout, dark},
@@ -22,6 +21,10 @@ pub fn commit_box() -> El {
         .border_layout()
 }
 
+pub fn bulk_action_box() -> El {
+    commit_box()
+}
+
 pub fn commit_input<S: 'static>(
     draft: &rune::edit::TextEdit,
     label: &str,
@@ -31,15 +34,13 @@ pub fn commit_input<S: 'static>(
     submit: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
     let dark = dark();
-    let submit_btn = bordered_control(
-        crate::button::Button::secondary(submit_label)
-            .control_size(crate::button::ControlSize::Small)
-            .surface(crate::button::ButtonSurface::Canvas)
-            .disabled(submit_disabled)
-            .on_press_tx(submit)
-            .build(),
-    )
-    .key("git-commit");
+    let submit_btn = crate::button::Button::secondary(submit_label)
+        .control_size(crate::button::ControlSize::Small)
+        .surface(crate::button::ButtonSurface::Canvas)
+        .disabled(submit_disabled)
+        .key("git-commit")
+        .on_press_tx(submit)
+        .build();
     crate::layout::textarea(draft)
         .label(label)
         .placeholder(label)

@@ -26,22 +26,31 @@ pub(crate) fn reader(s: &State) -> El {
         ),
     };
     let image = matches!(&ui.reader.content, Some(Diff::Image { .. }));
-    let mut subtitle = theme::diff_subtitle(format!("{} · {label}", ui.slug));
+    let checkout_label = if ui.slug == "root" {
+        t("sessionList.worktree.workspace")
+    } else {
+        ui.tree()
+            .and_then(|tree| {
+                tree.label
+                    .as_deref()
+                    .or(tree.branch.as_deref())
+                    .filter(|v| !v.trim().is_empty())
+            })
+            .unwrap_or(&ui.slug)
+    };
+    let mut subtitle = theme::diff_subtitle(format!("{checkout_label} · {label}"));
     if let Some(directory) = ui.tree().map(|tree| tree.directory.as_str()) {
         subtitle = subtitle.help(directory);
     }
     let mut header = theme::chrome()
         .key("git-diff-header")
-        .child(
-            col()
-                .remaining()
-                .separate(Space::Xs)
-                .child(theme::diff_title(path).help(path))
-                .child(subtitle),
-        )
+        .child(theme::diff_heading(
+            theme::diff_title(path).help(path),
+            subtitle,
+        ))
         .child(
             theme::header_icon_button(
-                if split { &theme::COLUMNS } else { &theme::ROWS },
+                if split { &theme::ROWS } else { &theme::COLUMNS },
                 t(if split {
                     "instanceShell.diff.switchToUnified"
                 } else {
@@ -92,13 +101,14 @@ pub(crate) fn reader(s: &State) -> El {
                 .key("git-diff-context"),
             )
             .child(
-                theme::header_icon_button(
+                theme::header_icon_button_with_help(
                     &theme::WRAP_TEXT,
                     t(if wrap {
                         "instanceShell.filesShell.disableWordWrap"
                     } else {
                         "instanceShell.filesShell.enableWordWrap"
                     }),
+                    split.then(|| t("instanceShell.diff.wordWrapSplitUnavailable").to_owned()),
                     split,
                     Some(wrap),
                     run(s, move |s, _| {
@@ -279,15 +289,10 @@ fn image_diff(ui: &Ui, path: &str, split: bool) -> El {
         let label = t(key);
         let content = if let Some(image) = image_view(image) {
             image.role("image").label(format!("{path} · {label}"))
+        } else if image.error().is_some() {
+            theme::note(t("toolCall.image.unavailable"), "alert")
         } else {
-            theme::note(
-                t(if image.error().is_some() {
-                    "filesPanel.binary"
-                } else {
-                    "instanceInfo.loading"
-                }),
-                "status",
-            )
+            theme::note(t("instanceInfo.loading"), "status")
         };
         let side = col()
             .separate(Space::Sm)

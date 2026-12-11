@@ -21,9 +21,14 @@ pub(super) fn view(s: &State, ui: &Ui) -> El {
         }),
     )
     .build();
-    let mut body = theme::saved_scroll::<State>("git-history-list", &ui.history_scroll)
-        .child(theme::filter_bar(filter_input).key("git-filter-bar"));
+    let filter_bar = theme::filter_bar(filter_input).key("git-filter-bar");
+    let mut body = theme::saved_scroll::<State>("git-history-list", &ui.history_scroll);
     let filter = (!ui.filter.text.is_empty()).then(|| ui.filter.text.to_lowercase());
+    let has_commits = ui
+        .history
+        .page
+        .as_ref()
+        .is_some_and(|page| !page.commits.is_empty());
     let dates = ui.history.dates(locale());
     let matches = ui
         .history
@@ -72,8 +77,12 @@ pub(super) fn view(s: &State, ui: &Ui) -> El {
         );
     }
     if empty && !ui.loading() {
-        body =
-            body.child(theme::note(t("gitPanel.emptyHistory"), "status").key("git-history-empty"));
+        let empty_key = if filter.is_some() && has_commits {
+            "gitPanel.noMatchingCommits"
+        } else {
+            "gitPanel.emptyHistory"
+        };
+        body = body.child(theme::note(t(empty_key), "status").key("git-history-empty"));
     }
     if ui.history.page.as_ref().is_some_and(|page| page.has_more) {
         body = body.child(
@@ -90,5 +99,5 @@ pub(super) fn view(s: &State, ui: &Ui) -> El {
         body =
             body.child(theme::note(t("instanceInfo.loading"), "status").key("git-history-loading"));
     }
-    body
+    col().full_width().remaining().child(filter_bar).child(body)
 }

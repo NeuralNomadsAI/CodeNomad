@@ -343,13 +343,14 @@ fn reader_content(s: &State) -> El {
         |ui, _| ui.refresh_document(ui.document.scope()),
     )];
     let mut content_view = rune::el();
+    let mut folded_read_only = false;
     let kind = ui.document_kind();
     if let Some(kind) = kind {
         content_view = match kind {
             Kind::Binary => git_panel::note(t("filesPanel.binary"), "status"),
             Kind::Image => match ui.presentation.image.as_ref() {
                 Some(image) if image.error().is_some() => {
-                    git_panel::note(t("filesPanel.binary"), "status")
+                    git_panel::note(t("toolCall.image.unavailable"), "alert")
                 }
                 Some(image) if image.is_ready() => theme::image(image, &target.path),
                 _ => git_panel::note(t("instanceInfo.loading"), "status"),
@@ -399,6 +400,9 @@ fn reader_content(s: &State) -> El {
                     });
                 let copied = ui.presentation.is_copied(ui.clock());
                 let field = if source {
+                    if ui.document.editable() && !ui.presentation.search.open {
+                        folded_read_only = ui.document.folding(&target.path).projected.is_some();
+                    }
                     editor::source(s, ui, &target.path, view_width, highlights, &mut actions)
                 } else {
                     None
@@ -586,20 +590,33 @@ fn reader_content(s: &State) -> El {
         if let Some(ui) = &mut s.files {
             ui.close_reader();
             crate::chat::reading::restore_position(s, tx);
+            tx.focus("composer", tx.focus_visible());
         }
     });
     use rune_theme_codenomad::window_control::{CloseKind, close_button};
-    actions.push(close_button(CloseKind::Window, t("gitPanel.backChat"), close).key("file-close"));
+    let close_btn =
+        close_button(CloseKind::Window, t("gitPanel.backChat"), close).key("file-close");
     let read_only = !matches!(kind, Some(Kind::Text(_))) || !ui.document.editable();
-    let status = match (ui.document.dirty(), read_only) {
-        (true, true) => Some(format!(
+    let status = match (ui.document.dirty(), read_only, folded_read_only) {
+        (true, true, _) => Some(format!(
             "{} · {}",
             t("settings.configFiles.state.unsaved"),
             t("filesPanel.readOnly")
         )),
-        (true, false) => Some(t("settings.configFiles.state.unsaved").into()),
-        (false, true) => Some(t("filesPanel.readOnly").into()),
-        (false, false) => None,
+        (true, false, true) => Some(format!(
+            "{} · {} · {}",
+            t("settings.configFiles.state.unsaved"),
+            t("commands.common.collapsed"),
+            t("filesPanel.readOnly")
+        )),
+        (true, false, false) => Some(t("settings.configFiles.state.unsaved").into()),
+        (false, true, _) => Some(t("filesPanel.readOnly").into()),
+        (false, false, true) => Some(format!(
+            "{} · {}",
+            t("commands.common.collapsed"),
+            t("filesPanel.readOnly")
+        )),
+        (false, false, false) => None,
     };
     let error = if ui.document.project_error() {
         Some(t("directoryBrowser.load.errorFallback").into())
@@ -721,6 +738,7 @@ fn reader_content(s: &State) -> El {
             &target.directory,
             status.as_deref(),
             actions,
+            Some(close_btn),
         ))
         .children(search_bar)
         .children(error.map(|message| {

@@ -77,14 +77,38 @@ pub fn image(image: &rune::Image, label: &str) -> El {
                 .label(label),
         )
 }
-pub fn header(title: &str, directory: &str, status: Option<&str>, actions: Vec<El>) -> El {
+pub fn header(
+    title: &str,
+    directory: &str,
+    status: Option<&str>,
+    actions: Vec<El>,
+    close: Option<El>,
+) -> El {
     let t = tokens(crate::layout::dark());
     let metric = |name| t.metric("readerHeader", name).px();
+    let mut title_el = rune::text(title)
+        .truncate()
+        .literal_direction()
+        .font(font(t, "readerTitle"));
+    if !title.is_empty() {
+        title_el = title_el.help(title);
+    }
+    let subtitle_text = status.map_or_else(
+        || directory.to_owned(),
+        |label| format!("{directory} · {label}"),
+    );
+    let mut subtitle_el = rune::text(subtitle_text)
+        .truncate()
+        .literal_direction()
+        .color(t.color("text-muted"))
+        .font(font(t, "readerDirectory"));
+    if !directory.is_empty() {
+        subtitle_el = subtitle_el.help(directory);
+    }
     rune::row()
         .items_center()
         .gap(metric("columnGap"))
         .w_full()
-        .flex_wrap()
         .padding(metric("paddingTop"))
         .fill(t.color("surface-chrome"))
         .border_sides(
@@ -95,20 +119,14 @@ pub fn header(title: &str, directory: &str, status: Option<&str>, actions: Vec<E
         .child(
             rune::col()
                 .grow(1.0)
-                .min_w(t.metric("readerHeading", "minWidth").px())
+                .shrink()
+                .min_w(0.0)
                 .gap(t.metric("readerHeading", "rowGap").px())
-                .child(rune::text(title).truncate().font(font(t, "readerTitle")))
-                .child(
-                    rune::text(status.map_or_else(
-                        || directory.to_owned(),
-                        |label| format!("{directory} · {label}"),
-                    ))
-                    .truncate()
-                    .color(t.color("text-muted"))
-                    .font(font(t, "readerDirectory")),
-                ),
+                .child(title_el)
+                .child(subtitle_el),
         )
         .children(actions)
+        .children(close)
 }
 fn font(t: &Tokens, role: &str) -> TextStyle {
     TextStyle::new(

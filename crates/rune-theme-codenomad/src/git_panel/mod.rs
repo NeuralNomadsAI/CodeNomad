@@ -16,11 +16,13 @@ pub use changes::{
     stage_action_button,
 };
 pub use commit::{
-    DISCARD_CANCEL, DISCARD_CONFIRM, DISCARD_DIALOG, commit_box, commit_input, discard_confirmation,
+    DISCARD_CANCEL, DISCARD_CONFIRM, DISCARD_DIALOG, bulk_action_box, commit_box, commit_input,
+    discard_confirmation,
 };
 pub use controls::*;
 pub use diff::{
-    changes, chrome, diff_body, diff_notice, diff_subtitle, diff_title, header_icon_button, note,
+    changes, chrome, diff_body, diff_heading, diff_notice, diff_subtitle, diff_title,
+    header_icon_button, header_icon_button_with_help, note,
 };
 pub use history::{
     branch, count, history_back, history_meta, history_refs, history_row, history_subject,
@@ -70,6 +72,18 @@ pub fn conversation_column() -> El {
 
 pub fn clipped(value: impl Into<String>, role: TextRole) -> El {
     text(value).text_role(role).truncate()
+}
+
+pub fn clipped_path(path: impl Into<String>) -> El {
+    let path = path.into();
+    let help = path.clone();
+    text(path)
+        .truncate()
+        .literal_direction()
+        .grow(1.0)
+        .shrink()
+        .min_w(0.0)
+        .help(help)
 }
 
 pub fn header() -> El {
