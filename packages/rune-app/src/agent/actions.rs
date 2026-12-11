@@ -189,11 +189,14 @@ impl Ui {
         } else {
             permission.diff.clone()
         };
-        let message = self
-            .reasons
-            .get(&id)
-            .map(|v| v.text.clone())
-            .unwrap_or_default();
+        let message = if decision == "reject" {
+            self.reasons
+                .get(&id)
+                .map(|v| v.text.clone())
+                .unwrap_or_default()
+        } else {
+            String::new()
+        };
         let acted_id = id.clone();
         let action = Action::Permission(id, decision.into(), message, diff, target_session);
         let generation = self.permissions_lane.generation.wrapping_add(1);

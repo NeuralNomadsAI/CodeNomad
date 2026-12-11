@@ -585,3 +585,56 @@ fn session_receipt_banner_mutation_preserves_reading_anchor() {
         "session receipt banner appearing above rows must preserve reading anchor: before={before_y}, after={after_y}"
     );
 }
+
+#[test]
+fn receipts_view_exposes_alert_error_listitem_load_more_and_session_disclosure_chevron() {
+    let mut state = crate::init();
+    state.phase = crate::Phase::Ready;
+    let receipt = serde_json::from_value(json!({
+        "requestId": "req-a11y",
+        "sessionId": "ses_fixture",
+        "decision": "once",
+        "origin": "codenomad",
+        "resources": ["src/main.rs"]
+    }))
+    .unwrap();
+    state.transcript_display.receipts.entries.insert(
+        None,
+        Entry {
+            receipt: vec![receipt],
+            next: Some("cursor-2".into()),
+            failed: true,
+            ..Entry::default()
+        },
+    );
+    crate::chat::actions::Display::toggle(&mut state, "session-permission-receipts");
+
+    let mut rt = Runtime::new(
+        state,
+        |s, cx| crate::strings::with_locale("en", || crate::view(s, cx)),
+        (960.0, 900.0),
+        Env::new(false, 1.0),
+    );
+    rt.frame(0.0);
+
+    let tree = rt.accessibility_json();
+    let tree_str = tree.to_string();
+    assert!(
+        tree_str.contains("\"role\":\"alert\""),
+        "failed receipts load must expose an alert role: {tree_str}"
+    );
+    assert!(
+        rt.find("session-permission-receipts").is_some(),
+        "session receipts disclosure button must mount"
+    );
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|el| el.key.as_deref() == Some("disclosure-chevron")),
+        "session receipts disclosure button must include a disclosure chevron"
+    );
+    assert!(
+        rt.find("permission-receipts-more").is_some(),
+        "Load more decisions control must mount when cursor is present"
+    );
+}

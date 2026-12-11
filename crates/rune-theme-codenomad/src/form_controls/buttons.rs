@@ -132,7 +132,7 @@ pub fn clear_choice_button<S: 'static>(
         button = button
             .hover(hover)
             .on_press(move |s: &mut S, tx: &mut rune::Tx| click(s, tx))
-            .on_key(layout::enter_action(action));
+            .on_key(crate::primitives::enter_or_space_action(action));
     }
     button
 }
@@ -156,6 +156,15 @@ pub fn primary_button<S: 'static>(
     label: &str,
     disabled: bool,
     on_press: impl Fn(&mut S) + 'static,
+) -> El {
+    primary_button_tx(key, label, disabled, move |s, _| on_press(s))
+}
+
+pub fn primary_button_tx<S: 'static>(
+    key: &str,
+    label: &str,
+    disabled: bool,
+    on_press: impl Fn(&mut S, &mut rune::Tx) + 'static,
 ) -> El {
     let dark = layout::dark();
     let t = tokens(dark);
@@ -214,6 +223,6 @@ pub fn primary_button<S: 'static>(
         .kit_override(k)
         .disabled(disabled)
         .key(key)
-        .on_press(on_press)
+        .on_press_tx(on_press)
         .build()
 }

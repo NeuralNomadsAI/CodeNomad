@@ -428,7 +428,11 @@ pub fn dictation_recovery_banner<S: 'static>(
         t.number("font-size-xs").px(),
         t.number("font-weight-regular").px(),
     );
-    let mut insert_btn = layout::button_tx(insert_label, !can_insert, on_insert)
+    let mut insert_btn = crate::button::Button::secondary(insert_label)
+        .disabled(!can_insert)
+        .focusable_when_disabled(!can_insert && insert_help.is_some())
+        .on_press_tx(on_insert)
+        .build()
         .key("composer-dictation-recovery-insert");
     if let Some(help) = insert_help {
         insert_btn = insert_btn.description(help).help(help);
@@ -652,6 +656,7 @@ pub fn voice_button<S: 'static>(
         .size(h)
         .icon_size(15.0)
         .disabled(disabled)
+        .focusable_when_disabled(true)
         .disabled_opacity(disabled_opacity());
         if transcribing {
             builder = builder.custom_glyph(
@@ -998,6 +1003,7 @@ pub(crate) fn worktree_bar_trigger<S: 'static>(
         crate::select::inline_icon_trigger(
             WORKTREE_TRIGGER,
             aria_label,
+            &crate::icons::GIT_BRANCH,
             h,
             open,
             disabled,

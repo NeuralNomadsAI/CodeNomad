@@ -189,6 +189,7 @@ pub fn picker_row<S: 'static>(
         .focus_selected(selected)
         .fill(bg)
         .cursor(rune::Cursor::Pointer)
+        .preserve_focus_on_press(true)
         .on_press(on_press)
         .child(
             el().w(16.0)
@@ -211,10 +212,12 @@ pub fn empty_row(message: &str) -> El {
 }
 
 /// Full composer-width floating panel anchored directly above the composer.
+#[allow(clippy::too_many_arguments)]
 pub fn popover<S: 'static>(
     key: &'static str,
     anchor: &str,
     width: f32,
+    viewport_width: f32,
     title: &str,
     loading_note: Option<&str>,
     list: El,
@@ -244,6 +247,8 @@ pub fn popover<S: 'static>(
             text(title)
                 .font(title_style)
                 .color(t.color("text-secondary"))
+                .shrink()
+                .min_w(0.0)
                 .truncate(),
         );
     if let Some(note) = loading_note {
@@ -254,10 +259,24 @@ pub fn popover<S: 'static>(
         );
     }
 
-    let scroll = col().w_full().max_h(LIST_MAX_HEIGHT).min_h(0.0).child(list);
+    let scroll = col()
+        .w_full()
+        .max_h(LIST_MAX_HEIGHT)
+        .min_h(0.0)
+        .shrink()
+        .child(list);
+
+    let max_width = if viewport_width.is_finite() && viewport_width > 0.0 {
+        (viewport_width - 16.0).max(0.0)
+    } else {
+        width.max(280.0)
+    };
+    let resolved_width = width.max(280.0_f32.min(max_width)).min(max_width);
 
     let surface = overlay_surface(key, title)
-        .w(width.max(280.0))
+        .w(resolved_width)
+        .max_w(max_width)
+        .preserve_focus_on_press(true)
         .on_press(|_: &mut S| {})
         .child(header)
         .child(scroll);

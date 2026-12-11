@@ -2,7 +2,7 @@ use crate::{
     State,
     agent_api::{Form, FormOwner},
     agent_forms,
-    components::button,
+    components::button_tx,
     strings::{locale, t},
 };
 use rune::{El, col};
@@ -571,16 +571,31 @@ fn fields_with_eval(s: &State, form: &Form, eval: &agent_forms::FormEvaluation<'
             Some("string" | "number" | "integer") => {
                 let id = identity.clone();
                 let editor_desc = join_notes(&[field_desc, error_text.as_deref()]);
-                body = body.child(form_controls::form_textarea(
-                    &agent_forms::field_editor_key(key),
-                    &d.edit,
-                    &field_name,
-                    editor_desc.as_deref(),
-                    locked,
-                    required,
-                    is_invalid,
-                    crate::screen::edit(&scope, crate::screen::Editor::Form(id)),
-                ));
+                let field_editor = if matches!(field["type"].as_str(), Some("number" | "integer")) {
+                    form_controls::form_text_input(
+                        &agent_forms::field_editor_key(key),
+                        &d.edit,
+                        &field_name,
+                        "",
+                        editor_desc.as_deref(),
+                        locked,
+                        required,
+                        is_invalid,
+                        crate::screen::edit(&scope, crate::screen::Editor::Form(id)),
+                    )
+                } else {
+                    form_controls::form_textarea(
+                        &agent_forms::field_editor_key(key),
+                        &d.edit,
+                        &field_name,
+                        editor_desc.as_deref(),
+                        locked,
+                        required,
+                        is_invalid,
+                        crate::screen::edit(&scope, crate::screen::Editor::Form(id)),
+                    )
+                };
+                body = body.child(field_editor);
                 if agent_forms::free_string_has_explicit_empty(field, d) {
                     let id = identity.clone();
                     let editor_key = agent_forms::field_editor_key(key);
@@ -927,23 +942,25 @@ fn actions_with_eval(s: &State, form: &Form, can_answer: bool) -> El {
         t("formRequest.submit")
     };
     form_controls::form_actions_row(
-        button(
+        button_tx(
             "cancel-question",
             t("formRequest.cancel"),
             a.forms_locked(),
-            crate::screen::action(&scope, move |s: &mut State| {
+            crate::screen::action_tx(&scope, move |s: &mut State, tx| {
                 if let Some(a) = s.agent.as_mut() {
-                    a.cancel_form(cancel.clone())
+                    a.cancel_form(cancel.clone());
+                    tx.focus("pending-toggle", tx.focus_visible());
                 }
             }),
         ),
-        form_controls::primary_button(
+        form_controls::primary_button_tx(
             "answer-question",
             submit_label,
             a.forms_locked() || !can_answer,
-            crate::screen::action(&scope, move |s: &mut State| {
+            crate::screen::action_tx(&scope, move |s: &mut State, tx| {
                 if let Some(a) = s.agent.as_mut() {
-                    a.answer_form(&id)
+                    a.answer_form(&id);
+                    tx.focus("pending-toggle", tx.focus_visible());
                 }
             }),
         ),

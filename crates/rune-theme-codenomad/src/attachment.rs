@@ -39,7 +39,7 @@ pub fn picture_with_placeholder(
         .full_width()
         .separate(Space::Xs)
         .children(preview)
-        .children(error.map(|error| text(error).wrap().role("status")))
+        .children(error.map(crate::feedback::inline_error))
         .child(
             text(format!("{label} · {mime}"))
                 .text_role(crate::TextRole::Label)
@@ -48,13 +48,17 @@ pub fn picture_with_placeholder(
 }
 
 fn picture_pixels(image: &rune::Image, label: &str) -> Option<El> {
+    picture_pixels_with_max_h(image, label, 512.0)
+}
+
+fn picture_pixels_with_max_h(image: &rune::Image, label: &str, max_h: f32) -> Option<El> {
     let [width, height] = image.size()?;
     Some(
         rune::el()
             .pixels_fit(image.pixels(), rune::SurfaceFit::Fit)
             .aspect_fit(width as f32 / height as f32)
             .max_w(width as f32)
-            .max_h(512.0)
+            .max_h(max_h)
             .role("img")
             .label(label),
     )
@@ -105,7 +109,8 @@ pub fn picture_preview<S: 'static>(
     return_focus: &str,
     close: impl Fn(&mut S) + Clone + 'static,
 ) -> Option<El> {
-    let preview = picture_pixels(image, label)?;
+    let [_, height] = image.size()?;
+    let preview = picture_pixels_with_max_h(image, label, height as f32)?;
     let theme = tokens(layout::dark());
     let header = crate::window_frame::UtilityHeader::new(label)
         .surface(crate::window_frame::HeaderSurface::Plain)
@@ -136,8 +141,16 @@ pub fn picture_preview<S: 'static>(
             .label(label)
             // Same top-right × as the other transcript-covering previews.
             .child(header)
-            // The header stays at the top; only the image centers in the space below.
-            .child(rune::col().full_width().remaining().center().child(preview))
+            // The header stays at the top; the image fits within the remaining viewport space.
+            .child(
+                rune::col()
+                    .full_width()
+                    .remaining()
+                    .shrink()
+                    .min_w(0.0)
+                    .center()
+                    .child(preview),
+            )
             .focus_return(return_focus)
             .modal(true, close),
     )

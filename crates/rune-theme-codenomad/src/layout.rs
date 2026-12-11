@@ -79,6 +79,19 @@ pub fn button_tx<S: 'static>(
         .on_press_tx(press)
         .build()
 }
+/// Secondary button that stays keyboard-focusable (`aria-disabled`) while disabled so an
+/// explanatory tooltip or description remains reachable by keyboard.
+pub fn explained_button_tx<S: 'static>(
+    label: &str,
+    disabled: bool,
+    press: impl Fn(&mut S, &mut rune::Tx) + 'static,
+) -> El {
+    crate::button::Button::secondary(label)
+        .disabled(disabled)
+        .focusable_when_disabled(true)
+        .on_press_tx(press)
+        .build()
+}
 pub fn primary_button<S: 'static>(
     label: &str,
     disabled: bool,
@@ -93,6 +106,19 @@ pub fn disclosure_button_tx<S: 'static>(
     press: impl Fn(&mut S, &mut rune::Tx) + 'static,
 ) -> El {
     button_tx(label, disabled, press).expanded(open)
+}
+pub fn disclosure_chevron_button<S: 'static>(
+    label: &str,
+    disabled: bool,
+    open: bool,
+    press: impl Fn(&mut S) + 'static,
+) -> El {
+    crate::button::Button::secondary(label)
+        .leading(crate::disclosure::transcript_chevron(open))
+        .disabled(disabled)
+        .expanded(open)
+        .on_press(press)
+        .build()
 }
 
 pub fn primary_button_tx<S: 'static>(

@@ -1357,6 +1357,7 @@ fn anchored_popover_gaps_match_solid() {
                         |_, _, _| false,
                         |_, _| {},
                         el().size(120.0, 32.0),
+                        None,
                         &mut overlays,
                     );
                     overlays.push(crate::action_menu::surface::<layout::DrawnRect>(

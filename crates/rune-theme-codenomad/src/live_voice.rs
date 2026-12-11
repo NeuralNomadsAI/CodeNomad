@@ -69,6 +69,7 @@ pub struct DockProps<'a> {
     pub activity_level: f32,
     pub compact: bool,
     pub viewport: [f32; 2],
+    pub rtl: bool,
     pub rows: &'a [TranscriptItem<'a>],
 }
 
@@ -85,6 +86,7 @@ pub struct ConsentProps<'a> {
     pub confirm_label: &'a str,
     pub compact: bool,
     pub viewport: [f32; 2],
+    pub rtl: bool,
 }
 
 pub struct ClassicBarProps<'a> {
@@ -208,6 +210,7 @@ pub fn conversation_button<S: 'static>(
         .size(size)
         .icon_size(16.0)
         .disabled(disabled)
+        .focusable_when_disabled(true)
         .disabled_opacity(t.metric("actionMenuDisabled", "opacity").px())
         .on_press_tx(press)
         .build()
@@ -430,7 +433,11 @@ pub fn dock<S: 'static>(
     let max_width = 30.0 * t.number("font-size-base").px();
     let width = max_width.min((vw - 2.0 * margin).max(0.0));
     let default_top = (vh * 0.12).round().max(margin);
-    let default_left = (vw - width - margin).max(margin);
+    let default_left = if props.rtl {
+        margin
+    } else {
+        (vw - width - margin).max(margin)
+    };
     let [left, top] = floating.pin_in([default_left, default_top], [vw, vh], width, margin);
     let max_height = (vh - 2.0 * margin).max(0.0);
     let panel_escape = close_rc;
@@ -624,7 +631,11 @@ pub fn consent_dialog<S: 'static>(
     let max_width = 30.0 * t.number("font-size-base").px();
     let width = max_width.min((vw - 2.0 * margin).max(0.0));
     let default_top = (vh * 0.12).round().max(margin);
-    let default_left = (vw - width - margin).max(margin);
+    let default_left = if props.rtl {
+        margin
+    } else {
+        (vw - width - margin).max(margin)
+    };
     let [left, top] = floating.pin_in([default_left, default_top], [vw, vh], width, margin);
     let max_height = (vh - 2.0 * margin).max(0.0);
     let panel = floating
@@ -701,6 +712,7 @@ pub fn classic_bar<S: 'static>(
             row()
                 .center_y()
                 .separate(Space::Sm)
+                .shrink()
                 .min_w(0.0)
                 .grow(1.0)
                 .child(
@@ -711,12 +723,18 @@ pub fn classic_bar<S: 'static>(
                 .child(
                     text(props.title)
                         .font(title_style())
-                        .color(t.color("text-primary")),
+                        .color(t.color("text-primary"))
+                        .truncate()
+                        .shrink()
+                        .min_w(0.0),
                 )
                 .child(
                     text(props.status)
                         .font(label_style())
                         .color(t.color("text-secondary"))
+                        .truncate()
+                        .shrink()
+                        .min_w(0.0)
                         .role("status")
                         .key("classic-conversation-status"),
                 ),

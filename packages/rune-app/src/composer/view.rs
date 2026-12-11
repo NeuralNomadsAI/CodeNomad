@@ -255,19 +255,26 @@ fn thinking_selector_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
             let current = active.min(len - 1);
             match event.key {
                 Key::Down => {
-                    s.composer.thinking_picker = Some((current + 1) % len);
+                    let next = (current + 1) % len;
+                    s.composer.thinking_picker = Some(next);
+                    tx.scroll_into_view_in("thinking-list", format!("thinking-option-{next}"));
                     true
                 }
                 Key::Up => {
-                    s.composer.thinking_picker = Some((current + len - 1) % len);
+                    let next = (current + len - 1) % len;
+                    s.composer.thinking_picker = Some(next);
+                    tx.scroll_into_view_in("thinking-list", format!("thinking-option-{next}"));
                     true
                 }
                 Key::Home => {
                     s.composer.thinking_picker = Some(0);
+                    tx.scroll_into_view_in("thinking-list", "thinking-option-0");
                     true
                 }
                 Key::End => {
-                    s.composer.thinking_picker = Some(len - 1);
+                    let next = len - 1;
+                    s.composer.thinking_picker = Some(next);
+                    tx.scroll_into_view_in("thinking-list", format!("thinking-option-{next}"));
                     true
                 }
                 Key::Escape => {
@@ -474,7 +481,7 @@ pub fn view(
                     if let Some(agent) = s.agent.as_mut() {
                         agent.toggle_picker();
                         if agent.picker {
-                            s.composer.model_picker_active = Some(0);
+                            s.composer.model_picker_active = None;
                             tx.focus("model-search", false);
                         } else {
                             s.composer.model_picker_active = None;
@@ -650,7 +657,8 @@ pub fn view(
 
     let mut body = theme_composer::container_base(t("rune.prompt"))
         .children(crate::shell::status_permissions::confirmation(s))
-        .children(super::speech::recovery_banner(s));
+        .children(super::speech::recovery_banner(s))
+        .children(super::speech::error_notice(s));
     let pasted = std::cell::OnceCell::new();
     let mut attachments = s
         .composer
@@ -876,7 +884,7 @@ pub fn view(
                 );
                 if let Some(id) = receipt {
                     let warning = t("promptInput.send.keepDraftWarning");
-                    let action = layout::button_tx(
+                    let action = layout::explained_button_tx(
                         t("promptInput.send.keepDraft"),
                         !recover_draft::enabled(s, &id),
                         screen::action_tx(&scope, move |s, tx| recover_draft::start(s, &id, tx)),
@@ -1088,6 +1096,7 @@ pub fn overlays(s: &State, layer: &mut Vec<El>) {
                 }
             },
             list,
+            Some(s.shell.width()),
             layer,
         );
     }
@@ -1126,6 +1135,7 @@ pub fn overlays(s: &State, layer: &mut Vec<El>) {
         let on_press = move |s: &mut State, tx: &mut Tx| {
             if s.current_scope(&click_scope) && generation == s.composer.picker.generation {
                 choose(s, tx, index, false, false);
+                tx.focus("composer", false);
             }
         };
         let on_pointer_move = move |s: &mut State, _, tx: &mut Tx| {
@@ -1223,6 +1233,7 @@ pub fn overlays(s: &State, layer: &mut Vec<El>) {
         "prompt-picker",
         "session-composer",
         panel_width,
+        s.shell.width(),
         title,
         loading_note,
         prompt_picker::scroll_list(list, picker.on_manual_scroll()),
@@ -1367,7 +1378,8 @@ fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     if tx.key_repeat()
         && !s.composer.shell_mode
         && event.key == Key::Enter
-        && (s.composer.picker.open() || s.composer.picker.selected_command(&s.draft.text).is_some())
+        && (s.composer.picker.blocks_send()
+            || s.composer.picker.selected_command(&s.draft.text).is_some())
     {
         return true;
     }
@@ -1398,23 +1410,31 @@ fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         if s.composer.picker.key(&s.draft.text, event, tx) {
             return true;
         }
-        if matches!(event.key, Key::Enter | Key::Tab) {
-            if !(event.mods.alt || event.mods.ctrl || event.mods.cmd || event.mods.logo) {
-                choose(
-                    s,
-                    tx,
-                    s.composer.picker.selected,
-                    event.key == Key::Tab,
-                    event.key == Key::Enter && event.mods.shift,
-                );
+        if !s.composer.picker.entries.is_empty() {
+            if matches!(event.key, Key::Enter | Key::Tab) {
+                if !(event.mods.alt || event.mods.ctrl || event.mods.cmd || event.mods.logo) {
+                    choose(
+                        s,
+                        tx,
+                        s.composer.picker.selected,
+                        event.key == Key::Tab,
+                        event.key == Key::Enter && event.mods.shift,
+                    );
+                }
+                return true;
             }
-            return true;
-        }
-        if Action::Send.matches(s, event, tx)
+            if Action::Send.matches(s, event, tx)
+                || Action::Alternate.matches(s, event, tx)
+                || Action::Newline.matches(s, event, tx)
+            {
+                return true;
+            }
+        } else if matches!(event.key, Key::Enter | Key::Tab)
+            || Action::Send.matches(s, event, tx)
             || Action::Alternate.matches(s, event, tx)
             || Action::Newline.matches(s, event, tx)
         {
-            return true;
+            s.composer.picker.close(&s.draft.text);
         }
     }
     if s.composer.shell_mode {

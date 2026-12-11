@@ -249,7 +249,7 @@ pub(super) fn view(agent: &super::Ui, scope: &Rc<()>, permission: &Permission) -
         ]);
     }
     let mut body = col().full_width().separate(Space::Xs);
-    if review.can_copy && !review.can_approve() {
+    if !review.can_approve() {
         body = body.child(form_controls::field_description(t(
             "toolCall.permission.diff.reviewRequired",
         )));

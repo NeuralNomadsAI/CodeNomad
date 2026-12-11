@@ -793,8 +793,8 @@ fn capabilities_epoch_refreshes_same_session_and_missing_hardware_keeps_button_i
         .find(|el| el.key.as_deref() == Some("composer-conversation"))
         .expect("conversation footer button");
     assert!(
-        !btn.focusable,
-        "missing hardware must keep conversation footer button non-focusable"
+        btn.focusable,
+        "missing hardware must keep conversation footer button keyboard-focusable so its explanation stays reachable"
     );
     let a11y = rt.accessibility_json();
     fn find_node<'a>(node: &'a Value, key: &str) -> Option<&'a Value> {
