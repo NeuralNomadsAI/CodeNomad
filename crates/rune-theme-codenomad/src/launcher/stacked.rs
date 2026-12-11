@@ -41,6 +41,7 @@ fn measured_height<S>(cx: &Cx<S>, key: &str) -> Option<f32> {
 fn measured_card_natural<S>(cx: &Cx<S>, card_key: &str, has_footer: bool) -> Option<f32> {
     // Read every key unconditionally so Rune registers all watches on the first pass.
     let header = measured_height(cx, &format!("{card_key}-header"));
+    let toolbar = measured_height(cx, &format!("{card_key}-toolbar")).unwrap_or(0.0);
     let content = measured_height(cx, &format!("{card_key}-content"));
     let footer = if has_footer {
         measured_height(cx, &format!("{card_key}-footer"))
@@ -48,7 +49,7 @@ fn measured_card_natural<S>(cx: &Cx<S>, card_key: &str, has_footer: bool) -> Opt
         Some(0.0)
     };
     // Card::canvas() adds a 1px top and 1px bottom border via border_layout().
-    Some((header? + content? + footer? + 2.0).ceil())
+    Some((header? + toolbar + content? + footer? + 2.0).ceil())
 }
 
 /// Allocates stacked Browse and Recent panel heights like CSS Grid

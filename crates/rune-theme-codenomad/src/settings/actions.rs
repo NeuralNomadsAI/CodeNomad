@@ -119,6 +119,16 @@ pub fn secondary_action_tx<S: 'static>(
     build_settings_action(label, ButtonVariant::Secondary, None, disabled, press)
 }
 
+pub(super) fn icon_label_glyph(icon_kind: &str) -> &'static rune::Icon {
+    match icon_kind {
+        "mic" => &icons::MIC,
+        "volume" => &icons::VOLUME_2,
+        "stop" => &icons::STOP_SQUARE,
+        "back" => &icons::ARROW_LEFT,
+        _ => &icons::INFO,
+    }
+}
+
 /// Secondary action button with a leading icon (for Voice test dictation / test playback).
 pub fn icon_label_action<S: 'static>(
     icon_kind: &str,
@@ -126,12 +136,7 @@ pub fn icon_label_action<S: 'static>(
     disabled: bool,
     press: impl Fn(&mut S, &mut rune::Tx) + 'static,
 ) -> El {
-    let glyph: &'static rune::Icon = match icon_kind {
-        "mic" => &icons::MIC,
-        "volume" => &icons::VOLUME_2,
-        "back" => &icons::ARROW_LEFT,
-        _ => &icons::INFO,
-    };
+    let glyph = icon_label_glyph(icon_kind);
     let el = Button::secondary(label)
         .control_size(action_size())
         .icon(glyph)

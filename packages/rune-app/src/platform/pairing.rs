@@ -1,8 +1,15 @@
 use super::pairing_state::{Action, AuthSignal, PairingState, Settled};
 use crate::{State, strings::t};
 use codenomad_client::{Receiver, bounded};
-use rune::{El, Tx, col, text};
-use rune_theme_codenomad::{Space, TextRole, layout::Layout};
+use rune::{El, Tx, col};
+use rune_theme_codenomad::{
+    Space, TextRole,
+    layout::{self, Layout},
+    window_frame::{
+        HeaderSurface, UtilityHeader, WindowElevation, WindowFrame, centered_backdrop,
+        clamped_modal_width,
+    },
+};
 use std::{cell::Cell, rc::Rc};
 use wasm_bindgen::{JsCast, closure::Closure};
 
@@ -304,24 +311,36 @@ pub fn required(s: &State) -> bool {
 }
 
 pub fn view(s: &State) -> El {
-    col()
-        .key("pairing-recovery")
+    let title = t("authRecovery.pairingTitle");
+    let width = clamped_modal_width(layout::viewport_size().0, 460.0, 1280.0);
+    let header = UtilityHeader::new(title)
+        .surface(HeaderSurface::Chrome)
+        .title_role(TextRole::Title)
+        .build();
+    let body = col()
+        .full_width()
         .pad(Space::Md)
         .separate(Space::Sm)
-        .role("dialog")
-        .label(t("authRecovery.pairingTitle"))
-        .modal(false, |_: &mut State| {})
-        .child(text(t("authRecovery.pairingTitle")).text_role(TextRole::Title))
         .child(rune_theme_codenomad::feedback::inline_alert(t(
             "rune.pairing_guide",
         )))
         .child(rune_theme_codenomad::button::modal_footer([
-            rune_theme_codenomad::layout::primary_button_tx(
+            layout::primary_button_tx(
                 t("authRecovery.check"),
                 s.pairing.result.is_some(),
                 crate::retry_connection,
             )
             .key("pairing-check")
             .autofocus(),
-        ]))
+        ]));
+    let dialog = WindowFrame::new(title)
+        .key("pairing-recovery")
+        .width_px(width)
+        .header(header)
+        .child(body)
+        .elevation(WindowElevation::Overlay)
+        .build()
+        .modal(false, |_: &mut State| {})
+        .modal_click_outside(false);
+    centered_backdrop("pairing-recovery-layer", dialog)
 }

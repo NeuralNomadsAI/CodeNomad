@@ -76,9 +76,10 @@ pub(super) fn view<S: 'static>(
                 }
             }
         });
-        body = body.child(chrome::setting_row(
+        body = body.child(chrome::picker_row(
             t("settings.providers.method.title"),
-            chrome::build_picker(control, &mut modal_pickers),
+            None,
+            chrome::build_stacked_picker(control, &mut modal_pickers),
         ));
     }
 
@@ -216,7 +217,15 @@ pub(super) fn view<S: 'static>(
             .inset_surface()
             .role("status")
             .key("provider-auth-waiting-card")
-            .child(text(wait_title).text_role(TextRole::Button));
+            .child(
+                layout::action_row()
+                    .child(
+                        rune_theme_codenomad::loading::LoadingIndicator::spinner()
+                            .key("provider-auth-waiting-spinner")
+                            .build(),
+                    )
+                    .child(text(wait_title).text_role(TextRole::Button)),
+            );
         if !wait_detail.is_empty() {
             wait_box = wait_box.child(text(wait_detail).wrap().text_role(TextRole::Small));
         }

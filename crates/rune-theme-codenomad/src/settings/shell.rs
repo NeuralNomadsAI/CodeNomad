@@ -129,8 +129,54 @@ pub fn authentication_dialog_with_dismiss<S: 'static>(
     on_dismiss: Option<impl Fn(&mut S) + 'static>,
 ) -> El {
     let dark = layout::dark();
+    let t = tokens(dark);
+    let (vw, vh) = crate::theme_context::window_size();
+    let width = crate::window_frame::clamped_modal_width(vw, 460.0, 1280.0);
+    let inset = t.space(Space::Md).px();
+    let (title_style, header_h) = if legacy_scale() {
+        (
+            rune::TextStyle::new(16.0, t.number("font-weight-semibold").px()).lh(22.0),
+            44.0,
+        )
+    } else {
+        (
+            rune::TextStyle::new(
+                t.number("font-size-base").px(),
+                t.number("font-weight-semibold").px(),
+            )
+            .lh(18.0),
+            40.0,
+        )
+    };
+    let max_body_h = if vh > 0.0 {
+        (vh - inset * 2.0 - header_h - 2.0).max(160.0)
+    } else {
+        560.0
+    };
+    let on_dismiss = on_dismiss.map(std::rc::Rc::new);
+    let mut header = UtilityHeader::new(title)
+        .surface(HeaderSurface::Chrome)
+        .height_px(header_h)
+        .title_style(title_style);
+    if let Some(dismiss) = on_dismiss.clone() {
+        let locale = crate::catalogue::render_locale(|| "en");
+        let close_label = crate::catalogue::message(locale, "settings.providers.actions.close")
+            .unwrap_or("Close");
+        header = header.close_button(
+            crate::window_control::CloseKind::Window,
+            close_label,
+            Some("direct-recovery-close"),
+            move |s: &mut S, _| dismiss(s),
+        );
+    }
     let body = col()
         .full_width()
+        .min_h(0.0)
+        .shrink()
+        .max_h(max_body_h)
+        .scroll(ScrollSpec {
+            stick_bottom: false,
+        })
         .pad(Space::Md)
         .separate(Space::Sm)
         .children(target_label.map(|label| text(label).wrap().key("direct-recovery-target")))
@@ -139,13 +185,15 @@ pub fn authentication_dialog_with_dismiss<S: 'static>(
         .child(crate::button::modal_footer(actions));
     let modal = WindowFrame::new(title)
         .key("direct-recovery-dialog")
-        .max_width_px(460.0)
-        .frame_border(CardBorder::None)
-        .header(heading(title))
+        .width_px(width)
+        .min_height_px(0.0)
+        .header(header.build_for(dark))
         .child(body)
         .build_surface_for(dark);
     let modal = match on_dismiss {
-        Some(dismiss) => modal.modal(true, dismiss).modal_click_outside(false),
+        Some(dismiss) => modal
+            .modal(true, move |s: &mut S| dismiss(s))
+            .modal_click_outside(false),
         None => modal
             .modal(false, |_: &mut S| {})
             .modal_click_outside(false),
@@ -164,6 +212,16 @@ pub fn modal_dialog<S: 'static>(
     dismiss: impl Fn(&mut S, &mut rune::Tx) + 'static,
 ) -> El {
     let dark = layout::dark();
+    let t = tokens(dark);
+    let (vw, vh) = crate::theme_context::window_size();
+    let modal_width = crate::window_frame::clamped_modal_width(vw, 520.0, 1100.0);
+    let inset = t.space(Space::Md).px();
+    let chrome_h = t.length(crate::Length::Chrome).px();
+    let max_body_h = if vh > 0.0 {
+        (vh - inset * 2.0 - chrome_h - 2.0).clamp(160.0, 560.0)
+    } else {
+        480.0
+    };
     let header = UtilityHeader::new(title)
         .surface(HeaderSurface::Chrome)
         .chrome_height()
@@ -173,7 +231,7 @@ pub fn modal_dialog<S: 'static>(
         .full_width()
         .min_h(0.0)
         .shrink()
-        .max_h(560.0)
+        .max_h(max_body_h)
         .scroll(ScrollSpec {
             stick_bottom: false,
         })
@@ -185,7 +243,7 @@ pub fn modal_dialog<S: 'static>(
         WindowFrame::new(title)
             .key(key)
             .min_height_px(0.0)
-            .max_width_px(520.0)
+            .max_width_px(modal_width)
             .header(header)
             .child(scroll_body)
             .build_surface_for(dark)

@@ -496,6 +496,12 @@ fn providers_surfaces_corners_secure_forms_and_inset_cards_match_solid_parity() 
             "waiting card must use surface-inset"
         );
         assert_eq!(wait_card.radius, 0.0);
+        assert!(
+            wait_els
+                .iter()
+                .any(|el| el.key.as_deref() == Some("provider-auth-waiting-spinner")),
+            "waiting card must render a LoadingIndicator spinner"
+        );
         let wait_detail = wait_els
             .iter()
             .find(|el| {

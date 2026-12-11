@@ -179,12 +179,16 @@ fn recognized_card<S: 'static>(
         binding,
         offers,
         panel.has_session(),
-        host_key.is_some() && !busy,
+        host_key.is_some(),
     );
     let binding_ready = binding.is_some();
     let header = entry_header(panel, entry, current_locale, access);
     let mut card = col().full_width().separate(Space::Sm).child(header);
 
+    let line_has_host_action = matches!(
+        line.action,
+        Some(RowAction::InstallHost | RowAction::UpdateHost)
+    );
     let line_el = match line.action {
         Some(RowAction::InstallHost | RowAction::UpdateHost) => {
             let target_id = id.clone();
@@ -254,7 +258,7 @@ fn recognized_card<S: 'static>(
         );
     }
 
-    if let Some(action_key) = host_key {
+    if !line_has_host_action && let Some(action_key) = host_key {
         let target_id = id.clone();
         card = card.child(
             layout::action_row().child(

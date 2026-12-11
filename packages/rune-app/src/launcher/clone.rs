@@ -626,7 +626,11 @@ pub(crate) fn handle_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         return false;
     }
     if event.key == Key::Escape && event.mods == Mods::default() {
-        if !tx.key_repeat() {
+        let busy = s
+            .screen
+            .launcher()
+            .is_some_and(|l| l.clone.in_flight.is_some());
+        if !tx.key_repeat() && !busy {
             close(s, tx);
         }
         return true;

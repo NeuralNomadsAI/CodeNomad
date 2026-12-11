@@ -24,6 +24,9 @@ pub fn with_source_palette<T>(render: impl FnOnce() -> T) -> T {
 pub fn dark() -> bool {
     crate::theme_context::dark()
 }
+pub fn viewport_size() -> (f32, f32) {
+    crate::theme_context::window_size()
+}
 pub fn appearance_key() -> (bool, bool, Option<crate::palettes::PaletteKey>) {
     let dark = dark();
     (

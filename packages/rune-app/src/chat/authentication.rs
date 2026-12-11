@@ -1,10 +1,10 @@
 //! Native direct-launch login recovery. Browser pairing stays in the web platform.
 use crate::{State, backend::Backend, platform, strings::t};
 use codenomad_client::{Receiver, bounded, transport::Authentication};
-use rune::{El, edit::TextEdit};
+use rune::{El, col, edit::TextEdit, text};
 use rune_theme_codenomad::{
-    field_kit,
-    layout::{self, literal_field},
+    Space, TextRole, field_kit,
+    layout::{self, Layout, hinted_literal_field},
 };
 
 #[derive(Default)]
@@ -592,44 +592,65 @@ pub(crate) fn dialog(s: &State) -> Option<El> {
     let fields: Vec<El> = if managed_retry {
         Vec::new()
     } else if pairing_mode {
+        let pairing_label = t("remoteBrowse.pairingLink");
         vec![
-            literal_field(password)
-                .label(t("remoteBrowse.pairingLink"))
-                .disabled(waiting)
-                .secure()
-                .on_edit(crate::screen::edit(
-                    scope,
-                    crate::screen::Editor::DirectPassword,
-                ))
-                .on_submit(crate::screen::action_tx(scope, |s, _| submit(s)))
-                .build(&field_kit(layout::dark()))
-                .key("direct-recovery-password")
-                .autofocus(),
+            col()
+                .full_width()
+                .separate(Space::Xs)
+                .child(text(pairing_label).text_role(TextRole::Label))
+                .child(
+                    hinted_literal_field(password, pairing_label)
+                        .label(pairing_label)
+                        .disabled(waiting)
+                        .secure()
+                        .on_edit(crate::screen::edit(
+                            scope,
+                            crate::screen::Editor::DirectPassword,
+                        ))
+                        .on_submit(crate::screen::action_tx(scope, |s, _| submit(s)))
+                        .build(&field_kit(layout::dark()))
+                        .key("direct-recovery-password")
+                        .autofocus(),
+                ),
         ]
     } else {
-        let account = literal_field(username)
-            .label(t("authRecovery.username"))
-            .autofill(rune::Autofill::Username)
-            .disabled(waiting)
-            .on_edit(crate::screen::edit(
-                scope,
-                crate::screen::Editor::DirectUsername,
-            ))
-            .build(&field_kit(layout::dark()))
-            .key("direct-recovery-username");
-        let field = literal_field(password)
-            .label(t("authRecovery.password"))
-            .disabled(waiting)
-            .secure()
-            .autofill(rune::Autofill::CurrentPassword)
-            .on_edit(crate::screen::edit(
-                scope,
-                crate::screen::Editor::DirectPassword,
-            ))
-            .on_submit(crate::screen::action_tx(scope, |s, _| submit(s)))
-            .build(&field_kit(layout::dark()))
-            .key("direct-recovery-password")
-            .autofocus();
+        let username_label = t("authRecovery.username");
+        let password_label = t("authRecovery.password");
+        let account = col()
+            .full_width()
+            .separate(Space::Xs)
+            .child(text(username_label).text_role(TextRole::Label))
+            .child(
+                hinted_literal_field(username, username_label)
+                    .label(username_label)
+                    .autofill(rune::Autofill::Username)
+                    .disabled(waiting)
+                    .on_edit(crate::screen::edit(
+                        scope,
+                        crate::screen::Editor::DirectUsername,
+                    ))
+                    .build(&field_kit(layout::dark()))
+                    .key("direct-recovery-username"),
+            );
+        let field = col()
+            .full_width()
+            .separate(Space::Xs)
+            .child(text(password_label).text_role(TextRole::Label))
+            .child(
+                hinted_literal_field(password, password_label)
+                    .label(password_label)
+                    .disabled(waiting)
+                    .secure()
+                    .autofill(rune::Autofill::CurrentPassword)
+                    .on_edit(crate::screen::edit(
+                        scope,
+                        crate::screen::Editor::DirectPassword,
+                    ))
+                    .on_submit(crate::screen::action_tx(scope, |s, _| submit(s)))
+                    .build(&field_kit(layout::dark()))
+                    .key("direct-recovery-password")
+                    .autofocus(),
+            );
         vec![account, field]
     };
     let error = challenge.error.map(|error| {
