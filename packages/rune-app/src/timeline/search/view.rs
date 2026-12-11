@@ -16,7 +16,6 @@ use rune_theme_codenomad::{
 pub(crate) fn trigger(s: &State) -> Option<El> {
     header_visible(s).then(|| {
         let open = is_open(s);
-        let keyboard = screen::action_tx(&s.input_scope, toggle);
         search::toggle(
             t("messageSection.search.ariaLabel"),
             open,
@@ -28,13 +27,6 @@ pub(crate) fn trigger(s: &State) -> Option<El> {
             "session-search",
         ))
         .key("history-search-toggle")
-        .on_key(move |s, event, tx| {
-            if event.key != rune::Key::Enter {
-                return false;
-            }
-            keyboard(s, tx);
-            true
-        })
     })
 }
 
@@ -198,7 +190,7 @@ fn panel(s: &State, host_width: f32, layers: &mut Vec<El>) -> Option<El> {
     let status_el = if model.query.text.trim().is_empty() && model.text.is_empty() {
         Some(search::count_label(t("messageSection.search.count.empty")))
     } else if let Some(hint) = model.minimum_hint() {
-        Some(git_panel::count(hint).key("history-search-min-chars"))
+        Some(search::count_label(hint).key("history-search-min-chars"))
     } else if pending {
         Some(search::count_label(t(
             "messageSection.search.count.searching",
@@ -627,26 +619,12 @@ fn preview(
                 .map(|block| search::excerpt(block, terms, model.ranked)),
         );
     let disabled = model.destination.is_some();
-    let keyboard = screen::action_tx(&s.input_scope, super::open_result);
     let open = layout::button_tx(
         t("history.openSession"),
         disabled,
         screen::action_tx(&s.input_scope, super::open_result),
     )
     .key("history-search-open");
-    let open = if disabled {
-        open
-    } else {
-        open.on_key(move |s, event, tx| {
-            if event.key != rune::Key::Enter || event.mods != rune::Mods::default() {
-                return false;
-            }
-            if !tx.key_repeat() {
-                keyboard(s, tx);
-            }
-            true
-        })
-    };
     search::preview(title, worktree, age, open, body)
         .inset_surface()
         .pad(Space::Sm)

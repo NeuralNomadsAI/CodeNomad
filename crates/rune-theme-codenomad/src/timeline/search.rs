@@ -468,21 +468,42 @@ pub fn preview(
     blocks: El,
 ) -> El {
     let t = tokens(layout::dark());
-    let header = layout::action_row()
-        .child(rune::text(title).text_role(crate::TextRole::Label))
+    let leading = rune::row()
+        .remaining()
+        .shrink()
+        .min_w(0.0)
+        .items_center()
+        .gap(t.space(Space::Sm).px())
+        .child(
+            rune::text(title)
+                .text_role(crate::TextRole::Label)
+                .truncate()
+                .shrink()
+                .min_w(0.0),
+        )
         .children(worktree.map(|label| {
             rune::text(label)
                 .text_role(crate::TextRole::Small)
                 .color(t.color("text-secondary"))
+                .truncate()
+                .shrink()
+                .min_w(0.0)
         }))
         .children(age.map(|label| {
             rune::text(label)
                 .role("time")
                 .color(t.color("text-secondary"))
-        }))
+        }));
+    let header = rune::row()
+        .w_full()
+        .min_w(0.0)
+        .items_center()
+        .gap(t.space(Space::Sm).px())
+        .child(leading)
         .child(open);
     rune::col()
         .w_full()
+        .min_w(0.0)
         .shrink()
         .min_h(0.0)
         .role("group")
@@ -705,5 +726,39 @@ fn floating_history_search_drags_physically_right_in_rtl_without_teleportation()
         (after[0] - (before[0] + 30.0)).abs() <= 1.5
             && (after[1] - (before[1] + 20.0)).abs() <= 1.5,
         "RTL drag right (+dx) must move history search physically right: before={before:?} after={after:?}"
+    );
+}
+
+#[cfg(test)]
+#[test]
+fn preview_header_truncates_long_title_and_keeps_open_button_visible() {
+    let long_title = "Extremely long session title describing a complex multi-repository investigation that must truncate cleanly";
+    let mut rt = rune::Runtime::new(
+        (),
+        |_: &(), _| {
+            layout::with_appearance(true, || {
+                rune::col().w(320.0).child(
+                    preview(
+                        long_title,
+                        Some("feature/very-long-worktree-branch-name"),
+                        Some("2d".into()),
+                        layout::button_tx("Open session", false, |_: &mut (), _| {})
+                            .key("history-search-open"),
+                        preview_blocks(),
+                    )
+                    .key("preview-card"),
+                )
+            })
+        },
+        (320.0, 240.0),
+        rune::Env::new(true, 1.0),
+    );
+    rt.frame(0.016);
+    let card = rt.presented("preview-card").expect("preview card").0;
+    let open = rt.presented("history-search-open").expect("open button").0;
+    assert!(open[2] > 0.0 && open[3] > 0.0, "open button must have size");
+    assert!(
+        open[0] >= card[0] && open[0] + open[2] <= card[0] + card[2] + 0.5,
+        "open button must stay inside narrow preview card: open={open:?} card={card:?}"
     );
 }

@@ -37,7 +37,7 @@ fn tool_header_focused(s: &State, key: &str) -> bool {
     focused.strip_prefix(key) == Some("-wrap")
 }
 
-pub(in crate::chat::tools) fn reveal_header_actions_global(s: &State, touch: bool) -> bool {
+pub(in crate::chat) fn reveal_header_actions_global(s: &State, touch: bool) -> bool {
     touch
         || s.shell.touch()
         || cfg!(any(mobile, target_os = "ios"))
@@ -213,7 +213,7 @@ pub(super) fn build_header(s: &State, spec: HeaderSpec<'_>) -> El {
                     } else {
                         "toolCall.header.showInputTitle"
                     }),
-                    None,
+                    Some(show),
                     screen::action(&s.input_scope, move |s| {
                         if show {
                             Display::toggle(s, &toggle_vis);

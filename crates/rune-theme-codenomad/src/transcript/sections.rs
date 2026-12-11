@@ -6,7 +6,7 @@ use super::{
     },
 };
 use crate::{
-    Space,
+    Length, Space,
     layout::{self, Layout, dark},
     tokens,
 };
@@ -186,6 +186,7 @@ pub fn group_header_with_actions<S: 'static>(
     let (outline, _) = focus_outline();
     let action = Rc::new(move |s: &mut S, _: &mut Tx| press(s));
     let on_press = action.clone();
+    let spinner_key = running.then(|| format!("{toggle_key}-spinner"));
     let mut trigger = row()
         .key(toggle_key)
         .grow(1.0)
@@ -201,11 +202,11 @@ pub fn group_header_with_actions<S: 'static>(
         .focusable(!disabled)
         .focus_ring(outline, -outline, t.color("focus-ring-color"))
         .child(crate::disclosure::transcript_chevron(expanded))
-        .children(running.then(|| {
+        .children(spinner_key.map(|spinner_key| {
             crate::loading::LoadingIndicator::spinner()
                 .size(crate::loading::LoaderSize::Icon)
                 .color(t.color("text-secondary"))
-                .key("tool-group-spinner")
+                .key(spinner_key)
                 .build()
         }));
     if let Some(meta) = agent_meta.map(str::trim).filter(|m| !m.is_empty()) {
@@ -275,10 +276,15 @@ pub fn patch_file_card<S: 'static>(
     if let Some((toggle_key, toggle_label, expanded, press)) = toggle {
         let action = Rc::new(move |s: &mut S, _: &mut Tx| press(s));
         let on_press = action.clone();
+        let toggle_side = if layout::touch_controls() {
+            t.length(Length::TouchTarget).px()
+        } else {
+            20.0
+        };
         header = header.child(
             row()
                 .key(toggle_key)
-                .size(20.0, 20.0)
+                .size(toggle_side, toggle_side)
                 .center()
                 .role("button")
                 .label(toggle_label)
@@ -389,6 +395,7 @@ pub fn diff_frame(aria_label: &str, title: Option<&str>, actions: Vec<El>, body:
             text(title.unwrap_or_default())
                 .font(header_label_font())
                 .color(t.color("text-primary"))
+                .literal_direction()
                 .truncate()
                 .grow(1.0)
                 .shrink()

@@ -143,18 +143,23 @@ impl SessionDisplay {
     }
 }
 
+pub(super) fn message_header_focus_owner(key: &str) -> Option<&str> {
+    if let Some(rest) = key.strip_prefix("message-actions-") {
+        return Some(rest.strip_suffix(":trigger").unwrap_or(rest));
+    }
+    key.strip_prefix("copy-message-")
+        .or_else(|| key.strip_prefix("speak-message-"))
+        .or_else(|| key.strip_prefix("fork-message-"))
+        .or_else(|| key.strip_prefix("revert-message-"))
+        .or_else(|| key.strip_prefix("prune-message-"))
+}
+
 fn transcript_action_owner(key: Option<&str>) -> Option<&str> {
     let key = key?;
     if let Some(rest) = super::queue::focused_action_owner(key) {
         return Some(rest);
     }
-    if let Some(rest) = key
-        .strip_prefix("copy-message-")
-        .or_else(|| key.strip_prefix("fork-message-"))
-        .or_else(|| key.strip_prefix("revert-message-"))
-        .or_else(|| key.strip_prefix("prune-message-"))
-        .or_else(|| key.strip_prefix("message-actions-"))
-    {
+    if let Some(rest) = message_header_focus_owner(key) {
         return Some(rest);
     }
     if let Some(rest) = key
