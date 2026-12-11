@@ -723,3 +723,65 @@ fn growth_rows_stack_never_has_following_siblings_in_empty_or_filled_session() {
         }
     }
 }
+
+#[test]
+fn disconnect_events_mark_agent_pending_lanes_offline_until_fresh_reads() {
+    for event in [Event::Reconnecting, Event::ConnectionLost, Event::Failed] {
+        let mut rt = runtime();
+        let (out, incoming) = bounded(16);
+        let mut agent = crate::agent::Ui::new(crate::agent::Handle::test_for_session("session"));
+        agent.test_mark_ready();
+        assert!(agent.online);
+        assert!(agent.pending_known);
+        assert!(!agent.permissions_locked());
+        assert!(!agent.forms_locked());
+        rt.state.agent = Some(agent);
+        rt.state.incoming = Some(incoming);
+        rt.poll = Some(poll);
+
+        let is_reconnecting = matches!(event, Event::Reconnecting | Event::ConnectionLost);
+        out.try_send(event).unwrap();
+        rt.frame(1.0 / 60.0);
+
+        let agent = rt.state.agent.as_ref().unwrap();
+        assert!(!agent.online, "disconnect must mark agent offline");
+        assert!(
+            !agent.pending_known,
+            "disconnect must clear pending_known so stale permissions/forms cannot survive reconnect"
+        );
+        assert!(agent.permissions_locked());
+        assert!(agent.forms_locked());
+        assert!(
+            agent.known,
+            "session lane known stays intact so StreamDisconnected preserves prompt admission"
+        );
+
+        if is_reconnecting {
+            // Even if reconnect restores `online` before fresh permissions/forms reads land,
+            // both lanes remain locked because `mark_offline` cleared their `known` flags.
+            out.try_send(Event::AgentHint(true)).unwrap();
+            rt.frame(1.0 / 60.0);
+            let agent = rt.state.agent.as_ref().unwrap();
+            assert!(agent.online);
+            assert!(!agent.pending_known);
+            assert!(agent.permissions_locked());
+            assert!(agent.forms_locked());
+        }
+    }
+
+    // Closing the incoming event stream also marks pending lanes offline.
+    let mut rt = runtime();
+    let (out, incoming) = bounded(16);
+    let mut agent = crate::agent::Ui::new(crate::agent::Handle::test_for_session("session"));
+    agent.test_mark_ready();
+    rt.state.agent = Some(agent);
+    rt.state.incoming = Some(incoming);
+    rt.poll = Some(poll);
+    drop(out);
+    rt.frame(1.0 / 60.0);
+    let agent = rt.state.agent.as_ref().unwrap();
+    assert!(!agent.online);
+    assert!(!agent.pending_known);
+    assert!(agent.permissions_locked());
+    assert!(agent.forms_locked());
+}
