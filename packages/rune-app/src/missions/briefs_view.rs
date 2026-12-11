@@ -17,25 +17,25 @@ use rune_theme_codenomad::{
 };
 
 pub(super) fn choose_button<S: 'static>(target: Editor, disabled: bool, owner: Scoped<S>) -> El {
-    theme::button(
-        t("missions.models.none"),
-        Flat,
-        disabled,
-        move |state: &mut S, tx| {
-            if let Some(panel) = owner.get(state).0 {
-                panel.choose_brief(target.clone());
-                tx.focus("mission-brief-close", tx.focus_visible());
-                tx.instant();
-            }
-        },
+    mtheme::action_bar().child(
+        layout::button_tx(
+            t("missions.models.none"),
+            disabled,
+            move |state: &mut S, tx| {
+                if let Some(panel) = owner.get(state).0 {
+                    panel.choose_brief(target.clone());
+                    tx.focus("mission-brief-close", tx.focus_visible());
+                    tx.instant();
+                }
+            },
+        )
+        .key("mission-brief-choose"),
     )
-    .key("mission-brief-choose")
 }
 
 pub(super) fn save_button<S: 'static>(target: Editor, disabled: bool, owner: Scoped<S>) -> El {
-    theme::button(
+    layout::button_tx(
         t("missions.create.brief.saveAs"),
-        Flat,
         disabled,
         move |state: &mut S, tx| {
             if let Some(panel) = owner.get(state).0 {
