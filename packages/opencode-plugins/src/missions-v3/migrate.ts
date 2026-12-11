@@ -211,7 +211,7 @@ function replayJournalEvents(missionID: string, events: JsonObj[]): ReplayedJour
     if (!key) return
     st.nodes.set(key, {
       id: str(task.id) ?? `nod_${stableToken(`${missionID}\0${key}`, 16)}`, key, kind: "task",
-      title: str(task.title) ?? key, brief: str(task.brief) ?? "", role: str(task.role) ?? "worker",
+      title: str(task.title) ?? key, brief: str(task.brief) ?? "", role: str(task.role) ?? "specialist",
       status: "pending", blockedBy: Array.isArray(task.blockedBy) ? task.blockedBy.filter((x): x is string => typeof x === "string") : [],
       createdAt: ts, updatedAt: ts,
     })
@@ -285,8 +285,15 @@ export async function migrateLegacyMissionsV2ToV3(
   now: () => number = Date.now,
   listAutomations?: () => Promise<readonly LegacyAutomation[]>,
 ): Promise<MigrationReport> {
-  const migratedKey = missionMigratedKey(projectTokenFor(projectID, projectCanonical))
+  const token = projectTokenFor(projectID, projectCanonical)
+  const migratedKey = missionMigratedKey(token)
   if ((await storage.get(migratedKey)) !== undefined) {
+    // Projects migrated before v3 kept profiles get their v2 profiles back once.
+    const profilesKey = `${missionProjectPrefix(token)}_restored_profiles`
+    if ((await storage.get(profilesKey)) === undefined) {
+      const restored = await convertLegacy(storage, projectID, projectID, projectCanonical, now, listAutomations, true)
+      await storage.set(profilesKey, { version: MISSION_V3_VERSION, restoredAt: now(), missionIDs: restored.missionIDs })
+    }
     return { skipped: true, migrated: 0, skippedTombstones: 0, deduplicated: 0, missionIDs: [] }
   }
   const report = await convertLegacy(storage, projectID, projectID, projectCanonical, now, listAutomations)
@@ -336,7 +343,10 @@ export async function recoverGlobalProjectMissions(
   return report
 }
 
-/** Converts the v2 records stored under `legacyProjectID` into v3 documents owned by `projectID`. */
+/**
+ * Converts the v2 records stored under `legacyProjectID` into v3 documents owned by `projectID`.
+ * With `restoreProfiles`, it writes no document and only adds the v2 profiles to existing documents without any.
+ */
 async function convertLegacy(
   storage: MissionStorageAdapter,
   legacyProjectID: string,
@@ -344,6 +354,7 @@ async function convertLegacy(
   projectCanonical: string,
   now: () => number,
   listAutomations?: () => Promise<readonly LegacyAutomation[]>,
+  restoreProfiles = false,
 ): Promise<MigrationReport> {
   const token = projectTokenFor(projectID, projectCanonical)
   const legacyToken = projectTokenFor(legacyProjectID, projectCanonical)
@@ -576,7 +587,16 @@ async function convertLegacy(
       schedules: doc.schedules.slice(0, MISSION_MAX_SCHEDULES),
     })
     const key = missionDocKey(token, fixed.id)
-    if ((await storage.get(key)) !== undefined) continue
+    const stored = await storage.get(key)
+    if (restoreProfiles) {
+      const existing = stored === undefined ? undefined : decodeMissionDocOption(stored)
+      if (fixed.profiles && existing?._tag === "Some" && !existing.value.profiles) {
+        await storage.set(key, { ...existing.value, profiles: fixed.profiles, revision: existing.value.revision + 1 } as unknown as Schema.Json)
+        writtenIDs.push(fixed.id)
+      }
+      continue
+    }
+    if (stored !== undefined) continue
     const validated = decodeMissionDocOption(fixed)
     if (validated._tag === "Some") {
       try {

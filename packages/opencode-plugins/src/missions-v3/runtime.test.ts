@@ -571,20 +571,20 @@ describe("MissionRuntimeV3 & missionsV3Plugin", () => {
     const h = await createMockPluginHarness()
     try {
       const coordinator = { agent: "build", model: { providerID: "anthropic", id: "claude-opus-5-5", variant: "high" } }
-      const worker = { model: { providerID: "openai", id: "gpt-6.2-sol", variant: "high" } }
+      const specialist = { model: { providerID: "openai", id: "gpt-6.2-sol", variant: "high" } }
       const m: MissionDocV3 = await h.callRpc("create", {
-        title: "Profiled", objective: "Run with chosen models", profiles: { coordinator, roles: { worker } },
+        title: "Profiled", objective: "Run with chosen models", profiles: { coordinator, roles: { specialist } },
       })
       assert.deepEqual({ agent: h.sessions.get(m.sessionID!)?.agent, model: h.sessions.get(m.sessionID!)?.model }, coordinator)
 
       // A conversation given to coordinate is switched before it starts.
-      h.sessions.set("ses_given", { id: "ses_given", title: "Given", projectID: "prj_demo", model: worker.model })
+      h.sessions.set("ses_given", { id: "ses_given", title: "Given", projectID: "prj_demo", model: specialist.model })
       await h.callRpc("create", { title: "Given", objective: "Adopt", sessionID: "ses_given", start: true, profiles: { coordinator } })
       assert.deepEqual(h.sessions.get("ses_given")?.model, coordinator.model)
 
       const system: Array<{ type: "text"; text: string }> = []
       await Effect.runPromise(h.contextHooks[0]!({ sessionID: m.sessionID!, system }))
-      assert.match(system.map(s => s.text).join("\n"), /worker → model openai\/gpt-6\.2-sol#high/)
+      assert.match(system.map(s => s.text).join("\n"), /specialist → model openai\/gpt-6\.2-sol#high/)
     } finally {
       await h.dispose()
     }
@@ -602,6 +602,10 @@ describe("MissionRuntimeV3 & missionsV3Plugin", () => {
 
       assert.equal((await h.callTool("codenomad_mission_tick", { missionID: m.id, scheduleID: "sch_1" }, m.sessionID!)).outcome, "fired")
       now += 60_000
+      // A goal paused by a server restart is resumed by the runtime, so the pass keeps running.
+      pause(MISSION_GOAL_RESTART_REASON)
+      await Effect.runPromise(h.idleHooks[0]!({ sessionID: m.sessionID!, background: [] }))
+      assert.equal((await h.callRpc("get", { missionID: m.id })).mission.status, "running")
       pause("invalid_prompt")
       await Effect.runPromise(h.idleHooks[0]!({ sessionID: m.sessionID!, background: [] }))
       let doc: MissionDocV3 = (await h.callRpc("get", { missionID: m.id })).mission

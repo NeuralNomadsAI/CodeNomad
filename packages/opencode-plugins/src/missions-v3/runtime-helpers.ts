@@ -87,6 +87,12 @@ export function buildGoalObjective(mission: Pick<MissionDocV3, "title" | "object
   return `Mission: ${body} — ${suffix}`.slice(0, GOAL_OBJECTIVE_MAX)
 }
 
+/** A goal OpenCode paused for a server restart that the runtime still resumes on this boot. */
+export function isRestartResumable(mission: MissionDocV3, goal: Goal.State | null): boolean {
+  return mission.status === "running" && goal?.status === "paused" && goal.reason === MISSION_GOAL_RESTART_REASON
+    && (mission.goal?.restartResumes ?? 0) < MISSION_MAX_RESTART_RESUMES && mission.goal?.lastResumedBoot !== goal.boot
+}
+
 function formatExecution(execution: MissionExecutionV3): string {
   const model = execution.model
     ? `${execution.model.providerID}/${execution.model.id}${execution.model.variant ? `#${execution.model.variant}` : ""}`
@@ -283,6 +289,8 @@ export class MissionNativeBridge {
       }))
       return { mission: updated, armed: false, changed: true }
     }
+    // `/goal` wakes the coordinator, so it must already run with its profile.
+    await this.applyExecution(mission.sessionID, mission.profiles?.coordinator)
     const sent = await this.sendGoalCommand(mission.sessionID, live?.status === "paused" ? "resume" : buildGoalObjective(mission))
     if (!sent || this.signal?.aborted) return { mission, armed: false, changed: false }
     const updated = await this.store.update(mission.id, undefined, cur => ({

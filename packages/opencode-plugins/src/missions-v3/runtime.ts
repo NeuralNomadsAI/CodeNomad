@@ -6,13 +6,14 @@ import { Session } from "@opencode/schema/session"
 import { Effect } from "effect"
 import type { EventEvaluatorDeps } from "./events"
 import {
-  MISSION_GOAL_ARMING_GRACE_MS, MISSION_GOAL_RESTART_REASON, MISSION_MAX_RESTART_RESUMES,
+  MISSION_GOAL_ARMING_GRACE_MS, isRestartResumable,
   MISSION_SESSION_PERMISSIONS, MissionNativeBridge, buildOpeningPrompt, defaultRunShell, executionCreateFields,
   formatUpwardNotice, mapMissionStatusToNodeStatus, mapReportToNodeStatus, renderDescendantContext,
   renderMissionContext, stripScheduleServerFields, type MissionScheduleInput,
 } from "./runtime-helpers"
 import { withMissionLifecycleLock } from "./runtime-locks"
-import { closeIdlePass, idlePassEnd, runScheduleTick, type ScheduleTickResult } from "./runtime-schedule"
+import { getPlaybook } from "./playbooks"
+import { closeIdlePass, idlePassEnd, runScheduleTick, settleMissedIdlePassLocked, type ScheduleTickResult } from "./runtime-schedule"
 import {
   MISSION_OBJECTIVE_MAX, MISSION_SUMMARY_MAX, MISSION_TITLE_MAX, MISSION_V3_VERSION,
   isTerminalMissionStatus, makeId, ownedByProject, trimText,
@@ -256,7 +257,7 @@ export class MissionRuntimeV3 {
       return doc
     })
     if (shouldStart && created.sessionID) {
-      // A conversation given to coordinate takes the coordinator's execution before it starts.
+      // A given conversation with an already active goal was not switched by armGoal.
       await this.native.applyExecution(created.sessionID, created.profiles?.coordinator)
       await this.native.promptSession(created.sessionID, buildOpeningPrompt(created))
     }
@@ -326,7 +327,7 @@ export class MissionRuntimeV3 {
         const blockedBy = [...(input.blockedBy ?? [])]
         const nextNode: MissionNodeV3 = {
           id: makeId("nod"), key: input.key, kind: "task", title: trimText(input.title ?? input.key, MISSION_TITLE_MAX),
-          brief: input.brief ?? "", role: input.role ?? "worker", status: input.status ?? (blockedBy.length > 0 ? "pending" : "ready"),
+          brief: input.brief ?? "", role: input.role ?? getPlaybook(cur.template).roles[0]!, status: input.status ?? (blockedBy.length > 0 ? "pending" : "ready"),
           blockedBy, ...(input.sessionID ? { sessionID: input.sessionID } : {}),
           ...(input.summary ? { summary: trimText(input.summary, MISSION_SUMMARY_MAX) } : {}), createdAt: ts, updatedAt: ts,
         }
@@ -612,11 +613,7 @@ export class MissionRuntimeV3 {
     const mission = prefetchedMission ?? await this.store.get(missionID)
     if (!mission || mission.sessionID !== sessionID || this.isAborted()) return false
     const ts = this.now()
-    const shouldResumeRestart =
-      mission.status === "running" && goal?.status === "paused" && goal.reason === MISSION_GOAL_RESTART_REASON
-      && (mission.goal?.restartResumes ?? 0) < MISSION_MAX_RESTART_RESUMES && mission.goal?.lastResumedBoot !== goal.boot
-
-    if (shouldResumeRestart && goal) {
+    if (goal && isRestartResumable(mission, goal)) {
       const sent = await this.native.sendGoalCommand(sessionID, "resume")
       if (this.isAborted()) return false
       if (sent) {
@@ -706,6 +703,13 @@ export class MissionRuntimeV3 {
     if (current.revision !== doc.revision) this.emit(current)
     if (this.isAborted()) return "noop"
 
+    // A scheduled pass that ended while the server was down closes instead of being re-armed.
+    const settled = await settleMissedIdlePassLocked(
+      { store: this.store, native: this.native, emit: doc => this.emit(doc) }, current, this.now())
+    if (settled) {
+      this.armedInThisProcess.delete(settled.id)
+      return "reconciled"
+    }
     if (current.status === "running" && current.sessionID) {
       const live = await this.native.readGoal(current.sessionID)
       if (this.isAborted()) return "noop"
@@ -822,7 +826,7 @@ export class MissionRuntimeV3 {
         const live = await this.native.readGoal(sessionID)
         if (this.isAborted()) return
         if (live === null && armingAt !== undefined && ts - armingAt < MISSION_GOAL_ARMING_GRACE_MS) return
-        const end = live === "unavailable" ? undefined : idlePassEnd(live)
+        const end = live === "unavailable" ? undefined : idlePassEnd(mission, live)
         if (end) {
           this.armedInThisProcess.delete(mission.id)
           await closeIdlePass({ store: this.store, native: this.native, emit: doc => this.emit(doc) }, mission, end, ts)

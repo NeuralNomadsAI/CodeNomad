@@ -15,7 +15,7 @@ export const PLAYBOOKS: Readonly<Record<MissionTemplateId, MissionPlaybook>> = O
     id: "custom",
     name: "Custom",
     summary: "General-purpose recursive Mission for coordinating tasks, schedules, and sub-Missions.",
-    roles: ["coordinator", "worker", "reviewer"],
+    roles: ["specialist"],
     guidance: [
       "Break large objectives into small, verifiable task nodes (`tools.mission.task`) or autonomous child sub-Missions (`tools.mission.manage`).",
       "Express real prerequisites with `blockedBy` and run independent work in parallel.",
@@ -26,7 +26,7 @@ export const PLAYBOOKS: Readonly<Record<MissionTemplateId, MissionPlaybook>> = O
     id: "debug",
     name: "Debug",
     summary: "Reproduce a defect, isolate its root cause, land the minimal fix, and verify independently.",
-    roles: ["reproducer", "investigator", "fixer", "verifier"],
+    roles: ["review-standards", "review-spec", "validator", "diagnostician", "implementer", "resolver"],
     guidance: [
       "Start with a reliable reproduction or failing test before editing production code.",
       "Form explicit hypotheses and narrow the fault to a root cause rather than patching symptoms.",
@@ -37,7 +37,7 @@ export const PLAYBOOKS: Readonly<Record<MissionTemplateId, MissionPlaybook>> = O
     id: "wayfinder",
     name: "Wayfinder",
     summary: "Resolve high-uncertainty planning maps through bounded decision nodes and parallel frontier research.",
-    roles: ["scout", "analyst", "synthesizer"],
+    roles: ["cartographer", "research", "prototype", "grilling", "decision"],
     guidance: [
       "Model open questions and design decisions as bounded nodes; launch independent frontier inquiries in parallel.",
       "Record trade-offs, verified constraints, and recommendations in each `tools.mission.report`.",
@@ -48,7 +48,7 @@ export const PLAYBOOKS: Readonly<Record<MissionTemplateId, MissionPlaybook>> = O
     id: "delivery",
     name: "Delivery",
     summary: "Ship a well-scoped feature or refactor in cohesive vertical slices with continuous verification.",
-    roles: ["architect", "implementer", "tester", "reviewer"],
+    roles: ["business-analyst", "technical-architect", "tech-lead", "developer", "qa-engineer", "ui-ux-designer"],
     guidance: [
       "Sequence contract/schema changes first, then fan out independent implementation and test slices.",
       "Keep diffs focused and verify typecheck, unit tests, and integration checks before reporting completion.",
@@ -59,11 +59,11 @@ export const PLAYBOOKS: Readonly<Record<MissionTemplateId, MissionPlaybook>> = O
     id: "compare",
     name: "Compare",
     summary: "Evaluate alternative designs or implementations in parallel against explicit rubric criteria.",
-    roles: ["candidate-a", "candidate-b", "evaluator"],
+    roles: ["model-a", "model-b", "comparator"],
     guidance: [
-      "Give every candidate node the exact same contract, constraints, and acceptance checks.",
-      "Run candidate tasks concurrently in isolated workspaces/branches whenever edits are involved.",
-      "Use a dedicated evaluator task blocked by all candidates to score results and recommend a winner with evidence.",
+      "Give the model-a and model-b nodes the exact same contract, constraints, and acceptance checks.",
+      "Run both model tasks concurrently in isolated workspaces/branches whenever edits are involved.",
+      "Use a dedicated comparator task blocked by both models to score results and recommend a winner with evidence.",
     ],
   },
 })
