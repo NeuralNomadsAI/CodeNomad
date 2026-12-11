@@ -8,7 +8,45 @@ use crate::{
     list_row::{ListRow, RowActivation, RowFocusRing, RowSelection},
     tokens,
 };
-use rune::{El, Icon, TextStyle, Tx, col, icon, row, text};
+use rune::{El, Icon, ScrollSpec, TextStyle, Tx, col, icon, row, text};
+
+const BASE_CHROME_HEIGHT: f32 = 272.0;
+const CREATE_PANEL_HEIGHT: f32 = 176.0;
+const MIN_LIST_HEIGHT: f32 = 96.0;
+const MAX_LIST_HEIGHT: f32 = 420.0;
+
+/// Scrollable folder listbox bounded to keep the dialog inside short viewports even when
+/// the inline "New folder" panel is open.
+pub fn list(
+    title: &str,
+    viewport_height: f32,
+    create_open: bool,
+    rows: impl IntoIterator<Item = El>,
+) -> El {
+    let t = tokens(layout::dark());
+    let vh = if viewport_height > 0.0 {
+        viewport_height
+    } else {
+        800.0
+    };
+    let overhead = if create_open {
+        BASE_CHROME_HEIGHT + CREATE_PANEL_HEIGHT
+    } else {
+        BASE_CHROME_HEIGHT
+    };
+    let max_height = (vh - overhead).clamp(MIN_LIST_HEIGHT, MAX_LIST_HEIGHT);
+    col()
+        .role("listbox")
+        .label(title)
+        .full_width()
+        .min_h(0.0)
+        .max_h(max_height)
+        .py(t.space(Space::Sm).px())
+        .scroll(ScrollSpec {
+            stick_bottom: false,
+        })
+        .children(rows)
+}
 
 /// Single-line square `--surface-field` address bar with an integrated Go (`→`) icon button
 /// inside `rune_kit::TextInput`'s native trailing slot.
@@ -245,5 +283,50 @@ mod tests {
             .expect("folder row");
         assert!(up.rect[1] < dir.rect[1]);
         assert!((up.rect[0] - dir.rect[0]).abs() <= 1.0);
+    }
+
+    #[test]
+    fn list_shrinks_budget_when_create_panel_is_open_on_short_viewport() {
+        let build = |create_open: bool| {
+            let mut rt = Runtime::new(
+                create_open,
+                |&create_open, cx| {
+                    layout::render(cx, |_| {
+                        let rows = (0..25).map(|i| {
+                            folder_row(
+                                format!("row-{i}"),
+                                &FOLDER,
+                                "folder",
+                                None,
+                                true,
+                                false,
+                                false,
+                                |_: &mut bool, _, _| {},
+                                |_: &mut bool, _| {},
+                            )
+                        });
+                        list("Folders", 600.0, create_open, rows).key("dir-list")
+                    })
+                },
+                (520.0, 600.0),
+                Env::new(false, 1.0),
+            );
+            rt.frame(0.0);
+            rt.elements()
+                .into_iter()
+                .find(|el| el.key.as_deref() == Some("dir-list"))
+                .expect("dir-list")
+                .rect[3]
+        };
+        let without_create = build(false);
+        let with_create = build(true);
+        assert!(
+            with_create < without_create,
+            "list max height must shrink when create_panel is open: without={without_create} with={with_create}"
+        );
+        assert!(
+            with_create <= 200.0,
+            "list height on 600px viewport with create_panel open must leave room for chrome: {with_create}"
+        );
     }
 }

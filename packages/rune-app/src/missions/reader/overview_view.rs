@@ -14,7 +14,7 @@ use codenomad_client::{
 };
 use rune::{El, Tx};
 use rune_theme_codenomad::{
-    layout,
+    layout, missions as mtheme,
     status_panel::{self, AutomationBadgeTone, GoalLine},
 };
 use std::collections::HashSet;
@@ -275,7 +275,7 @@ pub(super) fn task_links_row<S: 'static>(
         let tkey = key.to_owned();
         let owner = scoped.clone();
         buttons.push(
-            layout::button_tx(label, false, move |s: &mut S, tx: &mut Tx| {
+            mtheme::reader_task_link(label, false, move |s: &mut S, tx: &mut Tx| {
                 if let Some(p) = owner.get(s) {
                     if let Some(tid) = &tid {
                         p.selected_task = Some(SelectedTask {

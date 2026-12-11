@@ -159,7 +159,13 @@ pub fn delete_dialog<S: 'static>(
         .build_for(dark);
 
     let mut body = col()
+        .key("worktree-delete-body")
         .full_width()
+        .shrink()
+        .min_h(0.0)
+        .scroll(ScrollSpec {
+            stick_bottom: false,
+        })
         .pad(Space::Md)
         .separate(Space::Sm)
         .child(
@@ -194,29 +200,33 @@ pub fn delete_dialog<S: 'static>(
                 move |s: &mut S, tx: &mut Tx| on_select(s, slug.clone(), tx)
             });
             let press = select.clone();
-            let mut item = row()
-                .key(format!("worktree-delete-option-{}", opt.slug))
-                .role("option")
-                .focusable(true)
-                .disabled(submitting)
-                .focus_selected(opt.selected)
-                .label(opt.label)
-                .full_width()
-                .center_y()
-                .pad(Space::Xs)
-                .fill(if opt.selected {
-                    t.color("menu-item-selected-bg")
-                } else {
-                    Color::TRANSPARENT
-                })
-                .hover(t.color("menu-item-hover-bg"))
-                .child(
-                    text(opt.label)
-                        .text_role(TextRole::Small)
-                        .color(t.color("text-primary"))
-                        .truncate()
-                        .a11y_hidden(),
-                );
+            let mut item = crate::list_row::apply_focus_ring(
+                row()
+                    .key(format!("worktree-delete-option-{}", opt.slug))
+                    .role("option")
+                    .focusable(true)
+                    .disabled(submitting)
+                    .focus_selected(opt.selected)
+                    .label(opt.label)
+                    .full_width()
+                    .center_y()
+                    .pad(Space::Xs)
+                    .fill(if opt.selected {
+                        t.color("menu-item-selected-bg")
+                    } else {
+                        Color::TRANSPARENT
+                    })
+                    .hover(t.color("menu-item-hover-bg"))
+                    .child(
+                        text(opt.label)
+                            .text_role(TextRole::Small)
+                            .color(t.color("text-primary"))
+                            .truncate()
+                            .a11y_hidden(),
+                    ),
+                dark,
+                crate::list_row::RowFocusRing::Default,
+            );
             if !submitting {
                 item = item
                     .on_press(move |s: &mut S, tx: &mut rune::Tx| press(s, tx))
@@ -307,15 +317,23 @@ pub fn delete_dialog<S: 'static>(
         .on_press_tx(on_confirm)
         .build();
 
-    let body = body.child(crate::button::confirm_footer(cancel_btn, confirm_btn));
+    let footer = col()
+        .full_width()
+        .px(t.space(Space::Md).px())
+        .pb(t.space(Space::Md).px())
+        .pt(t.space(Space::Sm).px())
+        .child(crate::button::confirm_footer(cancel_btn, confirm_btn));
 
     // Non-dismissible on outside click, matching Solid's destructive confirmation dialog.
     let card = WindowFrame::new(title)
         .alert()
         .key(DELETE_DIALOG)
         .width_px(width)
+        .shrink_content()
+        .min_height_px(0.0)
         .header(header)
         .child(body)
+        .footer(footer)
         .elevation(WindowElevation::Overlay)
         .build_for(dark)
         .on_key(on_key)

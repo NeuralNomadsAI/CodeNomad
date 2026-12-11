@@ -1094,4 +1094,63 @@ mod tests {
             latest_btn.opacity
         );
     }
+
+    #[test]
+    fn timeline_peek_mirrors_anchor_side_in_rtl_locale() {
+        for locale in ["en", "he"] {
+            let mut rt = rune::Runtime::new(
+                locale,
+                |&locale, _| {
+                    layout::with_appearance(true, || {
+                        let rail = view(
+                            800.0,
+                            locale,
+                            1,
+                            1,
+                            |_: &&str, index| Cow::Owned(format!("marker-{index}")),
+                            |_: &&str, _| Marker {
+                                label: Cow::Borrowed("Marker"),
+                                current: "Current",
+                                glyph: &icons::USER,
+                                tone: "message-user-border",
+                                active: false,
+                                search: SearchMark::None,
+                            },
+                            |_, _, _| {},
+                            |_, _, el| el,
+                        )
+                        .unwrap();
+                        let peek =
+                            preview::surface("marker-0", "Preview body", [800.0, 400.0], |_| {})
+                                .expect("preview surface");
+                        layout::with_overlays(
+                            session_with_rail(rune::el(), Some(rail_column(rail, None))),
+                            vec![peek],
+                        )
+                        .locale_direction(locale)
+                    })
+                },
+                (800.0, 400.0),
+                rune::Env::new(true, 1.0),
+            );
+            for _ in 0..4 {
+                rt.frame(0.016);
+            }
+            let rail = rt.presented(VIEWPORT).expect("timeline rail").0;
+            let peek = rt.presented(preview::KEY).expect("timeline peek").0;
+            if locale == "he" {
+                assert!(rail[0] < 1.0, "RTL rail sits on the left edge: {rail:?}");
+                assert!(
+                    peek[0] >= rail[0] + rail[2] - 0.5,
+                    "RTL timeline-peek must mirror to the right of the rail: rail={rail:?} peek={peek:?}"
+                );
+            } else {
+                assert!(rail[0] > 700.0, "LTR rail sits on the right edge: {rail:?}");
+                assert!(
+                    peek[0] + peek[2] <= rail[0] + 0.5,
+                    "LTR timeline-peek must anchor to the left of the rail: rail={rail:?} peek={peek:?}"
+                );
+            }
+        }
+    }
 }

@@ -478,6 +478,18 @@ fn settings_warning(locale: &&'static str, cx: &mut Cx<&'static str>, key: &str)
                 .reading_surface()
                 .pad(Space::Lg)
                 .separate(Space::Md)
+                .on_key(|_: &mut &str, event, tx| {
+                    if event.mods == rune::Mods::default()
+                        && matches!(event.key, rune::Key::Escape | rune::Key::Enter)
+                    {
+                        if !tx.key_repeat() {
+                            tx.close_window();
+                        }
+                        true
+                    } else {
+                        false
+                    }
+                })
                 .child(rune_theme_codenomad::feedback::inline_alert(t(key)))
                 .child(rune_theme_codenomad::button::modal_footer([
                     layout::primary_button_tx(
@@ -486,7 +498,9 @@ fn settings_warning(locale: &&'static str, cx: &mut Cx<&'static str>, key: &str)
                         |_: &mut &str, tx| {
                             tx.close_window();
                         },
-                    ),
+                    )
+                    .key("settings-save-warning-ok")
+                    .autofocus(),
                 ]))
         })
         .locale_direction(locale)

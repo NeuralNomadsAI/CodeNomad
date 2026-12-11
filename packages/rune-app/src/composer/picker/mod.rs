@@ -147,6 +147,10 @@ impl Picker {
         self.current.is_some()
     }
 
+    pub fn blocks_send(&self) -> bool {
+        self.open() && !self.entries.is_empty()
+    }
+
     pub fn slash(&self) -> bool {
         matches!(self.current, Some((Query::Command(_), _)))
     }

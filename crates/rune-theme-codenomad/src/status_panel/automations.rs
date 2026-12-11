@@ -99,6 +99,11 @@ pub fn automation_row<S: 'static>(
         .label(&summary_label)
         .description(tooltip)
         .focusable(true)
+        .focus_ring(
+            t.metric("windowIconFocus", "outlineWidth").px(),
+            -1.0,
+            t.color("focus-ring-color"),
+        )
         .hover(t.color("message-part-hover"))
         .on_press(move |s: &mut S, tx: &mut rune::Tx| detail_press(s, tx))
         .child(badge)

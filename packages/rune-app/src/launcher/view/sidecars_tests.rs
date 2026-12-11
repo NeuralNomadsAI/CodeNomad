@@ -469,9 +469,32 @@ fn opened_sidecars_record_display_filter_focus_and_remove_in_recent_tabs() {
             "stopped SideCar in Recent tabs must be disabled: {proxy_row}"
         );
 
-        // Search filter matches SideCars by name and hides non-matching folders.
-        rt.update(|s, _| {
+        // Search filter is pinned in the card toolbar above the scroll viewport, matches SideCars
+        // by name, and clears on Escape without disconnecting a saved remote server.
+        let toolbar_key = format!(
+            "{}-toolbar",
+            rune_theme_codenomad::launcher::RECENT_CARD_KEY
+        );
+        let scroll_key = format!("{}-scroll", rune_theme_codenomad::launcher::RECENT_CARD_KEY);
+        let toolbar_rect = rt
+            .elements()
+            .into_iter()
+            .find(|el| el.key.as_deref() == Some(toolbar_key.as_str()))
+            .expect("recent card pinned toolbar")
+            .rect;
+        let scroll_rect = rt
+            .elements()
+            .into_iter()
+            .find(|el| el.key.as_deref() == Some(scroll_key.as_str()))
+            .expect("recent card scroll viewport")
+            .rect;
+        assert!(
+            toolbar_rect[1] + toolbar_rect[3] <= scroll_rect[1] + 0.5,
+            "recent-filter toolbar must sit pinned above the scrollable list: toolbar={toolbar_rect:?} scroll={scroll_rect:?}"
+        );
+        rt.update(|s, tx| {
             s.screen.launcher_mut().unwrap().recent_query = rune::TextEdit::new("docs");
+            tx.focus("recent-filter", true);
         });
         rt.frame(0.02);
         assert!(rt.find("recent-sidecar-docs").is_some());
@@ -480,10 +503,21 @@ fn opened_sidecars_record_display_filter_focus_and_remove_in_recent_tabs() {
             rt.find(&recent::recent_row_key("/Users/alice/work/newer"))
                 .is_none()
         );
-        rt.update(|s, _| {
-            s.screen.launcher_mut().unwrap().recent_query = rune::TextEdit::new("");
+        rt.key(rune::KeyEvent {
+            key: rune::Key::Escape,
+            mods: rune::Mods::default(),
         });
         rt.frame(0.02);
+        assert!(
+            rt.state
+                .screen
+                .launcher()
+                .unwrap()
+                .recent_query
+                .text
+                .is_empty(),
+            "Escape inside non-empty recent-filter must clear the query"
+        );
 
         // Clicking an already-open recent SideCar focuses its tab instead of duplicating it.
         let tabs_before = rt.state.workspace.as_ref().unwrap().tab_count();

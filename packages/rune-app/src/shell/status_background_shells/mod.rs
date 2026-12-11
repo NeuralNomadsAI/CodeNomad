@@ -621,7 +621,7 @@ fn confirm_remove_card(s: &State, shell: &ShellInfo, busy: bool) -> El {
                 .role("heading")
                 .wrap(),
         )
-        .child(text(&message).text_role(TextRole::Small).wrap())
+        .child(text(&message).text_role(TextRole::Small).wrap_anywhere())
         .child(rune_theme_codenomad::button::confirm_footer(
             layout::button_tx(
                 t("alertDialog.actions.cancel"),

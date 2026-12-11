@@ -756,7 +756,7 @@ pub(super) fn view(s: &State) -> Option<El> {
             }
         }
         if let Some(name) = &panel.action_error {
-            let msg = t("settings.pluginPackages.error").replace("{target}", name);
+            let msg = t("instanceServiceStatus.mcp.toggleError").replace("{name}", name);
             body = body
                 .child(rune_theme_codenomad::feedback::inline_error(&msg).key("mcp-action-error"));
         }

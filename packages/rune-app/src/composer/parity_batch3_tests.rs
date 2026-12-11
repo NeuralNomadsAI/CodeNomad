@@ -759,7 +759,7 @@ fn model_picker_clears_search_on_close_and_reopen() {
         "shell-level Escape dismissal must clear search text"
     );
 
-    // Verify Tab dismissal clears search text.
+    // Verify Tab navigates internal popover controls first and clears search once focus leaves.
     click(&mut rt, "composer-model-selector");
     rt.update(|s, _| {
         if let Some(a) = s.agent.as_mut() {
@@ -768,10 +768,20 @@ fn model_picker_clears_search_on_close_and_reopen() {
     });
     rt.frame(0.02);
     press_key(&mut rt, Key::Tab);
+    assert!(
+        rt.find("composer-model-menu").is_some(),
+        "first Tab inside model popover must reach internal controls instead of closing immediately"
+    );
+    for _ in 0..16 {
+        if rt.find("composer-model-menu").is_none() {
+            break;
+        }
+        press_key(&mut rt, Key::Tab);
+    }
     assert!(rt.find("composer-model-menu").is_none());
     assert!(
         rt.state.agent.as_ref().unwrap().search.text.is_empty(),
-        "Tab dismissal must clear search text"
+        "Tabbing out of model popover must clear search text"
     );
 
     // Verify choose_model directly clears search text.
@@ -855,4 +865,186 @@ fn model_picker_clears_search_on_close_and_reopen() {
     assert!(!rt.state.agent.as_ref().unwrap().picker);
     assert!(rt.state.agent.as_ref().unwrap().search.text.is_empty());
     assert!(!rt.state.agent.as_ref().unwrap().search.is_composing());
+}
+
+#[test]
+fn model_picker_initializes_active_highlight_fences_modified_enter_and_clamps_narrow_width() {
+    let (mut rt, _rx) = chat_runtime((1080.0, 720.0));
+    let (mut ui, jobs_rx, _confirm) = sample_agent_ui();
+    ui.current = Some(json!({"providerID": "openai", "id": "gpt-5"}));
+    rt.update(|s, _| s.agent = Some(ui));
+    rt.frame(0.02);
+
+    click(&mut rt, "composer-model-selector");
+    rt.update(|s, _| {
+        if let Some(a) = s.agent.as_mut() {
+            a.fixture_ready();
+        }
+    });
+    rt.frame(0.02);
+
+    // Opening leaves model_picker_active unset so active model (index 2) is highlighted;
+    // pressing Down wraps to index 0 instead of stepping from 0 to 1.
+    assert_eq!(rt.state.composer.model_picker_active, None);
+    press_key(&mut rt, Key::Down);
+    assert_eq!(rt.state.composer.model_picker_active, Some(0));
+    press_key(&mut rt, Key::Down);
+    assert_eq!(rt.state.composer.model_picker_active, Some(1));
+
+    // Shift+Enter and Ctrl+Enter must never select a model.
+    for mods in [
+        Mods {
+            shift: true,
+            ..Mods::default()
+        },
+        Mods {
+            ctrl: true,
+            ..Mods::default()
+        },
+    ] {
+        let ev = KeyEvent {
+            key: Key::Enter,
+            mods,
+        };
+        rt.key(ev.clone());
+        rt.key_up(ev);
+        rt.frame(0.02);
+        assert!(
+            rt.find("composer-model-menu").is_some(),
+            "modified Enter must not select or close the model picker"
+        );
+    }
+
+    // Shift+Text (uppercase typing in search) resets highlight back to 0.
+    let upper = KeyEvent {
+        key: Key::Text("C".into()),
+        mods: Mods {
+            shift: true,
+            ..Mods::default()
+        },
+    };
+    rt.key(upper.clone());
+    rt.key_up(upper);
+    rt.frame(0.02);
+    assert_eq!(
+        rt.state.composer.model_picker_active,
+        Some(0),
+        "Shift+Text inside model-search must reset highlight to 0"
+    );
+
+    // Tab moves focus onto model-search-clear; Enter activates Clear instead of choosing a model.
+    while jobs_rx.try_recv().is_ok() {}
+    assert!(
+        rt.find("model-search-clear").is_some(),
+        "non-empty search must mount model-search-clear"
+    );
+    press_key(&mut rt, Key::Tab);
+    let mut focused = None;
+    rt.update(|_, tx| focused = tx.focused().map(str::to_owned));
+    assert_eq!(
+        focused.as_deref(),
+        Some("model-search-clear"),
+        "Tab from model-search must focus model-search-clear"
+    );
+    press_key(&mut rt, Key::Enter);
+    assert!(
+        rt.find("composer-model-menu").is_some(),
+        "Enter on model-search-clear must keep the model popover open"
+    );
+    assert!(
+        rt.state.agent.as_ref().unwrap().search.text.is_empty(),
+        "Enter on model-search-clear must clear search text"
+    );
+    while let Ok(job) = jobs_rx.try_recv() {
+        assert!(
+            !matches!(
+                job,
+                crate::agent::Job::PickModel(..) | crate::agent::Job::Act(..)
+            ),
+            "Enter on model-search-clear must not dispatch a model selection"
+        );
+    }
+
+    // Enter while focused on Manage Providers activates the footer instead of choosing a model.
+    rt.update(|_, tx| tx.focus("model-manage-providers", true));
+    rt.frame(0.02);
+    while jobs_rx.try_recv().is_ok() {}
+    press_key(&mut rt, Key::Enter);
+    assert!(
+        rt.find("composer-model-menu").is_none(),
+        "Enter on model-manage-providers must activate Manage Providers"
+    );
+    while let Ok(job) = jobs_rx.try_recv() {
+        assert!(
+            !matches!(
+                job,
+                crate::agent::Job::PickModel(..) | crate::agent::Job::Act(..)
+            ),
+            "Enter on model-manage-providers must not dispatch a model selection"
+        );
+    }
+
+    // Narrow viewport clamps the model popover width inside the window instead of fixed 340px.
+    let (mut narrow, _rx2) = chat_runtime((280.0, 640.0));
+    let (narrow_ui, _jobs2, _confirm2) = sample_agent_ui();
+    narrow.update(|s, tx| {
+        s.agent = Some(narrow_ui);
+        if let Some(a) = s.agent.as_mut() {
+            a.fixture_ready();
+            a.toggle_picker();
+            tx.focus("model-search", false);
+        }
+    });
+    for _ in 0..4 {
+        narrow.frame(0.02);
+    }
+    let menu_rect = rect(&narrow, "composer-model-menu");
+    assert!(
+        menu_rect[2] <= 264.5,
+        "model picker width must clamp within a 280px viewport, got {}",
+        menu_rect[2]
+    );
+
+    // Agent picker: Tab -> agent-search-clear -> Enter clears search, keeps popover open,
+    // and restores highlight to the active agent ("plan" at index 1).
+    let (mut agent_rt, _rx3) = chat_runtime((1080.0, 720.0));
+    let (mut agent_ui, agent_jobs, _agent_confirm) = sample_agent_ui();
+    agent_ui.current_agent = Some("plan".into());
+    agent_rt.update(|s, _| s.agent = Some(agent_ui));
+    agent_rt.frame(0.02);
+    click(&mut agent_rt, "composer-agent-selector");
+    agent_rt.update(|s, _| {
+        s.composer.agent_search.replace_text("b");
+        s.composer.agent_picker = Some(0);
+    });
+    agent_rt.frame(0.02);
+    assert!(agent_rt.find("agent-search-clear").is_some());
+    while agent_jobs.try_recv().is_ok() {}
+    press_key(&mut agent_rt, Key::Tab);
+    let mut agent_focused = None;
+    agent_rt.update(|_, tx| agent_focused = tx.focused().map(str::to_owned));
+    assert_eq!(agent_focused.as_deref(), Some("agent-search-clear"));
+    press_key(&mut agent_rt, Key::Enter);
+    assert!(
+        agent_rt.find("composer-agent-menu").is_some(),
+        "Enter on agent-search-clear must keep the agent popover open"
+    );
+    assert!(
+        agent_rt.state.composer.agent_search.text.is_empty(),
+        "Enter on agent-search-clear must clear agent search text"
+    );
+    assert_eq!(
+        agent_rt.state.composer.agent_picker,
+        Some(1),
+        "clearing agent search must restore highlight to the active agent"
+    );
+    while let Ok(job) = agent_jobs.try_recv() {
+        assert!(
+            !matches!(
+                job,
+                crate::agent::Job::PickModel(..) | crate::agent::Job::Act(..)
+            ),
+            "Enter on agent-search-clear must not dispatch an agent selection"
+        );
+    }
 }

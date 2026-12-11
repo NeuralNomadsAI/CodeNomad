@@ -17,7 +17,7 @@ const POPOVER_GUTTER: f32 = 6.0;
 const HEADER_ACTION_SIZE: f32 = 28.0;
 
 pub use crate::icons::FOLDER;
-pub use crate::settings::icons::SERVER as SIDECAR;
+pub use crate::icons::GLOBE as SIDECAR;
 
 /// Square bordered Hourglass button in the popover header (Temporary tab).
 pub fn temporary_button<S: 'static>(
@@ -33,7 +33,7 @@ pub fn temporary_button<S: 'static>(
         .size(HEADER_ACTION_SIZE)
         .icon_size(t.length(Length::Icon).px())
         .surface(crate::icon_button::IconButtonSurface::Bordered {
-            fill_role: "surface-overlay",
+            fill_role: "surface-control",
             border_width: 1.0,
         })
         .disabled(disabled)
@@ -112,7 +112,7 @@ pub fn popover<S: 'static>(
 
     let list = col()
         .key(list_key)
-        .role("list")
+        .role("listbox")
         .label(title)
         .full_width()
         .min_h(0.0)
@@ -287,4 +287,64 @@ pub fn trailing_meta(relative_time: Option<&str>, open_elsewhere: Option<&str>) 
             .child(crate::status_dot::StatusDot::new(crate::status_dot::DotTone::Success).build());
     }
     Some(meta)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rune::{Env, Runtime, TextEdit};
+
+    #[test]
+    fn sidecar_icon_temporary_button_surface_and_listbox_role_match_contract() {
+        assert_eq!(SIDECAR.name, crate::icons::GLOBE.name);
+        let mut rt = Runtime::new(
+            TextEdit::new(""),
+            |edit, cx| {
+                layout::render_with_dark(cx, true, |_| {
+                    let mut layers = Vec::new();
+                    let anchor = el().key("new-tab").size(28.0, 28.0);
+                    let temp =
+                        temporary_button("temp-btn", "Temporary", false, |_: &mut TextEdit, _| {});
+                    popover(
+                        "nil-dialog",
+                        "nil-scrim",
+                        "new-tab",
+                        "Recent tabs",
+                        "Recent tabs",
+                        (800.0, 600.0),
+                        Some(temp),
+                        layout::hinted_field(edit, "Search"),
+                        "nil-search",
+                        None,
+                        |_: &mut TextEdit, _| {},
+                        "nil-list",
+                        Vec::new(),
+                        |_: &mut TextEdit, _, _| false,
+                        |_: &mut TextEdit, _| {},
+                        &mut layers,
+                    );
+                    col().w_full().h_full().child(anchor).children(layers)
+                })
+            },
+            (800.0, 600.0),
+            Env::new(true, 1.0),
+        );
+        rt.frame(0.0);
+        let t = tokens(true);
+        let els = rt.elements();
+        let temp_btn = els
+            .iter()
+            .find(|n| n.key.as_deref() == Some("temp-btn"))
+            .expect("temp-btn");
+        assert_eq!(
+            temp_btn.fill,
+            t.color("surface-control"),
+            "temporary_button must use surface-control fill"
+        );
+        let list = els
+            .iter()
+            .find(|n| n.key.as_deref() == Some("nil-list"))
+            .expect("nil-list");
+        assert_eq!(list.role, "listbox");
+    }
 }

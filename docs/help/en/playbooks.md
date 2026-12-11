@@ -16,13 +16,19 @@ A playbook is the working method a mission's coordinator follows: the steps, the
 
 ### Coordinator and tasks {#coordinator}
 
-The coordinator is the mission's main conversation. Only it declares tasks, starts them, changes the plan and finishes the mission.
+The coordinator is the mission's main conversation. Only it declares tasks, runs each one as a subagent with its role's instructions, agent and model, records the results, changes the plan and finishes the mission.
 
 Tasks may launch their own helper subagents, in parallel when useful, within native permissions and the configured nesting depth. They must pass the scope and safety rules to their helpers and return only results they actually obtained.
 
+### Sub-missions {#sub-missions}
+
+When part of the objective is a workstream of its own, the coordinator creates a sub-mission instead of tasks: a part that needs its own plan of several tasks, its own schedule or another playbook, or that would make the plan too large to follow. A single bounded piece of work stays a task.
+
+A sub-mission has its own coordinator conversation; one the coordinator creates starts on its own, unless it is programmed. Its final report comes back to the parent mission's coordinator, which uses it like a task result. You can also prepare one yourself with **New sub-mission** in a mission's menu, and start it when ready.
+
 ### Safety boundary {#safety}
 
-Every task assignment includes this boundary, and so do the coordinator instructions of every playbook except Flexible mission:
+Every task assignment includes this boundary:
 
 - work only in the current checkout and keep unrelated changes;
 - never switch branches or create worktrees unless the assignment asks for it;
@@ -38,15 +44,15 @@ Only the coordinator asks you questions.
 
 Answer in the interruption dock, opened by selecting the red mission or task: only that counts as your answer. A reply typed in the chat is an ordinary message.
 
-### Briefings and the final report {#briefings}
+### Reports and the final report {#briefings}
 
-The coordinator is told to publish a briefing after its initial plan, after each task it settles, whenever it starts waiting for you and before its final report; see [Briefings and update requests](missions.md#briefings).
-
-The final report states what was delivered, what remains and what needs your decision. A one-time mission's final report records completion. When progress requires your input, the coordinator asks and waits. A scheduled passage can also finish as failed. Use [Mission controls](missions.md#controls-recovery) to stop work.
+The coordinator records each task's result as a report, with the role's structured deliverable when its playbook asks for one, and finishes with a final report: what was delivered, what remains and what needs your decision. When progress requires your input, the coordinator asks and waits. A one-time mission finishes as completed, or failed when no path remains; each launch of a programmed mission finishes as completed or failed. Use [Mission controls](missions.md#controls-recovery) to stop work.
 
 ### What CodeNomad checks in every mission {#common-checks}
 
-- Each task requests the agent and model chosen for its role at creation, unless the coordinator names another one from the project's catalog. For the two Compare runs, the chosen model and **Thinking** level are fixed.
+- The coordinator conversation runs with the agent, model and **Thinking** level chosen for the coordinator, applied before each start or launch.
+- **Agents and models** accept only the roles of the chosen playbook; Compare requires two different models for Model A and Model B.
+- The coordinator is given each role's agent and model and is told to run that role's tasks with them. The steps, roles and checks of each playbook below are instructions to the coordinator, which CodeNomad does not enforce.
 
 ## Flexible mission {#custom}
 
@@ -99,14 +105,11 @@ Evidence first: prove the bug and its cause, fix it test-first, have two indepen
 
 ### Coordinator and questions {#debug-coordinator}
 
-The coordinator reads every result, keeps the two review axes separate and launches a step only once the evidence it depends on exists. It uses fresh conversations for both reviewers and the validator, continues the implementer's own conversation for the resolution. With **Native subagents** it records each role's structured report from what the task returned; with **Independent sessions** each role submits its own. It never invents checks, and its final evidence must cover the latest implementation.
+The coordinator reads every result, keeps the two review axes separate and launches a step only once the evidence it depends on exists. It uses fresh conversations for both reviewers and the validator, and continues the implementer's own conversation for the resolution when OpenCode allows it. Each role reports a structured result (diagnosis, fix, review, resolution, validation). It never invents checks, and its final evidence must cover the latest implementation.
 
 ### What CodeNomad checks {#debug-checks}
 
-- CodeNomad checks that the fix states the test went red then green, not that it ran it.
-- Order: an implementer must depend on a diagnosis, each reviewer on an implementation, the continuation on both reviews and the validator on the continuation. A step starts only once the step it depends on is complete.
-- The reviewers and the validator must run in new conversations; the continuation must continue the completed implementer's conversation.
-- The mission finishes green only when the latest implementation has a completed diagnosis before it and two reviews, a continuation and a validation after it, all connected by dependencies and with valid structured reports.
+Only the [checks every mission has](#common-checks). The order of the steps, fresh conversations and a green finish are instructions to the coordinator.
 
 ### Result and pitfalls {#debug-result}
 
@@ -143,26 +146,21 @@ Workers never ask you; they return briefs and ready questions to the coordinator
 
 - **Decides itself** when the evidence suffices and the choice is cheap to reverse.
 - **Defers** a decision not needed yet: it retires the task and keeps the question in the notes as fog.
-- **Asks you**, grouping pending decisions into one form, opened from the mission's red row.
+- **Asks you**, grouping pending decisions into one form, opened from the mission's red row, each question naming the decision it settles.
 
-It never writes your answer itself or presents its own decision as yours. Where you read the outcome depends on **Task sessions**:
-
-- With **Native subagents**, each question in the form settles one decision and ends with that decision's tag, such as `[decision choose-seam 3fa9c21b]`. Select the decision task to read its outcome and **Summary**. See [Questions and decisions](missions.md#questions).
-- With **Independent sessions**, the coordinator records each outcome in the **Notes**, stating whether it or you decided.
+It never writes your answer itself or presents its own decision as yours. It records each outcome on its decision task, stating whether it or you decided: select the decision task to read its outcome and **Summary**.
 
 ### What CodeNomad checks {#wayfinder-checks}
 
-- Only the five Exploration roles are accepted.
-- A decision task completes only with the coordinator's own decision or your answer. A coordinator decision states the question, the decision and its rationale, and is never recorded as your answer.
-- These checks apply with **Native subagents**. With **Independent sessions**, decision workers report their briefs themselves and the coordinator records each outcome in the notes, stating who decided; CodeNomad does not verify it.
+Only the [checks every mission has](#common-checks). How decisions are settled and recorded are instructions to the coordinator.
 
 ### Result and pitfalls {#wayfinder-result}
 
-You get a map: the destination, recorded decisions with who made them, research findings, prototypes, the fog that remains in the notes and a final report. A one-time coordinator can also prepare a follow-up mission that you start yourself. Pitfalls:
+You get a map: the destination, recorded decisions with who made them, research findings, prototypes, the fog that remains in the notes and a final report. Pitfalls:
 
-- Exploration plans; it does not build the destination. Use another playbook, or the prepared follow-up, to implement.
+- Exploration plans; it does not build the destination. Use another playbook, or a sub-mission, to implement.
 - Answer in the interruption dock opened from the red row, not in the chat: only an answer given in the interruption dock counts as yours.
-- With **Native subagents**, read the decision task's **Summary** or **Coordinator note**; with **Independent sessions**, read the outcomes in **Notes**. To change a decision, write to the coordinator from **Open conversation**.
+- Read the decision task's **Summary**. To change a decision, write to the coordinator from **Open conversation**.
 - A destination stated vaguely leaves most of the map in fog.
 
 ## Product delivery {#delivery}
@@ -196,7 +194,7 @@ The approved Spec Change Request is the source of truth for delivery. When your 
 
 ### What CodeNomad checks {#delivery-checks}
 
-Only the six Product delivery roles are accepted, plus the [checks every mission has](#common-checks). Classification, Spec Change Requests and their approval, readiness reviews, one implementation at a time and the closing criteria are instructions to the model.
+Only the [checks every mission has](#common-checks). Classification, Spec Change Requests and their approval, readiness reviews, one implementation at a time and the closing criteria are instructions to the model.
 
 ### Result and pitfalls {#delivery-result}
 
@@ -228,14 +226,13 @@ The coordinator compares exactly two different models. It records both attempts,
 
 ### What CodeNomad checks {#compare-checks}
 
-- Anonymizing the outputs in the judge's brief and the fairness of the protocol and criteria remain instructions.
-- At creation, **Model A** and **Model B** are required and must be different models; a different **Thinking** level alone is not a different model. Unless you choose one, the judge uses the coordinator's model, fixed at creation.
-- The mission finishes only with completed A, B and judge tasks and a valid comparison.
-- The judge's assignment and context leave out the mission's objective and notes.
+- At creation, **Model A** and **Model B** are required and must be different models; a different **Thinking** level alone is not a different model. Unless you choose one, the judge uses the coordinator's model.
+- The judge's assignment leaves out the mission's objective and notes.
+- Anonymizing the outputs in the judge's brief, the fairness of the protocol and criteria, and finishing only after both runs and the judge remain instructions.
 
 ### Result and pitfalls {#compare-result}
 
-The overview shows the verdict, both model names and the scores by criterion; the judge's report holds the observations and evidence. Pitfalls:
+The judge's report shows the verdict and the scores by criterion, with their observations and evidence. Pitfalls:
 
 - Both runs work in the same checkout. A task that edits files lets one run see or overwrite the other's changes; prefer tasks whose output is text, or work you can reset between comparisons.
 - Write measurable criteria in the objective: the judge scores only the criteria the coordinator fixed.

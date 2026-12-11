@@ -305,7 +305,8 @@ fn header_meta(
                 };
                 let coordinator = snap.header.root.coordinator_session_id();
                 let actors = panel.observation.actor_states();
-                let meta = classify_row_state(task, coordinator, Some(&actors), false).meta();
+                let asked = panel.questions().by_task.contains_key(&task.id);
+                let meta = classify_row_state(task, coordinator, Some(&actors), asked).meta();
                 let role = role_label(task.role());
                 let info = if role.is_empty() {
                     format!("{} · {}", task.key, meta.label)

@@ -549,3 +549,252 @@ fn remote_access_helpers_keep_horizontal_desktop_alignment_and_intrinsic_button_
         "stacked direct pairing must expand picker and place action below: trigger={narrow_trigger:?} btn={narrow_btn:?}"
     );
 }
+
+#[test]
+fn icon_label_action_maps_stop_to_stop_square_not_info() {
+    assert_eq!(
+        actions::icon_label_glyph("stop").name,
+        icons::STOP_SQUARE.name
+    );
+    assert_ne!(actions::icon_label_glyph("stop").name, icons::INFO.name);
+}
+
+#[test]
+fn checkbox_table_stacks_columns_below_category_within_narrow_viewport() {
+    let mut rt = rune::Runtime::new(
+        (),
+        |_, cx| {
+            layout::render(cx, |_| {
+                with_stacked(true, || {
+                    col()
+                        .w(312.0)
+                        .child(checkbox_table_header_with_info(
+                            "Category",
+                            [
+                                ("Screen", el().size(20.0, 20.0)),
+                                ("History", el().size(20.0, 20.0)),
+                                ("System", el().size(20.0, 20.0)),
+                            ],
+                        ))
+                        .child(checkbox_table_row(
+                            "Long notification category label",
+                            [
+                                el().size(20.0, 20.0).key("cell-0"),
+                                el().size(20.0, 20.0).key("cell-1"),
+                                el().size(20.0, 20.0).key("cell-2"),
+                            ],
+                        ))
+                })
+            })
+        },
+        (360.0, 240.0),
+        rune::Env::new(false, 1.0),
+    );
+    rt.frame(0.0);
+    let els = rt.elements();
+    let rowheader = els
+        .iter()
+        .find(|n| n.role == "rowheader")
+        .expect("category rowheader");
+    assert!(
+        rowheader.rect[0] + rowheader.rect[2] <= 312.5,
+        "category rowheader must fit within 312px: {rowheader:?}"
+    );
+    for key in ["cell-0", "cell-1", "cell-2"] {
+        let cell = els
+            .iter()
+            .find(|n| n.key.as_deref() == Some(key))
+            .expect(key);
+        assert!(
+            cell.rect[1] >= rowheader.rect[1] + rowheader.rect[3] - 0.5,
+            "{key} must sit below category rowheader in stacked mode: header={:?} cell={:?}",
+            rowheader.rect,
+            cell.rect
+        );
+        assert!(
+            cell.rect[0] + cell.rect[2] <= 312.5,
+            "{key} must fit within 312px: {:?}",
+            cell.rect
+        );
+    }
+}
+
+#[test]
+fn shortcut_row_uses_inset_surface_and_info_row_stacks_on_narrow() {
+    let mut rt = rune::Runtime::new(
+        (),
+        |_, cx| {
+            layout::render_with_dark(cx, true, |_| {
+                with_stacked(true, || {
+                    col()
+                        .w(320.0)
+                        .child(shortcut_row(
+                            "sc-row".into(),
+                            "Open settings",
+                            "Ctrl+,",
+                            "Not set",
+                            "Clear",
+                            false,
+                            |_: &mut ()| {},
+                            Vec::new(),
+                            Vec::new(),
+                            None,
+                            None,
+                        ))
+                        .child(
+                            info_row("Install path", "/very/long/path/to/opencode/binary", false)
+                                .key("info-stacked"),
+                        )
+                })
+            })
+        },
+        (360.0, 300.0),
+        rune::Env::new(true, 1.0),
+    );
+    rt.frame(0.0);
+    let t = crate::tokens(true);
+    let els = rt.elements();
+    assert!(
+        els.iter()
+            .any(|n| n.fill == t.color("surface-inset") && n.rect[2] >= 128.0),
+        "read-only shortcut box must use surface-inset"
+    );
+    assert!(
+        !els.iter()
+            .any(|n| n.fill == t.color("surface-field") && (n.rect[2] - 184.0).abs() < 1.0),
+        "read-only shortcut box must not use surface-field"
+    );
+    let label = els
+        .iter()
+        .find(|n| n.text.as_deref() == Some("Install path"))
+        .expect("info label");
+    let value = els
+        .iter()
+        .find(|n| n.text.as_deref() == Some("/very/long/path/to/opencode/binary"))
+        .expect("info value");
+    assert!(
+        value.rect[1] >= label.rect[1] + label.rect[3] - 0.5,
+        "stacked info_row must place value below label: label={:?} value={:?}",
+        label.rect,
+        value.rect
+    );
+}
+
+#[test]
+fn auth_modal_and_settings_modal_and_palette_editor_clamp_to_viewport() {
+    #[derive(Default)]
+    struct Dismissed(bool);
+    let mut auth_rt = rune::Runtime::new(
+        Dismissed::default(),
+        |_, cx| {
+            layout::render(cx, |_| {
+                authentication_dialog_with_dismiss(
+                    "Sign in",
+                    Some("https://home.example.test"),
+                    [el().h(420.0).w_full()],
+                    None,
+                    [primary_action("Sign in", false, |_: &mut Dismissed| {})],
+                    Some(|s: &mut Dismissed| s.0 = true),
+                )
+            })
+        },
+        (360.0, 420.0),
+        rune::Env::new(false, 1.0),
+    );
+    auth_rt.frame(0.0);
+    let auth_els = auth_rt.elements();
+    let auth_dialog = auth_els
+        .iter()
+        .find(|n| n.key.as_deref() == Some("direct-recovery-dialog"))
+        .expect("direct-recovery-dialog");
+    assert!(
+        auth_dialog.border_color.is_some(),
+        "auth dialog must keep its frame border"
+    );
+    assert!(
+        auth_dialog.rect[2] <= 336.5,
+        "auth dialog width must clamp to 360px viewport: {:?}",
+        auth_dialog.rect
+    );
+    assert!(
+        auth_dialog.rect[3] <= 420.0,
+        "auth dialog height must fit inside 420px viewport via scrolling: {:?}",
+        auth_dialog.rect
+    );
+    assert!(
+        auth_els.iter().any(|n| n.scroll_axes[1]),
+        "auth dialog body must be vertically scrollable"
+    );
+    let (cx_btn, cy_btn) = auth_rt
+        .find("direct-recovery-close")
+        .expect("direct-recovery-close header button");
+    auth_rt.pointer_down(cx_btn, cy_btn);
+    auth_rt.pointer_up(cx_btn, cy_btn);
+    auth_rt.frame(0.02);
+    assert!(
+        auth_rt.state.0,
+        "header close button must invoke on_dismiss"
+    );
+
+    let mut modal_rt = rune::Runtime::new(
+        (),
+        |_, cx| {
+            layout::render(cx, |_| {
+                modal_dialog::<()>(
+                    "tall-modal",
+                    "Tall modal",
+                    el().size(24.0, 24.0),
+                    el().h(900.0).w_full(),
+                    None,
+                    |_, _| {},
+                )
+            })
+        },
+        WINDOW_MIN,
+        rune::Env::new(false, 1.0),
+    );
+    modal_rt.frame(0.0);
+    let modal_el = modal_rt
+        .elements()
+        .into_iter()
+        .find(|n| n.key.as_deref() == Some("tall-modal"))
+        .expect("tall-modal");
+    assert!(
+        modal_el.rect[3] <= WINDOW_MIN.1,
+        "settings::modal_dialog must fit inside WINDOW_MIN height ({}): {:?}",
+        WINDOW_MIN.1,
+        modal_el.rect
+    );
+
+    let mut pal_rt = rune::Runtime::new(
+        rune::TextEdit::new("#112233"),
+        |edit, cx| {
+            layout::render(cx, |_| {
+                palette::color_editor(
+                    "Accent",
+                    "#112233",
+                    [0x11, 0x22, 0x33],
+                    edit,
+                    "Close",
+                    |s: &mut rune::TextEdit| s,
+                    |_: &mut rune::TextEdit| {},
+                    |_: &mut rune::TextEdit, _, _| {},
+                    |_: &mut rune::TextEdit| {},
+                )
+            })
+        },
+        (260.0, 400.0),
+        rune::Env::new(false, 1.0),
+    );
+    pal_rt.frame(0.0);
+    let pal_el = pal_rt
+        .elements()
+        .into_iter()
+        .find(|n| n.key.as_deref() == Some("palette-color-editor"))
+        .expect("palette-color-editor");
+    assert!(
+        pal_el.rect[2] <= 236.5,
+        "palette-color-editor must clamp below 280px on narrow viewports: {:?}",
+        pal_el.rect
+    );
+}

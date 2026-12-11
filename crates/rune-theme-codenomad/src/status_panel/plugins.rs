@@ -199,25 +199,11 @@ pub fn plugin_action<S: 'static>(
     item
 }
 
-pub fn plugin_confirmation(card: El) -> Option<El> {
+pub fn plugin_confirmation(overlay: El) -> Option<El> {
     if !overlays::in_status() {
-        return Some(card);
+        return Some(overlay);
     }
-    let padding = tokens(layout::dark()).space(Space::Md).px();
-    overlays::push(
-        col()
-            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-            .center()
-            .padding(padding)
-            .child(
-                card.max_w(480.0)
-                    .shrink()
-                    .min_h(0.0)
-                    .scroll(rune::ScrollSpec {
-                        stick_bottom: false,
-                    }),
-            ),
-    );
+    overlays::push(overlay);
     None
 }
 

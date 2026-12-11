@@ -26,6 +26,18 @@ pub fn metric(label: &str, value: &str, full: &str) -> El {
     crate::chip::metric(label, value, full)
 }
 
+/// Secondary status note inside the Tokens thread-totals block (e.g. partial or unavailable totals).
+pub fn status_note(message: &str) -> El {
+    let t = tokens(layout::dark());
+    text(message)
+        .text_role(TextRole::Small)
+        .color(t.color("text-secondary"))
+        .wrap()
+        .shrink()
+        .min_w(0.0)
+        .role("status")
+}
+
 fn metrics_caption(items: &[Metric<'_>]) -> String {
     let mut caption = String::new();
     for (index, item) in items.iter().enumerate() {

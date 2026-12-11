@@ -156,7 +156,7 @@ pub fn row(dark: bool, rtl: bool, row: Row<'_>) -> El {
             })
             .role("treeitem")
             .label(row.label)
-            .level(row.depth)
+            .level(row.depth.max(1))
             .focus_selected(row.selected)
             .busy(row.busy)
             .w_full()

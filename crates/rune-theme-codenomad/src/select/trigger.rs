@@ -187,6 +187,7 @@ pub(crate) fn inline_trigger_with_keys<S: 'static>(
     let mut trigger = row()
         .key(props.key)
         .role(props.role)
+        .has_popup(HasPopup::Listbox)
         .label(props.aria_label)
         .help(props.help)
         .expanded(props.open)
@@ -217,6 +218,7 @@ pub(crate) fn inline_trigger_with_keys<S: 'static>(
                 .color(value_ink)
                 .grow(1.0)
                 .shrink()
+                .min_w(0.0)
                 .truncate()
                 .a11y_hidden(),
         )
@@ -225,6 +227,7 @@ pub(crate) fn inline_trigger_with_keys<S: 'static>(
         trigger = trigger.opacity(DISABLED_TRIGGER_OPACITY);
     } else {
         trigger = trigger
+            .cursor(rune::Cursor::Pointer)
             .hover(t.color("surface-interactive-hover"))
             .on_press(press)
             .on_key(on_key);
@@ -232,10 +235,12 @@ pub(crate) fn inline_trigger_with_keys<S: 'static>(
     trigger.focus_ring(1.0, -1.0, k.c.border_focus)
 }
 
-/// Compact chevron-only inline combobox cell (narrow composer worktree slot).
+/// Compact icon + chevron inline combobox cell (narrow composer worktree slot).
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn inline_icon_trigger<S: 'static>(
     key: &'static str,
     aria_label: String,
+    leading_icon: &'static rune::Icon,
     height: f32,
     open: bool,
     disabled: bool,
@@ -245,23 +250,33 @@ pub(crate) fn inline_icon_trigger<S: 'static>(
     let dark = layout::dark();
     let t = tokens(dark);
     let k = kit(dark);
-    let mut cell = el()
+    let ink = if disabled {
+        t.color("text-muted")
+    } else {
+        t.color("text-primary")
+    };
+    let mut cell = row()
         .key(key)
         .role("combobox")
+        .has_popup(HasPopup::Listbox)
         .label(aria_label.clone())
         .help(aria_label)
         .expanded(open)
         .disabled(disabled)
         .focusable(!disabled)
-        .w(height)
+        .min_w(0.0)
         .h(height)
-        .center()
+        .px(t.space(Space::Xs).px())
+        .gap(t.space(Space::Xxs).px())
+        .center_y()
         .motion(Spring::NONE)
+        .child(rune::icon(leading_icon, 13.0).color(ink).a11y_hidden())
         .child(disclosure::selector_chevron(open, 12.0).color(t.color("text-muted")));
     if disabled {
         cell = cell.opacity(DISABLED_TRIGGER_OPACITY);
     } else {
         cell = cell
+            .cursor(rune::Cursor::Pointer)
             .hover(t.color("surface-interactive-hover"))
             .on_press(press)
             .on_key(on_key);

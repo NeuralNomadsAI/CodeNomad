@@ -1229,3 +1229,52 @@ fn indexed_marker_match_handles_exact_kind_fallback_and_large_marker_lists() {
     }
     assert_eq!(matched, 2);
 }
+
+#[test]
+fn history_search_toggle_honors_enter_space_and_ignores_modified_enter() {
+    let mut s = crate::init();
+    let mut backend = crate::backend::Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
+    backend.session = "here".into();
+    super::super::observe(&mut s, &crate::transport::Event::Connected(backend));
+    let mut rt = Runtime::new(s, view, (900.0, 600.0), Env::new(false, 1.0));
+    for _ in 0..4 {
+        rt.frame(0.016);
+    }
+    rt.update(|_, tx| tx.focus("history-search-toggle", true));
+    rt.frame(0.016);
+
+    rt.key(KeyEvent {
+        key: Key::Enter,
+        mods: Mods {
+            ctrl: true,
+            ..Mods::default()
+        },
+    });
+    rt.frame(0.016);
+    assert!(
+        !is_open(&rt.state),
+        "Ctrl+Enter on history-search-toggle must not open search"
+    );
+
+    rt.key(KeyEvent {
+        key: Key::Text(" ".into()),
+        mods: Mods::default(),
+    });
+    rt.frame(0.016);
+    assert!(
+        is_open(&rt.state),
+        "Space on history-search-toggle must open search"
+    );
+
+    rt.update(|_, tx| tx.focus("history-search-toggle", true));
+    rt.frame(0.016);
+    rt.key(KeyEvent {
+        key: Key::Enter,
+        mods: Mods::default(),
+    });
+    rt.frame(0.016);
+    assert!(
+        !is_open(&rt.state),
+        "Enter on history-search-toggle must close search"
+    );
+}

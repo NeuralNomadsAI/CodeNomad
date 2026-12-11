@@ -443,6 +443,25 @@ fn settings_shutdown_failure_warning_requires_visible_acknowledgement() {
     assert!(tree.contains("Could not save the preference."));
     assert!(tree.contains("\"role\":\"alert\""));
     assert!(tree.contains("\"name\":\"OK\""));
+    assert!(
+        runtime
+            .elements()
+            .iter()
+            .any(|el| el.key.as_deref() == Some("settings-save-warning-ok") && el.focused),
+        "save_warning OK button must receive initial autofocus"
+    );
+
+    for key in [rune::Key::Escape, rune::Key::Enter] {
+        let mut rt = Runtime::new("en", save_warning, (460.0, 150.0), Env::new(false, 1.0));
+        rt.frame(0.0);
+        assert!(!rt.window_closed());
+        rt.key(rune::KeyEvent {
+            key: key.clone(),
+            mods: rune::Mods::default(),
+        });
+        rt.frame(0.02);
+        assert!(rt.window_closed(), "save_warning must close on {key:?}");
+    }
 }
 
 #[test]

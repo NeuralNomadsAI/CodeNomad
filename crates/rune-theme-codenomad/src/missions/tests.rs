@@ -440,3 +440,189 @@ fn mission_row_indented_shifts_nested_rows_by_14px_and_clamps_at_depth_6() {
     assert!((b10[0] - b6[0]).abs() <= 0.5, "d6={b6:?} d10={b10:?}");
     assert!((find("row-d1")[3] - 37.0).abs() <= 0.5);
 }
+
+#[test]
+fn unseen_task_mark_aligns_vertically_with_status_icon_and_rail() {
+    use rune::{Env, Runtime};
+
+    let rail = RowRail {
+        width: MISSION_GRAPH_WIDTH,
+        lanes: vec![],
+        horizontal_from: Some(FIRST_LANE),
+        omitted_up: false,
+        omitted_down: false,
+    };
+    let mut rt = Runtime::new(
+        rail,
+        |rail, _| {
+            layout::with_appearance(true, || {
+                column()
+                    .child(task_row::<RowRail>(
+                        "row-seen".into(),
+                        "sel-seen".into(),
+                        false,
+                        false,
+                        &CHECK,
+                        StatusTone::Idle,
+                        "Completed seen",
+                        "Done",
+                        Some(task_rail_gutter("rail-seen".into(), rail, false)),
+                        None,
+                        |_, _| {},
+                    ))
+                    .child(task_row::<RowRail>(
+                        "row-unseen".into(),
+                        "sel-unseen".into(),
+                        false,
+                        false,
+                        &CHECK,
+                        StatusTone::Idle,
+                        "Completed unseen",
+                        "Done",
+                        Some(task_rail_gutter("rail-unseen".into(), rail, false)),
+                        Some(unseen_task_mark::<RowRail>(
+                            "mark-unseen".into(),
+                            "Mark as read",
+                            |_, _| {},
+                        )),
+                        |_, _| {},
+                    ))
+            })
+        },
+        (320.0, 200.0),
+        Env::new(true, 1.0),
+    );
+    rt.frame(0.0);
+    let elements = rt.elements();
+    let find = |key: &str| {
+        elements
+            .iter()
+            .find(|el| el.key.as_deref() == Some(key))
+            .unwrap_or_else(|| panic!("missing {key}"))
+            .rect
+    };
+    let row_unseen = find("row-unseen");
+    let mark = find("mark-unseen");
+    let sel_seen = find("sel-seen");
+    let mark_center_y = mark[1] + mark[3] * 0.5;
+    let expected_center_y = row_unseen[1] + ROW_ANCHOR_Y;
+    assert!(
+        (mark_center_y - expected_center_y).abs() <= 1.0,
+        "unseen checkmark must align vertically with ROW_ANCHOR_Y: mark={mark:?} row={row_unseen:?}"
+    );
+    assert!(
+        (mark[0] - sel_seen[0]).abs() <= 0.5,
+        "unseen checkmark must align horizontally with status icon slot: mark={mark:?} sel_seen={sel_seen:?}"
+    );
+}
+
+#[test]
+fn toolbar_menu_trigger_respects_touch_mode_and_header_band_wraps_narrow() {
+    use crate::search_field::{FieldSize, SearchField};
+    use rune::{Env, Runtime, edit::TextEdit};
+
+    let measure_trigger = |touch: bool| {
+        let mut rt = Runtime::new(
+            touch,
+            |&touch, _| {
+                layout::with_appearance(true, || {
+                    layout::with_touch_controls(touch, || {
+                        toolbar_menu_trigger("More")
+                            .build(false, None)
+                            .key("more-btn")
+                    })
+                })
+            },
+            (200.0, 80.0),
+            Env::new(true, 1.0),
+        );
+        rt.frame(0.0);
+        rt.elements()
+            .into_iter()
+            .find(|el| el.key.as_deref() == Some("more-btn"))
+            .expect("more button")
+            .rect
+    };
+    let desktop = measure_trigger(false);
+    let touch = measure_trigger(true);
+    assert!(
+        touch[2] > desktop[2] && touch[3] > desktop[3],
+        "touch mode must enlarge toolbar_menu_trigger: desktop={desktop:?} touch={touch:?}"
+    );
+
+    let measure_header = |width: f32| {
+        let mut rt = Runtime::new(
+            TextEdit::new(""),
+            |edit, _| {
+                layout::with_appearance(true, || {
+                    let search = SearchField::boxed(
+                        layout::hinted_field(edit, "Search").on_edit(|s: &mut TextEdit| s),
+                        "missions-search",
+                    )
+                    .field_size(FieldSize::Compact)
+                    .build();
+                    header_band(
+                        "Actions",
+                        toolbar_icon_button::<TextEdit>(
+                            &PLUS,
+                            "Create",
+                            ActionTone::Neutral,
+                            false,
+                            false,
+                            None,
+                            |_, _| {},
+                        ),
+                        toolbar_icon_button::<TextEdit>(
+                            &SETTINGS,
+                            "Preferences",
+                            ActionTone::Neutral,
+                            false,
+                            false,
+                            None,
+                            |_, _| {},
+                        ),
+                        toolbar_icon_button::<TextEdit>(
+                            &REFRESH_CW,
+                            "Refresh",
+                            ActionTone::Neutral,
+                            false,
+                            false,
+                            None,
+                            |_, _| {},
+                        ),
+                        idle_action_bar::<TextEdit>(
+                            "Actions", "Start", "Stop", "Overview", "Open", "Delete", "More",
+                        ),
+                        Some(search),
+                    )
+                })
+            },
+            (width, 160.0),
+            Env::new(true, 1.0),
+        );
+        rt.frame(0.0);
+        let els = rt.elements();
+        let more = els
+            .iter()
+            .find(|el| el.key.as_deref() == Some("mission-toolbar-more"))
+            .expect("more button")
+            .rect;
+        let search = els
+            .iter()
+            .find(|el| el.key.as_deref() == Some("missions-search"))
+            .expect("search input")
+            .rect;
+        (more, search)
+    };
+
+    let (more_260, search_260) = measure_header(260.0);
+    assert!(
+        (search_260[1] - more_260[1]).abs() <= 6.0 && search_260[0] >= more_260[0] + more_260[2],
+        "260px keeps search inline to the right of toolbar: more={more_260:?} search={search_260:?}"
+    );
+    let (more_200, search_200) = measure_header(200.0);
+    assert!(
+        search_200[1] > more_200[1] + 4.0 && search_200[2] >= 120.0,
+        "200px wraps search cleanly onto its own row instead of crushing it: more={more_200:?} search={search_200:?}"
+    );
+}

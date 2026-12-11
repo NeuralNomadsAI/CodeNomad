@@ -1,4 +1,4 @@
-use rune::{Cx, El, ScrollSpec, col, row, text};
+use rune::{Cx, El, ScrollSpec, col, row};
 use rune_theme_codenomad::{
     Space, git_panel,
     layout::{self, Layout},
@@ -48,7 +48,7 @@ fn view(drafts: &Drafts, cx: &mut Cx<Drafts>) -> El {
                     .children(drafts.iter().enumerate().map(|(index, (path, _))| {
                         row()
                             .separate(Space::Sm)
-                            .child(text(path).remaining())
+                            .child(git_panel::clipped_path(path))
                             .child(
                                 layout::button_tx(
                                     t("markdown.copy"),

@@ -97,6 +97,16 @@ fn reader_uses_product_palette_and_compact_named_actions() {
                 close.border_color.is_none(),
                 "file-close must stay borderless via the unified window close control"
             );
+            assert!(
+                (close.rect[1] - wrap.rect[1]).abs() < 2.0,
+                "file-close must stay on the same top toolbar row as file-wrap"
+            );
+            assert!(
+                nodes
+                    .iter()
+                    .any(|node| node.help.as_deref() == Some("main.rs")),
+                "reader header title must expose full-path tooltip"
+            );
             assert!(wrap.text.as_ref().is_none_or(String::is_empty));
             let gutter = find("file-line-numbers");
             let source = nodes
@@ -204,7 +214,7 @@ fn shell_workspace_tree_shares_panel_surface_exposes_path_help_and_styles_notes(
         assert_eq!(nested_row.help.as_deref(), Some("src/lib.rs"));
 
         let no_session_text =
-            crate::strings::with_locale("en", || t("instanceShell.gitChanges.noSessionSelected"));
+            crate::strings::with_locale("en", || t("filesPanel.noSessionSelected"));
         let no_session = nodes
             .iter()
             .find(|node| node.role == "status" && node.text.as_deref() == Some(no_session_text))

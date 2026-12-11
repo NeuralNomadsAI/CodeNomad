@@ -533,8 +533,9 @@ pub fn dock_header<S: 'static>(spec: DockHeader<'_, S>) -> El {
         .py(t.space(Space::Xxs).px())
         .radius(0.0)
         .hover(t.color("surface-hover"))
+        .focus_ring(1.0, -1.0, t.color("focus-ring-color"))
         .on_press(move |s: &mut S| click(s))
-        .on_key(layout::enter_action(key_action))
+        .on_key(crate::primitives::enter_or_space_action(key_action))
         .child(
             crate::disclosure::selector_chevron(spec.collapsed, 14.0)
                 .color(t.color("text-secondary")),
@@ -641,6 +642,7 @@ pub fn dock_header<S: 'static>(spec: DockHeader<'_, S>) -> El {
             .key("pending-external-preview")
             .role("button")
             .label(preview.aria_label)
+            .expanded(false)
             .focusable(true)
             .w_full()
             .min_w(0.0)
@@ -656,7 +658,7 @@ pub fn dock_header<S: 'static>(spec: DockHeader<'_, S>) -> El {
             .border_layout()
             .focus_ring(1.0, -1.0, t.color("focus-ring-color"))
             .on_press(move |s: &mut S| press(s))
-            .on_key(layout::enter_action(enter_action))
+            .on_key(crate::primitives::enter_or_space_action(enter_action))
             .child(
                 rune::icon(&crate::shell::icons::CHEVRON_UP, 16.0)
                     .color(t.color("text-primary"))
@@ -688,6 +690,7 @@ pub fn dock_body() -> El {
     let gap = t.space(Space::Sm).px();
     rune::col()
         .key("pending-body")
+        .focus_return("pending-toggle")
         .w_full()
         .grow(1.0)
         .min_h(0.0)
@@ -701,6 +704,7 @@ pub fn panel<S>(cx: &Cx<S>, picker: bool, pending: bool, has_error: bool, collap
     let control = t.metric("button", "minHeight").px();
     let mut root = rune::col()
         .key("agent-panel")
+        .focus_return("composer")
         .w_full()
         .fill(t.color("surface-overlay"));
     if pending {

@@ -369,7 +369,20 @@ impl Visibility {
             .label(t("settings.providers.modelVisibility.search.label"))
             .input_mode(rune::InputMode::Search)
             .autofill(rune::Autofill::Off)
-            .on_edit(move |s: &mut S| &mut access(s).visibility.search),
+            .on_edit(move |s: &mut S| &mut access(s).visibility.search)
+            .on_key(move |s: &mut S, event, tx| {
+                if event.key == rune::Key::Escape
+                    && event.mods == rune::Mods::default()
+                    && !access(s).visibility.search.text.is_empty()
+                {
+                    if !tx.key_repeat() {
+                        access(s).visibility.search = TextEdit::new("");
+                        tx.focus("provider-model-visibility-search", tx.focus_visible());
+                    }
+                    return true;
+                }
+                false
+            }),
             "provider-model-visibility-search",
         )
         .clear_button(

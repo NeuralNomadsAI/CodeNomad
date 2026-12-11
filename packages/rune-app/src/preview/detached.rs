@@ -35,6 +35,7 @@ pub(crate) struct Detached {
     /// The tab last confirmed that binding's authority.
     hold_live: bool,
     title_locale: Option<&'static str>,
+    pub(super) viewport_picker_open: bool,
 }
 
 impl Detached {
@@ -177,6 +178,7 @@ pub(crate) fn detach_active(s: &mut State, tx: &mut Tx) {
         hold_live: backend.is_some(),
         backend,
         title_locale,
+        viewport_picker_open: false,
     });
     super::sync(s);
     tx.instant();
@@ -315,7 +317,7 @@ pub(super) fn sync(s: &mut State) {
         .platform
         .set_site(entry.and_then(super::SessionPreview::site));
     let error = entry.is_some_and(|entry| entry.error.is_some());
-    let visible = shown && !error && detached.bounds.is_some();
+    let visible = shown && !error && !detached.viewport_picker_open && detached.bounds.is_some();
     let bounds = detached.bounds.map(|rect| rect.map(|value| value * zoom));
     detached
         .platform
@@ -539,6 +541,9 @@ pub(super) fn navigate(s: &mut State, url: &str, tx: &mut Tx) {
             }
         }
     }
+    if let Some(detached) = &mut s.preview.detached {
+        detached.viewport_picker_open = false;
+    }
     super::sync(s);
     tx.instant();
 }
@@ -582,6 +587,7 @@ fn step(s: &mut State, forward: bool, tx: &mut Tx) {
         };
         if native_step {
             entry.error = None;
+            detached.viewport_picker_open = false;
             if forward {
                 entry.history.forward();
                 detached.platform.go_forward();
@@ -589,6 +595,7 @@ fn step(s: &mut State, forward: bool, tx: &mut Tx) {
                 entry.history.back();
                 detached.platform.go_back();
             }
+            super::sync(s);
             tx.instant();
             return;
         }
@@ -640,6 +647,9 @@ fn navigate_history(s: &mut State, url: &str, tx: &mut Tx) {
             let _ = detached.platform.navigate(url);
         }
     }
+    if let Some(detached) = &mut s.preview.detached {
+        detached.viewport_picker_open = false;
+    }
     super::sync(s);
     tx.instant();
 }
@@ -655,13 +665,16 @@ fn reload(s: &mut State, tx: &mut Tx) {
         return;
     }
     entry.error = None;
+    if let Some(detached) = &mut s.preview.detached {
+        detached.viewport_picker_open = false;
+    }
     if entry.restricted && !entry.can_navigate_resolved() {
         let target = entry.target_url.clone();
         start_proxy_preview_on(s, &session_id, &target, connection(s));
-        super::sync(s);
     } else if let Some(detached) = &mut s.preview.detached {
         detached.platform.reload();
     }
+    super::sync(s);
     tx.instant();
 }
 
@@ -693,6 +706,18 @@ pub(super) fn view(s: &State, cx: &mut Cx<State>) -> El {
     crate::settings::render(s, cx, |_| body(s))
 }
 
+fn open_external(s: &mut State, tx: &mut Tx) {
+    let Some(session_id) = s.preview.detached.as_ref().map(|d| d.session_id.clone()) else {
+        return;
+    };
+    if let Some(entry) = s.preview.sessions.get(&session_id)
+        && !entry.restricted
+        && previews::is_allowed_url(&entry.target_url)
+    {
+        let _ = tx.open_url(&entry.target_url);
+    }
+}
+
 fn body(s: &State) -> El {
     let Some(detached) = &s.preview.detached else {
         return rune::el();
@@ -701,13 +726,32 @@ fn body(s: &State) -> El {
         return rune::el();
     };
     let native = detached.platform.is_native_active();
+    let compact = detached
+        .bounds
+        .is_some_and(|[_, _, width, _]| theme::compact_toolbar(width));
+    let mut overlays = Vec::new();
+    let picker = super::viewport_picker::view_detached(
+        entry,
+        detached.viewport_picker_open,
+        Some(&mut overlays),
+    );
+    let controls = [
+        picker,
+        Some(theme::detach_button(
+            t("sessionPreview.redock"),
+            true,
+            redock,
+        )),
+    ]
+    .into_iter()
+    .flatten();
     use rune_theme_codenomad::window_control::{CloseKind, close_button};
     let close =
         close_button(CloseKind::Window, t("sessionPreview.close"), closed).key("web-preview-close");
     let session_id = detached.session_id.clone();
     let toolbar = theme::toolbar(
         t("sessionPreview.title"),
-        false,
+        compact,
         None,
         &entry.address,
         t("sessionPreview.open.label"),
@@ -731,11 +775,7 @@ fn body(s: &State) -> El {
             }
         },
         submit_address,
-        [theme::detach_button(
-            t("sessionPreview.redock"),
-            true,
-            redock,
-        )],
+        controls,
         close,
     );
     let content = if let Some(error) = entry.error.as_deref() {
@@ -749,9 +789,22 @@ fn body(s: &State) -> El {
             Vec::new(),
         )
     } else if let Some(reason) = detached.platform.unavailable_key() {
-        theme::status_card(t("sessionPreview.title"), Some(t(reason)), Vec::new())
+        let open = (!entry.restricted && previews::is_allowed_url(&entry.target_url)).then(|| {
+            crate::components::button_tx(
+                "web-preview-open-external-fallback",
+                t("remoteAccess.address.open"),
+                false,
+                open_external,
+            )
+        });
+        theme::status_card(
+            t("sessionPreview.title"),
+            Some(t(reason)),
+            open.into_iter().collect(),
+        )
     } else {
         rune::el()
     };
-    theme::viewport_shell(toolbar, None, content, measure)
+    let shell = theme::viewport_shell(toolbar, None, content, measure);
+    rune_theme_codenomad::layout::with_overlays(shell, overlays)
 }

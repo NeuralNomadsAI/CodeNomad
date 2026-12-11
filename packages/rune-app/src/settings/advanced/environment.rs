@@ -122,10 +122,11 @@ impl Editor {
                 .flat_map(|vars| vars.keys())
                 .filter(|key| valid_name(key))
                 .map(|key| {
+                    let is_selected = self.selected.as_deref() == Some(key.as_str());
                     let label = key.clone();
                     let key = key.clone();
                     let shared = shared.clone();
-                    chrome::secondary_action(&label, !ready, move |s| {
+                    let select = move |s: &mut S| {
                         let editor = edit(s);
                         let prefs = shared.borrow();
                         let Some(doc) = prefs
@@ -144,13 +145,25 @@ impl Editor {
                         editor.unmasked = !masked;
                         editor.reveal = !masked;
                         editor.selected = Some(key.clone());
-                    })
+                    };
+                    let btn = if is_selected {
+                        chrome::primary_action(&label, !ready, select)
+                    } else {
+                        chrome::secondary_action(&label, !ready, select)
+                    };
+                    btn.checked(is_selected)
+                        .key(format!("environment-var-{label}"))
                 })
                 .collect();
             if !existing_buttons.is_empty() {
                 body = body.child(layout::action_row().children(existing_buttons));
             }
-            let field = layout::field(&self.value)
+            let name_label = if self.selected.is_some() {
+                t("envEditor.fields.name.readOnlyTitle")
+            } else {
+                name
+            };
+            let field = layout::hinted_field(&self.value, value)
                 .label(value)
                 .secure()
                 .autofill(rune::Autofill::Off)
@@ -160,17 +173,29 @@ impl Editor {
             let mask_title = t("advancedSettings.environmentVariables.maskValue");
             body = body
                 .child(
-                    layout::hinted_field(&self.name, name)
-                        .label(name)
-                        .disabled(!ready || self.selected.is_some())
-                        .on_edit(move |s| &mut edit(s).name)
-                        .build(&field_kit(layout::dark()))
-                        .key("environment-name"),
+                    col()
+                        .full_width()
+                        .separate(Space::Xs)
+                        .child(text(name_label).text_role(TextRole::Label))
+                        .child(
+                            layout::hinted_field(&self.name, name)
+                                .label(name_label)
+                                .disabled(!ready || self.selected.is_some())
+                                .on_edit(move |s| &mut edit(s).name)
+                                .build(&field_kit(layout::dark()))
+                                .key("environment-name"),
+                        ),
                 )
                 .child(
-                    field
-                        .build(&field_kit(layout::dark()))
-                        .key("environment-value"),
+                    col()
+                        .full_width()
+                        .separate(Space::Xs)
+                        .child(text(value).text_role(TextRole::Label))
+                        .child(
+                            field
+                                .build(&field_kit(layout::dark()))
+                                .key("environment-value"),
+                        ),
                 )
                 .child(chrome::setting_row(
                     mask_title,
@@ -216,11 +241,12 @@ impl Editor {
                             },
                         ))
                         .children(self.selected.is_some().then(|| {
-                            layout::button(
+                            layout::danger_button(
                                 t("envEditor.actions.remove.title"),
                                 !ready || !prefs.supports_atomic_settings_patches(),
                                 move |s| edit(s).save(&mut remove.borrow_mut(), true),
                             )
+                            .key("environment-remove")
                         }))
                         .children(self.selected.is_some().then(|| {
                             layout::button(t("envEditor.actions.add.title"), !ready, move |s| {

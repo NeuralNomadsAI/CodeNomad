@@ -17,7 +17,7 @@ pub fn view(s: &crate::State) -> rune::El {
 }
 
 pub(super) fn view_with_width(s: &crate::State, width: f32) -> rune::El {
-    rune::col()
+    let base = rune::col()
         .full_width()
         .full_height()
         .reading_surface()
@@ -38,7 +38,11 @@ pub(super) fn view_with_width(s: &crate::State, width: f32) -> rune::El {
                         )),
                 )
                 .child(crate::git::panel(s, width, rune::el())),
-        )
+        );
+    rune_theme_codenomad::layout::with_overlays(
+        base,
+        crate::git::discard_overlay(s).into_iter().collect(),
+    )
 }
 
 pub fn changes(s: &mut crate::State) {

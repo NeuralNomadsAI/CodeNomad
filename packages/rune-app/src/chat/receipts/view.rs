@@ -23,7 +23,12 @@ fn view(s: &State, key: Option<String>) -> Option<El> {
         list = list.child(row(receipt));
     }
     if entry.next.is_some() {
-        list = list.child(action(s, key.clone(), true, entry.job.is_some()));
+        list = list.child(col().full_width().role("listitem").child(action(
+            s,
+            key.clone(),
+            true,
+            entry.job.is_some(),
+        )));
     }
     if let Some(message) = &key {
         group = group.key(format!("receipts-{message}")).child(list);
@@ -37,24 +42,23 @@ fn view(s: &State, key: Option<String>) -> Option<El> {
         let expanded = s.transcript_display.toggled(KEY);
         group = group
             .child(
-                layout::button(
+                layout::disclosure_chevron_button(
                     &name,
                     false,
+                    expanded,
                     screen::action(&s.input_scope, |s| {
                         super::super::actions::Display::toggle(s, KEY)
                     }),
                 )
-                .key(KEY)
-                .expanded(expanded),
+                .key(KEY),
             )
             .children(expanded.then_some(list));
     }
     if entry.failed {
-        group = group.child(
-            layout::action_row()
-                .child(text(t("permissionReceipts.error")).role("status"))
-                .child(action(s, key, false, entry.job.is_some())),
-        );
+        group = group.child(rune_theme_codenomad::feedback::retry_row(
+            t("permissionReceipts.error"),
+            action(s, key, false, entry.job.is_some()),
+        ));
     }
     Some(group)
 }
@@ -115,7 +119,12 @@ fn row(receipt: &Receipt) -> El {
                 .child(text(origin).text_role(TextRole::Label)),
         )
         .children(receipt.action.as_deref().map(body))
-        .children(receipt.resources.iter().map(|resource| body(resource)))
+        .children(
+            receipt
+                .resources
+                .iter()
+                .map(|resource| body(resource).text_role(TextRole::Mono)),
+        )
         .children(receipt.request_message.as_deref().map(body))
         .children(receipt.reason.as_deref().map(body))
 }

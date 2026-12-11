@@ -3,7 +3,6 @@ use crate::missions::{calendars, one_time};
 use codenomad_client::missions::{Cleanup, Template};
 
 impl Panel {
-    #[cfg(test)]
     pub(in crate::missions) fn refresh_calendars(&mut self) {
         self.calendars
             .retry_refresh(&self.backend, &self.reads, &self.wake);
@@ -86,6 +85,25 @@ impl Panel {
         } else {
             draft.validation_error = Some("missions.control.mutation.error");
         }
+    }
+
+    pub(in crate::missions) fn unschedule_new_mission(&mut self) {
+        if self.one_time.busy || self.calendars.busy_mutation() {
+            return;
+        }
+        let Some(draft) = self.one_time.create_draft_mut() else {
+            return;
+        };
+        let Some(calendar) = draft.calendar.as_mut() else {
+            return;
+        };
+        if calendar.last_request.is_some() {
+            return;
+        }
+        calendar.coordinator.cancel();
+        draft.calendar = None;
+        draft.validation_error = None;
+        self.calendars.feedback = None;
     }
 
     pub(in crate::missions) fn calendar_criteria_mut(

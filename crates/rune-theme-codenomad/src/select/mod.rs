@@ -98,6 +98,7 @@ pub struct Select {
     height: f32,
     row_height: f32,
     menu_width: Option<f32>,
+    menu_max_width: Option<f32>,
     menu_max_height: f32,
     trigger_font: Option<TextStyle>,
     option_font: Option<TextStyle>,
@@ -159,6 +160,7 @@ impl Select {
             height: 28.0,
             row_height: 30.0,
             menu_width: None,
+            menu_max_width: None,
             menu_max_height: 320.0,
             trigger_font: None,
             option_font: None,
@@ -251,6 +253,11 @@ impl Select {
 
     pub fn menu_width(mut self, width: f32) -> Self {
         self.menu_width = Some(width);
+        self
+    }
+
+    pub fn menu_max_width(mut self, width: f32) -> Self {
+        self.menu_max_width = Some(width);
         self
     }
 
@@ -538,6 +545,8 @@ impl Select {
             .child(overlay::scroll_viewport(&self.key, list));
         popover = if let Some(fixed_w) = self.menu_width {
             popover.w(fixed_w)
+        } else if let Some(max_w) = self.menu_max_width {
+            popover.min_w(0.0).max_w(max_w)
         } else {
             let min_menu_w = self.width.max(160.0);
             popover.min_w(min_menu_w).max_w(min_menu_w.max(384.0))

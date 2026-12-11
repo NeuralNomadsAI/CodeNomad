@@ -224,8 +224,12 @@ fn locate(elements: &[ElementInfo], source: &str, [x, y]: [f32; 2]) -> Option<Lo
             let (parent, _) = section.rsplit_once('/')?;
             (parent == container).then_some(section)
         });
+    // Tolerate slight horizontal drift past the trailing drag grip while still cancelling once
+    // the pointer clearly leaves the panel horizontally.
+    const HORIZONTAL_TOLERANCE: f32 = 12.0;
     let mut from = None;
     let mut target = None;
+    let mut last_visible = None;
     for (position, path) in members.enumerate() {
         if path == source {
             from = Some(position);
@@ -234,15 +238,25 @@ fn locate(elements: &[ElementInfo], source: &str, [x, y]: [f32; 2]) -> Option<Lo
             continue;
         };
         let [left, top, width, height] = section.visible;
-        if width > 0.0
-            && height > 0.0
-            && x >= left
-            && x < left + width
-            && y >= top
-            && y < top + height
-        {
-            target = Some((position, section.rect));
+        if width > 0.0 && height > 0.0 {
+            last_visible = Some((position, section.rect, section.visible));
+            if x >= left - HORIZONTAL_TOLERANCE
+                && x < left + width + HORIZONTAL_TOLERANCE
+                && y >= top
+                && y < top + height
+            {
+                target = Some((position, section.rect));
+            }
         }
+    }
+    if target.is_none()
+        && let Some((last_pos, last_rect, [left, top, width, height])) = last_visible
+        && x >= left - HORIZONTAL_TOLERANCE
+        && x < left + width + HORIZONTAL_TOLERANCE
+        && y >= top + height
+        && y <= origin_y + clamp_max_y
+    {
+        target = Some((last_pos, last_rect));
     }
     Some(Located {
         from: from?,
@@ -572,6 +586,98 @@ mod tests {
             edge_scroll.state.order,
             [1, 2, 0],
             "releasing after vertical edge auto-scroll must drop Permissions after Tokens"
+        );
+    }
+
+    #[test]
+    fn drag_tolerates_small_right_drift_and_drops_below_last_collapsed_section() {
+        use crate::status_panel::{
+            SectionDragState, status_section_item_dragging, status_sections_viewport,
+        };
+
+        struct DragState {
+            order: Vec<usize>,
+            drag: SectionDragState,
+        }
+
+        fn view(state: &DragState, _: &mut Cx<DragState>) -> El {
+            let mut items = Vec::with_capacity(state.order.len());
+            for &id in &state.order {
+                let (name, _) = ROWS[id];
+                let dragging = state.drag.is_dragging(name);
+                let header = status_section_header(
+                    name,
+                    name,
+                    false,
+                    None,
+                    None,
+                    None,
+                    "Reorder",
+                    dragging,
+                    |_, _| {},
+                    move |s: &mut DragState, drag, tx| {
+                        let snap = matches!(drag, SectionDrag::Move { .. } | SectionDrag::End);
+                        s.drag.handle(name, drag, |direction| {
+                            let index = s.order.iter().position(|&entry| entry == id).unwrap();
+                            let next = index.checked_add_signed(isize::from(direction)).unwrap();
+                            s.order.swap(index, next);
+                        });
+                        if snap {
+                            tx.instant();
+                        }
+                    },
+                    |_, _, _| {},
+                );
+                items.push(status_section_item_dragging(name, header, None, dragging));
+            }
+            status_sections_viewport(
+                &state.drag,
+                |s: &mut DragState| &mut s.drag,
+                state.drag.dragging_id(),
+                items,
+                |_, _| {},
+            )
+            .h_full()
+        }
+
+        let mut rt = Runtime::new(
+            DragState {
+                order: vec![0, 1, 2],
+                drag: SectionDragState::default(),
+            },
+            view,
+            (240.0, 360.0),
+            Env::new(true, 1.0),
+        );
+        rt.frame(0.0);
+        let (px, py) = rt.find("status-grip-Permissions").unwrap();
+        let tokens_rect = rt
+            .elements()
+            .iter()
+            .find(|el| el.key.as_deref() == Some("status-section-header-Tokens"))
+            .unwrap()
+            .rect;
+        // Dragging slightly past the right edge (248px on a 240px panel) and below the last
+        // collapsed section keeps the insertion indicator and drops at the end of the list.
+        let below_last_y = tokens_rect[1] + tokens_rect[3] + 40.0;
+        rt.pointer_down(px, py);
+        rt.frame(0.01);
+        rt.pointer_move(248.0, below_last_y);
+        rt.frame(0.01);
+        rt.frame(0.01);
+        assert!(
+            rt.elements()
+                .iter()
+                .any(|el| el.key.as_deref() == Some("status-section-drop-indicator")),
+            "drop indicator must stay visible within horizontal tolerance below last section"
+        );
+        rt.pointer_up(248.0, below_last_y);
+        rt.frame(0.01);
+        rt.frame(0.01);
+        assert_eq!(
+            rt.state.order,
+            [1, 2, 0],
+            "releasing below the last collapsed section must move Permissions to the end"
         );
     }
 }

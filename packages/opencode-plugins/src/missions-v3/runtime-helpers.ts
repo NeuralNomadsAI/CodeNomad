@@ -7,7 +7,7 @@ import { Goal } from "@opencode/schema/goal"
 import { Model } from "@opencode/schema/model"
 import { Session } from "@opencode/schema/session"
 import { DateTime, Effect, Schema } from "effect"
-import { formatPlaybookHint, getPlaybook } from "./playbooks"
+import { formatPlaybookHint, getPlaybook, renderCoordinatorBrief } from "./playbooks"
 import {
   trimText,
   type MissionDocV3,
@@ -93,11 +93,10 @@ export function buildGoalObjective(mission: Pick<MissionDocV3, "title" | "object
  * characters, roles from the template's playbook, and two distinct models for Compare.
  */
 export function assertProfilesFit(profiles: MissionProfilesV3 | undefined, template: MissionTemplateId): void {
-  if (!profiles) return
-  const roles = profiles.roles ?? {}
+  const roles = profiles?.roles ?? {}
   const badID = (value: string | undefined) => value !== undefined && (!value.trim() || value.length > 240)
   const fail = (why: string) => { throw new MissionStoreError("invalid", `Mission profiles: ${why}`) }
-  for (const e of [profiles.coordinator, ...Object.values(roles)]) {
+  for (const e of [profiles?.coordinator, ...Object.values(roles)]) {
     if (e && (badID(e.agent) || badID(e.model?.providerID) || badID(e.model?.id) || badID(e.model?.variant))) fail("invalid agent or model ID")
   }
   const allowed = getPlaybook(template).roles
@@ -105,6 +104,13 @@ export function assertProfilesFit(profiles: MissionProfilesV3 | undefined, templ
   if (unknown.length) fail(`roles ${unknown.join(", ")} are not in the ${template} playbook (${allowed.join(", ")})`)
   const a = roles["model-a"]?.model, b = roles["model-b"]?.model
   if (template === "compare" && (!a || !b || (a.providerID === b.providerID && a.id === b.id))) fail("compare needs two distinct models")
+}
+
+/** A `prompt` schedule launches its own text, so it needs some. */
+export function assertSchedulesFit(schedules: readonly { kind: string; prompt?: string }[] | undefined): void {
+  if (schedules?.some(s => s.kind === "prompt" && !s.prompt?.trim())) {
+    throw new MissionStoreError("invalid", "A prompt schedule needs a prompt")
+  }
 }
 
 /** A goal OpenCode paused for a server restart that the runtime still resumes on this boot. */
@@ -148,13 +154,11 @@ export function buildOpeningPrompt(doc: MissionDocV3, triggerNote?: string): str
     `Mission started: ${doc.title} (${doc.id})`,
     ...(triggerNote ? [`Trigger: ${triggerNote}`] : []),
     "",
-    `Objective: ${doc.objective}`,
-    ...(doc.notes ? ["", `Notes: ${doc.notes}`] : []),
-    "",
-    formatPlaybookHint(doc.template),
+    renderCoordinatorBrief(doc.template, {
+      missionID: doc.id, objective: doc.objective, ...(doc.notes ? { notes: doc.notes } : {}),
+      scheduled: doc.schedules.some(s => s.enabled),
+    }),
     ...(formatRoleProfiles(doc.profiles) ? ["", formatRoleProfiles(doc.profiles)] : []),
-    "",
-    "Use Code Mode (`execute`) with tools.mission.task for worker tasks, tools.mission.manage for sub-Missions, tools.mission.read to inspect the tree, and tools.mission.report when done or blocked.",
   ].join("\n")
 }
 
@@ -172,14 +176,22 @@ function wrapMissionContext(body: string): string {
   return out
 }
 
+/**
+ * Compare keeps its runs and blind judge away from the Mission's title, objective and models: its task workers and
+ * descendants see only the Mission ID and cannot read the Mission.
+ */
+export const isBlindMission = (mission: MissionDocV3) => mission.template === "compare"
+const missionLine = (mission: MissionDocV3) => (isBlindMission(mission) ? `Mission ${mission.id}` : `Mission: ${mission.title} (${mission.id})`)
+
 export function renderMissionContext(mission: MissionDocV3, node?: MissionNodeV3): string {
   let body: string
   if (node && node.kind === "task") {
     body = [
-      `Mission: ${mission.title} (${mission.id})`,
+      missionLine(mission),
       `Assigned Task: ${node.key} — ${node.title} [role=${node.role}, status=${node.status}]`,
       ...(node.brief ? [`Brief: ${trimText(node.brief, 500)}`] : []),
-      "Report results or blockers in Code Mode (`execute`) with tools.mission.report when finished (tools.mission.read is also available).",
+      `Return your result or blocker to the coordinator through your normal subagent result; the coordinator records the report${
+        isBlindMission(mission) ? "" : " (tools.mission.read is available)"}.`,
     ].join("\n")
   } else {
     const nodeLines = mission.nodes.slice(0, 16).map(n =>
@@ -202,8 +214,9 @@ export function renderMissionContext(mission: MissionDocV3, node?: MissionNodeV3
 
 export function renderDescendantContext(mission: MissionDocV3): string {
   const lines = [
-    `Mission: ${mission.title} (${mission.id}) | status=${mission.status}`,
-    "You are a native subagent descendant of this Mission. Return scoped results to your immediate parent; only the coordinator manages the Mission plan and reports. tools.mission.read is read-only.",
+    `${missionLine(mission)} | status=${mission.status}`,
+    `You are a native subagent descendant of this Mission. Return scoped results to your immediate parent; only the coordinator manages the Mission plan and reports.${
+      isBlindMission(mission) ? "" : " tools.mission.read is read-only."}`,
     ...(mission.status === "paused" ? ["This Mission is paused. Stop after your current step."] : []),
   ]
   return wrapMissionContext(lines.join("\n"))
@@ -349,6 +362,11 @@ export class MissionNativeBridge {
     )
   }
 
+  /** Deletes the Mission's registered Automations; the caller clears their IDs. */
+  async deleteAutomations(mission: MissionDocV3): Promise<void> {
+    for (const schedule of mission.schedules) if (schedule.automationID) await this.deleteAutomation(schedule.automationID)
+  }
+
   private deleteAutomation(automationID: string) {
     return this.runSafe(
       this.ctx.experimental.automation.delete({ automationID: Automation.ID.make(automationID) }),
@@ -410,10 +428,11 @@ export class MissionNativeBridge {
     }))
   }
 
-  promptSession(sessionID: string, text: string): Promise<void> {
+  /** Queues the prompt; false when OpenCode refused it. */
+  promptSession(sessionID: string, text: string): Promise<boolean> {
     return this.runSafe(
-      this.ctx.session.prompt({ sessionID: Session.ID.make(sessionID), text, delivery: "queue" }).pipe(Effect.as(undefined)),
-      undefined,
+      this.ctx.session.prompt({ sessionID: Session.ID.make(sessionID), text, delivery: "queue" }).pipe(Effect.as(true)),
+      false,
     )
   }
 

@@ -41,6 +41,16 @@ async function withProjectLock<T>(lockKey: string, task: () => Promise<T>): Prom
   }
 }
 
+/**
+ * The node a session works for. A session can serve several tasks in turn (a resolver continuing its implementer's
+ * conversation): the latest open one wins, else the latest.
+ */
+export function nodeForSession(nodes: readonly MissionNodeV3[], sessionID: string, kind?: MissionNodeV3["kind"]): MissionNodeV3 | undefined {
+  const matching = nodes.filter(n => n.sessionID === sessionID && (kind === undefined || n.kind === kind))
+  const open = matching.filter(n => n.status !== "completed" && n.status !== "cancelled" && n.status !== "failed")
+  return open.at(-1) ?? matching.at(-1)
+}
+
 export function hasBlockedByCycle(nodes: readonly MissionNodeV3[]): boolean {
   const edges = new Map(nodes.map(n => [n.key, n.blockedBy] as const))
   const state = new Map<string, 0 | 1 | 2>()
@@ -186,7 +196,7 @@ export class MissionStoreV3 {
       const docs = await this.listUnlocked()
       for (const doc of docs) if (doc.sessionID === sessionID) return { mission: doc }
       for (const doc of docs) {
-        const node = doc.nodes.find(item => item.sessionID === sessionID)
+        const node = nodeForSession(doc.nodes, sessionID)
         if (node) return { mission: doc, node }
       }
       return undefined

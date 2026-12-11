@@ -1433,8 +1433,10 @@ pub(super) fn view(
             .open(true)
             .fit()
             .child(
-                rune_theme_codenomad::loading::status(t("rune.loading"))
-                    .key("settings-closing-drain-status"),
+                col().full_width().pad(Space::Md).child(
+                    rune_theme_codenomad::loading::status(t("rune.loading"))
+                        .key("settings-closing-drain-status"),
+                ),
             )
             .build(&rune_theme_codenomad::kit(layout::dark()), &mut layers);
     } else if panel.confirm_config_close {
@@ -1483,6 +1485,7 @@ pub(super) fn view(
         .child(
             col()
                 .full_width()
+                .pad(Space::Md)
                 .separate(Space::Md)
                 .child(rune_theme_codenomad::feedback::inline_error(t(
                     "settings.preferenceSaveFailed",
@@ -1493,7 +1496,8 @@ pub(super) fn view(
                         false,
                         acknowledge_save_warning,
                     )
-                    .key("settings-save-warning-ok"),
+                    .key("settings-save-warning-ok")
+                    .autofocus(),
                 ])),
         )
         .build(&rune_theme_codenomad::kit(layout::dark()), &mut layers);

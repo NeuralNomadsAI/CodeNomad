@@ -118,10 +118,16 @@ fn file_search_ctrl_f_steps_matches_and_closes_on_escape() {
         );
         assert_eq!(count_text(&rt), "3 / 3");
 
-        // Escape closes the search bar cleanly.
+        // Escape closes the search bar cleanly and returns focus to file-search-toggle.
         press(&mut rt, Key::Escape, Mods::default());
         assert!(rt.find("file-search-bar").is_none());
         assert!(!rt.state.files.as_ref().unwrap().presentation.search.open);
+        assert!(
+            rt.elements()
+                .iter()
+                .any(|el| el.focused && el.key.as_deref() == Some("file-search-toggle")),
+            "Escape from file search must return focus to file-search-toggle"
+        );
 
         // Ctrl+F / Cmd+F reopens the search bar directly via Key::Command('f').
         press(&mut rt, Key::Command('f'), primary_mods());

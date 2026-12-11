@@ -17,7 +17,7 @@ use crate::strings::{locale, t};
 use codenomad_client::missions::Template;
 use rune::{El, Tx, text};
 use rune_theme_codenomad::{
-    TextRole, catalogue, field_kit,
+    TextRole, button, catalogue, field_kit,
     git_panel::{
         self as theme,
         ButtonLook::{Neutral, Submit},
@@ -132,6 +132,7 @@ fn create_view<S: 'static>(
     .key("mission-one-time-close");
 
     let obj_owner = owner.clone();
+    let obj_submit = owner.clone();
     let objective_field =
         layout::hinted_textarea(&draft.objective, t("missions.create.objectivePlaceholder"))
             .label(t("missions.create.objective"))
@@ -144,6 +145,13 @@ fn create_view<S: 'static>(
                         _ => None,
                     })
                     .unwrap_or(fallback)
+            })
+            .on_submit(move |state: &mut S, _| {
+                if let Some(panel) = obj_submit.get(state).0
+                    && let Some(Mode::Create(d)) = &mut panel.one_time.mode
+                {
+                    d.objective.insert("\n");
+                }
             })
             .build(&field_kit(dark))
             .key("mission-one-time-objective");
@@ -165,7 +173,8 @@ fn create_view<S: 'static>(
         .key("mission-one-time-title");
 
     let notes_owner = owner.clone();
-    let notes_field = layout::textarea(&draft.notes)
+    let notes_submit = owner.clone();
+    let notes_field = layout::hinted_textarea(&draft.notes, t("missions.control.notes"))
         .label(t("missions.control.notes"))
         .disabled(locked)
         .on_edit(move |state: &mut S| {
@@ -176,6 +185,13 @@ fn create_view<S: 'static>(
                     _ => None,
                 })
                 .unwrap_or(fallback)
+        })
+        .on_submit(move |state: &mut S, _| {
+            if let Some(panel) = notes_submit.get(state).0
+                && let Some(Mode::Create(d)) = &mut panel.one_time.mode
+            {
+                d.notes.insert("\n");
+            }
         })
         .build(&field_kit(dark))
         .key("mission-one-time-notes");
@@ -357,8 +373,25 @@ fn create_view<S: 'static>(
 
     body = body.child(start_checkbox);
     if let Some(calendar) = programmed {
+        let unschedule_owner = owner.clone();
         body = body
             .child(mtheme::editor_field_label(t("missions.scheduling.when")))
+            .child(
+                mtheme::action_bar().child(
+                    theme::button(
+                        t("missions.scheduling.once"),
+                        Neutral,
+                        locked,
+                        move |state, tx| {
+                            if let Some(panel) = unschedule_owner.get(state).0 {
+                                panel.unschedule_new_mission();
+                                tx.instant();
+                            }
+                        },
+                    )
+                    .key("mission-create-unschedule"),
+                ),
+            )
             .child(super::calendars::schedule_view(
                 &calendar.schedule,
                 locked,
@@ -412,10 +445,24 @@ fn create_view<S: 'static>(
         );
     }
 
-    let mut footer = layout::action_row();
+    let cancel_owner = owner.clone();
+    let cancel_btn = theme::button(
+        t("missions.control.cancel"),
+        Neutral,
+        busy,
+        move |state: &mut S, tx| {
+            if let Some(panel) = cancel_owner.get(state).0 {
+                panel.one_time.close();
+                panel.briefs.close();
+                tx.instant();
+            }
+        },
+    )
+    .key("mission-one-time-cancel");
+    let mut footer_actions = vec![cancel_btn];
     if draft.uncertain_request.is_some() {
         let rec_owner = owner.clone();
-        footer = footer.child(
+        footer_actions.push(
             theme::button(
                 t("missionsPanel.action.checkStatus"),
                 Submit,
@@ -430,7 +477,7 @@ fn create_view<S: 'static>(
             .key("mission-one-time-reconcile"),
         );
     } else {
-        footer = footer.child(briefs_view::save_button(
+        footer_actions.push(briefs_view::save_button(
             BriefEditor::Create,
             locked || draft.objective.text.trim().is_empty(),
             owner.clone(),
@@ -440,7 +487,7 @@ fn create_view<S: 'static>(
             || !calendar_held
                 && (draft.objective.text.trim().is_empty() || draft.compare_error().is_some());
         let submit_owner = owner.clone();
-        footer = footer.child(
+        footer_actions.push(
             theme::button(
                 t(if calendar_held {
                     "missionsPanel.reader.retry"
@@ -459,27 +506,57 @@ fn create_view<S: 'static>(
             .key("mission-one-time-submit"),
         );
     }
-    let cancel_owner = owner;
-    footer = footer.child(
-        theme::button(
-            t("missions.control.cancel"),
-            Neutral,
-            busy,
-            move |state: &mut S, tx| {
-                if let Some(panel) = cancel_owner.get(state).0 {
-                    panel.one_time.close();
-                    panel.briefs.close();
-                    tx.instant();
-                }
-            },
-        )
-        .key("mission-one-time-cancel"),
-    );
+    let footer = button::modal_footer(footer_actions);
+    let escape_owner = owner;
 
     mtheme::editor_card(t("missions.control.create"), close_btn)
         .key("mission-one-time-editor")
         .role("region")
         .label(t("missions.control.create"))
+        .on_key(move |state: &mut S, key, tx| {
+            if key.key != rune::Key::Escape || key.mods != rune::Mods::default() {
+                return false;
+            }
+            if tx.key_repeat() {
+                return true;
+            }
+            let Some(panel) = escape_owner.get(state).0 else {
+                return false;
+            };
+            if panel.briefs.mode.is_some() || panel.one_time.is_composing() {
+                return false;
+            }
+            let programmed_busy = panel
+                .one_time
+                .create_draft_mut()
+                .is_some_and(|draft| draft.calendar.is_some())
+                && panel.calendars.busy_mutation();
+            if panel.one_time.busy || programmed_busy {
+                return false;
+            }
+            if let Some(draft) = panel.one_time.create_draft_mut() {
+                if draft.open_picker.take().is_some() {
+                    tx.instant();
+                    return true;
+                }
+                if let Some(calendar) = draft.calendar.as_mut() {
+                    if calendar.schedule.open_picker.take().is_some() {
+                        tx.instant();
+                        return true;
+                    }
+                    if calendar.coordinator.picker_open {
+                        calendar.coordinator.picker_open = false;
+                        tx.instant();
+                        return true;
+                    }
+                }
+            }
+            panel.one_time.close();
+            panel.briefs.close();
+            tx.focus("missions-create", tx.focus_visible());
+            tx.instant();
+            true
+        })
         .child(body.child(footer))
 }
 

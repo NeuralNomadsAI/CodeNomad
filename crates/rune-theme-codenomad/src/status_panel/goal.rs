@@ -1,6 +1,7 @@
-use super::{AutomationBadgeTone, TRASH_2, compact_ghost_button, compact_ghost_danger_button};
+use super::{AutomationBadgeTone, TRASH_2, compact_ghost_danger_button};
 use crate::{
     Space, TextRole,
+    icon_button::{IconButton, IconButtonProfile},
     layout::{self, Layout},
     tokens,
 };
@@ -106,6 +107,11 @@ fn goal_line_inner<S: 'static>(
         .role("group")
         .label(summary_label)
         .focusable(true)
+        .focus_ring(
+            t.metric("windowIconFocus", "outlineWidth").px(),
+            -1.0,
+            t.color("focus-ring-color"),
+        )
         .child(badge)
         .child(
             text(single_line)
@@ -172,10 +178,12 @@ fn goal_button<S: 'static>(
     disabled: bool,
     action: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
-    compact_ghost_button(glyph, label, disabled, action)
-        .disabled(false)
-        .aria_disabled(disabled)
-        .focusable(true)
+    IconButton::action(glyph, label)
+        .profile(IconButtonProfile::Compact)
+        .disabled(disabled)
+        .focusable_when_disabled(true)
+        .on_press_tx(action)
+        .build()
 }
 
 #[cfg(test)]
@@ -234,5 +242,53 @@ mod tests {
             "multiline goal must render as one compact row, got height {}",
             row_rect[3]
         );
+    }
+
+    #[test]
+    fn disabled_goal_toggle_remains_focusable_and_inert() {
+        let mut rt = Runtime::new(
+            0usize,
+            |_, cx| {
+                layout::render(cx, |_| {
+                    goal_line(
+                        GoalLine {
+                            label: "Goal",
+                            status: "Active",
+                            tone: AutomationBadgeTone::Active,
+                            objective: "Finish verification",
+                            reason: "",
+                            rounds: "1/5",
+                            rounds_label: "1 of 5 rounds",
+                            disabled: true,
+                            busy: false,
+                        },
+                        Some((
+                            &super::super::PAUSE,
+                            "Pause",
+                            |hits: &mut usize, _: &mut Tx| *hits += 1,
+                        )),
+                        "Clear",
+                        |_: &mut usize, _: &mut Tx| {},
+                    )
+                })
+            },
+            (360.0, 120.0),
+            Env::new(true, 1.0),
+        );
+        rt.frame(0.0);
+        rt.update(|_, tx| tx.focus("status-goal-toggle", true));
+        rt.frame(0.01);
+        assert!(
+            rt.elements()
+                .iter()
+                .any(|el| el.key.as_deref() == Some("status-goal-toggle") && el.focused),
+            "disabled goal toggle must accept keyboard focus"
+        );
+        rt.key(rune::KeyEvent {
+            key: rune::Key::Enter,
+            mods: rune::Mods::default(),
+        });
+        rt.frame(0.02);
+        assert_eq!(rt.state, 0, "disabled goal toggle must stay inert on Enter");
     }
 }

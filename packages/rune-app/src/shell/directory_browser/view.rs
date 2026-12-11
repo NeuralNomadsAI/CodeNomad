@@ -15,7 +15,8 @@ use rune::{El, col, text};
 use rune_theme_codenomad::{
     Space, TextRole, field_kit, kit,
     layout::{self, Layout},
-    shell::{command_palette as list_theme, directory_browser as browser_theme},
+    shell::directory_browser as browser_theme,
+    window_frame::clamped_modal_width,
 };
 
 pub(super) const PATH_AUTOFILL: rune::Autofill = rune::Autofill::Off;
@@ -319,7 +320,13 @@ pub(crate) fn append_overlay(s: &State, layer: &mut Vec<El>) {
         }
     }
 
-    let list = list_theme::list(title, browser.viewport.1, rows).key(LIST_KEY);
+    let viewport = if browser.viewport.0 > 0.0 && browser.viewport.1 > 0.0 {
+        browser.viewport
+    } else {
+        layout::viewport_size()
+    };
+    let modal_width = clamped_modal_width(viewport.0, 560.0, 1400.0);
+    let list = browser_theme::list(title, viewport.1, create_panel.is_some(), rows).key(LIST_KEY);
     let can_confirm = !busy && browser.effective_target_path().is_some();
     let footer = rune_theme_codenomad::button::confirm_footer(
         button_tx(
@@ -366,7 +373,7 @@ pub(crate) fn append_overlay(s: &State, layer: &mut Vec<El>) {
     )
     .open(true)
     .fit()
-    .width(560.0)
+    .width(modal_width)
     .click_outside(true)
     .child(body)
     .build(&kit(layout::dark()), layer);

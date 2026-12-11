@@ -92,7 +92,6 @@ impl Calendars {
         self.entries.len().saturating_mul(512)
     }
 
-    #[cfg(test)]
     pub(crate) fn busy_read(&self) -> bool {
         self.active_read.is_some()
     }
@@ -161,7 +160,6 @@ impl Calendars {
         self.start_read(backend, reads, wake);
     }
 
-    #[cfg(test)]
     pub(crate) fn retry_refresh(&mut self, backend: &Backend, reads: &Reads, wake: &Wake) {
         // Keep `failed` set until a fresh read succeeds so the retry control remains stable and disabled while retrying.
         self.refresh(backend, reads, wake);

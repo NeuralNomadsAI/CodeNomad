@@ -1,7 +1,7 @@
 //! Playbook reader view matching `packages/ui/src/components/mission-playbook-reader.tsx`.
 //! Displays the playbook description, steps, roles, and folded English instructions read from
 //! `GET /api/missions/playbooks?taskMode=...`.
-use super::{sections::local_section_body, view::Scoped};
+use super::{sections::local_plain_section_body, view::Scoped};
 use crate::{
     missions::{directory::Panel, task_rows::role_label},
     strings::t,
@@ -194,8 +194,8 @@ fn folded_prompt<S: 'static>(
         .key(format!("mission-playbook-toggle-{disc_id}")),
     );
     if open {
-        block = block.child(local_section_body(
-            panel, scoped, disc_id, body_text, true, true,
+        block = block.child(local_plain_section_body(
+            panel, scoped, disc_id, body_text, true,
         ));
     }
     block

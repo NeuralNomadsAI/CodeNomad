@@ -103,7 +103,7 @@ export function missionsV3Plugin(options: MissionsV3PluginOptions = {}) {
           }),
         )
 
-        // Auto-finalize idle scheduled Missions and detect silently idle worker tasks.
+        // Settle scheduled passes whose coordinator went idle.
         yield* ctx.session.hook("experimental.idle", event =>
           Effect.promise(async () => {
             if (controller.signal.aborted) return

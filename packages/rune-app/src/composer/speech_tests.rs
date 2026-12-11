@@ -816,3 +816,48 @@ fn window_deactivation_during_pointer_hold_cancels_recording_but_preserves_trans
     rt.frame(0.02);
     assert!(rt.state.composer.voice.is_transcribing());
 }
+
+#[test]
+fn dictation_error_renders_visible_inline_alert_and_disabled_insert_remains_focusable() {
+    let mut rt = dictation_runtime();
+    let (tx_reply, rx_reply) = bounded::<Result<String, &'static str>>(1);
+    rt.update(|s, _| {
+        let scope = Rc::downgrade(&s.input_scope);
+        let _ = s.composer.voice.fixture_transcribing(scope, rx_reply);
+    });
+    tx_reply
+        .try_send(Err("promptInput.voiceInput.error.transcribe"))
+        .expect("send error");
+    rt.frame(0.02);
+    rt.frame(0.02);
+
+    assert!(
+        rt.find("composer-voice-error").is_some(),
+        "dictation error must render a visible inline alert without hover"
+    );
+    let tree = rt.accessibility_json();
+    let alert = find_node(&tree, "composer-voice-error").expect("voice error a11y node");
+    assert_eq!(alert["role"], "alert");
+    click(&mut rt, "composer-voice-error-dismiss");
+    assert!(rt.find("composer-voice-error").is_none());
+
+    // Disabled recovery insert button with explanation stays keyboard-focusable and aria-disabled.
+    let (tx_ok, rx_ok) = bounded::<Result<String, &'static str>>(1);
+    rt.update(|s, _| {
+        let scope = Rc::downgrade(&s.input_scope);
+        let _ = s.composer.voice.fixture_transcribing(scope, rx_ok);
+        s.composer.shell_mode = true;
+    });
+    tx_ok.try_send(Ok("saved words".into())).expect("send ok");
+    rt.frame(0.02);
+    rt.frame(0.02);
+    let insert_el = rt
+        .elements()
+        .into_iter()
+        .find(|el| el.key.as_deref() == Some("composer-dictation-recovery-insert"))
+        .expect("recovery insert element");
+    assert!(
+        insert_el.focusable,
+        "disabled recovery insert button with explanation must remain keyboard-focusable"
+    );
+}

@@ -417,15 +417,53 @@ impl CriterionDraft {
         };
         if criterion.validate().is_err() {
             return Err(match self.kind {
-                CriterionKind::Cron => "missions.scheduling.error.cron",
-                CriterionKind::FilesChanged => "missions.scheduling.error.files",
-                CriterionKind::GithubPullRequest | CriterionKind::GithubIssue
-                    if !secondary.is_empty() =>
-                {
-                    "missions.scheduling.error.author"
+                CriterionKind::Cron => {
+                    let check = LaunchCriterion::Cron {
+                        expression: "0 9 * * *".to_owned(),
+                        zone: secondary.to_owned(),
+                    };
+                    if check.validate().is_err() {
+                        "missions.scheduling.error.zone"
+                    } else {
+                        "missions.scheduling.error.cron"
+                    }
                 }
-                CriterionKind::RepositoryActivity if !self.author.text.trim().is_empty() => {
-                    "missions.scheduling.error.author"
+                CriterionKind::FilesChanged => "missions.scheduling.error.files",
+                CriterionKind::GithubPullRequest => {
+                    let check = LaunchCriterion::GithubPullRequest {
+                        repository: primary.to_owned(),
+                        author: None,
+                    };
+                    if check.validate().is_err() {
+                        "missions.scheduling.error.source"
+                    } else {
+                        "missions.scheduling.error.author"
+                    }
+                }
+                CriterionKind::GithubIssue => {
+                    let check = LaunchCriterion::GithubIssue {
+                        repository: primary.to_owned(),
+                        author: None,
+                    };
+                    if check.validate().is_err() {
+                        "missions.scheduling.error.source"
+                    } else {
+                        "missions.scheduling.error.author"
+                    }
+                }
+                CriterionKind::RepositoryActivity => {
+                    let check = LaunchCriterion::RepositoryActivity {
+                        provider: self.provider,
+                        host: self.host.text.trim().to_owned(),
+                        repository: primary.to_owned(),
+                        event: self.event,
+                        author: None,
+                    };
+                    if check.validate().is_err() {
+                        "missions.scheduling.error.source"
+                    } else {
+                        "missions.scheduling.error.author"
+                    }
                 }
                 _ => "missions.scheduling.error.source",
             });

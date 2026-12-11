@@ -1371,3 +1371,159 @@ fn schedule_only_edit_omits_unchanged_metadata_fields() {
         "missions.recurrence.profilesRequired"
     );
 }
+
+#[test]
+fn editor_validation_targets_zone_and_source_and_files_changed_is_multiline() {
+    let cal = decode_calendar(calendar_json(
+        "cal_val",
+        "Daily check",
+        false,
+        Some("msn_val"),
+        Some(json!({"when": [{"kind": "cron", "expression": "0 9 * * *", "zone": "UTC"}]})),
+        None,
+    ));
+    let mut ed = CalendarEditor::from_view(&cal);
+
+    // Invalid Cron timezone reports error.zone, not error.cron.
+    ed.schedule.criteria[0].secondary = TextEdit::new("Europe / Paris");
+    assert_eq!(
+        ed.build_request().unwrap_err(),
+        "missions.scheduling.error.zone"
+    );
+
+    // Invalid GitHub repo with a valid author reports error.source, not error.author.
+    ed.schedule.criteria[0].switch_kind(CriterionKind::GithubPullRequest, "UTC");
+    ed.schedule.criteria[0].primary = TextEdit::new("not-a-repo");
+    ed.schedule.criteria[0].secondary = TextEdit::new("alice");
+    assert_eq!(
+        ed.build_request().unwrap_err(),
+        "missions.scheduling.error.source"
+    );
+    ed.schedule.criteria[0].primary = TextEdit::new("org/repo");
+    ed.schedule.criteria[0].secondary = TextEdit::new("bad author!");
+    assert_eq!(
+        ed.build_request().unwrap_err(),
+        "missions.scheduling.error.author"
+    );
+
+    // Invalid forge host on RepositoryActivity with valid author reports error.source.
+    ed.schedule.criteria[0].switch_kind(CriterionKind::RepositoryActivity, "UTC");
+    ed.schedule.criteria[0].host = TextEdit::new("bad host");
+    ed.schedule.criteria[0].primary = TextEdit::new("org/repo");
+    ed.schedule.criteria[0].author = TextEdit::new("alice");
+    assert_eq!(
+        ed.build_request().unwrap_err(),
+        "missions.scheduling.error.source"
+    );
+
+    // Render calendar editor with FilesChanged + RepositoryActivity: verify multiline FilesChanged,
+    // Host label, framed header close button, footer order, empty-objective Save disable, and Escape.
+    let mut panel = test_panel("http://127.0.0.1:1/");
+    let cal_ui = decode_calendar(calendar_json(
+        "cal_ui",
+        "Watch files",
+        false,
+        Some("msn_ui"),
+        Some(json!({
+            "when": [
+                {"kind": "files-changed", "paths": ["Cargo.toml"]},
+                {
+                    "kind": "repository-activity",
+                    "provider": "gitlab",
+                    "host": "gitlab.com",
+                    "repository": "group/proj",
+                    "event": "pull-request-created"
+                }
+            ]
+        })),
+        None,
+    ));
+    panel.summaries = vec![summary("msn_ui", Status::Active, Some(RunState::Prepared))];
+    panel.calendars.entries = vec![cal_ui];
+    panel.select("msn_ui");
+    panel.open_calendar_editor("cal_ui");
+
+    let mut rt = Runtime::new(
+        (panel, TextEdit::new("")),
+        |s, _| {
+            crate::strings::with_locale("en", || {
+                panel_view(&s.0, |s: &mut (Panel, TextEdit)| (Some(&mut s.0), &mut s.1))
+            })
+        },
+        (420.0, 1200.0),
+        Env::new(true, 1.0),
+    );
+    rt.frame(0.0);
+    assert!(rt.find("mission-calendar-close").is_some());
+    let els = rt.elements();
+    let cancel_rect = els
+        .iter()
+        .find(|el| el.key.as_deref() == Some("mission-calendar-cancel"))
+        .expect("cancel button")
+        .rect;
+    let save_rect = els
+        .iter()
+        .find(|el| el.key.as_deref() == Some("mission-calendar-save"))
+        .expect("save button")
+        .rect;
+    assert!(
+        cancel_rect[0] < save_rect[0],
+        "Cancel must appear before Save: cancel={cancel_rect:?} save={save_rect:?}"
+    );
+    let tree = rt.accessibility_json();
+    let host_node = find_node(&tree, "mission-calendar-criterion-host-1").expect("host field");
+    assert_eq!(host_node["name"], "Host");
+
+    // FilesChanged field accepts multiline input via Enter.
+    rt.update(|s, _| {
+        s.0.calendars.editor.as_mut().unwrap().schedule.criteria[0].primary = TextEdit::new("");
+    });
+    rt.frame(0.02);
+    let (fx, fy) = rt.find("mission-calendar-criterion-primary-0").unwrap();
+    rt.pointer_down(fx, fy);
+    rt.pointer_up(fx, fy);
+    rt.frame(0.02);
+    rt.key(rune::Key::Text("Cargo.toml".into()).into());
+    rt.key(rune::Key::Enter.into());
+    rt.key(rune::Key::Text("src/lib.rs".into()).into());
+    rt.frame(0.02);
+    assert_eq!(
+        rt.state
+            .0
+            .calendars
+            .editor
+            .as_ref()
+            .unwrap()
+            .schedule
+            .criteria[0]
+            .primary
+            .text,
+        "Cargo.toml\nsrc/lib.rs"
+    );
+
+    // Clearing objective disables Save.
+    rt.update(|s, _| {
+        s.0.calendars.editor.as_mut().unwrap().objective = TextEdit::new("   ");
+    });
+    rt.frame(0.02);
+    let empty_tree = rt.accessibility_json();
+    let save_node = find_node(&empty_tree, "mission-calendar-save").expect("save button");
+    assert!(
+        save_node["states"]
+            .as_array()
+            .is_some_and(|states| states.iter().any(|st| st == "disabled")),
+        "Save must be disabled when objective is empty: {save_node}"
+    );
+
+    // Pressing Escape inside the calendar editor closes it cleanly.
+    let (tx, ty) = rt.find("mission-calendar-edit-title").unwrap();
+    rt.pointer_down(tx, ty);
+    rt.pointer_up(tx, ty);
+    rt.frame(0.02);
+    rt.key(rune::Key::Escape.into());
+    rt.frame(0.02);
+    assert!(
+        rt.state.0.calendars.editor.is_none(),
+        "Escape must close inline calendar editor"
+    );
+}

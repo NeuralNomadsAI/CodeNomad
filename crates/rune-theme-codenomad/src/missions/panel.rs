@@ -13,10 +13,11 @@ pub fn panel() -> El {
 }
 
 pub fn panel_with_overlay(panel_el: El, overlay: Option<El>) -> El {
-    match overlay {
-        Some(ov) => panel_el.child(ov),
-        None => panel_el,
-    }
+    panel_with_overlays(panel_el, overlay)
+}
+
+pub fn panel_with_overlays(panel_el: El, overlays: impl IntoIterator<Item = El>) -> El {
+    panel_el.children(overlays)
 }
 
 pub fn column() -> El {

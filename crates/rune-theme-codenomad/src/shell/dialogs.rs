@@ -116,9 +116,16 @@ pub fn rename_dialog<S: 'static>(
         on_cancel.clone(),
         on_confirm,
     );
-    let card = elevated
-        .on_key(on_key)
-        .modal_tx(true, move |s, tx| on_cancel(s, tx));
+    let card = elevated.on_key(on_key).modal_tx(true, move |s, tx| {
+        if !submitting {
+            on_cancel(s, tx);
+        }
+    });
+    let card = if submitting {
+        card.modal_click_outside(false)
+    } else {
+        card
+    };
     centered_modal_backdrop(RENAME_DIALOG, card)
 }
 
@@ -570,5 +577,58 @@ mod tests {
         assert_eq!(focused_key(&rt).as_deref(), Some("modal-b"));
         press_key(&mut rt, rune::Key::Tab);
         assert_eq!(focused_key(&rt).as_deref(), Some("modal-a"));
+    }
+
+    #[test]
+    fn rename_dialog_ignores_backdrop_click_while_submitting() {
+        #[derive(Default)]
+        struct RenameState {
+            submitting: bool,
+            cancelled: usize,
+        }
+        let mut rt = rune::Runtime::new(
+            RenameState {
+                submitting: true,
+                cancelled: 0,
+            },
+            |s, cx| {
+                layout::render(cx, |_| {
+                    rename_dialog::<RenameState>(
+                        "Rename",
+                        "Enter a new title",
+                        "Title",
+                        rune::el().h(32.0).w_full(),
+                        rune::el().size(24.0, 24.0),
+                        "Cancel",
+                        "Save",
+                        s.submitting,
+                        s.submitting,
+                        (800.0, 600.0),
+                        |_, _, _| false,
+                        |s, _| s.cancelled += 1,
+                        |_, _| {},
+                    )
+                })
+            },
+            (800.0, 600.0),
+            rune::Env::new(true, 1.0),
+        );
+        rt.frame(0.0);
+        rt.pointer_down(8.0, 8.0);
+        rt.pointer_up(8.0, 8.0);
+        rt.frame(0.02);
+        assert_eq!(
+            rt.state.cancelled, 0,
+            "backdrop click must not cancel rename while submitting"
+        );
+        rt.update(|s, _| s.submitting = false);
+        rt.frame(0.02);
+        rt.pointer_down(8.0, 8.0);
+        rt.pointer_up(8.0, 8.0);
+        rt.frame(0.02);
+        assert_eq!(
+            rt.state.cancelled, 1,
+            "backdrop click must cancel rename once no longer submitting"
+        );
     }
 }

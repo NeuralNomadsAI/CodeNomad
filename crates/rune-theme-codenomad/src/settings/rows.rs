@@ -258,29 +258,37 @@ fn info_row_styled(label: &str, value: &str, muted: bool, mono: bool) -> El {
     if mono {
         value_style = value_style.mono();
     }
+    let label_el = text(label)
+        .font(setting_label_style())
+        .color(t.color("text-secondary"))
+        .shrink()
+        .wrap();
+    let value_el = text(value)
+        .font(value_style)
+        .color(t.color(if muted { "text-muted" } else { "text-primary" }))
+        .literal_direction()
+        .shrink()
+        .wrap();
+    if stacked_controls() {
+        return col()
+            .full_width()
+            .min_w(0.0)
+            .py(5.0)
+            .separate(Space::Xxs)
+            .child(label_el)
+            .child(value_el);
+    }
     row()
         .full_width()
         .min_w(0.0)
         .min_h(36.0)
         .py(5.0)
+        .flex_wrap()
         .center_y()
         .justify_between()
         .separate(Space::Md)
-        .child(
-            text(label)
-                .font(setting_label_style())
-                .color(t.color("text-secondary"))
-                .shrink()
-                .wrap(),
-        )
-        .child(
-            text(value)
-                .font(value_style)
-                .color(t.color(if muted { "text-muted" } else { "text-primary" }))
-                .literal_direction()
-                .shrink()
-                .wrap(),
-        )
+        .child(label_el)
+        .child(value_el)
 }
 
 /// Framed bordered card with header divider matching Solid `.panel` / `.panel-header` / `.panel-body`

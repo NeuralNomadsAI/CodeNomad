@@ -14,8 +14,18 @@ use rune_kit::{Placement, popover, scrim_tx};
 const POPOVER_WIDTH: f32 = 340.0;
 const POPOVER_MIN_WIDTH: f32 = 260.0;
 const POPOVER_MAX_WIDTH: f32 = 400.0;
+const POPOVER_VIEWPORT_MARGIN: f32 = 16.0;
 const LIST_MAX_HEIGHT: f32 = 320.0;
 const ROW_MIN_HEIGHT: f32 = 40.0;
+
+fn clamped_popover_width(desired: f32, viewport_width: Option<f32>) -> f32 {
+    match viewport_width {
+        Some(vw) if vw.is_finite() && vw > 0.0 => {
+            desired.min((vw - POPOVER_VIEWPORT_MARGIN).max(0.0))
+        }
+        _ => desired,
+    }
+}
 
 pub const PLUG_ZAP: Icon = crate::icons::lucide_24("picker-plug-zap", crate::icons::svg::PLUG_ZAP);
 
@@ -37,6 +47,7 @@ fn searchable_picker_popover<S: 'static>(
     search_trailing: Option<El>,
     list: El,
     footer: Option<El>,
+    viewport_width: Option<f32>,
     layer: &mut Vec<El>,
 ) {
     let dark = layout::dark();
@@ -65,13 +76,26 @@ fn searchable_picker_popover<S: 'static>(
         .w_full()
         .max_h(LIST_MAX_HEIGHT)
         .min_h(0.0)
+        .shrink()
         .child(popover::fit_scroll(list).key(list_key));
+
+    let width = clamped_popover_width(POPOVER_WIDTH, viewport_width);
+    let min_width = POPOVER_MIN_WIDTH.min(width);
+    let max_width = clamped_popover_width(POPOVER_MAX_WIDTH, viewport_width).max(width);
+    let dismiss = std::rc::Rc::new(on_dismiss);
+    let blur_dismiss = dismiss.clone();
+    let scrim_dismiss = dismiss;
 
     let mut surface = overlay_surface(menu_key, label)
         .on_key_preview(on_key_preview)
-        .w(POPOVER_WIDTH)
-        .min_w(POPOVER_MIN_WIDTH)
-        .max_w(POPOVER_MAX_WIDTH)
+        .on_focus_within_change(move |s: &mut S, within, tx| {
+            if !within {
+                blur_dismiss(s, tx);
+            }
+        })
+        .w(width)
+        .min_w(min_width)
+        .max_w(max_width)
         .preserve_focus_on_press(true)
         .on_press(|_: &mut S| {})
         .child(search_header)
@@ -80,7 +104,9 @@ fn searchable_picker_popover<S: 'static>(
         surface = surface.child(footer_el);
     }
 
-    layer.push(scrim_tx(scrim_key, on_dismiss));
+    layer.push(scrim_tx(scrim_key, move |s: &mut S, tx| {
+        scrim_dismiss(s, tx);
+    }));
     layer.push(anchor_overlay(
         surface,
         anchor,
@@ -110,7 +136,6 @@ pub fn favorites_toggle_button<S: 'static>(
             border_width: 1.0,
         })
         .disabled(disabled)
-        .activate_on_space(false)
         .on_press_tx(on_press)
         .build_for(dark)
         .aria_disabled(disabled)
@@ -142,7 +167,7 @@ pub fn manage_providers_footer<S: 'static>(
         .hover(t.color("menu-item-hover-bg"))
         .focus_ring(1.0, -1.0, k.c.border_focus)
         .on_press(move |s: &mut S, tx: &mut rune::Tx| click(s, tx))
-        .on_key(layout::enter_action(action))
+        .on_key(crate::primitives::enter_or_space_action(action))
         .child(
             rune::icon(&PLUG_ZAP, 14.0)
                 .color(t.color("text-muted"))
@@ -152,6 +177,8 @@ pub fn manage_providers_footer<S: 'static>(
             text(label)
                 .font(t.text(TextRole::Body))
                 .color(t.color("text-primary"))
+                .shrink()
+                .min_w(0.0)
                 .truncate()
                 .a11y_hidden(),
         );
@@ -184,6 +211,7 @@ pub fn model_picker_popover<S: 'static>(
     search_trailing: Option<El>,
     list: El,
     footer: Option<El>,
+    viewport_width: Option<f32>,
     layer: &mut Vec<El>,
 ) {
     searchable_picker_popover(
@@ -203,6 +231,7 @@ pub fn model_picker_popover<S: 'static>(
         search_trailing,
         list,
         footer,
+        viewport_width,
         layer,
     );
 }
@@ -221,6 +250,7 @@ pub fn agent_picker_popover<S: 'static>(
     on_key_preview: impl Fn(&mut S, &KeyEvent, &mut Tx) -> bool + 'static,
     on_dismiss: impl Fn(&mut S, &mut Tx) + 'static,
     list: El,
+    viewport_width: Option<f32>,
     layer: &mut Vec<El>,
 ) {
     searchable_picker_popover(
@@ -240,6 +270,7 @@ pub fn agent_picker_popover<S: 'static>(
         None,
         list,
         None,
+        viewport_width,
         layer,
     );
 }
@@ -253,6 +284,7 @@ pub fn thinking_picker_popover<S: 'static>(
     on_key_preview: impl Fn(&mut S, &KeyEvent, &mut Tx) -> bool + 'static,
     on_dismiss: impl Fn(&mut S, &mut Tx) + 'static,
     list: El,
+    viewport_width: Option<f32>,
     layer: &mut Vec<El>,
 ) {
     let t = tokens(layout::dark());
@@ -261,13 +293,16 @@ pub fn thinking_picker_popover<S: 'static>(
         .w_full()
         .max_h(LIST_MAX_HEIGHT)
         .min_h(0.0)
+        .shrink()
         .padding(t.space(Space::Xs).px())
         .child(popover::fit_scroll(list).key("thinking-list"));
 
+    let max_width = clamped_popover_width(320.0, viewport_width);
+    let min_width = 200.0_f32.min(max_width);
     let surface = overlay_surface("composer-thinking-menu", label)
         .on_key_preview(on_key_preview)
-        .min_w(200.0)
-        .max_w(320.0)
+        .min_w(min_width)
+        .max_w(max_width)
         .on_press(|_: &mut S| {})
         .child(scroll);
 
@@ -293,7 +328,6 @@ pub fn model_favorite_button<S: 'static>(
         .key(key)
         .size(24.0)
         .icon_size(14.0)
-        .activate_on_space(false)
         .on_press_tx(on_toggle)
         .build()
 }

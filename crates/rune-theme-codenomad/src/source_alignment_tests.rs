@@ -1289,6 +1289,8 @@ fn chrome_controls_and_geometry_match_solid() {
                         .child(status_panel::customization_popover::<()>(
                             "Customize right panel",
                             320.0,
+                            false,
+                            false,
                             Vec::new(),
                             "Reset",
                             |_, _| {},
@@ -1355,6 +1357,7 @@ fn anchored_popover_gaps_match_solid() {
                         |_, _, _| false,
                         |_, _| {},
                         el().size(120.0, 32.0),
+                        None,
                         &mut overlays,
                     );
                     overlays.push(crate::action_menu::surface::<layout::DrawnRect>(

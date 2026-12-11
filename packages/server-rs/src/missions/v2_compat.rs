@@ -23,7 +23,8 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-const NATIVE_PLAYBOOKS: &str = include_str!("../../contracts/mission-playbooks-native.json");
+/// Generated from the engine's playbooks.json by `packages/opencode-plugins/scripts/export-mission-playbooks.ts`.
+pub(super) const NATIVE_PLAYBOOKS: &str = include_str!("../../contracts/mission-playbooks-native.json");
 const PANEL_PAGE_LIMIT: usize = 50;
 /// Piece text per panel-page response; with envelope and piece metadata this stays under 64 KiB.
 const PAGE_SLICE_BYTES: usize = 48 * 1024;

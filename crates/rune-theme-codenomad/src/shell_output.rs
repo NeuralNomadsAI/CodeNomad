@@ -3,10 +3,10 @@
 //! and `output-window.tsx`.
 
 use crate::{
-    Space, TextRole, ansi, composer,
+    Length, Space, TextRole, ansi, composer,
     icon_button::{IconButton, IconButtonProfile, IconButtonTemplate},
     icons::{CHECK, MINUS, REFRESH_CW, X_MARK},
-    layout::{self, Layout, enter_action},
+    layout::{self, Layout},
     output_window, status_panel, tokens,
 };
 use rune::{Cursor, El, ScrollSpec, TextStyle, Tx, col, icon, row, text};
@@ -122,13 +122,18 @@ pub fn background_shell_row<S: 'static>(
     let open_click = open_action.clone();
     let accessible = format!("{full_command} — {status_label}");
     let command_key = format!("background-shell-open-{id}");
+    let row_h = if layout::touch_controls() {
+        t.length(Length::TouchTarget).px()
+    } else {
+        ROW_HEIGHT
+    };
     let command_btn = crate::list_row::apply_focus_ring(
         row()
             .key(&command_key)
             .grow(1.0)
             .shrink()
             .min_w(0.0)
-            .h(ROW_HEIGHT)
+            .h(row_h)
             .items_center()
             .gap(t.space(Space::Sm).px())
             .px(t.space(Space::Sm).px())
@@ -141,13 +146,20 @@ pub fn background_shell_row<S: 'static>(
             .focusable(true)
             .role("button")
             .label(accessible)
-            .on_press(move |s: &mut S, tx: &mut rune::Tx| open_click(s, tx))
-            .on_key(enter_action(open_action)),
+            .on_press(move |s: &mut S, tx: &mut rune::Tx| open_click(s, tx)),
         layout::dark(),
         crate::list_row::RowFocusRing::Default,
     )
     .child(indicator)
     .child(label_row);
+    let command_btn = status_panel::overlays::row_hint(
+        &command_key,
+        command_btn,
+        full_command,
+        status_label,
+        open_action,
+        status_panel::overlays::HintKind::Command,
+    );
 
     let remove_btn = IconButton::danger(&status_panel::TRASH_2, remove_label)
         .profile(IconButtonProfile::Compact)
@@ -454,5 +466,55 @@ mod tests {
         assert_eq!(rt.state.copied, 1);
         assert_eq!(rt.state.refreshed, 1);
         assert_eq!(rt.state.stopped, 1);
+    }
+
+    #[test]
+    fn background_shell_row_scales_for_touch_and_exposes_command_hint() {
+        let mut rt = Runtime::new(
+            status_panel::Hints::default(),
+            |hints, cx| {
+                layout::render(cx, |_| {
+                    layout::with_touch_controls(true, || {
+                        let (panel, overlays) = status_panel::collect_overlays(hints, || {
+                            col().w_full().child(background_shell_row(
+                                "sh_1",
+                                Some("npm"),
+                                Some("run dev --port 3000"),
+                                "npm run dev --port 3000",
+                                "Running",
+                                ShellRowState::Running,
+                                "Stop and remove",
+                                false,
+                                |_: &mut status_panel::Hints, _| {},
+                                |_: &mut status_panel::Hints, _| {},
+                            ))
+                        });
+                        layout::with_overlays(panel, overlays)
+                    })
+                })
+            },
+            (360.0, 240.0),
+            Env::new(true, 1.0),
+        );
+        rt.frame(0.0);
+        let min_touch = tokens(true).length(Length::TouchTarget).px();
+        let open_btn = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("background-shell-open-sh_1"))
+            .expect("background-shell-open-sh_1");
+        assert!(
+            open_btn.rect[3] >= min_touch - 0.5,
+            "touch background shell row must meet TouchTarget ({min_touch}), got {:?}",
+            open_btn.rect
+        );
+        rt.update(|_, tx| tx.focus("background-shell-open-sh_1", true));
+        rt.frame(0.1);
+        assert!(
+            rt.elements()
+                .iter()
+                .any(|e| e.key.as_deref() == Some("background-shell-open-sh_1-content")),
+            "focusing background shell row must open its command hint overlay"
+        );
     }
 }

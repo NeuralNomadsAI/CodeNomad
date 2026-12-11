@@ -1114,3 +1114,96 @@ fn create_profile_pickers_use_select_dropdowns_and_respect_model_visibility() {
             .is_some()
     );
 }
+
+#[test]
+fn create_notes_multiline_unschedule_escape_and_footer_order() {
+    let rt_io = tokio::runtime::Runtime::new().unwrap();
+    let http = rt_io.block_on(Http::new());
+    let mut panel = make_panel(&http);
+    panel.one_time.prefs_loaded = true;
+    let mut draft = CreateDraft::new(&panel.one_time.prefs);
+    draft.title = TextEdit::new("Keep title");
+    draft.objective = TextEdit::new("Keep objective");
+    draft.notes = TextEdit::new("");
+    panel.one_time.mode = Some(Mode::Create(Box::new(draft)));
+
+    let mut rt = Runtime::new(
+        (panel, TextEdit::new("")),
+        |s, _| {
+            crate::strings::with_locale("en", || {
+                panel_view(&s.0, |s: &mut (Panel, TextEdit)| (Some(&mut s.0), &mut s.1))
+            })
+        },
+        (360.0, 800.0),
+        Env::new(true, 1.0),
+    );
+    rt.frame(0.0);
+
+    // Footer order: Cancel precedes primary Submit.
+    let els = rt.elements();
+    let cancel_rect = els
+        .iter()
+        .find(|el| el.key.as_deref() == Some("mission-one-time-cancel"))
+        .expect("cancel button")
+        .rect;
+    let submit_rect = els
+        .iter()
+        .find(|el| el.key.as_deref() == Some("mission-one-time-submit"))
+        .expect("submit button")
+        .rect;
+    assert!(
+        cancel_rect[0] < submit_rect[0],
+        "Cancel must appear before Submit: cancel={cancel_rect:?} submit={submit_rect:?}"
+    );
+
+    // Notes textarea accepts Enter newlines and auto-grows vertically.
+    let notes_h_before = els
+        .iter()
+        .find(|el| el.key.as_deref() == Some("mission-one-time-notes"))
+        .expect("notes field")
+        .rect[3];
+    rt.click("mission-one-time-notes");
+    rt.frame(0.02);
+    rt.key(rune::Key::Text("Line 1".into()).into());
+    rt.key(rune::Key::Enter.into());
+    rt.key(rune::Key::Text("Line 2".into()).into());
+    rt.frame(1.0);
+    let Some(Mode::Create(draft)) = &rt.state.0.one_time.mode else {
+        panic!("expected create draft");
+    };
+    assert_eq!(draft.notes.text, "Line 1\nLine 2");
+    let notes_h_after = rt
+        .elements()
+        .into_iter()
+        .find(|el| el.key.as_deref() == Some("mission-one-time-notes"))
+        .expect("notes field after newline")
+        .rect[3];
+    assert!(
+        notes_h_after > notes_h_before,
+        "Create Notes textarea must grow across lines: before={notes_h_before} after={notes_h_after}"
+    );
+
+    // Scheduling and then returning to one-time keeps title, objective, and notes intact.
+    rt.update(|s, _| s.0.schedule_new_mission());
+    rt.frame(0.02);
+    assert!(rt.find("mission-create-unschedule").is_some());
+    rt.click("mission-create-unschedule");
+    rt.frame(0.02);
+    let Some(Mode::Create(draft)) = &rt.state.0.one_time.mode else {
+        panic!("expected create draft after unschedule");
+    };
+    assert!(draft.calendar.is_none());
+    assert_eq!(draft.title.text, "Keep title");
+    assert_eq!(draft.objective.text, "Keep objective");
+    assert_eq!(draft.notes.text, "Line 1\nLine 2");
+
+    // Pressing Escape inside the form closes Create cleanly.
+    rt.click("mission-one-time-title");
+    rt.frame(0.02);
+    rt.key(rune::Key::Escape.into());
+    rt.frame(0.02);
+    assert!(
+        rt.state.0.one_time.mode.is_none(),
+        "Escape must close inline Create form"
+    );
+}

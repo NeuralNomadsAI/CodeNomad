@@ -108,6 +108,7 @@ struct FloatingState {
     _lifetime: Option<Rc<()>>,
     main_wake: Option<codenomad_client::Wake>,
     confirmation: Option<super::confirmation::Pending>,
+    window_width: Option<f32>,
 }
 
 impl Default for FloatingState {
@@ -124,6 +125,7 @@ impl Default for FloatingState {
             _lifetime: None,
             main_wake: None,
             confirmation: None,
+            window_width: None,
         }
     }
 }
@@ -192,8 +194,10 @@ fn render_floating(state: &FloatingState, cx: &mut Cx<FloatingState>) -> El {
         let title = state.title.clone();
         let reattach_label =
             strings::with_locale(locale, || strings::t("panelExtensions.reattach"));
-        let reattach =
-            status_panel::reattach_trigger(reattach_label, |s: &mut FloatingState, _| {
+        let reattach = status_panel::reattach_trigger(
+            reattach_label,
+            layout::touch_controls(),
+            |s: &mut FloatingState, _| {
                 lock_bridge(&s.bridge).reattach = true;
                 if let Some(pending) = s.confirmation.take() {
                     pending.refuse("changed");
@@ -207,13 +211,30 @@ fn render_floating(state: &FloatingState, cx: &mut Cx<FloatingState>) -> El {
                 if let Some(wake) = &s.main_wake {
                     wake();
                 }
-            });
+            },
+        );
         let body = state.panel.as_ref().map_or_else(rune::el, |panel| {
             panel
                 .script()
                 .render_uncached::<FloatingState>("render", dark)
         });
-        let body = status_panel::detached_panel_window(&title, reattach, body);
+        let body = status_panel::detached_panel_window(&title, reattach, body).on_layout_tx(
+            |s: &mut FloatingState, [_, _, width, _], tx| {
+                let prev = s.window_width;
+                if prev.is_some_and(|w| (w - width).abs() <= 0.5) {
+                    tx.live_only();
+                    return;
+                }
+                s.window_width = Some(width);
+                let prev_wide = prev.is_none_or(|w| w >= super::WIDE_THRESHOLD);
+                let next_wide = width >= super::WIDE_THRESHOLD;
+                if prev_wide == next_wide {
+                    tx.live_only();
+                } else if let Some(panel) = &s.panel {
+                    panel.redraw();
+                }
+            },
+        );
         let overlay = state.confirmation.as_ref().map(|pending| {
             strings::with_locale(locale, || {
                 super::confirmation::dialog(
@@ -295,7 +316,9 @@ fn poll_floating(state: &mut FloatingState, now: f64, tx: &mut Tx) -> bool {
             locale: locale.to_owned(),
             dark,
             floating: true,
-            wide: true,
+            wide: state
+                .window_width
+                .is_none_or(|w| w >= super::WIDE_THRESHOLD),
         });
         if worktrees_changed {
             panel.worktrees_changed();
@@ -451,6 +474,7 @@ fn open_detached_window(
             _lifetime: Some(lifetime.clone()),
             main_wake: Some(main_wake),
             confirmation: None,
+            window_width: None,
         };
         let win_title = strings::with_locale(locale, || strings::t("panelExtensions.title"));
         let mut spec = settings::spec(win_title, FloatingState::default, render_floating);

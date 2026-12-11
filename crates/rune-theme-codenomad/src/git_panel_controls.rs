@@ -383,6 +383,7 @@ pub fn session_worktree_bar<S: 'static>(
         select::inline_icon_trigger(
             crate::composer::WORKTREE_TRIGGER,
             aria_label,
+            &crate::icons::GIT_BRANCH,
             h,
             props.open,
             props.disabled,

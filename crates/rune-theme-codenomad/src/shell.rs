@@ -76,6 +76,11 @@ pub fn panel_grip<S: 'static>(
         .label(label)
         .range_value(f64::from(desired), f64::from(min), f64::from(max))
         .focusable(true)
+        .focus_ring(
+            t.metric("windowIconFocus", "outlineWidth").px(),
+            0.0,
+            t.color("focus-ring-color"),
+        )
         .fill(if held {
             accent
         } else {

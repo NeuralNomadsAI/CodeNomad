@@ -34,13 +34,14 @@ pub use graph::{
     RowRail, STUB_LANE, STUB_LEN, mirror_x, task_rail_gutter,
 };
 pub use icons::{
-    ALERT_CIRCLE, ALERT_TRIANGLE, ARROW_UP_RIGHT, BOOK_OPEN, CHECK, CHECK_CIRCLE, CIRCLE,
-    CIRCLE_DOT, CIRCLE_SLASH, CLOCK, COMPASS, FILE_TEXT, FLAG, HOURGLASS, LINK_2, LOCK,
-    MESSAGE_CIRCLE_QUESTION, PAUSE, PAUSE_CIRCLE, PLAY, REPEAT, SQUARE, X_CIRCLE, X_MARK,
+    ALERT_CIRCLE, ALERT_TRIANGLE, ARROW_DOWN, ARROW_UP, ARROW_UP_RIGHT, BOOK_OPEN, CHECK,
+    CHECK_CIRCLE, CIRCLE, CIRCLE_DOT, CIRCLE_SLASH, CLOCK, COMPASS, FILE_TEXT, FLAG, HOURGLASS,
+    LINK_2, LOCK, MESSAGE_CIRCLE_QUESTION, PAUSE, PAUSE_CIRCLE, PLAY, REPEAT, SQUARE, X_CIRCLE,
+    X_MARK,
 };
 pub use panel::{
-    column, inset_box, panel, panel_scroll, panel_with_overlay, past_runs_section,
-    programming_section, schedule_facts, section_band, selected_detail_shell,
+    column, inset_box, panel, panel_scroll, panel_with_overlay, panel_with_overlays,
+    past_runs_section, programming_section, schedule_facts, section_band, selected_detail_shell,
 };
 pub use reader::{
     reader_column, reader_disclosure_trigger, reader_header, reader_info_row,

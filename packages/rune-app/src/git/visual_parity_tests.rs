@@ -29,7 +29,7 @@ fn render_reader_rtl(s: &State, cx: &mut Cx<State>) -> El {
 fn render_document_header_ref(s: &State, cx: &mut Cx<State>) -> El {
     strings::with_locale("en", || {
         crate::settings::render(s, cx, |_| {
-            document_reader::header("ref", "", None, vec![]).key("ref-doc-header")
+            document_reader::header("ref", "", None, vec![], None).key("ref-doc-header")
         })
     })
 }
@@ -341,8 +341,8 @@ fn git_changes_sections_commit_box_and_notices_match_solid_in_light_and_dark() {
             .iter()
             .find(|el| el.key.as_deref() == Some("git-commit-box"))
             .expect("git-commit-box");
-        // Single-file selection in each section renders the full-width stage/unstage
-        // action bar (`Stage file · <path>` / `Unstage file · <path>`) matching Solid FilesPanel.tsx,
+        // Single-file selection in each section renders its full-width stage/unstage
+        // action bar (`Stage file · <path>` / `Unstage file · <path>`) in its own section,
         // without trailing discard buttons.
         for bulk_key in ["git-bulk-staged", "git-bulk-unstaged"] {
             assert!(
@@ -352,11 +352,21 @@ fn git_changes_sections_commit_box_and_notices_match_solid_in_light_and_dark() {
                 "single-row selection must render {bulk_key} in dark={dark}"
             );
         }
-        for absent_key in [
-            "git-stage-action-path",
-            "git-bulk-discard-staged",
-            "git-bulk-discard-unstaged",
-        ] {
+        let bulk_unstaged = elements
+            .iter()
+            .find(|el| el.key.as_deref() == Some("git-bulk-unstaged"))
+            .expect("git-bulk-unstaged");
+        assert!(
+            bulk_unstaged.rect[1] > unstaged_section.rect[1],
+            "git-bulk-unstaged must mount inside the Unstaged section in dark={dark}"
+        );
+        assert!(
+            elements
+                .iter()
+                .any(|el| el.key.as_deref() == Some("git-stage-action-path")),
+            "single-row selection must render literal-direction path element in dark={dark}"
+        );
+        for absent_key in ["git-bulk-discard-staged", "git-bulk-discard-unstaged"] {
             assert!(
                 elements
                     .iter()
@@ -364,6 +374,22 @@ fn git_changes_sections_commit_box_and_notices_match_solid_in_light_and_dark() {
                 "must not render {absent_key} in dark={dark}"
             );
         }
+
+        // Collapsing Staged must keep git-bulk-unstaged visible in Unstaged.
+        rt.update(|s, _| {
+            s.git.owner.as_mut().unwrap().changes.open[0] = false;
+        });
+        settle(&mut rt);
+        assert!(
+            rt.elements()
+                .iter()
+                .any(|el| el.key.as_deref() == Some("git-bulk-unstaged")),
+            "git-bulk-unstaged must stay visible when Staged is collapsed in dark={dark}"
+        );
+        rt.update(|s, _| {
+            s.git.owner.as_mut().unwrap().changes.open[0] = true;
+        });
+        settle(&mut rt);
 
         // Selecting 2+ rows in a section mounts the full-width multi-selection bulk bar
         // with secondary muted ink and no trailing discard button.
@@ -471,6 +497,18 @@ fn git_history_and_commit_detail_views_match_solid_in_light_and_dark() {
         settle(&mut rt);
 
         let elements = rt.elements();
+        let filter_bar = elements
+            .iter()
+            .find(|el| el.key.as_deref() == Some("git-filter-bar"))
+            .expect("git-filter-bar");
+        let history_list = elements
+            .iter()
+            .find(|el| el.key.as_deref() == Some("git-history-list"))
+            .expect("git-history-list");
+        assert!(
+            !filter_bar.path.starts_with(&history_list.path),
+            "git-filter-bar must stay pinned above git-history-list in dark={dark}"
+        );
         let filter = elements
             .iter()
             .find(|el| el.key.as_deref() == Some("git-filter"))
@@ -497,7 +535,7 @@ fn git_history_and_commit_detail_views_match_solid_in_light_and_dark() {
         );
         assert!(row_name.contains("Ada Lovelace"));
 
-        // Non-matching filter shows empty history notice with status role.
+        // Non-matching filter shows a filter-specific empty notice with status role.
         rt.update(|s, _| {
             s.git.owner.as_mut().unwrap().filter = TextEdit::new("zzzz-no-match");
         });
@@ -505,6 +543,13 @@ fn git_history_and_commit_detail_views_match_solid_in_light_and_dark() {
         let tree = rt.accessibility_json();
         let empty_history = find_node(&tree, "git-history-empty").expect("empty filter notice");
         assert_eq!(empty_history["role"], "status");
+        let no_match_text = strings::with_locale("en", || strings::t("gitPanel.noMatchingCommits"));
+        assert!(
+            rt.elements()
+                .iter()
+                .any(|el| el.text.as_deref() == Some(no_match_text)),
+            "active filter with 0 matches must show noMatchingCommits in dark={dark}"
+        );
 
         // Commit detail shows back button, summary, and file rows with preview eye toggle.
         rt.update(|s, _| {
@@ -528,6 +573,13 @@ fn git_history_and_commit_detail_views_match_solid_in_light_and_dark() {
         let tree = rt.accessibility_json();
         assert!(find_node(&tree, "git-history-back").is_some());
         assert!(find_node(&tree, "git-commit-summary").is_some());
+        assert!(
+            find_node(
+                &tree,
+                "git-commit-file-item-packages/rune-app/src/git/view.rs"
+            )
+            .is_some()
+        );
         assert!(
             find_node(
                 &tree,
@@ -638,6 +690,22 @@ fn git_diff_reader_toolbar_surfaces_notices_and_rtl_match_solid_in_light_and_dar
             (close_btn.rect[1] - mode_btn.rect[1]).abs() < 12.0,
             "close button must sit on the existing top toolbar row"
         );
+        assert!(
+            elements.iter().all(|el| {
+                !el.text
+                    .as_deref()
+                    .is_some_and(|txt| txt.starts_with("root · "))
+            }),
+            "diff subtitle must not expose raw root slug"
+        );
+        assert!(
+            elements.iter().any(|el| {
+                el.text
+                    .as_deref()
+                    .is_some_and(|txt| txt.starts_with("Workspace · "))
+            }),
+            "diff subtitle must use localized workspace label for root checkout"
+        );
 
         let tree = rt.accessibility_json();
         let notice = find_node(&tree, "git-diff-notice").expect("whitespace-only notice");
@@ -663,6 +731,15 @@ fn git_diff_reader_toolbar_surfaces_notices_and_rtl_match_solid_in_light_and_dar
             find_node(&tree, "git-diff-wrap").unwrap(),
             "disabled"
         ));
+        let split_wrap_help = strings::with_locale("en", || {
+            strings::t("instanceShell.diff.wordWrapSplitUnavailable")
+        });
+        let split_wrap_el = rt
+            .elements()
+            .into_iter()
+            .find(|el| el.key.as_deref() == Some("git-diff-wrap"))
+            .expect("split git-diff-wrap");
+        assert_eq!(split_wrap_el.help.as_deref(), Some(split_wrap_help));
         let wrap = super::diff_preferences(&rt.state).wrap;
         click(&mut rt, "git-diff-wrap");
         assert_eq!(super::diff_preferences(&rt.state).wrap, wrap);
@@ -797,8 +874,13 @@ fn no_session_notice_renders_exactly_once_across_workspace_changes_and_commits()
     );
     settle(&mut rt);
 
-    let expected_text = crate::strings::t("instanceShell.gitChanges.noSessionSelected");
-    let count_notices = |rt: &Runtime<State>| {
+    let workspace_text = strings::with_locale("en", || strings::t("filesPanel.noSessionSelected"));
+    let changes_text = strings::with_locale("en", || {
+        strings::t("instanceShell.gitChanges.noSessionSelected")
+    });
+    let commits_text =
+        strings::with_locale("en", || strings::t("gitPanel.commits.noSessionSelected"));
+    let count_notices = |rt: &Runtime<State>, expected_text: &str| {
         rt.elements()
             .iter()
             .filter(|el| {
@@ -807,11 +889,16 @@ fn no_session_notice_renders_exactly_once_across_workspace_changes_and_commits()
             .count()
     };
 
-    // Workspace tab with shell-managed files panel: rendered once (never duplicated).
+    // Workspace tab with shell-managed files panel: rendered once with Workspace copy.
     assert_eq!(
-        count_notices(&rt),
+        count_notices(&rt, workspace_text),
         1,
-        "Workspace tab must show no-session notice once"
+        "Workspace tab must show Workspace no-session notice once"
+    );
+    assert_eq!(
+        count_notices(&rt, changes_text),
+        0,
+        "Workspace tab must not mention git changes"
     );
 
     // Changes tab (including with a lane read error): rendered once, structure preserved.
@@ -822,7 +909,7 @@ fn no_session_notice_renders_exactly_once_across_workspace_changes_and_commits()
     });
     settle(&mut rt);
     assert_eq!(
-        count_notices(&rt),
+        count_notices(&rt, changes_text),
         1,
         "Changes tab must show no-session notice once"
     );
@@ -831,7 +918,7 @@ fn no_session_notice_renders_exactly_once_across_workspace_changes_and_commits()
     assert!(find_node(&tree, "git-section-staged").is_some());
     assert!(find_node(&tree, "git-section-unstaged").is_some());
 
-    // Commits tab (including with a lane read error): rendered once, filter preserved.
+    // Commits tab (including with a lane read error): rendered once with Commits copy.
     rt.update(|s, _| {
         let ui = s.git.owner.as_mut().unwrap();
         ui.mode = Mode::History;
@@ -839,24 +926,29 @@ fn no_session_notice_renders_exactly_once_across_workspace_changes_and_commits()
     });
     settle(&mut rt);
     assert_eq!(
-        count_notices(&rt),
+        count_notices(&rt, commits_text),
         1,
-        "Commits tab must show no-session notice once"
+        "Commits tab must show Commits no-session notice once"
+    );
+    assert_eq!(
+        count_notices(&rt, changes_text),
+        0,
+        "Commits tab must not mention git changes"
     );
     let tree = rt.accessibility_json();
     assert!(find_node(&tree, "git-error-history").is_some());
     assert!(find_node(&tree, "git-filter").is_some());
 
-    // Workspace tab fallback when s.files is absent still shows the notice once.
+    // Workspace tab fallback when s.files is absent still shows the Workspace notice once.
     rt.update(|s, _| {
         s.files = None;
         s.git.owner.as_mut().unwrap().mode = Mode::Workspace;
     });
     settle(&mut rt);
     assert_eq!(
-        count_notices(&rt),
+        count_notices(&rt, workspace_text),
         1,
-        "Workspace fallback without files panel must show notice once"
+        "Workspace fallback without files panel must show Workspace notice once"
     );
 }
 

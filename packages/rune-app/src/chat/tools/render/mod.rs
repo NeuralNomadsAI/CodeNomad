@@ -2,7 +2,7 @@ mod body;
 mod chrome;
 mod output_section;
 
-pub(super) use chrome::reveal_header_actions_global;
+pub(in crate::chat) use chrome::reveal_header_actions_global;
 
 use super::format::{header_parts, input_json, output};
 use super::{Tool, task, tool_key};
