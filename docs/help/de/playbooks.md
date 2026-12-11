@@ -16,13 +16,19 @@ Ein Playbook ist die Arbeitsmethode, der der Koordinator einer Mission folgt: di
 
 ### Koordinator und Aufgaben {#coordinator}
 
-Der Koordinator ist die Hauptunterhaltung der Mission. Nur er erklärt Aufgaben, startet sie, ändert den Plan und beendet die Mission.
+Der Koordinator ist die Hauptunterhaltung der Mission. Nur er erklärt Aufgaben, führt jede als Unteragent mit den Anweisungen, dem Agenten und dem Modell ihrer Rolle aus, hält die Ergebnisse fest, ändert den Plan und beendet die Mission.
 
 Aufgaben dürfen eigene Hilfs-Unteragenten starten, bei Bedarf parallel, innerhalb der nativen Berechtigungen und der konfigurierten Verschachtelungstiefe. Sie müssen Umfang und Sicherheitsregeln an ihre Helfer weitergeben und dürfen nur tatsächlich erzielte Ergebnisse zurückgeben.
 
+### Untermissionen {#sub-missions}
+
+Wenn ein Teil des Ziels ein eigener Arbeitsstrang ist, erstellt der Koordinator statt einzelner Aufgaben eine Untermission: einen Teil, der einen eigenen Plan aus mehreren Aufgaben, einen eigenen Zeitplan oder ein anderes Playbook braucht oder den Plan zu unübersichtlich machen würde. Ein einzelner abgegrenzter Arbeitsschritt bleibt eine Aufgabe.
+
+Eine Untermission hat eine eigene Koordinator-Unterhaltung; eine vom Koordinator erstellte startet selbstständig, sofern sie nicht geplant ist. Ihr Abschlussbericht geht an den Koordinator der übergeordneten Mission zurück, der ihn wie ein Aufgabenergebnis verwendet. Sie können auch selbst eine über **Neue Untermission** im Menü einer Mission vorbereiten und starten, wenn Sie bereit sind.
+
 ### Sicherheitsgrenze {#safety}
 
-Jede Aufgabenzuweisung enthält diese Grenze, ebenso die Koordinator-Anweisungen jedes Playbooks außer Flexible Mission:
+Jede Aufgabenzuweisung enthält diese Grenze:
 
 - nur im aktuellen Checkout arbeiten und fremde Änderungen erhalten;
 - nie den Branch wechseln oder Worktrees anlegen, außer die Zuweisung verlangt es;
@@ -38,15 +44,15 @@ Nur der Koordinator stellt Ihnen Fragen.
 
 Antworten Sie im Unterbrechungsdock, das sich durch Auswahl der roten Mission oder Aufgabe öffnet: Nur das zählt als Ihre Antwort. Eine im Chat getippte Antwort ist eine gewöhnliche Nachricht.
 
-### Lageberichte und Abschlussbericht {#briefings}
+### Berichte und Abschlussbericht {#briefings}
 
-Der Koordinator ist angewiesen, einen Lagebericht nach seinem ersten Plan, nach jeder abgeschlossenen Aufgabe, immer wenn er auf Sie zu warten beginnt, und vor seinem Abschlussbericht zu veröffentlichen; siehe [Lageberichte und Aktualisierungsanfragen](missions.md#briefings).
-
-Der Abschlussbericht nennt Ergebnis, Restarbeit und Ihre Entscheidungen. Für eine einmalige Mission markiert er den Abschluss; wenn Ihre Antwort nötig ist, fragt der Koordinator und wartet. Ein geplanter Lauf kann auch scheitern. Siehe [Missionssteuerung](missions.md#controls-recovery).
+Der Koordinator hält das Ergebnis jeder Aufgabe als Bericht fest, mit dem strukturierten Ergebnis der Rolle, wenn ihr Playbook eines vorsieht, und schließt mit einem Abschlussbericht: was geliefert wurde, was offen bleibt und was Ihre Entscheidung braucht. Wenn Ihre Eingabe für den Fortschritt nötig ist, fragt der Koordinator und wartet. Eine einmalige Mission endet als abgeschlossen, oder als fehlgeschlagen, wenn kein Weg mehr bleibt; jeder Start einer geplanten Mission endet als abgeschlossen oder fehlgeschlagen. Nutzen Sie die [Missionssteuerung](missions.md#controls-recovery), um die Arbeit zu stoppen.
 
 ### Was CodeNomad in jeder Mission prüft {#common-checks}
 
-- Jede Aufgabe fordert den bei der Erstellung für ihre Rolle gewählten Agenten und das Modell an, sofern der Koordinator keinen anderen aus dem Katalog des Projekts nennt. Für beide Vergleichsläufe bleiben das gewählte Modell und die Stufe **Denken** fest.
+- Die Koordinator-Unterhaltung läuft mit dem Agenten, dem Modell und der Stufe **Denken**, die für den Koordinator gewählt wurden, angewendet vor jedem Start oder Auslösen.
+- **Agenten und Modelle** akzeptieren nur die Rollen des gewählten Playbooks; Zwei Modelle vergleichen verlangt zwei verschiedene Modelle für Modell A und Modell B.
+- Der Koordinator erhält Agent und Modell jeder Rolle und die Anweisung, die Aufgaben dieser Rolle damit auszuführen. Die Schritte, Rollen und Prüfungen der folgenden Playbooks sind Anweisungen an den Koordinator, die CodeNomad nicht erzwingt.
 
 ## Flexible Mission {#custom}
 
@@ -99,14 +105,11 @@ Belege zuerst: Fehler und Ursache beweisen, testgetrieben beheben, die Korrektur
 
 ### Koordinator und Fragen {#debug-coordinator}
 
-Der Koordinator liest jedes Ergebnis, hält die beiden Prüfachsen getrennt und startet einen Schritt erst, wenn die Belege vorliegen, von denen er abhängt. Er nutzt neue Unterhaltungen für beide Prüfer und den Validator, setzt für die Auflösung die eigene Unterhaltung des Implementierers fort. Mit **Native Unteragenten** erfasst er den strukturierten Bericht jeder Rolle aus dem, was die Aufgabe zurückgegeben hat; mit **Unabhängige Sitzungen** reicht jede Rolle ihren eigenen ein. Er erfindet nie Prüfungen, und seine abschließenden Belege müssen die neueste Implementierung abdecken.
+Der Koordinator liest jedes Ergebnis, hält die beiden Prüfachsen getrennt und startet einen Schritt erst, wenn die Belege vorliegen, von denen er abhängt. Er nutzt neue Unterhaltungen für beide Prüfer und den Validator und setzt für die Auflösung die eigene Unterhaltung des Implementierers fort, wenn OpenCode dies zulässt. Jede Rolle meldet ein strukturiertes Ergebnis (Diagnose, Korrektur, Prüfung, Auflösung, Validierung). Er erfindet nie Prüfungen, und seine abschließenden Belege müssen die neueste Implementierung abdecken.
 
 ### Was CodeNomad prüft {#debug-checks}
 
-- CodeNomad prüft, dass die Korrektur angibt, der Test sei von Rot zu Grün gewechselt, nicht, dass sie ihn ausgeführt hat.
-- Reihenfolge: Ein Implementierer muss von einer Diagnose abhängen, jeder Prüfer von einer Implementierung, die Fortsetzung von beiden Prüfungen und der Validator von der Fortsetzung. Ein Schritt startet erst, wenn der Schritt, von dem er abhängt, abgeschlossen ist.
-- Die Prüfer und der Validator müssen in neuen Unterhaltungen laufen; die Fortsetzung muss die Unterhaltung des abgeschlossenen Implementierers fortsetzen.
-- Die Mission endet nur grün, wenn die neueste Implementierung eine abgeschlossene Diagnose vor sich und zwei Prüfungen, eine Fortsetzung und eine Validierung nach sich hat, alle durch Abhängigkeiten verbunden und mit gültigen strukturierten Berichten.
+Nur die [Prüfungen jeder Mission](#common-checks). Die Reihenfolge der Schritte, neue Unterhaltungen und ein grüner Abschluss sind Anweisungen an den Koordinator.
 
 ### Ergebnis und Fallstricke {#debug-result}
 
@@ -143,26 +146,21 @@ Die Bearbeiter fragen Sie nie; sie geben Papiere und fertige Fragen an den Koord
 
 - **Er entscheidet selbst**, wenn die Belege genügen und die Wahl leicht umkehrbar ist.
 - **Er stellt zurück**, was noch nicht nötig ist: Er zieht die Aufgabe zurück und hält die Frage als Nebel in den Notizen.
-- **Er fragt Sie** und bündelt offene Entscheidungen in einem Formular, das sich über die rote Zeile der Mission öffnet.
+- **Er fragt Sie** und bündelt offene Entscheidungen in einem Formular, das sich über die rote Zeile der Mission öffnet, wobei jede Frage die Entscheidung nennt, die sie klärt.
 
-Er schreibt Ihre Antwort nie selbst und gibt seine eigene Entscheidung nie als Ihre aus. Wo Sie das Ergebnis lesen, hängt von **Aufgabensitzungen** ab:
-
-- Bei **Native Unteragenten** klärt jede Frage im Formular eine Entscheidung und endet mit deren Tag, etwa `[decision choose-seam 3fa9c21b]`. Wählen Sie die Entscheidungsaufgabe, um den Ausgang und die **Zusammenfassung** zu lesen. Siehe [Fragen und Entscheidungen](missions.md#questions).
-- Mit **Unabhängige Sitzungen** hält der Koordinator jedes Ergebnis in den **Notizen** fest und nennt, ob er oder Sie entschieden haben.
+Er schreibt Ihre Antwort nie selbst und gibt seine eigene Entscheidung nie als Ihre aus. Er hält jedes Ergebnis an der jeweiligen Entscheidungsaufgabe fest und nennt, ob er oder Sie entschieden haben: Wählen Sie die Entscheidungsaufgabe, um ihr Ergebnis und die **Zusammenfassung** zu lesen.
 
 ### Was CodeNomad prüft {#wayfinder-checks}
 
-- Nur die fünf Rollen der Erkundung werden akzeptiert.
-- Eine Entscheidungsaufgabe wird nur mit der eigenen Entscheidung des Koordinators oder mit Ihrer Antwort abgeschlossen. Eine Entscheidung des Koordinators nennt die Frage, die Entscheidung und ihre Begründung und wird nie als Ihre Antwort erfasst.
-- Diese Prüfungen gelten mit **Native Unteragenten**. Mit **Unabhängige Sitzungen** melden Entscheidungsbearbeiter ihre Papiere selbst, und der Koordinator hält jedes Ergebnis in den Notizen fest und nennt, wer entschieden hat; CodeNomad prüft das nicht.
+Nur die [Prüfungen jeder Mission](#common-checks). Wie Entscheidungen getroffen und festgehalten werden, sind Anweisungen an den Koordinator.
 
 ### Ergebnis und Fallstricke {#wayfinder-result}
 
-Sie erhalten eine Karte: das Ziel, erfasste Entscheidungen mit ihrem Urheber, Rechercheergebnisse, Prototypen, den in den Notizen verbleibenden Nebel und einen Abschlussbericht. Ein Koordinator einer einmaligen Mission kann außerdem eine Folgemission vorbereiten, die Sie selbst starten. Fallstricke:
+Sie erhalten eine Karte: das Ziel, erfasste Entscheidungen mit ihrem Urheber, Rechercheergebnisse, Prototypen, den in den Notizen verbleibenden Nebel und einen Abschlussbericht. Fallstricke:
 
-- Erkundung plant; sie baut das Ziel nicht. Nutzen Sie zum Umsetzen ein anderes Playbook oder die vorbereitete Folgemission.
+- Erkundung plant; sie baut das Ziel nicht. Nutzen Sie zum Umsetzen ein anderes Playbook oder eine Untermission.
 - Antworten Sie im Unterbrechungsdock, das sich über die rote Zeile öffnet, nicht im Chat: Nur eine Antwort aus dem Unterbrechungsdock zählt als Ihre.
-- Lesen Sie bei **Native Unteragenten** die **Zusammenfassung** oder **Hinweis des Koordinators** der Entscheidungsaufgabe; bei **Unabhängige Sitzungen** lesen Sie die Ergebnisse in den **Notizen**. Schreiben Sie dem Koordinator über **Unterhaltung öffnen**, um eine Entscheidung zu ändern.
+- Lesen Sie die **Zusammenfassung** der Entscheidungsaufgabe. Schreiben Sie dem Koordinator über **Unterhaltung öffnen**, um eine Entscheidung zu ändern.
 - Ein vage formuliertes Ziel lässt den größten Teil der Karte im Nebel.
 
 ## Produktumsetzung {#delivery}
@@ -196,7 +194,7 @@ Der genehmigte Spezifikationsänderungsantrag ist die verbindliche Grundlage der
 
 ### Was CodeNomad prüft {#delivery-checks}
 
-Nur die sechs Rollen der Produktumsetzung werden akzeptiert, dazu die [Prüfungen jeder Mission](#common-checks). Einordnung, Spezifikationsänderungsanträge und ihre Genehmigung, Bereitschaftsprüfungen, nur eine Implementierung zur Zeit und die Abschlusskriterien sind Anweisungen an das Modell.
+Nur die [Prüfungen jeder Mission](#common-checks). Einordnung, Spezifikationsänderungsanträge und ihre Genehmigung, Bereitschaftsprüfungen, nur eine Implementierung zur Zeit und die Abschlusskriterien sind Anweisungen an das Modell.
 
 ### Ergebnis und Fallstricke {#delivery-result}
 
@@ -228,14 +226,13 @@ Der Koordinator vergleicht genau zwei verschiedene Modelle. Er erfasst beide Ver
 
 ### Was CodeNomad prüft {#compare-checks}
 
-- Das Anonymisieren der Ausgaben im Auftrag des Gutachters und die Fairness von Protokoll und Kriterien bleiben Anweisungen.
-- Bei der Erstellung sind **Modell A** und **Modell B** erforderlich und müssen verschiedene Modelle sein; eine andere **Denken**-Stufe allein ist kein anderes Modell. Sofern Sie keinen wählen, verwendet der Gutachter das Modell des Koordinators, festgelegt bei der Erstellung.
-- Die Mission endet nur mit abgeschlossenen Aufgaben A, B und Gutachter und einem gültigen Vergleich.
-- Zuweisung und Kontext des Gutachters lassen Ziel und Notizen der Mission weg.
+- Bei der Erstellung sind **Modell A** und **Modell B** erforderlich und müssen verschiedene Modelle sein; eine andere **Denken**-Stufe allein ist kein anderes Modell. Sofern Sie keinen wählen, verwendet der Gutachter das Modell des Koordinators.
+- Die Zuweisung des Gutachters lässt Ziel und Notizen der Mission weg.
+- Das Anonymisieren der Ausgaben im Auftrag des Gutachters, die Fairness von Protokoll und Kriterien sowie der Abschluss erst nach beiden Läufen und dem Gutachter bleiben Anweisungen.
 
 ### Ergebnis und Fallstricke {#compare-result}
 
-Die Übersicht zeigt das Urteil, beide Modellnamen und die Bewertungen nach Kriterium; der Bericht des Gutachters enthält Beobachtungen und Belege. Fallstricke:
+Der Bericht des Gutachters zeigt das Urteil und die Bewertungen nach Kriterium mit ihren Beobachtungen und Belegen. Fallstricke:
 
 - Beide Läufe arbeiten im selben Checkout. Eine Aufgabe, die Dateien ändert, lässt einen Lauf die Änderungen des anderen sehen oder überschreiben; bevorzugen Sie Aufgaben mit Textausgabe oder Arbeit, die Sie zwischen Vergleichen zurücksetzen können.
 - Schreiben Sie messbare Kriterien ins Ziel: Der Gutachter bewertet nur die Kriterien, die der Koordinator festgelegt hat.

@@ -16,13 +16,19 @@ Un guion es el método de trabajo que sigue el coordinador de una misión: los p
 
 ### Coordinador y tareas {#coordinator}
 
-El coordinador es la conversación principal de la misión. Solo él declara tareas, las inicia, cambia el plan y termina la misión.
+El coordinador es la conversación principal de la misión. Solo él declara tareas, ejecuta cada una como subagente con las instrucciones, el agente y el modelo de su rol, registra los resultados, cambia el plan y termina la misión.
 
 Las tareas pueden lanzar sus propios subagentes auxiliares, en paralelo si es útil, dentro de los permisos nativos y la profundidad de anidamiento configurada. Deben transmitir el alcance y las reglas de seguridad a sus auxiliares y devolver solo resultados obtenidos de verdad.
 
+### Submisiones {#sub-missions}
+
+Cuando parte del objetivo constituye una línea de trabajo propia, el coordinador crea una submisión en lugar de tareas: una parte que necesita su propio plan con varias tareas, su propia programación u otro guion, o que haría el plan demasiado grande para seguirlo. Un trabajo acotado único sigue siendo una tarea.
+
+Una submisión tiene su propia conversación de coordinador; la que crea el coordinador se inicia sola, salvo que esté programada. Su informe final vuelve al coordinador de la misión padre, que lo usa como el resultado de una tarea. También puedes preparar una tú mismo con **Nueva submisión** en el menú de una misión e iniciarla cuando estés listo.
+
 ### Límite de seguridad {#safety}
 
-Toda asignación de tarea incluye este límite, y también las instrucciones del coordinador de cada guion excepto Misión flexible:
+Toda asignación de tarea incluye este límite:
 
 - trabajar solo en la copia actual y conservar los cambios ajenos;
 - no cambiar nunca de rama ni crear worktrees salvo que la asignación lo pida;
@@ -38,15 +44,15 @@ Solo el coordinador te hace preguntas.
 
 Responde en el panel de interrupciones, que se abre al seleccionar la misión o la tarea en rojo: solo eso cuenta como tu respuesta. Una respuesta escrita en el chat es un mensaje normal.
 
-### Informes de situación e informe final {#briefings}
+### Informes e informe final {#briefings}
 
-El coordinador tiene instrucciones de publicar un informe de situación tras su plan inicial, tras cada tarea que cierra, cada vez que empieza a esperarte y antes de su informe final; consulta [Informes de situación y solicitudes de actualización](missions.md#briefings).
-
-El informe final indica el resultado, lo pendiente y las decisiones que necesitas tomar. Para una misión única marca su finalización; si tu respuesta es necesaria, el coordinador pregunta y espera. Una ejecución programada también puede fallar. Consulta los [controles de misión](missions.md#controls-recovery).
+El coordinador registra el resultado de cada tarea como un informe, con el entregable estructurado del rol cuando su guion lo pide, y termina con un informe final: qué se entregó, qué queda pendiente y qué necesita tu decisión. Cuando avanzar requiere tu respuesta, el coordinador pregunta y espera. Una misión única termina como completada, o como fallida si no queda ningún camino; cada ejecución de una misión programada termina como completada o fallida. Usa los [controles de misión](missions.md#controls-recovery) para detener el trabajo.
 
 ### Lo que CodeNomad comprueba en cada misión {#common-checks}
 
-- Cada tarea solicita el agente y el modelo elegidos para su rol al crear la misión, salvo que el coordinador indique otro del catálogo del proyecto. Para las dos ejecuciones de comparación, el modelo y el nivel de **Razonamiento** elegidos son fijos.
+- La conversación del coordinador se ejecuta con el agente, el modelo y el nivel de **Razonamiento** elegidos para el coordinador, aplicados antes de cada inicio o lanzamiento.
+- **Agentes y modelos** solo aceptan los roles del guion elegido; Comparar dos modelos exige dos modelos distintos para Modelo A y Modelo B.
+- El coordinador recibe el agente y el modelo de cada rol y la instrucción de ejecutar con ellos las tareas de ese rol. Los pasos, roles y comprobaciones de cada guion a continuación son instrucciones para el coordinador que CodeNomad no impone.
 
 ## Misión flexible {#custom}
 
@@ -99,14 +105,11 @@ Primero la evidencia: demostrar el error y su causa, corregirlo empezando por un
 
 ### Coordinador y preguntas {#debug-coordinator}
 
-El coordinador lee cada resultado, mantiene separados los dos ejes de revisión y lanza un paso solo cuando existe la evidencia de la que depende. Usa conversaciones nuevas para ambos revisores y el validador, continúa la propia conversación del implementador para la resolución. Con **Subagentes nativos** registra el informe estructurado de cada rol a partir de lo que devolvió la tarea; con **Sesiones independientes** cada rol envía el suyo. Nunca inventa comprobaciones, y su evidencia final debe cubrir la implementación más reciente.
+El coordinador lee cada resultado, mantiene separados los dos ejes de revisión y lanza un paso solo cuando existe la evidencia de la que depende. Usa conversaciones nuevas para ambos revisores y el validador, y continúa la propia conversación del implementador para la resolución cuando OpenCode lo permite. Cada rol informa de un resultado estructurado (diagnóstico, corrección, revisión, resolución, validación). Nunca inventa comprobaciones, y su evidencia final debe cubrir la implementación más reciente.
 
 ### Lo que CodeNomad comprueba {#debug-checks}
 
-- CodeNomad comprueba que la corrección declara que la prueba pasó de rojo a verde, no que la ejecutara.
-- Orden: un implementador debe depender de un diagnóstico, cada revisor de una implementación, la continuación de ambas revisiones y el validador de la continuación. Un paso solo empieza cuando ha terminado el paso del que depende.
-- Los revisores y el validador deben ejecutarse en conversaciones nuevas; la continuación debe continuar la conversación del implementador completado.
-- La misión solo termina en verde si la implementación más reciente tiene un diagnóstico completado antes y dos revisiones, una continuación y una validación después, todos conectados por dependencias y con informes estructurados válidos.
+Solo las [comprobaciones de toda misión](#common-checks). El orden de los pasos, las conversaciones nuevas y un cierre en verde son instrucciones para el coordinador.
 
 ### Resultado y errores frecuentes {#debug-result}
 
@@ -143,26 +146,21 @@ Los responsables nunca te preguntan; devuelven informes y preguntas listas al co
 
 - **Decide él mismo** cuando la evidencia basta y la elección es fácil de revertir.
 - **Aplaza** una decisión que aún no hace falta: retira la tarea y conserva la pregunta en las notas como niebla.
-- **Te pregunta**, agrupando las decisiones pendientes en un solo formulario, que se abre desde la fila roja de la misión.
+- **Te pregunta**, agrupando las decisiones pendientes en un solo formulario, que se abre desde la fila roja de la misión, donde cada pregunta nombra la decisión que resuelve.
 
-Nunca escribe tu respuesta por sí mismo ni presenta su propia decisión como tuya. Dónde lees el resultado depende de **Sesiones de tareas**:
-
-- Con **Subagentes nativos**, cada pregunta del formulario resuelve una decisión y termina con su etiqueta, por ejemplo `[decision choose-seam 3fa9c21b]`. Selecciona la tarea de decisión para leer su resultado y **Resumen**. Consulta [Preguntas y decisiones](missions.md#questions).
-- Con **Sesiones independientes**, el coordinador registra cada resultado en las **Notas**, indicando si decidió él o tú.
+Nunca escribe tu respuesta por sí mismo ni presenta su propia decisión como tuya. Registra cada resultado en su tarea de decisión, indicando si decidió él o tú: selecciona la tarea de decisión para leer su resultado y **Resumen**.
 
 ### Lo que CodeNomad comprueba {#wayfinder-checks}
 
-- Solo se aceptan los cinco roles de Exploración.
-- Una tarea de decisión solo se completa con la decisión propia del coordinador o con tu respuesta. Una decisión del coordinador indica la pregunta, la decisión y su justificación, y nunca se registra como tu respuesta.
-- Estas comprobaciones se aplican con **Subagentes nativos**. Con **Sesiones independientes**, los responsables de decisión envían sus informes ellos mismos y el coordinador registra cada resultado en las notas indicando quién decidió; CodeNomad no lo verifica.
+Solo las [comprobaciones de toda misión](#common-checks). Cómo se resuelven y registran las decisiones son instrucciones para el coordinador.
 
 ### Resultado y errores frecuentes {#wayfinder-result}
 
-Obtienes un mapa: el destino, decisiones registradas con quién las tomó, hallazgos de investigación, prototipos, la niebla que queda en las notas y un informe final. Un coordinador de misión única también puede preparar una misión de seguimiento que inicias tú. Errores frecuentes:
+Obtienes un mapa: el destino, decisiones registradas con quién las tomó, hallazgos de investigación, prototipos, la niebla que queda en las notas y un informe final. Errores frecuentes:
 
-- Exploración planifica; no construye el destino. Usa otro guion, o la misión de seguimiento preparada, para implementar.
+- Exploración planifica; no construye el destino. Usa otro guion, o una submisión, para implementar.
 - Responde en el panel de interrupciones que se abre desde la fila roja, no en el chat: solo una respuesta dada en el panel de interrupciones cuenta como tuya.
-- Con **Subagentes nativos**, lee **Resumen** o **Nota del coordinador** de la tarea de decisión; con **Sesiones independientes**, lee los resultados en **Notas**. Para cambiar una decisión, escribe al coordinador desde **Abrir conversación**.
+- Lee el **Resumen** de la tarea de decisión. Para cambiar una decisión, escribe al coordinador desde **Abrir conversación**.
 - Un destino formulado de forma vaga deja la mayor parte del mapa en la niebla.
 
 ## Entrega de producto {#delivery}
@@ -196,7 +194,7 @@ La solicitud de cambio de especificación aprobada es la fuente de verdad de la 
 
 ### Lo que CodeNomad comprueba {#delivery-checks}
 
-Solo se aceptan los seis roles de Entrega de producto, además de las [comprobaciones de toda misión](#common-checks). La clasificación, las solicitudes de cambio de especificación y su aprobación, las revisiones de preparación, una sola implementación a la vez y los criterios de cierre son instrucciones al modelo.
+Solo las [comprobaciones de toda misión](#common-checks). La clasificación, las solicitudes de cambio de especificación y su aprobación, las revisiones de preparación, una sola implementación a la vez y los criterios de cierre son instrucciones al modelo.
 
 ### Resultado y errores frecuentes {#delivery-result}
 
@@ -228,14 +226,13 @@ El coordinador compara exactamente dos modelos distintos. Registra ambos intento
 
 ### Lo que CodeNomad comprueba {#compare-checks}
 
-- Anonimizar las salidas en el encargo del juez y la equidad del protocolo y los criterios siguen siendo instrucciones.
-- Al crear la misión, **Modelo A** y **Modelo B** son obligatorios y deben ser modelos distintos; un nivel de **Razonamiento** diferente por sí solo no es un modelo distinto. Salvo que elijas uno, el juez usa el modelo del coordinador, fijado al crear la misión.
-- La misión solo termina con las tareas A, B y del juez completadas y una comparación válida.
-- La asignación y el contexto del juez omiten el objetivo y las notas de la misión.
+- Al crear la misión, **Modelo A** y **Modelo B** son obligatorios y deben ser modelos distintos; un nivel de **Razonamiento** diferente por sí solo no es un modelo distinto. Salvo que elijas uno, el juez usa el modelo del coordinador.
+- La asignación del juez omite el objetivo y las notas de la misión.
+- Anonimizar las salidas en el encargo del juez, la equidad del protocolo y los criterios, y terminar solo después de ambas ejecuciones y del juez siguen siendo instrucciones.
 
 ### Resultado y errores frecuentes {#compare-result}
 
-La vista general muestra el veredicto, los nombres de ambos modelos y las puntuaciones por criterio; el informe del juez contiene las observaciones y evidencias. Errores frecuentes:
+El informe del juez muestra el veredicto y las puntuaciones por criterio, con sus observaciones y evidencias. Errores frecuentes:
 
 - Ambas ejecuciones trabajan en la misma copia. Una tarea que edita archivos permite que una ejecución vea o sobrescriba los cambios de la otra; prefiere tareas cuyo resultado sea texto, o trabajo que puedas restablecer entre comparaciones.
 - Escribe criterios medibles en el objetivo: el juez solo puntúa los criterios que fijó el coordinador.
