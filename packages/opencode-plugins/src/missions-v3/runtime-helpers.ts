@@ -172,14 +172,22 @@ function wrapMissionContext(body: string): string {
   return out
 }
 
+/**
+ * Compare keeps its runs and blind judge away from the Mission's title, objective and models: its task workers and
+ * descendants see only the Mission ID and cannot read the Mission.
+ */
+export const isBlindMission = (mission: MissionDocV3) => mission.template === "compare"
+const missionLine = (mission: MissionDocV3) => (isBlindMission(mission) ? `Mission ${mission.id}` : `Mission: ${mission.title} (${mission.id})`)
+
 export function renderMissionContext(mission: MissionDocV3, node?: MissionNodeV3): string {
   let body: string
   if (node && node.kind === "task") {
     body = [
-      `Mission: ${mission.title} (${mission.id})`,
+      missionLine(mission),
       `Assigned Task: ${node.key} — ${node.title} [role=${node.role}, status=${node.status}]`,
       ...(node.brief ? [`Brief: ${trimText(node.brief, 500)}`] : []),
-      "Return your result or blocker to the coordinator through your normal subagent result; the coordinator records the report (tools.mission.read is available).",
+      `Return your result or blocker to the coordinator through your normal subagent result; the coordinator records the report${
+        isBlindMission(mission) ? "" : " (tools.mission.read is available)"}.`,
     ].join("\n")
   } else {
     const nodeLines = mission.nodes.slice(0, 16).map(n =>
@@ -202,8 +210,9 @@ export function renderMissionContext(mission: MissionDocV3, node?: MissionNodeV3
 
 export function renderDescendantContext(mission: MissionDocV3): string {
   const lines = [
-    `Mission: ${mission.title} (${mission.id}) | status=${mission.status}`,
-    "You are a native subagent descendant of this Mission. Return scoped results to your immediate parent; only the coordinator manages the Mission plan and reports. tools.mission.read is read-only.",
+    `${missionLine(mission)} | status=${mission.status}`,
+    `You are a native subagent descendant of this Mission. Return scoped results to your immediate parent; only the coordinator manages the Mission plan and reports.${
+      isBlindMission(mission) ? "" : " tools.mission.read is read-only."}`,
     ...(mission.status === "paused" ? ["This Mission is paused. Stop after your current step."] : []),
   ]
   return wrapMissionContext(lines.join("\n"))
@@ -349,6 +358,17 @@ export class MissionNativeBridge {
     )
   }
 
+  /** Moves the Mission's Automations to its current coordinator session, where each tick must run. */
+  async rebindAutomations(mission: MissionDocV3): Promise<MissionDocV3> {
+    const bound = mission.schedules.filter(s => s.automationID)
+    if (bound.length === 0) return mission
+    for (const schedule of bound) await this.deleteAutomation(schedule.automationID!)
+    const cleared = await this.store.update(mission.id, undefined, cur => ({
+      ...cur, schedules: cur.schedules.map(({ automationID: _unbound, ...schedule }) => schedule),
+    }))
+    return this.syncAutomations(cleared)
+  }
+
   private deleteAutomation(automationID: string) {
     return this.runSafe(
       this.ctx.experimental.automation.delete({ automationID: Automation.ID.make(automationID) }),
@@ -410,10 +430,11 @@ export class MissionNativeBridge {
     }))
   }
 
-  promptSession(sessionID: string, text: string): Promise<void> {
+  /** Queues the prompt; false when OpenCode refused it. */
+  promptSession(sessionID: string, text: string): Promise<boolean> {
     return this.runSafe(
-      this.ctx.session.prompt({ sessionID: Session.ID.make(sessionID), text, delivery: "queue" }).pipe(Effect.as(undefined)),
-      undefined,
+      this.ctx.session.prompt({ sessionID: Session.ID.make(sessionID), text, delivery: "queue" }).pipe(Effect.as(true)),
+      false,
     )
   }
 

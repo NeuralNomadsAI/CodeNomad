@@ -1,6 +1,7 @@
 import { Tool, type Plugin } from "@opencode/plugin/effect"
 import { Effect, Schema } from "effect"
 import { renderAssignment } from "./playbooks"
+import { isBlindMission } from "./runtime-helpers"
 import type { MissionRuntimeV3 } from "./runtime"
 import {
   MissionControlActionSchema,
@@ -180,6 +181,11 @@ export function registerMissionsV3Tools(ctx: Plugin.Context, runtime: MissionRun
       execute: (input, toolCtx) =>
         wrapTool(async () => {
           const caller = await runtime.resolveSessionContext(toolCtx.sessionID)
+          // Compare's runs and blind judge must not see the Mission (objective, models): only its coordinator reads it.
+          if ((caller.role === "task" || caller.role === "descendant") && caller.missionID) {
+            const own = (await runtime.readTree(caller.missionID)).mission
+            if (own && isBlindMission(own)) throw new Error("tools.mission.read is not available to Compare tasks")
+          }
           return runtime.readTree(input.missionID ?? caller.missionID, toolCtx.sessionID)
         }),
     })

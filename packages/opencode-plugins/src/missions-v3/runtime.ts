@@ -180,7 +180,9 @@ export class MissionRuntimeV3 {
       this.ctx.session.get({ sessionID: Session.ID.make(doc.sessionID) }).pipe(Effect.map(v => v as Session.Info | undefined)), undefined)
     if (!info?.parentID) return doc
     const sessionID = await this.createMissionSession(doc.id, doc.rootID, doc.parentID, doc.title, undefined, doc.profiles?.coordinator)
-    const updated = await this.store.update(doc.id, doc.revision, cur => ({ ...cur, sessionID }))
+    // Ticks run in the coordinator session: the Automations move with it, and the parent's node follows.
+    const updated = await this.native.rebindAutomations(await this.store.update(doc.id, doc.revision, cur => ({ ...cur, sessionID })))
+    await this.syncParentNode(updated, this.now())
     this.emit(updated)
     return updated
   }
@@ -420,9 +422,11 @@ export class MissionRuntimeV3 {
     if (taskKey) {
       const targetNode = targetMission.nodes.find(n => n.key === taskKey)
       if (!targetNode) throw new MissionStoreError("not-found", `Task ${taskKey} not found in mission ${targetMission.id}`)
-      const updated = await this.store.update(targetMission.id, targetMission.revision, cur => ({
+      // A result arriving after the task was cancelled stays in the reports; the task stays cancelled.
+      const updated = await this.store.update(targetMission.id, undefined, cur => ({
         ...cur,
-        nodes: cur.nodes.map(n => n.key === taskKey ? { ...n, status: mapReportToNodeStatus(input.outcome), summary: reportEntry.summary, updatedAt: ts } : n),
+        nodes: cur.nodes.map(n => n.key === taskKey && n.status !== "cancelled"
+          ? { ...n, status: mapReportToNodeStatus(input.outcome), summary: reportEntry.summary, updatedAt: ts } : n),
         reports: [...cur.reports, reportEntry],
       }))
       this.emit(updated)
@@ -461,7 +465,8 @@ export class MissionRuntimeV3 {
     if (updated.parentID && updated.autoReport) {
       const parent = await this.store.get(updated.parentID)
       if (parent) {
-        const parentUpdated = await this.store.update(parent.id, parent.revision, cur => ({
+        // Applied to the latest parent: sibling sub-missions can finish at the same time.
+        const parentUpdated = await this.store.update(parent.id, undefined, cur => ({
           ...cur,
           nodes: cur.nodes.map(n => n.kind === "mission" && n.childMissionID === updated.id
             ? { ...n, status: mapReportToNodeStatus(input.outcome), summary: reportEntry.summary, updatedAt: ts }

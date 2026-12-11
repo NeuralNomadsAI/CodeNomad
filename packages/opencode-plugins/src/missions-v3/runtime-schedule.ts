@@ -37,6 +37,8 @@ function assertScheduleRunnable(cur: MissionDocV3, scheduleID: string) {
   return sch
 }
 
+export const LAUNCH_NOT_DELIVERED = "The launch could not be delivered to the coordinator conversation"
+
 export interface IdlePassEnd { readonly status: "completed" | "failed"; readonly summary?: string }
 
 /**
@@ -250,7 +252,7 @@ async function runScheduleTickLocked(
     const armed = await ctx.native.armGoal(transitioned)
     if (armed.armed) ctx.onGoalArmed?.(armed.mission.id)
     ctx.emit(armed.mission)
-    return { kind: "fired" as const, mission: armed.mission }
+    return { kind: "fired" as const, mission: armed.mission, armed: armed.armed }
   })
   if (transition.kind === "skipped") {
     return { outcome: "skipped", reason: transition.reason }
@@ -262,7 +264,18 @@ async function runScheduleTickLocked(
       ? `${activeSchedule.prompt}${eventSummary ? `\n\nEvent: ${eventSummary}` : ""}`
       : buildOpeningPrompt(mission, `Schedule "${activeSchedule.name}"${eventSummary ? ` (${eventSummary})` : ""}`)
     await ctx.native.applyExecution(mission.sessionID, mission.profiles?.coordinator)
-    await ctx.native.promptSession(mission.sessionID, text)
+    const delivered = await ctx.native.promptSession(mission.sessionID, text)
+    // Neither the goal nor the prompt reached the coordinator: nothing will run, so the launch fails at once.
+    if (!delivered && !transition.armed) {
+      const failedID = mission.id
+      await withMissionLifecycleLock(ctx.store.projectToken, failedID, async () => {
+        const current = await ctx.store.get(failedID)
+        if (current?.status === "running" && current.runs.at(-1)?.id === runID) {
+          await closeIdlePass(ctx, current, { status: "failed", summary: LAUNCH_NOT_DELIVERED }, ctx.now())
+        }
+      })
+      return { outcome: "failed", reason: "not-delivered", runID }
+    }
   }
   return { outcome: "fired", runID }
 }

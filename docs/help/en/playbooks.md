@@ -24,7 +24,7 @@ Tasks may launch their own helper subagents, in parallel when useful, within nat
 
 When part of the objective is a workstream of its own, the coordinator creates a sub-mission instead of tasks: a part that needs its own plan of several tasks, its own schedule or another playbook, or that would make the plan too large to follow. A single bounded piece of work stays a task.
 
-A sub-mission has its own coordinator conversation and starts on its own, unless it is programmed. Its final report comes back to the parent mission's coordinator, which uses it like a task result. You can also create one yourself with **New sub-mission** in a mission's menu.
+A sub-mission has its own coordinator conversation; one the coordinator creates starts on its own, unless it is programmed. Its final report comes back to the parent mission's coordinator, which uses it like a task result. You can also prepare one yourself with **New sub-mission** in a mission's menu, and start it when ready.
 
 ### Safety boundary {#safety}
 
@@ -232,7 +232,7 @@ The coordinator compares exactly two different models. It records both attempts,
 
 ### Result and pitfalls {#compare-result}
 
-The overview shows the verdict, both model names and the scores by criterion; the judge's report holds the observations and evidence. Pitfalls:
+The judge's report shows the verdict and the scores by criterion, with their observations and evidence. Pitfalls:
 
 - Both runs work in the same checkout. A task that edits files lets one run see or overwrite the other's changes; prefer tasks whose output is text, or work you can reset between comparisons.
 - Write measurable criteria in the objective: the judge scores only the criteria the coordinator fixed.

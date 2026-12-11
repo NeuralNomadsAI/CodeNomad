@@ -633,6 +633,50 @@ describe("MissionRuntimeV3 & missionsV3Plugin", () => {
     }
   })
 
+  it("keeps Compare blind, keeps cancelled tasks cancelled, fails undelivered launches and moves upgraded schedules", async () => {
+    let refuse = false
+    const h = await createMockPluginHarness({ failPrompt: () => refuse, failGoalCommand: () => refuse })
+    try {
+      const compare: MissionDocV3 = await h.callRpc("create", { title: "Secret title", objective: "Secret objective", template: "compare" })
+      await h.callTool("mission_task", { action: "create", key: "judge", title: "Judge", role: "comparator", status: "running", sessionID: "ses_judge" }, compare.sessionID!)
+      h.sessions.set("ses_judge", { id: "ses_judge", title: "Judge", parentID: compare.sessionID!, projectID: "prj_demo" })
+      const system: Array<{ type: "text"; text: string }> = []
+      await Effect.runPromise(h.contextHooks[0]!({ sessionID: "ses_judge", system }))
+      assert.doesNotMatch(system.map(s => s.text).join("\n"), /Secret/)
+      await assert.rejects(h.callTool("mission_read", {}, "ses_judge"), /not available to Compare tasks/)
+
+      // A result arriving after cancellation stays in the reports; the task stays cancelled.
+      await h.callTool("mission_task", { action: "update", key: "judge", status: "cancelled" }, compare.sessionID!)
+      const late = await h.callTool("mission_report", { taskKey: "judge", outcome: "completed", summary: "Late." }, compare.sessionID!)
+      assert.equal(late.mission.nodes.find((n: any) => n.key === "judge").status, "cancelled")
+
+      // Neither goal nor prompt reached the coordinator: the launch fails and the Mission waits for the next one.
+      const daily: MissionDocV3 = await h.callRpc("create", {
+        title: "Daily", objective: "Daily",
+        schedules: [{ id: "sch_1", name: "Daily", kind: "mission", enabled: true, trigger: { type: "cron", cron: "0 9 * * *", tz: "UTC" } }],
+      })
+      refuse = true
+      const tick = await h.callTool("codenomad_mission_tick", { missionID: daily.id, scheduleID: "sch_1" }, daily.sessionID!)
+      refuse = false
+      assert.equal(tick.outcome, "failed")
+      const after: MissionDocV3 = (await h.callRpc("get", { missionID: daily.id })).mission
+      assert.deepEqual([after.status, after.runs.at(-1)?.status], ["idle", "failed"])
+
+      // A programmed sub-mission from before root coordinators: its new root conversation takes over the Automations.
+      const sub: MissionDocV3 = await h.callRpc("create", {
+        parentID: daily.id, title: "Sub", objective: "Sub",
+        schedules: [{ id: "sch_s", name: "Sub", kind: "mission", enabled: true, trigger: { type: "cron", cron: "0 10 * * *", tz: "UTC" } }],
+      })
+      h.sessions.set(sub.sessionID!, { ...h.sessions.get(sub.sessionID!)!, parentID: daily.sessionID! })
+      await h.callRpc("control", { missionID: sub.id, action: "start" })
+      const upgraded: MissionDocV3 = (await h.callRpc("get", { missionID: sub.id })).mission
+      assert.notEqual(upgraded.sessionID, sub.sessionID)
+      assert.deepEqual([...h.automations.values()].filter(a => (a.action as any).args?.missionID === sub.id).map(a => a.sessionID), [upgraded.sessionID])
+    } finally {
+      await h.dispose()
+    }
+  })
+
   it("runs the coordinator with its profile and tells it each role's execution", async () => {
     const h = await createMockPluginHarness()
     try {

@@ -45,6 +45,7 @@ export interface MockHarnessOptions {
   readonly now?: () => number
   readonly deferGoalCommand?: boolean
   readonly failGoalCommand?: () => boolean
+  readonly failPrompt?: () => boolean
   readonly failGoalRead?: (sessionID: string) => boolean
   readonly failStorageGet?: (key: string) => boolean
   readonly failStorageScan?: () => boolean
@@ -142,7 +143,7 @@ export async function createMockPluginHarness(options: MockHarnessOptions = {}):
               }))
         }),
       prompt: (input: { sessionID: string; text: string; delivery?: string }) =>
-        Effect.sync(() => {
+        options.failPrompt?.() ? Effect.fail(new Error("prompt refused")) : Effect.sync(() => {
           prompts.push({ sessionID: input.sessionID, text: input.text, delivery: input.delivery })
           return { id: `msg_${++seq}` }
         }),
