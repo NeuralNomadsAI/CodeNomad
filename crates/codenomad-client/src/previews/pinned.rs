@@ -33,10 +33,10 @@ pub(super) async fn start(
 ) -> Option<(String, Lease)> {
     let origin = Url::parse(base).ok()?;
     let target = origin.join(content).ok()?;
-    let prefix = format!("/previews/{token}/");
+    let prefix = format!("/previews/{token}");
     if origin.scheme() != "https"
         || origin.origin() != target.origin()
-        || !target.path().starts_with(&prefix)
+        || !within(target.path(), &prefix)
         || token.is_empty()
         || !token
             .bytes()
@@ -103,6 +103,11 @@ fn local_path(url: &Url) -> Option<&str> {
         .strip_prefix(&url.origin().ascii_serialization())
 }
 
+fn within(path: &str, prefix: &str) -> bool {
+    path.strip_prefix(prefix)
+        .is_some_and(|tail| tail.is_empty() || tail.starts_with('/'))
+}
+
 async fn scoped(mut until: watch::Receiver<()>, work: impl Future<Output = ()>) {
     or(
         async {
@@ -122,12 +127,10 @@ impl Bridge {
         let h = req.headers();
         let uri = req.uri();
         let local = format!("http://{}", self.host);
-        let ws = h
-            .get(header::UPGRADE)
-            .is_some_and(|v| v.as_bytes().eq_ignore_ascii_case(b"websocket"));
+        let ws = h.contains_key(header::UPGRADE);
         if uri.scheme().is_some()
             || uri.authority().is_some()
-            || !uri.path().starts_with(&self.prefix)
+            || !within(uri.path(), &self.prefix)
             || h.get_all(header::HOST).iter().count() != 1
             || h.get(header::HOST)? != self.host.as_str()
             || h.contains_key("service-worker")
@@ -135,7 +138,20 @@ impl Bridge {
             || h.get(header::ORIGIN)
                 .is_some_and(|o| o != "null" && o != local.as_str())
             || req.method() == hyper::Method::CONNECT
-            || (ws && (req.method() != hyper::Method::GET || !h.contains_key(header::ORIGIN)))
+            || (ws
+                && (req.method() != hyper::Method::GET
+                    || !h.contains_key(header::ORIGIN)
+                    || h.get_all(header::UPGRADE).iter().count() != 1
+                    || !h
+                        .get(header::UPGRADE)?
+                        .as_bytes()
+                        .eq_ignore_ascii_case(b"websocket")
+                    || !h.get_all(header::CONNECTION).iter().any(|value| {
+                        value.to_str().is_ok_and(|list| {
+                            list.split(',')
+                                .any(|v| v.trim().eq_ignore_ascii_case("upgrade"))
+                        })
+                    })))
         {
             return None;
         }
@@ -154,6 +170,8 @@ impl Bridge {
                     | "if-range"
                     | "if-none-match"
                     | "if-modified-since"
+                    | "access-control-request-method"
+                    | "access-control-request-headers"
             ) || ws
                 && matches!(
                     name.as_str(),
@@ -197,6 +215,12 @@ impl Bridge {
                     | "x-content-type-options"
                     | "content-disposition"
                     | "cross-origin-resource-policy"
+                    | "access-control-allow-origin"
+                    | "access-control-allow-methods"
+                    | "access-control-allow-headers"
+                    | "access-control-allow-credentials"
+                    | "access-control-expose-headers"
+                    | "vary"
             ) || ws
                 && matches!(
                     name.as_str(),
@@ -208,7 +232,7 @@ impl Bridge {
         }
         if let Some(location) = response.headers().get(header::LOCATION) {
             let next = target.join(location.to_str().ok()?).ok()?;
-            if next.origin() != target.origin() || !next.path().starts_with(&self.prefix) {
+            if next.origin() != target.origin() || !within(next.path(), &self.prefix) {
                 return None;
             }
             out = out.header(header::LOCATION, local_path(&next)?);
