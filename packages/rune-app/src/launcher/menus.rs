@@ -214,13 +214,18 @@ fn merge_recent_folders_diff(
                 if next["lastAccessed"] != old["lastAccessed"]
                     && let Some(time) = next["lastAccessed"].as_u64()
                 {
+                    let mut found = false;
                     for target in current
                         .iter_mut()
                         .filter(|row| row_path(row).is_some_and(|p| same_recent_path(p, next_path)))
                     {
+                        found = true;
                         if time > target["lastAccessed"].as_u64().unwrap_or_default() {
                             target["lastAccessed"] = time.into();
                         }
+                    }
+                    if !found {
+                        additions.push(next.clone());
                     }
                 }
                 if old.get("projectName") != next.get("projectName") {
@@ -329,6 +334,8 @@ impl RecentWrite {
                             .cloned()
                             .unwrap_or_default();
                         Some(if current == base {
+                            let mut rows = rows;
+                            trim_recents(&mut rows);
                             rows
                         } else {
                             merge_recent_folders_diff(&base, &rows, current)
@@ -412,7 +419,6 @@ fn upsert_recent_row(
         row["projectName"] = name.into();
     }
     rows.insert(0, row);
-    trim_recents(&mut rows);
     rows
 }
 
@@ -439,18 +445,21 @@ pub(crate) fn remember_recent_with_name(
     if folder.trim().is_empty() {
         return;
     }
+    let remote = s
+        .screen
+        .launcher()
+        .is_some_and(|l| l.saved_server.is_some());
     let rows = match current_recent_rows(s) {
         Some(rows) => rows,
-        None if s
-            .screen
-            .launcher()
-            .is_some_and(|l| l.saved_server.is_some()) =>
-        {
-            Vec::new()
-        }
+        None if remote => Vec::new(),
         None => return,
     };
-    queue_recent_folders_patch(s, upsert_recent_row(rows, folder, now_ms, custom_name));
+    let mut next = upsert_recent_row(rows, folder, now_ms, custom_name);
+    // On a saved server, evict only after merging so an eviction isn't an explicit removal.
+    if !remote {
+        trim_recents(&mut next);
+    }
+    queue_recent_folders_patch(s, next);
 }
 
 /// Persists a kept primary-host temporary folder to `ui.recentFolders`, even when the user
@@ -483,7 +492,8 @@ pub(crate) fn remember_kept_recent(
             .find(|q| q.matches(backend))
             .map(|q| q.rows.clone())
             .unwrap_or_else(|| base.clone());
-        let next = upsert_recent_row(rows, folder, now_ms, custom_name);
+        let mut next = upsert_recent_row(rows, folder, now_ms, custom_name);
+        trim_recents(&mut next);
         enqueue(l, backend.clone(), base, next.clone());
         crate::settings::update_recent_folders_optimistic(
             s,
@@ -835,6 +845,7 @@ mod tests {
     fn reopening_a_saved_folder_keeps_a_concurrent_rename_and_the_newer_timestamp() {
         let initial = vec![json!({"path": "/srv/a", "lastAccessed": 1})];
         let next = super::upsert_recent_row(initial.clone(), "/srv/a", 5, None);
+        assert_eq!(merge_recent_folders_diff(&initial, &next, Vec::new()), next);
         for timestamp in [3, 7] {
             let current =
                 vec![json!({"path": "/srv/a", "projectName": "Alpha", "lastAccessed": timestamp})];
@@ -842,6 +853,21 @@ mod tests {
             assert_eq!(merged[0]["projectName"], "Alpha");
             assert_eq!(merged[0]["lastAccessed"], timestamp.max(5));
         }
+    }
+
+    #[test]
+    fn saved_folder_eviction_uses_the_latest_server_access_times() {
+        let initial: Vec<_> = (0..MAX_RECENT_FOLDERS)
+            .map(|i| json!({"path": format!("/srv/{i}"), "lastAccessed": i}))
+            .collect();
+        let next = super::upsert_recent_row(initial.clone(), "/srv/new", 500, None);
+        let mut current = initial.clone();
+        current[0]["lastAccessed"] = 600.into();
+        let merged = merge_recent_folders_diff(&initial, &next, current);
+        assert_eq!(merged.len(), MAX_RECENT_FOLDERS);
+        assert_eq!(merged[0]["path"], "/srv/0");
+        assert_eq!(merged[1]["path"], "/srv/new");
+        assert!(!merged.iter().any(|row| row["path"] == "/srv/1"));
     }
 
     #[test]
