@@ -80,7 +80,7 @@ A Mission with a repeating schedule or an event stays one row in the list: each 
 
 In the creation form, choose **Schedule** under **Launch when**. The first criterion is **Schedule**, starting on **Every day** at `09:00` (`0 9 * * *` in **Cron expression**).
 
-Choose a recurrence shortcut (**Every day**, **Every N hours**, **Selected weekdays** or **Day of each month**) to fill **Cron expression**, or edit **Cron expression** directly (**Advanced (cron)**). **Saved time zone (IANA)** is always shown for a schedule and starts with the detected local time zone, or `UTC` if detection fails.
+Choose a recurrence shortcut (**Every day**, **Every N hours**, **Selected weekdays** or **Day of each month**) to fill **Cron expression**, or edit **Cron expression** directly (**Advanced (cron)**). **Day of each month** skips months that do not have the chosen day. **Saved time zone (IANA)** is always shown for a schedule and starts with the detected local time zone, or `UTC` if detection fails.
 
 **Add a criterion** adds another schedule row. Use a row’s type selector to choose between **Schedule** and event criteria; switching types resets that row’s fields. Use ↑ and ↓ to reorder rows and the trash button to remove a row. Keep at least one criterion.
 
@@ -99,7 +99,7 @@ For **New commits on a local branch**, type the local repository directory in **
 - **or** combines adjacent schedules, or adjacent events.
 - **if**: events after schedules are their conditions. At each scheduled time, one of those events must have changed since the last triggered launch.
 
-Events at the beginning can launch a passage on each new occurrence; trigger events are checked every 15 minutes. First Start establishes the source reference. The checkpoint advances when a launch is triggered, so a failed launch does not re-fire for the same event. Passages do not overlap.
+Events at the beginning can launch a passage on each new occurrence; event-only schedules created in the form poll every 15 minutes (stored schedules may use another cadence). First Start establishes the source reference. The checkpoint advances when a launch is triggered, so a failed launch does not re-fire for the same event. Passages do not overlap.
 
 ### Counts and history {#scheduling-limits}
 

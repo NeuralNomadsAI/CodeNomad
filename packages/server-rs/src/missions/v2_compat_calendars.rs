@@ -251,7 +251,7 @@ pub(super) fn project_launch_when(schedules: &[Value], default_directory: Option
                 let collapsed = expr.split_whitespace().collect::<Vec<_>>().join(" ");
                 let key = format!("cron:{collapsed}\0{tz}");
                 if cron_keys.insert(key) {
-                    cron_items.push(json!({ "kind": "cron", "expression": expr, "zone": tz }));
+                    cron_items.push(json!({ "kind": "cron", "expression": collapsed, "zone": tz }));
                 }
                 let mut sched_cond_keys = Vec::with_capacity(conditions.len());
                 for cond in conditions {

@@ -52,7 +52,7 @@ fn sample_configuration(when: Vec<LaunchCriterion>) -> CalendarConfiguration {
         task_mode: TaskMode::Native,
         coordinator_session_id: None,
         parent_id: None,
-        launch: LaunchPolicy { when },
+        launch: Some(LaunchPolicy { when }),
     }
 }
 

@@ -80,7 +80,7 @@ Une Mission avec un horaire répété ou un événement reste une seule ligne de
 
 Dans le formulaire de création, choisissez **Horaire** sous **Lancer quand**. Le premier critère est **Horaire**, réglé au départ sur **Tous les jours** à `09:00` (`0 9 * * *` dans **Expression cron**).
 
-Choisissez un raccourci de récurrence (**Tous les jours**, **Toutes les N heures**, **Certains jours de la semaine** ou **Un jour de chaque mois**) pour remplir **Expression cron**, ou modifiez directement **Expression cron** (**Avancé (cron)**). **Fuseau enregistré (IANA)** est toujours affiché pour un horaire et utilise au départ le fuseau local détecté, ou `UTC` si la détection échoue.
+Choisissez un raccourci de récurrence (**Tous les jours**, **Toutes les N heures**, **Certains jours de la semaine** ou **Un jour de chaque mois**) pour remplir **Expression cron**, ou modifiez directement **Expression cron** (**Avancé (cron)**). **Un jour de chaque mois** ignore les mois qui ne comportent pas le jour choisi. **Fuseau enregistré (IANA)** est toujours affiché pour un horaire et utilise au départ le fuseau local détecté, ou `UTC` si la détection échoue.
 
 **Ajouter un critère** ajoute une ligne d’horaire. Utilisez le sélecteur de type d’une ligne pour choisir entre **Horaire** et les critères d’événement ; changer de type réinitialise ses champs. Réordonnez les lignes avec ↑ et ↓, et supprimez-les avec la corbeille. Gardez au moins un critère.
 
@@ -99,7 +99,7 @@ Pour **Nouveaux commits sur une branche locale**, saisissez le dossier local dan
 - **ou** combine des horaires voisins, ou des événements voisins.
 - **si** : les événements après des horaires sont leurs conditions. À chaque horaire, l’un d’eux doit avoir changé depuis le dernier lancement déclenché.
 
-Les événements en tête peuvent lancer un passage à chaque nouvelle occurrence ; ils sont vérifiés toutes les 15 minutes. Le premier démarrage fixe la référence des sources. Ce repère avance dès qu’un lancement est déclenché, si bien qu’un lancement en échec ne se redéclenche pas pour le même événement. Les passages ne se chevauchent pas.
+Les événements en tête peuvent lancer un passage à chaque nouvelle occurrence ; les planifications composées uniquement d’événements créées depuis le formulaire vérifient toutes les 15 minutes (une planification enregistrée peut utiliser une autre cadence). Le premier démarrage fixe la référence des sources. Ce repère avance dès qu’un lancement est déclenché, si bien qu’un lancement en échec ne se redéclenche pas pour le même événement. Les passages ne se chevauchent pas.
 
 ### Compteurs et historique {#scheduling-limits}
 

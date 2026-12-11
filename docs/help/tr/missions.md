@@ -80,7 +80,7 @@ Yinelenen bir zamanlaması veya olayı olan görev listede tek satır olarak kal
 
 Oluşturma formunda **Şu durumda başlat** altında **Zamanlama** seçeneğini seçin. İlk ölçüt **Zamanlama** olur ve başlangıçta **Her gün** `09:00` (**Cron ifadesi** alanında `0 9 * * *`) ayarlanır.
 
-**Cron ifadesi** alanını doldurmak için bir yineleme kısayolu (**Her gün**, **Her N saatte**, **Seçilen hafta günleri** veya **Her ayın belirli günü**) seçin ya da **Cron ifadesi** alanını doğrudan düzenleyin (**Gelişmiş (cron)**). Zamanlama için **Kayıtlı saat dilimi (IANA)** her zaman gösterilir; başlangıçta algılanan yerel saat dilimi, algılanamazsa `UTC` kullanılır.
+**Cron ifadesi** alanını doldurmak için bir yineleme kısayolu (**Her gün**, **Her N saatte**, **Seçilen hafta günleri** veya **Her ayın belirli günü**) seçin ya da **Cron ifadesi** alanını doğrudan düzenleyin (**Gelişmiş (cron)**). **Her ayın belirli günü**, seçilen günün bulunmadığı ayları atlar. Zamanlama için **Kayıtlı saat dilimi (IANA)** her zaman gösterilir; başlangıçta algılanan yerel saat dilimi, algılanamazsa `UTC` kullanılır.
 
 **Ölçüt ekle** yeni bir zamanlama satırı ekler. **Zamanlama** ile olay ölçütleri arasında seçim yapmak için satırın tür seçicisini kullanın; tür değişince o satırın alanları sıfırlanır. Satırları ↑ ve ↓ ile sıralayın, çöp kutusu düğmesiyle kaldırın. En az bir ölçüt bırakın.
 
@@ -99,7 +99,7 @@ Denetimler CodeNomad kapalıyken de OpenCode yürütme makinesindeki `gh`, `glab
 - **veya**: Bitişik zamanlamaları veya bitişik olayları birleştirir.
 - **eğer**: Zamanlamadan sonraki olaylar koşul olur. Planlanan saatte, son tetiklenen başlatmadan beri bu olaylardan biri değişmiş olmalıdır.
 
-Baştaki tetikleyiciler 15 dakikada bir kontrol edilir. İlk Başlat referansı kurar; kontrol noktası bir başlatma tetiklendiğinde ilerler, bu nedenle başarısız bir başlatma aynı olay için yeniden tetiklenmez. Geçişler çakışmaz.
+Formda oluşturulan yalnızca olay tabanlı zamanlamalar baştaki tetikleyicileri 15 dakikada bir kontrol eder (kayıtlı zamanlamalar başka bir aralık kullanabilir). İlk Başlat referansı kurar; kontrol noktası bir başlatma tetiklendiğinde ilerler, bu nedenle başarısız bir başlatma aynı olay için yeniden tetiklenmez. Geçişler çakışmaz.
 
 ### Sayaçlar ve geçmiş {#scheduling-limits}
 

@@ -80,7 +80,7 @@ Una Misión con un horario repetido o un evento sigue siendo una sola fila de la
 
 En el formulario de creación, elige **Horario** en **Lanzar cuando**. El primer criterio es **Horario**, que comienza en **Todos los días** a las `09:00` (`0 9 * * *` en **Expresión cron**).
 
-Elige un atajo de repetición (**Todos los días**, **Cada N horas**, **Días de la semana elegidos** o **Un día de cada mes**) para rellenar **Expresión cron**, o edita **Expresión cron** directamente (**Avanzado (cron)**). **Zona horaria guardada (IANA)** siempre aparece para un horario y parte de la zona local detectada, o `UTC` si no se detecta.
+Elige un atajo de repetición (**Todos los días**, **Cada N horas**, **Días de la semana elegidos** o **Un día de cada mes**) para rellenar **Expresión cron**, o edita **Expresión cron** directamente (**Avanzado (cron)**). **Un día de cada mes** omite los meses que no tienen el día elegido. **Zona horaria guardada (IANA)** siempre aparece para un horario y parte de la zona local detectada, o `UTC` si no se detecta.
 
 **Añadir un criterio** añade otra fila de horario. Usa el selector de tipo de una fila para elegir entre **Horario** y criterios de evento; al cambiar de tipo se restablecen sus campos. Usa ↑ y ↓ para reordenar las filas y la papelera para quitar una. Conserva al menos un criterio.
 
@@ -99,7 +99,7 @@ En **Nuevos commits en una rama local**, escribe el directorio del repositorio l
 - **o**: Combina horarios adyacentes o eventos adyacentes.
 - **si**: Convierte en condiciones los eventos tras los horarios. A la hora programada, uno debe haber cambiado desde el último lanzamiento activado.
 
-Los eventos iniciales se comprueban cada 15 minutos. El primer inicio fija la referencia; el punto de control avanza cuando se activa un lanzamiento, de modo que un lanzamiento fallido no vuelve a dispararse por el mismo evento. Las pasadas no se solapan.
+Las programaciones solo de eventos creadas en el formulario comprueban los eventos iniciales cada 15 minutos (las programaciones guardadas pueden usar otra cadencia). El primer inicio fija la referencia; el punto de control avanza cuando se activa un lanzamiento, de modo que un lanzamiento fallido no vuelve a dispararse por el mismo evento. Las pasadas no se solapan.
 
 ### Contadores e historial {#scheduling-limits}
 

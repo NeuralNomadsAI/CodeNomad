@@ -207,13 +207,15 @@ fn retry_repairs_a_partial_calendar_only_after_pausing_the_existing_rules() {
             None,
             None,
         ));
-        let mut request = CalendarEditor::from_view(&calendar)
-            .build_request()
-            .unwrap();
+        let mut editor = CalendarEditor::from_view(&calendar);
+        editor.schedule.replace_retained();
+        let mut request = editor.build_request().unwrap();
         request.paused = Some(true);
         request
             .configuration
             .launch
+            .as_mut()
+            .unwrap()
             .when
             .push(LaunchCriterion::Cron {
                 expression: "0 9 * * *".into(),
@@ -272,13 +274,15 @@ fn retry_of_automatic_creation_confirms_resume_even_with_an_active_rule() {
         second_rule["trigger"]["cron"] = json!("0 11 * * *");
         saved["rules"].as_array_mut().unwrap().push(second_rule);
         let calendar = decode_calendar(saved.clone());
-        let mut request = CalendarEditor::from_view(&calendar)
-            .build_request()
-            .unwrap();
+        let mut editor = CalendarEditor::from_view(&calendar);
+        editor.schedule.replace_retained();
+        let mut request = editor.build_request().unwrap();
         request.paused = Some(false);
         request
             .configuration
             .launch
+            .as_mut()
+            .unwrap()
             .when
             .push(LaunchCriterion::Cron {
                 expression: "0 11 * * *".into(),

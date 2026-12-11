@@ -249,7 +249,7 @@ fn editor_validates_launch_when_and_opaque_replacement() {
     ed.schedule.criteria[1].switch_kind(CriterionKind::FilesChanged, "UTC");
     ed.schedule.criteria[1].primary = TextEdit::new("Cargo.toml\nsrc/lib.rs");
     let req = ed.build_request().unwrap();
-    assert_eq!(req.configuration.launch.when.len(), 2);
+    assert_eq!(req.configuration.launch.as_ref().unwrap().when.len(), 2);
 
     // Reordering event before cron makes cron a fallback (`else`), which calendar rejects locally.
     ed.schedule.move_criterion(1, -1);
@@ -258,7 +258,7 @@ fn editor_validates_launch_when_and_opaque_replacement() {
         "missions.scheduling.error.unsupported"
     );
 
-    // Opaque stored launch stays read-only until explicitly replaced.
+    // Opaque stored launch stays read-only until explicitly replaced; metadata-only saves omit launch.
     let opaque_cal = decode_calendar(calendar_json(
         "cal_old",
         "Legacy stored",
@@ -269,15 +269,15 @@ fn editor_validates_launch_when_and_opaque_replacement() {
     ));
     let mut opaque_ed = CalendarEditor::from_view(&opaque_cal);
     assert!(opaque_ed.schedule.retained_opaque);
-    assert_eq!(
-        opaque_ed.build_request().unwrap_err(),
-        "missions.scheduling.error.retained"
-    );
+    assert!(!opaque_ed.schedule.dirty);
+    let metadata_only = opaque_ed.build_request().unwrap();
+    assert!(metadata_only.configuration.launch.is_none());
     opaque_ed.schedule.replace_retained();
     assert!(!opaque_ed.schedule.retained_opaque);
-    assert!(opaque_ed.build_request().is_ok());
+    assert!(opaque_ed.schedule.dirty);
+    assert!(opaque_ed.build_request().unwrap().configuration.launch.is_some());
 
-    // Missing explicit profiles fails locally with profilesRequired.
+    // Missing explicit profiles fails locally with profilesRequired when saving a launch policy.
     opaque_ed.profiles = None;
     assert_eq!(
         opaque_ed.build_request().unwrap_err(),
@@ -784,6 +784,7 @@ fn http_crud_pause_resume_delete_and_auth_expired_round_trip() {
             let ed = panel.calendars.editor.as_mut().unwrap();
             ed.title = TextEdit::new("Weekly audit");
             ed.schedule.criteria[0].primary = TextEdit::new("0 10 * * 1");
+            ed.schedule.mark_dirty();
         }
         panel.save_calendar_editor();
         wait_poll(&mut panel, |p| !p.calendars.busy_mutation()).await;
@@ -1055,4 +1056,68 @@ fn choosing_advanced_cron_keeps_expression_and_switches_editor_mode() {
         .unwrap();
         assert_eq!(loaded_custom.cron_shortcut(), CronShortcut::Custom);
     });
+}
+
+#[test]
+fn title_only_edit_of_unprojectable_and_projectable_calendars_sends_no_launch() {
+    // 1. Server omits `launch` when a stored schedule cannot be projected (e.g. `every: "2 hours"`
+    // without event conditions): Rune retains it read-only and sends no `launch` on title-only save.
+    let mut unprojectable = calendar_json(
+        "cal_every_2h",
+        "Every two hours",
+        false,
+        Some("msn_every"),
+        None,
+        None,
+    );
+    unprojectable["rules"] = json!([{
+        "automationID": "aut_every_2h",
+        "trigger": { "type": "every", "every": "2 hours" },
+        "tz": "UTC",
+        "runCount": 0
+    }]);
+    let view = decode_calendar(unprojectable);
+    assert!(view.launch.is_none());
+
+    let mut editor = CalendarEditor::from_view(&view);
+    assert!(
+        editor.schedule.retained_opaque,
+        "missing launch projection must stay retained rather than fabricating a default cron"
+    );
+    assert!(editor.schedule.criteria.is_empty());
+    assert!(!editor.schedule.dirty);
+
+    editor.title = TextEdit::new("Renamed interval");
+    let req = editor.build_request().unwrap();
+    assert_eq!(req.configuration.title, "Renamed interval");
+    assert!(req.configuration.launch.is_none());
+    let wire = serde_json::to_value(&req).unwrap();
+    assert!(
+        wire["configuration"].get("launch").is_none(),
+        "title-only save must omit launch from the serialized request"
+    );
+
+    // Explicitly replacing the stored policy marks the schedule dirty and sends `launch`.
+    editor.schedule.replace_retained();
+    assert!(!editor.schedule.retained_opaque);
+    assert!(editor.schedule.dirty);
+    let replaced = editor.build_request().unwrap();
+    assert!(replaced.configuration.launch.is_some());
+
+    // 2. Projectable cron calendar: editing only the title also omits `launch` so concurrent
+    // schedule edits made elsewhere are not overwritten.
+    let cron_view = decode_calendar(calendar_json(
+        "cal_daily",
+        "Daily check",
+        false,
+        Some("msn_daily"),
+        Some(json!({"when": [{"kind": "cron", "expression": "0 9 * * *", "zone": "UTC"}]})),
+        None,
+    ));
+    let mut cron_editor = CalendarEditor::from_view(&cron_view);
+    assert!(!cron_editor.schedule.retained_opaque);
+    assert!(!cron_editor.schedule.dirty);
+    cron_editor.title = TextEdit::new("Daily check (renamed)");
+    let cron_req = cron_editor.build_request().unwrap();
+    assert!(cron_req.configuration.launch.is_none());
 }

@@ -363,7 +363,8 @@ pub struct CalendarConfiguration {
     pub coordinator_session_id: Option<String>,
     #[serde(rename = "parentID", default, skip_serializing_if = "Option::is_none")]
     pub parent_id: Option<String>,
-    pub launch: LaunchPolicy,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub launch: Option<LaunchPolicy>,
 }
 
 impl CalendarConfiguration {
@@ -387,30 +388,41 @@ impl CalendarConfiguration {
         if self.parent_id.as_deref().is_some_and(|id| !panel_id(id)) {
             return Err("invalid Mission parent ID".into());
         }
-        self.launch.validate()?;
-        if let Some(session_id) = &self.coordinator_session_id {
-            if !native_document_id_valid(session_id) || reserved_carrier_session(session_id) {
+        if let Some(launch) = &self.launch {
+            launch.validate()?;
+            if let Some(session_id) = &self.coordinator_session_id {
+                if !native_document_id_valid(session_id) || reserved_carrier_session(session_id) {
+                    return Err("invalid coordinatorSessionID".into());
+                }
+                if !launch.requires_calendar() {
+                    return Err("coordinatorSessionID requires calendar launch criteria".into());
+                }
+                if launch.when.iter().any(|item| {
+                    matches!(item, LaunchCriterion::ConversationMessage { conversation_id } if conversation_id == session_id)
+                }) {
+                    return Err("coordinatorSessionID cannot be a conversation event source".into());
+                }
+            }
+            if launch.requires_calendar() {
+                let profiles = self
+                    .profiles
+                    .as_ref()
+                    .ok_or("calendar Mission requires explicit profiles")?;
+                profiles.validate_explicit_for_template(self.template)?;
+            } else if let Some(profiles) = &self.profiles {
+                profiles.validate_for_template(self.template)?;
+            } else if self.template == Template::Compare {
+                return Err("compare playbook requires two distinct models".into());
+            }
+        } else {
+            if let Some(session_id) = &self.coordinator_session_id
+                && (!native_document_id_valid(session_id) || reserved_carrier_session(session_id))
+            {
                 return Err("invalid coordinatorSessionID".into());
             }
-            if !self.launch.requires_calendar() {
-                return Err("coordinatorSessionID requires calendar launch criteria".into());
+            if let Some(profiles) = &self.profiles {
+                profiles.validate_explicit_for_template(self.template)?;
             }
-            if self.launch.when.iter().any(|item| {
-                matches!(item, LaunchCriterion::ConversationMessage { conversation_id } if conversation_id == session_id)
-            }) {
-                return Err("coordinatorSessionID cannot be a conversation event source".into());
-            }
-        }
-        if self.launch.requires_calendar() {
-            let profiles = self
-                .profiles
-                .as_ref()
-                .ok_or("calendar Mission requires explicit profiles")?;
-            profiles.validate_explicit_for_template(self.template)?;
-        } else if let Some(profiles) = &self.profiles {
-            profiles.validate_for_template(self.template)?;
-        } else if self.template == Template::Compare {
-            return Err("compare playbook requires two distinct models".into());
         }
         Ok(())
     }

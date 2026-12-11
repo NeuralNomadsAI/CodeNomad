@@ -476,6 +476,7 @@ impl NewCalendar {
                 criteria: vec![CriterionDraft::new_cron(&zone)],
                 default_zone: zone,
                 retained_opaque: false,
+                dirty: true,
                 open_picker: None,
             },
             coordinator: Default::default(),
@@ -515,7 +516,7 @@ impl NewCalendar {
                 task_mode: TaskMode::Native,
                 coordinator_session_id: self.coordinator.selected_id().map(str::to_owned),
                 parent_id: draft.parent_id.clone(),
-                launch: self.schedule.build_policy()?,
+                launch: Some(self.schedule.build_policy()?),
             },
             Some(!draft.start_on_creation),
         )
@@ -534,6 +535,7 @@ pub(crate) enum SchedulePicker {
 pub(crate) struct ScheduleDraft {
     pub(crate) default_zone: String,
     pub(crate) retained_opaque: bool,
+    pub(crate) dirty: bool,
     pub(crate) criteria: Vec<CriterionDraft>,
     pub(crate) open_picker: Option<SchedulePicker>,
 }
@@ -560,7 +562,7 @@ impl CalendarEditor {
                         break;
                     }
                 }
-                if opaque {
+                if opaque || rows.is_empty() {
                     (true, Vec::new())
                 } else {
                     (false, rows)
@@ -569,17 +571,22 @@ impl CalendarEditor {
             Some(CalendarLaunch::Opaque(_)) => (true, Vec::new()),
             None => {
                 let mut rows = Vec::new();
+                let mut opaque = false;
                 if let Some(when) = &view.mission.when {
                     for item in when {
                         if let Some(row) = CriterionDraft::from_criterion(item, &default_zone) {
                             rows.push(row);
+                        } else {
+                            opaque = true;
+                            break;
                         }
                     }
                 }
-                if rows.is_empty() {
-                    rows.push(CriterionDraft::new_cron(&default_zone));
+                if opaque || rows.is_empty() {
+                    (true, Vec::new())
+                } else {
+                    (false, rows)
                 }
-                (false, rows)
             }
         };
         Self {
@@ -595,6 +602,7 @@ impl CalendarEditor {
             schedule: ScheduleDraft {
                 default_zone,
                 retained_opaque,
+                dirty: false,
                 criteria,
                 open_picker: None,
             },
@@ -617,6 +625,11 @@ impl CalendarEditor {
 
     fn build_request_inner(&self) -> Result<CalendarSaveRequest, &'static str> {
         let notes = self.notes.text.trim();
+        let launch = if self.schedule.dirty {
+            Some(self.schedule.build_policy()?)
+        } else {
+            None
+        };
         checked_request(
             CalendarConfiguration {
                 title: self.title.text.trim().to_owned(),
@@ -627,7 +640,7 @@ impl CalendarEditor {
                 task_mode: TaskMode::Native,
                 coordinator_session_id: self.coordinator_session_id.clone(),
                 parent_id: self.parent_id.clone(),
-                launch: self.schedule.build_policy()?,
+                launch,
             },
             None,
         )
@@ -639,8 +652,13 @@ impl ScheduleDraft {
         self.criteria.iter().any(CriterionDraft::is_composing)
     }
 
+    pub(crate) fn mark_dirty(&mut self) {
+        self.dirty = true;
+    }
+
     pub(crate) fn replace_retained(&mut self) {
         self.retained_opaque = false;
+        self.dirty = true;
         self.criteria = vec![CriterionDraft::new_cron(&self.default_zone)];
         self.open_picker = None;
     }
@@ -649,6 +667,7 @@ impl ScheduleDraft {
         if self.criteria.len() < MISSION_LAUNCH_CRITERIA_MAX {
             self.criteria
                 .push(CriterionDraft::new_cron(&self.default_zone));
+            self.dirty = true;
             self.open_picker = None;
         }
     }
@@ -656,6 +675,7 @@ impl ScheduleDraft {
     pub(crate) fn remove_criterion(&mut self, index: usize) {
         if index < self.criteria.len() {
             self.criteria.remove(index);
+            self.dirty = true;
             self.open_picker = None;
         }
     }
@@ -666,6 +686,7 @@ impl ScheduleDraft {
         };
         if index < self.criteria.len() && target < self.criteria.len() {
             self.criteria.swap(index, target);
+            self.dirty = true;
             self.open_picker = None;
         }
     }

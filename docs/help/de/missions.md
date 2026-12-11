@@ -80,7 +80,7 @@ Eine Mission mit wiederkehrendem Zeitplan oder Ereignis bleibt eine einzige Zeil
 
 Wählen Sie im Erstellungsformular unter **Starten, wenn** die Schaltfläche **Zeitplan**. Das erste Kriterium ist **Zeitplan** und startet mit **Jeden Tag** um `09:00` (`0 9 * * *` unter **Cron-Ausdruck**).
 
-Wählen Sie eine Wiederholungsvorlage (**Jeden Tag**, **Alle N Stunden**, **Ausgewählte Wochentage** oder **Tag jedes Monats**), um **Cron-Ausdruck** auszufüllen, oder bearbeiten Sie **Cron-Ausdruck** direkt (**Erweitert (cron)**). **Gespeicherte Zeitzone (IANA)** wird bei einem Zeitplan immer angezeigt und verwendet zunächst die erkannte lokale Zeitzone oder `UTC`, falls keine erkannt wird.
+Wählen Sie eine Wiederholungsvorlage (**Jeden Tag**, **Alle N Stunden**, **Ausgewählte Wochentage** oder **Tag jedes Monats**), um **Cron-Ausdruck** auszufüllen, oder bearbeiten Sie **Cron-Ausdruck** direkt (**Erweitert (cron)**). **Tag jedes Monats** überspringt Monate, die den gewählten Tag nicht haben. **Gespeicherte Zeitzone (IANA)** wird bei einem Zeitplan immer angezeigt und verwendet zunächst die erkannte lokale Zeitzone oder `UTC`, falls keine erkannt wird.
 
 **Kriterium hinzufügen** fügt eine weitere Zeitplan-Zeile hinzu. Über die Typauswahl einer Zeile wechseln Sie zwischen **Zeitplan** und Ereigniskriterien; ein Typwechsel setzt die Felder der Zeile zurück. Mit ↑ und ↓ sortieren Sie die Zeilen, mit dem Papierkorb entfernen Sie eine Zeile. Behalten Sie mindestens ein Kriterium.
 
@@ -99,7 +99,7 @@ Geben Sie bei **Neue Commits auf einem lokalen Branch** unter **Repository** den
 - **oder**: Verbindet benachbarte Zeitpläne oder Ereignisse.
 - **wenn**: Macht Ereignisse nach einem Zeitplan zu Bedingungen. Zum geplanten Zeitpunkt muss sich eines seit dem letzten ausgelösten Start geändert haben.
 
-Führende Ereignisse werden alle 15 Minuten geprüft. Der erste Start setzt die Referenz; der Prüfpunkt rückt vor, sobald ein Start ausgelöst wird, sodass ein fehlgeschlagener Start für dasselbe Ereignis nicht erneut ausgelöst wird. Durchläufe überlappen nicht.
+Im Formular erstellte reine Ereignis-Zeitpläne prüfen führende Ereignisse alle 15 Minuten (gespeicherte Zeitpläne können einen anderen Takt verwenden). Der erste Start setzt die Referenz; der Prüfpunkt rückt vor, sobald ein Start ausgelöst wird, sodass ein fehlgeschlagener Start für dasselbe Ereignis nicht erneut ausgelöst wird. Durchläufe überlappen nicht.
 
 ### Zähler und Verlauf {#scheduling-limits}
 

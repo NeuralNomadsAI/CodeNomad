@@ -491,6 +491,54 @@ fn calendars_save_preserves_non_default_polling_trigger_on_title_only_edit() {
 }
 
 #[test]
+fn calendars_save_treats_whitespace_only_cron_difference_as_unchanged() {
+    let mut stored_doc = child_draft_doc();
+    stored_doc["schedules"] = json!([{
+        "id": "cal:cal_prompt_ws",
+        "name": "Prompt summary",
+        "kind": "prompt",
+        "prompt": "Summarize open issues",
+        "enabled": true,
+        "automationID": "aut_prompt_1",
+        "trigger": { "type": "cron", "cron": "0  9\t* * *", "tz": "UTC" }
+    }]);
+
+    let title_only = json!({
+        "configuration": {
+            "title": "Renamed prompt",
+            "launch": {
+                "when": [{ "kind": "cron", "expression": "0 9 * * *", "zone": "UTC" }]
+            }
+        }
+    });
+    let update = build_calendar_save_input("msn_child", "cal_prompt_ws", &title_only, Some(&stored_doc))
+        .unwrap()
+        .unwrap();
+    let obj = update.as_object().unwrap();
+    assert_eq!(obj.get("missionID"), Some(&json!("msn_child")));
+    assert_eq!(obj.get("title"), Some(&json!("Renamed prompt")));
+    assert!(
+        !obj.contains_key("schedules"),
+        "whitespace-only cron difference must not rebuild or replace a stored prompt schedule"
+    );
+
+    let changed = json!({
+        "configuration": {
+            "title": "Renamed prompt",
+            "launch": {
+                "when": [{ "kind": "cron", "expression": "0 10 * * *", "zone": "UTC" }]
+            }
+        }
+    });
+    let replaced = build_calendar_save_input("msn_child", "cal_prompt_ws", &changed, Some(&stored_doc))
+        .unwrap()
+        .unwrap();
+    let schedules = replaced["schedules"].as_array().unwrap();
+    assert_eq!(schedules.len(), 1);
+    assert_eq!(schedules[0]["trigger"], json!({ "type": "cron", "cron": "0 10 * * *", "tz": "UTC" }));
+}
+
+#[test]
 fn calendar_view_projects_event_conditions_live_next_due_and_run_history() {
     use super::super::v2_compat_calendars::AutomationLive;
 

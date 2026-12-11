@@ -488,8 +488,8 @@ async fn save_new_calendar(
     let expected_crons: Vec<_> = request
         .configuration
         .launch
-        .when
         .iter()
+        .flat_map(|launch| launch.when.iter())
         .filter_map(|item| match item {
             LaunchCriterion::Cron { expression, zone } => {
                 Some((expression.as_str(), zone.as_str()))

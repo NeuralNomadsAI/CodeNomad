@@ -146,7 +146,10 @@ fn build_shortcut_picker<S: 'static>(
                 .find(|s| t(s.label_key()) == value)
                 && let Some(row) = schedule.criteria.get_mut(index)
             {
-                row.select_cron_shortcut(chosen);
+                if row.cron_shortcut() != chosen {
+                    row.select_cron_shortcut(chosen);
+                    schedule.mark_dirty();
+                }
                 if chosen == CronShortcut::Custom {
                     tx.focus(
                         format!("mission-calendar-criterion-primary-{index}"),
@@ -206,8 +209,10 @@ fn build_hours_picker<S: 'static>(
             schedule.open_picker = None;
             if let Ok(every) = value.parse::<u8>()
                 && let Some(row) = schedule.criteria.get_mut(index)
+                && row.shortcut_hours != every
             {
                 row.set_shortcut_hours(every);
+                schedule.mark_dirty();
             }
         }
     });
@@ -238,6 +243,7 @@ fn weekdays_row<S: 'static>(
                         && let Some(row) = schedule.criteria.get_mut(index)
                     {
                         row.toggle_shortcut_weekday(day_idx);
+                        schedule.mark_dirty();
                     }
                 })
                 .build()
@@ -326,6 +332,7 @@ fn tracked_cron_field<S: 'static>(
                 && let Some(row) = schedule.criteria.get_mut(index)
             {
                 on_change(row);
+                schedule.mark_dirty();
             }
         })
         .build(&field_kit(layout::dark()))
@@ -341,6 +348,7 @@ fn literal_field<S: 'static>(
     busy: bool,
     select: fn(&mut CriterionDraft) -> &mut TextEdit,
 ) -> El {
+    let change_owner = owner.clone();
     layout::hinted_literal_field(edit, label)
         .label(label)
         .disabled(busy)
@@ -350,6 +358,13 @@ fn literal_field<S: 'static>(
                 .and_then(|panel| panel.calendar_criteria_mut())
                 .and_then(|ed| ed.criteria.get_mut(index))
                 .map_or(fallback, select)
+        })
+        .on_change(move |state: &mut S, _| {
+            if let Some(panel) = change_owner.get(state).0
+                && let Some(schedule) = panel.calendar_criteria_mut()
+            {
+                schedule.mark_dirty();
+            }
         })
         .build(&field_kit(layout::dark()))
         .key(key)
