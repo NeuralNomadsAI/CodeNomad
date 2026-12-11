@@ -1034,22 +1034,31 @@ fn native_flush_drains_more_than_eight_queued_missions_defaults_edits() {
         click(&mut rt, "settings-missions");
         tick(&mut rt);
 
-        // Start 1st TaskMode edit and hold its PATCH open, then queue 9 more toggles (10 total = 20 ops).
-        click(&mut rt, "mission-task-mode-trigger");
-        click_option(&mut rt, "mission-task-mode", "Independent sessions");
+        // Start 1st Role edit and hold its PATCH open, then queue 9 more toggles (10 total = 20 ops).
+        let role_exec = |agent: &str| {
+            Some(codenomad_client::settings::missions::MissionExecution {
+                agent: Some(agent.into()),
+                model: None,
+            })
+        };
+        shared.borrow_mut().missions.queue_role_edit(
+            codenomad_client::settings::missions::MissionDefaultScope::All,
+            "coordinator",
+            None,
+            role_exec("agent-0"),
+        );
         let first_patch = next_request(&listener, &mut rt).await;
         assert_eq!(
             first_patch.first,
             "PATCH /api/storage/config/ui?conditional=missions-v1 HTTP/1.1"
         );
         for i in 0..9 {
-            click(&mut rt, "mission-task-mode-trigger");
-            let label = if i % 2 == 0 {
-                "Native subagents"
-            } else {
-                "Independent sessions"
-            };
-            click_option(&mut rt, "mission-task-mode", label);
+            shared.borrow_mut().missions.queue_role_edit(
+                codenomad_client::settings::missions::MissionDefaultScope::All,
+                "coordinator",
+                role_exec(&format!("agent-{i}")),
+                role_exec(&format!("agent-{}", i + 1)),
+            );
             tick(&mut rt);
         }
         (listener, shared, first_patch, rt)
@@ -1115,7 +1124,7 @@ fn native_flush_drains_more_than_eight_queued_missions_defaults_edits() {
 }
 
 #[test]
-fn reset_profiles_works_without_project_and_succeeds_after_inflight_task_mode_patch() {
+fn reset_profiles_works_without_project_and_succeeds_after_inflight_role_patch() {
     platform::block_on(async {
         let initial_defaults = json!([{
             "template": "all",
@@ -1140,19 +1149,26 @@ fn reset_profiles_works_without_project_and_succeeds_after_inflight_task_mode_pa
         click(&mut rt, "settings-missions");
         tick(&mut rt);
 
-        // No project open (provider_target == None): expand profiles disclosure and start TaskMode PATCH.
+        // No project open (provider_target == None): expand profiles disclosure and start a Role PATCH.
         assert!(shared.borrow().provider_target.is_none());
-        click(&mut rt, "mission-task-mode-trigger");
-        click_option(&mut rt, "mission-task-mode", "Independent sessions");
-        let mode_patch = next_request(&listener, &mut rt).await;
+        shared.borrow_mut().missions.queue_role_edit(
+            codenomad_client::settings::missions::MissionDefaultScope::All,
+            "specialist",
+            None,
+            Some(codenomad_client::settings::missions::MissionExecution {
+                agent: Some("worker".into()),
+                model: None,
+            }),
+        );
+        let role_patch = next_request(&listener, &mut rt).await;
         assert_eq!(
-            mode_patch.first,
+            role_patch.first,
             "PATCH /api/storage/config/ui?conditional=missions-v1 HTTP/1.1"
         );
-        let after_mode = mode_patch.body["patch"]["settings"]["missionProfileDefaults"].clone();
-        assert!(!after_mode.is_null());
+        let after_role = role_patch.body["patch"]["settings"]["missionProfileDefaults"].clone();
+        assert!(!after_role.is_null());
 
-        // While TaskMode PATCH is still in flight (and without a project!), click Reset profiles & confirm.
+        // While Role PATCH is still in flight (and without a project!), click Reset profiles & confirm.
         click(&mut rt, "trigger");
         tick(&mut rt);
         click(&mut rt, "mission-reset-profiles");
@@ -1160,26 +1176,26 @@ fn reset_profiles_works_without_project_and_succeeds_after_inflight_task_mode_pa
         click(&mut rt, "file-decision-confirm");
         tick(&mut rt);
 
-        // Complete TaskMode PATCH + authoritative GET.
-        mode_patch
+        // Complete Role PATCH + authoritative GET.
+        role_patch
             .reply(
                 200,
-                json!({"settings":{"locale":"en","missionProfileDefaults":after_mode}}),
+                json!({"settings":{"locale":"en","missionProfileDefaults":after_role}}),
             )
             .await;
-        let mode_get = next_request(&listener, &mut rt).await;
+        let role_get = next_request(&listener, &mut rt).await;
         assert_eq!(
-            mode_get.first,
+            role_get.first,
             "GET /api/storage/config/ui?authoritative=1 HTTP/1.1"
         );
-        mode_get
+        role_get
             .reply(
                 200,
-                json!({"settings":{"locale":"en","missionProfileDefaults":after_mode}}),
+                json!({"settings":{"locale":"en","missionProfileDefaults":after_role}}),
             )
             .await;
 
-        // Confirmed ResetProfiles must now send its PATCH preserving taskMode="independent" and clearing profiles.
+        // Confirmed ResetProfiles must now send its PATCH preserving any wire taskMode and clearing profiles.
         let reset_patch = next_request(&listener, &mut rt).await;
         assert_eq!(
             reset_patch.first,
@@ -1188,8 +1204,8 @@ fn reset_profiles_works_without_project_and_succeeds_after_inflight_task_mode_pa
         let after_reset = reset_patch.body["patch"]["settings"]["missionProfileDefaults"].clone();
         assert_eq!(
             after_reset,
-            json!([{"template":"all","profiles":{},"taskMode":"independent"}]),
-            "ResetProfiles must clear profiles while preserving the same-client TaskMode update"
+            json!([{"template":"all","profiles":{},"taskMode":"native"}]),
+            "ResetProfiles must clear profiles while preserving existing wire taskMode"
         );
         reset_patch
             .reply(

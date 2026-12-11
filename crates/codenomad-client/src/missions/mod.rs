@@ -47,7 +47,7 @@ pub use directory::{DirectoryChanged, DirectoryRead, is_auth_expired, never_sent
 pub use launch::{
     CalendarUnsupportedReason, CriteriaStructure, CriterionConnector, CriterionRole,
     LaunchCriterion, LaunchPolicy, MISSION_CALENDAR_LIMIT, MISSION_FILES_CHANGED_MAX,
-    MISSION_LAUNCH_CRITERIA_MAX, RepositoryEvent, RepositoryProvider,
+    MISSION_LAUNCH_CRITERIA_MAX, RepositoryEvent, RepositoryProvider, local_date_time_valid,
 };
 pub use lifecycle::{
     ControlReceipt, LifecycleAction, LifecycleOutcome, LifecycleRequest, LifecycleTarget,

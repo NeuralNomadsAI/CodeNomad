@@ -3,12 +3,9 @@ use codenomad_client::{
     backend::Backend,
     missions::{
         BodyDescriptor, ContentOutcome, ContentRefusal, ContentSelector, DeleteMissionOutcome,
-        ExecutionProfile, MISSION_OBJECTIVE_MAX, MissionPreferencesSnapshot, ModelRef, Profiles,
-        TaskMode, Template, content_digest,
+        ExecutionProfile, MISSION_OBJECTIVE_MAX, ModelRef, Profiles, Template, content_digest,
     },
-    settings::missions::{
-        MissionExecution, MissionModelRef, MissionProfiles, MissionTaskMode, MissionTemplate,
-    },
+    settings::missions::{MissionExecution, MissionModelRef, MissionProfiles, MissionTemplate},
 };
 use std::collections::BTreeMap;
 
@@ -137,37 +134,6 @@ pub(in crate::missions) fn to_settings_template(template: Template) -> MissionTe
         Template::Wayfinder => MissionTemplate::Wayfinder,
         Template::Delivery => MissionTemplate::Delivery,
         Template::Compare => MissionTemplate::Compare,
-    }
-}
-
-pub(in crate::missions) fn to_settings_task_mode(mode: TaskMode) -> MissionTaskMode {
-    match mode {
-        TaskMode::Native => MissionTaskMode::Native,
-        TaskMode::Independent => MissionTaskMode::Independent,
-    }
-}
-
-pub(in crate::missions) fn default_task_mode(
-    prefs: &MissionPreferencesSnapshot,
-    template: Template,
-) -> TaskMode {
-    let target = to_settings_template(template);
-    let specific = prefs
-        .defaults
-        .iter()
-        .find(|d| {
-            d.template
-                == codenomad_client::settings::missions::MissionDefaultScope::Template(target)
-        })
-        .and_then(|d| d.task_mode);
-    let base = prefs
-        .defaults
-        .iter()
-        .find(|d| d.template == codenomad_client::settings::missions::MissionDefaultScope::All)
-        .and_then(|d| d.task_mode);
-    match specific.or(base) {
-        Some(MissionTaskMode::Independent) => TaskMode::Independent,
-        _ => TaskMode::Native,
     }
 }
 

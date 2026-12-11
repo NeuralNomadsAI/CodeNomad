@@ -40,9 +40,8 @@ pub use icons::{
     X_MARK,
 };
 pub use panel::{
-    briefing_card, briefing_group, column, inset_box, panel, panel_scroll, panel_with_overlay,
-    panel_with_overlays, past_runs_section, programming_section, schedule_facts, section_band,
-    selected_detail_shell,
+    column, inset_box, panel, panel_scroll, panel_with_overlay, panel_with_overlays,
+    past_runs_section, programming_section, schedule_facts, section_band, selected_detail_shell,
 };
 pub use reader::{
     reader_column, reader_disclosure_trigger, reader_header, reader_info_row,

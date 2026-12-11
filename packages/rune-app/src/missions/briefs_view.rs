@@ -9,7 +9,7 @@ use rune_theme_codenomad::{
     button, catalogue, field_kit,
     git_panel::{
         self as theme,
-        ButtonLook::{Flat, Submit},
+        ButtonLook::{Neutral, Submit},
     },
     layout,
     missions::{self as mtheme, CalloutTone},
@@ -86,7 +86,7 @@ pub(super) fn view<S: 'static>(ui: &Panel, owner: Scoped<S>) -> Option<El> {
     let cancel_owner = owner.clone();
     let cancel_btn = theme::button(
         t("missions.control.cancel"),
-        Flat,
+        Neutral,
         ui.briefs.saving(),
         move |state: &mut S, tx| {
             if let Some(panel) = cancel_owner.get(state).0 {
@@ -117,7 +117,7 @@ pub(super) fn view<S: 'static>(ui: &Panel, owner: Scoped<S>) -> Option<El> {
                     model.name.clone()
                 };
                 body = body.child(
-                    theme::button(label, Flat, false, move |state: &mut S, tx| {
+                    theme::button(label, Neutral, false, move |state: &mut S, tx| {
                         if let Some(panel) = choose_owner.get(state).0 {
                             panel.apply_brief(&id);
                             tx.focus("mission-brief-choose", tx.focus_visible());
@@ -205,7 +205,7 @@ pub(super) fn view<S: 'static>(ui: &Panel, owner: Scoped<S>) -> Option<El> {
         body = body.child(
             theme::button(
                 t("missions.models.reload"),
-                Flat,
+                Neutral,
                 false,
                 move |state: &mut S, tx| {
                     if let Some(panel) = reload_owner.get(state).0 {

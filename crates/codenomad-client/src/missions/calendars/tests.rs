@@ -44,15 +44,15 @@ fn sample_summary(id: &str, status: Status, run_state: Option<RunState>) -> Summ
 
 fn sample_configuration(when: Vec<LaunchCriterion>) -> CalendarConfiguration {
     CalendarConfiguration {
-        title: "Daily review".into(),
-        objective: "Review open changes".into(),
+        title: Some("Daily review".into()),
+        objective: Some("Review open changes".into()),
         notes: None,
-        template: Template::Custom,
+        template: Some(Template::Custom),
         profiles: Some(custom_profiles()),
-        task_mode: TaskMode::Native,
+        task_mode: Some(TaskMode::Native),
         coordinator_session_id: None,
         parent_id: None,
-        launch: LaunchPolicy { when },
+        launch: Some(LaunchPolicy { when }),
     }
 }
 
@@ -312,7 +312,7 @@ fn calendar_configuration_validates_profiles_and_coordinator_serialization() {
 
     // Compare template requires distinct models for model-a and model-b.
     let mut compare = sample_configuration(vec![cron("0 9 * * *", "UTC")]);
-    compare.template = Template::Compare;
+    compare.template = Some(Template::Compare);
     let same = explicit_profile("build", "openai", "gpt-5");
     compare.profiles = Some(Profiles {
         coordinator: Some(same.clone()),
@@ -338,9 +338,74 @@ fn calendar_configuration_validates_profiles_and_coordinator_serialization() {
 
     // One-time Compare configuration without profiles also fails closed.
     let mut one_time_compare = sample_configuration(vec![LaunchCriterion::Now]);
-    one_time_compare.template = Template::Compare;
+    one_time_compare.template = Some(Template::Compare);
     one_time_compare.profiles = None;
     assert!(one_time_compare.validate().is_err());
+
+    // Saving an existing calendar without touching profiles (`profiles: None`, `paused: None`)
+    // succeeds for both metadata-only and schedule-only updates, while creation (`paused: Some`)
+    // and saves that supply partial profiles still require explicit role profiles.
+    let mut update_cfg = sample_configuration(vec![cron("0 10 * * *", "UTC")]);
+    update_cfg.profiles = None;
+    let update_schedule_only = CalendarSaveRequest {
+        configuration: update_cfg.clone(),
+        directory: None,
+        paused: None,
+    };
+    update_schedule_only.validate().unwrap();
+
+    let mut update_metadata_only = update_schedule_only.clone();
+    update_metadata_only.configuration.launch = None;
+    update_metadata_only.validate().unwrap();
+
+    let create_without_profiles = CalendarSaveRequest {
+        configuration: update_cfg,
+        directory: None,
+        paused: Some(false),
+    };
+    assert!(create_without_profiles.validate().is_err());
+
+    let mut partial_profiles_save = update_metadata_only;
+    partial_profiles_save.configuration.profiles = Some(Profiles {
+        coordinator: Some(ExecutionProfile {
+            agent: None,
+            model: Some(ModelRef {
+                provider_id: "openai".into(),
+                id: "gpt-5".into(),
+                variant: None,
+            }),
+        }),
+        roles: None,
+    });
+    assert!(partial_profiles_save.validate().is_err());
+
+    // When a save patch omits `template` (playbook unchanged), client validation must not assume
+    // `Custom` and reject non-Custom playbook roles such as Debug's roles.
+    let debug_profile = explicit_profile("build", "anthropic", "claude-sonnet");
+    let debug_roles = Template::Debug
+        .allowed_roles()
+        .iter()
+        .map(|role| ((*role).to_owned(), debug_profile.clone()))
+        .collect();
+    let debug_profiles_patch = CalendarSaveRequest {
+        configuration: CalendarConfiguration {
+            title: None,
+            objective: None,
+            notes: None,
+            template: None,
+            profiles: Some(Profiles {
+                coordinator: Some(debug_profile),
+                roles: Some(debug_roles),
+            }),
+            task_mode: None,
+            coordinator_session_id: None,
+            parent_id: None,
+            launch: None,
+        },
+        directory: None,
+        paused: None,
+    };
+    debug_profiles_patch.validate().unwrap();
 }
 
 #[test]

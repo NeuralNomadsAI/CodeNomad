@@ -216,7 +216,6 @@ impl State {
         scope: MissionDefaultScope,
         own_profiles: Option<&MissionProfiles>,
         inherited: Option<&MissionProfiles>,
-        task_mode: MissionTaskMode,
         disabled: bool,
         reset_disabled: bool,
         open_picker: Option<Picker>,
@@ -284,8 +283,11 @@ impl State {
                 text(title).text_role(TextRole::Button)
             };
 
-            let available_agents =
-                legal_profile_agents(catalog_agents, role == "coordinator", task_mode);
+            let available_agents = legal_profile_agents(
+                catalog_agents,
+                role == "coordinator",
+                MissionTaskMode::Native,
+            );
             let agent_picker = build_agent_picker(
                 index,
                 title,

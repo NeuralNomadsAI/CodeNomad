@@ -1,5 +1,8 @@
 //! Inline `launch.when` and calendar configuration editor view.
-use super::editor::{CalendarEditor, CriterionDraft, CriterionKind, ScheduleDraft, SchedulePicker};
+use super::{
+    cron_shortcut_view::cron_fields,
+    editor::{CalendarEditor, CriterionDraft, CriterionKind, ScheduleDraft, SchedulePicker},
+};
 use crate::{
     missions::{briefs::Editor as BriefEditor, briefs_view, view::Scoped},
     strings::{locale, t},
@@ -10,11 +13,13 @@ use codenomad_client::missions::{
 };
 use rune::{El, col, edit::TextEdit, text};
 use rune_theme_codenomad::{
-    Space, TextRole, button, catalogue, field_kit,
+    Space, TextRole,
+    button::{self, Button as ThemeButton},
+    catalogue, field_kit,
     file_row_actions::icons as row_icons,
     git_panel::{
         self as theme,
-        ButtonLook::{Flat, Submit, WithIcon},
+        ButtonLook::{Neutral, Submit},
     },
     icon_button::{IconButton, IconButtonProfile},
     layout::{self, Layout},
@@ -135,7 +140,7 @@ pub(super) fn editor_view<S: 'static>(
     let cancel_owner = owner.clone();
     let cancel_btn = theme::button(
         t("missions.control.cancel"),
-        Flat,
+        Neutral,
         busy,
         move |state, tx| {
             if let Some(panel) = cancel_owner.get(state).0 {
@@ -219,7 +224,7 @@ pub(in crate::missions) fn schedule_view<S: 'static>(
                 layout::action_row().child(
                     theme::button(
                         t("missions.scheduling.retained.replace"),
-                        Flat,
+                        Neutral,
                         busy,
                         move |state, tx| {
                             if let Some(panel) = replace_owner.get(state).0
@@ -252,20 +257,19 @@ pub(in crate::missions) fn schedule_view<S: 'static>(
         let add_owner = owner.clone();
         form = form.child(
             layout::action_row().child(
-                theme::button(
-                    t("missions.scheduling.addCriterion"),
-                    WithIcon(&theme::PLUS),
-                    busy || count >= MISSION_LAUNCH_CRITERIA_MAX,
-                    move |state, tx| {
+                ThemeButton::secondary(t("missions.scheduling.addCriterion"))
+                    .icon(&theme::PLUS)
+                    .disabled(busy || count >= MISSION_LAUNCH_CRITERIA_MAX)
+                    .on_press_tx(move |state: &mut S, tx| {
                         if let Some(panel) = add_owner.get(state).0
                             && let Some(ed) = panel.calendar_criteria_mut()
                         {
                             ed.add_criterion();
                             tx.instant();
                         }
-                    },
-                )
-                .key("mission-calendar-add-criterion"),
+                    })
+                    .build()
+                    .key("mission-calendar-add-criterion"),
             ),
         );
     }
@@ -349,15 +353,12 @@ fn criterion_card<S: 'static>(
             panel.set_calendar_schedule_picker(None);
         }
     })
-    .on_choose(move |state: &mut S, value, _| {
+    .on_choose_index(move |state: &mut S, option_index, _, _| {
         if let Some(panel) = kind_choose_owner.get(state).0
             && let Some(schedule) = panel.calendar_criteria_mut()
         {
             schedule.open_picker = None;
-            if let Some(next) = CriterionKind::ALL
-                .iter()
-                .copied()
-                .find(|kind| t(kind.label_key()) == value)
+            if let Some(&next) = CriterionKind::ALL.get(option_index)
                 && let Some(row) = schedule.criteria.get_mut(index)
             {
                 row.switch_kind(next, &schedule.default_zone);
@@ -452,25 +453,7 @@ fn criterion_fields<S: 'static>(
     layers: &mut Vec<El>,
 ) -> El {
     match draft.kind {
-        CriterionKind::Cron => card
-            .child(criterion_field(
-                &draft.primary,
-                t("missions.scheduling.cron"),
-                format!("mission-calendar-criterion-primary-{index}"),
-                owner.clone(),
-                index,
-                busy,
-                |row| &mut row.primary,
-            ))
-            .child(criterion_field(
-                &draft.secondary,
-                t("missions.scheduling.zone"),
-                format!("mission-calendar-criterion-secondary-{index}"),
-                owner,
-                index,
-                busy,
-                |row| &mut row.secondary,
-            )),
+        CriterionKind::Cron => cron_fields(card, draft, index, open_picker, busy, owner, layers),
         CriterionKind::FilesChanged => card.child(criterion_textarea(
             &draft.primary,
             t("missions.scheduling.files"),
@@ -660,15 +643,12 @@ fn build_provider_picker<S: 'static>(
             panel.set_calendar_schedule_picker(None);
         }
     })
-    .on_choose(move |state: &mut S, value, _| {
+    .on_choose_index(move |state: &mut S, option_index, _, _| {
         if let Some(panel) = choose_owner.get(state).0
             && let Some(schedule) = panel.calendar_criteria_mut()
         {
             schedule.open_picker = None;
-            if let Some(provider) = ALL_PROVIDERS
-                .iter()
-                .copied()
-                .find(|p| t(provider_label_key(*p)) == value)
+            if let Some(&provider) = ALL_PROVIDERS.get(option_index)
                 && let Some(row) = schedule.criteria.get_mut(index)
             {
                 row.provider = provider;
@@ -718,15 +698,12 @@ fn build_event_picker<S: 'static>(
             panel.set_calendar_schedule_picker(None);
         }
     })
-    .on_choose(move |state: &mut S, value, _| {
+    .on_choose_index(move |state: &mut S, option_index, _, _| {
         if let Some(panel) = choose_owner.get(state).0
             && let Some(schedule) = panel.calendar_criteria_mut()
         {
             schedule.open_picker = None;
-            if let Some(event) = ALL_EVENTS
-                .iter()
-                .copied()
-                .find(|e| t(repository_event_key(provider, *e)) == value)
+            if let Some(&event) = ALL_EVENTS.get(option_index)
                 && let Some(row) = schedule.criteria.get_mut(index)
             {
                 row.event = event;

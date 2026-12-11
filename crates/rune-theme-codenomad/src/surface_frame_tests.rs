@@ -300,11 +300,6 @@ fn centered_backdrop_and_migrated_cards_preserve_roles_and_surfaces() {
                         ))
                         .child(status_panel::mcp_server_card("MCP", text("server")))
                         .child(provider_usage::card([text("5h: 12%")]))
-                        .child(missions::briefing_card(
-                            "Briefing",
-                            None,
-                            vec![text("Ready")],
-                        ))
                         .child(missions::compare_verdict_card(
                             "Verdict", "A wins", "A", "B",
                         ))

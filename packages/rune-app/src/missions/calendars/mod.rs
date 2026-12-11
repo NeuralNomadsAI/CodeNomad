@@ -2,6 +2,8 @@
 //! Consumes `codenomad_client::missions::{calendars, launch, model}` for scheduled launch criteria,
 //! pre-first-launch matching, and repeated-passage history.
 mod coordinator;
+mod cron_shortcut;
+mod cron_shortcut_view;
 mod editor;
 mod editor_view;
 pub(super) mod summary;
@@ -397,6 +399,10 @@ impl Calendars {
         let Ok(request) = editor.build_request() else {
             return;
         };
+        if request.configuration.is_empty_patch() {
+            self.close_editor();
+            return;
+        }
         self.spawn_mutation(backend, wake, MutationOp::Save(id, Box::new(request)));
     }
 
@@ -484,8 +490,8 @@ async fn save_new_calendar(
     let expected_crons: Vec<_> = request
         .configuration
         .launch
-        .when
         .iter()
+        .flat_map(|launch| launch.when.iter())
         .filter_map(|item| match item {
             LaunchCriterion::Cron { expression, zone } => {
                 Some((expression.as_str(), zone.as_str()))

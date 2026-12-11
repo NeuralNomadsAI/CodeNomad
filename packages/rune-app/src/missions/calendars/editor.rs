@@ -1,5 +1,12 @@
 //! Structured `launch.when` and calendar configuration editor state.
-use super::summary::{local_timezone, primary_zone};
+use super::{
+    cron_shortcut::{
+        CronShortcut, DEFAULT_WEEKDAYS, HOUR_INTERVALS, MINUTE_INTERVALS, ParsedShortcut, format_daily,
+        format_hours, format_minutes, format_monthly, format_time, format_weekly, parse_cron,
+        parse_date, parse_month_day, parse_time, today_utc,
+    },
+    summary::{local_timezone, primary_zone},
+};
 use crate::missions::{one_time::CreateDraft, view::short_objective_title};
 use codenomad_client::missions::{
     CalendarConfiguration, CalendarLaunch, CalendarSaveRequest, CalendarUnsupportedReason,
@@ -37,7 +44,7 @@ impl CriterionKind {
 
     pub(crate) fn label_key(self) -> &'static str {
         match self {
-            Self::Cron => "missions.scheduling.shortcut.cron",
+            Self::Cron => "missions.scheduling.group.schedule",
             Self::FilesChanged => "missions.scheduling.condition.files-changed",
             Self::BranchCommits => "missions.scheduling.condition.branch-commits",
             Self::GithubNotification => "missions.scheduling.condition.github-notification",
@@ -62,6 +69,14 @@ pub(crate) struct CriterionDraft {
     pub(crate) author: TextEdit,
     pub(crate) provider: RepositoryProvider,
     pub(crate) event: RepositoryEvent,
+    pub(crate) shortcut: CronShortcut,
+    pub(crate) shortcut_time: TextEdit,
+    pub(crate) shortcut_hours: u8,
+    pub(crate) shortcut_minutes: u8,
+    pub(crate) shortcut_days: [bool; 7],
+    pub(crate) shortcut_month_day: TextEdit,
+    /// Date of a one-time launch (YYYY-MM-DD), with shortcut_time and the zone in secondary.
+    pub(crate) shortcut_date: TextEdit,
 }
 
 impl CriterionDraft {
@@ -74,15 +89,177 @@ impl CriterionDraft {
             author: TextEdit::new(""),
             provider: RepositoryProvider::Github,
             event: RepositoryEvent::PullRequestCreated,
+            shortcut: CronShortcut::Daily,
+            shortcut_time: TextEdit::new("09:00"),
+            shortcut_hours: 4,
+            shortcut_minutes: 15,
+            shortcut_days: DEFAULT_WEEKDAYS,
+            shortcut_month_day: TextEdit::new("1"),
+            shortcut_date: TextEdit::new(&today_utc()),
         }
     }
 
-    fn from_criterion(item: &LaunchCriterion, default_zone: &str) -> Option<Self> {
+    pub(crate) fn cron_shortcut(&self) -> CronShortcut {
+        self.shortcut
+    }
+
+    fn apply_parsed_shortcut(&mut self, parsed: ParsedShortcut) {
+        match parsed {
+            ParsedShortcut::Daily { hour, minute } => {
+                self.shortcut_time = TextEdit::new(&format_time(hour, minute));
+            }
+            ParsedShortcut::Hours { every } => {
+                self.shortcut_hours = every;
+            }
+            ParsedShortcut::Minutes { every } => {
+                self.shortcut_minutes = every;
+            }
+            ParsedShortcut::Weekly { hour, minute, days } => {
+                self.shortcut_time = TextEdit::new(&format_time(hour, minute));
+                self.shortcut_days = days;
+            }
+            ParsedShortcut::Monthly { hour, minute, day } => {
+                self.shortcut_time = TextEdit::new(&format_time(hour, minute));
+                self.shortcut_month_day = TextEdit::new(&day.to_string());
+            }
+            ParsedShortcut::Custom => {}
+        }
+    }
+
+    fn init_shortcut_from_cron(&mut self) {
+        let parsed = parse_cron(&self.primary.text);
+        self.shortcut = parsed.kind();
+        self.apply_parsed_shortcut(parsed);
+    }
+
+    pub(crate) fn sync_shortcuts_from_cron(&mut self) {
+        let parsed = parse_cron(&self.primary.text);
+        if self.shortcut != CronShortcut::Custom && self.shortcut != CronShortcut::Once {
+            self.shortcut = parsed.kind();
+        }
+        self.apply_parsed_shortcut(parsed);
+    }
+
+    pub(crate) fn select_cron_shortcut(&mut self, shortcut: CronShortcut) {
+        self.shortcut = shortcut;
+        let (hour, minute) = parse_time(&self.shortcut_time.text).unwrap_or((9, 0));
+        match shortcut {
+            CronShortcut::Daily => {
+                self.shortcut_time = TextEdit::new(&format_time(hour, minute));
+                self.primary = TextEdit::new(&format_daily(hour, minute));
+            }
+            CronShortcut::Hours => {
+                let every = if HOUR_INTERVALS.contains(&self.shortcut_hours) {
+                    self.shortcut_hours
+                } else {
+                    4
+                };
+                self.shortcut_hours = every;
+                self.primary = TextEdit::new(&format_hours(every));
+            }
+            CronShortcut::Minutes => {
+                let every = if MINUTE_INTERVALS.contains(&self.shortcut_minutes) {
+                    self.shortcut_minutes
+                } else {
+                    15
+                };
+                self.shortcut_minutes = every;
+                self.primary = TextEdit::new(&format_minutes(every));
+            }
+            CronShortcut::Weekly => {
+                if !self.shortcut_days.iter().any(|&d| d) {
+                    self.shortcut_days = DEFAULT_WEEKDAYS;
+                }
+                self.shortcut_time = TextEdit::new(&format_time(hour, minute));
+                if let Some(expr) = format_weekly(hour, minute, &self.shortcut_days) {
+                    self.primary = TextEdit::new(&expr);
+                }
+            }
+            CronShortcut::Monthly => {
+                let day = parse_month_day(&self.shortcut_month_day.text).unwrap_or(1);
+                self.shortcut_month_day = TextEdit::new(&day.to_string());
+                self.shortcut_time = TextEdit::new(&format_time(hour, minute));
+                self.primary = TextEdit::new(&format_monthly(hour, minute, day));
+            }
+            CronShortcut::Once => {
+                self.shortcut_time = TextEdit::new(&format_time(hour, minute));
+                if parse_date(&self.shortcut_date.text).is_none() {
+                    self.shortcut_date = TextEdit::new(&today_utc());
+                }
+            }
+            CronShortcut::Custom => {}
+        }
+    }
+
+    pub(crate) fn apply_shortcut_time(&mut self) {
+        let Some((hour, minute)) = parse_time(&self.shortcut_time.text) else {
+            return;
+        };
+        match self.cron_shortcut() {
+            CronShortcut::Daily => {
+                self.primary = TextEdit::new(&format_daily(hour, minute));
+            }
+            CronShortcut::Weekly => {
+                if let Some(expr) = format_weekly(hour, minute, &self.shortcut_days) {
+                    self.primary = TextEdit::new(&expr);
+                }
+            }
+            CronShortcut::Monthly => {
+                if let Some(day) = parse_month_day(&self.shortcut_month_day.text) {
+                    self.primary = TextEdit::new(&format_monthly(hour, minute, day));
+                }
+            }
+            CronShortcut::Hours | CronShortcut::Minutes | CronShortcut::Once | CronShortcut::Custom => {}
+        }
+    }
+
+    pub(crate) fn set_shortcut_hours(&mut self, every: u8) {
+        if HOUR_INTERVALS.contains(&every) {
+            self.shortcut_hours = every;
+            self.primary = TextEdit::new(&format_hours(every));
+        }
+    }
+
+    pub(crate) fn set_shortcut_minutes(&mut self, every: u8) {
+        if MINUTE_INTERVALS.contains(&every) {
+            self.shortcut_minutes = every;
+            self.primary = TextEdit::new(&format_minutes(every));
+        }
+    }
+
+    pub(crate) fn toggle_shortcut_weekday(&mut self, day_index: usize) {
+        if let Some(slot) = self.shortcut_days.get_mut(day_index) {
+            *slot = !*slot;
+            let (hour, minute) = parse_time(&self.shortcut_time.text).unwrap_or((9, 0));
+            if let Some(expr) = format_weekly(hour, minute, &self.shortcut_days) {
+                self.primary = TextEdit::new(&expr);
+            }
+        }
+    }
+
+    pub(crate) fn apply_shortcut_month_day(&mut self) {
+        let Some(day) = parse_month_day(&self.shortcut_month_day.text) else {
+            return;
+        };
+        let (hour, minute) = parse_time(&self.shortcut_time.text).unwrap_or((9, 0));
+        self.primary = TextEdit::new(&format_monthly(hour, minute, day));
+    }
+
+    pub(super) fn from_criterion(item: &LaunchCriterion, default_zone: &str) -> Option<Self> {
         let mut draft = Self::new_cron(default_zone);
         match item {
             LaunchCriterion::Cron { expression, zone } => {
                 draft.kind = CriterionKind::Cron;
                 draft.primary = TextEdit::new(expression);
+                draft.secondary = TextEdit::new(zone);
+                draft.init_shortcut_from_cron();
+            }
+            LaunchCriterion::At { at, zone } => {
+                let (date, time) = at.split_once('T')?;
+                draft.kind = CriterionKind::Cron;
+                draft.shortcut = CronShortcut::Once;
+                draft.shortcut_date = TextEdit::new(date);
+                draft.shortcut_time = TextEdit::new(time);
                 draft.secondary = TextEdit::new(zone);
             }
             LaunchCriterion::FilesChanged { paths } => {
@@ -154,40 +331,29 @@ impl CriterionDraft {
         if self.kind == next {
             return;
         }
-        *self = match next {
-            CriterionKind::Cron => Self::new_cron(default_zone),
-            CriterionKind::RepositoryActivity | CriterionKind::RemoteBranchCommits => Self {
-                kind: next,
-                primary: TextEdit::new(""),
-                secondary: TextEdit::new(if next == CriterionKind::RemoteBranchCommits {
+        let mut draft = Self::new_cron(default_zone);
+        draft.kind = next;
+        match next {
+            CriterionKind::Cron => {}
+            CriterionKind::RepositoryActivity | CriterionKind::RemoteBranchCommits => {
+                draft.primary = TextEdit::new("");
+                draft.secondary = TextEdit::new(if next == CriterionKind::RemoteBranchCommits {
                     "refs/heads/main"
                 } else {
                     ""
-                }),
-                host: TextEdit::new("github.com"),
-                author: TextEdit::new(""),
-                provider: RepositoryProvider::Github,
-                event: RepositoryEvent::PullRequestCreated,
-            },
-            CriterionKind::BranchCommits => Self {
-                kind: next,
-                primary: TextEdit::new(""),
-                secondary: TextEdit::new("refs/heads/main"),
-                host: TextEdit::new(""),
-                author: TextEdit::new(""),
-                provider: RepositoryProvider::Github,
-                event: RepositoryEvent::PullRequestCreated,
-            },
-            _ => Self {
-                kind: next,
-                primary: TextEdit::new(""),
-                secondary: TextEdit::new(""),
-                host: TextEdit::new(""),
-                author: TextEdit::new(""),
-                provider: RepositoryProvider::Github,
-                event: RepositoryEvent::PullRequestCreated,
-            },
-        };
+                });
+                draft.host = TextEdit::new("github.com");
+            }
+            CriterionKind::BranchCommits => {
+                draft.primary = TextEdit::new("");
+                draft.secondary = TextEdit::new("refs/heads/main");
+            }
+            _ => {
+                draft.primary = TextEdit::new("");
+                draft.secondary = TextEdit::new("");
+            }
+        }
+        *self = draft;
     }
 
     pub(crate) fn is_composing(&self) -> bool {
@@ -195,6 +361,9 @@ impl CriterionDraft {
             || self.secondary.is_composing()
             || self.host.is_composing()
             || self.author.is_composing()
+            || self.shortcut_time.is_composing()
+            || self.shortcut_month_day.is_composing()
+            || self.shortcut_date.is_composing()
     }
 
     fn to_criterion(&self) -> Result<LaunchCriterion, &'static str> {
@@ -202,6 +371,46 @@ impl CriterionDraft {
         let secondary = self.secondary.text.trim();
         let criterion = match self.kind {
             CriterionKind::Cron => {
+                match self.cron_shortcut() {
+                    CronShortcut::Daily => {
+                        if parse_time(&self.shortcut_time.text).is_none() {
+                            return Err("missions.scheduling.error.time");
+                        }
+                    }
+                    CronShortcut::Weekly => {
+                        if !self.shortcut_days.iter().any(|&d| d) {
+                            return Err("missions.scheduling.error.days");
+                        }
+                        if parse_time(&self.shortcut_time.text).is_none() {
+                            return Err("missions.scheduling.error.time");
+                        }
+                    }
+                    CronShortcut::Monthly => {
+                        if parse_month_day(&self.shortcut_month_day.text).is_none() {
+                            return Err("missions.scheduling.error.monthDay");
+                        }
+                        if parse_time(&self.shortcut_time.text).is_none() {
+                            return Err("missions.scheduling.error.time");
+                        }
+                    }
+                    CronShortcut::Once => {
+                        let Some(date) = parse_date(&self.shortcut_date.text) else {
+                            return Err("missions.scheduling.error.date");
+                        };
+                        let Some((hour, minute)) = parse_time(&self.shortcut_time.text) else {
+                            return Err("missions.scheduling.error.time");
+                        };
+                        if secondary.is_empty() {
+                            return Err("missions.scheduling.error.zone");
+                        }
+                        let once = LaunchCriterion::At {
+                            at: format!("{date}T{}", format_time(hour, minute)),
+                            zone: secondary.to_owned(),
+                        };
+                        return once.validate().map(|()| once).map_err(|_| "missions.scheduling.error.zone");
+                    }
+                    CronShortcut::Hours | CronShortcut::Minutes | CronShortcut::Custom => {}
+                }
                 if primary.is_empty() {
                     return Err("missions.scheduling.error.cron");
                 }
@@ -335,9 +544,11 @@ pub(crate) struct CalendarEditor {
     pub(crate) notes: TextEdit,
     pub(crate) template: Template,
     pub(crate) profiles: Option<Profiles>,
-    pub(crate) task_mode: TaskMode,
-    pub(crate) coordinator_session_id: Option<String>,
-    pub(crate) parent_id: Option<String>,
+    initial_title: String,
+    initial_objective: String,
+    initial_notes: String,
+    initial_template: Template,
+    initial_profiles: Option<Profiles>,
     pub(crate) schedule: ScheduleDraft,
     pub(crate) validation_error: Option<&'static str>,
 }
@@ -362,6 +573,7 @@ impl NewCalendar {
                 criteria: vec![CriterionDraft::new_cron(&zone)],
                 default_zone: zone,
                 retained_opaque: false,
+                initial_criteria: None,
                 open_picker: None,
             },
             coordinator: Default::default(),
@@ -393,15 +605,15 @@ impl NewCalendar {
         };
         checked_request(
             CalendarConfiguration {
-                title,
-                objective: objective.to_owned(),
+                title: Some(title),
+                objective: Some(objective.to_owned()),
                 notes: (!draft.notes.text.is_empty()).then(|| draft.notes.text.clone()),
-                template: draft.template,
+                template: Some(draft.template),
                 profiles: draft.wire_profiles(),
-                task_mode: TaskMode::Native,
+                task_mode: Some(TaskMode::Native),
                 coordinator_session_id: self.coordinator.selected_id().map(str::to_owned),
                 parent_id: draft.parent_id.clone(),
-                launch: self.schedule.build_policy()?,
+                launch: Some(self.schedule.build_policy()?),
             },
             Some(!draft.start_on_creation),
         )
@@ -411,6 +623,9 @@ impl NewCalendar {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum SchedulePicker {
     Kind(usize),
+    Shortcut(usize),
+    Hours(usize),
+    Minutes(usize),
     Provider(usize),
     Event(usize),
 }
@@ -418,71 +633,59 @@ pub(crate) enum SchedulePicker {
 pub(crate) struct ScheduleDraft {
     pub(crate) default_zone: String,
     pub(crate) retained_opaque: bool,
+    pub(crate) initial_criteria: Option<Vec<LaunchCriterion>>,
     pub(crate) criteria: Vec<CriterionDraft>,
     pub(crate) open_picker: Option<SchedulePicker>,
 }
 
+fn normalize_criterion(item: LaunchCriterion) -> LaunchCriterion {
+    match item {
+        LaunchCriterion::Cron { expression, zone } => LaunchCriterion::Cron {
+            expression: expression
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" "),
+            zone: zone.trim().to_owned(),
+        },
+        LaunchCriterion::At { at, zone } => LaunchCriterion::At { at: at.trim().to_owned(), zone: zone.trim().to_owned() },
+        other => other,
+    }
+}
+
+fn normalize_criteria(items: &[LaunchCriterion]) -> Vec<LaunchCriterion> {
+    items
+        .iter()
+        .cloned()
+        .map(normalize_criterion)
+        .collect()
+}
+
+pub(super) fn is_retained_policy(view: &CalendarView) -> bool {
+    ScheduleDraft::from_view(view).retained_opaque
+}
+
 impl CalendarEditor {
     pub(crate) fn from_view(view: &CalendarView) -> Self {
-        let default_zone = {
-            let zone = primary_zone(view);
-            if zone.is_empty() {
-                local_timezone()
-            } else {
-                zone.to_owned()
-            }
-        };
-        let (retained_opaque, criteria) = match &view.launch {
-            Some(CalendarLaunch::Criteria(policy)) => {
-                let mut rows = Vec::with_capacity(policy.when.len());
-                let mut opaque = false;
-                for item in &policy.when {
-                    if let Some(row) = CriterionDraft::from_criterion(item, &default_zone) {
-                        rows.push(row);
-                    } else {
-                        opaque = true;
-                        break;
-                    }
-                }
-                if opaque {
-                    (true, Vec::new())
-                } else {
-                    (false, rows)
-                }
-            }
-            Some(CalendarLaunch::Opaque(_)) => (true, Vec::new()),
-            None => {
-                let mut rows = Vec::new();
-                if let Some(when) = &view.mission.when {
-                    for item in when {
-                        if let Some(row) = CriterionDraft::from_criterion(item, &default_zone) {
-                            rows.push(row);
-                        }
-                    }
-                }
-                if rows.is_empty() {
-                    rows.push(CriterionDraft::new_cron(&default_zone));
-                }
-                (false, rows)
-            }
-        };
+        let schedule = ScheduleDraft::from_view(view);
+        let template = view.mission.template.unwrap_or(Template::Custom);
+        let profiles = view.mission.profiles.clone();
+        let raw_title = view.mission.title.as_deref().unwrap_or(&view.title);
+        let raw_objective = view.mission.objective.as_deref().unwrap_or("");
+        let raw_notes = view.mission.notes.as_deref().unwrap_or("");
         Self {
             brief_library: Default::default(),
             calendar_id: view.id.clone(),
-            title: TextEdit::new(view.mission.title.as_deref().unwrap_or(&view.title)),
-            objective: TextEdit::new(view.mission.objective.as_deref().unwrap_or("")),
-            notes: TextEdit::new(view.mission.notes.as_deref().unwrap_or("")),
-            template: view.mission.template.unwrap_or(Template::Custom),
-            profiles: view.mission.profiles.clone(),
-            task_mode: view.mission.task_mode.unwrap_or(TaskMode::Native),
-            coordinator_session_id: view.mission.coordinator_session_id.clone(),
-            parent_id: view.mission.parent_id.clone(),
-            schedule: ScheduleDraft {
-                default_zone,
-                retained_opaque,
-                criteria,
-                open_picker: None,
-            },
+            title: TextEdit::new(raw_title),
+            objective: TextEdit::new(raw_objective),
+            notes: TextEdit::new(raw_notes),
+            template,
+            profiles: profiles.clone(),
+            initial_title: raw_title.trim().to_owned(),
+            initial_objective: raw_objective.trim().to_owned(),
+            initial_notes: raw_notes.trim().to_owned(),
+            initial_template: template,
+            initial_profiles: profiles,
+            schedule,
             validation_error: None,
         }
     }
@@ -501,18 +704,45 @@ impl CalendarEditor {
     }
 
     fn build_request_inner(&self) -> Result<CalendarSaveRequest, &'static str> {
-        let notes = self.notes.text.trim();
+        let title_trimmed = self.title.text.trim();
+        let objective_trimmed = self.objective.text.trim();
+        let notes_trimmed = self.notes.text.trim();
+        let launch = if self.schedule.retained_opaque {
+            None
+        } else {
+            let policy = self.schedule.build_policy()?;
+            let normalized = normalize_criteria(&policy.when);
+            if self.schedule.initial_criteria.as_deref() == Some(normalized.as_slice()) {
+                None
+            } else {
+                Some(policy)
+            }
+        };
+        let template = (self.template != self.initial_template).then_some(self.template);
+        let profiles = if self.profiles != self.initial_profiles {
+            let Some(profiles) = self.profiles.as_ref() else {
+                return Err("missions.recurrence.profilesRequired");
+            };
+            if template.is_none() && profiles.validate_explicit_for_template(self.template).is_err()
+            {
+                return Err("missions.recurrence.profilesRequired");
+            }
+            Some(profiles.clone())
+        } else {
+            None
+        };
         checked_request(
             CalendarConfiguration {
-                title: self.title.text.trim().to_owned(),
-                objective: self.objective.text.trim().to_owned(),
-                notes: (!notes.is_empty()).then(|| notes.to_owned()),
-                template: self.template,
-                profiles: self.profiles.clone(),
-                task_mode: self.task_mode,
-                coordinator_session_id: self.coordinator_session_id.clone(),
-                parent_id: self.parent_id.clone(),
-                launch: self.schedule.build_policy()?,
+                title: (title_trimmed != self.initial_title).then(|| title_trimmed.to_owned()),
+                objective: (objective_trimmed != self.initial_objective)
+                    .then(|| objective_trimmed.to_owned()),
+                notes: (notes_trimmed != self.initial_notes).then(|| notes_trimmed.to_owned()),
+                template,
+                profiles,
+                task_mode: None,
+                coordinator_session_id: None,
+                parent_id: None,
+                launch,
             },
             None,
         )
@@ -520,12 +750,54 @@ impl CalendarEditor {
 }
 
 impl ScheduleDraft {
+    fn from_view(view: &CalendarView) -> Self {
+        let default_zone = {
+            let zone = primary_zone(view);
+            if zone.is_empty() {
+                local_timezone()
+            } else {
+                zone.to_owned()
+            }
+        };
+        let raw_when: Option<&[LaunchCriterion]> = match &view.launch {
+            Some(CalendarLaunch::Criteria(policy)) => Some(policy.when.as_slice()),
+            Some(CalendarLaunch::Opaque(_)) => None,
+            None => view.mission.when.as_deref(),
+        };
+        let loaded = raw_when.and_then(|when| {
+            let mut rows = Vec::with_capacity(when.len());
+            for item in when {
+                rows.push(CriterionDraft::from_criterion(item, &default_zone)?);
+            }
+            let draft = Self {
+                default_zone: default_zone.clone(),
+                retained_opaque: false,
+                initial_criteria: None,
+                criteria: rows,
+                open_picker: None,
+            };
+            let policy = draft.build_policy().ok()?;
+            Some(Self {
+                initial_criteria: Some(normalize_criteria(&policy.when)),
+                ..draft
+            })
+        });
+        loaded.unwrap_or_else(|| Self {
+            default_zone,
+            retained_opaque: true,
+            initial_criteria: None,
+            criteria: Vec::new(),
+            open_picker: None,
+        })
+    }
+
     pub(crate) fn is_composing(&self) -> bool {
         self.criteria.iter().any(CriterionDraft::is_composing)
     }
 
     pub(crate) fn replace_retained(&mut self) {
         self.retained_opaque = false;
+        self.initial_criteria = None;
         self.criteria = vec![CriterionDraft::new_cron(&self.default_zone)];
         self.open_picker = None;
     }

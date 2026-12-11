@@ -166,13 +166,6 @@ impl MissionTaskMode {
             _ => None,
         }
     }
-
-    pub const fn label_key(self) -> &'static str {
-        match self {
-            Self::Native => "missions.taskMode.native",
-            Self::Independent => "missions.taskMode.independent",
-        }
-    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

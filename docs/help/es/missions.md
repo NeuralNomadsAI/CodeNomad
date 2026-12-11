@@ -22,11 +22,11 @@ Los agentes pueden consultar todas las Misiones del proyecto, incluidas las tuya
 
 También pueden diagnosticar la programación, preparar sus ajustes conservando un OFF explícito y reanudar una edición parcial confirmada con la solicitud original.
 
-En las Missions puntuales, los agentes pueden iniciar, reanudar, pausar suavemente, interrumpir de inmediato, detener, editar, eliminar, recuperar la coordinación tras un fallo y pedir un informe pendiente o una actualización. Esto incluye las Missions que usted creó, con las mismas comprobaciones de admisión y revisión del panel. La eliminación sigue su preferencia para las sesiones administradas salvo indicación expresa. Las acciones y limpiezas sin confirmar conservan su identidad original; los agentes leen el estado guardado antes de continuar explícitamente una acción parcial confirmada.
+En las Missions puntuales, los agentes pueden iniciar, reanudar, pausar suavemente, interrumpir de inmediato, detener, editar, eliminar, recuperar la coordinación tras un fallo o pedir un informe pendiente. Esto incluye las Missions que usted creó, con las mismas comprobaciones de admisión y revisión del panel. La eliminación sigue su preferencia para las sesiones administradas salvo indicación expresa. Las acciones y limpiezas sin confirmar conservan su identidad original; los agentes leen el estado guardado antes de continuar explícitamente una acción parcial confirmada.
 
-**Configuración** carga opcionalmente objetivo, notas, guion, perfiles y sesiones guardados. Su nombre proporciona el título editable. Revisa los campos.
+**Configuración** carga opcionalmente objetivo, notas, guion y perfiles guardados. Su nombre proporciona el título editable. Revisa los campos.
 
-Los agentes pueden leer, guardar, reemplazar o renombrar, eliminar y reparar configuraciones, incluidas las instrucciones de una Misión existente. También pueden cambiar los perfiles y las sesiones predeterminados globalmente o por guion, restaurar la herencia, restablecer preferencias inválidas y cambiar la preferencia de eliminación de conversaciones de tareas. La biblioteca y estas preferencias se aplican a todos los proyectos del perfil de CodeNomad. La profundidad de subagentes del proyecto admite 1–10 o **Heredar**, incluida la reparación de un bloque de configuración vacío. Cada cambio comprueba el último valor leído y conserva las modificaciones humanas posteriores.
+Los agentes pueden leer, guardar, reemplazar o renombrar, eliminar y reparar configuraciones, incluidas las instrucciones de una Misión existente. También pueden cambiar los perfiles predeterminados globalmente o por guion, restaurar la herencia, restablecer preferencias inválidas y cambiar la preferencia de eliminación de conversaciones de tareas. La biblioteca y estas preferencias se aplican a todos los proyectos del perfil de CodeNomad. La profundidad de subagentes del proyecto admite 1–10 o **Heredar**, incluida la reparación de un bloque de configuración vacío. Cada cambio comprueba el último valor leído y conserva las modificaciones humanas posteriores.
 
 **Guardar configuración**, abajo junto a **Cancelar** y **Crear**, asigna un nombre y guarda una configuración reutilizable. La programación y **Iniciar automáticamente** son opciones distintas. Usa el engranaje de misiones para abrir **Configuración** y elige **Misiones** para ver la biblioteca de configuraciones. Eliminar una configuración conserva las misiones y conversaciones existentes.
 
@@ -44,9 +44,7 @@ Para sustituir una configuración guardada, usa su nombre y elige **Reemplazar**
 
 Los permisos nativos siguen vigentes. Commits, pushes, pull requests y cambios en el seguimiento de incidencias requieren pedir expresamente esa acción en el objetivo o las Notas.
 
-### Delegación y profundidad {#profiles}
-
-En **Sesiones de tareas**, elige **Subagentes nativos** bajo el coordinador o **Sesiones independientes**. Ambas opciones respetan los permisos y límites de anidación de OpenCode.
+### Profundidad de subagentes {#profiles}
 
 **Profundidad de subagentes** afecta a todas las conversaciones OpenCode del proyecto. **Heredar** o 1–10 se guarda inmediatamente. El **ⓘ** muestra profundidad efectiva observada, permisos y archivos de configuración. Si se conoce la profundidad heredada efectiva, el selector muestra **Heredar ({depth})**.
 
@@ -70,9 +68,9 @@ Establece valores por defecto para **Todas las misiones** o un guion concreto. C
 
 Si el inicio automático de una Misión de una sola ejecución no se confirma, usa **Comprobar estado** en la Misión creada antes de reintentar.
 
-### Mantener activo al coordinador con /goal {#coordinator-goal}
+### `/goal` del coordinador {#coordinator-goal}
 
-**Mantener activo al coordinador con /goal** está desactivado por defecto. Para una misión única, configúralo en el formulario de creación. Para una programada, créala con **Horario** y luego usa **Editar la misión seleccionada** para activarlo en lanzamientos futuros. Si está activado, iniciar la misión activa `/goal` de OpenCode para el coordinador. Pausar o reanudar la misión hace lo mismo con el objetivo; finalizarla o detenerla lo elimina. Mientras la misión está en ejecución, Misiones reanuda automáticamente hasta tres veces un objetivo pausado por un reinicio de OpenCode. A partir de entonces, el objetivo sigue en pausa. La recuperación funciona con CodeNomad cerrado si las automatizaciones de OpenCode están activadas. Se conservan las pausas manuales, por bloqueo o por límite de rondas. El estado y los controles del objetivo aparecen en el resumen de la misión.
+Iniciar una misión única o lanzar una pasada programada activa automáticamente `/goal` de OpenCode para el coordinador. Pausar o reanudar la misión hace lo mismo con el objetivo; finalizarla o detenerla lo elimina. Mientras la misión está en ejecución, Misiones reanuda automáticamente hasta tres veces un objetivo pausado por un reinicio de OpenCode. A partir de entonces, el objetivo sigue en pausa. La recuperación funciona con CodeNomad cerrado si las automatizaciones de OpenCode están activadas. Se conservan las pausas manuales, por bloqueo o por límite de rondas. El estado y los controles del objetivo aparecen en el resumen de la misión.
 
 ## Programación {#daily-schedules}
 
@@ -80,11 +78,11 @@ Una Misión con un horario repetido o un evento sigue siendo una sola fila de la
 
 ### Criterios {#native-scheduling}
 
-En el formulario de creación, elige **Horario** en **Lanzar cuando**. El primer criterio es **Avanzado (cron)**, con `0 9 * * *` en **Expresión cron** (a diario a las 09:00).
+En el formulario de creación, elige **Horario** en **Lanzar cuando**. El primer criterio es **Horario**, que comienza en **Todos los días** a las `09:00` (`0 9 * * *` en **Expresión cron**).
 
-Edita **Expresión cron** para definir el horario. En cron siempre aparece **Zona horaria guardada (IANA)** con la zona local detectada o `UTC` si no se detecta.
+Elige un atajo de repetición (**Todos los días**, **Cada N horas**, **Cada N minutos**, **Días de la semana elegidos** o **Un día de cada mes**) para rellenar **Expresión cron**, o edita **Expresión cron** directamente (**Avanzado (cron)**). **Un día de cada mes** omite los meses que no tienen el día elegido. **Zona horaria guardada (IANA)** siempre aparece para un horario y parte de la zona local detectada, o `UTC` si no se detecta. **Una vez, en una fecha** lanza la misión una sola vez, en la **Fecha** y la hora indicadas, en la zona horaria del horario; no se puede combinar con una condición de evento.
 
-**Añadir un criterio** añade otra fila cron. Pulsa el botón de tipo de una fila para recorrer los tipos de criterio; al cambiar de tipo se restablecen sus campos. Usa ↑ y ↓ para reordenar las filas y la papelera para quitar una. Conserva al menos un criterio.
+**Añadir un criterio** añade otra fila de horario. Usa el selector de tipo de una fila para elegir entre **Horario** y criterios de evento; al cambiar de tipo se restablecen sus campos. Usa ↑ y ↓ para reordenar las filas y la papelera para quitar una. Conserva al menos un criterio.
 
 La programación funciona mientras estén disponibles el servicio OpenCode y su host de ejecución.
 
@@ -99,9 +97,9 @@ Las comprobaciones usan `gh`, `glab` o `tea` en el host de ejecución de OpenCod
 En **Nuevos commits en una rama local**, escribe el directorio del repositorio local en **Repositorio** y el nombre de la rama en **Rama**. En **Nuevos commits en una rama remota**, recorre los proveedores con el botón y completa **Git**, **Repositorio** (`owner/repository`) y **Rama**. En **Cambios en archivos explícitos**, introduce una sola ruta relativa al proyecto en **Rutas relativas de archivos (una por línea)**. El campo admite una sola línea y elimina los saltos de línea al pegar. Añade un criterio distinto por archivo.
 
 - **o**: Combina horarios adyacentes o eventos adyacentes.
-- **si**: Convierte en condiciones los eventos tras los horarios. A la hora programada, uno debe haber cambiado desde la última ejecución correcta.
+- **si**: Convierte en condiciones los eventos tras los horarios. A la hora programada, uno debe haber cambiado desde el punto de control guardado de ese horario.
 
-Los eventos iniciales se comprueban cada 15 minutos. El primer inicio fija la referencia; el éxito la avanza y el fallo la conserva. Las pasadas no se solapan.
+Las programaciones solo de eventos creadas en el formulario comprueban los eventos iniciales cada 15 minutos (las programaciones guardadas pueden usar otra cadencia). La primera comprobación programada establece la referencia, por lo que los cambios anteriores pasan a formar parte de ella sin lanzar una ejecución; el punto de control avanza cuando se activa un lanzamiento, de modo que un lanzamiento fallido no vuelve a dispararse por el mismo evento. Las pasadas no se solapan.
 
 ### Contadores e historial {#scheduling-limits}
 
@@ -119,7 +117,7 @@ La comprobación de una rama remota lee directamente el repositorio que indicast
 
 El chevrón despliega o contrae las tareas de una misión. Haz clic en una fila para seleccionar la misión o la tarea; las acciones de la selección quedan en el encabezado. Una misión sin tareas no tiene chevrón. **Filtrar misiones** filtra el directorio cargado. Las misiones únicas y recurrentes comparten una lista, con la actividad más reciente primero; una ejecución programada en curso encabeza la lista.
 
-El icono del ojo muestra u oculta **Resumen** en el lector central y sigue tu selección mientras está activo. Selecciona la misión y elige **Abrir conversación** para ir al coordinador, o selecciona una tarea y elige **Abrir la conversación de la tarea** si está disponible. **Más acciones** (⋯) contiene los comandos disponibles de actualización, interrupción, guardado de configuración y edición.
+El icono del ojo muestra u oculta **Resumen** en el lector central y sigue tu selección mientras está activo. Selecciona la misión y elige **Abrir conversación** para ir al coordinador, o selecciona una tarea y elige **Abrir la conversación de la tarea** si está disponible. **Más acciones** (⋯) contiene los comandos disponibles de interrupción, guardado de configuración y edición.
 
 La selección, las secciones expandidas y el lector pertenecen a cada pestaña de proyecto y se restauran con ella. Las pestañas duplicadas pueden leer informes distintos o mantener un informe en una y la conversación, un archivo o una vista previa web en otra. Abrir o cerrar un lector cambia solo esa pestaña; el trabajo de las Misiones y las confirmaciones de lectura de resultados terminados siguen compartidos dentro de la ventana.
 
@@ -146,11 +144,11 @@ Las tareas retiradas conservan historial.
 
 ### Preguntas y decisiones {#questions}
 
-Se pide al coordinador que resuelva lo que pueda y solo solicite decisiones, consentimiento o credenciales pendientes. Responde en el panel de interrupciones. Con **Subagentes nativos**, selecciona la tarea de decisión para ver el resultado y **Resumen**, además de **Siguientes pasos recomendados** y **Pruebas** si se incluyen. Una tarea terminada sin informe actual muestra **Hecha** y, si está disponible, **Nota del coordinador**. Con **Sesiones independientes**, el coordinador registra las decisiones en **Notas**. Consulta los [Guiones](playbooks.md).
+Se pide al coordinador que resuelva lo que pueda y solo solicite decisiones, consentimiento o credenciales pendientes. Responde en el panel de interrupciones. Selecciona una tarea de decisión para ver el resultado y **Resumen**, además de **Siguientes pasos recomendados** y **Pruebas** si se incluyen. Una tarea terminada sin informe actual muestra **Hecha** y, si está disponible, **Nota del coordinador**. Consulta los [Guiones](playbooks.md).
 
-### Informes de progreso {#briefings}
+### Progreso y resumen {#briefings}
 
-Se pide al coordinador que publique su evaluación en los hitos clave. Para solicitar otro informe, elige **Pedir una actualización** en **Más acciones** y léelo en **Resumen**.
+Abre **Resumen** en el lector central para consultar los logros registrados, los obstáculos informados y el resumen final del coordinador, o elige **Abrir conversación** para escribir directamente al coordinador.
 
 ## Contexto y resultados {#context-flow}
 
@@ -180,7 +178,7 @@ Una misión puntual interrumpida o fallida puede ofrecer **Recuperar la misión 
 
 La limpieza de conversaciones de tareas es una opción de Misiones puntuales. Eliminar programaciones nativas conserva sus conversaciones.
 
-Elige **Editar la misión seleccionada** en **Más acciones**. Para una misión programada, el editor del panel permite cambiar **Título**, **Objetivo**, **Notas**, **Mantener activo al coordinador con /goal** y los criterios de programación. Para una misión única, el formulario compartido permite editar los campos de preparación desbloqueados antes del primer lanzamiento y, cuando se permita, el objetivo y las notas después. Las explicaciones junto a los campos bloqueados indican la restricción.
+Elige **Editar la misión seleccionada** en **Más acciones**. Para una misión programada, el editor del panel permite cambiar **Título**, **Objetivo**, **Notas** y los criterios de programación. Para una misión única, el formulario compartido permite editar los campos de preparación desbloqueados antes del primer lanzamiento y, cuando se permita, el objetivo y las notas después. Las explicaciones junto a los campos bloqueados indican la restricción.
 
 Detén el trabajo antes de eliminarlo. La Misión puntual se elimina tras una confirmación; **No volver a preguntar** la omite hasta que reactives **Confirmar antes de eliminar una misión** en **Configuración → General**. Eliminar programación cierra primero futuros inicios.
 

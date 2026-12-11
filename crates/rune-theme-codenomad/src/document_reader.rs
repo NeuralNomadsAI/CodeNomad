@@ -827,11 +827,11 @@ mod mermaid_tests {
 
     #[test]
     fn header_keeps_close_in_viewport_and_title_readable_with_many_actions_at_460px() {
-        let long_title =
+        const LONG_TITLE: &str =
             "packages/rune-app/src/files/very/deeply/nested/document_reader_header_example.rs";
-        let directory = "D:/CodeNomad/workspace/subdir";
-        let status = "Collapsed · Read-only";
-        let expected_subtitle = format!("{directory} · {status}");
+        const DIRECTORY: &str = "D:/CodeNomad/workspace/subdir";
+        const STATUS: &str = "Collapsed · Read-only";
+        let expected_subtitle = format!("{DIRECTORY} · {STATUS}");
         let mut rt = rune::Runtime::new(
             (),
             |_, cx| {
@@ -854,7 +854,7 @@ mod mermaid_tests {
                         |_: &mut (), _| {},
                     )
                     .key("file-close");
-                    header(long_title, directory, Some(status), actions, Some(close))
+                    header(LONG_TITLE, DIRECTORY, Some(STATUS), actions, Some(close))
                         .key("doc-header")
                 })
             },
@@ -869,7 +869,7 @@ mod mermaid_tests {
             .expect("file-close button");
         let title_el = nodes
             .iter()
-            .find(|el| el.text.as_deref() == Some(long_title))
+            .find(|el| el.text.as_deref() == Some(LONG_TITLE))
             .expect("header title");
         let subtitle_el = nodes
             .iter()
@@ -890,7 +890,7 @@ mod mermaid_tests {
             "title must retain readable width instead of collapsing to 0: {:?}",
             title_el.rect
         );
-        assert_eq!(title_el.help.as_deref(), Some(long_title));
+        assert_eq!(title_el.help.as_deref(), Some(LONG_TITLE));
         assert_eq!(
             subtitle_el.help.as_deref(),
             Some(expected_subtitle.as_str()),

@@ -7,10 +7,7 @@ pub(super) use self::drafts::{
     CreateDraft, CreatePicker, DeleteDraft, EditDraft, Mode, PollEffect, ReadFieldError,
 };
 use self::wire::read_whole_field;
-pub(super) use self::wire::{
-    default_task_mode, read_brief_field, to_settings_task_mode, to_settings_template,
-    to_wire_profiles,
-};
+pub(super) use self::wire::{read_brief_field, to_settings_template, to_wire_profiles};
 use super::{detail::CancelToken, lifecycle::LifecycleUpdates};
 use crate::platform::{self, reads::Reads};
 use codenomad_client::{
@@ -19,7 +16,7 @@ use codenomad_client::{
     bounded,
     missions::{
         CreateMissionOutcome, CreationReceipt, DeleteMissionOutcome, MissionPreferencesSnapshot,
-        TaskMode, Template, UpdateMissionOutcome, request_id,
+        Template, UpdateMissionOutcome, request_id,
     },
     settings::missions::{MissionCatalog, read_mission_catalog},
 };
@@ -330,7 +327,6 @@ impl OneTimeController {
         title: &str,
         revision: u64,
         template: Template,
-        task_mode: TaskMode,
         fetch_objective: bool,
         fetch_notes: bool,
         notes_allow_not_found: bool,
@@ -351,7 +347,6 @@ impl OneTimeController {
             title: title.to_owned(),
             expected_revision: revision,
             template,
-            task_mode,
             objective: TextEdit::new(""),
             notes: TextEdit::new(""),
             fetch_objective,

@@ -826,8 +826,15 @@ fn native_flush_exits_promptly_when_missions_queued_edit_cannot_start_after_tran
         shared.borrow_mut().missions.set_pre_patch_gate(patch_gate);
         click(&mut rt, "mission-delete-sessions");
         tick(&mut rt);
-        click(&mut rt, "mission-task-mode-trigger");
-        click_option(&mut rt, "mission-task-mode", "Independent sessions");
+        shared.borrow_mut().missions.queue_role_edit(
+            codenomad_client::settings::missions::MissionDefaultScope::All,
+            "coordinator",
+            None,
+            Some(codenomad_client::settings::missions::MissionExecution {
+                agent: Some("lead".into()),
+                model: None,
+            }),
+        );
         tick(&mut rt);
         assert!(
             shared.borrow().missions.defaults_writing(),

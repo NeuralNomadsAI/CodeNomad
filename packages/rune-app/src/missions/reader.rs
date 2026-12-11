@@ -39,7 +39,6 @@ pub(crate) enum ReaderTarget {
     },
     Playbook {
         template: Template,
-        task_mode: TaskMode,
     },
 }
 
@@ -65,11 +64,11 @@ pub(crate) struct Reader {
     lookup_failed: Option<String>,
     focus_close_pending: bool,
     navigation_epoch: u64,
-    playbooks: HashMap<TaskMode, PlaybookDetails>,
-    playbook_failed: HashSet<TaskMode>,
-    playbook_flight: Option<(TaskMode, CancelToken)>,
-    playbook_out: Sender<(TaskMode, Result<PlaybookDetails, ()>)>,
-    playbook_in: Receiver<(TaskMode, Result<PlaybookDetails, ()>)>,
+    playbooks: Option<PlaybookDetails>,
+    playbook_failed: bool,
+    playbook_flight: Option<CancelToken>,
+    playbook_out: Sender<Result<PlaybookDetails, ()>>,
+    playbook_in: Receiver<Result<PlaybookDetails, ()>>,
     coordinator_goal: coordinator_goal::CoordinatorGoal,
 }
 
@@ -89,8 +88,8 @@ impl Default for Reader {
             lookup_failed: None,
             focus_close_pending: false,
             navigation_epoch: 0,
-            playbooks: HashMap::new(),
-            playbook_failed: HashSet::new(),
+            playbooks: None,
+            playbook_failed: false,
             playbook_flight: None,
             playbook_out,
             playbook_in,
@@ -193,11 +192,8 @@ impl Reader {
         self.lookup_failed = None;
     }
 
-    pub(crate) fn open_playbook(&mut self, template: Template, task_mode: TaskMode) {
-        let next = ReaderTarget::Playbook {
-            template,
-            task_mode,
-        };
+    pub(crate) fn open_playbook(&mut self, template: Template) {
+        let next = ReaderTarget::Playbook { template };
         if self.target.as_ref() != Some(&next) {
             self.navigation_epoch = self.navigation_epoch.wrapping_add(1);
             self.cache.cancel_all_flights();
@@ -212,17 +208,17 @@ impl Reader {
         }
     }
 
-    pub(super) fn playbook_details(&self, task_mode: TaskMode) -> Option<&PlaybookDetails> {
-        self.playbooks.get(&task_mode)
+    pub(super) fn playbook_details(&self) -> Option<&PlaybookDetails> {
+        self.playbooks.as_ref()
     }
 
-    pub(super) fn playbook_failed(&self, task_mode: TaskMode) -> bool {
-        self.playbook_failed.contains(&task_mode)
+    pub(super) fn playbook_failed(&self) -> bool {
+        self.playbook_failed
     }
 
     pub(super) fn retry_playbook(&mut self) {
-        if let Some(ReaderTarget::Playbook { task_mode, .. }) = self.target {
-            self.playbook_failed.remove(&task_mode);
+        if matches!(self.target, Some(ReaderTarget::Playbook { .. })) {
+            self.playbook_failed = false;
         }
     }
 
@@ -332,10 +328,10 @@ impl Reader {
         self.cache.invalidate_all();
         self.lookup_missing = None;
         self.lookup_failed = None;
-        if let Some((_, cancel)) = self.playbook_flight.take() {
+        if let Some(cancel) = self.playbook_flight.take() {
             cancel.cancel();
         }
-        self.playbook_failed.clear();
+        self.playbook_failed = false;
         self.coordinator_goal.invalidate();
     }
 
@@ -466,48 +462,41 @@ impl Reader {
         wake: &Wake,
     ) -> bool {
         let mut changed = false;
-        while let Ok((mode, result)) = self.playbook_in.try_recv() {
-            if self
-                .playbook_flight
-                .as_ref()
-                .is_some_and(|(m, _)| *m == mode)
-            {
-                self.playbook_flight = None;
-            }
+        while let Ok(result) = self.playbook_in.try_recv() {
+            self.playbook_flight = None;
             match result {
                 Ok(details) => {
-                    self.playbooks.insert(mode, details);
-                    self.playbook_failed.remove(&mode);
+                    self.playbooks = Some(details);
+                    self.playbook_failed = false;
                 }
                 Err(()) => {
-                    self.playbook_failed.insert(mode);
+                    self.playbook_failed = true;
                 }
             }
             changed = true;
         }
-        if let Some(ReaderTarget::Playbook { task_mode, .. }) = self.target
-            && !self.playbooks.contains_key(&task_mode)
-            && !self.playbook_failed.contains(&task_mode)
-            && self
-                .playbook_flight
-                .as_ref()
-                .is_none_or(|(m, _)| *m != task_mode)
+        if matches!(self.target, Some(ReaderTarget::Playbook { .. }))
+            && self.playbooks.is_none()
+            && !self.playbook_failed
+            && self.playbook_flight.is_none()
         {
-            if let Some((_, old)) = self.playbook_flight.take() {
-                old.cancel();
-            }
             let (cancel, signal) = CancelToken::new();
-            self.playbook_flight = Some((task_mode, cancel));
+            self.playbook_flight = Some(cancel);
             let backend = backend.clone();
             let out = self.playbook_out.clone();
             let wake = wake.clone();
             platform::spawn(async move {
                 let res = signal
-                    .run(async { backend.mission_playbooks(task_mode).await.map_err(|_| ()) })
+                    .run(async {
+                        backend
+                            .mission_playbooks(TaskMode::Native)
+                            .await
+                            .map_err(|_| ())
+                    })
                     .await;
                 if let Some(res) = res
                     && !signal.is_cancelled()
-                    && out.send((task_mode, res)).await.is_ok()
+                    && out.send(res).await.is_ok()
                 {
                     wake();
                 }
@@ -627,20 +616,12 @@ impl Reader {
             ReaderTarget::Overview { .. } => {
                 let root = &snapshot.header.root;
                 let has_summary = root.body("summary").is_some_and(|b| b.characters > 0);
-                let has_briefing =
-                    !has_summary && root.body("briefing").is_some_and(|b| b.characters > 0);
                 if has_summary {
                     push_paged(
                         &mut out,
                         "summary",
                         ContentSelector::mission("summary"),
                         root.body("summary"),
-                    );
-                } else if has_briefing {
-                    push_whole(
-                        &mut out,
-                        ContentSelector::mission("briefing"),
-                        root.body("briefing"),
                     );
                 } else {
                     let (recorded, blockers) = overview_progress(snapshot);

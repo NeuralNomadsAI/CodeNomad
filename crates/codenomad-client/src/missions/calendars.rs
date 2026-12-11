@@ -347,14 +347,18 @@ impl CalendarView {
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CalendarConfiguration {
-    pub title: String,
-    pub objective: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub objective: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub notes: Option<String>,
-    pub template: Template,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub template: Option<Template>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub profiles: Option<Profiles>,
-    pub task_mode: TaskMode,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task_mode: Option<TaskMode>,
     #[serde(
         rename = "coordinatorSessionID",
         default,
@@ -363,54 +367,101 @@ pub struct CalendarConfiguration {
     pub coordinator_session_id: Option<String>,
     #[serde(rename = "parentID", default, skip_serializing_if = "Option::is_none")]
     pub parent_id: Option<String>,
-    pub launch: LaunchPolicy,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub launch: Option<LaunchPolicy>,
 }
 
 impl CalendarConfiguration {
+    pub fn is_empty_patch(&self) -> bool {
+        self.title.is_none()
+            && self.objective.is_none()
+            && self.notes.is_none()
+            && self.template.is_none()
+            && self.profiles.is_none()
+            && self.launch.is_none()
+    }
+
     /// Client-side validation mirroring `missionConfigurationSchema` in `launch-policy.ts`.
     /// IANA zone membership, cron minute syntax, and the 64 KiB canonical JSON cap remain
     /// server-authoritative (`400 calendar-input-invalid` -> `CalendarOutcome::InvalidInput`).
     pub fn validate(&self) -> Result<()> {
-        let title = self.title.trim();
-        if title.is_empty()
-            || title.encode_utf16().count() > 60
-            || title.contains(['\r', '\n'])
-            || self.objective.is_empty()
-            || self.objective.encode_utf16().count() > 20_000
-            || self
-                .notes
-                .as_deref()
-                .is_some_and(|notes| notes.encode_utf16().count() > 20_000)
+        self.validate_with_profile_requirement(true)
+    }
+
+    pub(crate) fn validate_with_profile_requirement(
+        &self,
+        require_explicit_profiles: bool,
+    ) -> Result<()> {
+        if let Some(raw_title) = &self.title {
+            let title = raw_title.trim();
+            if title.is_empty()
+                || title.encode_utf16().count() > 60
+                || title.contains(['\r', '\n'])
+            {
+                return Err("invalid Mission calendar text fields".into());
+            }
+        } else if require_explicit_profiles {
+            return Err("invalid Mission calendar text fields".into());
+        }
+        if let Some(objective) = &self.objective {
+            if objective.is_empty() || objective.encode_utf16().count() > 20_000 {
+                return Err("invalid Mission calendar text fields".into());
+            }
+        } else if require_explicit_profiles {
+            return Err("invalid Mission calendar text fields".into());
+        }
+        if self
+            .notes
+            .as_deref()
+            .is_some_and(|notes| notes.encode_utf16().count() > 20_000)
         {
+            return Err("invalid Mission calendar text fields".into());
+        }
+        if require_explicit_profiles && self.template.is_none() {
             return Err("invalid Mission calendar text fields".into());
         }
         if self.parent_id.as_deref().is_some_and(|id| !panel_id(id)) {
             return Err("invalid Mission parent ID".into());
         }
-        self.launch.validate()?;
-        if let Some(session_id) = &self.coordinator_session_id {
-            if !native_document_id_valid(session_id) || reserved_carrier_session(session_id) {
+        if let Some(launch) = &self.launch {
+            launch.validate()?;
+            if let Some(session_id) = &self.coordinator_session_id {
+                if !native_document_id_valid(session_id) || reserved_carrier_session(session_id) {
+                    return Err("invalid coordinatorSessionID".into());
+                }
+                if !launch.requires_calendar() {
+                    return Err("coordinatorSessionID requires calendar launch criteria".into());
+                }
+                if launch.when.iter().any(|item| {
+                    matches!(item, LaunchCriterion::ConversationMessage { conversation_id } if conversation_id == session_id)
+                }) {
+                    return Err("coordinatorSessionID cannot be a conversation event source".into());
+                }
+            }
+            if launch.requires_calendar() {
+                if let Some(profiles) = &self.profiles {
+                    if let Some(template) = self.template {
+                        profiles.validate_explicit_for_template(template)?;
+                    }
+                } else if require_explicit_profiles {
+                    return Err("calendar Mission requires explicit profiles".into());
+                }
+            } else if let Some(template) = self.template {
+                if let Some(profiles) = &self.profiles {
+                    profiles.validate_for_template(template)?;
+                } else if template == Template::Compare {
+                    return Err("compare playbook requires two distinct models".into());
+                }
+            }
+        } else {
+            if let Some(session_id) = &self.coordinator_session_id
+                && (!native_document_id_valid(session_id) || reserved_carrier_session(session_id))
+            {
                 return Err("invalid coordinatorSessionID".into());
             }
-            if !self.launch.requires_calendar() {
-                return Err("coordinatorSessionID requires calendar launch criteria".into());
+            if let (Some(profiles), Some(template)) = (&self.profiles, self.template) {
+                profiles.validate_explicit_for_template(template)?;
             }
-            if self.launch.when.iter().any(|item| {
-                matches!(item, LaunchCriterion::ConversationMessage { conversation_id } if conversation_id == session_id)
-            }) {
-                return Err("coordinatorSessionID cannot be a conversation event source".into());
-            }
-        }
-        if self.launch.requires_calendar() {
-            let profiles = self
-                .profiles
-                .as_ref()
-                .ok_or("calendar Mission requires explicit profiles")?;
-            profiles.validate_explicit_for_template(self.template)?;
-        } else if let Some(profiles) = &self.profiles {
-            profiles.validate_for_template(self.template)?;
-        } else if self.template == Template::Compare {
-            return Err("compare playbook requires two distinct models".into());
         }
         Ok(())
     }
@@ -428,7 +479,8 @@ pub struct CalendarSaveRequest {
 
 impl CalendarSaveRequest {
     pub fn validate(&self) -> Result<()> {
-        self.configuration.validate()?;
+        self.configuration
+            .validate_with_profile_requirement(self.paused.is_some())?;
         if self
             .directory
             .as_deref()

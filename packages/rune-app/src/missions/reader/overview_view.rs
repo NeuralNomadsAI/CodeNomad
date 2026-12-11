@@ -4,18 +4,17 @@ use super::{
         directory::{Panel, SelectedTask},
     },
     BodyStatus, overview_progress,
-    sections::{body_status_note, local_section, local_section_body, remote_section},
+    sections::{body_status_note, local_section, remote_section},
     view::Scoped,
 };
 use crate::strings::t;
 use codenomad_client::{
-    missions::{ActorState, BriefingDoc, BriefingItem, ContentSelector, Report, Task, TaskStatus},
+    missions::{ActorState, ContentSelector, Report, Task, TaskStatus},
     session_goal::{Action as GoalAction, GoalStatus},
 };
 use rune::{El, Tx};
 use rune_theme_codenomad::{
-    layout,
-    missions::{self as mtheme, StatusTone},
+    layout, missions as mtheme,
     status_panel::{self, AutomationBadgeTone, GoalLine},
 };
 use std::collections::HashSet;
@@ -33,77 +32,8 @@ pub(super) fn overview_body<S: 'static>(
         body = body.child(goal_el);
     }
     let has_summary = root.body("summary").is_some_and(|b| b.characters > 0);
-    let has_briefing = !has_summary && root.body("briefing").is_some_and(|b| b.characters > 0);
 
-    if has_briefing {
-        let selector = ContentSelector::mission("briefing");
-        let view = panel.reader.body_view(project_id, mission_id, &selector);
-        let key = (project_id.to_owned(), mission_id.to_owned(), selector);
-        if let Some(loaded) = view.body
-            && loaded.utf16_len >= loaded.characters
-            && let Ok(doc) = serde_json::from_str::<BriefingDoc>(&loaded.text)
-        {
-            let stale = (root.revision > doc.based_on_revision.saturating_add(1))
-                .then(|| t("missions.briefing.changed"));
-            let mut groups = Vec::new();
-            if !doc.summary.is_empty() {
-                groups.push(local_section(
-                    panel,
-                    scoped,
-                    "briefing-summary",
-                    "missions.control.summary",
-                    &doc.summary,
-                    false,
-                    true,
-                ));
-            }
-            for (name, label, glyph, tone, items) in [
-                (
-                    "achieved",
-                    "missions.briefing.achieved",
-                    &mtheme::CHECK_CIRCLE,
-                    StatusTone::Completed,
-                    &doc.achieved,
-                ),
-                (
-                    "ongoing",
-                    "missions.briefing.ongoing",
-                    &mtheme::PLAY,
-                    StatusTone::Running,
-                    &doc.ongoing,
-                ),
-                (
-                    "obstacles",
-                    "missions.briefing.obstacles",
-                    &mtheme::ALERT_CIRCLE,
-                    StatusTone::Blocked,
-                    &doc.obstacles,
-                ),
-                (
-                    "next",
-                    "missions.briefing.next",
-                    &mtheme::CIRCLE_DOT,
-                    StatusTone::Prepared,
-                    &doc.next,
-                ),
-            ] {
-                if let Some(el) = briefing_section(panel, snapshot, mission_id, scoped, name, items)
-                {
-                    groups.push(mtheme::briefing_group(t(label), glyph, tone, el));
-                }
-            }
-            if view.status == BodyStatus::Error {
-                groups.push(body_status_note(BodyStatus::Error, key, "briefing", scoped));
-            }
-            body = body.child(mtheme::briefing_card(
-                t("missions.briefing.title"),
-                stale,
-                groups,
-            ));
-        } else {
-            body = body.child(body_status_note(view.status, key, "briefing", scoped));
-        }
-    } else if has_summary {
+    if has_summary {
         body = body.child(remote_section(
             panel,
             scoped,
@@ -311,47 +241,6 @@ fn progress_section<S: 'static>(
         section = section.child(links);
     }
     section
-}
-
-fn briefing_section<S: 'static>(
-    panel: &Panel,
-    snapshot: &Snapshot,
-    mission_id: &str,
-    scoped: &Scoped<S>,
-    name: &str,
-    items: &[BriefingItem],
-) -> Option<El> {
-    let lines: Vec<&str> = items
-        .iter()
-        .map(|item| item.text.as_str())
-        .filter(|text| !text.is_empty())
-        .collect();
-    if lines.is_empty() {
-        return None;
-    }
-    let joined = lines.join("\n\n");
-    let mut section = local_section_body(
-        panel,
-        scoped,
-        &format!("briefing-{name}"),
-        &joined,
-        false,
-        true,
-    );
-    let keys: Vec<&str> = items
-        .iter()
-        .flat_map(|item| item.task_keys.iter().map(String::as_str))
-        .collect();
-    if let Some(links) = task_links_row(
-        snapshot,
-        mission_id,
-        scoped,
-        &format!("briefing-{name}"),
-        &keys,
-    ) {
-        section = section.child(links);
-    }
-    Some(section)
 }
 
 pub(super) fn task_links_row<S: 'static>(

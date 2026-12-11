@@ -453,11 +453,11 @@ fn unseen_task_mark_aligns_vertically_with_status_icon_and_rail() {
         omitted_down: false,
     };
     let mut rt = Runtime::new(
-        (),
-        |_, _| {
+        rail,
+        |rail, _| {
             layout::with_appearance(true, || {
                 column()
-                    .child(task_row::<()>(
+                    .child(task_row::<RowRail>(
                         "row-seen".into(),
                         "sel-seen".into(),
                         false,
@@ -466,11 +466,11 @@ fn unseen_task_mark_aligns_vertically_with_status_icon_and_rail() {
                         StatusTone::Idle,
                         "Completed seen",
                         "Done",
-                        Some(task_rail_gutter("rail-seen".into(), &rail, false)),
+                        Some(task_rail_gutter("rail-seen".into(), rail, false)),
                         None,
                         |_, _| {},
                     ))
-                    .child(task_row::<()>(
+                    .child(task_row::<RowRail>(
                         "row-unseen".into(),
                         "sel-unseen".into(),
                         false,
@@ -479,8 +479,8 @@ fn unseen_task_mark_aligns_vertically_with_status_icon_and_rail() {
                         StatusTone::Idle,
                         "Completed unseen",
                         "Done",
-                        Some(task_rail_gutter("rail-unseen".into(), &rail, false)),
-                        Some(unseen_task_mark::<()>(
+                        Some(task_rail_gutter("rail-unseen".into(), rail, false)),
+                        Some(unseen_task_mark::<RowRail>(
                             "mark-unseen".into(),
                             "Mark as read",
                             |_, _| {},
@@ -523,8 +523,8 @@ fn toolbar_menu_trigger_respects_touch_mode_and_header_band_wraps_narrow() {
 
     let measure_trigger = |touch: bool| {
         let mut rt = Runtime::new(
-            (),
-            move |_, _| {
+            touch,
+            |&touch, _| {
                 layout::with_appearance(true, || {
                     layout::with_touch_controls(touch, || {
                         toolbar_menu_trigger("More")

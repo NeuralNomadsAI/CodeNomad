@@ -732,14 +732,14 @@ fn floating_history_search_drags_physically_right_in_rtl_without_teleportation()
 #[cfg(test)]
 #[test]
 fn preview_header_truncates_long_title_and_keeps_open_button_visible() {
-    let long_title = "Extremely long session title describing a complex multi-repository investigation that must truncate cleanly";
+    const LONG_TITLE: &str = "Extremely long session title describing a complex multi-repository investigation that must truncate cleanly";
     let mut rt = rune::Runtime::new(
         (),
         |_: &(), _| {
             layout::with_appearance(true, || {
                 rune::col().w(320.0).child(
                     preview(
-                        long_title,
+                        LONG_TITLE,
                         Some("feature/very-long-worktree-branch-name"),
                         Some("2d".into()),
                         layout::button_tx("Open session", false, |_: &mut (), _| {})

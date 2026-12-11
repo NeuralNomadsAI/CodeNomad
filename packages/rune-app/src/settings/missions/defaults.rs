@@ -5,9 +5,9 @@ use codenomad_client::{
     Receiver, bounded,
     settings::missions::{
         MissionDefaultScope, MissionExecution, MissionPatchOutcome, MissionPreferenceExpectation,
-        MissionProfileDefault, MissionProfiles, MissionTaskMode, change_mission_profile,
-        encode_mission_defaults, normalize_mission_defaults, patch_mission_preferences_checked,
-        set_mission_profile_role, valid_mission_defaults,
+        MissionProfileDefault, MissionProfiles, change_mission_profile, encode_mission_defaults,
+        normalize_mission_defaults, patch_mission_preferences_checked, set_mission_profile_role,
+        valid_mission_defaults,
     },
 };
 use serde_json::{Value, json};
@@ -15,11 +15,6 @@ use std::collections::VecDeque;
 
 #[derive(Clone, Debug)]
 pub(super) enum DefaultsEdit {
-    TaskMode {
-        scope: MissionDefaultScope,
-        basis: Option<MissionTaskMode>,
-        next: Option<MissionTaskMode>,
-    },
     Role {
         scope: MissionDefaultScope,
         role: &'static str,
@@ -100,26 +95,6 @@ pub(super) fn apply_edit(
     edit: &DefaultsEdit,
 ) -> Option<Vec<MissionProfileDefault>> {
     match edit {
-        DefaultsEdit::TaskMode { scope, basis, next } => {
-            let entry = defaults.iter().find(|item| item.template == *scope);
-            if entry.and_then(|item| item.task_mode) != *basis {
-                return None;
-            }
-            let profiles = entry.map(|item| item.profiles.clone()).unwrap_or_default();
-            let mut updated: Vec<_> = defaults
-                .iter()
-                .filter(|item| item.template != *scope)
-                .cloned()
-                .collect();
-            if profiles.has_any() || next.is_some() {
-                updated.push(MissionProfileDefault {
-                    template: *scope,
-                    profiles,
-                    task_mode: *next,
-                });
-            }
-            Some(updated)
-        }
         DefaultsEdit::Role {
             scope,
             role,
@@ -607,7 +582,7 @@ impl State {
                     return false;
                 }
             }
-            DefaultsEdit::TaskMode { .. } | DefaultsEdit::Role { .. } => {}
+            DefaultsEdit::Role { .. } => {}
         }
         let repair = matches!(edit, DefaultsEdit::Repair { .. });
         if !ctx.config_loaded || (!repair && !valid_mission_defaults(raw_defaults(saved))) {
