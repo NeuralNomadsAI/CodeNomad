@@ -1,12 +1,18 @@
 import assert from "node:assert/strict"
 import { randomUUID } from "node:crypto"
+import { existsSync } from "node:fs"
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
 import test from "node:test"
 import { Effect, Exit, Queue, Scope, Stream } from "effect"
 import { desktopPlugin, missionsPlugin } from "./plugin"
-import { observeAutomationRequest, observeMemoryRequest } from "../desktop-plugin-presence"
+import {
+  observeAutomationRequest,
+  observeMemoryRequest,
+  PRESENCE_INTERVAL_MS,
+  PRESENCE_READY_SUFFIX,
+} from "../desktop-plugin-presence"
 import { PRUNING_PLUGIN_ID } from "../session-pruning/claim-fence"
 
 async function until(predicate: () => boolean, label: string) {
@@ -326,4 +332,229 @@ test("partial setup failure runs all disposers without masking the original setu
   assert.equal(promptDisposed, true, "memory prompt hook disposer ran")
   assert.equal(spy.rpcs.size, 0, "pruning cleanup ran even though memory prompt hook disposal threw")
   assert.equal(spy.tools.size, 0, "pruning tool transform disposed cleanly")
+})
+
+function createFakeMissionsContext(directory: string, options: { failToolTransform?: boolean } = {}) {
+  const storageData = new Map<string, unknown>()
+  const rpcs = new Map<string, unknown>()
+  const tools = new Map<string, unknown>()
+  const hooks = new Map<string, Set<unknown>>()
+
+  const ctx = {
+    location: {
+      directory,
+      project: { id: "prj_missions", canonical: directory },
+    },
+    storage: {
+      get: (key: string) => Effect.sync(() => storageData.get(key)),
+      set: (key: string, value: unknown) => Effect.sync(() => { storageData.set(key, value) }),
+      remove: (key: string) => Effect.sync(() => { storageData.delete(key) }),
+      scan: ({ prefix, after, limit = 100 }: { prefix: string; after?: string; limit?: number }) =>
+        Effect.sync(() => {
+          const keys = [...storageData.keys()].filter(k => k.startsWith(prefix) && (!after || k > after)).sort()
+          const slice = keys.slice(0, limit)
+          return {
+            entries: slice.map(key => ({ key, value: storageData.get(key) })),
+            ...(keys.length > limit ? { next: slice.at(-1) } : {}),
+          }
+        }),
+    },
+    experimental: {
+      automation: {
+        list: () => Effect.sync(() => []),
+      },
+    },
+    session: {
+      hook: (kind: string, cb: unknown) => Effect.gen(function* () {
+        const set = hooks.get(kind) ?? new Set()
+        set.add(cb)
+        hooks.set(kind, set)
+        const dispose = Effect.sync(() => { hooks.get(kind)?.delete(cb) })
+        yield* Effect.addFinalizer(() => dispose)
+        return { dispose }
+      }),
+    },
+    tool: {
+      transform: (cb: (editor: { add(def: { name: string }): void; namespace?(info: unknown): void }) => void) =>
+        Effect.gen(function* () {
+          if (options.failToolTransform) {
+            return yield* Effect.fail(new Error("missions tool transform failed"))
+          }
+          const added: string[] = []
+          cb({
+            add: def => {
+              added.push(def.name)
+              tools.set(def.name, def)
+            },
+            namespace: () => {},
+          })
+          const dispose = Effect.sync(() => {
+            for (const name of added) tools.delete(name)
+          })
+          yield* Effect.addFinalizer(() => dispose)
+          return { dispose }
+        }),
+    },
+    rpc: Object.assign(
+      () => ({
+        events: {
+          subscribe: () => Stream.never,
+        },
+      }),
+      {
+        register: (definition: { id: string }, handlers: unknown) => Effect.gen(function* () {
+          rpcs.set(definition.id, handlers)
+          const dispose = Effect.sync(() => { rpcs.delete(definition.id) })
+          yield* Effect.addFinalizer(() => dispose)
+          return { events: { emit: () => Effect.void }, dispose }
+        }),
+      },
+    ),
+  }
+
+  return { ctx, rpcs, tools, hooks }
+}
+
+test("missionsPlugin stays active without any lease and survives lease removal", { timeout: 15_000 }, async t => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "codenomad-missions-headless-"))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const presence = path.join(root, "presence")
+  await mkdir(presence, { recursive: true })
+
+  const spy = createFakeMissionsContext(root)
+  const scope = await Effect.runPromise(Scope.make())
+  t.after(() => Effect.runPromise(Scope.close(scope, Exit.void)))
+
+  await Effect.runPromise(
+    missionsPlugin(presence).effect(spy.ctx as never).pipe(Effect.provideService(Scope.Scope, scope)),
+  )
+
+  assert(spy.rpcs.has("codenomad.missions"), "Missions RPC registers with no presence lease")
+  assert(spy.tools.size > 0, "Missions tools register with no presence lease")
+  assert.equal(spy.hooks.get("context")?.size, 1)
+  assert.equal(spy.hooks.get("experimental.idle")?.size, 1)
+
+  const lease = path.join(presence, `${randomUUID()}.lease`)
+  await writeFile(lease, "")
+  await until(() => existsSync(`${lease}${PRESENCE_READY_SUFFIX}`), "late lease receives .ready marker")
+
+  await rm(lease)
+  await rm(`${lease}${PRESENCE_READY_SUFFIX}`)
+  await new Promise(resolve => setTimeout(resolve, PRESENCE_INTERVAL_MS + 400))
+
+  assert(spy.rpcs.has("codenomad.missions"), "Missions RPC stays active after lease expires/disappears")
+  assert(spy.tools.size > 0, "Missions tools stay active after lease disappears")
+  assert.equal(spy.hooks.get("context")?.size, 1)
+  assert.equal(spy.hooks.get("experimental.idle")?.size, 1)
+})
+
+test("missionsPlugin writes .ready for existing and restarted leases in the primary presence directory", { timeout: 15_000 }, async t => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "codenomad-missions-ready-"))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const primary = path.join(root, "primary")
+  const older = path.join(root, "older")
+  await mkdir(primary, { recursive: true })
+  await mkdir(older, { recursive: true })
+
+  const initialLease = path.join(primary, `${randomUUID()}.lease`)
+  const olderLease = path.join(older, `${randomUUID()}.lease`)
+  await writeFile(initialLease, "")
+  await writeFile(olderLease, "")
+
+  const spy = createFakeMissionsContext(root)
+  const scope = await Effect.runPromise(Scope.make())
+  t.after(() => Effect.runPromise(Scope.close(scope, Exit.void)))
+
+  await Effect.runPromise(
+    missionsPlugin([primary, older]).effect(spy.ctx as never).pipe(Effect.provideService(Scope.Scope, scope)),
+  )
+
+  await until(() => existsSync(`${initialLease}${PRESENCE_READY_SUFFIX}`), "existing lease receives .ready marker")
+  assert.equal(existsSync(`${olderLease}${PRESENCE_READY_SUFFIX}`), false, "read-only older presence directory is never written")
+
+  await rm(initialLease)
+  await rm(`${initialLease}${PRESENCE_READY_SUFFIX}`)
+  const restartedLease = path.join(primary, `${randomUUID()}.lease`)
+  await writeFile(restartedLease, "")
+
+  await until(() => existsSync(`${restartedLease}${PRESENCE_READY_SUFFIX}`), "new lease after restart receives .ready marker")
+})
+
+test("missionsPlugin withholds .ready when Missions registration fails", async t => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "codenomad-missions-fail-"))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const presence = path.join(root, "presence")
+  await mkdir(presence, { recursive: true })
+  const lease = path.join(presence, `${randomUUID()}.lease`)
+  await writeFile(lease, "")
+
+  const spy = createFakeMissionsContext(root, { failToolTransform: true })
+  const scope = await Effect.runPromise(Scope.make())
+  t.after(() => Effect.runPromise(Scope.close(scope, Exit.void)))
+
+  await assert.rejects(
+    Effect.runPromise(
+      missionsPlugin(presence).effect(spy.ctx as never).pipe(Effect.provideService(Scope.Scope, scope)),
+    ),
+    /missions tool transform failed/,
+  )
+  await new Promise(resolve => setTimeout(resolve, 100))
+  assert.equal(existsSync(`${lease}${PRESENCE_READY_SUFFIX}`), false, ".ready must not be written when setup fails")
+})
+
+test("missionsPlugin stops cleanly on scope disposal without affecting sibling locations", { timeout: 15_000 }, async t => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "codenomad-missions-dispose-"))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const presence = path.join(root, "presence")
+  await mkdir(presence, { recursive: true })
+
+  const spyA = createFakeMissionsContext(path.join(root, "a"))
+  const spyB = createFakeMissionsContext(path.join(root, "b"))
+  const scopeA = await Effect.runPromise(Scope.make())
+  const scopeB = await Effect.runPromise(Scope.make())
+  t.after(async () => {
+    await Effect.runPromise(Scope.close(scopeA, Exit.void))
+    await Effect.runPromise(Scope.close(scopeB, Exit.void))
+  })
+
+  const plugin = missionsPlugin(presence)
+  await Effect.runPromise(plugin.effect(spyA.ctx as never).pipe(Effect.provideService(Scope.Scope, scopeA)))
+  await Effect.runPromise(plugin.effect(spyB.ctx as never).pipe(Effect.provideService(Scope.Scope, scopeB)))
+
+  await Effect.runPromise(Scope.close(scopeA, Exit.void))
+  assert.equal(spyA.rpcs.size, 0, "disposed location releases its own RPC")
+  assert(spyB.rpcs.has("codenomad.missions"), "sibling location remains active")
+  assert(spyB.tools.size > 0, "sibling location tools remain active")
+
+  const leaseWhileBActive = path.join(presence, `${randomUUID()}.lease`)
+  await writeFile(leaseWhileBActive, "")
+  await until(() => existsSync(`${leaseWhileBActive}${PRESENCE_READY_SUFFIX}`), "remaining location still acknowledges leases")
+
+  await Effect.runPromise(Scope.close(scopeB, Exit.void))
+  assert.equal(spyB.rpcs.size, 0, "final location releases its RPC")
+
+  const leaseAfterStop = path.join(presence, `${randomUUID()}.lease`)
+  await writeFile(leaseAfterStop, "")
+  await new Promise(resolve => setTimeout(resolve, PRESENCE_INTERVAL_MS + 400))
+  assert.equal(existsSync(`${leaseAfterStop}${PRESENCE_READY_SUFFIX}`), false, "stopped followers leave no polling timers")
+})
+
+test("missionsPlugin works unchanged without a presenceDirectory", async t => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "codenomad-missions-nopresence-"))
+  t.after(() => rm(root, { recursive: true, force: true }))
+
+  const spy = createFakeMissionsContext(root)
+  const scope = await Effect.runPromise(Scope.make())
+  t.after(() => Effect.runPromise(Scope.close(scope, Exit.void)))
+
+  await Effect.runPromise(
+    missionsPlugin().effect(spy.ctx as never).pipe(Effect.provideService(Scope.Scope, scope)),
+  )
+  assert(spy.rpcs.has("codenomad.missions"))
+  assert(spy.tools.size > 0)
+  assert.equal(spy.hooks.get("context")?.size, 1)
+
+  await Effect.runPromise(Scope.close(scope, Exit.void))
+  assert.equal(spy.rpcs.size, 0)
+  assert.equal(spy.tools.size, 0)
 })

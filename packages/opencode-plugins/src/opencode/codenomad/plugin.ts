@@ -21,8 +21,31 @@ import pruningPlugin from "../session-pruning/plugin"
 
 import { missionsV3Plugin } from "../../missions-v3/plugin"
 
-export function missionsPlugin(_presenceDirectory?: string | readonly string[]) {
-  return missionsV3Plugin()
+export function missionsPlugin(presenceDirectory?: string | readonly string[]) {
+  const inner = missionsV3Plugin()
+  const primaryDirectory = typeof presenceDirectory === "string"
+    ? presenceDirectory
+    : presenceDirectory?.find(Boolean)
+  if (!primaryDirectory) return inner
+  return Plugin.define({
+    id: inner.id,
+    effect: (ctx) => Effect.gen(function* () {
+      yield* inner.effect(ctx)
+      // Headless autonomy: Missions stays active without CodeNomad leases; followPresence
+      // only observes leases after registration succeeds so `<lease>.ready` is truthful.
+      yield* Effect.acquireRelease(
+        Effect.promise(() => followPresence(
+          primaryDirectory,
+          async () => () => {},
+          undefined,
+          async () => true,
+          undefined,
+          () => true,
+        )),
+        (stop) => Effect.promise(stop),
+      )
+    }),
+  })
 }
 
 function createUnifiedPromisePlugin(
