@@ -122,6 +122,9 @@ impl CreateDraft {
                     })
                     .flatten()
             });
+        if let Some(start) = model.brief.start_on_creation {
+            self.start_on_creation = start;
+        }
         self.profiles_open |= self.template == Template::Compare;
         self.open_picker = None;
         self.validation_error = None;
@@ -140,6 +143,7 @@ impl CreateDraft {
                     .unwrap_or_default()
             }),
             task_mode: None,
+            start_on_creation: Some(self.start_on_creation),
         }
     }
 
@@ -312,6 +316,7 @@ impl EditDraft {
             template: self.template,
             profiles: self.profiles.clone(),
             task_mode: None,
+            start_on_creation: None,
         }
     }
 

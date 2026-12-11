@@ -78,6 +78,7 @@ impl Recorded {
                 template: root.template(),
                 profiles: root.profiles(),
                 task_mode: None,
+                start_on_creation: None,
             },
         })
     }

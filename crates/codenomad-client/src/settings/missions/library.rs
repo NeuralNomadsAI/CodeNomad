@@ -18,6 +18,8 @@ pub struct MissionBrief {
     pub profiles: Option<Profiles>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub task_mode: Option<TaskMode>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub start_on_creation: Option<bool>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -76,6 +78,7 @@ fn parse_mission_model(value: &Value) -> Option<UserMissionModel> {
                 | "template"
                 | "profiles"
                 | "taskMode"
+                | "startOnCreation"
         )
     }) {
         return None;
@@ -107,6 +110,9 @@ fn parse_mission_model(value: &Value) -> Option<UserMissionModel> {
     }
     if let Some(v) = map.get("profiles") {
         parse_profiles(v, template.roles())?;
+    }
+    if let Some(v) = map.get("startOnCreation") {
+        v.as_bool()?;
     }
     Some(UserMissionModel {
         id: id.to_owned(),
@@ -196,10 +202,13 @@ mod tests {
             template: Template::Custom,
             profiles: Some(Profiles::default()),
             task_mode: None,
+            start_on_creation: Some(true),
         };
         let next = upsert_mission_model_value(&library, id, " New\n   name ", &brief).unwrap();
         assert_eq!(next[0], record);
+        assert_eq!(library[0].brief.start_on_creation, None);
         let saved = normalize_mission_models(Some(&next));
+        assert_eq!(saved[1].brief.start_on_creation, Some(true));
         assert_eq!(saved[1].configuration_title(), "New name");
         assert_eq!(saved[1].brief.objective, "Objective");
         assert_eq!(saved[1].brief.notes, "\n ");
