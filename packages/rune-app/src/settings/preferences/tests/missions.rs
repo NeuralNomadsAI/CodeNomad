@@ -822,7 +822,8 @@ fn missions_french_scope_switch_same_model_keeps_variant_and_tab_switch_cancels_
         click(&mut rt, "mission-scope-trigger");
         click_option(&mut rt, "mission-scope", "Débogage");
         tick(&mut rt);
-        assert!(rt.accessibility_json().to_string().contains("Global : "));
+        let debug = rt.accessibility_json().to_string();
+        assert!(debug.contains("Débogage") && debug.contains("Claude / high"));
 
         // Switch back to "Toutes les missions", verify summary includes variant "high".
         click(&mut rt, "mission-scope-trigger");
@@ -851,6 +852,15 @@ fn missions_french_scope_switch_same_model_keeps_variant_and_tab_switch_cancels_
                 ["profiles"]["coordinator"]["model"]["variant"],
             json!("high")
         );
+
+        click(&mut rt, "mission-scope-trigger");
+        click_option(&mut rt, "mission-scope", "Comparer deux modèles");
+        tick(&mut rt);
+        rt.frame(1.0);
+        assert!(rt.accessibility_json().to_string().contains("Juge à l’aveugle: Claude / high"));
+        click(&mut rt, "mission-scope-trigger");
+        click_option(&mut rt, "mission-scope", "Toutes les missions");
+        tick(&mut rt);
 
         // Trigger a catalog refresh, switch away to General while the batch is in flight,
         // reply with a stale name, then return to Missions and verify the stale name is never shown.
