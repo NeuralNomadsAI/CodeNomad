@@ -7,7 +7,7 @@ import {
   MISSION_GOAL_RESTART_REASON,
   MISSION_TICK_CODE,
 } from "./runtime"
-import { missionDocKey, projectTokenFor, type MissionDocV3 } from "./schema"
+import { MISSION_MAX_NODES, missionDocKey, projectTokenFor, type MissionDocV3 } from "./schema"
 import { createMockPluginHarness } from "./test-harness"
 
 describe("MissionRuntimeV3 & missionsV3Plugin", () => {
@@ -1429,6 +1429,134 @@ describe("MissionRuntimeV3 & missionsV3Plugin", () => {
       assert.equal(rpcDetached.autoReport, false)
       const parentAAfterRpcDetach: MissionDocV3 = (await h.callRpc("get", { missionID: parentA.id })).mission
       assert.equal(parentAAfterRpcDetach.nodes.some(n => n.kind === "mission" && n.childMissionID === standalone.id), false)
+    } finally {
+      await h.dispose()
+    }
+  })
+
+  it("disambiguates colliding sub_* keys, fails atomically at MISSION_MAX_NODES, ignores stale mission nodes on session adoption, and preserves autoReport across parent moves", async () => {
+    const h = await createMockPluginHarness({ skipStartupReconcile: true })
+    try {
+      const parentA: MissionDocV3 = await h.callRpc("create", { title: "Parent A", objective: "A" })
+      const parentB: MissionDocV3 = await h.callRpc("create", { title: "Parent B", objective: "B" })
+      const quietChild: MissionDocV3 = await h.callRpc("create", {
+        parentID: parentA.id,
+        title: "Quiet Child",
+        objective: "Explicit autoReport false",
+        autoReport: false,
+      })
+      const grand: MissionDocV3 = await h.callRpc("create", {
+        parentID: quietChild.id,
+        title: "Quiet Grandchild",
+        objective: "Nested under quiet child",
+        start: false,
+      })
+      assert.equal(quietChild.autoReport, false)
+
+      // 1. Pre-populate parentB with a task holding the default sub_<last8> key for quietChild.
+      const collidingKey = `sub_${quietChild.id.slice(-8)}`
+      await h.callTool(
+        "mission_task",
+        { action: "create", key: collidingKey, title: "Existing Task With Colliding Key" },
+        parentB.sessionID!,
+      )
+
+      // 2. Reparent quietChild from parentA -> parentB: disambiguates key and preserves autoReport: false.
+      const moved: MissionDocV3 = await h.callTool(
+        "mission_manage",
+        { action: "update", missionID: quietChild.id, parentID: parentB.id },
+        parentB.sessionID!,
+      )
+      assert.equal(moved.parentID, parentB.id)
+      assert.equal(moved.rootID, parentB.id)
+      assert.equal(moved.autoReport, false)
+      assert.equal((await h.callRpc("get", { missionID: grand.id })).mission.rootID, parentB.id)
+
+      const parentBAfterMove: MissionDocV3 = (await h.callRpc("get", { missionID: parentB.id })).mission
+      assert.equal(parentBAfterMove.nodes.some(n => n.kind === "task" && n.key === collidingKey), true)
+      const disambiguatedNode = parentBAfterMove.nodes.find(n => n.kind === "mission" && n.childMissionID === quietChild.id)
+      assert.ok(disambiguatedNode)
+      assert.notEqual(disambiguatedNode.key, collidingKey)
+      assert.equal(disambiguatedNode.sessionID, quietChild.sessionID)
+
+      // 3. Reparenting onto a full parent at MISSION_MAX_NODES fails atomically without mutating any doc.
+      const fullParent: MissionDocV3 = await h.callRpc("create", {
+        title: "Full Parent",
+        objective: "At node capacity",
+        start: false,
+      })
+      const fullParentDoc: MissionDocV3 = {
+        ...fullParent,
+        nodes: Array.from({ length: MISSION_MAX_NODES }, (_, idx) => ({
+          id: `nod_full_${idx}`,
+          key: `k_${idx}`,
+          kind: "task" as const,
+          title: `Task ${idx}`,
+          brief: "",
+          role: "specialist",
+          status: "ready" as const,
+          blockedBy: [],
+          createdAt: 1,
+          updatedAt: 1,
+        })),
+      }
+      const token = projectTokenFor("prj_demo", "/repo/demo")
+      h.storageData.set(missionDocKey(token, fullParent.id), fullParentDoc as any)
+
+      const childBeforeFull = (await h.callRpc("get", { missionID: quietChild.id })).mission
+      const grandBeforeFull = (await h.callRpc("get", { missionID: grand.id })).mission
+      const parentBBeforeFull = (await h.callRpc("get", { missionID: parentB.id })).mission
+      const fullBefore = (await h.callRpc("get", { missionID: fullParent.id })).mission
+
+      await assert.rejects(
+        h.callTool(
+          "mission_manage",
+          { action: "update", missionID: quietChild.id, parentID: fullParent.id },
+          parentB.sessionID!,
+        ),
+        /exceeds/,
+      )
+      assert.deepEqual((await h.callRpc("get", { missionID: quietChild.id })).mission, childBeforeFull)
+      assert.deepEqual((await h.callRpc("get", { missionID: grand.id })).mission, grandBeforeFull)
+      assert.deepEqual((await h.callRpc("get", { missionID: parentB.id })).mission, parentBBeforeFull)
+      assert.deepEqual((await h.callRpc("get", { missionID: fullParent.id })).mission, fullBefore)
+
+      // 4. Stale kind:"mission" node carrying an unowned root sessionID must NOT block adoption via mission_manage(create).
+      h.sessions.set("ses_stale_orphan", { id: "ses_stale_orphan", title: "Orphan Root", projectID: "prj_demo" })
+      const parentAWithStale: MissionDocV3 = {
+        ...(await h.callRpc("get", { missionID: parentA.id })).mission,
+        nodes: [
+          {
+            id: "nod_stale_mission",
+            key: "sub_gone0001",
+            kind: "mission",
+            title: "Gone Child",
+            brief: "Already removed",
+            status: "completed",
+            blockedBy: [],
+            childMissionID: "msn_gone0001",
+            sessionID: "ses_stale_orphan",
+            createdAt: 1,
+            updatedAt: 1,
+          },
+        ],
+      }
+      h.storageData.set(missionDocKey(token, parentA.id), parentAWithStale as any)
+
+      const adoptedStale: MissionDocV3 = await h.callTool(
+        "mission_manage",
+        {
+          action: "create",
+          parentID: parentA.id,
+          sessionID: "ses_stale_orphan",
+          title: "Fresh Sub-Mission",
+          objective: "Adopt unowned session despite stale node",
+          start: false,
+        },
+        parentA.sessionID!,
+      )
+      assert.equal(adoptedStale.sessionID, "ses_stale_orphan")
+      assert.equal(adoptedStale.parentID, parentA.id)
     } finally {
       await h.dispose()
     }

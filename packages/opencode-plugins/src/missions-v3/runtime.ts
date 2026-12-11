@@ -24,7 +24,7 @@ import {
   type MissionReportOutcome, type MissionReportV3, type MissionRunV3, type MissionScheduleV3,
   type MissionStatus, type MissionTemplateId, type MissionTreeRollup,
 } from "./schema"
-import { MissionStoreError, MissionStoreV3, computeRollup, nodeForSession } from "./store"
+import { MissionStoreError, MissionStoreV3, computeRollup, nodeForSession, uniqueSubMissionNodeKey } from "./store"
 
 export {
   MISSION_CONTEXT_MAX_BYTES, MISSION_GOAL_RESTART_REASON, MISSION_MAX_RESTART_RESUMES,
@@ -298,7 +298,7 @@ export class MissionRuntimeV3 {
         this.emit(await this.store.update(parent.id, undefined, cur => ({
           ...cur,
           nodes: [...cur.nodes, {
-            id: makeId("nod"), key: `sub_${doc.id.slice(-8)}`, kind: "mission", title: doc.title,
+            id: makeId("nod"), key: uniqueSubMissionNodeKey(cur.nodes, doc.id), kind: "mission", title: doc.title,
             brief: trimText(doc.objective, 240), status: shouldStart ? "running" : "pending", blockedBy: [],
             childMissionID: doc.id, ...(doc.sessionID ? { sessionID: doc.sessionID } : {}), createdAt: ts, updatedAt: ts,
           }],
@@ -330,9 +330,7 @@ export class MissionRuntimeV3 {
   async updateMission(input: UpdateMissionInput): Promise<MissionDocV3> {
     return withMissionLifecycleLock(this.store.projectToken, input.missionID, async () => {
       let previousSchedules: readonly MissionScheduleV3[] = []
-      let previousParentID: string | null = null
-      const updatedDescendants: MissionDocV3[] = []
-      let doc = await this.store.update(
+      const { doc: updated, changedDocs } = await this.store.updateWithReparent(
         input.missionID,
         input.expectedRevision,
         cur => {
@@ -341,7 +339,6 @@ export class MissionRuntimeV3 {
           }
           assertSchedulesFit(input.schedules)
           previousSchedules = cur.schedules
-          previousParentID = cur.parentID
           let nextSchedules = cur.schedules
           if (input.schedules !== undefined) {
             const prevById = new Map(cur.schedules.map(s => [s.id, s]))
@@ -363,9 +360,17 @@ export class MissionRuntimeV3 {
             })
           }
           const parentChanged = input.parentID !== undefined && input.parentID !== cur.parentID
+          const autoReportPatch = !parentChanged
+            ? {}
+            : cur.parentID === null && input.parentID !== null
+              ? { autoReport: true }
+              : cur.parentID !== null && input.parentID === null
+                ? { autoReport: false }
+                : {}
           return {
             ...cur,
-            ...(parentChanged ? { parentID: input.parentID, autoReport: input.parentID !== null } : {}),
+            ...(parentChanged ? { parentID: input.parentID } : {}),
+            ...autoReportPatch,
             ...(input.title !== undefined ? { title: trimText(input.title, MISSION_TITLE_MAX) } : {}),
             ...(input.objective !== undefined ? { objective: trimText(input.objective, MISSION_OBJECTIVE_MAX) } : {}),
             ...(input.notes !== undefined ? { notes: input.notes } : {}),
@@ -374,51 +379,23 @@ export class MissionRuntimeV3 {
             ...(input.profiles !== undefined ? { profiles: input.profiles } : {}),
           }
         },
-        desc => { updatedDescendants.push(desc) },
+        (child, existing, parent, ts) => ({
+          id: existing?.id ?? makeId("nod"),
+          key: existing?.key ?? uniqueSubMissionNodeKey(parent.nodes, child.id),
+          kind: "mission",
+          title: child.title,
+          brief: trimText(child.objective, 240),
+          status: mapMissionStatusToNodeStatus(child.status),
+          blockedBy: existing ? [...existing.blockedBy] : [],
+          childMissionID: child.id,
+          ...(child.sessionID ? { sessionID: child.sessionID } : {}),
+          ...(child.summary ? { summary: child.summary } : existing?.summary ? { summary: existing.summary } : {}),
+          createdAt: existing?.createdAt ?? ts,
+          updatedAt: ts,
+        }),
       )
-      if (doc.parentID !== previousParentID) {
-        const ts = this.now()
-        if (previousParentID !== null) {
-          const oldParent = await this.store.get(previousParentID)
-          if (oldParent && oldParent.nodes.some(n => n.kind === "mission" && n.childMissionID === doc.id)) {
-            this.emit(await this.store.update(oldParent.id, undefined, cur => ({
-              ...cur,
-              nodes: cur.nodes.filter(n => !(n.kind === "mission" && n.childMissionID === doc.id)),
-            })))
-          }
-        }
-        if (doc.parentID !== null) {
-          const newParent = await this.store.get(doc.parentID)
-          if (newParent) {
-            const nodeStatus = mapMissionStatusToNodeStatus(doc.status)
-            this.emit(await this.store.update(newParent.id, undefined, cur => {
-              const existing = cur.nodes.find(n => n.kind === "mission" && n.childMissionID === doc.id)
-              const nextNode: MissionNodeV3 = {
-                id: existing?.id ?? makeId("nod"),
-                key: existing?.key ?? `sub_${doc.id.slice(-8)}`,
-                kind: "mission",
-                title: doc.title,
-                brief: trimText(doc.objective, 240),
-                status: nodeStatus,
-                blockedBy: existing ? [...existing.blockedBy] : [],
-                childMissionID: doc.id,
-                ...(doc.sessionID ? { sessionID: doc.sessionID } : {}),
-                ...(doc.summary ? { summary: doc.summary } : existing?.summary ? { summary: existing.summary } : {}),
-                createdAt: existing?.createdAt ?? ts,
-                updatedAt: ts,
-              }
-              return {
-                ...cur,
-                nodes: existing
-                  ? cur.nodes.map(n => (n.kind === "mission" && n.childMissionID === doc.id ? nextNode : n))
-                  : [...cur.nodes, nextNode],
-              }
-            }))
-          }
-        }
-        for (const desc of updatedDescendants) this.emit(desc)
-      }
-      doc = await this.native.syncAutomations(doc, previousSchedules)
+      for (const changed of changedDocs) this.emit(changed)
+      const doc = await this.native.syncAutomations(updated, previousSchedules)
       this.emit(doc)
       return doc
     })
@@ -609,10 +586,12 @@ export class MissionRuntimeV3 {
           .filter((sid): sid is string => Boolean(sid)),
       )
       const cleanedSessions = new Set<string>()
+      let targetParentID: string | null = null
       for (const node of bottomUp) {
         await withMissionLifecycleLock(this.store.projectToken, node.id, async () => {
           const latest = await this.store.get(node.id)
           if (!latest) return
+          if (latest.id === target.id) targetParentID = latest.parentID
           for (const sch of latest.schedules) {
             if (sch.automationID) await this.native.runSafe(this.ctx.experimental.automation.delete({ automationID: Automation.ID.make(sch.automationID) }), undefined)
           }
@@ -627,9 +606,9 @@ export class MissionRuntimeV3 {
           this.emit({ id: latest.id, rootID: latest.rootID, revision: latest.revision + 1 })
         })
       }
-      if (target.parentID) {
-        const parent = await this.store.get(target.parentID)
-        if (parent) {
+      if (targetParentID) {
+        const parent = await this.store.get(targetParentID)
+        if (parent && parent.nodes.some(n => n.kind === "mission" && n.childMissionID === target.id)) {
           this.emit(await this.store.update(parent.id, undefined, cur => ({
             ...cur, nodes: cur.nodes.filter(n => !(n.kind === "mission" && n.childMissionID === target.id)),
           })))
