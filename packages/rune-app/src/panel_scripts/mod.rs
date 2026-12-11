@@ -2,22 +2,83 @@
 //! backend stores, the one panel each enabled package runs, and the application's side of their
 //! permissions.
 
-#[cfg(not(target_arch = "wasm32"))]
 mod confirmation;
 #[cfg(not(target_arch = "wasm32"))]
 mod detached;
 mod import;
 mod poll;
-#[cfg(not(target_arch = "wasm32"))]
 mod runtime;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests;
 #[cfg(not(target_arch = "wasm32"))]
 mod viewport_stream;
+#[cfg(target_arch = "wasm32")]
+mod viewport_stream {
+    use std::sync::Arc;
 
-use std::sync::Arc;
-#[cfg(not(target_arch = "wasm32"))]
-use std::{cell::RefCell, collections::HashMap, rc::Rc};
+    use super::runtime::Shared;
+
+    pub(super) struct DirectStream;
+
+    impl DirectStream {
+        pub(super) fn serves(&self, _session: Option<&str>) -> bool {
+            false
+        }
+
+        pub(super) fn send_input(&self, _payload: &serde_json::Value) -> SendInput {
+            SendInput::Fallback
+        }
+    }
+
+    pub(super) enum SendInput {
+        #[allow(dead_code)]
+        Sent,
+        #[allow(dead_code)]
+        Full,
+        Fallback,
+    }
+
+    pub(super) struct DirectEndpoint;
+
+    impl DirectEndpoint {
+        pub(super) fn from_state(_state: &serde_json::Value) -> Option<Self> {
+            None
+        }
+    }
+
+    pub(super) fn ensure_connected(
+        _shared: &Arc<Shared>,
+        _integration: &str,
+        _endpoint: DirectEndpoint,
+        _session: Option<String>,
+        _wake: codenomad_client::Wake,
+    ) {
+    }
+
+    pub(super) fn close(shared: &Shared, integration: &str, no_host: bool) {
+        if no_host {
+            shared.viewport_rgba.lock().unwrap().remove(integration);
+            shared.viewport_frames.lock().unwrap().remove(integration);
+            let mut pushed = shared.pushed_states.lock().unwrap();
+            pushed.retain(|(key, _)| key != integration);
+            shared.viewport_states.lock().unwrap().remove(integration);
+            drop(pushed);
+            *shared.arrived.lock().unwrap() = true;
+        }
+    }
+
+    pub(super) fn reset(shared: &Shared) {
+        shared.viewport_rgba.lock().unwrap().clear();
+        shared.viewport_frames.lock().unwrap().clear();
+        let mut pushed = shared.pushed_states.lock().unwrap();
+        pushed.clear();
+        shared.viewport_states.lock().unwrap().clear();
+        drop(pushed);
+        *shared.arrived.lock().unwrap() = true;
+    }
+}
+
+use std::{cell::RefCell, collections::HashMap, rc::Rc, sync::Arc};
 
 use codenomad_client::{
     Receiver, bounded,
@@ -28,17 +89,14 @@ use crate::{backend::Backend, platform};
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 pub(crate) use confirmation::fixture_open as fixture_open_worktree_confirmation;
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) use confirmation::overlay as worktree_overlay;
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn worktree_confirmation_open(s: &crate::State) -> bool {
-    s.panel_scripts.worktree_confirmation.is_some()
+    s.panel_scripts.worktree_confirmation.is_some() && !confirmation::blocked_by_higher_modal(s)
 }
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use detached::{detach_active, focus_if_detached};
 pub(crate) use import::choose_zip;
 pub(crate) use poll::poll;
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) use runtime::view;
 
 type Listing = std::result::Result<Vec<Package>, ()>;
@@ -46,7 +104,6 @@ type Mutation = Result<(), &'static str>;
 const RETRY_DELAY_SECS: f64 = 4.0;
 const MAX_RETRY_DELAY_SECS: f64 = 60.0;
 
-#[cfg(not(target_arch = "wasm32"))]
 pub(super) struct FailedLoad {
     pub(super) digest: String,
     pub(super) retry_once: bool,
@@ -94,25 +151,17 @@ pub(crate) struct Host {
     cataloguing: Option<Receiver<Listing>>,
     changing: Option<(After, Receiver<Mutation>)>,
     import: import::Import,
-    #[cfg(not(target_arch = "wasm32"))]
     list_generation: u64,
-    #[cfg(not(target_arch = "wasm32"))]
     loading: HashMap<String, (String, u64, Receiver<runtime::Modules>)>,
-    #[cfg(not(target_arch = "wasm32"))]
     failed_loads: HashMap<String, FailedLoad>,
-    #[cfg(not(target_arch = "wasm32"))]
     panels: HashMap<String, runtime::Running>,
     /// The text fields of the panels in this window.
-    #[cfg(not(target_arch = "wasm32"))]
     fields: codenomad_panel_script::Fields,
     #[cfg(not(target_arch = "wasm32"))]
     detached: HashMap<String, detached::DetachedWindow>,
-    #[cfg(not(target_arch = "wasm32"))]
     session: Rc<RefCell<Option<String>>>,
-    #[cfg(not(target_arch = "wasm32"))]
     worktree_confirmation: Option<confirmation::Pending>,
     /// The package whose panel covers the right panel's own tabs.
-    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) active: Option<String>,
     pub(crate) section_open: bool,
     /// What the Extensions section's search field holds.
@@ -140,7 +189,6 @@ enum ReviewSource {
 
 /// What closes once a change has succeeded.
 enum After {
-    #[cfg(any(not(target_arch = "wasm32"), test))]
     Nothing,
     CloseReview,
     CloseRemoval,
@@ -161,7 +209,16 @@ fn scope(backend: &Backend) -> (&str, &str) {
 }
 
 impl Host {
-    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn is_detached_panel(&self, id: &str) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        return self.detached.contains_key(id);
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = id;
+            false
+        }
+    }
+
     pub(crate) fn worktrees_changed(&self, workspace_id: &str) {
         if self
             .backend
@@ -169,19 +226,19 @@ impl Host {
             .is_some_and(|backend| backend.workspace == workspace_id)
         {
             for (id, panel) in &self.panels {
-                if self.detached.contains_key(id) {
+                if self.is_detached_panel(id) {
                     panel.note_suspended_worktrees_changed();
                 } else {
                     panel.panel.worktrees_changed();
                 }
             }
+            #[cfg(not(target_arch = "wasm32"))]
             for window in self.detached.values() {
                 window.worktrees_changed();
             }
         }
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn covers_status(&self) -> bool {
         self.active_panel().is_some()
     }
@@ -215,21 +272,17 @@ impl Host {
 
     /// Package `id` wrote a note: its panels, docked or floating, read their notes again.
     pub(crate) fn notes_changed(&self, id: &str) {
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            if let Some(running) = self.panels.get(id) {
-                if self.detached.contains_key(id) {
-                    running.note_suspended_notes_changed();
-                } else {
-                    running.panel.notes_changed();
-                }
-            }
-            if let Some(window) = self.detached.get(id) {
-                window.notes_changed();
+        if let Some(running) = self.panels.get(id) {
+            if self.is_detached_panel(id) {
+                running.note_suspended_notes_changed();
+            } else {
+                running.panel.notes_changed();
             }
         }
-        #[cfg(target_arch = "wasm32")]
-        let _ = id;
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(window) = self.detached.get(id) {
+            window.notes_changed();
+        }
     }
 
     pub(crate) fn installed(&self) -> &[Package] {
@@ -237,7 +290,6 @@ impl Host {
     }
 
     pub(crate) fn error(&self) -> Option<&'static str> {
-        #[cfg(not(target_arch = "wasm32"))]
         if !self.failed_loads.is_empty() {
             return self.error.or(Some("panelExtensions.error"));
         }
@@ -286,12 +338,9 @@ impl Host {
         self.listed = false;
         self.list_retry_at = None;
         self.list_retry_failures = 0;
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            self.list_generation = self.list_generation.wrapping_add(1);
-            for failed in self.failed_loads.values_mut() {
-                failed.retry_once = true;
-            }
+        self.list_generation = self.list_generation.wrapping_add(1);
+        for failed in self.failed_loads.values_mut() {
+            failed.retry_once = true;
         }
     }
 
@@ -313,11 +362,8 @@ impl Host {
     /// same one only brings its session. Network reads wait until `poll` sees a visible panel.
     pub(crate) fn bind(&mut self, backend: Option<&Backend>) {
         self.attach(backend);
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            self.list_generation = self.list_generation.wrapping_add(1);
-            self.failed_loads.clear();
-        }
+        self.list_generation = self.list_generation.wrapping_add(1);
+        self.failed_loads.clear();
     }
 
     fn list(&mut self, wake: &codenomad_client::Wake) {
@@ -369,11 +415,8 @@ impl Host {
         }
         self.error = None;
         self.list_retry_failures = 0;
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            self.list_generation = self.list_generation.wrapping_add(1);
-            self.failed_loads.clear();
-        }
+        self.list_generation = self.list_generation.wrapping_add(1);
+        self.failed_loads.clear();
         self.list(wake);
         self.read_catalogue(wake);
     }
@@ -416,7 +459,6 @@ impl Host {
     }
 
     /// Shows or hides an installed package's tab: an enabled package runs its panel.
-    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn set_enabled(
         &mut self,
         package: &Package,

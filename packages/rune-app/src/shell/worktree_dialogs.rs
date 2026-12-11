@@ -145,7 +145,6 @@ fn can_force_delete(backend: &Backend) -> bool {
 }
 
 pub(crate) fn on_worktrees_changed(s: &mut State, workspace_id: &str) {
-    #[cfg(not(target_arch = "wasm32"))]
     s.panel_scripts.worktrees_changed(workspace_id);
     let Some((backend, project, _)) = active_scope(s) else {
         return;

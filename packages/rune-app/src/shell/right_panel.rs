@@ -284,34 +284,21 @@ pub fn view(s: &State, width: f32, touch: bool, floating: bool) -> El {
                 ),
             )
         });
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            core.chain(s.panel_scripts.enabled().map(|package| {
-                (
-                    package.id.clone(),
-                    (package.name.clone(), TabEntry::Script(package.id.clone())),
-                )
-            }))
-            .collect()
-        }
-        #[cfg(target_arch = "wasm32")]
-        {
-            core.collect()
-        }
+        core.chain(s.panel_scripts.enabled().map(|package| {
+            (
+                package.id.clone(),
+                (package.name.clone(), TabEntry::Script(package.id.clone())),
+            )
+        }))
+        .collect()
     };
     let ordered_entries = config.order_tab_entries(raw_entries);
-    #[cfg(not(target_arch = "wasm32"))]
     let script_view = crate::panel_scripts::view(s);
-    #[cfg(target_arch = "wasm32")]
-    let script_view: Option<El> = None;
-    #[cfg(not(target_arch = "wasm32"))]
     let active_script_id = s
         .panel_scripts
         .active
         .as_deref()
         .filter(|_| script_view.is_some());
-    #[cfg(target_arch = "wasm32")]
-    let active_script_id: Option<&str> = None;
 
     let tab_ids: Vec<String> = ordered_entries.iter().map(|(id, _)| id.clone()).collect();
     let tab_id_refs: Vec<&str> = tab_ids.iter().map(String::as_str).collect();
@@ -323,7 +310,6 @@ pub fn view(s: &State, width: f32, touch: bool, floating: bool) -> El {
         .iter()
         .position(|(_, (_, entry))| match entry {
             TabEntry::Core(tab) => active_script_id.is_none() && *tab == active_tab,
-            #[cfg(not(target_arch = "wasm32"))]
             TabEntry::Script(id) => active_script_id == Some(id.as_str()),
         })
         .unwrap_or(0);
@@ -477,23 +463,19 @@ pub fn view(s: &State, width: f32, touch: bool, floating: bool) -> El {
 #[derive(Clone)]
 enum TabEntry {
     Core(RightPanelTab),
-    #[cfg(not(target_arch = "wasm32"))]
     Script(String),
 }
 
 fn select_tab(s: &mut State, entry: &TabEntry, _tx: &mut Tx) {
     match entry {
         TabEntry::Core(tab) => {
-            #[cfg(not(target_arch = "wasm32"))]
-            {
-                s.panel_scripts.active = None;
-            }
+            s.panel_scripts.active = None;
             s.status_services.close_customization();
             workspace::set_right_panel_tab(s, *tab);
         }
-        #[cfg(not(target_arch = "wasm32"))]
         TabEntry::Script(id) => {
             s.status_services.close_customization();
+            #[cfg(not(target_arch = "wasm32"))]
             if crate::panel_scripts::focus_if_detached(s, id) {
                 return;
             }

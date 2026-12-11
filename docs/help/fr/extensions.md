@@ -21,11 +21,11 @@ L’installation ne nécessite pas de redémarrage OpenCode et n’accorde jamai
 
 ## Paquets Rune {#rune}
 
-Installez un paquet Rune du catalogue en ligne ou d’un ZIP de confiance dans **Personnaliser le panneau droit**, depuis le navigateur ou une application native. Les onglets d’extension, dont **Design**, s’exécutent uniquement dans les applications natives.
+Installez et exécutez des paquets Rune, dont **Design**, depuis le catalogue en ligne ou un ZIP de confiance dans **Personnaliser le panneau droit**, dans le navigateur ou une application native.
 
 ## Activer et comprendre la portée {#activate-scope}
 
-1. Dans l’application native, repérez la ligne du module au-dessus de **Extensions** dans **Personnaliser le panneau droit**. Les modules installés et désactivés y restent.
+1. Repérez la ligne du module au-dessus de **Extensions** dans **Personnaliser le panneau droit**. Les modules installés et désactivés y restent.
 2. Cochez sa case pour l’activer. Décochez cette même case pour le désactiver.
 
 L’activation concerne tous les projets de la configuration, pas un dossier. Sur une connexion distante, elle affecte le stockage d’extensions du serveur, pas seulement votre appareil d’affichage.
@@ -62,7 +62,7 @@ Les paquets Rune utilisent `apiVersion: 1` et déclarent `session.context`. La r
 | `repository.worktrees.write` (nécessite `repository.worktrees.read`) | Demander de créer une branche et un worktree pour une issue ou une pull request (en récupérant la pull request depuis le dépôt) et d’y déplacer la conversation affichée. CodeNomad vous le demande à chaque fois. |
 | `integration.viewport` | Afficher et piloter le viewport en direct d’une intégration OpenCode attachée. |
 
-Une extension de panneau Rune active peut être sortie du panneau droit avec **Détacher en fenêtre flottante** et ramenée avec **Rattacher au panneau** ; les intégrations OpenCode actives qui embarquent un panneau apparaissent dans **Extensions** pour la même revue explicite et installation désactivée par défaut.
+Dans les applications de bureau, une extension de panneau Rune active peut être sortie du panneau droit avec **Détacher en fenêtre flottante** et ramenée avec **Rattacher au panneau** ; les intégrations OpenCode actives qui embarquent un panneau apparaissent dans **Extensions** pour la même revue explicite et installation désactivée par défaut.
 
 L’accès aux ressources suit l’hôte/la session actuellement monté, pas une session choisie par l’auteur. Changer de session, déconnecter ou révoquer le consentement invalide l’ancien accès.
 
@@ -83,7 +83,7 @@ Le bac à sable n’est pas une isolation de processus/CPU ni une promesse d’i
 L’extension **Design** est une table lumineuse pour les images que vous créez avec l’agent Design de CodeNomad dans la **conversation Design** d’un projet. Elle affiche les images, prépare des demandes dans la zone de message et laisse chaque génération aux messages que vous envoyez.
 
 1. Connectez un fournisseur qui propose un modèle d’image. La génération d’images est activée, sauf si elle a été désactivée dans **Paramètres → Fournisseurs → Images** ([Génération et stockage d'images](providers.md#images)).
-2. Dans l’application native, ouvrez **Personnaliser le panneau droit → Extensions**. Vérifiez et [installez **Design**](#install), puis [cochez sa case](#activate-scope).
+2. Ouvrez **Personnaliser le panneau droit → Extensions**. Vérifiez et [installez **Design**](#install), puis [cochez sa case](#activate-scope).
 3. Ouvrez le panneau **Design** et choisissez **Ouvrir la conversation Design**.
 
 Tant que l’extension est activée, CodeNomad ajoute à OpenCode son agent Design et ses compétences d’image. Votre propre agent `design` et vos propres compétences `design-*` restent toujours prioritaires ; quand vous fournissez votre propre agent `design`, le panneau affiche **Votre propre agent Design est utilisé.**

@@ -125,12 +125,14 @@ impl Preferences {
         self.dark_with_override(system_dark, self.active_theme_override())
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
     pub(in crate::settings) fn note_system_dark(&self, system_dark: bool) {
-        self.last_system_dark.set(system_dark);
+        if self.last_system_dark.replace(system_dark) != system_dark
+            && let Some(wake) = &self.main_wake
+        {
+            wake();
+        }
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
     pub(in crate::settings) fn resolved_dark(&self) -> bool {
         self.dark(self.last_system_dark.get())
     }

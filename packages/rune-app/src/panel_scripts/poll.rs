@@ -10,8 +10,13 @@ pub(crate) fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     if let crate::Screen::Launcher(launcher) = &s.screen {
         s.panel_scripts.attach(launcher.project_backend().as_ref());
     }
+    #[cfg(target_arch = "wasm32")]
+    let pairing_required = crate::platform::pairing::required(s);
+    #[cfg(not(target_arch = "wasm32"))]
+    let pairing_required = false;
     // A floating panel needs the list too (e.g. its integration updated it) even with the right pane hidden.
-    let ready_to_list = (s.shell.visible(1) || s.panel_scripts.has_floating())
+    let ready_to_list = !pairing_required
+        && (s.shell.visible(1) || s.panel_scripts.has_floating())
         && !crate::shell::launcher_replaces_project(s)
         && (s.conversation_stream_connected
             || (s.loading_from_connected_workspace && !s.stream_offline)
@@ -31,15 +36,12 @@ pub(crate) fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         host.revalidate();
     }
     host.list_demanded = ready_to_list;
-    #[cfg(not(target_arch = "wasm32"))]
     let session = host
         .backend
         .as_ref()
         .map(|backend| backend.session.clone())
         .filter(|session| !session.is_empty());
-    #[cfg(not(target_arch = "wasm32"))]
     let followed = *host.session.borrow() != session;
-    #[cfg(not(target_arch = "wasm32"))]
     if followed {
         *host.session.borrow_mut() = session.clone();
     }
@@ -54,31 +56,26 @@ pub(crate) fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
             if let Some(Ok(packages)) = listed {
                 host.list_retry_at = None;
                 host.list_retry_failures = 0;
-                #[cfg(not(target_arch = "wasm32"))]
-                {
-                    host.list_generation = host.list_generation.wrapping_add(1);
-                    host.failed_loads.retain(|id, failed| {
-                        !failed.retry_once
-                            && packages.iter().any(|package| {
-                                package.enabled
-                                    && &package.id == id
-                                    && package.digest == failed.digest
-                            })
-                    });
-                    host.panels.retain(|id, running| {
-                        packages.iter().any(|package| {
-                            package.enabled && &package.id == id && package.digest == running.digest
+                host.list_generation = host.list_generation.wrapping_add(1);
+                host.failed_loads.retain(|id, failed| {
+                    !failed.retry_once
+                        && packages.iter().any(|package| {
+                            package.enabled && &package.id == id && package.digest == failed.digest
                         })
-                    });
-                    let panels = &host.panels;
-                    host.fields.keep(|id| panels.contains_key(id));
-                    if host.active.as_ref().is_some_and(|id| {
-                        !packages
-                            .iter()
-                            .any(|package| package.enabled && &package.id == id)
-                    }) {
-                        host.active = None;
-                    }
+                });
+                host.panels.retain(|id, running| {
+                    packages.iter().any(|package| {
+                        package.enabled && &package.id == id && package.digest == running.digest
+                    })
+                });
+                let panels = &host.panels;
+                host.fields.keep(|id| panels.contains_key(id));
+                if host.active.as_ref().is_some_and(|id| {
+                    !packages
+                        .iter()
+                        .any(|package| package.enabled && &package.id == id)
+                }) {
+                    host.active = None;
                 }
                 host.packages = packages;
             }
@@ -112,12 +109,13 @@ pub(crate) fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
             Some(After::CloseRemoval) if done.is_ok() => host.removal = None,
             _ => {}
         }
-        #[cfg(not(target_arch = "wasm32"))]
         if done.is_ok() {
             host.failed_loads.clear();
         }
         host.revalidate();
-        host.list(&wake);
+        if ready_to_list {
+            host.list(&wake);
+        }
         changed = true;
     }
     if customizing && host.section_open && ready_to_list {
@@ -131,11 +129,15 @@ pub(crate) fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
             tx.wake_at(due);
         }
     }
+    let dark = crate::settings::app_dark(s);
     #[cfg(not(target_arch = "wasm32"))]
     {
         let locale = crate::settings::app_locale(s);
-        let dark = crate::settings::app_dark(s);
         changed |= super::detached::poll_detached(s, session.clone(), locale, dark, tx);
+    }
+    if super::confirmation::blocked_by_higher_modal(s) {
+        changed |= super::runtime::pause_panels(s);
+    } else {
         changed |= super::runtime::poll_panels(s, session, followed, dark, now, tx);
     }
     changed

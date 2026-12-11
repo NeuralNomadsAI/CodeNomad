@@ -14,6 +14,7 @@ pub(crate) fn render(s: &State, cx: &mut Cx<State>, view: impl FnOnce(&mut Cx<St
         !web::pairing_required(s),
     );
     let prefs = s.settings.shared.borrow();
+    prefs.note_system_dark(cx.system_dark());
     if awaiting_appearance(s, &prefs) {
         return rune::el().key("preferences-bootstrap");
     }
@@ -83,7 +84,6 @@ pub(crate) fn render_with<S>(
     view: impl FnOnce(&mut Cx<S>) -> El,
 ) -> El {
     let system_dark = cx.system_dark();
-    #[cfg(not(target_arch = "wasm32"))]
     prefs.note_system_dark(system_dark);
     let dark = prefs.dark(system_dark);
     let locale = prefs.locale().unwrap_or_else(strings::locale);
@@ -107,7 +107,6 @@ pub(crate) fn app_locale(s: &State) -> &'static str {
         .unwrap_or_else(strings::locale)
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn app_dark(s: &State) -> bool {
     s.settings.shared.borrow().resolved_dark()
 }

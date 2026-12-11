@@ -36,7 +36,10 @@ fn other_modal_open(s: &State) -> bool {
         return true;
     }
     #[cfg(not(target_arch = "wasm32"))]
-    if crate::chat::authentication::open(s) || crate::panel_scripts::worktree_confirmation_open(s) {
+    if crate::chat::authentication::open(s) {
+        return true;
+    }
+    if crate::panel_scripts::worktree_confirmation_open(s) {
         return true;
     }
     settings::blocks_shell_shortcuts(s)

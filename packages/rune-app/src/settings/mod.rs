@@ -346,7 +346,6 @@ mod delivery;
 pub(crate) mod shortcuts;
 mod window;
 
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) use appearance::app_dark;
 use appearance::awaiting_appearance;
 #[cfg(test)]

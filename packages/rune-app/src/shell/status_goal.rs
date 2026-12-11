@@ -253,7 +253,6 @@ impl Panel {
 }
 
 pub(super) fn is_visible(s: &State) -> bool {
-    #[cfg(not(target_arch = "wasm32"))]
     if s.panel_scripts.covers_status() {
         return false;
     }

@@ -540,7 +540,6 @@ pub(super) fn popover_view(
     let config = current();
     enum CustomizeTab {
         Core(RightPanelTab),
-        #[cfg(not(target_arch = "wasm32"))]
         Script(codenomad_client::panel_scripts::Package),
     }
     let raw_tab_entries: Vec<(String, CustomizeTab)> = {
@@ -548,21 +547,14 @@ pub(super) fn popover_view(
             .iter()
             .copied()
             .map(|tab| (tab_id(tab).to_owned(), CustomizeTab::Core(tab)));
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            core.chain(
-                s.panel_scripts
-                    .installed()
-                    .iter()
-                    .cloned()
-                    .map(|pkg| (pkg.id.clone(), CustomizeTab::Script(pkg))),
-            )
-            .collect()
-        }
-        #[cfg(target_arch = "wasm32")]
-        {
-            core.collect()
-        }
+        core.chain(
+            s.panel_scripts
+                .installed()
+                .iter()
+                .cloned()
+                .map(|pkg| (pkg.id.clone(), CustomizeTab::Script(pkg))),
+        )
+        .collect()
     };
     let ordered_tab_entries = config.order_tab_entries(raw_tab_entries);
     let displayed_tab_ids: Vec<String> = ordered_tab_entries
@@ -798,7 +790,6 @@ pub(super) fn popover_view(
                     );
                 }
             }
-            #[cfg(not(target_arch = "wasm32"))]
             CustomizeTab::Script(package) => {
                 let host = &s.panel_scripts;
                 let (key, name, enabled) = (

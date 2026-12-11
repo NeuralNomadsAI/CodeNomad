@@ -21,11 +21,11 @@ Installation needs no OpenCode restart and never grants activation automatically
 
 ## Rune packages {#rune}
 
-Install a Rune package from the online catalogue or a trusted ZIP in **Customize right panel** in either the browser client or a native app. Extension tabs, including **Design**, run only in native apps.
+Install and run Rune packages, including **Design**, from the online catalogue or a trusted ZIP in **Customize right panel** in either the browser client or a native app.
 
 ## Activate and understand the scope {#activate-scope}
 
-1. In a native app, find the addon row above the **Extensions** disclosure in **Customize right panel**. Installed disabled addons remain in that list.
+1. Find the addon row above the **Extensions** disclosure in **Customize right panel**. Installed disabled addons remain in that list.
 2. Select its checkbox to activate it. Clear that same checkbox to disable it.
 
 Activation is configuration-wide across projects, not per folder. On a remote connection it affects the server's installed extension store, not just your viewing device.
@@ -62,7 +62,7 @@ Rune packages use `apiVersion: 1` and declare `session.context`. The review list
 | `repository.worktrees.write` (needs `repository.worktrees.read`) | Ask to create a branch and a worktree for an issue or pull request (fetching the pull request from the repository) and move the displayed conversation there. CodeNomad asks you each time. |
 | `integration.viewport` | Render and interact with the live viewport of an attached OpenCode integration. |
 
-Active Rune panel extensions can be moved out of the right panel with **Detach to floating window** and brought back with **Reattach to panel**; active OpenCode integrations that bundle a panel appear in **Extensions** for the same explicit review and disabled-by-default install.
+In desktop apps, active Rune panel extensions can be moved out of the right panel with **Detach to floating window** and brought back with **Reattach to panel**; active OpenCode integrations that bundle a panel appear in **Extensions** for the same explicit review and disabled-by-default install.
 
 Asset access follows the currently mounted host/session, not an author-selected session. Switching sessions, disconnecting or revoking consent invalidates old access.
 
@@ -83,7 +83,7 @@ The sandbox is not process/CPU isolation or a promise that approved code is harm
 The **Design** extension is a light table for the images you create with CodeNomad's Design agent in a project's **Design conversation**. It shows the images, prepares requests in the message box and leaves every generation to the messages you send.
 
 1. Connect a provider that offers an image model. Image generation is on unless it was turned off in **Settings → Providers → Images** ([Image generation and storage](providers.md#images)).
-2. In a native app, open **Customize right panel → Extensions**. Review and [install **Design**](#install), then [select its checkbox](#activate-scope).
+2. Open **Customize right panel → Extensions**. Review and [install **Design**](#install), then [select its checkbox](#activate-scope).
 3. Open the **Design** panel and choose **Open the Design conversation**.
 
 While the extension is enabled, CodeNomad adds its Design agent and image skills to OpenCode. Your own `design` agent and your own `design-*` skills always take precedence; when you supply your own `design` agent, the panel shows **Your own Design agent is used.**

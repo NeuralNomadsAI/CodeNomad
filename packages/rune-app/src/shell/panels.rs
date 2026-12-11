@@ -89,7 +89,6 @@ impl Panels {
         self.width
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn right_panel_width(&self) -> f32 {
         self.preferred[1]
     }

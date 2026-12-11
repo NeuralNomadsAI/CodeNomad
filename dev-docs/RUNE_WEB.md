@@ -18,6 +18,8 @@ After a stream drop with unavailable history, the authenticated workspace invent
 
 **Stats** reads the OpenCode service cache and aggregate through the project's backend in the browser's time zone. Hiding the document cancels reads and pending requests; returning to the foreground revalidates. Activity counts stay readable in the accessibility mirror. `bun packages/rune-app/fixtures/providers-web-fixture.mjs target/rune-web-connected --stats` exercises Stats.
 
+**Right-panel scripts** run in Rune Web through PsychoScript (`codenomad-panel-script`), sharing the same right-panel tabs, activation toggles in **Customize right panel**, `@codenomad` host calls and `session.context` updates as desktop apps (floating detached windows and direct loopback viewport streams stay desktop-only). `bun packages/rune-app/fixtures/panel-scripts-web-fixture.mjs target/rune-web-connected` verifies `.tsx` rendering, `formatTime`, `session.context`, `preferences.set` and activation toggling in Chromium.
+
 ## Qualification risks
 
 The root [`Cargo.toml`](../Cargo.toml) pins Rune. Qualify browser adapters on their actual targets; keep simulated runs and physical-device observations separate.
