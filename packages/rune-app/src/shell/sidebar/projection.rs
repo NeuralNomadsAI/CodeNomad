@@ -35,6 +35,7 @@ struct ProjectionKey {
     tab_key: Option<String>,
     show_search: bool,
     selected_id: Option<String>,
+    active_chat_id: Option<String>,
     catalogue_hash: u64,
     archived_version: u64,
     children_version: u64,
@@ -69,21 +70,47 @@ struct ProjectedNode {
     is_subsession: bool,
     archived: bool,
     branch_live: bool,
+    branch_needs_input: bool,
     children: Vec<ProjectedNode>,
     descendants: Vec<(String, bool)>,
+}
+
+fn node_needs_input(
+    s: &State,
+    pending_input_ids: &HashSet<&str>,
+    id: &str,
+    active_chat_id: Option<&str>,
+) -> bool {
+    pending_input_ids.contains(id)
+        || (active_chat_id == Some(id)
+            && s.agent
+                .as_ref()
+                .is_some_and(|a| a.has_own_permissions() || a.has_own_forms()))
 }
 
 fn node_is_live(live_ids: &HashSet<&str>, id: &str, selected_id: Option<&str>) -> bool {
     selected_id == Some(id) || live_ids.contains(id)
 }
 
+fn display_title<'a>(title: &'a str, untitled: &'a str) -> &'a str {
+    let trimmed = title.trim();
+    if trimmed.is_empty() {
+        untitled
+    } else {
+        trimmed
+    }
+}
+
 /// Single-pass bottom-up tree projection matching Solid `projectUnarchivedSessionThreads`:
 /// excludes archived root and child branches unless carrying the active session or live running
-/// work, propagates archived state from roots into descendants, and avoids repeated mutex-locking
-/// subtree walks when many subsessions are unfolded.
+/// work, propagates archived state from roots into descendants, ranks pending-request branches
+/// first and favorites within siblings at each depth while preserving expansion, and avoids
+/// repeated mutex-locking subtree walks when many subsessions are unfolded.
 #[allow(clippy::too_many_arguments)]
 fn project_node(
+    s: &State,
     live_ids: &HashSet<&str>,
+    pending_input_ids: &HashSet<&str>,
     archived_set: &HashSet<String>,
     children_map: &HashMap<String, Vec<ChildSession>>,
     id: String,
@@ -92,13 +119,15 @@ fn project_node(
     is_subsession: bool,
     inherited_archived: bool,
     selected_id: Option<&str>,
+    active_chat_id: Option<&str>,
     active_path: &mut HashSet<String>,
 ) -> Option<ProjectedNode> {
     if !active_path.insert(id.clone()) {
         return None;
     }
     let archived = inherited_archived || archived_set.contains(&id);
-    let mut branch_live = node_is_live(live_ids, &id, selected_id);
+    let mut branch_needs_input = node_needs_input(s, pending_input_ids, &id, active_chat_id);
+    let mut branch_live = branch_needs_input || node_is_live(live_ids, &id, selected_id);
     let mut children = Vec::new();
     let mut descendants = Vec::new();
     if depth < MAX_TREE_DEPTH
@@ -106,7 +135,9 @@ fn project_node(
     {
         for child in child_rows {
             if let Some(projected) = project_node(
+                s,
                 live_ids,
+                pending_input_ids,
                 archived_set,
                 children_map,
                 child.id.clone(),
@@ -115,9 +146,11 @@ fn project_node(
                 true,
                 archived,
                 selected_id,
+                active_chat_id,
                 active_path,
             ) {
                 branch_live |= projected.branch_live;
+                branch_needs_input |= projected.branch_needs_input;
                 descendants.push((projected.id.clone(), projected.archived));
                 descendants.extend(projected.descendants.iter().cloned());
                 if !projected.archived || projected.branch_live {
@@ -126,6 +159,12 @@ fn project_node(
             }
         }
     }
+    children.sort_by_key(|child| {
+        (
+            !child.branch_needs_input,
+            !session_actions::is_favorite(s, &child.id),
+        )
+    });
     active_path.remove(&id);
     Some(ProjectedNode {
         id,
@@ -134,6 +173,7 @@ fn project_node(
         is_subsession,
         archived,
         branch_live,
+        branch_needs_input,
         children,
         descendants,
     })
@@ -287,7 +327,7 @@ fn collect_filter_candidates(
     title_pass_only_complete: bool,
     remote_ids: &HashSet<&str>,
     untitled: &str,
-    selected_id: Option<&str>,
+    active_chat_id: Option<&str>,
     id: String,
     title: String,
     is_subsession: bool,
@@ -326,11 +366,7 @@ fn collect_filter_candidates(
         && query_ok
         && (remote_search || !remote_ids.contains(id.as_str()))
     {
-        let needs_input = pending_input_ids.contains(id.as_str())
-            || (selected_id == Some(id.as_str())
-                && s.agent
-                    .as_ref()
-                    .is_some_and(|a| a.has_own_permissions() || a.has_own_forms()));
+        let needs_input = node_needs_input(s, pending_input_ids, &id, active_chat_id);
         let priority_rank = if needs_input {
             2
         } else if favorite {
@@ -372,7 +408,7 @@ fn collect_filter_candidates(
                 title_pass_only_complete,
                 remote_ids,
                 untitled,
-                selected_id,
+                active_chat_id,
                 child.id.clone(),
                 child.title.clone(),
                 true,
@@ -449,6 +485,9 @@ pub(super) fn visible_rows_with_options(
     let backend = l.connection.as_ref();
     let project = l.project.as_ref();
     let selected_id = selected_session(s);
+    let active_chat_id = (!s.screen.is_launcher())
+        .then(|| workspace::active_session(s))
+        .flatten();
     let remote_rows = if l.show_search {
         Search::current_rows(s, l)
     } else {
@@ -463,6 +502,7 @@ pub(super) fn visible_rows_with_options(
         tab_key: s.workspace.as_ref().map(|ui| ui.active_key().to_owned()),
         show_search: l.show_search,
         selected_id: selected_id.map(str::to_owned),
+        active_chat_id: active_chat_id.map(str::to_owned),
         catalogue_hash: hash_catalogue(l),
         archived_version: backend.map_or(0, |b| b.archived_sessions_version()),
         children_version: backend.map_or(0, |b| b.session_children_version()),
@@ -508,6 +548,7 @@ pub(super) fn visible_rows_with_options(
         l,
         worktree_options,
         selected_id,
+        active_chat_id,
         remote_rows,
         remote_complete,
         title_pass_only_complete,
@@ -521,11 +562,13 @@ pub(super) fn visible_rows_with_options(
     (rows, hidden_match_count)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn compute_visible_rows(
     s: &State,
     l: &launcher::Launcher,
     worktree_options: &[WorktreeOption],
     selected_id: Option<&str>,
+    active_chat_id: Option<&str>,
     remote_rows: Option<&[codenomad_client::catalog::Session]>,
     remote_complete: bool,
     title_pass_only_complete: bool,
@@ -535,16 +578,10 @@ fn compute_visible_rows(
     let catalogue = || l.sessions.iter().chain(&l.linked.rows);
     if !l.show_search {
         let mut seen_roots = HashSet::new();
-        let mut favorites = Vec::new();
-        let mut others = Vec::new();
+        let mut roots = Vec::new();
         for row in catalogue() {
-            if !seen_roots.insert(row.id.as_str()) {
-                continue;
-            }
-            if session_actions::is_favorite(s, &row.id) {
-                favorites.push(row);
-            } else {
-                others.push(row);
+            if seen_roots.insert(row.id.as_str()) {
+                roots.push(row);
             }
         }
         let (archived_set, children_map) = backend
@@ -552,12 +589,14 @@ fn compute_visible_rows(
             .map(|(backend, project)| backend.project_session_tree_snapshot(project))
             .unwrap_or_default();
         let live_ids = workspace::session_live_ids(s);
-        let mut emitted = HashSet::new();
+        let pending_input_ids = workspace::session_pending_input_ids(s);
         let mut active_path = HashSet::new();
-        let mut rows = Vec::with_capacity(favorites.len() + others.len());
-        for row in favorites.into_iter().chain(others) {
+        let mut projected_roots = Vec::with_capacity(roots.len());
+        for row in roots {
             if let Some(projected) = project_node(
+                s,
                 &live_ids,
+                &pending_input_ids,
                 &archived_set,
                 &children_map,
                 row.id.clone(),
@@ -566,11 +605,23 @@ fn compute_visible_rows(
                 false,
                 false,
                 selected_id,
+                active_chat_id,
                 &mut active_path,
             ) && (!projected.archived || projected.branch_live)
             {
-                flatten_projected_node(s, projected, &mut emitted, &mut rows);
+                projected_roots.push(projected);
             }
+        }
+        projected_roots.sort_by_key(|node| {
+            (
+                !node.branch_needs_input,
+                !session_actions::is_favorite(s, &node.id),
+            )
+        });
+        let mut emitted = HashSet::new();
+        let mut rows = Vec::with_capacity(projected_roots.len());
+        for projected in projected_roots {
+            flatten_projected_node(s, projected, &mut emitted, &mut rows);
         }
         return (rows, 0);
     }
@@ -625,7 +676,7 @@ fn compute_visible_rows(
             title_pass_only_complete,
             &remote_ids,
             untitled,
-            selected_id,
+            active_chat_id,
             row.id.clone(),
             row.title.clone(),
             remote && l.search_results.is_child(&row.id),
@@ -655,14 +706,24 @@ fn compute_visible_rows(
         }
         SessionSort::Name => {
             matches.sort_by(|a, b| {
-                session_actions::compare_locale(s, &a.title, &b.title)
-                    .then_with(|| session_actions::compare_locale(s, &a.id, &b.id))
+                session_actions::compare_locale(
+                    s,
+                    display_title(&a.title, untitled),
+                    display_title(&b.title, untitled),
+                )
+                .then_with(|| session_actions::compare_locale(s, &a.id, &b.id))
             });
         }
         SessionSort::Worktree => {
             matches.sort_by(|a, b| {
                 session_actions::compare_locale(s, &a.worktree_label, &b.worktree_label)
-                    .then_with(|| session_actions::compare_locale(s, &a.title, &b.title))
+                    .then_with(|| {
+                        session_actions::compare_locale(
+                            s,
+                            display_title(&a.title, untitled),
+                            display_title(&b.title, untitled),
+                        )
+                    })
                     .then_with(|| session_actions::compare_locale(s, &a.id, &b.id))
             });
         }
@@ -963,6 +1024,302 @@ mod worktree_label_tests {
         assert!(
             fast_us < full_us,
             "expected early exit ({fast_us} us) to be faster than full projection ({full_us} us)"
+        );
+    }
+
+    #[test]
+    fn tree_ranks_pending_request_branches_and_favorites_at_every_depth() {
+        use crate::backend::Backend;
+        use codenomad_client::catalog::Project;
+        use workspace::SessionRowStatus;
+
+        let mut s = crate::init();
+        crate::gallery::shell::fixture(&mut s);
+        let backend = Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
+        let project = Project {
+            id: "ws-rank".into(),
+            path: "/repo".into(),
+            temporary: false,
+        };
+        backend.client.record_session_children(
+            &project.id,
+            [
+                ChildSession {
+                    id: "sub_plain".into(),
+                    title: "Plain child".into(),
+                    parent_id: "root_urgent".into(),
+                    updated: 30,
+                },
+                ChildSession {
+                    id: "sub_fav".into(),
+                    title: "Favorite child".into(),
+                    parent_id: "root_urgent".into(),
+                    updated: 20,
+                },
+                ChildSession {
+                    id: "sub_perm".into(),
+                    title: "Needs permission".into(),
+                    parent_id: "root_urgent".into(),
+                    updated: 10,
+                },
+            ],
+        );
+        let mut ui = workspace::Ui::new();
+        ui.fixture_ready();
+        s.workspace = Some(ui);
+        if let Some(l) = s.screen.launcher_mut() {
+            l.connection = Some(backend);
+            l.project = Some(project.clone());
+            l.sessions = vec![
+                codenomad_client::catalog::Session {
+                    id: "root_plain".into(),
+                    title: "Plain".into(),
+                },
+                codenomad_client::catalog::Session {
+                    id: "root_fav".into(),
+                    title: "Favorite".into(),
+                },
+                codenomad_client::catalog::Session {
+                    id: "root_urgent".into(),
+                    title: "Has urgent child".into(),
+                },
+            ];
+        }
+        workspace::opened(&mut s, &project);
+        session_actions::seed_favorites_for_test(&mut s, &["root_fav", "sub_fav"]);
+        session_actions::toggle_expanded(&mut s, "root_urgent".into());
+        workspace::fixture_session_marker(
+            &mut s,
+            "sub_perm",
+            Some("root_urgent"),
+            SessionRowStatus::NeedsPermission,
+        );
+
+        let ids = crate::strings::with_locale("en", || visible_session_ids(&s));
+        assert_eq!(
+            ids,
+            vec![
+                "root_urgent",
+                "sub_perm",
+                "sub_fav",
+                "sub_plain",
+                "root_fav",
+                "root_plain",
+            ],
+            "pending request branches must rank first at every depth, followed by favorites among siblings"
+        );
+        assert!(
+            session_actions::is_expanded(&s, "root_urgent"),
+            "ranking must preserve expansion state"
+        );
+    }
+
+    #[test]
+    fn name_and_worktree_sort_use_localized_untitled_label() {
+        use crate::backend::Backend;
+        use codenomad_client::catalog::Project;
+
+        let mut rt = rune::Runtime::new(
+            crate::init(),
+            |_, _| rune::el(),
+            (800.0, 600.0),
+            rune::Env::new(true, 1.0),
+        );
+        let backend = Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
+        let project = Project {
+            id: "ws-sort".into(),
+            path: "/repo".into(),
+            temporary: false,
+        };
+        rt.update(|s, tx| {
+            crate::gallery::shell::fixture(s);
+            let mut ui = workspace::Ui::new();
+            ui.fixture_ready();
+            s.workspace = Some(ui);
+            if let Some(l) = s.screen.launcher_mut() {
+                l.connection = Some(backend.clone());
+                l.project = Some(project.clone());
+                l.show_search = true;
+                l.sessions = vec![
+                    codenomad_client::catalog::Session {
+                        id: "s-z".into(),
+                        title: "Zeta".into(),
+                    },
+                    codenomad_client::catalog::Session {
+                        id: "s-empty".into(),
+                        title: String::new(),
+                    },
+                    codenomad_client::catalog::Session {
+                        id: "s-a".into(),
+                        title: "Alpha".into(),
+                    },
+                ];
+            }
+            workspace::opened(s, &project);
+            session_actions::set_sort_by(s, SessionSort::Name, tx);
+        });
+
+        let ids = crate::strings::with_locale("en", || visible_session_ids(&rt.state));
+        assert_eq!(
+            ids,
+            vec!["s-a", "s-empty", "s-z"],
+            "untitled sessions must sort under localized 'Untitled' rather than raw empty string"
+        );
+
+        rt.update(|s, tx| {
+            session_actions::set_sort_by(s, SessionSort::Worktree, tx);
+        });
+        let wt_ids = crate::strings::with_locale("en", || visible_session_ids(&rt.state));
+        assert_eq!(
+            wt_ids,
+            vec!["s-a", "s-empty", "s-z"],
+            "worktree sort tie-breaker must also sort untitled sessions under localized 'Untitled'"
+        );
+    }
+
+    #[test]
+    fn cold_switch_attributes_agent_pending_input_to_active_chat_not_pending_selection() {
+        use crate::{
+            agent::{Handle, Ui as AgentUi},
+            agent_api::{Form, FormOwner, Permission},
+            backend::Backend,
+        };
+        use codenomad_client::catalog::{Project, Session};
+
+        let mut s = crate::init();
+        crate::gallery::shell::fixture(&mut s);
+        let mut backend_a = Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
+        let project = Project {
+            id: "ws-cold-switch".into(),
+            path: "/repo".into(),
+            temporary: false,
+        };
+        backend_a.workspace = project.id.clone();
+        backend_a.session = "ses_a".into();
+        let mut ui = workspace::Ui::new();
+        ui.fixture_ready();
+        s.workspace = Some(ui);
+        if let Some(l) = s.screen.launcher_mut() {
+            l.connection = Some(backend_a.clone());
+            l.project = Some(project.clone());
+            l.sessions = vec![
+                Session {
+                    id: "ses_fav".into(),
+                    title: "Favorite".into(),
+                },
+                Session {
+                    id: "ses_a".into(),
+                    title: "Active A".into(),
+                },
+                Session {
+                    id: "ses_b".into(),
+                    title: "Target B".into(),
+                },
+            ];
+        }
+        workspace::opened(&mut s, &project);
+        let _ = workspace::bound(&mut s, &backend_a);
+        s.show_chat();
+        session_actions::seed_favorites_for_test(&mut s, &["ses_fav"]);
+
+        let mut agent = AgentUi::new(Handle::test_for_session("ses_a"));
+        agent.permissions.push(Permission {
+            tool: None,
+            diff: None,
+            id: "perm-a".into(),
+            session_id: "ses_a".into(),
+            action: "bash".into(),
+            resources: vec![],
+            message: String::new(),
+            supported: true,
+            can_save: true,
+        });
+        agent.own_permissions_rev = 1;
+        s.agent = Some(agent);
+
+        launcher::fixture_pending_selection(&mut s, "ses_b", "Target B");
+        assert_eq!(workspace::active_session(&s), Some("ses_a"));
+        assert_eq!(launcher::pending_selection(&s), Some(("ses_b", "Target B")));
+        assert_eq!(selected_session(&s), Some("ses_b"));
+
+        let tree_perm = crate::strings::with_locale("en", || visible_session_ids(&s));
+        assert_eq!(
+            tree_perm,
+            vec!["ses_a", "ses_fav", "ses_b"],
+            "cold switch must keep own permission ranking on active session A, not pending target B"
+        );
+
+        s.screen.launcher_mut().unwrap().show_search = true;
+        let search_perm = crate::strings::with_locale("en", || visible_session_ids(&s));
+        assert_eq!(
+            search_perm,
+            vec!["ses_a", "ses_fav", "ses_b"],
+            "Activity search must not grant priority_rank 2 to pending target B"
+        );
+
+        {
+            let agent = s.agent.as_mut().unwrap();
+            agent.permissions.clear();
+            agent.own_permissions_rev = 2;
+            agent.forms.push(Form {
+                tool: None,
+                infer_websearch: false,
+                owner: FormOwner::Session,
+                id: "form-a".into(),
+                title: "Question".into(),
+                fields: vec![],
+            });
+            agent.own_forms_rev = 1;
+        }
+        let search_form = crate::strings::with_locale("en", || visible_session_ids(&s));
+        assert_eq!(
+            search_form,
+            vec!["ses_a", "ses_fav", "ses_b"],
+            "Activity search must keep own form ranking on active session A"
+        );
+        s.screen.launcher_mut().unwrap().show_search = false;
+        let tree_form = crate::strings::with_locale("en", || visible_session_ids(&s));
+        assert_eq!(
+            tree_form,
+            vec!["ses_a", "ses_fav", "ses_b"],
+            "tree mode must keep own form ranking on active session A"
+        );
+
+        // Switching to the launcher drops active_chat_id while selected_id remains ses_b.
+        // With an empty handle session_id (where session_pending_input_ids cannot identify ses_a
+        // and ranking depends solely on active_chat_id), the projection cache must invalidate and
+        // stop attributing s.agent to ses_a.
+        let mut fallback_agent = AgentUi::new(Handle::test_for_session(""));
+        fallback_agent.forms.push(Form {
+            tool: None,
+            infer_websearch: false,
+            owner: FormOwner::Session,
+            id: "form-fallback".into(),
+            title: "Question".into(),
+            fields: vec![],
+        });
+        fallback_agent.own_forms_rev = 1;
+        s.agent = Some(fallback_agent);
+        let (chat_rows, _) = crate::strings::with_locale("en", || {
+            visible_rows_with_options(&s, s.screen.launcher().unwrap(), &[])
+        });
+        let chat_ids: Vec<&str> = chat_rows.iter().map(|r| r.id.as_str()).collect();
+        assert_eq!(chat_ids, vec!["ses_a", "ses_fav", "ses_b"]);
+
+        s.show_launcher();
+        assert_eq!(selected_session(&s), Some("ses_b"));
+        let (launcher_rows, _) = crate::strings::with_locale("en", || {
+            visible_rows_with_options(&s, s.screen.launcher().unwrap(), &[])
+        });
+        assert!(
+            !Rc::ptr_eq(&chat_rows, &launcher_rows),
+            "projection cache must invalidate when active_chat_id changes independently of selected_id"
+        );
+        let launcher_ids: Vec<&str> = launcher_rows.iter().map(|r| r.id.as_str()).collect();
+        assert_eq!(
+            launcher_ids,
+            vec!["ses_fav", "ses_a", "ses_b"],
+            "launcher screen must not attribute s.agent pending input to ses_a or pending target B"
         );
     }
 }

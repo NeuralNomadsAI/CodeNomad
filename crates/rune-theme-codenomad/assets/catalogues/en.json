@@ -2223,6 +2223,8 @@
   "sessionList.childActivity.compacting.other": "{count} subsessions compacting",
   "sessionList.childActivity.idle.one": "{count} subsession idle",
   "sessionList.childActivity.idle.other": "{count} subsessions idle",
+  "sessionList.childActivity.interrupted.one": "{count} subsession interrupted",
+  "sessionList.childActivity.interrupted.other": "{count} subsessions interrupted",
   "sessionList.childActivity.permission.one": "{count} subsession needs input",
   "sessionList.childActivity.permission.other": "{count} subsessions need input",
   "sessionList.childActivity.working.one": "{count} subsession working",

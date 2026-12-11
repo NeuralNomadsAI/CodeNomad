@@ -159,6 +159,33 @@ pub(crate) fn pending_selection(s: &State) -> Option<(&str, &str)> {
         .then_some((&selection.id, &selection.title))
 }
 
+#[cfg(test)]
+pub(crate) fn fixture_pending_selection(s: &mut State, id: &str, title: &str) {
+    let ticket = s.notifications.navigation_ticket();
+    let Some(l) = s.screen.launcher_mut() else {
+        return;
+    };
+    let candidate = l
+        .connection
+        .clone()
+        .unwrap_or_else(|| Backend::unauthenticated("http://127.0.0.1:9/").unwrap());
+    let fence = candidate.history_fence();
+    let (_stamp_out, stamp) = bounded(1);
+    l.selection_ticket = Some(ticket);
+    l.pending_connection_generation = l.connection_generation;
+    l.cold_selection = Some(ColdSelection {
+        id: id.into(),
+        title: title.into(),
+        stamp,
+        window: None,
+        fast_tail: None,
+        warm: None,
+        candidate,
+        fence,
+        retried: false,
+    });
+}
+
 pub(crate) fn pending_warm_preview(
     s: &State,
 ) -> Option<(&crate::chat::session_cache::Snapshot, &Backend)> {

@@ -2223,6 +2223,8 @@
   "sessionList.childActivity.compacting.other": "{count} subsesiones compactando",
   "sessionList.childActivity.idle.one": "{count} subsesión inactiva",
   "sessionList.childActivity.idle.other": "{count} subsesiones inactivas",
+  "sessionList.childActivity.interrupted.one": "{count} subsesión interrumpida",
+  "sessionList.childActivity.interrupted.other": "{count} subsesiones interrumpidas",
   "sessionList.childActivity.permission.one": "{count} subsesión necesita una respuesta",
   "sessionList.childActivity.permission.other": "{count} subsesiones necesitan una respuesta",
   "sessionList.childActivity.working.one": "{count} subsesión trabajando",

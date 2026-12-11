@@ -42,6 +42,8 @@ pub(crate) mod sidecar_catalog;
 mod stream;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 pub(crate) use sessions::bind_restored as bind_restored_for_test;
+#[cfg(test)]
+pub(crate) use sessions::fixture_pending_selection;
 pub(crate) use sessions::{clear_pending_warm_preview, pending_selection, pending_warm_preview};
 
 pub(crate) fn selection_pending(s: &State) -> bool {

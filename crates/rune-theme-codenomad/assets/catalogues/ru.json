@@ -2223,6 +2223,8 @@
   "sessionList.childActivity.compacting.other": "Подсессий сжимается: {count}",
   "sessionList.childActivity.idle.one": "{count} подсессия неактивна",
   "sessionList.childActivity.idle.other": "Неактивных подсессий: {count}",
+  "sessionList.childActivity.interrupted.one": "{count} подсессия прервана",
+  "sessionList.childActivity.interrupted.other": "Прерванных подсессий: {count}",
   "sessionList.childActivity.permission.one": "{count} подсессия ждёт ответа",
   "sessionList.childActivity.permission.other": "Подсессий ждут ответа: {count}",
   "sessionList.childActivity.working.one": "{count} подсессия работает",

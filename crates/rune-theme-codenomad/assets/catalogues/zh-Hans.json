@@ -2223,6 +2223,8 @@
   "sessionList.childActivity.compacting.other": "{count} 个子会话压缩中",
   "sessionList.childActivity.idle.one": "{count} 个子会话空闲",
   "sessionList.childActivity.idle.other": "{count} 个子会话空闲",
+  "sessionList.childActivity.interrupted.one": "{count} 个子会话已中断",
+  "sessionList.childActivity.interrupted.other": "{count} 个子会话已中断",
   "sessionList.childActivity.permission.one": "{count} 个子会话等待输入",
   "sessionList.childActivity.permission.other": "{count} 个子会话等待输入",
   "sessionList.childActivity.working.one": "{count} 个子会话运行中",
