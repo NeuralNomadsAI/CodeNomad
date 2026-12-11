@@ -121,6 +121,8 @@ pub struct Owner {
     closed: AtomicBool,
     ack_notify: Arc<Notify>,
     watcher: Mutex<WatcherState>,
+    #[cfg(test)]
+    fallback_delay: Option<Duration>,
 }
 
 struct Pending<'a>(&'a AtomicUsize);
@@ -139,7 +141,18 @@ impl Owner {
             closed: AtomicBool::new(false),
             ack_notify: Arc::new(Notify::new()),
             watcher: Mutex::new(WatcherState::Idle),
+            #[cfg(test)]
+            fallback_delay: None,
         }
+    }
+    #[cfg(test)]
+    pub(super) fn with_fallback_delay(mut self, delay: Duration) -> Self {
+        self.fallback_delay = Some(delay);
+        self
+    }
+    #[cfg(test)]
+    pub(super) fn watcher_active(&self) -> bool {
+        matches!(*self.watcher.lock().unwrap(), WatcherState::Active { .. })
     }
     fn folder(&self) -> PathBuf {
         let mut name = self.lease.as_os_str().to_owned();
@@ -284,6 +297,8 @@ impl Owner {
                 4..=7 => Duration::from_millis(25),
                 _ => Duration::from_millis(50),
             };
+            #[cfg(test)]
+            let delay = self.fallback_delay.unwrap_or(delay);
             tokio::select! {
                 biased;
                 _ = &mut notified => {}

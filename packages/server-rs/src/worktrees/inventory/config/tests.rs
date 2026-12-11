@@ -235,3 +235,22 @@ fn include_if_onbranch_and_failed_or_git_verified_targets_disable_watch() {
 
     let _ = std::fs::remove_dir_all(&base);
 }
+
+#[cfg(windows)]
+#[test]
+fn push_system_prefixes_covers_git_bash_subsystem_bins() {
+    for bin in [r"C:\Program Files\Git\mingw64\bin\git.exe", r"C:\Program Files\Git\clangarm64\bin\git.exe"] {
+        let mut found = Vec::new();
+        push_system_prefixes(&mut found, Path::new(bin));
+        assert!(
+            found.contains(&PathBuf::from(r"C:\Program Files\Git\etc\gitconfig")),
+            "{bin} must pre-stamp the Git root etc/gitconfig: {found:?}"
+        );
+    }
+
+    let mut cmd_found = Vec::new();
+    push_system_prefixes(&mut cmd_found, Path::new(r"C:\Program Files\Git\cmd\git.exe"));
+    assert!(cmd_found.contains(&PathBuf::from(r"C:\Program Files\Git\etc\gitconfig")));
+    assert!(cmd_found.contains(&PathBuf::from(r"C:\Program Files\Git\mingw64\etc\gitconfig")));
+    assert!(cmd_found.contains(&PathBuf::from(r"C:\Program Files\Git\clangarm64\etc\gitconfig")));
+}

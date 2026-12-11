@@ -251,6 +251,11 @@ fn push_system_prefixes(found: &mut Vec<PathBuf>, candidate: &Path) {
         {
             add(prefix.join("mingw64").join("etc").join("gitconfig"));
             add(prefix.join("clangarm64").join("etc").join("gitconfig"));
+            // Under Git Bash / MSYS2 (`...\Git\mingw64\bin\git.exe`, `...\Git\clangarm64\bin\git.exe`),
+            // `prefix` is the subsystem folder and Git's system config sits one level higher at `<Git>\etc\gitconfig`.
+            if let Some(root) = prefix.parent() {
+                add(root.join("etc").join("gitconfig"));
+            }
         }
     }
 }
