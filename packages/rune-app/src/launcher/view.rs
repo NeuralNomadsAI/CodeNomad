@@ -53,7 +53,6 @@ fn build_recent_menu(s: &State, entry: &recent::RecentEntry, disabled: bool) -> 
     let Some(l) = s.screen.launcher() else {
         return (rune::el(), None);
     };
-    let disabled = disabled || launcher::saved_server::saving_recents(l);
     let scope = s.input_scope.clone();
     let key = entry.menu_key();
     let label = format!(
@@ -503,10 +502,8 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let (source_icon, source_label) = source_display(s, l);
     let browse_folder_label = t("hotkeys.action.browse-folder");
     let browse_folder_help = settings::with_shortcut_label(s, browse_folder_label, "browse-folder");
-    let switch_blocked = waiting
-        || launcher::saved_server::saving_recents(l)
-        || remote::approval_blocks_switch(l)
-        || (busy && !l.saved_server_connecting);
+    let switch_blocked =
+        waiting || remote::approval_blocks_switch(l) || (busy && !l.saved_server_connecting);
     let (browse_count, browse_body) = if browsing_sidecars {
         if let Some(server) = remote_server_backend {
             let items = launcher::remote_sidecars::items(l);

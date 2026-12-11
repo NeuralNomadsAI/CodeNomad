@@ -152,10 +152,6 @@ pub(crate) fn rebind_home_server(
     home.backend = verified;
     true
 }
-pub(crate) fn saving_recents(l: &Launcher) -> bool {
-    l.saved_server.is_some() && l.recent_save_job.is_some()
-}
-
 pub(crate) fn capture(l: &Launcher) -> Option<Selection> {
     let mut selected = l.saved_server.clone()?;
     selected.connection = Connection::capture(l);
@@ -250,9 +246,6 @@ pub(crate) fn activate(l: &mut Launcher, selected: Option<Selection>) -> bool {
     l.projects_stale = false;
     l.custom_names.clear();
     l.removed_recents.clear();
-    l.recent_save_job = None;
-    l.pending_recent_save = None;
-    l.last_patched_recents = None;
     l.clone.reset_for_connection_change();
     l.server_add.reset();
     l.disconnected.clear();
@@ -301,7 +294,7 @@ pub(crate) fn select(
         }
         cancel_connection(l, &intent);
     }
-    if l.pending || l.managed_renewal.is_some() || saving_recents(l) {
+    if l.pending || l.managed_renewal.is_some() {
         return false;
     }
     l.browse_sidecars = false;
@@ -348,7 +341,7 @@ pub(crate) fn back(s: &mut State, tx: &mut Tx) {
     if cancelled_approval || l.project.is_none() {
         cancel_connection(l, &intent);
     }
-    if l.project.is_some() || l.pending || saving_recents(l) {
+    if l.project.is_some() || l.pending {
         return;
     }
     let restore = l

@@ -195,9 +195,7 @@ pub struct Launcher {
     pub(crate) removed_sidecar_recents: HashSet<String>,
     /// Filters the Recent tabs card by name or path.
     pub(crate) recent_query: TextEdit,
-    recent_save_job: Option<(u64, Receiver<codenomad_client::settings::PatchOutcome>)>,
-    pending_recent_save: Option<Vec<serde_json::Value>>,
-    last_patched_recents: Option<Vec<serde_json::Value>>,
+    recent_writes: Vec<menus::RecentWrite>,
     sidecar_recent_save_job: Option<(
         String,
         bool,
@@ -524,9 +522,7 @@ impl Launcher {
             local_sidecar_recents: Vec::new(),
             removed_sidecar_recents: HashSet::new(),
             recent_query: TextEdit::new(""),
-            recent_save_job: None,
-            pending_recent_save: None,
-            last_patched_recents: None,
+            recent_writes: Vec::new(),
             sidecar_recent_save_job: None,
             pending_sidecar_recent_patch: serde_json::Map::new(),
             pending_sidecar_recent_notify: false,
