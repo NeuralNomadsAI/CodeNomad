@@ -419,12 +419,14 @@ async fn pending(
         form,
     };
     let mut permissions = std::pin::pin!(async {
-        signal
+        let snapshot = signal
             .with_background(reads, binding.permissions_snapshot())
-            .await
-            .flatten()
-            .and_then(|permissions| permissions.into_iter().next())
-            .map(|first| (ActorState::Permission, identity(first.id, false)))
+            .await?;
+        Some(
+            snapshot
+                .and_then(|permissions| permissions.into_iter().next())
+                .map(|first| (ActorState::Permission, identity(first.id, false))),
+        )
     });
     let mut form = std::pin::pin!(async {
         let path = format!("session/{child}/form");
@@ -439,9 +441,15 @@ async fn pending(
     let mut permissions_done = false;
     let mut form_result: Option<Option<(ActorState, RequestIdentity)>> = None;
     poll_fn(|cx| {
+        if signal.is_cancelled() {
+            return Poll::Ready(None);
+        }
         if !permissions_done {
             if let Poll::Ready(result) = permissions.as_mut().poll(cx) {
-                if let Some(permission) = result {
+                let Some(permission) = result else {
+                    return Poll::Ready(None);
+                };
+                if let Some(permission) = permission {
                     return Poll::Ready(Some(permission));
                 }
                 permissions_done = true;
@@ -452,6 +460,9 @@ async fn pending(
         }
         if form_result.is_none() {
             if let Poll::Ready(result) = form.as_mut().poll(cx) {
+                if signal.is_cancelled() {
+                    return Poll::Ready(None);
+                }
                 if permissions_done {
                     return Poll::Ready(result);
                 }
@@ -935,88 +946,240 @@ mod tests {
     }
 
     #[test]
-    fn pending_reads_overlap_and_run_with_bounded_concurrency_preserving_order_and_errors() {
+    fn pending_overlaps_permission_and_form_and_returns_none_on_cancel_after_fast_form() {
         use std::sync::Arc;
-        use std::time::{Duration, Instant};
+        use std::time::Duration;
+        use tokio::sync::Notify;
+
+        crate::platform::block_on(async {
+            // 1. Prove intra-actor overlap deterministically: hold the first request until the
+            //    second arrives on the server before replying to either (would deadlock if sequential).
+            let http = Http::new().await;
+            let backend = http.backend.clone();
+            let server = tokio::spawn(async move {
+                let first = http.accept().await;
+                let second = http.accept().await;
+                let (perm_req, form_req) = if first.header.contains("/ses_overlap/permission") {
+                    assert!(second.header.contains("/ses_overlap/form"));
+                    (first, second)
+                } else {
+                    assert!(first.header.contains("/ses_overlap/form"));
+                    assert!(second.header.contains("/ses_overlap/permission"));
+                    (second, first)
+                };
+                perm_req.reply(200, json!({"data": []})).await;
+                form_req
+                    .reply(
+                        200,
+                        json!({"data":[{"id":"form_1","sessionID":"ses_overlap","title":"Q","fields":[{"type":"text","name":"n","label":"N"}]}]}),
+                    )
+                    .await;
+            });
+            let (_cancel, signal) = CancelToken::new();
+            let result = tokio::time::timeout(
+                Duration::from_secs(5),
+                pending(&backend, "ses_overlap", &Reads::default(), &signal),
+            )
+            .await
+            .expect("overlapped permission and form reads must not deadlock");
+            assert_eq!(
+                result,
+                Some((
+                    ActorState::Form,
+                    RequestIdentity {
+                        session_id: "ses_overlap".into(),
+                        id: "form_1".into(),
+                        form: true,
+                    },
+                ))
+            );
+            server.await.unwrap();
+
+            // 2. Fast form completion followed by cancel.cancel() while permission is in flight
+            //    must return None rather than emitting ActorState::Form.
+            let http = Http::new().await;
+            let backend = http.backend.clone();
+            let form_replied = Arc::new(Notify::new());
+            let form_replied_srv = Arc::clone(&form_replied);
+            let server = tokio::spawn(async move {
+                let first = http.accept().await;
+                let second = http.accept().await;
+                let (_held_perm, form_req) = if first.header.contains("/ses_cancel/permission") {
+                    (first, second)
+                } else {
+                    (second, first)
+                };
+                form_req
+                    .reply(
+                        200,
+                        json!({"data":[{"id":"form_c","sessionID":"ses_cancel","title":"Q","fields":[{"type":"text","name":"n","label":"N"}]}]}),
+                    )
+                    .await;
+                form_replied_srv.notify_one();
+                std::future::pending::<()>().await;
+            });
+            let (cancel, signal) = CancelToken::new();
+            let cancel_task = tokio::spawn(async move {
+                form_replied.notified().await;
+                tokio::time::sleep(Duration::from_millis(25)).await;
+                cancel.cancel();
+            });
+            let result = tokio::time::timeout(
+                Duration::from_secs(5),
+                pending(&backend, "ses_cancel", &Reads::default(), &signal),
+            )
+            .await
+            .expect("cancelled pending() must return promptly");
+            assert_eq!(result, None);
+            cancel_task.await.unwrap();
+            server.abort();
+
+            // 3. Fast form completion followed by mark_aborted() and then empty permissions
+            //    completion must also return None rather than emitting ActorState::Form.
+            let http = Http::new().await;
+            let backend = http.backend.clone();
+            let form_replied = Arc::new(Notify::new());
+            let form_replied_srv = Arc::clone(&form_replied);
+            let abort_marked = Arc::new(Notify::new());
+            let abort_marked_srv = Arc::clone(&abort_marked);
+            let server = tokio::spawn(async move {
+                let first = http.accept().await;
+                let second = http.accept().await;
+                let (perm_req, form_req) = if first.header.contains("/ses_abort/permission") {
+                    (first, second)
+                } else {
+                    (second, first)
+                };
+                form_req
+                    .reply(
+                        200,
+                        json!({"data":[{"id":"form_a","sessionID":"ses_abort","title":"Q","fields":[{"type":"text","name":"n","label":"N"}]}]}),
+                    )
+                    .await;
+                form_replied_srv.notify_one();
+                abort_marked_srv.notified().await;
+                let _ = perm_req.try_reply(200, json!({"data": []})).await;
+            });
+            let (cancel, signal) = CancelToken::new();
+            let abort_task = tokio::spawn(async move {
+                form_replied.notified().await;
+                tokio::time::sleep(Duration::from_millis(25)).await;
+                cancel.mark_aborted();
+                abort_marked.notify_one();
+                cancel
+            });
+            let result = tokio::time::timeout(
+                Duration::from_secs(5),
+                pending(&backend, "ses_abort", &Reads::default(), &signal),
+            )
+            .await
+            .expect("aborted pending() must return promptly");
+            assert_eq!(result, None);
+            let _cancel = abort_task.await.unwrap();
+            server.await.unwrap();
+        });
+    }
+
+    #[test]
+    fn pending_reads_run_with_bounded_concurrency_preserving_order_and_errors() {
+        use std::sync::Arc;
+        use std::time::Duration;
 
         crate::platform::block_on(async {
             let http = Http::new().await;
             let backend = http.backend.clone();
-            let in_flight = Arc::new(AtomicUsize::new(0));
             let max_in_flight = Arc::new(AtomicUsize::new(0));
-            let in_flight_srv = Arc::clone(&in_flight);
             let max_in_flight_srv = Arc::clone(&max_in_flight);
 
             let server = tokio::spawn(async move {
+                let coord = http.accept().await;
+                assert!(coord.header.contains("/ses_coord/message?limit=100"));
+                coord.reply(200, json!({"data": []})).await;
+
+                let active = http.accept().await;
+                assert!(active.header.contains("/session/active "));
+                active.reply(200, json!({"data": {"ses_t3": true}})).await;
+
+                let mut held: Vec<crate::files::test_http::Request> = Vec::new();
+                let mut t6_perm_replied = false;
                 loop {
-                    let req = http.accept().await;
-                    let in_flight = Arc::clone(&in_flight_srv);
-                    let max_in_flight = Arc::clone(&max_in_flight_srv);
-                    tokio::spawn(async move {
-                        if req.header.contains("/ses_coord/message?limit=100") {
-                            let _ = req.try_reply(200, json!({"data": []})).await;
-                            return;
+                    if held.is_empty() {
+                        held.push(http.accept().await);
+                    }
+                    while held.len() < CHILD_CONCURRENCY + 1 {
+                        match tokio::time::timeout(Duration::from_millis(25), http.accept()).await {
+                            Ok(next) => held.push(next),
+                            Err(_) => break,
                         }
-                        if req.header.contains("/session/active ") {
-                            let _ = req.try_reply(200, json!({"data": {"ses_t3": true}})).await;
-                            return;
-                        }
-                        let current = in_flight.fetch_add(1, Ordering::SeqCst) + 1;
-                        max_in_flight.fetch_max(current, Ordering::SeqCst);
+                    }
+                    // Record concurrency before popping and replying so client wake-ups cannot
+                    // race with decrementing an in-flight counter.
+                    max_in_flight_srv.fetch_max(held.len(), Ordering::SeqCst);
 
-                        let (delay_ms, status, body) = if req.header.contains("/ses_t1/permission")
-                        {
-                            (
-                                100,
-                                200,
-                                json!({"data":[{"id":"perm_1","sessionID":"ses_t1","action":"edit","resources":["a.rs"]}]}),
-                            )
-                        } else if req.header.contains("/ses_t1/form") {
-                            (
-                                10,
-                                200,
-                                json!({"data":[{"id":"form_1","sessionID":"ses_t1","title":"Q1","fields":[{"type":"text","name":"n","label":"N"}]}]}),
-                            )
-                        } else if req.header.contains("/ses_t2/permission") {
-                            (100, 500, json!({"error":"boom"}))
-                        } else if req.header.contains("/ses_t2/form") {
-                            (
-                                100,
-                                200,
-                                json!({"data":[{"id":"form_2","sessionID":"ses_t2","title":"Q2","fields":[{"type":"text","name":"n","label":"N"}]}]}),
-                            )
-                        } else if req.header.contains("/ses_t3/permission") {
-                            (100, 200, json!({"data":[]}))
-                        } else if req.header.contains("/ses_t3/form") {
-                            (100, 500, json!({"error":"boom"}))
-                        } else if req.header.contains("/ses_t4/permission") {
-                            (120, 200, json!({"data":[]}))
-                        } else if req.header.contains("/ses_t4/form") {
-                            (
-                                120,
-                                200,
-                                json!({"data":[{"id":"form_4","sessionID":"ses_t4","title":"Q4","fields":[{"type":"text","name":"n","label":"N"}]}]}),
-                            )
-                        } else if req.header.contains("/ses_t5/permission")
-                            || req.header.contains("/ses_t5/form")
-                        {
-                            (100, 200, json!({"data":[]}))
-                        } else if req.header.contains("/ses_t6/permission") {
-                            (
-                                20,
-                                200,
-                                json!({"data":[{"id":"perm_6","sessionID":"ses_t6","action":"bash","resources":["ls"]}]}),
-                            )
-                        } else if req.header.contains("/ses_t6/form") {
-                            (120, 200, json!({"data":[]}))
-                        } else {
-                            panic!("unexpected request: {}", req.header);
-                        };
+                    // Prefer replying to t1/form before t1/permission (verifying Permission
+                    // precedence), and hold t4/form until t6/permission has been replied to
+                    // (verifying task-order Evidence::questions despite out-of-order completion).
+                    let pick = held
+                        .iter()
+                        .position(|req| req.header.contains("/ses_t1/form"))
+                        .or_else(|| {
+                            held.iter().position(|req| {
+                                !req.header.contains("/ses_t1/permission")
+                                    && (t6_perm_replied || !req.header.contains("/ses_t4/form"))
+                            })
+                        })
+                        .or_else(|| {
+                            held.iter().position(|req| {
+                                t6_perm_replied || !req.header.contains("/ses_t4/form")
+                            })
+                        })
+                        .unwrap_or(0);
+                    let req = held.remove(pick);
 
-                        tokio::time::sleep(Duration::from_millis(delay_ms)).await;
-                        let _ = req.try_reply(status, body).await;
-                        in_flight.fetch_sub(1, Ordering::SeqCst);
-                    });
+                    let (status, body) = if req.header.contains("/ses_t1/permission") {
+                        (
+                            200,
+                            json!({"data":[{"id":"perm_1","sessionID":"ses_t1","action":"edit","resources":["a.rs"]}]}),
+                        )
+                    } else if req.header.contains("/ses_t1/form") {
+                        (
+                            200,
+                            json!({"data":[{"id":"form_1","sessionID":"ses_t1","title":"Q1","fields":[{"type":"text","name":"n","label":"N"}]}]}),
+                        )
+                    } else if req.header.contains("/ses_t2/permission") {
+                        (500, json!({"error":"boom"}))
+                    } else if req.header.contains("/ses_t2/form") {
+                        (
+                            200,
+                            json!({"data":[{"id":"form_2","sessionID":"ses_t2","title":"Q2","fields":[{"type":"text","name":"n","label":"N"}]}]}),
+                        )
+                    } else if req.header.contains("/ses_t3/permission") {
+                        (200, json!({"data":[]}))
+                    } else if req.header.contains("/ses_t3/form") {
+                        (500, json!({"error":"boom"}))
+                    } else if req.header.contains("/ses_t4/permission") {
+                        (200, json!({"data":[]}))
+                    } else if req.header.contains("/ses_t4/form") {
+                        (
+                            200,
+                            json!({"data":[{"id":"form_4","sessionID":"ses_t4","title":"Q4","fields":[{"type":"text","name":"n","label":"N"}]}]}),
+                        )
+                    } else if req.header.contains("/ses_t5/permission")
+                        || req.header.contains("/ses_t5/form")
+                    {
+                        (200, json!({"data":[]}))
+                    } else if req.header.contains("/ses_t6/permission") {
+                        t6_perm_replied = true;
+                        (
+                            200,
+                            json!({"data":[{"id":"perm_6","sessionID":"ses_t6","action":"bash","resources":["ls"]}]}),
+                        )
+                    } else if req.header.contains("/ses_t6/form") {
+                        (200, json!({"data":[]}))
+                    } else {
+                        panic!("unexpected request: {}", req.header);
+                    };
+                    let _ = req.try_reply(status, body).await;
                 }
             });
 
@@ -1040,7 +1203,6 @@ mod tests {
                 .collect();
 
             let (_cancel, signal) = CancelToken::new();
-            let started = Instant::now();
             let evidence = observe(
                 &backend,
                 "msn",
@@ -1052,17 +1214,12 @@ mod tests {
                 &signal,
             )
             .await;
-            let elapsed = started.elapsed();
             server.abort();
 
             let observed_max = max_in_flight.load(Ordering::SeqCst);
             assert!(
                 observed_max >= 2 && observed_max <= CHILD_CONCURRENCY,
                 "expected bounded pending concurrency (2..={CHILD_CONCURRENCY}), observed {observed_max}"
-            );
-            assert!(
-                elapsed < Duration::from_millis(850),
-                "expected concurrent pending reads faster than sequential (~960ms), took {elapsed:?}"
             );
 
             assert_eq!(evidence.states.get("t1"), Some(&ActorState::Permission));
@@ -1094,60 +1251,68 @@ mod tests {
     #[test]
     fn fill_unknown_actors_runs_pending_reads_concurrently_within_reads_budget_and_cancels() {
         use std::sync::Arc;
-        use std::time::{Duration, Instant};
+        use std::time::Duration;
+        use tokio::sync::Notify;
 
         crate::platform::block_on(async {
             let http = Http::new().await;
             let backend = http.backend.clone();
-            let in_flight = Arc::new(AtomicUsize::new(0));
             let max_in_flight = Arc::new(AtomicUsize::new(0));
-            let in_flight_srv = Arc::clone(&in_flight);
             let max_in_flight_srv = Arc::clone(&max_in_flight);
 
             let server = tokio::spawn(async move {
+                let active = http.accept().await;
+                assert!(active.header.contains("/session/active "));
+                active.reply(200, json!({"data": {"ses_a3": true}})).await;
+
+                let mut held: Vec<crate::files::test_http::Request> = Vec::new();
                 loop {
-                    let req = http.accept().await;
-                    let in_flight = Arc::clone(&in_flight_srv);
-                    let max_in_flight = Arc::clone(&max_in_flight_srv);
-                    tokio::spawn(async move {
-                        if req.header.contains("/session/active ") {
-                            let _ = req.try_reply(200, json!({"data": {"ses_a3": true}})).await;
-                            return;
+                    if held.is_empty() {
+                        held.push(http.accept().await);
+                    }
+                    while held.len() < 5 {
+                        match tokio::time::timeout(Duration::from_millis(25), http.accept()).await {
+                            Ok(next) => held.push(next),
+                            Err(_) => break,
                         }
-                        let current = in_flight.fetch_add(1, Ordering::SeqCst) + 1;
-                        max_in_flight.fetch_max(current, Ordering::SeqCst);
+                    }
+                    // Record concurrency before popping and replying so client wake-ups cannot
+                    // race with decrementing an in-flight counter.
+                    max_in_flight_srv.fetch_max(held.len(), Ordering::SeqCst);
 
-                        let (delay_ms, status, body) = if req.header.contains("/ses_a1/permission")
-                        {
-                            (
-                                80,
-                                200,
-                                json!({"data":[{"id":"p1","sessionID":"ses_a1","action":"edit","resources":["a.rs"]}]}),
-                            )
-                        } else if req.header.contains("/ses_a1/form") {
-                            (
-                                10,
-                                200,
-                                json!({"data":[{"id":"f1","sessionID":"ses_a1","title":"Q1","fields":[{"type":"text","name":"n","label":"N"}]}]}),
-                            )
-                        } else if req.header.contains("/ses_a2/permission") {
-                            (80, 500, json!({"error":"err"}))
-                        } else if req.header.contains("/ses_a2/form") {
-                            (
-                                80,
-                                200,
-                                json!({"data":[{"id":"f2","sessionID":"ses_a2","title":"Q","fields":[{"type":"text","name":"n","label":"N"}]}]}),
-                            )
-                        } else if req.header.contains("/ses_a3/form") {
-                            (80, 500, json!({"error":"err"}))
-                        } else {
-                            (80, 200, json!({"data":[]}))
-                        };
+                    let pick = held
+                        .iter()
+                        .position(|req| req.header.contains("/ses_a1/form"))
+                        .or_else(|| {
+                            held.iter()
+                                .position(|req| !req.header.contains("/ses_a1/permission"))
+                        })
+                        .unwrap_or(0);
+                    let req = held.remove(pick);
 
-                        tokio::time::sleep(Duration::from_millis(delay_ms)).await;
-                        let _ = req.try_reply(status, body).await;
-                        in_flight.fetch_sub(1, Ordering::SeqCst);
-                    });
+                    let (status, body) = if req.header.contains("/ses_a1/permission") {
+                        (
+                            200,
+                            json!({"data":[{"id":"p1","sessionID":"ses_a1","action":"edit","resources":["a.rs"]}]}),
+                        )
+                    } else if req.header.contains("/ses_a1/form") {
+                        (
+                            200,
+                            json!({"data":[{"id":"f1","sessionID":"ses_a1","title":"Q1","fields":[{"type":"text","name":"n","label":"N"}]}]}),
+                        )
+                    } else if req.header.contains("/ses_a2/permission") {
+                        (500, json!({"error":"err"}))
+                    } else if req.header.contains("/ses_a2/form") {
+                        (
+                            200,
+                            json!({"data":[{"id":"f2","sessionID":"ses_a2","title":"Q","fields":[{"type":"text","name":"n","label":"N"}]}]}),
+                        )
+                    } else if req.header.contains("/ses_a3/form") {
+                        (500, json!({"error":"err"}))
+                    } else {
+                        (200, json!({"data":[]}))
+                    };
+                    let _ = req.try_reply(status, body).await;
                 }
             });
 
@@ -1166,19 +1331,13 @@ mod tests {
             let mut actors = HashMap::new();
             let (_cancel, signal) = CancelToken::new();
             let reads = Reads::with_shared_limit(4);
-            let started = Instant::now();
             fill_unknown_actors(&backend, "ses_coord", &marks, &mut actors, &reads, &signal).await;
-            let elapsed = started.elapsed();
             server.abort();
 
             let observed_max = max_in_flight.load(Ordering::SeqCst);
             assert!(
                 observed_max >= 2 && observed_max <= 4,
                 "expected bounded concurrency within Reads budget (2..=4), observed {observed_max}"
-            );
-            assert!(
-                elapsed < Duration::from_millis(750),
-                "expected concurrent fill_unknown_actors faster than sequential (~880ms), took {elapsed:?}"
             );
             assert_eq!(actors.get("ses_a1"), Some(&ActorState::Permission));
             assert_eq!(actors.get("ses_a2"), Some(&ActorState::Form));
@@ -1187,9 +1346,11 @@ mod tests {
             assert_eq!(actors.get("ses_a5"), None);
             assert_eq!(actors.get("ses_a6"), None);
 
-            // Verify cancellation aborts in-flight pending reads promptly.
+            // Verify cancellation aborts in-flight pending reads promptly once requests arrive.
             let stalled_http = Http::new().await;
             let stalled_backend = stalled_http.backend.clone();
+            let pending_arrived = Arc::new(Notify::new());
+            let pending_arrived_srv = Arc::clone(&pending_arrived);
             let stalled_server = tokio::spawn(async move {
                 let mut held = Vec::new();
                 loop {
@@ -1197,19 +1358,22 @@ mod tests {
                     if req.header.contains("/session/active ") {
                         let _ = req.try_reply(200, json!({"data": {}})).await;
                     } else {
+                        let first = held.is_empty();
                         held.push(req);
+                        if first {
+                            pending_arrived_srv.notify_one();
+                        }
                     }
                 }
             });
             let (cancel, cancel_signal) = CancelToken::new();
             let cancel_task = tokio::spawn(async move {
-                tokio::time::sleep(Duration::from_millis(30)).await;
+                pending_arrived.notified().await;
                 cancel.cancel();
             });
             let mut cancelled_actors = HashMap::new();
-            let cancel_started = Instant::now();
             tokio::time::timeout(
-                Duration::from_secs(2),
+                Duration::from_secs(5),
                 fill_unknown_actors(
                     &stalled_backend,
                     "ses_coord",
@@ -1221,7 +1385,6 @@ mod tests {
             )
             .await
             .expect("fill_unknown_actors must stop promptly when cancelled");
-            assert!(cancel_started.elapsed() < Duration::from_secs(1));
             assert!(cancelled_actors.is_empty());
             cancel_task.await.unwrap();
             stalled_server.abort();
