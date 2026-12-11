@@ -1080,68 +1080,155 @@ mod tests {
         });
     }
 
+    fn spawn_acceptor(
+        http: Http,
+    ) -> (
+        tokio::sync::mpsc::UnboundedReceiver<crate::files::test_http::Request>,
+        tokio::task::JoinHandle<()>,
+    ) {
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        let handle = tokio::spawn(async move {
+            loop {
+                let req = http.accept().await;
+                if tx.send(req).is_err() {
+                    break;
+                }
+            }
+        });
+        (rx, handle)
+    }
+
+    async fn recv_request(
+        rx: &mut tokio::sync::mpsc::UnboundedReceiver<crate::files::test_http::Request>,
+    ) -> crate::files::test_http::Request {
+        tokio::time::timeout(std::time::Duration::from_secs(2), rx.recv())
+            .await
+            .expect("timed out waiting for expected request")
+            .expect("acceptor channel closed unexpectedly")
+    }
+
     #[test]
     fn pending_reads_run_with_bounded_concurrency_preserving_order_and_errors() {
         use std::sync::Arc;
+        use std::sync::atomic::AtomicBool;
         use std::time::Duration;
 
         crate::platform::block_on(async {
             let http = Http::new().await;
             let backend = http.backend.clone();
+            let (mut rx, acceptor) = spawn_acceptor(http);
             let max_in_flight = Arc::new(AtomicUsize::new(0));
             let max_in_flight_srv = Arc::clone(&max_in_flight);
+            let t1_form_before_perm = Arc::new(AtomicBool::new(false));
+            let t1_form_before_perm_srv = Arc::clone(&t1_form_before_perm);
+            let t6_before_t4 = Arc::new(AtomicBool::new(false));
+            let t6_before_t4_srv = Arc::clone(&t6_before_t4);
 
             let server = tokio::spawn(async move {
-                let coord = http.accept().await;
+                let coord = recv_request(&mut rx).await;
                 assert!(coord.header.contains("/ses_coord/message?limit=100"));
                 coord.reply(200, json!({"data": []})).await;
 
-                let active = http.accept().await;
+                let active = recv_request(&mut rx).await;
                 assert!(active.header.contains("/session/active "));
                 active.reply(200, json!({"data": {"ses_t3": true}})).await;
 
-                let mut held: Vec<crate::files::test_http::Request> = Vec::new();
-                let mut t6_perm_replied = false;
-                loop {
-                    if held.is_empty() {
-                        held.push(http.accept().await);
-                    }
-                    while held.len() < CHILD_CONCURRENCY + 1 {
-                        match tokio::time::timeout(Duration::from_millis(25), http.accept()).await {
-                            Ok(next) => held.push(next),
-                            Err(_) => break,
-                        }
-                    }
-                    // Record concurrency before popping and replying so client wake-ups cannot
-                    // race with decrementing an in-flight counter.
-                    max_in_flight_srv.fetch_max(held.len(), Ordering::SeqCst);
+                // Deterministically collect the full initial concurrent wave (3 workers * 2 reads).
+                let mut held = Vec::with_capacity(CHILD_CONCURRENCY);
+                while held.len() < CHILD_CONCURRENCY {
+                    held.push(recv_request(&mut rx).await);
+                }
+                // Cancel-safe quiet check on the channel confirms no extra request exceeded the cap.
+                assert!(
+                    tokio::time::timeout(Duration::from_millis(50), rx.recv())
+                        .await
+                        .is_err(),
+                    "concurrent pending reads must not exceed CHILD_CONCURRENCY ({CHILD_CONCURRENCY})"
+                );
+                max_in_flight_srv.fetch_max(held.len(), Ordering::SeqCst);
 
-                    // Prefer replying to t1/form before t1/permission (verifying Permission
-                    // precedence), and hold t4/form until t6/permission has been replied to
-                    // (verifying task-order Evidence::questions despite out-of-order completion).
+                // Both t1/form and t1/permission must be in flight together in the initial wave;
+                // reply to t1/form strictly before t1/permission to prove Permission precedence.
+                assert!(
+                    held.iter()
+                        .any(|req| req.header.contains("/ses_t1/permission"))
+                );
+                let t1_form_idx = held
+                    .iter()
+                    .position(|req| req.header.contains("/ses_t1/form"))
+                    .expect("t1/form must arrive concurrently with t1/permission");
+                let t1_form = held.remove(t1_form_idx);
+                let _ = t1_form
+                    .try_reply(
+                        200,
+                        json!({"data":[{"id":"form_1","sessionID":"ses_t1","title":"Q1","fields":[{"type":"text","name":"n","label":"N"}]}]}),
+                    )
+                    .await;
+                let mut t1_form_replied = true;
+                let mut t6_perm_replied = false;
+
+                loop {
+                    while let Ok(next) = rx.try_recv() {
+                        held.push(next);
+                    }
+                    max_in_flight_srv.fetch_max(held.len(), Ordering::SeqCst);
+                    assert!(
+                        held.len() <= CHILD_CONCURRENCY,
+                        "in-flight pending reads ({}) exceeded CHILD_CONCURRENCY ({CHILD_CONCURRENCY})",
+                        held.len()
+                    );
+
+                    // Reply to other Wave-1 requests (t2/t3) before t1/permission, wait until
+                    // t4/form is held before replying to t6/permission, and keep t4/form held
+                    // until t6/permission has been replied first.
+                    let t4_form_held = held.iter().any(|req| req.header.contains("/ses_t4/form"));
                     let pick = held
                         .iter()
-                        .position(|req| req.header.contains("/ses_t1/form"))
-                        .or_else(|| {
-                            held.iter().position(|req| {
-                                !req.header.contains("/ses_t1/permission")
-                                    && (t6_perm_replied || !req.header.contains("/ses_t4/form"))
-                            })
+                        .position(|req| {
+                            !req.header.contains("/ses_t1/permission")
+                                && !req.header.contains("/ses_t4/form")
+                                && !req.header.contains("/ses_t6/permission")
                         })
                         .or_else(|| {
-                            held.iter().position(|req| {
-                                t6_perm_replied || !req.header.contains("/ses_t4/form")
-                            })
+                            t1_form_replied
+                                .then(|| {
+                                    held.iter()
+                                        .position(|req| req.header.contains("/ses_t1/permission"))
+                                })
+                                .flatten()
                         })
-                        .unwrap_or(0);
+                        .or_else(|| {
+                            t4_form_held
+                                .then(|| {
+                                    held.iter()
+                                        .position(|req| req.header.contains("/ses_t6/permission"))
+                                })
+                                .flatten()
+                        })
+                        .or_else(|| {
+                            t6_perm_replied
+                                .then(|| {
+                                    held.iter()
+                                        .position(|req| req.header.contains("/ses_t4/form"))
+                                })
+                                .flatten()
+                        });
+
+                    let Some(pick) = pick else {
+                        held.push(recv_request(&mut rx).await);
+                        continue;
+                    };
                     let req = held.remove(pick);
 
                     let (status, body) = if req.header.contains("/ses_t1/permission") {
+                        assert!(t1_form_replied);
+                        t1_form_before_perm_srv.store(true, Ordering::SeqCst);
                         (
                             200,
                             json!({"data":[{"id":"perm_1","sessionID":"ses_t1","action":"edit","resources":["a.rs"]}]}),
                         )
                     } else if req.header.contains("/ses_t1/form") {
+                        t1_form_replied = true;
                         (
                             200,
                             json!({"data":[{"id":"form_1","sessionID":"ses_t1","title":"Q1","fields":[{"type":"text","name":"n","label":"N"}]}]}),
@@ -1160,6 +1247,10 @@ mod tests {
                     } else if req.header.contains("/ses_t4/permission") {
                         (200, json!({"data":[]}))
                     } else if req.header.contains("/ses_t4/form") {
+                        assert!(
+                            t6_perm_replied,
+                            "t4/form must not be replied before t6/permission"
+                        );
                         (
                             200,
                             json!({"data":[{"id":"form_4","sessionID":"ses_t4","title":"Q4","fields":[{"type":"text","name":"n","label":"N"}]}]}),
@@ -1169,6 +1260,8 @@ mod tests {
                     {
                         (200, json!({"data":[]}))
                     } else if req.header.contains("/ses_t6/permission") {
+                        assert!(held.iter().any(|r| r.header.contains("/ses_t4/form")));
+                        t6_before_t4_srv.store(true, Ordering::SeqCst);
                         t6_perm_replied = true;
                         (
                             200,
@@ -1215,11 +1308,20 @@ mod tests {
             )
             .await;
             server.abort();
+            acceptor.abort();
 
             let observed_max = max_in_flight.load(Ordering::SeqCst);
+            assert_eq!(
+                observed_max, CHILD_CONCURRENCY,
+                "expected full bounded pending wave ({CHILD_CONCURRENCY}), observed {observed_max}"
+            );
             assert!(
-                observed_max >= 2 && observed_max <= CHILD_CONCURRENCY,
-                "expected bounded pending concurrency (2..={CHILD_CONCURRENCY}), observed {observed_max}"
+                t1_form_before_perm.load(Ordering::SeqCst),
+                "test must reply t1/form strictly before t1/permission"
+            );
+            assert!(
+                t6_before_t4.load(Ordering::SeqCst),
+                "test must reply t6/permission while t4/form is still held"
             );
 
             assert_eq!(evidence.states.get("t1"), Some(&ActorState::Permission));
@@ -1251,35 +1353,51 @@ mod tests {
     #[test]
     fn fill_unknown_actors_runs_pending_reads_concurrently_within_reads_budget_and_cancels() {
         use std::sync::Arc;
+        use std::sync::atomic::AtomicBool;
         use std::time::Duration;
         use tokio::sync::Notify;
 
         crate::platform::block_on(async {
             let http = Http::new().await;
             let backend = http.backend.clone();
+            let (mut rx, acceptor) = spawn_acceptor(http);
             let max_in_flight = Arc::new(AtomicUsize::new(0));
             let max_in_flight_srv = Arc::clone(&max_in_flight);
+            let a1_form_before_perm = Arc::new(AtomicBool::new(false));
+            let a1_form_before_perm_srv = Arc::clone(&a1_form_before_perm);
 
             let server = tokio::spawn(async move {
-                let active = http.accept().await;
+                let active = recv_request(&mut rx).await;
                 assert!(active.header.contains("/session/active "));
                 active.reply(200, json!({"data": {"ses_a3": true}})).await;
 
-                let mut held: Vec<crate::files::test_http::Request> = Vec::new();
-                loop {
-                    if held.is_empty() {
-                        held.push(http.accept().await);
-                    }
-                    while held.len() < 5 {
-                        match tokio::time::timeout(Duration::from_millis(25), http.accept()).await {
-                            Ok(next) => held.push(next),
-                            Err(_) => break,
-                        }
-                    }
-                    // Record concurrency before popping and replying so client wake-ups cannot
-                    // race with decrementing an in-flight counter.
-                    max_in_flight_srv.fetch_max(held.len(), Ordering::SeqCst);
+                // Deterministically collect the full Reads-budget-capped wave of 4 requests.
+                let mut held = Vec::with_capacity(4);
+                while held.len() < 4 {
+                    held.push(recv_request(&mut rx).await);
+                }
+                assert!(
+                    tokio::time::timeout(Duration::from_millis(50), rx.recv())
+                        .await
+                        .is_err(),
+                    "concurrent pending reads must not exceed Reads budget (4)"
+                );
+                max_in_flight_srv.fetch_max(held.len(), Ordering::SeqCst);
 
+                let mut a1_form_replied = false;
+                loop {
+                    while let Ok(next) = rx.try_recv() {
+                        held.push(next);
+                    }
+                    max_in_flight_srv.fetch_max(held.len(), Ordering::SeqCst);
+                    assert!(
+                        held.len() <= 4,
+                        "in-flight pending reads ({}) exceeded Reads budget (4)",
+                        held.len()
+                    );
+
+                    // Hold ses_a1/permission strictly until ses_a1/form has arrived and been
+                    // replied to, never silently falling back out of order.
                     let pick = held
                         .iter()
                         .position(|req| req.header.contains("/ses_a1/form"))
@@ -1287,15 +1405,33 @@ mod tests {
                             held.iter()
                                 .position(|req| !req.header.contains("/ses_a1/permission"))
                         })
-                        .unwrap_or(0);
+                        .or_else(|| {
+                            a1_form_replied
+                                .then(|| {
+                                    held.iter()
+                                        .position(|req| req.header.contains("/ses_a1/permission"))
+                                })
+                                .flatten()
+                        });
+
+                    let Some(pick) = pick else {
+                        held.push(recv_request(&mut rx).await);
+                        continue;
+                    };
                     let req = held.remove(pick);
 
                     let (status, body) = if req.header.contains("/ses_a1/permission") {
+                        assert!(
+                            a1_form_replied,
+                            "ses_a1/permission must not be replied before ses_a1/form"
+                        );
+                        a1_form_before_perm_srv.store(true, Ordering::SeqCst);
                         (
                             200,
                             json!({"data":[{"id":"p1","sessionID":"ses_a1","action":"edit","resources":["a.rs"]}]}),
                         )
                     } else if req.header.contains("/ses_a1/form") {
+                        a1_form_replied = true;
                         (
                             200,
                             json!({"data":[{"id":"f1","sessionID":"ses_a1","title":"Q1","fields":[{"type":"text","name":"n","label":"N"}]}]}),
@@ -1333,11 +1469,16 @@ mod tests {
             let reads = Reads::with_shared_limit(4);
             fill_unknown_actors(&backend, "ses_coord", &marks, &mut actors, &reads, &signal).await;
             server.abort();
+            acceptor.abort();
 
             let observed_max = max_in_flight.load(Ordering::SeqCst);
+            assert_eq!(
+                observed_max, 4,
+                "expected full bounded concurrency within Reads budget (4), observed {observed_max}"
+            );
             assert!(
-                observed_max >= 2 && observed_max <= 4,
-                "expected bounded concurrency within Reads budget (2..=4), observed {observed_max}"
+                a1_form_before_perm.load(Ordering::SeqCst),
+                "test must reply ses_a1/form strictly before ses_a1/permission"
             );
             assert_eq!(actors.get("ses_a1"), Some(&ActorState::Permission));
             assert_eq!(actors.get("ses_a2"), Some(&ActorState::Form));
