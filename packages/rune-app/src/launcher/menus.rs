@@ -779,6 +779,15 @@ pub(super) fn poll_recent_save(s: &mut State) -> bool {
             Err(codenomad_client::TryRecvError::Closed) => PatchOutcome::Uncertain,
         };
         changed = true;
+        // Keep the last confirmed snapshot even if a trailing edit fails.
+        if let (Some(saved), PatchOutcome::Applied(value)) = (&q.saved, &outcome)
+            && let Some(rows) = value["recentFolders"].as_array()
+        {
+            *saved.lock().unwrap() = Some(rows.clone());
+            if let Some(history) = l.saved_histories.iter_mut().find(|h| h.matches(&q.backend)) {
+                history.written = true;
+            }
+        }
         if q.rows != q.sent {
             // Rebase just the edits made during the save. After failure retry the full local diff.
             let base = if matches!(outcome, PatchOutcome::Applied(_)) {
@@ -802,14 +811,6 @@ pub(super) fn poll_recent_save(s: &mut State) -> bool {
                 None
             }
         };
-        if let Some(saved) = &q.saved {
-            if let Some(history) = l.saved_histories.iter_mut().find(|h| h.matches(&q.backend)) {
-                history.written = true;
-            }
-            *saved.lock().unwrap() = value
-                .as_ref()
-                .and_then(|v| v["recentFolders"].as_array().cloned());
-        }
         if l.connection.as_ref().is_some_and(|b| q.matches(b)) {
             l.custom_names.clear();
             l.removed_recents.clear();
