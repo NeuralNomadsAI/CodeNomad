@@ -794,23 +794,6 @@ fn apply_folder_name(
     changed
 }
 
-pub fn tab_matches_active_backend(s: &State, tab_key: &str) -> bool {
-    let Some(ui) = s.workspace.as_ref() else {
-        return false;
-    };
-    let (active_backend, active_server) = current_backend_scope(s);
-    ui.entries
-        .iter()
-        .find(|entry| entry.key == tab_key)
-        .is_some_and(|entry| match &entry.saved {
-            Tab::Workspace(w) => {
-                w.backend_id == active_backend
-                    && (active_backend.is_none() || w.server_id == active_server)
-            }
-            Tab::Blank | Tab::SideCar(_) => false,
-        })
-}
-
 pub fn rename_tab(s: &mut State, tab_key: &str, raw_name: &str) -> bool {
     let Some(ui) = &mut s.workspace else {
         return false;

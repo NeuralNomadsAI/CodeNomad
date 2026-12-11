@@ -619,8 +619,11 @@ fn renaming_tab_from_other_backend_does_not_mutate_active_backend_recents() {
     });
     settle(&mut rt);
 
-    assert!(workspace::tab_matches_active_backend(&rt.state, "tab-0"));
-    assert!(!workspace::tab_matches_active_backend(&rt.state, "tab-1"));
+    assert_eq!(
+        workspace::tab_folder(&rt.state, "tab-0").as_deref(),
+        Some(shared_folder.as_str())
+    );
+    assert_eq!(workspace::tab_folder(&rt.state, "tab-1"), None);
 
     rt.update(|s, tx| {
         assert!(open_for_tab(s, "tab-1", tx));

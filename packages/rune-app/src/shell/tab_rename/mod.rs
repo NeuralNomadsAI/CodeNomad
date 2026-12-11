@@ -209,9 +209,8 @@ pub(crate) fn commit(s: &mut State, tx: &mut Tx) {
     let raw = s.tab_rename.input.text.clone();
     if let Some(tab_key) = s.tab_rename.tab_key.clone() {
         let folder = workspace::tab_folder(s, &tab_key);
-        let same_backend = workspace::tab_matches_active_backend(s, &tab_key);
         workspace::rename_tab(s, &tab_key, &raw);
-        if same_backend && let Some(folder) = folder {
+        if let Some(folder) = folder {
             let trimmed = raw.trim();
             let next = (!trimmed.is_empty()).then_some(trimmed);
             crate::launcher::persist_recent_name(s, &folder, next);
