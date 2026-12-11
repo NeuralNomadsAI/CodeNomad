@@ -74,7 +74,7 @@ pub(super) fn coordinator_picker<S: 'static>(
     let toggle_owner = owner.clone();
     let close_owner = owner.clone();
     let choose_owner = owner.clone();
-    let picker = chrome::wide_picker(
+    let picker = chrome::full_picker(
         "mission-calendar-coordinator",
         t("missions.scheduling.coordinatorSelect"),
         &options,

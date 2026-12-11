@@ -113,7 +113,11 @@ pub(super) fn remote_section<S: 'static>(
             section = section.child(render_page::<S>(
                 &content.source_text,
                 content.markdown_text.as_deref(),
-                raw,
+                if raw {
+                    PageFormat::Json
+                } else {
+                    PageFormat::Markdown
+                },
             ));
             rendered_page = true;
         }
@@ -127,6 +131,13 @@ pub(super) fn remote_section<S: 'static>(
         section = section.child(theme::note(t("missions.control.reader.loading"), "status"));
     }
     section
+}
+
+#[derive(Clone, Copy)]
+enum PageFormat {
+    Markdown,
+    Json,
+    PlainText,
 }
 
 pub(super) fn local_section<S: 'static>(
@@ -144,7 +155,11 @@ pub(super) fn local_section<S: 'static>(
         section_id,
         Some(label_key),
         source,
-        raw,
+        if raw {
+            PageFormat::Json
+        } else {
+            PageFormat::Markdown
+        },
         can_copy,
     )
 }
@@ -157,7 +172,37 @@ pub(super) fn local_section_body<S: 'static>(
     raw: bool,
     can_copy: bool,
 ) -> El {
-    local_section_inner(panel, scoped, section_id, None, source, raw, can_copy)
+    local_section_inner(
+        panel,
+        scoped,
+        section_id,
+        None,
+        source,
+        if raw {
+            PageFormat::Json
+        } else {
+            PageFormat::Markdown
+        },
+        can_copy,
+    )
+}
+
+pub(super) fn local_plain_section_body<S: 'static>(
+    panel: &Panel,
+    scoped: &Scoped<S>,
+    section_id: &str,
+    source: &str,
+    can_copy: bool,
+) -> El {
+    local_section_inner(
+        panel,
+        scoped,
+        section_id,
+        None,
+        source,
+        PageFormat::PlainText,
+        can_copy,
+    )
 }
 
 fn local_section_inner<S: 'static>(
@@ -166,7 +211,7 @@ fn local_section_inner<S: 'static>(
     section_id: &str,
     label_key: Option<&str>,
     source: &str,
-    raw: bool,
+    format: PageFormat,
     can_copy: bool,
 ) -> El {
     let characters = utf16_len(source) as u64;
@@ -194,7 +239,7 @@ fn local_section_inner<S: 'static>(
         section = section.child(render_page::<S>(
             &content.source_text,
             content.markdown_text.as_deref(),
-            raw,
+            format,
         ));
     }
     section
@@ -264,9 +309,15 @@ fn section_toolbar<S: 'static>(
     bar
 }
 
-fn render_page<S: 'static>(source_text: &str, markdown_text: Option<&str>, raw: bool) -> El {
-    if raw {
-        return markdown::code(source_text, "json", true, true);
+fn render_page<S: 'static>(
+    source_text: &str,
+    markdown_text: Option<&str>,
+    format: PageFormat,
+) -> El {
+    match format {
+        PageFormat::Json => return markdown::code(source_text, "json", true, true),
+        PageFormat::PlainText => return markdown::code(source_text, "text", false, true),
+        PageFormat::Markdown => {}
     }
     let Some(md) = markdown_text else {
         return markdown::code(source_text, "text", false, true);

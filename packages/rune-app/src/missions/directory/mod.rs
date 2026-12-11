@@ -169,7 +169,14 @@ impl Panel {
     }
 
     pub(crate) fn is_composing(&self) -> bool {
-        self.filter.is_composing() || self.calendars.is_composing() || self.one_time.is_composing()
+        self.filter.is_composing()
+            || self.calendars.is_composing()
+            || self.one_time.is_composing()
+            || self.briefs.is_composing()
+    }
+
+    pub(super) fn inline_form_open(&self) -> bool {
+        self.one_time.is_open() || self.calendars.editor.is_some() || self.briefs.mode.is_some()
     }
 
     pub(crate) fn new(backend: Backend, project: Option<String>, reads: Reads, wake: Wake) -> Self {
@@ -641,11 +648,9 @@ impl Panel {
 
     pub(super) fn shown_rows(&self) -> impl Iterator<Item = &Summary> {
         let filter = self.filter.text.trim().to_lowercase();
-        self.summaries.iter().filter(move |row| {
-            self.selected.as_deref() == Some(&row.id)
-                || filter.is_empty()
-                || title(row).to_lowercase().contains(&filter)
-        })
+        self.summaries
+            .iter()
+            .filter(move |row| filter.is_empty() || title(row).to_lowercase().contains(&filter))
     }
 
     pub(super) fn visible_mission_tree(&self) -> Vec<VisibleMissionRow<'_>> {

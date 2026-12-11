@@ -37,13 +37,15 @@ pub fn header_band(
     let mut selection_line = row()
         .full_width()
         .min_w(0.0)
+        .flex_wrap()
         .center_y()
         .gap(t.space(Space::Xs).px())
         .child(selection_toolbar);
     if let Some(field) = search_field {
-        // Keep the filter field inline to the right of the toolbar icons even when the
-        // Missions panel is narrow instead of wrapping onto a second line.
-        selection_line = selection_line.child(row().remaining().min_w(40.0).child(field));
+        // Keep the filter field inline to the right of the toolbar icons down to 260 px,
+        // and wrap cleanly onto a full-width line when narrower (or in touch mode).
+        selection_line =
+            selection_line.child(row().w(60.0).grow(1.0).shrink().min_w(60.0).child(field));
     }
     col()
         .full_width()
@@ -80,10 +82,14 @@ pub fn toolbar_icon_button<S: 'static>(
 
 /// Shared `…` menu trigger sized for the Missions selection toolbar.
 pub fn toolbar_menu_trigger(label: &str) -> MenuTrigger {
-    MenuTrigger::compact(label)
-        .size(TOOLBAR_BUTTON_SIZE)
-        .icon_size(TOOLBAR_ICON_SIZE)
-        .disabled_opacity(0.35)
+    let trigger = if crate::layout::touch_controls() {
+        MenuTrigger::toolbar(label, true)
+    } else {
+        MenuTrigger::compact(label)
+            .size(TOOLBAR_BUTTON_SIZE)
+            .icon_size(TOOLBAR_ICON_SIZE)
+    };
+    trigger.disabled_opacity(0.35)
 }
 
 fn build_toolbar_icon<S: 'static>(

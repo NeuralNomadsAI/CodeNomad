@@ -26,8 +26,9 @@ fn keeps_selection_until_complete_coverage_and_pins_it_in_search() {
             .shown_rows()
             .map(|row| row.id.as_str())
             .collect::<Vec<_>>(),
-        ["a", "b"]
+        ["a"]
     );
+    assert_eq!(panel.selected.as_deref(), Some("b"));
     assert!(panel.accept(
         kind,
         Read::Refresh,
@@ -1041,4 +1042,96 @@ fn collapsing_parent_of_selected_sub_mission_keeps_open_calendar_editor_accessib
     rt.frame(0.04);
     assert!(rt.state.0.calendars.editor.is_none());
     assert!(rt.find("mission-calendar-editor").is_none());
+}
+
+#[test]
+fn search_no_match_tooltips_calendar_retry_and_briefs_locking_work() {
+    use crate::missions::briefs::{Editor as BriefEditor, Mode as BriefMode};
+
+    let mut state = panel();
+    assert!(state.accept(
+        Kind::Summaries,
+        Read::Refresh,
+        page(
+            "project",
+            "v1",
+            0,
+            1,
+            vec![summary("a", "Alpha Mission With Very Long Title")],
+        ),
+    ));
+    state.select("a");
+    state.filter = TextEdit::new("unmatched-query");
+
+    let mut rt = Runtime::new(
+        (state, TextEdit::new("")),
+        |s, _| {
+            crate::strings::with_locale("en", || {
+                view(&s.0, |s: &mut (Panel, TextEdit)| (Some(&mut s.0), &mut s.1))
+            })
+        },
+        (360.0, 600.0),
+        Env::new(true, 1.0),
+    );
+    rt.frame(0.0);
+    assert!(
+        rt.find("mission-row-a").is_none(),
+        "unmatched selected mission must not hide noMatch state"
+    );
+    assert!(
+        rt.accessibility_json()
+            .to_string()
+            .contains("No matching mission"),
+        "active search with no matches must render noMatch even with a selection"
+    );
+
+    // Clearing the filter restores the row with a hover tooltip carrying the full title.
+    rt.update(|s, _| s.0.filter = TextEdit::new(""));
+    rt.frame(0.02);
+    let row_el = rt
+        .elements()
+        .into_iter()
+        .find(|el| el.key.as_deref() == Some("mission-row-a"))
+        .expect("mission row");
+    assert_eq!(
+        row_el.help.as_deref(),
+        Some("Alpha Mission With Very Long Title")
+    );
+
+    // Calendar read failure surfaces a Retry action button alongside the alert.
+    rt.update(|s, _| s.0.calendars.failed = true);
+    rt.frame(0.02);
+    assert!(rt.find("mission-calendars-error").is_some());
+    assert!(rt.find("mission-calendars-retry").is_some());
+
+    // Briefs open locks Create and toolbar controls consistently and participates in Escape.
+    rt.update(|s, _| s.0.briefs.mode = Some(BriefMode::Choose(BriefEditor::Create)));
+    rt.frame(0.02);
+    assert!(rt.state.0.inline_form_open());
+    fn find_node<'a>(tree: &'a serde_json::Value, key: &str) -> Option<&'a serde_json::Value> {
+        if tree["key"] == key {
+            Some(tree)
+        } else {
+            tree["children"]
+                .as_array()?
+                .iter()
+                .find_map(|child| find_node(child, key))
+        }
+    }
+    let tree = rt.accessibility_json();
+    let create_node = find_node(&tree, "missions-create").expect("create button");
+    assert!(
+        create_node["states"]
+            .as_array()
+            .is_some_and(|states| states.iter().any(|st| st == "disabled")),
+        "briefs open must lock Create button: {create_node}"
+    );
+    let briefs_node = find_node(&tree, "mission-brief-editor").expect("briefs card");
+    assert_eq!(briefs_node["role"], "region");
+    assert!(rt.find("mission-brief-cancel").is_some());
+    let (cx, cy) = rt.find("mission-brief-cancel").unwrap();
+    rt.pointer_down(cx, cy);
+    rt.pointer_up(cx, cy);
+    rt.frame(0.02);
+    assert!(rt.state.0.briefs.mode.is_none());
 }

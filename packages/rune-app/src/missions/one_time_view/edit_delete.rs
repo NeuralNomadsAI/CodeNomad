@@ -10,7 +10,7 @@ use crate::{
 };
 use rune::{El, Tx, text};
 use rune_theme_codenomad::{
-    TextRole, field_kit,
+    TextRole, button, field_kit,
     git_panel::{
         self as theme,
         ButtonLook::{Flat, Submit},
@@ -51,6 +51,7 @@ pub(super) fn edit_view<S: 'static>(
     .key("mission-one-time-close");
 
     let obj_owner = owner.clone();
+    let obj_submit = owner.clone();
     let objective_field =
         layout::hinted_textarea(&draft.objective, t("missions.create.objectivePlaceholder"))
             .label(t("missions.create.objective"))
@@ -64,11 +65,19 @@ pub(super) fn edit_view<S: 'static>(
                     })
                     .unwrap_or(fallback)
             })
+            .on_submit(move |state: &mut S, _| {
+                if let Some(panel) = obj_submit.get(state).0
+                    && let Some(Mode::Edit(d)) = &mut panel.one_time.mode
+                {
+                    d.objective.insert("\n");
+                }
+            })
             .build(&field_kit(dark))
             .key("mission-one-time-objective");
 
     let notes_owner = owner.clone();
-    let notes_field = layout::textarea(&draft.notes)
+    let notes_submit = owner.clone();
+    let notes_field = layout::hinted_textarea(&draft.notes, t("missions.control.notes"))
         .label(t("missions.control.notes"))
         .disabled(locked)
         .on_edit(move |state: &mut S| {
@@ -79,6 +88,13 @@ pub(super) fn edit_view<S: 'static>(
                     _ => None,
                 })
                 .unwrap_or(fallback)
+        })
+        .on_submit(move |state: &mut S, _| {
+            if let Some(panel) = notes_submit.get(state).0
+                && let Some(Mode::Edit(d)) = &mut panel.one_time.mode
+            {
+                d.notes.insert("\n");
+            }
         })
         .build(&field_kit(dark))
         .key("mission-one-time-notes");
@@ -138,14 +154,30 @@ pub(super) fn edit_view<S: 'static>(
         body = body.child(mtheme::callout(t(note_key), CalloutTone::Info, "status"));
     }
 
-    let mut footer = layout::action_row().child(briefs_view::save_button(
-        BriefEditor::Edit(draft.mission_id.clone()),
-        locked || draft.conflict || draft.objective.text.trim().is_empty(),
-        owner.clone(),
-    ));
+    let cancel_owner = owner.clone();
+    let mut footer_actions = vec![
+        theme::button(
+            t("missions.control.cancel"),
+            Flat,
+            busy,
+            move |state: &mut S, tx| {
+                if let Some(panel) = cancel_owner.get(state).0 {
+                    panel.one_time.close();
+                    panel.briefs.close();
+                    tx.instant();
+                }
+            },
+        )
+        .key("mission-one-time-cancel"),
+        briefs_view::save_button(
+            BriefEditor::Edit(draft.mission_id.clone()),
+            locked || draft.conflict || draft.objective.text.trim().is_empty(),
+            owner.clone(),
+        ),
+    ];
     if (draft.load_failed || draft.conflict) && !draft.loading_bodies {
         let retry_owner = owner.clone();
-        footer = footer.child(
+        footer_actions.push(
             theme::button(
                 t("missionsPanel.reader.retry"),
                 Flat,
@@ -161,41 +193,41 @@ pub(super) fn edit_view<S: 'static>(
         );
     }
     let submit_owner = owner.clone();
-    let cancel_owner = owner;
-    footer = footer
-        .child(
-            theme::button(
-                t("missions.control.save"),
-                Submit,
-                locked || draft.conflict || draft.objective.text.trim().is_empty(),
-                move |state: &mut S, tx| {
-                    if let Some(panel) = submit_owner.get(state).0 {
-                        panel.submit_one_time();
-                        tx.instant();
-                    }
-                },
-            )
-            .key("mission-one-time-submit"),
+    footer_actions.push(
+        theme::button(
+            t("missions.control.save"),
+            Submit,
+            locked || draft.conflict || draft.objective.text.trim().is_empty(),
+            move |state: &mut S, tx| {
+                if let Some(panel) = submit_owner.get(state).0 {
+                    panel.submit_one_time();
+                    tx.instant();
+                }
+            },
         )
-        .child(
-            theme::button(
-                t("missions.control.cancel"),
-                Flat,
-                busy,
-                move |state: &mut S, tx| {
-                    if let Some(panel) = cancel_owner.get(state).0 {
-                        panel.one_time.close();
-                        panel.briefs.close();
-                        tx.instant();
-                    }
-                },
-            )
-            .key("mission-one-time-cancel"),
-        );
+        .key("mission-one-time-submit"),
+    );
+    let footer = button::modal_footer(footer_actions);
+    let escape_owner = owner;
 
     mtheme::editor_card(t("missions.control.edit"), close_btn)
         .key("mission-one-time-editor")
         .role("region")
         .label(t("missions.control.edit"))
+        .on_key(move |state: &mut S, key, tx| {
+            if key.key != rune::Key::Escape || key.mods != rune::Mods::default() {
+                return false;
+            }
+            let Some(panel) = escape_owner.get(state).0 else {
+                return false;
+            };
+            if panel.one_time.busy || panel.briefs.mode.is_some() || panel.one_time.is_composing() {
+                return false;
+            }
+            panel.one_time.close();
+            panel.briefs.close();
+            tx.instant();
+            true
+        })
         .child(body.child(footer))
 }

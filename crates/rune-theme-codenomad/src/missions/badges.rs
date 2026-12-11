@@ -95,7 +95,6 @@ pub fn unseen_task_mark<S: 'static>(
         .activate_on_space(false)
         .on_press_tx(acknowledge)
         .build()
-        .cursor(rune::Cursor::Pointer)
 }
 
 /// Semantic status/warning/error callout banner matching `.mission-control-stale`.
