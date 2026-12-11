@@ -58,12 +58,28 @@ impl Pending {
     }
 }
 
+fn blocked_by_higher_modal(s: &State) -> bool {
+    #[cfg(target_arch = "wasm32")]
+    if crate::platform::pairing::required(s) {
+        return true;
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    if crate::chat::authentication::open(s) {
+        return true;
+    }
+    s.screen
+        .launcher()
+        .is_some_and(|launcher| launcher.authentication_required)
+}
+
 fn active(s: &State, pending: &Pending) -> bool {
-    s.panel_scripts.backend.as_ref().is_some_and(|backend| {
-        pending.applies_to(backend, s.panel_scripts.session.borrow().as_deref())
-    }) && s.panel_scripts.packages.iter().any(|package| {
-        package.id == pending.package && package.enabled && package.digest == pending.digest
-    })
+    !blocked_by_higher_modal(s)
+        && s.panel_scripts.backend.as_ref().is_some_and(|backend| {
+            pending.applies_to(backend, s.panel_scripts.session.borrow().as_deref())
+        })
+        && s.panel_scripts.packages.iter().any(|package| {
+            package.id == pending.package && package.enabled && package.digest == pending.digest
+        })
 }
 
 pub(super) fn offer(s: &mut State, pending: Pending, tx: &mut Tx) {
@@ -145,6 +161,9 @@ module.exports = { render() { return null; } };"#,
 }
 
 pub(crate) fn overlay(s: &State) -> Option<El> {
+    if blocked_by_higher_modal(s) {
+        return None;
+    }
     let pending = s.panel_scripts.worktree_confirmation.as_ref()?;
     Some(dialog(
         pending,

@@ -59,8 +59,6 @@ const mime = {
 let enabled = true
 const calls = []
 const patchCalls = []
-let resolveFirstCall
-const firstCallSeen = new Promise(resolve => { resolveFirstCall = resolve })
 const streams = new Set()
 
 const server = createServer(async (req, res) => {
@@ -130,7 +128,6 @@ const server = createServer(async (req, res) => {
   if (p === '/api/panel-scripts/demo.docs/call' && req.method === 'POST') {
     const body = await bodyJson()
     calls.push(body)
-    resolveFirstCall()
     return json('saved')
   }
   if (p === '/api/panel-scripts/demo.docs' && req.method === 'PATCH') {
@@ -169,7 +166,9 @@ try {
   const projectButton = page.getByRole('button', {name:`project · ${directory}`, exact:true})
   await connectButton.or(projectButton).waitFor({state:'attached', timeout:15_000})
   if (await connectButton.count()) {
-    await click(connectButton)
+    await activateControl(page, connectButton, {timeout:15_000}).catch(async err => {
+      if (!await projectButton.count()) throw err
+    })
   }
   await click(projectButton)
 
@@ -179,7 +178,10 @@ try {
   await page.getByText('CodeNomad Rust Rewrite Impact - consumed', {exact:true}).waitFor({state:'attached', timeout:15_000})
   await page.getByText('Updated ok', {exact:true}).waitFor({state:'attached', timeout:15_000})
   await Promise.all([
-    firstCallSeen,
+    page.waitForResponse(
+      r => r.request().method() === 'POST' && new URL(r.url()).pathname === '/api/panel-scripts/demo.docs/call',
+      {timeout:15_000},
+    ),
     click(page.getByRole('button', {name:'Refresh (0)', exact:true})),
   ])
 
