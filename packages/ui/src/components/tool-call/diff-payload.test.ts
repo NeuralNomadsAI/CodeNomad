@@ -115,5 +115,23 @@ describe("edit tool diff payload", () => {
       assert.deepEqual(getApplyPatchFileChange(file, directory), { status: "modified", path: "src/Foo.ts" })
       assert.deepEqual(getApplyPatchFileChange({ ...file, status: "renamed" }, directory), { status: "renamed", path: "src/foo.ts → src/Foo.ts" })
     })
+
+    it("keeps git a/b and /dev/null unified headers from falsely flagging a rename", () => {
+      const gitPatch = "--- a/src/example.ts\n+++ b/src/example.ts\n@@ -1,1 +1,1 @@\n-old\n+new\n"
+      assert.deepEqual(getApplyPatchFileChange({ file: "src/example.ts", patch: gitPatch, status: "modified" }, "/repo"), {
+        status: "modified",
+        path: "src/example.ts",
+      })
+      const devNullPatch = "--- /dev/null\n+++ b/src/example.ts\n@@ -0,0 +1,1 @@\n+new\n"
+      assert.deepEqual(getApplyPatchFileChange({ file: "src/example.ts", patch: devNullPatch, status: "modified" }, "/repo"), {
+        status: "modified",
+        path: "src/example.ts",
+      })
+      const indexAPatch = "Index: a/foo.ts\n===================================================================\n--- a/foo.ts\n+++ b/foo.ts\n@@ -1,1 +1,1 @@\n-old\n+new\n"
+      assert.deepEqual(getApplyPatchFileChange({ file: "a/foo.ts", patch: indexAPatch, status: "modified" }, "/repo"), {
+        status: "modified",
+        path: "a/foo.ts",
+      })
+    })
   })
 })

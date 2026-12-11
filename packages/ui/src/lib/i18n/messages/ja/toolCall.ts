@@ -4,6 +4,8 @@ export const toolCallMessages = {
   "toolCall.execute.script": "Code Mode",
   "toolCall.execute.calls": "入れ子のツール呼び出し",
   "toolCall.execute.more": "さらに {count} 件の呼び出しを省略しました。",
+  "toolCall.execute.moreFiles.one": "さらに {count} 件のファイルを省略しました。",
+  "toolCall.execute.moreFiles.other": "さらに {count} 件のファイルを省略しました。",
   "toolCall.execute.truncated": "出力が切り詰められました。完全な出力：",
   "toolCall.pending.waitingToRun": "実行待ち...",
   "toolCall.error.label": "エラー:",

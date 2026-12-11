@@ -1,5 +1,6 @@
 import type { ToolState } from "../../../types/tool-state"
-import { readToolStatePayload } from "../utils"
+import { isRenderableDiffText } from "../../../lib/diff-utils"
+import { readToolStatePayload, TOOL_OUTPUT_RENDER_CHARACTER_LIMIT } from "../utils"
 
 export interface ExecuteCall {
   tool: string
@@ -7,8 +8,29 @@ export interface ExecuteCall {
   input?: Record<string, unknown>
 }
 
+export type ExecuteFileStatus = "added" | "deleted" | "modified" | "renamed"
+
+export interface ExecuteFileDiff {
+  file: string
+  status: ExecuteFileStatus
+  additions?: number
+  deletions?: number
+  patch?: string
+}
+
+export const EXECUTE_FILES_LIMIT = 50
+const EXECUTE_FILES_SCAN_LIMIT = 1_000
+
 function record(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value)
+}
+
+function isExecuteFileStatus(value: unknown): value is ExecuteFileStatus {
+  return value === "added" || value === "deleted" || value === "modified" || value === "renamed"
+}
+
+function nonNegativeFinite(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined
 }
 
 // Read historical and live metadata defensively. Do not infer success for an
@@ -24,9 +46,45 @@ export function executeData(state: ToolState | undefined) {
         ...(record(value.input) ? { input: value.input } : {}) })
     }
   }
-  return { code: typeof input.code === "string" ? input.code : "", calls,
+  const files: ExecuteFileDiff[] = []
+  let omittedFiles = 0
+  if (Array.isArray(metadata.files)) {
+    let scanned = 0
+    for (const value of metadata.files) {
+      if (scanned >= EXECUTE_FILES_SCAN_LIMIT) {
+        if (files.length > 0) omittedFiles += metadata.files.length - scanned
+        break
+      }
+      scanned += 1
+      if (!record(value) || typeof value.file !== "string" || !value.file.trim()
+        || !isExecuteFileStatus(value.status)) continue
+      if (files.length >= EXECUTE_FILES_LIMIT) {
+        omittedFiles += 1
+        continue
+      }
+      const additions = nonNegativeFinite(value.additions)
+      const deletions = nonNegativeFinite(value.deletions)
+      const patch = typeof value.patch === "string" && value.patch.trim().length > 0 ? value.patch : undefined
+      files.push({
+        file: value.file,
+        status: value.status,
+        ...(additions !== undefined ? { additions } : {}),
+        ...(deletions !== undefined ? { deletions } : {}),
+        ...(patch !== undefined ? { patch } : {}),
+      })
+    }
+  }
+  return { code: typeof input.code === "string" ? input.code : "", calls, files, omittedFiles,
+    filesTruncated: omittedFiles > 0,
     failed: metadata.error === true, truncated: metadata.truncated === true,
     outputPath: typeof metadata.outputPath === "string" ? metadata.outputPath : undefined }
+}
+
+export function hasRenderableExecutePatch(patch?: string): patch is string {
+  if (typeof patch !== "string" || patch.trim().length === 0) return false
+  return patch.length > TOOL_OUTPUT_RENDER_CHARACTER_LIMIT
+    ? /(^|\n)@@/.test(patch.slice(0, TOOL_OUTPUT_RENDER_CHARACTER_LIMIT))
+    : isRenderableDiffText(patch)
 }
 
 /** Parsing bound: larger outputs keep the shared raw rendering. */

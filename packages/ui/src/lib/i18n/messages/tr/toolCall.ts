@@ -4,6 +4,8 @@ export const toolCallMessages = {
   "toolCall.execute.script": "Code Mode",
   "toolCall.execute.calls": "İç içe araç çağrıları",
   "toolCall.execute.more": "{count} ek çağrı gizlendi.",
+  "toolCall.execute.moreFiles.one": "{count} ek dosya gizlendi.",
+  "toolCall.execute.moreFiles.other": "{count} ek dosya gizlendi.",
   "toolCall.execute.truncated": "Çıktı kısaltıldı. Tam çıktı:",
   "toolCall.pending.waitingToRun": "Çalıştırılmayı bekliyor...",
   "toolCall.error.label": "Hata:",

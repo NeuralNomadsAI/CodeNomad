@@ -4,6 +4,8 @@ export const toolCallMessages = {
   "toolCall.execute.script": "Code Mode",
   "toolCall.execute.calls": "קריאות כלים מקוננות",
   "toolCall.execute.more": "{count} קריאות נוספות הוסתרו.",
+  "toolCall.execute.moreFiles.one": "קובץ נוסף {count} הוסתר.",
+  "toolCall.execute.moreFiles.other": "{count} קבצים נוספים הוסתרו.",
   "toolCall.execute.truncated": "הפלט קוצר. הפלט המלא:",
   "toolCall.pending.waitingToRun": "ממתין להרצה...",
   "toolCall.error.label": "שגיאה:",

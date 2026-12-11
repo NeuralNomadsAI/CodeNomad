@@ -4,6 +4,8 @@ export const toolCallMessages = {
   "toolCall.execute.script": "Code Mode",
   "toolCall.execute.calls": "Nested tool calls",
   "toolCall.execute.more": "{count} additional calls omitted.",
+  "toolCall.execute.moreFiles.one": "{count} additional file omitted.",
+  "toolCall.execute.moreFiles.other": "{count} additional files omitted.",
   "toolCall.execute.truncated": "Output truncated. Full output:",
   "toolCall.pending.waitingToRun": "Waiting to run...",
   "toolCall.error.label": "Error:",
