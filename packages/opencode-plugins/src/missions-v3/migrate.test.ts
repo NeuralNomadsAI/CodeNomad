@@ -464,6 +464,9 @@ describe("migrateLegacyMissionsV2ToV3 (anonymized codenomad-career fixture)", ()
     await evt("evt_4", 1300, { type: "mission.revised", retiredTasks: [{ taskKey: "old" }], dependencyUpdates: [{ taskKey: "next", blockedBy: [] }] })
     await evt("evt_5", 1400, { type: "task.reported", report: { id: "rpt_1", taskKey: "next", sessionId: "ses_w", outcome: "completed",
       summary: "Done", evidence: ["log"], next: [], createdAt: 1400, artifact: { kind: "diagnosis", evidence: "x" } } })
+    // A late report on the retired task stays in history without reviving it.
+    await evt("evt_6", 1500, { type: "task.reported", report: { id: "rpt_2", taskKey: "old", sessionId: "ses_o", outcome: "completed",
+      summary: "Late", evidence: [], next: [], createdAt: 1500 } })
     await migrateLegacyMissionsV2ToV3(storage, projectID, projectCanonical, () => 2000)
     const store = new MissionStoreV3(storage, projectID, projectCanonical)
     const expectConverted = async () => {

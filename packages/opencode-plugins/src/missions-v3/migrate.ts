@@ -2,7 +2,7 @@ import type { Automation } from "@opencode/schema/automation"
 import { Option, Schema } from "effect"
 import {
   MissionProfilesV3Schema, type MissionProfilesV3,
-  MISSION_MAX_NODES, MISSION_MAX_REPORTS, MISSION_MAX_RUNS, MISSION_MAX_SCHEDULES, MISSION_SUMMARY_MAX,
+  MISSION_MAX_NODES, MISSION_MAX_REPORTS, MISSION_MAX_RUNS, MISSION_MAX_SCHEDULES,
   MISSION_OBJECTIVE_MAX, MISSION_TITLE_MAX, MISSION_V3_VERSION,
   GLOBAL_PROJECT_ID as GLOBAL_PROJECT, decodeMissionDocOption, missionDocKey, missionMigratedKey, missionProjectPrefix,
   ownedByProject, projectTokenFor, stableToken, stripUndefined,
@@ -55,22 +55,28 @@ function fittingProfiles(profiles: MissionProfilesV3 | undefined, template: Miss
 /**
  * What an earlier converter dropped, taken from a fresh conversion of the same v2 records: missing profiles that fit
  * the current playbook, report artifacts, and the retirement and dependencies of task nodes nothing changed since
- * `migratedBefore`. Undefined when the document needs nothing.
+ * `migratedBefore` (dependencies only when they form no cycle with the current graph), and the running run of a
+ * still-running v2 launch. Undefined when the document needs nothing.
  */
 function repairMigratedDoc(current: MissionDocV3, fresh: MissionDocV3, migratedBefore: number): MissionDocV3 | undefined {
   const profiles = current.profiles ? undefined : fittingProfiles(fresh.profiles, current.template)
   const freshNodes = new Map(fresh.nodes.map(n => [n.key, n]))
-  const nodes = current.nodes.map(node => {
+  const untouchedV2 = (node: MissionNodeV3) => {
     const v2 = freshNodes.get(node.key)
-    if (!v2 || node.kind !== "task" || node.updatedAt > migratedBefore) return node
-    return v2.status === "cancelled" ? { ...node, status: "cancelled" as const, blockedBy: v2.blockedBy } : { ...node, blockedBy: v2.blockedBy }
-  })
+    return v2 && node.kind === "task" && node.updatedAt <= migratedBefore ? v2 : undefined
+  }
+  const withDeps = current.nodes.map(node => { const v2 = untouchedV2(node); return v2 ? { ...node, blockedBy: v2.blockedBy } : node })
+  const nodes = (hasBlockedByCycle(withDeps) ? current.nodes : withDeps).map(node =>
+    untouchedV2(node)?.status === "cancelled" ? { ...node, status: "cancelled" as const } : node)
+  const freshRun = fresh.runs.at(-1)
+  const runs = current.status === "running" && current.runs.at(-1)?.status !== "running" && freshRun?.status === "running"
+    ? [...current.runs, freshRun].slice(-MISSION_MAX_RUNS) : current.runs
   const freshReports = new Map(fresh.reports.map(r => [r.id, r]))
   const reports = current.reports.map(r => {
     const v2 = freshReports.get(r.id)
     return v2 && v2.evidence.length > r.evidence.length ? { ...r, evidence: v2.evidence } : r
   })
-  const repaired = { ...current, ...(profiles ? { profiles } : {}), nodes: recomputeNodeReadiness(breakBlockedByCycles(nodes)), reports }
+  const repaired = { ...current, ...(profiles ? { profiles } : {}), nodes: recomputeNodeReadiness(nodes), reports, runs }
   if (JSON.stringify(repaired) === JSON.stringify(current)) return undefined
   return { ...repaired, revision: current.revision + 1 }
 }
@@ -245,9 +251,11 @@ interface ReplayedJournal {
 function replayJournalEvents(missionID: string, events: JsonObj[]): ReplayedJournal {
   events.sort((a, b) => (num(a.createdAt) ?? 0) - (num(b.createdAt) ?? 0) || String(a.id ?? "").localeCompare(String(b.id ?? "")))
   const st: ReplayedJournal = { id: missionID, deleted: false, nodes: new Map(), reports: [] }
+  const retired = new Set<string>()
   const upsertTask = (task: JsonObj, ts: number) => {
     const key = str(task.key)
     if (!key) return
+    retired.delete(key)
     st.nodes.set(key, {
       id: str(task.id) ?? `nod_${stableToken(`${missionID}\0${key}`, 16)}`, key, kind: "task",
       title: str(task.title) ?? key, brief: str(task.brief) ?? "", role: str(task.role) ?? "specialist",
@@ -271,9 +279,9 @@ function replayJournalEvents(missionID: string, events: JsonObj[]): ReplayedJour
       if (str(evt.objective)) st.objective = str(evt.objective)
       if (evt.notesSpecified === true) st.notes = typeof evt.notes === "string" ? evt.notes : undefined
       if (Array.isArray(evt.addedTasks)) for (const t of evt.addedTasks) if (isObj(t)) upsertTask(t, ts)
-      for (const retired of Array.isArray(evt.retiredTasks) ? evt.retiredTasks : []) {
-        const node = isObj(retired) && str(retired.taskKey) ? st.nodes.get(str(retired.taskKey)!) : undefined
-        if (node && node.status !== "completed") st.nodes.set(node.key, { ...node, status: "cancelled", updatedAt: ts })
+      for (const entry of Array.isArray(evt.retiredTasks) ? evt.retiredTasks : []) {
+        const node = isObj(entry) && str(entry.taskKey) ? st.nodes.get(str(entry.taskKey)!) : undefined
+        if (node) { retired.add(node.key); st.nodes.set(node.key, { ...node, status: "cancelled", updatedAt: ts }) }
       }
       for (const update of Array.isArray(evt.dependencyUpdates) ? evt.dependencyUpdates : []) {
         const node = isObj(update) && str(update.taskKey) ? st.nodes.get(str(update.taskKey)!) : undefined
@@ -285,7 +293,7 @@ function replayJournalEvents(missionID: string, events: JsonObj[]): ReplayedJour
       upsertTask(evt.task, ts)
     } else if ((type === "task.dispatching" || type === "task.native-bound") && str(evt.taskKey)) {
       const node = st.nodes.get(str(evt.taskKey)!)
-      if (node?.kind === "task") {
+      if (node?.kind === "task" && !retired.has(node.key)) {
         const sid = isObj(evt.actor) ? str(evt.actor.sessionID) : undefined
         st.nodes.set(node.key, { ...node, status: "running", ...(sid ? { sessionID: sid } : {}), updatedAt: ts })
       }
@@ -299,12 +307,13 @@ function replayJournalEvents(missionID: string, events: JsonObj[]): ReplayedJour
         // A role's structured deliverable (its report contract artifact) is kept as the last evidence item.
         evidence: [
           ...(Array.isArray(r.evidence) ? r.evidence.filter((x): x is string => typeof x === "string") : []),
-          ...(r.artifact != null ? [trimText(`artifact: ${JSON.stringify(r.artifact)}`, MISSION_SUMMARY_MAX)] : []),
+          ...(r.artifact != null ? [`artifact: ${JSON.stringify(r.artifact)}`] : []),
         ],
         next: Array.isArray(r.next) ? r.next.filter((x): x is string => typeof x === "string") : [],
         createdAt: num(r.createdAt) ?? ts,
       })
-      const node = taskKey ? st.nodes.get(taskKey) : undefined
+      // A report arriving after its task's retirement stays in history; the task stays withdrawn.
+      const node = taskKey && !retired.has(taskKey) ? st.nodes.get(taskKey) : undefined
       const reportSid = str(r.sessionId)
       const workerSid = reportSid && reportSid !== st.sessionID ? reportSid : undefined
       if (node?.kind === "task") {
@@ -345,7 +354,7 @@ export async function migrateLegacyMissionsV2ToV3(
     // Documents converted before the converter kept profiles, retirements, dependencies and artifacts get them, once.
     const repairedKey = `${missionProjectPrefix(token)}_repaired_v2`
     if ((await storage.get(repairedKey)) === undefined) {
-      const missionIDs = await repairMigratedMissions(storage, projectID, projectCanonical, now, migratedAt(migrated, now), listAutomations)
+      const missionIDs = await repairMigratedMissions(storage, projectID, projectCanonical, now, listAutomations)
       await storage.set(repairedKey, { version: MISSION_V3_VERSION, repairedAt: now(), missionIDs })
     }
     return { skipped: true, migrated: 0, skippedTombstones: 0, deduplicated: 0, missionIDs: [] }
@@ -360,21 +369,28 @@ export async function migrateLegacyMissionsV2ToV3(
   return report
 }
 
-const migratedAt = (marker: Schema.Json | undefined, now: () => number) => (isObj(marker) ? num(marker.migratedAt) : undefined) ?? now()
+const markerTime = (marker: Schema.Json | undefined, field: string) => (isObj(marker) ? num(marker[field]) : undefined)
 
 /**
- * Repairs this project's migrated documents from its own v2 records and the folder's `global` ones: adds missing
- * profiles and report artifacts, and gives task nodes untouched since `migratedBefore` their v2 retirement and
- * dependencies.
+ * Repairs this project's migrated documents (`repairMigratedDoc`) from its own v2 records and the folder's `global`
+ * ones. Each source's documents were written when that source was converted: its own `_migrated` time, or for
+ * `global` its `_migrated` time else this project's `_recovered_global` time; a source never converted is skipped.
  */
 async function repairMigratedMissions(
-  storage: MissionStorageAdapter, projectID: string, projectCanonical: string, now: () => number, migratedBefore: number,
+  storage: MissionStorageAdapter, projectID: string, projectCanonical: string, now: () => number,
   listAutomations?: () => Promise<readonly LegacyAutomation[]>,
 ): Promise<string[]> {
-  const legacyIDs = projectID === GLOBAL_PROJECT ? [projectID] : [projectID, GLOBAL_PROJECT]
+  const token = projectTokenFor(projectID, projectCanonical)
+  const ownMigratedAt = markerTime(await storage.get(missionMigratedKey(token)), "migratedAt")
+  const sources: Array<[string, number | undefined]> = [[projectID, ownMigratedAt]]
+  if (projectID !== GLOBAL_PROJECT) {
+    const globalMigratedAt = markerTime(await storage.get(missionMigratedKey(projectTokenFor(GLOBAL_PROJECT, projectCanonical))), "migratedAt")
+    sources.push([GLOBAL_PROJECT, globalMigratedAt ?? markerTime(await storage.get(`${missionProjectPrefix(token)}_recovered_global`), "recoveredAt")])
+  }
   const repaired = new Set<string>()
-  for (const legacyID of legacyIDs) {
-    const report = await convertLegacy(storage, legacyID, projectID, projectCanonical, now, listAutomations, migratedBefore)
+  for (const [legacyID, before] of sources) {
+    if (before === undefined) continue
+    const report = await convertLegacy(storage, legacyID, projectID, projectCanonical, now, listAutomations, before)
     report.missionIDs.forEach(id => repaired.add(id))
   }
   return [...repaired].sort()
@@ -415,8 +431,7 @@ export async function recoverGlobalProjectMissions(
     }
     report = { skipped: false, migrated: missionIDs.length, skippedTombstones: 0, deduplicated: 0, missionIDs: missionIDs.sort() }
     // `global` documents may come from an earlier converter; the copies are repaired from the folder's v2 records.
-    await repairMigratedMissions(
-      storage, projectID, projectCanonical, now, migratedAt(await storage.get(missionMigratedKey(globalToken)), now), listAutomations)
+    await repairMigratedMissions(storage, projectID, projectCanonical, now, listAutomations)
   }
   await storage.set(recoveredKey, { version: MISSION_V3_VERSION, recoveredAt: now(), missionIDs: report.missionIDs })
   return report
@@ -602,7 +617,9 @@ async function convertLegacy(
       ...(goal ? { goal } : {}), ...(journal?.summary ? { summary: journal.summary } : {}),
       revision: Math.max(1, Math.floor(num(rawDoc?.revision) ?? 1)), createdAt, updatedAt,
     }
-    const score = (schedules.length > 0 ? 1_000_000 : 0) + runs.length * 1000 + doc.revision * 10 + (goal ? 50 : 0)
+    // Settled runs only: the running run of an active launch must not change which duplicate survives.
+    const settledRuns = runs.filter(r => r.status !== "running").length
+    const score = (schedules.length > 0 ? 1_000_000 : 0) + settledRuns * 1000 + doc.revision * 10 + (goal ? 50 : 0)
     candidates.push({ doc, preparedByMissionID: journal?.preparedByMissionID, nativeCalendar: Boolean(calendar), score })
   }
 
