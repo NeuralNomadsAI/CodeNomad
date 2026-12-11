@@ -375,7 +375,7 @@ pub(super) fn render_body(
         }
     }
     let execute_details = (tool.name == "execute")
-        .then(|| execute::view(s, key, tool, query))
+        .then(|| execute::view(s, message, key, tool, query))
         .flatten();
     if input_section_visible {
         let input_lang = if tool.input.is_string() {

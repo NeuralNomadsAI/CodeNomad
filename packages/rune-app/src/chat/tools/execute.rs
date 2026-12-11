@@ -12,6 +12,7 @@ use rune_theme_codenomad::{
     Space, catalogue, layout::Layout, timeline::search::Query, tool_card, transcript,
 };
 use serde_json::Value;
+use std::sync::Arc;
 
 const CALL_LIMIT: usize = 200;
 
@@ -68,13 +69,20 @@ pub(super) fn title(tool: &Tool) -> String {
     title
 }
 
-pub(super) fn view(s: &State, key: &str, tool: &Tool, query: Option<Query<'_>>) -> Option<El> {
+pub(super) fn view(
+    s: &State,
+    message: &str,
+    key: &str,
+    tool: &Arc<Tool>,
+    query: Option<Query<'_>>,
+) -> Option<El> {
     let code = tool.input["code"]
         .as_str()
         .filter(|code| !code.trim().is_empty());
     let calls = calls(tool);
     let count = calls.clone().count();
-    if code.is_none() && count == 0 {
+    let files = super::apply_patch::view_files(s, message, key, tool, query, false);
+    if code.is_none() && count == 0 && files.is_none() {
         return None;
     }
     let active = query.is_some_and(|q| q.active);
@@ -104,103 +112,106 @@ pub(super) fn view(s: &State, key: &str, tool: &Tool, query: Option<Query<'_>>) 
             !wrap,
         ));
     }
-    if count == 0 {
-        return Some(body);
-    }
-    let mut list = col()
-        .role("list")
-        .label(t("toolCall.execute.calls"))
-        .separate(Space::Sm);
-    let search_id = active
-        .then(|| {
-            s.transcript_display
-                .search_highlight
-                .as_ref()
-                .map(|hit| hit.id)
-        })
-        .flatten()
-        .unwrap_or(0);
-    for (index, (name, status, input)) in calls.take(CALL_LIMIT).enumerate() {
-        let call = format!("{key}-execute-call-{index}");
-        let manual = s.transcript_display.toggled(&call);
-        let rendered_input = (input.is_object() && (manual || active))
-            .then(|| input_json(input, TOOL_LIMIT, false))
-            .flatten();
-        let search_match = active
-            && rendered_input
-                .as_deref()
-                .is_some_and(|text| query.is_some_and(|q| q.matches(text)));
-        let expanded = if search_match {
-            s.transcript_display
-                .execute_search_expanded(search_id, &call, true)
-        } else {
-            manual
-        };
-        let name: String = name.chars().take(250).collect();
-        let status_kind = match status {
-            "toolCall.status.completed" => transcript::ToolStatus::Completed,
-            "toolCall.status.running" => transcript::ToolStatus::Running,
-            "toolCall.status.error" => transcript::ToolStatus::Error,
-            _ => transcript::ToolStatus::Unknown,
-        };
-        let toggle = call.clone();
-        let mut row =
-            col()
-                .key(call.clone())
-                .role("listitem")
-                .child(transcript::nested_tool_header(
-                    input.is_object().then(|| format!("toggle-{call}")),
-                    &name,
-                    expanded,
-                    status_kind,
-                    t(status),
-                    screen::action(&s.input_scope, move |s| {
-                        if search_match {
-                            super::Display::set_execute_search_expanded(
-                                s, search_id, &toggle, !expanded,
-                            );
-                        } else {
-                            super::Display::toggle(s, &toggle);
-                        }
-                    }),
-                ));
-        if expanded && input.is_object() {
-            row = row.child(if let Some(input) = rendered_input {
-                crate::chat::reading::inner_scroller(
-                    tool_card::tool_pane(
-                        window(
-                            s,
-                            format!("{call}-input"),
-                            &[&input],
-                            TOOL_LIMIT,
-                            |shown, units| {
-                                tool_card::search_code(
-                                    shown,
-                                    "json",
-                                    tool.status != "running" && units <= HIGHLIGHT_LIMIT,
-                                    wrap,
-                                    query,
-                                )
-                            },
-                        ),
-                        false,
-                    ),
-                    !wrap,
-                )
+    if count > 0 {
+        let mut list = col()
+            .role("list")
+            .label(t("toolCall.execute.calls"))
+            .separate(Space::Sm);
+        let search_id = active
+            .then(|| {
+                s.transcript_display
+                    .search_highlight
+                    .as_ref()
+                    .map(|hit| hit.id)
+            })
+            .flatten()
+            .unwrap_or(0);
+        for (index, (name, status, input)) in calls.take(CALL_LIMIT).enumerate() {
+            let call = format!("{key}-execute-call-{index}");
+            let manual = s.transcript_display.toggled(&call);
+            let rendered_input = (input.is_object() && (manual || active))
+                .then(|| input_json(input, TOOL_LIMIT, false))
+                .flatten();
+            let search_match = active
+                && rendered_input
+                    .as_deref()
+                    .is_some_and(|text| query.is_some_and(|q| q.matches(text)));
+            let expanded = if search_match {
+                s.transcript_display
+                    .execute_search_expanded(search_id, &call, true)
             } else {
-                text(t("toolCall.output.tooLarge"))
-            });
+                manual
+            };
+            let name: String = name.chars().take(250).collect();
+            let status_kind = match status {
+                "toolCall.status.completed" => transcript::ToolStatus::Completed,
+                "toolCall.status.running" => transcript::ToolStatus::Running,
+                "toolCall.status.error" => transcript::ToolStatus::Error,
+                _ => transcript::ToolStatus::Unknown,
+            };
+            let toggle = call.clone();
+            let mut row =
+                col()
+                    .key(call.clone())
+                    .role("listitem")
+                    .child(transcript::nested_tool_header(
+                        input.is_object().then(|| format!("toggle-{call}")),
+                        &name,
+                        expanded,
+                        status_kind,
+                        t(status),
+                        screen::action(&s.input_scope, move |s| {
+                            if search_match {
+                                super::Display::set_execute_search_expanded(
+                                    s, search_id, &toggle, !expanded,
+                                );
+                            } else {
+                                super::Display::toggle(s, &toggle);
+                            }
+                        }),
+                    ));
+            if expanded && input.is_object() {
+                row = row.child(if let Some(input) = rendered_input {
+                    crate::chat::reading::inner_scroller(
+                        tool_card::tool_pane(
+                            window(
+                                s,
+                                format!("{call}-input"),
+                                &[&input],
+                                TOOL_LIMIT,
+                                |shown, units| {
+                                    tool_card::search_code(
+                                        shown,
+                                        "json",
+                                        tool.status != "running" && units <= HIGHLIGHT_LIMIT,
+                                        wrap,
+                                        query,
+                                    )
+                                },
+                            ),
+                            false,
+                        ),
+                        !wrap,
+                    )
+                } else {
+                    text(t("toolCall.output.tooLarge"))
+                });
+            }
+            list = list.child(row);
         }
-        list = list.child(row);
+        if count > CALL_LIMIT {
+            list = list.child(text(catalogue::format(
+                locale(),
+                "toolCall.execute.more",
+                &[("count", &(count - CALL_LIMIT).to_string())],
+            )));
+        }
+        body = body.child(list);
     }
-    if count > CALL_LIMIT {
-        list = list.child(text(catalogue::format(
-            locale(),
-            "toolCall.execute.more",
-            &[("count", &(count - CALL_LIMIT).to_string())],
-        )));
+    if let Some(files) = files {
+        body = body.child(files);
     }
-    Some(body.child(list))
+    Some(body)
 }
 
 pub(super) fn notice(tool: &Tool) -> Option<El> {
@@ -347,4 +358,192 @@ fn execute_summary_counts_past_the_render_limit_and_reports_native_error() {
     };
     assert!(status("tool-step:4:exec", "Error"));
     assert!(status("tool-step:4:read", "Completed"));
+}
+
+#[cfg(test)]
+#[test]
+fn execute_renders_file_diffs_in_order_handles_patchless_stats_and_live_updates() {
+    use crate::{Phase, content::Part, history, init, transport::Event};
+    use rune::{Env, Runtime};
+    use serde_json::json;
+
+    let first_v1 = "Index: /project/src/first.rs\n===\n--- /project/src/first.rs\n+++ /project/src/first.rs\n@@ -1,1 +1,2 @@\n-oldFirst\n+newFirst\n+extraFirst\n";
+    let first_v2 = "Index: /project/src/first.rs\n===\n--- /project/src/first.rs\n+++ /project/src/first.rs\n@@ -1,1 +1,2 @@\n-oldFirst\n+updatedFirst\n+extraFirst\n";
+    let added = "--- /dev/null\n+++ /project/src/added.rs\n@@ -0,0 +1,1 @@\n+createdLine\n";
+    let deleted = "--- /project/src/deleted.rs\n+++ /dev/null\n@@ -1,1 +0,0 @@\n-deletedLine\n";
+    let live_added = "--- /dev/null\n+++ /project/src/live.rs\n@@ -0,0 +1,1 @@\n+liveAddedLine\n";
+
+    let make_row = |files: Value| {
+        history::decode_message(&json!({
+            "id":"exec_msg","type":"assistant","content":[{
+                "type":"tool","id":"ex","name":"execute","state":{
+                    "status":"running",
+                    "input":{"code":"await tools.edit({});"},
+                    "metadata":{
+                        "toolCalls":[{"tool":"edit","status":"completed","input":{"filePath":"src/first.rs"}}],
+                        "files": files
+                    }
+                }
+            }]
+        }))
+        .unwrap()
+    };
+
+    let initial_files = json!([
+        {"file":"/project/src/first.rs","status":"modified","additions":2,"deletions":1,"patch":first_v1},
+        {"file":"/project/src/added.rs","status":"added","additions":1,"deletions":0,"patch":added},
+        {"file":"/project/src/deleted.rs","status":"deleted","additions":0,"deletions":1,"patch":deleted},
+        {"file":"/project/assets/big.bin","status":"modified","additions":12,"deletions":4}
+    ]);
+    let updated_files = json!([
+        {"file":"/project/src/first.rs","status":"modified","additions":2,"deletions":1,"patch":first_v2},
+        {"file":"/project/src/added.rs","status":"added","additions":1,"deletions":0,"patch":added},
+        {"file":"/project/src/deleted.rs","status":"deleted","additions":0,"deletions":1,"patch":deleted},
+        {"file":"/project/assets/big.bin","status":"modified","additions":12,"deletions":4},
+        {"file":"/project/src/live.rs","status":"added","additions":1,"deletions":0,"patch":live_added}
+    ]);
+
+    let mut state = init();
+    state.phase = Phase::Streaming;
+    let mut backend = crate::backend::Backend::unauthenticated("http://127.0.0.1:1").unwrap();
+    backend.workspace = "owned".into();
+    backend.session = "session".into();
+    backend.session_directory = Some("/project".into());
+    crate::git::connected_placed(&mut state, &backend, "root");
+    state.messages.push(make_row(initial_files).into());
+    let (out, queue) = crate::bounded(4);
+    state.incoming = Some(queue);
+    let mut rt = Runtime::new(
+        state,
+        |s, cx| crate::strings::with_locale("en", || crate::view(s, cx)),
+        (1000.0, 1400.0),
+        Env::new(false, 1.0),
+    );
+    rt.poll = Some(crate::poll);
+    let clipboard = rune::clipboard::memory();
+    rt.use_clipboard(&clipboard);
+    for _ in 0..20 {
+        rt.frame(0.02);
+    }
+
+    let tree = rt.accessibility_json().to_string();
+    for expected in [
+        "Modified · src/first.rs",
+        "Added · src/added.rs",
+        "Deleted · src/deleted.rs",
+        "Modified · assets/big.bin",
+        "newFirst",
+        "createdLine",
+        "deletedLine",
+        "+12",
+        "-4",
+    ] {
+        assert!(tree.contains(expected), "missing {expected:?} in: {tree}");
+    }
+
+    let prefix = "tool-exec_msg:2:ex";
+    let call_pos = rt
+        .find(&format!("toggle-{prefix}-execute-call-0"))
+        .expect("nested call toggle");
+    let first_mode = rt
+        .find(&format!("{prefix}-patch-0-mode"))
+        .expect("first diff mode");
+    let second_mode = rt
+        .find(&format!("{prefix}-patch-1-mode"))
+        .expect("second diff mode");
+    let third_mode = rt
+        .find(&format!("{prefix}-patch-2-mode"))
+        .expect("third diff mode");
+    assert!(
+        call_pos.1 < first_mode.1 && first_mode.1 < second_mode.1 && second_mode.1 < third_mode.1,
+        "file diffs must render in order below nested calls"
+    );
+    assert!(rt.find(&format!("{prefix}-patch-3-mode")).is_none());
+
+    let (cx, cy) = rt
+        .find(&format!("{prefix}-patch-0-copy-patch"))
+        .expect("copy first patch");
+    rt.pointer_down(cx, cy);
+    rt.pointer_up(cx, cy);
+    rt.frame(0.02);
+    assert_eq!(
+        clipboard.text().unwrap().as_str(),
+        format!("M src/first.rs\n{first_v1}")
+    );
+
+    // Live progress update while running updates existing patch and appends new file.
+    let [Part::Tool(next)] = &make_row(updated_files).parts[..] else {
+        panic!("expected execute tool")
+    };
+    out.try_send(Event::Tool("exec_msg".into(), next.clone()))
+        .unwrap();
+    for _ in 0..20 {
+        rt.frame(0.02);
+    }
+    let tree = rt.accessibility_json().to_string();
+    assert!(
+        tree.contains("updatedFirst"),
+        "updated patch missing: {tree}"
+    );
+    assert!(
+        tree.contains("Added · src/live.rs") && tree.contains("liveAddedLine"),
+        "appended live file missing: {tree}"
+    );
+    assert!(rt.find(&format!("{prefix}-patch-4-mode")).is_some());
+}
+
+#[cfg(test)]
+#[test]
+fn execute_files_only_body_renders_and_highlights_search_hits() {
+    use crate::{Phase, history, init};
+    use rune::{Env, Runtime};
+    use serde_json::json;
+
+    let row = history::decode_message(&json!({
+        "id":"exec_only","type":"assistant","time":{"completed":2},"content":[{
+            "type":"tool","id":"ex1","name":"execute","state":{
+                "status":"completed",
+                "input":{},
+                "metadata":{
+                    "files":[{
+                        "file":"src/only.rs",
+                        "status":"modified",
+                        "additions":1,
+                        "deletions":1,
+                        "patch":"@@ -1 +1 @@\n-before\n+EXEC_DIFF_NEEDLE\n"
+                    }]
+                }
+            }
+        }]
+    }))
+    .unwrap();
+    let mut state = init();
+    state.phase = Phase::Ready;
+    let hit = codenomad_client::search::Hit {
+        session: "s".into(),
+        message: "exec_only".into(),
+        role: "assistant".into(),
+        part: 0,
+        kind: codenomad_client::search::Kind::Tool,
+        excerpt: String::new(),
+    };
+    state.transcript_display.search_highlight = Some(crate::chat::search_hit::SearchHit::new(
+        &hit,
+        "EXEC_DIFF_NEEDLE",
+        false,
+    ));
+    state.messages.push(row.into());
+    let mut rt = Runtime::new(
+        state,
+        |s, cx| crate::strings::with_locale("en", || crate::view(s, cx)),
+        (960.0, 800.0),
+        Env::new(false, 1.0),
+    );
+    rt.frame(0.02);
+    let tree = rt.accessibility_json().to_string();
+    assert!(
+        tree.contains("Modified · src/only.rs") && tree.contains("EXEC_DIFF_NEEDLE"),
+        "files-only execute card missing diff content: {tree}"
+    );
+    assert!(rt.find("history-search-match").is_some());
 }
