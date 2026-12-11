@@ -471,10 +471,12 @@ pub(super) fn agent_overlay(s: &State, layer: &mut Vec<El>) {
         if !s.current_scope(&key_scope) {
             return false;
         }
+        let in_search_input =
+            tx.focus_within("agent-search") && !tx.focus_within("agent-search-clear");
         let text_mods = !(event.mods.ctrl || event.mods.cmd || event.mods.alt || event.mods.logo);
         if matches!(event.key, Key::Text(_) | Key::Backspace | Key::Delete)
             && text_mods
-            && tx.focus_within("agent-search")
+            && in_search_input
         {
             s.composer.agent_picker = Some(0);
             return false;
@@ -512,14 +514,14 @@ pub(super) fn agent_overlay(s: &State, layer: &mut Vec<El>) {
                 }
                 true
             }
-            Key::Home if !key_choices.is_empty() && !tx.focus_within("agent-search") => {
+            Key::Home if !key_choices.is_empty() && !in_search_input => {
                 s.composer.agent_picker = Some(0);
                 if let Some(choice) = key_choices.first() {
                     tx.scroll_into_view_in("agent-list", format!("agent-option-{}", choice.id));
                 }
                 true
             }
-            Key::End if !key_choices.is_empty() && !tx.focus_within("agent-search") => {
+            Key::End if !key_choices.is_empty() && !in_search_input => {
                 let next = key_choices.len() - 1;
                 s.composer.agent_picker = Some(next);
                 if let Some(choice) = key_choices.get(next) {
@@ -527,7 +529,7 @@ pub(super) fn agent_overlay(s: &State, layer: &mut Vec<El>) {
                 }
                 true
             }
-            Key::Enter if !key_choices.is_empty() && tx.focus_within("agent-search") => {
+            Key::Enter if !key_choices.is_empty() && in_search_input => {
                 let idx = s
                     .composer
                     .agent_picker
@@ -548,8 +550,12 @@ pub(super) fn agent_overlay(s: &State, layer: &mut Vec<El>) {
         screen::edit(&scope, screen::Editor::Agent),
         move |s: &mut State, tx| {
             if s.current_scope(&clear_scope) {
+                let initial = s.agent.as_ref().map_or(0, |agent| {
+                    let items = selectable_agents(s, agent);
+                    active_agent_index(s, agent, &items)
+                });
                 s.composer.agent_search = TextEdit::new("");
-                s.composer.agent_picker = Some(0);
+                s.composer.agent_picker = Some(initial);
                 tx.focus("agent-search", tx.focus_visible());
             }
         },

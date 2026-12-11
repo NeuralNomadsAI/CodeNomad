@@ -932,6 +932,33 @@ fn model_picker_initializes_active_highlight_fences_modified_enter_and_clamps_na
         "Shift+Text inside model-search must reset highlight to 0"
     );
 
+    // Tab moves focus onto model-search-clear; Enter activates Clear instead of choosing a model.
+    assert!(
+        rt.find("model-search-clear").is_some(),
+        "non-empty search must mount model-search-clear"
+    );
+    press_key(&mut rt, Key::Tab);
+    let mut focused = None;
+    rt.update(|_, tx| focused = tx.focused().map(str::to_owned));
+    assert_eq!(
+        focused.as_deref(),
+        Some("model-search-clear"),
+        "Tab from model-search must focus model-search-clear"
+    );
+    press_key(&mut rt, Key::Enter);
+    assert!(
+        rt.find("composer-model-menu").is_some(),
+        "Enter on model-search-clear must keep the model popover open"
+    );
+    assert!(
+        rt.state.agent.as_ref().unwrap().search.text.is_empty(),
+        "Enter on model-search-clear must clear search text"
+    );
+    assert!(
+        jobs_rx.try_recv().is_err(),
+        "Enter on model-search-clear must not dispatch a model selection"
+    );
+
     // Enter while focused on Manage Providers activates the footer instead of choosing a model.
     rt.update(|_, tx| tx.focus("model-manage-providers", true));
     rt.frame(0.02);
@@ -964,5 +991,42 @@ fn model_picker_initializes_active_highlight_fences_modified_enter_and_clamps_na
         menu_rect[2] <= 264.5,
         "model picker width must clamp within a 280px viewport, got {}",
         menu_rect[2]
+    );
+
+    // Agent picker: Tab -> agent-search-clear -> Enter clears search, keeps popover open,
+    // and restores highlight to the active agent ("plan" at index 1).
+    let (mut agent_rt, _rx3) = chat_runtime((1080.0, 720.0));
+    let (mut agent_ui, agent_jobs, _agent_confirm) = sample_agent_ui();
+    agent_ui.current_agent = Some("plan".into());
+    agent_rt.update(|s, _| s.agent = Some(agent_ui));
+    agent_rt.frame(0.02);
+    click(&mut agent_rt, "composer-agent-selector");
+    agent_rt.update(|s, _| {
+        s.composer.agent_search.replace_text("b");
+        s.composer.agent_picker = Some(0);
+    });
+    agent_rt.frame(0.02);
+    assert!(agent_rt.find("agent-search-clear").is_some());
+    press_key(&mut agent_rt, Key::Tab);
+    let mut agent_focused = None;
+    agent_rt.update(|_, tx| agent_focused = tx.focused().map(str::to_owned));
+    assert_eq!(agent_focused.as_deref(), Some("agent-search-clear"));
+    press_key(&mut agent_rt, Key::Enter);
+    assert!(
+        agent_rt.find("composer-agent-menu").is_some(),
+        "Enter on agent-search-clear must keep the agent popover open"
+    );
+    assert!(
+        agent_rt.state.composer.agent_search.text.is_empty(),
+        "Enter on agent-search-clear must clear agent search text"
+    );
+    assert_eq!(
+        agent_rt.state.composer.agent_picker,
+        Some(1),
+        "clearing agent search must restore highlight to the active agent"
+    );
+    assert!(
+        agent_jobs.try_recv().is_err(),
+        "Enter on agent-search-clear must not dispatch an agent selection"
     );
 }

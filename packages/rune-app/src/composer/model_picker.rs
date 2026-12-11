@@ -615,10 +615,12 @@ pub(super) fn overlay(s: &State, layer: &mut Vec<El>) {
         if !s.current_scope(&key_scope) {
             return false;
         }
+        let in_search_input =
+            tx.focus_within("model-search") && !tx.focus_within("model-search-clear");
         let text_mods = !(event.mods.ctrl || event.mods.cmd || event.mods.alt || event.mods.logo);
         if matches!(event.key, Key::Text(_) | Key::Backspace | Key::Delete)
             && text_mods
-            && tx.focus_within("model-search")
+            && in_search_input
         {
             s.composer.model_picker_active = Some(0);
             return false;
@@ -661,14 +663,14 @@ pub(super) fn overlay(s: &State, layer: &mut Vec<El>) {
                 }
                 true
             }
-            Key::Home if !key_choices.is_empty() && !tx.focus_within("model-search") => {
+            Key::Home if !key_choices.is_empty() && !in_search_input => {
                 s.composer.model_picker_active = Some(0);
                 if let Some(&model_idx) = key_choices.first() {
                     tx.scroll_into_view_in("model-list", &key_models[model_idx].row_key);
                 }
                 true
             }
-            Key::End if !key_choices.is_empty() && !tx.focus_within("model-search") => {
+            Key::End if !key_choices.is_empty() && !in_search_input => {
                 let next = key_choices.len() - 1;
                 s.composer.model_picker_active = Some(next);
                 if let Some(&model_idx) = key_choices.get(next) {
@@ -676,7 +678,7 @@ pub(super) fn overlay(s: &State, layer: &mut Vec<El>) {
                 }
                 true
             }
-            Key::Enter if tx.focus_within("model-search") => {
+            Key::Enter if in_search_input => {
                 if !tx.key_repeat() && !key_choices.is_empty() {
                     let idx = s
                         .composer
