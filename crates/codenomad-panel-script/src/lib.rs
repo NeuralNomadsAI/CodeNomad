@@ -1564,6 +1564,7 @@ mod tests {
             let notified = "";
             codenomad.viewport.changed.Connect((e) => {
                 notified = e.integration || "";
+                if (e.disconnected === true && e.state === undefined) notified += ":offline";
             });
             module.exports = {
                 async sendOrbit() {
@@ -1606,6 +1607,9 @@ mod tests {
         rt.state.viewport_changed("usd");
         rt.frame(0.1);
         assert_eq!(text(&rt, "notified"), "usd");
+        rt.state.viewport_disconnected("usd");
+        rt.frame(0.2);
+        assert_eq!(text(&rt, "notified"), "usd:offline");
         assert!(
             lent.calls
                 .borrow()

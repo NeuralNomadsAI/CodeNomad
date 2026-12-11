@@ -218,6 +218,9 @@ pub(super) fn ensure_connected(
     let key = integration.to_owned();
     platform::spawn(async move {
         let _ = task.await;
+        // A redock refresh holds the epoch lock through publication of its initial state.
+        // Even a stream that exits immediately must deliver the disconnect after that state.
+        let epochs = shared_ref.viewport_epochs.lock().unwrap();
         // Locked while clearing, so a replacing stream cannot publish in between and lose its first frame.
         let mut map = shared_ref.direct_streams.lock().unwrap();
         if map.get(&key).is_some_and(|s| Arc::ptr_eq(&s.live, &live)) {
@@ -225,6 +228,7 @@ pub(super) fn ensure_connected(
             forget_pictures(&shared_ref, &key);
             shared_ref.pushed_states.lock().unwrap().push((key, None));
             drop(map);
+            drop(epochs);
             // The host went away on its own: redraw so the panel shows its own content again.
             ended();
         }
