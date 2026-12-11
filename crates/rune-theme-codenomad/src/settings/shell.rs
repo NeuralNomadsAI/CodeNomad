@@ -160,7 +160,8 @@ pub fn authentication_dialog_with_dismiss<S: 'static>(
         .title_style(title_style);
     if let Some(dismiss) = on_dismiss.clone() {
         let locale = crate::catalogue::render_locale(|| "en");
-        let close_label = crate::catalogue::message(locale, "settings.close").unwrap_or("Close");
+        let close_label = crate::catalogue::message(locale, "settings.providers.actions.close")
+            .unwrap_or("Close");
         header = header.close_button(
             crate::window_control::CloseKind::Window,
             close_label,
