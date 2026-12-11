@@ -671,10 +671,10 @@ fn reload(s: &mut State, tx: &mut Tx) {
     if entry.restricted && !entry.can_navigate_resolved() {
         let target = entry.target_url.clone();
         start_proxy_preview_on(s, &session_id, &target, connection(s));
-        super::sync(s);
     } else if let Some(detached) = &mut s.preview.detached {
         detached.platform.reload();
     }
+    super::sync(s);
     tx.instant();
 }
 

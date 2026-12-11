@@ -1681,10 +1681,7 @@ fn apply_sidecar_events(s: &mut State, key: &str, events: Vec<WebViewEvent>, tx:
             return;
         }
         match event {
-            WebViewEvent::Ready => {}
-            WebViewEvent::NavigationBlocked => {
-                sidecar.error = Some(strings::t("sessionPreview.open.invalidUrl").to_owned());
-            }
+            WebViewEvent::Ready | WebViewEvent::NavigationBlocked => {}
             WebViewEvent::InitFailed(err) => {
                 sidecar.error = Some(strings::t(event_init_error_key(err)).to_owned());
             }
@@ -1730,14 +1727,9 @@ fn apply_session_events(s: &mut State, session_id: &str, events: Vec<WebViewEven
             comment::navigated(s, session_id);
         }
         match event {
-            WebViewEvent::Ready | WebViewEvent::NavigationStarting(_) => {}
-            WebViewEvent::NavigationBlocked => {
-                if !s.preview.proxy_flights.contains_key(session_id)
-                    && let Some(entry) = s.preview.sessions.get_mut(session_id)
-                {
-                    entry.error = Some(strings::t("sessionPreview.open.invalidUrl").to_owned());
-                }
-            }
+            WebViewEvent::Ready
+            | WebViewEvent::NavigationStarting(_)
+            | WebViewEvent::NavigationBlocked => {}
             WebViewEvent::InitFailed(err) => {
                 if let Some(entry) = s.preview.sessions.get_mut(session_id) {
                     entry.error = Some(strings::t(event_init_error_key(err)).to_owned());

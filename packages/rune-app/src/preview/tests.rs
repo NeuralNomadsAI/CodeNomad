@@ -838,7 +838,7 @@ fn detached_preview_follows_project_lifetime_and_localizes_errors() {
 }
 
 #[test]
-fn direct_navigation_events_preserve_loading_and_http_pages_while_reporting_blocks() {
+fn direct_navigation_events_preserve_active_webview_and_proxy_loading() {
     let mut s = test_state();
     let session = "direct-session";
     s.preview.sessions.insert(
@@ -864,7 +864,7 @@ fn direct_navigation_events_preserve_loading_and_http_pages_while_reporting_bloc
     rt.update(|s, tx| {
         with_locale("en", || {
             // Direct WebView navigation events must not overload `entry.loading` (owned by proxy
-            // flights) or mask HTTP 4xx/5xx responses behind an overlay error card.
+            // flights) or mask the active WebView behind a persistent error banner.
             apply_session_events(
                 s,
                 session,
@@ -875,6 +875,7 @@ fn direct_navigation_events_preserve_loading_and_http_pages_while_reporting_bloc
                         can_go_back: true,
                         can_go_forward: false,
                     },
+                    WebViewEvent::NavigationBlocked,
                 ],
                 tx,
             );
@@ -883,14 +884,6 @@ fn direct_navigation_events_preserve_loading_and_http_pages_while_reporting_bloc
             assert!(entry.error.is_none());
             assert!(entry.native_can_back);
             assert!(entry.native_history_known);
-
-            apply_session_events(s, session, vec![WebViewEvent::NavigationBlocked], tx);
-            let entry = &s.preview.sessions[session];
-            assert!(!entry.loading);
-            assert_eq!(
-                entry.error.as_deref(),
-                Some(strings::t("sessionPreview.open.invalidUrl"))
-            );
 
             apply_sidecar_events(
                 s,
@@ -904,6 +897,7 @@ fn direct_navigation_events_preserve_loading_and_http_pages_while_reporting_bloc
                         can_go_back: true,
                         can_go_forward: false,
                     },
+                    WebViewEvent::NavigationBlocked,
                 ],
                 tx,
             );
@@ -912,15 +906,6 @@ fn direct_navigation_events_preserve_loading_and_http_pages_while_reporting_bloc
                     .active_sidecar
                     .as_ref()
                     .is_some_and(|sc| sc.error.is_none() && sc.native_can_back)
-            );
-
-            apply_sidecar_events(s, &sidecar_key, vec![WebViewEvent::NavigationBlocked], tx);
-            assert_eq!(
-                s.preview
-                    .active_sidecar
-                    .as_ref()
-                    .and_then(|sc| sc.error.as_deref()),
-                Some(strings::t("sessionPreview.open.invalidUrl"))
             );
         });
     });

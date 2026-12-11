@@ -552,12 +552,14 @@ pub fn comment_dialog<S: 'static>(
     close_label: &str,
     focus_return: &str,
     body: El,
-    on_close: impl Fn(&mut S, &mut Tx) + Clone + 'static,
+    on_close: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
+    let on_close = Rc::new(on_close);
+    let close_press = Rc::clone(&on_close);
     let close = crate::window_control::close_button(
         crate::window_control::CloseKind::Window,
         close_label,
-        on_close.clone(),
+        move |s: &mut S, tx: &mut Tx| close_press(s, tx),
     )
     .key("close");
     let header = crate::window_frame::UtilityHeader::new(title)
@@ -576,7 +578,7 @@ pub fn comment_dialog<S: 'static>(
         .elevation(crate::window_frame::WindowElevation::Overlay)
         .build()
         .focus_return(focus_return)
-        .modal_tx(true, on_close);
+        .modal_tx(true, move |s: &mut S, tx: &mut Tx| on_close(s, tx));
     crate::window_frame::centered_backdrop(format!("{key}-backdrop"), card)
 }
 
