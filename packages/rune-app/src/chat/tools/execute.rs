@@ -1,5 +1,6 @@
 //! Passive Code Mode transcript details.
-use super::{TOOL_LIMIT, bounded_json, input_json, window};
+pub(super) use super::execute_output::formatted_output;
+use super::{TOOL_LIMIT, input_json, window};
 use crate::{
     State,
     chat::document::{self, HIGHLIGHT_LIMIT},
@@ -217,38 +218,6 @@ pub(super) fn notice(tool: &Tool) -> Option<El> {
     Some(text(format!("{} {path}", t("toolCall.execute.truncated"))).wrap())
 }
 
-pub(super) fn formatted_output(output: &str) -> Option<String> {
-    const LIMIT: usize = 200_000;
-    if output.len() > LIMIT {
-        return None;
-    }
-    let end = ["\n\nWarnings:\n", "\n\nLogs:\n"]
-        .into_iter()
-        .filter_map(|marker| output.find(marker))
-        .min()
-        .unwrap_or(output.len());
-    if !output[..end].trim_start().starts_with(['{', '[']) {
-        return None;
-    }
-    let data = serde_json::from_str::<Value>(&output[..end]).ok()?;
-    if !within_depth(&data, 64) {
-        return None;
-    }
-    Some(bounded_json(&data, LIMIT * 4)? + &output[end..])
-}
-
-fn within_depth(value: &Value, remaining: usize) -> bool {
-    match value {
-        Value::Array(items) => {
-            remaining > 0 && items.iter().all(|item| within_depth(item, remaining - 1))
-        }
-        Value::Object(items) => {
-            remaining > 0 && items.values().all(|item| within_depth(item, remaining - 1))
-        }
-        _ => true,
-    }
-}
-
 #[cfg(test)]
 #[test]
 fn execute_progress_is_rendered_and_keeps_an_open_call() {
@@ -303,14 +272,68 @@ fn execute_progress_is_rendered_and_keeps_an_open_call() {
 #[cfg(test)]
 #[test]
 fn execute_pretty_output_keeps_warnings_and_rejects_deep_output() {
-    assert_eq!(
-        formatted_output("{\"ok\":true}\n\nWarnings:\nfixture").as_deref(),
-        Some("{\n  \"ok\": true\n}\n\nWarnings:\nfixture")
-    );
+    let out = formatted_output("{\"ok\":true}\n\nWarnings:\nfixture").unwrap();
+    assert_eq!(out.text, "{\n  \"ok\": true\n}\n\nWarnings:\nfixture");
+    assert_eq!(out.language, None);
     assert_eq!(
         formatted_output(&format!("{}0{}", "[".repeat(65), "]".repeat(65))),
         None
     );
+}
+
+#[cfg(test)]
+#[test]
+fn execute_readable_output_renders_unwrapped_and_copies_raw_verbatim() {
+    use crate::{Phase, history, init};
+    use rune::{Env, Runtime};
+    use serde_json::json;
+
+    let raw = "{\"exitCode\":0,\"stdout\":\"line 1\\n\\\"quoted\\\"\\nline 3\"}";
+    let row = history::decode_message(&json!({
+        "id": "step",
+        "type": "assistant",
+        "time": {"completed": 2},
+        "content": [{
+            "type": "tool",
+            "id": "exec",
+            "name": "execute",
+            "state": {
+                "status": "completed",
+                "input": {"code": "return run()"},
+                "content": [{"type": "text", "text": raw}]
+            }
+        }]
+    }))
+    .unwrap();
+    let mut state = init();
+    state.phase = Phase::Ready;
+    let key = super::tool_key("step", "exec");
+    super::Display::set_expanded(&mut state, &key, true);
+    state.messages.push(row.into());
+    let mut rt = Runtime::new(
+        state,
+        |s, cx| crate::strings::with_locale("en", || crate::view(s, cx)),
+        (960.0, 760.0),
+        Env::new(false, 1.0),
+    );
+    let clipboard = rune::clipboard::memory();
+    rt.use_clipboard(&clipboard);
+    rt.frame(0.0);
+    let rendered = rt
+        .elements()
+        .into_iter()
+        .filter_map(|el| el.text)
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        rendered.contains("exitCode: 0\nstdout: |\n  line 1\n  \"quoted\"\n  line 3"),
+        "{rendered}"
+    );
+    let (cx, cy) = rt.find(&format!("copy-{key}-output")).unwrap();
+    rt.pointer_down(cx, cy);
+    rt.pointer_up(cx, cy);
+    rt.frame(0.02);
+    assert_eq!(clipboard.text().unwrap().as_str(), raw);
 }
 
 #[cfg(test)]

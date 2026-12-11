@@ -231,15 +231,16 @@ pub(super) fn render_output_section(
                 let (formatted, formatted_lang) =
                     if let Some(Formatted::Text(text, lang)) = structured_out {
                         (Some(text), lang)
+                    } else if tool.name == "execute"
+                        && tool.status == "completed"
+                        && expanded_tool_output.is_none()
+                    {
+                        match execute::formatted_output(parts[0]) {
+                            Some(out) => (Some(out.text), out.language.unwrap_or("text")),
+                            None => (None, "text"),
+                        }
                     } else {
-                        (
-                            (tool.name == "execute"
-                                && tool.status == "completed"
-                                && expanded_tool_output.is_none())
-                            .then(|| execute::formatted_output(parts[0]))
-                            .flatten(),
-                            "json",
-                        )
+                        (None, "text")
                     };
                 let (parts, lang) = if let Some(full) = expanded_tool_output {
                     (
