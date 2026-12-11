@@ -223,6 +223,7 @@ pub(super) fn ensure_connected(
         if map.get(&key).is_some_and(|s| Arc::ptr_eq(&s.live, &live)) {
             map.remove(&key);
             forget_pictures(&shared_ref, &key);
+            shared_ref.pushed_states.lock().unwrap().push((key, None));
             drop(map);
             // The host went away on its own: redraw so the panel shows its own content again.
             ended();
@@ -363,9 +364,9 @@ async fn run_stream(
                         .unwrap()
                         .insert(integration.to_owned(), state.clone());
                     if let Some(existing) = pushed.iter_mut().find(|(key, _)| key == integration) {
-                        existing.1 = state;
+                        existing.1 = Some(state);
                     } else {
-                        pushed.push((integration.to_owned(), state));
+                        pushed.push((integration.to_owned(), Some(state)));
                     }
                     drop(pushed);
                     *shared.arrived.lock().unwrap() = true;
@@ -513,7 +514,7 @@ mod tests {
                     1,
                     "multiple unpolled state pushes for one integration must coalesce, got {pushed:?}"
                 );
-                assert_eq!(pushed[0].1["seq"], 2);
+                assert_eq!(pushed[0].1.as_ref().unwrap()["seq"], 2);
             }
             assert!(
                 shared.viewport_rgba.lock().unwrap().is_empty(),

@@ -386,7 +386,7 @@ declare module "@codenomad" {
     state(input: { integration: string }): Promise<Record<string, unknown> | null>;
     frame(input: { integration: string; width?: number; height?: number }): Promise<Record<string, unknown> | null>;
     input(input: Record<string, unknown>): Promise<Record<string, unknown> | null>;
-    changed: Signal<{ integration: string; state?: Record<string, unknown> }>;
+    changed: Signal<{ integration: string; state?: Record<string, unknown>; disconnected?: true }>;
   };
 
   /** Shape exported by a panel's entry module (`module.exports`). */

@@ -1044,6 +1044,16 @@ impl Panel {
         );
     }
 
+    pub fn viewport_disconnected(&self, integration: &str) {
+        self.script.fire(
+            VIEWPORT_CHANGED,
+            [map([
+                ("integration", Data::String(integration.to_owned())),
+                ("disconnected", Data::Bool(true)),
+            ])],
+        );
+    }
+
     /// Delivers a pushed state snapshot from a direct local viewport stream without an HTTP round-trip.
     pub fn viewport_state_pushed(&self, integration: &str, state: Data) {
         self.script.fire(

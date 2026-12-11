@@ -428,7 +428,7 @@ pub(super) struct Shared {
     /// Set when the panel goes away: no late answer may open a stream any more.
     pub(super) closed: std::sync::atomic::AtomicBool,
     /// State updates waiting to be delivered to the panel script via `viewport.changed`.
-    pub(super) pushed_states: Mutex<Vec<(String, serde_json::Value)>>,
+    pub(super) pushed_states: Mutex<Vec<(String, Option<serde_json::Value>)>>,
     /// Timestamp (ms since epoch) of the most recent `links.open({ url })` call for rate limiting.
     last_external_link_ms: Mutex<Option<u64>>,
     requests: Mutex<Vec<Request>>,
@@ -1047,9 +1047,16 @@ impl Lent {
         std::mem::take(&mut *self.shared.requests.lock().unwrap())
     }
 
-    pub(super) fn drain_pushed_states(&self) -> Vec<(String, serde_json::Value)> {
+    pub(super) fn deliver_viewports(&self, panel: &Panel) -> bool {
         self.follow_session();
-        std::mem::take(&mut *self.shared.pushed_states.lock().unwrap())
+        let updates = std::mem::take(&mut *self.shared.pushed_states.lock().unwrap());
+        for (integration, state) in &updates {
+            match state {
+                Some(value) => panel.viewport_state_pushed(integration, data(value)),
+                None => panel.viewport_disconnected(integration),
+            }
+        }
+        !updates.is_empty()
     }
 
     /// Re-fetches `viewport.state` for `integration` so a docked copy returning from detach
@@ -1122,9 +1129,9 @@ impl Lent {
                         .unwrap()
                         .insert(key.clone(), state.clone());
                     if let Some(existing) = pushed.iter_mut().find(|(k, _)| k == &key) {
-                        existing.1 = state;
+                        existing.1 = Some(state);
                     } else {
-                        pushed.push((key, state));
+                        pushed.push((key, Some(state)));
                     }
                     drop(pushed);
                     *shared.arrived.lock().unwrap() = true;
@@ -1524,12 +1531,7 @@ pub(super) fn poll_panels(
                 wide,
             });
             changed |= running.resume_after_context();
-            for (integration, state) in running.lent.drain_pushed_states() {
-                running
-                    .panel
-                    .viewport_state_pushed(&integration, data(&state));
-                changed = true;
-            }
+            changed |= running.lent.deliver_viewports(&running.panel);
             if running.lent.changed() {
                 running.panel.redraw();
             }
