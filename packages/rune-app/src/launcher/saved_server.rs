@@ -225,6 +225,14 @@ pub(crate) fn activate(l: &mut Launcher, selected: Option<Selection>) -> bool {
         l.access_request = Default::default();
     }
     l.connection = connection.as_ref().map(|c| c.backend.clone());
+    if let (Some(server), Some(backend)) = (&mut l.saved_server, &l.connection)
+        && let Some(snapshot) = l
+            .recent_writes
+            .iter()
+            .find_map(|q| q.saved_snapshot(backend))
+    {
+        server.recent_folders = snapshot;
+    }
     l.server_id = connection.as_ref().map(|c| c.server.clone());
     l.version_meta = connection.as_ref().and_then(|c| c.version_meta.clone());
     l.projects = connection.map_or_else(Vec::new, |c| c.projects);

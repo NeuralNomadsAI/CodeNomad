@@ -257,6 +257,13 @@ pub(crate) fn recent_folders_raw(s: &crate::State) -> Option<Vec<serde_json::Val
     s.settings.shared.borrow().recent_folders_raw()
 }
 
+pub(crate) fn update_recent_folders_optimistic(s: &mut crate::State, value: &serde_json::Value) {
+    s.settings
+        .shared
+        .borrow_mut()
+        .update_recent_folders_optimistic(value);
+}
+
 pub(crate) fn apply_recent_folders_snapshot(s: &mut crate::State, value: &serde_json::Value) {
     s.settings
         .shared
