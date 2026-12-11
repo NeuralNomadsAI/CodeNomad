@@ -20,6 +20,18 @@ use std::{
     time::Duration,
 };
 
+pub(super) const SETTLEMENT_BACKOFF_MS: [u64; 6] = [100, 200, 400, 800, 1600, 2500];
+pub(super) const EXECUTION_SETTLEMENT_ATTEMPTS: u8 = SETTLEMENT_BACKOFF_MS.len() as u8 + 1;
+const READ_RETRY_BACKOFF_MS: [u64; 4] = [150, 300, 600, 1200];
+pub(super) const REPAIR_COOLDOWN: Duration = Duration::from_millis(750);
+
+pub(super) fn settlement_delay(attempt: u8) -> Option<Duration> {
+    attempt
+        .checked_sub(1)
+        .and_then(|idx| SETTLEMENT_BACKOFF_MS.get(usize::from(idx)))
+        .map(|&ms| Duration::from_millis(ms))
+}
+
 pub(super) enum Turn {
     Process,
     Next,
@@ -44,14 +56,14 @@ pub(super) struct Reader {
     first: Option<String>,
     older: Option<Value>,
     newer: Option<Value>,
-    pub(super) repairs: u8,
+    pub(super) last_repair_at: Option<Instant>,
     pub(super) read_retries: u8,
     pub(super) settlement_reads: u8,
     pub(super) dirty: bool,
     pub(super) parked: bool,
     pub(super) quiet: Instant,
     pub(super) generation: u64,
-    initial: bool,
+    pub(super) initial: bool,
     pub(super) initial_window: Option<InitialWindow>,
     pub(super) cold_start: bool,
     cold_preview_sent: bool,
@@ -78,20 +90,33 @@ impl Reader {
         self.anchored == Some(demand::Target::JumpLatest)
     }
 
+    pub(super) fn schedule_repair(&mut self) -> bool {
+        self.schedule_repair_at(Instant::now(), false)
+    }
+
+    pub(super) fn schedule_repair_at(&mut self, now: Instant, override_reconcile: bool) -> bool {
+        let was_reconcile = override_reconcile && std::mem::take(&mut self.streaming_reconcile);
+        if self.dirty && !was_reconcile {
+            return false;
+        }
+        let soon = now + Duration::from_millis(100);
+        let target = match self.last_repair_at {
+            Some(last) => (last + REPAIR_COOLDOWN).max(soon),
+            None => soon,
+        };
+        self.last_repair_at = Some(target);
+        if !self.dirty || self.quiet > target {
+            self.quiet = target;
+        }
+        self.dirty = true;
+        true
+    }
+
     pub(super) fn request_latest_resync(&mut self) {
-        if self.resident.len() <= 1 || self.repairs >= 3 {
-            return;
+        if self.resident.len() > 1 {
+            self.first = None;
         }
-        let soon = Instant::now() + Duration::from_millis(100);
-        let was_reconcile = std::mem::take(&mut self.streaming_reconcile);
-        self.first = None;
-        if !self.dirty || self.quiet > soon {
-            self.quiet = soon;
-        }
-        if !self.dirty || was_reconcile {
-            self.repairs += 1;
-            self.dirty = true;
-        }
+        self.schedule_repair_at(Instant::now(), true);
     }
 
     pub(super) fn replace_resident(&mut self, rows: Vec<history::Row>) {
@@ -135,7 +160,7 @@ impl Reader {
             first: None,
             older: None,
             newer: None,
-            repairs: 0,
+            last_repair_at: None,
             read_retries: 0,
             settlement_reads: 0,
             dirty: true,
@@ -169,11 +194,12 @@ impl Reader {
         self.inbox_flight.is_some()
     }
 
-    pub(super) fn stream_opened(&mut self, first_connection: bool) {
+    pub(super) fn stream_opened(&mut self, immediate: bool) {
         self.dirty = true;
         self.unpark();
+        self.last_repair_at = None;
         self.quiet = Instant::now()
-            + if first_connection && self.initial {
+            + if immediate {
                 Duration::ZERO
             } else {
                 Duration::from_millis(100)
@@ -240,7 +266,7 @@ impl Reader {
                 self.first = None;
                 self.older = None;
                 self.newer = None;
-                self.repairs = 0;
+                self.last_repair_at = None;
                 self.read_retries = 0;
                 self.settlement_reads = 0;
                 self.dirty = self.active_reader;
@@ -653,47 +679,60 @@ impl Reader {
                         self.owed_tools.retain(|(id, _), _| self.known.contains(id));
                         self.owed_synthetics.clear();
                     } else {
+                        let mut retry_delay: Option<Duration> = None;
+                        let mut schedule = |delay: Duration| {
+                            retry_delay = Some(retry_delay.map_or(delay, |best| best.min(delay)));
+                        };
                         if self.execution_settlement > 0 && page.running {
                             self.execution_settlement -= 1;
                             if self.execution_settlement > 0 {
-                                self.dirty = true;
-                                let attempt = u64::from(3 - self.execution_settlement);
-                                self.quiet = Instant::now() + Duration::from_millis(100 * attempt);
+                                let attempt = EXECUTION_SETTLEMENT_ATTEMPTS
+                                    .saturating_sub(self.execution_settlement);
+                                if let Some(delay) = settlement_delay(attempt) {
+                                    schedule(delay);
+                                }
                             }
                         }
                         if !self.owed_tools.is_empty() {
                             let mut max_attempt = 0u8;
                             self.owed_tools.retain(|_, attempts| {
                                 *attempts = attempts.saturating_add(1);
-                                if *attempts <= 3 {
+                                if settlement_delay(*attempts).is_some() {
                                     max_attempt = max_attempt.max(*attempts);
                                     true
                                 } else {
                                     false
                                 }
                             });
-                            if !self.owed_tools.is_empty() {
-                                self.dirty = true;
-                                self.quiet = Instant::now()
-                                    + Duration::from_millis(100 * u64::from(max_attempt));
+                            if !self.owed_tools.is_empty()
+                                && let Some(delay) = settlement_delay(max_attempt)
+                            {
+                                schedule(delay);
                             }
                         }
                         if !self.owed_synthetics.is_empty() {
                             let mut max_attempt = 0u8;
                             self.owed_synthetics.retain(|_, (attempts, _)| {
                                 *attempts = attempts.saturating_add(1);
-                                if *attempts <= 3 {
+                                if settlement_delay(*attempts).is_some() {
                                     max_attempt = max_attempt.max(*attempts);
                                     true
                                 } else {
                                     false
                                 }
                             });
-                            if !self.owed_synthetics.is_empty() {
-                                self.dirty = true;
-                                self.quiet = Instant::now()
-                                    + Duration::from_millis(100 * u64::from(max_attempt));
+                            if !self.owed_synthetics.is_empty()
+                                && let Some(delay) = settlement_delay(max_attempt)
+                            {
+                                schedule(delay);
                             }
+                        }
+                        if let Some(delay) = retry_delay {
+                            let target = Instant::now() + delay;
+                            if !self.dirty || target < self.quiet {
+                                self.quiet = target;
+                            }
+                            self.dirty = true;
                         }
                     }
                     let done = is_quiescent && (self.terminal || self.busy) && !page.running;
@@ -707,6 +746,9 @@ impl Reader {
                         return Ok(Turn::Next);
                     }
                     errors.publish(backend);
+                    if is_quiescent && self.busy && !page.running {
+                        self.last_repair_at = None;
+                    }
                     self.busy = page.running;
                     if is_quiescent {
                         self.terminal = false;
@@ -848,10 +890,12 @@ impl Reader {
                     }
                     let transient = diagnostic == "window unavailable or anchor changed"
                         || error.downcast_ref::<reqwest::Error>().is_some();
-                    if transient && self.read_retries < 3 {
+                    if transient
+                        && let Some(&delay_ms) =
+                            READ_RETRY_BACKOFF_MS.get(usize::from(self.read_retries))
+                    {
                         self.read_retries = self.read_retries.saturating_add(1);
-                        self.quiet = Instant::now()
-                            + Duration::from_millis(150 * u64::from(self.read_retries));
+                        self.quiet = Instant::now() + Duration::from_millis(delay_ms);
                         return Ok(Turn::Process);
                     }
                     eprintln!("Rune history refresh failed: {diagnostic}");
@@ -1386,6 +1430,9 @@ async fn read_fenced<T>(
     }
     if wire.is_stream_closed() {
         return Some(Err(PageFailure::StreamClosed));
+    }
+    if !fence.valid(wire) {
+        return None;
     }
     let page = async {
         match read.await {

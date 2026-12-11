@@ -243,7 +243,7 @@ pub(crate) fn install_anchor(s: &mut State, page: crate::history::Page) {
     s.history_error = false;
     if let Some(reader) = &mut s.reader {
         reader.clear_sync_undo();
-        reader.drain();
+        reader.discard_deferred_sync();
         reader.clear_scroll_restore_state();
         reader.resume_pending = false;
         reader.pending_scroll = false;

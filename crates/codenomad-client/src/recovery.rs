@@ -3,6 +3,8 @@ mod authentication;
 pub mod demand;
 mod reader;
 pub(crate) mod receipts;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tail_catchup_tests;
 mod transport;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod wake_tests;

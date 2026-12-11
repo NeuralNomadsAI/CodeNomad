@@ -364,9 +364,19 @@ pub(super) fn admit_window(s: &mut State, serial: u64, page: Page, accept: impl 
         JumpLanding::Missing
     };
     match landing {
-        JumpLanding::Visible(message, key, steps) if accept() => {
-            reader::install_anchor(s, page);
-            settle(s, &target, (message, key, steps));
+        JumpLanding::Visible(message, key, steps) => {
+            if let Some(reader) = &mut s.reader {
+                reader.drain();
+            }
+            if accept() {
+                reader::install_anchor(s, page);
+                settle(s, &target, (message, key, steps));
+            } else {
+                if let Some(reader) = &mut s.reader {
+                    reader.release_pending_anchor();
+                }
+                owner(s).jump.retry = Some(target);
+            }
         }
         JumpLanding::Filtered => {
             if let Some(reader) = &mut s.reader {

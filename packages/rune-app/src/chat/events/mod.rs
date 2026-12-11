@@ -64,8 +64,14 @@ pub(super) fn defer_prompt_receipt(
         }
 }
 
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) struct ChatPoll {
+    pub(crate) changed: bool,
+    pub(crate) has_more: bool,
+}
+
 pub(crate) fn poll_chat(s: &mut State, limit: usize) -> bool {
-    let (changed, deleted) = drain_chat(s, limit, true, true, false, None);
+    let (changed, deleted, _) = drain_chat(s, limit, true, true, false, None);
     if deleted {
         app_workspace::note_session_deleted(s);
     }
@@ -77,7 +83,8 @@ pub(crate) fn poll_hidden_chat(
     limit: usize,
     active_has_stream: bool,
 ) -> (bool, bool) {
-    drain_chat(s, limit, false, !active_has_stream, false, None)
+    let (changed, deleted, _) = drain_chat(s, limit, false, !active_has_stream, false, None);
+    (changed, deleted)
 }
 
 pub(crate) fn poll_chat_for_window(
@@ -85,12 +92,13 @@ pub(crate) fn poll_chat_for_window(
     limit: usize,
     defer_reader_sync: bool,
     clock: f64,
-) -> bool {
-    let (changed, deleted) = drain_chat(s, limit, true, true, defer_reader_sync, Some(clock));
+) -> ChatPoll {
+    let (changed, deleted, has_more) =
+        drain_chat(s, limit, true, true, defer_reader_sync, Some(clock));
     if deleted {
         app_workspace::note_session_deleted(s);
     }
-    changed
+    ChatPoll { changed, has_more }
 }
 
 /// Applies all queued conversation events on the active tab during tab closure without discarding
@@ -250,7 +258,7 @@ fn drain_chat(
     affects_preferences: bool,
     defer_reader_sync: bool,
     clock: Option<f64>,
-) -> (bool, bool) {
+) -> (bool, bool, bool) {
     let mut changed = false;
     if !crate::launcher::selection_pending(s) {
         if let Some(reader) = &mut s.reader {
@@ -742,6 +750,7 @@ fn drain_chat(
     (
         changed | super::usage::family::Totals::poll(s),
         session_deleted,
+        !drained,
     )
 }
 
@@ -931,5 +940,88 @@ mod tests {
             run.abort();
             server.abort();
         });
+    }
+
+    #[test]
+    fn budget_exhausted_poll_schedules_immediate_wake_to_drain_remaining_tail() {
+        use codenomad_client::content::TextEvent;
+        use rune::{Env, Runtime};
+
+        let mut s = crate::init();
+        s.show_chat();
+        s.phase = crate::Phase::Streaming;
+        let row: crate::history::Row = crate::history::decode_message(&json!({
+            "id": "m_tail",
+            "type": "assistant",
+            "time": { "created": 1 },
+            "content": [{ "type": "text", "text": "" }]
+        }))
+        .unwrap()
+        .into();
+        s.messages = vec![row];
+        let (tx_in, rx_in) = codenomad_client::bounded(128);
+        s.incoming = Some(rx_in);
+
+        // Queue 70 text deltas so the first 64-event window poll hits its budget.
+        for i in 0..70 {
+            tx_in
+                .try_send(Event::Text(
+                    "m_tail".into(),
+                    TextEvent::Delta {
+                        ordinal: Some(0),
+                        text: format!("[{i}]"),
+                    },
+                ))
+                .unwrap();
+        }
+
+        // Direct poll_chat_for_window reports has_more == true on budget exhaustion.
+        let mut s_direct = crate::init();
+        s_direct.show_chat();
+        s_direct.phase = crate::Phase::Streaming;
+        s_direct.messages = s.messages.clone();
+        let (tx_direct, rx_direct) = codenomad_client::bounded(128);
+        s_direct.incoming = Some(rx_direct);
+        for i in 0..70 {
+            tx_direct
+                .try_send(Event::Text(
+                    "m_tail".into(),
+                    TextEvent::Delta {
+                        ordinal: Some(0),
+                        text: format!("[{i}]"),
+                    },
+                ))
+                .unwrap();
+        }
+        let first = super::poll_chat_for_window(&mut s_direct, 64, false, 1.0);
+        assert!(
+            first.has_more,
+            "hitting the 64-event budget must set has_more"
+        );
+        let second = super::poll_chat_for_window(&mut s_direct, 64, false, 1.5);
+        assert!(
+            !second.has_more,
+            "draining the remaining 6 events must clear has_more"
+        );
+        assert!(s_direct.messages[0].body.contains("[69]"));
+
+        // End-to-end via crate::poll: budget exhaustion schedules an immediate wake on Tx so
+        // the remaining 6 tail deltas are not stranded until the next user interaction.
+        let mut rt = Runtime::new(s, |_, _| rune::el(), (800.0, 600.0), Env::new(false, 1.0));
+        rt.poll = Some(crate::poll);
+        rt.frame(1.0);
+        assert!(
+            !rt.state.messages[0].body.contains("[69]"),
+            "first 64-event poll stops before event 69"
+        );
+        assert!(
+            rt.wake_deadline().is_some(),
+            "budget-exhausted poll must schedule an immediate wake via tx.wake_after(Duration::ZERO)"
+        );
+        rt.frame(0.02);
+        assert!(
+            rt.state.messages[0].body.contains("[69]"),
+            "follow-up poll drains the remaining tail events"
+        );
     }
 }

@@ -150,7 +150,7 @@ fn throttled_streaming_deltas_skip_view_rebuilds_and_frozen_truncated_prose_stop
             .unwrap();
         let clock = 1.01 + (i as f64) * 0.005; // 1.01..1.155 < 1.2
         rt.update(|s, tx| {
-            let chat = events::poll_chat_for_window(s, 64, false, clock);
+            let chat = events::poll_chat_for_window(s, 64, false, clock).changed;
             let poll = Display::poll(s, chat, clock, tx);
             if chat || poll {
                 burst_changes += 1;
@@ -181,7 +181,7 @@ fn throttled_streaming_deltas_skip_view_rebuilds_and_frozen_truncated_prose_stop
         ))
         .unwrap();
     rt.update(|s, tx| {
-        let chat = events::poll_chat_for_window(s, 64, false, 1.5);
+        let chat = events::poll_chat_for_window(s, 64, false, 1.5).changed;
         Display::poll(s, chat, 1.5, tx);
     });
     rt.frame(0.016);
@@ -219,7 +219,7 @@ fn throttled_streaming_deltas_skip_view_rebuilds_and_frozen_truncated_prose_stop
             ))
             .unwrap();
         rt.update(|s, tx| {
-            let chat = events::poll_chat_for_window(s, 64, false, now);
+            let chat = events::poll_chat_for_window(s, 64, false, now).changed;
             let _ = Display::poll(s, chat, now, tx);
         });
         rt.frame(0.016);
@@ -270,7 +270,7 @@ fn throttled_streaming_deltas_skip_view_rebuilds_and_frozen_truncated_prose_stop
         .unwrap();
     rt.update(|s, _| {
         assert!(
-            events::poll_chat_for_window(s, 64, false, now - 0.15),
+            events::poll_chat_for_window(s, 64, false, now - 0.15).changed,
             "TextEvent::End must bypass throttle and trigger immediate rebuild"
         );
     });
@@ -331,7 +331,7 @@ fn truncated_streaming_reasoning_stops_body_rebuilds_while_updating_hidden_count
             .unwrap();
         let clock = 1.02 + (i as f64) * 0.01;
         rt.update(|s, tx| {
-            let chat = events::poll_chat_for_window(s, 64, false, clock);
+            let chat = events::poll_chat_for_window(s, 64, false, clock).changed;
             let poll = Display::poll(s, chat, clock, tx);
             if chat || poll {
                 burst_changes += 1;
@@ -358,7 +358,7 @@ fn truncated_streaming_reasoning_stops_body_rebuilds_while_updating_hidden_count
             ))
             .unwrap();
         rt.update(|s, tx| {
-            let chat = events::poll_chat_for_window(s, 64, false, now);
+            let chat = events::poll_chat_for_window(s, 64, false, now).changed;
             let _ = Display::poll(s, chat, now, tx);
         });
         rt.frame(0.016);

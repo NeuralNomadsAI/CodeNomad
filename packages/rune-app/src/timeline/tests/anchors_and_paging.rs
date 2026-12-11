@@ -723,3 +723,121 @@ fn hidden_history_invalidation_revokes_the_shared_seed_and_another_occurrence() 
         assert!(super::owner(&mut s).outline.is_none());
     });
 }
+
+#[test]
+fn admit_window_drains_stale_events_before_accept_and_preserves_post_anchor_events() {
+    use crate::{
+        chat::reader::Reader,
+        history::Page,
+        transport::{Command, Event},
+    };
+    let mut s = crate::init();
+    s.show_chat();
+    let (mut reader, lane) = Reader::open();
+    reader.install(false);
+    let generation = reader.generation();
+    s.reader = Some(reader);
+    s.messages = vec![user("initial")];
+    let (commands, rx) = bounded(4);
+    s.commands = Some(commands);
+    owner(&mut s).width = 800.0;
+    owner(&mut s).online = true;
+    owner(&mut s).outline = Some(Arc::new(Outline {
+        entries: ["anchored", "initial"]
+            .into_iter()
+            .enumerate()
+            .map(|(seq, id)| {
+                serde_json::from_value(json!({
+                    "id": id,
+                    "seq": seq + 1,
+                    "type": "user",
+                    "tools": 0,
+                    "reasoning": 0,
+                    "text": 1,
+                }))
+                .unwrap()
+            })
+            .collect(),
+        total: 2,
+        cacheable: true,
+        saved: None,
+    }));
+    owner(&mut s).changed = true;
+    owner(&mut s).index_changed = true;
+    let mut rt = Runtime::new(s, view, (800.0, 600.0), Env::new(false, 1.0));
+    rt.frame(0.016);
+    rt.update(|s, tx| {
+        poll(s, tx);
+        navigation::seek_message(s, "anchored", tx);
+    });
+    let ticket = match rx.try_recv().expect("anchor jump dispatched") {
+        Command::Anchor(jump) => jump.ticket,
+        other => panic!("unexpected command: {other:?}"),
+    };
+
+    // Enqueue a stale pre-anchor message that must be drained BEFORE accept().
+    let stale_msg = crate::history::decode_message(&json!({
+        "id": "stale_pre_anchor",
+        "type": "user",
+        "text": "stale"
+    }))
+    .unwrap();
+    lane.events
+        .try_send((generation, 0, Event::Message(stale_msg)))
+        .unwrap();
+
+    let post_msg = crate::history::decode_message(&json!({
+        "id": "post_anchor_live",
+        "type": "user",
+        "text": "arrived right after accept"
+    }))
+    .unwrap();
+    let page = Page {
+        rows: vec![user("anchored")],
+        older: Some(json!({"kind": "before", "messageID": "anchored"})),
+        newer: None,
+        running: false,
+        user_file_references: false,
+    };
+
+    rt.update(|s, _| {
+        navigation::admit_window(s, ticket, page, || {
+            // Simulate the Tokio reader task waking immediately inside admit.accept() and
+            // enqueueing post-anchor events before install_anchor() runs on the UI thread.
+            lane.events
+                .try_send((
+                    generation,
+                    0,
+                    Event::InboxDelta(codenomad_client::inbox::InboxDelta::Removed(
+                        "q-anchor".into(),
+                    )),
+                ))
+                .unwrap();
+            lane.events
+                .try_send((generation, 0, Event::Message(post_msg)))
+                .unwrap();
+            true
+        });
+    });
+
+    assert_eq!(
+        rt.state
+            .messages
+            .iter()
+            .map(|r| r.id.as_str())
+            .collect::<Vec<_>>(),
+        vec!["anchored"]
+    );
+    // The stale pre-anchor event must not appear; the post-anchor events must survive and apply.
+    assert!(crate::chat::events::poll_chat(&mut rt.state, 16));
+    let ids: Vec<&str> = rt.state.messages.iter().map(|r| r.id.as_str()).collect();
+    assert!(
+        !ids.contains(&"stale_pre_anchor"),
+        "stale pre-anchor event must be drained before accept"
+    );
+    assert_eq!(
+        ids,
+        vec!["anchored", "post_anchor_live"],
+        "post-anchor events enqueued after accept must not be discarded by install_anchor"
+    );
+}

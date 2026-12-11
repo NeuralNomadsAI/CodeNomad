@@ -544,7 +544,7 @@ pub(crate) async fn run_with_reading_fenced(
             reader.overlap_fence = None;
             reader.overlap_snapshot_ids.clear();
             reader.streaming_reconcile = false;
-            reader.repairs = 0;
+            reader.last_repair_at = None;
             reader.settlement_reads = 0;
             wire = make_wire();
             stream::start(backend.clone(), epoch, tx.clone(), wire.clone());
@@ -709,7 +709,9 @@ pub(crate) async fn run_with_reading_fenced(
                     return Err("session scope changed".into());
                 }
                 opened = true;
-                reader.stream_opened(!ever_opened && backend.client.supports("history-prefetch"));
+                reader.stream_opened(
+                    !ever_opened && backend.client.supports("history-prefetch") && reader.initial,
+                );
                 ever_opened = true;
                 publish(&out, &wake, Event::AgentHint(true)).await;
             }
@@ -802,7 +804,9 @@ pub(crate) async fn run_with_reading_fenced(
                 } else if !stream_gap && v > reader.fence && !reader.historical {
                     publish(&out, &wake, Event::Reconnecting).await;
                 }
-                if recovered_upstream || !backend.client.supports("history-prefetch") {
+                if recovered_upstream || connection_lost || reader.parked {
+                    reader.stream_opened(true);
+                } else if !backend.client.supports("history-prefetch") {
                     reader.stream_opened(false);
                 }
                 wire.inbox.advance_applied(mark);
@@ -824,6 +828,7 @@ pub(crate) async fn run_with_reading_fenced(
                 attempts = 0;
                 reader.dirty = true;
                 reader.unpark();
+                reader.last_repair_at = None;
                 reader.quiet = Instant::now();
                 reader.invalidate_inbox_flight();
                 wire.inbox.invalidate_published();
@@ -1172,7 +1177,7 @@ pub(crate) async fn run_with_reading_fenced(
                     && prompt.delivery != Some(crate::prompt::Delivery::Queue)
                 {
                     reader.busy = true;
-                    reader.repairs = 0;
+                    reader.last_repair_at = None;
                     reader.settlement_reads = 0;
                 }
                 if matches!(outcome, PromptOutcome::Unconfirmed) {
@@ -1553,9 +1558,11 @@ pub(crate) async fn run_with_reading_fenced(
                         "session.execution.succeeded"
                         | "session.execution.failed"
                         | "session.execution.interrupted" => {
-                            reader.execution_settlement = 3;
+                            reader.execution_settlement =
+                                super::reader::EXECUTION_SETTLEMENT_ATTEMPTS;
                             reader.execution_ended_at =
                                 native["created"].as_u64().filter(|&at| at > 0);
+                            reader.last_repair_at = None;
                             reader.busy = false;
                             if waiting_for_tail {
                                 reader.unpark();
@@ -1589,7 +1596,20 @@ pub(crate) async fn run_with_reading_fenced(
                                     .or_insert(0);
                             }
                         }
-                        "session.shell.started" | "session.shell.ended" if waiting_for_tail => {
+                        "session.shell.started"
+                        | "session.shell.ended"
+                        | "session.compaction.started"
+                            if waiting_for_tail =>
+                        {
+                            reader.dirty = true;
+                            reader.quiet = Instant::now() + Duration::from_millis(100);
+                        }
+                        "session.compaction.ended"
+                        | "session.compaction.failed"
+                        | "session.step.failed"
+                            if waiting_for_tail =>
+                        {
+                            reader.unpark();
                             reader.dirty = true;
                             reader.quiet = Instant::now() + Duration::from_millis(100);
                         }
@@ -1707,16 +1727,14 @@ pub(crate) async fn run_with_reading_fenced(
                             }
                             if let Some(prior) = reader.resident.iter().find(|row| row.id == id) {
                                 if !can_restart(prior) {
-                                    if !in_overlap && !reader.dirty && reader.repairs < 3 {
-                                        reader.repairs += 1;
-                                        reader.dirty = true;
-                                        reader.quiet = Instant::now() + Duration::from_millis(100);
+                                    if !in_overlap {
+                                        reader.schedule_repair();
                                     }
                                     continue;
                                 }
                             }
                             if !reader.busy {
-                                reader.repairs = 0;
+                                reader.last_repair_at = None;
                                 reader.settlement_reads = 0;
                             }
                             reader.busy = true;
@@ -1846,10 +1864,8 @@ pub(crate) async fn run_with_reading_fenced(
                                         reader.owed.insert((id.into(), ordinal));
                                     }
                                 }
-                                if fit == TextFit::Repair && !reader.dirty && reader.repairs < 3 {
-                                    reader.repairs += 1;
-                                    reader.dirty = true;
-                                    reader.quiet = Instant::now() + Duration::from_millis(100);
+                                if fit == TextFit::Repair {
+                                    reader.schedule_repair();
                                 }
                                 if matches!(fit, TextFit::Applied | TextFit::Settlement) {
                                     let coalesce_delta =
@@ -1908,10 +1924,8 @@ pub(crate) async fn run_with_reading_fenced(
                                     )
                                     .await;
                                 }
-                                (TextFit::Repair, _) if !reader.dirty && reader.repairs < 3 => {
-                                    reader.repairs += 1;
-                                    reader.dirty = true;
-                                    reader.quiet = Instant::now() + Duration::from_millis(100);
+                                (TextFit::Repair, _) => {
+                                    reader.schedule_repair();
                                 }
                                 _ => {}
                             }
@@ -2046,16 +2060,11 @@ pub(crate) async fn run_with_reading_fenced(
                                                 reader.quiet =
                                                     Instant::now() + Duration::from_millis(100);
                                             }
-                                        } else if !reader.dirty && reader.repairs < 3 {
-                                            reader.repairs += 1;
-                                            reader.dirty = true;
-                                            reader.quiet =
-                                                Instant::now() + Duration::from_millis(100);
+                                        } else {
+                                            reader.schedule_repair();
                                         }
-                                    } else if !reader.dirty && reader.repairs < 3 {
-                                        reader.repairs += 1;
-                                        reader.dirty = true;
-                                        reader.quiet = Instant::now() + Duration::from_millis(100);
+                                    } else {
+                                        reader.schedule_repair();
                                     }
                                 }
                             }
@@ -2064,9 +2073,11 @@ pub(crate) async fn run_with_reading_fenced(
                         | "session.execution.failed"
                         | "session.execution.interrupted" => {
                             reader.terminal = reader.busy;
-                            reader.execution_settlement = 3;
+                            reader.execution_settlement =
+                                super::reader::EXECUTION_SETTLEMENT_ATTEMPTS;
                             reader.execution_ended_at =
                                 native["created"].as_u64().filter(|&at| at > 0);
+                            reader.last_repair_at = None;
                             if !reader.inbox.is_empty() || reader.has_inbox_flight() {
                                 reader.schedule_inbox_sync(Duration::from_millis(100));
                             }
@@ -2086,6 +2097,19 @@ pub(crate) async fn run_with_reading_fenced(
                             reader.quiet = Instant::now() + Duration::from_millis(100);
                         }
                         "session.shell.started" | "session.shell.ended" => {
+                            reader.dirty = true;
+                            reader.quiet = Instant::now() + Duration::from_millis(100);
+                        }
+                        "session.compaction.started" => {
+                            reader.streaming_reconcile = false;
+                            reader.dirty = true;
+                            reader.quiet = Instant::now() + Duration::from_millis(100);
+                        }
+                        "session.compaction.ended"
+                        | "session.compaction.failed"
+                        | "session.step.failed" => {
+                            reader.streaming_reconcile = false;
+                            reader.unpark();
                             reader.dirty = true;
                             reader.quiet = Instant::now() + Duration::from_millis(100);
                         }

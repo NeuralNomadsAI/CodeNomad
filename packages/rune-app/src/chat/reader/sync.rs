@@ -80,7 +80,7 @@ impl Reader {
         }
     }
 
-    pub(super) fn drain(&mut self) {
+    pub(crate) fn drain(&mut self) {
         while let Ok((_, _, event)) = self.events.try_recv() {
             self.record_settled_inbox(&event);
         }
