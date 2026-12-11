@@ -53,6 +53,27 @@ fn is_symlink_or_reparse(meta: &Metadata) -> bool {
     }
 }
 
+#[cfg(unix)]
+fn open_nofollow(path: &FsPath) -> std::io::Result<File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    #[cfg(target_os = "linux")]
+    const NOFOLLOW: i32 = 0o400000;
+    #[cfg(not(target_os = "linux"))]
+    const NOFOLLOW: i32 = 0x100;
+    #[cfg(any(target_os = "macos", target_os = "freebsd", target_os = "openbsd", target_os = "netbsd"))]
+    const NONBLOCK: i32 = 0x0004;
+    #[cfg(not(any(target_os = "macos", target_os = "freebsd", target_os = "openbsd", target_os = "netbsd")))]
+    const NONBLOCK: i32 = 0x0800;
+    fs::OpenOptions::new().read(true).custom_flags(NOFOLLOW | NONBLOCK).open(path)
+}
+
+#[cfg(windows)]
+fn open_nofollow(path: &FsPath) -> std::io::Result<File> {
+    use std::os::windows::fs::OpenOptionsExt;
+    // FILE_FLAG_OPEN_REPARSE_POINT: a link is opened as itself, never followed.
+    fs::OpenOptions::new().read(true).custom_flags(0x0020_0000).open(path)
+}
+
 fn read_regular_utf8(path: &FsPath, limit: usize, utf8_err: Failure) -> Result<String, Failure> {
     let meta = fs::symlink_metadata(path).map_err(|_| INVALID)?;
     if is_symlink_or_reparse(&meta) || !meta.is_file() {
@@ -61,7 +82,7 @@ fn read_regular_utf8(path: &FsPath, limit: usize, utf8_err: Failure) -> Result<S
     if meta.len() > limit as u64 {
         return Err(LIMIT);
     }
-    let file = File::open(path).map_err(|_| INVALID)?;
+    let file = open_nofollow(path).map_err(|_| INVALID)?;
     let handle_meta = file.metadata().map_err(|_| INVALID)?;
     if is_symlink_or_reparse(&handle_meta) || !handle_meta.is_file() {
         return Err(INVALID);
@@ -175,7 +196,7 @@ fn strip_trailing_separators(raw: &str) -> &str {
 
 pub(super) fn read_dev_folder(scope: &FsPath, raw_path: &str) -> Result<Record, Failure> {
     let raw_path = strip_trailing_separators(raw_path);
-    if !paths::local_absolute(raw_path) {
+    if !paths::local_absolute(raw_path) || raw_path.split(['/', '\\']).any(|seg| seg == "." || seg == "..") {
         return Err(INVALID);
     }
     let root = FsPath::new(raw_path);
@@ -415,8 +436,10 @@ mod tests {
         assert!(!record.files.contains_key("preview.json"));
         assert!(!record.files.contains_key("README.md"));
 
-        // Rejects relative paths, UNC/device paths, and folders outside app.scope.
+        // Rejects relative paths, dot-segment traversals, UNC/device paths, and folders outside app.scope.
         assert!(read_dev_folder(&canonical_scope, "relative/path").is_err());
+        assert!(read_dev_folder(&canonical_scope, &format!("{}/.", panel_dir.display())).is_err());
+        assert!(read_dev_folder(&canonical_scope, &format!("{}\\.", panel_dir.display())).is_err());
         assert!(read_dev_folder(&canonical_scope, r"\\server\share\panel").is_err());
         assert!(read_dev_folder(&canonical_scope, r"\\.\pipe\panel").is_err());
         assert!(read_dev_folder(&canonical_scope, outside_dir.to_str().unwrap()).is_err());

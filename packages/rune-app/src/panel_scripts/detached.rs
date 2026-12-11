@@ -290,8 +290,10 @@ fn render_floating(state: &FloatingState, cx: &mut Cx<FloatingState>) -> El {
         crate::settings::appearance::render_with(cx, &prefs, system_more, false, |_| build(locale))
     } else {
         let system_dark = cx.system_dark();
-        settings::render(cx, system_dark, None, |_| build(fallback_locale))
-            .locale_direction(fallback_locale)
+        strings::with_locale(fallback_locale, || {
+            settings::render(cx, system_dark, None, |_| build(fallback_locale))
+        })
+        .locale_direction(fallback_locale)
     }
 }
 

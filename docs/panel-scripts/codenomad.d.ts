@@ -214,25 +214,26 @@ declare module "@rune/ui" {
     onZoom?: (event: ViewportZoomEvent) => void;
   }
 
-  export function col(children?: UiChildren): UiNode;
-  export function col(props: StyleProps, children?: UiChildren): UiNode;
-  export function row(children?: UiChildren): UiNode;
-  export function row(props: StyleProps, children?: UiChildren): UiNode;
-  export function box(children?: UiChildren): UiNode;
-  export function box(props: StyleProps, children?: UiChildren): UiNode;
+  export function col(children?: readonly UiNode[]): UiNode;
+  export function col(props: StyleProps, children?: readonly UiNode[]): UiNode;
+  export function row(children?: readonly UiNode[]): UiNode;
+  export function row(props: StyleProps, children?: readonly UiNode[]): UiNode;
+  export function box(children?: readonly UiNode[]): UiNode;
+  export function box(props: StyleProps, children?: readonly UiNode[]): UiNode;
   export function spacer(props?: StyleProps): UiNode;
   export function text(content: string, props?: TextProps): UiNode;
   export function rich(runs: readonly unknown[], props?: TextProps): UiNode;
   export function virtualList(props: VirtualListProps): UiNode;
   export function each<T>(
     items: readonly T[],
-    key: (item: T, index: number) => string,
-    version: (item: T, index: number) => string | number,
+    key: string | ((item: T, index: number) => string),
+    version: string | ((item: T, index: number) => string | number),
     build: (item: T, index: number) => UiNode,
   ): UiNode[];
   export function hex(color: `#${string}`): string;
 
   export function button(label: string, props?: ButtonProps): UiNode;
+  export function button(props: ButtonProps): UiNode;
   export function choice(props: ChoiceProps): UiNode;
   export function badge(label: string, props?: BadgeProps): UiNode;
   export function badge(props: BadgeProps): UiNode;

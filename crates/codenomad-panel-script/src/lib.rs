@@ -1086,7 +1086,7 @@ impl Panel {
         let raw = match value {
             Data::String(text) => text,
             Data::Integer(n) if n > 0 => n.to_string(),
-            Data::Number(n) if n.is_finite() && n > 0.0 => (n.trunc() as i64).to_string(),
+            Data::Number(n) if n.is_finite() && n >= 1.0 => (n.trunc() as i64).to_string(),
             _ => return None,
         };
         let trimmed = raw.trim();

@@ -130,15 +130,15 @@ pub(crate) fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         }
     }
     let dark = crate::settings::app_dark(s);
+    let locale = crate::settings::app_locale(s);
     #[cfg(not(target_arch = "wasm32"))]
     {
-        let locale = crate::settings::app_locale(s);
         changed |= super::detached::poll_detached(s, session.clone(), locale, dark, tx);
     }
     if super::confirmation::blocked_by_higher_modal(s) {
         changed |= super::runtime::pause_panels(s);
     } else {
-        changed |= super::runtime::poll_panels(s, session, followed, dark, now, tx);
+        changed |= super::runtime::poll_panels(s, session, followed, locale, dark, now, tx);
     }
     changed
 }

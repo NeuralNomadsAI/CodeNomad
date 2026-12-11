@@ -164,7 +164,7 @@ pub(super) fn open_panel_link(s: &mut State, target: LinkTarget, done: Completer
             let is_host = s.workspace.is_none()
                 || s.screen
                     .launcher()
-                    .and_then(|l| l.connection.as_ref())
+                    .and_then(crate::launcher::saved_server::host)
                     .is_some_and(|host| {
                         host.base == backend.base && host.client.same_connection(&backend.client)
                     });
@@ -178,7 +178,7 @@ pub(super) fn open_panel_link(s: &mut State, target: LinkTarget, done: Completer
                     crate::workspace::select(s, &tab_key, tx);
                     true
                 } else {
-                    crate::workspace::open_sidecar_in_tab(s, sidecar, None, tx)
+                    crate::workspace::open_sidecar_in_tab(s, sidecar, Some(backend), tx)
                 }
             } else if let Some(tab_key) =
                 crate::workspace::open_tab_for_remote_sidecar(s, &backend, &sidecar.id)
@@ -1405,6 +1405,7 @@ pub(super) fn poll_panels(
     s: &mut State,
     session: Option<String>,
     followed: bool,
+    locale: &'static str,
     dark: bool,
     now: f64,
     tx: &mut Tx,
@@ -1467,7 +1468,7 @@ pub(super) fn poll_panels(
             .cloned();
         match (package, modules) {
             (Some(package), Ok(modules)) => {
-                host.start(&package, modules, dark, &wake);
+                strings::with_locale(locale, || host.start(&package, modules, dark, &wake));
                 changed = true;
             }
             (Some(_), Err(())) => {
@@ -1487,40 +1488,41 @@ pub(super) fn poll_panels(
         }
     }
     let _ = followed;
-    let locale = strings::locale().to_owned();
     let wide = s.shell.right_panel_width() >= super::WIDE_THRESHOLD;
     let mut requests = Vec::new();
-    for (id, running) in &host.panels {
-        if host.is_detached_panel(id) {
-            running.drain_cancelled_requests();
-            continue;
+    strings::with_locale(locale, || {
+        for (id, running) in &host.panels {
+            if host.is_detached_panel(id) {
+                running.drain_cancelled_requests();
+                continue;
+            }
+            running.panel.set_context(Context {
+                session_id: session.clone(),
+                locale: locale.to_owned(),
+                dark,
+                floating: false,
+                wide,
+            });
+            changed |= running.resume_after_context();
+            for (integration, state) in running.lent.drain_pushed_states() {
+                running
+                    .panel
+                    .viewport_state_pushed(&integration, data(&state));
+                changed = true;
+            }
+            if running.lent.changed() {
+                running.panel.redraw();
+            }
+            running.panel.sync_fields(&mut host.fields);
+            changed |= running.panel.script().poll(now, tx);
+            let next_badge = running.panel.tab_badge();
+            if *running.badge.borrow() != next_badge {
+                *running.badge.borrow_mut() = next_badge;
+                changed = true;
+            }
+            requests.append(&mut running.lent.shared.requests.lock().unwrap());
         }
-        running.panel.set_context(Context {
-            session_id: session.clone(),
-            locale: locale.clone(),
-            dark,
-            floating: false,
-            wide,
-        });
-        changed |= running.resume_after_context();
-        for (integration, state) in running.lent.drain_pushed_states() {
-            running
-                .panel
-                .viewport_state_pushed(&integration, data(&state));
-            changed = true;
-        }
-        if running.lent.changed() {
-            running.panel.redraw();
-        }
-        running.panel.sync_fields(&mut host.fields);
-        changed |= running.panel.script().poll(now, tx);
-        let next_badge = running.panel.tab_badge();
-        if *running.badge.borrow() != next_badge {
-            *running.badge.borrow_mut() = next_badge;
-            changed = true;
-        }
-        requests.append(&mut running.lent.shared.requests.lock().unwrap());
-    }
+    });
     for request in requests {
         match request {
             Request::Prefill(text, done) => {
