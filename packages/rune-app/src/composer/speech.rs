@@ -961,10 +961,10 @@ pub(crate) fn error_notice(s: &State) -> Option<El> {
         "composer-voice-error-slot",
         rune_theme_codenomad::feedback::inline_error(t(error_key)).key("composer-voice-error"),
         "composer-voice-error-dismiss",
-        t("alertDialog.actions.close"),
+        t("toolCall.question.actions.dismiss"),
         screen::action_tx(&s.input_scope, |s, tx| {
             s.composer.voice.error_key = None;
-            tx.focus("composer", false);
+            tx.focus("composer", tx.focus_visible());
         }),
     ))
 }

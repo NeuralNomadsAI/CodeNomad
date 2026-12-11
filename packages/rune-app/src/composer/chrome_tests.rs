@@ -1499,6 +1499,15 @@ fn ba108_streaming_can_change_agent_thinking_and_available_models() {
     rt.key(modified_enter.clone());
     rt.key_up(modified_enter);
     rt.frame(0.02);
+    assert!(jobs.try_recv().is_err());
+    assert!(rt.find("composer-model-menu").is_some());
+    let plain_enter = KeyEvent {
+        key: Key::Enter,
+        mods: Mods::default(),
+    };
+    rt.key(plain_enter.clone());
+    rt.key_up(plain_enter);
+    rt.frame(0.02);
     assert!(matches!(jobs.try_recv(), Ok(Job::PickModel(model, _, _)) if model == available));
     assert!(rt.find("composer-model-menu").is_none());
     assert!(

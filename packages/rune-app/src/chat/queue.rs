@@ -787,6 +787,7 @@ fn recovery_preview(saved: &str) -> String {
         }
     }
     let label = t("promptQueue.actions.edit");
+    let snippet = snippet.trim_end();
     if snippet.is_empty() {
         label.to_owned()
     } else if truncated {

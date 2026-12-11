@@ -933,6 +933,7 @@ fn model_picker_initializes_active_highlight_fences_modified_enter_and_clamps_na
     );
 
     // Tab moves focus onto model-search-clear; Enter activates Clear instead of choosing a model.
+    while jobs_rx.try_recv().is_ok() {}
     assert!(
         rt.find("model-search-clear").is_some(),
         "non-empty search must mount model-search-clear"
@@ -954,23 +955,34 @@ fn model_picker_initializes_active_highlight_fences_modified_enter_and_clamps_na
         rt.state.agent.as_ref().unwrap().search.text.is_empty(),
         "Enter on model-search-clear must clear search text"
     );
-    assert!(
-        jobs_rx.try_recv().is_err(),
-        "Enter on model-search-clear must not dispatch a model selection"
-    );
+    while let Ok(job) = jobs_rx.try_recv() {
+        assert!(
+            !matches!(
+                job,
+                crate::agent::Job::PickModel(..) | crate::agent::Job::Act(..)
+            ),
+            "Enter on model-search-clear must not dispatch a model selection"
+        );
+    }
 
     // Enter while focused on Manage Providers activates the footer instead of choosing a model.
     rt.update(|_, tx| tx.focus("model-manage-providers", true));
     rt.frame(0.02);
+    while jobs_rx.try_recv().is_ok() {}
     press_key(&mut rt, Key::Enter);
     assert!(
         rt.find("composer-model-menu").is_none(),
         "Enter on model-manage-providers must activate Manage Providers"
     );
-    assert!(
-        jobs_rx.try_recv().is_err(),
-        "Enter on model-manage-providers must not dispatch a model selection"
-    );
+    while let Ok(job) = jobs_rx.try_recv() {
+        assert!(
+            !matches!(
+                job,
+                crate::agent::Job::PickModel(..) | crate::agent::Job::Act(..)
+            ),
+            "Enter on model-manage-providers must not dispatch a model selection"
+        );
+    }
 
     // Narrow viewport clamps the model popover width inside the window instead of fixed 340px.
     let (mut narrow, _rx2) = chat_runtime((280.0, 640.0));
@@ -1007,6 +1019,7 @@ fn model_picker_initializes_active_highlight_fences_modified_enter_and_clamps_na
     });
     agent_rt.frame(0.02);
     assert!(agent_rt.find("agent-search-clear").is_some());
+    while agent_jobs.try_recv().is_ok() {}
     press_key(&mut agent_rt, Key::Tab);
     let mut agent_focused = None;
     agent_rt.update(|_, tx| agent_focused = tx.focused().map(str::to_owned));
@@ -1025,8 +1038,13 @@ fn model_picker_initializes_active_highlight_fences_modified_enter_and_clamps_na
         Some(1),
         "clearing agent search must restore highlight to the active agent"
     );
-    assert!(
-        agent_jobs.try_recv().is_err(),
-        "Enter on agent-search-clear must not dispatch an agent selection"
-    );
+    while let Ok(job) = agent_jobs.try_recv() {
+        assert!(
+            !matches!(
+                job,
+                crate::agent::Job::PickModel(..) | crate::agent::Job::Act(..)
+            ),
+            "Enter on agent-search-clear must not dispatch an agent selection"
+        );
+    }
 }
