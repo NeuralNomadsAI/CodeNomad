@@ -14,6 +14,146 @@ fn execute_calls(metadata: &Value) -> &[Value] {
     metadata["toolCalls"].as_array().map_or(&[], Vec::as_slice)
 }
 
+fn execute_files_array(metadata: &Value) -> Option<&[Value]> {
+    metadata
+        .get("files")
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+}
+
+#[cfg(test)]
+fn execute_files(metadata: &Value) -> &[Value] {
+    execute_files_array(metadata).unwrap_or(&[])
+}
+
+fn file_entry_path(file: &Value) -> Option<&str> {
+    ["file", "relativePath", "filePath", "path"]
+        .into_iter()
+        .find_map(|key| file[key].as_str().filter(|p| !p.is_empty()))
+}
+
+fn has_file_patch(file: &Value) -> bool {
+    file.get("patch").and_then(Value::as_str).is_some()
+        || file.get("diff").and_then(Value::as_str).is_some()
+}
+
+fn merge_execute_files(
+    published: Option<&[Value]>,
+    saved: Option<&[Value]>,
+    live_calls_ahead: bool,
+    http_calls_ahead: bool,
+) -> Option<Vec<Value>> {
+    let saved = saved?;
+    if http_calls_ahead {
+        return None;
+    }
+    let use_saved = if live_calls_ahead {
+        true
+    } else {
+        match published {
+            None => !saved.is_empty(),
+            Some(published) => saved.len() > published.len(),
+        }
+    };
+    if !use_saved {
+        return None;
+    }
+    let published = published.unwrap_or(&[]);
+    let merged = saved
+        .iter()
+        .map(|sse| {
+            if has_file_patch(sse) {
+                return sse.clone();
+            }
+            let Some(path) = file_entry_path(sse) else {
+                return sse.clone();
+            };
+            let Some(http) = published.iter().find(|http| {
+                file_entry_path(http) == Some(path)
+                    && http["status"] == sse["status"]
+                    && http["additions"] == sse["additions"]
+                    && http["deletions"] == sse["deletions"]
+                    && has_file_patch(http)
+            }) else {
+                return sse.clone();
+            };
+            let mut combined = sse.clone();
+            if let (Some(dst), Some(src)) = (combined.as_object_mut(), http.as_object()) {
+                for key in ["patch", "diff"] {
+                    if let Some(val) = src.get(key) {
+                        dst.insert(key.into(), val.clone());
+                    }
+                }
+            }
+            combined
+        })
+        .collect();
+    Some(merged)
+}
+
+fn drop_largest_fields(items: &mut [Value], keys: &[&str], mut over: usize) {
+    let mut by_size: Vec<(usize, &str, usize)> = items
+        .iter()
+        .enumerate()
+        .flat_map(|(idx, item)| {
+            let obj = item.as_object();
+            keys.iter().filter_map(move |&key| {
+                let value = obj?.get(key)?;
+                let (nodes, bytes) = resident_json(value);
+                let size = key
+                    .len()
+                    .saturating_add(size_of::<String>() * 2)
+                    .saturating_add(nodes)
+                    .saturating_add(bytes);
+                Some((idx, key, size))
+            })
+        })
+        .collect();
+    by_size.sort_by(|a, b| b.2.cmp(&a.2));
+    for (idx, key, size) in by_size {
+        if over == 0 {
+            break;
+        }
+        if let Some(fields) = items[idx].as_object_mut() {
+            fields.remove(key);
+            over = over.saturating_sub(size);
+        }
+    }
+}
+
+fn trim_execute_progress(tool: &mut Tool) {
+    if tool.name != "execute" || tool.bytes.saturating_add(tool.output_bytes) <= LIVE_BYTES {
+        return;
+    }
+    let over = tool
+        .bytes
+        .saturating_add(tool.output_bytes)
+        .saturating_sub(LIVE_BYTES);
+    if let Some(calls) = tool
+        .metadata
+        .as_object_mut()
+        .and_then(|fields| fields.get_mut("toolCalls"))
+        .and_then(Value::as_array_mut)
+    {
+        drop_largest_fields(calls, &["input"], over);
+        measure(tool);
+    }
+    if tool.bytes.saturating_add(tool.output_bytes) > LIVE_BYTES
+        && let Some(files) = tool
+            .metadata
+            .as_object_mut()
+            .and_then(|fields| fields.get_mut("files"))
+            .and_then(Value::as_array_mut)
+    {
+        let over = tool
+            .bytes
+            .saturating_add(tool.output_bytes)
+            .saturating_sub(LIVE_BYTES);
+        drop_largest_fields(files, &["patch", "diff"], over);
+        measure(tool);
+    }
+}
+
 pub(super) fn merge(live: &Arc<Tool>, fetched: &mut Arc<Tool>) {
     let replace = match (live.status.as_str(), fetched.status.as_str()) {
         ("streaming", "streaming") => live
@@ -41,31 +181,54 @@ pub(super) fn merge(live: &Arc<Tool>, fetched: &mut Arc<Tool>) {
                     .zip(published)
                     .all(|(a, b)| a["tool"] == b["tool"])
             {
-                let calls = published
+                let live_calls_ahead = saved.len() > published.len()
+                    || published.iter().zip(saved).any(|(http, sse)| {
+                        http["status"] == "running" && sse["status"] != "running"
+                    });
+                let http_calls_ahead = published
                     .iter()
                     .zip(saved)
-                    .map(|(http, sse)| {
-                        if http["status"] == "running" && sse["status"] != "running" {
-                            let mut merged = sse.clone();
-                            if let (Some(dst), Some(src)) =
-                                (merged.as_object_mut(), http.as_object())
-                                && !dst.contains_key("input")
-                                && let Some(input) = src.get("input")
-                            {
-                                dst.insert("input".into(), input.clone());
+                    .any(|(http, sse)| sse["status"] == "running" && http["status"] != "running");
+                let calls = (!saved.is_empty()).then(|| {
+                    published
+                        .iter()
+                        .zip(saved)
+                        .map(|(http, sse)| {
+                            if http["status"] == "running" && sse["status"] != "running" {
+                                let mut merged = sse.clone();
+                                if let (Some(dst), Some(src)) =
+                                    (merged.as_object_mut(), http.as_object())
+                                    && !dst.contains_key("input")
+                                    && let Some(input) = src.get("input")
+                                {
+                                    dst.insert("input".into(), input.clone());
+                                }
+                                merged
+                            } else {
+                                http.clone()
                             }
-                            merged
-                        } else {
-                            http.clone()
+                        })
+                        .chain(saved.iter().skip(published.len()).cloned())
+                        .collect()
+                });
+                let files = merge_execute_files(
+                    execute_files_array(&fetched.metadata),
+                    execute_files_array(&live.metadata),
+                    live_calls_ahead,
+                    http_calls_ahead,
+                );
+                if calls.is_some() || files.is_some() {
+                    let snapshot = Arc::make_mut(fetched);
+                    if let Some(fields) = snapshot.metadata.as_object_mut() {
+                        if let Some(calls) = calls {
+                            fields.insert("toolCalls".into(), Value::Array(calls));
                         }
-                    })
-                    .chain(saved.iter().skip(published.len()).cloned())
-                    .collect();
-                let snapshot = Arc::make_mut(fetched);
-                if let Some(fields) = snapshot.metadata.as_object_mut() {
-                    fields.insert("toolCalls".into(), Value::Array(calls));
+                        if let Some(files) = files {
+                            fields.insert("files".into(), Value::Array(files));
+                        }
+                    }
+                    measure(snapshot);
                 }
-                measure(snapshot);
             }
             false
         }
@@ -344,40 +507,7 @@ fn apply_inner(
             let mut tool = (**prior).clone();
             tool.metadata = data["metadata"].clone();
             measure(&mut tool);
-            if tool.name == "execute"
-                && tool.bytes.saturating_add(tool.output_bytes) > LIVE_BYTES
-                && let Some(calls) = tool
-                    .metadata
-                    .as_object_mut()
-                    .and_then(|fields| fields.get_mut("toolCalls"))
-                    .and_then(Value::as_array_mut)
-            {
-                // Drop only the largest nested inputs until the progress payload fits LIVE_BYTES.
-                let mut by_size: Vec<(usize, usize)> = calls
-                    .iter()
-                    .enumerate()
-                    .filter_map(|(idx, call)| {
-                        let input = call.as_object()?.get("input")?;
-                        let (nodes, bytes) = resident_json(input);
-                        Some((idx, nodes.saturating_add(bytes)))
-                    })
-                    .collect();
-                by_size.sort_by(|a, b| b.1.cmp(&a.1));
-                let mut over = tool
-                    .bytes
-                    .saturating_add(tool.output_bytes)
-                    .saturating_sub(LIVE_BYTES);
-                for (idx, size) in by_size {
-                    if over == 0 {
-                        break;
-                    }
-                    if let Some(fields) = calls[idx].as_object_mut() {
-                        fields.remove("input");
-                        over = over.saturating_sub(size);
-                    }
-                }
-                measure(&mut tool);
-            }
+            trim_execute_progress(&mut tool);
             if tool.bytes.saturating_add(tool.output_bytes) > LIVE_BYTES {
                 return (Fit::Repair, true);
             }
@@ -1069,5 +1199,298 @@ mod tests {
         assert_eq!(merged.status, "running");
         assert_eq!(merged.part_index, Some(3));
         assert_eq!(merged.tool_ordinal, Some(2));
+    }
+
+    #[test]
+    fn execute_live_files_survive_stale_reconcile_and_trim_when_oversized() {
+        let row = |metadata| {
+            crate::history::decode_message(&json!({
+                "id":"row","type":"assistant","content":[
+                    {"type":"tool","id":"call","name":"execute","state":{"status":"running","input":{"code":"run()"},"metadata":metadata}}
+                ]
+            }))
+            .unwrap()
+        };
+        let patch_a1 = "@@ -1 +1 @@\n-old\n+v1\n";
+        let patch_a2 = "@@ -1 +1,2 @@\n-old\n+v2\n+more\n";
+        let patch_b = "@@ -0,0 +1 @@\n+new\n";
+
+        let mut live = row(json!({}));
+        let Fit::Applied(_) = apply(
+            &mut live,
+            "session.tool.progress",
+            &json!({
+                "id":"call",
+                "metadata":{
+                    "toolCalls":[
+                        {"tool":"edit","status":"completed"},
+                        {"tool":"write","status":"running"}
+                    ],
+                    "files":[
+                        {"file":"src/a.rs","status":"modified","additions":2,"deletions":1,"patch":patch_a2},
+                        {"file":"src/b.rs","status":"added","additions":1,"deletions":0,"patch":patch_b}
+                    ]
+                }
+            }),
+        ) else {
+            panic!("expected live execute files progress to apply")
+        };
+
+        // Stale HTTP page without `files` preserves live `files` and `toolCalls`.
+        let mut stale_no_files = [Arc::new(row(json!({
+            "title":"HTTP title",
+            "toolCalls":[{"tool":"edit","status":"running","input":{"filePath":"src/a.rs"}}]
+        })))];
+        crate::content::merge_page(&[Arc::new(live.clone())], &mut stale_no_files).unwrap();
+        let Part::Tool(restored) = &stale_no_files[0].parts[0] else {
+            panic!("tool part")
+        };
+        assert_eq!(restored.metadata["title"], "HTTP title");
+        assert_eq!(execute_calls(&restored.metadata).len(), 2);
+        assert_eq!(execute_files(&restored.metadata).len(), 2);
+        assert_eq!(restored.metadata["files"][0]["patch"], patch_a2);
+        assert_eq!(restored.metadata["files"][1]["file"], "src/b.rs");
+
+        // Equal file count keeps newer live `files` when live `toolCalls` are ahead.
+        let mut live_single = row(json!({}));
+        let Fit::Applied(_) = apply(
+            &mut live_single,
+            "session.tool.progress",
+            &json!({
+                "id":"call",
+                "metadata":{
+                    "toolCalls":[{"tool":"edit","status":"completed"}],
+                    "files":[{"file":"src/a.rs","status":"modified","additions":2,"deletions":1,"patch":patch_a2}]
+                }
+            }),
+        ) else {
+            panic!("expected single file progress to apply")
+        };
+        let mut stale_same_len = [Arc::new(row(json!({
+            "toolCalls":[{"tool":"edit","status":"running"}],
+            "files":[{"file":"src/a.rs","status":"modified","additions":1,"deletions":1,"patch":patch_a1}]
+        })))];
+        crate::content::merge_page(&[Arc::new(live_single)], &mut stale_same_len).unwrap();
+        let Part::Tool(updated) = &stale_same_len[0].parts[0] else {
+            panic!("tool part")
+        };
+        assert_eq!(updated.metadata["files"][0]["patch"], patch_a2);
+
+        // Newer HTTP snapshot with more calls/files is not overwritten by older live state.
+        let older_live = row(json!({
+            "toolCalls":[{"tool":"edit","status":"completed"}],
+            "files":[{"file":"src/a.rs","status":"modified","patch":patch_a1}]
+        }));
+        let mut ahead_http = [Arc::new(row(json!({
+            "toolCalls":[
+                {"tool":"edit","status":"completed"},
+                {"tool":"write","status":"completed"}
+            ],
+            "files":[
+                {"file":"src/a.rs","status":"modified","patch":patch_a2},
+                {"file":"src/b.rs","status":"added","patch":patch_b}
+            ]
+        })))];
+        crate::content::merge_page(&[Arc::new(older_live)], &mut ahead_http).unwrap();
+        let Part::Tool(kept) = &ahead_http[0].parts[0] else {
+            panic!("tool part")
+        };
+        assert_eq!(execute_files(&kept.metadata).len(), 2);
+        assert_eq!(kept.metadata["files"][0]["patch"], patch_a2);
+
+        // Files-only live progress merges into HTTP metadata without inventing empty `toolCalls`.
+        let mut files_only_live = row(json!({}));
+        let Fit::Applied(_) = apply(
+            &mut files_only_live,
+            "session.tool.progress",
+            &json!({
+                "id":"call",
+                "metadata":{
+                    "files":[{"file":"src/a.rs","status":"modified","patch":patch_a1}]
+                }
+            }),
+        ) else {
+            panic!("expected files-only progress")
+        };
+        let mut http_title_only = [Arc::new(row(json!({"title":"Running"})))];
+        crate::content::merge_page(&[Arc::new(files_only_live)], &mut http_title_only).unwrap();
+        let Part::Tool(merged_files_only) = &http_title_only[0].parts[0] else {
+            panic!("tool part")
+        };
+        assert_eq!(merged_files_only.metadata["title"], "Running");
+        assert!(merged_files_only.metadata.get("toolCalls").is_none());
+        assert_eq!(execute_files(&merged_files_only.metadata).len(), 1);
+
+        // Oversized progress trims `toolCalls[*].input` before touching `files[*].patch`.
+        let mut trim_inputs_first = row(json!({}));
+        let Fit::Applied(kept_patches) = apply(
+            &mut trim_inputs_first,
+            "session.tool.progress",
+            &json!({
+                "id":"call",
+                "metadata":{
+                    "toolCalls":[
+                        {"tool":"write","status":"completed","input":{"content":"x".repeat(LIVE_BYTES)}}
+                    ],
+                    "files":[
+                        {"file":"src/a.rs","status":"modified","additions":1,"deletions":1,"patch":patch_a1}
+                    ]
+                }
+            }),
+        ) else {
+            panic!("expected input-trimmed progress to apply")
+        };
+        assert!(kept_patches.metadata["toolCalls"][0].get("input").is_none());
+        assert_eq!(kept_patches.metadata["files"][0]["patch"], patch_a1);
+        assert!(kept_patches.bytes + kept_patches.output_bytes <= LIVE_BYTES);
+
+        // When `files[*].patch` itself exceeds LIVE_BYTES, only the oversized patch is dropped,
+        // keeping smaller patches + file stats, and HTTP merge recovers the dropped patch.
+        let huge_patch = format!("@@ -1 +1 @@\n-old\n+{}\n", "z".repeat(LIVE_BYTES));
+        let mut trim_huge_patch = row(json!({}));
+        let Fit::Applied(trimmed_files) = apply(
+            &mut trim_huge_patch,
+            "session.tool.progress",
+            &json!({
+                "id":"call",
+                "metadata":{
+                    "toolCalls":[
+                        {"tool":"edit","status":"completed"},
+                        {"tool":"write","status":"completed"}
+                    ],
+                    "files":[
+                        {"file":"src/huge.rs","status":"modified","additions":1,"deletions":1,"patch":huge_patch},
+                        {"file":"src/small.rs","status":"added","additions":1,"deletions":0,"patch":patch_b}
+                    ]
+                }
+            }),
+        ) else {
+            panic!("expected patch-trimmed progress to apply")
+        };
+        assert!(trimmed_files.metadata["files"][0].get("patch").is_none());
+        assert_eq!(trimmed_files.metadata["files"][0]["additions"], 1);
+        assert_eq!(trimmed_files.metadata["files"][0]["deletions"], 1);
+        assert_eq!(trimmed_files.metadata["files"][1]["patch"], patch_b);
+        assert!(trimmed_files.bytes + trimmed_files.output_bytes <= LIVE_BYTES);
+
+        let mut http_with_huge = [Arc::new(row(json!({
+            "toolCalls":[{"tool":"edit","status":"completed"}],
+            "files":[{"file":"src/huge.rs","status":"modified","additions":1,"deletions":1,"patch":huge_patch}]
+        })))];
+        crate::content::merge_page(&[Arc::new(trim_huge_patch)], &mut http_with_huge).unwrap();
+        let Part::Tool(recovered) = &http_with_huge[0].parts[0] else {
+            panic!("tool part")
+        };
+        assert_eq!(execute_files(&recovered.metadata).len(), 2);
+        assert_eq!(recovered.metadata["files"][0]["patch"], huge_patch);
+        assert_eq!(recovered.metadata["files"][1]["patch"], patch_b);
+    }
+
+    #[test]
+    fn execute_files_shrinking_respects_which_side_is_ahead_on_tool_calls() {
+        let row = |metadata| {
+            crate::history::decode_message(&json!({
+                "id":"row","type":"assistant","content":[
+                    {"type":"tool","id":"call","name":"execute","state":{"status":"running","input":{"code":"run()"},"metadata":metadata}}
+                ]
+            }))
+            .unwrap()
+        };
+        let patch_v1 = "@@ -1 +1 @@\n-old\n+v1\n";
+        let patch_v2 = "@@ -1 +1,2 @@\n-old\n+v2\n+more\n";
+        let tmp_patch = "@@ -0,0 +1 @@\n+tmp\n";
+
+        // (a) Stale SSE (`bash` still running, 2 files) vs newer HTTP (`bash` completed, shrunk to 1 file or 0 files) -> keeps HTTP files.
+        let stale_sse = row(json!({
+            "toolCalls":[{"tool":"bash","status":"running"}],
+            "files":[
+                {"file":"src/a.rs","status":"modified","additions":1,"deletions":1,"patch":patch_v1},
+                {"file":"tmp.txt","status":"added","additions":1,"deletions":0,"patch":tmp_patch}
+            ]
+        }));
+        let mut newer_http_shrunk = [Arc::new(row(json!({
+            "toolCalls":[{"tool":"bash","status":"completed"}],
+            "files":[
+                {"file":"src/a.rs","status":"modified","additions":2,"deletions":1,"patch":patch_v2}
+            ]
+        })))];
+        crate::content::merge_page(&[Arc::new(stale_sse.clone())], &mut newer_http_shrunk).unwrap();
+        let Part::Tool(merged) = &newer_http_shrunk[0].parts[0] else {
+            panic!("tool part")
+        };
+        assert_eq!(merged.metadata["toolCalls"][0]["status"], "completed");
+        assert_eq!(execute_files(&merged.metadata).len(), 1);
+        assert_eq!(merged.metadata["files"][0]["patch"], patch_v2);
+
+        let mut newer_http_empty = [Arc::new(row(json!({
+            "toolCalls":[{"tool":"bash","status":"completed"}],
+            "files":[]
+        })))];
+        crate::content::merge_page(&[Arc::new(stale_sse)], &mut newer_http_empty).unwrap();
+        let Part::Tool(merged_empty) = &newer_http_empty[0].parts[0] else {
+            panic!("tool part")
+        };
+        assert_eq!(execute_files(&merged_empty.metadata).len(), 0);
+
+        // (b) Newer SSE (`bash` completed, shrunk to 1 file or 0 files) vs stale HTTP (`bash` running, 2 files) -> keeps SSE files.
+        let newer_sse_shrunk = row(json!({
+            "toolCalls":[{"tool":"bash","status":"completed"}],
+            "files":[
+                {"file":"src/a.rs","status":"modified","additions":2,"deletions":1,"patch":patch_v2}
+            ]
+        }));
+        let mut stale_http = [Arc::new(row(json!({
+            "toolCalls":[{"tool":"bash","status":"running"}],
+            "files":[
+                {"file":"src/a.rs","status":"modified","additions":1,"deletions":1,"patch":patch_v1},
+                {"file":"tmp.txt","status":"added","additions":1,"deletions":0,"patch":tmp_patch}
+            ]
+        })))];
+        crate::content::merge_page(&[Arc::new(newer_sse_shrunk)], &mut stale_http).unwrap();
+        let Part::Tool(merged_sse) = &stale_http[0].parts[0] else {
+            panic!("tool part")
+        };
+        assert_eq!(merged_sse.metadata["toolCalls"][0]["status"], "completed");
+        assert_eq!(execute_files(&merged_sse.metadata).len(), 1);
+        assert_eq!(merged_sse.metadata["files"][0]["patch"], patch_v2);
+
+        let newer_sse_empty = row(json!({
+            "toolCalls":[{"tool":"bash","status":"completed"}],
+            "files":[]
+        }));
+        let mut stale_http_for_empty = [Arc::new(row(json!({
+            "toolCalls":[{"tool":"bash","status":"running"}],
+            "files":[
+                {"file":"src/a.rs","status":"modified","additions":1,"deletions":1,"patch":patch_v1},
+                {"file":"tmp.txt","status":"added","additions":1,"deletions":0,"patch":tmp_patch}
+            ]
+        })))];
+        crate::content::merge_page(&[Arc::new(newer_sse_empty)], &mut stale_http_for_empty)
+            .unwrap();
+        let Part::Tool(merged_sse_empty) = &stale_http_for_empty[0].parts[0] else {
+            panic!("tool part")
+        };
+        assert_eq!(execute_files(&merged_sse_empty.metadata).len(), 0);
+        assert_eq!(merged_sse_empty.metadata["files"], json!([]));
+
+        // A trimmed newer v2 entry with changed stats must not inherit an older v1 HTTP patch.
+        let trimmed_v2_sse = row(json!({
+            "toolCalls":[{"tool":"bash","status":"completed"}],
+            "files":[
+                {"file":"src/a.rs","status":"modified","additions":5,"deletions":2}
+            ]
+        }));
+        let mut stale_http_v1 = [Arc::new(row(json!({
+            "toolCalls":[{"tool":"bash","status":"running"}],
+            "files":[
+                {"file":"src/a.rs","status":"modified","additions":1,"deletions":1,"patch":patch_v1}
+            ]
+        })))];
+        crate::content::merge_page(&[Arc::new(trimmed_v2_sse)], &mut stale_http_v1).unwrap();
+        let Part::Tool(no_stale_patch) = &stale_http_v1[0].parts[0] else {
+            panic!("tool part")
+        };
+        assert_eq!(no_stale_patch.metadata["files"][0]["additions"], 5);
+        assert!(no_stale_patch.metadata["files"][0].get("patch").is_none());
     }
 }

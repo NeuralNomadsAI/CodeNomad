@@ -14,7 +14,33 @@ use rune_theme_codenomad::{
 use serde_json::Value;
 use std::sync::Arc;
 
-const FILE_LIMIT: usize = 20;
+const FILE_LIMIT: usize = 50;
+
+fn explicit_stats(file: &Value) -> Option<(usize, usize)> {
+    let additions = file.get("additions").and_then(Value::as_u64);
+    let deletions = file.get("deletions").and_then(Value::as_u64);
+    if additions.is_none() && deletions.is_none() {
+        return None;
+    }
+    Some((
+        additions.unwrap_or(0).min(usize::MAX as u64) as usize,
+        deletions.unwrap_or(0).min(usize::MAX as u64) as usize,
+    ))
+}
+
+fn file_status(file: &Value) -> &'static str {
+    match file["status"]
+        .as_str()
+        .or_else(|| file["type"].as_str())
+        .unwrap_or_default()
+    {
+        "added" | "add" => "added",
+        "deleted" | "delete" => "deleted",
+        "modified" | "update" => "modified",
+        "renamed" | "move" => "renamed",
+        _ => "",
+    }
+}
 
 fn diff_stats(patch: &str) -> (usize, usize) {
     let mut additions = 0usize;
@@ -193,13 +219,7 @@ fn file_change_in(
     } else {
         relative(path)
     };
-    let mut status = match file["status"].as_str().unwrap_or_default() {
-        "added" => "added",
-        "deleted" => "deleted",
-        "modified" => "modified",
-        "renamed" => "renamed",
-        _ => "",
-    };
+    let mut status = file_status(file);
     if !target.is_empty()
         && (status == "renamed" || matches!(status, "" | "modified") && file["file"].is_string())
     {
@@ -241,10 +261,12 @@ fn file_change_in(
             };
             let source_key = comparable(patch_path_key(&source, root.as_deref()));
             let target_key = comparable(patch_path_key(&target, root.as_deref()));
-            if status == "renamed"
-                || (source_key != target_key
-                    && (root.is_some() || !source_key.ends_with(&format!("/{target_key}"))))
-            {
+            let same_suffix_without_root = root.is_none()
+                && (source_key.ends_with(&format!("/{target_key}"))
+                    || (!path_root(&target_key).is_empty()
+                        && path_root(&source_key).is_empty()
+                        && target_key.ends_with(&format!("/{source_key}"))));
+            if status == "renamed" || (source_key != target_key && !same_suffix_without_root) {
                 status = "renamed";
                 return (status, format!("{} → {}", finish(source), finish(target)));
             }
@@ -345,10 +367,21 @@ pub(super) fn view(
     tool: &Arc<Tool>,
     query: Option<rune_theme_codenomad::timeline::search::Query<'_>>,
 ) -> Option<El> {
+    view_files(s, message, key, tool, query, true)
+}
+
+pub(super) fn view_files(
+    s: &State,
+    message: &str,
+    key: &str,
+    tool: &Arc<Tool>,
+    query: Option<rune_theme_codenomad::timeline::search::Query<'_>>,
+    include_diagnostics: bool,
+) -> Option<El> {
     let changes = files(tool);
     let mut diag_paths: Vec<(&String, String)> = Vec::new();
     let mut diag_paths_truncated = false;
-    if let Some(map) = tool.metadata["diagnostics"].as_object() {
+    if include_diagnostics && let Some(map) = tool.metadata["diagnostics"].as_object() {
         let mut probe_keys = 0usize;
         let mut probe_entries = 0usize;
         for (path, value) in map {
@@ -393,14 +426,18 @@ pub(super) fn view(
         }
         scanned += 1;
         let diff = patch(file);
-        let status = file["status"].as_str().unwrap_or_default();
+        let status = file_status(file);
         let probe_limit = TOOL_LIMIT.saturating_sub(scanned_chars);
         let probe_end = diff.floor_char_boundary(diff.len().min(probe_limit));
         let prefix = &diff[..probe_end];
         scanned_chars = scanned_chars.saturating_add(prefix.len());
         let has_diff = prefix.chars().any(|c| !c.is_whitespace()) || probe_end < diff.len();
-        let has_explicit_op = matches!(status, "added" | "deleted" | "renamed");
-        if has_diff || has_explicit_op || matches_diagnostic_path(file, &diagnostics) {
+        let has_explicit_op = matches!(status, "added" | "deleted" | "modified" | "renamed");
+        if has_diff
+            || has_explicit_op
+            || explicit_stats(file).is_some()
+            || matches_diagnostic_path(file, &diagnostics)
+        {
             for field in ["relativePath", "filePath", "file", "path"] {
                 let p = string(file, &[field]);
                 if !p.is_empty() {
@@ -474,7 +511,16 @@ pub(super) fn view(
         let toggle_key = format!("toggle-{card_key}");
         let file_expanded =
             !multi_file || search_active || s.transcript_display.expanded(&toggle_key, true);
-        let stats = (!patch.is_empty()).then(|| diff_stats(patch));
+        let stats = if !patch.is_empty() {
+            let parsed = diff_stats(patch);
+            if parsed == (0, 0) {
+                file_opt.and_then(explicit_stats).or(Some(parsed))
+            } else {
+                Some(parsed)
+            }
+        } else {
+            file_opt.and_then(explicit_stats)
+        };
         let toggle = multi_file.then(|| {
             let key_for_toggle = toggle_key.clone();
             (
@@ -487,15 +533,19 @@ pub(super) fn view(
             )
         });
         rendered += 1;
-        let inline_diag = super::diagnostics::inline_for_file(
-            s,
-            &card_key,
-            tool,
-            &[file_path, rel_path, path],
-            &mut diag_remaining,
-            &mut diag_scanned,
-            &mut diag_matched_keys,
-        );
+        let inline_diag = include_diagnostics
+            .then(|| {
+                super::diagnostics::inline_for_file(
+                    s,
+                    &card_key,
+                    tool,
+                    &[file_path, rel_path, path],
+                    &mut diag_remaining,
+                    &mut diag_scanned,
+                    &mut diag_matched_keys,
+                )
+            })
+            .flatten();
         if patch.is_empty() || remaining == 0 {
             truncated |= !patch.is_empty();
             view = view.child(transcript::patch_file_card(

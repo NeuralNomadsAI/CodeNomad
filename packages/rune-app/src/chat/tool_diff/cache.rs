@@ -115,7 +115,13 @@ impl Cache {
                         .sum::<usize>()
             })
             .sum();
-        let mut state = DiffState::new(files);
+        let mut state = match former {
+            Some(mut entry) => {
+                entry.state.set_files(files);
+                entry.state
+            }
+            None => DiffState::new(files),
+        };
         state.set_mode(mode);
         state.set_wrap(wrap);
         self.entries.push_back(Entry {
